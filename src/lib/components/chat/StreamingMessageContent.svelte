@@ -106,6 +106,8 @@
     messageId?: string;
     /** True when this message is the conversation's final assistant message. */
     isLastConversationMessage?: boolean;
+    activityStartedAt?: number;
+    activityDurationMs?: number;
     onSetupScriptGenerated?: (script: {
       name: string;
       description: string;
@@ -123,6 +125,8 @@
     agentId,
     messageId,
     isLastConversationMessage = false,
+    activityStartedAt,
+    activityDurationMs,
     onSetupScriptGenerated,
   }: Props = $props();
   const mediaAgent$ = $derived(selectAgentSession(agentId ?? ''));
@@ -231,7 +235,9 @@
 
   // Group content blocks by <group:Name> tags at the ContentBlock level.
   const collapseToolRuns$ = selectCollapseToolRuns();
-  let groupedBlocks = $derived(groupMessageBlocks(blocks, isStreaming, $collapseToolRuns$));
+  let groupedBlocks = $derived(
+    groupMessageBlocks(blocks, isStreaming, role === 'assistant' && $collapseToolRuns$),
+  );
 
   let toolStates = $state<Map<string, 'running' | 'completed' | 'error'>>(new Map());
 
@@ -885,6 +891,7 @@
       />
     {:else}
       <ThinkingBlock
+        forceExpanded={!$collapseToolRuns$}
         {searchPath}
         saved={operationalPanel.state(rowKey, () => ({}))}
         {allowFileMedia}
@@ -1007,6 +1014,10 @@
         searchPath={chatSearchBlockPath(blockIndex)}
         reasoningPhase={group.isReasoningPhase}
         collapsedRun={group.collapsedRun}
+        turnActivity={group.turnActivity}
+        {activityStartedAt}
+        {activityDurationMs}
+        forceExpanded={!$collapseToolRuns$ || (role === 'assistant' && !group.turnActivity)}
         adjacentOperationalRow={isAdjacentOperationalClusterRow(
           groupedBlocks,
           blockIndex,

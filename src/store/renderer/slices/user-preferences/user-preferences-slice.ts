@@ -135,7 +135,7 @@ export const initialState: UserPreferencesStoreState = {
   providerSetupHydratedBackendId: null,
   showReasoningBlocks: false,
   chatAuroraEnabled: true,
-  collapseToolRuns: false,
+  collapseToolRuns: true,
   shellTransparencyEnabled: true,
   reduceMotionOnBattery: false,
   labsSettingsVisible: false,

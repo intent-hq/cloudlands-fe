@@ -573,8 +573,11 @@
   "chat_effortPicker_trigger_ariaLabel": "労力: {level}",
   "chat_effortPicker_unavailable_label": "{level}（利用不可）",
   "chat_effortPicker_updateFailed_error": "推論の労力を更新できませんでした。",
+  "chat_eventSubscriptions_eventsHeading_label": "イベント",
   "chat_eventSubscriptions_heading_many": "{count} 件のイベントを購読中",
   "chat_eventSubscriptions_heading_one": "{count} 件のイベントを購読中",
+  "chat_eventSubscriptions_needsAttention_label": "確認が必要",
+  "chat_eventSubscriptions_waitingHeading_label": "待機中（{count}）",
   "chat_eventWake_category_buildActivity": "ビルドアクティビティ",
   "chat_eventWake_category_commentUpdates": "コメントの更新",
   "chat_eventWake_category_fileChanges": "ファイルの変更",
@@ -4638,8 +4641,8 @@
   "settings_aiBehavior_usageHint": "チャット開始時にこのスペシャリストを選択すると、そのモデルとシステムプロンプトが使用されます。どちらも以下でカスタマイズできます。",
   "settings_appearance_chatAurora_description": "エージェントの応答中に入力欄の背後に表示されるアニメーションの光です。",
   "settings_appearance_chatAurora_label": "チャットオーロラ",
-  "settings_appearance_collapseToolRuns_description": "チャット内で連続するツール呼び出しと思考ステップを、展開できる 1 行にまとめます。",
-  "settings_appearance_collapseToolRuns_label": "ツールの動作を折りたたむ",
+  "settings_appearance_collapseToolRuns_description": "すべてのツール呼び出し、思考ステップ、途中のメッセージを会話内に表示します。",
+  "settings_appearance_collapseToolRuns_label": "会話の全内容を表示",
   "settings_appearance_reduceMotionOnBattery_description": "バッテリー駆動中は環境アニメーションを一時停止します。",
   "settings_appearance_reduceMotionOnBattery_label": "バッテリー駆動時にアニメーションを減らす",
   "settings_appearance_translucentWindow_description": "アプリの背景越しにデスクトップを表示します。",
@@ -7653,5 +7656,7 @@
   "workspace_validation_promptTooLong_suggestion": "最初のプロンプトは 100,000 文字以内にしてください",
   "workspace_validation_repoPathRequired_error": "リポジトリのパスは必須です",
   "workspace_validation_repoPathRequired_suggestion": "ローカルフォルダーを選択するか GitHub URL を入力してください",
-  "workspace_validation_willCreateRepo_warning": "このディレクトリが作成され、新しい Git リポジトリが初期化されます。"
+  "workspace_validation_willCreateRepo_warning": "このディレクトリが作成され、新しい Git リポジトリが初期化されます。",
+  "chat_turnActivity_working_label": "作業中",
+  "chat_turnActivity_worked_label": "作業済み"
 }

@@ -7,8 +7,15 @@ function disclosureKey(workspaceId: string, agentId: string): string {
   return `${workspaceId}:${agentId}`;
 }
 
-export function getEventSubscriptionsExpanded(workspaceId: string, agentId: string): boolean {
-  return eventSubscriptionsExpandedBySubscription.get(disclosureKey(workspaceId, agentId)) ?? true;
+export function getEventSubscriptionsExpanded(
+  workspaceId: string,
+  agentId: string,
+  expandedByDefault = true,
+): boolean {
+  return (
+    eventSubscriptionsExpandedBySubscription.get(disclosureKey(workspaceId, agentId)) ??
+    expandedByDefault
+  );
 }
 
 export function setEventSubscriptionsExpanded(

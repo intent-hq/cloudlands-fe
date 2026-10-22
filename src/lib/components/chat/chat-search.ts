@@ -92,6 +92,30 @@ function buildMessageSearchBlocks(
       return;
     }
     if (block.type !== 'content_group') return;
+    if (block.turnActivity) {
+      block.children.forEach((child, childIndex) => {
+        const childPath = chatSearchBlockPath(blockIndex, childIndex);
+        const disclosurePath = [`group:${path}`];
+        if (child.type === 'text') {
+          addText(renderedBlockText(child), childPath, disclosurePath);
+        } else if (child.type === 'thinking') {
+          addText(renderedBlockText(child), childPath, [
+            ...disclosurePath,
+            `thinking:${childPath}`,
+          ]);
+        } else if (
+          child.type === 'tool_result' &&
+          isStandaloneToolResult(toolResultClassification, child)
+        ) {
+          addText(
+            getStandaloneToolResultPresentation(child).searchableText,
+            childPath,
+            disclosurePath,
+          );
+        }
+      });
+      return;
+    }
     if (block.isStreaming) {
       block.children.forEach((child, childIndex) => {
         if (

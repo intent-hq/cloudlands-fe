@@ -573,8 +573,11 @@
   "chat_effortPicker_trigger_ariaLabel": "Reasoning effort: {level}",
   "chat_effortPicker_unavailable_label": "{level} (unavailable)",
   "chat_effortPicker_updateFailed_error": "Failed to update reasoning effort.",
+  "chat_eventSubscriptions_eventsHeading_label": "Events",
   "chat_eventSubscriptions_heading_many": "Subscribed to {count} events",
   "chat_eventSubscriptions_heading_one": "Subscribed to {count} event",
+  "chat_eventSubscriptions_needsAttention_label": "Needs attention",
+  "chat_eventSubscriptions_waitingHeading_label": "Waiting ({count})",
   "chat_eventWake_category_buildActivity": "build activity",
   "chat_eventWake_category_commentUpdates": "comment updates",
   "chat_eventWake_category_fileChanges": "file changes",
@@ -4638,8 +4641,8 @@
   "settings_aiBehavior_usageHint": "Select this specialist when starting a chat to use its model and system prompt. You can customize both below.",
   "settings_appearance_chatAurora_description": "Animated glow behind the composer while an agent is responding.",
   "settings_appearance_chatAurora_label": "Chat aurora",
-  "settings_appearance_collapseToolRuns_description": "Group back-to-back tool calls and thinking steps in chat into one expandable row.",
-  "settings_appearance_collapseToolRuns_label": "Collapse tool activity",
+  "settings_appearance_collapseToolRuns_description": "Show every tool call, thinking step, and intermediate message inline.",
+  "settings_appearance_collapseToolRuns_label": "Show full transcript",
   "settings_appearance_reduceMotionOnBattery_description": "Pause ambient animations while the machine runs on battery power.",
   "settings_appearance_reduceMotionOnBattery_label": "Reduce motion on battery",
   "settings_appearance_translucentWindow_description": "Let the desktop show through the app background.",
@@ -7653,5 +7656,7 @@
   "workspace_validation_promptTooLong_suggestion": "Keep your initial prompt under 100,000 characters",
   "workspace_validation_repoPathRequired_error": "Repository path is required",
   "workspace_validation_repoPathRequired_suggestion": "Select a local folder or enter a GitHub URL",
-  "workspace_validation_willCreateRepo_warning": "This directory will be created and a new git repository will be initialized."
+  "workspace_validation_willCreateRepo_warning": "This directory will be created and a new git repository will be initialized.",
+  "chat_turnActivity_working_label": "Working",
+  "chat_turnActivity_worked_label": "Worked"
 }

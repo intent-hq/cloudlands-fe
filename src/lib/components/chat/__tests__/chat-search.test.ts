@@ -9,6 +9,32 @@ const assistant = (
 ): AgentMessage => ({ id, role: 'assistant', contentBlocks, isStreaming }) as AgentMessage;
 
 describe('chat search utilities', () => {
+  it.each([false, true])(
+    'reveals condensed activity text with stable paths (streaming: %s)',
+    (isStreaming) => {
+      const message = assistant(
+        'condensed',
+        [
+          { type: 'text', text: 'Earlier needle.' },
+          { type: 'tool_use', id: 'call', name: 'view' },
+          { type: 'thinking', text: 'Thinking needle.' },
+          { type: 'text', text: 'Final needle.' },
+        ],
+        isStreaming,
+      );
+      const matches = findChatSearchMatches([message], 'needle', new Map(), null, {
+        collapseToolRuns: true,
+      });
+      expect(
+        matches.map(({ blockPath, disclosurePath }) => ({ blockPath, disclosurePath })),
+      ).toEqual([
+        { blockPath: 'b:0:c:0', disclosurePath: ['group:b:0'] },
+        { blockPath: 'b:0:c:2', disclosurePath: ['group:b:0', 'thinking:b:0:c:2'] },
+        { blockPath: 'b:1', disclosurePath: [] },
+      ]);
+    },
+  );
+
   it('indexes completed response group text with the disclosure path needed to reveal it', () => {
     const message = assistant('assistant-1', [
       { type: 'text', text: '<group:Completed>visible summary' },

@@ -573,8 +573,11 @@
   "chat_effortPicker_trigger_ariaLabel": "노력 수준: {level}",
   "chat_effortPicker_unavailable_label": "{level} (사용 불가)",
   "chat_effortPicker_updateFailed_error": "추론 노력 수준을 업데이트하지 못했습니다.",
+  "chat_eventSubscriptions_eventsHeading_label": "이벤트",
   "chat_eventSubscriptions_heading_many": "이벤트 {count}개 구독 중",
   "chat_eventSubscriptions_heading_one": "이벤트 {count}개 구독 중",
+  "chat_eventSubscriptions_needsAttention_label": "확인 필요",
+  "chat_eventSubscriptions_waitingHeading_label": "대기 중 ({count})",
   "chat_eventWake_category_buildActivity": "빌드 활동",
   "chat_eventWake_category_commentUpdates": "댓글 업데이트",
   "chat_eventWake_category_fileChanges": "파일 변경",
@@ -4638,8 +4641,8 @@
   "settings_aiBehavior_usageHint": "채팅을 시작할 때 이 전문가를 선택하면 해당 모델과 시스템 프롬프트가 사용됩니다. 둘 다 아래에서 사용자 지정할 수 있습니다.",
   "settings_appearance_chatAurora_description": "에이전트가 응답하는 동안 작성란 뒤에 표시되는 애니메이션 광채입니다.",
   "settings_appearance_chatAurora_label": "채팅 오로라",
-  "settings_appearance_collapseToolRuns_description": "채팅에서 연속된 도구 호출과 생각 단계를 펼칠 수 있는 한 줄로 묶습니다.",
-  "settings_appearance_collapseToolRuns_label": "도구 활동 접기",
+  "settings_appearance_collapseToolRuns_description": "모든 도구 호출, 생각 단계, 중간 메시지를 대화에 표시합니다.",
+  "settings_appearance_collapseToolRuns_label": "전체 대화 기록 표시",
   "settings_appearance_reduceMotionOnBattery_description": "기기가 배터리로 작동하는 동안 배경 애니메이션을 일시 중지합니다.",
   "settings_appearance_reduceMotionOnBattery_label": "배터리 사용 시 동작 줄이기",
   "settings_appearance_translucentWindow_description": "앱 배경을 통해 바탕 화면이 비치도록 합니다.",
@@ -7653,5 +7656,7 @@
   "workspace_validation_promptTooLong_suggestion": "초기 프롬프트는 100,000자 미만으로 유지하세요",
   "workspace_validation_repoPathRequired_error": "저장소 경로가 필요합니다",
   "workspace_validation_repoPathRequired_suggestion": "로컬 폴더를 선택하거나 GitHub URL을 입력하세요",
-  "workspace_validation_willCreateRepo_warning": "이 디렉터리가 생성되고 새 git 저장소가 초기화됩니다."
+  "workspace_validation_willCreateRepo_warning": "이 디렉터리가 생성되고 새 git 저장소가 초기화됩니다.",
+  "chat_turnActivity_working_label": "작업 중",
+  "chat_turnActivity_worked_label": "작업 완료"
 }

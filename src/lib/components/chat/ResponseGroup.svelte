@@ -9,7 +9,7 @@
 <script lang="ts">
   import Fa from 'svelte-fa';
   import type { Snippet } from 'svelte';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { ImmediateMotionConfig as TransitionConfig, SpringTierName } from '$lib/motion';
   import type { ContentBlock } from '$shared/types';
   import { getContentBlockText } from '$shared/utils/content-block-helpers';
@@ -27,8 +27,11 @@
   } from './operational-disclosure-row';
   import ChatOperationalRow from './ChatOperationalRow.svelte';
   import { safeDisclosureTransition } from './disclosure-motion';
-  import { formatInteger } from '$lib/i18n/format';
+  import { formatCompactDuration, formatInteger } from '$lib/i18n/format';
   import type { CollapsedRunCounts } from '$lib/utils/messageParser';
+  import { classifyTool } from '$lib/utils/tool-classifier';
+  import { buildToolDisplayModel } from './tool-display-model';
+  import { IntentMarkLoader } from '$lib/components/ui/indicators';
 
   interface Props {
     headerAdmitted?: boolean;
@@ -37,6 +40,8 @@
       expanded?: boolean;
       searchOwnsExpansion?: boolean;
       override?: 'automatic' | 'expanded-live' | 'expanded-completed' | 'collapsed';
+      activityStartedAt?: number;
+      activityDurationMs?: number;
     };
     name: string;
     isStreaming?: boolean;
@@ -48,6 +53,10 @@
     reasoningPhase?: boolean;
     /** Counts for a collapsed run of tool calls and thinking steps; replaces the name. */
     collapsedRun?: CollapsedRunCounts;
+    turnActivity?: boolean;
+    activityStartedAt?: number;
+    activityDurationMs?: number;
+    forceExpanded?: boolean;
     adjacentOperationalRow?: boolean;
     searchPath?: string;
     class?: string;
@@ -65,6 +74,10 @@
     blocks,
     reasoningPhase = false,
     collapsedRun,
+    turnActivity = false,
+    activityStartedAt,
+    activityDurationMs,
+    forceExpanded = false,
     adjacentOperationalRow = false,
     searchPath,
     class: className = '',
@@ -73,18 +86,79 @@
   const hasPreview = $derived((blocks?.length ?? 0) > 0);
   // A collapsed tool run is a summary by design: it never auto-expands as the
   // final group of a message.
-  const isTerminal = $derived(isTerminalProp && !collapsedRun);
+  const isTerminal = $derived(isTerminalProp && !collapsedRun && !turnActivity);
   // svelte-ignore state_referenced_locally -- intentional initial seed; the streaming-edge effect below manages transitions.
   let isExpanded = $state(
-    saved?.expanded ??
+    (forceExpanded || saved?.expanded) ??
       ((isStreaming && !hasPreview) || (!isStreaming && isTerminal && isLastConversationMessage)),
   );
   let isClosing = $state(false);
   let isInitialized = false;
-  let desiredExpanded = false;
+  // svelte-ignore state_referenced_locally -- retain the initial disclosure choice.
+  let desiredExpanded = isExpanded;
   let prevStreaming = false;
   let prevTerminal = false;
   let collapseTimer: ReturnType<typeof setTimeout> | null = null;
+  let now = $state(Date.now());
+  let observedLive = false;
+  const activityClock = untrack(() => {
+    const startedAt = saved?.activityStartedAt ?? Date.now();
+    if (saved && turnActivity) saved.activityStartedAt = startedAt;
+    return { startedAt, durationMs: saved?.activityDurationMs };
+  });
+  let finalElapsed = $state<number | undefined>(activityClock.durationMs);
+  const fallbackStartedAt = activityClock.startedAt;
+  const startedAt = $derived(
+    typeof activityStartedAt === 'number' && Number.isFinite(activityStartedAt)
+      ? activityStartedAt
+      : fallbackStartedAt,
+  );
+  $effect(() => {
+    if (!turnActivity) return;
+    if (!isStreaming) {
+      if (observedLive) {
+        finalElapsed = Math.max(0, Date.now() - startedAt);
+        if (saved) saved.activityDurationMs = finalElapsed;
+      }
+      return;
+    }
+    observedLive = true;
+    now = Date.now();
+    const interval = setInterval(() => {
+      now = Date.now();
+    }, 1000);
+    return () => clearInterval(interval);
+  });
+  const elapsed = $derived(
+    isStreaming
+      ? Math.max(0, now - startedAt)
+      : typeof activityDurationMs === 'number' && Number.isFinite(activityDurationMs)
+        ? Math.max(0, activityDurationMs)
+        : finalElapsed,
+  );
+  const elapsedLabel = $derived(elapsed === undefined ? '' : formatCompactDuration(elapsed));
+  const currentStep = $derived.by(() => {
+    if (!turnActivity) return '';
+    for (let index = (blocks?.length ?? 0) - 1; index >= 0; index--) {
+      const block = blocks![index];
+      if (block.type === 'tool_use' && block.name) {
+        const display = classifyTool(block.name, block.input ?? {});
+        if (display.hidden) continue;
+        return buildToolDisplayModel({
+          toolName: block.name,
+          display,
+          input: block.input ?? {},
+          result: null,
+          toolState: isStreaming ? 'running' : 'completed',
+        }).sentence;
+      }
+      if (block.type === 'text' || block.type === 'thinking') {
+        const text = getContentBlockText(block).trim();
+        if (text) return text.split('\n').find((line) => line.trim()) ?? '';
+      }
+    }
+    return '';
+  });
   let contentEl: HTMLElement | undefined = $state();
   // An outro can be reversed after the other branch replaces its row window.
   // A fresh identity prevents Svelte from reviving a retired child attachment.
@@ -145,6 +219,11 @@
     const currentlyStreaming = isStreaming;
     const currentlyTerminal = isTerminal;
     const currentlyHasPreview = hasPreview;
+    if (forceExpanded) {
+      setExpanded(true);
+      return;
+    }
+    if (turnActivity) return;
     if (!isInitialized) {
       isInitialized = true;
       desiredExpanded = isExpanded;
@@ -255,16 +334,26 @@
     });
   }
   const displayName = $derived(
-    collapsedRun
-      ? collapsedRunLabel(collapsedRun)
-      : reasoningPhase
-        ? name.trim() ||
-          (isStreaming
-            ? m.chat_thinkingBlock_thinking_label()
-            : m.chat_thinkingBlock_reasoning_label())
-        : name,
+    turnActivity
+      ? isStreaming
+        ? m.chat_turnActivity_working_label()
+        : m.chat_turnActivity_worked_label()
+      : collapsedRun
+        ? collapsedRunLabel(collapsedRun)
+        : reasoningPhase
+          ? name.trim() ||
+            (isStreaming
+              ? m.chat_thinkingBlock_thinking_label()
+              : m.chat_thinkingBlock_reasoning_label())
+          : name,
   );
-  const accessibleSummary = $derived(textSnippet ? `${displayName}: ${textSnippet}` : displayName);
+  const accessibleSummary = $derived(
+    turnActivity
+      ? [displayName, elapsedLabel, currentStep].filter(Boolean).join(' · ')
+      : textSnippet
+        ? `${displayName}: ${textSnippet}`
+        : displayName,
+  );
   const groupContentClass = $derived(
     `${OPERATIONAL_GROUP_CONTENT_CLASS} ${getOperationalGroupContentSpacingClass(blocks)}`,
   );
@@ -291,32 +380,46 @@
 
 {#snippet leading()}
   <span class="flex" data-response-group-disclosure-icon>
-    <Fa
-      icon={isExpanded ? faArrowsOutLineVertical : faArrowsInLineVertical}
-      size={16}
-      class={CHAT_OPERATIONAL_ICON_CLASS}
-    />
+    {#if turnActivity && isStreaming}
+      <IntentMarkLoader size={16} />
+    {:else}<Fa
+        icon={isExpanded ? faArrowsOutLineVertical : faArrowsInLineVertical}
+        size={16}
+        class={CHAT_OPERATIONAL_ICON_CLASS}
+      />{/if}
   </span>
 {/snippet}
 
 {#snippet summary()}
-  <span class="font-normal {OPERATIONAL_PRIMARY_CLASS}" data-testid="response-group-name"
-    >{displayName}</span
-  >{#if textSnippet && !isExpanded && (!isStreaming || !hasPreview)}<InlineMarkdownSnippet
-      content={textSnippet}
-      class="ml-2.5 font-normal {OPERATIONAL_SECONDARY_CLASS}"
-      testId="response-group-snippet"
-    />{/if}
+  {#if turnActivity}
+    <span class="block font-normal {OPERATIONAL_PRIMARY_CLASS}" data-testid="response-group-name">
+      {displayName}{#if elapsedLabel}<span
+          class="ml-2 tabular-nums"
+          data-testid="turn-activity-duration">{elapsedLabel}</span
+        >{/if}
+    </span>
+    {#if currentStep && !isExpanded}
+      <span class="block truncate text-muted-foreground" data-testid="turn-activity-step"
+        ><InlineMarkdownSnippet content={currentStep} /></span
+      >
+    {/if}
+  {:else}<span class="font-normal {OPERATIONAL_PRIMARY_CLASS}" data-testid="response-group-name"
+      >{displayName}</span
+    >{#if textSnippet && !isExpanded && (!isStreaming || !hasPreview)}<InlineMarkdownSnippet
+        content={textSnippet}
+        class="ml-2.5 font-normal {OPERATIONAL_SECONDARY_CLASS}"
+        testId="response-group-snippet"
+      />{/if}{/if}
 {/snippet}
 
 {#snippet preview()}
   <CylinderScroller isActive={isStreaming} constrained>
     <div class="relative flex flex-col gap-0" data-response-group-content>
-      <span
-        class="operational-group-guide pointer-events-none absolute inset-y-0 w-px -translate-x-1/2 bg-border"
-        data-operational-expanded-guide
-        aria-hidden="true"
-      ></span>
+      {#if !turnActivity}<span
+          class="operational-group-guide pointer-events-none absolute inset-y-0 w-px -translate-x-1/2 bg-border"
+          data-operational-expanded-guide
+          aria-hidden="true"
+        ></span>{/if}
       {#key childLifetime}
         {@render children()}
       {/key}
@@ -327,11 +430,11 @@
 {#snippet details()}
   <CylinderScroller isActive={isStreaming} constrained={false}>
     <div class="relative flex flex-col gap-0" data-response-group-content>
-      <span
-        class="operational-group-guide pointer-events-none absolute inset-y-0 w-px -translate-x-1/2 bg-border"
-        data-operational-expanded-guide
-        aria-hidden="true"
-      ></span>
+      {#if !turnActivity}<span
+          class="operational-group-guide pointer-events-none absolute inset-y-0 w-px -translate-x-1/2 bg-border"
+          data-operational-expanded-guide
+          aria-hidden="true"
+        ></span>{/if}
       {#key childLifetime}
         {@render children()}
       {/key}
@@ -344,15 +447,16 @@
   {headerHeight}
   {leading}
   {summary}
-  preview={!isExpanded && isStreaming && hasPreview ? preview : undefined}
+  preview={!turnActivity && !isExpanded && isStreaming && hasPreview ? preview : undefined}
   details={isExpanded ? details : undefined}
   interactive
   showChevron={false}
   expanded={isExpanded}
   controls={detailsId}
   ariaLabel={accessibleSummary}
-  title={accessibleSummary}
-  summaryTitle={accessibleSummary}
+  title={turnActivity ? '' : accessibleSummary}
+  summaryTitle={turnActivity ? '' : accessibleSummary}
+  multiline={turnActivity && !!currentStep && !isExpanded}
   onclick={toggle}
   {detailsId}
   previewClass={`${OPERATIONAL_GROUP_CONTENT_CLASS} pt-[var(--space-2)]`}

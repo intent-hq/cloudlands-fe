@@ -573,8 +573,11 @@
   "chat_effortPicker_trigger_ariaLabel": "Esfuerzo: {level}",
   "chat_effortPicker_unavailable_label": "{level} (no disponible)",
   "chat_effortPicker_updateFailed_error": "No se pudo actualizar el esfuerzo de razonamiento.",
+  "chat_eventSubscriptions_eventsHeading_label": "Eventos",
   "chat_eventSubscriptions_heading_many": "Suscrito a {count} eventos",
   "chat_eventSubscriptions_heading_one": "Suscrito a {count} evento",
+  "chat_eventSubscriptions_needsAttention_label": "Requiere atención",
+  "chat_eventSubscriptions_waitingHeading_label": "En espera ({count})",
   "chat_eventWake_category_buildActivity": "actividad de compilación",
   "chat_eventWake_category_commentUpdates": "actualizaciones de comentarios",
   "chat_eventWake_category_fileChanges": "cambios de archivos",
@@ -4638,8 +4641,8 @@
   "settings_aiBehavior_usageHint": "Seleccione este especialista al iniciar un chat para usar su modelo y su prompt de sistema. Puede personalizar ambos a continuación.",
   "settings_appearance_chatAurora_description": "Brillo animado detrás del cuadro de redacción mientras un agente responde.",
   "settings_appearance_chatAurora_label": "Aurora del chat",
-  "settings_appearance_collapseToolRuns_description": "Agrupa en una fila desplegable las llamadas a herramientas y los pasos de razonamiento consecutivos del chat.",
-  "settings_appearance_collapseToolRuns_label": "Contraer actividad de herramientas",
+  "settings_appearance_collapseToolRuns_description": "Muestra cada llamada a herramientas, paso de razonamiento y mensaje intermedio en el chat.",
+  "settings_appearance_collapseToolRuns_label": "Mostrar la transcripción completa",
   "settings_appearance_reduceMotionOnBattery_description": "Pausa las animaciones ambientales mientras el equipo funciona con batería.",
   "settings_appearance_reduceMotionOnBattery_label": "Reducir movimiento con batería",
   "settings_appearance_translucentWindow_description": "Permite que el escritorio se vea a través del fondo de la aplicación.",
@@ -7653,5 +7656,7 @@
   "workspace_validation_promptTooLong_suggestion": "Mantenga su prompt inicial por debajo de 100 000 caracteres",
   "workspace_validation_repoPathRequired_error": "Se requiere la ruta del repositorio",
   "workspace_validation_repoPathRequired_suggestion": "Seleccione una carpeta local o introduzca una URL de GitHub",
-  "workspace_validation_willCreateRepo_warning": "Este directorio se creará y se inicializará un repositorio de git nuevo."
+  "workspace_validation_willCreateRepo_warning": "Este directorio se creará y se inicializará un repositorio de git nuevo.",
+  "chat_turnActivity_working_label": "Trabajando",
+  "chat_turnActivity_worked_label": "Trabajo realizado"
 }

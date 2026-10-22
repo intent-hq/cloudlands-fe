@@ -573,8 +573,11 @@
   "chat_effortPicker_trigger_ariaLabel": "Effort : {level}",
   "chat_effortPicker_unavailable_label": "{level} (indisponible)",
   "chat_effortPicker_updateFailed_error": "Échec de la mise à jour de l'effort de raisonnement.",
+  "chat_eventSubscriptions_eventsHeading_label": "Événements",
   "chat_eventSubscriptions_heading_many": "Abonné à {count} événements",
   "chat_eventSubscriptions_heading_one": "Abonné à {count} événement",
+  "chat_eventSubscriptions_needsAttention_label": "Attention requise",
+  "chat_eventSubscriptions_waitingHeading_label": "En attente ({count})",
   "chat_eventWake_category_buildActivity": "activité de build",
   "chat_eventWake_category_commentUpdates": "mises à jour de commentaires",
   "chat_eventWake_category_fileChanges": "modifications de fichiers",
@@ -4638,8 +4641,8 @@
   "settings_aiBehavior_usageHint": "Sélectionnez ce spécialiste au démarrage d'une discussion pour utiliser son modèle et son prompt système. Vous pouvez personnaliser les deux ci-dessous.",
   "settings_appearance_chatAurora_description": "Lueur animée derrière la zone de saisie pendant qu’un agent répond.",
   "settings_appearance_chatAurora_label": "Aurore du chat",
-  "settings_appearance_collapseToolRuns_description": "Regroupe les appels d’outils et étapes de réflexion consécutifs du chat en une seule ligne dépliable.",
-  "settings_appearance_collapseToolRuns_label": "Réduire l’activité des outils",
+  "settings_appearance_collapseToolRuns_description": "Affiche chaque appel d’outil, étape de réflexion et message intermédiaire dans le fil.",
+  "settings_appearance_collapseToolRuns_label": "Afficher la conversation complète",
   "settings_appearance_reduceMotionOnBattery_description": "Met en pause les animations d’ambiance lorsque l’appareil fonctionne sur batterie.",
   "settings_appearance_reduceMotionOnBattery_label": "Réduire les animations sur batterie",
   "settings_appearance_translucentWindow_description": "Laisse le bureau apparaître à travers l’arrière-plan de l’application.",
@@ -7653,5 +7656,7 @@
   "workspace_validation_promptTooLong_suggestion": "Gardez votre prompt initial sous 100 000 caractères",
   "workspace_validation_repoPathRequired_error": "Le chemin du dépôt est requis",
   "workspace_validation_repoPathRequired_suggestion": "Sélectionnez un dossier local ou saisissez une URL GitHub",
-  "workspace_validation_willCreateRepo_warning": "Ce répertoire sera créé et un nouveau dépôt git sera initialisé."
+  "workspace_validation_willCreateRepo_warning": "Ce répertoire sera créé et un nouveau dépôt git sera initialisé.",
+  "chat_turnActivity_working_label": "En cours",
+  "chat_turnActivity_worked_label": "Travail effectué"
 }

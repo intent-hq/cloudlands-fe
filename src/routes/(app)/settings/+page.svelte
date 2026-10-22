@@ -725,8 +725,8 @@
                     id="collapse-tool-runs-switch"
                     size="sm"
                     class="mb-auto"
-                    checked={$collapseToolRuns}
-                    onCheckedChange={(enabled) => appStore.dispatch(setCollapseToolRuns(enabled))}
+                    checked={!$collapseToolRuns}
+                    onCheckedChange={(enabled) => appStore.dispatch(setCollapseToolRuns(!enabled))}
                     ariaLabel={m.settings_appearance_collapseToolRuns_label()}
                   />
                 </SettingsFieldRow>

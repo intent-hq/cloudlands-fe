@@ -6,11 +6,13 @@
  * preparation drops or merges, and check that each search match's block path
  * addresses a rendered element that holds the matched text.
  */
-import { cleanup } from '@testing-library/svelte';
+import { cleanup, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { render } from './operational-renderer-test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentMessage, ContentBlock } from '$shared/types';
 import { findChatSearchMatches } from '../chat-search';
+import { requestSearchDisclosure } from '../chat-search-disclosure';
 import { warmImport } from '../../../../test/warm-import';
 
 vi.mock('svelte-fa', async () => ({
@@ -124,12 +126,26 @@ describe('chat search and renderer block path parity', () => {
       });
 
       expect(matches).toHaveLength(5);
-      const located = matches.map((match) => {
+      const located: Array<string | null> = [];
+      for (const match of matches) {
+        for (const disclosureId of match.disclosurePath) {
+          const disclosure = view.container.querySelector(
+            `[data-chat-search-disclosure-id="${disclosureId}"]`,
+          );
+          expect(disclosure).not.toBeNull();
+          requestSearchDisclosure(disclosure!, true);
+          await tick();
+        }
+        await waitFor(() => {
+          expect(
+            view.container.querySelector(`[data-chat-search-block-path="${match.blockPath}"]`),
+          ).not.toBeNull();
+        });
         const element = view.container.querySelector(
           `[data-chat-search-block-path="${match.blockPath}"]`,
         );
-        return element?.textContent?.match(/(\w+) needle/)?.[1] ?? null;
-      });
+        located.push(element?.textContent?.match(/(\w+) needle/)?.[1] ?? null);
+      }
       expect(located).toEqual(['alpha', 'bravo', 'charlie', 'delta', 'echo']);
     },
   );

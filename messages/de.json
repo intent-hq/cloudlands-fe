@@ -573,8 +573,11 @@
   "chat_effortPicker_trigger_ariaLabel": "Aufwand: {level}",
   "chat_effortPicker_unavailable_label": "{level} (nicht verfügbar)",
   "chat_effortPicker_updateFailed_error": "Aufwand konnte nicht aktualisiert werden.",
+  "chat_eventSubscriptions_eventsHeading_label": "Ereignisse",
   "chat_eventSubscriptions_heading_many": "{count} Ereignisse abonniert",
   "chat_eventSubscriptions_heading_one": "{count} Ereignis abonniert",
+  "chat_eventSubscriptions_needsAttention_label": "Aufmerksamkeit erforderlich",
+  "chat_eventSubscriptions_waitingHeading_label": "Warten ({count})",
   "chat_eventWake_category_buildActivity": "Build-Aktivität",
   "chat_eventWake_category_commentUpdates": "Kommentar-Updates",
   "chat_eventWake_category_fileChanges": "Dateiänderungen",
@@ -4638,8 +4641,8 @@
   "settings_aiBehavior_usageHint": "Wählen Sie diesen Spezialisten beim Starten eines Chats aus, um sein Modell und seinen System-Prompt zu verwenden. Beides können Sie unten anpassen.",
   "settings_appearance_chatAurora_description": "Animiertes Leuchten hinter dem Eingabefeld, während ein Agent antwortet.",
   "settings_appearance_chatAurora_label": "Chat-Aurora",
-  "settings_appearance_collapseToolRuns_description": "Fasst aufeinanderfolgende Toolaufrufe und Denkschritte im Chat in einer aufklappbaren Zeile zusammen.",
-  "settings_appearance_collapseToolRuns_label": "Tool-Aktivität zusammenfassen",
+  "settings_appearance_collapseToolRuns_description": "Alle Toolaufrufe, Denkschritte und Zwischennachrichten direkt im Chat anzeigen.",
+  "settings_appearance_collapseToolRuns_label": "Vollständigen Verlauf anzeigen",
   "settings_appearance_reduceMotionOnBattery_description": "Pausiert Hintergrundanimationen, während das Gerät im Akkubetrieb läuft.",
   "settings_appearance_reduceMotionOnBattery_label": "Bewegung im Akkubetrieb reduzieren",
   "settings_appearance_translucentWindow_description": "Lässt den Desktop durch den App-Hintergrund durchscheinen.",
@@ -7653,5 +7656,7 @@
   "workspace_validation_promptTooLong_suggestion": "Halten Sie Ihren anfänglichen Prompt unter 100.000 Zeichen",
   "workspace_validation_repoPathRequired_error": "Repository-Pfad ist erforderlich",
   "workspace_validation_repoPathRequired_suggestion": "Wählen Sie einen lokalen Ordner oder geben Sie eine GitHub-URL ein",
-  "workspace_validation_willCreateRepo_warning": "Dieses Verzeichnis wird erstellt und ein neues Git-Repository wird initialisiert."
+  "workspace_validation_willCreateRepo_warning": "Dieses Verzeichnis wird erstellt und ein neues Git-Repository wird initialisiert.",
+  "chat_turnActivity_working_label": "In Arbeit",
+  "chat_turnActivity_worked_label": "Gearbeitet"
 }

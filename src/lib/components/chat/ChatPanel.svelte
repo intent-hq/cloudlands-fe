@@ -324,7 +324,13 @@
   } from './chat-message-navigation';
   import { parseSuggestedPromptsFromContentBlocks } from '$lib/utils/messageParser';
   import { isBatchedDeliverySeam } from '$lib/utils/queue-info';
-  import { isEventWakeMessage } from './event-wake-summary';
+  import {
+    isEventWakeMessage,
+    isAutomaticMessage,
+    isAutomaticQueuedMessage,
+    hasAutomaticMessageFailure,
+  } from './event-wake-summary';
+  import AutomaticEventDetail from './AutomaticEventDetail.svelte';
   import {
     eventCardAssistantMarginClass,
     isAttentionQuestionAnswerSeam,
@@ -1253,6 +1259,27 @@
       ? $queuedMessages$.filter(isUserQueuedMessage)
       : omitDrainedQueuedMessages($queuedMessages$.filter(isUserQueuedMessage), $agentMessages$),
   );
+  const automaticHistory = $derived($agentMessages$.filter(isAutomaticMessage));
+  const pendingAutomaticMessages = $derived(
+    omitDrainedQueuedMessages(
+      $queuedMessages$.filter(isAutomaticQueuedMessage),
+      $agentMessages$,
+    ).map((message): AgentMessage => ({
+      id: `pending-event:${message.id}`,
+      role: 'user',
+      timestamp: message.queuedAt,
+      metadata: message.messageMetadata,
+      contentBlocks: [{ type: 'text', text: message.content }],
+    })),
+  );
+  const automaticEventsNeedAttention = $derived(
+    pendingAutomaticMessages.some(hasAutomaticMessageFailure) ||
+      automaticHistory.some(
+        (message) =>
+          getMessageIndex(message.id) > transcriptStructure.lastAssistantMessageIndex &&
+          hasAutomaticMessageFailure(message),
+      ),
+  );
 
   const visibleQueueRows = $derived(
     $submissionDisplay$.queue.filter(
@@ -1409,6 +1436,7 @@
   const SEARCH_NEIGHBOR_COUNT = 1;
   let searchInputRef: HTMLInputElement | null = $state(null);
   let panelElement: HTMLElement | null = $state(null);
+  let automaticEventReveal = $state<{ agentId: string; key: string }>();
   let currentSearchIndex = $state(0);
   let searchOpenedDisclosures: Array<{ messageId: string; disclosureId: string; key?: string }> =
     [];
@@ -1507,6 +1535,26 @@
       chatSearchOptions,
     );
   });
+  const hasAutomaticSearchMatch = $derived(
+    showSearch &&
+      !!debouncedSearchQuery &&
+      isFooterAutomaticMessage(allSearchMatches[currentSearchIndex]?.messageId),
+  );
+
+  function isFooterAutomaticMessage(messageId: string | undefined): boolean {
+    return (
+      $collapseToolRuns$ &&
+      !!messageId &&
+      automaticHistory.some((message) => message.id === messageId)
+    );
+  }
+
+  function footerEventScrollRoot(): HTMLElement | null {
+    return (
+      composerElement?.querySelector<HTMLElement>('[data-testid="event-subscriptions-body"]') ??
+      null
+    );
+  }
 
   // Derive the match count from allSearchMatches
   const searchMatchCount = $derived(allSearchMatches.length);
@@ -1604,7 +1652,7 @@
   }
 
   async function restoreSearchDisclosures(
-    container: HTMLDivElement | undefined,
+    container: HTMLElement | undefined,
     keepMessageId: string | undefined,
     keep: ReadonlySet<string>,
     current: () => boolean,
@@ -1655,7 +1703,7 @@
 
   async function revealSearchMatch(
     match: ChatSearchMatch | undefined,
-    container: HTMLDivElement | undefined,
+    container: HTMLElement | undefined,
     current = () => isActive && !isComponentDestroyed,
     query?: string,
   ) {
@@ -1711,7 +1759,7 @@
     const index = untrack(() => currentSearchIndex);
     const isShowing = untrack(() => showSearch);
     const matches = untrack(() => allSearchMatches);
-    const container = untrack(() => scrollContainer);
+    const container = untrack(() => panelElement ?? undefined);
     // Clearing highlights restores search-owned disclosures without taking the
     // viewport from an unrelated navigation or disabling follow-bottom.
     const getContainer =
@@ -1736,7 +1784,14 @@
       matches,
       isShowing,
       container,
-      getContainer ? () => (current() ? getContainer() : null) : undefined,
+      getContainer
+        ? () =>
+            current()
+              ? isFooterAutomaticMessage(matches[index]?.messageId)
+                ? footerEventScrollRoot()
+                : getContainer()
+              : null
+        : undefined,
     );
   }
 
@@ -1748,7 +1803,7 @@
     currentIndex: number,
     matches: ChatSearchMatch[],
     isShowing: boolean,
-    container: HTMLDivElement | undefined,
+    container: HTMLElement | undefined,
     getContainer?: () => HTMLElement | null,
   ) {
     // Clear existing highlights
@@ -1873,8 +1928,10 @@
 
       // Scroll to the current match
       const rect = currentRange.getBoundingClientRect();
-      const containerRect = container.getBoundingClientRect();
-      const elementOffsetTop = rect.top - containerRect.top + container.scrollTop;
+      const scrollRoot = getContainer();
+      if (!scrollRoot) return;
+      const containerRect = scrollRoot.getBoundingClientRect();
+      const elementOffsetTop = rect.top - containerRect.top + scrollRoot.scrollTop;
       const targetScrollTop = elementOffsetTop - containerRect.height / 2 + rect.height / 2;
 
       smoothScrollToPosition(Math.max(0, targetScrollTop), undefined, getContainer);
@@ -2122,6 +2179,16 @@
    */
   function isAutomatedMessage(message: AgentMessage): boolean {
     return isAutomatedChatMessage(message);
+  }
+  function completedTurnDuration(
+    message: AgentMessage,
+    input?: AgentMessage | null,
+  ): number | undefined {
+    if (typeof message.metadata?.duration_ms === 'number') return message.metadata.duration_ms;
+    if (!input) return undefined;
+    const start = new Date(input.timestamp).getTime();
+    const end = new Date(message.timestamp).getTime();
+    return Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : undefined;
   }
 
   // Initialize input history from existing chat messages
@@ -5055,10 +5122,12 @@
       // Force-render only the target's turn through LazyTurn; individual rows
       // still enter through the panel-wide admission budget.
       deepOpenTurnKey = messageIdToTurnKey.get(detail.messageId) ?? detail.messageId;
+      const isFooterEvent = isFooterAutomaticMessage(detail.messageId);
+      if (isFooterEvent) automaticEventReveal = { agentId, key: detail.requestId };
       shouldFollowBottom = false;
       await tick();
       if (!current() || !(await waitForActiveFrame()) || !current()) return;
-      const targetElement = scrollContainer?.querySelector<HTMLElement>(
+      const targetElement = panelElement?.querySelector<HTMLElement>(
         `[data-message-id="${CSS.escape(detail.messageId)}"]`,
       );
       if (!targetElement) return;
@@ -5074,11 +5143,11 @@
             chatSearchOptions,
           )[0]
         : undefined;
-      if (match) await revealSearchMatch(match, scrollContainer, current, detail.query);
+      if (match) await revealSearchMatch(match, panelElement ?? undefined, current, detail.query);
       if (!current()) return;
       if (!match?.blockPath)
         smoothScrollTo(targetElement, 'center', undefined, () =>
-          current() ? getContainer() : null,
+          current() ? (isFooterEvent ? footerEventScrollRoot() : getContainer()) : null,
         );
       scheduleDeepOpenRelease();
       targetElement.classList.add('message-highlight-flash');
@@ -6340,6 +6409,22 @@
   });
 </script>
 
+{#snippet pendingAutomaticContent()}
+  <div class="min-w-0 px-2 py-1">
+    {#each pendingAutomaticMessages as message (message.id)}
+      <AutomaticEventDetail {message} {workspace} />
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet automaticHistoryContent()}
+  <div class="min-w-0 px-2 py-1">
+    {#each automaticHistory as message (message.id)}
+      <AutomaticEventDetail {message} {workspace} />
+    {/each}
+  </div>
+{/snippet}
+
 <svelte:window
   onkeydown={(e) => {
     if (!isActive) return;
@@ -6718,6 +6803,9 @@
                         {workspace}
                         ownPrincipalId={$presenceOwnPrincipalId$}
                         isStreaming={isCurrentlyStreaming}
+                        activityStartedAt={isCurrentlyStreaming
+                          ? ($chatStreamingStartTime$ ?? undefined)
+                          : undefined}
                         isLastConversationMessage={isLastMessage}
                         backendSessionId={auggieSessionId}
                       />
@@ -7090,7 +7178,9 @@
                     nextTurn?.userMessage ?? undefined,
                   )}
                   {@const nextTurnHasUserMessage = Boolean(
-                    nextTurn?.userMessage && !nextTurnIsEventNotification,
+                    nextTurn?.userMessage &&
+                    !nextTurnIsEventNotification &&
+                    (!$collapseToolRuns$ || !isAutomaticMessage(nextTurn.userMessage)),
                   )}
                   {@const currentIsChatCard = isChatCardMessage(turn.userMessage)}
                   {@const nextIsChatCard = isChatCardMessage(nextTurn?.userMessage)}
@@ -7173,16 +7263,23 @@
                     turnLastRenderedMessageId,
                     !isLastTurnInConversation,
                   )}
-                  <div class="conversation-turn" data-conversation-turn>
+                  <div
+                    class="conversation-turn"
+                    class:hidden={$collapseToolRuns$ &&
+                      isAutomaticMessage(turn.userMessage) &&
+                      !hasTurnBody}
+                    data-conversation-turn
+                  >
                     <!-- Event wakeup banner - shown when agent is woken by a subscription -->
                     <!-- Also detect [WORKSPACE EVENTS] messages as a fallback in case metadata is missing -->
-                    {#if turn.userMessage && isEventNotification}
+                    {#if turn.userMessage && isEventNotification && !$collapseToolRuns$}
                       {@const message = turn.userMessage}
                       {@const globalIndex = getMessageIndex(message.id)}
                       {@const messageText = extractAllContent(message)}
                       <!-- Source wake-up row remains owned by this transcript turn. -->
                       <div
                         data-message-id={message.id}
+                        data-conversation-role="event"
                         data-pinnable-user-prompt
                         data-pinned-prompt-id={message.id}
                         data-message-index={globalIndex}
@@ -7216,7 +7313,7 @@
                     {/if}
                     <!-- User message source row; the independent overlay never moves this node. -->
                     <!-- Also skip messages starting with [WORKSPACE EVENTS] as a fallback in case metadata is missing -->
-                    {#if turn.userMessage && !isEventNotification}
+                    {#if turn.userMessage && !isEventNotification && (!$collapseToolRuns$ || !isAutomaticMessage(turn.userMessage))}
                       {@const message = turn.userMessage}
                       {@const globalIndex = getMessageIndex(message.id)}
                       <!-- Outer div stays always mounted: it carries the nav/
@@ -7227,7 +7324,7 @@
                            goes through LazyTurn. -->
                       <div
                         data-message-id={message.id}
-                        data-message-role="user"
+                        data-message-role={isAutomaticMessage(message) ? 'event' : 'user'}
                         data-pinned-prompt-id={message.id}
                         data-send-app-message-id={message.appMessageId}
                         data-message-index={globalIndex}
@@ -7258,11 +7355,12 @@
                           {#snippet children()}
                             <ChatMessage
                               {agentId}
+                              expandAutomatic={!$collapseToolRuns$}
                               messageId={message.id}
                               ownsMessageIdentity={false}
                               {workspace}
                               ownPrincipalId={$presenceOwnPrincipalId$}
-                              onEditSubmit={isRetiredSession
+                              onEditSubmit={isRetiredSession || isAutomaticMessage(message)
                                 ? undefined
                                 : (newText, model, blocks) =>
                                     handleEditMessage(message.id, newText, model, blocks)}
@@ -7402,6 +7500,12 @@
                                   {workspace}
                                   ownPrincipalId={$presenceOwnPrincipalId$}
                                   isStreaming={isCurrentlyStreaming}
+                                  activityStartedAt={isCurrentlyStreaming
+                                    ? ($chatStreamingStartTime$ ?? undefined)
+                                    : undefined}
+                                  activityDurationMs={!isCurrentlyStreaming
+                                    ? completedTurnDuration(message, turn.userMessage)
+                                    : undefined}
                                   isLastConversationMessage={isLastMessage}
                                   onEditSubmit={isRetiredSession || message.role !== 'assistant'
                                     ? undefined
@@ -7488,7 +7592,7 @@
                        Must stay the negation of dividerDefersToTurnBoundary's
                        hasFollowingTurn input so a deferred divider always follows
                        a spacer. -->
-                  {#if !isLastTurnInConversation}
+                  {#if !isLastTurnInConversation && !($collapseToolRuns$ && isAutomaticMessage(turn.userMessage) && !hasTurnBody)}
                     <ConversationTurnGap
                       currentIsEventNotification={isEventNotification}
                       currentHasAssistantMessages={turn.assistantMessages.length > 0}
@@ -7728,13 +7832,15 @@
              preventing stale utility UI from leaking across switches.
              Hidden until transcript hydration settles; the workspace-task
              task progress is routed to the panel header instead. -->
-          {#if workspace?.id && showTranscriptUtilityCard}
+          {#if workspace?.id && showTranscriptUtilityCard && !$collapseToolRuns$}
             {#key `${workspace.id}::${agentId}`}
               <EventSubscriptionsCard
                 workspaceId={workspace.id}
                 {agentId}
                 {isActive}
                 compact={isCompactMode}
+                pendingCount={pendingAutomaticMessages.length}
+                pendingContent={pendingAutomaticContent}
                 bind:visible={hasVisibleTranscriptUtility}
               />
             {/key}
@@ -7798,6 +7904,29 @@
           data-testid="chat-composer-controls-inner"
           onfocusout={flushPendingDraftWrite}
         >
+          {#if workspace?.id && showTranscriptUtilityCard && $collapseToolRuns$}
+            {#key `${workspace.id}::${agentId}`}
+              <div class="px-2 pb-2">
+                <EventSubscriptionsCard
+                  workspaceId={workspace.id}
+                  {agentId}
+                  {isActive}
+                  condensed
+                  suppressTopGap
+                  pendingCount={pendingAutomaticMessages.length}
+                  historyCount={automaticHistory.length}
+                  attention={automaticEventsNeedAttention}
+                  forceExpanded={hasAutomaticSearchMatch}
+                  revealKey={automaticEventReveal?.agentId === agentId
+                    ? automaticEventReveal.key
+                    : undefined}
+                  pendingContent={pendingAutomaticContent}
+                  historyContent={automaticHistoryContent}
+                  bind:visible={hasVisibleTranscriptUtility}
+                />
+              </div>
+            {/key}
+          {/if}
           {#if isRetiredSession}
             <div
               class="flex w-full items-center justify-between gap-3 px-4 py-3 text-sm text-muted-foreground sm:px-6"

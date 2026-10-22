@@ -8,7 +8,18 @@
   import { setSubscriptionSnapshot } from '$store/renderer/slices/agent-subscription-ui/agent-subscription-ui-slice';
   import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
   import { faComment } from '@fortawesome/free-solid-svg-icons';
-  import type { AgentMessage, AgentSession, ContentBlock, PendingProposalRef } from '$shared/types';
+  import type {
+    AgentMessage,
+    AgentSession,
+    ContentBlock,
+    PendingProposalRef,
+    QueuedMessage,
+  } from '$shared/types';
+  import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import {
+    selectTranscriptHydration,
+    selectTranscriptSnapshotMeta,
+  } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { AgentStatus } from '$shared/types/agent.types';
   import AgentTabType from '$features/layout/tab-types/AgentTabType.svelte';
   import InitialAgentChatTabType from './InitialAgentChatTabType.svelte';
@@ -35,7 +46,9 @@
     chatErrorCleared,
     chatModelUnavailableCleared,
     chatSendFailed,
+    chatTranscriptSnapshotApplied,
     streamCompleted,
+    transcriptHydrationSettled,
   } from '$store/renderer/slices/chat-state/chat-state-slice';
 
   let {
@@ -61,6 +74,9 @@
     chiefWorkspace = false,
     failureRecovery,
     initializeStore = true,
+    fullTranscript = true,
+    queueMessages,
+    transcriptReady = false,
   }: {
     theme?: 'light' | 'dark';
     zoom?: number;
@@ -83,6 +99,9 @@
     pendingProposals?: PendingProposalRef[];
     chiefWorkspace?: boolean;
     initializeStore?: boolean;
+    fullTranscript?: boolean;
+    queueMessages?: QueuedMessage[];
+    transcriptReady?: boolean;
     failureRecovery?: {
       state: 'failed' | 'queued' | 'attempting' | 'recovered' | 'retired';
       error: string;
@@ -115,6 +134,17 @@
       })
     : () => {};
   const stopFixtureSagas = ownsStore ? [] : startChatFixtureSagas(store);
+  const transcriptHydration$ = selectTranscriptHydration(agentId);
+  const transcriptSnapshot$ = selectTranscriptSnapshotMeta(agentId);
+  store.dispatch(setCollapseToolRuns(!untrack(() => fullTranscript)));
+  $effect(() => {
+    const raw = fullTranscript;
+    untrack(() => store.dispatch(setCollapseToolRuns(!raw)));
+  });
+  $effect(() => {
+    const queue = queueMessages;
+    if (queue) untrack(() => store.dispatch(replaceAgentQueue(agentId, queue, workspaceId)));
+  });
 
   const operationalContent = (prefix: string, includeStreamingThinking = false) =>
     [
@@ -657,6 +687,31 @@
     } as never),
   );
   store.dispatch(bulkUpsertSessions([session], { preserveExplicitRuntimeFlags: false }));
+  if (untrack(() => transcriptReady)) {
+    store.dispatch(
+      updateSession(agentId, {
+        isStreaming: false,
+        isProcessing: false,
+        isResponding: false,
+        turnInFlight: false,
+        status: AgentStatus.Idle,
+      }),
+    );
+  }
+  $effect(() => {
+    if (!transcriptReady || ($transcriptHydration$ === 'settled' && $transcriptSnapshot$)) return;
+    untrack(() => {
+      store.dispatch(
+        chatTranscriptSnapshotApplied(agentId, {
+          truncated: false,
+          totalMessages: messages.length,
+          nextToken: null,
+          resumed: false,
+        }),
+      );
+      store.dispatch(transcriptHydrationSettled(agentId));
+    });
+  });
   const alternate = untrack(() => alternateMessages);
   if (alternate)
     store.dispatch(
@@ -857,7 +912,13 @@
   });
 </script>
 
-<section class:dark={theme === 'dark'} style:zoom data-testid="chat-panel-operational-host">
+<section
+  class:dark={theme === 'dark'}
+  style:zoom
+  data-testid="chat-panel-operational-host"
+  data-fixture-ready={transcriptReady}
+  data-fixture-hydration={$transcriptHydration$}
+>
   {#if watchedFixture}
     <div data-testid="scale-agent-subscriptions" style:width="{width}px">
       <AgentSubscriptions {workspaceId} {agentId} />

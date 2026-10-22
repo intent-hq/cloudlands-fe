@@ -29,6 +29,7 @@
     allowFileMedia?: boolean;
     class?: string;
     adjacentOperationalRow?: boolean;
+    forceExpanded?: boolean;
   }
 
   let {
@@ -42,11 +43,12 @@
     allowFileMedia = true,
     class: className = '',
     adjacentOperationalRow = false,
+    forceExpanded = false,
   }: Props = $props();
 
   // Auto-expand while streaming, collapse when done
   // svelte-ignore state_referenced_locally -- retained state seeds this disposable row.
-  let isExpanded = $state(saved?.expanded ?? false);
+  let isExpanded = $state(forceExpanded || (saved?.expanded ?? false));
 
   // Track if user has manually toggled
   // svelte-ignore state_referenced_locally -- retained state seeds this disposable row.
@@ -56,6 +58,10 @@
   let searchOwnsExpansion = $state(saved?.searchOwnsExpansion ?? false);
 
   $effect(() => {
+    if (forceExpanded) {
+      isExpanded = true;
+      return;
+    }
     if (!userToggled && !searchOwnsExpansion) {
       isExpanded = autoExpandWhileStreaming && isStreaming;
     }

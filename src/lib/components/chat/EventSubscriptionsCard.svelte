@@ -33,7 +33,7 @@
   import { m } from '$shared/paraglide/messages.js';
   import { formatInteger } from '$lib/i18n/format';
   import Fa from 'svelte-fa';
-  import { faBell, faChevronDown } from '@fortawesome/free-solid-svg-icons';
+  import { faBell, faChevronDown, faTriangleExclamation } from '@fortawesome/free-solid-svg-icons';
   import AgentAvatarStack, {
     type AgentAvatarStackItem,
   } from '$features/agent/components/agent-avatar/AgentAvatarStack.svelte';
@@ -54,9 +54,14 @@
     getEventSubscriptionsExpanded,
     setEventSubscriptionsExpanded,
   } from './agent-subscriptions-view-state';
-  import { safeSubscriptionSlide } from './subscription-disclosure';
-  import { selectBackgroundHooks } from '$store/renderer/slices/background-hooks/background-hooks-selectors';
-  import { selectAgentReviewMonitors } from '$store/renderer/slices/pr-monitor/pr-monitor-selectors';
+  import {
+    selectBackgroundHooks,
+    selectBackgroundHooksSnapshotStatus,
+  } from '$store/renderer/slices/background-hooks/background-hooks-selectors';
+  import {
+    selectAgentReviewMonitors,
+    selectPrMonitorsSnapshotStatus,
+  } from '$store/renderer/slices/pr-monitor/pr-monitor-selectors';
   import { selectAgentSubscriptionLane } from '$store/renderer/slices/agent-subscription-ui/agent-subscription-ui-selectors';
   import { selectAgentSessionsById } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import { getAvatarStateForSession } from '$features/agent/components/agent-avatar/avatar-state';
@@ -71,6 +76,15 @@
     /** Whether the owning chat is active, independent of disclosure state. */
     isActive?: boolean;
     visible?: boolean;
+    /** One waiting disclosure for live watches and queued automatic inputs. */
+    condensed?: boolean;
+    pendingCount?: number;
+    pendingContent?: Snippet;
+    historyCount?: number;
+    historyContent?: Snippet;
+    attention?: boolean;
+    forceExpanded?: boolean;
+    revealKey?: string;
     /** Static, daemon-free content used by catalog and visual-test previews. */
     isolatedPreview?: {
       count: number;
@@ -93,6 +107,14 @@
     suppressTopGap = false,
     isActive = true,
     visible = $bindable(false),
+    condensed = false,
+    pendingCount = 0,
+    pendingContent,
+    historyCount = 0,
+    historyContent,
+    attention = false,
+    forceExpanded = false,
+    revealKey,
     isolatedPreview,
     previewContent,
   }: Props = $props();
@@ -101,10 +123,11 @@
   let hookCount = $state(0);
   let prCount = $state(0);
   let previewParticipantAvatarItems = $state<AgentAvatarStackItem[]>([]);
-  let isCollapsed = $state(false);
-  let desiredCollapsed = $state(false);
+  let isCollapsed = $state(true);
+  let desiredCollapsed = $state(true);
   let bodyIsClosing = $state(false);
   let disclosureKey = $state('');
+  let lastRevealKey = $state('');
   let bodyElement: HTMLElement | undefined = $state();
   const componentId = $props.id();
   const bodyId = `event-subscriptions-body-${componentId}`;
@@ -144,6 +167,10 @@
     agentIdStore.set(agentId);
   });
   const hooks$ = selectBackgroundHooks(workspaceIdStore);
+  const hooksStatus$ = selectBackgroundHooksSnapshotStatus(workspaceIdStore);
+  const prsStatus$ = selectPrMonitorsSnapshotStatus(workspaceIdStore);
+  const hooksFailed = $derived(!isolatedPreview && isActive && $hooksStatus$ === 'failed');
+  const prsFailed = $derived(!isolatedPreview && isActive && $prsStatus$ === 'failed');
   const scriptMonitors$ = selectAgentScriptMonitors(workspaceIdStore, agentIdStore);
   const scriptCount = $derived($scriptMonitors$.filter((row) => row.state === 'active').length);
   const scriptPage$ = selectScriptMonitors(workspaceIdStore);
@@ -156,6 +183,9 @@
   const workersIncomplete$ = selectAgentWorkersIncomplete(workspaceIdStore, agentIdStore);
   const workerCount = $derived($workerRows$.length);
   const workersFailed = $derived(!isolatedPreview && isActive && $workerEntry$.status === 'failed');
+  const needsAttention = $derived(
+    attention || scriptsFailed || workersFailed || hooksFailed || prsFailed,
+  );
   // A truncated view with no rows left still needs its "may not be listed" note.
   const workersTruncated = $derived(
     !isolatedPreview && isActive && $workerEntry$.snapshot?.truncated === true,
@@ -177,8 +207,8 @@
     ).length,
   );
   const storedPrCount = $derived($monitors$.filter((monitor) => monitor.state === 'active').length);
-  const hasHooks = $derived(storedHookCount > 0 || (!isCollapsed && hooksVisible));
-  const hasPrs = $derived(storedPrCount > 0 || (!isCollapsed && prsVisible));
+  const hasHooks = $derived(storedHookCount > 0 || ((condensed || !isCollapsed) && hooksVisible));
+  const hasPrs = $derived(storedPrCount > 0 || ((condensed || !isCollapsed) && prsVisible));
   const effectiveHookCount = $derived(
     storedHookCount > 0 ? storedHookCount : isCollapsed ? 0 : hookCount,
   );
@@ -199,7 +229,9 @@
       ? isolatedPreview.count > 0
       : $agentSubscriptionLane$.visible || hasHooks || hasPrs || hasScripts || hasWorkers,
   );
-  const hasSubscriptions = $derived(hasEventSubscriptions);
+  const hasSubscriptions = $derived(
+    hasEventSubscriptions || pendingCount > 0 || historyCount > 0 || needsAttention,
+  );
   const totalCount = $derived(
     isolatedPreview
       ? isolatedPreview.count
@@ -216,18 +248,19 @@
           .length,
   );
   const isSingleEvent = $derived(
-    hasEventSubscriptions && visibleSectionCount === 1 && totalCount === 1,
+    !condensed && hasEventSubscriptions && visibleSectionCount === 1 && totalCount === 1,
   );
 
   // Agent-only cards show "Waiting for N agents"; mixed/non-agent cards show "Subscribed to N events"
   const isAgentOnly = $derived(
-    isolatedPreview?.mode === 'agents' ||
-      (!isolatedPreview &&
-        $agentSubscriptionLane$.visible &&
-        !hasHooks &&
-        !hasPrs &&
-        !hasScripts &&
-        !hasWorkers),
+    !condensed &&
+      (isolatedPreview?.mode === 'agents' ||
+        (!isolatedPreview &&
+          $agentSubscriptionLane$.visible &&
+          !hasHooks &&
+          !hasPrs &&
+          !hasScripts &&
+          !hasWorkers)),
   );
   const agentOnlyCount = $derived(
     isolatedPreview?.mode === 'agents'
@@ -237,8 +270,19 @@
   const collapsedStackItems = $derived(
     isolatedPreview ? previewParticipantAvatarItems : storedParticipantAvatarItems,
   );
+  const bodyExpanded = $derived(forceExpanded || isSingleEvent || isAgentOnly || !isCollapsed);
+  const waitingCount = $derived(totalCount + pendingCount);
 
   const heading = $derived.by(() => {
+    if (condensed) {
+      if (!hasEventSubscriptions && pendingCount === 0)
+        return m.chat_eventSubscriptions_eventsHeading_label();
+      return waitingCount > 0
+        ? m.chat_eventSubscriptions_waitingHeading_label({
+            count: formatInteger(waitingCount) + countSuffix,
+          })
+        : m.agentOverview_hierarchyGraph_statusWaiting_label();
+    }
     if (isolatedPreview && !isAgentOnly) {
       // Preview mode: use generic subscribed language
       return totalCount === 0
@@ -276,17 +320,26 @@
   });
 
   $effect(() => {
-    const nextKey = `${workspaceId}:${agentId}:${isolatedPreview?.count ?? 'live'}`;
+    const nextKey = `${workspaceId}:${agentId}:${condensed}:${isolatedPreview?.count ?? 'live'}`;
     if (nextKey === disclosureKey) return;
     disclosureKey = nextKey;
     isCollapsed = isolatedPreview
-      ? !(isolatedPreview.initiallyExpanded ?? true)
-      : !getEventSubscriptionsExpanded(workspaceId, agentId);
+      ? !(isolatedPreview.initiallyExpanded ?? !condensed)
+      : !getEventSubscriptionsExpanded(workspaceId, agentId, !condensed);
     desiredCollapsed = isCollapsed;
     bodyIsClosing = false;
   });
 
+  $effect(() => {
+    if (!revealKey || revealKey === lastRevealKey) return;
+    lastRevealKey = revealKey;
+    isCollapsed = false;
+    desiredCollapsed = false;
+    bodyIsClosing = false;
+  });
+
   async function toggleCollapsed(event?: MouseEvent) {
+    if (forceExpanded) return;
     const nextCollapsed = !desiredCollapsed;
     desiredCollapsed = nextCollapsed;
     if (nextCollapsed && bodyElement?.contains(document.activeElement)) {
@@ -316,8 +369,9 @@
     data-conversation-layer="event-subscriptions"
     data-testid="event-subscriptions-card"
     aria-label={heading}
+    data-attention={needsAttention}
   >
-    {#if !isAgentOnly && hasEventSubscriptions && !isSingleEvent}
+    {#if condensed || (!isAgentOnly && hasEventSubscriptions && !isSingleEvent)}
       <h2 data-testid="event-subscriptions-outer-header">
         <Button
           variant="plain"
@@ -325,7 +379,7 @@
           class="shrink whitespace-normal rounded-none border-0 text-left {SUBSCRIPTION_DISCLOSURE_ROW_CLASS} {SUBSCRIPTION_ICON_BUTTON_CLASS} focus-visible:ring-2 focus-visible:ring-inset"
           data-testid="event-subscriptions-summary"
           data-subscription-row="grouped-summary"
-          aria-expanded={!desiredCollapsed}
+          aria-expanded={forceExpanded || !desiredCollapsed}
           aria-controls={bodyId}
           onclick={toggleCollapsed}
         >
@@ -336,19 +390,26 @@
               aria-hidden="true"
             >
               <Fa
-                icon={faBell}
+                icon={needsAttention ? faTriangleExclamation : faBell}
                 size={16}
-                class="{CHAT_OPERATIONAL_ICON_CLASS} {SUBSCRIPTION_ICON_CLASS}"
+                class="{CHAT_OPERATIONAL_ICON_CLASS} {needsAttention
+                  ? 'text-danger!'
+                  : SUBSCRIPTION_ICON_CLASS}"
               />
             </span>
             <span
-              class="min-w-0 truncate whitespace-nowrap text-muted-foreground"
+              class="min-w-0 truncate whitespace-nowrap {needsAttention
+                ? 'text-danger!'
+                : 'text-muted-foreground'}"
               data-testid="event-subscriptions-summary-title"
             >
               {heading}
+              {#if needsAttention}<span class="sr-only">
+                  — {m.chat_eventSubscriptions_needsAttention_label()}</span
+                >{/if}
             </span>
           </span>
-          {#if isCollapsed && collapsedStackItems.length > 0}
+          {#if !bodyExpanded && collapsedStackItems.length > 0}
             <AgentAvatarStack items={collapsedStackItems} maxVisible={8} adaptive />
           {:else}
             <span class="min-w-0 flex-1" aria-hidden="true"></span>
@@ -360,7 +421,8 @@
             <Fa
               icon={faChevronDown}
               size={16}
-              class="{SUBSCRIPTION_CHEVRON_SIZE_CLASS} {SUBSCRIPTION_CHEVRON_CLASS} {desiredCollapsed
+              class="{SUBSCRIPTION_CHEVRON_SIZE_CLASS} {SUBSCRIPTION_CHEVRON_CLASS} {!forceExpanded &&
+              desiredCollapsed
                 ? 'rotate-90'
                 : ''}"
             />
@@ -368,16 +430,30 @@
         </Button>
       </h2>
     {/if}
-    {#if isSingleEvent || isAgentOnly || !isCollapsed}
+    {#if condensed || bodyExpanded}
       <div
         bind:this={bodyElement}
         id={bodyId}
         data-testid="event-subscriptions-body"
         data-subscription-motion="height-opacity-y"
-        inert={!isSingleEvent && !isAgentOnly && bodyIsClosing}
-        aria-hidden={!isSingleEvent && !isAgentOnly && bodyIsClosing}
-        transition:safeSubscriptionSlide
+        class={condensed ? 'max-h-[40vh] min-w-0 overflow-y-auto' : undefined}
+        hidden={!bodyExpanded}
+        inert={!forceExpanded && !isSingleEvent && !isAgentOnly && (bodyIsClosing || isCollapsed)}
+        aria-hidden={!forceExpanded &&
+          !isSingleEvent &&
+          !isAgentOnly &&
+          (bodyIsClosing || isCollapsed)}
       >
+        {#if pendingCount > 0}
+          <div class="min-w-0 max-w-full" data-testid="event-subscriptions-pending">
+            {@render pendingContent?.()}
+          </div>
+        {/if}
+        {#if historyCount > 0 && bodyExpanded}
+          <div class="min-w-0 max-w-full" data-testid="event-subscriptions-history">
+            {@render historyContent?.()}
+          </div>
+        {/if}
         {#if isolatedPreview?.mode === 'agents' || isolatedPreview?.mode === 'mixed'}
           <div
             class={isSingleEvent || isAgentOnly ? '' : 'border-t border-border'}
@@ -420,7 +496,7 @@
               {compact}
               embedded
               forceWaitingHeader={!isSingleEvent}
-              isActive={isActive && !bodyIsClosing && $agentSubscriptionLane$.visible}
+              isActive={isActive && $agentSubscriptionLane$.visible}
               visible={$agentSubscriptionLane$.visible}
               count={$agentSubscriptionLane$.count}
               participantAgentIds={$agentSubscriptionLane$.participantAgentIds}

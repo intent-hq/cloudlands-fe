@@ -86,6 +86,7 @@
   import { getPresentedUserMessageText } from '$lib/utils/user-message-presentation';
   import AutomatedWakeCardHeader from './AutomatedWakeCardHeader.svelte';
   import { getAutomatedWakePresentation } from './automated-wake-presentation';
+  import { isAutomaticMessage } from './event-wake-summary';
   import {
     safeSubscriptionSlide,
     SUBSCRIPTION_CARD_CONTAINMENT_CLASS,
@@ -225,6 +226,9 @@
     /** Message id; when paired with `agentId`, enables per-message Redux subscription. */
     messageId?: string;
     isStreaming?: boolean;
+    activityStartedAt?: number;
+    activityDurationMs?: number;
+    expandAutomatic?: boolean;
     animationDelay?: number;
     hideToolCalls?: boolean;
     sessionMetadata?: any; // Session metadata containing applied rules
@@ -291,6 +295,9 @@
     agentId,
     messageId,
     isStreaming = false,
+    activityStartedAt,
+    activityDurationMs,
+    expandAutomatic = false,
     animationDelay: _animationDelay = 0,
     hideToolCalls = false,
     sessionMetadata,
@@ -456,6 +463,12 @@
     role === 'user' ? getAutomatedWakePresentation(message) : null,
   );
   let isAutomatedWakeExpanded = $state(false);
+  $effect(() => {
+    if (expandAutomatic) {
+      isAgentMessageExpanded = true;
+      isAutomatedWakeExpanded = true;
+    }
+  });
   let automatedWakeBodyId = $derived(`automated-wake-body-${message?.id ?? 'pending'}`);
 
   // Human author identity (multiplayer w2): shown only once the workspace has
@@ -1570,11 +1583,15 @@
   <!-- Agent Q&A is wizard-only: question-only turns render no bubble -->{:else}
   <div
     bind:this={messageElement}
-    class="{role === 'user'
+    class="{role === 'user' && !isAutomaticMessage(message)
       ? 'user-message'
       : 'relative assistant-message'} group group/message transition-transform duration-spring-moderate ease-spring-moderate motion-reduce:transition-none"
     data-message-id={ownsMessageIdentity ? message?.id : undefined}
-    data-message-role={ownsMessageIdentity ? role : undefined}
+    data-message-role={ownsMessageIdentity
+      ? isAutomaticMessage(message)
+        ? 'event'
+        : role
+      : undefined}
     inert={readOnly}
   >
     {#if role === 'user'}
@@ -1599,7 +1616,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           data-testid="user-message-surface"
-          data-conversation-role="user"
+          data-conversation-role={isAutomaticMessage(message) ? 'event' : 'user'}
           data-automated-wake-card={automatedWakePresentation ? '' : undefined}
           data-external-spacing-owner={automatedWakePresentation && !suppressAutomatedWakeTopSpacing
             ? 'automated-wake-card'
@@ -1608,7 +1625,9 @@
             ? `relative ${SUBSCRIPTION_CARD_CONTAINMENT_CLASS} ${SUBSCRIPTION_CARD_SURFACE_CLASS}`
             : automatedWakePresentation
               ? `relative ${suppressAutomatedWakeTopSpacing ? 'mt-0' : SUBSCRIPTION_IN_THREAD_CARD_SPACING_CLASS} ${SUBSCRIPTION_CARD_CONTAINMENT_CLASS} ${SUBSCRIPTION_CARD_SURFACE_CLASS}`
-              : USER_MESSAGE_SURFACE_CLASS} {onEditSubmit &&
+              : isAutomaticMessage(message)
+                ? 'relative min-w-0 px-2 py-1 text-muted-foreground'
+                : USER_MESSAGE_SURFACE_CLASS} {onEditSubmit &&
           !agentAttribution &&
           !automatedWakePresentation
             ? 'cursor-pointer'
@@ -1649,6 +1668,10 @@
               {workspace}
               ontoggle={() => (isAutomatedWakeExpanded = !isAutomatedWakeExpanded)}
             />
+          {:else if isAutomaticMessage(message)}
+            <div class="type-body text-muted-foreground">
+              {m.chat_eventSubscriptions_eventsHeading_label()}
+            </div>
           {/if}
 
           <!-- Human author identity in multi-member workspaces, and the
@@ -1724,11 +1747,13 @@
                 class="type-body select-text text-pretty {agentAttribution ||
                 automatedWakePresentation
                   ? 'font-medium text-foreground'
-                  : USER_MESSAGE_TEXT_CLASS} {agentAttribution
+                  : isAutomaticMessage(message)
+                    ? 'font-normal text-muted-foreground'
+                    : USER_MESSAGE_TEXT_CLASS} {agentAttribution
                   ? ''
                   : isSticky
                     ? 'line-clamp-2'
-                    : automatedWakePresentation
+                    : automatedWakePresentation || isAutomaticMessage(message)
                       ? 'max-w-full [overflow-wrap:anywhere]'
                       : 'line-clamp-6'} {isSticky ||
                 (onEditSubmit && !agentAttribution && !automatedWakePresentation)
@@ -1984,6 +2009,8 @@
           {agentId}
           messageId={message?.id ?? messageId}
           {isLastConversationMessage}
+          activityStartedAt={activityStartedAt ?? message.metadata?.firstChunkTime}
+          activityDurationMs={activityDurationMs ?? message.metadata?.duration_ms}
         />
 
         {#snippet stoppedIndicatorLeading()}

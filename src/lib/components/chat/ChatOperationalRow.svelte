@@ -16,6 +16,7 @@
   import { animatedHeight } from '$lib/motion';
   import { Button } from '$lib/components/ui/button';
   import { streamingPulse } from './streaming-pulse';
+  import { cn } from '$lib/utils';
 
   interface Props {
     headerAdmitted?: boolean;
@@ -63,6 +64,7 @@
     onSearchExpand?: () => void;
     onSearchRestore?: () => void;
     class?: string;
+    multiline?: boolean;
   }
 
   let {
@@ -107,6 +109,7 @@
     onSearchExpand,
     onSearchRestore,
     class: className = '',
+    multiline = false,
   }: Props = $props();
 
   // Delegates to the consumer transition when provided; the zero-duration
@@ -135,15 +138,22 @@
   use:searchDisclosureEvents={{ onExpand: onSearchExpand, onRestore: onSearchRestore }}
 >
   {#if headerAdmitted}
-    <div class={CHAT_OPERATIONAL_ROW_CLASS} data-operational-disclosure-row data-compact-tool-row>
+    <div
+      class={cn(CHAT_OPERATIONAL_ROW_CLASS, multiline && 'h-auto min-h-7 items-start py-1.5')}
+      data-operational-disclosure-row
+      data-compact-tool-row
+    >
       {#if interactive}
         <Button
           variant="plain"
           bind:ref={triggerElement}
           type="button"
           truncateLabel={false}
-          labelClass="type-body"
-          class="type-body col-span-2 flex h-auto min-w-0 w-full cursor-pointer items-center justify-start gap-[var(--operational-leading-gap)] border-0 bg-transparent p-0 text-left focus-visible:underline focus-visible:underline-offset-2"
+          labelClass={multiline ? 'type-body items-start!' : 'type-body'}
+          class={cn(
+            'type-body col-span-2 flex h-auto min-w-0 w-full cursor-pointer items-center justify-start gap-[var(--operational-leading-gap)] border-0 bg-transparent p-0 text-left focus-visible:underline focus-visible:underline-offset-2',
+            multiline && 'items-start',
+          )}
           data-testid={disclosureTestId}
           aria-label={ariaLabel}
           aria-expanded={expanded}
@@ -160,7 +170,7 @@
             data-tool-icon={toolIcon || undefined}>{@render leading()}</span
           >
           <span
-            class="{CHAT_OPERATIONAL_SUMMARY_CLASS} flex-1"
+            class={cn(CHAT_OPERATIONAL_SUMMARY_CLASS, 'flex-1', multiline && 'whitespace-normal')}
             data-operational-summary
             data-tool-sentence={toolIcon || undefined}
             data-testid={summaryTestId}

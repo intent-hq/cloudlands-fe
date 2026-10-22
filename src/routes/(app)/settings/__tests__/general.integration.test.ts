@@ -138,7 +138,7 @@ beforeEach(() => {
   appStore.dispatch(setAgentFontStyle('monospace'));
   appStore.dispatch(setChatAuroraEnabled(true));
   appStore.dispatch(setShellTransparencyEnabled(true));
-  appStore.dispatch(setCollapseToolRuns(false));
+  appStore.dispatch(setCollapseToolRuns(true));
   appStore.dispatch(simulateSetState({ status: 'idle' }));
   vi.clearAllMocks();
   (globalThis as typeof globalThis & { __APP_VERSION__: string }).__APP_VERSION__ = '2.0.10';
@@ -184,7 +184,7 @@ describe('Settings migration', () => {
     recorder.restore();
   });
 
-  it('turns on collapsed tool activity through Redux without a backend request', async () => {
+  it('binds Show full transcript to the inverse collapse preference in both directions', async () => {
     const recorder = installDispatchRecorder();
     renderAppearance();
 
@@ -195,8 +195,12 @@ describe('Settings migration', () => {
 
     await fireEvent.click(toggle);
 
-    await waitFor(() => expect(selectCollapseToolRuns.select(appStore.state)).toBe(true));
+    await waitFor(() => expect(selectCollapseToolRuns.select(appStore.state)).toBe(false));
     expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(recorder.calls).toContainEqual(setCollapseToolRuns(false));
+    await fireEvent.click(toggle);
+    await waitFor(() => expect(selectCollapseToolRuns.select(appStore.state)).toBe(true));
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
     expect(recorder.calls).toContainEqual(setCollapseToolRuns(true));
     expect(backendCalls()).toHaveLength(0);
     recorder.restore();

@@ -573,8 +573,11 @@
   "chat_effortPicker_trigger_ariaLabel": "推理力度：{level}",
   "chat_effortPicker_unavailable_label": "{level}（無法使用）",
   "chat_effortPicker_updateFailed_error": "更新推理力度失敗。",
+  "chat_eventSubscriptions_eventsHeading_label": "事件",
   "chat_eventSubscriptions_heading_many": "已訂閱 {count} 個事件",
   "chat_eventSubscriptions_heading_one": "已訂閱 {count} 個事件",
+  "chat_eventSubscriptions_needsAttention_label": "需要關注",
+  "chat_eventSubscriptions_waitingHeading_label": "等待中（{count}）",
   "chat_eventWake_category_buildActivity": "建置活動",
   "chat_eventWake_category_commentUpdates": "評論更新",
   "chat_eventWake_category_fileChanges": "檔案更改",
@@ -4638,8 +4641,8 @@
   "settings_aiBehavior_usageHint": "開始聊天時選擇此專家即可使用其模型和系統提示詞。你可以在下方自訂兩者。",
   "settings_appearance_chatAurora_description": "智慧體回應時，在輸入框後方顯示動態光效。",
   "settings_appearance_chatAurora_label": "聊天極光",
-  "settings_appearance_collapseToolRuns_description": "將聊天中連續的工具呼叫和思考步驟合併為一列，可展開查看。",
-  "settings_appearance_collapseToolRuns_label": "摺疊工具活動",
+  "settings_appearance_collapseToolRuns_description": "在對話中顯示每次工具呼叫、思考步驟和中間訊息。",
+  "settings_appearance_collapseToolRuns_label": "顯示完整對話記錄",
   "settings_appearance_reduceMotionOnBattery_description": "裝置使用電池供電時暫停環境動畫。",
   "settings_appearance_reduceMotionOnBattery_label": "使用電池時減少動效",
   "settings_appearance_translucentWindow_description": "讓桌面透過應用程式背景顯示出來。",
@@ -7653,5 +7656,7 @@
   "workspace_validation_promptTooLong_suggestion": "初始提示詞請控制在 100,000 個字元以內",
   "workspace_validation_repoPathRequired_error": "儲存庫路徑為必填項",
   "workspace_validation_repoPathRequired_suggestion": "選擇本地資料夾或輸入 GitHub URL",
-  "workspace_validation_willCreateRepo_warning": "將建立此目錄並初始化一個新的 Git 儲存庫。"
+  "workspace_validation_willCreateRepo_warning": "將建立此目錄並初始化一個新的 Git 儲存庫。",
+  "chat_turnActivity_working_label": "處理中",
+  "chat_turnActivity_worked_label": "已處理"
 }

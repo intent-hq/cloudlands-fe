@@ -151,6 +151,39 @@ describe('userPreferencesPersistenceSaga', () => {
     });
   });
 
+  it.each([
+    [undefined, true],
+    [false, false],
+    [true, true],
+    ['false', true],
+    [null, true],
+  ])('hydrates transcript choice %j as collapsed=%j', async (saved, expected) => {
+    mocks.getJSON.mockImplementation((key: string) =>
+      key === 'chat:collapseToolRuns' ? saved : undefined,
+    );
+    const store = startPreferenceStore();
+    await settle();
+    expect(store.getUserPreferences().collapseToolRuns).toBe(expected);
+    await store.stop();
+  });
+
+  it('persists transcript changes in both directions under the existing key', async () => {
+    const store = startPreferenceStore();
+    await settle();
+    mocks.setJSON.mockClear();
+
+    store.dispatch(setCollapseToolRuns(false));
+    await settle();
+    store.dispatch(setCollapseToolRuns(true));
+    await settle();
+
+    expect(mocks.setJSON.mock.calls).toEqual([
+      ['chat:collapseToolRuns', false],
+      ['chat:collapseToolRuns', true],
+    ]);
+    await store.stop();
+  });
+
   it('loads system fonts at startup through the exact IPC request', async () => {
     const fonts = ['Helvetica Neue', 'JetBrains Mono', 'Cascadia Code'];
     vi.mocked(window.electronAPI.invoke).mockResolvedValue({ success: true, data: fonts });

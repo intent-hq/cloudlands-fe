@@ -8,6 +8,7 @@ import {
 } from '$lib/utils/messageParser';
 import { normalizeResponseGroups } from './response-group-blocks';
 import { classifyToolResults } from './tool-result-pairing';
+import { selectTurnAnswer } from './answer-selection';
 
 /** Fewest tool calls plus thinking steps that collapse into one summary row. */
 const MIN_COLLAPSED_RUN_LENGTH = 2;
@@ -73,10 +74,54 @@ export function collapseOperationalRuns(
   return result;
 }
 
+/** Flatten activity into the existing leaf renderer shape, retaining group labels. */
+function activityLeaves(blocks: readonly RenderContentBlock[]): ContentBlock[] {
+  return blocks.flatMap((block): ContentBlock[] => {
+    if (block.type !== 'content_group') return [block];
+    const heading: ContentBlock[] = block.name.trim()
+      ? [
+          {
+            type: 'text',
+            text: `**${block.name.trim()}**`,
+            metadata: { turnActivityHeading: true },
+          },
+        ]
+      : [];
+    return [...heading, ...activityLeaves(block.children)];
+  });
+}
+
+/** One activity disclosure followed by every selected answer/output block. */
+function collapseTurnActivity(
+  blocks: readonly RenderContentBlock[],
+  { isStreaming = false }: { isStreaming?: boolean } = {},
+): RenderContentBlock[] {
+  const { activity, answer } = selectTurnAnswer(blocks);
+  if (activity.length === 0) return answer;
+
+  const children = activityLeaves(activity);
+  const counts: CollapsedRunCounts = { tools: 0, thinking: 0 };
+  for (const child of children) {
+    if (child.type === 'tool_use') counts.tools += 1;
+    else if (child.type === 'thinking' && getContentBlockText(child).trim()) counts.thinking += 1;
+  }
+  return [
+    {
+      type: 'content_group',
+      name: '',
+      sourceName: 'turn-activity',
+      isStreaming,
+      children,
+      collapsedRun: counts,
+      turnActivity: true,
+    },
+    ...answer,
+  ];
+}
+
 /**
- * The message block structure every chat surface renders and indexes: authored
- * groups, normalized reasoning, then (when enabled) collapsed tool runs. Search
- * and the renderers share it so block paths always agree.
+ * Shared renderer/search structure: authored groups, normalized reasoning,
+ * then (when enabled) one condensed turn activity group and its answer.
  */
 export function groupMessageBlocks(
   blocks: ContentBlock[],
@@ -84,5 +129,5 @@ export function groupMessageBlocks(
   collapseToolRuns: boolean,
 ): RenderContentBlock[] {
   const normalized = normalizeResponseGroups(groupContentBlocks(blocks, isStreaming), isStreaming);
-  return collapseToolRuns ? collapseOperationalRuns(normalized, { isStreaming }) : normalized;
+  return collapseToolRuns ? collapseTurnActivity(normalized, { isStreaming }) : normalized;
 }

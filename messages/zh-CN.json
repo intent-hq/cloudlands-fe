@@ -573,8 +573,11 @@
   "chat_effortPicker_trigger_ariaLabel": "推理力度：{level}",
   "chat_effortPicker_unavailable_label": "{level}（不可用）",
   "chat_effortPicker_updateFailed_error": "更新推理力度失败。",
+  "chat_eventSubscriptions_eventsHeading_label": "事件",
   "chat_eventSubscriptions_heading_many": "已订阅 {count} 个事件",
   "chat_eventSubscriptions_heading_one": "已订阅 {count} 个事件",
+  "chat_eventSubscriptions_needsAttention_label": "需要关注",
+  "chat_eventSubscriptions_waitingHeading_label": "等待中（{count}）",
   "chat_eventWake_category_buildActivity": "构建活动",
   "chat_eventWake_category_commentUpdates": "评论更新",
   "chat_eventWake_category_fileChanges": "文件更改",
@@ -4638,8 +4641,8 @@
   "settings_aiBehavior_usageHint": "开始聊天时选择此专家即可使用其模型和系统提示词。你可以在下方自定义两者。",
   "settings_appearance_chatAurora_description": "智能体响应时，在输入框后方显示动态光效。",
   "settings_appearance_chatAurora_label": "聊天极光",
-  "settings_appearance_collapseToolRuns_description": "将聊天中连续的工具调用和思考步骤合并为一行，可展开查看。",
-  "settings_appearance_collapseToolRuns_label": "折叠工具活动",
+  "settings_appearance_collapseToolRuns_description": "在对话中显示每次工具调用、思考步骤和中间消息。",
+  "settings_appearance_collapseToolRuns_label": "显示完整对话记录",
   "settings_appearance_reduceMotionOnBattery_description": "设备使用电池供电时暂停环境动画。",
   "settings_appearance_reduceMotionOnBattery_label": "使用电池时减少动效",
   "settings_appearance_translucentWindow_description": "让桌面透过应用背景显示出来。",
@@ -7653,5 +7656,7 @@
   "workspace_validation_promptTooLong_suggestion": "初始提示词请控制在 100,000 个字符以内",
   "workspace_validation_repoPathRequired_error": "仓库路径为必填项",
   "workspace_validation_repoPathRequired_suggestion": "选择本地文件夹或输入 GitHub URL",
-  "workspace_validation_willCreateRepo_warning": "将创建此目录并初始化一个新的 Git 仓库。"
+  "workspace_validation_willCreateRepo_warning": "将创建此目录并初始化一个新的 Git 仓库。",
+  "chat_turnActivity_working_label": "正在处理",
+  "chat_turnActivity_worked_label": "已处理"
 }

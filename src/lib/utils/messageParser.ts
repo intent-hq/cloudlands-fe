@@ -1379,6 +1379,8 @@ export interface ContentBlockGroup {
   hasAdjacentReasoningHistory?: boolean;
   /** Renderer-only: set when this group is a collapsed run of tool calls and thinking steps. */
   collapsedRun?: CollapsedRunCounts;
+  /** Renderer-only: one disclosure for the intermediate activity of a turn. */
+  turnActivity?: boolean;
 }
 
 export type RenderContentBlock = ContentBlock | ContentBlockGroup;

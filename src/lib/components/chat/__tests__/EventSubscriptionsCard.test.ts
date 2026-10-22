@@ -32,11 +32,15 @@ vi.mock('../MonitoredPrsRow.svelte', async () => ({
 }));
 vi.mock('$store/renderer/slices/background-hooks/background-hooks-selectors', async () => {
   const { readable } = await import('svelte/store');
-  return { selectBackgroundHooks: () => readable(liveSubscriptions.hooks) };
+  return {
+    selectBackgroundHooks: () => readable(liveSubscriptions.hooks),
+    selectBackgroundHooksSnapshotStatus: () => readable('ready'),
+  };
 });
 vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async () => {
-  const { derived } = await import('svelte/store');
+  const { derived, readable } = await import('svelte/store');
   return {
+    selectPrMonitorsSnapshotStatus: () => readable('ready'),
     selectAgentReviewMonitors: (
       _workspaceId: unknown,
       agentId: import('svelte/store').Readable<string>,

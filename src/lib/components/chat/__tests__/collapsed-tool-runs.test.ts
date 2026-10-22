@@ -2,14 +2,13 @@
  * @vitest-environment jsdom
  *
  * With the "Collapse tool activity" preference on, both chat renderers show a
- * run of consecutive tool calls and thinking steps as one expandable summary
- * row, keep prose between runs visible, and leave single rows untouched.
+ * turn activity as one expandable summary row, keep the final answer visible,
+ * and reveal intermediate prose and every tool on expansion.
  */
 import { cleanup, screen } from '@testing-library/svelte';
 import { fireEvent, render } from './operational-renderer-test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ContentBlock } from '$shared/types';
-import { m } from '$shared/paraglide/messages.js';
 import { warmImport } from '../../../../test/warm-import';
 
 vi.mock('svelte-fa', async () => {
@@ -89,21 +88,9 @@ describe('collapsed tool runs', () => {
 
       const groups = screen.getAllByTestId('response-group');
       expect(groups).toHaveLength(1);
-      const expectedLabel = m.chat_responseGroup_collapsedRunSummary_label({
-        tools: m.chat_responseGroup_collapsedRunTools_many({ count: '2' }),
-        thinking: m.chat_responseGroup_collapsedRunThinking_one(),
-      });
-      expect(screen.getByTestId('response-group-name').textContent?.trim()).toBe(expectedLabel);
-
-      // Only the lone trailing tool stays a visible top-level row while collapsed.
-      expect(
-        [...toolRows(view.container)].map((row) => row.getAttribute('data-tool-use-id')),
-      ).toEqual(['read-c']);
-      expect(proseOrder(view.container)).toEqual([
-        'Setup finished.',
-        'The approach looks feasible.',
-        'Done.',
-      ]);
+      expect(screen.getByTestId('response-group-name').textContent?.trim()).toBeTruthy();
+      expect(toolRows(view.container)).toHaveLength(0);
+      expect(proseOrder(view.container)).toEqual(['Done.']);
 
       const disclosure = screen.getByTestId('response-group-disclosure');
       expect(disclosure.getAttribute('aria-expanded')).toBe('false');
@@ -113,6 +100,11 @@ describe('collapsed tool runs', () => {
         [...toolRows(view.container)].map((row) => row.getAttribute('data-tool-use-id')),
       ).toEqual(['read-a', 'read-b', 'read-c']);
 
+      expect(proseOrder(view.container)).toEqual([
+        'Setup finished.',
+        'The approach looks feasible.',
+        'Done.',
+      ]);
       await fireEvent.click(disclosure);
       expect(disclosure.getAttribute('aria-expanded')).toBe('false');
     });
