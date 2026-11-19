@@ -12,9 +12,6 @@ import {
   getCommitsToPushCount,
   getCommitsToUndoCount,
   getLocalCommitsToUndoCount,
-  getPushTooltip,
-  getUndoTooltip,
-  getUndoCommitTooltip,
   canAmendCommit,
   isFileActive,
   isFileSelected,
@@ -31,12 +28,15 @@ import {
   sectionPRs,
   type GitRootPRSource,
   type SectionedPRs,
-  getPRStatusTooltip,
   countOtherPrs,
   prRepoFromUrl,
   monitorDisplayStatus,
   monitorPillStatus,
   toPullRequestStatus,
+  SIDEBAR_CHANGES_DISPLAY_LIMIT,
+  limitDisplayedChanges,
+  limitGroupedChanges,
+  formatHiddenChangesNotice,
 } from '../sidebar-changes-utils';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -341,68 +341,6 @@ describe('getLocalCommitsToUndoCount', () => {
     expect(getLocalCommitsToUndoCount(commits, 0)).toBe(1);
     expect(getLocalCommitsToUndoCount(commits, 1)).toBe(1);
     expect(getLocalCommitsToUndoCount(commits, 2)).toBe(2);
-  });
-});
-
-// ─── Tooltip functions ────────────────────────────────────────────────────────
-
-describe('getPushTooltip', () => {
-  it('singular commit without PR', () => {
-    const commits = [makeCommit({ isPushed: false })];
-    expect(getPushTooltip(commits, 0, false, 'my-branch')).toBe(
-      'Push commit to remote (origin/my-branch)',
-    );
-  });
-
-  it('plural commits without PR', () => {
-    const commits = [makeCommit({ isPushed: false }), makeCommit({ isPushed: false })];
-    expect(getPushTooltip(commits, 0, false, 'feat')).toBe(
-      'Push 2 commits to remote (origin/feat)',
-    );
-  });
-
-  it('singular commit with PR', () => {
-    const commits = [makeCommit({ isPushed: false })];
-    expect(getPushTooltip(commits, 0, true, 'feat')).toBe('Add commit to PR (origin/feat)');
-  });
-
-  it('plural commits with PR', () => {
-    const commits = [makeCommit({ isPushed: false }), makeCommit({ isPushed: false })];
-    expect(getPushTooltip(commits, 0, true, undefined)).toBe('Add 2 commits to PR');
-  });
-
-  it('no branch name omits suffix', () => {
-    const commits = [makeCommit({ isPushed: false })];
-    expect(getPushTooltip(commits, 0, false, undefined)).toBe('Push commit to remote');
-  });
-});
-
-describe('getUndoTooltip', () => {
-  it('singular pushed commit', () => {
-    const commits = [makeCommit({ isPushed: true })];
-    expect(getUndoTooltip(commits, 0, 'main')).toBe('Undo push from remote (origin/main)');
-  });
-
-  it('plural pushed commits', () => {
-    const commits = [makeCommit({ isPushed: true }), makeCommit({ isPushed: true })];
-    expect(getUndoTooltip(commits, 1, 'dev')).toBe('Undo 2 commits from remote (origin/dev)');
-  });
-
-  it('no branch name', () => {
-    const commits = [makeCommit({ isPushed: true })];
-    expect(getUndoTooltip(commits, 0, undefined)).toBe('Undo push from remote');
-  });
-});
-
-describe('getUndoCommitTooltip', () => {
-  it('singular local commit', () => {
-    const commits = [makeCommit({ isPushed: false })];
-    expect(getUndoCommitTooltip(commits, 0)).toBe('Undo commit (bring changes back to staging)');
-  });
-
-  it('plural local commits', () => {
-    const commits = [makeCommit({ isPushed: false }), makeCommit({ isPushed: false })];
-    expect(getUndoCommitTooltip(commits, 1)).toBe('Undo 2 commits (bring changes back to staging)');
   });
 });
 
@@ -727,6 +665,30 @@ describe('mapWorkspacePRs', () => {
     expect(mapWorkspacePRs([], null, buildUrl, getTitle)).toEqual([]);
   });
 
+  it('carries the pool merge-queue flag so an open row reads Queued without a monitor', () => {
+    const [queued, plain] = mapWorkspacePRs(
+      [
+        makePR({ number: 1, status: PullRequestStatus.Open, isInMergeQueue: true }),
+        makePR({ number: 2, status: PullRequestStatus.Open }),
+      ],
+      null,
+      buildUrl,
+      getTitle,
+    );
+    expect(queued.isInMergeQueue).toBe(true);
+    expect(plain.isInMergeQueue).toBeUndefined();
+  });
+
+  it('drops a stale merge-queue flag from a draft pool entry', () => {
+    const [draft] = mapWorkspacePRs(
+      [makePR({ status: PullRequestStatus.Open, isDraft: true, isInMergeQueue: true })],
+      null,
+      buildUrl,
+      getTitle,
+    );
+    expect(draft.isInMergeQueue).toBeUndefined();
+  });
+
   it('maps workspace PRs when available', () => {
     const prs = [makePR({ number: 42, title: 'My PR', status: 'open' })];
     const result = mapWorkspacePRs(prs, null, buildUrl, getTitle);
@@ -787,10 +749,10 @@ describe('mapWorkspacePRs', () => {
     expect(result[0].crossRepo).toBeUndefined();
   });
 
-  it('leaves crossRepo unset when the workspace repo is unknown', () => {
+  it('preserves the PR repository when the workspace repo is unknown', () => {
     const prs = [makePR({ number: 1, url: 'https://github.com/other/repo/pull/1' })];
     const result = mapWorkspacePRs(prs, null, buildUrl, getTitle);
-    expect(result[0].crossRepo).toBeUndefined();
+    expect(result[0].crossRepo).toBe('other/repo');
   });
 });
 
@@ -1727,190 +1689,6 @@ describe('sortPRsByRecency', () => {
   });
 });
 
-// ─── getPRStatusTooltip (hover status, PROTOCOL §6.9) ──────────────────────────
-
-describe('getPRStatusTooltip', () => {
-  function makePR(overrides: Partial<PRInfo> = {}): PRInfo {
-    return {
-      number: 42,
-      title: 'PR',
-      url: 'https://github.com/acme/widgets/pull/42',
-      htmlUrl: 'https://github.com/acme/widgets/pull/42',
-      status: 'open',
-      ...overrides,
-    };
-  }
-
-  it('returns just the state line when there is no monitor snapshot', () => {
-    expect(getPRStatusTooltip(makePR({ status: 'open' }))).toBe('Open');
-    expect(getPRStatusTooltip(makePR({ status: 'draft' }))).toBe('Draft');
-    expect(getPRStatusTooltip(makePR({ status: 'merged' }))).toBe('Merged');
-    expect(getPRStatusTooltip(makePR({ status: 'closed' }))).toBe('Closed');
-  });
-
-  it('says Queued instead of Open only for an open PR in the merge queue', () => {
-    const queued = getPRStatusTooltip(
-      makePR({ status: 'open', monitorSnapshot: makeSnapshot({ isInMergeQueue: true }) }),
-    );
-    expect(queued.split('\n')[0]).toBe('Queued');
-
-    const notQueued = getPRStatusTooltip(
-      makePR({ status: 'open', monitorSnapshot: makeSnapshot() }),
-    );
-    expect(notQueued.split('\n')[0]).toBe('Open');
-
-    expect(
-      getPRStatusTooltip(
-        makePR({ status: 'draft', monitorSnapshot: makeSnapshot({ isInMergeQueue: true }) }),
-      ).split('\n')[0],
-    ).toBe('Draft');
-    expect(
-      getPRStatusTooltip(
-        makePR({
-          status: 'merged',
-          monitorSnapshot: makeSnapshot({ state: 'merged', isInMergeQueue: true }),
-        }),
-      ),
-    ).toBe('Merged');
-  });
-
-  it('adds the merge-queue position line under Queued when the snapshot carries it', () => {
-    const queued = getPRStatusTooltip(
-      makePR({
-        status: 'open',
-        monitorSnapshot: makeSnapshot({
-          isInMergeQueue: true,
-          mergeQueue: { position: 2, queueSize: 3, estimatedTimeToMerge: 3900 },
-        }),
-      }),
-    );
-    expect(queued.split('\n').slice(0, 2)).toEqual([
-      'Queued',
-      '#2 of 3 in queue · ~1 h 5 min to merge',
-    ]);
-
-    // Older daemons (no entry) keep today's tooltip; a non-queued or settled
-    // row never shows a stale position.
-    const flagOnly = getPRStatusTooltip(
-      makePR({ status: 'open', monitorSnapshot: makeSnapshot({ isInMergeQueue: true }) }),
-    );
-    expect(flagOnly).not.toContain('in queue');
-    for (const pr of [
-      makePR({ status: 'open', monitorSnapshot: makeSnapshot({ mergeQueue: { position: 1 } }) }),
-      makePR({
-        status: 'merged',
-        monitorSnapshot: makeSnapshot({
-          state: 'merged',
-          isInMergeQueue: true,
-          mergeQueue: { position: 1 },
-        }),
-      }),
-    ]) {
-      expect(getPRStatusTooltip(pr)).not.toContain('in queue');
-    }
-  });
-
-  it('adds a checks line only when the snapshot has checks', () => {
-    const withChecks = getPRStatusTooltip(
-      makePR({
-        monitorSnapshot: makeSnapshot({
-          checks: {
-            total: 3,
-            passed: 2,
-            failed: 1,
-            pending: 0,
-            failingRequired: 0,
-            pendingRequired: 0,
-            requiredKnown: false,
-          },
-        }),
-      }),
-    );
-    expect(withChecks).toContain('Checks: 2 passed, 1 failed, 0 pending');
-
-    const noChecks = getPRStatusTooltip(makePR({ monitorSnapshot: makeSnapshot() }));
-    expect(noChecks).not.toContain('Checks:');
-  });
-
-  it('renders approvals with a needed count when the snapshot specifies one', () => {
-    const tooltip = getPRStatusTooltip(
-      makePR({
-        monitorSnapshot: makeSnapshot({
-          approvals: { decision: 'REVIEW_REQUIRED', have: 1, needed: 2, changesRequested: 0 },
-        }),
-      }),
-    );
-    expect(tooltip).toContain('Approvals: 1 of 2');
-  });
-
-  it('renders approvals without a needed count when none is specified', () => {
-    const tooltip = getPRStatusTooltip(
-      makePR({
-        monitorSnapshot: makeSnapshot({
-          approvals: { decision: 'APPROVED', have: 2, changesRequested: 0 },
-        }),
-      }),
-    );
-    expect(tooltip).toContain('Approvals: 2');
-    expect(tooltip).not.toContain('of');
-  });
-
-  it('includes changes-requested, unresolved threads, and the merge-blocked reason', () => {
-    const tooltip = getPRStatusTooltip(
-      makePR({
-        monitorSnapshot: makeSnapshot({
-          approvals: { decision: 'CHANGES_REQUESTED', have: 0, changesRequested: 2 },
-          threads: { unresolved: 3 },
-          mergeBlockedReason: 'Merge conflict must be resolved',
-        }),
-      }),
-    );
-    expect(tooltip).toContain('Changes requested: 2');
-    expect(tooltip).toContain('Unresolved threads: 3');
-    expect(tooltip).toContain('Merge conflict must be resolved');
-  });
-
-  it('reports an absent unresolved count as unreadable only when resolution is required', () => {
-    const required = getPRStatusTooltip(
-      makePR({
-        monitorSnapshot: makeSnapshot({ threads: { resolutionRequired: true } }),
-      }),
-    );
-    expect(required).toContain('Unresolved threads: could not be read');
-    expect(required).not.toContain('Unresolved threads: 0');
-
-    const notRequired = getPRStatusTooltip(
-      makePR({
-        monitorSnapshot: makeSnapshot({ threads: { resolutionRequired: false } }),
-      }),
-    );
-    expect(notRequired).not.toContain('Unresolved threads');
-  });
-
-  it('capitalizes a lowercase merge-blocked reason', () => {
-    const tooltip = getPRStatusTooltip(
-      makePR({
-        monitorSnapshot: makeSnapshot({ mergeBlockedReason: 'branch behind base' }),
-      }),
-    );
-    expect(tooltip).toContain('Branch behind base');
-    expect(tooltip).not.toContain('branch behind base');
-  });
-
-  it('omits snapshot detail lines on merged and closed rows', () => {
-    const snapshot = makeSnapshot({
-      approvals: { decision: 'REVIEW_REQUIRED', have: 0, needed: 2, changesRequested: 0 },
-      mergeBlockedReason: 'blocked by required checks or reviews',
-    });
-    expect(getPRStatusTooltip(makePR({ status: 'merged', monitorSnapshot: snapshot }))).toBe(
-      'Merged',
-    );
-    expect(getPRStatusTooltip(makePR({ status: 'closed', monitorSnapshot: snapshot }))).toBe(
-      'Closed',
-    );
-  });
-});
-
 // ─── countOtherPrs ("+N" indicator over the deduped pool) ──────────────────────
 
 describe('countOtherPrs', () => {
@@ -2095,5 +1873,84 @@ describe('monitorPillStatus', () => {
       PullRequestStatus.Draft,
     );
     expect(monitorPillStatus(makeMonitor())).toBe(PullRequestStatus.Open);
+  });
+});
+
+describe('limitDisplayedChanges', () => {
+  it('caps the sidebar list at 500 rows', () => {
+    expect(SIDEBAR_CHANGES_DISPLAY_LIMIT).toBe(500);
+  });
+
+  it('returns the list unchanged when it fits', () => {
+    const items = [1, 2, 3];
+    const result = limitDisplayedChanges(items, 3);
+    expect(result.visible).toBe(items);
+    expect(result.shown).toBe(3);
+    expect(result.hiddenCount).toBe(0);
+  });
+
+  it('keeps the first items in order and counts the rest as hidden', () => {
+    const items = Array.from({ length: 5000 }, (_, i) => i);
+    const result = limitDisplayedChanges(items);
+    expect(result.visible).toHaveLength(500);
+    expect(result.visible[0]).toBe(0);
+    expect(result.visible[499]).toBe(499);
+    expect(result.shown).toBe(500);
+    expect(result.hiddenCount).toBe(4500);
+  });
+
+  it('handles empty lists', () => {
+    expect(limitDisplayedChanges([])).toEqual({ visible: [], shown: 0, hiddenCount: 0 });
+  });
+});
+
+describe('limitGroupedChanges', () => {
+  const group = (agentId: string | null, count: number): AgentChangeGroup => ({
+    agentId,
+    agentName: agentId ?? 'Manual',
+    files: Array.from({ length: count }, (_, i) => ({
+      path: `${agentId ?? 'manual'}/f${i}.ts`,
+      additions: 1,
+      deletions: 0,
+    })),
+    stats: { fileCount: count, additions: count, deletions: 0 },
+  });
+
+  it('trims rows from the bottom of the rendered group order and keeps every header', () => {
+    const groups = [group('newest', 300), group('older', 400), group(null, 100)];
+    const result = limitGroupedChanges(groups, () => false, 500);
+    expect(result.groups.map((entry) => entry.group)).toEqual(groups);
+    expect(result.groups.map((entry) => entry.visibleFiles.length)).toEqual([300, 200, 0]);
+    expect(result.groups[0].visibleFiles).toBe(groups[0].files);
+    expect(result.shown).toBe(500);
+    expect(result.hiddenCount).toBe(300);
+  });
+
+  it('gives collapsed groups no rows and no share of the budget', () => {
+    const groups = [group('big', 480), group('next', 300)];
+    const result = limitGroupedChanges(groups, (g) => g.agentId === 'big', 500);
+    expect(result.groups.map((entry) => entry.visibleFiles.length)).toEqual([0, 300]);
+    expect(result.shown).toBe(300);
+    expect(result.hiddenCount).toBe(0);
+  });
+});
+
+describe('formatHiddenChangesNotice', () => {
+  it('is empty when nothing is hidden', () => {
+    expect(formatHiddenChangesNotice(limitDisplayedChanges([1, 2], 5))).toBe('');
+  });
+
+  it('uses the singular form for one hidden file', () => {
+    const notice = formatHiddenChangesNotice(limitDisplayedChanges([1, 2, 3], 2));
+    expect(notice).toBe(
+      'Showing 2 of 3 files. 1 more file is hidden to keep the panel responsive.',
+    );
+  });
+
+  it('uses the plural form with grouped counts', () => {
+    const items = Array.from({ length: 5123 }, (_, i) => i);
+    expect(formatHiddenChangesNotice(limitDisplayedChanges(items))).toBe(
+      'Showing 500 of 5,123 files. 4,623 more files are hidden to keep the panel responsive.',
+    );
   });
 });

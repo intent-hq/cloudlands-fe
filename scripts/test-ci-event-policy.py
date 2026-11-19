@@ -10,10 +10,15 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-LIGHT = {'route', 'release-fast-path', 'pr-static', 'pr-title', 'conflict-markers', 'monorepo-consumer-checks'}
-HEAVY = {'checks', 'build-web', 'test', 'test-integration', 'test-portable-fixtures', 'test-ct', 'test-playwright', 'test-electron'}
+LIGHT = {'route', 'release-fast-path', 'pr-static', 'pr-title', 'docs-pr-scope', 'conflict-markers', 'monorepo-consumer-checks'}
+HEAVY = {'checks', 'build-web', 'test', 'test-integration', 'test-portable-fixtures', 'test-playwright', 'test-electron'}
 PR_SUITES = {'checks', 'test'}
 QUEUE_ONLY = HEAVY - PR_SUITES
+# Path-scoped jobs that run on PRs and queue entries alike when relevant.
+BOTH_EVENTS = {'intent-web-package'}
+# Component tests run only nightly and on manual dispatch, never on PRs or
+# in the merge queue (nightly-browser-tests.yml).
+CT_JOBS = {'test-ct', 'test-ct-affected', 'test-ct-changed'}
 
 
 def evaluate(expression, values, success=True):
@@ -35,10 +40,15 @@ def schedule(workflow, event, fork=False, fast='false', relevant='true', route='
     values = {'github.event_name': event, 'github.repository': 'intent-hq/cloudlands-fe',
               'github.event.pull_request.head.repo.full_name': 'outside/fork' if fork else 'intent-hq/cloudlands-fe',
               'needs.release-fast-path.outputs.fast_path': fast}
-    for key in ('ct_required', 'root_playwright_required', 'electron_required', 'portable_fixtures_required'):
+    for key in ('root_playwright_required', 'electron_required', 'portable_fixtures_required', 'intent_web_package_required'):
         values['needs.release-fast-path.outputs.' + key] = relevant
     results = {}
-    for name, job in workflow['jobs'].items():
+    # Dependency order, not file order.
+    pending = dict(workflow['jobs'])
+    while pending:
+        name, job = next((n, j) for n, j in pending.items()
+                         if all(d in results for d in ([j['needs']] if isinstance(j.get('needs'), str) else j.get('needs', []))))
+        del pending[name]
         needs = job.get('needs', [])
         if isinstance(needs, str):
             needs = [needs]
@@ -53,7 +63,7 @@ def gate(workflow, event, results, fast='false', relevant='true'):
     values = {'github.event_name': event, **{'needs.'+k+'.result': v for k, v in results.items()}}
     body = re.sub(r'\$\{\{\s*(.*?)\s*\}\}', lambda m: values.get(m[1], ''), step['run'])
     env = {**os.environ, 'FAST_PATH': fast}
-    for key in ('CT_REQUIRED', 'ROOT_PLAYWRIGHT_REQUIRED', 'ELECTRON_REQUIRED', 'PORTABLE_FIXTURES_REQUIRED'):
+    for key in ('ROOT_PLAYWRIGHT_REQUIRED', 'ELECTRON_REQUIRED', 'PORTABLE_FIXTURES_REQUIRED', 'INTENT_WEB_PACKAGE_REQUIRED'):
         env[key] = relevant
     return subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', body], env=env, capture_output=True).returncode == 0
 
@@ -64,7 +74,7 @@ class EventPolicy(unittest.TestCase):
         cls.workflow = yaml.safe_load((ROOT / '.github/workflows/intent-pr.yml').read_text())
 
     def test_pr_runs_type_check_and_unit_tests_and_queue_retains_all_suites(self):
-        for event, expected in [('pull_request', LIGHT | PR_SUITES), ('merge_group', (LIGHT - {'pr-static', 'pr-title', 'conflict-markers'}) | HEAVY)]:
+        for event, expected in [('pull_request', LIGHT | PR_SUITES | BOTH_EVENTS), ('merge_group', (LIGHT - {'pr-static', 'pr-title', 'docs-pr-scope', 'conflict-markers'}) | HEAVY | BOTH_EVENTS)]:
             results = schedule(self.workflow, event)
             self.assertEqual({n for n, r in results.items() if r == 'success'}, expected | {'gate'})
             self.assertTrue(gate(self.workflow, event, results))
@@ -72,7 +82,7 @@ class EventPolicy(unittest.TestCase):
             mutated = copy.deepcopy(self.workflow)
             mutated['jobs'][job]['if'] = True
             self.assertEqual(schedule(mutated, 'pull_request')[job], 'success')
-            self.assertNotEqual({n for n, r in schedule(mutated, 'pull_request').items() if r == 'success'}, LIGHT | PR_SUITES | {'gate'})
+            self.assertNotEqual({n for n, r in schedule(mutated, 'pull_request').items() if r == 'success'}, LIGHT | PR_SUITES | BOTH_EVENTS | {'gate'})
 
     def test_pr_gate_requires_type_check_and_unit_tests(self):
         results = schedule(self.workflow, 'pull_request')
@@ -83,9 +93,43 @@ class EventPolicy(unittest.TestCase):
 
     def test_release_shaped_pr_skips_type_check_and_unit_tests(self):
         results = schedule(self.workflow, 'pull_request', fast='true')
-        for job in PR_SUITES:
+        for job in PR_SUITES | BOTH_EVENTS:
             self.assertEqual(results[job], 'skipped', job)
         self.assertTrue(gate(self.workflow, 'pull_request', results, fast='true'))
+
+    def test_component_tests_run_nightly_not_on_prs_or_in_the_queue(self):
+        jobs = self.workflow['jobs']
+        self.assertFalse(CT_JOBS & set(jobs))
+        self.assertFalse(CT_JOBS & set(jobs['gate']['needs']))
+        self.assertFalse({k for k in jobs['release-fast-path']['outputs'] if k.startswith('ct_')})
+        self.assertNotIn('ct-contract-paths.mjs', yaml.safe_dump(jobs['release-fast-path']))
+        self.assertNotIn('ct-changed-specs.mjs', (ROOT / '.github/workflows/intent-pr.yml').read_text())
+        gate_env = next(s for s in jobs['gate']['steps'] if s.get('name') == 'Check results')['env']
+        self.assertFalse({k for k in gate_env if k.startswith('CT_')})
+        self.assertFalse(re.search(r'\bneeds\.test-ct', yaml.safe_dump(jobs)))
+        nightly = yaml.safe_load((ROOT / '.github/workflows/nightly-browser-tests.yml').read_text())
+        self.assertIn('schedule', nightly[True])
+        self.assertIn('workflow_dispatch', nightly[True])
+        caller = nightly['jobs']['test-ct']
+        self.assertEqual(caller['uses'], './.github/workflows/browser-tests.yml')
+        self.assertEqual(caller['with']['suite'], 'ct')
+        browser = yaml.safe_load((ROOT / '.github/workflows/browser-tests.yml').read_text())
+        self.assertIn("inputs.suite == 'ct'", browser['jobs']['test-ct']['if'])
+        self.assertIn("github.event_name == 'schedule'", browser['jobs']['test-ct']['if'])
+
+    def test_path_scoped_jobs_gate_both_events_and_skip_only_when_irrelevant(self):
+        for event in ('pull_request', 'merge_group'):
+            for job in BOTH_EVENTS:
+                with self.subTest(event=event, job=job):
+                    results = schedule(self.workflow, event)
+                    self.assertEqual(results[job], 'success')
+                    for outcome in ('skipped', 'failure', 'cancelled', ''):
+                        self.assertFalse(gate(self.workflow, event, {**results, job: outcome}))
+                    irrelevant = schedule(self.workflow, event, relevant='false')
+                    self.assertEqual(irrelevant[job], 'skipped')
+                    self.assertTrue(gate(self.workflow, event, irrelevant, relevant='false'))
+                    # A missing classification never excuses a skip.
+                    self.assertFalse(gate(self.workflow, event, {**results, job: 'skipped'}, relevant=''))
 
     def test_consumer_caller_grants_only_declared_permissions_and_secrets(self):
         caller = self.workflow['jobs']['monorepo-consumer-checks']

@@ -26,10 +26,17 @@ import { createRepositoryContextTransport } from './repository-context-transport
  * daemon and fold outcomes into `MutationResult`.
  */
 import { WorkspaceStatus, createWorkspaceId } from '$shared/types';
+import { parseBaseRefreshFailure } from '$shared/types/base-refresh-failure';
+import {
+  parseWorkspaceHome,
+  type MoveHomeTarget,
+  type WorkspaceHome,
+} from '$shared/types/workspace-home';
 import type {
   CreateWorkspaceRequest,
   UpdateWorkspaceRequest,
   Workspace,
+  WorkspaceCreateProposalOutcome,
   WorkspaceDiskUsage,
 } from '$shared/types';
 import type { TokenUsage } from '$features/token-usage/token-usage-types';
@@ -45,6 +52,8 @@ import type {
   SubscriptionHandler,
   Unsubscribe,
   WorkspaceCancelDeleteResult,
+  WorkspaceRetireResult,
+  WorkspaceCreateLaunchFailure,
   WorkspaceCreateResult,
   WorkspaceDeleteResult,
   WorkspaceDiskUsageResult,
@@ -52,7 +61,9 @@ import type {
   WorkspaceUpdateResult,
 } from '../app-client';
 import { BackendError } from './backend-transport-types';
+import { collectListPages } from '$shared/paged-list';
 import { backendRequest } from './backend-transport';
+import { createLogger } from '$lib/utils/client-logger';
 import { createDeltaSubscription } from './delta-subscription';
 import {
   extractConflict,
@@ -60,6 +71,8 @@ import {
   newIdempotencyKey,
   runMutation,
 } from './live-support';
+
+const logger = createLogger('LiveWorkspacesClient');
 
 /**
  * Transport timeout for `workspace.delete` (PROTOCOL §5.1). Longer than the
@@ -71,15 +84,16 @@ import {
 const DELETE_TIMEOUT_MS = 120_000;
 
 /**
- * Transport timeout for `workspace.create` (PROTOCOL §5.1). Cold Claude Code
- * ACP session opens run under the daemon's own NPX budgets (45s initialize +
- * 20s session/new, 70s overall — see intent-services provider_models/probe.rs)
- * plus first-turn overhead, which exceeds the flat 30s transport default.
- * Mirrors the `git.pull` rationale in the shared `backendRequest` JSDoc: the
- * daemon's structured `{ok:false}` / success result must win over a
- * client-side transport timeout.
+ * Transport timeout for `workspace.create` (PROTOCOL §5.1). A worktree or CoW
+ * create first refreshes its base with a fetch the daemon bounds at 100s,
+ * under a per-repository lock another create may hold; provisioning, the
+ * setup script and a cold Claude Code ACP session open (the daemon's 70s NPX
+ * budget, intent-services provider_models/probe.rs) follow. Mirrors the
+ * `git.pull` rationale in the shared `backendRequest` JSDoc: the daemon's
+ * structured `{ok:false}` / success result must win over a client-side
+ * transport timeout, so a slow but successful create never reads as failed.
  */
-const CREATE_TIMEOUT_MS = 120_000;
+const CREATE_TIMEOUT_MS = 300_000;
 
 /** Daemon status strings → renderer WorkspaceStatus enum. */
 function toWorkspaceStatus(value: unknown): WorkspaceStatus {
@@ -88,6 +102,8 @@ function toWorkspaceStatus(value: unknown): WorkspaceStatus {
       return WorkspaceStatus.Inactive;
     case 'archived':
       return WorkspaceStatus.Archived;
+    case 'retired':
+      return WorkspaceStatus.Retired;
     case 'deleted':
       return WorkspaceStatus.Deleted;
     default:
@@ -99,12 +115,19 @@ function toWorkspaceStatus(value: unknown): WorkspaceStatus {
 function normalizeWorkspace(raw: Record<string, unknown>): Workspace {
   const now = new Date().toISOString();
   const id = String(raw.id ?? raw.workspaceId ?? '');
-  const { defaultAgentPlacement, ...fields } = raw;
+  const { defaultAgentPlacement, home, ...fields } = raw;
+  // Workspace homes (PROTOCOL nodes.md): a value outside the contract is
+  // dropped and logged as a wire mismatch.
+  const parsedHome = parseWorkspaceHome(home);
+  if (home !== undefined && !parsedHome) {
+    logger.warn('workspace row carried a home outside the contract', { workspaceId: id });
+  }
   return {
     ...(fields as Partial<Workspace>),
     ...(defaultAgentPlacement === undefined
       ? {}
       : { defaultAgentPlacement: AgentPlacementRequestSchema.parse(defaultAgentPlacement) }),
+    ...(parsedHome ? { home: parsedHome } : {}),
     id: createWorkspaceId(id),
     title: String(raw.title ?? raw.name ?? id),
     branch: String(raw.branch ?? ''),
@@ -132,6 +155,32 @@ function extractErrorCode(error: unknown): string | undefined {
   if (!data || typeof data !== 'object') return undefined;
   const code = (data as { code?: unknown }).code;
   return typeof code === 'string' && code.length > 0 ? code : undefined;
+}
+
+/**
+ * The committed workspace of a `launch-failed` create (PROTOCOL nodes.md
+ * "Placement subset"): the workspace and its initial agent exist, only the
+ * remote start failed. Undefined unless `data.workspaceId` is a string.
+ */
+function extractLaunchFailure(error: unknown): WorkspaceCreateLaunchFailure | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const data = (error as { data?: unknown }).data;
+  if (!data || typeof data !== 'object') return undefined;
+  const record = data as {
+    code?: unknown;
+    workspaceId?: unknown;
+    launch?: { agentId?: unknown } | null;
+    cause?: { message?: unknown } | null;
+  };
+  if (record.code !== 'launch-failed') return undefined;
+  if (typeof record.workspaceId !== 'string' || record.workspaceId.length === 0) return undefined;
+  const agentId = record.launch?.agentId;
+  const cause = record.cause?.message;
+  return {
+    workspaceId: record.workspaceId,
+    ...(typeof agentId === 'string' && agentId.length > 0 ? { agentId } : {}),
+    ...(typeof cause === 'string' && cause.length > 0 ? { cause } : {}),
+  };
 }
 
 /**
@@ -174,6 +223,21 @@ function isPullRequestWorkspace(row: unknown): row is PullRequestWorkspace {
   );
 }
 
+const PROPOSAL_ORIGIN_OUTCOMES: readonly string[] = ['applied', 'dismissed', 'notResolved'];
+
+/**
+ * `workspace.create` result `proposalOrigin` (PROTOCOL §5.1), accepted only in
+ * its documented shape: its presence turns off the client-side resolve
+ * fallback, so a malformed value must not be mistaken for a daemon report.
+ */
+function parseProposalOrigin(value: unknown): WorkspaceCreateProposalOutcome | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { proposalId, outcome } = value as Record<string, unknown>;
+  if (typeof proposalId !== 'string' || typeof outcome !== 'string') return undefined;
+  if (!PROPOSAL_ORIGIN_OUTCOMES.includes(outcome)) return undefined;
+  return { proposalId, outcome: outcome as WorkspaceCreateProposalOutcome['outcome'] };
+}
+
 export class LiveWorkspacesClient implements WorkspacesClient {
   beginNativeReview(
     owner: NativeReviewOwner,
@@ -195,27 +259,44 @@ export class LiveWorkspacesClient implements WorkspacesClient {
     return createRepositoryContextTransport().observe(request, handler);
   }
 
-  private readonly listRequests = new Map<boolean, Promise<Workspace[]>>();
+  private readonly listRequests = new Map<string, Promise<Workspace[]>>();
   private readonly getRequests = new Map<string, Promise<Workspace | null>>();
 
-  list(options?: { includeArchived?: boolean }): Promise<Workspace[]> {
+  /**
+   * `workspace.list` (§5.1). Retired rows are returned only when the caller
+   * opts in with `includeRetired: true` (strict opt-in, §5.1 Retired
+   * workspaces); `includeArchived` alone never includes them.
+   */
+  list(options?: { includeArchived?: boolean; includeRetired?: boolean }): Promise<Workspace[]> {
     const includeArchived = options?.includeArchived === true;
-    const existing = this.listRequests.get(includeArchived);
+    const includeRetired = options?.includeRetired === true;
+    const key = `${includeArchived}:${includeRetired}`;
+    // Retired reads are never shared: a reader that reloads after a restore,
+    // delete or identity change must observe a request started after it, not
+    // an older in-flight snapshot whose changes it never journaled.
+    const existing = includeRetired ? undefined : this.listRequests.get(key);
     if (existing) return existing;
 
-    const request = backendRequest<{ workspaces?: unknown[] }>(
-      'workspace.list',
-      includeArchived ? { includeArchived: true } : undefined,
+    const params = {
+      ...(includeArchived ? { includeArchived: true } : {}),
+      ...(includeRetired ? { includeRetired: true } : {}),
+    };
+    // Follows `nextToken` on a paging daemon (§5.1 Paged workspace lists).
+    const request = collectListPages<{ workspaces?: unknown[] }>(
+      (pageParams) => backendRequest<{ workspaces?: unknown[] }>('workspace.list', pageParams),
+      params,
+      'workspaces',
     ).then((result) => {
       const workspaces = Array.isArray(result?.workspaces) ? result.workspaces : [];
       return workspaces.map((workspace) =>
         normalizeWorkspace(workspace as Record<string, unknown>),
       );
     });
-    this.listRequests.set(includeArchived, request);
+    if (includeRetired) return request;
+    this.listRequests.set(key, request);
     const clearRequest = () => {
-      if (this.listRequests.get(includeArchived) === request) {
-        this.listRequests.delete(includeArchived);
+      if (this.listRequests.get(key) === request) {
+        this.listRequests.delete(key);
       }
     };
     void request.then(clearRequest, clearRequest);
@@ -276,7 +357,11 @@ export class LiveWorkspacesClient implements WorkspacesClient {
    */
   async create(request: CreateWorkspaceRequest): Promise<WorkspaceCreateResult> {
     try {
-      const result = await backendRequest<{ workspace?: unknown; initialAgent?: unknown }>(
+      const result = await backendRequest<{
+        workspace?: unknown;
+        initialAgent?: unknown;
+        proposalOrigin?: unknown;
+      }>(
         'workspace.create',
         {
           ...request,
@@ -286,6 +371,7 @@ export class LiveWorkspacesClient implements WorkspacesClient {
       );
       const raw = result?.workspace;
       const rawAgent = result?.initialAgent;
+      const proposalOrigin = parseProposalOrigin(result?.proposalOrigin);
       let initialAgent: ({ id: string } & Record<string, unknown>) | undefined;
       if (rawAgent !== undefined && rawAgent !== null) {
         // The daemon-assigned `initialAgent.id` is the only way callers can
@@ -309,15 +395,26 @@ export class LiveWorkspacesClient implements WorkspacesClient {
             success: true,
             workspace: normalizeWorkspace(raw as Record<string, unknown>),
             ...(initialAgent ? { initialAgent } : {}),
+            ...(proposalOrigin ? { proposalOrigin } : {}),
           }
         : { success: true };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      // A generic -32603 keeps its cause (`data` / `data.detail`) in the
+      // message, so no create screen ever shows a bare "Internal error".
+      const message = mutationErrorMessage(error);
       const conflict = extractConflict(error);
       if (conflict) return { success: false, error: message, conflict };
       const errorCode = extractErrorCode(error);
+      const launchFailure = extractLaunchFailure(error);
+      const baseRefreshFailure = parseBaseRefreshFailure((error as { data?: unknown })?.data);
       return errorCode
-        ? { success: false, error: message, errorCode }
+        ? {
+            success: false,
+            error: message,
+            errorCode,
+            ...(launchFailure ? { launchFailure } : {}),
+            ...(baseRefreshFailure ? { baseRefreshFailure } : {}),
+          }
         : { success: false, error: message };
     }
   }
@@ -396,6 +493,29 @@ export class LiveWorkspacesClient implements WorkspacesClient {
 
   async unarchive(id: string): Promise<MutationResult> {
     return runMutation('workspace.unarchive', { workspaceId: id });
+  }
+
+  /** `workspace.retire` (§5.1): delete the folder, keep the rows read-only. */
+  async retire(id: string): Promise<WorkspaceRetireResult> {
+    try {
+      const result = await backendRequest<{ workspace?: unknown }>('workspace.retire', {
+        workspaceId: id,
+      });
+      const raw = result?.workspace;
+      return {
+        success: true,
+        ...(raw && typeof raw === 'object'
+          ? { workspace: normalizeWorkspace(raw as Record<string, unknown>) }
+          : {}),
+      };
+    } catch (error) {
+      const errorCode = extractErrorCode(error);
+      return {
+        success: false,
+        error: mutationErrorMessage(error),
+        ...(errorCode ? { errorCode } : {}),
+      };
+    }
   }
 
   // `workspace.markSeen` (§5.1) clears the unread `attention` flag only; the
@@ -507,6 +627,17 @@ export class LiveWorkspacesClient implements WorkspacesClient {
     return requireBrowserClient(result?.browserClient, 'workspace.setBrowserClient');
   }
 
+  /** `workspace.setHome { workspaceId, to }` → `{ home }` (PROTOCOL nodes.md "Moving the home"). */
+  async setHome(workspaceId: string, to: MoveHomeTarget): Promise<WorkspaceHome> {
+    const result = await backendRequest<{ home?: unknown }>('workspace.setHome', {
+      workspaceId,
+      to,
+    });
+    const home = parseWorkspaceHome(result?.home);
+    if (!home) throw new Error('Invalid workspace.setHome response shape');
+    return home;
+  }
+
   subscribe(handler: SubscriptionHandler<Workspace[]>): Unsubscribe {
     return createDeltaSubscription<Workspace>({
       // Typed §6.9 channel — the one GLOBAL channel (no workspaceId). Its
@@ -514,6 +645,16 @@ export class LiveWorkspacesClient implements WorkspacesClient {
       channel: {
         subscribeMethod: 'workspace.subscribe',
         unsubscribeMethod: 'workspace.unsubscribe',
+        // Paged snapshot (§6.9): the rest comes from `workspace.list` with
+        // the snapshot's archived/retired inclusion.
+        continuation: {
+          method: 'workspace.list',
+          key: 'workspaces',
+          params: (scope) => ({
+            includeArchived: true,
+            ...(scope.includeRetired === true ? { includeRetired: true } : {}),
+          }),
+        },
       },
       getId: (raw) => String(raw.id ?? raw.workspaceId ?? ''),
       normalize: (raw) => normalizeWorkspace(raw),

@@ -21,6 +21,9 @@
  * `createAppLayoutNavigationMiddleware` hydrates the session and opens (or
  * focuses) the agent's conversation tab in that workspace's panel layout.
  *
+ * Also hosts the other agent "Switch To" toasts that share these loaders:
+ * workspace auto-unarchive and guest access removal.
+ *
  * Dependency-light per AGENTS.md middleware conventions (this module is
  * reachable from the daemon-events bridge middleware): no static selector
  * imports (selectors are imported lazily at call time only); the toast lib,
@@ -29,7 +32,6 @@
  */
 import { store as appStore } from '$store/renderer/store';
 import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
-import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
 import { createLogger } from '$lib/utils/client-logger';
 import { m } from '$shared/paraglide/messages.js';
 
@@ -79,17 +81,11 @@ function getToast() {
   return toastPromise;
 }
 
-/** Lazily pull the toast component (kept out of the static module graph). */
-let toastComponentPromise: Promise<
-  import('$lib/components/ui/toast').AgentAttentionToastComponent
-> | null = null;
-function getToastComponent() {
-  if (!toastComponentPromise) {
-    toastComponentPromise = import('$lib/components/ui/toast').then(
-      (module) => module.AgentAttentionToast,
-    );
-  }
-  return toastComponentPromise;
+/** Lazily pull the toast components (kept out of the static module graph). */
+let toastComponentsPromise: Promise<typeof import('$lib/components/ui/toast')> | null = null;
+function getToastComponents() {
+  if (!toastComponentsPromise) toastComponentsPromise = import('$lib/components/ui/toast');
+  return toastComponentsPromise;
 }
 
 /**
@@ -145,16 +141,19 @@ function isAgentMuted(request: AgentAttentionRequest): boolean {
 }
 
 /**
- * "Switch To": dismiss the toast, activate the reporting workspace, navigate
- * to it, then open/focus the agent's conversation tab. Explicit tab activation
- * keeps tab state synchronized with route navigation.
+ * "Switch To": dismiss the toast, show the reporting workspace (navigate, then
+ * activate its tab), then open/focus the agent's conversation tab.
  */
 export async function switchToAttentionAgent(workspaceId: string, agentId: string): Promise<void> {
   await dismissAgentAttentionToast(agentId);
-  appStore.dispatch(openWorkspaceTab(workspaceId));
+  await openAgentConversation(workspaceId, agentId);
+}
+
+/** Show the workspace and its tab, then open/focus the agent's conversation tab. */
+async function openAgentConversation(workspaceId: string, agentId: string): Promise<void> {
   try {
-    const { navigateToRoute } = await import('$lib/utils/navigation.client');
-    await navigateToRoute(`/workspace/${workspaceId}`);
+    const { openAndShowWorkspace } = await import('$lib/utils/show-workspace');
+    await openAndShowWorkspace(workspaceId);
   } catch (error) {
     logger.warn('Switch To navigation failed', { workspaceId, agentId, error });
   }
@@ -187,9 +186,9 @@ export async function showAgentAttentionToast(request: AgentAttentionRequest): P
   const operation = Symbol();
   pendingToastOperations.set(agentId, operation);
   try {
-    const [notify, AgentAttentionToast, resolveConnectedWorkspaceKeySlot] = await Promise.all([
+    const [notify, { AgentAttentionToast }, resolveConnectedWorkspaceKeySlot] = await Promise.all([
       getToast(),
-      getToastComponent(),
+      getToastComponents(),
       getKeySlotResolver(),
     ]);
     if (pendingToastOperations.get(agentId) !== operation) return;
@@ -287,6 +286,8 @@ export interface WorkspaceAccessRemovedNotice {
   title: string | undefined;
   /** Display label of the guest session's host. */
   hostLabel: string;
+  /** A leave started in this window, so say "you left", not "removed". */
+  selfInitiated?: boolean;
 }
 
 /**
@@ -299,11 +300,14 @@ export async function showWorkspaceAccessRemovedToast(
   notice: WorkspaceAccessRemovedNotice,
 ): Promise<void> {
   const toast = await getToast();
+  const params = {
+    title: notice.title || m.workspace_page_space_title(),
+    host: notice.hostLabel,
+  };
   toast.info(
-    m.guestSessions_accessRemoved_toast({
-      title: notice.title || m.workspace_page_space_title(),
-      host: notice.hostLabel,
-    }),
+    notice.selfInitiated
+      ? m.guestSessions_leftWorkspace_toast(params)
+      : m.guestSessions_accessRemoved_toast(params),
     { id: `workspace-access-removed:${notice.workspaceId}` },
   );
 }

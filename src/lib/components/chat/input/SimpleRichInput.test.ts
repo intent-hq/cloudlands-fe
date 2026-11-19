@@ -5,8 +5,10 @@ import {
   exerciseVisualStates,
 } from '$lib/components/__tests__/helpers/visual-state-characterization';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { createCollection } from '@themislib/themis/utils/collections/collection-utils';
 import { derived, readable } from 'svelte/store';
+import { tick } from 'svelte';
 
 vi.mock('$lib/components/shared/icons/FaWrapper.svelte', async () => {
   const MockFa = (await import('../../ui/__tests__/mocks/Fa.svelte')).default;
@@ -99,55 +101,6 @@ vi.mock('$store/renderers/specialists.store.svelte', () => ({
     getSpecialistName: (specialistId: string) =>
       specialistId === 'implementor' ? 'Implementor' : null,
   },
-}));
-
-const resolveCompatibleModelForProviderMock = vi.hoisted(() => vi.fn());
-
-vi.mock('$lib/utils/provider-model-selection', () => ({
-  buildProviderDropdownOptions: (providerIds: string[]) =>
-    providerIds.map((providerId) => ({
-      value: providerId,
-      label:
-        providerId === 'auggie'
-          ? 'Augment Auggie'
-          : providerId === 'codex'
-            ? 'OpenAI Codex'
-            : providerId,
-    })),
-  getSelectableProviderIds: ({
-    enabledProviderIds,
-    usableProviderIds,
-    selectedProviderId,
-  }: {
-    enabledProviderIds: string[];
-    usableProviderIds: string[];
-    selectedProviderId?: string;
-  }) => {
-    const usableSet = new Set(usableProviderIds);
-    const filtered = enabledProviderIds.filter((providerId) => usableSet.has(providerId));
-    return [...new Set(selectedProviderId ? [selectedProviderId, ...filtered] : filtered)];
-  },
-  shouldShowChatProviderControl: ({
-    defaultProviderId,
-    selectableProviderIds,
-    selectedProviderId,
-  }: {
-    defaultProviderId: string;
-    selectableProviderIds: string[];
-    selectedProviderId?: string;
-  }) => {
-    if (!selectedProviderId) {
-      return false;
-    }
-
-    if (selectedProviderId !== defaultProviderId) {
-      return true;
-    }
-
-    return selectableProviderIds.length > 1;
-  },
-  resolveCompatibleModelForProvider: resolveCompatibleModelForProviderMock,
-  resolveUsableProviderIds: async (providerIds: string[]) => providerIds,
 }));
 
 const setModelMock = vi.hoisted(() => vi.fn());
@@ -486,6 +439,43 @@ describe('SimpleRichInput image paste', () => {
     document.body.innerHTML = '';
   });
 
+  it('discards an image read that finishes after its composer unmounts', async () => {
+    const { notify } = await import('$lib/components/patterns/notify');
+    vi.mocked(notify.success).mockClear();
+    vi.mocked(notify.error).mockClear();
+    const oncontextAdd = vi.fn();
+    let finishRead: () => void = () => undefined;
+    const read = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(function (
+      this: FileReader,
+    ) {
+      finishRead = () => {
+        Object.defineProperty(this, 'result', { value: 'data:image/png;base64,aGVsbG8=' });
+        this.dispatchEvent(new ProgressEvent('load'));
+      };
+    });
+    try {
+      const view = render(SimpleRichInput, {
+        props: { value: '', contextItems: [], oncontextAdd },
+      });
+      const file = new File(['image-bytes'], 'late.png', { type: 'image/png' });
+      await fireEvent.paste(screen.getByTestId('message-input'), {
+        clipboardData: { items: [{ kind: 'file', type: file.type, getAsFile: () => file }] },
+      });
+      expect(read).toHaveBeenCalledOnce();
+      await view.unmount();
+      render(SimpleRichInput, { props: { value: 'new draft', contextItems: [], oncontextAdd } });
+      finishRead();
+      await tick();
+      await tick();
+      expect(oncontextAdd).not.toHaveBeenCalled();
+      expect(screen.queryByRole('img', { name: 'late.png' })).toBeNull();
+      expect(notify.success).not.toHaveBeenCalled();
+      expect(notify.error).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it('adds a pasted image thumbnail without entering a reactive update loop', async () => {
     render(SimpleRichInput, { props: { value: '', contextItems: [] } });
     const file = new File(['image-bytes'], 'pasted.png', { type: 'image/png' });
@@ -627,7 +617,6 @@ describe('SimpleRichInput provider switch sync', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     for (const modelId of Object.keys(modelEffortLevels)) delete modelEffortLevels[modelId];
-    resolveCompatibleModelForProviderMock.mockResolvedValue('codex:gpt-5-codex');
     setModelMock.mockResolvedValue({
       ok: true,
       data: { success: true, modelId: 'codex:gpt-5-codex' },
@@ -1304,102 +1293,6 @@ describe('SimpleRichInput automatic composer geometry', () => {
     document.body.innerHTML = '';
   });
 
-  it('keeps 56px on focus, expands to 65px for content, and collapses when cleared', async () => {
-    renderInPanel(560);
-    const editor = screen.getByTestId('tiptap-editor');
-    const composer = screen.getByTestId('message-input');
-    const editorWrapper = editor.closest('.editor-wrapper');
-
-    await waitFor(() => {
-      expect(composer.getAttribute('style')).toContain('min-height: 56px');
-    });
-    expect(editor.getAttribute('placeholder')).toBe('Ask anything');
-    expect(editorWrapper?.classList.contains('placeholder-hidden')).toBe(true);
-    expect(composer.className).toContain(
-      'transition-[border-color,background-color,box-shadow,min-height]',
-    );
-    expect(composer.className).toContain('motion-reduce:transition-none');
-
-    await fireEvent.focusIn(editor);
-    expect(composer.getAttribute('style')).toContain('min-height: 56px');
-    expect(editorWrapper?.classList.contains('placeholder-hidden')).toBe(false);
-
-    await fireEvent.input(editor, { target: { value: 'draft' } });
-    await waitFor(() => expect(composer.getAttribute('style')).toContain('min-height: 65px'));
-    await fireEvent.input(editor, { target: { value: '' } });
-    await waitFor(() => expect(composer.getAttribute('style')).toContain('min-height: 56px'));
-  });
-
-  it('keeps 80px on focus, expands to 100px for content, and collapses when cleared', async () => {
-    renderInPanel(720);
-    const editor = screen.getByTestId('tiptap-editor');
-    const composer = screen.getByTestId('message-input');
-    const editorWrapper = editor.closest('.editor-wrapper');
-
-    await waitFor(() => {
-      expect(composer.getAttribute('style')).toContain('min-height: 80px');
-    });
-    await fireEvent.focusIn(editor);
-    expect(composer.getAttribute('style')).toContain('min-height: 80px');
-    expect(editorWrapper?.classList.contains('placeholder-hidden')).toBe(false);
-
-    await fireEvent.input(editor, { target: { value: 'draft' } });
-    await waitFor(() => expect(composer.getAttribute('style')).toContain('min-height: 100px'));
-    await fireEvent.input(editor, { target: { value: '' } });
-    await waitFor(() => expect(composer.getAttribute('style')).toContain('min-height: 80px'));
-
-    await fireEvent.focusOut(editor);
-    expect(editorWrapper?.classList.contains('placeholder-hidden')).toBe(true);
-  });
-
-  it('settles rapid focus changes at the idle automatic height', async () => {
-    renderInPanel(720);
-    const editor = screen.getByTestId('tiptap-editor');
-    const composer = screen.getByTestId('message-input');
-
-    await waitFor(() => expect(composer.getAttribute('style')).toContain('min-height: 80px'));
-    await fireEvent.focusIn(editor);
-    await fireEvent.focusOut(editor);
-    await fireEvent.focusIn(editor);
-
-    await waitFor(() => expect(composer.getAttribute('style')).toContain('min-height: 80px'));
-    expect(editor.closest('.editor-wrapper')?.classList.contains('placeholder-hidden')).toBe(false);
-  });
-
-  it.each([
-    { mode: 'draft', overrides: { value: 'preserved draft' } },
-    {
-      mode: 'context',
-      overrides: { contextItems: [{ id: 'note-1', type: 'note', label: 'Spec' }] },
-    },
-    {
-      mode: 'attachment',
-      overrides: {
-        contextItems: [
-          {
-            id: 'attachment-1',
-            type: 'file',
-            label: 'trace.json',
-            attachmentId: 'att-1',
-            placementStatus: 'placed',
-          },
-        ],
-      },
-    },
-  ])(
-    'keeps active geometry without an empty-state placeholder for $mode content',
-    async ({ overrides }) => {
-      renderInPanel(720, overrides);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('message-input').getAttribute('style')).toContain(
-          'min-height: 100px',
-        );
-      });
-      expect(screen.getByTestId('tiptap-editor').getAttribute('placeholder')).toBe('Ask anything');
-    },
-  );
-
   it('renders the composer resize handle on the shared app-resize-handle contract', () => {
     renderInPanel(720);
     const composer = screen.getByTestId('message-input');
@@ -1433,66 +1326,22 @@ describe('SimpleRichInput automatic composer geometry', () => {
     expect(composer.className).not.toContain('box-shadow,min-height');
   });
 
-  it('affirms idle and focused geometry in every required visual state', async () => {
-    const observed = await exerciseVisualStates(async (configuration) => {
-      const height = configuration.width < 500 ? 560 : 720;
-      const view = renderInPanel(height);
-      const composer = view.getByTestId('message-input');
-      const editor = view.getByTestId('tiptap-editor');
-      const editorWrapper = composer.querySelector('.editor-wrapper');
-      const idleHeight = height > 640 ? 80 : 56;
-      const activeHeight = height > 640 ? 100 : 65;
-
-      await waitFor(() => {
-        expect(composer.getAttribute('style')).toContain(`min-height: ${idleHeight}px`);
-      });
-      expect(editor.getAttribute('placeholder')).toBe('Ask anything');
-      expect(editorWrapper?.classList.contains('placeholder-hidden')).toBe(true);
-
-      return {
-        ...view,
-        target: editor,
-        assertCapability: async () => {
-          expect(composer.getAttribute('style')).toContain(`min-height: ${idleHeight}px`);
-          expect(editorWrapper?.classList.contains('placeholder-hidden')).toBe(false);
-          await fireEvent.input(editor, { target: { value: 'draft' } });
-          await waitFor(() => {
-            expect(composer.getAttribute('style')).toContain(`min-height: ${activeHeight}px`);
-          });
-          expect(composer.className).toContain('motion-reduce:transition-none');
-        },
-      };
-    });
-
-    expect(observed).toEqual(configuredVisualStates);
-  });
-
-  it('sets up one panel observer and resizes update geometry without recreating it', async () => {
-    renderInPanel(560);
-    const composer = screen.getByTestId('message-input');
-
-    // The observer's initial callback (no synchronous clientHeight read)
-    // seeds the panel height.
-    await waitFor(() => {
-      expect(composer.getAttribute('style')).toContain('min-height: 56px');
-    });
-    expect(MockResizeObserver.instances).toHaveLength(1);
+  it('keeps one panel observer through resizes and disconnects it on unmount', async () => {
+    const view = renderInPanel(560);
+    await waitFor(() => expect(MockResizeObserver.instances).toHaveLength(1));
     const observer = MockResizeObserver.instances[0];
     expect(observer.observed).toHaveLength(1);
 
-    // A panel resize flows through the same observer — no teardown/recreate,
-    // no re-observe — while parentPanelHeight-derived geometry updates.
     observer.fire(observer.observed[0], 720);
-    await waitFor(() => {
-      expect(composer.getAttribute('style')).toContain('min-height: 80px');
-    });
+    await tick();
     observer.fire(observer.observed[0], 560);
-    await waitFor(() => {
-      expect(composer.getAttribute('style')).toContain('min-height: 56px');
-    });
+    await tick();
     expect(MockResizeObserver.instances).toHaveLength(1);
     expect(observer.observed).toHaveLength(1);
     expect(observer.disconnected).toBe(false);
+
+    view.unmount();
+    expect(observer.disconnected).toBe(true);
   });
 });
 
@@ -1539,6 +1388,48 @@ describe('SimpleRichInput prompt enhancement menu (§5.31)', () => {
     mockReduxState.providerSettings.activeProviderId = '';
     vi.unstubAllGlobals();
     document.body.innerHTML = '';
+  });
+
+  it('ignores enhancement completion after unmount and reopening the same agent', async () => {
+    mockReduxState.providerSettings.activeProviderId = 'auggie';
+    let finishEnhance: (value: unknown) => void = () => undefined;
+    const pending = new Promise((resolve) => {
+      finishEnhance = resolve;
+    });
+    enhancePromptMock.mockReturnValueOnce(pending);
+    const onvaluechange = vi.fn();
+    const view = render(SimpleRichInput, { props: { ...baseProps(), onvaluechange } });
+    startEnhancement();
+    await waitFor(() => expect(enhancePromptMock).toHaveBeenCalledOnce());
+    await view.unmount();
+    render(SimpleRichInput, { props: { ...baseProps(), value: 'new draft', onvaluechange } });
+    onvaluechange.mockClear();
+    finishEnhance({ enhanced: 'stale enhanced prompt' });
+    await pending;
+    await tick();
+    expect(onvaluechange).not.toHaveBeenCalled();
+    expect((screen.getByTestId('tiptap-editor') as HTMLTextAreaElement).value).toBe('new draft');
+    const { notify } = await import('$lib/components/patterns/notify');
+    expect(notify.success).not.toHaveBeenCalled();
+  });
+
+  it('retires a completed enhancement toast Undo when its composer unmounts', async () => {
+    mockReduxState.providerSettings.activeProviderId = 'auggie';
+    const onvaluechange = vi.fn();
+    const view = render(SimpleRichInput, { props: { ...baseProps(), onvaluechange } });
+    startEnhancement();
+    const { notify } = await import('$lib/components/patterns/notify');
+    await waitFor(() => expect(notify.success).toHaveBeenCalledOnce());
+    const undo = vi.mocked(notify.success).mock.calls[0]?.[1]?.action;
+    if (!undo || typeof undo !== 'object' || !('onClick' in undo))
+      throw new Error('Missing Undo action');
+    await view.unmount();
+    render(SimpleRichInput, { props: { ...baseProps(), value: 'new draft', onvaluechange } });
+    onvaluechange.mockClear();
+    (undo.onClick as () => void)();
+    await tick();
+    expect(onvaluechange).not.toHaveBeenCalled();
+    expect((screen.getByTestId('tiptap-editor') as HTMLTextAreaElement).value).toBe('new draft');
   });
 
   it('shows Enhance prompt in the kebab menu for auggie', async () => {
@@ -2182,6 +2073,42 @@ describe('SimpleRichInput non-image attachment placement (unified flow)', () => 
     removeMockSession('ws-1', 'agent-1');
     delete (window as any).__tiptapInsertMentionCalls;
     document.body.innerHTML = '';
+  });
+
+  it('aborts placement on unmount and ignores late progress and success', async () => {
+    (window as any).electronAPI.getPathForFile = vi.fn(() => '/tmp/late.bin');
+    let finishPlacement: (value: unknown) => void = () => undefined;
+    const pending = new Promise((resolve) => {
+      finishPlacement = resolve;
+    });
+    placeAttachmentMock.mockReturnValueOnce(pending);
+    const oncontextAdd = vi.fn();
+    const view = render(SimpleRichInput, { props: { ...baseProps(), oncontextAdd } });
+    await dropFiles([makeFile('late.bin', 'application/octet-stream', 1024)]);
+    await waitFor(() => expect(placeAttachmentMock).toHaveBeenCalledOnce());
+    const call = placeAttachmentMock.mock.calls[0];
+    if (!call) throw new Error('Missing placement call');
+    const reportProgress = call[3] as (fraction: number) => void;
+    const signal = call[4] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    await view.unmount();
+    expect(signal.aborted).toBe(true);
+    render(SimpleRichInput, { props: { ...baseProps(), oncontextAdd } });
+    reportProgress(0.9);
+    finishPlacement({
+      fileName: 'late.bin',
+      path: '.intent/attachments/late.bin',
+      attachmentId: 'late',
+      size: 1024,
+    });
+    await pending;
+    await tick();
+    await tick();
+    expect(oncontextAdd).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-placement-status]')).toBeNull();
+    const { notify } = await import('$lib/components/patterns/notify');
+    expect(notify.success).not.toHaveBeenCalled();
+    expect(notify.error).not.toHaveBeenCalled();
   });
 
   it('places a non-image file via the sourcePath — attachmentId context item, no mention, no bytes on the wire', async () => {

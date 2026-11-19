@@ -4,7 +4,8 @@
 
 import { store } from '../../store';
 import type { StoreState } from '../../types';
-import type { AgentMessage, AgentSession } from '$shared/types';
+import type { AgentSession } from '$shared/types';
+import { agentActivityTimestamp } from '../workspace-agents/latest-active-agent';
 import { CHIEF_WORKSPACE_ID, type ChiefThreadSummary } from './sidebar-nav-types';
 import { getChiefThreadTitle } from './chief-thread-title';
 import { CHIEF_PROMPT_VERSION, CHIEF_SPECIALIST_ID } from '$shared/chief-agent-config';
@@ -21,19 +22,13 @@ import {
   selectAgentEventSubscriptions,
   selectAgentSubscriptions,
 } from '../agent-subscription-ui/agent-subscription-ui-selectors';
-
-function getMessageTimestamp(message: AgentMessage | undefined): number {
-  const value = message?.timestamp;
-  if (!value) return 0;
-  return new Date(value).getTime() || 0;
-}
-
-function getSessionTimestamp(session: AgentSession): number {
-  const value = session.lastActivity ?? session.updatedAt ?? session.createdAt;
-  const timestamp = new Date(value).getTime() || 0;
-  const latestMessage = session.messages.at(-1);
-  return Math.max(timestamp, getMessageTimestamp(latestMessage));
-}
+import { selectPrincipalSnapshot } from '../principal/principal-selectors';
+import {
+  selectWorkspaceById,
+  selectWorkspaceItems,
+  selectWorkspaceUpdateContext,
+} from '../workspace/workspace-selectors';
+import { collectCustomWorkspaceLabels, isPinnedWorkspaceLabel } from './workspace-labels';
 
 function getChiefSessions(state: StoreState): AgentSession[] {
   // When workspaceAgents has tracked agents for the Chief workspace, treat that as
@@ -78,7 +73,17 @@ function toChiefThreadSummary(session: AgentSession): ChiefThreadSummary {
       session.isProcessing === true ||
       session.isResponding === true,
     messageCount: getChiefSessionMessageCount(session),
+    pinned: session.pinned === true,
+    retired: !!session.retiredAt,
   };
+}
+
+function getLiveChiefSessions(state: StoreState): AgentSession[] {
+  return getChiefSessions(state).filter((session) => !session.retiredAt);
+}
+
+function byRecency(a: AgentSession, b: AgentSession): number {
+  return agentActivityTimestamp(b) - agentActivityTimestamp(a);
 }
 
 // ── Direct state selectors ──
@@ -92,9 +97,113 @@ export const selectShowCreateModal = store.createSelector(
   (state) => state.sidebarNav.showCreateModal,
 );
 
-export const selectPinnedWorkspaceIds = store.createSelector(
+export const selectCreateModalUsesHomeRepository = store.createSelector(
+  (state) => state.sidebarNav.createModalUsesHomeRepository,
+);
+
+export const selectCreateModalPrefillRequest = store.createSelector(
+  (state) => state.sidebarNav.createModalPrefillRequest,
+);
+
+/**
+ * Whether the connected daemon supports workspace labels (exact-integer
+ * `workspaceLabels: 1` capability, PROTOCOL §5.1). Older daemons keep the
+ * local-only pins and the UI hides the Label submenu.
+ */
+export const selectLabelsSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.workspaceLabels === 1,
+);
+
+/** The label of one workspace, or `null` when it has none. */
+export const selectWorkspaceLabel = store.createSelector<[workspaceId: string], string | null>(
+  (state, workspaceId) => selectWorkspaceById.select(state, workspaceId)?.label ?? null,
+);
+
+/**
+ * Distinct custom labels held by any workspace in the store (archived
+ * included), A–Z. Derived from the workspaces themselves, so a label
+ * disappears once no workspace holds it. Pinned is not included.
+ */
+export const selectWorkspaceLabelsInUse = store.createSelector((state): string[] =>
+  collectCustomWorkspaceLabels(
+    selectWorkspaceItems.select(state).map((workspace) => workspace.label),
+  ),
+);
+
+const LABEL_UPDATE_FIELDS = ['id', 'label'];
+
+/** Whether this client may set or clear the workspace's label (owner-only write). */
+export const selectCanSetWorkspaceLabel = store.createSelector<[workspaceId: string], boolean>(
+  (state, workspaceId) =>
+    selectLabelsSupported.select(state) &&
+    selectWorkspaceUpdateContext.select(state, workspaceId, LABEL_UPDATE_FIELDS) !== null,
+);
+
+/**
+ * Whether the connected daemon supports the per-workspace auto-archive
+ * opt-out (exact-integer `workspaceAutoArchiveOptOut: 1`, PROTOCOL §5.1).
+ */
+const selectAutoArchiveOptOutSupported = store.createSelector(
+  (state): boolean =>
+    selectPrincipalSnapshot.select(state)?.capabilities.workspaceAutoArchiveOptOut === 1,
+);
+
+/**
+ * Whether the daemon's idle auto-archive sweep is on
+ * (`workspace.autoArchiveIdleAfterDays` > 0). False until the settings
+ * snapshot has been read.
+ */
+const selectAutoArchiveIdleOn = store.createSelector(
+  (state): boolean => (state.sidebarNav.autoArchiveIdleAfterDays ?? 0) > 0,
+);
+
+/** Whether a workspace has opted out of auto-archive (the daemon omits `false`). */
+export const selectWorkspaceAutoArchiveDisabled = store.createSelector<
+  [workspaceId: string],
+  boolean
+>(
+  (state, workspaceId) =>
+    selectWorkspaceById.select(state, workspaceId)?.autoArchiveDisabled === true,
+);
+
+const AUTO_ARCHIVE_UPDATE_FIELDS = ['id', 'autoArchiveDisabled'];
+
+/**
+ * Whether this client may toggle the workspace's auto-archive opt-out
+ * (owner-only write). Remote workspaces are never auto-archived, so the
+ * opt-out is not offered there.
+ */
+export const selectCanSetWorkspaceAutoArchive = store.createSelector<
+  [workspaceId: string],
+  boolean
+>((state, workspaceId) => {
+  if (!selectAutoArchiveOptOutSupported.select(state)) return false;
+  // The opt-out only matters while idle auto-archive is on.
+  if (!selectAutoArchiveIdleOn.select(state)) return false;
+  const workspace = selectWorkspaceById.select(state, workspaceId);
+  if (!workspace || workspace.isRemote === true || workspace.environmentConfig?.type === 'remote')
+    return false;
+  return (
+    selectWorkspaceUpdateContext.select(state, workspaceId, AUTO_ARCHIVE_UPDATE_FIELDS) !== null
+  );
+});
+
+/** Local pin list (`intent:pinned-workspaces`), the source of pins on older daemons. */
+export const selectLocalPinnedWorkspaceIds = store.createSelector(
   (state) => state.sidebarNav.pinnedWorkspaceIds,
 );
+
+/**
+ * Pinned workspace ids: workspaces labelled `"pinned"` when the daemon
+ * supports labels, otherwise the local pin list.
+ */
+export const selectPinnedWorkspaceIds = store.createSelector((state): string[] => {
+  if (!selectLabelsSupported.select(state)) return state.sidebarNav.pinnedWorkspaceIds;
+  return selectWorkspaceItems
+    .select(state)
+    .filter((workspace) => isPinnedWorkspaceLabel(workspace.label))
+    .map((workspace) => workspace.id as string);
+});
 
 export const selectMultiSelectSidebarSelectedTabIds = store.createSelector(
   (state, workspaceId: string): string[] =>
@@ -109,6 +218,11 @@ export const selectWorkspaceNoteOrder = store.createSelector(
 export const selectWorkspaceCollapsedNoteIds = store.createSelector(
   (state, workspaceId: string): string[] =>
     state.sidebarNav.collapsedNoteIdsByWorkspaceId[workspaceId] ?? [],
+);
+
+export const selectWorkspaceExpandedNoteIds = store.createSelector(
+  (state, workspaceId: string): string[] =>
+    state.sidebarNav.expandedNoteIdsByWorkspaceId?.[workspaceId] ?? [],
 );
 
 export const selectChiefActiveAgentId = store.createSelector(
@@ -161,19 +275,30 @@ export const selectStatsOverlayOpen = store.createSelector(
 
 // ── Derived selectors ──
 
-/** Chief thread history sorted by latest activity. */
+/** Live (not archived) Chief threads: pinned first, then by latest activity. */
 export const selectChiefThreads = store.createSelector((state): ChiefThreadSummary[] =>
-  getChiefSessions(state)
-    .slice()
-    .sort((a, b) => getSessionTimestamp(b) - getSessionTimestamp(a))
+  getLiveChiefSessions(state)
+    .sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true) || byRecency(a, b))
     .map(toChiefThreadSummary),
 );
 
+/** Archived (soft-retired, §5.5) Chief threads by latest activity. */
+export const selectRetiredChiefThreads = store.createSelector((state): ChiefThreadSummary[] =>
+  getChiefSessions(state)
+    .filter((session) => !!session.retiredAt)
+    .sort(byRecency)
+    .map(toChiefThreadSummary),
+);
+
+/** Live then archived Chief threads, for resolving a selection that may be archived. */
+export const selectAllChiefThreads = store.createSelector((state): ChiefThreadSummary[] => [
+  ...selectChiefThreads.select(state),
+  ...selectRetiredChiefThreads.select(state),
+]);
+
 /** Latest Chief thread created with the current runtime identity contract. */
 export const selectCurrentChiefThread = store.createSelector((state): ChiefThreadSummary | null => {
-  const current = getChiefSessions(state)
-    .filter(hasCurrentChiefIdentity)
-    .sort((a, b) => getSessionTimestamp(b) - getSessionTimestamp(a))[0];
+  const current = getLiveChiefSessions(state).filter(hasCurrentChiefIdentity).sort(byRecency)[0];
 
   return current ? toChiefThreadSummary(current) : null;
 });
@@ -181,14 +306,14 @@ export const selectCurrentChiefThread = store.createSelector((state): ChiefThrea
 /** Latest blank Chief thread created with the current prompt identity contract. */
 export const selectReusableChiefThread = store.createSelector(
   (state): ChiefThreadSummary | null => {
-    const reusable = getChiefSessions(state)
+    const reusable = getLiveChiefSessions(state)
       .filter(
         (session) =>
           getChiefSessionMessageCount(session) === 0 &&
           !session.lastMessageId &&
           hasCurrentChiefIdentity(session),
       )
-      .sort((a, b) => getSessionTimestamp(b) - getSessionTimestamp(a))[0];
+      .sort(byRecency)[0];
 
     return reusable ? toChiefThreadSummary(reusable) : null;
   },

@@ -5,8 +5,8 @@ import {
   faCommentDots,
   faFile,
   faFileAlt,
-  faFlask,
   faFolderOpen,
+  faFolderTree,
   faGlobe,
   faPaperclip,
   faPlay,
@@ -46,46 +46,11 @@ export const COMMAND_PALETTE_COMMANDS = [
     icon: faCommentDots,
   },
   {
-    id: 'enable-experimental-multiplayer',
+    id: 'group-tabs-by-project',
     get label() {
-      return m.lib_commandPalette_enableExperimentalMultiplayer_label();
+      return m.layout_workspaceTabGroup_groupByProject_label();
     },
-    icon: faFlask,
-  },
-  {
-    id: 'disable-experimental-multiplayer',
-    get label() {
-      return m.lib_commandPalette_disableExperimentalMultiplayer_label();
-    },
-    icon: faFlask,
-  },
-  {
-    id: 'enable-experimental-gitlab',
-    get label() {
-      return m.lib_commandPalette_enableExperimentalGitlab_label();
-    },
-    icon: faFlask,
-  },
-  {
-    id: 'disable-experimental-gitlab',
-    get label() {
-      return m.lib_commandPalette_disableExperimentalGitlab_label();
-    },
-    icon: faFlask,
-  },
-  {
-    id: 'enable-experimental-remote-agents',
-    get label() {
-      return m.lib_commandPalette_enableExperimentalRemoteAgents_label();
-    },
-    icon: faFlask,
-  },
-  {
-    id: 'disable-experimental-remote-agents',
-    get label() {
-      return m.lib_commandPalette_disableExperimentalRemoteAgents_label();
-    },
-    icon: faFlask,
+    icon: faFolderTree,
   },
   {
     id: 'new-terminal',

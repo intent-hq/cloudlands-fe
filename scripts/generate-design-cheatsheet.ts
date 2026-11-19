@@ -69,7 +69,8 @@ Pattern-first routing for product UI. Open the catalog URL in \`pnpm run dev:ui\
 
 - **Canvas:** use \`bg-background\` for the page and ordinary content; group controls with spacing first.
 - **Contained section:** use \`bg-card\` when a distinct group needs one enclosing boundary, such as a panel or card.
-- **Floating overlay:** use \`bg-popover\` for temporary content above the page, such as a menu, popover or tooltip.
+- **Floating overlay:** use \`bg-popover\` for temporary content above the page, such as a menu or popover.
+- **Inverse surface:** default tooltips, value bubbles, and pills use \`surface-inverse\`; inside it, keep \`text-foreground\`, \`text-muted-foreground\`, \`ShortcutChip\`, \`border-border\`, and \`bg-muted\` — the surface retunes them. \`intent/no-raw-inverse-surface\` rejects hand-built \`bg-foreground text-background\` pairs and repainted default tooltips.
 - Use one enclosing boundary per group; avoid wrapping an already contained section in another border or shadow.
 - **Compatibility helpers:** \`SurfaceProvider\`, \`surfaceClasses\`, and \`surfaceHoverClasses\` from \`$lib/components/ui\`.
 - **Internal levels (compatibility, not additional composition choices):** \`bg-surface-1\` through \`bg-surface-8\` pair with \`shadow-surface-1\` through \`shadow-surface-8\`.
@@ -80,10 +81,10 @@ Pattern-first routing for product UI. Open the catalog URL in \`pnpm run dev:ui\
 ## Menus and choices
 
 - **Commands:** \`ActionMenu\` and \`defineActions\` from \`$lib/components/patterns/action-menu\`; use one readonly action model for overflow and right-click. Only the trigger/\`contextMenu\` anchor differs.
-- **Kinds:** \`action\`, \`checkbox\`, \`radio-group\` with \`radio\` children, \`submenu\`, \`section\`, and passive \`label\`. Use \`when\` for visibility, \`disabledReason\` for an unavailable command's explanation, and \`closeOnSelect\` to override the command-close / choice-stay-open default. Labels render as \`Menu.Label\`, never inline ActionBar buttons; sidebar adapters accept \`{ type: 'label', label, id? }\`.
+- **Kinds:** \`action\`, \`checkbox\`, \`radio-group\` with \`radio\` children, \`submenu\`, \`section\`, and passive \`label\`. Use \`when\` for visibility, \`disabledReason\` for an unavailable command's explanation, and \`closeOnSelect\` to override the command-close / choice-stay-open default. Give a checkbox that turns a setting on or off \`indicator: 'switch'\`. Labels render as \`Menu.Label\`, never inline ActionBar buttons; sidebar adapters accept \`{ type: 'label', label, id? }\`.
 - **Composition:** \`Menu.Content\`, \`Menu.Item\`, \`Menu.CheckboxItem\`, \`Menu.RadioItem\`, and \`Menu.Sub\` from \`$lib/components/ui/menu\`. Do not make decorative checkmarks stand in for checked semantics.
-- **Indicators:** \`Menu.Indicator\` owns glyph, trailing slot, and \`aria-hidden\`; set \`state="checked" | "mixed" | "submenu" | "empty"\`. Render empty to reserve spacing; the row still owns \`aria-checked\` or \`aria-selected\`.
-- **Adapter recipes:** public \`menuOverlay()\` and \`menuItem()\` from \`$lib/components/ui/menu\` supply canonical shell/row styling, not interaction behavior. Feature code should prefer semantic Menu components.
+- **Indicators:** \`Menu.Indicator\` owns glyph, trailing slot, and \`aria-hidden\`; set \`state="checked" | "mixed" | "submenu" | "empty"\`, or \`"on" | "off"\` for a switch. Render empty to reserve spacing; the row still owns \`aria-checked\` or \`aria-selected\`.
+- **Adapter recipes:** public \`menuOverlay()\` and \`menuItem()\` from \`$lib/components/ui/menu\` supply canonical shell/row styling, not interaction behavior; \`menuDescription\` gives row values, descriptions and notes the quiet shortcut-hint ink. Feature code should prefer semantic Menu components.
 - **Unavailable commands:** \`Menu.CommandItem disabledReason\` accepts localized explanatory text, disables activation, and appends its reason to \`aria-describedby\`; preserve the command rather than silently hiding it when its unavailability needs explanation.
 - **Context invocation:** \`getSidebarContextPosition(event)\` from \`$lib/components/ui/sidebar-context-menu/types\` supports pointer and Shift+F10/context-menu-key invocation. Preserve \`returnFocus\`; existing context/overflow adapters share the action renderer.
 - **Values:** use Select for a closed value set; \`Combobox\` from \`$lib/components/ui/combobox\` for search, remote options, groups, and multiple selection. Supply a purpose-specific \`ariaLabel\`; use \`ariaLabelledby\` / \`ariaDescribedby\` for associated fields.
@@ -152,6 +153,7 @@ Existing callers may retain these names, but new code must use the canonical rep
 ${buttonAliases}
 
 - **Geometry escape hatch:** use \`wrapContent={false}\` only for full-card interactive containers whose flex or grid layout requires slotted regions to remain direct button children.
+- **Bordered surfaces:** paint hover and selected backgrounds on the Button root, not its inset \`button-surface\`. Native background clipping keeps custom radii and joined borders aligned. Review \`/sandbox/button?state=surface-geometry\` in both themes.
 
 ### Primitive-internal button decisions
 
@@ -197,6 +199,7 @@ with an explicit colour from the status mapping above.
 
 - **Borders:** Filled and ghost Buttons, resting Tabs, default Toggles, Toggle Groups, and Badge bodies are borderless. Use the Button \`outline\` variant or another explicit outline/input recipe when a 1px boundary is required.
 - **Segmented Tabs:** Use a 36px rail and selected pill, an 8px radius, 12px horizontal trigger padding, and a 6px icon gap.
+- **Icon Tabs:** The icon variant uses square triggers on a muted strip, a recessed selected tile, and a small top indicator. Give every icon an accessible label and tooltip; allow horizontal scrolling when the strip is constrained.
 - **Labels:** Resting control and Badge labels use regular weight; selected Tabs and Toggles use medium weight.
 - **Badge:** Badge bodies use an 8px radius. Removable badges retain a 16px circular end slot for the close control.
 - **Focus:** Preserve the shared 1px solid outline, non-zero offset, and no-shadow focus tuple on every interactive control.

@@ -1,7 +1,11 @@
 import { applyAgentMetadataPatch } from './agent-metadata-patch';
 import { principalContextChanged, principalIdentityChanged } from '../principal/principal-slice';
 import { connectionStatusChanged } from '../daemon-health/daemon-health-slice';
-import { agentNodeUpdates, currentAgentCheckpoint } from '$shared/utils/agent-node';
+import {
+  agentNodeUpdates,
+  currentAgentCheckpoint,
+  currentRemoteSetup,
+} from '$shared/utils/agent-node';
 import { deepEqual, shallowEqual } from 'fast-equals';
 import type { AgentMetadata, AgentSession, AgentMessage, SessionStats } from '$shared/types';
 import { AgentStatus } from '$shared/types/agent.types';
@@ -162,6 +166,12 @@ function repairNearSimultaneousOrphanAssistantOrdering(messages: AgentMessage[])
  * the previous stable timestamp-ascending sort plus the near-simultaneous
  * orphan-assistant repair.
  */
+function messageTimestampKey(message: AgentMessage): string {
+  return typeof message.timestamp === 'string'
+    ? message.timestamp
+    : (message.timestamp?.toISOString?.() ?? '');
+}
+
 function orderMessagesForConversation(messages: AgentMessage[]): AgentMessage[] {
   if (messages.length <= 1) return messages;
   if (messages.some((m) => typeof m.seq === 'number')) {
@@ -172,10 +182,8 @@ function orderMessagesForConversation(messages: AgentMessage[]): AgentMessage[] 
     return [...withSeq, ...withoutSeq];
   }
   const sorted = [...messages].sort((a, b) => {
-    const tsA =
-      typeof a.timestamp === 'string' ? a.timestamp : (a.timestamp?.toISOString?.() ?? '');
-    const tsB =
-      typeof b.timestamp === 'string' ? b.timestamp : (b.timestamp?.toISOString?.() ?? '');
+    const tsA = messageTimestampKey(a);
+    const tsB = messageTimestampKey(b);
     if (tsA < tsB) return -1;
     if (tsA > tsB) return 1;
     return 0;
@@ -195,7 +203,7 @@ function normalizeSortPruneMessages(messages: AgentMessage[]): AgentMessage[] {
 
 const EMPTY_HISTORY_SEGMENT: AgentHistorySegment = {
   messages: [],
-  gapToTail: false,
+  detachedFromTail: false,
   oldestReached: false,
 };
 
@@ -395,49 +403,123 @@ function setSession(
   };
 }
 
-/**
- * Count how many of the rows a tail cap prune dropped were resident in the
- * PREVIOUS tail. Distinguishes genuine live growth past the cap (dropped
- * rows were tail-resident and are now lost client-side) from a
- * prepend-shaped replacement whose added older rows are sliced right back
- * off (those were never in the tail and are still hydrated elsewhere).
- */
-function countDroppedResidentTailRows(
-  previous: AgentMessage[],
-  ordered: AgentMessage[],
-  pruned: AgentMessage[],
-): number {
-  const droppedCount = ordered.length - pruned.length;
-  if (droppedCount === 0 || previous.length === 0) return 0;
-  const previousIds = new Set(previous.map((message) => message.id));
-  let count = 0;
-  for (let i = 0; i < droppedCount; i++) {
-    if (previousIds.has(ordered[i].id)) count++;
-  }
-  return count;
+/** `a` sorts before `b` under `orderMessagesForConversation` (seq first, then timestamp). */
+function precedesInConversation(a: AgentMessage, b: AgentMessage): boolean {
+  const aHasSeq = typeof a.seq === 'number';
+  const bHasSeq = typeof b.seq === 'number';
+  if (aHasSeq && bHasSeq) return (a.seq as number) < (b.seq as number);
+  if (aHasSeq !== bHasSeq) return aHasSeq;
+  return messageTimestampKey(a) < messageTimestampKey(b);
+}
+
+function isSameRow(a: AgentMessage, b: AgentMessage): boolean {
+  return (
+    a.id === b.id ||
+    (typeof a.appMessageId === 'string' &&
+      a.appMessageId.length > 0 &&
+      a.appMessageId === b.appMessageId)
+  );
 }
 
 /**
- * History-segment bookkeeping for rows the live tail's
- * `MAX_MESSAGES_PER_AGENT` prune dropped: the dropped rows now sit between
- * history's newest row and the tail's oldest retained row, so a contiguous
- * segment is severed (the gap opens) and serial-walk segments count the
- * dropped rows into the hole estimate so the virtual extent attributes them
- * to the hole. The per-session `tailCapPruned` latch is set by the caller
- * alongside the pruned messages array.
+ * Rows of the PREVIOUS tail that a write dropped from its older side: absent
+ * from `next` (identity by `id`/`appMessageId`) and ordered before `next[0]`.
+ * Covers the cap prune (live growth past the cap) and any replacement that
+ * rebased the tail onto a newer window (cloudlands-fe#4333). Rows a
+ * prepend-shaped replacement adds and the cap slices back off were never
+ * resident, so they never count. `joinsNext` is true when `next` still holds
+ * a previous row: the dropped rows then lead straight into the new tail.
  */
-function accountTailCapPrune(
+function lostOlderTailRows(
+  previous: AgentMessage[],
+  next: AgentMessage[],
+): { rows: AgentMessage[]; joinsNext: boolean } {
+  if (previous.length === 0 || next.length === 0 || previous[0].id === next[0].id) {
+    return { rows: [], joinsNext: true };
+  }
+  const nextIds = new Set(next.map((message) => message.id));
+  const nextAppMessageIds = new Set(
+    next
+      .map((message) => message.appMessageId)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0),
+  );
+  const firstRetained = previous.findIndex(
+    (message) =>
+      nextIds.has(message.id) ||
+      (typeof message.appMessageId === 'string' && nextAppMessageIds.has(message.appMessageId)),
+  );
+  const joinsNext = firstRetained !== -1;
+  // Every row before the first retained one is dropped; when that retained
+  // row is still the oldest, all of them were older than the new tail.
+  if (joinsNext && isSameRow(previous[firstRetained], next[0])) {
+    return { rows: previous.slice(0, firstRetained), joinsNext };
+  }
+  const candidates = joinsNext ? firstRetained : previous.length;
+  const rows = previous
+    .slice(0, candidates)
+    .filter((message) => precedesInConversation(message, next[0]));
+  return { rows, joinsNext };
+}
+
+/**
+ * The single guard for tail writes: the transcript never holds a gap. When
+ * the stored tail lost older resident rows (see `lostOlderTailRows`), latch
+ * `tailCapPruned` (older rows exist above the tail), then keep the window
+ * contiguous:
+ * - attached window, new tail still overlaps the old one: the dropped rows
+ *   move into the window's newest side, so window + tail stay one run;
+ * - attached window, no overlap: nothing joins the window to the new tail,
+ *   so the window is dropped (scrolling up reloads from the new tail);
+ * - detached window: the tail is not part of the transcript; serial-walk
+ *   windows count the dropped rows into the unloaded rows below them;
+ * - empty window: nothing to keep, but a reached start no longer holds.
+ * The older-page cursor is re-validated against the oldest loaded row by
+ * the scrollback saga, so no cursor state is needed here. Call after every
+ * write that replaces or prunes the tail.
+ */
+function accountLostOlderTailRows(
   state: AgentSessionState,
   agentId: string,
-  dropped: number,
+  previous: AgentMessage[],
 ): AgentSessionState {
-  const segment = getHistorySegment(state, agentId);
-  if (!segment || segment.messages.length === 0) return state;
-  return setHistorySegment(state, agentId, {
+  const session = getSession(state, agentId);
+  if (!session) return state;
+  const lost = lostOlderTailRows(previous, session.messages);
+  if (lost.rows.length === 0) return state;
+  const next =
+    session.tailCapPruned === true
+      ? state
+      : setSession(state, agentId, { ...session, tailCapPruned: true });
+  const segment = getHistorySegment(next, agentId);
+  if (!segment) return next;
+  if (segment.messages.length === 0) {
+    return segment.oldestReached ? removeHistorySegment(next, agentId) : next;
+  }
+  if (segment.detachedFromTail) {
+    if (segment.startOrdinalEstimate !== undefined) return next;
+    return setHistorySegment(next, agentId, {
+      ...segment,
+      holeRowsEstimate: (segment.holeRowsEstimate ?? 0) + lost.rows.length,
+    });
+  }
+  if (!lost.joinsNext) return removeHistorySegment(next, agentId);
+  const merged = dropRowsPresentInTail(
+    normalizeSortHistoryMessages([...segment.messages, ...lost.rows]),
+    session.messages,
+  );
+  if (merged.length <= HISTORY_SEGMENT_MAX) {
+    return setHistorySegment(next, agentId, { ...segment, messages: merged });
+  }
+  // Live growth keeps feeding an attached window: bound it by pruning the
+  // OLDEST side, which keeps window + tail one contiguous run. The older
+  // cursor's row is gone, so the next older page re-anchors by itself.
+  const prunedOlder = merged.length - HISTORY_SEGMENT_MAX;
+  return setHistorySegment(next, agentId, {
     ...segment,
-    gapToTail: true,
-    ...(segment.startOrdinalEstimate === undefined
-      ? { holeRowsEstimate: (segment.holeRowsEstimate ?? 0) + dropped }
+    messages: merged.slice(prunedOlder),
+    oldestReached: false,
+    ...(segment.startOrdinalEstimate !== undefined
+      ? { startOrdinalEstimate: segment.startOrdinalEstimate + prunedOlder }
       : {}),
   });
 }
@@ -452,16 +534,12 @@ function addMessageToSession(
   const currentList = session.messages;
   const insertedMessages = insertAgentMessageWithDedup(currentList, message);
   if (insertedMessages === currentList) return state;
-  const ordered = orderMessagesForConversation(insertedMessages);
-  const nextMessages = pruneMessages(ordered);
-  const droppedResident = countDroppedResidentTailRows(currentList, ordered, nextMessages);
-  let next = setSession(state, agentId, {
-    ...session,
-    messages: nextMessages,
-    ...(droppedResident > 0 ? { tailCapPruned: true } : {}),
-  });
-  if (droppedResident > 0) next = accountTailCapPrune(next, agentId, droppedResident);
-  return next;
+  const nextMessages = pruneMessages(orderMessagesForConversation(insertedMessages));
+  return accountLostOlderTailRows(
+    setSession(state, agentId, { ...session, messages: nextMessages }),
+    agentId,
+    currentList,
+  );
 }
 
 function replaceSessionMessageById(
@@ -533,6 +611,8 @@ type CanonicalAgentSessionUpdates = {
   isStreaming?: boolean;
   isProcessing?: boolean;
   isResponding?: boolean;
+  turnInFlight?: boolean;
+  isWaitingOnTool?: boolean;
   stopReason?: string | null;
   stopReasonTimestamp?: string | null;
   sessionCorrupted?: boolean;
@@ -695,7 +775,11 @@ const DETAIL_ONLY_SESSION_FIELDS: readonly string[] = [
   'contextReferences',
   'fileBlocks',
 ];
-const DETAIL_ONLY_METADATA_FIELDS = ['pendingProposals', 'proposalResolutions'] as const;
+const DETAIL_ONLY_METADATA_FIELDS = [
+  'pendingProposals',
+  'proposalResolutions',
+  'proposalCreatedWorkspaces',
+] as const;
 
 function carryForwardDetailFields(
   target: StoredAgentSession,
@@ -832,6 +916,9 @@ function canonicalSessionUpdates(
     updates.isStreaming = fields.isStreaming ?? false;
     updates.isProcessing = fields.isProcessing ?? false;
     updates.isResponding = fields.isResponding ?? false;
+    // Snapshots can leave these busy until the next detail read; idle ends them too.
+    updates.turnInFlight = false;
+    updates.isWaitingOnTool = false;
     updates.liveTurnOpen = false;
     updates.liveTurnOpenedAt = undefined;
   }
@@ -1079,6 +1166,8 @@ type SessionComparisonSnapshot = Pick<
   | 'stopReason'
   | 'stopReasonTimestamp'
   | 'sessionCorrupted'
+  | 'permissionPolicy'
+  | 'effectivePermissionPolicy'
 > & {
   messageCount: number;
   wireMessageCount: number | undefined;
@@ -1096,9 +1185,6 @@ type SessionComparisonSnapshot = Pick<
   dismissedQuestionsMessageId: string | undefined;
   pendingQuestionsMessageId: string | undefined;
   lastSeenMessageId: string | undefined;
-  sandboxId: string | undefined;
-  sandboxPath: string | undefined;
-  sandboxBranch: string | undefined;
   waitingForAgentIdsKey: string | undefined;
   turnInFlight: boolean | undefined;
   feOwnedFieldsKey: string;
@@ -1144,6 +1230,10 @@ function toSessionComparisonSnapshot(session: StoredAgentSession): SessionCompar
     stopReason: session.stopReason,
     stopReasonTimestamp: session.stopReasonTimestamp,
     sessionCorrupted: session.sessionCorrupted,
+    // A daemon-wide `agents.permissionPolicy` change or a failed per-chat write
+    // re-reads the agent without bumping `updatedAt`; the read must still land.
+    permissionPolicy: session.permissionPolicy,
+    effectivePermissionPolicy: session.effectivePermissionPolicy,
     attentionRequestKind: attentionRequest?.kind,
     attentionRequestReason: attentionRequest?.reason,
     attentionRequestTimestamp: attentionRequest?.timestamp,
@@ -1163,9 +1253,6 @@ function toSessionComparisonSnapshot(session: StoredAgentSession): SessionCompar
         : undefined,
     lastSeenMessageId:
       typeof metadata?.lastSeenMessageId === 'string' ? metadata.lastSeenMessageId : undefined,
-    sandboxId: typeof metadata?.sandboxId === 'string' ? metadata.sandboxId : undefined,
-    sandboxPath: typeof metadata?.sandboxPath === 'string' ? metadata.sandboxPath : undefined,
-    sandboxBranch: typeof metadata?.sandboxBranch === 'string' ? metadata.sandboxBranch : undefined,
     waitingForAgentIdsKey: Array.isArray(session.waitingForAgentIds)
       ? session.waitingForAgentIds.join(',')
       : undefined,
@@ -1344,10 +1431,13 @@ function applySessionUpsert(
     for (const key of [
       'nodeId',
       'leaseId',
+      'nodeName',
       'placement',
       'effectiveIsolation',
       'nodeState',
       'nodePath',
+      'placementError',
+      'setup',
     ] as const) {
       if (
         !Object.prototype.hasOwnProperty.call(session, key) &&
@@ -1356,6 +1446,8 @@ function applySessionUpsert(
         Object.assign(finalSession, { [key]: previousNodeFields[key] });
       }
     }
+    finalSession.setup = currentRemoteSetup(previousNodeFields.setup, finalSession.setup);
+    if (finalSession.setup === undefined) delete finalSession.setup;
   }
   finalSession.checkpoint = currentAgentCheckpoint(existing?.checkpoint, finalSession.checkpoint);
   if (finalSession.status === AgentStatus.Halted) {
@@ -1376,7 +1468,7 @@ function applySessionUpsert(
   const ownedState = prior && !existing ? removeFromWorkspaceIndex(state, agentId) : state;
   let next = setSession(ownedState, agentId, finalSession);
   next = registerInWorkspaceIndex(next, agentId, wsId);
-  return next;
+  return existing ? accountLostOlderTailRows(next, agentId, existing.messages) : next;
 }
 
 /**
@@ -1405,7 +1497,7 @@ function applyStoredSessionRestore(
 
   let next = setSession(state, agentId, finalSession);
   next = registerInWorkspaceIndex(next, agentId, wsId);
-  return next;
+  return existing ? accountLostOlderTailRows(next, agentId, existing.messages) : next;
 }
 
 function removeFromWorkspaceIndex(state: AgentSessionState, agentId: string): AgentSessionState {
@@ -1643,10 +1735,16 @@ export const clearProcessQueueHint = createAction<[agentId: string]>(
  */
 export const processEvicted = createAction<[agentId: string]>('agentSessions/processEvicted');
 
-/** Rename agent session */
-export const renameSession = createAction<[agentId: string, name: string]>(
-  'agentSessions/renameSession',
-);
+/**
+ * Apply a daemon `agent:renamed` event. `nameExplicitlySet` mirrors the event's
+ * persisted flag (§6.5); it defaults to `true` for older daemons that omit it,
+ * since every rename path set the flag before it was sent. Assistant thread
+ * titles (`getChiefThreadTitle`) show the session name only once it is explicit,
+ * and keep the first-message preview otherwise.
+ */
+export const renameSession = createAction<
+  [agentId: string, name: string, nameExplicitlySet?: boolean]
+>('agentSessions/renameSession');
 
 /** Rename an agent session. Kept on the legacy action type for dispatch compatibility. */
 export const renameAgent = createAction<[wsId: string, agentId: string, name: string]>(
@@ -1727,23 +1825,24 @@ export const removeWorkspaceSessions = createAction<[wsId: string]>(
 export const clearAllSessions = createAction('agentSessions/clearAllSessions');
 
 /**
- * Prepend OLDER rows to the scrollback history segment (normalize/dedup/sort).
- * Past `HISTORY_SEGMENT_MAX`, prunes from the NEWEST side of history and sets
- * `gapToTail: true` — the pruned rows severed contiguity with the tail.
+ * Prepend OLDER rows to the scrollback window (normalize/dedup/sort). Past
+ * `HISTORY_SEGMENT_MAX`, prunes from the NEWEST side and sets
+ * `detachedFromTail: true` — the window no longer joins the tail.
  */
 export const prependHistoryMessages = createAction<[agentId: string, messages: AgentMessage[]]>(
   'agentSessions/prependHistoryMessages',
 );
 
 /**
- * Append NEWER rows to the scrollback history segment (hole refill;
- * normalize/dedup/sort). Past `HISTORY_SEGMENT_MAX`, prunes from the OLDEST
- * side. When appended rows overlap rows present in the tail, the overlap is
- * dropped from history and `gapToTail` flips false (hole closed).
+ * Append NEWER rows to a detached window (forward walk; normalize/dedup/sort).
+ * Past `HISTORY_SEGMENT_MAX`, prunes from the OLDEST side. When appended rows
+ * overlap rows present in the tail, or `reachedEnd` says no newer persisted
+ * rows remain, the overlap is dropped from the window and `detachedFromTail`
+ * flips false (window attached).
  */
-export const appendHistoryMessages = createAction<[agentId: string, messages: AgentMessage[]]>(
-  'agentSessions/appendHistoryMessages',
-);
+export const appendHistoryMessages = createAction<
+  [agentId: string, messages: AgentMessage[], reachedEnd?: boolean]
+>('agentSessions/appendHistoryMessages');
 
 /** Mark that the conversation's true first message has been hydrated into history. */
 export const setHistoryOldestReached = createAction<[agentId: string, oldestReached?: boolean]>(
@@ -1755,9 +1854,9 @@ export const setHistoryOldestReached = createAction<[agentId: string, oldestReac
  * (`aroundIndex` far-flick seek): the old segment is discarded wholesale and
  * the landing rows seed a fresh one. `startOrdinalEstimate` is the estimated
  * conversation ordinal of the landing page's first row — it anchors the
- * above/below split of the virtual scroll extent. `gapToTail` opens unless
+ * above/below split of the virtual scroll extent. The window detaches unless
  * the landing rows overlap rows the tail already holds (landed at/near the
- * newest end ⇒ contiguous, mirroring the append overlap rule).
+ * newest end ⇒ attached, mirroring the append overlap rule).
  */
 export const seedHistoryAround = createAction<
   [agentId: string, messages: AgentMessage[], startOrdinalEstimate?: number]
@@ -1818,27 +1917,21 @@ agentSessionReducer.with(updateMessage, (state, { payload: [agentId, messageId, 
 agentSessionReducer.with(replaceMessages, (state, { payload: [agentId, messages] }) => {
   const session = getSession(state, agentId);
   if (!session) return state;
-  const ordered = normalizeSortHistoryMessages(messages);
-  const pruned = pruneMessages(ordered);
+  const pruned = pruneMessages(normalizeSortHistoryMessages(messages));
   const nextMessages = reconcileMessageIdentities(session.messages, pruned);
   if (nextMessages === session.messages) return state;
-  // Cap prune dropped rows that were tail-resident: live growth past the cap
-  // (not a prepend-shaped replacement re-slicing rows never in the tail) —
-  // latch it and account the dropped rows into the history-segment gap.
-  const droppedResident = countDroppedResidentTailRows(session.messages, ordered, pruned);
-  let next = setSession(state, agentId, {
-    ...session,
-    messages: nextMessages,
-    ...(droppedResident > 0 ? { tailCapPruned: true } : {}),
-  });
-  if (droppedResident > 0) next = accountTailCapPrune(next, agentId, droppedResident);
-  return next;
+  return accountLostOlderTailRows(
+    setSession(state, agentId, { ...session, messages: nextMessages }),
+    agentId,
+    session.messages,
+  );
 });
 agentSessionReducer.with(removeMessage, (state, { payload: [agentId, messageId] }) => {
   const session = getSession(state, agentId);
   if (!session) return state;
   const nextMessages = session.messages.filter((message) => message.id !== messageId);
   if (nextMessages.length === session.messages.length) return state;
+  // Removal deletes the row itself; it cannot hide any other resident row, so no gap accounting.
   return setSession(state, agentId, { ...session, messages: nextMessages });
 });
 agentSessionReducer.with(replaceMessageById, (state, { payload: [agentId, oldId, newMessage] }) =>
@@ -1856,20 +1949,10 @@ agentSessionReducer.with(updateSession, (state, { payload: [agentId, updates] })
       ? applyAgentMetadataPatch(session.metadata, metadataPatch)
       : session.metadata,
   };
-  let droppedResident = 0;
   if (messages && Array.isArray(messages)) {
-    const ordered = normalizeSortHistoryMessages(messages);
-    const pruned = pruneMessages(ordered);
-    droppedResident = countDroppedResidentTailRows(session.messages, ordered, pruned);
-    merged = {
-      ...merged,
-      messages: pruned,
-      ...(droppedResident > 0 ? { tailCapPruned: true } : {}),
-    };
+    merged = { ...merged, messages: pruneMessages(normalizeSortHistoryMessages(messages)) };
   }
-  let next = setSession(state, agentId, merged);
-  if (droppedResident > 0) next = accountTailCapPrune(next, agentId, droppedResident);
-  return next;
+  return accountLostOlderTailRows(setSession(state, agentId, merged), agentId, session.messages);
 });
 agentSessionReducer.with(eventReceived, (state, { payload: [, event] }) => {
   if (['agent:updated', 'agent:status-changed', 'hub:checkpoint'].includes(event.type)) {
@@ -1922,27 +2005,34 @@ agentSessionReducer.with(eventReceived, (state, { payload: [, event] }) => {
     typeof event.timestamp === 'string' ? event.timestamp : undefined,
   );
   if (Object.keys(updates).length === 0) return state;
-  // Fresh running edge (the sticky liveTurnOpen slot transitions closed →
-  // open): clear the previous turn's `lastToolUse` so it cannot render as a
-  // live tool chip during the startup window before the first
-  // `agent:stream:activity` ping of the new turn arrives. Keyed on the slot
-  // EDGE, not on every running status event — mid-turn status ticks (slot
-  // already open) must not wipe the current turn's live tool. The first
-  // tool-arm ping of the new turn repopulates the field.
+  // Idle clears running overlays but keeps persisted tool previews. A fresh
+  // running edge clears the previous turn's preview until new activity arrives.
   const existing = getSession(state, agentId);
   if (existing && event.workspaceId && existing.workspaceId !== event.workspaceId) return state;
   const opensLiveTurn = updates.liveTurnOpen === true && existing?.liveTurnOpen !== true;
+  const clearsRunningTool =
+    updates.liveTurnOpen === false && existing?.lastToolUse?.status?.toLowerCase() === 'running';
   const merged: AgentSessionUpdate = {
     ...updates,
-    ...(opensLiveTurn && existing?.lastToolUse ? { lastToolUse: undefined } : {}),
+    ...(clearsRunningTool || (opensLiveTurn && existing?.lastToolUse)
+      ? { lastToolUse: undefined }
+      : {}),
   };
   return updateSessionFields(recordSessionProjection(state, agentId, merged), agentId, merged);
 });
-agentSessionReducer.with(renameSession, (state, { payload: [agentId, name] }) => {
-  const session = getSession(state, agentId);
-  if (!session || session.name === name) return state;
-  return setSession(state, agentId, { ...session, name });
-});
+agentSessionReducer.with(
+  renameSession,
+  (state, { payload: [agentId, name, nameExplicitlySet = true] }) => {
+    const session = getSession(state, agentId);
+    if (
+      !session ||
+      (session.name === name && (session.nameExplicitlySet ?? false) === nameExplicitlySet)
+    ) {
+      return state;
+    }
+    return setSession(state, agentId, { ...session, name, nameExplicitlySet });
+  },
+);
 agentSessionReducer.with(bulkUpsertSessions, (state, { payload: [sessions, options] }) => {
   let next = state;
   const listProjection = options?.listProjection === true;
@@ -2205,11 +2295,10 @@ agentSessionReducer.with(processEvicted, (state, { payload: [agentId] }) => {
 agentSessionReducer.with(prependHistoryMessages, (state, { payload: [agentId, messages] }) => {
   const session = getSession(state, agentId);
   if (!session) return state;
-  const existing = getHistorySegment(state, agentId) ?? EMPTY_HISTORY_SEGMENT;
-  const merged = dropRowsPresentInTail(
-    normalizeSortHistoryMessages([...existing.messages, ...messages]),
-    session.messages,
-  );
+  const segment = getHistorySegment(state, agentId) ?? EMPTY_HISTORY_SEGMENT;
+  const sorted = normalizeSortHistoryMessages([...segment.messages, ...messages]);
+  const merged = dropRowsPresentInTail(sorted, session.messages);
+  const existing: AgentHistorySegment = segment;
   // Seek-seeded segments track the estimated ordinal of the first row: rows
   // landing BEFORE the previous first row shift the estimate down by their
   // count (floor 0). An estimate only — oldestReached pins it to exactly 0.
@@ -2221,64 +2310,70 @@ agentSessionReducer.with(prependHistoryMessages, (state, { payload: [agentId, me
       startOrdinalEstimate,
     });
   }
-  // Past the cap: prune from the NEWEST side (viewport is walking up), which
-  // severs contiguity with the tail — a hole opens. Serial-walk segments
+  // Past the cap: prune from the NEWEST side (viewport is walking up). The
+  // window stays one contiguous run but no longer joins the tail, so it
+  // detaches: the transcript shows the window alone. Serial-walk windows
   // (untracked start ordinal) count the pruned rows into the hole estimate so
   // the virtual extent attributes them BELOW the segment, not above.
   const prunedNewer = merged.length - HISTORY_SEGMENT_MAX;
   return setHistorySegment(state, agentId, {
     ...existing,
     messages: merged.slice(0, HISTORY_SEGMENT_MAX),
-    gapToTail: true,
+    detachedFromTail: true,
     startOrdinalEstimate,
     ...(startOrdinalEstimate === undefined
       ? { holeRowsEstimate: (existing.holeRowsEstimate ?? 0) + prunedNewer }
       : {}),
   });
 });
-agentSessionReducer.with(appendHistoryMessages, (state, { payload: [agentId, messages] }) => {
-  const session = getSession(state, agentId);
-  if (!session) return state;
-  const existing = getHistorySegment(state, agentId) ?? EMPTY_HISTORY_SEGMENT;
-  const incoming = normalizeSortHistoryMessages(messages);
-  const incomingWithoutTailRows = dropRowsPresentInTail(incoming, session.messages);
-  // Appended rows overlapping rows the tail already holds mean the refill
-  // reached the tail — the hole is closed (overlap itself stays in the tail).
-  const overlapsTail = incomingWithoutTailRows.length !== incoming.length;
-  const merged = dropRowsPresentInTail(
-    normalizeSortHistoryMessages([...existing.messages, ...incomingWithoutTailRows]),
-    session.messages,
-  );
-  const gapToTail = overlapsTail ? false : existing.gapToTail;
-  // Refilled rows moved OUT of the hole into history: shrink the serial-walk
-  // hole estimate by the actual row gain (floor 0); a closed hole drops it.
-  const holeRowsEstimate =
-    !gapToTail || existing.holeRowsEstimate === undefined
-      ? undefined
-      : Math.max(0, existing.holeRowsEstimate - (merged.length - existing.messages.length));
-  if (merged.length <= HISTORY_SEGMENT_MAX) {
-    const { holeRowsEstimate: _dropped, ...rest } = existing;
+agentSessionReducer.with(
+  appendHistoryMessages,
+  (state, { payload: [agentId, messages, reachedEnd] }) => {
+    const session = getSession(state, agentId);
+    if (!session) return state;
+    const existing = getHistorySegment(state, agentId) ?? EMPTY_HISTORY_SEGMENT;
+    const incoming = normalizeSortHistoryMessages(messages);
+    const incomingWithoutTailRows = dropRowsPresentInTail(incoming, session.messages);
+    // Appended rows overlapping rows the tail already holds mean the forward
+    // walk reached the tail — the window attaches (overlap stays in the tail).
+    // So does a page with no newer rows left: the window then ends at the
+    // newest persisted row, and any tail row it lacks is newer still.
+    const overlapsTail = reachedEnd === true || incomingWithoutTailRows.length !== incoming.length;
+    const merged = dropRowsPresentInTail(
+      normalizeSortHistoryMessages([...existing.messages, ...incomingWithoutTailRows]),
+      session.messages,
+    );
+    const detachedFromTail = overlapsTail ? false : existing.detachedFromTail;
+    // Loaded rows left the unloaded region below the window: shrink the
+    // serial-walk estimate by the actual row gain (floor 0); attaching drops it.
+    const holeRowsEstimate =
+      !detachedFromTail || existing.holeRowsEstimate === undefined
+        ? undefined
+        : Math.max(0, existing.holeRowsEstimate - (merged.length - existing.messages.length));
+    if (merged.length <= HISTORY_SEGMENT_MAX) {
+      const { holeRowsEstimate: _dropped, ...rest } = existing;
+      return setHistorySegment(state, agentId, {
+        ...rest,
+        messages: merged,
+        detachedFromTail,
+        ...(holeRowsEstimate !== undefined ? { holeRowsEstimate } : {}),
+      });
+    }
+    // Past the cap: prune from the OLDEST side (viewport is walking down). The
+    // true first message may be evicted, so oldestReached no longer holds; a
+    // tracked start ordinal shifts up by the pruned row count.
+    const prunedOlder = merged.length - HISTORY_SEGMENT_MAX;
     return setHistorySegment(state, agentId, {
-      ...rest,
-      messages: merged,
-      gapToTail,
+      messages: merged.slice(prunedOlder),
+      detachedFromTail,
+      oldestReached: false,
+      ...(existing.startOrdinalEstimate !== undefined
+        ? { startOrdinalEstimate: existing.startOrdinalEstimate + prunedOlder }
+        : {}),
       ...(holeRowsEstimate !== undefined ? { holeRowsEstimate } : {}),
     });
-  }
-  // Past the cap: prune from the OLDEST side (viewport is walking down). The
-  // true first message may be evicted, so oldestReached no longer holds; a
-  // tracked start ordinal shifts up by the pruned row count.
-  const prunedOlder = merged.length - HISTORY_SEGMENT_MAX;
-  return setHistorySegment(state, agentId, {
-    messages: merged.slice(prunedOlder),
-    gapToTail,
-    oldestReached: false,
-    ...(existing.startOrdinalEstimate !== undefined
-      ? { startOrdinalEstimate: existing.startOrdinalEstimate + prunedOlder }
-      : {}),
-    ...(holeRowsEstimate !== undefined ? { holeRowsEstimate } : {}),
-  });
-});
+  },
+);
 agentSessionReducer.with(
   setHistoryOldestReached,
   (state, { payload: [agentId, oldestReached] }) => {
@@ -2303,8 +2398,8 @@ agentSessionReducer.with(
     const incoming = normalizeSortHistoryMessages(messages);
     const seeded = dropRowsPresentInTail(incoming, session.messages).slice(0, HISTORY_SEGMENT_MAX);
     // Landing rows overlapping the tail mean the seek landed at/near the
-    // newest end — the segment is contiguous with the tail (no hole), same
-    // overlap rule as the gap-refill append.
+    // newest end — the window joins the tail (attached), same
+    // overlap rule as the forward append.
     const overlapsTail = seeded.length !== incoming.length;
     if (seeded.length === 0) {
       // Every landing row is already tail-resident: nothing older to show.
@@ -2312,7 +2407,7 @@ agentSessionReducer.with(
     }
     return setHistorySegment(state, agentId, {
       messages: seeded,
-      gapToTail: !overlapsTail,
+      detachedFromTail: !overlapsTail,
       // An estimated 0 start is still an estimate — exact only via the
       // walk's nextToken === null (setHistoryOldestReached).
       oldestReached: false,

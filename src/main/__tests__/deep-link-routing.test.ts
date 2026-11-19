@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  */
 
 const mockBrowserWindowCtor = vi.fn();
-const mockLoadUrl = vi.fn(() => Promise.resolve());
+const mockLoadUrl = vi.fn((_url: string) => Promise.resolve());
 const mockGetPrimaryDisplay = vi.fn(() => ({
   workArea: { x: 0, y: 0, width: 1440, height: 900 },
 }));
@@ -30,6 +30,7 @@ vi.mock('electron', () => ({
   },
   BrowserWindow: class {
     static getAllWindows = vi.fn(() => liveWindows);
+    static getFocusedWindow = vi.fn(() => null);
     static fromWebContents = vi.fn(
       (webContents: unknown) => liveWindows.find((w) => w.webContents === webContents) ?? null,
     );
@@ -114,13 +115,36 @@ import {
   createWindowForDeepLink,
 } from '../window';
 import { markRendererWindowsAllowed } from '../renderer-window-gate';
+import {
+  readWindowRail,
+  setFrameMachineCommands,
+  setFrameOpener,
+  writeWindowRail,
+} from '../machine-rail-state';
+import { markFrameWindow } from '../window-backend';
 import { findIntentUrl } from '../../features/deeplink/utils/find-intent-url';
 import { TC_ADDRESS_WITH_PSK } from '../../test/fixtures/tc-address.fixture';
 
 const TOKEN = 'super-secret-token-value';
 const PAIR_LINK = `intent://pair?v=1&host=192.168.1.10&port=8443&fp=AA:BB:CC&token=${TOKEN}&tc=${TC_ADDRESS_WITH_PSK}`;
 
+/**
+ * Every app window is a frame. The rail owner is stood in for: a frame holds
+ * the machines it opens on and loads the shown one's page (recorded in
+ * `mockLoadUrl`), and its own web contents stands in for that machine's view,
+ * where links are queued.
+ */
+function makeFrame<W extends { webContents: unknown }>(window: W, machineId: string): W {
+  markFrameWindow(window as never);
+  writeWindowRail(window as never, { machineIds: [machineId], selectedId: machineId });
+  return window;
+}
+
 function makeMainWindow(backendId?: string) {
+  return makeFrame(makeMainWindowShape(backendId), backendId ?? 'local');
+}
+
+function makeMainWindowShape(backendId?: string) {
   const webContents = {
     id: nextWebContentsId++,
     send: vi.fn(),
@@ -165,6 +189,19 @@ beforeEach(() => {
   __resetPendingDeepLinksForTesting();
   __resetColdStartDeepLinkForTesting();
   markRendererWindowsAllowed();
+  setFrameOpener((window, machines, selectedId) => {
+    writeWindowRail(window, { machineIds: machines.map((m) => m.id), selectedId });
+    const route = machines.find((machine) => machine.id === selectedId)?.route;
+    void mockLoadUrl(`app://workspaces${route ?? '/workspace/new'}`);
+    return window.webContents;
+  });
+  setFrameMachineCommands({
+    select: (window, id) =>
+      readWindowRail(window).machineIds.includes(id)
+        ? { window, contents: window.webContents, ready: Promise.resolve(true) }
+        : null,
+    add: async () => false,
+  });
 });
 
 describe('createWindowForDeepLink pair-link routing', () => {
@@ -255,7 +292,7 @@ describe('createWindowForDeepLink renderer-bound routing', () => {
     mockGetMainWindow.mockReturnValue(mainWindow);
     await createWindowForDeepLink('intent://create?repo=%2Frepo&newWindow=true', makeHandler());
     expect(mockBrowserWindowCtor).toHaveBeenCalledTimes(1);
-    const loadedUrl = mockLoadUrl.mock.calls[0][0] as string;
+    const loadedUrl = mockLoadUrl.mock.calls[0][0];
     expect(loadedUrl).not.toContain('deepLink=');
     expect(consumePendingDeepLinks(createdWindows[0].webContents.id).actions).toEqual([
       { type: 'create', params: { repo: '/repo', newWindow: 'true' } },
@@ -286,7 +323,7 @@ describe('createWindow cold-start argv scan', () => {
     process.argv = ['electron', '.', PAIR_LINK];
     await createWindow();
     expect(mockLoadUrl).toHaveBeenCalledTimes(1);
-    const loadedUrl = mockLoadUrl.mock.calls[0][0] as string;
+    const loadedUrl = mockLoadUrl.mock.calls[0][0];
     expect(loadedUrl).not.toContain(TOKEN);
     expect(loadedUrl).not.toContain('deepLink=');
     expect(logLines.join('\n')).not.toContain(TOKEN);
@@ -295,7 +332,7 @@ describe('createWindow cold-start argv scan', () => {
   it('excludes an uppercase pair link from URL embedding too', async () => {
     process.argv = ['electron', '.', PAIR_LINK.toUpperCase()];
     await createWindow();
-    const loadedUrl = mockLoadUrl.mock.calls[0][0] as string;
+    const loadedUrl = mockLoadUrl.mock.calls[0][0];
     expect(loadedUrl).not.toContain('deepLink=');
     expect(logLines.join('\n')).not.toContain(TOKEN.toUpperCase());
   });
@@ -303,7 +340,7 @@ describe('createWindow cold-start argv scan', () => {
   it('queues a non-pair link for the boot window instead of embedding it', async () => {
     process.argv = ['electron', '.', 'intent://open?path=%2FUsers%2Fme'];
     await createWindow();
-    const loadedUrl = mockLoadUrl.mock.calls[0][0] as string;
+    const loadedUrl = mockLoadUrl.mock.calls[0][0];
     expect(loadedUrl).not.toContain('deepLink=');
     expect(consumePendingDeepLinks(createdWindows[0].webContents.id).actions).toEqual([
       { type: 'open', params: { path: '/Users/me' } },

@@ -16,7 +16,8 @@
  * to ensure consistency across the codebase.
  */
 
-import { app, session, shell, systemPreferences } from 'electron';
+import { app, session, systemPreferences } from 'electron';
+import { openExternal } from './open-external';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { BROWSER_PANEL_PARTITION, BROWSER_PROTOCOLS } from '../shared/constants';
@@ -133,7 +134,7 @@ function isHudRouteUrl(parsed: URL): boolean {
 function getSecureWindowPreferences(): Electron.BrowserWindowConstructorOptions {
   return {
     webPreferences: {
-      preload: path.join(__dirname, '../preload/index.js'),
+      preload: path.join(__dirname, '../preload-build/preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
       webviewTag: true,
@@ -227,6 +228,15 @@ function trackWebviewPopup(popupWindow: Electron.BrowserWindow): void {
     webviewPopupContentsIds.delete(popupId);
     logger.debug('Cleaned up webview popup window', { popupId });
   });
+}
+
+/**
+ * Let an Intent-owned web window (the sign-in window) follow http(s)
+ * navigations and redirects itself, like a webview popup, instead of the
+ * app-window policy that sends them to the system browser. Call before loadURL.
+ */
+export function allowWebNavigationInWindow(window: Electron.BrowserWindow): void {
+  trackWebviewPopup(window);
 }
 
 /**
@@ -326,7 +336,7 @@ export function setupWebviewSecurity(): void {
 
         if (isExternalHttpUrl(parsed)) {
           event.preventDefault();
-          shell.openExternal(url).catch((err: Error) => {
+          openExternal(url).catch((err: Error) => {
             logger.error('Failed to open URL in external browser', { url, error: err.message });
           });
           return;
@@ -473,7 +483,7 @@ export function setupWebviewSecurity(): void {
         }
 
         if (isExternalHttpUrl(parsed)) {
-          shell.openExternal(url).catch((err: Error) => {
+          openExternal(url).catch((err: Error) => {
             logger.error('Failed to open URL in external browser', { url, error: err.message });
           });
           return { action: 'deny' };

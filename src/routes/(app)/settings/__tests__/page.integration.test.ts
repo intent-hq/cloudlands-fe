@@ -163,10 +163,6 @@ beforeEach(() => {
     window.localStorage.getItem as unknown as { mockReturnValue(value: string | null): void }
   ).mockReturnValue(null);
   Object.defineProperty(Element.prototype, 'scrollTo', { value: vi.fn(), configurable: true });
-  Object.defineProperty(Element.prototype, 'scrollIntoView', {
-    value: vi.fn(),
-    configurable: true,
-  });
   appStore.dispatch(simulateSetState({ status: 'idle' }));
   // No sagas run here: settle the window's guest/owner identity as an owner
   // (multiplayer w4) so the administrator-only tabs are rendered.
@@ -646,41 +642,64 @@ describe('settings tab route and focus behavior', () => {
     expect(document.getElementById(sectionId)).not.toBeNull();
   });
 
+  it.each([
+    ['/settings?tab=agent-behavior', 'false'],
+    ['/settings?tab=agent-behavior#agent-features', 'true'],
+    ['/settings#tool-approvals', 'true'],
+  ])('renders Agent defaults Advanced for %s with aria-expanded=%s', async (url, expanded) => {
+    renderSettings(url);
+
+    const main = await waitFor(() => {
+      const content = document.getElementById('global-instructions')?.parentElement;
+      expect(content).toBeTruthy();
+      return content!;
+    });
+    await waitFor(() =>
+      expect(
+        within(main).getByRole('button', { name: 'Advanced' }).getAttribute('aria-expanded'),
+      ).toBe(expanded),
+    );
+  });
+
   it('activates selected specialist views', async () => {
-    const implementorDefinition = SPECIALISTS.find(({ id }) => id === 'implementor')!;
+    const developerDefinition = SPECIALISTS.find(({ id }) => id === 'developer')!;
     renderSettings('/settings?tab=specialists');
     appStore.dispatch(setBundledSpecialists([]));
     appStore.dispatch(
       setFileSpecialists([
         {
-          id: implementorDefinition.id,
-          name: implementorDefinition.name,
-          description: implementorDefinition.description,
+          id: developerDefinition.id,
+          name: developerDefinition.name,
+          description: developerDefinition.description,
           model: '',
-          behaviorPrompt: `${implementorDefinition.defaultBehaviorPrompt}\nModified`,
-          roleReminder: implementorDefinition.roleReminder,
-          filePath: '/Users/test/.intent/specialists/implementor.md',
+          behaviorPrompt: 'Bundled developer prompt.\nModified',
+          filePath: '/Users/test/.intent/specialists/developer.md',
           source: 'user',
+          bundled: {
+            name: developerDefinition.name,
+            description: developerDefinition.description,
+            behaviorPrompt: 'Bundled developer prompt.',
+          },
         },
       ]),
     );
     const navigation = screen.getByRole('navigation', { name: 'Settings' });
-    const implementor = await within(navigation).findByRole('button', { name: 'Implementor' });
+    const developer = await within(navigation).findByRole('button', { name: 'Developer' });
     const createSpecialist = within(navigation).getByRole('button', {
       name: 'Create Specialist',
     });
-    expect(implementor.hasAttribute('aria-current')).toBe(false);
+    expect(developer.hasAttribute('aria-current')).toBe(false);
 
-    await fireEvent.click(implementor);
+    await fireEvent.click(developer);
 
-    expect(screen.getByTestId('ai-behavior-view').textContent).toContain('specialist:implementor');
-    expect(implementor.getAttribute('aria-current')).toBe('page');
+    expect(screen.getByTestId('ai-behavior-view').textContent).toContain('specialist:developer');
+    expect(developer.getAttribute('aria-current')).toBe('page');
 
     await fireEvent.click(createSpecialist);
 
     expect(screen.getByTestId('ai-behavior-view').textContent).toContain('create-specialist');
     expect(createSpecialist.getAttribute('aria-current')).toBe('page');
-    expect(implementor.hasAttribute('aria-current')).toBe(false);
+    expect(developer.hasAttribute('aria-current')).toBe(false);
   });
 
   it('activates a specialist after navigating between settings tabs', async () => {
@@ -688,14 +707,14 @@ describe('settings tab route and focus behavior', () => {
     const navigation = screen.getByRole('navigation', { name: 'Settings' });
 
     await fireEvent.click(within(navigation).getByRole('button', { name: 'Providers' }));
-    await fireEvent.click(within(navigation).getByRole('button', { name: 'Implementor' }));
+    await fireEvent.click(within(navigation).getByRole('button', { name: 'Developer' }));
 
     expect(
-      within(navigation).getByRole('button', { name: 'Implementor' }).getAttribute('aria-current'),
+      within(navigation).getByRole('button', { name: 'Developer' }).getAttribute('aria-current'),
     ).toBe('page');
-    expect(screen.getByTestId('ai-behavior-view').textContent).toContain('specialist:implementor');
-    expect(window.location.search).toBe('?tab=specialists&specialist=implementor');
-    expect(window.location.hash).toBe('#specialist-implementor');
+    expect(screen.getByTestId('ai-behavior-view').textContent).toContain('specialist:developer');
+    expect(window.location.search).toBe('?tab=specialists&specialist=developer');
+    expect(window.location.hash).toBe('#specialist-developer');
   });
 
   it('renders the default model row under Providers only, not Agent Behavior', async () => {
@@ -752,9 +771,9 @@ describe('settings tab route and focus behavior', () => {
 
   it('syncs canonical Specialists query views while Settings remains mounted', async () => {
     const replaceState = vi.spyOn(window.history, 'replaceState');
-    renderSettings('/settings?tab=specialists&specialist=implementor#specialist-implementor');
+    renderSettings('/settings?tab=specialists&specialist=developer#specialist-developer');
     expect((await screen.findByTestId('ai-behavior-view')).textContent).toContain(
-      'specialist:implementor',
+      'specialist:developer',
     );
 
     window.history.pushState(
@@ -780,13 +799,11 @@ describe('settings tab route and focus behavior', () => {
     window.history.pushState(
       {},
       '',
-      '/settings?tab=specialists&specialist=implementor#specialist-implementor',
+      '/settings?tab=specialists&specialist=developer#specialist-developer',
     );
     mocks.page.url.href = window.location.href;
     await waitFor(() =>
-      expect(screen.getByTestId('ai-behavior-view').textContent).toContain(
-        'specialist:implementor',
-      ),
+      expect(screen.getByTestId('ai-behavior-view').textContent).toContain('specialist:developer'),
     );
     expect(replaceState).not.toHaveBeenCalled();
   });
@@ -823,7 +840,7 @@ describe('settings back and footer behavior', () => {
   it('dispatches install when an update is ready', async () => {
     appStore.dispatch(simulateSetState({ status: 'downloaded' }));
     renderSettings('/settings?tab=app-behavior');
-    const update = screen.getByRole('button', { name: 'Update available' });
+    const update = screen.getByRole('button', { name: 'Restart to update' });
     const dispatchSpy = vi.spyOn(appStore, 'dispatch');
     await fireEvent.click(update);
     expect(dispatchSpy).toHaveBeenCalledWith(installUpdate());

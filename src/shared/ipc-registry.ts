@@ -16,6 +16,11 @@ export const IPC_CHANNELS = {
     RECORD: 'dev-console:record',
     CLEAR: 'dev-console:clear',
     SELECT: 'dev-console:select',
+    LINKS_STATUS: 'dev-console:links-status',
+    LINKS_START: 'dev-console:links-start',
+    LINKS_STOP: 'dev-console:links-stop',
+    LINKS_READ: 'dev-console:links-read',
+    LINKS_RECORD: 'dev-console:links-record',
   },
   // Workspace Management
   WORKSPACE: {
@@ -34,7 +39,6 @@ export const IPC_CHANNELS = {
     ARCHIVE: 'workspace:archive',
     UNARCHIVE: 'workspace:unarchive',
     CLEANUP: 'workspace:cleanup',
-    DUPLICATE: 'workspace:duplicate',
     RENAME: 'workspace:rename',
     EXPORT: 'workspace:export',
     IMPORT: 'workspace:import',
@@ -80,7 +84,6 @@ export const IPC_CHANNELS = {
     CLEANUP: 'agent:cleanup',
     GET_USER_RULES: 'agent:get-user-rules',
     GET_SPECIALIZATION_RULES: 'agent:get-specialization-rules',
-    GET_ACTIVE_STREAMS: 'agent:get-active-streams',
     TRACK_STARTED: 'agent:track-started',
     TRACK_COMPLETED: 'agent:track-completed',
     TRACK_ERROR: 'agent:track-error',
@@ -172,8 +175,6 @@ export const IPC_CHANNELS = {
   // Events System
   EVENTS: {
     QUERY: 'events:query',
-    SUBSCRIBE: 'events:subscribe',
-    UNSUBSCRIBE: 'events:unsubscribe',
     EMIT: 'events:emit',
     GET_LAST_EVENT: 'events:getLastEvent',
     GET_STATISTICS: 'events:getStatistics',
@@ -185,7 +186,6 @@ export const IPC_CHANNELS = {
   AUGGIE: {
     INSTALL: 'auggie:install',
     AUTHENTICATE: 'auggie:authenticate',
-    GET_MODELS: 'auggie:get-models',
     GET_CONFIG: 'auggie:get-config',
     UPDATE_CONFIG: 'auggie:update-config',
     GET_LATEST_SESSION: 'auggie:get-latest-session',
@@ -199,62 +199,10 @@ export const IPC_CHANNELS = {
     UNINSTALL_MCP_PI: 'auggie:uninstall-mcp-pi',
     UNINSTALL_MCP_DROID: 'auggie:uninstall-mcp-droid',
   },
-  // OpenCode Integration
-  OPENCODE: {
-    CHECK_AVAILABILITY: 'opencode:check-availability',
-    GET_MODELS: 'opencode:get-models',
-  },
-
-  // Claude Code Integration
-  CLAUDE_CODE: {
-    CHECK_AVAILABILITY: 'claude-code:check-availability',
-    GET_MODELS: 'claude-code:get-models',
-  },
-
-  // Codex Integration
-  CODEX: {
-    CHECK_AVAILABILITY: 'codex:check-availability',
-    GET_MODELS: 'codex:get-models',
-  },
-
-  // Cortex Integration
-  CORTEX: {
-    CHECK_AVAILABILITY: 'cortex:check-availability',
-    GET_MODELS: 'cortex:get-models',
-  },
-
-  // Pi Integration
-  PI: {
-    GET_MODELS: 'pi:get-models',
-    CHECK_MCP_ADAPTER: 'pi:check-mcp-adapter',
-    INSTALL_MCP_ADAPTER: 'pi:install-mcp-adapter',
-  },
-
-  // Factory Droid Integration
-  DROID: {
-    CHECK_AVAILABILITY: 'droid:check-availability',
-    GET_MODELS: 'droid:get-models',
-  },
-
-  // Grok Build Integration
-  GROK: {
-    GET_MODELS: 'grok:get-models',
-  },
-
-  // Unsloth Integration (local GGUF models via the daemon's managed server)
-  UNSLOTH: {
-    GET_MODELS: 'unsloth:get-models',
-  },
-
-  // Google Antigravity Integration
-  ANTIGRAVITY: {
-    GET_MODELS: 'antigravity:get-models',
-    SETUP: 'antigravity:setup',
-    CLOSE_SETUP: 'antigravity:close-setup',
-  },
-
   // Provider Availability (aggregates all ACP providers)
   PROVIDERS: {
+    // One model-list route for every provider: `{ providerId, providerRef?, forceRefresh?, workspaceId? }`.
+    GET_MODELS: 'providers:get-models',
     GET_AVAILABILITY: 'providers:get-availability',
     PREPARE_ADAPTERS: 'providers:prepare-adapters',
     GET_PATHS: 'providers:get-paths',
@@ -399,6 +347,12 @@ export const IPC_CHANNELS = {
     CREATE: 'window:create',
     OPEN_NEW: 'window:open-new',
     SET_THEME: 'window:set-theme',
+    // Renderer → main invoke: mirror the "Translucent window" preference onto
+    // the native macOS window blur ({ enabled: boolean })
+    SET_TRANSLUCENCY: 'window:set-translucency',
+    // Renderer → main invoke: mirror the "Auto-hide menu bar" preference onto
+    // Linux and Windows windows ({ enabled: boolean })
+    SET_MENU_BAR_AUTO_HIDE: 'window:set-menu-bar-auto-hide',
     GET_ZOOM_FACTOR: 'window:get-zoom-factor',
     SET_TITLE: 'window:set-title',
     SET_IN_WORKSPACE: 'window:set-in-workspace',
@@ -406,10 +360,129 @@ export const IPC_CHANNELS = {
     SET_BROWSER_FOCUSED: 'window:set-browser-focused',
     SET_FULL_SCREEN: 'window:set-full-screen',
     GET_FULL_SCREEN: 'window:get-full-screen',
+    SET_DOCK_POINTER_REGION: 'window:set-dock-pointer-region',
+    FOCUS_DOCK: 'window:focus-dock',
+    GET_DOCK_PLACEMENT: 'window:get-dock-placement',
+    UPDATE_DOCK_PLACEMENT: 'window:update-dock-placement',
+    // Dock right-click: main pops a native menu (move, hide) over the dock window.
+    SHOW_DOCK_MENU: 'window:show-dock-menu',
+    // Dock header double-click: main brings Intent forward as it was, like a click
+    // on the app icon (focus the last window, or restore the saved session) → { activated }.
+    ACTIVATE_APP: 'window:activate-app',
+    SWITCH_DOCK_BACKEND: 'window:switch-dock-backend',
+    DOCK_BACKEND_SWITCH_FAILED: 'window:dock-backend-switch-failed',
+    DOCK_PLACEMENT_CHANGED: 'window:dock-placement-changed',
+    // Main's cursor poll: { inside, x, y, revision } when the pointer enters or leaves
+    // the dock's interactive regions; backs up hover delivery to the non-key window.
+    DOCK_POINTER_PRESENCE_CHANGED: 'window:dock-pointer-presence-changed',
+    // Main → the dock document: its window was shown (no payload). A native session refused
+    // while the dock was hidden probes again on this, never on a timer.
+    DOCK_SHOWN: 'window:dock-shown',
+    // One-shot from the dock document: hydrated, presence subscribed and first regions
+    // published. Main shows the hidden dock (never focused) only after this.
+    DOCK_RENDERER_READY: 'window:dock-renderer-ready',
+    // Experimental dock Labs setting, owned by main: get → { enabled },
+    // set({ enabled }) → { enabled }, and a { enabled } push to every window.
+    GET_DOCK_LAB: 'window:get-dock-lab',
+    SET_DOCK_LAB: 'window:set-dock-lab',
+    DOCK_LAB_CHANGED: 'window:dock-lab-changed',
     // Renderer → main invoke: focus the next open app window (wraps; skips
     // destroyed, hidden, and HUD pop-out windows; minimized windows are
     // restored) → { cycled: boolean, windowCount: number }
     CYCLE_FOCUS: 'window:cycle-focus',
+  },
+
+  DOCK_CONTEXT: {
+    GET: 'dock-context:get',
+    CHANGED: 'dock-context:changed',
+  },
+
+  DOCK_SHORTCUTS: {
+    GET: 'dock-shortcuts:get',
+    SET: 'dock-shortcuts:set',
+    CAPTURE: 'dock-shortcuts:capture',
+    CHANGED: 'dock-shortcuts:changed',
+  },
+
+  CHAT_MEDIA: {
+    BEGIN: 'chat-media:begin',
+    CONTROL: 'chat-media:control',
+    CLOSE: 'chat-media:close',
+  },
+
+  DOCK_EVIDENCE: {
+    BEGIN: 'dock-evidence:begin',
+    CAPTURE: 'dock-evidence:capture',
+    CANCEL: 'dock-evidence:cancel',
+    CONTROL: 'dock-evidence:control',
+    EVENT: 'dock-evidence:event',
+  },
+
+  DOCK_ANNOTATION: {
+    READY: 'dock-annotation:ready',
+    POINTER: 'dock-annotation:pointer',
+    GESTURE: 'dock-annotation:gesture',
+    GET_STILL: 'dock-annotation:get-still',
+    STATE: 'dock-annotation:state',
+    TOOLBAR: 'dock-annotation:toolbar',
+    SIGNAL: 'dock-annotation:signal',
+  },
+
+  /** Capture editor window (recordings and screenshots), see shared/dock-capture-editor. */
+  DOCK_CAPTURE_EDITOR: {
+    OPEN: 'dock-capture-editor:open',
+    GET: 'dock-capture-editor:get',
+    CLOSE: 'dock-capture-editor:close',
+    DELETE: 'dock-capture-editor:delete',
+    DELETE_REQUESTED: 'dock-capture-editor:delete-requested',
+    DELETE_RESULT: 'dock-capture-editor:delete-result',
+    /** editor → main: the answer to main's CONFIRM_DISCARD request (by its id). */
+    DISCARD: 'dock-capture-editor:discard',
+    KEEP: 'dock-capture-editor:keep',
+    /** main → editor send: the session changed (re-read it with GET). */
+    CHANGED: 'dock-capture-editor:changed',
+    /** main → editor send: closing or switching would lose edits; ask first. */
+    CONFIRM_DISCARD: 'dock-capture-editor:confirm-discard',
+    /** editor → main: save this edit (DockMediaSaveRequest); resolves with the outcome. */
+    SAVE: 'dock-capture-editor:save',
+    /** main → the opening dock send: persist this save ({ requestId, request: DockMediaSaveRequest }). */
+    SAVE_REQUESTED: 'dock-capture-editor:save-requested',
+    /** editor → main: capture the screenshot again (same mode); resolves with a candidate. */
+    RETAKE: 'dock-capture-editor:retake',
+    /** main → the opening dock send: capture and place a candidate ({ requestId, pair, expected }). */
+    RETAKE_REQUESTED: 'dock-capture-editor:retake-requested',
+    /** dock → main: keep the dock out of sight from a capture until its editor ends ({ token }). */
+    HOLD_BEGIN: 'dock-capture-editor:hold-begin',
+    /** dock → main: the capture did not hand off to an editor; release that hold ({ token }). */
+    HOLD_END: 'dock-capture-editor:hold-end',
+    /** dock → main: the screenshot is taken and goes to the editor: show its loading shell ({ token }). */
+    HOLD_SHOW: 'dock-capture-editor:hold-show',
+    /** main → the opening dock send: its editor attached (DockCaptureEditorAttached). */
+    ATTACHED: 'dock-capture-editor:attached',
+    /** dock → main: the owner validated (or refused) the return for that attach ({ openId, accept }). */
+    ATTACH_RETURN: 'dock-capture-editor:attach-return',
+    /** dock → main: the placed candidate's canonical source, or failure (DockCaptureEditorRetakeResult). */
+    RETAKE_RESULT: 'dock-capture-editor:retake-result',
+    /** dock → main: a newer transcript of the open session's source (DockCaptureEditorTranscriptUpdateSchema). */
+    TRANSCRIPT_UPDATE: 'dock-capture-editor:transcript-update',
+    /** editor → main: start or stop dictating into one mark's note. */
+    NOTE_DICTATION: 'dock-capture-editor:note-dictation',
+    /** main → the opening dock send: start/stop that note dictation (DockCaptureEditorNoteDictationRequested). */
+    NOTE_DICTATION_REQUESTED: 'dock-capture-editor:note-dictation-requested',
+    /** dock → main: the note dictation's text so far, or its end (DockCaptureEditorNoteDictationText). */
+    NOTE_DICTATION_TEXT: 'dock-capture-editor:note-dictation-text',
+    /** main → editor send: the note dictation's text (DockCaptureEditorNoteDictationUpdate). */
+    NOTE_DICTATION_UPDATE: 'dock-capture-editor:note-dictation-update',
+    /** dock → main: the open source's decoded waveform peaks (DockCaptureEditorWaveformUpdate). */
+    WAVEFORM_UPDATE: 'dock-capture-editor:waveform-update',
+    /** dock → main: the outcome of that save (DockCaptureEditorSaveResult). */
+    SAVE_RESULT: 'dock-capture-editor:save-result',
+  },
+
+  DOCK_MEDIA: {
+    CLIPBOARD_WRITE: 'dock-media:clipboard-write',
+    CLIPBOARD_READ: 'dock-media:clipboard-read',
+    MENU: 'dock-media:menu',
   },
 
   // Power (Electron powerMonitor → renderer)
@@ -489,7 +562,6 @@ export const IPC_CHANNELS = {
   FEATURE_CODES: {
     ACTIVATE: 'feature-codes:activate',
     GET_ACTIVE: 'feature-codes:get-active',
-    CLEAR: 'feature-codes:clear',
     DEACTIVATE: 'feature-codes:deactivate',
     RESTART_APP: 'feature-codes:restart-app',
   },
@@ -596,12 +668,25 @@ export const IPC_CHANNELS = {
      * visibility it causes (main->renderer event)
      */
     CAPTURE_DRAWING: 'browser:capture-drawing',
+    /**
+     * An agent is (active: true) / is no longer (active: false) acting on an
+     * agent-owned tab, so its offscreen webview's box is drawn at a near-zero
+     * (still invisible) opacity and draws at full frame rate (main->renderer event)
+     */
+    AGENT_DRAWING: 'browser:agent-drawing',
     /** Report the workspaces this window hosts in the background (renderer->main) */
     BACKGROUND_HOSTED_WORKSPACES: 'browser:background-hosted-workspaces',
     /** Response with browser tab list (renderer->main) */
     LIST_TABS_RESPONSE: 'browser:list-tabs-response',
     /** Open a browser tab in a panel - main->renderer event */
     OPEN_TAB: 'browser:open-tab',
+    /**
+     * Open a web link in a browser panel of the workspace the window shows,
+     * instead of the system browser (INTENT_NO_SYSTEM_BROWSER) - main->renderer event
+     */
+    OPEN_LINK: 'browser:open-link',
+    /** A tab's registration timed out: log this window's view of it (intent-hq/intent#7855) - main->renderer event */
+    DIAGNOSE_TAB: 'browser:diagnose-tab',
     /** Close a browser tab in a panel - main->renderer event */
     CLOSE_TAB: 'browser:close-tab',
     /** Main navigated an existing tab (agent navigate/reuse) - main->renderer event */
@@ -705,19 +790,6 @@ export const IPC_CHANNELS = {
     GET_CONTEXT: 'rules:get-context',
   },
 
-  // Specialists (file-based specialist management)
-  SPECIALISTS: {
-    LIST_FILES: 'specialists:list-files',
-    LIST_BUNDLED: 'specialists:list-bundled',
-    LIST_ALL: 'specialists:list-all',
-    READ_FILE: 'specialists:read-file',
-    WRITE_FILE: 'specialists:write-file',
-    DELETE_FILE: 'specialists:delete-file',
-    GET_FOLDER_PATH: 'specialists:get-folder-path',
-    EXPORT_BUILTIN: 'specialists:export-builtin',
-    FILE_EXISTS: 'specialists:file-exists',
-  },
-
   // Config Rules
   CONFIG_RULES: {
     GET_ALL: 'config:getAll',
@@ -728,11 +800,6 @@ export const IPC_CHANNELS = {
     MARK_NOTE_READ: 'user-activity:mark-note-read',
     GET_NOTE_READ_STATUS: 'user-activity:get-note-read-status',
     GET_UNREAD_NOTE_IDS: 'user-activity:get-unread-note-ids',
-  },
-
-  // Line Attribution
-  LINE_ATTRIBUTION: {
-    UPDATED: 'line-attribution:updated',
   },
 
   // Git Tracking
@@ -896,6 +963,7 @@ export const IPC_CHANNELS = {
     CHECK_MANUAL: 'auto-update:check-manual',
     DOWNLOAD: 'auto-update:download',
     INSTALL: 'auto-update:install',
+    DISMISS_DOWNLOADED_TOAST: 'auto-update:dismiss-downloaded-toast',
     GET_STATE: 'auto-update:get-state',
     SET_CHANNEL: 'auto-update:set-channel',
     SET_SHARE_STATISTICS: 'auto-update:set-share-statistics',
@@ -943,6 +1011,8 @@ export const IPC_CHANNELS = {
   // through these request/subscription channels and receives daemon
   // notifications on the BACKEND.NOTIFICATION event channel.
   BACKEND: {
+    DESKTOP_PERMISSIONS: 'backend:desktop-permissions',
+    DESKTOP_OS_PERMISSIONS: 'backend:desktop-os-permissions',
     REQUEST: 'backend:request',
     PR_MONITOR: {
       READY: 'backend:pr-monitor:ready',
@@ -1023,6 +1093,11 @@ export const IPC_CHANNELS = {
     SET_TUNNEL: 'connections:set-tunnel',
     OPEN: 'connections:open',
     FORGET: 'connections:forget',
+    // Add from an intent://pair link: test + detect (the token stays in main),
+    // then save or drop the pending credential.
+    PAIR_LINK_INSPECT: 'connections:pair-link-inspect',
+    PAIR_LINK_COMMIT: 'connections:pair-link-commit',
+    PAIR_LINK_DISCARD: 'connections:pair-link-discard',
     // Ask one connected remote backend's daemon to self-update (routes
     // `system.requestUpdate` to that backend's pooled client). Structured
     // result — never throws for daemon-side failures (unsupported/old daemon,
@@ -1071,6 +1146,55 @@ export const IPC_CHANNELS = {
     CHANGED: 'guest-sessions:changed',
   },
 
+  // Machine rail: one window stays connected to several machines and a
+  // left rail switches which machine's renderer the window shows. Main owns
+  // the per-window list and selection; CHANGED is a main→renderer push (also
+  // in EVENT_CHANNELS). Types: `shared/types/machine-rail.ts`.
+  // Recent agents: the app-wide list of opened agent conversations behind the
+  // recent-agent switcher. Main owns and persists it; CHANGED is a main→renderer
+  // push of the whole list (also in EVENT_CHANNELS). Types: `shared/recent-agents.ts`.
+  RECENT_AGENTS: {
+    LIST: 'recent-agents:list',
+    RECORD: 'recent-agents:record',
+    FORGET_WORKSPACE: 'recent-agents:forget-workspace',
+    CHANGED: 'recent-agents:changed',
+    // Main → renderer: the switcher chord, or the release of its modifier, pressed
+    // in a page of the browser panel, whose keys never reach the app's document
+    // (also in EVENT_CHANNELS).
+    PAGE_KEY: 'recent-agents:page-key',
+    // Renderer → main: the switcher's effective binding, so main forwards that
+    // chord (not only the default) from browser-panel pages.
+    SET_PAGE_CHORD: 'recent-agents:set-page-chord',
+  },
+  MACHINE_RAIL: {
+    GET_STATE: 'machine-rail:get-state',
+    SELECT: 'machine-rail:select',
+    ADD: 'machine-rail:add',
+    REMOVE: 'machine-rail:remove',
+    REORDER: 'machine-rail:reorder',
+    SET_ENABLED: 'machine-rail:set-enabled',
+    CHANGED: 'machine-rail:changed',
+    // A renderer whose machine is not shown hands a toast to main, which
+    // pushes TOAST to the renderer the window shows (also in EVENT_CHANNELS).
+    FORWARD_TOAST: 'machine-rail:forward-toast',
+    TOAST: 'machine-rail:toast',
+    // A renderer reports that it has painted after becoming the selected one,
+    // so main can take the previous machine away without a gap.
+    SHOWN: 'machine-rail:shown',
+    // A machine's renderer reports that its startup is done (backend reached or
+    // given up on), so main can show it in place of the startup splash.
+    READY: 'machine-rail:ready',
+    // A renderer reports whether its machine's daemon is degraded, so every
+    // rail can mark it.
+    HEALTH: 'machine-rail:health',
+    // A machine's renderer reports the shell backdrop for its machine; main
+    // hands the shown machine's to the frame page, which reads it with
+    // GET_BACKDROP and gets BACKDROP_CHANGED pushes (also in EVENT_CHANNELS).
+    BACKDROP: 'machine-rail:backdrop',
+    GET_BACKDROP: 'machine-rail:get-backdrop',
+    BACKDROP_CHANGED: 'machine-rail:backdrop-changed',
+  },
+
   // Workspace presence (multiplayer w5). The daemon connection is pooled per
   // backend in main and `presence.update` replaces the CONNECTION's whole
   // focus set, so each window reports its own focus / typing here and main
@@ -1097,6 +1221,35 @@ export const IPC_CHANNELS = {
     IMPORT_PROGRESS: 'transfer:import-progress',
   },
 
+  // Daemon-to-daemon remote machines (PROTOCOL nodes.md "Expose flow"): main
+  // relays executor.mint → remoteMachines.add so the executor token never
+  // reaches the renderer.
+  REMOTE_MACHINES: {
+    EXPOSE: 'remote-machines:expose',
+    UNEXPOSE: 'remote-machines:unexpose',
+    MACHINE_FINGERPRINT: 'remote-machines:machine-fingerprint',
+    /** Hold an `intent://node` link in main; returns a pending id, never the secret. */
+    INVITE_INSPECT: 'remote-machines:invite-inspect',
+    /** Claim a held node invite on the window's backend. */
+    INVITE_CLAIM: 'remote-machines:invite-claim',
+    INVITE_DISCARD: 'remote-machines:invite-discard',
+  },
+
+  // Set up a new machine over SSH (Labs). The start payload carries the SSH
+  // password or key passphrase: its handler validates by hand and never logs.
+  MACHINE_SETUP: {
+    /** Renderer → main: `SshSetupDefaults` (is an SSH agent running?). */
+    SSH_DEFAULTS: 'machine-setup:ssh-defaults',
+    /** Renderer → main: start one SSH setup run → `SshSetupStartResult`. */
+    SSH_START: 'machine-setup:ssh-start',
+    /** Renderer → main: answer the unknown-host-key question. */
+    SSH_TRUST: 'machine-setup:ssh-trust',
+    /** Renderer → main: close the SSH connection; nothing is saved. */
+    SSH_CANCEL: 'machine-setup:ssh-cancel',
+    /** Main → renderer (the starting window only): `SshSetupEvent`. */
+    SSH_EVENT: 'machine-setup:ssh-event',
+  },
+
   // Hardware console (Codex Micro / Creator Micro 2)
   HARDWARE_CONSOLE: {
     // Main → renderer: ask the renderer to send the lighting off-frame
@@ -1116,6 +1269,19 @@ export const IPC_CHANNELS = {
 
 // Event channels that are sent from main to renderer
 export const EVENT_CHANNELS = [
+  IPC_CHANNELS.DOCK_CONTEXT.CHANGED,
+  IPC_CHANNELS.DOCK_SHORTCUTS.CHANGED,
+  IPC_CHANNELS.DOCK_EVIDENCE.EVENT,
+  IPC_CHANNELS.DOCK_ANNOTATION.STATE,
+  IPC_CHANNELS.DOCK_ANNOTATION.SIGNAL,
+  IPC_CHANNELS.DOCK_CAPTURE_EDITOR.CHANGED,
+  IPC_CHANNELS.DOCK_CAPTURE_EDITOR.CONFIRM_DISCARD,
+  IPC_CHANNELS.DOCK_CAPTURE_EDITOR.SAVE_REQUESTED,
+  IPC_CHANNELS.DOCK_CAPTURE_EDITOR.DELETE_REQUESTED,
+  IPC_CHANNELS.DOCK_CAPTURE_EDITOR.RETAKE_REQUESTED,
+  IPC_CHANNELS.DOCK_CAPTURE_EDITOR.NOTE_DICTATION_REQUESTED,
+  IPC_CHANNELS.DOCK_CAPTURE_EDITOR.NOTE_DICTATION_UPDATE,
+  IPC_CHANNELS.DOCK_CAPTURE_EDITOR.ATTACHED,
   IPC_CHANNELS.BACKEND.REPOSITORY_CHECKOUT.RETIRED,
   IPC_CHANNELS.BACKEND.REPOSITORY.RETIRED,
   IPC_CHANNELS.BACKEND.REPOSITORY_SELECTION.RETIRED,
@@ -1131,6 +1297,17 @@ export const EVENT_CHANNELS = [
   'event:agent:scroll-to-turn',
   'exchange:update',
   'exchange:autonomous',
+  'window:focus-dock',
+  'window:dock-placement-changed',
+  'window:dock-pointer-presence-changed',
+  'window:dock-shown',
+  'window:dock-lab-changed',
+  'machine-rail:changed',
+  'recent-agents:changed',
+  'recent-agents:page-key',
+  'machine-rail:toast',
+  'machine-rail:backdrop-changed',
+  'window:dock-backend-switch-failed',
   'workspace:created',
   'workspace:updated',
   'workspace:deleted',
@@ -1217,7 +1394,6 @@ export const EVENT_CHANNELS = [
   'git:status-changed',
   'file-tracking:changes-updated',
   'file-tracking:agent-file-changed',
-  'line-attribution:updated',
   'setup-scripts:stream-chunk',
   'setup-scripts:stream-complete',
   'setup-scripts:stream-error',
@@ -1281,8 +1457,14 @@ export const EVENT_CHANNELS = [
   'browser:host-workspace',
   // An agent capture keeps this window drawing while hidden (presence gate)
   'browser:capture-drawing',
+  // An agent is acting on an offscreen tab: give it a box that draws at full rate
+  'browser:agent-drawing',
   // Browser tab open request from main process (agent wants to open a browser tab)
   'browser:open-tab',
+  // Web link open request from main process (no system browser: Intent OS)
+  'browser:open-link',
+  // A tab's registration timed out; the renderer logs its view of the tab (intent-hq/intent#7855)
+  'browser:diagnose-tab',
   // Browser tab close request from main process (agent wants to close a browser tab)
   'browser:close-tab',
   // Main navigated an existing browser tab (agent navigate/reuse) so the
@@ -1298,6 +1480,8 @@ export const EVENT_CHANNELS = [
   // Live backend transport (main → renderer): daemon JSON-RPC notifications
   // and connection-status changes pushed from the main-process client.
   'dev-console:changed',
+  // Daemon-link capture changed (start, stop or new records) for one console session.
+  'dev-console:links-changed',
   'backend:notification',
   'backend:status',
   // Hardware console shutdown handshake (main → renderer)
@@ -1327,6 +1511,9 @@ export const EVENT_CHANNELS = [
   'transfer:import-progress',
   // File menu → renderer: open the import-workspace wizard.
   'menu:import-workspace',
+  // SSH machine setup progress (main → renderer): steps, redacted log lines,
+  // the host-key question and the outcome. Never a secret or the link.
+  'machine-setup:ssh-event',
 ] as const;
 
 // Dynamic channel patterns that use runtime IDs

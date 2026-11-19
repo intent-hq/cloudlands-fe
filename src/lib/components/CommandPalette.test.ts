@@ -1,8 +1,10 @@
 /**
  * @vitest-environment jsdom
  */
+import { m } from '$shared/paraglide/messages.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
 import { WorkspaceStatus } from '$shared/types';
 
 const {
@@ -22,8 +24,6 @@ const {
   paletteNoteSearch,
   collaboratorState,
   multiplayerState,
-  gitlabState,
-  remoteAgentsState,
   storeEvents,
 } = vi.hoisted(() => {
   const createSelectorReadable = <TArg, TValue>(arg: TArg, resolver: (value: any) => TValue) => ({
@@ -146,13 +146,15 @@ const {
       subscribers: new Set<(value: boolean) => void>(),
     },
     multiplayerState: { enabled: false },
-    gitlabState: { enabled: undefined as boolean | undefined },
-    remoteAgentsState: { enabled: undefined as boolean | undefined },
     storeEvents: { emit: () => {} },
   };
 });
 
-vi.mock('$app/navigation', () => ({ goto: gotoMock }));
+vi.mock('$app/navigation', async () => {
+  const { landingNavigation } =
+    await import('$store/renderer/utils/test-helpers/landing-navigation');
+  return { goto: landingNavigation(gotoMock) };
+});
 vi.mock('$lib/utils/workspace-navigation', () => ({ navigateToSettings: navigateToSettingsMock }));
 vi.mock('$lib/electron-bridge', () => ({ invoke: invokeMock }));
 vi.mock('$lib/utils/open-message', () => ({ openMessage: openMessageMock }));
@@ -212,6 +214,12 @@ vi.mock('$store/renderer/slices/palette/palette-selectors', () => ({
       return () => paletteNoteSearch.subscribers.delete(fn);
     },
   }),
+  selectPalettePicks: () => ({
+    subscribe: (fn: (value: any[]) => void) => {
+      fn([]);
+      return () => {};
+    },
+  }),
 }));
 vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
   selectWorkspaceItems: () => ({
@@ -226,6 +234,8 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
   selectIsWorkspaceCollaborator: (workspaceIdArg: any) =>
     createSelectorReadable(workspaceIdArg, () => collaboratorState.workspace),
   selectHidesAgentLifecycleActions: (workspaceIdArg: any) =>
+    createSelectorReadable(workspaceIdArg, () => collaboratorState.workspace),
+  selectHidesAgentCreationActions: (workspaceIdArg: any) =>
     createSelectorReadable(workspaceIdArg, () => collaboratorState.workspace),
   selectIsCollaboratorOnlyClient: () => ({
     subscribe: (fn: (value: boolean) => void) => {
@@ -259,8 +269,6 @@ vi.mock('$store/renderer/store', async () => {
       workspaceAgents: { byWorkspaceId: {} },
       userPreferences: {
         labsMultiplayerEnabled: multiplayerState.enabled,
-        labsGitLabEnabled: gitlabState.enabled,
-        labsRemoteAgentsEnabled: remoteAgentsState.enabled,
       },
     }),
     dispatch: reduxDispatchMock,
@@ -350,6 +358,7 @@ vi.mock('@fortawesome/free-solid-svg-icons', () => ({
   faFile: { iconName: 'file' },
   faCog: { iconName: 'cog' },
   faFolderOpen: { iconName: 'folder-open' },
+  faFolderTree: { iconName: 'folder-tree' },
   faTerminal: { iconName: 'terminal' },
   faCommentDots: { iconName: 'comment-dots' },
   faFileAlt: { iconName: 'file-alt' },
@@ -376,6 +385,7 @@ import { createNoteRequested } from '$store/renderer/slices/note-read-tracking/n
 import { commandPaletteNewFileRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
 import { setStatsOverlayOpen } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
 import { openTab } from '$store/renderer/slices/panel-layout/panel-layout-slice';
+import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
 import { terminalManager } from '$features/terminal/terminal-manager.svelte';
 
 // Actions that dispatch Redux actions directly (no window event intermediary)
@@ -385,6 +395,11 @@ const reduxActions = [
   { label: 'New Note', actionCreator: createNoteRequested },
   { label: 'New File', actionCreator: commandPaletteNewFileRequested },
 ] as const;
+
+const retiredLoads = () =>
+  reduxDispatchMock.mock.calls.filter(
+    ([action]) => action?.type === 'workspaceOperations/loadRetiredWorkspacesRequested',
+  ).length;
 
 describe('CommandPalette new actions', () => {
   beforeEach(() => {
@@ -397,15 +412,13 @@ describe('CommandPalette new actions', () => {
     collaboratorState.workspace = false;
     collaboratorState.client = false;
     multiplayerState.enabled = false;
-    gitlabState.enabled = undefined;
-    remoteAgentsState.enabled = undefined;
   });
 
   it.each([
     ['agent defaults', /Agent defaults/i, 'agent-behavior'],
     ['providers', /Providers/i, 'providers'],
     ['connections', /Connections/i, 'connections'],
-    ['machines', /Machines/i, 'devices'],
+    ['machines', /^Machines/i, 'devices'],
     ['mobile', /Mobile/i, 'mobile'],
     ['collaboration', /Collaboration/i, 'collaboration'],
     ['appearance', /Appearance/i, 'display'],
@@ -413,6 +426,7 @@ describe('CommandPalette new actions', () => {
     ['input shortcuts', /Input and shortcuts/i, 'input'],
     ['workspace setup', /Workspace setup/i, 'setup'],
     ['advanced', /Advanced/i, 'advanced'],
+    ['labs', /Advanced/i, 'advanced'],
     ['specialists', /Specialists/i, 'specialists'],
     ['Linear', /Connections/i, 'connections'],
     ['settings linear', /Connections/i, 'connections'],
@@ -522,114 +536,20 @@ describe('CommandPalette new actions', () => {
     expect(navigateToSettingsMock).toHaveBeenCalledExactlyOnceWith({ tab: 'collaboration' });
   });
 
-  it.each([undefined, false, true])(
-    'changes experimental GitLab from saved=%s without a workspace or an implicit preference change',
-    async (enabled) => {
-      gitlabState.enabled = enabled;
-      const onClose = vi.fn();
-      render(CommandPalette, { props: { isOpen: true, initialQuery: 'GitLab', onClose } });
-      const command = await screen.findByRole('button', {
-        name: enabled ? /Disable experimental GitLab/i : /Enable experimental GitLab/i,
-      });
-      expect(
-        screen.queryByRole('button', {
-          name: enabled ? /Enable experimental GitLab/i : /Disable experimental GitLab/i,
-        }),
-      ).toBeNull();
-      expect(
-        reduxDispatchMock.mock.calls.filter(([action]) =>
-          action.type.startsWith('userPreferences/'),
-        ),
-      ).toEqual([]);
-
-      reduxDispatchMock.mockClear();
-      if (enabled) await fireEvent.click(command);
-      else await fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
-
-      expect(reduxDispatchMock).toHaveBeenCalledExactlyOnceWith({
-        type: 'userPreferences/setLabsGitLabEnabled',
-        payload: [!enabled],
-      });
-      expect(onClose).toHaveBeenCalledOnce();
-    },
-  );
-
-  it('updates the GitLab command after delayed hydration without changing the saved choice', async () => {
+  it('offers no experimental GitLab toggle: GitLab is always on', async () => {
     render(CommandPalette, { props: { isOpen: true, initialQuery: 'GitLab', onClose: vi.fn() } });
-    await screen.findByRole('button', { name: /Enable experimental GitLab/i });
-    gitlabState.enabled = true;
-    storeEvents.emit();
-    await screen.findByRole('button', { name: /Disable experimental GitLab/i });
-    expect(screen.queryByRole('button', { name: /Enable experimental GitLab/i })).toBeNull();
-    expect(
-      reduxDispatchMock.mock.calls.filter(([action]) => action.type.startsWith('userPreferences/')),
-    ).toEqual([]);
+    await screen.findByRole('textbox');
+    expect(screen.queryByRole('button', { name: /experimental GitLab/i })).toBeNull();
   });
 
-  it.each([undefined, false, true])(
-    'changes experimental remote agents from saved=%s without a workspace or an implicit preference change',
-    async (enabled) => {
-      remoteAgentsState.enabled = enabled;
-      const onClose = vi.fn();
-      render(CommandPalette, { props: { isOpen: true, initialQuery: 'remote agents', onClose } });
-      const command = await screen.findByRole('button', {
-        name: enabled
-          ? /Disable experimental remote agents/i
-          : /Enable experimental remote agents/i,
-      });
-      expect(
-        screen.queryByRole('button', {
-          name: enabled
-            ? /Enable experimental remote agents/i
-            : /Disable experimental remote agents/i,
-        }),
-      ).toBeNull();
-      expect(
-        reduxDispatchMock.mock.calls.filter(([action]) =>
-          action.type.startsWith('userPreferences/'),
-        ),
-      ).toEqual([]);
-
-      reduxDispatchMock.mockClear();
-      if (enabled) await fireEvent.click(command);
-      else await fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
-
-      expect(reduxDispatchMock).toHaveBeenCalledExactlyOnceWith({
-        type: 'userPreferences/setLabsRemoteAgentsEnabled',
-        payload: [!enabled],
-      });
-      expect(invokeMock).not.toHaveBeenCalled();
-      expect(backendRequestMock).not.toHaveBeenCalled();
-      expect(onClose).toHaveBeenCalledOnce();
-    },
-  );
-
-  it('offers no command to turn provider profiles on or off', async () => {
+  it('offers no per-feature experimental toggles', async () => {
     render(CommandPalette, {
       props: { isOpen: true, initialQuery: 'experimental', onClose: vi.fn() },
     });
-    await screen.findByRole('button', { name: /Enable experimental remote agents/i });
-    expect(screen.queryByRole('button', { name: /experimental provider profiles/i })).toBeNull();
-  });
-
-  it('updates the remote agents command after delayed hydration without changing the saved choice', async () => {
-    render(CommandPalette, {
-      props: { isOpen: true, initialQuery: 'remote agents', onClose: vi.fn() },
-    });
-    await screen.findByRole('button', { name: /Enable experimental remote agents/i });
-    remoteAgentsState.enabled = true;
-    storeEvents.emit();
-    await screen.findByRole('button', { name: /Disable experimental remote agents/i });
-    expect(screen.queryByRole('button', { name: /Enable experimental remote agents/i })).toBeNull();
-    remoteAgentsState.enabled = false;
-    storeEvents.emit();
-    await screen.findByRole('button', { name: /Enable experimental remote agents/i });
-    expect(
-      screen.queryByRole('button', { name: /Disable experimental remote agents/i }),
-    ).toBeNull();
-    expect(
-      reduxDispatchMock.mock.calls.filter(([action]) => action.type.startsWith('userPreferences/')),
-    ).toEqual([]);
+    await screen.findByRole('textbox');
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /(Enable|Disable) experimental/i })).toBeNull(),
+    );
   });
 
   it.each(['GitLab', ':'])(
@@ -662,7 +582,7 @@ describe('CommandPalette new actions', () => {
     const input = screen.getByRole('textbox') as HTMLInputElement;
     await fireEvent.input(input, { target: { value: 'my search' } });
 
-    gitlabState.enabled = true;
+    multiplayerState.enabled = true;
     storeEvents.emit();
     await view.rerender({ workspaceId: 'ws-1' });
     expect(input.value).toBe('my search');
@@ -684,32 +604,19 @@ describe('CommandPalette new actions', () => {
   });
 
   it.each([false, true])(
-    'changes experimental multiplayer from enabled=%s through command search without a workspace',
+    'offers no command to turn multiplayer on or off (saved state=%s): it is always on',
     async (enabled) => {
       multiplayerState.enabled = enabled;
-      const onClose = vi.fn();
-      render(CommandPalette, { props: { isOpen: true, onClose } });
+      render(CommandPalette, { props: { isOpen: true, onClose: vi.fn() } });
       const input = screen.getByRole('textbox');
 
+      await fireEvent.input(input, { target: { value: 'experimental' } });
+      await screen.findByRole('button', { name: /Advanced/i });
+      expect(screen.queryByRole('button', { name: /experimental multiplayer/i })).toBeNull();
+
       await fireEvent.input(input, { target: { value: 'multiplayer' } });
-      const command = await screen.findByRole('button', {
-        name: enabled ? /Disable experimental multiplayer/i : /Enable experimental multiplayer/i,
-      });
-      expect(
-        screen.queryByRole('button', {
-          name: enabled ? /Enable experimental multiplayer/i : /Disable experimental multiplayer/i,
-        }),
-      ).toBeNull();
-
-      reduxDispatchMock.mockClear();
-      if (enabled) await fireEvent.click(command);
-      else await fireEvent.keyDown(input, { key: 'Enter' });
-
-      expect(reduxDispatchMock).toHaveBeenCalledWith({
-        type: 'userPreferences/setLabsMultiplayerEnabled',
-        payload: [!enabled],
-      });
-      expect(onClose).toHaveBeenCalledOnce();
+      await waitFor(() => expect(screen.queryByRole('button', { name: /Advanced/i })).toBeNull());
+      expect(screen.queryByRole('button', { name: /experimental multiplayer/i })).toBeNull();
     },
   );
 
@@ -979,6 +886,123 @@ describe('CommandPalette workspace activity recency', () => {
     expect(old.textContent).toContain('Jan 15');
     expect(old.textContent).not.toContain('just now');
   });
+
+  it('ranks a workspace picked from the palette recently above one only active earlier', async () => {
+    workspaceItemsState.value = [
+      { id: 'current', title: 'Current Space', createdAt: '2025-01-01T00:00:00.000Z' },
+      {
+        id: 'active',
+        title: 'Semantic Active',
+        createdAt: '2025-01-01T00:00:00.000Z',
+        lastActivity: '2025-06-01T00:00:00.000Z',
+      },
+      {
+        id: 'picked',
+        title: 'Semantic Picked',
+        createdAt: '2025-01-01T00:00:00.000Z',
+        lastActivity: '2025-01-02T00:00:00.000Z',
+      },
+    ];
+    paletteMruEntries.value = [
+      { type: 'workspace', id: 'picked', timestamp: Date.parse('2025-07-01T00:00:00.000Z') },
+    ];
+    render(CommandPalette, {
+      props: { isOpen: true, initialQuery: 'semantic', workspaceId: 'current', onClose: vi.fn() },
+    });
+    const picked = await screen.findByRole('button', { name: /Semantic Picked/i });
+    const active = screen.getByRole('button', { name: /Semantic Active/i });
+    expect(picked.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows a selected workspace and opens its tab', async () => {
+    workspaceItemsState.value = [
+      { id: 'current', title: 'Current Space', createdAt: '2025-01-01T00:00:00.000Z' },
+      { id: 'closed', title: 'Closed Space', createdAt: '2025-06-01T00:00:00.000Z' },
+    ];
+    try {
+      render(CommandPalette, {
+        props: { isOpen: true, workspaceId: 'current', onClose: vi.fn() },
+      });
+      await fireEvent.click(await screen.findByRole('button', { name: /Closed Space/i }));
+
+      await waitFor(() =>
+        expect(reduxDispatchMock).toHaveBeenCalledWith(openWorkspaceTab('closed')),
+      );
+      expect(gotoMock).toHaveBeenCalledWith('/workspace/closed');
+    } finally {
+      workspaceItemsState.value = [];
+    }
+  });
+
+  it('lists purged (retired) workspaces with the Archived badge and opts in to loading them', async () => {
+    workspaceItemsState.value = [
+      {
+        id: 'live',
+        title: 'Live Space',
+        status: WorkspaceStatus.Active,
+        createdAt: '2025-06-01T00:00:00.000Z',
+        updatedAt: '2025-06-01T00:00:00.000Z',
+      },
+      {
+        id: 'retired',
+        title: 'Old Importer Space',
+        status: WorkspaceStatus.Retired,
+        archived: true,
+        retiredAt: '2025-06-02T00:00:00.000Z',
+        createdAt: '2025-06-01T00:00:00.000Z',
+        updatedAt: '2025-06-01T00:00:00.000Z',
+      },
+    ];
+
+    render(CommandPalette, { props: { isOpen: true, onClose: vi.fn() } });
+
+    const retired = await screen.findByRole('button', { name: /Old Importer Space/i });
+    const live = screen.getByRole('button', { name: /Live Space/i });
+    expect(retired.textContent).toContain(m.lib_commandPalette_archivedWorkspace_pill());
+    expect(retired.textContent).not.toContain('Retired');
+    expect(live.textContent).not.toContain(m.lib_commandPalette_archivedWorkspace_pill());
+    expect(retiredLoads()).toBe(1);
+  });
+
+  it('binds the retired opt-in to the palette being open and reconciles list refreshes', async () => {
+    const live = {
+      id: 'live',
+      title: 'Live Space',
+      status: WorkspaceStatus.Active,
+      createdAt: '2025-06-01T00:00:00.000Z',
+      updatedAt: '2025-06-01T00:00:00.000Z',
+    };
+    const retired = { ...live, id: 'old', title: 'Old', status: WorkspaceStatus.Retired };
+    const publish = (items: any[]) => {
+      workspaceItemsState.value = items;
+      for (const fn of workspaceItemsState.subscribers) fn(items);
+    };
+    publish([live]);
+    const view = render(CommandPalette, { props: { isOpen: false, onClose: vi.fn() } });
+    await tick();
+    expect(retiredLoads()).toBe(0);
+
+    await view.rerender({ isOpen: true, onClose: vi.fn() });
+    await tick();
+    expect(retiredLoads()).toBe(1);
+
+    // The load's own response must not trigger another load.
+    publish([live, retired]);
+    await tick();
+    expect(retiredLoads()).toBe(1);
+
+    // An ordinary refresh drops retired rows while the palette is open: reload.
+    publish([live]);
+    await tick();
+    expect(retiredLoads()).toBe(2);
+
+    // Closing and reopening searches again with a fresh opt-in read.
+    await view.rerender({ isOpen: false, onClose: vi.fn() });
+    await tick();
+    await view.rerender({ isOpen: true, onClose: vi.fn() });
+    await tick();
+    expect(retiredLoads()).toBe(3);
+  });
 });
 
 describe('CommandPalette chat message rows', () => {
@@ -1054,22 +1078,16 @@ describe('CommandPalette chat message rows', () => {
     await fireEvent.input(input, { target: { value: 'hello' } });
 
     // Assert the wire request matches PROTOCOL §5.15 (search.messages)
-    await waitFor(
-      () =>
-        expect(backendRequestMock).toHaveBeenCalledWith('search.messages', {
-          query: 'hello',
-          limit: 10,
-          preferWorkspaceId: 'ws-1',
-        }),
-      { timeout: 3000 },
+    await waitFor(() =>
+      expect(backendRequestMock).toHaveBeenCalledWith('search.messages', {
+        query: 'hello',
+        limit: 10,
+        preferWorkspaceId: 'ws-1',
+      }),
     );
 
     // Full metadata: Agent · Workspace · owner/repo
-    const coordinator = await screen.findByRole(
-      'button',
-      { name: /Coordinator/ },
-      { timeout: 3000 },
-    );
+    const coordinator = await screen.findByRole('button', { name: /Coordinator/ });
     expect(coordinator.textContent).toMatch(
       /Coordinator\s*·\s*Repo overview\s*·\s*panghy\/chinese-fonts/,
     );
@@ -1161,6 +1179,7 @@ describe('CommandPalette indexed notes', () => {
         ),
       );
       expect(gotoMock).toHaveBeenCalledWith('/workspace/other');
+      expect(reduxDispatchMock).toHaveBeenCalledWith(openWorkspaceTab('other'));
       expect(reduxDispatchMock).toHaveBeenCalledWith(
         recordPaletteMruItem('note', JSON.stringify(['other', 'spec']), expect.any(Number)),
       );

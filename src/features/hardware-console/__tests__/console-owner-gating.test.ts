@@ -14,7 +14,7 @@ import { normalizeActionMappingsByModel } from '../actions/action-mapping';
 import { normalizeCycleScopeByFamily } from '../actions/cycle-scope';
 
 const mockState = {
-  tabState: { currentTabId: 'ws-other' as string | null },
+  tabState: { currentTabId: 'ws-other' as string | null, workspaceStacks: [['ws-1', 'ws-2']] },
   hardwareConsole: {
     isConsoleOwner: true,
     keyPins: [null, null, null, null, null, null] as (string | null)[],
@@ -207,6 +207,8 @@ describe('encoder (two windows, one owner)', () => {
     const manager = makeFakeManager();
     const navigateA = vi.fn(() => Promise.resolve());
     const navigateB = vi.fn(() => Promise.resolve());
+    const showWorkspaceA = vi.fn((_workspaceId: string) => Promise.resolve(true));
+    const showWorkspaceB = vi.fn((_workspaceId: string) => Promise.resolve(true));
     const dispatchA = vi.fn();
     const dispatchB = vi.fn();
     const getCurrentWorkspaceId = () => 'ws-2';
@@ -214,12 +216,14 @@ describe('encoder (two windows, one owner)', () => {
     teardowns.push(
       installHardwareConsoleEncoder(asManager(manager), {
         navigate: navigateA,
+        showWorkspace: showWorkspaceA,
         dispatch: dispatchA,
         isOwner: isOwnerA,
         getCurrentWorkspaceId,
       }),
       installHardwareConsoleEncoder(asManager(manager), {
         navigate: navigateB,
+        showWorkspace: showWorkspaceB,
         dispatch: dispatchB,
         isOwner: isOwnerB,
         getCurrentWorkspaceId,
@@ -229,19 +233,20 @@ describe('encoder (two windows, one owner)', () => {
     dispatchB.mockClear();
 
     manager.detent('ENC_CW');
-    expect(navigateA).toHaveBeenCalledTimes(1);
-    expect(navigateA).toHaveBeenCalledWith('/workspace/ws-1');
+    expect(showWorkspaceA).toHaveBeenCalledTimes(1);
+    expect(showWorkspaceA).toHaveBeenCalledWith('ws-1');
     expect(dispatchA).toHaveBeenCalledWith(expect.objectContaining({ payload: ['ws-1'] }));
-    expect(navigateB).not.toHaveBeenCalled();
+    expect(showWorkspaceB).not.toHaveBeenCalled();
 
     manager.keyDown('ENC_CLK');
-    expect(dispatchA.mock.calls.length).toBeGreaterThan(0);
+    expect(navigateA).toHaveBeenCalledWith('/');
     expect(dispatchB).not.toHaveBeenCalled();
+    expect(navigateB).not.toHaveBeenCalled();
 
     owner = 'B';
     manager.detent('ENC_CW');
-    expect(navigateA).toHaveBeenCalledTimes(2);
-    expect(navigateB).toHaveBeenCalledTimes(1);
+    expect(showWorkspaceA).toHaveBeenCalledTimes(1);
+    expect(showWorkspaceB).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -356,10 +361,10 @@ describe('prompt-picker joystick (two windows, one owner)', () => {
     manager.emitRaw({ a: 0, d: 0 });
     expect(insertA).not.toHaveBeenCalled();
 
-    // Regaining ownership restores normal release insertion.
+    // Regaining ownership restores normal release insertion (up = first prompt).
     owner = 'A';
-    manager.emitRaw({ a: 0, d: 1 });
-    manager.emitRaw({ a: 0, d: 0 });
+    manager.emitRaw({ a: 0.75, d: 1 });
+    manager.emitRaw({ a: 0.75, d: 0 });
     expect(insertA).toHaveBeenCalledTimes(1);
   });
 });

@@ -38,6 +38,7 @@
     createProgressLabel,
     formatCreateProgressPercent,
   } from '$lib/components/workspace/initializer/create-progress-label';
+  import { createProgressTransferLabel } from '$lib/components/workspace/initializer/create-progress-transfer';
   import {
     CHAT_OPERATIONAL_SUMMARY_TONE_CLASS,
     OPERATIONAL_ROW_GEOMETRY_TOKENS_CLASS,
@@ -84,6 +85,11 @@
     /** If true, the workspace works directly on the branch without an isolated checkout (worktree or CoW clone) */
     skipIsolation?: boolean;
     /**
+     * Plain-folder workspace (Labs): agents work directly in the user's folder,
+     * with no isolated copy, no branch and no undo.
+     */
+    plainFolder?: boolean;
+    /**
      * FE-minted correlation id of the in-flight `workspace.create` (echoed on
      * git:clone:progress frames, PROTOCOL §5.1). When set and frames arrive,
      * the repo step shows the live stage label + percent + bar; without it
@@ -112,6 +118,7 @@
     branchStatus = 'pending',
     agentStatus = 'pending',
     skipIsolation = false,
+    plainFolder = false,
     progressId,
   }: Props = $props();
 
@@ -133,6 +140,9 @@
   });
 
   const liveProgress = $derived($progressEntry$?.sawFrame === true);
+  const transferLabel = $derived(
+    $progressEntry$?.transfer ? createProgressTransferLabel($progressEntry$.transfer) : null,
+  );
 
   /** For skipIsolation mode, strip the remote prefix (e.g. "origin/main" → "main") */
   const displayBranch = $derived(baseRef.replace(/^[^/]+\//, ''));
@@ -157,7 +167,8 @@
   );
 
   const steps = $derived.by(() => {
-    const all: StepStatus[] = [repoStatus, branchStatus];
+    // A plain folder has no branch step.
+    const all: StepStatus[] = plainFolder ? [repoStatus] : [repoStatus, branchStatus];
     if (setupScriptStatus) all.push(setupScriptStatus);
     all.push(agentStatus);
     return all;
@@ -319,7 +330,12 @@
             data-testid="setup-card-progress-bar"
           ></div>
         </div>
-      {:else if skipIsolation}
+        {#if transferLabel}
+          <div class="mt-1 text-xs tabular-nums" data-testid="setup-card-progress-transfer">
+            {transferLabel}
+          </div>
+        {/if}
+      {:else if skipIsolation || plainFolder}
         {m.onboarding_setupCard_opening_before()}
         {@render repoNameCopyable(m.onboarding_setupCard_opening_after())}
       {:else}
@@ -327,7 +343,28 @@
       {/if}
     {/snippet}
     {#snippet repoDone()}
-      {#if skipIsolation}
+      {#if plainFolder}
+        {@const folderPath = worktreePath || repoPath}
+        <span data-testid="setup-card-plain-folder">
+          {m.onboarding_setupCard_workingInFolder_before()}
+          {#if folderPath}
+            <OpenComboButton
+              filePath={folderPath}
+              {workspaceId}
+              isDirectory={true}
+              variant="sidebar"
+              compact
+              inline
+              class="setup-path"
+            >
+              {@render referenceLabel(shortenPath(folderPath), '.')}
+            </OpenComboButton>
+          {:else}
+            {repoName}.
+          {/if}
+          {m.onboarding_setupCard_plainFolderInPlace_label()}
+        </span>
+      {:else if skipIsolation}
         {m.onboarding_setupCard_workingDirectlyOn_before()}
         <code class="text-sm bg-secondary py-1 px-1.5">{displayBranch}</code>
         {#if worktreePath}{' '}{m.onboarding_setupCard_at_label()}
@@ -361,7 +398,7 @@
     {/snippet}
 
     <!-- Step 2: Branch -->
-    {#if branchStatus !== 'pending' && !skipIsolation}
+    {#if branchStatus !== 'pending' && !skipIsolation && !plainFolder}
       {@render stepRow(branchStatus, faCodeBranch, '', branchActive, branchDone)}
     {/if}
     {#snippet branchActive()}

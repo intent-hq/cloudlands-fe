@@ -60,6 +60,7 @@ const testState = vi.hoisted(() => {
     agentSession: null as Record<string, unknown> | null,
     agentMessages: [] as unknown[],
     agentHistoryMessages: [] as unknown[],
+    historyExhausted: false,
     workspaceTasks: [] as Array<{
       id: string;
       title: string;
@@ -129,20 +130,26 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (imp
     selectHiddenTabs: testState.selector([] as unknown[]),
   }),
 );
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async () => ({
-  ...(await import('./mocks/chat-panel-render-scaffold')).agentSessionSelectors(),
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await (
+    await import('./mocks/chat-panel-render-scaffold')
+  ).agentSessionSelectors(importOriginal)),
   selectAgentSession: testState.selectorFrom(() => testState.agentSession),
   selectAgentSessionsById: testState.selector({}),
   selectAgentMessages: testState.selectorFrom(() => testState.agentMessages),
   selectAgentHistoryMessages: testState.selectorFrom(() => testState.agentHistoryMessages),
 }));
-vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', async () => ({
-  ...(await import('./mocks/chat-panel-render-scaffold')).chatStateSelectors(),
+vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', async (importOriginal) => ({
+  ...(await (
+    await import('./mocks/chat-panel-render-scaffold')
+  ).chatStateSelectors(importOriginal)),
   selectTranscriptHydration: testState.selectorFrom(() => testState.transcriptHydration),
   selectTranscriptHydratedOnce: testState.selectorFrom(() => testState.transcriptHydratedOnce),
+  selectHistoryExhausted: testState.selectorFrom(() => testState.historyExhausted),
+  selectInitialChatHistoryPending: testState.selector(false),
 }));
-vi.mock('$store/renderer/slices/agent-queue/agent-queue-selectors', async () =>
-  (await import('./mocks/chat-panel-render-scaffold')).agentQueueSelectors(),
+vi.mock('$store/renderer/slices/agent-queue/agent-queue-selectors', async (importOriginal) =>
+  (await import('./mocks/chat-panel-render-scaffold')).agentQueueSelectors(importOriginal),
 );
 vi.mock(
   '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
@@ -188,8 +195,8 @@ vi.mock(
       selectWorkspaceNavigationMainPanel: testState.selector({ type: 'empty' }),
     }),
 );
-vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', async () =>
-  (await import('./mocks/chat-panel-render-scaffold')).transientUiSelectors(),
+vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', async (importOriginal) =>
+  (await import('./mocks/chat-panel-render-scaffold')).transientUiSelectors(importOriginal),
 );
 vi.mock(
   '$store/renderer/slices/task-agent-associations/task-agent-associations-selectors',
@@ -203,8 +210,10 @@ vi.mock('$store/renderer/slices/permission/permission-selectors', async (importO
     selectPermissionRequests: testState.selector([]),
   }),
 );
-vi.mock('$store/renderer/slices/unread-tracking/unread-tracking-selectors', async () =>
-  (await import('./mocks/chat-panel-render-scaffold')).unreadTrackingSelectors(),
+vi.mock(
+  '$store/renderer/slices/unread-tracking/unread-tracking-selectors',
+  async (importOriginal) =>
+    (await import('./mocks/chat-panel-render-scaffold')).unreadTrackingSelectors(importOriginal),
 );
 vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) =>
   (await import('./mocks/chat-panel-render-scaffold')).withRealSelectors(importOriginal, {
@@ -213,8 +222,10 @@ vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (impor
     selectEffectiveModel: testState.selector(''),
   }),
 );
-vi.mock('$store/renderer/slices/provider-catalog/provider-catalog-selectors', async () =>
-  (await import('./mocks/chat-panel-render-scaffold')).providerCatalogSelectors(),
+vi.mock(
+  '$store/renderer/slices/provider-catalog/provider-catalog-selectors',
+  async (importOriginal) =>
+    (await import('./mocks/chat-panel-render-scaffold')).providerCatalogSelectors(importOriginal),
 );
 
 vi.mock('../input/SimpleRichInput.svelte', async () => ({
@@ -230,9 +241,6 @@ vi.mock('../AgentCard.svelte', async () => ({
   default: (await import('./mocks/SlotOnly.svelte')).default,
 }));
 vi.mock('../StreamingStatus.svelte', async () => ({
-  default: (await import('./mocks/SlotOnly.svelte')).default,
-}));
-vi.mock('../LiveStreamPhaseIndicator.svelte', async () => ({
   default: (await import('./mocks/SlotOnly.svelte')).default,
 }));
 vi.mock('../RegularAgentWelcome.svelte', async () => ({
@@ -329,6 +337,7 @@ describe('ChatPanel skeleton branch vs WorkspaceSetupCard', () => {
     testState.agentSession = null;
     testState.agentMessages = [];
     testState.agentHistoryMessages = [];
+    testState.historyExhausted = false;
     testState.workspaceTasks = [];
     testState.workspaceTasksInitialized = false;
     vi.stubGlobal(
@@ -386,6 +395,18 @@ describe('ChatPanel skeleton branch vs WorkspaceSetupCard', () => {
     expect(screen.queryByTestId('chat-transcript-skeleton')).toBeNull();
   });
 
+  it.each([
+    ['a plain-folder workspace', { plainFolder: true }, 'true'],
+    ['a git workspace', {}, 'false'],
+  ])('tells the setup card whether it is %s', async (_label, row, expected) => {
+    testState.transcriptHydration = 'settled';
+    testState.transcriptHydratedOnce = true;
+    await renderInitialWorkspaceChatPanel(undefined, row);
+
+    const card = await screen.findByTestId('mock-workspace-setup-card');
+    expect(card.getAttribute('data-plain-folder')).toBe(expected);
+  });
+
   describe('setupScript wire shape → setupScriptContent', () => {
     beforeEach(() => {
       testState.transcriptHydration = 'settled';
@@ -437,6 +458,55 @@ describe('ChatPanel skeleton branch vs WorkspaceSetupCard', () => {
       await waitFor(() => expect(vi.mocked(ensureWorkspaceDetail)).toHaveBeenCalledWith('ws-1'));
       expect(card.getAttribute('data-setup-script-content')).toBeNull();
       expect(card.getAttribute('data-setup-script-status')).toBeNull();
+    });
+  });
+
+  describe('agent line after a remount (no persisted initial prompt)', () => {
+    const userMessage = { id: 'u1', role: 'user', contentBlocks: [{ type: 'text', text: 'Go' }] };
+    const assistantMessage = (id: string) => ({
+      id,
+      role: 'assistant',
+      contentBlocks: [{ type: 'text', text: 'Working on it.' }],
+    });
+
+    beforeEach(() => {
+      testState.transcriptHydration = 'settled';
+      testState.transcriptHydratedOnce = true;
+    });
+
+    it('marks the card prompted when the tail has a user message', async () => {
+      testState.agentMessages = [userMessage, assistantMessage('a1')];
+      await renderInitialWorkspaceChatPanel();
+
+      const card = await screen.findByTestId('mock-workspace-setup-card');
+      expect(card.getAttribute('data-has-prompt')).toBe('true');
+    });
+
+    it('marks the card prompted when the user message is only in exhausted history', async () => {
+      testState.historyExhausted = true;
+      testState.agentHistoryMessages = [userMessage, assistantMessage('a1')];
+      testState.agentMessages = [assistantMessage('a2'), assistantMessage('a3')];
+      await renderInitialWorkspaceChatPanel();
+
+      const card = await screen.findByTestId('mock-workspace-setup-card');
+      expect(card.getAttribute('data-has-prompt')).toBe('true');
+    });
+
+    it('keeps the idle line above a transcript with no user message', async () => {
+      testState.historyExhausted = true;
+      testState.agentHistoryMessages = [assistantMessage('a1')];
+      testState.agentMessages = [assistantMessage('a2')];
+      await renderInitialWorkspaceChatPanel();
+
+      const card = await screen.findByTestId('mock-workspace-setup-card');
+      expect(card.getAttribute('data-has-prompt')).toBe('false');
+    });
+
+    it('keeps the idle line when there is no prompt and no message', async () => {
+      await renderInitialWorkspaceChatPanel();
+
+      const card = await screen.findByTestId('mock-workspace-setup-card');
+      expect(card.getAttribute('data-has-prompt')).toBe('false');
     });
   });
 

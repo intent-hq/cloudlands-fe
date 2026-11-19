@@ -15,6 +15,14 @@ export type BrowserEmulatedSize = {
   height: number;
 };
 
+/**
+ * `browser:open-link` (main → renderer): a web link Intent would hand to the
+ * system browser, sent instead to the window that shows `workspaceId` when
+ * INTENT_NO_SYSTEM_BROWSER is set (Intent OS). The renderer resolves loopback
+ * URLs, then opens a browser panel.
+ */
+export type BrowserOpenLinkPayload = WorkspaceCommandPayload & { url: string };
+
 export type BrowserOpenTabPayload = WorkspaceCommandPayload & {
   url: string;
   position?: 'adjacent' | 'replace' | 'same';
@@ -120,6 +128,16 @@ export type BrowserListTabsRequestPayload = WorkspaceCommandPayload & {
   recoverTabId?: string;
 };
 
+/**
+ * Main's agent drawing hold started (active: true) or ended for a tab: the
+ * offscreen host draws its box at a near-zero, still invisible opacity so it
+ * draws at full frame rate. Window-scoped (sent to the guest's host), so no workspaceId.
+ */
+export type BrowserAgentDrawingPayload = {
+  tabId: string;
+  active: boolean;
+};
+
 export type BrowserTabOwnerChangedPayload = WorkspaceCommandPayload & {
   tabId: string;
   /** The agent that now owns the tab (claimTab / agent openTab, monorepo#2857). */
@@ -153,6 +171,18 @@ export function isWorkspaceCommandPayload(value: unknown): value is WorkspaceCom
     typeof value.workspaceId === 'string' &&
     value.workspaceId.length > 0
   );
+}
+
+/**
+ * Emulated viewport dimension bounds (docs/protocol §5.9), shared so main's
+ * CDP emulation and the renderer's offscreen guest element agree on the size
+ * of a tab replayed from a hand-edited/corrupt layout (intent-hq/intent#8359).
+ */
+export const BROWSER_VIEWPORT_MIN_PX = 320;
+export const BROWSER_VIEWPORT_MAX_PX = 3840;
+
+export function clampBrowserViewportDimension(px: number): number {
+  return Math.min(BROWSER_VIEWPORT_MAX_PX, Math.max(BROWSER_VIEWPORT_MIN_PX, Math.round(px)));
 }
 
 export function isBrowserEmulatedSize(value: unknown): value is BrowserEmulatedSize {

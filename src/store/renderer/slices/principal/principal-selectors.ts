@@ -5,6 +5,7 @@ import {
 } from './principal-context';
 import { store } from '../../store';
 import type { HostRole } from '$shared/types/principal';
+import type { DaemonMode } from '$shared/types/connections';
 import { selectLabsMultiplayerEnabled } from '../user-preferences/user-preferences-selectors';
 
 export const selectPrincipalState = store.createSelector((state) => state.principal);
@@ -19,6 +20,38 @@ export const selectPrincipalSnapshot = store.createSelector((state) => {
     ? principal.snapshot
     : null;
 });
+
+/**
+ * The connected backend's running mode (`client.hello` `server.daemonMode`),
+ * or null while unknown (not read yet, omitted by an older daemon, or a value
+ * this client does not know).
+ */
+export const selectBackendDaemonMode = store.createSelector(
+  (state): DaemonMode | null => selectPrincipalSnapshot.select(state)?.daemonMode ?? null,
+);
+
+/**
+ * The connected backend is an orchestrator: it never runs agents or provider
+ * CLIs itself (PROTOCOL `methods/nodes.md` → "Orchestrator mode").
+ */
+export const selectIsOrchestratorBackend = store.createSelector(
+  (state) => selectBackendDaemonMode.select(state) === 'orchestrator',
+);
+
+/** True when the connected daemon manages app-wide Agent Plugins (PROTOCOL §5.57). */
+export const selectAgentPluginsSupported = store.createSelector(
+  (state) => selectPrincipalSnapshot.select(state)?.capabilities.agentPlugins === 1,
+);
+
+/**
+ * True when the connected daemon serves capped `agent.getMessageBlock` pages
+ * and accepts image block references in `agent.editAndRegenerate`
+ * (`server.capabilities.messageBlockPages === 1`, PROTOCOL §5.5). False while
+ * the principal snapshot is not ready, so callers keep the older behaviour.
+ */
+export const selectMessageBlockPagesSupported = store.createSelector(
+  (state) => selectPrincipalSnapshot.select(state)?.capabilities.messageBlockPages === 1,
+);
 
 /** Truth about the connected host, independent of saved sessions, profiles, repos and labs. */
 export const selectHostRole = store.createSelector((state): HostRole | null => {

@@ -1,6 +1,7 @@
 /** Shared architecture checks for native Mac packaging and cached Swift helpers. */
 const fs = require('node:fs');
 const path = require('node:path');
+const childProcess = require('node:child_process');
 
 const CPU_ARCH = new Map([
   [0x01000007, 'x64'],
@@ -71,14 +72,32 @@ function binaryMatchesArchitecture(file, arch) {
   }
 }
 
-function helperPaths(resources, sidecarDirectory) {
+// Dock composer helpers (capture selector, media export/transcription, recording,
+// streaming dictation and element picking),
+// relative to Resources in both the staging tree and the packaged app. They are
+// required in every Mac package and signed individually by sign-sidecar.js.
+const DOCK_COMPOSER_HELPERS = Object.freeze([
+  'dock-helper/intent-dock-capture-selector',
+  'dock-helper/intent-dock-media-export',
+  'dock-helper/intent-dock-media-transcribe',
+  'dock-helper/intent-dock-recorder',
+  'speech-helper/intent-dock-speech',
+  'dock-helper/intent-dock-element-pick',
+]);
+
+function helperPaths(resources, sidecarDirectory, includeKeychain = true) {
   return [
     path.join(resources, sidecarDirectory, 'intentd'),
     path.join(resources, 'speech-helper/intent-speech-helper'),
-    path.join(
-      resources,
-      'keychain-helper/intent-keychain-helper.app/Contents/MacOS/intent-keychain-helper',
-    ),
+    ...(includeKeychain
+      ? [
+          path.join(
+            resources,
+            'keychain-helper/intent-keychain-helper.app/Contents/MacOS/intent-keychain-helper',
+          ),
+        ]
+      : []),
+    ...DOCK_COMPOSER_HELPERS.map((helper) => path.join(resources, helper)),
   ];
 }
 
@@ -91,18 +110,48 @@ function validateStagedMacBinaries(root, arch) {
     path.join(root, 'node_modules/node-pty/build/Release/spawn-helper'),
   ];
   for (const file of required) assertBinaryArchitecture(file, arch);
+  const dockHelper = path.join(resources, 'dock-helper/intent-dock-helper');
+  if (fs.existsSync(dockHelper)) assertBinaryArchitecture(dockHelper, arch);
+  const dockCursor = path.join(resources, 'dock-helper/intent-dock-cursor.node');
+  if (fs.existsSync(dockCursor)) assertBinaryArchitecture(dockCursor, arch);
 }
 
 function validatePackagedMacBinaries(appPath, arch) {
   const contents = path.join(appPath, 'Contents');
   const resources = path.join(contents, 'Resources');
+  const isolated = path.basename(appPath) === 'Intent GitLab Test.app';
+  if (isolated) {
+    // Read the assembled bundle, not ambient build flags or the absence of a helper.
+    const info = JSON.parse(
+      childProcess.execFileSync(
+        'plutil',
+        ['-convert', 'json', '-o', '-', path.join(contents, 'Info.plist')],
+        { encoding: 'utf8' },
+      ),
+    );
+    if (
+      info.CFBundleIdentifier !== 'app.cloudlands.intent.gitlab-test' ||
+      !/^manual-[1-9][0-9]{0,19}-[1-9][0-9]{0,2}$/.test(info.IntentIsolatedTestBuild || '') ||
+      !/^[a-f0-9]{40}$/.test(info.IntentIsolatedTestBackend || '')
+    )
+      throw new Error('Invalid isolated package identity');
+    if (
+      info.CFBundleURLTypes !== undefined &&
+      (!Array.isArray(info.CFBundleURLTypes) || info.CFBundleURLTypes.length !== 0)
+    )
+      throw new Error('Isolated package must not register shared protocols');
+    if (fs.lstatSync(path.join(resources, 'keychain-helper'), { throwIfNoEntry: false }))
+      throw new Error('Isolated package must not contain the shared Keychain helper');
+  }
   const required = [
-    ...helperPaths(resources, 'intentd'),
+    ...helperPaths(resources, 'intentd', !isolated),
     path.join(resources, 'tailcat/tailcat'),
     path.join(resources, 'app.asar.unpacked/node_modules/node-pty/build/Release/pty.node'),
     path.join(resources, 'app.asar.unpacked/node_modules/node-pty/build/Release/spawn-helper'),
   ];
   for (const file of required) assertBinaryArchitecture(file, arch);
+  const dockHelper = path.join(resources, 'dock-helper/intent-dock-helper');
+  if (fs.existsSync(dockHelper)) assertBinaryArchitecture(dockHelper, arch);
   // Check Electron, frameworks, third-party helpers and all unpacked native addons too.
   // Follow framework symlinks once; leave scripts and non-native resources alone.
   const seen = new Set();
@@ -126,6 +175,7 @@ function builderMacArch(context) {
 }
 
 module.exports = {
+  DOCK_COMPOSER_HELPERS,
   assertNativeMacArch,
   binaryArchitectures,
   assertBinaryArchitecture,

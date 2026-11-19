@@ -30,8 +30,25 @@ import noCopiedChatPanelSelectorMocksRule from './eslint-rules/no-copied-chat-pa
 import noSourceLiteralAssertionsInTestsRule from './eslint-rules/no-source-literal-assertions-in-tests.js';
 import noWallClockAssertionsInTestsRule from './eslint-rules/no-wall-clock-assertions-in-tests.js';
 import noFakeClockResetBeforeAssertionRule from './eslint-rules/no-fake-clock-reset-before-assertion.js';
+import noWallClockInCatalogPreviewsRule, {
+  CATALOG_PREVIEW_FILE_GLOBS as catalogPreviewFileGlobs,
+  CATALOG_CLOCK_EXEMPT_GLOBS as catalogClockExemptGlobs,
+} from './eslint-rules/no-wall-clock-in-catalog-previews.js';
 import noClassNameAssertionsInTestsRule from './eslint-rules/no-class-name-assertions-in-tests.js';
 import noFlushSyncInTeardownRule from './eslint-rules/no-flushsync-in-teardown.js';
+import noRawWorkspaceNavigationRule from './eslint-rules/no-raw-workspace-navigation.js';
+import noOneShotAnimationCountRule from './eslint-rules/no-one-shot-animation-count.js';
+import noUnarmedOutsideClickInCtRule from './eslint-rules/no-unarmed-outside-click-in-ct.js';
+import noRawMouseWheelInCtRule from './eslint-rules/no-raw-mouse-wheel-in-ct.js';
+import noWaitForTimeoutInCtRule from './eslint-rules/no-wait-for-timeout-in-ct.js';
+import noHoverThenClickInCtRule from './eslint-rules/no-hover-then-click-in-ct.js';
+import noUnpausedClockInCtRule from './eslint-rules/no-unpaused-clock-in-ct.js';
+import noHandTypedShortcutInCtRule from './eslint-rules/no-hand-typed-shortcut-in-ct.js';
+import { SHORTCUT_DEFAULTS } from './src/shared/keyboard-shortcut-bindings.ts';
+import noHandWrittenTypingCheckRule from './eslint-rules/no-hand-written-typing-check.js';
+import noScrollIntoViewPrototypeStubRule from './eslint-rules/no-scroll-into-view-prototype-stub.js';
+import noFixedWaitTimeoutInTestsRule from './eslint-rules/no-fixed-wait-timeout-in-tests.js';
+import requireDisableReasonRule from './eslint-rules/require-disable-reason.js';
 import noDirectReducedMotionQueryRule, {
   SOURCE_OF_TRUTH_FILES as reducedMotionSourceOfTruthFiles,
   TEST_FILE_GLOBS as reducedMotionTestFileGlobs,
@@ -43,6 +60,20 @@ const wallClockAssertionsBaseline =
   baselineCounts(lintBaseline['no-wall-clock-assertions-in-tests']) ?? {};
 const classNameAssertionsBaseline =
   baselineCounts(lintBaseline['no-class-name-assertions-in-tests']) ?? {};
+const fixedWaitTimeoutBaseline =
+  baselineCounts(lintBaseline['no-fixed-wait-timeout-in-tests']) ?? {};
+const waitForTimeoutInCtBaseline = baselineCounts(lintBaseline['no-wait-for-timeout-in-ct']) ?? {};
+const hoverThenClickInCtBaseline = baselineCounts(lintBaseline['no-hover-then-click-in-ct']) ?? {};
+// The component-test rules whose sanctioned escape hatch is a reasoned single-line disable.
+const componentTestReasonedDisableRules = [
+  'intent/no-one-shot-animation-count',
+  'intent/no-unarmed-outside-click-in-ct',
+  'intent/no-raw-mouse-wheel-in-ct',
+  'intent/no-wait-for-timeout-in-ct',
+  'intent/no-hover-then-click-in-ct',
+  'intent/no-unpaused-clock-in-ct',
+  'intent/no-hand-typed-shortcut-in-ct',
+];
 
 const intentPlugin = {
   rules: {
@@ -54,9 +85,22 @@ const intentPlugin = {
     'no-source-literal-assertions-in-tests': noSourceLiteralAssertionsInTestsRule,
     'no-wall-clock-assertions-in-tests': noWallClockAssertionsInTestsRule,
     'no-fake-clock-reset-before-assertion': noFakeClockResetBeforeAssertionRule,
+    'no-wall-clock-in-catalog-previews': noWallClockInCatalogPreviewsRule,
     'no-class-name-assertions-in-tests': noClassNameAssertionsInTestsRule,
     'no-flushsync-in-teardown': noFlushSyncInTeardownRule,
+    'no-one-shot-animation-count': noOneShotAnimationCountRule,
+    'no-unarmed-outside-click-in-ct': noUnarmedOutsideClickInCtRule,
+    'no-raw-mouse-wheel-in-ct': noRawMouseWheelInCtRule,
+    'no-wait-for-timeout-in-ct': noWaitForTimeoutInCtRule,
+    'no-hover-then-click-in-ct': noHoverThenClickInCtRule,
+    'no-unpaused-clock-in-ct': noUnpausedClockInCtRule,
+    'no-hand-typed-shortcut-in-ct': noHandTypedShortcutInCtRule,
     'no-direct-reduced-motion-query': noDirectReducedMotionQueryRule,
+    'no-raw-workspace-navigation': noRawWorkspaceNavigationRule,
+    'no-hand-written-typing-check': noHandWrittenTypingCheckRule,
+    'no-scroll-into-view-prototype-stub': noScrollIntoViewPrototypeStubRule,
+    'no-fixed-wait-timeout-in-tests': noFixedWaitTimeoutInTestsRule,
+    'require-disable-reason': requireDisableReasonRule,
   },
 };
 
@@ -239,8 +283,6 @@ const componentAsyncDataFetchBaselineFiles = [
   'src/lib/components/chat/input/SimpleRichInput.svelte',
   'src/lib/components/chat/input/TipTapEditor.svelte',
   'src/lib/components/chat/proposals/ProposalCard.svelte',
-  'src/lib/components/code-review/CodeReviewPanel.svelte',
-  'src/lib/components/code-review/ReviewCommentCard.svelte',
   'src/lib/components/code-review/walkthrough/CodeWalkthroughSection.svelte',
   'src/lib/components/debug/DebugPanel.svelte',
   'src/lib/components/diagrams/DiagramEdge.svelte',
@@ -284,12 +326,10 @@ const componentAsyncDataFetchBaselineFiles = [
   'src/lib/components/tiptap/BubbleMenu.svelte',
   'src/lib/components/tiptap/CommentsSidebar.svelte',
   'src/lib/components/tiptap/ContextMentionNodeView.svelte',
-  'src/lib/components/tiptap/LineAttributionGutter.svelte',
   'src/lib/components/tiptap/TaskAgentStatus.svelte',
   'src/lib/components/tiptap/TaskItemNodeView.svelte',
   'src/lib/components/tiptap/TaskMenu.svelte',
   'src/lib/components/ui/CopyButton.svelte',
-  'src/features/external-editors/components/FileActionsDropdown.svelte',
   'src/features/external-editors/components/OpenComboButton.svelte',
   'src/lib/components/ui/VirtualList.svelte',
   'src/features/workspace/components/WorkspaceActionsMenu.svelte',
@@ -307,7 +347,6 @@ const componentAsyncDataFetchBaselineFiles = [
   'src/lib/components/workspace/SpecWritingOnboarding.svelte',
   'src/lib/components/workspace/WorkspaceAgentsList.svelte',
   'src/lib/components/workspace/WorkspaceHoverCard.svelte',
-  'src/lib/components/workspace/WorkspaceLinks.svelte',
   'src/lib/components/workspace/WorkspaceSidebarHeader.svelte',
   'src/lib/components/workspace/WorkspaceTableView.svelte',
   'src/lib/components/workspace/initializer/AddRemoteSetupModal.svelte',
@@ -526,9 +565,14 @@ export default [
       '**/playwright/.cache/**',
       '**/playwright-report/**',
       '**/e2e/**',
-      '**/test/**',
+      // Package-root Playwright suite only; src/test/** (shared test helpers and their
+      // tests) must stay linted. Mirrors the vitest.config.ts exclude.
+      'test/**',
     ],
   },
+  // A stale eslint-disable silently turns off a check for code that may later need it
+  // (intent-hq/cloudlands-fe#4479), so an exception that suppresses nothing fails lint.
+  { linterOptions: { reportUnusedDisableDirectives: 'error' } },
   javascriptConfig,
   {
     files: ['**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts'],
@@ -636,6 +680,18 @@ export default [
       'intent/no-production-dynamic-import': 'error',
     },
   },
+  // The shared ChatPanel render scaffold's selector factories must start from
+  // the real module; a hand-listed one crashed every suite that used it when
+  // ChatPanel read a new selector (cloudlands-fe#4114).
+  {
+    files: ['src/lib/components/chat/__tests__/mocks/chat-panel-render-scaffold.ts'],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-copied-chat-panel-selector-mocks': 'error',
+    },
+  },
   // A dynamic `.svelte` import inside a test body bills the component's whole
   // cold module-graph transform to the first test's timeout, producing
   // load-dependent timeout flakes (intent-hq/intent#1464). Warm the specifier
@@ -672,10 +728,104 @@ export default [
       'intent/no-fake-clock-reset-before-assertion': 'error',
     },
   },
+  // A component test that counts getAnimations() once and expects zero fails at random
+  // when a child component is mid-way through a short, normal fade (cloudlands-fe#3651
+  // was ejected from the merge queue by the IntentMarkLoader's 160 ms crossfade;
+  // intent-hq/intent#7749). Use expectAnimationsToSettle / expectNoAnimations from
+  // src/test/ct-test.ts. No baseline: enforced at zero.
+  //
+  // An outside click sent as soon as a bits-ui menu, popover, select or dialog is visible
+  // can arrive before bits-ui's afterSleep(1) registers its outside-pointer listeners, so
+  // the layer stays open at random (cloudlands-fe#3696 failed 3 of 20 runs). Wait with
+  // expectDismissibleLayerArmed from src/test/dismissible-layer.ts. No baseline.
+  //
+  // A single page.mouse.wheel can be dropped when Chromium routes it by a stale compositor
+  // frame, so the element never scrolls (cloudlands-fe#3733 failed 4 of 320 runs;
+  // cloudlands-fe#3516, intent-hq/intent#7255). Use wheelUntilScrolled from
+  // src/test/ct-test.ts; a wheel that must not scroll disables the rule on its line with a
+  // reason. No baseline.
+  //
+  // A fixed page.waitForTimeout guesses how long motion takes; on a slow runner the next
+  // click lands mid-animation and is dropped because Playwright hit-tests only pointerdown
+  // (cloudlands-fe#3955; the flake ejected cloudlands-fe#3920 from the merge queue). Use
+  // clickAndSettle / expectMotionToSettle from src/test/ct-test.ts. The baseline maps
+  // today's specs to their sleep counts and may only shrink.
+  //
+  // A hover-only action takes pointer events only while its row is hovered, and Playwright
+  // checks a click's hit target before it moves the pointer: if the row moves after
+  // row.hover(), every retry hits the row text until the test times out (cloudlands-fe#4112;
+  // the hang ejected cloudlands-fe#4078 from the merge queue). Use activateHoverAction from
+  // src/test/ct-test.ts. The baseline maps today's specs to their hover-then-click counts
+  // and may only shrink.
+  //
+  // page.clock.install() alone keeps the fake clock moving with real time, so on a busy
+  // runner frame loops run past the frames a test samples (cloudlands-fe#4148: 56 of 80
+  // loaded runs failed until the clock was paused). Use installPausedClock / pauseClock
+  // from src/test/ct-test.ts. No baseline.
+  //
+  // A spec that types a registered shortcut's keys by hand keeps pressing them after the
+  // shortcut moves (cloudlands-fe#4205 moved column focus; nightly failed in
+  // intent-hq/intent#8681 and #8682 until cloudlands-fe#4229). Use shortcutChord from
+  // src/test/shortcut-chords.ts with SHORTCUT_DEFAULTS imported in the spec. The table is
+  // passed as an option so a change to it also changes the lint cache key. Ignored ids are
+  // chords specs press for a native or hard-coded behaviour that shares the keys. No
+  // baseline.
+  //
+  // Each of these rules accepts a single-line eslint-disable with a reason as its escape
+  // hatch; intent/require-disable-reason checks that the directive gives one.
+  {
+    files: ['src/**/*.ct.spec.ts'],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-one-shot-animation-count': 'error',
+      'intent/no-unarmed-outside-click-in-ct': 'error',
+      'intent/no-raw-mouse-wheel-in-ct': 'error',
+      'intent/no-wait-for-timeout-in-ct': ['error', { baseline: waitForTimeoutInCtBaseline }],
+      'intent/no-hover-then-click-in-ct': ['error', { baseline: hoverThenClickInCtBaseline }],
+      'intent/no-unpaused-clock-in-ct': 'error',
+      'intent/no-hand-typed-shortcut-in-ct': [
+        'error',
+        {
+          bindings: SHORTCUT_DEFAULTS,
+          ignore: {
+            'editor.copy': 'specs copy text in native fields and ProseMirror, which keep Mod+C',
+            'editor.select-all': 'specs select text in native fields and ProseMirror',
+            'editor.undo': 'ProseMirror history keeps Mod+Z whatever the table says',
+            'editor.redo': 'ProseMirror history keeps Mod+Shift+Z whatever the table says',
+            'global.search':
+              'Mod+F is also the hard-coded local find key; global search yields to it',
+          },
+        },
+      ],
+      'intent/require-disable-reason': ['error', { rules: componentTestReasonedDisableRules }],
+    },
+  },
+  // Testing Library waits and vi.waitFor / vi.waitUntil default to half the CI-scaled test
+  // budget (src/test-setup.ts; 15 s locally, 30 s on CI). The fixed 3-5 s limits tests added
+  // to get past the old 1 s default are stricter than that on CI (cloudlands-fe#3958,
+  // #3964). The baseline lists the deliberate cases with their owner and reason; counts
+  // only shrink. A reasoned single-line eslint-disable is the other escape hatch, and
+  // intent/require-disable-reason checks that it gives the reason.
+  {
+    files: ['**/*.test.{js,mjs,cjs,ts}'],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-fixed-wait-timeout-in-tests': ['error', { baseline: fixedWaitTimeoutBaseline }],
+      'intent/require-disable-reason': [
+        'error',
+        { rules: ['intent/no-fixed-wait-timeout-in-tests'] },
+      ],
+    },
+  },
   // A unit test that asserts an element's className / classList / class attribute pins
   // how a style is spelled, not what the user sees (cloudlands-fe#3463; AGENTS.md "Do
-  // not write decorative appearance tests"). Same ratchet as above: the baseline maps
-  // today's offenders to their assertion counts and may only shrink.
+  // not write decorative appearance tests"). The baseline maps today's offenders to their
+  // assertion counts and may only shrink. A reasoned single-line eslint-disable is the
+  // other escape hatch, and intent/require-disable-reason checks that it gives the reason.
   {
     files: ['src/**/*.test.ts'],
     plugins: {
@@ -686,6 +836,30 @@ export default [
         'error',
         { baseline: classNameAssertionsBaseline },
       ],
+      // These files also match the block above, and a later block's options replace an
+      // earlier block's, so this list names both rules.
+      'intent/require-disable-reason': [
+        'error',
+        {
+          rules: [
+            'intent/no-fixed-wait-timeout-in-tests',
+            'intent/no-class-name-assertions-in-tests',
+          ],
+        },
+      ],
+    },
+  },
+  // jsdom has no Element.prototype.scrollIntoView; src/test-setup.ts installs the shared
+  // no-op (cloudlands-fe#3921). About thirty test files had kept their own prototype stub,
+  // and new tests copied the pattern. Spy with vi.spyOn instead. No baseline.
+  {
+    files: ['src/**/*.{js,mjs,ts}'],
+    ignores: ['src/test-setup.ts'],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-scroll-into-view-prototype-stub': 'error',
     },
   },
   // Ban synchronous child_process calls in Electron main process code.
@@ -845,6 +1019,23 @@ export default [
       '@typescript-eslint/no-floating-promises': 'error',
     },
   },
+  // One opener for URLs handed to the OS: src/main/open-external.ts keeps web
+  // links in Intent's own browser when INTENT_NO_SYSTEM_BROWSER is set (Intent
+  // OS has no system browser), so a direct `shell.openExternal` would skip it.
+  {
+    files: mainProcessFiles,
+    ignores: ['**/__tests__/**', '**/*.test.ts', 'src/main/open-external.ts'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'shell',
+          property: 'openExternal',
+          message: 'Use openExternal from src/main/open-external.ts (Intent OS in-app links).',
+        },
+      ],
+    },
+  },
   // Guard raw `dismissedQuestionsMessageId` reads: the dismissal comparison lives
   // in the shared helpers only. See dismissalMarkerRawReadAllowedFiles above.
   {
@@ -949,7 +1140,7 @@ export default [
         'error',
         { allowlist: namedColorAllowlist, baseline: semanticColorBaseline },
       ],
-      'intent/no-button-compatibility-aliases': 'warn',
+      'intent/no-button-compatibility-aliases': 'error',
       'intent/icon-only-button-size': ['error', { baseline: iconOnlyButtonSizeBaseline }],
       'intent/no-dialog-root-outside-patterns': 'error',
       'intent/no-direct-toast': 'error',
@@ -958,6 +1149,7 @@ export default [
       'intent/no-raw-controls': 'error',
       'intent/no-raw-menu-row': 'error',
       'intent/no-raw-menu-surface': 'error',
+      'intent/no-raw-inverse-surface': 'error',
       'intent/no-raw-typography': 'error',
       'intent/settings-use-schema': 'error',
     },
@@ -983,6 +1175,36 @@ export default [
     },
     rules: {
       'intent/no-component-async-data-fetch': 'error',
+    },
+  },
+  // In-app navigation to `/workspace/<id>` never opens the workspace tab; each
+  // caller that forgot the separate `openWorkspaceTab` dispatch shipped a jump
+  // that switched pages without a tab (cloudlands-fe#3850, #3781, #3567).
+  // `openAndShowWorkspace` is the only allowed workspace jump.
+  {
+    files: ['src/**/*.{js,ts,svelte}'],
+    ignores: [...productionModuleIgnores, 'src/lib/utils/show-workspace.ts'],
+    plugins: { intent: intentPlugin },
+    rules: { 'intent/no-raw-workspace-navigation': 'error' },
+  },
+  // A keyboard handler that decides "is the user typing?" from tag names, contenteditable
+  // or an input/textarea selector misses Monaco, which types through an EditContext
+  // `<div role="textbox">`, so its shortcut fires while the user types in the code
+  // editor (intent-hq/intent#8068 via cloudlands-fe#3848; intent-hq/intent#8115 via
+  // cloudlands-fe#3865). isTextEntryTarget / isMultilineTextEntryTarget in
+  // src/lib/utils/text-entry.ts are the one check. A non-typing use disables the rule on
+  // its line with a reason, which intent/require-disable-reason checks. No baseline:
+  // enforced at zero.
+  {
+    files: ['src/**/*.{js,ts,svelte}'],
+    ignores: [...productionModuleIgnores, 'src/lib/utils/text-entry.ts'],
+    plugins: { intent: intentPlugin },
+    rules: {
+      'intent/no-hand-written-typing-check': 'error',
+      'intent/require-disable-reason': [
+        'error',
+        { rules: ['intent/no-hand-written-typing-check'] },
+      ],
     },
   },
   // flushSync from an $effect cleanup, onDestroy callback, or action destroy()
@@ -1016,6 +1238,20 @@ export default [
     },
     rules: {
       'intent/no-direct-reduced-motion-query': 'error',
+    },
+  },
+  // A catalog renderer, fixture or preview that builds a timestamp from the real clock
+  // renders differently depending on when, and how slowly, it runs: the toast catalog's
+  // "18s" attention toast snapshot read "20s" on a busy machine (2026-10-23). Time comes
+  // from $lib/component-catalog/catalog-clock, the one exempt file. No baseline: zero debt.
+  {
+    files: [...catalogPreviewFileGlobs],
+    ignores: [...catalogClockExemptGlobs],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-wall-clock-in-catalog-previews': 'error',
     },
   },
   ...themisFullConfig,

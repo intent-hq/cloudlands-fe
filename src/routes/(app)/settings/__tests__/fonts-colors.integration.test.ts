@@ -108,10 +108,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   (globalThis as typeof globalThis & { __APP_VERSION__: string }).__APP_VERSION__ = '2.0.10';
   Object.defineProperty(Element.prototype, 'scrollTo', { value: vi.fn(), configurable: true });
-  Object.defineProperty(Element.prototype, 'scrollIntoView', {
-    value: vi.fn(),
-    configurable: true,
-  });
 });
 
 afterEach(() => {
@@ -137,11 +133,15 @@ describe('Fonts & Colors settings migration', () => {
         within(document.getElementById('agent-chat-font')!).getByRole('radio', { name: 'Mono' }),
       );
 
-      const codeFont = document.querySelector<HTMLElement>('[data-select-trigger]')!;
-      await fireEvent.keyDown(codeFont, { key: 'Enter' });
+      const codeFont = within(document.getElementById('code-font')!).getByRole('button', {
+        name: 'Font',
+      });
+      await fireEvent.click(codeFont);
+      const fontSearch = await screen.findByRole('combobox', { name: 'Search fonts' });
+      await fireEvent.input(fontSearch, { target: { value: 'Editorial' } });
       expect(await screen.findByRole('option', { name: LONG_FONT_NAME })).toBeTruthy();
-      await fireEvent.keyDown(codeFont, { key: 'ArrowDown' });
-      await fireEvent.keyDown(codeFont, { key: 'Enter' });
+      await fireEvent.keyDown(fontSearch, { key: 'ArrowDown' });
+      await fireEvent.keyDown(fontSearch, { key: 'Enter' });
       await waitFor(() => expect(codeFont.textContent).toContain(LONG_FONT_NAME));
 
       const relevantTypes = new Set([

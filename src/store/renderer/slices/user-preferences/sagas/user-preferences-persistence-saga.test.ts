@@ -11,6 +11,7 @@ import { SYSTEM_CHANNELS } from '$shared/ipc/channels';
 const mocks = vi.hoisted(() => ({
   getJSON: vi.fn(),
   setJSON: vi.fn(),
+  removeItem: vi.fn(),
   applyLanguagePreference: vi.fn(),
   isElectron: vi.fn(() => true),
 }));
@@ -21,7 +22,7 @@ vi.mock('$lib/utils/safe-storage', () => ({
     setJSON: mocks.setJSON,
     getItem: vi.fn(),
     setItem: vi.fn(),
-    removeItem: vi.fn(),
+    removeItem: mocks.removeItem,
     keysWithPrefix: vi.fn(),
   },
 }));
@@ -31,6 +32,11 @@ vi.mock('$lib/i18n/locale', () => ({
   resolvePreferenceToLocale: vi.fn(),
 }));
 vi.mock('$lib/electron-bridge', () => ({ isElectron: mocks.isElectron }));
+// This persistence suite owns a reducer/runSaga state, not the initialized app singleton.
+// Native dock shortcut settings are an independent root child with their own IPC/lease owner.
+vi.mock('./dock-shortcut-settings-saga', () => ({
+  dockShortcutSettingsSaga: function* () {},
+}));
 
 import {
   cycleNoteFontStyle,
@@ -41,6 +47,7 @@ import {
   saveActivityLogPreset,
   setAgentFontStyle,
   setChatAuroraEnabled,
+  setChatContentWidth,
   setCollapseToolRuns,
   setCodeFontFamily,
   setGroupByRepo,
@@ -48,17 +55,23 @@ import {
   setHasCompletedProviderSetup,
   providerSetupHydrated,
   setLabsMultiplayerEnabled,
-  setLabsGitLabEnabled,
+  userPreferencesHydrated,
   setLabsRemoteAgentsEnabled,
-  toggleLabsGitLab,
+  setLabsPlainFolderWorkspacesEnabled,
+  setLabsTabGroupsEnabled,
+  setLabsCloudMachinesEnabled,
+  setLabsSshMachineSetupEnabled,
   toggleLabsRemoteAgents,
+  toggleLabsPlainFolderWorkspaces,
   setLabsSettingsVisible,
   setLanguagePreference,
   setNoteFontStyle,
+  setPauseAnimationsWhenUnfocused,
   setReduceMotionOnBattery,
   setShowArchived,
   setShowReasoningBlocks,
   setShellTransparencyEnabled,
+  setMenuBarAutoHide,
   setShortcutOverride,
   setSpellcheckEnabled,
   setSystemFonts,
@@ -68,6 +81,7 @@ import {
   toggleCollapseToolRuns,
   toggleLabsMultiplayer,
   toggleLabsSettingsVisibility,
+  togglePauseAnimationsWhenUnfocused,
   toggleReduceMotionOnBattery,
   toggleShowArchived,
   toggleShowReasoningBlocks,
@@ -242,13 +256,18 @@ describe('userPreferencesPersistenceSaga', () => {
       'workspace-list:completedProviderSetup': true,
       'chat:showReasoningBlocks': true,
       'chat:auroraEnabled': false,
-      'chat:collapseToolRuns': true,
+      'chat:contentWidth': '800',
+      'chat:collapseToolRuns': false,
       'appearance:shellTransparencyEnabled': false,
+      'appearance:menuBarAutoHide': true,
       'appearance:reduceMotionOnBattery': false,
+      'appearance:pauseAnimationsWhenUnfocused': true,
       'labs:settingsVisible': true,
-      'labs:multiplayerEnabled': true,
-      'labs:gitlabEnabled': true,
       'labs:remoteAgentsEnabled': true,
+      'labs:plainFolderWorkspacesEnabled': true,
+      'labs:tabGroupsEnabled': true,
+      'labs:cloudMachinesEnabled': true,
+      'labs:sshMachineSetupEnabled': true,
       'agent-font-settings': { fontStyle: 'monospace' },
       'note-font-settings': { fontStyle: 'sans' },
       'code-font-settings': { fontFamily: 'Monaco' },
@@ -272,22 +291,45 @@ describe('userPreferencesPersistenceSaga', () => {
       [providerSetupHydrated('local', true)],
       [setShowReasoningBlocks(true)],
       [setChatAuroraEnabled(false)],
-      [setCollapseToolRuns(true)],
+      [setChatContentWidth('800')],
+      [setCollapseToolRuns(false)],
       [setShellTransparencyEnabled(false)],
+      [setMenuBarAutoHide(true)],
       [setReduceMotionOnBattery(false)],
+      [setPauseAnimationsWhenUnfocused(true)],
       [setLabsSettingsVisible(true)],
-      [setLabsMultiplayerEnabled(true)],
-      [setLabsGitLabEnabled(true)],
       [setLabsRemoteAgentsEnabled(true)],
+      [setLabsPlainFolderWorkspacesEnabled(true)],
+      [setLabsTabGroupsEnabled(true)],
+      [setLabsCloudMachinesEnabled(true)],
+      [setLabsSshMachineSetupEnabled(true)],
       [setAgentFontStyle('monospace')],
       [setNoteFontStyle('sans')],
       [setCodeFontFamily('Monaco')],
       [hydrateActivityLogPresets([preset])],
       [setLanguagePreference('de')],
       [setGithubLinkDefaultAction('copy-link')],
+      [userPreferencesHydrated()],
     ]);
     expect(mocks.applyLanguagePreference.mock.calls).toEqual([]);
   });
+
+  it.each([true, false])(
+    'hydrates a persisted chat:collapseToolRuns = %s over the on default',
+    async (stored) => {
+      mocks.getJSON.mockImplementation((key: string) =>
+        key === 'chat:collapseToolRuns' ? stored : undefined,
+      );
+      const dispatch = vi.fn();
+      await runSaga({ dispatch, getState: () => ({}) }, hydrateUserPreferencesWorker).toPromise();
+
+      expect(dispatch.mock.calls).toEqual([
+        [providerSetupHydrated('local', false)],
+        [setCollapseToolRuns(stored)],
+        [userPreferencesHydrated()],
+      ]);
+    },
+  );
 
   it.each([true, false])(
     'hydrates a persisted appearance:reduceMotionOnBattery = %s over the default',
@@ -301,6 +343,7 @@ describe('userPreferencesPersistenceSaga', () => {
       expect(dispatch.mock.calls).toEqual([
         [providerSetupHydrated('local', false)],
         [setReduceMotionOnBattery(stored)],
+        [userPreferencesHydrated()],
       ]);
       const hydrated = dispatch.mock.calls.reduce(
         (state, [action]) => userPreferencesReducer(state, action),
@@ -311,7 +354,7 @@ describe('userPreferencesPersistenceSaga', () => {
   );
 
   it.each([true, false])(
-    'hydrates a persisted labs:multiplayerEnabled = %s over the default',
+    'ignores (and keeps for older builds) a retired labs:multiplayerEnabled = %s: Multiplayer is always on',
     async (stored) => {
       mocks.getJSON.mockImplementation((key: string) =>
         key === 'labs:multiplayerEnabled' ? stored : undefined,
@@ -319,81 +362,36 @@ describe('userPreferencesPersistenceSaga', () => {
       const dispatch = vi.fn();
       await runSaga({ dispatch, getState: () => ({}) }, hydrateUserPreferencesWorker).toPromise();
 
+      expect(mocks.getJSON.mock.calls.map(([key]) => key)).not.toContain('labs:multiplayerEnabled');
+      expect(mocks.removeItem).not.toHaveBeenCalled();
       expect(dispatch.mock.calls).toEqual([
         [providerSetupHydrated('local', false)],
-        [setLabsMultiplayerEnabled(stored)],
+        [userPreferencesHydrated()],
       ]);
       const hydrated = dispatch.mock.calls.reduce(
         (state, [action]) => userPreferencesReducer(state, action),
         initialState,
       );
-      expect(hydrated.labsMultiplayerEnabled).toBe(stored);
-    },
-  );
-
-  it.each([undefined, null, 'true', 'false', 1, 0, {}, []])(
-    'keeps the GitLab lab off for missing or invalid storage: %j',
-    async (stored) => {
-      mocks.getJSON.mockImplementation((key: string) =>
-        key === 'labs:gitlabEnabled' ? stored : undefined,
-      );
-      const run = startPreferenceStore();
-      await settle();
-      expect(run.getUserPreferences().labsGitLabEnabled).toBe(false);
-      expect(mocks.setJSON.mock.calls.filter(([key]) => key === 'labs:gitlabEnabled')).toEqual([]);
-      await run.stop();
+      expect(hydrated.labsMultiplayerEnabled).toBe(true);
     },
   );
 
   it.each([true, false])(
-    'persists GitLab %s across onboarding reruns and restart',
-    async (enabled) => {
-      const storage: Record<string, unknown> = {};
-      mocks.getJSON.mockImplementation((key: string) => storage[key]);
-      mocks.setJSON.mockImplementation((key: string, value: unknown) => {
-        storage[key] = value;
-      });
-      const first = startPreferenceStore();
-      await settle();
-      first.dispatch(setLabsGitLabEnabled(!enabled));
-      first.dispatch(toggleLabsGitLab());
-      first.dispatch(setOnboardingFullFlowRequested(true));
-      first.dispatch(resetOnboarding());
-      first.dispatch(goToStep('forge'));
-      await settle();
-      expect(first.getUserPreferences().labsGitLabEnabled).toBe(enabled);
-      expect(storage['labs:gitlabEnabled']).toBe(enabled);
-      expect(first.getUserPreferences().labsMultiplayerEnabled).toBe(false);
-      await first.stop();
-      const restarted = startPreferenceStore();
-      await settle();
-      expect(restarted.getUserPreferences().labsGitLabEnabled).toBe(enabled);
-      restarted.dispatch(resetOnboarding());
-      expect(restarted.getUserPreferences().labsGitLabEnabled).toBe(enabled);
-      await restarted.stop();
+    'ignores (and keeps for older builds) a retired labs:gitlabEnabled = %s: GitLab is always on',
+    async (stored) => {
+      mocks.getJSON.mockImplementation((key: string) =>
+        key === 'labs:gitlabEnabled' ? stored : undefined,
+      );
+      const dispatch = vi.fn();
+      await runSaga({ dispatch, getState: () => ({}) }, hydrateUserPreferencesWorker).toPromise();
+      expect(mocks.getJSON.mock.calls.map(([key]) => key)).not.toContain('labs:gitlabEnabled');
+      expect(mocks.removeItem).not.toHaveBeenCalled();
+      expect(dispatch.mock.calls).toEqual([
+        [providerSetupHydrated('local', false)],
+        [userPreferencesHydrated()],
+      ]);
     },
   );
-
-  it('keeps GitLab off until delayed preference hydration finishes without resetting it on rerun', async () => {
-    let finish!: (enabled: boolean) => void;
-    mocks.getJSON.mockImplementation((key: string) =>
-      key === 'labs:gitlabEnabled'
-        ? new Promise<boolean>((resolve) => {
-            finish = resolve;
-          })
-        : undefined,
-    );
-    const run = startPreferenceStore();
-    expect(run.getUserPreferences().labsGitLabEnabled).toBe(false);
-    run.dispatch(resetOnboarding());
-    finish(true);
-    await settle();
-    expect(run.getUserPreferences().labsGitLabEnabled).toBe(true);
-    run.dispatch(setOnboardingFullFlowRequested(true));
-    run.dispatch(resetOnboarding());
-    expect(run.getUserPreferences().labsGitLabEnabled).toBe(true);
-    await run.stop();
-  });
 
   it.each([undefined, null, 'true', 'false', 1, 0, {}, []])(
     'keeps the RemoteAgents lab off for missing or invalid storage: %j',
@@ -429,7 +427,7 @@ describe('userPreferencesPersistenceSaga', () => {
       await settle();
       expect(first.getUserPreferences().labsRemoteAgentsEnabled).toBe(enabled);
       expect(storage['labs:remoteAgentsEnabled']).toBe(enabled);
-      expect(first.getUserPreferences().labsMultiplayerEnabled).toBe(false);
+      expect(first.getUserPreferences().labsMultiplayerEnabled).toBe(true);
       await first.stop();
       const restarted = startPreferenceStore();
       await settle();
@@ -439,6 +437,38 @@ describe('userPreferencesPersistenceSaga', () => {
       await restarted.stop();
     },
   );
+
+  it.each([undefined, null, 'true', 1, {}])(
+    'keeps the plain-folder lab off for missing or invalid storage: %j',
+    async (stored) => {
+      mocks.getJSON.mockImplementation((key: string) =>
+        key === 'labs:plainFolderWorkspacesEnabled' ? stored : undefined,
+      );
+      const run = startPreferenceStore();
+      await settle();
+      expect(run.getUserPreferences().labsPlainFolderWorkspacesEnabled).toBe(false);
+      await run.stop();
+    },
+  );
+
+  it.each([true, false])('persists the plain-folder lab %s across restart', async (enabled) => {
+    const storage: Record<string, unknown> = {};
+    mocks.getJSON.mockImplementation((key: string) => storage[key]);
+    mocks.setJSON.mockImplementation((key: string, value: unknown) => {
+      storage[key] = value;
+    });
+    const first = startPreferenceStore();
+    await settle();
+    first.dispatch(setLabsPlainFolderWorkspacesEnabled(!enabled));
+    first.dispatch(toggleLabsPlainFolderWorkspaces());
+    await settle();
+    expect(storage['labs:plainFolderWorkspacesEnabled']).toBe(enabled);
+    await first.stop();
+    const restarted = startPreferenceStore();
+    await settle();
+    expect(restarted.getUserPreferences().labsPlainFolderWorkspacesEnabled).toBe(enabled);
+    await restarted.stop();
+  });
 
   it('ignores a leftover Provider profiles lab value and never writes it', async () => {
     mocks.getJSON.mockImplementation((key: string) =>
@@ -504,8 +534,7 @@ describe('userPreferencesPersistenceSaga', () => {
 
   it('restores both visibility choices across launches without changing experiments', async () => {
     const stored: Record<string, unknown> = {
-      'labs:multiplayerEnabled': true,
-      'labs:gitlabEnabled': true,
+      'labs:remoteAgentsEnabled': true,
     };
     mocks.getJSON.mockImplementation((key: string) => stored[key]);
     mocks.setJSON.mockImplementation((key: string, value: unknown) => {
@@ -523,7 +552,7 @@ describe('userPreferencesPersistenceSaga', () => {
     await settle();
     expect(second.getUserPreferences().labsSettingsVisible).toBe(true);
     expect(second.getUserPreferences().labsMultiplayerEnabled).toBe(true);
-    expect(second.getUserPreferences().labsGitLabEnabled).toBe(true);
+    expect(second.getUserPreferences().labsRemoteAgentsEnabled).toBe(true);
     second.dispatch(toggleLabsSettingsVisibility());
     await settle();
     expect(stored['labs:settingsVisible']).toBe(false);
@@ -533,9 +562,8 @@ describe('userPreferencesPersistenceSaga', () => {
     await settle();
     expect(third.getUserPreferences().labsSettingsVisible).toBe(false);
     expect(third.getUserPreferences().labsMultiplayerEnabled).toBe(true);
-    expect(third.getUserPreferences().labsGitLabEnabled).toBe(true);
-    expect(stored['labs:gitlabEnabled']).toBe(true);
-    expect(stored['labs:multiplayerEnabled']).toBe(true);
+    expect(third.getUserPreferences().labsRemoteAgentsEnabled).toBe(true);
+    expect(stored['labs:remoteAgentsEnabled']).toBe(true);
     await third.stop();
   });
 
@@ -612,7 +640,10 @@ describe('userPreferencesPersistenceSaga', () => {
     const dispatch = vi.fn();
     await runSaga({ dispatch, getState: () => ({}) }, hydrateUserPreferencesWorker).toPromise();
 
-    expect(dispatch.mock.calls).toEqual([[providerSetupHydrated('local', false)]]);
+    expect(dispatch.mock.calls).toEqual([
+      [providerSetupHydrated('local', false)],
+      [userPreferencesHydrated()],
+    ]);
   });
 
   it('hydrates and persists shortcut overrides through the preference storage', async () => {
@@ -646,6 +677,38 @@ describe('userPreferencesPersistenceSaga', () => {
     await task.toPromise();
   });
 
+  it.each(['full', '800'] as const)('restores and persists chat width %s', async (width) => {
+    mocks.getJSON.mockImplementation((key: string) =>
+      key === 'chat:contentWidth' ? width : undefined,
+    );
+    const fixture = startPreferenceStore();
+    await settle();
+    expect(fixture.getUserPreferences().chatContentWidth).toBe(width);
+    mocks.setJSON.mockClear();
+    fixture.dispatch(setChatContentWidth('800'));
+    fixture.dispatch(setChatContentWidth('full'));
+    await settle();
+    expect(mocks.setJSON.mock.calls).toEqual([
+      ['chat:contentWidth', '800'],
+      ['chat:contentWidth', 'full'],
+    ]);
+    await fixture.stop();
+  });
+
+  it.each([undefined, null, 800, '0', '-800', '640', '750', '960', '1200', '800px', {}, false])(
+    'leaves chat full width when storage contains %j',
+    async (value) => {
+      mocks.getJSON.mockImplementation((key: string) =>
+        key === 'chat:contentWidth' ? value : undefined,
+      );
+      const fixture = startPreferenceStore();
+      await settle();
+      expect(fixture.getUserPreferences().chatContentWidth).toBe('full');
+      expect(mocks.setJSON.mock.calls).not.toContainEqual(['chat:contentWidth', value]);
+      await fixture.stop();
+    },
+  );
+
   it('persists every audited trigger using exact legacy keys and post-state values', async () => {
     const state = {
       userPreferences: {
@@ -658,6 +721,7 @@ describe('userPreferencesPersistenceSaga', () => {
         collapseToolRuns: true,
         shellTransparencyEnabled: false,
         reduceMotionOnBattery: false,
+        pauseAnimationsWhenUnfocused: true,
         labsMultiplayerEnabled: true,
         agentFontStyle: 'monospace',
         noteFontStyle: 'sans',
@@ -695,7 +759,9 @@ describe('userPreferencesPersistenceSaga', () => {
       toggleShellTransparency(),
       setReduceMotionOnBattery(false),
       toggleReduceMotionOnBattery(),
-      setLabsMultiplayerEnabled(true),
+      setPauseAnimationsWhenUnfocused(true),
+      togglePauseAnimationsWhenUnfocused(),
+      setLabsMultiplayerEnabled(false),
       toggleLabsMultiplayer(),
       setAgentFontStyle('monospace'),
       setNoteFontStyle('sans'),
@@ -730,8 +796,8 @@ describe('userPreferencesPersistenceSaga', () => {
       ['appearance:shellTransparencyEnabled', false],
       ['appearance:reduceMotionOnBattery', false],
       ['appearance:reduceMotionOnBattery', false],
-      ['labs:multiplayerEnabled', true],
-      ['labs:multiplayerEnabled', true],
+      ['appearance:pauseAnimationsWhenUnfocused', true],
+      ['appearance:pauseAnimationsWhenUnfocused', true],
       ['agent-font-settings', { fontStyle: 'monospace' }],
       ['note-font-settings', { fontStyle: 'sans' }],
       ['note-font-settings', { fontStyle: 'sans' }],

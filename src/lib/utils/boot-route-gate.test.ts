@@ -3,12 +3,13 @@
  * setup gate: connecting to a backend that already has workspaces must land
  * on a workspace, not onboarding).
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   decideBootRoute,
   getBootRoutePathname,
   isBootRouteLoad,
   setBootRoutePathnameForTesting,
+  startVisibleHoldTimer,
   type BootRouteDecisionInput,
 } from './boot-route-gate';
 
@@ -62,6 +63,7 @@ function input(overrides: Partial<BootRouteDecisionInput> = {}): BootRouteDecisi
     tabsHydrated: true,
     currentTabId: undefined,
     holdTimedOut: false,
+    onboardingSkipped: false,
     ...overrides,
   };
 }
@@ -302,5 +304,138 @@ describe('decideBootRoute', () => {
         kind: 'inapplicable',
       });
     });
+  });
+  describe('returning backend (onboardingSkipped)', () => {
+    const returning = (overrides: Partial<BootRouteDecisionInput> = {}) =>
+      input({ onboardingSkipped: true, ...overrides });
+
+    it('lands on Home instead of onboarding when nothing loads before the hold times out', () => {
+      expect(decideBootRoute(returning({ setupGate: 'pending', holdTimedOut: true }))).toEqual({
+        kind: 'resolve',
+        target: '/',
+        openTabWorkspaceId: null,
+      });
+    });
+
+    it('lands on Home when the loaded list has no available workspace', () => {
+      expect(
+        decideBootRoute(
+          returning({
+            setupGate: 'none',
+            workspaceHasLoaded: true,
+            workspaces: [{ id: 'ws-archived', status: 'Archived' }],
+          }),
+        ),
+      ).toEqual({ kind: 'resolve', target: '/', openTabWorkspaceId: null });
+    });
+
+    it('does not wait on a pending setup gate once the workspace list loaded', () => {
+      expect(
+        decideBootRoute(
+          returning({
+            setupGate: 'pending',
+            workspaceHasLoaded: true,
+            workspaces: [{ id: 'ws-1', status: 'Active' }],
+          }),
+        ),
+      ).toEqual({ kind: 'resolve', target: '/workspace/ws-1', openTabWorkspaceId: 'ws-1' });
+    });
+
+    it('holds until the mark is readable, then resolves best-effort on timeout', () => {
+      const unknown = { onboardingSkipped: null, setupGate: 'redirect' as const };
+      expect(decideBootRoute(input(unknown))).toEqual({ kind: 'hold' });
+      expect(decideBootRoute(input({ ...unknown, holdTimedOut: true }))).toEqual({
+        kind: 'resolve',
+        target: null,
+        openTabWorkspaceId: null,
+      });
+    });
+
+    it('still holds for the workspace list before the timeout', () => {
+      expect(decideBootRoute(returning({ setupGate: 'pending' }))).toEqual({ kind: 'hold' });
+    });
+
+    it("ignores a 'redirect' setup gate and keeps a / boot on Home", () => {
+      expect(
+        decideBootRoute(
+          returning({ bootPathname: '/', currentPathname: '/', setupGate: 'redirect' }),
+        ),
+      ).toEqual({ kind: 'resolve', target: null, openTabWorkspaceId: null });
+    });
+
+    it("sends a /workspace/new boot to Home on a 'redirect' gate with no workspaces", () => {
+      expect(
+        decideBootRoute(returning({ setupGate: 'redirect', workspaceHasLoaded: true })),
+      ).toEqual({ kind: 'resolve', target: '/', openTabWorkspaceId: null });
+    });
+  });
+});
+
+describe('startVisibleHoldTimer', () => {
+  let visibility: DocumentVisibilityState = 'visible';
+  const setVisibility = (next: DocumentVisibilityState) => {
+    visibility = next;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    visibility = 'visible';
+  });
+
+  function start() {
+    vi.useFakeTimers();
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+    const onTimeout = vi.fn();
+    const stop = startVisibleHoldTimer(onTimeout, 1_000);
+    return { onTimeout, stop };
+  }
+
+  it('runs out after the budget while the page is on screen', () => {
+    const { onTimeout } = start();
+    vi.advanceTimersByTime(999);
+    expect(onTimeout).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  // A machine renderer started off screen gets no frames, so its store
+  // readables stay frozen: the hold must not run out on that stale view.
+  it('does not count time while the page is hidden, and restarts the budget once shown', () => {
+    visibility = 'hidden';
+    const { onTimeout } = start();
+    vi.advanceTimersByTime(60_000);
+    expect(onTimeout).not.toHaveBeenCalled();
+
+    setVisibility('visible');
+    vi.advanceTimersByTime(600);
+    setVisibility('hidden');
+    vi.advanceTimersByTime(60_000);
+    expect(onTimeout).not.toHaveBeenCalled();
+
+    setVisibility('visible');
+    vi.advanceTimersByTime(999);
+    expect(onTimeout).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs out at most once', () => {
+    const { onTimeout } = start();
+    vi.advanceTimersByTime(1_000);
+    setVisibility('hidden');
+    setVisibility('visible');
+    vi.advanceTimersByTime(5_000);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops for good once disposed', () => {
+    const { onTimeout, stop } = start();
+    stop();
+    setVisibility('hidden');
+    setVisibility('visible');
+    vi.advanceTimersByTime(5_000);
+    expect(onTimeout).not.toHaveBeenCalled();
   });
 });

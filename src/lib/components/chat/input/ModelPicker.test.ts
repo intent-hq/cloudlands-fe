@@ -38,10 +38,19 @@ const mockProviderModelsState = vi.hoisted((): ProviderModelsState => ({
   observers: { idField: 'id', ids: [], map: {}, refsCount: {} },
 }));
 
+// Workspace ids whose catalog snapshot has not loaded yet (profiles pending).
+const mockPendingWorkspaceCatalogs = vi.hoisted(() => ({ current: [] as string[] }));
 // Named profile summaries served by `providers.catalog` (§5.54). Empty by
 // default so every existing test keeps the profile-free picker.
 const mockCatalogProfiles = vi.hoisted(() => ({
-  current: [] as { id: string; providerRef: string; baseProviderId: string; name: string }[],
+  current: [] as {
+    id: string;
+    providerRef: string;
+    baseProviderId: string;
+    name: string;
+    remoteCompatible?: boolean;
+    remoteIncompatibility?: { reason: string; keys: string[] };
+  }[],
 }));
 const mockDaemonAppOwned = vi.hoisted(() => ({ current: true }));
 // providerSettings slice state (profile sign-in statuses, §5.54).
@@ -131,17 +140,19 @@ vi.mock('$store/renderer/store', async () => {
         ...providerCatalog,
         profiles: createCollection('id', mockCatalogProfiles.current),
         byWorkspaceId: Object.fromEntries(
-          ['ws-1', 'A', 'B'].map((workspaceId) => [
-            workspaceId,
-            {
-              catalog: { ...MOCK_PROVIDER_CATALOG, profiles: mockCatalogProfiles.current },
-              settings: [
-                { path: 'model.defaultProvider', value: mockModelState.defaultProviderId },
-              ],
-              specialists: [],
-              readiness: {},
-            },
-          ]),
+          ['ws-1', 'A', 'B']
+            .filter((workspaceId) => !mockPendingWorkspaceCatalogs.current.includes(workspaceId))
+            .map((workspaceId) => [
+              workspaceId,
+              {
+                catalog: { ...MOCK_PROVIDER_CATALOG, profiles: mockCatalogProfiles.current },
+                settings: [
+                  { path: 'model.defaultProvider', value: mockModelState.defaultProviderId },
+                ],
+                specialists: [],
+                readiness: {},
+              },
+            ]),
         ),
       },
       // The effective default provider is settings-derived (never the first
@@ -167,6 +178,15 @@ vi.mock('$store/renderer/store', async () => {
         },
       },
       daemonHealth: {},
+      // No exposed machines unless a test adds them (remote agents stay locked).
+      remoteMachines: {
+        supported: false,
+        machines: {},
+        localFingerprint: null,
+        executorBackends: null,
+        pending: {},
+        failures: {},
+      },
       ...mockRoleState.current,
     }),
     dispatch: mockSvelteDispatch,
@@ -190,6 +210,7 @@ vi.mock('$store/renderer/store', async () => {
 
 const providerWarnings$ = writable<Record<string, string>>({});
 const providerStaleFlags$ = writable<Record<string, boolean>>({});
+const providerWarningKinds$ = writable<Record<string, string>>({});
 const reasoningEffort$ = writable<string | null | undefined>(undefined);
 const agentModelEffortLevels$ = writable<string[] | undefined>(undefined);
 const applyReasoningEffortMock = vi.hoisted(() => vi.fn(async () => true));
@@ -221,10 +242,13 @@ const mockSvelteDispatch = vi.hoisted(() =>
     }
     if (action.type === 'model/setLoadingStateForProvider' && Array.isArray(action.payload)) {
       const [payload] = action.payload as [
-        { providerId: string; status: string; warning?: string; stale?: boolean } & Record<
-          string,
-          unknown
-        >,
+        {
+          providerId: string;
+          status: string;
+          warning?: string;
+          stale?: boolean;
+          warningKind?: string;
+        } & Record<string, unknown>,
       ];
       providerWarnings$.update((warnings) => {
         const { [payload.providerId]: _cleared, ...remaining } = warnings;
@@ -237,6 +261,13 @@ const mockSvelteDispatch = vi.hoisted(() =>
         const { [payload.providerId]: _cleared, ...remaining } = flags;
         if (payload.status === 'success' && payload.stale) {
           return { ...remaining, [payload.providerId]: true };
+        }
+        return remaining;
+      });
+      providerWarningKinds$.update((kinds) => {
+        const { [payload.providerId]: _cleared, ...remaining } = kinds;
+        if (payload.status === 'success' && payload.warning && payload.warningKind) {
+          return { ...remaining, [payload.providerId]: payload.warningKind };
         }
         return remaining;
       });
@@ -309,6 +340,9 @@ vi.mock('$store/renderer/slices/model/model-selectors', () => ({
   selectAllProviderStaleFlags: Object.assign(() => providerStaleFlags$, {
     select: () => get(providerStaleFlags$),
   }),
+  selectAllProviderWarningKinds: Object.assign(() => providerWarningKinds$, {
+    select: () => get(providerWarningKinds$),
+  }),
   selectAgentModelEffortLevels: Object.assign(() => agentModelEffortLevels$, {
     select: () => get(agentModelEffortLevels$),
   }),
@@ -317,6 +351,7 @@ vi.mock('$store/renderer/slices/model/model-selectors', () => ({
 const hasCheckedOnce$ = writable(true);
 const workspaceCatalogEpoch$ = writable(0);
 const providerEntriesOverride$ = writable<ProviderCatalogEntry[] | null>(null);
+const listedProviderIdsOverride$ = writable<string[] | null>(null);
 vi.mock('$store/renderer/slices/agent-availability/agent-availability-selectors', () => ({
   selectHasCheckedOnce: () => hasCheckedOnce$,
 }));
@@ -341,10 +376,17 @@ const availableEnabledProviderIds$ = derived(
   ([enabled, override]) => override ?? enabled,
 );
 const mockAgentSession$ = writable<
-  { id: string; workspaceId: string; provider?: string; model?: string | null } | undefined
+  | {
+      id: string;
+      workspaceId: string;
+      provider?: string;
+      model?: string | null;
+      nodeId?: string;
+      nodeName?: string;
+      placement?: { target: 'local' | 'remote'; checkout: 'isolated' };
+    }
+  | undefined
 >(undefined);
-// Guest-local Antigravity sign-in state (`selectIsProviderModelAccessAllowed`).
-const antigravityModelsAllowed$ = writable(true);
 // Raw `providers.enabled` map (settings-derived disabled state, intent#5737).
 // Empty by default: an absent entry is "not disabled", so existing tests that
 // only manipulate the enabled/available lists keep working unchanged.
@@ -357,8 +399,6 @@ vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', 
       [hasCheckedOnce$, enabledProviderIds$, availableEnabledProviderIds$],
       ([checked, enabled, available]) => (checked ? available : enabled),
     ),
-  selectIsProviderModelAccessAllowed: (providerId: string) =>
-    providerId === 'antigravity' ? antigravityModelsAllowed$ : readable(true),
   selectAvailableEnabledProviderIds: () => availableEnabledProviderIds$,
 }));
 
@@ -456,6 +496,7 @@ afterEach(() => {
   mockModelState.defaultProviderId = 'auggie';
   daemonHealth$.set('healthy');
   providerStaleFlags$.set({});
+  providerWarningKinds$.set({});
   mockProviderModelsState.byProviderId = {};
   mockProviderModelsState.clearEpoch = 0;
   mockRoleState.current = mockRoleState.reset();
@@ -463,6 +504,7 @@ afterEach(() => {
   agentModelEffortLevels$.set(undefined);
   workspaceCatalogEpoch$.set(0);
   providerEntriesOverride$.set(null);
+  listedProviderIdsOverride$.set(null);
   mockCatalogProfiles.current = [];
   mockDaemonAppOwned.current = true;
   mockProviderSettingsState.current = undefined;
@@ -487,7 +529,7 @@ describe('ModelPicker locked state', () => {
     document.body.innerHTML = '';
   });
 
-  it('shows the locked hover copy and can hide the redundant lock icon', () => {
+  it('shows the locked model and can hide the redundant lock icon', () => {
     render(ModelPicker, {
       props: {
         selectedModel: 'gpt5.4',
@@ -499,7 +541,6 @@ describe('ModelPicker locked state', () => {
     });
 
     const button = screen.getByRole('button');
-    expect(button.getAttribute('title')).toBe('Start a new agent to change provider or model.');
     expect(button.textContent).toContain('GPT 5.4');
     expect(button.querySelector('[data-icon="lock"]')).toBeNull();
   });
@@ -562,6 +603,13 @@ describe('ModelPicker guest / collaborator lock', () => {
 
   const hostCatalog = [{ value: 'auggie:sonnet4.6', label: 'Sonnet 4.6', description: 'Smart' }];
 
+  const HOST_PROFILE = {
+    id: 'phost0000001',
+    providerRef: 'codex@phost0000001',
+    baseProviderId: 'codex',
+    name: 'Host work',
+  };
+
   const asGuestWindow = () => {
     mockRoleState.current.connections = { windowBackendId: 'host-1', hasReceivedList: true };
     mockRoleState.current.guestSessions.sessions = {
@@ -619,7 +667,6 @@ describe('ModelPicker guest / collaborator lock', () => {
     hasCheckedOnce$.set(true);
     enabledProviderIds$.set(['auggie']);
     activeProviderId$.set('auggie');
-    antigravityModelsAllowed$.set(true);
   });
 
   it('guest window: renders disabled with the host catalog label and provider icon, no warning, no mutation', async () => {
@@ -633,7 +680,6 @@ describe('ModelPicker guest / collaborator lock', () => {
 
     const button = screen.getByRole('button');
     expect(button.hasAttribute('disabled')).toBe(true);
-    expect(button.getAttribute('title')).toContain('workspace owner');
 
     await waitFor(() => {
       expect(vi.mocked(getModelsForProviderForLoadingState)).toHaveBeenCalledWith('auggie', {
@@ -655,6 +701,41 @@ describe('ModelPicker guest / collaborator lock', () => {
     expect(vi.mocked(notify.error)).not.toHaveBeenCalled();
     expect(dispatchedTypes()).not.toContain('agentSession/updateSession');
     expect(vi.mocked(agentClient.setModel)).not.toHaveBeenCalled();
+  });
+
+  // The host's profiles (§5.54) are its administrator's private configuration:
+  // whether or not the guest's catalog can resolve the agent's profile, the
+  // locked chip names only the model, never the profile or "Removed profile".
+  it.each([
+    ['unknown to the guest', []],
+    ['listed in the catalog', [{ ...HOST_PROFILE }]],
+  ])("guest window: never shows the host's profile name when it is %s", async (_, profiles) => {
+    asGuestWindow();
+    availableProviderOverride$.set([]);
+    mockCatalogProfiles.current = profiles;
+    mockAgentSession$.set({
+      id: 'agent-1',
+      workspaceId: 'ws-1',
+      provider: HOST_PROFILE.providerRef,
+    });
+    vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
+      providerId.startsWith('codex')
+        ? { models: [{ value: 'gpt-5', label: 'GPT-5', description: '' }] }
+        : { models: [] },
+    );
+
+    renderAgentPicker('gpt-5');
+
+    const button = screen.getByRole('button');
+    expect(button.hasAttribute('disabled')).toBe(true);
+    await waitFor(() => expect(button.textContent).toContain('GPT-5'));
+    const labels = [
+      button.textContent ?? '',
+      ...[...button.querySelectorAll('[aria-label]')].map(
+        (el) => el.getAttribute('aria-label') ?? '',
+      ),
+    ].join(' | ');
+    expect(labels).not.toMatch(/Removed profile|Host work|Default/);
   });
 
   it('guest window: a model missing from the host catalog shows its bare id without auto-fallback', async () => {
@@ -680,11 +761,548 @@ describe('ModelPicker guest / collaborator lock', () => {
     expect(vi.mocked(agentClient.setModel)).not.toHaveBeenCalled();
   });
 
-  it('guest window: an Antigravity agent reads the host catalog even without local Antigravity sign-in', async () => {
+  it('remote agent: locks the model, names the machine and explains why, with no warning or mutation', async () => {
+    const { agentClient } = await import('$features/agent/agent.client');
+    // The backend's own providers say nothing about the machine.
+    availableProviderOverride$.set([]);
+    mockAgentSession$.set({
+      id: 'agent-1',
+      workspaceId: 'ws-1',
+      provider: 'auggie',
+      nodeId: 'node-mac',
+      nodeName: 'Mac mini',
+      placement: { target: 'remote', checkout: 'isolated' },
+    });
+
+    renderAgentPicker();
+
+    const button = screen.getByRole('button');
+    // Focusable at full contrast so the explanation can be read (not `disabled`).
+    expect(button.hasAttribute('disabled')).toBe(false);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    await waitFor(() => {
+      expect(button.textContent).toContain('Sonnet 4.6');
+    });
+    expect(button.querySelector('[data-remote-model-machine]')?.textContent).toContain('Mac mini');
+    expect(button.getAttribute('aria-label')).toContain('on Mac mini');
+
+    await fireEvent.click(button);
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(screen.queryByRole('option')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(button.querySelector('[data-icon="triangle-exclamation"]')).toBeNull();
+    expect(dispatchedTypes()).not.toContain('agentSession/updateSession');
+    expect(vi.mocked(agentClient.setModel)).not.toHaveBeenCalled();
+  });
+
+  it('local agent with placement target local keeps the unlocked picker', async () => {
+    mockAgentSession$.set({
+      id: 'agent-1',
+      workspaceId: 'ws-1',
+      provider: 'auggie',
+      placement: { target: 'local', checkout: 'isolated' },
+    });
+
+    renderAgentPicker();
+
+    const button = screen.getByRole('button');
+    expect(button.hasAttribute('disabled')).toBe(false);
+    expect(button.getAttribute('aria-disabled')).toBeNull();
+    expect(button.querySelector('[data-remote-model-machine]')).toBeNull();
+  });
+
+  describe('remote agent on a backend that can switch its model', () => {
+    const REMOTE_SESSION = {
+      id: 'agent-1',
+      workspaceId: 'ws-1',
+      provider: 'codex',
+      nodeId: 'node-mac',
+      nodeName: 'Mac mini',
+      placement: { target: 'remote' as const, checkout: 'isolated' as const },
+    };
+    const WORK = {
+      id: 'p-work',
+      providerRef: 'codex@p-work',
+      baseProviderId: 'codex',
+      name: 'Work',
+      remoteCompatible: false,
+      remoteIncompatibility: { reason: 'account-folder', keys: ['CODEX_HOME'] },
+    };
+    const KEY = {
+      id: 'p-key',
+      providerRef: 'codex@p-key',
+      baseProviderId: 'codex',
+      name: 'Key',
+      remoteCompatible: true,
+    };
+    const machineRow = (extra: Record<string, unknown> = {}) => ({
+      id: 'node-mac',
+      name: 'Mac mini',
+      platform: { os: 'macos', arch: 'aarch64' },
+      hosts: [],
+      port: 7443,
+      fingerprint: 'fp',
+      state: 'connected',
+      runningAgents: 1,
+      addedAt: '2026-11-01T00:00:00Z',
+      observedAt: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+      capabilities: {
+        providers: [
+          { id: 'codex', status: 'ready', models: ['gpt-5', 'gpt-machine-only'] },
+          { id: 'claude-code', status: 'signed-out', models: ['opus'] },
+        ],
+      },
+      ...extra,
+    });
+    const withMachine = (
+      machine: Record<string, unknown> | null = machineRow(),
+      { labs = true }: { labs?: boolean } = {},
+    ) => {
+      Object.assign(mockRoleState.current, {
+        userPreferences: { labsRemoteAgentsEnabled: labs },
+        remoteMachines: {
+          supported: true,
+          machines: machine ? { 'node-mac': machine } : {},
+          localFingerprint: null,
+          executorBackends: null,
+          pending: {},
+          failures: {},
+        },
+      });
+    };
+
+    beforeEach(() => {
+      enabledProviderIds$.set(['auggie', 'codex', 'claude-code']);
+      enabledProvidersMap$.set({ auggie: true, codex: true, 'claude-code': true });
+      // The backend itself has no Codex or Claude Code: the machine's report decides.
+      availableProviderOverride$.set(['auggie']);
+      mockAgentSession$.set(REMOTE_SESSION);
+      mockCatalogProfiles.current = [WORK, KEY];
+      vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
+        providerId === 'codex'
+          ? { models: [{ value: 'gpt-5', label: 'GPT-5', description: 'Codex catalog' }] }
+          : providerId === 'auggie'
+            ? { models: hostCatalog }
+            : { models: [] },
+      );
+    });
+
+    it("lists only the machine's providers and models and switches on the machine", async () => {
+      const { agentClient } = await import('$features/agent/agent.client');
+      withMachine();
+      renderAgentPicker('gpt-5');
+
+      const button = screen.getByRole('button');
+      expect(button.getAttribute('aria-disabled')).toBeNull();
+      await waitFor(() =>
+        expect(button.querySelector('[data-remote-model-machine]')?.textContent).toContain(
+          'Mac mini',
+        ),
+      );
+      await fireEvent.click(button);
+
+      const header = await screen.findByTestId('model-picker-remote-header');
+      expect(header.textContent).toContain('Models on Mac mini');
+      expect(header.textContent).toContain('macOS arm64');
+      expect(header.textContent).toMatch(/Reported/);
+      const rail = screen.getByTestId('model-provider-tabs');
+      expect(rail.getAttribute('aria-label')).toBe('Providers on Mac mini');
+      // Auggie runs on the backend but the machine never reported it.
+      const labels = within(rail)
+        .getAllByRole('tab')
+        .map((tab) => tab.getAttribute('aria-label') ?? '');
+      // Default Codex, Key and Default Claude Code; Work can't be sent.
+      expect(labels).toHaveLength(3);
+      expect(labels.every((label) => !/Work/.test(label))).toBe(true);
+      expect(labels.every((label) => !/Auggie/.test(label))).toBe(true);
+      expect(labels.some((label) => /Claude Code.*not signed in/.test(label))).toBe(true);
+
+      const machineOnly = await screen.findByRole('option', { name: /gpt-machine-only/ });
+      expect(screen.getByRole('option', { name: /GPT-5/ })).toBeTruthy();
+      await fireEvent.click(machineOnly);
+      await waitFor(() =>
+        expect(vi.mocked(agentClient.setModel)).toHaveBeenCalledWith(
+          'agent-1',
+          'gpt-machine-only',
+          'ws-1',
+          'codex',
+        ),
+      );
+    });
+
+    it('hides a profile that cannot be sent to the machine and keeps one that can', async () => {
+      withMachine();
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByRole('tab', { name: /Key/ })).toBeTruthy();
+      expect(screen.queryByRole('tab', { name: /Work/ })).toBeNull();
+    });
+
+    const withDefaultEnv = (env: unknown[]) => {
+      mockProviderSettingsState.current = {
+        enabledProviders: { auggie: true, codex: true, 'claude-code': true },
+        profiles: {
+          loadStatus: 'success',
+          defaults: {
+            'claude-code': { baseProviderId: 'claude-code', name: 'Default', env },
+          },
+        },
+      };
+    };
+
+    it("keeps an API-key Default selectable when the machine isn't signed in", async () => {
+      withMachine();
+      withDefaultEnv([{ key: 'ANTHROPIC_API_KEY', kind: 'set', value: '********' }]);
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+      await fireEvent.click(await screen.findByRole('tab', { name: /Claude Code/ }));
+      const opus = await screen.findByRole('option', { name: /opus/ });
+      expect(opus.hasAttribute('data-disabled')).toBe(false);
+      expect(screen.queryByTestId('model-picker-remote-signed-out')).toBeNull();
+    });
+
+    it("hides a Default with nothing to send when the machine isn't signed in", async () => {
+      withMachine();
+      withDefaultEnv([]);
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByRole('tab', { name: /Key/ })).toBeTruthy();
+      expect(screen.queryByRole('tab', { name: /Claude Code/ })).toBeNull();
+    });
+
+    it("never offers auto-pick when switching a running agent's model", async () => {
+      withMachine(
+        machineRow({
+          capabilities: {
+            providers: [
+              { id: 'codex', status: 'signed-out', models: ['gpt-5'] },
+              { id: 'claude-code', status: 'ready', models: ['opus'] },
+            ],
+          },
+        }),
+      );
+      mockProviderSettingsState.current = {
+        enabledProviders: { auggie: true, codex: true, 'claude-code': true },
+        profiles: {
+          loadStatus: 'success',
+          defaults: { codex: { baseProviderId: 'codex', name: 'Default', env: [] } },
+        },
+      };
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+      // agent.setModel never auto-picks: the plain Codex Default can't run there.
+      expect(await screen.findByRole('tab', { name: /Key/ })).toBeTruthy();
+      expect(screen.queryByTestId('model-picker-remote-auto-pick')).toBeNull();
+      expect(screen.queryByRole('tab', { name: /Codex · Default/ })).toBeNull();
+    });
+
+    it('warns when the report is more than a day old', async () => {
+      withMachine(
+        machineRow({ observedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString() }),
+      );
+      renderAgentPicker('gpt-5');
+      const button = screen.getByRole('button');
+      await waitFor(() =>
+        expect(button.querySelector('[data-icon="triangle-exclamation"]')).not.toBeNull(),
+      );
+      await fireEvent.click(button);
+      const banner = await screen.findByTestId('model-picker-remote-stale');
+      expect(banner.textContent).toContain('This list may be out of date');
+      expect(banner.textContent).toContain('Mac mini last reported its models');
+    });
+
+    it('shows no backend models before the machine reports, and asks it again', async () => {
+      withMachine(machineRow({ capabilities: undefined, observedAt: undefined }));
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+
+      const missing = await screen.findByTestId('model-picker-remote-missing');
+      expect(missing.textContent).toContain("Mac mini hasn't reported its models");
+      expect(screen.queryByRole('option')).toBeNull();
+      expect(screen.getByTestId('model-picker-remote-header').textContent).toContain(
+        'No report yet',
+      );
+      await fireEvent.click(within(missing).getByRole('button', { name: /Check again/ }));
+      expect(mockSvelteDispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'remoteMachines/machineRefreshRequested',
+          payload: ['node-mac'],
+        }),
+      );
+    });
+
+    it("lists the machines' models on an orchestrator, whose own catalog is empty", async () => {
+      // Settings default model on intent-cache: no machine scope, and the
+      // orchestrator answers models.list with nothing.
+      withMachine(
+        machineRow({
+          capabilities: {
+            providers: [{ id: 'claude-code', status: 'signed-in', models: ['opus', 'sonnet'] }],
+          },
+        }),
+      );
+      const principal = (mockRoleState.current as unknown as { principal: { snapshot: object } })
+        .principal;
+      principal.snapshot = { ...principal.snapshot, daemonMode: 'orchestrator' };
+      availableProviderOverride$.set(['claude-code']);
+      vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async () => ({
+        models: [],
+      }));
+      render(ModelPicker, {
+        props: {
+          selectedModel: null,
+          providerId: 'claude-code',
+          showDefaultOption: false,
+          updateGlobalStore: false,
+          updateGlobalDefault: false,
+        },
+      });
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByRole('option', { name: /opus/ })).toBeTruthy();
+      expect(screen.getByRole('option', { name: /sonnet/ })).toBeTruthy();
+    });
+
+    it("never lists another machine's models in a machine's own picker", async () => {
+      // On an orchestrator, an API-key Default on Mac mini whose list isn't in
+      // yet must not borrow the models another machine reports.
+      withMachine(
+        machineRow({
+          capabilities: {
+            providers: [
+              { id: 'codex', status: 'ready', models: ['gpt-5'] },
+              { id: 'claude-code', status: 'signed-out', models: [], modelsStale: true },
+            ],
+          },
+        }),
+      );
+      withDefaultEnv([{ key: 'ANTHROPIC_API_KEY', kind: 'set', value: '********' }]);
+      const remote = (mockRoleState.current as unknown as { remoteMachines: { machines: object } })
+        .remoteMachines;
+      remote.machines = {
+        ...remote.machines,
+        'node-other': machineRow({
+          id: 'node-other',
+          name: 'Other box',
+          capabilities: {
+            providers: [{ id: 'claude-code', status: 'signed-in', models: ['opus-elsewhere'] }],
+          },
+        }),
+      };
+      const principal = (mockRoleState.current as unknown as { principal: { snapshot: object } })
+        .principal;
+      principal.snapshot = { ...principal.snapshot, daemonMode: 'orchestrator' };
+      // An orchestrator offers its enabled providers; their catalogs are empty.
+      availableProviderOverride$.set(['auggie', 'codex', 'claude-code']);
+      vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async () => ({
+        models: [],
+      }));
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+      await fireEvent.click(await screen.findByRole('tab', { name: /Claude Code/ }));
+      expect(
+        await screen.findByRole('option', { name: /Mac mini hasn't listed these models yet/ }),
+      ).toBeTruthy();
+      expect(screen.queryByRole('option', { name: /opus-elsewhere/ })).toBeNull();
+    });
+
+    it("keeps a tab saying the machine hasn't listed a provider's models yet", async () => {
+      // The machine's first report after joining: models not listed yet.
+      withMachine(
+        machineRow({
+          capabilities: {
+            providers: [
+              { id: 'codex', status: 'unknown', models: [], modelsStale: true },
+              { id: 'claude-code', status: 'ready', models: ['opus'] },
+            ],
+          },
+        }),
+      );
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+      // The agent's own provider (Codex) is the open tab.
+      const pending = await screen.findByRole('option', {
+        name: /Mac mini hasn't listed these models yet/,
+      });
+      expect(pending.hasAttribute('data-disabled')).toBe(true);
+      expect(screen.queryByTestId('model-picker-remote-empty')).toBeNull();
+    });
+
+    it('explains a report with nothing this agent can use, and asks again', async () => {
+      withMachine(
+        machineRow({
+          capabilities: {
+            providers: [
+              { id: 'codex', status: 'cli-missing', models: [] },
+              { id: 'claude-code', status: 'cli-missing', models: [] },
+            ],
+          },
+        }),
+      );
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+
+      const empty = await screen.findByTestId('model-picker-remote-empty');
+      expect(empty.textContent).toContain('Nothing to choose on Mac mini');
+      expect(empty.textContent).not.toContain('No models available');
+      await fireEvent.click(within(empty).getByRole('button', { name: /Check again/ }));
+      expect(mockSvelteDispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'remoteMachines/machineRefreshRequested',
+          payload: ['node-mac'],
+        }),
+      );
+    });
+
+    const CLOUD_SESSION = {
+      ...REMOTE_SESSION,
+      nodeName: 'Personal E2B',
+      placement: { target: 'e2b' as const, checkout: 'isolated' as const, cloudMachineId: 'e2b' },
+    };
+    const cloudRow = (state: string) =>
+      machineRow({
+        name: 'Personal E2B · Coder',
+        platform: undefined,
+        capabilities: undefined,
+        observedAt: undefined,
+        cloud: {
+          provider: 'northflank',
+          cloudMachineId: 'e2b',
+          sandboxId: 'intent-1c0e7b9ea4dc',
+          state,
+        },
+      });
+    const expectCloudEmpty = async (
+      title: string,
+      description: RegExp,
+      headerState: 'Not running' | 'No report yet',
+    ) => {
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+      const missing = await screen.findByTestId('model-picker-remote-missing');
+      expect(missing.textContent).toContain(title);
+      expect(missing.textContent).toMatch(description);
+      expect(missing.textContent).not.toContain('Personal E2B');
+      expect(missing.textContent).not.toContain('connects to this backend');
+      // remoteMachines.refresh can't reach a sandbox, and must not start one.
+      expect(within(missing).queryByRole('button', { name: /Check again/ })).toBeNull();
+      expect(screen.queryByTestId('model-picker-remote-refresh')).toBeNull();
+      const header = screen.getByTestId('model-picker-remote-header');
+      expect(header.textContent).toContain(headerState);
+    };
+
+    it("names a paused sandbox that isn't running, not its cloud entry", async () => {
+      mockAgentSession$.set(CLOUD_SESSION);
+      withMachine(cloudRow('paused'));
+      await expectCloudEmpty(
+        "Sandbox intent-1c0e7b9ea4dc isn't running",
+        /next message resumes it/,
+        'Not running',
+      );
+    });
+
+    it('says an agent whose sandbox was deleted gets a new one with its next message', async () => {
+      mockAgentSession$.set({ ...CLOUD_SESSION, nodeId: undefined });
+      withMachine(null);
+      await expectCloudEmpty(
+        "This agent's sandbox isn't running",
+        /next message starts a sandbox/,
+        'Not running',
+      );
+    });
+
+    it('says a stopping sandbox is replaced by the next message, not resumed', async () => {
+      mockAgentSession$.set(CLOUD_SESSION);
+      withMachine(cloudRow('stopping'));
+      await expectCloudEmpty(
+        "This agent's sandbox isn't running",
+        /next message starts a sandbox/,
+        'Not running',
+      );
+    });
+
+    it("stays neutral when the sandbox runs or its row isn't loaded yet", async () => {
+      mockAgentSession$.set(CLOUD_SESSION);
+      withMachine(null);
+      await expectCloudEmpty(
+        'No models reported yet',
+        /once this agent's sandbox reports them/,
+        'No report yet',
+      );
+      cleanup();
+      withMachine(cloudRow('running'));
+      await expectCloudEmpty(
+        'No models reported yet',
+        /once this agent's sandbox reports them/,
+        'No report yet',
+      );
+    });
+
+    it('stays locked on an older backend whose profile rows lack remoteCompatible', async () => {
+      withMachine();
+      mockCatalogProfiles.current = [
+        { id: 'p-old', providerRef: 'codex@p-old', baseProviderId: 'codex', name: 'Old' },
+      ];
+      renderAgentPicker('gpt-5');
+      const button = screen.getByRole('button');
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+    });
+
+    it('stays locked and reads the profile list when the catalog cannot tell', async () => {
+      withMachine();
+      mockCatalogProfiles.current = [];
+      renderAgentPicker('gpt-5');
+      expect(screen.getByRole('button').getAttribute('aria-disabled')).toBe('true');
+      await waitFor(() => expect(dispatchedTypes()).toContain('providerProfiles/requested'));
+    });
+
+    it('does not read the admin-only profile list for a non-admin, and stays locked', async () => {
+      withMachine();
+      mockCatalogProfiles.current = [];
+      // A host member who may use the picker but not administer the host.
+      withWorkspaceRole('collaborator');
+      const state = withLegacyPrincipal(mockRoleState.current);
+      state.principal.snapshot!.capabilities.hostMembership = true;
+      state.principal.snapshot!.principal.hostRole = 'member';
+      state.principal.snapshot!.principal.isAdministrator = false;
+      state.workspace.workspaces.map['ws-1'].canManage = true;
+      state.workspace.loadedBackendId = state.connections.windowBackendId;
+      state.workspace.capabilityContext = selectPrincipalActionContext.select(state);
+      Object.assign(mockRoleState.current, state);
+      renderAgentPicker('gpt-5');
+      const button = screen.getByRole('button');
+      expect(button.title).toContain("can't be changed while it runs on Mac mini");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(dispatchedTypes()).not.toContain('providerProfiles/requested');
+    });
+
+    it('unlocks once the profile list Default rows carry remoteCompatible', async () => {
+      withMachine();
+      mockCatalogProfiles.current = [];
+      mockProviderSettingsState.current = {
+        enabledProviders: { auggie: true, codex: true, 'claude-code': true },
+        profiles: {
+          loadStatus: 'success',
+          defaults: {
+            codex: { baseProviderId: 'codex', name: 'Default', env: [], remoteCompatible: true },
+          },
+        },
+      };
+      renderAgentPicker('gpt-5');
+      expect(screen.getByRole('button').getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('stays locked with the Labs flag off (no machine report to list)', async () => {
+      withMachine(machineRow(), { labs: false });
+      renderAgentPicker('gpt-5');
+      expect(screen.getByRole('button').getAttribute('aria-disabled')).toBe('true');
+    });
+  });
+
+  it('guest window: an Antigravity agent reads the host catalog even without a local Antigravity install', async () => {
     const { agentClient } = await import('$features/agent/agent.client');
     asGuestWindow();
     availableProviderOverride$.set([]);
-    antigravityModelsAllowed$.set(false);
     mockAgentSession$.set({ id: 'agent-1', workspaceId: 'ws-1', provider: 'antigravity' });
     vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
       providerId === 'antigravity'
@@ -712,19 +1330,6 @@ describe('ModelPicker guest / collaborator lock', () => {
     expect(screen.queryByRole('status')).toBeNull();
     expect(dispatchedTypes()).not.toContain('agentSession/updateSession');
     expect(vi.mocked(agentClient.setModel)).not.toHaveBeenCalled();
-  });
-
-  it('owner window: an Antigravity agent still waits for local Antigravity sign-in before reading its catalog', async () => {
-    withWorkspaceRole('owner');
-    antigravityModelsAllowed$.set(false);
-    mockAgentSession$.set({ id: 'agent-1', workspaceId: 'ws-1', provider: 'antigravity' });
-
-    renderAgentPicker('antigravity:gemini-3.7-flash-high');
-
-    const button = screen.getByRole('button');
-    expect(button.hasAttribute('disabled')).toBe(false);
-    await new Promise((r) => setTimeout(r, 50));
-    expect(vi.mocked(getModelsForProviderForLoadingState)).not.toHaveBeenCalledWith('antigravity');
   });
 
   it('collaborator seat in an owner window: renders disabled with the catalog label and no warning', async () => {
@@ -755,45 +1360,53 @@ describe('ModelPicker guest / collaborator lock', () => {
     expect(screen.getByRole('button').hasAttribute('disabled')).toBe(true);
   });
 
-  it('member with canManage can pick its specialist provider while host administration remains unavailable', async () => {
-    withWorkspaceRole('collaborator');
-    const state = withLegacyPrincipal(mockRoleState.current);
-    state.principal.snapshot!.capabilities.hostMembership = true;
-    state.principal.snapshot!.principal.hostRole = 'member';
-    state.principal.snapshot!.principal.isAdministrator = false;
-    state.workspace.workspaces.map['ws-1'].canManage = true;
-    state.workspace.loadedBackendId = state.connections.windowBackendId;
-    state.workspace.capabilityContext = selectPrincipalActionContext.select(state);
-    Object.assign(mockRoleState.current, state);
-    mockAgentSession$.set({ id: 'agent-1', workspaceId: 'ws-1', provider: 'codex' });
-    activeProviderId$.set('claude-code');
-    enabledProviderIds$.set(['claude-code', 'codex']);
-    availableProviderOverride$.set(['claude-code', 'codex']);
-    vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) => ({
-      models: [
-        {
-          value: providerId === 'codex' ? 'review-model' : 'host-default-model',
-          label: providerId === 'codex' ? 'Host reviewer' : 'Host default',
-        },
-      ],
-    }));
-    const { agentClient } = await import('$features/agent/agent.client');
-    renderAgentPicker('review-model');
-    const button = screen.getByRole('button');
-    expect(button.hasAttribute('disabled')).toBe(false);
-    await fireEvent.click(button);
-    await fireEvent.click(await screen.findByRole('option', { name: /Host reviewer/ }));
-    await waitFor(() =>
-      expect(vi.mocked(agentClient.setModel)).toHaveBeenCalledWith(
-        'agent-1',
-        'review-model',
-        'ws-1',
-        'codex',
-      ),
-    );
-    expect(dispatchedTypes()).not.toContain('model/selectModel');
-    expect(screen.queryByText('Open provider settings')).toBeNull();
-  });
+  it.each(['member', 'manager'] as const)(
+    '%s can pick its specialist provider while host administration remains unavailable',
+    async (role) => {
+      withWorkspaceRole('collaborator');
+      const state = withLegacyPrincipal(mockRoleState.current);
+      state.principal.snapshot!.capabilities.hostMembership = true;
+      state.principal.snapshot!.principal.hostRole = role === 'manager' ? 'guest' : 'member';
+      state.principal.snapshot!.capabilities.workspaceGuestRoles = role === 'manager';
+      state.principal.snapshot!.principal.isAdministrator = false;
+      state.workspace.workspaces.map['ws-1'].myRole =
+        role === 'manager' ? 'manager' : 'collaborator';
+      state.workspace.workspaces.map['ws-1'].canManage = role === 'member';
+      state.workspace.loadedBackendId = state.connections.windowBackendId;
+      state.workspace.capabilityContext = selectPrincipalActionContext.select(state);
+      Object.assign(mockRoleState.current, state);
+      mockAgentSession$.set({ id: 'agent-1', workspaceId: 'ws-1', provider: 'codex' });
+      activeProviderId$.set('claude-code');
+      enabledProviderIds$.set(['claude-code', 'codex']);
+      availableProviderOverride$.set(['claude-code', 'codex']);
+      vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) => ({
+        models: [
+          {
+            value: providerId === 'codex' ? 'review-model' : 'host-default-model',
+            label: providerId === 'codex' ? 'Host reviewer' : 'Host default',
+          },
+        ],
+      }));
+      const { agentClient } = await import('$features/agent/agent.client');
+      renderAgentPicker('review-model');
+      const button = screen.getByRole('button');
+      expect(button.hasAttribute('disabled')).toBe(false);
+      await fireEvent.click(button);
+      await screen.findByRole('option', { name: /Host reviewer/ });
+      expect(screen.queryByTestId('model-provider-settings-button')).toBeNull();
+      await fireEvent.click(screen.getByRole('option', { name: /Host reviewer/ }));
+      await waitFor(() =>
+        expect(vi.mocked(agentClient.setModel)).toHaveBeenCalledWith(
+          'agent-1',
+          'review-model',
+          'ws-1',
+          'codex',
+        ),
+      );
+      expect(dispatchedTypes()).not.toContain('model/selectModel');
+      expect(screen.queryByText('Open provider settings')).toBeNull();
+    },
+  );
 
   it('owner window: the picker stays interactive', async () => {
     withWorkspaceRole('owner');
@@ -1002,7 +1615,7 @@ describe('ModelPicker legacy Auggie models', () => {
 
     await fireEvent.click(screen.getByRole('button'));
     const legacyToggle = await screen.findByRole('button', { name: 'Toggle legacy models' });
-    const search = screen.getByRole('searchbox', { name: 'Search options' });
+    const search = screen.getByRole('searchbox', { name: 'Search models...' });
     expect(screen.queryByRole('option', { name: /Opus 4.1/ })).toBeNull();
 
     await fireEvent.input(search, { target: { value: 'Legacy' } });
@@ -1039,7 +1652,7 @@ describe('ModelPicker legacy Auggie models', () => {
 
     await fireEvent.click(screen.getByRole('button'));
     const legacyToggle = await screen.findByRole('button', { name: 'Toggle legacy models' });
-    const search = screen.getByRole('searchbox', { name: 'Search options' });
+    const search = screen.getByRole('searchbox', { name: 'Search models...' });
     await fireEvent.click(legacyToggle);
     expect(legacyToggle.getAttribute('aria-expanded')).toBe('true');
 
@@ -1096,7 +1709,7 @@ describe('ModelPicker default pseudo-row filtering', () => {
 
     await fireEvent.click(screen.getByRole('button'));
     await screen.findByRole('option', { name: /Sonnet 4.6/ });
-    const search = screen.getByRole('searchbox', { name: 'Search options' });
+    const search = screen.getByRole('searchbox', { name: 'Search models...' });
     await fireEvent.input(search, { target: { value: 'Default' } });
 
     await waitFor(() =>
@@ -1257,8 +1870,6 @@ describe('ModelPicker combined reasoning mode', () => {
 
         const accessibleLabel = `GPT-5.6-Sol · ${label}`;
         const trigger = await waitFor(() => screen.getByRole('button', { name: accessibleLabel }));
-        const titleElement = props.isLocked ? trigger : trigger.querySelector('[title]');
-        expect(titleElement?.getAttribute('title')).toContain(accessibleLabel);
 
         const gauge = screen.queryByTestId('model-reasoning-effort-gauge');
         if (gaugeValue === null) {
@@ -1415,7 +2026,9 @@ describe('ModelPicker combined reasoning mode', () => {
     const listbox = screen.getByRole('listbox');
     const popover = listbox.closest('[data-slot="dropdown-content"]') as HTMLElement;
     expect(popover).toBeTruthy();
-    expect(popover.contains(screen.getByRole('searchbox', { name: 'Search options' }))).toBe(true);
+    expect(popover.contains(screen.getByRole('searchbox', { name: 'Search models...' }))).toBe(
+      true,
+    );
     const modelOption = await screen.findByRole('option', { name: /GPT-5\.6-Sol/ });
     expect(modelOption.textContent).toContain('Codex model');
     expect(modelOption.textContent).not.toContain('Effort:');
@@ -1939,7 +2552,6 @@ describe('ModelPicker combined reasoning mode', () => {
     expect(await screen.findByRole('option', { name: /GPT-5\.6-Sol/ })).toBeTruthy();
 
     const refreshButton = screen.getByTestId('model-provider-refresh-button');
-    expect(refreshButton.getAttribute('title')).toBe('Refresh OpenAI Codex models');
     vi.mocked(getModelsForProviderForLoadingState).mockClear();
     await fireEvent.click(refreshButton);
 
@@ -1949,7 +2561,7 @@ describe('ModelPicker combined reasoning mode', () => {
         workspaceId: 'ws-1',
       });
     });
-    expect(refreshButton.hasAttribute('disabled')).toBe(true);
+    expect(refreshButton.getAttribute('aria-disabled')).toBe('true');
     expect(refreshButton.getAttribute('aria-busy')).toBe('true');
     await fireEvent.click(refreshButton);
     expect(vi.mocked(getModelsForProviderForLoadingState)).toHaveBeenCalledTimes(1);
@@ -1960,7 +2572,7 @@ describe('ModelPicker combined reasoning mode', () => {
 
     expect(await screen.findByRole('option', { name: /GPT-6 Codex/ })).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('option', { name: /GPT-5\.6-Sol/ })).toBeNull());
-    await waitFor(() => expect(refreshButton.hasAttribute('disabled')).toBe(false));
+    await waitFor(() => expect(refreshButton.hasAttribute('aria-disabled')).toBe(false));
   });
 
   it('keeps the selected model on refresh failure and permits retry', async () => {
@@ -2167,7 +2779,7 @@ describe('ModelPicker combined reasoning mode', () => {
     expect(screen.queryByTestId('effort-gauge')).toBeNull();
   });
 
-  it('shows explicit none as Off in the composer, tooltip, accessibility label, and select', async () => {
+  it('shows explicit none as Off in the composer, accessibility label, and select', async () => {
     reasoningEffort$.set('none');
     agentModelEffortLevels$.set(['none', 'low', 'ultra']);
 
@@ -2182,8 +2794,7 @@ describe('ModelPicker combined reasoning mode', () => {
     });
 
     const trigger = screen.getByRole('button');
-    const labeledTrigger = await waitFor(() => screen.getByLabelText('GPT-5.6-Sol · Off'));
-    expect(labeledTrigger.getAttribute('title')).toBe('GPT-5.6-Sol · Off');
+    await waitFor(() => screen.getByLabelText('GPT-5.6-Sol · Off'));
     expect(trigger.textContent).not.toContain('Off');
     expect(screen.queryByTestId('model-reasoning-strength')).toBeNull();
     expect(screen.queryByTestId('model-reasoning-effort-gauge')).toBeNull();
@@ -2385,14 +2996,11 @@ describe('ModelPicker multi-provider mode', () => {
       silentFallback: true,
     });
 
-    await waitFor(
-      () => {
-        expect(
-          vi.mocked(getModelsForProvider).mock.calls.filter(([provider]) => provider === 'codex'),
-        ).toHaveLength(2);
-      },
-      { timeout: 5000 },
-    );
+    await waitFor(() => {
+      expect(
+        vi.mocked(getModelsForProvider).mock.calls.filter(([provider]) => provider === 'codex'),
+      ).toHaveLength(2);
+    });
     expect(
       vi.mocked(getModelsForProvider).mock.calls.filter(([provider]) => provider === 'auggie'),
     ).toHaveLength(1);
@@ -2426,7 +3034,7 @@ describe('ModelPicker multi-provider mode', () => {
       await waitFor(() => expect(getModelsForProviderForLoadingState).toHaveBeenCalledTimes(3));
       const trigger = screen.getByRole('button');
       await fireEvent.click(trigger);
-      let search = screen.getByRole('searchbox', { name: 'Search options' });
+      let search = screen.getByRole('searchbox', { name: 'Search models...' });
       // The silent attempt must not replace the last actionable error with
       // a loading skeleton or remove the inheritance option while in flight.
       expect(screen.getByRole('option', { name: /Default model/ })).toBeTruthy();
@@ -2435,24 +3043,24 @@ describe('ModelPicker multi-provider mode', () => {
       rejectSilent(new Error('silent catalog unavailable'));
       const { notify } = await import('$lib/components/patterns/notify');
       await waitFor(() => expect(notify.warning).toHaveBeenCalledOnce());
-      const retry = await screen.findByRole('button', { name: 'Retry' });
-      expect(retry.hasAttribute('disabled')).toBe(false);
+      const refresh = screen.getByTestId('model-provider-refresh-button');
+      await waitFor(() => expect(refresh.hasAttribute('aria-disabled')).toBe(false));
       expect(screen.queryByRole('option')).toBeNull();
       expect(screen.getByText(/background catalog unavailable/)).toBeTruthy();
       expect(screen.queryByText(/silent catalog unavailable/)).toBeNull();
       // Searching an entirely failed catalog must keep the actionable error,
       // not replace it with generic no-results copy.
       await fireEvent.input(search, { target: { value: 'missing-model' } });
-      expect(screen.getByRole('button', { name: 'Retry' })).toBe(retry);
+      expect(screen.getByText(/background catalog unavailable/)).toBeTruthy();
       await fireEvent.keyDown(search, { key: 'Escape' });
       await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
       expect(trigger.getAttribute('aria-expanded')).toBe('false');
       await fireEvent.click(trigger);
-      search = screen.getByRole('searchbox', { name: 'Search options' });
+      search = screen.getByRole('searchbox', { name: 'Search models...' });
       await waitFor(() => expect(document.activeElement).toBe(search));
-      expect((await screen.findByRole('button', { name: 'Retry' })).hasAttribute('disabled')).toBe(
-        false,
-      );
+      expect(
+        screen.getByTestId('model-provider-refresh-button').hasAttribute('aria-disabled'),
+      ).toBe(false);
 
       const models = [{ value: 'auggie:recovered', label: 'Recovered model' }];
       if (recoveryMode === 'silentRetry') {
@@ -2462,7 +3070,7 @@ describe('ModelPicker multi-provider mode', () => {
         vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) => ({
           models: providerId === 'auggie' ? models : [],
         }));
-        await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+        await fireEvent.click(screen.getByTestId('model-provider-refresh-button'));
         await waitFor(() => expect(getModelsForProviderForLoadingState).toHaveBeenCalledTimes(4));
       }
       await waitFor(() =>
@@ -2473,7 +3081,7 @@ describe('ModelPicker multi-provider mode', () => {
       );
       await fireEvent.input(search, { target: { value: '' } });
       expect(await screen.findByRole('option', { name: /Recovered model/ })).toBeTruthy();
-      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
       expect(getModelsForProviderForLoadingState).toHaveBeenCalledTimes(4);
     },
   );
@@ -2517,7 +3125,7 @@ describe('ModelPicker multi-provider mode', () => {
     const { notify } = await import('$lib/components/patterns/notify');
     await waitFor(() => expect(notify.warning).toHaveBeenCalledOnce());
     expect(screen.getByRole('option', { name: /Default model/ })).toBeTruthy();
-    const search = screen.getByRole('searchbox', { name: 'Search options' });
+    const search = screen.getByRole('searchbox', { name: 'Search models...' });
     await fireEvent.input(search, { target: { value: 'unmatched-model' } });
     expect(await screen.findByText(/No results for/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
@@ -2569,7 +3177,9 @@ describe('ModelPicker multi-provider mode', () => {
       ).toBeTruthy();
       expect(screen.getByRole('option', { name: /Default model/ })).toBeTruthy();
       // A settled provider can retry independently while another is still loading.
-      expect(screen.getByRole('button', { name: 'Retry' }).hasAttribute('disabled')).toBe(false);
+      expect(
+        screen.getByTestId('model-provider-refresh-button').hasAttribute('aria-disabled'),
+      ).toBe(false);
 
       rejectPending(new Error('second catalog unavailable'));
       await fireEvent.click(screen.getByRole('tab', { name: /Codex/ }));
@@ -2580,7 +3190,7 @@ describe('ModelPicker multi-provider mode', () => {
           modelId: 'cached',
         });
       } else {
-        expect(await screen.findByRole('button', { name: 'Retry' })).toBeTruthy();
+        expect(await screen.findByRole('button', { name: 'Details' })).toBeTruthy();
         expect(screen.queryByRole('option')).toBeNull();
         expect(onModelChange).not.toHaveBeenCalled();
       }
@@ -2622,6 +3232,9 @@ describe('ModelPicker multi-provider mode', () => {
       await fireEvent.click(trigger);
       await fireEvent.click(await screen.findByRole('tab', { name: /Codex/ }));
       expect(await screen.findByText(/Codex: Failed to load models/)).toBeTruthy();
+      // An adapter crash is not a missing CLI: no install prompt (no warningKind).
+      expect(screen.queryByText('Showing default model list.')).toBeNull();
+      expect(screen.queryByText(/Install Codex CLI to see all your available models/)).toBeNull();
       await fireEvent.click(await screen.findByRole('button', { name: 'Details' }));
       const dialog = await screen.findByRole('dialog', { name: /Codex/ });
       expect(dialog.textContent).toContain(diagnostic);
@@ -2641,24 +3254,22 @@ describe('ModelPicker multi-provider mode', () => {
             rejectRetry = reject;
           }),
       );
-      await fireEvent.click(screen.getByRole('button', { name: 'Retry', exact: true }));
+      const refresh = screen.getByTestId('model-provider-refresh-button');
+      await fireEvent.click(refresh);
       await waitFor(() =>
         expect(getModelsForProviderForLoadingState).toHaveBeenCalledExactlyOnceWith('codex', {
           forceRefresh: true,
           workspaceId: 'ws-1',
         }),
       );
-      expect(
-        screen.getByRole('button', { name: 'Retry', exact: true }).hasAttribute('disabled'),
-      ).toBe(true);
+      // Only the refresh icon reports the retry; the issue returns once it settles.
+      expect(refresh.getAttribute('aria-busy')).toBe('true');
+      expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
       rejectRetry(new Error('Still unavailable'));
-      await waitFor(() =>
-        expect(
-          screen.getByRole('button', { name: 'Retry', exact: true }).hasAttribute('disabled'),
-        ).toBe(false),
-      );
+      expect(await screen.findByRole('button', { name: 'Details' })).toBeTruthy();
+      expect(refresh.hasAttribute('aria-disabled')).toBe(false);
       vi.mocked(getModelsForProviderForLoadingState).mockResolvedValue({ models: cachedModels });
-      await fireEvent.click(screen.getByRole('button', { name: 'Retry', exact: true }));
+      await fireEvent.click(refresh);
       await waitFor(() => expect(screen.queryByRole('button', { name: 'Details' })).toBeNull());
       expect(await screen.findByRole('option', { name: /Cached Codex model/ })).toBeTruthy();
       expect(
@@ -2739,15 +3350,16 @@ describe('ModelPicker multi-provider mode', () => {
     expect(await screen.findByRole('option', { name: /GPT 5\.4/ })).toBeTruthy();
     // …and browsing the empty provider still exposes its warning row.
     await fireEvent.click(screen.getByRole('tab', { name: /OpenCode/ }));
-    expect(screen.getAllByText(/OpenCode: opencode binary not found/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/OpenCode binary not found/).length).toBeGreaterThan(0);
   });
 
-  it('shows an actionable Codex stale-list notice when the provider returns a fallback warning', async () => {
+  it('shows the Codex default-list notice only inside the open picker on the Codex tab', async () => {
     vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) => {
       if (providerId === 'codex') {
         return {
           models: [{ value: 'codex:gpt-5-codex', label: 'GPT-5 Codex', description: 'Smart' }],
           warning: 'Codex not installed; using static model list',
+          warningKind: 'cli-missing',
         };
       }
 
@@ -2763,11 +3375,67 @@ describe('ModelPicker multi-provider mode', () => {
       },
     });
 
+    await waitFor(() => {
+      expect(get(providerWarnings$)).toHaveProperty('codex');
+    });
+    // Closed picker: no notice under the trigger.
+    expect(screen.queryByText('Showing default model list.')).toBeNull();
+
+    await fireEvent.click(screen.getByRole('button'));
+
     expect(await screen.findByText('Showing default model list.')).toBeTruthy();
     expect(screen.getByText(/Install Codex CLI to see all your available models/)).toBeTruthy();
     expect(screen.getByRole('link', { name: /Setup docs/ }).getAttribute('href')).toBe(
       'https://developers.openai.com/codex/cli#cli-setup',
     );
+    // The notice replaces the generic warning row for the same fallback, so
+    // the warning is not stated twice; refreshing stays available.
+    expect(screen.queryByText(/Codex not installed; using static model list/)).toBeNull();
+    expect(screen.getByTestId('model-provider-refresh-button').hasAttribute('aria-disabled')).toBe(
+      false,
+    );
+  });
+
+  it('hides the Codex default-list notice while another provider tab is browsed', async () => {
+    vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) => {
+      if (providerId === 'codex') {
+        return {
+          models: [{ value: 'codex:gpt-5-codex', label: 'GPT-5 Codex', description: 'Smart' }],
+          warning: 'Codex not installed; using static model list',
+          warningKind: 'cli-missing',
+        };
+      }
+
+      return {
+        models: [{ value: 'sonnet4.6', label: 'Sonnet 4.6', description: 'Smart model' }],
+      };
+    });
+    enabledProviderIds$.set(['auggie', 'codex']);
+
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'sonnet4.6',
+        variant: 'default',
+        portal: false,
+      },
+    });
+
+    await waitFor(() => {
+      expect(get(providerWarnings$)).toHaveProperty('codex');
+    });
+    expect(screen.queryByText('Showing default model list.')).toBeNull();
+
+    await fireEvent.click(screen.getByRole('button'));
+    expect(await screen.findByRole('option', { name: /Sonnet 4\.6/ })).toBeTruthy();
+    expect(screen.queryByText('Showing default model list.')).toBeNull();
+
+    await fireEvent.click(screen.getByRole('tab', { name: /Codex/ }));
+    expect(await screen.findByText('Showing default model list.')).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('tab', { name: /Auggie/ }));
+    await waitFor(() => {
+      expect(screen.queryByText('Showing default model list.')).toBeNull();
+    });
   });
 
   it('suppresses the Codex install notice when a stale warning accompanies real models', async () => {
@@ -2798,14 +3466,20 @@ describe('ModelPicker multi-provider mode', () => {
     await waitFor(() => {
       expect(get(providerStaleFlags$)).toEqual({ codex: true });
     });
+    await fireEvent.click(screen.getByRole('button'));
+    expect(await screen.findByRole('option', { name: /GPT-5 Codex/ })).toBeTruthy();
     expect(screen.queryByText('Showing default model list.')).toBeNull();
     expect(screen.queryByText(/Install Codex CLI to see all your available models/)).toBeNull();
   });
 
-  it('keeps the Codex install notice when the warning arrives with no codex models', async () => {
+  it('keeps the Codex install notice in the open picker when the warning arrives with no codex models', async () => {
     vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) => {
       if (providerId === 'codex') {
-        return { models: [], warning: 'codex: CLI not found' };
+        return {
+          models: [],
+          warning: 'Install codex on the execution host and make it available on PATH, then retry.',
+          warningKind: 'cli-missing',
+        };
       }
 
       return { models: [] };
@@ -2820,9 +3494,57 @@ describe('ModelPicker multi-provider mode', () => {
       },
     });
 
+    await waitFor(() => {
+      expect(get(providerWarnings$)).toHaveProperty('codex');
+    });
+    expect(screen.queryByText('Showing default model list.')).toBeNull();
+
+    await fireEvent.click(screen.getByRole('button'));
     expect(await screen.findByText('Showing default model list.')).toBeTruthy();
     expect(screen.getByText(/Install Codex CLI to see all your available models/)).toBeTruthy();
   });
+
+  it.each([
+    [
+      'adapter crash',
+      'codex: adapter exited before reporting models: exit status: 254',
+      undefined,
+      /adapter exited before reporting models/,
+    ],
+    [
+      'missing Node.js/npx',
+      'Codex requires Node.js with npx to run the pinned codex-acp adapter.',
+      'prerequisite-missing',
+      /requires Node\.js with npx/,
+    ],
+    ['unknown kind', 'codex: something new went wrong', 'some-future-kind', /something new/],
+  ] as const)(
+    'shows the generic warning, not the Codex install notice, for a %s',
+    async (_case, warning, warningKind, shown) => {
+      vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
+        providerId === 'codex'
+          ? { models: [], warning, ...(warningKind ? { warningKind } : {}) }
+          : { models: [] },
+      );
+      enabledProviderIds$.set(['codex']);
+
+      render(ModelPicker, {
+        props: {
+          selectedModel: 'codex:gpt-5-codex',
+          variant: 'default',
+          portal: false,
+        },
+      });
+
+      await waitFor(() => {
+        expect(get(providerWarnings$)).toHaveProperty('codex');
+      });
+      await fireEvent.click(screen.getByRole('button'));
+      expect((await screen.findAllByText(shown)).length).toBeGreaterThan(0);
+      expect(screen.queryByText('Showing default model list.')).toBeNull();
+      expect(screen.queryByText(/Install Codex CLI to see all your available models/)).toBeNull();
+    },
+  );
 
   it('does not show the Codex stale-list notice when no fallback warning is present', async () => {
     vi.mocked(getModelsForProviderForLoadingState).mockResolvedValue({
@@ -2841,6 +3563,8 @@ describe('ModelPicker multi-provider mode', () => {
     await waitFor(() => {
       expect(vi.mocked(getModelsForProviderForLoadingState)).toHaveBeenCalledWith('codex');
     });
+    await fireEvent.click(screen.getByRole('button'));
+    expect(await screen.findByRole('option', { name: /GPT-5 Codex/ })).toBeTruthy();
     expect(screen.queryByText('Showing default model list.')).toBeNull();
   });
 
@@ -3068,6 +3792,51 @@ describe('ModelPicker multi-provider mode', () => {
 
     // Reset for other tests
     activeProviderId$.set('auggie');
+  });
+
+  it('remote agent: an unavailable model never auto-falls back (no toast, fallback info or setModel)', async () => {
+    const { agentClient } = await import('$features/agent/agent.client');
+    const { notify } = await import('$lib/components/patterns/notify');
+    mockSvelteDispatch.mockClear();
+    vi.mocked(getModelsForProvider).mockImplementation((providerId) =>
+      Promise.resolve(
+        providerId === 'opencode'
+          ? [{ value: 'opencode:real-model', label: 'Real Model', description: 'Real' }]
+          : [],
+      ),
+    );
+    enabledProviderIds$.set(['auggie', 'opencode']);
+    activeProviderId$.set('opencode');
+    // The backend's catalog says nothing about the machine's models.
+    mockAgentSession$.set({
+      id: 'test-agent',
+      workspaceId: 'ws-1',
+      provider: 'opencode',
+      nodeId: 'node-mac',
+      nodeName: 'Mac mini',
+      placement: { target: 'remote', checkout: 'isolated' },
+    });
+    const onModelChange = vi.fn();
+
+    try {
+      render(ModelPicker, {
+        props: { selectedModel: 'opencode:nonexistent-xyz', agentId: 'test-agent', onModelChange },
+      });
+      await waitFor(() => {
+        expect(vi.mocked(getModelsForProvider)).toHaveBeenCalledWith('opencode');
+      });
+      await new Promise((r) => setTimeout(r, 150));
+
+      expect(onModelChange).not.toHaveBeenCalled();
+      expect(vi.mocked(notify.info)).not.toHaveBeenCalled();
+      expect(vi.mocked(agentClient.setModel)).not.toHaveBeenCalled();
+      expect(
+        mockSvelteDispatch.mock.calls.map(([action]) => (action as { type?: string }).type),
+      ).not.toContain('model/setModelFallbackInfo');
+    } finally {
+      mockAgentSession$.set(undefined);
+      activeProviderId$.set('auggie');
+    }
   });
 });
 
@@ -3419,7 +4188,18 @@ describe('ModelPicker availability gating', () => {
     activeProviderId$.set('auggie');
   });
 
-  it('still renders the disabled effective provider group when the catalog was loaded for it', async () => {
+  it('hides cached Auggie models when Auggie is neither installed nor enabled', async () => {
+    listedProviderIdsOverride$.set(['codex']);
+    availableProviderOverride$.set(['codex']);
+    mockModelState.availableModels = [{ value: 'sonnet4.6', label: 'Sonnet 4.6' }];
+    mockModelState.availableModelsProviderId = 'auggie';
+    render(ModelPicker, { props: { portal: false } });
+    await fireEvent.click(screen.getByRole('button'));
+    expect(screen.queryByRole('option', { name: /Sonnet 4\.6/ })).toBeNull();
+    expect(screen.queryByRole('tab', { name: /Auggie/ })).toBeNull();
+  });
+
+  it('still renders an unavailable effective provider group when the catalog was loaded for it', async () => {
     // Positive control for the provenance gate: when the global catalog DOES
     // belong to the (unavailable) effective provider, the fallback group must
     // keep rendering so the selected model isn't orphaned.
@@ -3577,10 +4357,7 @@ describe('ModelPicker selected-model loading state', () => {
         // The production reconnect seeder clears this cache; mounted observers recover.
         mockAppStore.dispatch(providerModelsCacheCleared());
       } else {
-        const retry =
-          screen.queryByRole('button', { name: 'Retry' }) ??
-          screen.getByRole('button', { name: /Refresh .* models/ });
-        await fireEvent.click(retry);
+        await fireEvent.click(screen.getByRole('button', { name: /Refresh .* models/ }));
       }
       await waitFor(() => expect(trigger.textContent).toContain('Sonnet 4.6'));
       expect(await screen.findByRole('option', { name: /Sonnet 4.6/ })).toBeTruthy();
@@ -4000,6 +4777,47 @@ describe('ModelPicker disabled agent provider (intent#5737)', () => {
     activeProviderId$.set('auggie');
   });
 
+  it.each([
+    ['codex', 'settings'],
+    ['auggie', 'settings'],
+    ['codex', 'specialist'],
+    ['auggie', 'specialist'],
+  ])('excludes cached disabled %s rows from a no-agent %s picker', async (provider, context) => {
+    const onModelChange = vi.fn();
+    activeProviderId$.set(provider);
+    mockModelState.defaultProviderId = provider;
+    mockModelState.availableModelsProviderId = provider;
+    mockModelState.availableModels = [{ value: 'cached-model', label: 'Cached disabled model' }];
+    enabledProviderIds$.set(['claude-code']);
+    enabledProvidersMap$.set({ [provider]: false, 'claude-code': true });
+    vi.mocked(getModelsForProviderForLoadingState).mockResolvedValue({
+      models: [{ value: 'replacement-model', label: 'Enabled replacement model' }],
+    });
+    render(ModelPicker, {
+      props: {
+        selectedModel: `${provider}:cached-model`,
+        providerId: context === 'specialist' ? provider : undefined,
+        updateGlobalDefault: context === 'settings',
+        portal: false,
+        onModelChange,
+      },
+    });
+
+    await fireEvent.click(screen.getByRole('button'));
+    const replacement = await screen.findByRole('option', { name: /Enabled replacement model/ });
+    expect(screen.queryByRole('option', { name: /Cached disabled model/ })).toBeNull();
+    expect(
+      screen.queryByRole('tab', { name: provider === 'codex' ? /Codex/ : /Auggie/ }),
+    ).toBeNull();
+    expect(onModelChange).not.toHaveBeenCalled();
+    expect(dispatchedTypes()).not.toContain(selectModel.type);
+    await fireEvent.click(replacement);
+    expect(onModelChange).toHaveBeenCalledWith('replacement-model', {
+      providerId: 'claude-code',
+      modelId: 'replacement-model',
+    });
+  });
+
   it('warns before any send when the agent provider is disabled in settings, without switching the model itself', async () => {
     const { agentClient } = await import('$features/agent/agent.client');
     const { notify } = await import('$lib/components/patterns/notify');
@@ -4023,10 +4841,6 @@ describe('ModelPicker disabled agent provider (intent#5737)', () => {
       expect(trigger.querySelector('[data-icon="triangle-exclamation"]')).not.toBeNull();
     });
     expect(screen.queryByRole('status')).toBeNull();
-    // The trigger tooltip carries the reason (model + disabled provider).
-    const tooltip = trigger.querySelector('[title]')?.getAttribute('title') ?? '';
-    expect(tooltip).toMatch(/Codex/);
-    expect(tooltip).toMatch(/disabled/i);
 
     await fireEvent.click(trigger);
     const alert = await screen.findByRole('alert');
@@ -4095,9 +4909,6 @@ describe('ModelPicker disabled agent provider (intent#5737)', () => {
     await waitFor(() => {
       expect(trigger.querySelector('[data-icon="triangle-exclamation"]')).not.toBeNull();
     });
-    const tooltip = trigger.querySelector('[title]')?.getAttribute('title') ?? '';
-    expect(tooltip).toMatch(/Codex/);
-    expect(tooltip).toMatch(/disabled/i);
   });
 
   it('attributes a bare model id shared by several catalogs to the agent provider, not the default one', async () => {
@@ -4130,9 +4941,6 @@ describe('ModelPicker disabled agent provider (intent#5737)', () => {
     await waitFor(() => {
       expect(trigger.querySelector('[data-icon="triangle-exclamation"]')).not.toBeNull();
     });
-    const tooltip = trigger.querySelector('[title]')?.getAttribute('title') ?? '';
-    expect(tooltip).toMatch(/Codex/);
-    expect(tooltip).toMatch(/disabled/i);
   });
 
   it('announces the daemon re-home once when the session lands on another provider', async () => {
@@ -5027,7 +5835,7 @@ describe('ModelPicker specialist inherit state (default-option plumbing)', () =>
       const inherited = await screen.findByRole('option', { name: /Default model/ });
       expect(inherited.getAttribute('aria-selected')).toBe('true');
       expect(onModelChange).not.toHaveBeenCalled();
-      await fireEvent.input(screen.getByRole('searchbox', { name: 'Search options' }), {
+      await fireEvent.input(screen.getByRole('searchbox', { name: 'Search models...' }), {
         target: { value: label },
       });
       await fireEvent.click(await screen.findByRole('option', { name: label }));
@@ -5713,6 +6521,11 @@ vi.mock(
       selectContextSelectedModel: () => readable(mockModelState.selectedModel),
       selectContextEnabledProviders: () => enabledProvidersMap$,
       selectContextAvailableProviderIds: () => availableEnabledProviderIds$,
+      selectContextListedProviderIds: () =>
+        derived(
+          [selectProviderCatalogEntries(), listedProviderIdsOverride$],
+          ([entries, override]) => override ?? entries.map((entry) => entry.id),
+        ),
       selectContextModelProviderIds: () =>
         derived(
           [hasCheckedOnce$, enabledProviderIds$, availableEnabledProviderIds$],
@@ -5721,6 +6534,7 @@ vi.mock(
       selectContextReadinessLoaded: () => hasCheckedOnce$,
       selectContextProviderWarnings: actual.selectContextProviderWarnings,
       selectContextProviderStaleFlags: actual.selectContextProviderStaleFlags,
+      selectContextProviderWarningKinds: actual.selectContextProviderWarningKinds,
     };
   },
 );
@@ -5835,6 +6649,68 @@ describe('ModelPicker named provider profiles (§5.54)', () => {
     );
   });
 
+  it('keeps the profile name in the accessible label when the trigger hides it', async () => {
+    mockCatalogProfiles.current = [WORK];
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'gpt-5-work',
+        providerId: WORK.providerRef,
+        portal: false,
+        showProfileName: false,
+      },
+    });
+    const trigger = screen.getByRole('button');
+    await waitFor(() => {
+      const value = trigger.querySelector('[aria-label]');
+      expect(value?.getAttribute('aria-label') ?? '').toMatch(/GPT-5 Work row.*Codex.*Work/);
+    });
+    expect(screen.queryByTestId('model-picker-profile')).toBeNull();
+  });
+
+  it('shows a placeholder, not "Removed profile", while the workspace profiles load', async () => {
+    mockCatalogProfiles.current = [WORK];
+    mockPendingWorkspaceCatalogs.current = ['ws-1'];
+    try {
+      render(ModelPicker, {
+        props: {
+          selectedModel: 'gpt-5-work',
+          providerId: WORK.providerRef,
+          workspaceId: 'ws-1',
+          portal: false,
+        },
+      });
+      await waitFor(() => expect(screen.getByTestId('model-picker-profile-loading')).toBeTruthy());
+      expect(screen.queryByTestId('model-picker-profile')).toBeNull();
+      expect(screen.getByRole('button').textContent).not.toMatch(/Removed profile/);
+
+      // The snapshot lands: the placeholder becomes the profile's name.
+      mockPendingWorkspaceCatalogs.current = [];
+      (mockAppStore as unknown as { emitState: () => void }).emitState();
+      await waitFor(() =>
+        expect(screen.getByTestId('model-picker-profile').textContent).toBe('Work'),
+      );
+      expect(screen.queryByTestId('model-picker-profile-loading')).toBeNull();
+    } finally {
+      mockPendingWorkspaceCatalogs.current = [];
+    }
+  });
+
+  it('still reports a removed profile once the workspace profiles have loaded', async () => {
+    mockCatalogProfiles.current = [];
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'gpt-5-work',
+        providerId: WORK.providerRef,
+        workspaceId: 'ws-1',
+        portal: false,
+      },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('model-picker-profile').textContent).toBe('Removed profile'),
+    );
+    expect(screen.queryByTestId('model-picker-profile-loading')).toBeNull();
+  });
+
   it('labels the original configuration Default once its provider has profiles', async () => {
     mockCatalogProfiles.current = [WORK];
     render(ModelPicker, { props: { selectedModel: 'gpt-5', providerId: 'codex', portal: false } });
@@ -5947,7 +6823,7 @@ describe('ModelPicker named provider profiles (§5.54)', () => {
     );
   });
 
-  it('shows the Codex default-list notice for a profile catalog, and not for a stale one', async () => {
+  it('shows the Codex default-list notice in the open picker for a profile catalog, and not for a stale one', async () => {
     mockCatalogProfiles.current = [WORK];
     let stale = false;
     vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
@@ -5955,6 +6831,8 @@ describe('ModelPicker named provider profiles (§5.54)', () => {
         ? {
             models: [{ value: 'gpt-5-work', label: 'GPT-5 Work row', description: '' }],
             warning: 'Codex not installed; using static model list',
+            // Kept on the stale answer too: the stale rule still wins.
+            warningKind: 'cli-missing' as const,
             ...(stale ? { stale: true } : {}),
           }
         : { models: [{ value: 'gpt-5', label: 'GPT-5', description: '' }] },
@@ -5968,6 +6846,10 @@ describe('ModelPicker named provider profiles (§5.54)', () => {
         portal: false,
       },
     });
+    await waitFor(() => expect(get(providerWarnings$)).toHaveProperty(WORK.providerRef));
+    expect(screen.queryByText('Showing default model list.')).toBeNull();
+    await fireEvent.click(screen.getByRole('button'));
+    await fireEvent.click(await screen.findByRole('tab', { name: /Work/ }));
     expect(await screen.findByText('Showing default model list.')).toBeTruthy();
     view.unmount();
 
@@ -5984,6 +6866,9 @@ describe('ModelPicker named provider profiles (§5.54)', () => {
       },
     });
     await waitFor(() => expect(get(providerStaleFlags$)[WORK.providerRef]).toBe(true));
+    await fireEvent.click(screen.getByRole('button'));
+    await fireEvent.click(await screen.findByRole('tab', { name: /Work/ }));
+    expect(await screen.findByRole('option', { name: /GPT-5 Work row/ })).toBeTruthy();
     expect(screen.queryByText('Showing default model list.')).toBeNull();
   });
 

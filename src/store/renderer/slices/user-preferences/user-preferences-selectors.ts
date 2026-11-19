@@ -63,6 +63,10 @@ export const selectChatAuroraEnabled = store.createSelector((state) => {
   return state.userPreferences?.chatAuroraEnabled ?? true;
 });
 
+export const selectChatContentWidth = store.createSelector((state) => {
+  return state.userPreferences?.chatContentWidth ?? 'full';
+});
+
 export const selectCollapseToolRuns = store.createSelector((state) => {
   return state.userPreferences?.collapseToolRuns ?? true;
 });
@@ -71,8 +75,16 @@ export const selectShellTransparencyEnabled = store.createSelector((state) => {
   return state.userPreferences?.shellTransparencyEnabled ?? true;
 });
 
+export const selectMenuBarAutoHide = store.createSelector((state) => {
+  return state.userPreferences?.menuBarAutoHide ?? false;
+});
+
 export const selectReduceMotionOnBattery = store.createSelector((state) => {
   return state.userPreferences?.reduceMotionOnBattery ?? false;
+});
+
+export const selectPauseAnimationsWhenUnfocused = store.createSelector((state) => {
+  return state.userPreferences?.pauseAnimationsWhenUnfocused ?? false;
 });
 
 export const selectLabsSettingsVisible = store.createSelector((state) => {
@@ -80,11 +92,16 @@ export const selectLabsSettingsVisible = store.createSelector((state) => {
 });
 
 export const selectLabsMultiplayerEnabled = store.createSelector((state) => {
-  return state.userPreferences?.labsMultiplayerEnabled ?? false;
+  return state.userPreferences?.labsMultiplayerEnabled ?? true;
 });
 
-export const selectLabsGitLabEnabled = store.createSelector((state) => {
-  return state.userPreferences?.labsGitLabEnabled === true;
+export const selectUserPreferencesHydrated = store.createSelector((state) => {
+  return state.userPreferences?.preferencesHydrated === true;
+});
+
+/** Native review PR flow; independent of Multiplayer and off unless a test or preview enables it. */
+export const selectNativeReviewEnabled = store.createSelector((state) => {
+  return state.userPreferences?.nativeReviewEnabled === true;
 });
 
 /**
@@ -95,6 +112,28 @@ export const selectLabsGitLabEnabled = store.createSelector((state) => {
  */
 export const selectLabsRemoteAgentsEnabled = store.createSelector((state) => {
   return state.userPreferences?.labsRemoteAgentsEnabled === true;
+});
+
+/**
+ * Entry-point policy for creating NEW plain-folder workspaces only. Never use this to
+ * gate behavior of existing plain-folder workspaces (read `Workspace.plainFolder`).
+ */
+export const selectLabsPlainFolderWorkspacesEnabled = store.createSelector((state) => {
+  return state.userPreferences?.labsPlainFolderWorkspacesEnabled === true;
+});
+
+export const selectLabsTabGroupsEnabled = store.createSelector((state) => {
+  return state.userPreferences?.labsTabGroupsEnabled === true;
+});
+
+/** Labs: E2B cloud machines. Off hides setup and new placement, never existing agents. */
+export const selectLabsCloudMachinesEnabled = store.createSelector((state) => {
+  return state.userPreferences?.labsCloudMachinesEnabled === true;
+});
+
+/** Labs: Set up a new machine over SSH. Off hides only the SSH install method. */
+export const selectLabsSshMachineSetupEnabled = store.createSelector((state) => {
+  return state.userPreferences?.labsSshMachineSetupEnabled === true;
 });
 
 export const selectCounterScale = store.createSelector((state) => {
@@ -208,3 +247,16 @@ export const selectShortcutOverrides = store.createSelector((state) => {
 export const selectResolvedLocale = store.createSelector((state) => {
   return resolvePreferenceToLocale(state.userPreferences.languagePreference);
 });
+
+export const selectDockShortcutSettings = store.createSelector(
+  (state) => state.userPreferences.dockShortcuts ?? null,
+);
+export const selectDockShortcutPending = store.createSelector(
+  (state) => state.userPreferences.dockShortcutPending ?? false,
+);
+export const selectDockShortcutCaptureToken = store.createSelector(
+  (state) => state.userPreferences.dockShortcutCaptureToken ?? null,
+);
+export const selectDockShortcutError = store.createSelector(
+  (state) => state.userPreferences.dockShortcutError ?? null,
+);

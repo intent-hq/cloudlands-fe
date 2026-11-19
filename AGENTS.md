@@ -2,30 +2,28 @@
 
 Quick routing guide for AI agents. Start here, then open the smallest relevant doc.
 
-**Assistant app guide:** When adding, changing, moving, renaming, or removing a
-user-facing feature, update the affected section of the canonical
+**Assistant app guide:** a user-facing change updates the affected section of
 [`packages/intentd/crates/intent-services/resources/assistant-app-guide.md`](../intentd/crates/intent-services/resources/assistant-app-guide.md)
 in the same change, coordinating the companion intentd change (also from standalone
-frontend checkouts). Keep it concise; replace obsolete paths, labels, and prerequisites.
-Keep the guide and user-facing help focused on features ready for users. Do not promote
-unfinished, experimental, Labs-only, internal, or unreleased features as normal options;
-code or tool availability is not proof of readiness. When explicitly asked about such
-a feature, or assigned to develop or test it, discuss it honestly and label its status.
-Update the guide and its source pointers when readiness or UI behavior changes.
-Before opening a PR, record the affected guide section (and companion intentd PR
-for frontend changes), or explain why the change has no user-help impact. Coordinate
-companion releases; this checkpoint does not require simultaneous cross-repo merges.
+frontend checkouts; companion merges need not be simultaneous). Do not promote unfinished,
+Labs-only or unreleased features as normal options. Before opening a PR, record the
+affected guide section or explain why there is no user-help impact. Full rule:
+[root `AGENTS.md`](https://github.com/intent-hq/intent/blob/main/AGENTS.md).
 
 > **Merge permission**: never merge a PR or arm auto-merge without explicit permission
 > from a human — approved + green is not enough. See the monorepo root
-> [`AGENTS.md`](../../AGENTS.md) (resolves in a monorepo checkout) for the full rule.
+> [`AGENTS.md`](https://github.com/intent-hq/intent/blob/main/AGENTS.md#conventions) for the full rule.
 
 ## Tech stack
 
 - Electron + SvelteKit + TypeScript desktop app
 - Svelte 5 runes for UI rendering only; ALL shared/domain state MUST use Redux + sagas
-- Svelte stores (`*.store.svelte.ts`) are **DEPRECATED** — do not create new ones
-- Use `pnpm`; create agents via `agentFactory.createAgent()`
+- Svelte stores (`*.store.svelte.ts`) are **DEPRECATED** — every one is a migration
+  target. Do not create, expand or entrench them (including new reads of an existing one);
+  ephemeral component-local UI state is fine without Redux. Move toward removal with the
+  [Migration Guide](src/store/renderer/docs/MIGRATION_GUIDE.md) and
+  [`STATE_MANAGEMENT.md`](../../docs/fe/STATE_MANAGEMENT.md).
+- Use `pnpm`, not `npm`; create agents via `agentFactory.createAgent()`.
 
 ## UI rules
 
@@ -35,7 +33,14 @@ companion releases; this checkpoint does not require simultaneous cross-repo mer
 - Use public `$lib/components/patterns/*` or `$lib/components/ui/*` subpaths; do not deep-import implementations.
 - Follow the [Never list](docs/DESIGN_SYSTEM.md#never), enforced by `eslint-rules/design-system/`.
 - Never hand-write motion durations or physical colors; use `$lib/motion` and semantic tokens.
+- Never pause, stop, or disable animations app-wide on your own (window blur, battery, visibility,
+  performance). Gate it behind an existing setting — OS reduced motion and "Reduce motion on
+  battery" via `prefersReducedMotion()` / `data-reduce-motion`, or "Pause animations when not in
+  focus" via `data-window-blurred` — or add a new Appearance setting that defaults to off.
 - Never add a raw control, direct toast/native dialog, bespoke settings row, or feature-owned dialog root.
+- Popover menus hold short labels, not prose. Never add sentences that explain options,
+  instructions, or captions under items; if an option needs explaining, rename it or move the
+  explanation out of the menu.
 - Ratchets only shrink: do not raise `scripts/ui-component-guardrails.ts` ceilings or expand lint baselines.
 - Run `pnpm run lint:design-cheatsheet` (part of `pnpm run lint`) with the focused lint/tests; regenerate the cheatsheet with `pnpm exec tsx scripts/generate-design-cheatsheet.ts`.
 
@@ -65,13 +70,17 @@ in a monorepo checkout, where this repo mounts at `packages/cloudlands-fe/`.
 | agents                                                                  | ../../docs/fe/agent-message-dedup-and-stream-sagas.md, ../../docs/fe/RULES_SYSTEM.md                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `agent.list` requests (unbounded on a large workspace)                  | `pnpm run lint:agent-list-scope` — `scripts/check-agent-list-scope.mjs` fails any non-test `agent.list` request (wire literal, `agents.list` / `listWithMeta`, saga `call` / tuple) without `retiredOnly: true` or a `scope` literal / variable (`false`, `undefined`, `''` and words inside strings do not bound it); the file-level `ALLOWLIST` in the script needs a one-line reason and stale entries fail; CI runs it via `lint:architecture` (intent-hq/intent#5531)                                   |
 | state/store                                                             | ../../docs/fe/STATE_MANAGEMENT.md, src/store/renderer/docs/                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| chat row shows sent before confirmed (or flips back to the queue)       | Three sources draw it: pending conversation submissions and processing rows (`src/store/renderer/slices/pending-submissions/pending-submissions-projection.ts`) and predicted queue drains (`src/lib/components/chat/queue-drain-prediction.ts`); `pendingConversationMessages` in `src/lib/components/chat/ChatPanel.svelte` merges them (cloudlands-fe#4312)                                                                                                                                               |
 | component design                                                        | ../../docs/fe/COMPONENTS_DESIGN.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | UI invariant gates                                                      | `pnpm run test:ui-invariants` — ratchets + catalog `*.meta.ts` ledgers, see below                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Electron test helpers (`test/electron*.ts`, `test/fixtures/**/*.ts`)    | `pnpm run lint:electron-test-paths` (in `lint:architecture`) — `tsconfig.electron-tests.json` type-checks them and `scripts/check-electron-test-paths.mjs` checks their `src/` path strings and Vite `resolveId` stubs; they otherwise run only in the merge queue (cloudlands-fe#4050)                                                                                                                                                                                                                      |
+| unit test types (`src` Vitest tests outside `src/preload`)              | `pnpm run lint:test-types` (in `lint:architecture`) — `tsconfig.main-tests.json` (main) and `tsconfig.renderer-tests.json` (all other `src` tests) check each test against a per-file error baseline in `scripts/test-type-baselines/<project>/` that may only shrink (CI rejects growth); fix a mistyped test or, for a type-level probe, use `// @ts-expect-error`; after fixing errors, `pnpm run lint:test-types -- --update-baseline` (cloudlands-fe#4751)                                              |
+| root spec virtual-module stubs (`test/**/*.spec.ts`)                    | `pnpm run lint:root-spec-stubs` (in `lint:architecture`) — `scripts/check-root-spec-stubs.mjs` fails a stub that no longer exports a name the mounted component graph imports, or that nothing imports; root specs otherwise run only nightly (intent-hq/intent#9311)                                                                                                                                                                                                                                        |
 | adding a ratcheted lint rule                                            | `eslint-rules/lib/baseline-ratchet.js` — `lintRuleFromRepoConfig` derives scope from `eslint.config.js` (same rule entries and global ignores as `pnpm lint`); the baseline is one entry file per tolerated source file, `eslint-rules/baselines/<rule>/<source path>.json` (`loadBaseline`), so parallel debt-reduction PRs delete disjoint files instead of conflicting on one document; per-file counts only shrink vs `LINT_BASELINE_BASE_REF` (CI sets it to the PR / queue base; falls back to `HEAD`) |
 | deps freshness                                                          | `pnpm run deps:check` — gates refuse to run on a stale node_modules install                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Node version                                                            | `pnpm install` and gates refuse to run on a Node outside `engines.node` (the one range)                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | panels/layout                                                           | ../../docs/fe/panel-system-refactoring.md, ../../docs/fe/PANEL_TAB_UX_SPEC.md                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| PR descriptions                                                         | ../../docs/fe/PR_DESCRIPTION_GUIDE.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| PR descriptions                                                         | .agents/skills/pr-description/SKILL.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | browser/CDP                                                             | ../../docs/fe/BROWSER_PANEL_SPEC.md, ../../docs/fe/CDP_MCP_TOOLS.md                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | browser tab contract (`ws.browser.*` actions, `errorCode`, `displayed`) | `src/features/browser/main/browser-action-executor.ts`, `embedded-browser-cdp-service.ts`, the browser-tab-registry saga, `src/shared/types/browser-clients.ts` (`BrowserTabInput` / `BrowserTab` own the `displayed` wire field) — change together with intentd `crates/intent-acp/src/mcp_server/bindings/browser_docs/*.md` (the `ws.browser.docs` text) and `../../docs/protocol/methods/files-terminal-browser.md`; monorepo `make docs-check` cross-checks the shared tokens                           |
 | module boundaries                                                       | ../../docs/fe/MODULE_BOUNDARY_GUIDE.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -79,7 +88,8 @@ in a monorepo checkout, where this repo mounts at `packages/cloudlands-fe/`.
 | alignment / text-rebase perf claims                                     | `pnpm perf:text-rebase --base <ref>` — paired head/base runs of `src/lib/notes/text-rebase-bench.runner.ts` in fresh processes, interleaved with the pair order alternating per run so drift hits both sides (`--head <ref>`, `--runs`, `--repeats`, `--shapes`, `--json`); cite its table in the PR. Bare packages resolve from the current `node_modules` for both trees; the header labels each tree's mapper mode and warns when a pre-#2740 base (`legacy-two-mapper`) is not comparable like-for-like  |
 | debugging                                                               | ../../docs/fe/TROUBLESHOOTING_GUIDE.md, ../../docs/fe/IPC_DEBUG_GUIDE.md                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | prod stack traces                                                       | `pnpm resolve-stack <tag> < stack.txt` — rebuilds the tag with sourcemaps, maps frames                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| CT run failures (PR or nightly triage)                                  | `pnpm ct:failures <run-id \| run-url>` — every failed/flaky CT case of an `Intent PR Checks` or `Nightly Browser Tests` run, per shard, from the shard's JSON report artifact (list-log summary fallback); `--attempt N`, `--json`                                                                                                                                                                                                                                                                           |
+| CT run failures (nightly triage)                                        | `pnpm ct:failures <run-id \| run-url>` — every failed/flaky CT case of a `Nightly Browser Tests` run (or an older `Intent PR Checks` run), per shard, from the shard's JSON report artifact (list-log summary fallback); `--attempt N`, `--json`                                                                                                                                                                                                                                                             |
+| full local CT run (all shards)                                          | `pnpm run test:ct:full` — the four CT shards in sequence via `test:ct` (CI's `@quarantine` filter, one `ct-<CT_PORT>` lock); per-shard log, JSON, HTML and traces in `ct-full-runs/<stamp>/shard-<i>/`, then one line per shard, failed/flaky cases, a total and `summary.json`; every shard runs, exit 0 only if all pass. About 2h15m (shards 25-40 min): give a monitor a 3h+ TTL. `-- --list` checks wiring                                                                                              |
 | error handling                                                          | ../../docs/fe/ERROR_HANDLING_SYSTEM.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | TypeScript/types                                                        | ../../docs/fe/TYPE_SYSTEM_GUIDE.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | events/IPC                                                              | ../../docs/fe/EVENT_SYSTEM.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -88,16 +98,18 @@ in a monorepo checkout, where this repo mounts at `packages/cloudlands-fe/`.
 
 ## Key conventions
 
-- **Svelte stores are DEPRECATED** — All `.store.svelte.ts` files are migration targets. New shared/domain state MUST use Redux slices + sagas (ephemeral component-local UI state is fine without Redux). If refactoring encounters `.store.svelte.ts` usage, do not expand or entrench it — follow the [Migration Guide](src/store/renderer/docs/MIGRATION_GUIDE.md) to move toward complete store removal. See `../../docs/fe/STATE_MANAGEMENT.md`.
-- Use `pnpm`, not `npm`.
 - Put renderer product work in `src/features/`; shared utilities live in `src/lib/`.
-- Create agents via `agentFactory.createAgent()`.
 - Keep shared app state in `src/store/renderer/`, not ad-hoc component state.
 - **Selector readables belong at component init only** — `selector()` uses Svelte context and must not run in event handlers or callbacks. Dispatch actions and perform one-time selector reads through the configured app `Store` instance, e.g. `store.dispatch(action)` and `selector.select(store.state, ...args)`. See `../../docs/fe/STATE_MANAGEMENT.md` for details.
 - **Never import from a feature's **`main/`** subtree in renderer code** (or vice-versa).
 - **Don't export utility functions from orchestration modules** — extract to a dedicated `utils/` file.
 - **Keep utilities dependency-light** — no stores, services, or side effects.
-- **Never quote the literal breaking-change footer token** — release-please treats `BREAKING CHANGE:` / `BREAKING-CHANGE:` (and `Release-As:`) appearing anywhere in a commit body as a real footer, and squash merges fold every branch commit message into the squash body, so a commit that merely _quotes_ the token causes a false major bump (or, for `Release-As:`, a forced pinned version); this accidentally cut v3.0.0 — see intent-hq/monorepo#2988. Never write the literal token in commit messages, PR titles/bodies, or review comments unless an actual breaking change is intended — when describing the mechanism, write "the breaking-change footer token" or similar instead.
+- **Never quote the literal breaking-change footer token** — release-please treats
+  `BREAKING CHANGE:` / `BREAKING-CHANGE:` (and `Release-As:`) anywhere in a commit body,
+  including any branch commit folded into the squash body, as a real footer (this cut a
+  false v3.0.0, intent-hq/intent#2988). Never write the literal token in commit messages, PR
+  titles/bodies, or review comments unless a breaking change is intended; write "the
+  breaking-change footer token" instead ([root `AGENTS.md`](https://github.com/intent-hq/intent/blob/main/AGENTS.md#conventions)).
 
 ## Internationalization (i18n)
 
@@ -111,6 +123,7 @@ All user-facing strings (labels, aria-labels, placeholders, tooltips, toasts, er
 - **Exemptions** — log lines, wire/IPC constants, agent-generated content, brand names, file paths, URLs, shell commands — mark with `// i18n-ignore (reason)` or `<!-- i18n-ignore (reason) -->` on the same line or the line above.
 - **Enforcement**: `scripts/check-hardcoded-strings.mjs` (chained into `pnpm run lint`) blocks hardcoded strings inside `ENFORCED_DIRS`. New features in enforced dirs must be string-free from day one; when you migrate a directory to messages, add it to `ENFORCED_DIRS`.
 - **Catalog completeness**: `scripts/check-i18n-completeness.mjs` (also chained into `pnpm run lint`) fails CI when any locale catalog diverges from `messages/en.json` — missing keys, extra keys, per-key `{param}` placeholder mismatches, unpaired `_one`/`_many` plurals — or when `messages/*.json` files and the `project.inlang/settings.json` locale registration disagree. It also flags non-base values byte-identical to the English value when they contain letters (letter-free values are auto-exempt): translate them, or record intentional invariants (brand names, placeholder-only strings, etc.) in `scripts/i18n-equal-allowlist.json` (per key, `"*"` or a locale array); stale allowlist entries fail the check.
+- **Merging catalogs**: `pnpm install` registers a key-level git merge driver for `messages/*.json` (`scripts/i18n-json-merge.mjs`), so keys appended on both branches merge cleanly; a key changed differently on both sides still conflicts. If a merge already conflicted (driver not registered), run `pnpm run i18n:resolve`.
 - **Reference example**: `src/lib/components/settings` (the pilot extraction).
 
 ## Common commands
@@ -134,6 +147,11 @@ corepack pnpm run test:playwright
 A test that budgets wall time (perf guards, alignment work bounds) must fit its timeout
 under CI runner load, not just in isolation — the local 30 s `testTimeout` by default
 (`vitest.config.ts` raises it to 60 s on CI, from `scripts/vitest-timeouts.mjs`) or the documented per-test budget; catalog contract entries derive theirs from their snapshot size (`src/lib/component-catalog/catalog-contract-budget.ts`).
+Testing Library waits and `vi.waitFor` / `vi.waitUntil` default to half that budget
+(`src/test-setup.ts`). `intent/no-fixed-wait-timeout-in-tests` (in `pnpm run lint`) flags a
+fixed `timeout` on them, and a fixed per-test limit that would cut off such a wait, and
+names the escape hatches; deliberate cases are baselined under
+`eslint-rules/baselines/no-fixed-wait-timeout-in-tests/`.
 `intent/no-wall-clock-assertions-in-tests` (in `pnpm run lint`) flags a raw
 `performance.now()` / `Date.now()` elapsed-time assertion against a millisecond budget and
 names the alternatives; today's offenders are baselined under
@@ -186,22 +204,9 @@ Both commands require the scene as the first argument and `--state <name>`. They
 an in-process Vite server with `INTENT_UI_PREVIEW=1` and `INTENT_BUILD_TARGET=web`, use
 `fit=component`, and wait for both the ready and stable markers. To reuse a running
 `dev:ui` server, pass its root URL with `--base-url http://127.0.0.1:<DEV_PORT>`.
-The sandbox route and Playwright CT harness use the repo-bundled `Inter Variable` font, and
-capture stability waits for `document.fonts.ready`, so geometry does not depend on host fonts.
-Shared options are `--theme light|dark|system` (default `light`), `--width 240..1600`
-(default `720`), `--motion reduced|full` (default `reduced`), `--scale 1|2` (default
-`1`), `--timeout <milliseconds>` (default `30000`), `--out <path>`, and
-`--allow-console-errors`. Set `SANDBOX_DEBUG=1` for runner diagnostics.
-
-The in-process server, like every `test/*.spec.ts` Vite harness, uses its own optimizer
-cache under `node_modules/.vite-harness/<harness>` (via `test/vite-harness-cache.mjs`)
-instead of the shared `node_modules/.vite`, so a probe never invalidates a running
-`dev:ui` / `dev:web` server's optimized deps or vice versa. The runner fails fast with the
-cause named — a `504 Outdated Optimize Dep` / `Optimize Deps Processing Error` on a module
-URL, or an esbuild dependency-scan / optimizer failure from the dev-server log — instead
-of a generic ready-marker timeout. `SANDBOX_GOMAXPROCS=<n>` exports `GOMAXPROCS` to the
-esbuild service for that run; it is a diagnostic knob for the dependency-scan crashes in
-intent-hq/intent#4617, not a fix, so leave it unset normally.
+Shared options (`--theme`, `--width`, `--motion`, `--scale`, `--timeout`, `--out`,
+`--allow-console-errors`), font stability and the per-harness optimizer cache are in
+[Sandbox probe and shot options](../../docs/fe/DEVELOPER_GUIDE.md#sandbox-probe-and-shot-options).
 
 `sandbox:shot` captures the complete component frame without shell chrome or scrolling.
 By default it writes
@@ -225,8 +230,7 @@ expected state and `status: 'ready'` before capture. Keep the returned image blo
 user response; a local path alone does not display an image in chat.
 
 Prefer `sandbox:shot`, verify the resulting PNG, save it with `ws.note.saveAsset`, and
-embed the returned workspace asset URL in chat or a note. A local file path alone does
-not show the image in chat.
+embed the returned workspace asset URL in chat or a note.
 
 If the command cannot reach the preview, use an owned hidden embedded-browser tab as
 the fallback. Call `ws.browser.listTabs` first and reuse a matching tab; otherwise call
@@ -246,10 +250,10 @@ viewer, and close the clean session. Do not commit the media, load saved browser
 or inspect cookies, credentials, or unrelated tabs.
 
 Before linking any generated image or video, verify that the actual file exists in the
-message's owning workspace. Use its exact workspace-relative path or its contained
-absolute workspace path. Never invent an `artifacts/...` path, substitute a similarly
-named file, or read a sibling workspace. If the expected artifact is absent, report it
-as missing instead of emitting a link.
+message's owning workspace. Embed `![alt](intent://local/file/<percent-encoded-workspace-relative-path>)`
+or the exact URL returned by `ws.note.saveAsset`; absolute filesystem paths do not render
+as workspace media. Never invent an `artifacts/...` path, substitute a similarly named
+file, or read a sibling workspace. If the artifact is absent, report it as missing.
 
 For focused browser validation, run:
 
@@ -257,10 +261,11 @@ For focused browser validation, run:
 corepack pnpm run test:ct -- src/features/agent/components/agent-avatar/__tests__/agent-avatar-waiting.ct.spec.ts
 ```
 
-The CT harness defaults to port 3100 (the `CT_PORT` env var overrides it). A run holds
-the host-wide `ct-<CT_PORT>` lock, so a second run on an occupied port waits for the
-first instead of reusing its server; set a free `CT_PORT` to run concurrently (see
-[Verification](#verification)). The port also keys the generated bundle cache
+Without `CT_PORT`, each worktree gets its own CT port, hashed from its package path into
+10100-14099 (CI keeps 3100); the run's `waiting … for ct-<port> lock` line names it. An
+explicit `CT_PORT` always wins. A run holds
+the host-wide `ct-<port>` lock, so a second run on the same port waits for the first
+instead of reusing its server (see [Verification](#verification)). An explicit port also keys the generated bundle cache
 (`playwright/.cache-<CT_PORT>`; bare `playwright/.cache` when unset), so per-port runs are
 isolated for server, lock, and cache — including within one worktree. The run exits with Playwright's
 status as soon as the tests finish — the HTML report is written to `playwright-report/`
@@ -290,6 +295,11 @@ A first tunneled open of a fresh, pre-warmed app takes roughly one to three minu
 hydrate depending on host load. If the splash remains after health is ok, keep waiting
 rather than restarting; later loads are fast.
 
+To land on a chosen chat or note, open `/workspace/<workspaceId>?agent=<agentId>` or
+`?note=<noteId>` (both may be combined). Do not use `/agent/<id>`: on a cold load it shows
+an empty placeholder, not the workspace chat panel. Recipe:
+[`Open a chat or note in the app sandbox`](../../docs/fe/DEVELOPER_GUIDE.md#open-a-chat-or-note-in-the-app-sandbox).
+
 The bridged daemon API is unauthenticated. Keep Vite on loopback and reach it only through
 the Intent client's authenticated tunnel.
 
@@ -305,7 +315,20 @@ run the dev Electron FE on a machine with a display using `pnpm run dev:cdp` (se
 first free port from 9223, so read the actual value from its output, e.g.
 `CDP targets: http://127.0.0.1:<port>/json/list` — and every webContents — app window
 and embedded tabs — is a target) and attach CDP locally. See
-`../../docs/fe/CDP_MCP_TOOLS.md`. This loop is unavailable on a headless remote host.
+`../../docs/fe/CDP_MCP_TOOLS.md`.
+
+On a headless remote host, run the built app instead: `pnpm run build`, then
+`pnpm run electron:headless -- --route '/settings?tab=devices'`
+([`scripts/headless-electron.mjs`](scripts/headless-electron.mjs)). On Linux without a
+display it re-runs under `xvfb-run -a` (install the `xvfb` package if missing). It
+launches the production build with a throwaway `--user-data-dir` profile, connects to the
+existing daemon (`--socket`, else `INTENTD_SOCKET` or the platform default; no sidecar is
+spawned), prints `screenshot: <path>` and exits 0. `--wait-for <css>` gates the capture,
+and `--check <module>` runs a default-exported `async ({ app, page, route, userDataDir })`
+against the live app (a throw exits 1); `--seed-profile <dir>` copies saved state (e.g. an
+older client's window layout) into the profile before launch; `--help` lists the rest. The renderer talks to the real daemon,
+so actions in a check change real daemon state. This found three main-process bugs that
+unit tests missed during the Browser access work (cloudlands-fe#4017).
 
 ### Caveats
 
@@ -321,7 +344,11 @@ and embedded tabs — is a target) and attach CDP locally. See
 builds any branch/ref — e.g. a PR branch — into platform-specific installers for testing:
 `gh workflow run manual-signed-build.yml --ref <pr-branch> -f build_macos=true` (also
 `build_windows` / `build_linux`; `sign` defaults to true — macOS Developer ID +
-notarization, Windows DigiCert). Add `-f intentd_ref=<hash>` (any intent-hq/intentd git
+notarization, Windows Azure Artifact Signing). A signed Windows request first runs the
+`windows-signing-preflight` job, which fails in seconds — naming every missing
+`INTENT_WINDOWS_AZURE_*` / `INTENT_WINDOWS_PUBLISHER_*` / `AZURE_*` setting — when the
+repository's Azure signing is not configured; re-run with `-f sign=false` for an unsigned
+Windows build. Add `-f intentd_ref=<hash>` (any intent-hq/intentd git
 ref — full 40-char commit SHA, branch, or tag; `actions/checkout` cannot resolve an
 abbreviated SHA from `git log --oneline`) to build the intentd sidecar from source at
 that ref instead of fetching the pinned release (all legs: macOS, Windows, and both
@@ -351,136 +378,85 @@ authorization; ending Intel support does not authorize stranding native Apple Si
 
 ## Verification
 
-Use `pnpm run verify:changed -- <paths...>` during local work. With no paths, it reads
+Use `pnpm run verify:changed -- <paths...>` during local work. With no paths it reads
 staged, unstaged, deleted, and untracked frontend files, plus the commits since
-`git merge-base <ref> HEAD` when `--base <ref>` (e.g. `--base origin/main`) is given. When
-that working-tree set is empty and `HEAD` is ahead of `origin/main`, it defaults to
-`--base origin/main` (no fetch; it logs the chosen base and verifies the commits since the
-merge-base), so the bare command is correct on a committed PR branch; `--base <ref>` still
-overrides. Only a change set that is empty either way — a clean checkout on or behind
-`origin/main`, or no `origin/main` ref at all — exits 2 instead of passing silently. Add
-`--dry-run` to inspect commands without running them, or `--resolved-plan` to run
-prerequisites and Vitest discovery only: it prints every selected unit-test path per
-lane and the unique file count, including UI invariants and full-risk fallbacks.
-Normal execution resolves this same plan before any selected check runs.
-`--max-unit-files N` rejects the entire run when the unique count exceeds N; it never
-truncates coverage. Review the resolved plan, then raise or omit the limit to run all
-selected checks. Discovery failures also stop before checks; fix the reported config
-or source error and retry. `pnpm run test:unit --maxWorkers=1` explicitly runs the full
-unit suite. For a budgeted preview, combine `--resolved-plan` with `--max-unit-files`.
+`git merge-base <ref> HEAD`. `<ref>` is `--base <ref>` when given, otherwise `origin/main`
+whenever `HEAD` is ahead of it, even with uncommitted edits, so the bare command also covers
+files already auto-committed on the branch (cloudlands-fe#4431 skipped one and failed CI).
+The first line names the mode used, also when an empty change set exits 2.
+`--dry-run` lists the commands. `--resolved-plan` runs prerequisites and Vitest discovery
+only, printing every selected unit-test file per lane; normal runs resolve the same plan
+first, and discovery failures stop before any check (fix the reported config or source
+error and retry). `--max-unit-files N` rejects (never truncates) a plan over N files —
+combine it with `--resolved-plan` for a budgeted preview, then raise or omit the limit.
+`pnpm run test:unit --maxWorkers=1` runs the full unit suite.
+A CT-contract path (`scripts/ct-contract-paths.mjs`, e.g. `src/app.css`) selects the full
+component suite (about 2h15m); the plan names the files that selected it. `--skip-ct-full`
+leaves out only that suite for a quick local run (changed specs still run), records the
+skip in `coverage.json`, and prints `pnpm run test:ct:full` to run it separately (the
+sharded run, which like CI leaves out `@quarantine` tests and fails on flaky ones).
 
-Each run prints `record: <path>` for its attempt under `.dev/verify-changed/attempts/`:
-`run.json` holds the source, configuration, command and resolved-selection identities;
-`results.jsonl` appends check outcomes and each unit file's result as it finishes; and
-`coverage.json` lists every current check and resolved unit file per lane as
-`executed-passed`, `resumed-passed` (with its source attempt), `failed` or `unfinished`.
-The run passes only when every entry is satisfied. To continue after a failure or
-interruption, rerun with `--resume`; never hand-pick stages. It reruns anything not
-proven compatible. A configuration, lockfile, Node, Vitest setup or runner change voids
-all credit. A non-unit check needs an identical command on identical sources. A unit
-file keeps its pass unless the plan for the changes since then would select it (direct
-edit, `vitest related`, declared trigger, UI invariant, full-risk fallback or deleted
-module). Credit follows the file across lanes, so an edited test that moves from the
-declared to the direct lane simply reruns there (cloudlands-fe#3439).
-`--resolved-plan --resume` previews the continuation; `--max-unit-files` still bounds
-the full resolved plan. Attempts untouched for seven days are pruned.
+`verify:changed` runs changed component test specs once with retries on. CI runs no
+component tests on PRs or in the merge queue (only nightly at 02:17 UTC and on manual
+dispatch), so to catch a broken or flaky new or edited spec before it merges, run
+`pnpm run test:ct:changed-repeat` before pushing: it builds the CT bundle under
+CI's 12 GiB heap, then repeats the changed specs (including uncommitted ones) up to 20 times
+each with `--retries=0 --fail-on-flaky-tests` and two workers. `--dry-run` prints the filters and
+repeat count; `--workers N`, `--repeat-each N` and Playwright args after a second `--`
+(e.g. `-- --grep "<title>"`) tune stress runs (`--help` lists the rest).
 
-The command runs scoped Prettier and ESLint,
-related Vitest tests, colocated component tests that import the changed file directly or
-through a host `.svelte` they import (one hop, `.svelte` imports only — a change to a `.ts`
-module the host imports, or to a component two hops deep, does not select the spec), and
-only the renderer/main/preload TypeScript boundaries that changed. Ambiguous or high-risk files
-select a conservative suite instead of silently skipping coverage. Any code change (or a
-`knip.jsonc` / `package.json` / `tsconfig*.json` change) also runs knip repo-wide (~3 s,
-also chained into `pnpm run lint`): dead-code detection is a whole-program check, so it
-cannot be scoped to changed files — dropping an import in one file can make an export in
-another unused. knip resolves `m.*()` imports against the gitignored i18n bundle, so
-`lint:dead-code` first runs `generate:i18n --if-stale`, which compiles only while the
-bundle is missing or its recorded input hash no longer matches `messages/*.json`. The gate
-runs knip through `scripts/check-dead-code.mjs`, which drops two known-unused canary files
-under `src/lib/components/__knip-canary__/` for the run and fails when knip does not
-report them — the masks fixed in cloudlands-fe#2695 (`.svelte` in vite
-`resolve.extensions`, an `import.meta.glob` over the component tree, an unanchored
-gitignore rule) had silently zeroed knip's Svelte coverage for months.
+Each run prints `record: <path>` for its attempt under `.dev/verify-changed/attempts/`
+and passes only when every check and resolved unit file is satisfied. To continue after a
+failure or interruption, rerun with `--resume` (`--resolved-plan --resume` previews it);
+never hand-pick stages. A run stops at its first failed check; `--keep-going` still runs and
+records every remaining check, then fails listing them all (prerequisites still stop it). Each
+check's output lands in `<record>/logs/<check id>.log`; a failure prints that path and its last
+lines, so read the log instead of rerunning the check. Receipt files and resume-credit rules:
+[Changed-file verification receipts](../../docs/fe/DEVELOPER_GUIDE.md#changed-file-verification-receipts).
 
-Any renderer source change also runs `pnpm run test:ui-invariants` (chained into
-`validate:architecture` too): the repo-wide UI ratchets and the component-catalog
-`*.meta.ts` caller ledgers. Membership is derived, not listed:
-`scripts/ui-invariant-suites.mjs` scans the vitest test files under `scripts/` and `src/`
-(`*.{test,spec}.*`, minus the Playwright `*.ct.spec.*` / `*.visual.spec.*` suites), runs
-every one whose leading comments carry `// @ui-invariant`, and fails when a test whose
-parsed code (comments, string bodies, and regex literals never count) references
-`buildUiComponentInventory` or imports a `*.meta` module and reads a `.callers` ledger has
-neither that marker nor `// @ui-invariant-exempt: <reason>`. Add the marker to any new
-inventory or ledger suite; `node scripts/ui-invariant-suites.mjs --list` shows the current
-set and `--check` validates markers without running anything. Likewise, any code change
-under `src/`, any `AGENTS.md` change (root or nested — `lint:instruction-themis-pins` scans
-them all), and any edit to the `scripts/check-*.mjs` gates themselves also runs
-`pnpm run lint:architecture` — the repo-wide static architecture scans CI runs through
-`validate:architecture` (its only architecture step; new gates go into `lint:architecture`
-in `package.json`, never into a separate workflow step, so local and CI cannot diverge —
-`scripts/check-ci-architecture-gate.test.ts` fails on any other scanner or wrapper-script
-step in `intent-pr.yml`, and an edit to that workflow runs it locally) —
-because those scans are cross-file graph checks that per-file linting cannot see:
-cloudlands-fe#2315 passed `verify:changed` locally and failed CI in
-`lint:saga-watcher-ownership`. One of those gates, `lint:protocol-version-literals`, fails
-any `src/` line carrying a `v`-prefixed version literal (`v10.1`), and a bare one (`10.1`)
-when the same line mentions protocol/intentd/daemon(s): reference the method/field name,
-the `§` section, or the capability, not protocol version numbers — they are provisional
-until merge and went stale in cloudlands-fe#2447. A deliberate exception appends a
-`// protocol-version-ok: <reason>` comment to the line, or puts
-`// protocol-version-ok-file: <reason>` in the first 10 lines of a fixture-heavy file —
-only a comment with a non-empty reason exempts; a bare token or one inside a string does
-not. A
-change to `scripts/type-check.ts` additionally runs `pnpm run type-check:validate`, since
-`lint:architecture` omits that wrapper and the
-per-boundary checks invoke `tsc` directly.
+It runs scoped Prettier and ESLint, related Vitest tests, colocated component tests one
+`.svelte` hop away, the changed TypeScript boundaries, knip repo-wide, `test:ui-invariants`
+for renderer changes, and `lint:architecture` for `src/`, `AGENTS.md` and
+`scripts/check-*.mjs` changes; ambiguous or high-risk files select a conservative suite.
+Lane selection in detail: [What verify:changed selects](../../docs/fe/DEVELOPER_GUIDE.md#what-verifychanged-selects).
+Rules that follow from it:
 
-`vitest related` follows the import graph, so a suite that reads the tree from disk is
-invisible to `verify:changed` (cloudlands-fe#2256 and #2314 both failed only on CI). Such a
-suite declares its triggers in its leading comments —
-`// @verify-changed-triggers: src/preload/index.template.ts, src/lib/components/**`
-(repo-relative paths or globs; `./` and `../` entries resolve from the test file's
-directory) — or opts out with `// @verify-changed-exempt: <reason>`; `// @ui-invariant`
-suites are already covered by the renderer trigger. `pnpm run lint:verify-changed-triggers`
-(in `validate:architecture`) fails an undeclared disk-reading suite. `src/preload/index.ts`
-is untracked and generated by `pnpm run generate:ipc-channels` (run by `dev`, `build`, and
-CI before it is needed), so a hand edit to it can no longer be committed by accident, and
-the generator's guard rejects a locally edited copy on regeneration (cloudlands-fe#2314
-edited it, and only CI caught it).
+- A suite that reads the tree from disk (directly or via the IPC source scanner) is invisible
+  to `vitest related`: declare `// @verify-changed-triggers: <paths or globs>` in its leading
+  comments or opt out with `// @verify-changed-exempt: <reason>` (`lint:verify-changed-triggers`;
+  cloudlands-fe#2256, #2314, #4017).
+- Mark any new component-inventory or `*.meta` ledger suite `// @ui-invariant` (or
+  `// @ui-invariant-exempt: <reason>`); `node scripts/ui-invariant-suites.mjs --list` / `--check`.
+- New architecture gates go into `lint:architecture` in `package.json`, never a separate
+  workflow step (`scripts/check-ci-architecture-gate.test.ts`).
+- Do not write protocol version numbers in `src/` (`v10.1`, or `10.1` on a line mentioning
+  protocol/intentd/daemon); cite the method, field, `§` section or capability.
+  `lint:protocol-version-literals` accepts `// protocol-version-ok: <reason>` on the line or
+  `// protocol-version-ok-file: <reason>` in a file's first 10 lines.
+- Never hand-edit `src/preload/index.ts`; `pnpm run generate:ipc-channels` generates it.
+- Workflow edits: `pnpm run lint:workflows` (part of `lint:architecture`) runs the pinned
+  actionlint with shellcheck; add path-scoped ignores with a reason there. `verify:changed`
+  runs it only when `.github/workflows/**`, local action metadata, the actionlint config or
+  `scripts/check-workflows.mjs` change (actionlint can hang on a loaded host; #4332).
 
-Only checks that genuinely conflict use host-wide locks, held for one check at a time:
-Playwright CT uses `ct-<CT_PORT>` (default `ct-3100`) and the full Vitest fallback uses
-`vitest-full`. CT runs on different ports can proceed concurrently — even within one
-worktree, since the port keys the component server, the lock, and the
-`playwright/.cache-<CT_PORT>` bundle cache; Svelte and TypeScript checks do not lock. The default waits are 240 seconds for CT and 120 seconds for full
-Vitest. `VERIFY_CHANGED_LOCK_TIMEOUT_MS` overrides either wait but remains capped at
-300000 ms, and the command never stops the process that owns a lock. Direct
-`pnpm run test:ct` runs hold the same `ct-<CT_PORT>` lock (`scripts/verification-lock.mjs`),
-because the CT runtime reuses any server already listening on its port — an unlocked
-second run from another worktree would test that tree's component registry and then fail
-with ECONNREFUSED when the first run exits (intent-hq/intent#4964). A second run on an
-occupied port waits, then fails naming the owner's pid and worktree; pick a free `CT_PORT`
-to run concurrently.
+Playwright CT holds a host-wide `ct-<port>` lock (per-worktree port by default; see above) and the full Vitest
+fallback holds `vitest-full`. A second run waits (240 s / 120 s by default,
+`VERIFY_CHANGED_LOCK_TIMEOUT_MS` up to 300000 ms) and then fails naming the owner's pid and
+worktree; never stop a lock owner — two runs in one worktree share its port, so pick a free
+`CT_PORT` to run CT concurrently there (intent-hq/intent#4964).
 
-After any structural change (moving files, changing imports, extracting modules):
-
-```bash
-pnpm vitest run <targeted-test-files>
-pnpm run check                              # Svelte + TypeScript consumers
-pnpm tsc -p tsconfig.json --noEmit          # renderer
-pnpm tsc -p tsconfig.main.json --noEmit     # main process
-pnpm run generate:ipc-channels && pnpm tsc -p tsconfig.preload.json --noEmit  # preload
-```
-
-`pnpm run check` must run alongside plain `tsc` because Svelte component consumers are not fully type-checked by `tsc` alone. All three typechecks must pass. The main typecheck requires `pnpm run generate:build-config` to have been run at least once; the preload typecheck requires `pnpm run generate:ipc-channels` first, since the untracked `src/preload/index.ts` is the preload `tsconfig`'s only input and is absent after a fresh install.
+Before every push, and after any structural change, run `pnpm run verify:static` (a few
+minutes; same paths and `--base` as `verify:changed`). It runs Prettier and ESLint on the
+changed files, then knip, `pnpm run check`, the renderer, main and preload `tsc` checks and
+the unit-test type baseline (`lint:test-types`) repo-wide, with no tests: the static failures CI's Type Check & Lint reports most often
+(cloudlands-fe#4491). Update onto `origin/main` first; ESLint `max-lines` counts the merged file.
 
 ## Frontend philosophy & testing
 
 The renderer is a **thin presenter** over the daemon. Correctness, business rules, and
 persistence live in `intentd`; the FE renders what the daemon sends and dispatches user
 intent back. The wire contract is the monorepo's
-[`docs/PROTOCOL.md`](../../docs/PROTOCOL.md) (the relative link resolves in a
+[`docs/protocol/`](../../docs/protocol/README.md) (the relative link resolves in a
 monorepo checkout, where this repo mounts at `packages/cloudlands-fe/`);
 treat it as the single source of truth.
 
@@ -499,11 +475,11 @@ treat it as the single source of truth.
   BE-owned payloads on the way in — no defensive defaults to mask missing fields, no
   client-side "fixups" of shapes, no quiet renames.
 - Any wire mismatch is resolved at the **diverging side** versus the monorepo's
-  `docs/PROTOCOL.md`: the BE is the preferred fix-site (it owns the
-  contract), or PROTOCOL.md is updated when the documented shape itself is wrong. The FE
+  `docs/protocol/`: the BE is the preferred fix-site (it owns the
+  contract), or the protocol doc is updated when the documented shape itself is wrong. The FE
   is never bent to silently absorb a divergence.
 - Recent example: `tool_use` and `tool_result` blocks must pair by
-  `toolCallId ↔ tool_use_id` per PROTOCOL.md §7 (`chat.subscribe` synthesized blocks).
+  `toolCallId ↔ tool_use_id` per protocol §7 (`chat.subscribe` synthesized blocks).
   When pairing broke, the **FE selector** was corrected to match the contract — the BE
   was not coerced into emitting a renamed field.
 
@@ -533,7 +509,7 @@ coalesce:
 Do **not** fan out per-workspace daemon RPC loops from an event handler — e.g.
 `workspace.list` followed by a per-workspace RPC for each result multiplies every event
 burst into `O(workspaces)` daemon calls (precedent:
-[intent-hq/monorepo#1395](https://github.com/intent-hq/monorepo/issues/1395), the
+[intent-hq/intent#1395](https://github.com/intent-hq/intent/issues/1395), the
 active-streams fan-out). Prefer a targeted query for the affected workspace, or a
 daemon-side aggregate that returns everything in one RPC — if none exists, request one
 on the BE rather than looping on the client.
@@ -550,7 +526,7 @@ or a second runtime. Existing async-action callers (`*Requested` actions with a
 New UI consumers dispatch intent and read correlated selector outcomes; the saga
 owns transport calls, rollback and notifications.
 
-Agent **deletion** uses the **daemon-owned delete grace window** (PROTOCOL §5.5,
+Agent **deletion** uses the **daemon-owned delete grace window** (protocol §5.5,
 `agent.delete { undoDelayMs }`; the handlers live in the agent mutation saga):
 
 - `deleteAgentWithUndoRequested` **soft-hides** the session locally (drops it from the
@@ -590,6 +566,59 @@ drop wire rows carrying the additive `pendingDeleteAt` field.
 - For copy-only changes, do not update unit tests. Run `pnpm run generate:i18n`,
   `pnpm run lint:i18n-completeness`, and `pnpm run lint:i18n-strings` instead.
 
+#### Tooltip tests are forbidden
+
+**Never add, restore, stabilize, quarantine, or replace tooltip or cosmetic hover-help
+tests.** This applies to unit, component, integration, Playwright/Electron, and snapshot
+tests: no assertions for tooltip copy, presence, visibility, hover/focus reveal,
+dismissal, positioning, animation, or timing, including native `title` help and hover cards.
+Delete tooltip-only cases, suites, snapshots, and orphan test fixtures/helpers. In mixed
+tests, remove tooltip assertions and setup while retaining independent actions,
+navigation, data/state contracts, and accessible names of actual controls. Keep tooltip
+selectors only when needed to locate a functional control. Do not replace deleted tests
+with checks proving they were deleted, and do not change product tooltip behavior.
+The Untitled hover test blocked unrelated delegation work and passed only on retry
+([cloudlands-fe#3895 queue failure](https://github.com/intent-hq/cloudlands-fe/actions/runs/41907311279/job/126845579456)).
+
+#### Do not check in browser gesture choreography tests
+
+**Do not check in browser drag-and-drop or pointer/animation choreography tests.**
+This applies to component, E2E, and Electron suites: mouse move/down/up sequences,
+`dragTo`, coordinate-driven gestures, cancelled,
+Escape or outside drops, hover-triggered drag affordances, resizing, reordering, and
+mid-flight animation frame sampling or reversal sequences.
+Temporary local probes are allowed while building or debugging a feature. They are
+development evidence: remove their code, exclusive fixtures/helpers, assertions, and
+gesture-only settling waits before committing or opening a PR. Screenshots and traces
+may accompany review as evidence; existing tooltip and pixel-comparison bans still apply.
+Delete checked-in violations; never restore, stabilize, quarantine, or replace them with
+timing waits, retries, pixel comparisons, or equivalent gestures. Split mixed tests to
+retain independent actions, keyboard access, navigation, and data contracts. Keep
+deterministic unit tests for ordering, persistence, state transitions, and payloads.
+Ordinary clicks, functional hover controls, scrolling, and live containment/accessibility
+checks remain valid when independent of this choreography. Leave production behavior
+unchanged.
+The Set aside drag test delayed unrelated work when opening a detail pane resized its
+coordinate target ([cloudlands-fe#3895 queue failure](https://github.com/intent-hq/cloudlands-fe/actions/runs/41957371797/job/127015576955)).
+
+#### Pixel comparison tests are forbidden
+
+**Never add, restore, run, or regenerate pixel comparison tests. There are no
+exceptions for a component, feature, platform, theme, zoom level, or CI runner.**
+This ban covers screenshot/image snapshots, golden images, rendered pixel or alpha
+sampling, image similarity scores, and byte/hash comparisons of rendered images.
+Do not hide these checks in helpers, custom matchers, canvas redraws, or renamed
+"visual" tests. Do not add reference images, comparison tolerances, baseline update
+commands, or image-diff dependencies. Remove an existing violation; never refresh
+its baseline or loosen its threshold to make it pass.
+
+Enforce these bans during review. Do not add source-scanning scripts or fixture tests
+to enforce the pixel comparison or DOM measurement baseline policies.
+
+Manual screenshots and probes remain required for visual review where applicable.
+They are review evidence only: never compare their pixels or use them as automated
+pass/fail baselines. Test observable behavior with independent assertions instead.
+
 #### Do not write decorative appearance tests
 
 These rules apply to unit tests and browser tests alike:
@@ -607,14 +636,18 @@ These rules apply to unit tests and browser tests alike:
 - **Do not build circular style oracles:** importing a production class constant and
   checking for those same classes, or copying production spacing into a fixture and
   measuring that fixture, does not independently verify the app.
+- **Delete an appearance-only test when its useful assertions are gone.** Do not keep
+  it alive with prop echoes, unconditional render checks, direct focus assignment checks,
+  or expectations derived from its own mock. Every retained test needs an independent
+  behavioral failure it can detect.
 - **Do not multiply themes, widths, or zoom levels without a named behavioral reason
   for each variation.** Use the smallest set that exercises distinct contracts.
 
 Keep real-browser checks for clipping or overlap that hides content or controls, scroll
 ownership/anchoring, focus and keyboard access, usable hit areas, accessibility contrast,
 and reduced-motion behavior. Name the user-visible failure the assertion prevents.
-Geometry and computed styles are valid evidence for those contracts; do not remove a
-behavioral assertion solely because it measures pixels or lives in a geometry-named file.
+DOM geometry and computed styles are valid evidence for those contracts. This permits
+measurements of live elements, never pixel sampling or comparison of rendered images.
 
 | Do not write                                                                   | Write or retain instead                                                                         |
 | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
@@ -626,41 +659,41 @@ behavioral assertion solely because it measures pixels or lives in a geometry-na
 | Import a style constant and assert every token occurs in the rendered classes. | Dispatch an action or change a prop and assert the resulting state, content, or interaction.    |
 | Repeat an appearance assertion across every theme × width × zoom combination.  | Select named cases such as narrow keyboard access or zoomed control containment.                |
 
-Blanket coordinate/size snapshot tests and saved baselines are prohibited, including
-for registered sandbox scenes. Do not recreate them under another name or regenerate
-baselines to accept changed measurements. `pnpm run lint:geometry-snapshots`, included
-in `lint:architecture`, rejects retired baseline paths, snapshot APIs and regeneration
-hooks. Review must also reject equivalent mechanisms under new names. Manual probes
-and screenshot review remain available under [Visual verification](#visual-verification);
-automated geometry assertions must protect a named behavioral contract.
+#### DOM measurement baselines are forbidden
+
+**Never measure DOM elements and compare their size, position, or spacing with
+hard-coded or generated appearance baselines. No exceptions.** This includes a single
+width or height, inline numeric expectations, arrays or JSON of bounding boxes, saved
+coordinates, snapshots, and expected values imported or generated from CSS, tokens,
+fixtures, or a previous run. A tolerance, range, rounded value, ratio, renamed helper,
+or claim of "geometry coverage" does not make an appearance baseline acceptable.
+Remove violations; never record new measurements or adjust expected values to pass.
+
+Do not recreate these tests under another name, add exemptions, or regenerate their
+baselines. Capturing all boxes or path coordinates during a test and requiring the same
+layout later is also a generated appearance baseline. Review must reject equivalent
+custom comparisons.
+
+Keep independent behavioral assertions: content stays within its live container,
+controls remain reachable, and scrolling preserves
+the user's position. Accessibility minimum target sizes are standards-based bounds,
+not decorative baselines. Small rounding tolerances may support these relationships;
+they must not pin an ornamental dimension or spacing value. Pure layout algorithm
+input/output contracts are also valid. Manual probes and screenshots remain review
+evidence only; never turn their measurements into automated pass/fail baselines.
 
 ### Component tests (Playwright CT) — when and how
 
-CT keeps compiler/runner 1.58.2 and explicitly launches Chromium 153.0.8010.12
-(revision 1243), supplied by the exact `ct-browser` alias for Playwright core 1.63.0.
-`scripts/ct-browser.mjs` owns the checked identity, OS-specific executable resolution,
-cache key and dependency marker. Install with
-`node scripts/run-ct-tests.mjs --install-browsers chromium` (add `--with-deps` when
-needed); `--print-browser-plan` reports the resolved plan. Use the same
-`PLAYWRIGHT_BROWSERS_PATH` for installation and tests, including per-runner caches.
-The shared fixture rejects missing installs and wrong `Browser.getVersion` results;
-each attempt attaches `ct-runtime.json` with runner/browser versions and source hashes.
-The two-line `playwright-core@1.58.2` patch backports error classification from
-[Playwright PR 41868](https://github.com/microsoft/playwright/pull/41868), without
-retaining or intercepting promises. This browser is an integration experiment for
-intent-hq/intent#5481: the opt-in weak-inner-promise diagnostic still fails completion.
-
-Traces use `retain-on-first-failure`: the original failed attempt survives a passing
-retry. The opt-in `playwright-ct-evidence.config.ts` control requires a fresh
-`CT_EVIDENCE_OUTPUT` directory and is expected to fail the strict flaky gate with
-`--retries=1 --fail-on-flaky-tests`. The separate lifetime diagnostic config requires
-`CT_LIFETIME_EXECUTABLE`, `CT_LIFETIME_VERSION` and `CT_LIFETIME_OUTPUT`; these
-diagnostics are outside default discovery and do not change the ordinary pin.
+`scripts/ct-browser.mjs` owns the CT browser pin (the exact Chromium supplied by the
+`ct-browser` alias); install it with `node scripts/run-ct-tests.mjs --install-browsers
+chromium` and use the same `PLAYWRIGHT_BROWSERS_PATH` for install and tests. Traces use
+`retain-on-first-failure`. Pin, patch and diagnostic configs:
+[Component test browser pin](../../docs/fe/DEVELOPER_GUIDE.md#component-test-browser-pin).
 
 Playwright CT (`*.ct.spec.ts`, run by `pnpm run test:ct`) is for behavior that only a
 real browser can observe: functional layout/geometry, focus and keyboard handling, native
-browser APIs, and motion behavior under the rules above. State, wire, validation, and
-routing logic belong in Vitest — a CT spec
+browser APIs, and settled-state/reduced-motion contracts under the rules above. State,
+wire, validation, and routing logic belong in Vitest — a CT spec
 is roughly 10× the cost of a jsdom test and the CT job is sharded and time-boxed on CI.
 
 - **Matrix cells must map to a named contract.** Loop over a width only when that width
@@ -672,89 +705,99 @@ is roughly 10× the cost of a jsdom test and the CT job is sharded and time-boxe
   reported as a block — one bad cell reruns the whole block and hides which cell broke.
   Generate one `test()` per cell instead, and do not use serial mode unless tests truly
   share ordered state.
-- **A pass-on-retry fails the required CT lane** (`--fail-on-flaky-tests`). Fix the flake
-  or, if it needs more time, tag the individual test
-  `{ tag: '@quarantine' }` — never a whole file. The full four-shard CT suite
-  runs nightly at 02:17 UTC and on manual dispatch (`nightly-browser-tests.yml`).
-  Merge-queue entries that touch CT-contract paths, specs or their direct local imports
-  also require it (classified by `scripts/ct-contract-paths.mjs`, shared with
-  `verify:changed`). Root Playwright test/config/fixture changes require its four shards
-  in the queue; Electron lifetime test/harness/config changes require its Electron suite.
-  Both also run nightly/manual. Browser suites never run on PR updates (PRs run only
-  type/lint, unit tests and static checks); ordinary application changes can therefore
-  reveal browser regressions in the queue or after merge.
-  `pnpm ct:failures <run-id>` lists failed/flaky CT cases from queue or nightly artifacts.
-  All browser lanes retain JSON, HTML and traces for seven days; the nightly
-  manifest and per-lane outcomes distinguish missing reports from successful runs.
-  `nightly-browser-report.yml` processes every nightly/main manual completion,
-  including green runs with retries or quarantine failures. Its isolated writer
-  uses main's code and `MONOREPO_ISSUES_TOKEN` (central-tracker Issues write, with
-  permission to set Bug Type, labels and assignees). New issues go to
-  `intent-hq/intent`, owned by @panghy; matched issues retain their owners and human
-  text. Exact markers and complete open/closed issue/comment listings deduplicate
-  occurrences using each job's own attempt and completion time; retained shards
-  do not count again. Fixed regressions reopen, current duplicates follow their
-  canonical issue, and an explicit duplicate undo overrides old comments.
-  Not-planned closures stay closed with recurrence evidence. No green run
-  automatically closes an issue. Quarantine failures reuse an existing strong
-  match or an `issue`/`quarantine` annotation containing its tracking issue URL.
-  Missing reports or stale rerun evidence produce a separate CI incident.
-  Collection and publication bind the triggering attempt; a later source attempt
-  fails reporting with saved event/evidence-gap metadata instead of replacing it.
-  For read-only diagnosis, run
-  `node scripts/nightly-test-failures.mjs collect --run <id> --out /tmp/nightly-report`
-  (add `--attempt <n>` to pin the source attempt, or `--historical` for older/non-nightly artifacts).
-  `publish --out /tmp/nightly-report` previews issue actions; writes
-  require the trusted completion workflow. Its saved plan, receipts, summary and
-  original archives survive reporting errors; rerun that workflow after correcting
-  auth/API failures. Python 3 reads bounded ZIP members without extracting files.
-  Writers use GitHub's `concurrency.queue: max` to retain pending completions;
-  `.github/actionlint.yaml` ignores only actionlint's unknown-`queue` diagnostic for
-  this [documented key](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
-  `pnpm run lint:workflows` (part of `lint:architecture`) runs the pinned actionlint
-  with shellcheck over every workflow; add path-scoped ignores with a reason there.
-  Quarantined CT tests still run as an advisory step on shard 1 and must carry an
-  open tracking issue and an owner. Remove the tag in the PR that fixes the flake.
-- Motion specs that sample animation progress mid-flight are the historical flake source;
-  prefer asserting start/end states and `getAnimations()` counts over timed midpoints.
+- **A pass-on-retry fails the CT lane** (`--fail-on-flaky-tests`). Fix the flake
+  or tag the individual test `{ tag: '@quarantine' }` — never a whole file — with an open
+  tracking issue and an owner. Quarantined tests still run as an advisory step on shard 1;
+  the PR that fixes the flake removes the tag.
+- **Component tests never run on PRs or in the merge queue** (PRs run type/lint, unit tests
+  and static checks). The full CT suite (four shards, `browser-tests.yml` `suite: ct`) runs
+  nightly at 02:17 UTC (`nightly-browser-tests.yml`) and on manual dispatch, so a CT
+  regression surfaces after merge. Before pushing a change to a component or a spec, run
+  the specs it touches with `verify:changed` and stress new or edited ones with
+  `pnpm run test:ct:changed-repeat`; run all four shards locally with
+  `pnpm run test:ct:full` (about 2h15m; see [Where to look](#where-to-look)).
+  Merge-queue entries touching root Playwright or Electron lifetime test/harness/config
+  paths run those suites; both also run nightly. `pnpm ct:failures <run-id>` lists
+  failed/flaky cases, and `nightly-browser-report.yml` files or updates `intent-hq/intent`
+  issues for nightly failures ([Nightly browser-test reporting](../../docs/fe/DEVELOPER_GUIDE.md#nightly-browser-test-reporting)).
+- For permitted settled-state or reduced-motion assertions, check "no animation is
+  running" with the `src/test/ct-test.ts` helpers, never a one-time `getAnimations()` count: a child's
+  short fade caught mid-flight ejected cloudlands-fe#3651 from the merge queue.
+  `expectAnimationsToSettle(locator)` waits for motion to finish (`includeFinished` also
+  requires `fill: 'forwards'` leftovers to be removed). `expectNoAnimations(locator, opts)`
+  asserts nothing animates; `opts.ignore` names a component (`{ within: selector }`)
+  whose own short finite fades are allowed. Both list what is still running. Lint
+  (`intent/no-one-shot-animation-count`) rejects the one-time count in CT specs; disable
+  it on the line, with the reason, only when zero animations is the deliberate contract.
+- Before an outside click that should dismiss a bits-ui menu, popover, select, combobox or
+  dialog, call `expectDismissibleLayerArmed(layer)` (`src/test/dismissible-layer.ts`):
+  bits-ui listens for outside pointers only after an `afterSleep(1)` timer, so an early
+  click is ignored (cloudlands-fe#3696 failed 3 of 20 runs). Any element inside the layer
+  works as `layer`. Lint
+  (`intent/no-unarmed-outside-click-in-ct`) flags an unguarded dismissing click; disable it
+  on the line, with the reason, for a click inside the layer or on a non-bits-ui popup.
+  Prove a wait with `CT_DELAY_DISMISSIBLE_LAYER=1` (1 ms timers become 500 ms, no rebuild):
+  the spec must pass, then fail with the wait removed (cloudlands-fe#3718 patched the fixture).
+- Scroll with `wheelUntilScrolled(scroller, { deltaY })` (`src/test/ct-test.ts`), never a
+  single `page.mouse.wheel`: Chromium can drop a wheel routed by a stale compositor frame,
+  so the element never scrolls (cloudlands-fe#3733 failed 4 of 320 runs). The helper checks
+  the element has room to scroll, hovers it (or `pointer`), and resends until it moves in
+  the wheel's direction; keep your own end-position assertion after it. Lint
+  (`intent/no-raw-mouse-wheel-in-ct`) rejects the raw call; disable it on the line, with
+  the reason, only when the test checks that a wheel does NOT scroll.
+- Wait for motion, never a fixed `page.waitForTimeout`: Playwright hit-tests only
+  pointerdown, so a target still moving at mouseup loses the click (cloudlands-fe#3955).
+  `clickAndSettle(control, region)` (`src/test/ct-test.ts`) clicks, waits for `region` to
+  change, then for its box, scroll and finite animations to stay still;
+  `expectMotionToSettle(region, { changedFrom: await motionSnapshot(region) })` does the
+  same after another trigger. Lint (`intent/no-wait-for-timeout-in-ct`) caps each spec's
+  sleeps at its baseline (`eslint-rules/baselines/`, shrink-only); keep a sleep, disabled
+  on the line with the reason, only to observe a quiet period.
+- Activate a hover-only action (a row toolbar that takes pointer events only while its row
+  is hovered) with `activateHoverAction(action, region)` (`src/test/ct-test.ts`), never
+  `row.hover()` then a click: Playwright checks the hit target before it moves the
+  pointer, so a row that moves after the hover leaves every retry hitting the row text
+  until the timeout (cloudlands-fe#4112; ejected cloudlands-fe#4078 from the queue). The
+  helper waits for `region` to settle, presses Enter on the action, then waits for
+  `region` to change and settle (`requireChange: false` when it may not). Lint
+  (`intent/no-hover-then-click-in-ct`) caps each spec's sites at its shrink-only baseline;
+  retain an ordinary click only for independent control behavior on a row that cannot move.
+- For permitted timer/state tests, pause the fake clock: `page.clock.install()` alone keeps
+  time moving with real time, so a slow step can advance the state (cloudlands-fe#4148:
+  56 of 80 loaded runs failed). Use `installPausedClock(page, beforePause?)` or
+  `pauseClock(page)` (`src/test/ct-test.ts`), then step with `page.clock.runFor`.
+  Do not use clock stepping to check animation choreography. Lint
+  (`intent/no-unpaused-clock-in-ct`) rejects an install whose test never pauses; keep
+  one, disabled on the line with the reason, only to skip a delay and check settled state.
+- Press a registered shortcut with `shortcutChord(SHORTCUT_DEFAULTS[id], isMac)`
+  (`src/test/shortcut-chords.ts`; `.press` or the `KeyboardEvent` init `.event`), never its
+  keys typed out: a moved shortcut leaves the spec pressing the old keys (cloudlands-fe#4205;
+  nightly intent-hq/intent#8681, #8682). Import `SHORTCUT_DEFAULTS` in the spec itself, since
+  changed-test selection follows direct imports only. Lint
+  (`intent/no-hand-typed-shortcut-in-ct`) flags a literal chord equal to a binding; disable
+  it on the line, with the reason, when a hard-coded handler only shares the keys.
 - **Every CT spec imports `test` / `expect` from `src/test/ct-test.ts`** — lint-enforced
   (`no-restricted-imports`; only type imports may come from
-  `@playwright/experimental-ct-svelte`). The module sets `_optionContextReuseMode: 'none'`
-  for the whole suite, so every test mounts into a fresh browser context: ct-core's
-  per-worker context reuse resets the page between tests, and that reset raced the next
-  `mount()` and surfaced as a pass-on-retry "Execution context was destroyed, most likely
-  because of a navigation" at the `mount(` line (intent-hq/intent#4373, #4783, #5236,
-  #5249, #5279, #5481). The cost is ~0.2 s per test (critical-path CI shard +10%), accepted
-  suite-wide; `CT_CONTEXT_REUSE=1` restores reuse for local wall-time measurement only and
-  is never set on CI. Two auto fixtures ride along:
-  - _Guard_: asserts via CDP that each test's `browserContextId` is new to the worker. A
-    failure `browser context <id> was already used by an earlier test in this worker …`
-    means reuse is back for the suite — typically a Playwright upgrade no longer honoring
-    the private option, or `PW_TEST_REUSE_CONTEXT` in the environment — so fix the
-    module, not the spec. A destroyed-context failure with the guard passing is therefore
-    a residual incident to investigate, not one to quarantine or retry away.
-  - _Recorder_: on a failure it attaches `cdp-lifecycle.json` to the test's attachments in
-    the HTML report (`playwright-report/`; nothing under `test-results/`), covering
-    execution-context and navigation events from the moment the `page` fixture was ready
-    — the leading `Runtime.executionContextCreated` entries replay contexts that already
-    existed at attach. A `Page.frameRequestedNavigation` / `Runtime.executionContextsCleared`
-    / `Page.frameNavigated` (to `about:blank` or the CT host) sequence just before the
-    failing mount confirms a reuse reset; `Inspector.targetCrashed` is a renderer crash. No
-    navigation or clear after attach is inconclusive, not exoneration — the recorded
-    methods are a selection — so inspect a `DEBUG=pw:protocol` run or a trace before
-    drawing a conclusion. The recorder never fails a test; a `cdp-lifecycle-recorder`
-    annotation reports when it could not start or attach.
+  `@playwright/experimental-ct-svelte`). The module gives every test a fresh browser
+  context, because ct-core's per-worker context reuse raced the next `mount()` (a
+  pass-on-retry "Execution context was destroyed" at `mount(`). `CT_CONTEXT_REUSE=1` is
+  for local wall-time measurement only, never CI. If the auto _Guard_ fixture fails with
+  `browser context <id> was already used …`, fix the module, not the spec. A
+  destroyed-context failure with the guard passing is a residual incident to investigate,
+  never to quarantine or retry away; the _Recorder_ attaches `cdp-lifecycle.json` to the
+  HTML report for it. How to read
+  both: [Component test fresh-context guard](../../docs/fe/DEVELOPER_GUIDE.md#component-test-fresh-context-guard).
 
 ### Testing — every feature/fix against a mock BE
 
 Every feature and every bug fix that touches the wire **MUST** ship with tests that:
 
 1. **Assert the exact request sent on the wire** — channel/method plus the params payload
-   — matching the request shape PROTOCOL.md defines for that method.
-2. **Feed a PROTOCOL.md-shaped mock response** back through the same channel and assert
+   — matching the request shape `docs/protocol/` defines for that method.
+2. **Feed a protocol-shaped mock response** back through the same channel and assert
    the FE handles it (state updates, rendered output, downstream events).
 
-Responses that diverge from PROTOCOL.md are fixed at the **BE** (or PROTOCOL.md is
+Responses that diverge from the protocol docs are fixed at the **BE** (or the doc is
 updated); the FE never silently absorbs a wire mismatch in a test fixture either — mock
 payloads must mirror the documented contract.
 
@@ -766,19 +809,19 @@ Reuse the existing infrastructure instead of inventing parallel harnesses:
 | `src/shared/ipc/request-validation.ts` (+ schemas) | Zod schemas + `validateIpcRequest` / `tryValidateIpcRequest` to assert the request matches contract. |
 | `src/shared/ipc/__tests__/contracts.test.ts`       | Reference pattern for asserting IPC contracts and request schemas — extend it for new methods.       |
 | `src/test-setup.ts`                                | Vitest global setup (Electron mocks, jsdom shims, temp workspace dir). New suites get this for free. |
+| `src/test/layer-exit.ts`                           | Unit tests closing menus/dialogs: `waitForLayerExit(el)`, `pressOutsideLayer(el)` (jsdom-safe).      |
+| `src/test/animation-frames.ts`                     | Unit tests stepping rAF: `installAnimationFrames()` honors cancels and flushes effects per callback. |
 
 Run the targeted suite with `pnpm vitest run <files>` (see [Verification](#verification)
 above) before opening a PR.
 
 ## Filing issues
 
-File bugs on [intent-hq/intent](https://github.com/intent-hq/intent/issues) — the
-single tracker for all components; never track issues in markdown files. Label with
-`component:fe` + `agent-filed`. See the root [`AGENTS.md`](../../AGENTS.md) → Filing
-Issues for the full conventions (dedup, cross-referencing, `Fixes intent-hq/intent#N` —
-the release notifier `scripts/notify-fixed-issues.sh` comments on the issue once a
-release fully delivers the fix, i.e. the issue is closed, at least one linked fix PR
-across cloudlands-fe and intentd is merged and contained in the released versions, no
-linked fix PR is still open, and every merged one is contained (PRs closed without
-merging are ignored); a plain `intent-hq/intent#N` mention never earns a release
-comment, only a closing-keyword reference on the actual fix PR does).
+File bugs on [intent-hq/intent](https://github.com/intent-hq/intent/issues) with labels
+`component:fe` + `agent-filed`; never track issues in markdown files. Put `Fixes
+intent-hq/intent#N` on every fix PR: the release notifier
+(`scripts/notify-fixed-issues.sh`) comments on a closed issue only once at least one
+linked fix PR has merged, every merged one across cloudlands-fe and intentd is in a
+release, and none is still open (PRs closed without merging are ignored); a plain mention
+never earns a comment. Dedup and cross-referencing: [root `AGENTS.md` → Filing
+Issues](https://github.com/intent-hq/intent/blob/main/AGENTS.md#filing-issues).

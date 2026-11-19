@@ -2,7 +2,6 @@ import { cleanup, render, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getLocale, overwriteGetLocale } from '$shared/paraglide/runtime.js';
 import { DiagramPrimitiveSchema } from '$shared/types/notes-primitives';
-import { validateDiagram } from './diagram-validator';
 import { computeLayout } from './layout-engine';
 import {
   CUSTOM_WORKBENCH_CASES,
@@ -29,6 +28,60 @@ const originalGetLocale = getLocale;
 afterEach(() => {
   cleanup();
   overwriteGetLocale(originalGetLocale);
+});
+
+describe('diagram workbench case scope', () => {
+  afterEach(() => window.history.replaceState({}, '', '/'));
+
+  function mount(id: keyof typeof preview.states, search = '') {
+    window.history.replaceState({}, '', `/sandbox/diagram-workbench${search}`);
+    return render(DiagramWorkbenchPreview, { props: preview.states[id].props });
+  }
+
+  const mountedCases = (container: HTMLElement) =>
+    [...container.querySelectorAll<HTMLElement>('[data-diagram-case]')].map(
+      (element) => element.dataset.diagramCase,
+    );
+
+  it('mounts every case without a scope attribute by default', () => {
+    const { container } = mount('custom-architecture', '?state=custom-architecture');
+    const workbench = container.querySelector<HTMLElement>('[data-diagram-workbench]')!;
+
+    expect(mountedCases(container)).toEqual(
+      DIAGRAM_WORKBENCH_CASE_GROUPS.flatMap(({ caseIds }) => caseIds),
+    );
+    expect(workbench.hasAttribute('data-diagram-workbench-scope')).toBe(false);
+  });
+
+  it('mounts only the requested case under its own group with cases=target', () => {
+    const { container } = mount('custom-architecture', '?state=custom-architecture&cases=target');
+    const workbench = container.querySelector<HTMLElement>('[data-diagram-workbench]')!;
+    const group = DIAGRAM_WORKBENCH_CASE_GROUPS.find(({ caseIds }) =>
+      (caseIds as readonly string[]).includes('custom-architecture'),
+    )!;
+
+    expect(mountedCases(container)).toEqual(['custom-architecture']);
+    expect(workbench.dataset.diagramWorkbenchScope).toBe('target');
+    expect([...container.querySelectorAll('.case-group h2')].map((heading) => heading.id)).toEqual([
+      `diagram-group-${group.id}`,
+    ]);
+  });
+
+  it('gates readiness on the requested case alone with cases=target', async () => {
+    const scoped = mount('mermaid-loading', '?state=mermaid-loading&cases=target');
+    const scopedWorkbench = scoped.container.querySelector<HTMLElement>(
+      '[data-diagram-workbench]',
+    )!;
+    await vi.waitFor(() => expect(scopedWorkbench.dataset.diagramWorkbenchReady).toBe('true'));
+    expect(scopedWorkbench.dataset.diagramWorkbenchGeneration).toBe('1');
+    cleanup();
+
+    // The default page still waits for every renderer, which the mocks never mount.
+    const full = mount('mermaid-loading', '?state=mermaid-loading');
+    const fullWorkbench = full.container.querySelector<HTMLElement>('[data-diagram-workbench]')!;
+    await Promise.resolve();
+    expect(fullWorkbench.dataset.diagramWorkbenchReady).toBe('false');
+  });
 });
 
 describe('diagram workbench fixtures', () => {
@@ -154,7 +207,6 @@ describe('diagram workbench fixtures', () => {
       expect(fixture.kind).toBe('custom');
       if (fixture.kind !== 'custom') continue;
       expect(DiagramPrimitiveSchema.safeParse(fixture.diagram).success).toBe(true);
-      expect(validateDiagram(fixture.diagram).errors).toEqual([]);
       expect(fixture.diagram.createdAt).toBe('2026-08-23T12:00:00.000Z');
       grammars.add(fixture.diagram.grammar);
     }

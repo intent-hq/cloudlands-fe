@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appClient } from '$lib/client';
 import { backendRequest } from '$lib/client/live/backend-transport';
 import { AcceptChangesClient } from '$features/accept-changes/accept-changes.client';
-import { stageFiles } from '$features/git/git-write-service';
 import { WorkspaceId } from '$shared/types/branded-ids';
 import { registerMockIpcHandler, resetMockIpcRouter } from '$shared/ipc-mock-router';
 import { createMockWorkspace } from '../../test/factories/workspace.factory';
@@ -23,6 +22,9 @@ import { setWorkspaceEntity } from './slices/workspace/workspace-slice';
 import { prepareContext } from './slices/background-agent-executor/utils/context-preparation';
 import { selectGitStatus } from './slices/git/git-selectors';
 import { selectHostRole } from './slices/principal/principal-selectors';
+
+const stageFiles = (workspaceId: string, paths: string[]) =>
+  appStore.dispatch(gitWriteRequested(workspaceId, crypto.randomUUID(), { kind: 'stage', paths }));
 
 // Mock only I/O. Production Store, complete startup registry, reducers,
 // compatibility facades and every participating saga execute unchanged.
@@ -78,7 +80,7 @@ function calls(method: string) {
 beforeEach(async () => {
   vi.clearAllMocks();
   resetMockIpcRouter();
-  for (const channel of ['agent:get-active-streams', 'workspace:list', 'auto-update:get-state']) {
+  for (const channel of ['workspace:list', 'auto-update:get-state']) {
     registerMockIpcHandler(channel, () => new Promise(() => {}));
   }
   handlers = new Map();
@@ -437,7 +439,7 @@ describe('Git workflow production composition and reload smoke', () => {
     const context = await prepareContext(workspace, 'commit');
     expect(calls('git.status')).toEqual([['git.status', { workspaceId: workspace.id }]]);
     expect(calls('git.diffs')).toEqual([
-      ['git.diffs', { workspaceId: workspace.id, path: 'a.ts', staged: true }],
+      ['git.diffs', { workspaceId: workspace.id, path: 'a.ts', staged: true, maxBytes: 480_000 }],
     ]);
     expect(calls('git.commits')).toEqual([
       ['git.commits', { workspaceId: workspace.id, limit: 5 }],

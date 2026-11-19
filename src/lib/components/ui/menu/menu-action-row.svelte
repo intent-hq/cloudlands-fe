@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
   import type { HTMLButtonAttributes } from 'svelte/elements';
   import { cn } from '$lib/utils.js';
-  import { menuItem } from './menu-recipes';
+  import { menuDescription, menuItem } from './menu-recipes';
 
   type Props = Omit<HTMLButtonAttributes, 'title' | 'children'> & {
     leading?: Snippet;
@@ -32,7 +32,7 @@
   data-selected={selected ? '' : undefined}
   class={cn(
     menuItem(),
-    'items-start whitespace-normal text-foreground hover:bg-hover active:bg-active focus-visible:bg-hover focus-visible:outline-solid focus-visible:-outline-offset-1 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
+    'items-start whitespace-normal font-medium text-foreground hover:bg-hover active:bg-active focus-visible:bg-hover focus-visible:outline-solid focus-visible:-outline-offset-1 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
     selected && 'bg-selected hover:bg-selected focus-visible:bg-selected',
     className,
   )}
@@ -45,7 +45,7 @@
   <span data-slot="action-row-content" class="flex min-w-0 flex-1 flex-col gap-0.5">
     <span data-slot="action-row-title" class="min-w-0 break-words">{@render title()}</span>
     {#if description}
-      <span data-slot="action-row-description" class="min-w-0 break-words text-muted-foreground">
+      <span data-slot="action-row-description" class="min-w-0 break-words {menuDescription}">
         {@render description()}
       </span>
     {/if}

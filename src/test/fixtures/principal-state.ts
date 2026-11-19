@@ -1,4 +1,4 @@
-import { getItems } from '@themislib/themis/utils/collections/collection-utils';
+import { createCollection, getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { store } from '$store/renderer/store';
 import { connectionsListReceived } from '$store/renderer/slices/connections/connections-slice';
 import { connectionStatusChanged } from '$store/renderer/slices/daemon-health/daemon-health-slice';
@@ -6,11 +6,13 @@ import { daemonEventsSubscribed } from '$store/renderer/slices/workspace-events/
 import type { StoreState } from '$store/renderer/types';
 import { initialState as userPreferences } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { repositoryCheckoutReducer } from '$store/renderer/slices/repository-checkout/repository-checkout-slice';
+import { initialState as workspaceInitialState } from '$store/renderer/slices/workspace/workspace-slice';
 import {
   principalContextChanged,
   principalReceived,
 } from '$store/renderer/slices/principal/principal-slice';
 import { createAdmittedLegacyPrincipal } from './admitted-legacy-principal';
+import type { DaemonMode } from '$shared/types/connections';
 
 /** An admitted legacy caller for consumer tests that previously assumed a saved window was authority. */
 export function withLegacyPrincipal(input: object, role: 'owner' | 'guest' = 'owner'): StoreState {
@@ -28,7 +30,16 @@ export function withLegacyPrincipal(input: object, role: 'owner' | 'guest' = 'ow
 }
 
 /** Admit a caller in component tests using the real store but no transport sagas. */
-export function admitLegacyPrincipal(role: 'owner' | 'guest' = 'owner'): void {
+export function admitLegacyPrincipal(
+  role: 'owner' | 'guest' = 'owner',
+  capabilities: {
+    workspaceLabels?: 1;
+    workspaceAutoArchiveOptOut?: 1;
+    gitlabCheckout?: boolean;
+    sessionImport?: 1;
+  } = {},
+  daemonMode?: DaemonMode,
+): void {
   const { connections: current } = store.state;
   store.dispatch(
     connectionsListReceived({
@@ -44,9 +55,21 @@ export function admitLegacyPrincipal(role: 'owner' | 'guest' = 'owner'): void {
   store.dispatch(
     principalReceived(
       { context: principal.context!, invalidation: 0, presentationVersion: 0 },
-      principal.snapshot!,
+      {
+        ...principal.snapshot!,
+        capabilities: { ...principal.snapshot!.capabilities, ...capabilities },
+        ...(daemonMode ? { daemonMode } : {}),
+      },
     ),
   );
+}
+
+/** The admitted backend reports `daemonMode` in its hello (e.g. an orchestrator). */
+export function withBackendDaemonMode(state: StoreState, daemonMode: DaemonMode): StoreState {
+  return {
+    ...state,
+    principal: { ...state.principal, snapshot: { ...state.principal.snapshot!, daemonMode } },
+  };
 }
 
 /** Current admitted host roles for consumer tests, without a linked external profile. */
@@ -76,4 +99,31 @@ export function withHostPrincipal(
       },
     },
   };
+}
+
+/**
+ * A settled window viewing workspace `wsId`: its owner on their own host, or
+ * a guest it was shared with (a `collaborator` row on a guest principal).
+ * The workspace list holds only `wsId`; any rows in `input` are replaced.
+ */
+export function withWorkspaceViewer(
+  input: object,
+  wsId: string,
+  viewer: 'owner' | 'guest',
+): StoreState {
+  const state = input as Partial<StoreState>;
+  return withLegacyPrincipal(
+    {
+      ...state,
+      workspace: {
+        ...workspaceInitialState,
+        ...state.workspace,
+        hasLoaded: true,
+        workspaces: createCollection('id', [
+          { id: wsId, myRole: viewer === 'owner' ? 'owner' : 'collaborator' },
+        ]),
+      },
+    },
+    viewer,
+  );
 }

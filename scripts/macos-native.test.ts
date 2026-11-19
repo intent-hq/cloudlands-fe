@@ -1,16 +1,23 @@
 // @vitest-environment node
 // @verify-changed-triggers: electron-builder.yml, scripts/build-speech-helper.cjs,
-//   scripts/build-keychain-helper.cjs, scripts/ensure-native-deps.cjs
+//   scripts/build-keychain-helper.cjs, scripts/ensure-native-deps.cjs,
+//   scripts/build-dock-recorder.cjs, scripts/build-dock-speech.cjs,
+//   scripts/build-dock-element-pick.cjs, scripts/build-dock-capture-selector.cjs,
+//   scripts/build-dock-media-export.cjs, scripts/build-dock-media-transcribe.cjs
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import native from './macos-native.cjs';
+import { createRequire } from 'node:module';
 import signSidecar from './sign-sidecar.js';
 import buildModernMacOSIcon from './build-macos-icon.js';
 
 const directories: string[] = [];
+const childProcess = createRequire(import.meta.url)(
+  'node:child_process',
+) as typeof import('node:child_process');
 function temporaryDirectory() {
   const root = mkdtempSync(join(tmpdir(), 'mac-native-'));
   directories.push(root);
@@ -36,6 +43,12 @@ const staged = [
   'resources/sidecar/intentd',
   'resources/speech-helper/intent-speech-helper',
   'resources/keychain-helper/intent-keychain-helper.app/Contents/MacOS/intent-keychain-helper',
+  'resources/dock-helper/intent-dock-capture-selector',
+  'resources/dock-helper/intent-dock-media-export',
+  'resources/dock-helper/intent-dock-media-transcribe',
+  'resources/dock-helper/intent-dock-recorder',
+  'resources/speech-helper/intent-dock-speech',
+  'resources/dock-helper/intent-dock-element-pick',
   'resources/tailcat/mac-ARCH/tailcat',
   'node_modules/node-pty/build/Release/pty.node',
   'node_modules/node-pty/build/Release/spawn-helper',
@@ -44,12 +57,87 @@ const packaged = [
   'Contents/Resources/intentd/intentd',
   'Contents/Resources/speech-helper/intent-speech-helper',
   'Contents/Resources/keychain-helper/intent-keychain-helper.app/Contents/MacOS/intent-keychain-helper',
+  'Contents/Resources/dock-helper/intent-dock-capture-selector',
+  'Contents/Resources/dock-helper/intent-dock-media-export',
+  'Contents/Resources/dock-helper/intent-dock-media-transcribe',
+  'Contents/Resources/dock-helper/intent-dock-recorder',
+  'Contents/Resources/speech-helper/intent-dock-speech',
+  'Contents/Resources/dock-helper/intent-dock-element-pick',
   'Contents/Resources/tailcat/tailcat',
   'Contents/Resources/app.asar.unpacked/node_modules/node-pty/build/Release/pty.node',
   'Contents/Resources/app.asar.unpacked/node_modules/node-pty/build/Release/spawn-helper',
 ];
 
 describe('Mac native binary validation', () => {
+  function isolatedFixture() {
+    const app = join(temporaryDirectory(), 'Intent GitLab Test.app');
+    for (const file of packaged.filter((file) => !file.includes('/keychain-helper/')))
+      put(app, file, binary('arm64'));
+    const plist = {
+      CFBundleIdentifier: 'app.cloudlands.intent.gitlab-test',
+      IntentIsolatedTestBuild: 'manual-123-1',
+      IntentIsolatedTestBackend: 'a'.repeat(40),
+      CFBundleURLTypes: [] as unknown[],
+    };
+    vi.spyOn(childProcess, 'execFileSync').mockImplementation((command, args) => {
+      expect(command).toBe('plutil');
+      expect(args).toEqual(['-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist')]);
+      return JSON.stringify(plist);
+    });
+    return { app, plist };
+  }
+
+  it('accepts isolated afterPack payload without the forbidden shared Keychain helper', async () => {
+    const { app } = isolatedFixture();
+    vi.spyOn(native, 'builderMacArch').mockReturnValue('arm64');
+    vi.stubEnv('CSC_IDENTITY_AUTO_DISCOVERY', 'false');
+    vi.stubEnv('CSC_NAME', '');
+    vi.stubEnv('CSC_LINK', '');
+    await expect(
+      signSidecar({
+        electronPlatformName: 'darwin',
+        arch: 3,
+        appOutDir: dirname(app),
+        packager: { appInfo: { productFilename: 'Intent GitLab Test' } },
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it.each(['CFBundleIdentifier', 'IntentIsolatedTestBuild', 'IntentIsolatedTestBackend'] as const)(
+    'rejects a renamed isolated package with invalid %s',
+    (key) => {
+      const { app, plist } = isolatedFixture();
+      plist[key] = 'invalid';
+      expect(() => native.validatePackagedMacBinaries(app, 'arm64')).toThrow(
+        /isolated package identity/i,
+      );
+    },
+  );
+
+  it('rejects shared protocol registration and any shared Keychain payload in an isolated app', () => {
+    const { app, plist } = isolatedFixture();
+    plist.CFBundleURLTypes = [{ CFBundleURLSchemes: ['intent'] }];
+    expect(() => native.validatePackagedMacBinaries(app, 'arm64')).toThrow(/protocol/i);
+    plist.CFBundleURLTypes = [];
+    mkdirSync(join(app, 'Contents/Resources/keychain-helper'));
+    expect(() => native.validatePackagedMacBinaries(app, 'arm64')).toThrow(/Keychain/);
+  });
+
+  it('still requires other isolated helpers and checks their architecture', () => {
+    const { app } = isolatedFixture();
+    const file = join(app, packaged[0]);
+    writeFileSync(file, binary('x64'));
+    expect(() => native.validatePackagedMacBinaries(app, 'arm64')).toThrow(/Wrong architecture/);
+    rmSync(file);
+    expect(() => native.validatePackagedMacBinaries(app, 'arm64')).toThrow(/ENOENT/);
+  });
+
+  it('still requires the shared Keychain helper for ordinary packages', () => {
+    const app = join(temporaryDirectory(), 'Intent.app');
+    for (const file of packaged.filter((file) => !file.includes('/keychain-helper/')))
+      put(app, file, binary('arm64'));
+    expect(() => native.validatePackagedMacBinaries(app, 'arm64')).toThrow(/ENOENT/);
+  });
   it.each([
     ['x64', 'darwin', 'x64'],
     ['arm64', 'darwin', 'x64'],
@@ -97,10 +185,16 @@ describe('Mac native binary validation', () => {
   });
 
   for (const arch of ['x64', 'arm64']) {
-    it(`accepts all six staged ${arch} executable types`, () => {
+    it(`accepts every staged ${arch} executable type`, () => {
       const root = temporaryDirectory();
       for (const file of staged) put(root, file.replace('ARCH', arch), binary(arch));
       expect(() => native.validateStagedMacBinaries(root, arch)).not.toThrow();
+      // An optional cursor addon must be checked before it enters the app bundle.
+      const cursor = 'resources/dock-helper/intent-dock-cursor.node';
+      put(root, cursor, binary(arch));
+      expect(() => native.validateStagedMacBinaries(root, arch)).not.toThrow();
+      put(root, cursor, binary(arch === 'x64' ? 'arm64' : 'x64'));
+      expect(() => native.validateStagedMacBinaries(root, arch)).toThrow(/Wrong architecture/);
     });
     it.each(staged)(`rejects a stale foreign binary in a ${arch} staging tree: %s`, (wrongFile) => {
       const root = temporaryDirectory();
@@ -114,6 +208,13 @@ describe('Mac native binary validation', () => {
         put(root, file.replace('ARCH', arch), binary(arch));
       }
       expect(() => native.validateStagedMacBinaries(root, arch)).toThrow(/ENOENT/);
+    });
+    it.each(packaged)(`requires every packaged ${arch} executable: %s`, (missingFile) => {
+      const root = temporaryDirectory();
+      for (const file of packaged.filter((file) => file !== missingFile)) {
+        put(root, file, binary(arch));
+      }
+      expect(() => native.validatePackagedMacBinaries(root, arch)).toThrow(/ENOENT/);
     });
     it(`checks the assembled ${arch} app, including Electron and transitive helpers`, () => {
       const root = temporaryDirectory();

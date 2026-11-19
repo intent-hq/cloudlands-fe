@@ -8,6 +8,7 @@ test('a live foreign-note event cannot appear in the current note sidebar', asyn
   await mount(Host);
   const note = page.getByTestId('first-note');
   await expect(note.locator('[role="button"][data-comment-id="isolation-a-spec"]')).toBeVisible();
+  // eslint-disable-next-line intent/no-unpaused-clock-in-ct -- drains a debounce before checking absence; extra elapsed time only makes that stricter
   await page.clock.install();
   await page.getByRole('button', { name: 'Foreign event', exact: true }).click();
   await expect(page.getByTestId('cached-comments')).toContainText('isolation-b-task');
@@ -25,11 +26,13 @@ test('a live foreign-note event cannot appear in the current note sidebar', asyn
     workspaceId: 'isolation-b',
     noteId: 'task',
     includeComments: true,
+    limit: 500,
   });
   expect(requests).toContainEqual({
     workspaceId: 'isolation-b',
     noteId: 'spec',
     includeComments: true,
+    limit: 500,
   });
 });
 
@@ -83,6 +86,11 @@ test('refresh rehydrates the owner after its live update and a foreign event', a
   await expect(note.locator('[role="button"][data-comment-id="isolation-a-spec"]')).toBeVisible();
   await expect(note.locator('[role="button"][data-comment-id="isolation-b-task"]')).toHaveCount(0);
   expect(JSON.parse(await page.getByTestId('requests').innerText())).toEqual([
-    { workspaceId: 'isolation-a', noteId: 'spec', includeComments: true },
+    {
+      workspaceId: 'isolation-a',
+      noteId: 'spec',
+      includeComments: true,
+      limit: 500,
+    },
   ]);
 });

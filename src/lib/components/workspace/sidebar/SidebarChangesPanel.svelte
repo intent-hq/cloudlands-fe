@@ -4,6 +4,7 @@
     gitRootsConsumerUnmounted,
   } from '$store/renderer/slices/git-roots/git-roots-slice';
   import { setPendingAutoAction } from '$store/renderer/slices/changes/changes-slice';
+  import { isTextEntryTarget } from '$lib/utils/text-entry';
   import { Button } from '$lib/components/ui/button';
   /**
    * SidebarChangesPanel - Timeline-based changes panel
@@ -64,7 +65,6 @@
     constructPrUrl as constructPrUrlUtil,
     computeTotalStats,
     mapWorkspacePRs,
-    orderPRSectionsForSelection,
     sectionPRs,
   } from './sidebar-changes-utils';
   import { selectReviewMonitors } from '$store/renderer/slices/pr-monitor/pr-monitor-selectors';
@@ -225,16 +225,9 @@
   const trunkBranch = $derived($workspace?.baseRef || 'main');
   const hasPushedCommits = $derived(pushedCommits.length > 0);
 
-  // Multi git root browsing (monorepo#2053): while GitRootBrowser has a
-  // secondary root selected this panel hides its primary-root body and the
-  // PR sections reorder to follow the selection.
+  // Repository selection changes the file browser, not the workspace PR list.
   let selectedSecondaryRoot = $state<WorkspaceGitRootEntry | null>(null);
   const isBrowsingSecondaryRoot = $derived(selectedSecondaryRoot !== null);
-  // Visual PR section ordering only — with the primary selected these are
-  // the same sections as recency-sorted copies (newest-updated first).
-  const orderedPRSections = $derived(
-    orderPRSectionsForSelection(sectionedPRs, workspaceRepo, selectedSecondaryRoot),
-  );
 
   // Truncation state - when there are more changes than we can display
   // Only show truncation warning if there are actual working changes being truncated
@@ -446,8 +439,6 @@
       (aheadOfTrunk !== null && aheadOfTrunk > 0 && !isContentMergedToTrunk),
   );
 
-  // Props shared by both PRSection instances (primary timeline + the
-  // list-only secondary-root view, monorepo#2053).
   const prSectionSharedProps = $derived({
     workspaceId,
     activeFilePath,
@@ -524,12 +515,22 @@
   // Reference to the changes panel container for focus management
   let changesPanelContainer: HTMLDivElement | undefined = $state(undefined);
 
-  // Get all files as a flat list for keyboard navigation
-  // Order: unstaged files first, then staged files
-  const allFilesFlat = $derived([
-    ...unstagedChanges.map((c) => ({ path: c.relativePath, staged: false })),
-    ...stagedChanges.map((c) => ({ path: c.relativePath, staged: true })),
-  ]);
+  // File rows FileChangesSection actually renders, in on-screen order
+  // (unstaged first). It caps each section at SIDEBAR_CHANGES_DISPLAY_LIMIT
+  // rows, so keyboard navigation and select-all only reach rendered rows.
+  let allFilesFlat = $state<Array<{ path: string; staged: boolean }>>([]);
+
+  function isRenderedFile(file: { path: string; staged: boolean } | null): boolean {
+    return !!file && allFilesFlat.some((f) => f.path === file.path && f.staged === file.staged);
+  }
+
+  // A refresh or group expansion can push the focused file past the cap; drop
+  // focus (and the shift-range anchor) so keys never act on a row that is gone.
+  function handleVisibleFilesChange(files: Array<{ path: string; staged: boolean }>) {
+    allFilesFlat = files;
+    if (focusedFile && !isRenderedFile(focusedFile)) focusedFile = null;
+    if (lastClickedFile && !isRenderedFile(lastClickedFile)) lastClickedFile = null;
+  }
 
   // Get the index of the focused file in the flat list
   const focusedIndex = $derived(() => {
@@ -561,9 +562,13 @@
   function handleChangesKeydown(e: KeyboardEvent) {
     // Secondary-root controls own their keyboard actions; the primary list is hidden.
     if (isBrowsingSecondaryRoot) return;
-    // Don't handle if we're in an input or textarea
+    // Text entry (inputs, contenteditable, code editors) owns its own keys.
+    if (isTextEntryTarget(e.target)) return;
     const target = e.target as HTMLElement;
-    if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
+    if (
+      target.closest('button, [role="button"], [role="combobox"], [role="switch"]') &&
+      !target.closest('[data-file-key]')
+    ) {
       return;
     }
     // Summary controls own their native button and picker keyboard interactions.
@@ -639,7 +644,7 @@
       case ' ': {
         // Open the focused file
         e.preventDefault();
-        if (focusedFile) {
+        if (focusedFile && isRenderedFile(focusedFile)) {
           const change = focusedFile.staged
             ? stagedChanges.find((c) => c.relativePath === focusedFile!.path)
             : unstagedChanges.find((c) => c.relativePath === focusedFile!.path);
@@ -719,12 +724,11 @@
 
   // Select all files in a section (staged or unstaged)
   function selectAllInSection(staged: boolean) {
-    const changes = staged ? stagedChanges : unstagedChanges;
     const newSelection = new Set(selectedFiles);
 
-    for (const change of changes) {
-      const key = `${staged ? 'staged' : 'unstaged'}:${change.relativePath}`;
-      newSelection.add(key);
+    for (const file of allFilesFlat) {
+      if (file.staged !== staged) continue;
+      newSelection.add(`${staged ? 'staged' : 'unstaged'}:${file.path}`);
     }
 
     selectedFiles = newSelection;
@@ -837,6 +841,47 @@
   });
 </script>
 
+{#snippet changesSummary()}
+  <div class="relative flex min-w-0 items-center h-8" data-changes-summary-count>
+    {#if !onRefreshActionChange}
+      {@render refreshAction()}
+    {/if}
+
+    <!-- View All Changes Button -->
+    {#if hasAnyChanges}
+      {@const isActive = isAllChangesViewActive}
+      <Button
+        variant="ghost"
+        onclick={handleOpenAllChanges}
+        size="compact"
+        wrapContent={false}
+        class="flex h-8 flex-1 justify-start items-center gap-2 px-2 py-0 type-caption font-normal text-muted-foreground rounded-md transition-colors group cursor-pointer min-w-0 {isActive
+          ? 'bg-muted text-foreground'
+          : 'hover:bg-muted'}
+                "
+      >
+        <div class="flex items-center gap-1.5 flex-1 min-w-0">
+          <span class="type-caption truncate min-w-0 text-left flex-1">
+            {totalFilesChanged === 1
+              ? m.shared_fileChangesList_fileCount_one({ count: formatInteger(totalFilesChanged) })
+              : m.shared_fileChangesList_fileCount_many({
+                  count: formatInteger(totalFilesChanged),
+                })}
+          </span>
+        </div>
+      </Button>
+    {:else}
+      <div
+        class="flex h-8 flex-1 items-center gap-2 px-2 type-caption font-normal text-muted-foreground min-w-0"
+      >
+        <span class="type-caption truncate min-w-0 text-left flex-1"
+          >{m.shared_lineChangeStats_noChanges_label()}</span
+        >
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
 {#snippet refreshAction()}
   {#if isBrowsingSecondaryRoot}
     {@render secondaryRefreshAction?.()}
@@ -849,24 +894,21 @@
   <div class="flex-1 flex flex-col min-h-0">
     {#if !hasLoadedForWorkspace}
       <!-- Loading skeleton with timeline (shown during initial load or workspace switch) -->
-      <div class="flex-1 overflow-y-auto pb-20 pt-3">
+      <div class="flex-1 overflow-y-auto py-2 opacity-60">
         <div class="relative">
-          <div class="absolute left-0 top-2 bottom-2 w-px bg-border"></div>
           {#each [0, 1, 2, 3] as i (i)}
-            <div class="relative pl-4 mb-4">
-              <div class="absolute -left-1 top-1 w-2 h-2 rounded-full bg-muted"></div>
+            <div class="relative px-2 mb-2">
               <Skeleton class="h-3 w-16 mb-2" />
               <!-- i18n-ignore (scanner false positive on the < comparison) -->
               {#if i < 2}
-                <Skeleton class="h-5 w-full rounded mb-1" />
-                <Skeleton class="h-5 w-3/4 rounded" />
+                <Skeleton class="h-8 w-full rounded mb-1" />
+                <Skeleton class="h-8 w-3/4 rounded" />
               {/if}
             </div>
           {/each}
         </div>
       </div>
     {:else}
-      <!-- Timeline layout - always show all sections -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div
         bind:this={changesPanelContainer}
@@ -884,24 +926,6 @@
             ? (action) => (secondaryRefreshAction = action)
             : undefined}
         />
-        {#if isBrowsingSecondaryRoot}
-          <!-- PR sections follow the dropdown while browsing a secondary root:
-               the selected root's PRs on top, the workspace's own PRs under
-               "Other PRs". Read-only list — merge gating and post-merge stay
-               keyed to sectionedPRs.own in the primary view (monorepo#2053). -->
-          <div class="relative flex flex-col pb-2 w-full mt-2">
-            <PRSection
-              {...prSectionSharedProps}
-              hasPRs={orderedPRSections.selected.length > 0}
-              pullRequests={orderedPRSections.selected}
-              otherRootPRs={orderedPRSections.others}
-              otherTrackedPRs={orderedPRSections.otherTracked}
-              mergeDrawerOpen={false}
-              onMergeDrawerToggle={() => {}}
-              listOnly
-            />
-          </div>
-        {/if}
 
         {#if !isBrowsingSecondaryRoot}
           <BranchDisplay
@@ -913,53 +937,10 @@
             isOwner={canUpdateWorkspace}
           />
 
-          <div class="relative flex items-center mb-2 h-7" data-changes-summary-count>
-            {#if !onRefreshActionChange}
-              {@render refreshAction()}
-            {/if}
-
-            <!-- View All Changes Button -->
-            {#if hasAnyChanges}
-              {@const isActive = isAllChangesViewActive}
-              <Button
-                variant="ghost"
-                onclick={handleOpenAllChanges}
-                size="compact"
-                wrapContent={false}
-                class="flex flex-1 justify-start items-center gap-2 px-0 py-0 text-subtle rounded-sm transition-colors group cursor-pointer min-w-0 {isActive
-                  ? 'bg-background text-foreground border-transparent'
-                  : 'border-transparent'}
-                "
-              >
-                <div class="flex items-center gap-1.5 flex-1 min-w-0">
-                  <!-- <Fa icon={faFolderOpen} class="opacity-30" size="xs" /> -->
-                  <span class="text-ui truncate min-w-0 text-left flex-1">
-                    {totalFilesChanged === 1
-                      ? m.workspace_sidebarChanges_filesChangedInSpace_one()
-                      : m.workspace_sidebarChanges_filesChangedInSpace_many({
-                          count: formatInteger(totalFilesChanged),
-                        })}
-                  </span>
-                  <!-- <LineChangesBadge additions={totalAdditions} deletions={totalDeletions} size="xs" /> -->
-                </div>
-              </Button>
-            {:else}
-              <div
-                class="flex flex-1 items-center gap-2 px-0 py-0 h-7 text-subtle rounded-sm transition-colors group cursor-pointer min-w-0"
-              >
-                <span class="text-ui truncate min-w-0 text-left flex-1"
-                  >{m.workspace_sidebarChanges_noChangesYet_label()}</span
-                >
-              </div>
-            {/if}
-          </div>
-
           <!-- Truncation warning banner -->
           {#if changesTruncated}
-            <div
-              class="mb-2 px-3 py-2 bg-warning/10 border border-warning/30 rounded-md text-xs text-warning-ink"
-            >
-              <span class="font-medium"
+            <div class="mb-2 px-2 py-2 type-caption text-warning-ink">
+              <span class="font-normal"
                 >{m.workspace_sidebarChanges_showingChanges_label({
                   shown: formatInteger(unstagedChanges.length + stagedChanges.length),
                   total: formatInteger(totalChangesCount),
@@ -978,11 +959,9 @@
           {/if}
 
           <div class="relative flex-1 flex flex-col pb-2 w-full">
-            <!-- Vertical timeline line -->
-            <div class="absolute left-[5.5px] top-2 bottom-0 w-px bg-border dark:bg-border"></div>
-
             <FileChangesSection
               {workspaceId}
+              summary={changesSummary}
               {activeFilePath}
               {activeFileStaged}
               {focusedFile}
@@ -992,6 +971,7 @@
               {openPanelTabs}
               {activePanelTab}
               {isOwner}
+              onVisibleFilesChange={handleVisibleFilesChange}
               onFileClicked={(path, staged) => {
                 focusedFile = { path, staged };
                 if (selectedFiles.size > 0) {
@@ -1002,7 +982,7 @@
             />
 
             <!-- Commit runs through accept-changes.execute (owner-only) -->
-            {#if isOwner}
+            {#if isOwner && (hasStaged || commitDrawerOpen || isCommitting)}
               <CommitDrawer
                 {workspaceId}
                 bind:commitMessage={
@@ -1022,14 +1002,16 @@
             {/if}
 
             <!-- COMMITS SECTION -->
-            <CommitsTimeline
-              {workspaceId}
-              {activeFilePath}
-              {activeFileStaged}
-              pullRequestCount={pullRequests.length}
-              {isOwner}
-              canUpdateBaseCommit={canUpdateWorkspace}
-            />
+            <div class="mt-3">
+              <CommitsTimeline
+                {workspaceId}
+                {activeFilePath}
+                {activeFileStaged}
+                pullRequestCount={pullRequests.length}
+                {isOwner}
+                canUpdateBaseCommit={canUpdateWorkspace}
+              />
+            </div>
 
             {#snippet mergePanelContent()}
               <MergePanel
@@ -1053,9 +1035,8 @@
             <PRSection
               {...prSectionSharedProps}
               {hasPRs}
-              pullRequests={orderedPRSections.selected}
-              otherRootPRs={orderedPRSections.others}
-              otherTrackedPRs={orderedPRSections.otherTracked}
+              {pullRequests}
+              showPullRequests={false}
               {mergeDrawerOpen}
               onMergeDrawerToggle={(open) => {
                 appStore.dispatch(setMergeDrawerOpen(workspaceId, open));

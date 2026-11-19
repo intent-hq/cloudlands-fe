@@ -24,15 +24,37 @@ describe('Home workspace status updates', () => {
       });
       expect(view.getByRole('img', { name: /Needs you/i })).toBeTruthy();
       await view.rerender({ workspace: { displayStatus, activity: 'agent_running' } });
-      expect(
-        view.getByRole('img', {
-          name: displayStatus === 'pr_ready' ? /PR Mergeable/i : /Running/i,
-        }),
-      ).toBeTruthy();
+      expect(view.getByRole('img', { name: /Running/i })).toBeTruthy();
       await view.rerender({ workspace: { displayStatus } });
       expect(view.getByRole('img', { name: /PR /i })).toBeTruthy();
     },
   );
+});
+
+describe('Home script-running indicator', () => {
+  it('labels a script-only workspace Running and explains the script', async () => {
+    const view = render(HomeWorkspaceStatus, { workspace: { displayStatus: 'idle' } });
+    expect(view.getByRole('img', { name: /Idle/i })).toBeTruthy();
+    await view.rerender({ workspace: { displayStatus: 'idle', scriptsRunning: true } });
+    expect(view.getByRole('img', { name: /^Running\. A command script/i })).toBeTruthy();
+    await view.rerender({ workspace: { displayStatus: 'idle', scriptsRunning: false } });
+    expect(view.getByRole('img', { name: /Idle/i })).toBeTruthy();
+  });
+});
+
+describe('Home background-task indicator', () => {
+  it('labels a background-task-only workspace Running and explains the task', async () => {
+    const view = render(HomeWorkspaceStatus, { workspace: { displayStatus: 'complete' } });
+    expect(view.queryByRole('img', { name: /^Running/i })).toBeNull();
+    await view.rerender({
+      workspace: { displayStatus: 'complete', backgroundTasksRunning: true },
+    });
+    expect(view.getByRole('img', { name: /^Running\. An agent's background task/i })).toBeTruthy();
+    await view.rerender({
+      workspace: { displayStatus: 'complete', backgroundTasksRunning: false },
+    });
+    expect(view.queryByRole('img', { name: /^Running/i })).toBeNull();
+  });
 });
 
 describe('Home waiting indicator', () => {

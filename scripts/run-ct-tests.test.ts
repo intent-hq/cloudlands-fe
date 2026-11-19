@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
+  CT_BUILD_HEAP_MB,
   CT_HTML_REPORT_ENV,
   OPEN_REPORT_FLAG,
   PRINT_OS_DEPS_FLAG,
@@ -21,7 +22,12 @@ import {
   runPlaywright,
   usage,
 } from './run-ct-tests.mjs';
-import { HELD_LOCK_ENV, acquireVerificationLock, lockOwner } from './verification-lock.mjs';
+import {
+  HELD_LOCK_ENV,
+  acquireVerificationLock,
+  lockOwner,
+  worktreeCtPort,
+} from './verification-lock.mjs';
 import { createCtGateFixture } from './test-fixtures/ct-gate.mjs';
 
 const baseEnv = { PATH: '/usr/bin' };
@@ -205,9 +211,9 @@ describe('buildChildEnv', () => {
     expect(env.PLAYWRIGHT_HTML_OPEN).toBe('on-failure');
   });
 
-  it('defaults NODE_OPTIONS to the 8 GB heap cap when unset', () => {
+  it("defaults NODE_OPTIONS to the heap cap of CI's CT bundle build when unset", () => {
     const { env } = buildChildEnv({ env: baseEnv, isTTY: false, root: '/repo' });
-    expect(env.NODE_OPTIONS).toBe('--max-old-space-size=8192');
+    expect(env.NODE_OPTIONS).toBe(`--max-old-space-size=${CT_BUILD_HEAP_MB}`);
   });
 
   it('appends the heap cap to a pre-set NODE_OPTIONS that has no heap flag', () => {
@@ -217,7 +223,7 @@ describe('buildChildEnv', () => {
       isTTY: false,
       root: '/repo',
     });
-    expect(env.NODE_OPTIONS).toBe(`${preset} --max-old-space-size=8192`);
+    expect(env.NODE_OPTIONS).toBe(`${preset} --max-old-space-size=${CT_BUILD_HEAP_MB}`);
   });
 
   it.each([
@@ -261,7 +267,7 @@ describe('buildChildEnv', () => {
     });
     const hint = heapExhaustionHint({ code: 134, signal: null, env });
     expect(hint).toContain('--max-old-space-size-percentage=25 (NODE_OPTIONS)');
-    expect(hint).not.toContain('8192');
+    expect(hint).not.toContain(String(CT_BUILD_HEAP_MB));
   });
 });
 
@@ -426,7 +432,7 @@ describe('heapExhaustionHint', () => {
       ...abort,
       env: { ...baseEnv, NODE_OPTIONS: '--require /x/dd-trace/init' },
     });
-    expect(hint).toContain('--max-old-space-size=8192');
+    expect(hint).toContain(`--max-old-space-size=${CT_BUILD_HEAP_MB}`);
     expect(hint).not.toContain('dd-trace');
   });
 
@@ -436,7 +442,7 @@ describe('heapExhaustionHint', () => {
       env: { ...baseEnv, NODE_OPTIONS: '--require /x/dd-trace/init --max-old-space-size=2048' },
     });
     expect(hint).toContain('--max-old-space-size=2048');
-    expect(hint).not.toContain('8192');
+    expect(hint).not.toContain(String(CT_BUILD_HEAP_MB));
     expect(hint).not.toContain('dd-trace');
     expect(hint).not.toContain('--require');
   });
@@ -447,7 +453,7 @@ describe('heapExhaustionHint', () => {
   ])('recognises the %s spelling', (_label, preset, token) => {
     const hint = heapExhaustionHint({ ...abort, env: { ...baseEnv, NODE_OPTIONS: preset } });
     expect(hint).toContain(token);
-    expect(hint).not.toContain('8192');
+    expect(hint).not.toContain(String(CT_BUILD_HEAP_MB));
   });
 
   it('names a CT_NODE_ARGS heap flag, which overrides NODE_OPTIONS', () => {
@@ -490,12 +496,11 @@ describe('heapExhaustionHint', () => {
       ...abort,
       env: {
         ...baseEnv,
-        NODE_OPTIONS:
-          '--require /x/dd-trace/init --max-old-space-size-percentage=25 --max-old-space-size=8192',
+        NODE_OPTIONS: `--require /x/dd-trace/init --max-old-space-size-percentage=25 --max-old-space-size=${CT_BUILD_HEAP_MB}`,
       },
     });
     expect(hint).toContain('--max-old-space-size-percentage=25 (NODE_OPTIONS)');
-    expect(hint).not.toContain('8192');
+    expect(hint).not.toContain(String(CT_BUILD_HEAP_MB));
     expect(hint).not.toContain('dd-trace');
   });
 
@@ -538,7 +543,7 @@ describe('heapExhaustionHint', () => {
     const hint = heapExhaustionHint({ ...abort, env: { ...baseEnv, ...vars } });
     expect(hint).toContain(`--max-old-space-size-percentage 25 (${source})`);
     expect(hint).toContain(`${source}=--max-old-space-size-percentage=50 pnpm run test:ct`);
-    expect(hint).not.toContain('8192');
+    expect(hint).not.toContain(String(CT_BUILD_HEAP_MB));
     expect(hint).not.toContain('--no-opt');
     expect(hint).not.toContain('dd-trace');
   });
@@ -575,6 +580,7 @@ describe('heapExhaustionHint', () => {
     expect(usage()).toContain(OPEN_REPORT_FLAG);
     expect(usage()).toContain(PRINT_OS_DEPS_FLAG);
     expect(usage()).toContain('CT_PORT');
+    expect(usage()).toContain(`--max-old-space-size=${CT_BUILD_HEAP_MB}`);
   });
 });
 
@@ -698,6 +704,15 @@ describe('acquireCtPortLock', () => {
     ]);
     a();
     b();
+  });
+
+  it('takes the per-worktree lock when CT_PORT is unset, not the shared ct-3100', async () => {
+    const options = { acquireLock, lockPath, log() {} };
+    const key = `ct-${worktreeCtPort()}`;
+    const release = await acquireCtPortLock({ ...options, env: {}, cwd: '/worktree/a' });
+    expect(existsSync(path.join(lockRoot, key))).toBe(true);
+    expect(existsSync(path.join(lockRoot, 'ct-3100'))).toBe(false);
+    release();
   });
 
   it('skips acquisition when the parent verify:changed already holds this port', async () => {

@@ -5,16 +5,19 @@ import {
   selectActiveBackendId,
 } from '../../../utils/backend-storage-namespace';
 import { getLocalStorageJSON, setLocalStorageJSON } from '../../../utils/safe-local-storage-saga';
+import { sidebarSectionNavigationSaga } from './sidebar-section-navigation-saga';
 import { connectionsListReceived } from '../../connections/connections-slice';
 import { workspaceMounted } from '../../workspace-lifecycle/workspace-lifecycle-slice';
 import {
   selectChiefActiveAgentId,
   selectMultiSelectSidebarSelectedTabIds,
-  selectPinnedWorkspaceIds,
+  selectLocalPinnedWorkspaceIds,
   selectWorkspaceCollapsedNoteIds,
+  selectWorkspaceExpandedNoteIds,
   selectWorkspaceNoteOrder,
 } from '../sidebar-nav-selectors';
 import {
+  cancelSidebarSectionNavigation,
   CHIEF_ACTIVE_AGENT_ID_KEY,
   hydrateSidebarNav,
   hydrateWorkspaceSidebarUi,
@@ -23,12 +26,26 @@ import {
   PINNED_WORKSPACES_KEY,
   setChiefActiveAgentId,
   setMultiSelectSidebarSelectedTabs,
+  setWorkspaceAutoArchiveDisabled,
+  setWorkspaceLabel,
   setWorkspaceNoteOrder,
   togglePinWorkspace,
   toggleWorkspaceCollapsedNote,
+  setWorkspaceNoteExpanded,
+  WORKSPACE_EXPANDED_NOTES_PREFIX,
   WORKSPACE_COLLAPSED_NOTES_PREFIX,
   WORKSPACE_NOTE_ORDER_PREFIX,
 } from '../sidebar-nav-slice';
+import {
+  setWorkspaceLabelWorker,
+  togglePinWithLabel,
+  watchAuthoritativeWorkspaceLabels,
+  watchPinLabelMigration,
+} from './workspace-label-saga';
+import {
+  setWorkspaceAutoArchiveDisabledWorker,
+  watchAuthoritativeAutoArchiveDisabled,
+} from './workspace-auto-archive-saga';
 
 function pinnedWorkspacesKey(backendId: string): string {
   return namespaceBackendKey(PINNED_WORKSPACES_KEY, backendId);
@@ -57,6 +74,10 @@ function noteOrderKey(backendId: string, workspaceId: string): string {
 
 function collapsedNotesKey(backendId: string, workspaceId: string): string {
   return namespaceBackendKey(`${WORKSPACE_COLLAPSED_NOTES_PREFIX}${workspaceId}`, backendId);
+}
+
+function expandedNotesKey(backendId: string, workspaceId: string): string {
+  return namespaceBackendKey(`${WORKSPACE_EXPANDED_NOTES_PREFIX}${workspaceId}`, backendId);
 }
 
 function stringArray(value: unknown): string[] | undefined {
@@ -98,11 +119,22 @@ function* persistPinnedWorkspaces(): SagaGenerator<void> {
     yield* call(
       setLocalStorageJSON,
       pinnedWorkspacesKey(yield* selectActiveBackendId()),
-      yield* selectPinnedWorkspaceIds.effect(),
+      yield* selectLocalPinnedWorkspaceIds.effect(),
     );
   } catch {
     // Storage failures are non-fatal and must not terminate the watcher.
   }
+}
+
+function* handleTogglePinWorkspace(
+  action: ReturnType<typeof togglePinWorkspace>,
+): SagaGenerator<void> {
+  try {
+    yield* call(togglePinWithLabel, action);
+  } catch {
+    // A label write failure is surfaced by its own worker; keep persisting local pins.
+  }
+  yield* call(persistPinnedWorkspaces);
 }
 
 function* persistChiefActiveAgentId(): SagaGenerator<void> {
@@ -124,8 +156,12 @@ function* hydrateWorkspaceSidebarUiState(
   if (!workspaceId) return;
   try {
     const backendId = yield* selectActiveBackendId();
-    const data: { selectedTabIds?: string[]; noteOrder?: string[]; collapsedNoteIds?: string[] } =
-      {};
+    const data: {
+      selectedTabIds?: string[];
+      noteOrder?: string[];
+      collapsedNoteIds?: string[];
+      expandedNoteIds?: string[];
+    } = {};
     const selectedTabIds = stringArray(
       yield* call(getLocalStorageJSON<unknown>, selectedTabsKey(backendId, workspaceId)),
     );
@@ -138,16 +174,21 @@ function* hydrateWorkspaceSidebarUiState(
       yield* call(getLocalStorageJSON<unknown>, collapsedNotesKey(backendId, workspaceId)),
     );
     if (collapsedNoteIds !== undefined) data.collapsedNoteIds = collapsedNoteIds;
+    const expandedNoteIds = stringArray(
+      yield* call(getLocalStorageJSON<unknown>, expandedNotesKey(backendId, workspaceId)),
+    );
+    if (expandedNoteIds !== undefined) data.expandedNoteIds = expandedNoteIds;
     if (Object.keys(data).length > 0) yield* put(hydrateWorkspaceSidebarUi(workspaceId, data));
   } catch {
     // Hydration is best-effort; malformed or unavailable storage is ignored.
   }
 }
 
-function* persistWorkspaceSelectedTabs(
+function* handleWorkspaceSelectedTabs(
   action: ReturnType<typeof setMultiSelectSidebarSelectedTabs>,
 ): SagaGenerator<void> {
   const [workspaceId] = action.payload;
+  yield* put(cancelSidebarSectionNavigation(workspaceId));
   try {
     yield* call(
       setLocalStorageJSON,
@@ -175,7 +216,8 @@ function* persistWorkspaceNoteOrder(
 }
 
 function* persistWorkspaceCollapsedNotes(
-  action: ReturnType<typeof toggleWorkspaceCollapsedNote>,
+  action:
+    ReturnType<typeof toggleWorkspaceCollapsedNote> | ReturnType<typeof setWorkspaceNoteExpanded>,
 ): SagaGenerator<void> {
   const [workspaceId] = action.payload;
   try {
@@ -183,6 +225,11 @@ function* persistWorkspaceCollapsedNotes(
       setLocalStorageJSON,
       collapsedNotesKey(yield* selectActiveBackendId(), workspaceId),
       yield* selectWorkspaceCollapsedNoteIds.effect(workspaceId),
+    );
+    yield* call(
+      setLocalStorageJSON,
+      expandedNotesKey(yield* selectActiveBackendId(), workspaceId),
+      yield* selectWorkspaceExpandedNoteIds.effect(workspaceId),
     );
   } catch {
     // Storage failures are non-fatal and must not terminate the watcher.
@@ -227,12 +274,21 @@ function* watchBackendSwitch(): SagaGenerator<void> {
 }
 
 export function* sidebarNavSaga(): SagaGenerator<void> {
+  yield* fork(sidebarSectionNavigationSaga);
   yield* call(hydrateSidebarNavState);
   yield* fork(watchBackendSwitch);
-  yield* takeEvery(togglePinWorkspace, persistPinnedWorkspaces);
+  yield* fork(watchPinLabelMigration);
+  yield* fork(watchAuthoritativeWorkspaceLabels);
+  yield* fork(watchAuthoritativeAutoArchiveDisabled);
+  yield* takeEvery(togglePinWorkspace, handleTogglePinWorkspace);
+  yield* takeEvery(setWorkspaceLabel, setWorkspaceLabelWorker);
+  yield* takeEvery(setWorkspaceAutoArchiveDisabled, setWorkspaceAutoArchiveDisabledWorker);
   yield* takeEvery(setChiefActiveAgentId, persistChiefActiveAgentId);
   yield* takeEvery(workspaceMounted, hydrateWorkspaceSidebarUiState);
-  yield* takeEvery(setMultiSelectSidebarSelectedTabs, persistWorkspaceSelectedTabs);
+  yield* takeEvery(setMultiSelectSidebarSelectedTabs, handleWorkspaceSelectedTabs);
   yield* takeEvery(setWorkspaceNoteOrder, persistWorkspaceNoteOrder);
-  yield* takeEvery(toggleWorkspaceCollapsedNote, persistWorkspaceCollapsedNotes);
+  yield* takeEvery(
+    [toggleWorkspaceCollapsedNote, setWorkspaceNoteExpanded],
+    persistWorkspaceCollapsedNotes,
+  );
 }

@@ -3,12 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeTab } from '$store/renderer/slices/panel-layout/panel-layout-slice';
 import { openTerminalOverlay } from '$store/renderer/slices/terminals/terminals-slice';
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
-  selectWorkspaceActionContext: { select: () => 'admitted' },
-}));
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async () => {
+  const { store } = await import('$store/renderer/store');
+  return {
+    selectWorkspaceActionContext: store.createSelector(() => mockState.authority),
+    selectWorkspaceParticipationContext: store.createSelector(() => mockState.authority),
+    selectWorkspaceSavedScriptContext: store.createSelector(() => mockState.authority),
+    selectCanManageWorkspace: store.createSelector(() => mockState.authority !== null),
+  };
+});
 
 const dispatch = vi.hoisted(() => vi.fn());
-const mockState = vi.hoisted(() => ({ scripts: { byWorkspaceId: {} as Record<string, any> } }));
+const mockState = vi.hoisted(() => ({
+  authority: 'admitted' as string | null,
+  scripts: { byWorkspaceId: {} as Record<string, any> },
+}));
 vi.mock('$lib/components/patterns/confirm', () => ({ confirm: vi.fn().mockResolvedValue(true) }));
 vi.mock('$lib/components/patterns/notify', () => ({ notify: { error: vi.fn() } }));
 
@@ -16,7 +25,7 @@ vi.mock('$lib/components/terminal/Terminal.svelte', async () => ({
   default: (await import('./mocks/MockTerminal.svelte')).default,
 }));
 vi.mock('$lib/components/terminal/ScriptOutputViewer.svelte', async () => ({
-  default: (await import('./mocks/MockTerminal.svelte')).default,
+  default: (await import('./mocks/MockScriptOutputViewer.svelte')).default,
 }));
 vi.mock('$store/renderer/store', async () => {
   const { createAppStoreMockModule } =
@@ -24,14 +33,19 @@ vi.mock('$store/renderer/store', async () => {
   return createAppStoreMockModule({ dispatch, state: mockState });
 });
 
-import { scriptsClient } from '$features/scripts/scripts.client';
+import { scriptsClient } from '$features/scripts/scripts.test-helpers';
 import {
   scriptOperationSucceeded,
   scriptsReducer,
 } from '$store/renderer/slices/scripts/scripts-slice';
 import { confirm } from '$lib/components/patterns/confirm';
 import { store } from '$store/renderer/store';
+import { addItem, createCollection } from '@themislib/themis/utils/collections/collection-utils';
 import TerminalTabTypeHeaderHarness from './mocks/TerminalTabTypeHeaderHarness.svelte';
+
+// The panel reads the workspace's home (for Run while it starts): no homes by default.
+const emptyWorkspaces = () => ({ workspaces: createCollection('id') });
+(mockState as Record<string, unknown>).workspace = emptyWorkspaces();
 
 const action = (container: HTMLElement) =>
   container.querySelector<HTMLElement>('[data-move-to-bottom-bar]');
@@ -208,16 +222,45 @@ describe('script panel deletion', () => {
   });
 
   it.each(['running', 'starting', 'restarting', 'unknown', undefined])(
-    'disables panel deletion for %s',
+    'deletes a %s script after warning that it will be stopped',
     async (status) => {
       mockState.scripts.byWorkspaceId['workspace-1'].scripts.check.runtime.status = status;
       render(TerminalTabTypeHeaderHarness, { activeTabId: 'terminal-tab-1', scriptId: 'check' });
       await openMenu();
-      expect(
-        screen.getByRole('menuitem', { name: /Delete script/ }).getAttribute('aria-disabled'),
-      ).toBe('true');
+      await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete script' }));
+      expect(confirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          description: expect.stringMatching(/stopped first.*agents monitoring it will be woken/),
+        }),
+      );
+      await waitFor(() =>
+        expect(dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'scripts/deleteScriptRequested' }),
+        ),
+      );
     },
   );
+
+  it('still deletes when a running script exits while the dialog is open', async () => {
+    mockState.scripts.byWorkspaceId['workspace-1'].scripts.check.runtime.status = 'running';
+    let accept!: (value: boolean) => void;
+    vi.mocked(confirm).mockReturnValue(
+      new Promise((resolve) => {
+        accept = resolve;
+      }),
+    );
+    render(TerminalTabTypeHeaderHarness, { activeTabId: 'terminal-tab-1', scriptId: 'check' });
+    await openMenu();
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete script' }));
+    mockState.scripts.byWorkspaceId['workspace-1'].scripts.check.runtime.status = 'exited';
+    (store as any).emitState();
+    accept(true);
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'scripts/deleteScriptRequested' }),
+      ),
+    );
+  });
 
   it.each(['runtime', 'pending', 'workspace', 'script', 'tab'])(
     'rejects stale panel confirmation after %s changes',
@@ -250,4 +293,46 @@ describe('script panel deletion', () => {
       expect(dispatch).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('script panel while the workspace home starts', () => {
+  afterEach(() => {
+    cleanup();
+    (mockState as Record<string, unknown>).workspace = emptyWorkspaces();
+  });
+
+  it('keeps the script output but disables Run until the home is attached', async () => {
+    mockState.scripts.byWorkspaceId = {
+      'workspace-1': {
+        scripts: {
+          check: {
+            id: 'check',
+            name: 'Check',
+            createdAt: '2026-10-09',
+            runtime: { status: 'idle' },
+          },
+        },
+        operations: {},
+      },
+    };
+    (mockState as Record<string, unknown>).workspace = {
+      workspaces: addItem(createCollection('id'), {
+        id: 'workspace-1',
+        home: {
+          homeId: 'h-1',
+          cloudMachineId: 'e2b-team',
+          name: 'E2B · Team',
+          state: 'starting',
+          since: '2026-11-16T02:00:00Z',
+        },
+      } as never),
+    };
+    render(TerminalTabTypeHeaderHarness, { activeTabId: 'terminal-tab-1', scriptId: 'check' });
+
+    // The fake store re-reads selectors on emit, once the panel's workspace id is set.
+    (store as any).emitState();
+    const output = await screen.findByTestId('mock-terminal');
+    expect(output.getAttribute('data-script-id')).toBe('check');
+    await waitFor(() => expect(output.getAttribute('data-run-disabled')).toBe('true'));
+  });
 });

@@ -7,11 +7,13 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { stripVTControlCharacters } from 'node:util';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -26,7 +28,7 @@ const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
 afterEach(() => vi.unstubAllEnvs());
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'resolved-unit-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'resolved-unit-')));
   roots.push(root);
   vi.stubEnv('NODE_COMPILE_CACHE', join(root, 'compile-cache'));
   const write = (file: string, content: string) => {
@@ -119,6 +121,102 @@ writeFileSync('plan-result.json', JSON.stringify({ lines, error }));`,
   };
 }
 
+// Runs a failing practice check through the real runner in a child process and
+// returns what reached that process's own stdout, where an inherited Vitest
+// child would print its FAIL lines into the parent suite's log.
+function practiceRunOutput(root: string, underVitest: boolean) {
+  const driver = join(root, 'practice-run.mjs');
+  const failing = plan(check('vitest-direct', 'run', 'failure.test.ts'));
+  writeFileSync(
+    driver,
+    `import { writeFileSync } from 'node:fs';
+import { runVerificationPlan } from ${JSON.stringify(plannerUrl)};
+let error = null;
+try { await runVerificationPlan(${JSON.stringify(failing)}, process.cwd(), { log() {} }); }
+catch (cause) { error = { message: cause.message, output: cause.output ?? null }; }
+writeFileSync('practice-result.json', JSON.stringify(error));`,
+  );
+  const env = { ...process.env };
+  delete env.VITEST;
+  delete env.TEST;
+  delete env.NODE_ENV;
+  if (underVitest) env.VITEST = 'true';
+  const child = spawnSync(process.execPath, [driver], {
+    cwd: root,
+    env,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  expect(child.error, child.stdout + child.stderr).toBeUndefined();
+  const result = JSON.parse(readFileSync(join(root, 'practice-result.json'), 'utf8'));
+  // CI colors Vitest output; compare text, not escape codes.
+  const plain = (text: string | null) => (text === null ? null : stripVTControlCharacters(text));
+  const error = result && { message: plain(result.message), output: plain(result.output) };
+  return { stdout: stripVTControlCharacters(child.stdout + child.stderr), error };
+}
+
+describe('practice check output', () => {
+  it('keeps a failing practice run out of the parent log under Vitest but in the failure', () => {
+    const { root, write } = fixture();
+    write(
+      'failure.test.ts',
+      "import { it, expect } from 'vitest'; it('fails', () => expect(1).toBe(2));",
+    );
+    const { stdout, error } = practiceRunOutput(root, true);
+    expect(stdout, stdout).not.toMatch(/FAIL|failure\.test\.ts|Test Files/);
+    expect(error?.message).toMatch(/vitest-direct failed with exit code 1/);
+    expect(error?.message).toMatch(
+      /captured output of vitest-direct[\s\S]*FAIL[\s\S]*failure\.test\.ts/,
+    );
+    expect(error?.output).toMatch(/Test Files\s+1 failed/);
+  });
+
+  it('does not wait on a grandchild that keeps a captured pipe open', async () => {
+    const { root } = fixture();
+    const lingering = `const { spawn } = require('node:child_process');
+const child = spawn(process.execPath, ['-e', 'setInterval(() => process.stdout.write("."), 200); setTimeout(() => process.exit(), 60000)'], { stdio: 'inherit' });
+require('node:fs').writeFileSync('lingering.pid', String(child.pid));
+console.log('FAIL lingering practice output');
+process.exit(3);`;
+    try {
+      const error = await runVerificationPlan(
+        plan({
+          ...check('lingering', 'run'),
+          executable: process.execPath,
+          args: ['-e', lingering],
+        }),
+        root,
+        { log() {} },
+      ).catch((cause: Error & { exitCode?: number; output?: string }) => cause);
+      // The grandchild lives 60s; waiting on it would exceed the test timeout.
+      expect(error).toMatchObject({ exitCode: 3 });
+      expect(stripVTControlCharacters((error as { output?: string }).output ?? '')).toContain(
+        'FAIL lingering practice output',
+      );
+    } finally {
+      // The grandchild also exits on EPIPE once its pipe is destroyed.
+      const pidFile = join(root, 'lingering.pid');
+      if (existsSync(pidFile)) {
+        try {
+          process.kill(Number(readFileSync(pidFile, 'utf8')));
+        } catch {}
+      }
+    }
+  });
+
+  it('still streams check output to the terminal for a real verify:changed run', () => {
+    const { root, write } = fixture();
+    write(
+      'failure.test.ts',
+      "import { it, expect } from 'vitest'; it('fails', () => expect(1).toBe(2));",
+    );
+    const { stdout, error } = practiceRunOutput(root, false);
+    expect(stdout).toMatch(/FAIL[\s\S]*failure\.test\.ts/);
+    expect(error?.message).toBe('vitest-direct failed with exit code 1');
+    expect(error?.output).toBeNull();
+  });
+});
+
 describe('resolved unit selections with installed Vitest', () => {
   it('resolves direct, transitive alias-related and declared paths without executing bodies, and counts their union', async () => {
     const { root, bodies } = fixture();
@@ -133,6 +231,50 @@ describe('resolved unit selections with installed Vitest', () => {
     for (const file of ['direct.test.ts', 'related.test.ts', 'declared.test.ts'])
       expect(lines).toContain(`  - ${file}`);
     expect(lines).toContain('  vitest-related: 1 file(s)');
+  });
+  it('resolves changed test helpers and lint rules to their importers, and an unimported one to an empty passing lane', async () => {
+    const { root, write } = fixture();
+    write('tests/helpers/shared.ts', 'export const value = 1;');
+    write('tests/helpers/orphan.ts', 'export const unused = 1;');
+    write('eslint-rules/rule.js', 'export default { meta: {} };');
+    write(
+      'helper.test.ts',
+      `import { it, expect } from 'vitest';
+import { value } from './tests/helpers/shared';
+import rule from './eslint-rules/rule.js';
+it('uses both', () => expect([value, typeof rule.meta]).toEqual([1, 'object']));`,
+    );
+    // The planner's own command, without the generated-config prerequisite the
+    // fixture has no generator for.
+    const relatedLane = (file: string) => {
+      const planned = createVerificationPlan([file], { root, ctTests: [], declaredSuites: [] });
+      const lane = planned.checks.find((entry) => entry.id === 'vitest-related');
+      expect(lane?.args.slice(-1)).toEqual([file]);
+      return plan({ ...lane!, dependsOn: undefined } as ReturnType<typeof check>);
+    };
+    const resolved = async (file: string) => {
+      const lines: string[] = [];
+      await runVerificationPlan(relatedLane(file), root, {
+        resolvedPlan: true,
+        log: (line: string) => lines.push(line),
+      });
+      return lines;
+    };
+
+    for (const file of ['tests/helpers/shared.ts', 'eslint-rules/rule.js']) {
+      const lines = await resolved(file);
+      expect(lines).toContain('  vitest-related: 1 file(s)');
+      expect(lines).toContain('    - helper.test.ts');
+    }
+    expect(await resolved('tests/helpers/orphan.ts')).toEqual(
+      expect.arrayContaining([
+        'verify:changed: resolved unit files: 0 unique',
+        '  vitest-related: 0 file(s)',
+      ]),
+    );
+    await expect(
+      runVerificationPlan(relatedLane('tests/helpers/orphan.ts'), root, { log() {} }),
+    ).resolves.toBeUndefined();
   });
   it('rejects an exceeded union budget before even an earlier check can run', async () => {
     const { root, bodies } = fixture();

@@ -6,7 +6,11 @@
  * discovered set changes; this client subscribes to that event and refetches.
  */
 import type { AppClient, SkillsClient, SubscriptionHandler, Unsubscribe } from '../app-client';
-import type { SkillInfo } from '$store/renderer/slices/skills/skills-types';
+import type {
+  AgentSkills,
+  AgentSkillsUnavailable,
+  SkillInfo,
+} from '$store/renderer/slices/skills/skills-types';
 import { createLogger } from '$lib/utils/client-logger';
 import {
   backendRequest,
@@ -34,6 +38,26 @@ interface WireSkill {
   compatibility?: string;
 }
 
+/** One paged `skill.list` reply (sent when the request carries `limit`). */
+interface WireSkillPage {
+  skills: WireSkill[];
+  nextToken?: string | null;
+  /** With `agentId` only (§5.34 Skills of a remote agent). */
+  stale?: boolean;
+  unavailable?: string;
+}
+
+const UNAVAILABLE_REASONS: readonly AgentSkillsUnavailable[] = [
+  'machine-offline',
+  'machine-update-required',
+];
+
+/** Rows per `skill.list` page (the daemon's maximum). */
+const SKILL_PAGE_LIMIT = 500;
+
+/** Safety stop for `nextToken` paging. */
+const MAX_SKILL_PAGES = 100;
+
 /** Map wire skill → renderer SkillInfo (strip allowedTools/compatibility). */
 function normalizeSkill(wire: WireSkill): SkillInfo {
   return {
@@ -48,13 +72,67 @@ function normalizeSkill(wire: WireSkill): SkillInfo {
 export class LiveSkillsClient implements SkillsClient {
   /** Raw `skill.list` fetch — throws on transport/daemon failure. */
   private async fetchList(workspaceId: string): Promise<SkillInfo[]> {
-    // `skill.list` (§5.34) returns a bare array of skills (name-sorted).
-    const result = await backendRequest<WireSkill[]>('skill.list', { workspaceId });
-    return Array.isArray(result) ? result.map(normalizeSkill) : [];
+    // `skill.list` (§5.34) pages large catalogs; sending `limit` selects the
+    // `{ skills, nextToken }` reply that carries the continuation token. Older
+    // daemons ignore `limit` and answer the whole name-sorted bare array.
+    const skills: SkillInfo[] = [];
+    const seen = new Set<string>();
+    let nextToken: string | undefined;
+    for (let page = 0; page < MAX_SKILL_PAGES; page++) {
+      const result = await backendRequest<WireSkill[] | WireSkillPage>('skill.list', {
+        workspaceId,
+        limit: SKILL_PAGE_LIMIT,
+        ...(nextToken ? { nextToken } : {}),
+      });
+      if (Array.isArray(result)) return result.map(normalizeSkill);
+      // Offset tokens can repeat a row when the catalog changes mid-drain;
+      // keep the first copy so keyed lists never see duplicate names.
+      for (const wire of Array.isArray(result?.skills) ? result.skills : []) {
+        if (seen.has(wire.name)) continue;
+        seen.add(wire.name);
+        skills.push(normalizeSkill(wire));
+      }
+      nextToken = typeof result?.nextToken === 'string' ? result.nextToken : undefined;
+      if (!nextToken) return skills;
+    }
+    logger.warn('skill.list paging stopped at the page limit');
+    return skills;
   }
 
   async list(workspaceId: string): Promise<SkillInfo[]> {
     return this.fetchList(workspaceId);
+  }
+
+  /**
+   * A remote agent's skills, from its machine (`skill.list` with `agentId`,
+   * gated by `remoteAgentSkills: 1`). The reply is always the envelope.
+   */
+  async listForAgent(workspaceId: string, agentId: string): Promise<AgentSkills> {
+    const skills: SkillInfo[] = [];
+    const seen = new Set<string>();
+    let stale = false;
+    let unavailable: AgentSkillsUnavailable | null = null;
+    let nextToken: string | undefined;
+    for (let page = 0; page < MAX_SKILL_PAGES; page++) {
+      const result = await backendRequest<WireSkillPage>('skill.list', {
+        workspaceId,
+        agentId,
+        limit: SKILL_PAGE_LIMIT,
+        ...(nextToken ? { nextToken } : {}),
+      });
+      for (const wire of Array.isArray(result?.skills) ? result.skills : []) {
+        if (seen.has(wire.name)) continue;
+        seen.add(wire.name);
+        skills.push(normalizeSkill(wire));
+      }
+      stale = result?.stale === true;
+      const reason = UNAVAILABLE_REASONS.find((r) => r === result?.unavailable);
+      unavailable = reason ?? null;
+      nextToken = typeof result?.nextToken === 'string' ? result.nextToken : undefined;
+      if (!nextToken) return { skills, stale, unavailable };
+    }
+    logger.warn('skill.list paging stopped at the page limit');
+    return { skills, stale, unavailable };
   }
 
   subscribe(handler: SubscriptionHandler<SkillInfo[]>): Unsubscribe {

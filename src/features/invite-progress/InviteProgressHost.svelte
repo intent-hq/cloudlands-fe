@@ -12,8 +12,8 @@
     retryInviteProgress,
     installInviteProgressService,
   } from './invite-progress-service';
+  let { open = $bindable(false) }: { open?: boolean } = $props();
   let recoveryState = $state({ busy: false, failed: false });
-  let open = $state(false);
   let payload = $state<InviteProgressShowPayload | null>(null);
 
   onMount(() =>
@@ -49,8 +49,8 @@
   onCancel={cancel}
   busy={recoveryState.busy}
   failed={recoveryState.failed}
-  onEnable={() => {
-    // eslint-disable-next-line intent/no-component-async-data-fetch -- explicit enable for an ephemeral main-process invitation; no domain data is fetched here
+  onRetry={() => {
+    // eslint-disable-next-line intent/no-component-async-data-fetch -- explicit retry for an ephemeral main-process invitation; no domain data is fetched here
     void retryInviteProgress().catch(() => {});
   }}
 />

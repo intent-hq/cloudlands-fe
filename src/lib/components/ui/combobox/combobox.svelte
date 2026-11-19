@@ -1,4 +1,8 @@
 <script lang="ts">
+  import {
+    getOwnedPopupContext,
+    createOwnedPopupRegistration,
+  } from '$lib/components/ui/owned-popup-context';
   import { flushSync, onDestroy, untrack, type Snippet } from 'svelte';
   import { Combobox as ComboboxPrimitive } from 'bits-ui';
   import { Button } from '$lib/components/ui/button';
@@ -9,12 +13,22 @@
   import ListHighlight from '../menu/menu-list-highlight.svelte';
   import { menuItem, menuOverlay } from '../menu/menu-recipes';
   import { clampSurface, setSurface, useSurface } from '$lib/components/ui/surface-context';
-  import { OPTION_LIST_CONTAINER_CLASS } from '$lib/styles/option-list-row';
   import { useSize, type UiSize } from '$lib/components/ui/size-context';
-  import { textEntryControlClasses, textEntryHeight } from '../text-entry';
+  import {
+    textEntryControlClasses,
+    textEntryHeight,
+    textEntrySearchClasses,
+    type TextEntryVariant,
+  } from '../text-entry';
   import { OVERLAY_VIEWPORT_GUTTER } from '$lib/components/ui/overlay-positioning';
+  import { useDialogPortalTarget } from '$lib/components/ui/dialog';
 
   const uid = $props.id();
+  const popupOwner = getOwnedPopupContext();
+  const registerOwnedPopup = createOwnedPopupRegistration(() => {
+    open = false;
+    handleOpenChange(false);
+  });
 
   interface Props {
     value?: string | string[];
@@ -26,7 +40,11 @@
     invalid?: boolean;
     size?: UiSize;
     loading?: boolean;
-    portal?: boolean;
+    /**
+     * Body portal when true; inline when false. Unset portals into an enclosing
+     * dialog, else the body; 'dialog' portals into an enclosing dialog, else inline.
+     */
+    portal?: boolean | 'dialog';
     staticPosition?: boolean;
     side?: 'top' | 'bottom';
     ariaLabel: string;
@@ -39,6 +57,10 @@
     retryText?: string;
     class?: string;
     inputClass?: string;
+    /** `search` renders the shared flat menu/picker search field. */
+    inputVariant?: TextEntryVariant;
+    /** Compact control shown beside the input, e.g. a refresh button. */
+    inputAction?: Snippet;
     inputRef?: HTMLInputElement | null;
     contentClass?: string;
     displayValue?: string;
@@ -46,10 +68,16 @@
     header?: string;
     headerAction?: Snippet;
     footer?: Snippet;
+    optionLabel?: Snippet<[ComboboxOption]>;
     optionDescription?: Snippet<[ComboboxOption]>;
+    optionIcon?: Snippet<[ComboboxOption]>;
+    /** Classes for every option row, including a synthesized custom option. */
+    rowClass?: string;
     optionActions?: Snippet<[ComboboxOption]>;
     groupDescription?: Snippet<[ComboboxGroup]>;
     groupAction?: Snippet<[ComboboxGroup]>;
+    groupHeader?: Snippet<[ComboboxGroup]>;
+    viewportClass?: string;
     onsearch?: (
       query: string,
     ) => ComboboxOption[] | ComboboxGroup[] | Promise<ComboboxOption[] | ComboboxGroup[]>;
@@ -59,6 +87,8 @@
     /** Accepted user activation, including reselecting the current single value. */
     oncommit?: (value: string | string[], option: ComboboxOption) => void;
     onopenchange?: (open: boolean) => void;
+    /** Not called for clicks inside the popover or dialog that holds a static list. */
+    oninteractoutside?: (event: PointerEvent) => void;
   }
 
   type StaticContentChildProps = { props: Record<string, unknown> };
@@ -77,7 +107,7 @@
     invalid = false,
     size,
     loading = false,
-    portal = true,
+    portal,
     staticPosition = false,
     side = 'bottom',
     ariaLabel,
@@ -90,6 +120,8 @@
     retryText = m.ui_combobox_retry_label(),
     class: className = '',
     inputClass = '',
+    inputVariant = 'default',
+    inputAction,
     inputRef = $bindable(null),
     contentClass = '',
     displayValue,
@@ -97,18 +129,29 @@
     header = '',
     headerAction,
     footer,
+    optionLabel,
     optionDescription,
+    optionIcon,
+    rowClass = '',
     optionActions,
     groupDescription,
     groupAction,
+    groupHeader,
+    viewportClass,
     onsearch,
     onquerychange,
     onsearcherror,
     onchange,
     oncommit,
     onopenchange,
+    oninteractoutside,
   }: Props = $props();
 
+  // Inside a dialog, a body portal sits under the modal layer and outside its
+  // focus scope, and an inline list is clipped by the dialog's scroll body, so
+  // an unset or 'dialog' portal goes into the dialog itself (see
+  // useDialogPortalTarget). An explicit boolean portal choice is always honoured.
+  const dialogPortalTarget = useDialogPortalTarget();
   const surface = clampSurface(useSurface() + 2);
   setSurface(surface);
   const contextSize = useSize();
@@ -119,6 +162,7 @@
   const accessibleLabelId = $derived(ariaLabelledby || labelId);
 
   let retryRef = $state<HTMLButtonElement | HTMLAnchorElement | null>(null);
+  let rootRef = $state<HTMLDivElement | null>(null);
   let viewportRef = $state<HTMLDivElement | null>(null);
   let query = $state('');
   let singleValue = $state('');
@@ -174,14 +218,16 @@
         ...group,
         options: group.options.filter((option) => optionMatchesQuery(option)),
       }))
-      .filter((group) => group.options.length > 0);
+      .filter((group) => group.keepEmpty || group.options.length > 0);
   });
   const hasOptions = $derived(filteredGroups.some((group) => group.options.length > 0));
   const ownedGroupIds = $derived(
     loading
       ? undefined
       : filteredGroups
-          .map((group, index) => (group.collapsed && !query.trim() ? '' : `${uid}-group-${index}`))
+          .map((group, index) =>
+            group.collapsed && (!query.trim() || groupHeader) ? '' : `${uid}-group-${index}`,
+          )
           .filter(Boolean)
           .join(' ') || undefined,
   );
@@ -433,6 +479,19 @@
     onopenchange?.(nextOpen);
   }
 
+  const HOST_LAYER = '[data-popover-content], [data-dialog-content], [data-alert-dialog-content]';
+
+  // An embedded list opens above its host popup, so bits-ui asks the list about
+  // clicks on the host's other controls. Closing it there would close the host too.
+  function handleStaticInteractOutside(event: PointerEvent) {
+    const host = rootRef?.closest(HOST_LAYER);
+    if (host && event.target instanceof Node && host.contains(event.target)) {
+      event.preventDefault();
+      return;
+    }
+    oninteractoutside?.(event);
+  }
+
   function withoutListboxSemantics(props: Record<string, unknown>) {
     const {
       role: _role,
@@ -444,7 +503,10 @@
   }
 </script>
 
-<div class={cn('relative w-full', className)}>
+<div
+  bind:this={rootRef}
+  class={cn('relative w-full', inputVariant === 'search' && 'flex flex-col gap-1', className)}
+>
   <span id={labelId} class="sr-only">{ariaLabel}</span>
   {#if multiple}
     <ComboboxPrimitive.Root
@@ -477,37 +539,50 @@
 </div>
 
 {#snippet comboboxContent()}
-  <ComboboxPrimitive.Input
-    bind:ref={inputRef}
-    id={inputId}
-    aria-labelledby={accessibleLabelId}
-    aria-describedby={ariaDescribedby}
-    aria-busy={busy}
-    aria-controls={open ? listboxId : undefined}
-    aria-invalid={invalid || undefined}
-    placeholder={open ? searchPlaceholder : placeholder}
-    onfocus={handleFocus}
-    onclick={handleFocus}
-    oninput={handleInput}
-    onkeydown={handleKeydown}
-    data-size={resolvedSize}
-    class={cn(
-      'type-caption text-foreground placeholder:text-muted-foreground w-full min-w-0 rounded-(--radius-medium) border px-3',
-      textEntryControlClasses,
-      'focus-visible:outline-solid focus-visible:-outline-offset-2',
-      textEntryHeight(resolvedSize),
-      invalid && 'border-danger ring-1 ring-danger/25',
-      inputClass,
-    )}
-  >
-    {#snippet child({ props })}
-      <input
-        {...props}
-        value={visibleInputValue}
-        onkeydown={(event) => handleInputKeydown(event, props.onkeydown)}
-      />
-    {/snippet}
-  </ComboboxPrimitive.Input>
+  {#if inputAction}
+    <div class="flex min-w-0 shrink-0 items-center gap-1">
+      <div class="min-w-0 flex-1">{@render comboboxInput()}</div>
+      <div class="shrink-0">{@render inputAction()}</div>
+    </div>
+  {:else}
+    {@render comboboxInput()}
+  {/if}
+  {#snippet comboboxInput()}
+    <ComboboxPrimitive.Input
+      bind:ref={inputRef}
+      id={inputId}
+      aria-labelledby={accessibleLabelId}
+      aria-describedby={ariaDescribedby}
+      aria-busy={busy}
+      aria-controls={open ? listboxId : undefined}
+      aria-invalid={invalid || undefined}
+      placeholder={open ? searchPlaceholder : placeholder}
+      onfocus={handleFocus}
+      onclick={handleFocus}
+      oninput={handleInput}
+      onkeydown={handleKeydown}
+      data-size={resolvedSize}
+      data-variant={inputVariant === 'search' ? 'search' : undefined}
+      class={inputVariant === 'search'
+        ? cn(textEntrySearchClasses, inputClass)
+        : cn(
+            'type-caption text-foreground placeholder:text-muted-foreground w-full min-w-0 rounded-(--radius-medium) border px-3',
+            textEntryControlClasses,
+            'focus-visible:outline-solid focus-visible:-outline-offset-2',
+            textEntryHeight(resolvedSize),
+            invalid && 'border-danger ring-1 ring-danger/25',
+            inputClass,
+          )}
+    >
+      {#snippet child({ props })}
+        <input
+          {...props}
+          value={visibleInputValue}
+          onkeydown={(event) => handleInputKeydown(event, props.onkeydown)}
+        />
+      {/snippet}
+    </ComboboxPrimitive.Input>
+  {/snippet}
   {#snippet contentBody()}
     {#if header || headerAction}
       <div class="flex min-w-0 shrink-0 items-center gap-2 border-b border-border px-3 py-2">
@@ -518,12 +593,12 @@
       </div>
     {/if}
     {#if busy}
-      <div class="type-body px-3 py-2 text-muted-foreground" role="status">
+      <div class="type-caption px-3 py-2 text-muted-foreground" role="status">
         {m.ui_combobox_loadingOptions_message()}
       </div>
     {:else if searchFailed}
       <div class="flex items-center gap-2 px-3 py-2">
-        <span class="type-body text-muted-foreground" role="status">{errorText}</span>
+        <span class="type-caption text-muted-foreground" role="status">{errorText}</span>
         <Button
           bind:ref={retryRef}
           variant="ghost"
@@ -533,25 +608,29 @@
         >
       </div>
     {:else if !hasOptions}
-      <div class="type-body px-3 py-2 text-muted-foreground" role="status">{emptyText}</div>
+      <div class="type-caption px-3 py-2 text-muted-foreground" role="status">{emptyText}</div>
     {/if}
     <ComboboxPrimitive.Viewport
-      class="{OPTION_LIST_CONTAINER_CLASS} max-h-72 overscroll-contain overflow-y-auto"
+      class={cn(
+        'max-h-72 overflow-y-auto overscroll-contain p-1.5',
+        (loading || filteredGroups.length === 0) && 'p-0',
+        viewportClass,
+      )}
     >
       {#snippet child({ props: viewportProps })}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (named scroll region needs keyboard scrolling when controls are outside the listbox) -->
         <div
           {...viewportProps}
           bind:this={viewportRef}
-          id={groupAction ? undefined : listboxId}
-          role={groupAction ? 'region' : 'listbox'}
-          aria-multiselectable={!groupAction && multiple ? true : undefined}
+          id={groupAction || groupHeader ? undefined : listboxId}
+          role={groupAction || groupHeader ? 'region' : 'listbox'}
+          aria-multiselectable={!groupAction && !groupHeader && multiple ? true : undefined}
           aria-labelledby={accessibleLabelId}
           aria-busy={busy}
           tabindex="0"
         >
           <ListHighlight />
-          {#if groupAction}
+          {#if groupAction || groupHeader}
             <!-- Own only option groups, not the interleaved interactive headings. -->
             <div
               id={listboxId}
@@ -571,16 +650,23 @@
               <ComboboxPrimitive.Group id={`${uid}-group-${groupIndex}`}>
                 {#snippet child({ props: groupProps })}
                   {#if group.label}
-                    <div class="type-caption px-2 py-1.5 font-medium text-muted-foreground">
-                      <ComboboxPrimitive.GroupHeading class="inline">
-                        <span>{group.label}</span>
-                        {#if groupDescription}{@render groupDescription(group)}{/if}
+                    {#if groupHeader}
+                      <ComboboxPrimitive.GroupHeading class="sr-only">
+                        {group.label}
                       </ComboboxPrimitive.GroupHeading>
-                      {#if groupAction}{@render groupAction(group)}{/if}
-                    </div>
+                      {@render groupHeader(group)}
+                    {:else}
+                      <div class="type-caption px-2.5 py-1.5 font-medium text-muted-foreground">
+                        <ComboboxPrimitive.GroupHeading class="inline">
+                          <span>{group.label}</span>
+                          {#if groupDescription}{@render groupDescription(group)}{/if}
+                        </ComboboxPrimitive.GroupHeading>
+                        {#if groupAction}{@render groupAction(group)}{/if}
+                      </div>
+                    {/if}
                   {/if}
                   <div {...groupProps}>
-                    {#each group.collapsed && !query.trim() ? [] : group.options as option (option.value)}
+                    {#each group.collapsed && (!query.trim() || groupHeader) ? [] : group.options as option (option.value)}
                       {#snippet optionChild({ props, selected }: OptionChildProps)}
                         <div
                           {...props}
@@ -590,10 +676,19 @@
                           aria-disabled={busy || option.disabled || undefined}
                           data-slot="combobox-option-motion"
                         >
+                          {#if optionIcon}
+                            <span class="first-line-icon shrink-0"
+                              >{@render optionIcon(option)}</span
+                            >
+                          {/if}
                           <span class="min-w-0 flex-1 truncate">
-                            {option === customOption
-                              ? m.ui_combobox_useCustom_label({ value: option.label })
-                              : option.label}
+                            {#if option === customOption}
+                              {m.ui_combobox_useCustom_label({ value: option.label })}
+                            {:else if optionLabel}
+                              {@render optionLabel(option)}
+                            {:else}
+                              {option.label}
+                            {/if}
                           </span>
                           {#if optionDescription}
                             {@render optionDescription(option)}
@@ -617,7 +712,7 @@
                         label={option.label}
                         disabled={busy || option.disabled || !optionMatchesQuery(option)}
                         data-menu-item
-                        class={cn(menuItem(), option.class)}
+                        class={cn(menuItem(), rowClass, option.class)}
                         child={optionChild}
                         onHighlight={() => (highlightedOption = option)}
                         onUnhighlight={() => {
@@ -643,7 +738,7 @@
   <!-- i18n-ignore (snippet parameter type annotation, not UI text) -->
   {#snippet staticContentChild({ props }: StaticContentChildProps)}
     {@const contentProps = withoutListboxSemantics(props)}
-    <div {...contentProps}>
+    <div {...contentProps} use:registerOwnedPopup>
       {@render contentBody()}
     </div>
   {/snippet}
@@ -652,7 +747,7 @@
   {#snippet contentChild({ props, wrapperProps }: ContentChildProps)}
     {@const contentProps = withoutListboxSemantics(props)}
     <div {...wrapperProps}>
-      <div {...contentProps}>
+      <div {...contentProps} use:registerOwnedPopup>
         {@render contentBody()}
       </div>
     </div>
@@ -661,24 +756,29 @@
   {#if staticPosition}
     <ComboboxPrimitive.ContentStatic
       preventScroll={false}
+      onInteractOutside={handleStaticInteractOutside}
       data-static-position
       data-surface-level={surface}
-      class={cn(menuOverlay(), 'w-full max-h-72 rounded-(--radius-medium)', contentClass)}
+      class={cn(menuOverlay(), 'w-full max-h-72', contentClass)}
       style="max-width: calc(100vw - var(--space-4));"
       child={staticContentChild}
     />
   {:else}
-    <ComboboxPrimitive.Portal disabled={!portal}>
+    {@const dialogTarget =
+      portal === undefined || portal === 'dialog' ? dialogPortalTarget() : undefined}
+    <ComboboxPrimitive.Portal
+      disabled={portal === false || (portal === 'dialog' && !dialogTarget)}
+      to={dialogTarget ?? popupOwner?.target()}
+    >
       <ComboboxPrimitive.Content
         {side}
+        strategy={dialogTarget ? 'absolute' : 'fixed'}
+        hideWhenDetached={dialogTarget !== undefined}
+        onInteractOutside={oninteractoutside}
         sideOffset={4}
         collisionPadding={OVERLAY_VIEWPORT_GUTTER}
         data-surface-level={surface}
-        class={cn(
-          menuOverlay(),
-          'w-(--bits-combobox-anchor-width) max-h-72 rounded-(--radius-medium)',
-          contentClass,
-        )}
+        class={cn(menuOverlay(), 'w-(--bits-combobox-anchor-width) max-h-72', contentClass)}
         style="max-width: calc(100vw - var(--space-4));"
         child={contentChild}
       />

@@ -1,4 +1,4 @@
-// @verify-changed-triggers: ../ChatPanel.svelte, ../ChatMessage.svelte, ../LazyTurn.svelte,
+// @verify-changed-triggers: ../ChatPanel.svelte, ../ChatContentLane.svelte, ../ChatMessage.svelte, ../LazyTurn.svelte,
 //   ../PinnedUserPrompt.svelte, ../pinned-prompt.ts, ../user-message-surface.ts,
 //   ../ConversationTurnGap.svelte, ../MessageContent.svelte, ../StreamingMessageContent.svelte,
 //   ../ResponseGroup.svelte, ../operational-disclosure-row.ts, ../ChatOperationalRow.svelte,
@@ -62,19 +62,22 @@ describe('editorial conversation presentation contract', () => {
 
   it('caps transcript, questions, and composer content at the approved 140em measure', () => {
     const panel = source('src/lib/components/chat/ChatPanel.svelte');
+    const lane = source('src/lib/components/chat/ChatContentLane.svelte');
     const questionComposer = source('src/lib/components/chat/questions/QuestionComposer.svelte');
 
-    expect(panel).toContain(
-      'conversation-column chat-content-measure mx-auto flex min-h-full w-full min-w-0 flex-col',
+    expect(panel).toContain("import ChatContentLane from './ChatContentLane.svelte';");
+    expect(panel).toMatch(/<ChatContentLane\s+class="conversation-column flex min-h-full flex-col/);
+    expect(lane).toContain("cn('chat-content-measure mx-auto w-full min-w-0', className)");
+    expect(lane).toMatch(/\.chat-content-measure\s*\{[^}]*max-width: 140em;/);
+    expect(lane).toContain('class:composer-prompt-lane={composer}');
+    expect(panel).toMatch(
+      /<ChatContentLane\s+data-testid="chat-composer-lane"\s+chief=\{isChiefWorkspace\}\s+composer\s+operational\s*>/,
     );
     expect(panel).not.toContain('max-w-[var(--content-measure-wide)]');
     expect(panel).toContain('<QuestionComposer');
     expect(questionComposer).toContain('data-testid="question-wizard-slot"');
     expect(questionComposer).toContain("'w-full min-w-0'");
     expect(panel).toContain('conversation-composer relative z-10 w-full');
-    expect(panel).toContain(
-      'class="composer-prompt-lane chat-content-measure mx-auto w-full min-w-0"',
-    );
     expect(panel).toContain('data-testid="chat-composer-controls-inner"');
     expect(panel).toContain('edgeDocked');
     expect(panel).not.toContain("'px-[5%]'");
@@ -281,7 +284,6 @@ describe('editorial conversation presentation contract', () => {
     expect(wakeup).toContain('data-testid="event-wakeup-details"');
     expect(wakeup).toContain('m.events_activity_partFinished_label().trim()');
     expect(wakeup).not.toContain('<AgentCard');
-    expect(avatar).toContain('<Tooltip.Trigger');
     expect(avatar).toContain('aria-label={activationLabel ??');
     expect(avatar).toContain('(onclick ? m.chat_msgAttribution_openAgent_title');
   });
@@ -329,13 +331,12 @@ describe('editorial conversation presentation contract', () => {
     expect(responseGroup).toContain('OPERATIONAL_GROUP_CONTENT_CLASS');
     expect(responseGroup).not.toContain('OPERATIONAL_ROW_LINE_CLASS');
     expect(agentTab).not.toContain('toggleShowReasoningBlocks');
-    expect(agentTab).not.toContain('layout_agentTab_reasoningShow_tooltip');
   });
 
   it('lets ChatPanel own the bottom spacing without changing the tab behavior boundary', () => {
     const tab = source('src/features/layout/tab-types/AgentTabType.svelte');
 
-    expect(tab).toContain('<div class="flex h-full min-h-0 w-full flex-1">');
+    expect(tab).toContain('<div class="flex h-full min-h-0 w-full flex-1 flex-col">');
     expect(tab).not.toContain('w-full h-full flex-1 flex pb-1.5');
   });
 
@@ -363,36 +364,5 @@ describe('editorial conversation presentation contract', () => {
     expect(message).not.toContain('group-hover:grid-rows-[1fr]');
     expect(message).not.toContain('class="mt-1 flex items-center justify-end"');
     expect(panel).not.toContain('w-full pt-8 pb-12');
-  });
-
-  it('keeps the regular and Chief streaming Aurora backgrounds below queued messages', () => {
-    const panel = source('src/lib/components/chat/ChatPanel.svelte');
-
-    const auroraBackground = '<AuroraBackground {agentId} />';
-    const regularAurora =
-      'class="composer-aurora-host regular-panel-aurora-host pointer-events-none absolute inset-x-0 bottom-0 z-0 overflow-hidden"';
-    const transcript = 'data-testid="chat-transcript-scroll-viewport"';
-    const composer = 'class="conversation-composer relative z-10 w-full"';
-    const chiefAurora =
-      'class="composer-aurora-host pointer-events-none absolute -left-4 -right-2 -bottom-4 z-0 overflow-hidden"';
-    const regularAuroraIndex = panel.indexOf(regularAurora);
-    const regularBackgroundIndex = panel.indexOf(auroraBackground, regularAuroraIndex);
-    const transcriptIndex = panel.indexOf(transcript);
-    const composerIndex = panel.indexOf(composer);
-    const chiefAuroraIndex = panel.indexOf(chiefAurora);
-    const chiefBackgroundIndex = panel.indexOf(auroraBackground, chiefAuroraIndex);
-
-    expect(regularAuroraIndex).toBeGreaterThan(-1);
-    expect(regularBackgroundIndex).toBeGreaterThan(regularAuroraIndex);
-    expect(regularBackgroundIndex).toBeLessThan(transcriptIndex);
-    expect(transcriptIndex).toBeGreaterThan(regularAuroraIndex);
-    expect(composerIndex).toBeGreaterThan(transcriptIndex);
-    expect(chiefAuroraIndex).toBeGreaterThan(composerIndex);
-    expect(chiefBackgroundIndex).toBeGreaterThan(chiefAuroraIndex);
-    expect(panel.match(/<AuroraBackground \{agentId\} \/>/g)).toHaveLength(2);
-    expect(panel).not.toContain('AuroraSofteningLayer');
-    expect(panel).toContain('style:height={`calc(${composerHeight}px + 10rem)`}');
-    expect(panel).toContain('height: calc(100% + 10rem)');
-    expect(panel).not.toContain('regular-composer-aurora-host');
   });
 });

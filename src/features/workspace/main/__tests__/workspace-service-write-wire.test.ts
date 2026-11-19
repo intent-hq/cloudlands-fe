@@ -12,7 +12,7 @@ const daemonWorkspaces = new Map<string, Record<string, unknown>>();
 const reconnectHandlers = vi.hoisted(() => new Set<() => void>());
 
 const requestMock = vi.hoisted(() =>
-  vi.fn(async (method: string, params?: Record<string, unknown>) => {
+  vi.fn(async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
     if (method === 'agent.list') return { agents: [] };
     if (method === 'note.list') return { notes: [] };
     if (method === 'workspace.list') {
@@ -29,7 +29,13 @@ const requestMock = vi.hoisted(() =>
       const existing = daemonWorkspaces.get(id);
       if (!existing) throw new Error('Workspace not found');
       const { workspaceId: _wid, ...updates } = (params ?? {}) as Record<string, unknown>;
-      const next = { ...existing, ...updates, updatedAt: '2024-06-01T00:00:00.000Z' };
+      const next: Record<string, unknown> = {
+        ...existing,
+        ...updates,
+        updatedAt: '2024-06-01T00:00:00.000Z',
+      };
+      // The daemon omits `label` from Workspace payloads when it is unset.
+      if (next.label === null) delete next.label;
       daemonWorkspaces.set(id, next);
       return { workspace: next };
     }
@@ -78,27 +84,6 @@ const requestMock = vi.hoisted(() =>
         updatedAt: '2024-06-01T00:00:00.000Z',
       };
       daemonWorkspaces.set(id, next);
-      return { workspace: next };
-    }
-    if (method === 'workspace.duplicate') {
-      const id = String(params?.workspaceId ?? '');
-      const existing = daemonWorkspaces.get(id);
-      if (!existing) throw new Error('Workspace not found');
-      const newId = `${id}-copy`;
-      const newTitle =
-        typeof params?.newTitle === 'string' && params.newTitle.trim().length > 0
-          ? String(params.newTitle)
-          : `${existing.title ?? 'Workspace'} (Copy)`;
-      const next = {
-        ...existing,
-        id: newId,
-        title: newTitle,
-        branch: newId,
-        createdAt: '2024-06-01T00:00:00.000Z',
-        updatedAt: '2024-06-01T00:00:00.000Z',
-        lastActivity: '2024-06-01T00:00:00.000Z',
-      };
-      daemonWorkspaces.set(newId, next);
       return { workspace: next };
     }
     if (method === 'workspace.cleanup') {
@@ -223,6 +208,64 @@ describe('workspace.service ↔ daemon workspace.* write path (PROTOCOL.md §5.1
     }
   });
 
+  it('updateWorkspace sets a label and returns it from the daemon workspace', async () => {
+    const ws = seed();
+    daemonWorkspaces.set(ws.id, { ...ws });
+
+    const result = await service.updateWorkspace({ id: ws.id, label: 'Later' });
+
+    const updateCall = requestMock.mock.calls.find(([m]) => m === 'workspace.update');
+    expect((updateCall![1] as Record<string, unknown>).label).toBe('Later');
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.data.label).toBe('Later');
+  });
+
+  it('updateWorkspace treats a label omitted from the daemon workspace as cleared', async () => {
+    const ws = seed({ label: 'Later' });
+    daemonWorkspaces.set(ws.id, { ...ws });
+
+    const result = await service.updateWorkspace({ id: ws.id, label: null });
+
+    const updateCall = requestMock.mock.calls.find(([m]) => m === 'workspace.update');
+    expect((updateCall![1] as Record<string, unknown>).label).toBeNull();
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.label).toBeUndefined();
+      expect('label' in result.data).toBe(false);
+    }
+  });
+
+  it('updateWorkspace keeps no stale label when an unrelated field changes and the daemon omits label', async () => {
+    const ws = seed({ label: 'Later' });
+    daemonWorkspaces.set(ws.id, { ...ws });
+    // Another client cleared the label on the daemon after this client cached it.
+    await service.getWorkspace(ws.id);
+    const { label: _l, ...cleared } = daemonWorkspaces.get(ws.id)!;
+    daemonWorkspaces.set(ws.id, cleared);
+
+    const result = await service.updateWorkspace({ id: ws.id, title: 'Renamed' });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.data.label).toBeUndefined();
+  });
+
+  it('updateWorkspace forwards autoArchiveDisabled and treats an omitted flag as off', async () => {
+    const ws = seed();
+    daemonWorkspaces.set(ws.id, { ...ws });
+
+    const on = await service.updateWorkspace({ id: ws.id, autoArchiveDisabled: true });
+    const onCall = requestMock.mock.calls.find(([m]) => m === 'workspace.update');
+    expect((onCall![1] as Record<string, unknown>).autoArchiveDisabled).toBe(true);
+    expect(on.ok && on.data.autoArchiveDisabled).toBe(true);
+
+    // The daemon omits the flag while it is off.
+    const { autoArchiveDisabled: _a, ...off } = daemonWorkspaces.get(ws.id)!;
+    daemonWorkspaces.set(ws.id, off);
+    const result = await service.updateWorkspace({ id: ws.id, title: 'Renamed' });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect('autoArchiveDisabled' in result.data).toBe(false);
+  });
+
   it('deleteWorkspace sends workspace.delete with { workspaceId }', async () => {
     const ws = seed();
     daemonWorkspaces.set(ws.id, { ...ws });
@@ -301,34 +344,6 @@ describe('workspace.service ↔ daemon workspace.* write path (PROTOCOL.md §5.1
     expect(deleteCalls[0]![1]).toEqual({ workspaceId: ws.id });
     const updateCalls = requestMock.mock.calls.filter(([m]) => m === 'workspace.update');
     expect(updateCalls).toHaveLength(0);
-  });
-
-  it('duplicateWorkspace sends workspace.duplicate with { workspaceId, newTitle? } and normalizes the returned workspace', async () => {
-    const ws = seed();
-    daemonWorkspaces.set(ws.id, { ...ws });
-
-    const result = await service.duplicateWorkspace(ws.id, 'Renamed Copy');
-
-    expect(result.ok).toBe(true);
-    const duplicateCalls = requestMock.mock.calls.filter(([m]) => m === 'workspace.duplicate');
-    expect(duplicateCalls).toHaveLength(1);
-    expect(duplicateCalls[0]![1]).toEqual({ workspaceId: ws.id, newTitle: 'Renamed Copy' });
-    if (result.ok) {
-      expect(result.data.id).toBe(`${ws.id}-copy`);
-      expect(result.data.title).toBe('Renamed Copy');
-    }
-  });
-
-  it('duplicateWorkspace omits newTitle from the params when not provided', async () => {
-    const ws = seed();
-    daemonWorkspaces.set(ws.id, { ...ws });
-
-    const result = await service.duplicateWorkspace(ws.id);
-
-    expect(result.ok).toBe(true);
-    const duplicateCalls = requestMock.mock.calls.filter(([m]) => m === 'workspace.duplicate');
-    expect(duplicateCalls).toHaveLength(1);
-    expect(duplicateCalls[0]![1]).toEqual({ workspaceId: ws.id });
   });
 
   it('restoreWorkspace sends workspace.restore with { workspaceId } and returns the daemon workspace', async () => {
@@ -548,19 +563,6 @@ describe('workspace.service ↔ daemon workspace.* write path (PROTOCOL.md §5.1
       requestMock.mockClear();
 
       await service.restoreWorkspace(ws.id);
-
-      await service.listWorkspaces();
-      expect(requestMock.mock.calls.filter(([m]) => m === 'workspace.list')).toHaveLength(1);
-    });
-
-    it('clears the cached workspace.list after duplicateWorkspace so a later list refetches', async () => {
-      const ws = seed();
-      daemonWorkspaces.set(ws.id, { ...ws });
-
-      await service.listWorkspaces();
-      requestMock.mockClear();
-
-      await service.duplicateWorkspace(ws.id);
 
       await service.listWorkspaces();
       expect(requestMock.mock.calls.filter(([m]) => m === 'workspace.list')).toHaveLength(1);

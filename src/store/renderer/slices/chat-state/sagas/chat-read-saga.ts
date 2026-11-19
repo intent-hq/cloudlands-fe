@@ -1,3 +1,4 @@
+import { settleDockSendTiming } from '$store/renderer/utils/submission-timing';
 import { hasUnresolvedQueueProcessing } from '../../pending-submissions/pending-submissions-model';
 import { hydrateAgentQueue } from '$features/agent/agent-queue-read-service';
 import { loadChatTranscript } from '$features/agent/chat-read-service';
@@ -14,6 +15,9 @@ import {
   pendingScopeReleased,
 } from '../../pending-submissions/pending-submissions-slice';
 import { selectAgentSessionWorkspaceId } from '$store/renderer/slices/agent-session/agent-session-selectors';
+import { selectMessageBlockPagesSupported } from '$store/renderer/slices/principal/principal-selectors';
+import type { MessageBlockPage } from '$lib/client/app-client';
+import type { HydratedBlockTruncation } from '../chat-state-types';
 /**
  * Chat read saga — SINGLE-TRANSFER hydration. Opening a chat transfers the
  * conversation once: the standing `chat.subscribe` subscription's seq-0
@@ -379,6 +383,38 @@ function* snapshotRecoveryWorker(action: ReturnType<typeof chatTranscriptSnapsho
  * duplicate workers takeEvery still spawns for re-dispatches that arrive
  * while the state already reads `loading`.
  */
+/**
+ * The truncation record of a capped first page, or undefined when the block
+ * arrived whole. A paged body slice starts at offset 0, so its size is the
+ * next page's offset (or the whole body when the slice reached the end); a
+ * dropped body (over-cap image, unfittable block) has no shown size.
+ */
+function pageTruncation(page: MessageBlockPage): HydratedBlockTruncation | undefined {
+  if (!page.truncated) return undefined;
+  const body = page.field ? (page.block as unknown as Record<string, unknown>)[page.field] : null;
+  const sliced = page.encoding !== null && typeof body === 'string';
+  return {
+    field: page.field,
+    encoding: page.encoding,
+    shownBytes: sliced ? (page.nextOffset ?? page.totalBytes) : null,
+    totalBytes: page.totalBytes,
+  };
+}
+
+/** Reads one text/thinking body may take (480,000 bytes each, about 7.6 MB). */
+const MAX_TEXT_BODY_PAGES = 16;
+
+/** A capped page that is a text slice of a `text` / `thinking` block body. */
+function isPagedTextBody(page: MessageBlockPage): boolean {
+  return (
+    page.truncated &&
+    page.field === 'text' &&
+    page.encoding === 'text' &&
+    (page.block.type === 'text' || page.block.type === 'thinking') &&
+    typeof page.block.text === 'string'
+  );
+}
+
 function* hydrateMessageBlockWorker(
   inFlightBlocks: Set<string>,
   action: ReturnType<typeof messageBlockHydrationRequested>,
@@ -391,12 +427,58 @@ function* hydrateMessageBlockWorker(
   if (entry?.status !== 'loading') return;
   inFlightBlocks.add(key);
   try {
+    const workspaceId = yield* selectAgentSessionWorkspaceId.effect(agentId);
+    // Capped reads (`messageBlockPages: 1`) can serve the block cut; older
+    // daemons serve it whole through the original call.
+    if (yield* selectMessageBlockPagesSupported.effect()) {
+      let page = yield* call(
+        [appClient.agents, appClient.agents.getMessageBlockPage],
+        agentId,
+        messageId,
+        blockId,
+        workspaceId,
+      );
+      // A long text/thinking body (the single-message bound's "Show full
+      // message", §5.5) pages by offset: follow nextOffset and join the
+      // slices, up to a bounded number of reads.
+      if (isPagedTextBody(page)) {
+        let text = page.block.text as string;
+        for (let reads = 1; page.nextOffset !== null && reads < MAX_TEXT_BODY_PAGES; reads += 1) {
+          page = yield* call(
+            [appClient.agents, appClient.agents.getMessageBlockPage],
+            agentId,
+            messageId,
+            blockId,
+            workspaceId,
+            page.nextOffset,
+          );
+          if (!isPagedTextBody(page)) break;
+          text += page.block.text as string;
+        }
+        const block = { ...page.block, text };
+        const complete = page.nextOffset === null && isPagedTextBody(page);
+        const truncation = complete
+          ? undefined
+          : {
+              field: 'text',
+              encoding: 'text' as const,
+              shownBytes: new TextEncoder().encode(text).length,
+              totalBytes: page.totalBytes,
+            };
+        yield* put(messageBlockHydrated(agentId, messageId, blockId, block, truncation));
+        return;
+      }
+      yield* put(
+        messageBlockHydrated(agentId, messageId, blockId, page.block, pageTruncation(page)),
+      );
+      return;
+    }
     const block = yield* call(
       [appClient.agents, appClient.agents.getMessageBlock],
       agentId,
       messageId,
       blockId,
-      yield* selectAgentSessionWorkspaceId.effect(agentId),
+      workspaceId,
     );
     yield* put(messageBlockHydrated(agentId, messageId, blockId, block));
   } catch (error) {
@@ -440,6 +522,12 @@ export function* chatReadSaga() {
       takeSingleFlightInContext(
         queueReconciliationActions,
         (action: QueueReconciliationAction) => {
+          // Observe the actual result before single-flight reconciliation can coalesce it.
+          if (action.type === pendingSubmissionSettled.type) {
+            const [scope, id, outcome] = (action as ReturnType<typeof pendingSubmissionSettled>)
+              .payload;
+            settleDockSendTiming(scope, id, outcome);
+          }
           const context = JSON.stringify(action.payload[0]);
           return action.type === pendingScopeReleased.type ? { context, cancel: true } : context;
         },

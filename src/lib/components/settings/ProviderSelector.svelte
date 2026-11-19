@@ -14,21 +14,17 @@
     selectActiveProviderId,
     selectEnabledProviders,
     selectProviderPaths,
-    selectProviderSettingsSessionRequests,
-    selectPiAdapter,
   } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
-  import { selectProviderInUseReasons } from '$store/renderer/slices/provider-settings/provider-in-use-selectors';
   import {
-    setActiveProvider,
     setProviderEnabled,
     providerSettingsSessionOpened,
     providerSettingsSessionClosed,
     providerPathsRequested,
-    piAdapterInstallRequested,
   } from '$store/renderer/slices/provider-settings/provider-settings-slice';
   import {
     checkAllProvidersRequested,
     checkSingleProviderRequested,
+    providerLoginRequested,
     providerAvailabilityPanelOpened,
     providerAvailabilityPanelClosed,
   } from '$store/renderer/slices/agent-availability/agent-availability-slice';
@@ -40,13 +36,16 @@
     selectProviderDiscoveryError,
   } from '$store/renderer/slices/agent-availability/agent-availability-selectors';
 
+  import { selectProviderCatalogEntries } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
   import {
-    selectProviderCatalogEntries,
-    selectProviderDisplayName,
-  } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
-  import { selectIsProviderEnabled } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+    selectIsProviderEnabled,
+    selectProviderDefaultConfigs,
+    selectBaseIdsWithProfiles,
+    selectProviderProfilesLoadStatus,
+  } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
   import { CLAUDE_CODE_NPX_MISSING_WARNING } from '$shared/constants/claude-code';
   import { groupProviderEntries, orderProviderEntries } from '$lib/utils/provider-list-order';
+  import { displayCliVersion } from '$features/providers/utils/cli-version';
   import {
     faArrowsRotate,
     faBan,
@@ -54,16 +53,15 @@
     faDownload,
     faFolder,
     faPlus,
-    faStar,
+    faSliders,
     faTerminal,
     faTriangleExclamation,
   } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
-  import { notify } from '$lib/components/patterns/notify';
+  import { faRightToBracket } from '$lib/icons/phosphor-icons';
   import { m } from '$shared/paraglide/messages.js';
   import {
     Button,
-    CopyButton,
     GrokLogo,
     IntentMarkLoader,
     Menu,
@@ -72,48 +70,38 @@
   import ProviderPathConfig from './ProviderPathConfig.svelte';
   import ProviderProfiles from './ProviderProfiles.svelte';
   import ProviderProfileDialog from './ProviderProfileDialog.svelte';
+  import ProviderProfileAddDialog from './ProviderProfileAddDialog.svelte';
+  import { hasProfileKinds, profileProviderFromBaseId } from '$lib/provider-profile-kinds';
   import ProviderFastModeMenuItems from './ProviderFastModeMenuItems.svelte';
+  import ProviderRemoteMenuItems from './ProviderRemoteMenuItems.svelte';
+  import RemoteReadyPill from './RemoteReadyPill.svelte';
+  import { selectRemoteReadyProfilesVisible } from '$features/remote-machines/remote-machines-selectors';
   import { providerProfilesRequested } from '$store/renderer/slices/provider-settings/provider-settings-slice';
   import AgentProviderIcon from '$features/agent/components/AgentProviderIcon.svelte';
   import { isProviderAuthenticationReady } from '$shared/types/provider-availability';
   import { store as appStore } from '$store/renderer/store';
-  import AntigravityConnect from '$features/antigravity/AntigravityConnect.svelte';
-  import { selectAntigravitySetupPolicy } from '$store/renderer/slices/antigravity-setup/antigravity-setup-selectors';
-  const antigravitySetupPolicy$ = selectAntigravitySetupPolicy();
-  let antigravityConnectOpen = $state(false);
+  import { notify } from '$lib/components/patterns/notify';
+  import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
 
   const fastModeProviders$ = selectFastModeSupportedProviders();
   const sessionId = crypto.randomUUID();
-  const requests$ = selectProviderSettingsSessionRequests(sessionId);
   const paths$ = selectProviderPaths();
-  const piAdapter$ = selectPiAdapter();
   const hiddenProviders$ = selectProviderHiddenIds();
   const discoveryError$ = selectProviderDiscoveryError();
   const activeProviderId = selectActiveProviderId();
   const enabledProviders$ = selectEnabledProviders();
-  const providerInUseReasons$ = selectProviderInUseReasons();
   const catalogEntries$ = selectProviderCatalogEntries();
   // Shared per-provider status pipeline (agent-availability slice), fed by
   // the CHECK_SINGLE fan-out so each row settles on its own probe.
   const providerStatusMap$ = selectProviderStatusMap();
   const providerLoadingMap$ = selectProviderLoadingMap();
   const npxStatus$ = selectNpxStatus();
+  // An orchestrator runs no provider CLI, so it checks none: the status map
+  // reports every provider as available with no sign-in, version or warning
+  // (selectProviderStatusMap), and its rows have no CLI path either.
+  const orchestrator$ = selectIsOrchestratorBackend();
 
   const checkError = $derived($discoveryError$);
-  const setupInProgress = $derived({
-    pi: $requests$.some(
-      (request) => request.resource === 'pi-adapter' && request.status === 'pending',
-    ),
-  });
-  const piMcpAdapterInstalled = $derived($piAdapter$.installed);
-  let selectingRequest = $state<{ id: string; providerId: string } | null>(null);
-  const selectingProviderId = $derived(
-    $requests$.some(
-      (request) => request.id === selectingRequest?.id && request.status === 'pending',
-    )
-      ? selectingRequest?.providerId
-      : null,
-  );
   const providerPaths = $derived($paths$.configured);
   const resolvedPaths = $derived($paths$.resolved);
   const secondaryResolvedPaths = $derived($paths$.secondary);
@@ -142,6 +130,7 @@
       requiresAuth: false,
     },
     pi: { docsUrl: 'https://pi.dev/docs/latest/quickstart', requiresAuth: false },
+    cursor: { docsUrl: 'https://cursor.com/docs/cli/installation', requiresAuth: true },
   };
 
   // Helper to get provider availability from the shared status map
@@ -169,8 +158,13 @@
   // (env var gated and not enabled), strictly alphabetical by display name.
   // Rendered immediately from the catalog; the daemon's hiddenProviders
   // verdict refines the catalog's own `visible` flag once it arrives.
+  // An orchestrator offers only the providers with profiles: its machines
+  // need a profile's key or token. One still enabled stays so it can be
+  // turned off.
   const orderedCatalogEntries = $derived.by(() =>
-    orderProviderEntries($catalogEntries$, $hiddenProviders$),
+    orderProviderEntries($catalogEntries$, $hiddenProviders$).filter(
+      (entry) => !$orchestrator$ || hasProfileKinds(entry) || $enabledProviders$[entry.id] === true,
+    ),
   );
 
   // Provider options for display - dynamically generated from the catalog
@@ -191,6 +185,8 @@
         loginCommandHint: provider.loginCommandHint,
         hasNpxFallback: status?.hasNpxFallback ?? false,
         warning: status?.warning,
+        version: displayCliVersion(status?.version),
+        unavailableReason: status?.unavailableReason,
       };
     }),
   );
@@ -239,6 +235,24 @@
     addProfileOpen = true;
   }
 
+  // The Default configuration's name and env (§5.54), from the same menu.
+  // The dialog seeds its form only once the saved list has loaded, so a save
+  // can never replace overrides it has not seen.
+  const defaultConfigs$ = selectProviderDefaultConfigs();
+  // With no named profiles there is no Default row: its remote options and
+  // Remote Ready pill move to the provider row.
+  const remoteReady$ = selectRemoteReadyProfilesVisible();
+  const baseIdsWithProfiles$ = selectBaseIdsWithProfiles();
+  const profilesLoadStatus$ = selectProviderProfilesLoadStatus();
+  let defaultTarget = $state<{ providerId: string; providerName: string } | null>(null);
+  let defaultOpen = $state(false);
+
+  function openDefaultEnv(providerId: string, providerName: string) {
+    defaultTarget = { providerId, providerName };
+    defaultOpen = true;
+    if ($profilesLoadStatus$ !== 'success') appStore.dispatch(providerProfilesRequested());
+  }
+
   // Saved profiles are read once per visit, and only when some provider
   // offers profiles at all.
   let profilesRequested = false;
@@ -253,24 +267,6 @@
   }
 
   function handleToggleProvider(providerId: string, enabled: boolean) {
-    if (
-      enabled &&
-      providerId === 'antigravity' &&
-      !selectAntigravitySetupPolicy.select(appStore.state).canEnable
-    )
-      return;
-    if (!enabled) {
-      const reason = $providerInUseReasons$[providerId];
-      if (reason) {
-        notify.error(
-          m.settings_providers_cannotDisable({
-            name: selectProviderDisplayName.select(appStore.state, providerId),
-          }),
-          { description: reason },
-        );
-        return;
-      }
-    }
     appStore.dispatch(
       setProviderEnabled({ providerId, enabled }, { id: crypto.randomUUID(), sessionId }),
     );
@@ -286,25 +282,33 @@
     };
   });
 
-  function handleInstallPiMcpAdapter() {
-    appStore.dispatch(piAdapterInstallRequested({ id: crypto.randomUUID(), sessionId }));
-  }
-
   function openDocs(url: string) {
     shell.open(url);
   }
 
-  let pathAnchors = $state<Record<string, HTMLButtonElement | HTMLAnchorElement | null>>({});
-
-  function handleSelectProvider(providerId: string) {
-    const id = crypto.randomUUID();
-    selectingRequest = { id, providerId };
-    appStore.dispatch(setActiveProvider(providerId, { id, sessionId }));
+  /** Runs the catalog login command in a terminal; providers without one open their docs. */
+  async function logIn(providerId: string, docsUrl: string | undefined) {
+    const hasCommand = !!$catalogEntries$.find((p) => p.id === providerId)?.loginCommandHint;
+    if (!hasCommand) {
+      if (docsUrl) openDocs(docsUrl);
+      return;
+    }
+    try {
+      await appStore.dispatch(providerLoginRequested(providerId));
+    } catch (cause) {
+      notify.error(cause instanceof Error ? cause.message : m.terminal_adapter_openFailed_error());
+    }
   }
+
+  let pathAnchors = $state<Record<string, HTMLButtonElement | HTMLAnchorElement | null>>({});
 </script>
 
 <div class="flex flex-col gap-6">
-  {#if checkError}
+  {#if $orchestrator$}
+    <p class="max-w-2xl type-body text-muted-foreground" data-testid="providers-orchestrator-note">
+      {m.settings_providers_orchestrator_description()}
+    </p>
+  {:else if checkError}
     <div
       data-slot="settings-section-body"
       class="flex items-center justify-between gap-4 rounded-xl bg-card px-6 py-4"
@@ -344,29 +348,18 @@
           <!-- Rows render immediately from the catalog; each row's status area fills
                in independently as its own probe settles. -->
           {#each group.providers as provider (provider.id)}
-            {@const isActive = $activeProviderId === provider.id}
             {@const isEnabled = isProviderEnabled(provider.id)}
             {@const isReady = isProviderReadyForUse(provider.id)}
             {@const canManageEnablement = canManageProviderEnablement(provider.id)}
-            {@const inUseReason = $providerInUseReasons$[provider.id] ?? null}
-            {@const canDisable = canManageEnablement && !isActive && isEnabled}
-            {@const canEnable =
-              canManageEnablement &&
-              !isActive &&
-              !isEnabled &&
-              isReady &&
-              (provider.id !== 'antigravity' || $antigravitySetupPolicy$.canEnable)}
+            {@const canDisable = canManageEnablement && isEnabled}
+            {@const canEnable = canManageEnablement && !isEnabled && isReady}
             {@const needsLogin = provider.available && provider.authenticated === false}
-            {@const canLogIn = provider.id !== 'antigravity' && needsLogin && provider.loginDocsUrl}
-            {@const canSetDefault = provider.available && !isActive && isReady}
-            {@const canInstall = provider.id !== 'antigravity' && !provider.available}
+            {@const canLogIn = needsLogin && !!(provider.loginCommandHint || provider.loginDocsUrl)}
+            {@const canInstall = !provider.available && !provider.unavailableReason}
             {@const canAddProfile =
               !provider.statusPending && provider.available && supportsProfiles(provider.id)}
-            {@const hasPiAdapterWarning =
-              !provider.statusPending &&
-              provider.id === 'pi' &&
-              provider.available &&
-              piMcpAdapterInstalled === false}
+            {@const defaultOnlyRemote =
+              $remoteReady$ && canAddProfile && !$baseIdsWithProfiles$.includes(provider.id)}
             {@const hasNodeMissing =
               !provider.statusPending &&
               provider.hasNpxFallback &&
@@ -379,15 +372,12 @@
               $npxStatus$?.resolvedPath !== null &&
               $npxStatus$?.versionOk === false}
             {@const hasProviderWarning = !provider.statusPending && !!provider.warning}
-            {@const hasWarning =
-              hasPiAdapterWarning || hasNodeMissing || hasNpmOld || hasProviderWarning}
-            {@const warningLabel = hasPiAdapterWarning
-              ? m.settings_providers_piAdapterNeeded()
-              : hasNodeMissing
-                ? m.settings_providers_requiresNodejs()
-                : hasNpmOld
-                  ? m.settings_providers_npmTooOld()
-                  : provider.warning}
+            {@const hasWarning = hasNodeMissing || hasNpmOld || hasProviderWarning}
+            {@const warningLabel = hasNodeMissing
+              ? m.settings_providers_requiresNodejs()
+              : hasNpmOld
+                ? m.settings_providers_npmTooOld()
+                : provider.warning}
             <div data-slot="settings-section-body" class="px-6 py-4">
               <div class="flex items-start justify-between gap-4">
                 <div class="space-y-1">
@@ -400,6 +390,12 @@
                     >
                       {provider.name}
                     </span>
+                    {#if provider.available && provider.version}
+                      <span class="type-caption text-muted-foreground">{provider.version}</span>
+                    {/if}
+                    {#if defaultOnlyRemote && $defaultConfigs$[provider.id]?.remoteCompatible === true}
+                      <RemoteReadyPill />
+                    {/if}
                   </div>
                 </div>
 
@@ -411,19 +407,6 @@
                       class="h-4 w-20 bg-muted/50 rounded animate-pulse"
                       aria-label={m.settings_providers_loading()}
                     ></div>
-                  {:else}
-                    {#if isActive}
-                      {#if provider.available}
-                        <span class="rounded-full bg-muted px-2 py-0.5 type-caption text-subtle">
-                          {m.settings_providers_default()}
-                        </span>
-                      {:else}
-                        <span class="type-caption text-warning-ink flex items-center gap-1">
-                          <Fa icon={faTriangleExclamation} class="w-2.5 h-2.5" />
-                          {m.settings_providers_defaultUnavailable_label()}
-                        </span>
-                      {/if}
-                    {/if}
                   {/if}
 
                   {#if canEnable && !provider.statusPending}
@@ -498,63 +481,31 @@
                           name: provider.name,
                         })}
                         onCloseAutoFocus={(event) => {
-                          if (
-                            pathConfigOpen[provider.id] ||
-                            (provider.id === 'antigravity' && antigravityConnectOpen)
-                          ) {
+                          if (pathConfigOpen[provider.id]) {
                             event.preventDefault();
                           }
                         }}
                       >
                         <div
                           class={hasWarning ||
-                          needsLogin ||
+                          defaultOnlyRemote ||
                           ($fastModeProviders$.includes(provider.id) && provider.id !== 'codex')
                             ? 'w-64'
-                            : 'w-44'}
+                            : canAddProfile
+                              ? 'w-56'
+                              : 'w-44'}
                         >
                           {#if $fastModeProviders$.includes(provider.id)}
                             <ProviderFastModeMenuItems providerRef={provider.id} />
-                            <Menu.Separator />
                           {/if}
-                          {#if provider.id === 'antigravity'}
-                            <Menu.Item
-                              class="cursor-pointer text-foreground"
-                              onSelect={() => {
-                                antigravityConnectOpen = true;
-                              }}
-                            >
-                              <span class="size-4 shrink-0" aria-hidden="true"></span>
-                              {m.antigravity_setup_connect_label()}
-                            </Menu.Item>
+                          {#if defaultOnlyRemote}
+                            <ProviderRemoteMenuItems providerId={provider.id} />
+                          {/if}
+                          {#if $fastModeProviders$.includes(provider.id) || defaultOnlyRemote}
+                            <Menu.Separator />
                           {/if}
                           {#if hasWarning}
                             <div class="border-b border-border pb-1">
-                              {#if hasPiAdapterWarning}
-                                <p class="px-2 py-1.5 type-body text-warning-ink">
-                                  {m.settings_providers_piAdapterNeeded()}
-                                </p>
-                                <Menu.Item
-                                  disabled={setupInProgress.pi}
-                                  class="cursor-pointer text-foreground"
-                                  onSelect={() => void handleInstallPiMcpAdapter()}
-                                >
-                                  <span class="flex size-4 shrink-0 items-center justify-center">
-                                    {#if setupInProgress.pi}
-                                      <IntentMarkLoader size={14} class="text-muted-foreground" />
-                                    {:else}
-                                      <Fa
-                                        icon={faDownload}
-                                        class="size-3.5 text-muted-foreground"
-                                      />
-                                    {/if}
-                                  </span>
-                                  {setupInProgress.pi
-                                    ? m.settings_providers_installing()
-                                    : m.settings_providers_install()}
-                                </Menu.Item>
-                              {/if}
-
                               {#if hasNodeMissing}
                                 <p class="px-2 py-1.5 type-body text-warning-ink">
                                   {m.settings_providers_requiresNodejs()}
@@ -607,17 +558,20 @@
                             </p>
                           {/if}
 
-                          <Menu.Item
-                            class="cursor-pointer text-foreground"
-                            onSelect={() => {
-                              pathConfigOpen = { [provider.id]: true };
-                            }}
-                          >
-                            <span class="flex size-4 shrink-0 items-center justify-center">
-                              <Fa icon={faFolder} class="size-3.5 text-muted-foreground" />
-                            </span>
-                            {m.settings_providerPath_setCustomPath_label()}
-                          </Menu.Item>
+                          {#if !$orchestrator$}
+                            <!-- An orchestrator runs no CLI, so it has no CLI path. -->
+                            <Menu.Item
+                              class="cursor-pointer text-foreground"
+                              onSelect={() => {
+                                pathConfigOpen = { [provider.id]: true };
+                              }}
+                            >
+                              <span class="flex size-4 shrink-0 items-center justify-center">
+                                <Fa icon={faFolder} class="size-3.5 text-muted-foreground" />
+                              </span>
+                              {m.settings_providerPath_setCustomPath_label()}
+                            </Menu.Item>
+                          {/if}
 
                           {#if canAddProfile}
                             <Menu.Item
@@ -631,32 +585,24 @@
                               </span>
                               {m.settings_providerProfiles_add_label()}
                             </Menu.Item>
-                          {/if}
-
-                          {#if canSetDefault}
-                            <Menu.Separator />
                             <Menu.Item
                               class="cursor-pointer text-foreground"
-                              disabled={selectingProviderId !== null}
+                              data-testid="provider-default-env-menu-item"
                               onSelect={() => {
-                                void handleSelectProvider(provider.id);
+                                openDefaultEnv(provider.id, provider.name);
                               }}
                             >
                               <span class="flex size-4 shrink-0 items-center justify-center">
-                                <Fa icon={faStar} class="size-3.5 text-muted-foreground" />
+                                <Fa icon={faSliders} class="size-3.5 text-muted-foreground" />
                               </span>
-                              {selectingProviderId === provider.id
-                                ? m.settings_providers_switching()
-                                : m.settings_providers_setAsDefault()}
+                              {m.settings_providerDefault_menu_label()}
                             </Menu.Item>
                           {/if}
 
                           {#if canDisable}
-                            {#if !canSetDefault}<Menu.Separator />{/if}
+                            <Menu.Separator />
                             <Menu.Item
                               class="cursor-pointer text-foreground"
-                              disabled={!!inUseReason}
-                              title={inUseReason ?? undefined}
                               onSelect={() => {
                                 handleToggleProvider(provider.id, false);
                               }}
@@ -670,30 +616,19 @@
 
                           {#if needsLogin}
                             <Menu.Separator />
-                            {#if provider.loginCommandHint}
-                              <!-- Actionable login guidance: the catalog's login
-                                   command with copy-to-clipboard; docs link stays
-                                   as the secondary action below. -->
-                              <div data-testid="provider-login-hint" class="px-2 py-1.5">
-                                <p class="type-body text-muted-foreground">
-                                  {m.settings_providers_runToLogIn_label()}
-                                </p>
-                                <div class="mt-1 flex items-center gap-1">
-                                  <code
-                                    class="min-w-0 flex-1 truncate rounded bg-muted px-1.5 py-0.5 font-mono type-caption text-foreground"
-                                    >{provider.loginCommandHint}</code
-                                  >
-                                  <CopyButton
-                                    text={provider.loginCommandHint}
-                                    class="hover:bg-muted/50"
+                            {#if canLogIn}
+                              <Menu.Item
+                                class="cursor-pointer text-foreground"
+                                onSelect={() => logIn(provider.id, provider.loginDocsUrl)}
+                              >
+                                <span class="flex size-4 shrink-0 items-center justify-center">
+                                  <Fa
+                                    icon={faRightToBracket}
+                                    class="size-3.5 text-muted-foreground"
                                   />
-                                </div>
-                              </div>
-                            {/if}
-                            {#if provider.id === 'claude-code'}
-                              <p class="px-2 py-1.5 type-body text-muted-foreground">
-                                {m.settings_providers_claudeDesktopNote_label()}
-                              </p>
+                                </span>
+                                {m.settings_providers_logIn()}
+                              </Menu.Item>
                             {/if}
                             <Menu.Item
                               class="cursor-pointer text-foreground"
@@ -713,18 +648,6 @@
                                 {/if}
                               </span>
                               {m.settings_providers_recheck_label()}
-                            </Menu.Item>
-                          {/if}
-
-                          {#if canLogIn}
-                            <Menu.Item
-                              class="cursor-pointer text-foreground"
-                              onSelect={() => {
-                                openDocs(provider.loginDocsUrl!);
-                              }}
-                            >
-                              <span class="size-4 shrink-0" aria-hidden="true"></span>
-                              {m.settings_providers_logIn()}
                             </Menu.Item>
                           {/if}
 
@@ -748,10 +671,11 @@
                 </div>
               </div>
               {#if canAddProfile}
-                <ProviderProfiles providerId={provider.id} providerName={provider.name} />
-              {/if}
-              {#if provider.id === 'antigravity'}
-                <AntigravityConnect bind:open={antigravityConnectOpen} />
+                <ProviderProfiles
+                  providerId={provider.id}
+                  providerName={provider.name}
+                  onEditDefault={() => openDefaultEnv(provider.id, provider.name)}
+                />
               {/if}
             </div>
           {/each}
@@ -762,16 +686,40 @@
 </div>
 
 {#if addProfileTarget}
+  {@const kindProvider = profileProviderFromBaseId(addProfileTarget.providerId)}
+  {#if kindProvider}
+    <!-- Claude Code and Codex: pick a kind (Different login, API key, Token, Advanced). -->
+    {#key addProfileTarget.providerId}
+      <ProviderProfileAddDialog
+        bind:open={addProfileOpen}
+        providerId={addProfileTarget.providerId}
+        providerName={addProfileTarget.providerName}
+        provider={kindProvider}
+      />
+    {/key}
+  {:else}
+    <ProviderProfileDialog
+      bind:open={addProfileOpen}
+      providerId={addProfileTarget.providerId}
+      providerName={addProfileTarget.providerName}
+    />
+  {/if}
+{/if}
+
+{#if defaultTarget}
   <ProviderProfileDialog
-    bind:open={addProfileOpen}
-    providerId={addProfileTarget.providerId}
-    providerName={addProfileTarget.providerName}
+    bind:open={defaultOpen}
+    providerId={defaultTarget.providerId}
+    providerName={defaultTarget.providerName}
+    isDefault
+    defaultConfig={$defaultConfigs$[defaultTarget.providerId]}
+    defaultsLoad={$profilesLoadStatus$}
   />
 {/if}
 
 {#snippet providerIcon(providerId: string)}
   <span class="w-7 text-subtle">
-    {#if providerId === 'antigravity'}
+    {#if providerId === 'antigravity' || providerId === 'cursor'}
       <AgentProviderIcon {providerId} size={20} class="size-5" />
     {:else if providerId === 'auggie'}
       <AuggieLogo width={22} />

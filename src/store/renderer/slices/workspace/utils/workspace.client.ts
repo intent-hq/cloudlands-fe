@@ -12,6 +12,7 @@ import {
 
 import type {
   Workspace,
+  WorkspaceCreateProposalOutcome,
   WorkspaceId,
   CreateWorkspaceRequest,
   UpdateWorkspaceRequest,
@@ -24,6 +25,8 @@ import { Logger } from '$shared/logger';
 import { WORKSPACE_CHANNELS } from '$shared/ipc/channels';
 import { invoke as invokeIpc } from '$shared/generated/ipc-client';
 import { appClient } from '$lib/client';
+import type { WorkspaceCreateLaunchFailure } from '$lib/client/app-client';
+import type { BaseRefreshFailure } from '$shared/types/base-refresh-failure';
 import { m } from '$shared/paraglide/messages.js';
 
 import { store } from '../../../store';
@@ -337,7 +340,14 @@ export class WorkspaceClient {
   }
 
   async create(request: CreateWorkspaceRequest): Promise<
-    | { ok: true; data: { workspace: Workspace; initialAgent?: { id: string } } }
+    | {
+        ok: true;
+        data: {
+          workspace: Workspace;
+          initialAgent?: { id: string };
+          proposalOrigin?: WorkspaceCreateProposalOutcome;
+        };
+      }
     | {
         ok: false;
         error: string;
@@ -349,6 +359,10 @@ export class WorkspaceClient {
          * the daemon sent none — consumers must exact-match daemon codes only.
          */
         errorCode?: string;
+        /** A `launch-failed` create: the workspace exists, its remote agent didn't start. */
+        launchFailure?: WorkspaceCreateLaunchFailure;
+        /** A `base-refresh-failed` create (PROTOCOL §9.2): the base fetch failed. */
+        baseRefreshFailure?: BaseRefreshFailure;
       }
   > {
     // Daemon-backed mutation (`workspace.create`, PROTOCOL §5.1) through the
@@ -382,12 +396,19 @@ export class WorkspaceClient {
         data: {
           workspace: normalizeWorkspacePaths(result.workspace),
           initialAgent: result.initialAgent,
+          ...(result.proposalOrigin ? { proposalOrigin: result.proposalOrigin } : {}),
         },
       };
     }
     const createError = result.error || m.workspace_client_createFailed_error();
     return result.errorCode
-      ? { ok: false, error: createError, errorCode: result.errorCode }
+      ? {
+          ok: false,
+          error: createError,
+          errorCode: result.errorCode,
+          ...(result.launchFailure ? { launchFailure: result.launchFailure } : {}),
+          ...(result.baseRefreshFailure ? { baseRefreshFailure: result.baseRefreshFailure } : {}),
+        }
       : { ok: false, error: createError };
   }
 
@@ -506,6 +527,31 @@ export class WorkspaceClient {
       return { ok: true, data: undefined };
     }
     return { ok: false, error: result.error || m.workspace_client_unarchiveFailed_error() };
+  }
+
+  /**
+   * Retire a workspace (`workspace.retire`, PROTOCOL §5.1 Retired workspaces):
+   * the daemon deletes the folder and keeps every row. On success `data` is
+   * the refreshed retired row when the daemon returned one; on failure
+   * `errorCode` carries the daemon discriminator (e.g. `retire-unsupported`).
+   */
+  async retire(
+    id: WorkspaceId,
+  ): Promise<{ ok: true; data?: Workspace } | { ok: false; error: string; errorCode?: string }> {
+    const isCurrent = captureMutation(id);
+    if (!isCurrent()) return authorityFailure();
+    const result = await appClient.workspaces.retire(id);
+    if (!isCurrent()) return authorityFailure();
+    if (result.success) {
+      this.clearCache(id);
+      this.clearCache();
+      return { ok: true, data: result.workspace };
+    }
+    return {
+      ok: false,
+      error: result.error || m.workspace_ops_purgeFailed_error(),
+      ...(result.errorCode ? { errorCode: result.errorCode } : {}),
+    };
   }
 
   /**

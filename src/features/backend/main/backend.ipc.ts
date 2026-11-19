@@ -1,3 +1,10 @@
+import { createAuthorizedIpcHandler } from '../../../main/ipc-authorization';
+import { getStrictBackendBindingForWebContents } from '../../../main/window-backend';
+import type { SharedDraft } from '../../../shared/types/chat-draft-sync';
+import { createChatDraftBroker } from '../../../shared/chat-draft-broker';
+import { DRAFT_SYNC_METHOD, DRAFT_SYNC_CHANGED } from '../../../shared/types/chat-draft-sync';
+import { buildConfigForRecord, ConnectionSecretUnavailableError } from './connection-config';
+import { collectListPages } from '$shared/paged-list';
 import { collaborationMachineName } from '../../../shared/collaboration-machine-name';
 import { assertNormalAppOperation, isIsolatedTestBuild } from '../../../main/isolated-test-profile';
 import { createNativeReviewFeed } from './native-review-feed';
@@ -32,6 +39,8 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import { Logger } from '$shared/logger';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { isLoopbackHost } from '$shared/loopback-host';
+import { extractLocalIps, extractTcAddress } from './daemon-route-info';
+import { classifyStartupReply } from '$shared/daemon-startup';
 import { cancelInflightHostExecStreamsForBackendSwitch } from '$shared/main/host-exec-stream';
 import {
   AuthRejectedError,
@@ -43,6 +52,8 @@ import {
   type BackendConnectionConfig,
   type HostCertMismatch,
 } from './backend-connection';
+import { detectDaemonMode, reportedDaemonMode } from './daemon-mode';
+import { NODE_REFUSED_MARKER } from '$shared/types/pair-link';
 import { devConsoleCapture } from '../../dev-console/main/dev-console-service';
 import {
   JsonRpcClient,
@@ -70,9 +81,17 @@ import {
   buildMainClientHelloParams,
   getOrCreateClientId,
   persistClientId,
+  getLocalMachineName,
   setLocalHostIdentity,
 } from './client-identity';
-import { formatTransportInfo } from './transport-info';
+import {
+  buildBackendStatusPayload,
+  type BackendStatusPayload,
+  type BackendStatusSnapshot,
+  type BackendStatusSource,
+  type BuildBackendStatusOptions,
+  type DaemonUpdateMarker,
+} from './backend-status-payload';
 import { readPinnedVersion } from './intentd-version-pin';
 import { updateDaemonToPin } from './exact-daemon-update';
 import { getConnectionTunnel, setConnectionTunnel } from './connection-tunnel';
@@ -97,10 +116,11 @@ import { computeDaemonVersionRefresh } from './daemon-version-refresh';
 import { daemonHelloBuildKey, extractDaemonHelloBuildInfo } from './daemon-hello-build-info';
 import { detectOrphanedSidecar } from './intentd-orphan';
 import { defaultKill, restartOrphanedSidecar } from './orphan-recovery';
-import * as connectionsStore from './connections-store';
+import * as connectionsStore from './desktop-connections-store';
 import * as guestSessionsStore from './guest-sessions-store';
 import {
   authenticateInvitedCredential,
+  inspectPairCredential,
   inspectPersonalCredential,
   invitedRole,
 } from './invited-principal';
@@ -130,11 +150,26 @@ import {
 } from './self-publish';
 import { registerBrowserExecReverseHandler } from '../../browser/main/browser-exec-reverse';
 import {
+  requestDesktopPermissions,
+  requestLocalDesktopPermissions,
+} from '../../desktop/main/desktop-permissions';
+import { registerDesktopExecReverseHandler } from '../../desktop/main/desktop-exec-reverse';
+import {
   LOCAL_CONNECTION_ID,
   isDetectedDeviceKind,
+  type ConnectionAgentTarget,
+  type ConnectionProviderSummary,
+  type DaemonMode,
   type ConnectionRecord,
   type DetectedDeviceKind,
 } from '../../../shared/types/connections';
+import {
+  extractEnabledProviderIds,
+  extractHostArch,
+  extractHostOs,
+  extractInstalledProviders,
+  onlyEnabledProviders,
+} from './machine-host-facts';
 import type {
   AddConnectionResult,
   CaptureFingerprintResult,
@@ -189,6 +224,8 @@ import {
 } from '../../../main/ipc-schemas';
 import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { getBackendIdForWebContents, getFocusedWindowBackendId } from '../../../main/window';
+import { getRendererWebContents } from '../../../main/window-backend';
+import { windowMachines } from '../../../main/frames';
 import { PresenceAggregator } from './presence-aggregator';
 import type { PresenceReportResult, PresenceUpdateResult } from '$shared/types/presence';
 
@@ -204,6 +241,51 @@ const PRESENCE = IPC_CHANNELS.PRESENCE;
 // instead of once per reconnect (a daemon upgrade logs again).
 const lastLoggedDaemonBuildKeys = new Map<string, string>();
 const connectedDaemonVersions = new Map<string, string>();
+// Settings → Machines facts about each connected daemon's host: its platform
+// (`host.status` os/arch) and its providers: installed (`host.providerDiscovery`)
+// and enabled (`host.executionContext` enabledProviderIds). Keyed by connection
+// id, cleared with `connectedDaemonVersions` whenever the connection leaves
+// `connected`, and only surfaced on a connected row. `connectedProviders` is
+// the surfaced list: installed providers that host has not disabled.
+const connectedHostPlatforms = new Map<string, { os: string; arch: string | null }>();
+const connectedInstalledProviders = new Map<string, ConnectionProviderSummary[]>();
+const connectedEnabledProviderIds = new Map<string, string[]>();
+// Per-connection read generation: a newer `host.executionContext` read (a
+// reconnect or a `host:execution-context-changed` event) supersedes any
+// earlier one still in flight, so a late stale reply never overwrites it.
+const enabledProviderReadGenerations = new Map<string, number>();
+const connectedProviders = new Map<string, ConnectionProviderSummary[]>();
+
+function clearConnectedHostFacts(connectionId: string): void {
+  connectedHostPlatforms.delete(connectionId);
+  connectedInstalledProviders.delete(connectionId);
+  connectedEnabledProviderIds.delete(connectionId);
+  connectedProviders.delete(connectionId);
+}
+
+/** Recompute a connection's surfaced providers; true when they changed. */
+function refreshConnectedProviders(connectionId: string): boolean {
+  const providers = onlyEnabledProviders(
+    connectedInstalledProviders.get(connectionId) ?? null,
+    connectedEnabledProviderIds.get(connectionId) ?? null,
+  );
+  const previous = connectedProviders.get(connectionId);
+  if (JSON.stringify(previous ?? null) === JSON.stringify(providers)) return false;
+  if (providers) connectedProviders.set(connectionId, providers);
+  else connectedProviders.delete(connectionId);
+  return true;
+}
+
+/** Record a host platform capture; true when the surfaced value changed. */
+function setConnectedHostPlatform(connectionId: string, result: unknown): boolean {
+  const os = extractHostOs(result);
+  const arch = os ? extractHostArch(result) : null;
+  const previous = connectedHostPlatforms.get(connectionId);
+  if ((previous?.os ?? null) === os && (previous?.arch ?? null) === arch) return false;
+  if (os) connectedHostPlatforms.set(connectionId, { os, arch });
+  else connectedHostPlatforms.delete(connectionId);
+  return true;
+}
 // Each connected daemon's `client.hello` `protocolVersion`, keyed by
 // connection id and cleared whenever that connection leaves `connected`, so
 // feature gates (e.g. the `/tunnel` CREDIT frame) read the live daemon's
@@ -289,16 +371,6 @@ function logDaemonHelloBuild(helloResult: unknown, connectionId: string): void {
  */
 export const DAEMON_UPDATE_PENDING_TTL_MS = 5 * 60_000;
 
-/**
- * Additive `backend:status` marker: the drop is caused by a requested update.
- * Carries the epoch ms of the FIRST drop main observed for the backend, so
- * every window of that backend (including one opened mid-outage) shares the
- * same countdown deadline.
- */
-interface DaemonUpdateMarker {
-  daemonUpdateDisconnectedAt?: number;
-}
-
 // Backends with a user-requested daemon update in flight: `Date.now()` of the
 // successful `system.requestUpdate`, keyed by backend id. Main is the only
 // process that knows this for every window of a backend, so every
@@ -364,6 +436,11 @@ export function __resetDaemonBuildLogForTesting(): void {
   lastLoggedDaemonBuildKeys.clear();
   connectedDaemonVersions.clear();
   connectedProtocolVersions.clear();
+  connectedHostPlatforms.clear();
+  connectedInstalledProviders.clear();
+  connectedEnabledProviderIds.clear();
+  enabledProviderReadGenerations.clear();
+  connectedProviders.clear();
   localHelloObserved = false;
 }
 
@@ -399,7 +476,108 @@ function captureRemoteDaemonVersion(
   );
 }
 const backendClients = new Map<string, JsonRpcClient>();
+const draftBrokers = new WeakMap<
+  JsonRpcClient,
+  Promise<ReturnType<typeof createChatDraftBroker>>
+>();
+function retireDraftBroker(client: JsonRpcClient): void {
+  const pending = draftBrokers.get(client);
+  draftBrokers.delete(client);
+  void pending?.then(
+    (broker) => broker.dispose(),
+    () => {},
+  );
+}
+function draftBroker(backendId: string, client: JsonRpcClient, admit: () => boolean) {
+  let pending = draftBrokers.get(client);
+  if (!pending) {
+    pending = (async () => {
+      if (!admit()) throw new Error('draft-document-retired');
+      const hello = await client.readHelloSnapshot();
+      if (!admit()) throw new Error('draft-document-retired');
+      const identity = await client.request('principal.me', {});
+      if (!admit()) throw new Error('draft-document-retired');
+      const principal = parsePrincipalSnapshot(hello, identity);
+      if (!principal) throw new Error('draft-authority-unavailable');
+      const provenance = JSON.stringify([backendId, principal.principal.id]);
+      return createChatDraftBroker(
+        provenance,
+        {
+          get: (workspaceId, agentId) =>
+            client.request<{
+              text: string;
+              attachments?: SharedDraft['snapshot']['attachments'];
+            } | null>('drafts.get', { workspaceId, agentId }),
+          set: (workspaceId, agentId, text, attachments) =>
+            client.request('drafts.set', { workspaceId, agentId, text, attachments }),
+          clear: (workspaceId, agentId) => client.request('drafts.clear', { workspaceId, agentId }),
+        },
+        (draft) => {
+          // One pooled client is one authenticated principal. Only explicitly bound,
+          // live documents on that exact backend receive its private draft snapshots.
+          for (const win of BrowserWindow.getAllWindows())
+            for (const renderer of getRendererWebContents(win)) {
+              const binding = getStrictBackendBindingForWebContents(renderer);
+              if (
+                !binding ||
+                binding.backendId !== backendId ||
+                backendClients.get(backendId) !== client
+              )
+                continue;
+              if (!renderer.isDestroyed() && renderer.mainFrame === binding.frame)
+                renderer.send(BACKEND.NOTIFICATION, { method: DRAFT_SYNC_CHANGED, params: draft });
+            }
+        },
+        () =>
+          backendClients.get(backendId) === client &&
+          client.getStatus() === 'connected' &&
+          draftBrokers.get(client) === pending,
+        (error) =>
+          logger.warn('Shared draft persistence failed', {
+            error: error instanceof Error ? error.name : 'UnknownError',
+          }),
+      );
+    })();
+    draftBrokers.set(client, pending);
+    void pending.catch(() => {
+      if (draftBrokers.get(client) === pending) draftBrokers.delete(client);
+    });
+  }
+  return pending;
+}
+
 const captureRegistrations = new Map<string, () => void>();
+const sharedDraftRequest = createAuthorizedIpcHandler(
+  BACKEND.REQUEST,
+  async (
+    event: Electron.IpcMainInvokeEvent,
+    payload: { params?: unknown; localMachine?: boolean },
+  ) => {
+    try {
+      const binding = getStrictBackendBindingForWebContents(event.sender);
+      if (payload.localMachine === true || !binding || binding.frame !== event.senderFrame)
+        throw new Error('draft-bound-route-required');
+      const client = backendClients.get(binding.backendId);
+      if (!client) throw new Error('draft-authority-unavailable');
+      const currentDocument = () =>
+        !event.sender.isDestroyed() &&
+        getStrictBackendBindingForWebContents(event.sender) === binding &&
+        event.senderFrame === binding.frame &&
+        event.sender.mainFrame === binding.frame &&
+        backendClients.get(binding.backendId) === client;
+      const broker = await draftBroker(binding.backendId, client, currentDocument);
+      if (!currentDocument()) throw new Error('draft-document-retired');
+      const result = await broker.request(payload.params, {
+        owner: binding,
+        current: currentDocument,
+      });
+      if (!currentDocument()) throw new Error('draft-document-retired');
+      return { ok: true, result };
+    } catch (error) {
+      return { ok: false, error: toErrorPayload(error) };
+    }
+  },
+);
 const backendClientConnects = new Map<string, Promise<JsonRpcClient>>();
 /**
  * Per-id credential generation, bumped whenever the durable credential for
@@ -835,6 +1013,7 @@ function retireOriginalMember(
     }
     connectedDaemonVersions.delete(member.id);
     connectedProtocolVersions.delete(member.id);
+    clearConnectedHostFacts(member.id);
     clearPendingDaemonUpdate(member.id);
     clearBackendFailureState(member.id);
     disposeTransferConnectionsForBackend(member.id);
@@ -1227,11 +1406,31 @@ let keychainSyncLifecycle: KeychainSyncLifecycle | null = null;
  * tests never pull in the Electron window module.
  */
 interface BackendWindowHooks {
+  openInWindow?(
+    backendId: string,
+    window: Electron.BrowserWindow,
+    workspaceId?: string,
+    mayOpen?: () => boolean,
+  ): boolean | Promise<boolean>;
+  showWorkspace?(backendId: string, workspaceId: string): void | Promise<void>;
+  showAgent?(backendId: string, agent: ConnectionAgentTarget): void | Promise<void>;
   openOrFocus?(backendId: string): void | Promise<void>;
   ensureLocalWindowBeforeClose?(backendId: string): void | Promise<void>;
   closeForBackend?(backendId: string): void | Promise<void>;
 }
 const defaultWindowHooks: BackendWindowHooks = {
+  async openInWindow(backendId, window, workspaceId, mayOpen) {
+    const { openInvitedMachineInWindow } = await import('../../../main/machine-rail');
+    return openInvitedMachineInWindow(window, backendId, workspaceId, mayOpen);
+  },
+  async showWorkspace(backendId, workspaceId) {
+    const { showWorkspaceInBackendWindow } = await import('../../../main/window');
+    showWorkspaceInBackendWindow(backendId, workspaceId);
+  },
+  async showAgent(backendId, agent) {
+    const { showAgentInBackendWindow } = await import('../../../main/window');
+    showAgentInBackendWindow(backendId, agent.workspaceId, agent.agentId);
+  },
   async openOrFocus(backendId) {
     const mod = (await import('../../../main/window')) as unknown as {
       openOrFocusWindowsForBackend: (id: string) => Promise<void>;
@@ -1249,6 +1448,10 @@ const defaultWindowHooks: BackendWindowHooks = {
       closeWindowsForBackend: (id: string) => void;
     };
     mod.closeWindowsForBackend(backendId);
+    const rail = (await import('../../../main/machine-rail')) as unknown as {
+      removeMachineFromAllRails: (id: string) => void;
+    };
+    rail.removeMachineFromAllRails(backendId);
   },
 };
 let windowHooks: BackendWindowHooks = defaultWindowHooks;
@@ -1654,6 +1857,7 @@ export function disconnectBackendClient(id: string): void {
   }
   connectedDaemonVersions.delete(id);
   connectedProtocolVersions.delete(id);
+  clearConnectedHostFacts(id);
   // A user-driven dispose ends any update-caused outage as far as the UI is
   // concerned: the rebuilt client's first status must not carry the marker.
   clearPendingDaemonUpdate(id);
@@ -1691,21 +1895,7 @@ function replayReconnectOnceConnected(id: string, rebuilt: JsonRpcClient): void 
   const replay = (): void => {
     if (replayed || backendClients.get(id) !== rebuilt) return;
     replayed = true;
-    broadcast(
-      BACKEND.STATUS,
-      {
-        status: 'connected',
-        reconnected: true,
-        transport: formatTransportInfo(
-          rebuilt.getConfig(),
-          getPinnedVersion(),
-          rebuilt.getConnectedVia(),
-        ),
-        reconnectAttempts: rebuilt.getReconnectAttempts(),
-        ...daemonUpdateMarker(id),
-      },
-      id,
-    );
+    broadcastBackendStatus(id, rebuilt, { status: 'connected', extras: { reconnected: true } });
     backendReconnectForwarder.emit('reconnected', id);
   };
   if (rebuilt.getStatus() === 'connected') {
@@ -1984,6 +2174,9 @@ function createAdditionalBackendClient(
             } else {
               void captureRemoteHostnameOwned(id, owner);
               void captureRemoteUpdateSupportedOwned(id, owner);
+              void captureRemoteDaemonModeOwned(id, result, owner);
+              void captureConnectedProvidersOwned(id, owner);
+              void captureConnectedEnabledProvidersOwned(id, owner);
             }
           } else {
             // #3448: refresh the adopted external daemon's version info from the
@@ -2003,20 +2196,7 @@ function createAdditionalBackendClient(
             });
             if (refreshed) {
               setDaemonVersionInfo(refreshed);
-              broadcast(
-                BACKEND.STATUS,
-                {
-                  status: instance.getStatus(),
-                  transport: formatTransportInfo(
-                    instance.getConfig(),
-                    getPinnedVersion(),
-                    instance.getConnectedVia(),
-                  ),
-                  reconnectAttempts: instance.getReconnectAttempts(),
-                  ...daemonUpdateMarker(id),
-                },
-                id,
-              );
+              broadcastBackendStatus(id, instance);
             }
             // Capture whether the adopted external local daemon supports
             // self-update (system.status `updateSupported`), mirroring the
@@ -2024,6 +2204,8 @@ function createAdditionalBackendClient(
             // itself guards on external + UDS and clears otherwise.
             void captureLocalUpdateSupportedOwned(owner);
             void captureLocalDeviceKindOwned(owner);
+            void captureConnectedProvidersOwned(LOCAL_CONNECTION_ID, owner);
+            void captureConnectedEnabledProvidersOwned(LOCAL_CONNECTION_ID, owner);
           }
         },
         instance,
@@ -2039,6 +2221,7 @@ function createAdditionalBackendClient(
     nativeReviewFeeds.set(instance, createNativeReviewFeed(instance));
   }
   instance.on('identity-confirmed', () => {
+    retireDraftBroker(instance);
     if (backendClients.get(id) === instance) broadcast(BACKEND.PR_MONITOR.READY, {}, id);
   });
   instance.on('notification', (notification: JsonRpcNotification) => {
@@ -2054,6 +2237,15 @@ function createAdditionalBackendClient(
     backendNotificationForwarder.emit('notification', id, notification);
     if (poolLifecycle && poolLifecycle.phase !== 'active') return;
     if (backendClients.get(id) !== instance) return;
+    // Whichever subscription carries it, a provider enablement change re-reads
+    // that host's enabled providers so its Settings → Machines row hides or
+    // shows them without a reconnect. Only connections with an events
+    // subscription (the renderer's, on the backend a window uses — where
+    // provider settings are edited) receive it; other rows refresh on their
+    // next reconnect.
+    if (isExecutionContextChangedEvent(notification)) {
+      void captureConnectedEnabledProvidersOwned(id);
+    }
     if (
       isGuestWorkspaceRefreshEvent(
         notification,
@@ -2063,6 +2255,7 @@ function createAdditionalBackendClient(
     ) {
       const type = (notification.params as { event?: { type?: string } })?.event?.type;
       if (type === 'host:members-changed') {
+        retireDraftBroker(instance);
         identityRevision++;
         invitedConnectionGuards.delete(id);
         void refreshInvited();
@@ -2072,12 +2265,14 @@ function createAdditionalBackendClient(
   instance.on('status', (status: ConnectionStatus) => {
     if (backendClients.get(id) !== instance) return;
     if (status !== 'connected') {
+      retireDraftBroker(instance);
       if (id === LOCAL_CONNECTION_ID) {
         localIdentityGeneration++;
         localCollaborationIdentitySupported = false;
       }
       connectedDaemonVersions.delete(id);
       connectedProtocolVersions.delete(id);
+      clearConnectedHostFacts(id);
       invitedConnectionGuards.delete(id);
       identityRevision++;
       guestWorkspaceEvents.generation += 1;
@@ -2085,43 +2280,21 @@ function createAdditionalBackendClient(
       guestWorkspaceEvents.subscribing = false;
     }
     notePendingDaemonUpdateStatus(id, status);
-    broadcast(
-      BACKEND.STATUS,
-      {
-        status,
-        transport: formatTransportInfo(
-          instance.getConfig(),
-          getPinnedVersion(),
-          instance.getConnectedVia(),
-        ),
-        reconnectAttempts: instance.getReconnectAttempts(),
-        connectionLimited: instance.isConnectionLimited(),
-        connectionLimitRetryAfterMs: instance.getConnectionLimitRetryAfterMs(),
-        ...daemonUpdateMarker(id),
-      },
-      id,
-    );
+    broadcastBackendStatus(id, instance, { status });
     backendStatusForwarder.emit('status', id, status);
     refreshConnectionsForStatusChange();
+  });
+  // Startup progress changes while the status stays `connecting` (or after a
+  // failed start leaves it `disconnected`): re-broadcast the current status
+  // with the new startup state so every window's overlay follows it.
+  instance.on('startup', () => {
+    if (backendClients.get(id) !== instance) return;
+    broadcastBackendStatus(id, instance);
   });
   instance.on('reconnected', () => {
     if (backendClients.get(id) !== instance) return;
     notePendingDaemonUpdateStatus(id, 'connected');
-    broadcast(
-      BACKEND.STATUS,
-      {
-        status: 'connected',
-        reconnected: true,
-        transport: formatTransportInfo(
-          instance.getConfig(),
-          getPinnedVersion(),
-          instance.getConnectedVia(),
-        ),
-        reconnectAttempts: instance.getReconnectAttempts(),
-        ...daemonUpdateMarker(id),
-      },
-      id,
-    );
+    broadcastBackendStatus(id, instance, { status: 'connected', extras: { reconnected: true } });
     backendReconnectForwarder.emit('reconnected', id);
   });
   // Non-fatal per-host pin mismatches from the multi-host connection race
@@ -2217,6 +2390,7 @@ function createAdditionalBackendClient(
     backendId: id,
     savedRemote: id !== LOCAL_CONNECTION_ID,
   });
+  registerDesktopExecReverseHandler(instance, id);
   if (invitedCredential) invitedClientCredentials.set(instance, invitedCredential);
   captureRegistrations.set(id, devConsoleCapture.registerClient(id, id, instance));
   poolLifecycle?.members.set(instance, { id });
@@ -2363,21 +2537,68 @@ export function onAnyBackendStatus(
   return () => backendStatusForwarder.off('status', listener);
 }
 
-/** Broadcast a payload to live renderer windows, optionally scoped to one backend. */
-function broadcast(channel: string, payload: unknown, backendId?: string): void {
+/**
+ * Broadcast a payload to live renderer windows, optionally scoped to one backend.
+ * `backend:status` is refused at compile time: send it through
+ * {@link broadcastBackendStatus}, which always names the backend.
+ */
+function broadcast<C extends string>(
+  // A literal channel other than `backend:status`; a widened `string` is
+  // refused too, since it could carry the status channel past this guard.
+  channel: C & (string extends C ? never : C extends typeof BACKEND.STATUS ? never : unknown),
+  payload: unknown,
+  backendId?: string,
+): void {
+  sendToWindows(channel, payload, backendId);
+}
+
+/** Delivery for {@link broadcast} and {@link broadcastBackendStatus}; do not call it directly. */
+function sendToWindows(channel: string, payload: unknown, backendId?: string): void {
   for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
-    if (backendId && getBackendIdForWebContents(win.webContents) !== backendId) continue;
-    try {
-      win.webContents.send(channel, payload);
-    } catch (error) {
-      logger.warn('Failed to broadcast backend message', {
-        channel,
-        windowId: win.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
+    // A window's own renderer plus its machine views (machine rail), each
+    // bound to its own backend.
+    for (const renderer of getRendererWebContents(win)) {
+      if (backendId && getBackendIdForWebContents(renderer) !== backendId) continue;
+      try {
+        renderer.send(channel, payload);
+      } catch (error) {
+        logger.warn('Failed to broadcast backend message', {
+          channel,
+          windowId: win.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
+}
+
+/** Per-push overrides: the event's own status and its markers. */
+type BackendStatusEventOptions = Pick<BuildBackendStatusOptions, 'status' | 'extras'>;
+
+/**
+ * The `backend:status` payload for one backend's windows: the client's live
+ * state plus this backend's daemon-update marker. Every scoped status push and
+ * the get-status reply go through here so they carry the same fields.
+ */
+function backendStatusPayload(
+  backendId: string,
+  client: BackendStatusSource,
+  options: BackendStatusEventOptions = {},
+): BackendStatusPayload {
+  return buildBackendStatusPayload(client, {
+    pinnedVersion: getPinnedVersion(),
+    updateMarker: daemonUpdateMarker(backendId),
+    ...options,
+  });
+}
+
+/** Push `backendId`'s status to that backend's windows only. */
+function broadcastBackendStatus(
+  backendId: string,
+  client: BackendStatusSource,
+  options?: BackendStatusEventOptions,
+): void {
+  sendToWindows(BACKEND.STATUS, backendStatusPayload(backendId, client, options), backendId);
 }
 
 /** Resolve a renderer invoke event to the client bound to its window's backend. */
@@ -2544,8 +2765,12 @@ function refreshGuestHostname(
     try {
       if (!guard()) return;
       const name = collaborationMachineName(result);
-      if (name && (await guestSessionsStore.setHostname(id, name, guard)))
-        await broadcastGuestSessionsChangedOwned(owner);
+      const renamed = !!name && (await guestSessionsStore.setHostname(id, name, guard));
+      // `system.status` reports the machine's kind in its `host` block.
+      const kind = extractDeviceKind((result as { host?: unknown } | null)?.host);
+      const kindChanged =
+        !!kind && (await guestSessionsStore.setDetectedDeviceKind(id, kind, guard));
+      if (renamed || kindChanged) await broadcastGuestSessionsChangedOwned(owner);
     } catch (error) {
       recordPoolError(owner, error);
       logger.warn('Failed to refresh collaboration machine name', {
@@ -2576,9 +2801,10 @@ async function captureRemoteHostnameOriginal(id: string, owner?: PoolOwner): Pro
         await refreshGuestHostname(id, result, guard, owner);
         return;
       }
+      const osChanged = setConnectedHostPlatform(id, result);
       const kindChanged = await connectionsStore.setDetectedDeviceKind(id, deviceKind);
       if (hostname) await connectionsStore.setHostname(id, hostname);
-      if (hostname || kindChanged) await broadcastConnectionsChangedOwned(owner);
+      if (hostname || kindChanged || osChanged) await broadcastConnectionsChangedOwned(owner);
     }
   } catch (error) {
     recordPoolError(owner, error);
@@ -2673,7 +2899,11 @@ async function hydrateGuestWorkspacesOriginal(id: string, owner?: PoolOwner): Pr
         guestMembershipEpochs.get(id) === epoch,
       { credential: guard.credential },
     );
-    const result = await poolRequest(owner, client, 'workspace.list');
+    const result = await collectListPages(
+      (params) => poolRequest<Record<string, unknown>>(owner, client, 'workspace.list', params),
+      undefined,
+      'workspaces',
+    );
     if (!stillValid()) return;
     const refs = extractWorkspaceRefs(result);
     if (refs === null) {
@@ -2825,6 +3055,95 @@ function isGuestWorkspaceRefreshEvent(
  * Remote backends are never re-helloed here — they describe a different host.
  */
 
+/**
+ * Capture the providers a connected daemon (local or a saved remote) reports
+ * installed, via `host.providerDiscovery`, for the Settings → Machines row.
+ * Runs on every (re)connect hello, so a provider installed or removed while
+ * connected shows up after the next reconnect. Guest sessions are skipped
+ * (they never appear in the Machines list). Fail-soft: an error or malformed
+ * answer leaves the row's providers unknown (nothing shown). A result from a
+ * client replaced mid-flight is dropped.
+ */
+function captureConnectedProvidersOwned(id: string, parent?: PoolOwner): Promise<void> {
+  return poolWork('captureConnectedProviders', parent, (owner) =>
+    captureConnectedProvidersOriginal(id, owner),
+  );
+}
+
+async function captureConnectedProvidersOriginal(id: string, owner?: PoolOwner): Promise<void> {
+  try {
+    const client = backendClients.get(id);
+    if (!client) return;
+    // Bind this owner to the member before any await, like the hostname capture.
+    poolClient(owner, client);
+    if (id !== LOCAL_CONNECTION_ID && (await guestSessionsStore.findById(id))) return;
+    const result = await poolRequest(owner, client, 'host.providerDiscovery', {});
+    if (backendClients.get(id) !== client) return;
+    const providers = extractInstalledProviders(result);
+    if (providers) connectedInstalledProviders.set(id, providers);
+    else connectedInstalledProviders.delete(id);
+    if (refreshConnectedProviders(id)) await broadcastConnectionsChangedOwned(owner);
+  } catch (error) {
+    recordPoolError(owner, error);
+    logger.warn('Failed to capture installed providers for the Machines list', {
+      connectionId: id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+function isExecutionContextChangedEvent(notification: JsonRpcNotification): boolean {
+  if (notification.method !== 'events.event') return false;
+  const params = notification.params as { event?: { type?: unknown } } | undefined;
+  return params?.event?.type === 'host:execution-context-changed';
+}
+
+/**
+ * Capture which providers a connected daemon (local or a saved remote) has
+ * enabled, via `host.executionContext` `enabledProviderIds`, so its Settings →
+ * Machines row hides installed-but-disabled providers. Runs on every
+ * (re)connect hello and on `host:execution-context-changed`; only the latest
+ * read for a connection applies. Guest sessions are skipped. Fail-soft: an error or a host without the projection leaves
+ * enablement unknown, which keeps showing every installed provider. A result
+ * from a client replaced mid-flight is dropped.
+ */
+function captureConnectedEnabledProvidersOwned(id: string, parent?: PoolOwner): Promise<void> {
+  return poolWork('captureConnectedEnabledProviders', parent, (owner) =>
+    captureConnectedEnabledProvidersOriginal(id, owner),
+  );
+}
+
+async function captureConnectedEnabledProvidersOriginal(
+  id: string,
+  owner?: PoolOwner,
+): Promise<void> {
+  const client = backendClients.get(id);
+  if (!client) return;
+  const generation = (enabledProviderReadGenerations.get(id) ?? 0) + 1;
+  enabledProviderReadGenerations.set(id, generation);
+  const current = () =>
+    backendClients.get(id) === client && enabledProviderReadGenerations.get(id) === generation;
+  try {
+    // Bind this owner to the member before any await, like the hostname capture.
+    poolClient(owner, client);
+    if (id !== LOCAL_CONNECTION_ID && (await guestSessionsStore.findById(id))) return;
+    const result = await poolRequest(owner, client, 'host.executionContext', {});
+    if (!current()) return;
+    const enabled = extractEnabledProviderIds(result);
+    if (enabled) connectedEnabledProviderIds.set(id, enabled);
+    else connectedEnabledProviderIds.delete(id);
+  } catch (error) {
+    recordPoolError(owner, error);
+    if (!current()) return;
+    connectedEnabledProviderIds.delete(id);
+    logger.warn('Failed to capture enabled providers for the Machines list', {
+      connectionId: id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  if (refreshConnectedProviders(id)) await broadcastConnectionsChangedOwned(owner);
+}
+
 function captureLocalDeviceKindOwned(parent?: PoolOwner): Promise<void> {
   return poolWork('captureLocalDeviceKind', parent, (owner) =>
     captureLocalDeviceKindOriginal(owner),
@@ -2839,10 +3158,14 @@ async function captureLocalDeviceKindOriginal(owner?: PoolOwner): Promise<void> 
       poolRequest(owner, client, 'host.status'),
     );
     if (backendClients.get(LOCAL_CONNECTION_ID) !== client) return;
+    const osChanged = setConnectedHostPlatform(LOCAL_CONNECTION_ID, result);
     const identityChanged = setLocalHostIdentity(result);
-    if (
-      await connectionsStore.setDetectedDeviceKind(LOCAL_CONNECTION_ID, extractDeviceKind(result))
-    ) {
+    const kindChanged = await connectionsStore.setDetectedDeviceKind(
+      LOCAL_CONNECTION_ID,
+      extractDeviceKind(result),
+    );
+    // A new `prettyHostname` renames the local Machines row (`machineName`).
+    if (kindChanged || identityChanged || osChanged) {
       await broadcastConnectionsChangedOwned(owner);
     }
     if (identityChanged && backendClients.get(LOCAL_CONNECTION_ID) === client) {
@@ -2872,45 +3195,15 @@ function extractUpdateSupported(result: unknown): boolean | null {
 }
 
 /**
- * Pull the daemon's tailcat tunnel endpoint (`tcAddress`, PROTOCOL §12.3) out
- * of a `system.status` or `server.pairingInfo` result (both carry the same
- * field with the same semantics). Returns `null` when the field is absent,
- * empty, or malformed — a conclusive "no tunnel" for a successful response.
- *
- * Known trade-off: the wire shape cannot distinguish "tunnel disabled" from
- * "tunnel sidecar momentarily down" — `system.status` omits the field in both
- * cases (including the daemon's restart-backoff window after an unexpected
- * sidecar exit). A reconnect landing in that window therefore clears a stored
- * address that would have come back on its own; it is re-learned from the
- * next post-connect status once the sidecar recovers. Now that the address is
- * keychain-synced, the blast radius is fleet-wide: the clear bumps the LWW
- * clock and propagates, so a device that can ONLY dial through the tunnel
- * loses its route until any directly-connected device reconnects after the
- * sidecar recovers and re-captures the address (the tunnel-only device cannot
- * rediscover it on its own). Deliberately accepted
- * over retaining stale values: a kept address whose tunnel was genuinely
- * disabled would add a perpetually-failing race candidate to every connect,
- * and the field's contract ("never advertises a route nothing is serving")
- * argues for mirroring it faithfully. Distinguishing the two states needs a
- * protocol change (tracked upstream), not FE-side guessing.
- */
-function extractTcAddress(result: unknown): string | null {
-  if (result && typeof result === 'object') {
-    const value = (result as { tcAddress?: unknown }).tcAddress;
-    if (typeof value === 'string' && value.trim().length > 0) return value.trim();
-  }
-  return null;
-}
-
-/**
  * Capture whether a freshly-connected remote's daemon supports self-update
  * (`exactUpdateSupported` from `system.status`) and persist it on the connection
  * record, following the `captureRemoteHostname` capture pattern. Runs on
  * every (re)connect hello so a daemon upgrade/downgrade (or a supervision
  * change) refreshes the stored flag; the renderer gates the Update affordance
  * on it. The same response also refreshes the stored tailcat tunnel endpoint
- * (`tcAddress`, PROTOCOL §12.3) used as a connect-race candidate, so a
- * daemon gaining/losing its tunnel is reflected without re-pairing, and the
+ * (`tcAddress`, PROTOCOL §12.3) used as a connect-race candidate when it is
+ * present; an omitted one keeps the last known address (see
+ * {@link extractTcAddress}), and the
  * candidate-host list (`localIps`) for records whose "detect all backend IPs"
  * option is on — `server.pairingInfo` (the {@link refreshRemoteHosts} path)
  * is local-only on the daemon, so this is how REMOTE records converge on the
@@ -2922,13 +3215,41 @@ function extractTcAddress(result: unknown): string | null {
  * daemon too old to report it — e.g. the machine's daemon was replaced/downgraded) is a
  * conclusive "unknown" and clears any previously-stored flag to `null`, so a
  * stale `true` never keeps offering Update against a daemon whose capability
- * is no longer known (and likewise a stale `tcAddress` never keeps dialing a
- * tunnel the daemon no longer advertises). Only a FAILED request
+ * is no longer known. Only a FAILED request
  * (unreachable, method unknown, store write error) is fail-soft: swallowed
  * with a warn, stored value kept as-is. Results that arrive after the
  * backend's client was disposed are discarded (monorepo#2221). Never called
  * for the local entry.
  */
+
+/**
+ * Detect the remote's running mode on every connect (reported
+ * `server.daemonMode`, else the `node-mode` refusal probe) and store it, so a
+ * node moves to Nodes and a re-set-up daemon moves back to Machines. Unknown
+ * (transport failure) keeps the stored value until the next connect.
+ */
+function captureRemoteDaemonModeOwned(
+  id: string,
+  hello: unknown,
+  parent?: PoolOwner,
+): Promise<void> {
+  return poolWork('captureRemoteDaemonMode', parent, async (owner) => {
+    try {
+      const client = poolClient(owner, getBackendClientForId(id));
+      const mode = await detectDaemonMode(hello, (method, params, options) =>
+        poolRequest(owner, client, method, params, options),
+      );
+      if (!mode || backendClients.get(id) !== client) return;
+      if (await connectionsStore.setDaemonMode(id, mode))
+        await broadcastConnectionsChangedOwned(owner);
+    } catch (error) {
+      logger.warn('Failed to capture remote daemon mode', {
+        connectionId: id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+}
 
 function captureRemoteUpdateSupportedOwned(id: string, parent?: PoolOwner): Promise<void> {
   return poolWork('captureRemoteUpdateSupported', parent, (owner) =>
@@ -2980,7 +3301,9 @@ async function captureRemoteUpdateSupportedOriginal(id: string, owner?: PoolOwne
         return;
       }
       const changed = await connectionsStore.setUpdateSupported(id, supported);
-      const tcChanged = await connectionsStore.setTcAddress(id, tcAddress);
+      // The tc address is stable: a response without one (tunnel sidecar
+      // down or restarting) keeps the last known route.
+      const tcChanged = tcAddress !== null && (await connectionsStore.setTcAddress(id, tcAddress));
       // Re-check after the awaited writes above: a disconnect/replacement
       // during them must not let the disposed client's answer overwrite the
       // replacement connection's candidate list.
@@ -3065,20 +3388,7 @@ async function captureLocalUpdateSupportedOriginal(owner?: PoolOwner): Promise<v
         // `backend:status`, whose connected event precedes this capture —
         // push a flag-bearing status so its behind-pin suppression can
         // resolve (see daemon-health-saga `maybeNotifyVersionMismatch`).
-        broadcast(
-          BACKEND.STATUS,
-          {
-            status: client.getStatus(),
-            transport: formatTransportInfo(
-              client.getConfig(),
-              getPinnedVersion(),
-              client.getConnectedVia(),
-            ),
-            reconnectAttempts: client.getReconnectAttempts(),
-            ...daemonUpdateMarker(LOCAL_CONNECTION_ID),
-          },
-          LOCAL_CONNECTION_ID,
-        );
+        broadcastBackendStatus(LOCAL_CONNECTION_ID, client);
       }
     }
   } catch (error) {
@@ -3105,24 +3415,6 @@ export function refreshLocalUpdateSupported(): Promise<void> {
 }
 
 /**
- * Pull the local-IP list out of a `server.pairingInfo` result (PROTOCOL §2 —
- * returns `{ token, certFingerprint, port, path, localIps, hostname }`) or a
- * `system.status` result (same `localIps` field name; note that surface may
- * include loopback entries — callers filter). Returns the non-empty string
- * entries, else `null` when the shape is absent or malformed.
- */
-function extractLocalIps(result: unknown): string[] | null {
-  if (result && typeof result === 'object') {
-    const value = (result as { localIps?: unknown }).localIps;
-    if (Array.isArray(value)) {
-      const ips = value.filter((ip): ip is string => typeof ip === 'string' && ip.trim() !== '');
-      if (ips.length > 0) return ips;
-    }
-  }
-  return null;
-}
-
-/**
  * Refresh a remote connection's candidate-host list from the live backend's
  * `server.pairingInfo` (#1746). Skipped when the record's "detect all backend
  * IPs" option is off. Fire-and-forget / fail-soft by design — the daemon
@@ -3132,9 +3424,8 @@ function extractLocalIps(result: unknown): string[] | null {
  * host list keeps whatever candidates it already has, and the multi-host
  * reconnect racing still applies. When the daemon does answer, the persisted
  * list tracks the backend's current interfaces on every connect, and the same
- * response also refreshes the stored tunnel tc address (PROTOCOL §12.3) —
- * conclusively, so a successful answer without the field clears a stale
- * address. The every-connect `system.status` capture
+ * response also refreshes the stored tunnel tc address (PROTOCOL §12.3) when
+ * it carries one. The every-connect `system.status` capture
  * ({@link captureRemoteUpdateSupported}) is what actually refreshes remote
  * records today: it covers the tc address for records whose detectHosts is
  * off (this path early-returns for those) AND the candidate-host list from
@@ -3145,17 +3436,21 @@ function extractLocalIps(result: unknown): string[] | null {
 function refreshRemoteHostsOwned(
   id: string,
   parent?: PoolOwner,
-  refreshTunnel = false,
+  tunnelEnabled?: boolean,
 ): Promise<void> {
   return poolWork('refreshRemoteHosts', parent, (owner) =>
-    refreshRemoteHostsOriginal(id, owner, refreshTunnel),
+    refreshRemoteHostsOriginal(id, owner, tunnelEnabled),
   );
 }
 
+/**
+ * `tunnelEnabled` is set after the user toggled the remote's tunnel: turning
+ * it off is the one conclusive signal that clears the stored tc address.
+ */
 async function refreshRemoteHostsOriginal(
   id: string,
   owner?: PoolOwner,
-  refreshTunnel = false,
+  tunnelEnabled?: boolean,
 ): Promise<void> {
   try {
     // Snapshot this backend's pooled client BEFORE the first await: a
@@ -3168,14 +3463,17 @@ async function refreshRemoteHostsOriginal(
     // Invited routes come from authenticated system.status, never owner-only pairingInfo.
     if (isGuest) return;
     const detectHosts = await connectionsStore.getDetectHosts(id);
-    if (!detectHosts && !refreshTunnel) return;
+    if (!detectHosts && tunnelEnabled === undefined) return;
     const result = await poolRequest(owner, client, 'server.pairingInfo');
     const ips = extractLocalIps(result);
     // Drop the result when this backend's client changed mid-flight — the
     // snapshot client may have answered just before its disposal.
     if (backendClients.get(id) === client) {
       if (ips && detectHosts) await connectionsStore.setHosts(id, ips);
-      const tcChanged = await connectionsStore.setTcAddress(id, extractTcAddress(result));
+      const tcAddress = tunnelEnabled === false ? null : extractTcAddress(result);
+      const tcChanged =
+        (tcAddress !== null || tunnelEnabled === false) &&
+        (await connectionsStore.setTcAddress(id, tcAddress));
       if ((ips && detectHosts) || tcChanged) await broadcastConnectionsChangedOwned(owner);
     }
   } catch (error) {
@@ -3282,12 +3580,48 @@ function isSelfConnectionRecord(
 }
 
 /**
+ * Token-free presentation snapshots only. A store upsert may consolidate an ID
+ * that still owns a live renderer; keep its label/icon until its last window
+ * releases it. Never use these records to resolve transport or credentials.
+ */
+const liveConnectionRecords = new Map<string, ConnectionRecord>();
+
+function projectLiveConnectionRecords(connections: ConnectionRecord[]): {
+  records: ConnectionRecord[];
+  referencedIds: Set<string>;
+} {
+  const referencedIds = new Set<string>();
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue;
+    for (const id of windowMachines(window)) referencedIds.add(id);
+  }
+  for (const id of liveConnectionRecords.keys()) {
+    if (!referencedIds.has(id)) liveConnectionRecords.delete(id);
+  }
+  for (const connection of connections) {
+    if (referencedIds.has(connection.id)) {
+      liveConnectionRecords.set(connection.id, { ...connection });
+    }
+  }
+  const storedIds = new Set(connections.map(({ id }) => id));
+  return {
+    records: [
+      ...connections,
+      ...[...liveConnectionRecords.values()].filter(({ id }) => !storedIds.has(id)),
+    ],
+    referencedIds,
+  };
+}
+
+/**
  * The connections list + persisted and window-scoped selections surfaced to
  * the renderer. The machine's own published self entry is hidden here —
  * connecting to yourself over WSS is meaningless when the same daemon is
  * already reachable as `local` — while the record stays in the store so the
  * keychain reconcile keeps pushing it to the user's OTHER devices (where it
- * must appear). Presentation-only: `getSelfPublishedState` still reports it
+ * must appear). Open windows retain their referenced records so their live
+ * renderer IDs remain valid; hidden self entries disappear after release.
+ * Presentation-only: `getSelfPublishedState` still reports it
  * as published. Detection matches the persisted self fingerprint AND the live
  * local daemon's cert fingerprint, so the entry hides even when this machine
  * never published it (e.g. it synced in from another device). The live probe
@@ -3328,6 +3662,8 @@ async function listConnectionsOriginal(
   // Kick off (or reuse) the live probe without awaiting it (see above).
   void getLiveSelfFingerprintOwned(undefined, owner);
   const selfKeys = buildSelfFingerprintKeys(storedFingerprint, cachedLiveSelfFingerprint);
+  const { records, referencedIds } = projectLiveConnectionRecords(connections);
+  const storedIds = new Set(connections.map(({ id }) => id));
   // Replay any sticky protocol mismatch / auth rejection for THIS WINDOW'S
   // backend so a renderer that missed the one-shot broadcast (e.g. a window
   // created after the remote handshake already fired, a boot into
@@ -3340,9 +3676,10 @@ async function listConnectionsOriginal(
   const localVersionInfo = getConnectionMode() === 'external' ? getDaemonVersionInfo() : null;
   const localUpdateSupported =
     getConnectionMode() === 'external' ? getLocalUpdateSupported() : null;
+  const localMachineName = getLocalMachineName();
   return {
-    connections: connections
-      .filter((c) => !isSelfConnectionRecord(c, selfKeys))
+    connections: records
+      .filter((c) => referencedIds.has(c.id) || !isSelfConnectionRecord(c, selfKeys))
       .map((connection) => {
         const status = backendClients.get(connection.id)?.getStatus() ?? 'not-open';
         // `connectedDaemonVersions` only holds remote captures (the local id
@@ -3355,18 +3692,29 @@ async function listConnectionsOriginal(
               ? (localVersionInfo?.daemonVersion ?? undefined)
               : connectedDaemonVersions.get(connection.id)
             : undefined;
+        const platform =
+          status === 'connected' ? connectedHostPlatforms.get(connection.id) : undefined;
+        const providers =
+          status === 'connected' ? connectedProviders.get(connection.id) : undefined;
         return {
           ...connection,
+          ...(!storedIds.has(connection.id) || isSelfConnectionRecord(connection, selfKeys)
+            ? { displayOnly: true as const }
+            : {}),
           ...(connection.id === LOCAL_CONNECTION_ID
             ? {
                 ...(localVersionInfo?.daemonVersion
                   ? { daemonVersion: localVersionInfo.daemonVersion }
                   : {}),
                 ...(localUpdateSupported !== null ? { updateSupported: localUpdateSupported } : {}),
+                ...(localMachineName ? { machineName: localMachineName } : {}),
               }
             : {}),
           status,
           ...(intentdVersion ? { intentdVersion } : {}),
+          ...(platform ? { hostOs: platform.os } : {}),
+          ...(platform?.arch ? { hostArch: platform.arch } : {}),
+          ...(providers ? { providers } : {}),
         };
       }),
     activeId,
@@ -3404,26 +3752,27 @@ async function broadcastConnectionsChangedOriginal(owner?: PoolOwner): Promise<v
   app.emit('connections-changed');
   const payload = await listConnectionsOwned(undefined, owner);
   for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
-    const windowBackendId = getBackendIdForWebContents(win.webContents);
-    // Re-derive the per-backend sticky replay for THIS window's backend — the
-    // shared payload was computed for the local default.
-    const windowPayload: ConnectionsChangedEvent = {
-      ...payload,
-      windowBackendId,
-      protocolMismatch: protocolMismatchById.get(windowBackendId) ?? null,
-      authRejected: authRejectedById.get(windowBackendId) ?? null,
-      certMismatch: certMismatchById.get(windowBackendId) ?? null,
-      certWarnings: getCertWarningsEvent(windowBackendId),
-    };
-    try {
-      win.webContents.send(CONNECTIONS.CHANGED, windowPayload);
-    } catch (error) {
-      recordPoolError(owner, error);
-      logger.warn('Failed to broadcast connections change', {
-        windowId: win.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
+    for (const renderer of getRendererWebContents(win)) {
+      const windowBackendId = getBackendIdForWebContents(renderer);
+      // Re-derive the per-backend sticky replay for THIS renderer's backend —
+      // the shared payload was computed for the local default.
+      const windowPayload: ConnectionsChangedEvent = {
+        ...payload,
+        windowBackendId,
+        protocolMismatch: protocolMismatchById.get(windowBackendId) ?? null,
+        authRejected: authRejectedById.get(windowBackendId) ?? null,
+        certMismatch: certMismatchById.get(windowBackendId) ?? null,
+        certWarnings: getCertWarningsEvent(windowBackendId),
+      };
+      try {
+        renderer.send(CONNECTIONS.CHANGED, windowPayload);
+      } catch (error) {
+        recordPoolError(owner, error);
+        logger.warn('Failed to broadcast connections change', {
+          windowId: win.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
 }
@@ -3458,15 +3807,16 @@ async function broadcastGuestSessionsChangedOriginal(owner?: PoolOwner): Promise
   // Native Window-menu entries use the same guest labels as renderer chrome.
   app.emit('guest-sessions-changed');
   for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
-    try {
-      win.webContents.send(GUEST_SESSIONS.CHANGED, payload);
-    } catch (error) {
-      recordPoolError(owner, error);
-      logger.warn('Failed to broadcast guest sessions change', {
-        windowId: win.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
+    for (const renderer of getRendererWebContents(win)) {
+      try {
+        renderer.send(GUEST_SESSIONS.CHANGED, payload);
+      } catch (error) {
+        recordPoolError(owner, error);
+        logger.warn('Failed to broadcast guest sessions change', {
+          windowId: win.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
 }
@@ -3772,25 +4122,6 @@ function refreshGuestSessionsForPoolChange(id: string, parent?: PoolOwner): void
 }
 
 /**
- * Resolve the transport config + cert-mismatch identity for a connection id.
- * `local` maps to the env/UDS default (no pinned cert); a remote id builds the
- * pinned `wss` config from its stored host/port/fingerprint + decrypted token.
- * Throws for an unknown/incomplete connection or a missing token — the caller
- * runs this BEFORE any teardown so a bad target never disrupts the live backend.
- *
- * Exported for the workspace-transfer relay, which builds a second,
- * short-lived JsonRpcClient to the chosen target while the active client
- * stays pinned to the source.
- */
-class ConnectionSecretUnavailableError extends Error {
-  constructor() {
-    // i18n-ignore (internal error)
-    super('Connection secret unavailable');
-    this.name = 'ConnectionSecretUnavailableError';
-  }
-}
-
-/**
  * The dial envelope of a remote backend id, whichever registry holds it: a
  * paired (owner) backend from the connections store or a guest session from
  * the guest-sessions store. Both share one id space (random UUIDs), so the
@@ -3811,6 +4142,9 @@ export async function resolveBackendRecord(id: string): Promise<{
   if (id === LOCAL_CONNECTION_ID) return null;
   const owner = (await connectionsStore.list()).find((c) => c.id === id && !c.isLocal);
   if (owner && owner.host != null && owner.port != null && owner.fingerprint != null) {
+    // Capture before opening the renderer: dedup can remove this exact ID
+    // before its first connections:list. This copy never participates in dialing.
+    liveConnectionRecords.set(id, { ...owner });
     return {
       kind: 'owner',
       id,
@@ -3840,6 +4174,17 @@ export async function resolveBackendRecord(id: string): Promise<{
   };
 }
 
+/**
+ * Resolve the transport config + cert-mismatch identity for a connection id.
+ * `local` maps to the env/UDS default (no pinned cert); a remote id builds the
+ * pinned `wss` config from its stored host/port/fingerprint + decrypted token.
+ * Throws for an unknown/incomplete connection or a missing token — the caller
+ * runs this BEFORE any teardown so a bad target never disrupts the live backend.
+ *
+ * Exported for the workspace-transfer relay, which builds a second,
+ * short-lived JsonRpcClient to the chosen target while the active client
+ * stays pinned to the source.
+ */
 export async function buildConfigForConnection(
   id: string,
   tokenOverride?: string,
@@ -3855,35 +4200,7 @@ export async function buildConfigForConnection(
   if (!record) {
     throw new Error(`Unknown or incomplete connection: ${id}`);
   }
-  let token: string | null | undefined = tokenOverride;
-  if (token === undefined) {
-    try {
-      token = await record.getToken();
-    } catch {
-      throw new ConnectionSecretUnavailableError();
-    }
-  }
-  if (!token) {
-    throw new Error(`No stored token for connection: ${id}`);
-  }
-  // The store's list() already sanitizes `hosts` (a legacy loopback primary
-  // is excluded whenever a routable candidate exists), so the race dials
-  // hosts[0] first — not the raw stored primary, which can be loopback on
-  // records synced from before self-publish filtered it out.
-  const dialHosts = record.hosts;
-  return {
-    config: {
-      transport: 'wss',
-      host: dialHosts[0],
-      hosts: dialHosts,
-      port: record.port,
-      token,
-      fingerprint: record.fingerprint,
-      tcAddress: record.tcAddress ?? undefined,
-    },
-    ...(record.invitedIdentity ? { invitedCredential: { ...record.invitedIdentity, token } } : {}),
-    meta: { id, host: record.host, port: record.port },
-  };
+  return buildConfigForRecord(record, tokenOverride);
 }
 
 /**
@@ -3945,20 +4262,121 @@ function enqueueConnectionOperation<T>(fn: (owner?: PoolOwner) => Promise<T>): P
  * The LOCAL open keeps strict probe semantics: one authenticated
  * `host.status` completes before the window is created, and a failure
  * rejects — {@link openLocalAndSpawn}'s deadline/retry loop depends on it.
+ * The one exception is a daemon that is still starting: its window opens
+ * right away to show startup progress.
  * `options.probeTimeoutMs` bounds that local probe for a single call (used by
  * deadline-driven callers whose budget is shorter than the 30s client
  * default); it is ignored for a remote, which issues no probe.
  */
+/**
+ * Save an owner connection and apply the fresh credential to a live (or
+ * active) pooled client in place, then broadcast. Runs inside the caller's
+ * connection-operation critical section.
+ */
+async function saveOwnerConnectionOwned(
+  params: connectionsStore.NewConnection,
+  owner?: PoolOwner,
+): Promise<{ connection: ConnectionRecord; activeId: string }> {
+  const connection = await connectionsStore.add(params);
+  const activeId = await connectionsStore.getActiveId();
+  // Open-only model: the persisted activeId no longer tracks which
+  // backends have windows, so the rebuild decision keys off the live
+  // pool — any backend serving windows gets the refreshed credentials
+  // applied in place, active or not.
+  const hadLiveClient = backendClients.has(connection.id);
+  disconnectBackendClient(connection.id);
+  if (hadLiveClient || connection.id === activeId) {
+    // Refresh a live (or active) target's credentials without
+    // destroying any windows. The caller opens/focuses it through
+    // connections:open.
+    const rebuilt = await connectBackendClientOwned(connection.id, undefined, owner);
+    // This backend's windows stay alive across the swap. Replay the
+    // reconnect marker exactly as the instance's own `reconnected`
+    // handler would — once the fresh socket has connected — so
+    // main-process services and renderer consumers holding daemon
+    // `events.subscribe` leases re-subscribe against the new client
+    // (requests queue until then, T8).
+    replayReconnectOnceConnected(connection.id, rebuilt);
+  }
+  await broadcastConnectionsChangedOwned(owner);
+  return { connection, activeId };
+}
+
+/** {@link saveOwnerConnectionOwned} in its own critical section (pair links). */
+export function saveOwnerConnection(
+  params: connectionsStore.NewConnection,
+): Promise<ConnectionRecord> {
+  return enqueueConnectionOperation(
+    async (owner) => (await saveOwnerConnectionOwned(params, owner)).connection,
+  );
+}
+
+/** Store a saved remote's newly tested mode and refresh every window's lists. */
+export async function refreshStoredDaemonMode(id: string, mode: DaemonMode): Promise<void> {
+  if (await connectionsStore.setDaemonMode(id, mode)) await broadcastConnectionsChanged();
+}
+
+/** A node only runs agents for other backends: it never opens a backend window. */
+export class NodeWindowRefusedError extends Error {
+  constructor(readonly connectionId: string) {
+    super('A node cannot open a backend window'); // i18n-ignore (main-process diagnostic)
+    this.name = 'NodeWindowRefusedError';
+  }
+}
+
+/**
+ * Whether a just-connected remote is a node, before any window opens: the
+ * reported `daemonMode`, else the stored mode, else the refusal probe (older
+ * daemons). Unknown after all three opens the window, as before.
+ */
+async function remoteIsNodeOwned(
+  id: string,
+  client: JsonRpcClient,
+  owner?: PoolOwner,
+): Promise<boolean> {
+  try {
+    const hello = client.getAcknowledgedHello?.() ?? null;
+    let mode = reportedDaemonMode(hello);
+    if (!mode) {
+      const stored = (await connectionsStore.list()).find((c) => c.id === id)?.daemonMode;
+      if (stored) return stored === 'node';
+      mode = await detectDaemonMode(hello, (method, params, options) =>
+        poolRequest(owner, client, method, params, options),
+      );
+    }
+    if (!mode) return false;
+    if (await connectionsStore.setDaemonMode(id, mode))
+      await broadcastConnectionsChangedOwned(owner);
+    return mode === 'node';
+  } catch {
+    return false;
+  }
+}
+
 export function openBackendWindow(
   id: string,
-  options?: { probeTimeoutMs?: number; mayOpen?: () => boolean },
+  options?: {
+    probeTimeoutMs?: number;
+    mayOpen?: () => boolean;
+    parentWindow?: Electron.BrowserWindow | null;
+    workspaceId?: string;
+    /** Open this agent once the backend's window shows (the recent-agent switcher). */
+    agent?: ConnectionAgentTarget;
+  },
 ): Promise<{ id: string }> {
   return enqueueConnectionOperation((owner) => performOpenBackendWindowOwned(id, options, owner));
 }
 
 function performOpenBackendWindowOwned(
   id: string,
-  options?: { probeTimeoutMs?: number; mayOpen?: () => boolean },
+  options?: {
+    probeTimeoutMs?: number;
+    mayOpen?: () => boolean;
+    parentWindow?: Electron.BrowserWindow | null;
+    workspaceId?: string;
+    /** Open this agent once the backend's window shows (the recent-agent switcher). */
+    agent?: ConnectionAgentTarget;
+  },
   parent?: PoolOwner,
 ): Promise<{ id: string }> {
   return poolWork('performOpenBackendWindow', parent, (owner) =>
@@ -3968,7 +4386,14 @@ function performOpenBackendWindowOwned(
 
 async function performOpenBackendWindowOriginal(
   id: string,
-  options?: { probeTimeoutMs?: number; mayOpen?: () => boolean },
+  options?: {
+    probeTimeoutMs?: number;
+    mayOpen?: () => boolean;
+    parentWindow?: Electron.BrowserWindow | null;
+    workspaceId?: string;
+    /** Open this agent once the backend's window shows (the recent-agent switcher). */
+    agent?: ConnectionAgentTarget;
+  },
   owner?: PoolOwner,
 ): Promise<{ id: string }> {
   if (options?.mayOpen && !options.mayOpen()) throw new Error('Invitation is no longer current');
@@ -3980,10 +4405,19 @@ async function performOpenBackendWindowOriginal(
       // creating a renderer, so the common healthy open never flashes the
       // connection-lost overlay. A failure rejects: openLocalAndSpawn's
       // deadline loop retries on it, and a local window without a daemon has
-      // no client reconnect posture worth showing.
-      await observeStatus(target, 'performOpenBackendWindow', owner, () =>
-        target.request('host.status', undefined, { timeoutMs: options?.probeTimeoutMs }),
-      );
+      // no client reconnect posture worth showing. A daemon that is still
+      // starting cannot answer yet: open the window so it shows startup
+      // progress instead of failing the open at the deadline.
+      if (target.getStartupState?.()?.state !== 'starting') {
+        try {
+          await observeStatus(target, 'performOpenBackendWindow', owner, () =>
+            target.request('host.status', undefined, { timeoutMs: options?.probeTimeoutMs }),
+          );
+        } catch (error) {
+          // The connect-time hello can discover startup while this probe waits.
+          if (classifyStartupReply(error)?.kind !== 'not-ready') throw error;
+        }
+      }
     } else {
       // Label the remote by its hostname once it connects (T14). Reuses the
       // live client's `host.status`; fire-and-forget so a slow remote never
@@ -3995,9 +4429,25 @@ async function performOpenBackendWindowOriginal(
       // fire-and-forget/fail-soft.
       void captureRemoteHostnameOwned(id, owner);
       void refreshRemoteHostsOwned(id, owner);
+      if (await remoteIsNodeOwned(id, target, owner)) throw new NodeWindowRefusedError(id);
     }
     if (options?.mayOpen && !options.mayOpen()) throw new Error('Invitation is no longer current');
+    if (
+      options?.parentWindow &&
+      (await windowHooks.openInWindow?.(
+        id,
+        options.parentWindow,
+        options.workspaceId,
+        options.mayOpen,
+      ))
+    )
+      return { id };
+    if (options?.mayOpen && !options.mayOpen()) throw new Error('Invitation is no longer current');
     await windowHooks.openOrFocus?.(id);
+    if (options?.workspaceId && (!options.mayOpen || options.mayOpen()))
+      await windowHooks.showWorkspace?.(id, options.workspaceId);
+    if (options?.agent && (!options.mayOpen || options.mayOpen()))
+      await windowHooks.showAgent?.(id, options.agent);
     return { id };
   } catch (error) {
     recordPoolError(owner, error);
@@ -4052,20 +4502,7 @@ async function performSpawnSidecar(): Promise<{
       // would let an already-connected local client mark a remote window's
       // still-dead backend healthy and wrongly dismiss its overlay.
       const client = getLocalBackendClient();
-      broadcast(
-        BACKEND.STATUS,
-        {
-          status: client.getStatus(),
-          transport: formatTransportInfo(
-            client.getConfig(),
-            getPinnedVersion(),
-            client.getConnectedVia(),
-          ),
-          reconnectAttempts: client.getReconnectAttempts(),
-          ...daemonUpdateMarker(LOCAL_CONNECTION_ID),
-        },
-        LOCAL_CONNECTION_ID,
-      );
+      broadcastBackendStatus(LOCAL_CONNECTION_ID, client);
     }
     return result;
   } catch (error) {
@@ -4137,17 +4574,10 @@ async function doPerformRestartOrphanedSidecar(): Promise<RestartOrphanedSidecar
     });
     if (result.ok) {
       const client = getLocalBackendClient();
-      // Unscoped broadcast: deliberately carries no daemon-update marker,
-      // which is a LOCAL-client fact and must not reach remote windows.
-      broadcast(BACKEND.STATUS, {
-        status: client.getStatus(),
-        transport: formatTransportInfo(
-          client.getConfig(),
-          getPinnedVersion(),
-          client.getConnectedVia(),
-        ),
-        reconnectAttempts: client.getReconnectAttempts(),
-      });
+      // Scoped to local windows: this is the LOCAL client's status. Sent to
+      // every window, a connected local client would mark a remote window's
+      // still-dead backend healthy and dismiss its overlay.
+      broadcastBackendStatus(LOCAL_CONNECTION_ID, client);
     }
     return result;
   } catch (error) {
@@ -4277,10 +4707,95 @@ async function forgetConnectionLockedOriginal(
   await broadcastConnectionsChangedOwned(owner);
 }
 
+/** Whether the pooled client of `id` is connected right now. */
+export function isBackendClientConnected(id: string): boolean {
+  return backendClients.get(id)?.getStatus() === 'connected';
+}
+
+/**
+ * Dial `id` now, for a user who asked to see that machine: resolves `true`
+ * once it is connected and `false` once that attempt fails.
+ */
+export async function retryBackendConnection(id: string): Promise<boolean> {
+  const client = await connectBackendClient(id);
+  if (client.getStatus() === 'connected') return true;
+  return new Promise((resolve) => {
+    const onStatus = (status: string): void => {
+      if (status !== 'connected' && status !== 'disconnected') return;
+      client.off('status', onStatus);
+      resolve(status === 'connected');
+    };
+    client.on('status', onStatus);
+    // No dial now (cooldown, shutting down) and none in flight: report the failure at once.
+    if (!client.retryNow() && client.getStatus() !== 'connecting') {
+      client.off('status', onStatus);
+      resolve(false);
+    }
+  });
+}
+
+/**
+ * Ids of the machines a window may show in its machine rail: every saved
+ * connection except nodes, which never open a window, then every host joined
+ * as a guest.
+ */
+/**
+ * Every saved machine: connection records (self records and nodes included)
+ * and guest sessions. Restored frames drop machines that are not listed.
+ */
+export async function listSavedMachineIds(): Promise<string[]> {
+  const [connections, guests] = await Promise.all([
+    connectionsStore.list(),
+    guestSessionsStore.list(),
+  ]);
+  return [
+    ...connections.map((connection) => connection.id),
+    ...guests.map((session) => session.id),
+  ];
+}
+
+export async function listMachineRailCandidateIds(): Promise<string[]> {
+  // Eligibility must use the actual store, never the presentation snapshots
+  // retained for live renderers. Self records remain unavailable for new rails.
+  const [connections, guests, storedFingerprint] = await Promise.all([
+    connectionsStore.list(),
+    guestSessionsStore.list(),
+    getStoredSelfFingerprint().catch(() => null),
+  ]);
+  void getLiveSelfFingerprintOwned();
+  const selfKeys = buildSelfFingerprintKeys(storedFingerprint, cachedLiveSelfFingerprint);
+  return [
+    ...connections
+      .filter(
+        (connection) =>
+          connection.daemonMode !== 'node' && !isSelfConnectionRecord(connection, selfKeys),
+      )
+      .map((connection) => connection.id),
+    ...guests.map((session) => session.id),
+  ];
+}
+
 /** Register the backend bridge IPC handlers (idempotent). */
 export function registerBackendHandlers(): void {
   if (handlersRegistered) return;
   handlersRegistered = true;
+
+  // Local-only user gesture. Never forward this channel or native operations to a daemon.
+  ipcMain.handle(BACKEND.DESKTOP_PERMISSIONS, async (event, params: unknown) => {
+    try {
+      const { client } = getBackendClientForIpcEvent(event);
+      return { ok: true, result: await requestDesktopPermissions(client, params) };
+    } catch (error) {
+      return { ok: false, error: toErrorPayload(error) };
+    }
+  });
+  ipcMain.handle(BACKEND.DESKTOP_OS_PERMISSIONS, async (_event, params: unknown) => {
+    try {
+      return { ok: true, result: await requestLocalDesktopPermissions(params) };
+    } catch (error) {
+      return { ok: false, error: toErrorPayload(error) };
+    }
+  });
 
   nativeReviewRoutes = registerNativeReviewHandlers(ipcMain, {
     readBackend: (id) => backendClients.get(id),
@@ -4343,6 +4858,7 @@ export function registerBackendHandlers(): void {
       if (typeof method !== 'string' || method.length === 0) {
         return { ok: false, error: { code: 'INVALID_PARAMS', message: 'method is required' } };
       }
+      if (method === DRAFT_SYNC_METHOD) return sharedDraftRequest(event, payload);
       if (
         method.startsWith('sourceControl.read.') ||
         method.startsWith('sourceControl.checkout.') ||
@@ -4422,7 +4938,19 @@ export function registerBackendHandlers(): void {
         }
         const nameGuard =
           method === 'system.status' ? beginGuestHostnameRead(backendId, client) : undefined;
-        const result = await client.request(method, payload?.params, { timeoutMs });
+        // Renderer capability/identity reads must not renegotiate the pooled
+        // connection: a real hello invalidates desktop consent and its event epoch.
+        // Main-owned identity refreshes and explicit renderer hellos still go on wire.
+        const params = payload?.params;
+        const helloRead =
+          method === 'client.hello' &&
+          (params == null ||
+            (typeof params === 'object' &&
+              !Array.isArray(params) &&
+              Object.keys(params).length === 0));
+        const result = helloRead
+          ? await client.readHelloSnapshot()
+          : await client.request(method, params, { timeoutMs });
         if (nameGuard?.()) void refreshGuestHostname(backendId, result, nameGuard);
         const expected = invitedClientCredentials.get(client);
         if (expected && method === 'principal.me') {
@@ -4514,35 +5042,21 @@ export function registerBackendHandlers(): void {
 
   ipcMain.handle(BACKEND.GET_STATUS, async (event) => {
     const { backendId, client } = getBackendClientForIpcEvent(event);
-    const transport = formatTransportInfo(
-      client.getConfig(),
-      getPinnedVersion(),
-      client.getConnectedVia(),
-    );
+    const payload = backendStatusPayload(backendId, client);
     // Boot-time startup failures fire before this module registers its
     // `onSidecarStartupFailed` listener and before any window exists, so the
     // broadcast alone is lossy. Expose the latched failure here so the
     // renderer's boot-time get-status fetch learns about it regardless of
     // ordering (PR #402 review; spec addendum under "Pinned IPC contract").
     const startupFailure = backendId === LOCAL_CONNECTION_ID ? getSidecarStartupFailure() : null;
-    if (startupFailure) {
-      return {
-        status: client.getStatus(),
-        transport,
-        reconnectAttempts: client.getReconnectAttempts(),
-        sidecarStartupFailed: true as const,
-        sidecarStartupFailedReason: startupFailure.reason,
-        ...daemonUpdateMarker(backendId),
-      };
-    }
-    return {
-      status: client.getStatus(),
-      transport,
-      reconnectAttempts: client.getReconnectAttempts(),
-      connectionLimited: client.isConnectionLimited(),
-      connectionLimitRetryAfterMs: client.getConnectionLimitRetryAfterMs(),
-      ...daemonUpdateMarker(backendId),
-    };
+    const snapshot: BackendStatusSnapshot = startupFailure
+      ? {
+          ...payload,
+          sidecarStartupFailed: true,
+          sidecarStartupFailedReason: startupFailure.reason,
+        }
+      : payload;
+    return snapshot;
   });
 
   ipcMain.handle(BACKEND.SPAWN_SIDECAR, async () => {
@@ -4575,22 +5089,9 @@ export function registerBackendHandlers(): void {
   onSidecarStartupFailed((reason) => {
     poolAuxiliary('sidecar');
     const instance = getBackendClient();
-    broadcast(
-      BACKEND.STATUS,
-      {
-        status: instance.getStatus(),
-        sidecarStartupFailed: true,
-        reason,
-        transport: formatTransportInfo(
-          instance.getConfig(),
-          getPinnedVersion(),
-          instance.getConnectedVia(),
-        ),
-        reconnectAttempts: instance.getReconnectAttempts(),
-        ...daemonUpdateMarker(LOCAL_CONNECTION_ID),
-      },
-      LOCAL_CONNECTION_ID,
-    );
+    broadcastBackendStatus(LOCAL_CONNECTION_ID, instance, {
+      extras: { sidecarStartupFailed: true, reason },
+    });
   });
 
   // Crash-looping sidecar: the restart policy exhausted its attempts. Reuse
@@ -4604,22 +5105,9 @@ export function registerBackendHandlers(): void {
     // crash-looping child lost the socket to an external daemon the client
     // has meanwhile connected to — hardcoding 'disconnected' would flip a
     // healthy renderer to 'down' until the next poll corrected it.
-    broadcast(
-      BACKEND.STATUS,
-      {
-        status: instance.getStatus(),
-        sidecarGaveUp: true,
-        reason,
-        transport: formatTransportInfo(
-          instance.getConfig(),
-          getPinnedVersion(),
-          instance.getConnectedVia(),
-        ),
-        reconnectAttempts: instance.getReconnectAttempts(),
-        ...daemonUpdateMarker(LOCAL_CONNECTION_ID),
-      },
-      LOCAL_CONNECTION_ID,
-    );
+    broadcastBackendStatus(LOCAL_CONNECTION_ID, instance, {
+      extras: { sidecarGaveUp: true, reason },
+    });
   });
 
   registerConnectionsHandlers();
@@ -4642,19 +5130,7 @@ export function registerBackendHandlers(): void {
       poolAuxiliary('keychain-engine');
       return broadcastGuestSessionsChanged();
     },
-    onStatusChanged: (status) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (win.isDestroyed()) continue;
-        try {
-          win.webContents.send(CONNECTIONS.SYNC_STATUS_CHANGED, status);
-        } catch (error) {
-          logger.warn('Failed to broadcast keychain sync status', {
-            windowId: win.id,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
-    },
+    onStatusChanged: (status) => sendToWindows(CONNECTIONS.SYNC_STATUS_CHANGED, status),
   });
 
   logger.info('Backend bridge IPC handlers registered');
@@ -4697,7 +5173,7 @@ function connectionTunnelOperation(id: string, enabled?: boolean): Promise<Conne
     };
     if (enabled === undefined) return getConnectionTunnel(request);
     const result = await setConnectionTunnel(request, enabled);
-    if (result.supported) await refreshRemoteHostsOwned(id, owner, true);
+    if (result.supported) await refreshRemoteHostsOwned(id, owner, result.enabled);
     return result;
   });
 }
@@ -4871,17 +5347,18 @@ function registerConnectionsHandlers(): void {
         assertNormalAppOperation();
         const allowed = captureCollaborationPolicy(event.sender?.id ?? null);
         return enqueueConnectionOperation(async (owner) => {
-          const remote = await inspectPersonalCredential({
-            ...params,
+          const { refuseNode, ...connectionParams } = params;
+          const inspected = await inspectPairCredential({
+            ...connectionParams,
             hosts: [params.host],
             tcAddress: params.tcAddress ?? null,
           });
+          const remote = inspected.snapshot;
           const role = invitedRole(remote);
           if (role) {
-            if (!allowed(remote.principal.identity?.provider))
-              throw new Error('Multiplayer is unavailable');
+            if (!allowed()) throw new Error('Multiplayer is unavailable');
             const invited = await guestSessionsStore.add({
-              ...params,
+              ...connectionParams,
               principalId: remote.principal.id,
               login: remote.principal.login,
               identity: remote.principal.identity,
@@ -4895,28 +5372,22 @@ function registerConnectionsHandlers(): void {
           }
           if (!remote.principal.isAdministrator)
             throw new Error('Personal credential identity unavailable');
-          const connection = await connectionsStore.add(params);
-          const activeId = await connectionsStore.getActiveId();
-          // Open-only model: the persisted activeId no longer tracks which
-          // backends have windows, so the rebuild decision keys off the live
-          // pool — any backend serving windows gets the refreshed credentials
-          // applied in place, active or not.
-          const hadLiveClient = backendClients.has(connection.id);
-          disconnectBackendClient(connection.id);
-          if (hadLiveClient || connection.id === activeId) {
-            // Refresh a live (or active) target's credentials without
-            // destroying any windows. The caller opens/focuses it through
-            // connections:open.
-            const rebuilt = await connectBackendClientOwned(connection.id, undefined, owner);
-            // This backend's windows stay alive across the swap. Replay the
-            // reconnect marker exactly as the instance's own `reconnected`
-            // handler would — once the fresh socket has connected — so
-            // main-process services and renderer consumers holding daemon
-            // `events.subscribe` leases re-subscribe against the new client
-            // (requests queue until then, T8).
-            replayReconnectOnceConnected(connection.id, rebuilt);
-          }
-          await broadcastConnectionsChangedOwned(owner);
+          // A node the current backend can't use is refused before anything is
+          // written, so a refused link never changes a saved node either.
+          if (inspected.daemonMode === 'node' && refuseNode)
+            throw new Error(`${NODE_REFUSED_MARKER}:${refuseNode}`);
+          // Unknown mode while nodes are refused: an older daemon could be a
+          // node, so save nothing. A reported mode this app doesn't know is
+          // never a node.
+          if (!inspected.daemonMode && !inspected.modeReported && refuseNode)
+            throw new Error(`${NODE_REFUSED_MARKER}:unknown`);
+          const { connection, activeId } = await saveOwnerConnectionOwned(
+            {
+              ...connectionParams,
+              ...(inspected.daemonMode ? { daemonMode: inspected.daemonMode } : {}),
+            },
+            owner,
+          );
           return {
             connection,
             switched: connection.id === activeId,
@@ -5105,17 +5576,23 @@ function registerConnectionsHandlers(): void {
     CONNECTIONS.OPEN,
     createValidatedHandler(
       ConnectionsOpenSchema,
-      async (event, { id }) => {
+      async (event, { id, agent }) => {
         const allowed = captureCollaborationPolicy(event.sender?.id ?? null);
         const invited = (await guestSessionsStore.findById(id)) !== null;
         const mayOpen = () => allowed() && !event.sender.isDestroyed();
         if (invited && !mayOpen()) throw new Error('Multiplayer is unavailable');
         try {
-          const opened = await openBackendWindow(id, invited ? { mayOpen } : undefined);
+          const opened = await openBackendWindow(id, {
+            ...(invited ? { mayOpen } : {}),
+            ...(agent ? { agent } : {}),
+          });
           return { status: 'opened', id: opened.id } satisfies OpenConnectionResult;
         } catch (error) {
           if (error instanceof ConnectionSecretUnavailableError) {
             return { status: 'secret-unavailable' } satisfies OpenConnectionResult;
+          }
+          if (error instanceof NodeWindowRefusedError) {
+            return { status: 'node', id } satisfies OpenConnectionResult;
           }
           throw error;
         }
@@ -5294,7 +5771,10 @@ async function performPublishSelfBackendOriginal(owner?: PoolOwner): Promise<Pub
   }
   // Publishing is explicit user intent to sync this machine, so force-clear
   // any per-backend exclusion on the record (mirrors clearing the marker).
-  const record = await upsertSelfRecord({ ...info, port: info.port }, { syncExcluded: false });
+  const record = await upsertSelfRecord(
+    { ...info, port: info.port },
+    { syncExcluded: false, request: (method) => localClient.request(method) },
+  );
   await setStoredSelfFingerprint(info.certFingerprint);
   await setAutoPublishSuppressed(false);
   await broadcastConnectionsChangedOwned(owner);
@@ -5320,7 +5800,7 @@ async function performPublishSelfBackendOriginal(owner?: PoolOwner): Promise<Pub
  */
 async function upsertSelfRecord(
   info: SelfPairingInfo & { port: number },
-  opts: { syncExcluded?: boolean } = {},
+  opts: { syncExcluded?: boolean; request: (method: string) => Promise<unknown> },
 ): Promise<ConnectionRecord> {
   const host = info.localIps[0] ?? info.tcAddress;
   if (!host) {
@@ -5347,12 +5827,23 @@ async function upsertSelfRecord(
   if (hostname) {
     await connectionsStore.setHostname(record.id, hostname);
   }
-  // Persist the daemon's tunnel tc address conclusively: pairingInfo omits
-  // it whenever the tunnel is down, so `null` clears a stale address and a
-  // rotation propagates to the user's other devices via keychain sync.
-  await connectionsStore.setTcAddress(record.id, info.tcAddress);
+  // pairingInfo also omits the tc address while the sidecar restarts, and a
+  // clear syncs to every device. The address is stable, so clear it only
+  // when this machine's tunnel setting is off; an unreadable setting keeps it.
+  if (info.tcAddress !== null || (await isLocalTunnelOff(opts.request))) {
+    await connectionsStore.setTcAddress(record.id, info.tcAddress);
+  }
   await connectionsStore.setDetectedDeviceKind(LOCAL_CONNECTION_ID, info.deviceKind);
   return record;
+}
+
+async function isLocalTunnelOff(request: (method: string) => Promise<unknown>): Promise<boolean> {
+  try {
+    const tunnel = await getConnectionTunnel(request);
+    return !tunnel.supported || !tunnel.enabled;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -5405,7 +5896,10 @@ async function refreshSelfBackendOriginal(owner?: PoolOwner): Promise<RefreshSel
   if (!published) {
     return { refreshed: false } satisfies RefreshSelfResult;
   }
-  await upsertSelfRecord({ ...info, port: info.port });
+  await upsertSelfRecord(
+    { ...info, port: info.port },
+    { request: (method) => localClient.request(method) },
+  );
   await setStoredSelfFingerprint(info.certFingerprint);
   await broadcastConnectionsChangedOwned(owner);
   return { refreshed: true } satisfies RefreshSelfResult;
@@ -5483,6 +5977,7 @@ async function getSelfPublishedStateOriginal(owner?: PoolOwner): Promise<SelfPub
 
 /** Dispose every pooled backend client (app shutdown). */
 export function disposeAllBackendClients(): void {
+  liveConnectionRecords.clear();
   repositoryRoutes?.dispose();
   resourceRoutes?.dispose();
   prMonitorRoutes?.dispose();

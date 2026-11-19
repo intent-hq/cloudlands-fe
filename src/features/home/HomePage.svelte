@@ -1,48 +1,56 @@
 <script lang="ts">
   import { microConnectedReadable } from '$features/hardware-console/device/connection-status';
-  import WorkspaceMicroKeySlot from '$features/hardware-console/components/WorkspaceMicroKeySlot.svelte';
   import * as Tooltip from '$lib/components/ui/tooltip';
   import { homeWorkspaceMotion } from './home-workspace-motion.svelte';
   import { homeSidebarMotion } from './home-sidebar-motion';
   import './home.css';
-  import { goto } from '$app/navigation';
+  import { openAndShowWorkspace } from '$lib/utils/show-workspace';
   import SidebarContextMenu from '$lib/components/ui/sidebar-context-menu/SidebarContextMenu.svelte';
-  import SidebarOverflowMenu from '$lib/components/ui/sidebar-context-menu/SidebarOverflowMenu.svelte';
   import {
     getSidebarContextPosition,
     type SidebarContextPosition,
     type SidebarMenuEntry,
   } from '$lib/components/ui/sidebar-context-menu/types';
-  import { selectPinnedWorkspaceIds } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
-  import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
+  import {
+    selectLabelsSupported,
+    selectPinnedWorkspaceIds,
+    selectWorkspaceLabelsInUse,
+  } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
+  import { buildHomeListGroups } from './home-workspace-labels';
   import {
     createHomeDoubleClickOpener,
     openHomeWorkspaceFromEvent,
   } from './home-workspace-opening';
-  import { createHomeWorkspaceMenu } from './home-workspace-menu';
-  import { faThumbtack } from '@fortawesome/free-solid-svg-icons';
+  import { createHomeBulkMenu, createHomeWorkspaceMenu } from './home-workspace-menu';
+  import { createHomeSelection } from './home-selection.svelte';
+  import HomeSelectionBar from './HomeSelectionBar.svelte';
   import { tick, untrack } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import HomeWorkspaceSettings from './HomeWorkspaceSettings.svelte';
   import HomeWorkspaceControls from './HomeWorkspaceControls.svelte';
   import * as Tabs from '$lib/components/ui/tabs';
-  import { ListRow, ListView, SectionedList } from '$lib/components/patterns/collection';
   import { Screen, EmptyState, ErrorState } from '$lib/components/patterns/screen';
   import HomeLoading from './HomeLoading.svelte';
   import { springIn, crispOut, animatedHeight } from '$lib/motion';
   import ChiefCard from '$lib/components/layout/sidebar-nav/cards/ChiefCard.svelte';
   import HomeAssistantThreads from './HomeAssistantThreads.svelte';
   import HomeAssistantPanels from './HomeAssistantPanels.svelte';
-  import HomeActivityTime from './HomeActivityTime.svelte';
   import GitHubAvatar from '$lib/components/ui/GitHubAvatar.svelte';
-  import HomeWorkspaceStatus from './HomeWorkspaceStatus.svelte';
-  import HomeWorkspaceRepositoryLabel from './HomeWorkspaceRepositoryLabel.svelte';
   import {
     buildRepoPathLookup,
     groupWorkspacesByRepository,
+    type RepositoryGroup,
   } from '$lib/components/workspace/utils/workspace-grouping';
   import {
+    HOME_HIDDEN_REPOS_GROUP,
+    hiddenHomeRepositories,
+    isHomeRepositoryHidden,
+    revivedHomeRepositories,
+  } from './home-hidden-repos';
+  import { createHomeRepositoryMenu } from './home-repository-menu';
+  import {
     selectWorkspaceItems,
+    selectWorkspaceById,
     selectWorkspaceHasLoaded,
     selectIsCollaboratorOnlyClient,
   } from '$store/renderer/slices/workspace/workspace-selectors';
@@ -68,12 +76,13 @@
     faFolder,
     faCircleExclamation,
     faPlay,
+    faHourglass,
     faPlus,
-    faChevronDown,
     faChevronRight,
   } from '@fortawesome/free-solid-svg-icons';
   import {
     getHomeTriageGroup,
+    homeTriageGroupLabel,
     matchesHomeFilter,
     needsAttention,
     type HomeFilter,
@@ -82,15 +91,33 @@
   import HomeWorkspaceDetail from './HomeWorkspaceDetail.svelte';
   import HomePreviewPane from './HomePreviewPane.svelte';
   import HomeWorkspaceBoard from './HomeWorkspaceBoard.svelte';
+  import HomeWorkspaceList from './HomeWorkspaceList.svelte';
+  import HomeHiddenRepositories from './HomeHiddenRepositories.svelte';
   import { groupHomeWorkspacesByStatus } from './home-workspace-status-groups';
-  import HomeWorkspacePullBadge from './HomeWorkspacePullBadge.svelte';
   import GitHubIcon from '$lib/components/icons/GitHubIcon.svelte';
   import LinearIcon from '$lib/components/icons/LinearIcon.svelte';
   import ResizablePanel from '$lib/components/layout/ResizablePanel.svelte';
   import { openHomeIntegrationUrl } from './home-integrations-slice';
-  import { selectHomeWorkspaceView, selectHomeWorkspaceError } from './home-workspaces-selectors';
-  import { updateHomeWorkspaceView } from './home-workspaces-slice';
+  import {
+    selectHomeWorkspaceView,
+    selectHomeWorkspaceError,
+    selectHomeSetAsideWorkspaceIds,
+    selectHomeWorkspaceIsSetAside,
+    selectHomePersistenceScope,
+  } from './home-workspaces-selectors';
+  import {
+    HOME_SET_ASIDE_GROUP,
+    bringBackHomeWorkspaceNow,
+    neighborHomeWorkspaceId,
+    restoreHomeFocusAfterMove,
+    setHomeWorkspaceAsideWithUndo,
+  } from './home-set-aside';
+  import { handleHomeSetAsideShortcut } from './home-set-aside-shortcut';
+  import { homeListOrder, registerHomeEncoderTarget } from './home-encoder-target';
+  import { homeRepositoriesUnhidden, updateHomeWorkspaceView } from './home-workspaces-slice';
   import { loadWorkspacesRequested } from '$store/renderer/slices/workspace/workspace-slice';
+  import { homeRetiredWorkspaces } from './home-retired-workspaces.svelte';
+  import { selectPrincipalActionContext as admissionSelector } from '$store/renderer/slices/principal/principal-selectors';
   import HomeIntegrations from './HomeIntegrations.svelte';
   import type { HomeIntegrationsState } from './home-integrations-types';
 
@@ -103,31 +130,57 @@
   } = $props();
   const microConnected$ = microConnectedReadable();
   const pinnedIds$ = selectPinnedWorkspaceIds();
-  let contextMenu = $state<(SidebarContextPosition & { workspace: Workspace }) | null>(null);
+  const labelsInUse$ = selectWorkspaceLabelsInUse();
+  const labelsSupported$ = selectLabelsSupported();
+  let contextMenu = $state<
+    | (SidebarContextPosition &
+        (
+          | { workspace: Workspace; bulk: boolean; repo?: never }
+          | { repo: RepositoryGroup; workspace?: never; bulk?: never }
+        ))
+    | null
+  >(null);
   function openWorkspace(id: string) {
     contextMenu = null;
-    store.dispatch(openWorkspaceTab(id));
-    void goto(`/workspace/${encodeURIComponent(id)}`);
+    void openAndShowWorkspace(id);
   }
   function openSelectedWorkspace(id: string) {
     updateView({ selectedId: id });
     openWorkspace(id);
   }
   const doubleClick = createHomeDoubleClickOpener(openSelectedWorkspace);
-  function openModifiedWorkspace(event: MouseEvent | KeyboardEvent, id: string) {
-    if (event instanceof MouseEvent) doubleClick.arm(event, id);
-    openHomeWorkspaceFromEvent(event, id, openWorkspace);
+  function activateListRow(event: MouseEvent | KeyboardEvent, id: string) {
+    if (event instanceof KeyboardEvent) {
+      openHomeWorkspaceFromEvent(event, id, openWorkspace);
+      return;
+    }
+    doubleClick.arm(event, id);
+    selection.click(event, id);
   }
   function showWorkspaceMenu(event: MouseEvent | KeyboardEvent, workspace: Workspace) {
     const position = getSidebarContextPosition(event);
     if (!position) return;
-    contextMenu = {
-      ...position,
-      returnFocus:
-        position.returnFocus?.closest<HTMLElement>('[role="option"], button') ??
-        position.returnFocus,
-      workspace,
-    };
+    const returnFocus =
+      position.returnFocus?.closest<HTMLElement>('[role="option"], button') ?? position.returnFocus;
+    const bulk = selection.includes(workspace.id);
+    if (!bulk) selection.clear();
+    contextMenu = { ...position, returnFocus, workspace, bulk };
+  }
+  function showListMenu(
+    event: MouseEvent | KeyboardEvent,
+    workspace: Workspace,
+    option?: HTMLElement,
+  ) {
+    showWorkspaceMenu(event, workspace);
+    if (
+      contextMenu &&
+      option &&
+      event instanceof KeyboardEvent &&
+      (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+    ) {
+      const bounds = option.getBoundingClientRect();
+      contextMenu = { ...contextMenu, x: bounds.left, y: bounds.bottom, returnFocus: option };
+    }
   }
   function workspaceMenu(workspace: Workspace): SidebarMenuEntry[] {
     return createHomeWorkspaceMenu(workspace, {
@@ -135,10 +188,64 @@
       pinned: $pinnedIds$.includes(workspace.id),
       onOpen: openWorkspace,
       onClose: () => (contextMenu = null),
-      expandPinned: () =>
-        updateView({ expandedGroups: { ...$view$.expandedGroups, pinned: true } }),
+      expandGroup: (key) =>
+        updateView({ expandedGroups: { ...$view$.expandedGroups, [key]: true } }),
       getHomeElement: () => homeElement,
+      aside: { setAside: asideSet.has(workspace.id), onToggle: () => toggleAside(workspace) },
     });
+  }
+  function showRepositoryMenu(event: MouseEvent | KeyboardEvent, repo: RepositoryGroup) {
+    const position = getSidebarContextPosition(event);
+    if (position) contextMenu = { ...position, repo };
+  }
+  function repositoryMenu(repo: RepositoryGroup): SidebarMenuEntry[] {
+    return createHomeRepositoryMenu({
+      repo,
+      canCreate: !$collaborator$,
+      hidden: isHomeRepositoryHidden(hiddenRepos, repo),
+      loaded: $hasLoaded$,
+      onNewWorkspace: () => {
+        chooseRepo(repo.key);
+        createWorkspace();
+      },
+      onClose: () => (contextMenu = null),
+      // Leaving the selected repository, or an org with nothing else, shows All repos.
+      onLeave: () => {
+        if (repoKey === repo.key || selectedOrg?.items.every((item) => item.key === repo.key))
+          updateView({ repoKey: null, selectedId: null });
+      },
+    });
+  }
+  const asideIds$ = selectHomeSetAsideWorkspaceIds();
+  const persistenceScope$ = selectHomePersistenceScope();
+  const asideSet = $derived(new Set($asideIds$));
+  // Moving a row keeps the selection (and its mounted preview and drafts); focus only
+  // moves when it left with the row.
+  function isLive(workspace: Workspace): boolean {
+    return (
+      workspace.status !== WorkspaceStatusEnum.Deleted &&
+      workspace.status !== WorkspaceStatusEnum.Archived &&
+      workspace.status !== WorkspaceStatusEnum.Retired &&
+      !workspace.pendingDeleteAt
+    );
+  }
+  function toggleAside(workspace: Workspace, focusMoved = false, expectedScope?: string) {
+    if (expectedScope !== undefined) {
+      const state = store.state;
+      const live = selectWorkspaceById.select(state, workspace.id);
+      if (
+        selectHomePersistenceScope.select(state) !== expectedScope ||
+        selectHomeWorkspaceIsSetAside.select(state, workspace.id) ||
+        !live ||
+        !isLive(live)
+      )
+        return;
+      workspace = live;
+    }
+    const neighbor = focusMoved ? null : neighborHomeWorkspaceId(homeElement, workspace.id);
+    if (asideSet.has(workspace.id)) bringBackHomeWorkspaceNow(workspace.id);
+    else setHomeWorkspaceAsideWithUndo(workspace);
+    restoreHomeFocusAfterMove(() => homeElement, neighbor, workspace.id);
   }
   const workspaces$ = selectWorkspaceItems();
   const hasLoaded$ = selectWorkspaceHasLoaded();
@@ -199,8 +306,15 @@
     ),
   );
   const selectedRepository = $derived(repositoryGroups.find((repo) => repo.key === repoKey));
+  // Hidden repositories leave the sidebar only; their workspaces stay in All repos.
+  const hiddenRepos = $derived($view$.hiddenRepos ?? {});
+  $effect(() => {
+    const revived = revivedHomeRepositories(hiddenRepos, repositoryGroups);
+    if (revived.length) untrack(() => store.dispatch(homeRepositoriesUnhidden(revived)));
+  });
+  // Counts and triage describe active work.
   function isActive(workspace: Workspace): boolean {
-    return matchesHomeFilter(workspace, 'all');
+    return matchesHomeFilter(workspace, 'all') && !asideSet.has(workspace.id);
   }
   function countNeedsYou(items: readonly Workspace[]): number {
     return items.filter((workspace) => isActive(workspace) && needsAttention(workspace)).length;
@@ -211,6 +325,7 @@
       [];
     const unassigned: typeof repositoryGroups = [];
     for (const repo of repositoryGroups) {
+      if (isHomeRepositoryHidden(hiddenRepos, repo)) continue;
       if (repo.key === m.workspace_grouping_unknownRepository_label()) {
         unassigned.push(repo);
         continue;
@@ -236,6 +351,8 @@
     }
     return { groups, unassigned };
   });
+  const hiddenSidebarRepos = $derived(hiddenHomeRepositories(hiddenRepos, repositoryGroups));
+  const hiddenReposExpanded = $derived($view$.expandedGroups[HOME_HIDDEN_REPOS_GROUP] === true);
   const selectedOrg = $derived(sidebar.groups.find((group) => `sidebar:${group.key}` === repoKey));
   const scopedWorkspaces = $derived(
     selectedRepository?.workspaces ??
@@ -274,14 +391,16 @@
         { id: 'all', label: m.home_integrations_all(), icon: faLayerGroup },
         { id: 'attention', label: m.home_filter_attention(), icon: faCircleExclamation },
         { id: 'running', label: m.home_filter_running(), icon: faPlay },
+        { id: 'waiting', label: m.home_filter_waiting(), icon: faHourglass },
       ] as const satisfies readonly { id: HomeFilter; label: string; icon: unknown }[]
     ).map((item) => ({
       ...item,
-      count: dateScopedWorkspaces.filter((workspace) => matchesHomeFilter(workspace, item.id))
-        .length,
+      count: dateScopedWorkspaces.filter(
+        (workspace) => matchesHomeFilter(workspace, item.id) && !asideSet.has(workspace.id),
+      ).length,
     })),
   );
-  const filteredWorkspaces = $derived(
+  const matchedWorkspaces = $derived(
     dateScopedWorkspaces
       .filter(
         (workspace) =>
@@ -304,10 +423,44 @@
           compareHomeActivityDesc(a, b),
       ),
   );
-  const selectedWorkspace = $derived(
-    filteredWorkspaces.find((workspace) => workspace.id === selectedId),
+  // Archived is its own view; set-aside work has a separate collection.
+  const filteredWorkspaces = $derived(
+    filter === 'archived'
+      ? matchedWorkspaces
+      : matchedWorkspaces.filter((workspace) => !asideSet.has(workspace.id)),
   );
-  const triageOrder = ['needs-you', 'running', 'inactive'] as const;
+  const asideWorkspaces = $derived(
+    filter === 'archived'
+      ? []
+      : matchedWorkspaces
+          .filter((workspace) => asideSet.has(workspace.id))
+          .sort(compareHomeActivityDesc),
+  );
+  const selectedWorkspace = $derived(
+    filteredWorkspaces.find((workspace) => workspace.id === selectedId) ??
+      asideWorkspaces.find((workspace) => workspace.id === selectedId),
+  );
+  const selection = createHomeSelection({
+    visible: () => [...filteredWorkspaces, ...asideWorkspaces],
+    previewId: () => selectedWorkspace?.id ?? null,
+    order: () => screenOrder(),
+    select: (id) => updateView({ selectedId: id }),
+  });
+  // The shelf starts collapsed; a search opens it so matching work is never hidden.
+  let asideCollapsedForQuery = $state<string | null>(null);
+  const asideExpanded = $derived(
+    query.trim()
+      ? asideCollapsedForQuery !== query.trim()
+      : $view$.expandedGroups[HOME_SET_ASIDE_GROUP] === true,
+  );
+  function setAsideExpanded(expanded: boolean) {
+    if (query.trim()) {
+      asideCollapsedForQuery = expanded ? null : query.trim();
+      return;
+    }
+    updateView({ expandedGroups: { ...$view$.expandedGroups, [HOME_SET_ASIDE_GROUP]: expanded } });
+  }
+  const triageOrder = ['needs-you', 'running', 'waiting', 'inactive'] as const;
   // Hiding a group that holds the selected workspace also closes the preview;
   // otherwise the selection would keep the group open and the button inert.
   function setGroupExpanded(group: string, expanded: boolean, items: Workspace[]) {
@@ -316,18 +469,6 @@
       expandedGroups: { ...$view$.expandedGroups, [group]: expanded },
       ...(!expanded && holdsSelection ? { selectedId: null } : {}),
     });
-  }
-  function groupLabel(group: string): string {
-    switch (group) {
-      case 'needs-you':
-        return m.home_filter_attention();
-      case 'running':
-        return m.home_filter_running();
-      case 'blocked':
-        return m.home_filter_blocked();
-      default:
-        return m.home_board_done_idle();
-    }
   }
   // Grouping is only meaningful on the unfiltered list; a status filter already
   // names the group, and archived rows have no live triage state.
@@ -348,7 +489,7 @@
           const expanded =
             $view$.expandedGroups[id] !== false ||
             items.some((workspace) => workspace.id === selectedId);
-          return [{ id, label: groupLabel(id), items, expanded, collapsible: true }];
+          return [{ id, label: homeTriageGroupLabel(id), items, expanded, collapsible: true }];
         })
       : [],
   );
@@ -381,43 +522,25 @@
       collapsible: true,
     })),
   );
-  const listGroups: {
-    id: string;
-    label: string;
-    items: Workspace[];
-    expanded: boolean;
-    collapsible: boolean;
-  }[] = $derived.by(() => {
-    if ($view$.groupBy === 'none') return [];
-    const groups = (
-      $view$.groupBy === 'repository'
-        ? repositorySections
-        : $view$.groupBy === 'workspace-status'
-          ? statusGroups
-          : triageGroups
-    )
-      .map((group) => ({
-        ...group,
-        items: group.items.filter((workspace) => !$pinnedIds$.includes(workspace.id)),
-      }))
-      .filter((group) => group.items.length);
-    if ($view$.groupBy === 'status' && filter !== 'all') return [];
-    const items = filteredWorkspaces.filter((workspace) => $pinnedIds$.includes(workspace.id));
-    return items.length
-      ? [
-          {
-            id: 'pinned',
-            label: m.layout_activeCard_pinned_header(),
-            items,
-            expanded:
-              $view$.expandedGroups.pinned !== false ||
-              items.some((workspace) => workspace.id === selectedId),
-            collapsible: true,
-          },
-          ...groups,
-        ]
-      : groups;
-  });
+  const listGroups = $derived(
+    buildHomeListGroups({
+      groupBy: $view$.groupBy,
+      filter,
+      baseGroups:
+        $view$.groupBy === 'repository'
+          ? repositorySections
+          : $view$.groupBy === 'workspace-status'
+            ? statusGroups
+            : triageGroups,
+      workspaces: filteredWorkspaces,
+      pinnedIds: $pinnedIds$,
+      labels: $labelsInUse$,
+      labelsSupported: $labelsSupported$,
+      pinnedLabel: m.layout_activeCard_pinned_header(),
+      expandedGroups: $view$.expandedGroups,
+      selectedId,
+    }),
+  );
   const boardGroups = $derived(
     $view$.groupBy === 'repository'
       ? repositorySections
@@ -446,7 +569,6 @@
     syncPaneOwnership(pane, value);
     return { destroy: () => homePanes.delete(pane) };
   }
-  // Sync outside paused keyed effects, including same-pane reversal.
   $effect.pre(() => {
     const activeTab = destination === 'workspaces' ? tab : null;
     untrack(() => {
@@ -483,11 +605,14 @@
       row?.closest<HTMLElement>('[role="option"], button')?.focus();
     });
   });
+  homeRetiredWorkspaces(() => ({ filter, preview }), workspaces$, admissionSelector());
   function chooseFilter(next: HomeFilter) {
+    selection.clear();
     store.dispatch(closePanel());
     updateView({ filter: next, tab: 'workspaces', selectedId: null });
   }
   function chooseRepo(key: string | null) {
+    selection.clear();
     store.dispatch(closePanel());
     updateView({
       repoKey: key,
@@ -496,18 +621,66 @@
   }
   homeWorkspaceMotion(
     () => homeElement ?? undefined,
-    () => [listGroups, boardGroups, filteredWorkspaces, $view$.view],
+    () => [
+      listGroups,
+      boardGroups,
+      filteredWorkspaces,
+      asideWorkspaces,
+      asideExpanded,
+      $view$.view,
+    ],
     () => tab,
   );
-  // New space resolves the selected Home repository itself
-  // (`defaultToSidebarRepository`), so Home only opens it.
+  // Row ids as shown; the board has no virtualization, so its card order is read from the page.
+  function screenOrder(): string[] {
+    if ($view$.view === 'board')
+      return [
+        ...(homeElement?.querySelectorAll<HTMLElement>(
+          '[data-home-destination="workspaces"] [data-home-workspace]',
+        ) ?? []),
+      ].flatMap((node) => node.dataset.homeWorkspace ?? []);
+    return homeListOrder({
+      groups: listGroups,
+      workspaces: filteredWorkspaces,
+      aside: asideWorkspaces,
+      asideExpanded,
+    });
+  }
+  // The hardware knob steps through the rows shown on screen.
+  $effect(() => {
+    if (preview) return;
+    return registerHomeEncoderTarget({
+      ids: () => (destination === 'workspaces' && tab === 'workspaces' ? screenOrder() : null),
+      selectedId: () => selectedWorkspace?.id ?? null,
+      select: (id) => {
+        updateView({ selectedId: id });
+        void tick().then(() =>
+          homeElement
+            ?.querySelector<HTMLElement>(`[data-home-workspace="${CSS.escape(id)}"]`)
+            ?.scrollIntoView({ block: 'nearest' }),
+        );
+      },
+    });
+  });
+  // `homeRepository` makes New space resolve the selected Home repository
+  // itself (`defaultToSidebarRepository`), so Home only opens it.
   function createWorkspace() {
-    store.dispatch(setShowCreateModal(true));
+    store.dispatch(setShowCreateModal(true, { homeRepository: true }));
   }
 </script>
 
 <svelte:window
   onkeydown={(event) => {
+    if (
+      destination === 'workspaces' &&
+      tab === 'workspaces' &&
+      handleHomeSetAsideShortcut(event, (id) => {
+        const workspace = workspaces.find((candidate) => candidate.id === id);
+        if (workspace && isLive(workspace)) toggleAside(workspace);
+      })
+    )
+      return;
+    if (destination === 'workspaces' && tab === 'workspaces' && selection.escape(event)) return;
     if (
       event.key === 'Escape' &&
       !event.defaultPrevented &&
@@ -525,7 +698,15 @@
     x={contextMenu.x}
     y={contextMenu.y}
     returnFocus={contextMenu.returnFocus}
-    items={workspaceMenu(contextMenu.workspace)}
+    items={contextMenu.bulk
+      ? createHomeBulkMenu(
+          selection.workspaces.length,
+          selection.actions,
+          () => (contextMenu = null),
+        )
+      : contextMenu.workspace
+        ? workspaceMenu(contextMenu.workspace)
+        : repositoryMenu(contextMenu.repo)}
     onClickOutside={() => (contextMenu = null)}
   />
 {/if}
@@ -577,25 +758,26 @@
           >{formatInteger(items.filter(isActive).length)}</span
         >
       {/snippet}
-      {#snippet repoButton(repo: (typeof repositoryGroups)[number])}
-        <Tooltip.Tooltip content={repo.label} class="flex w-full">
-          <Button
-            variant="ghost"
-            active={repoKey === repo.key && destination === 'workspaces'}
-            class="w-full justify-start px-2"
-            aria-label={repo.key === m.workspace_grouping_unknownRepository_label()
+      {#snippet repoButton(repo: (typeof repositoryGroups)[number], hidden = false)}
+        {@const unassigned = repo.key === m.workspace_grouping_unknownRepository_label()}
+        <Button
+          variant={hidden ? 'ghost-light' : 'ghost'}
+          active={repoKey === repo.key && destination === 'workspaces'}
+          class="w-full justify-start px-2"
+          aria-label={unassigned ? m.fileTracking_startNew_noRepository_label() : repo.label}
+          onclick={() => chooseRepo(repo.key)}
+          oncontextmenu={unassigned ? undefined : (event) => showRepositoryMenu(event, repo)}
+          onkeydown={unassigned ? undefined : (event) => showRepositoryMenu(event, repo)}
+        >
+          <span class="flex-1 truncate text-left font-normal"
+            >{unassigned
               ? m.fileTracking_startNew_noRepository_label()
-              : repo.label}
-            onclick={() => chooseRepo(repo.key)}
-          >
-            <span class="flex-1 truncate text-left font-normal"
-              >{repo.key === m.workspace_grouping_unknownRepository_label()
-                ? m.fileTracking_startNew_noRepository_label()
+              : hidden
+                ? repo.label
                 : repo.name || repo.label}</span
-            >
-            {@render sidebarCounts(repo.workspaces)}
-          </Button>
-        </Tooltip.Tooltip>
+          >
+          {@render sidebarCounts(repo.workspaces)}
+        </Button>
       {/snippet}
       <Tabs.Root
         value={destination}
@@ -604,7 +786,7 @@
         class="flex min-h-0 flex-1 flex-col"
       >
         {#if !$collaborator$}
-          <div class="home-sidebar-header flex shrink-0 items-center">
+          <div class="home-sidebar-header flex shrink-0 items-end">
             <Tabs.List
               aria-label={m.layout_sidebarPanel_tabs_ariaLabel()}
               class="home-sidebar-tabs grid h-9 w-full shrink-0 grid-cols-2 items-center rounded-lg bg-background p-1"
@@ -644,17 +826,7 @@
                     class="h-9 w-full justify-start gap-2 pl-9 pr-2 text-muted-foreground"
                     onclick={() => chooseRepo(expansionKey)}
                   >
-                    <Tooltip.Provider
-                      ><Tooltip.Root
-                        ><Tooltip.Trigger
-                          >{#snippet child({ props: homeTooltipProps })}<span
-                              {...homeTooltipProps}
-                              class="min-w-0 flex-1 truncate text-left font-medium"
-                              >{group.label}</span
-                            >{/snippet}</Tooltip.Trigger
-                        ><Tooltip.Content>{group.label}</Tooltip.Content></Tooltip.Root
-                      ></Tooltip.Provider
-                    >
+                    <span class="min-w-0 flex-1 truncate text-left font-medium">{group.label}</span>
                     {#if !expanded}{@render sidebarCounts(
                         group.items.flatMap((repo) => repo.workspaces),
                       )}{/if}
@@ -706,6 +878,21 @@
                 {/each}
               </div>
             {/if}
+            {#if hiddenSidebarRepos.length}
+              <HomeHiddenRepositories
+                repos={hiddenSidebarRepos}
+                expanded={hiddenReposExpanded}
+                ontoggle={() =>
+                  updateView({
+                    expandedGroups: {
+                      ...$view$.expandedGroups,
+                      [HOME_HIDDEN_REPOS_GROUP]: !hiddenReposExpanded,
+                    },
+                  })}
+              >
+                {#snippet row(repo)}{@render repoButton(repo, true)}{/snippet}
+              </HomeHiddenRepositories>
+            {/if}
             {#if repositoryGroups.length === 0 && $hasLoaded$}<p
                 class="px-2 py-3 type-caption text-muted-foreground"
               >
@@ -752,12 +939,13 @@
             in:springIn|global={{ tier: 'moderate', x: mainDirection * 12, y: 0, scale: 1 }}
             out:crispOut|global={{ tier: 'moderate', x: -mainDirection * 12, y: 0, scale: 1 }}
             onoutrostart={(event) => {
-              // Outer routes can leave tab/destination unchanged; every outro revokes ownership.
               event.currentTarget.inert = true;
               event.currentTarget.setAttribute('aria-hidden', 'true');
               if (tabFocus?.value === renderedTab) tabFocus = null;
             }}
-            onintrostart={(event) => syncPaneOwnership(event.currentTarget, renderedTab)}
+            onintrostart={(event) => {
+              if (!event.currentTarget.inert) syncPaneOwnership(event.currentTarget, renderedTab);
+            }}
           >
             <Tabs.Root
               bind:value={() => renderedTab, () => undefined}
@@ -769,6 +957,7 @@
                   const order = ['workspaces', 'prs', 'linear'];
                   mainDirection = order.indexOf(value) > order.indexOf(tab) ? 1 : -1;
                   tabFocus = { value };
+                  selection.clear();
                   updateView({ tab: value });
                 }
               }}
@@ -828,7 +1017,7 @@
                       class:has-selection={!!selectedWorkspace}
                     >
                       <section
-                        class="workspace-list flex min-h-0 min-w-0 flex-col overflow-hidden home-panel bg-background"
+                        class="workspace-list relative flex min-h-0 min-w-0 flex-col overflow-hidden home-panel bg-background"
                         aria-label={m.home_tab_workspaces()}
                       >
                         {@render homeHeader()}
@@ -861,7 +1050,7 @@
                             view={$view$.view}
                             grouped={$view$.groupBy !== 'none'}
                           />
-                        {:else if filteredWorkspaces.length === 0}
+                        {:else if filteredWorkspaces.length === 0 && asideWorkspaces.length === 0}
                           <EmptyState class="flex-1" emphasis="prominent">
                             {#snippet title()}<h2>
                                 {workspaces.length === 0
@@ -898,252 +1087,43 @@
                             groups={boardGroups}
                             showRepository={!selectedRepository}
                             showRepositoryOwner={!selectedOrg}
-                            {selectedId}
-                            onselect={(id) =>
-                              updateView({ selectedId: selectedId === id ? null : id })}
+                            selectedIds={selection.selectedIds}
+                            onselect={selection.pickCard}
+                            ontoggleselect={selection.toggle}
+                            onrangeselect={selection.range}
                             onopen={openWorkspace}
                             {doubleClick}
                             oncontextmenu={showWorkspaceMenu}
                             archived={filter === 'archived'}
+                            aside={asideWorkspaces}
+                            dragScope={$persistenceScope$}
+                            ontoggleaside={toggleAside}
                           />
                         {:else}
-                          {#snippet workspaceRow({ item }: { item: Workspace })}
-                            {@const displayTitle = item.title.trim()
-                              ? item.title
-                              : m.workspace_links_untitled_label()}
-                            {@const pullRequestCount =
-                              item.pullRequestsTotal ?? item.pullRequests?.length ?? 0}
-                            <ListRow
-                              class="home-list-row h-12 items-center border-b border-border px-3 py-1"
-                              data-home-workspace={item.id}
-                              onclick={(event) => openModifiedWorkspace(event, item.id)}
-                              oncontextmenu={(event) => showWorkspaceMenu(event, item)}
-                            >
-                              {#snippet leading()}
-                                <span class="flex items-center gap-2">
-                                  <WorkspaceMicroKeySlot workspaceId={item.id} />
-                                  {#if !selectedRepository && item.repositoryOwner}
-                                    <Tooltip.Provider
-                                      ><Tooltip.Root
-                                        ><Tooltip.Trigger
-                                          >{#snippet child({ props: homeTooltipProps })}<span
-                                              {...homeTooltipProps}
-                                            >
-                                              <GitHubAvatar
-                                                identity={item.repositoryOwner ?? ''}
-                                                size={20}
-                                                class="shrink-0 rounded-sm"
-                                              />
-                                            </span>{/snippet}</Tooltip.Trigger
-                                        ><Tooltip.Content
-                                          >{[item.repositoryOwner, item.repositoryName]
-                                            .filter(Boolean)
-                                            .join('/')}</Tooltip.Content
-                                        ></Tooltip.Root
-                                      ></Tooltip.Provider
-                                    >
-                                  {:else if !selectedRepository && (item.repositoryPath || item.repositoryName)}
-                                    <Tooltip.Provider
-                                      ><Tooltip.Root
-                                        ><Tooltip.Trigger
-                                          >{#snippet child({ props: homeTooltipProps })}<span
-                                              {...homeTooltipProps}
-                                              class="flex size-5 items-center justify-center text-muted-foreground"
-                                              ><Fa icon={faFolder} /></span
-                                            >{/snippet}</Tooltip.Trigger
-                                        ><Tooltip.Content
-                                          >{item.repositoryName ||
-                                            item.repositoryPath}</Tooltip.Content
-                                        ></Tooltip.Root
-                                      ></Tooltip.Provider
-                                    >
-                                  {/if}
-                                </span>
-                              {/snippet}
-                              {#snippet title()}
-                                <span class="home-row-line">
-                                  <Tooltip.Provider
-                                    ><Tooltip.Root
-                                      ><Tooltip.Trigger
-                                        >{#snippet child({ props: homeTooltipProps })}<span
-                                            {...homeTooltipProps}
-                                            class="home-row-title truncate font-medium"
-                                            >{displayTitle}</span
-                                          >{/snippet}</Tooltip.Trigger
-                                      ><Tooltip.Content>{displayTitle}</Tooltip.Content
-                                      ></Tooltip.Root
-                                    ></Tooltip.Provider
-                                  >
-                                  <span
-                                    class="home-row-description flex min-w-0 items-center gap-2"
-                                  >
-                                    <HomeWorkspacePullBadge workspace={item} />
-                                    {#if pullRequestCount > 1}
-                                      <span
-                                        class="shrink-0 rounded-full border border-border px-2 py-0.5 type-caption tabular-nums"
-                                        >+{formatInteger(pullRequestCount - 1)}</span
-                                      >
-                                    {/if}
-                                    <Tooltip.Provider
-                                      ><Tooltip.Root
-                                        ><Tooltip.Trigger
-                                          >{#snippet child({ props: homeTooltipProps })}<span
-                                              {...homeTooltipProps}
-                                              class="home-workspace-summary min-w-0 truncate type-caption"
-                                              >{item.statusMessage || ''}</span
-                                            >{/snippet}</Tooltip.Trigger
-                                        ><Tooltip.Content
-                                          >{item.statusMessage || ''}</Tooltip.Content
-                                        ></Tooltip.Root
-                                      ></Tooltip.Provider
-                                    >
-                                  </span>
-                                  {#if !selectedRepository}
-                                    <HomeWorkspaceRepositoryLabel
-                                      workspace={item}
-                                      showOwner={!selectedOrg}
-                                    />
-                                  {/if}
-                                </span>
-                              {/snippet}
-                              {#snippet trailing()}<span
-                                  class="workspace-row-meta flex shrink-0 items-center gap-2 text-muted-foreground"
-                                >
-                                  {#if $pinnedIds$.includes(item.id)}<Tooltip.Provider
-                                      ><Tooltip.Root
-                                        ><Tooltip.Trigger
-                                          >{#snippet child({ props: homeTooltipProps })}<span
-                                              {...homeTooltipProps}
-                                              aria-label={m.layout_activeCard_pinned_header()}
-                                              ><Fa icon={faThumbtack} /></span
-                                            >{/snippet}</Tooltip.Trigger
-                                        ><Tooltip.Content
-                                          >{m.layout_activeCard_pinned_header()}</Tooltip.Content
-                                        ></Tooltip.Root
-                                      ></Tooltip.Provider
-                                    >{/if}
-                                  <HomeWorkspaceStatus workspace={item} />
-                                  <span
-                                    class="inline-flex min-w-6 shrink-0 justify-end whitespace-nowrap type-caption tabular-nums"
-                                    data-home-row-time
-                                  >
-                                    <HomeActivityTime workspace={item} />
-                                  </span>
-                                  <SidebarOverflowMenu
-                                    items={workspaceMenu(item)}
-                                    ariaLabel={m.workspace_sidebarHeader_actions_ariaLabel()}
-                                  />
-                                </span>{/snippet}
-                            </ListRow>
-                          {/snippet}
-                          {#snippet workspaceList(
-                            items: Workspace[],
-                            label: string,
-                            scroll: boolean,
-                          )}
-                            <ListView
-                              onkeydowncapture={(event) => {
-                                const option =
-                                  event.target instanceof HTMLElement
-                                    ? event.target.closest<HTMLElement>('[role="option"]')
-                                    : null;
-                                const id =
-                                  option?.querySelector<HTMLElement>('[data-home-workspace]')
-                                    ?.dataset.homeWorkspace;
-                                if (id) openModifiedWorkspace(event, id);
-                              }}
-                              onkeydown={(event) => {
-                                const option =
-                                  event.target instanceof HTMLElement
-                                    ? event.target.closest<HTMLElement>('[role="option"]')
-                                    : null;
-                                const id =
-                                  option?.querySelector<HTMLElement>('[data-home-workspace]')
-                                    ?.dataset.homeWorkspace;
-                                const workspace = items.find((item) => item.id === id);
-                                if (workspace) {
-                                  showWorkspaceMenu(event, workspace);
-                                  if (
-                                    contextMenu &&
-                                    option &&
-                                    (event.key === 'ContextMenu' ||
-                                      (event.shiftKey && event.key === 'F10'))
-                                  ) {
-                                    const bounds = option.getBoundingClientRect();
-                                    contextMenu = {
-                                      ...contextMenu,
-                                      x: bounds.left,
-                                      y: bounds.bottom,
-                                      returnFocus: option,
-                                    };
-                                  }
-                                }
-                              }}
-                              {items}
-                              rowHeight={48}
-                              virtualize={scroll ? 'auto' : false}
-                              getKey={(workspace) => workspace.id}
-                              getText={(workspace) =>
-                                workspace.title.trim()
-                                  ? workspace.title
-                                  : m.workspace_links_untitled_label()}
-                              selectable="single"
-                              selectedKeys={selectedWorkspace ? [selectedWorkspace.id] : []}
-                              onSelectedKeysChange={(keys) =>
-                                updateView({ selectedId: keys[0] ? String(keys[0]) : null })}
-                              ariaLabel={label}
-                              class={scroll
-                                ? 'min-h-0 flex-1 overflow-y-auto px-5 pb-4'
-                                : 'overflow-visible'}
-                              row={workspaceRow}
-                            />
-                          {/snippet}
-                          {#if listGroups.length > 0}
-                            <div class="min-h-0 flex-1 overflow-y-auto px-5 pb-4">
-                              <SectionedList
-                                sections={listGroups}
-                                getKey={(group) => group.id}
-                                inset={false}
-                              >
-                                {#snippet header(group)}
-                                  <h3
-                                    class="home-group-header flex min-h-8 items-center gap-2 px-2"
-                                    data-home-group={group.id}
-                                  >
-                                    <Button
-                                      variant="plain"
-                                      size="sm"
-                                      class="w-full justify-start gap-1.5 px-2"
-                                      labelClass="flex-initial"
-                                      aria-expanded={group.expanded}
-                                      aria-label={group.label}
-                                      onclick={() =>
-                                        setGroupExpanded(group.id, !group.expanded, group.items)}
-                                    >
-                                      <span class="text-left font-medium text-foreground"
-                                        >{group.label}</span
-                                      >
-                                      {#snippet trailingIcon()}<Fa
-                                          icon={group.expanded ? faChevronDown : faChevronRight}
-                                          class="size-3 text-muted-foreground"
-                                        />{/snippet}
-                                    </Button>
-                                  </h3>
-                                {/snippet}
-                                {#snippet children(group)}
-                                  {#if group.expanded}
-                                    {@render workspaceList(group.items, group.label, false)}
-                                  {/if}
-                                {/snippet}
-                              </SectionedList>
-                            </div>
-                          {:else}
-                            {@render workspaceList(
-                              filteredWorkspaces,
-                              m.home_tab_workspaces(),
-                              true,
-                            )}
-                          {/if}
+                          <HomeWorkspaceList
+                            workspaces={filteredWorkspaces}
+                            groups={listGroups}
+                            aside={asideWorkspaces}
+                            {asideExpanded}
+                            pinnedIds={$pinnedIds$}
+                            selectedIds={selection.selectedIds}
+                            showRepository={!selectedRepository}
+                            showRepositoryOwner={!selectedOrg}
+                            menu={workspaceMenu}
+                            onopen={activateListRow}
+                            onmenu={showListMenu}
+                            onselect={selection.pickRow}
+                            ongroupexpanded={setGroupExpanded}
+                            onasideexpanded={setAsideExpanded}
+                            ontoggleaside={toggleAside}
+                          />
+                        {/if}
+                        {#if selection.active}
+                          <HomeSelectionBar
+                            count={selection.workspaces.length}
+                            actions={selection.actions}
+                            onclear={selection.clear}
+                          />
                         {/if}
                       </section>
                       {#if selectedWorkspace}

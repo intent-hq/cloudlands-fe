@@ -65,11 +65,12 @@ vi.mock('../keychain-sync-lifecycle', () => ({
 
 vi.mock('../client-identity', () => ({
   getOrCreateClientId: vi.fn(async () => 'cli-test'),
+  getLocalMachineName: () => undefined,
   persistClientId: vi.fn(async () => {}),
 }));
 
 const sidecar = vi.hoisted(() => ({
-  getLocalDaemonProtocolVersion: vi.fn<[], string | null>(() => null),
+  getLocalDaemonProtocolVersion: vi.fn<() => string | null>(() => null),
 }));
 vi.mock('../intentd-sidecar', () => ({
   onSidecarGaveUp: vi.fn(),
@@ -93,7 +94,7 @@ const store = vi.hoisted(() => ({
   getDetectHosts: vi.fn(),
   setHosts: vi.fn(),
 }));
-vi.mock('../connections-store', () => ({
+vi.mock('../desktop-connections-store', () => ({
   LOCAL_CONNECTION_ID: 'local',
   list: store.list,
   getActiveId: store.getActiveId,
@@ -165,7 +166,7 @@ beforeEach(() => {
   // events for `remote-1`.
   const window = { id: 1, backendId: 'remote-1', isDestroyed: () => false, webContents: { send } };
   vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([window as never]);
-  vi.mocked(BrowserWindow.fromWebContents).mockImplementation((sender) =>
+  vi.mocked(BrowserWindow.fromWebContents).mockImplementation((sender: unknown) =>
     sender === window.webContents ? (window as never) : null,
   );
 });

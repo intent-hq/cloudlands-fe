@@ -24,11 +24,6 @@ vi.mock('$lib/client', () => ({
   appClient: { settings: { get: vi.fn().mockResolvedValue({ value: {} }) } },
 }));
 
-vi.mock('$features/pi/pi-models.client', () => ({
-  checkPiMcpAdapterInstalled: vi.fn().mockResolvedValue(true),
-  installPiMcpAdapter: vi.fn(),
-}));
-
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { error: mocks.toastError, success: vi.fn() },
 }));
@@ -47,8 +42,6 @@ vi.mock('$store/renderer/store', async () => {
 });
 
 async function buildState(fileSpecialists: object[]) {
-  const { initialState: setupInitialState } =
-    await import('$store/renderer/slices/antigravity-setup/antigravity-setup-slice');
   const { initialState: specialistsInitialState } =
     await import('$store/renderer/slices/specialists/specialists-slice');
   const { initialState: modelInitialState } =
@@ -64,8 +57,12 @@ async function buildState(fileSpecialists: object[]) {
     providerCatalogReducer,
   } = await import('$store/renderer/slices/provider-catalog/provider-catalog-slice');
   const { MOCK_PROVIDER_CATALOG } = await import('../../../test/fixtures/provider-catalog.fixture');
+  const { initialState: daemonHealthInitialState } =
+    await import('$store/renderer/slices/daemon-health/daemon-health-slice');
   return {
-    antigravitySetup: { ...setupInitialState },
+    // The add-profile dialog reads the daemon transport; the real store always
+    // registers this slice.
+    daemonHealth: { ...daemonHealthInitialState },
     providerCatalog: providerCatalogReducer(
       providerCatalogInitialState,
       providerCatalogLoaded(MOCK_PROVIDER_CATALOG),
@@ -120,7 +117,7 @@ const availability = {
 warmImport(() => import('../workspace/sidebar/__tests__/mocks/MockSimple.svelte'));
 warmImport(() => import('./ProviderSelector.svelte'));
 
-describe('ProviderSelector disable guard', () => {
+describe('ProviderSelector disable action', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mocks.state.current = await buildState([
@@ -171,23 +168,24 @@ describe('ProviderSelector disable guard', () => {
     return await waitFor(() => result.getByRole('menuitem', { name: 'Disable' }));
   }
 
-  it('disables the Disable control for an in-use provider with a reason', async () => {
+  it('allows disabling a provider used by a saved specialist', async () => {
     const result = await renderSelector();
     const claudeButton = (await getDisableButton(
       result,
       'Anthropic Claude Code',
     )) as HTMLButtonElement;
-    expect(claudeButton.getAttribute('aria-disabled')).toBe('true');
-    expect(claudeButton.getAttribute('title')).toBeTruthy();
+    expect(claudeButton.getAttribute('aria-disabled')).not.toBe('true');
     mocks.dispatch.mockClear();
     await fireEvent.click(claudeButton);
-    expect(mocks.dispatch).not.toHaveBeenCalled();
-
-    await fireEvent.click(
-      result.getByRole('button', { name: 'Provider actions for Anthropic Claude Code' }),
+    expect(mocks.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'providerSettings/setProviderEnabled',
+        payload: [
+          { providerId: 'claude-code', enabled: false },
+          { id: expect.any(String), sessionId: expect.any(String) },
+        ],
+      }),
     );
-    const codexButton = (await getDisableButton(result, 'OpenAI Codex')) as HTMLButtonElement;
-    expect(codexButton.getAttribute('aria-disabled')).not.toBe('true');
   });
 
   it('still dispatches setProviderEnabled(false) for providers not in use', async () => {
@@ -205,12 +203,23 @@ describe('ProviderSelector disable guard', () => {
     );
   });
 
-  it('blocks disabling an in-use provider even if the click fires', async () => {
+  it('allows disabling the configured default provider', async () => {
+    const base = await buildState([]);
+    mocks.state.current = {
+      ...base,
+      model: { ...base.model, defaultProviderId: 'codex' },
+    };
     const result = await renderSelector();
-    const claudeButton = await getDisableButton(result, 'Anthropic Claude Code');
-    await fireEvent.click(claudeButton);
-    expect(mocks.dispatch).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'providerSettings/setProviderEnabled' }),
+    const codexButton = await getDisableButton(result, 'OpenAI Codex');
+    await fireEvent.click(codexButton);
+    expect(mocks.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'providerSettings/setProviderEnabled',
+        payload: [
+          { providerId: 'codex', enabled: false },
+          { id: expect.any(String), sessionId: expect.any(String) },
+        ],
+      }),
     );
   });
 
@@ -232,12 +241,12 @@ describe('ProviderSelector disable guard', () => {
   });
 });
 
-describe('ProviderSelector default-unavailable honesty', () => {
+describe('ProviderSelector does not label the app default provider', () => {
   afterEach(() => {
     cleanup();
   });
 
-  it('marks a generic unavailable active provider as the unavailable default', async () => {
+  it('shows no Default label on an unavailable default provider', async () => {
     const base = await buildState([]);
     mocks.state.current = {
       ...base,
@@ -278,11 +287,12 @@ describe('ProviderSelector default-unavailable honesty', () => {
     const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
     const result = render(ProviderSelector);
     await waitFor(() => {
-      expect(result.getByText(m.settings_providers_defaultUnavailable_label())).toBeTruthy();
+      expect(result.getAllByRole('button', { name: /^Provider actions for / })).not.toHaveLength(0);
     });
+    expect(result.queryByText(/^Default/)).toBeNull();
   });
 
-  it('marks unavailable Auggie as the unavailable default', async () => {
+  it('shows no Default label on unavailable Auggie as the default provider', async () => {
     const base = await buildState([]);
     mocks.state.current = {
       ...base,
@@ -317,8 +327,9 @@ describe('ProviderSelector default-unavailable honesty', () => {
     const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
     const result = render(ProviderSelector);
     await waitFor(() => {
-      expect(result.getByText(m.settings_providers_defaultUnavailable_label())).toBeTruthy();
+      expect(result.getAllByRole('button', { name: /^Provider actions for / })).not.toHaveLength(0);
     });
+    expect(result.queryByText(/^Default/)).toBeNull();
   });
 });
 
@@ -335,8 +346,39 @@ describe('ProviderSelector profiles entry point', () => {
   });
   afterEach(() => cleanup());
 
-  async function renderWithCatalog(supportsProfiles: Record<string, boolean>) {
+  async function renderWithCatalog(
+    supportsProfiles: Record<string, boolean>,
+    profiles?: { loadStatus: 'success' | 'failure' },
+  ) {
     const state = await buildState([]);
+    if (profiles) {
+      const { providerProfilesLoaded } =
+        await import('$store/renderer/slices/provider-settings/provider-settings-slice');
+      const { reducers } = await import('$store/renderer/reducer');
+      const loaded = reducers.providerSettings(
+        state.providerSettings,
+        providerProfilesLoaded(
+          [
+            {
+              id: 'pwork',
+              providerRef: 'codex@pwork',
+              baseProviderId: 'codex',
+              name: 'Work',
+              env: [],
+              settingsFingerprint: 'fp',
+              createdAt: '2026-10-17T10:00:00Z',
+              updatedAt: '2026-10-17T10:00:00Z',
+            },
+          ],
+          3,
+          [{ baseProviderId: 'codex', providerRef: 'codex', name: 'Main account', env: [] }],
+        ),
+      );
+      state.providerSettings = {
+        ...loaded,
+        profiles: { ...loaded.profiles, loadStatus: profiles.loadStatus },
+      };
+    }
     const { MOCK_PROVIDER_CATALOG } =
       await import('../../../test/fixtures/provider-catalog.fixture');
     const { providerCatalogLoaded, providerCatalogReducer, initialState } =
@@ -394,6 +436,55 @@ describe('ProviderSelector profiles entry point', () => {
     expect(result.queryByTestId('provider-profiles-codex')).toBeNull();
   });
 
+  it('offers Environment variables for the Default only on profile-capable providers', async () => {
+    const result = await renderWithCatalog({ codex: true, 'claude-code': false });
+    const codexMenu = await openProviderMenu(result, 'OpenAI Codex');
+    await fireEvent.click(
+      within(codexMenu).getByRole('menuitem', { name: m.settings_providerDefault_menu_label() }),
+    );
+    const dialog = await waitFor(() => result.getByRole('dialog'));
+    expect(
+      within(dialog).getByText(
+        m.settings_providerDefault_title_label({ provider: 'OpenAI Codex' }),
+      ),
+    ).toBeTruthy();
+    expect(within(dialog).queryByTestId('provider-profile-backup')).toBeNull();
+    await fireEvent.click(
+      within(dialog).getByRole('button', { name: m.modals_bulkActionConfirm_cancel_label() }),
+    );
+    await waitFor(() => expect(result.queryByRole('dialog')).toBeNull());
+    const claudeMenu = await openProviderMenu(result, 'Anthropic Claude Code');
+    expect(
+      within(claudeMenu).queryByRole('menuitem', { name: m.settings_providerDefault_menu_label() }),
+    ).toBeNull();
+  });
+
+  it("opens the page's Default configuration dialog from the pinned Default row", async () => {
+    const result = await renderWithCatalog({ codex: true }, { loadStatus: 'failure' });
+    const row = await waitFor(() => result.getByTestId('provider-default-row'));
+    await fireEvent.click(
+      within(row).getByRole('button', {
+        name: m.settings_providerProfiles_actions_ariaLabel({ name: 'Main account' }),
+      }),
+    );
+    mocks.dispatch.mockClear();
+    await fireEvent.click(
+      await waitFor(() =>
+        result.getByRole('menuitem', { name: m.settings_providerProfiles_edit_label() }),
+      ),
+    );
+    const dialog = await waitFor(() => result.getByRole('dialog'));
+    expect(
+      within(dialog).getByText(
+        m.settings_providerDefault_title_label({ provider: 'OpenAI Codex' }),
+      ),
+    ).toBeTruthy();
+    // A failed read is retried so the dialog can seed and save.
+    expect(mocks.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'providerProfiles/requested' }),
+    );
+  });
+
   it('opens the add-profile dialog from the provider actions menu', async () => {
     const result = await renderWithCatalog({ codex: true });
     const menu = await openProviderMenu(result, 'OpenAI Codex');
@@ -401,6 +492,9 @@ describe('ProviderSelector profiles entry point', () => {
       within(menu).getByRole('menuitem', { name: m.settings_providerProfiles_add_label() }),
     );
     const dialog = await waitFor(() => result.getByRole('dialog'));
+    // The add flow opens on the kind picker; choosing a kind shows its form.
+    expect(within(dialog).getByTestId('provider-profile-kind-picker')).toBeTruthy();
+    await fireEvent.click(within(dialog).getByTestId('provider-profile-kind-advanced'));
     expect(
       within(dialog).getByRole('button', { name: m.settings_providerProfiles_create_label() }),
     ).toBeTruthy();
@@ -413,6 +507,7 @@ describe('ProviderSelector profiles entry point', () => {
       within(menu).getByRole('menuitem', { name: m.settings_providerProfiles_add_label() }),
     );
     const dialog = await waitFor(() => result.getByRole('dialog'));
+    await fireEvent.click(within(dialog).getByTestId('provider-profile-kind-advanced'));
     const name = within(dialog).getByLabelText(m.settings_providerProfiles_name_label(), {
       selector: 'input[required]',
     }) as HTMLInputElement;

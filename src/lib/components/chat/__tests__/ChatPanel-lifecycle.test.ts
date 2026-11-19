@@ -9,7 +9,7 @@ import {
   setComposerContextItems,
 } from '$store/renderer/slices/transient-ui/transient-ui-slice';
 import { selectComposerContextItems } from '$store/renderer/slices/transient-ui/transient-ui-selectors';
-import type { Workspace } from '$shared/types';
+import { WorkspaceStatus, type Workspace } from '$shared/types';
 import { KeyboardShortcutManager } from '$lib/utils/keyboardShortcuts';
 import { registerGlobalSearchShortcuts } from '$lib/utils/global-search-shortcuts';
 import { resolveShortcut } from '$lib/utils/shortcut-bindings';
@@ -200,8 +200,10 @@ vi.mock('$lib/client', () => ({
     agents: { retry: vi.fn(), listUserMessages: mocks.listUserMessages },
   },
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async () => ({
-  ...(await import('./mocks/chat-panel-render-scaffold')).agentSessionSelectors(),
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await (
+    await import('./mocks/chat-panel-render-scaffold')
+  ).agentSessionSelectors(importOriginal)),
   selectAgentAttentionRequest: mocks.selector(null),
   selectAgentSession: Object.assign(() => mocks.agentSession, { select: () => null }),
   selectAgentSessionsById: mocks.selector({}),
@@ -211,8 +213,8 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async ()
   selectAgentMessages: Object.assign(() => mocks.agentMessages, { select: () => [] }),
   selectAgentHistoryMessages: Object.assign(() => mocks.agentHistoryMessages, { select: () => [] }),
 }));
-vi.mock('$store/renderer/slices/agent-queue/agent-queue-selectors', async () =>
-  (await import('./mocks/chat-panel-render-scaffold')).agentQueueSelectors(),
+vi.mock('$store/renderer/slices/agent-queue/agent-queue-selectors', async (importOriginal) =>
+  (await import('./mocks/chat-panel-render-scaffold')).agentQueueSelectors(importOriginal),
 );
 vi.mock(
   '$store/renderer/slices/task-agent-associations/task-agent-associations-selectors',
@@ -229,8 +231,10 @@ vi.mock(
       selectWorkspaceTasksInitialized: mocks.selector(false),
     }),
 );
-vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', async () => ({
-  ...(await import('./mocks/chat-panel-render-scaffold')).chatStateSelectors(),
+vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', async (importOriginal) => ({
+  ...(await (
+    await import('./mocks/chat-panel-render-scaffold')
+  ).chatStateSelectors(importOriginal)),
   selectChatAgentState: mocks.selector({
     scrollbackOlderBlocked: false,
     scrollbackGapBlocked: false,
@@ -284,18 +288,23 @@ vi.mock('$store/renderer/slices/permission/permission-selectors', async (importO
     selectPermissionRequests: mocks.selector([]),
   }),
 );
-vi.mock('$store/renderer/slices/unread-tracking/unread-tracking-selectors', async () => ({
-  ...(await import('./mocks/chat-panel-render-scaffold')).unreadTrackingSelectors(),
-  selectDividerSession: Object.assign(
-    () => ({
-      subscribe(run: (value: unknown) => void) {
-        run(mocks.dividerSessionValue);
-        return () => {};
-      },
-    }),
-    { select: () => mocks.dividerSessionValue },
-  ),
-}));
+vi.mock(
+  '$store/renderer/slices/unread-tracking/unread-tracking-selectors',
+  async (importOriginal) => ({
+    ...(await (
+      await import('./mocks/chat-panel-render-scaffold')
+    ).unreadTrackingSelectors(importOriginal)),
+    selectDividerSession: Object.assign(
+      () => ({
+        subscribe(run: (value: unknown) => void) {
+          run(mocks.dividerSessionValue);
+          return () => {};
+        },
+      }),
+      { select: () => mocks.dividerSessionValue },
+    ),
+  }),
+);
 vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) =>
   (await import('./mocks/chat-panel-render-scaffold')).withRealSelectors(importOriginal, {
     selectActiveTab: { select: () => mocks.focusedActiveTab },
@@ -498,6 +507,14 @@ import {
   setCachedChatScroll,
 } from '../chat-scroll-cache';
 import { SCROLL_BUTTON_SHOW_SETTLE_MS } from '../scroll-bottom-button-visibility';
+import {
+  classifyChatReturn,
+  decideReturnCorrection,
+  resolveTabReturnRestore,
+  scheduleReturnSafetyNet,
+  shouldRecordReturnBreadcrumb,
+  type ReturnViewportProbe,
+} from '../chat-return-landing';
 import {
   chatInterestLeaseCount,
   clearAllChatInterestLeases,
@@ -1223,7 +1240,6 @@ describe('ChatPanel mounted lifecycle', () => {
     flushFrame();
     await tick();
     const overlay = screen.getByTestId('pinned-user-prompt');
-    expect(overlay.getAttribute('title')).toBe(initialWake.metadata.hookName);
     expect(
       within(overlay).getByTestId('automated-wake-header').getAttribute('data-wake-state'),
     ).toBe('delivered');
@@ -1240,7 +1256,6 @@ describe('ChatPanel mounted lifecycle', () => {
     flushFrame();
     await tick();
     const updatedOverlay = screen.getByTestId('pinned-user-prompt');
-    expect(updatedOverlay.getAttribute('title')).toBe(replacement.metadata.hookName);
     expect(within(updatedOverlay).getByTestId('automated-wake-primary-label').textContent).toBe(
       replacement.metadata.hookName,
     );
@@ -1289,14 +1304,19 @@ describe('ChatPanel mounted lifecycle', () => {
     sourceTurnRect.mockClear();
     mocks.animateScrollTo.mockClear();
     const reactivatedOverlay = screen.getByTestId('pinned-user-prompt');
-    expect(reactivatedOverlay.getAttribute('title')).toBe(replacement.metadata.hookName);
     await fireEvent.click(within(reactivatedOverlay).getByRole('button'));
     expect(mocks.animateScrollTo).toHaveBeenCalledOnce();
-    const [getContainer, resolveTarget] = mocks.animateScrollTo.mock.calls[0];
+    const [getContainer, measureTarget] = mocks.animateScrollTo.mock.calls[0];
     expect(getContainer()).toBe(scroll);
-    resolveTarget(scroll);
+    expect(measureTarget).toEqual(expect.any(Function));
+    expect(sourceTurnRect).not.toHaveBeenCalled();
+    const target = measureTarget(scroll);
     expect(sourceTurnRect).toHaveBeenCalledOnce();
+    sourceTurnRect.mockReturnValue({ top: 40, bottom: 460, height: 420 } as DOMRect);
+    expect(measureTarget(scroll)).toBe(target - 40);
     expect(screen.queryByTestId('pinned-user-prompt')).toBeNull();
+    turn.remove();
+    expect(getContainer()).toBeNull();
   });
 
   it('consumes a targeted browser capture and includes its image and context in the next send', async () => {
@@ -1992,17 +2012,15 @@ describe('ChatPanel mounted lifecycle', () => {
       enabledProviders: Record<string, boolean>,
       defaultProviderId: string,
       providerStatusMap: Record<string, ProviderStatus>,
+      catalog = MOCK_PROVIDER_CATALOG,
     ) {
       mocks.storeState = {
         providerCatalog: providerCatalogReducer(
-          providerCatalogReducer(
-            providerCatalogInitialState,
-            providerCatalogLoaded(MOCK_PROVIDER_CATALOG),
-          ),
+          providerCatalogReducer(providerCatalogInitialState, providerCatalogLoaded(catalog)),
           workspaceCatalogReceived(
             'workspace-a',
             {
-              catalog: MOCK_PROVIDER_CATALOG,
+              catalog,
               settings: [
                 { path: 'model.defaultProvider', value: defaultProviderId },
                 { path: 'providers.enabled', value: enabledProviders },
@@ -2065,7 +2083,7 @@ describe('ChatPanel mounted lifecycle', () => {
       await tick();
     }
 
-    async function renderQuotaFailure() {
+    async function renderQuotaFailure(exhaustedProviderId = 'claude-code') {
       mocks.draftGet.mockResolvedValue(null);
       mocks.agentMessages.set([
         {
@@ -2081,7 +2099,7 @@ describe('ChatPanel mounted lifecycle', () => {
       await tick();
       await tick();
       mocks.chatError.set('usage limit reached');
-      mocks.chatQuotaExceeded.set({ providerId: 'claude-code' });
+      mocks.chatQuotaExceeded.set({ providerId: exhaustedProviderId });
       await tick();
       await tick();
       return view;
@@ -2112,6 +2130,36 @@ describe('ChatPanel mounted lifecycle', () => {
           type: 'agentSessions/retryWithProviderRequested',
           payload: ['agent-a', 'workspace-a', 'auggie'],
         }),
+      );
+    });
+
+    it('still offers a plain retry on the exhausted provider, since its quota may have reset', async () => {
+      seedProviderState({ auggie: true, 'claude-code': true }, 'claude-code', {
+        auggie: { available: true, authenticated: true },
+        'claude-code': { available: true, authenticated: true },
+      });
+      const view = await renderQuotaFailure();
+
+      const banner = view.container.querySelector('[data-testid="error-quota-exceeded"]');
+      expect(banner).not.toBeNull();
+      expect(banner!.textContent).toMatch(/retry once it resets, or switch provider/i);
+      expect(banner!.textContent).not.toMatch(/will not succeed/i);
+
+      const retry = screen.getByTestId('quota-retry-same-provider');
+      expect(retry.textContent?.trim()).toBe('Retry');
+
+      mocks.dispatch.mockClear();
+      await fireEvent.click(retry);
+      await vi.waitFor(() =>
+        expect(mocks.dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'agentSessions/retryLastMessageRequested',
+            payload: ['agent-a', 'workspace-a'],
+          }),
+        ),
+      );
+      expect(mocks.dispatch).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'agentSessions/retryWithProviderRequested' }),
       );
     });
 
@@ -2146,8 +2194,9 @@ describe('ChatPanel mounted lifecycle', () => {
 
       await setProviderEnabled('codex', false);
       expect(screen.queryAllByTestId('retry-with-provider')).toEqual([]);
-      expect(view.container.querySelector('[data-testid="error-quota-exceeded"]')).toBeNull();
-      expect(view.container.querySelector('[data-stream-terminal-error="true"]')).not.toBeNull();
+      const banner = view.container.querySelector('[data-testid="error-quota-exceeded"]');
+      expect(banner).not.toBeNull();
+      expect(banner!.textContent).not.toMatch(/switch provider/i);
 
       await setProviderEnabled('codex', true);
       expect(
@@ -2155,17 +2204,57 @@ describe('ChatPanel mounted lifecycle', () => {
       ).toEqual([expect.stringContaining('OpenAI Codex')]);
     });
 
-    it('falls back to the plain failure banner when no alternative is eligible', async () => {
+    it('keeps the quota card with only a plain Retry when no alternative is eligible', async () => {
       seedProviderState({ 'claude-code': true, codex: false }, 'claude-code', {
         'claude-code': { available: true, authenticated: true },
         codex: { available: true, authenticated: true },
       });
       const view = await renderQuotaFailure();
 
-      expect(view.container.querySelector('[data-testid="error-quota-exceeded"]')).toBeNull();
+      const banner = view.container.querySelector('[data-testid="error-quota-exceeded"]');
+      expect(banner).not.toBeNull();
+      expect(banner!.textContent).toMatch(/retry once it resets\./i);
+      expect(banner!.textContent).not.toMatch(/switch provider/i);
       expect(screen.queryAllByTestId('retry-with-provider')).toEqual([]);
-      expect(view.container.querySelector('[data-stream-terminal-error="true"]')).not.toBeNull();
-      expect(view.container.querySelector('[data-testid="error-title"]')).not.toBeNull();
+      expect(screen.getByTestId('quota-retry-same-provider')).toBeTruthy();
+      expect(view.container.querySelector('[data-testid="error-title"]')).toBeNull();
+    });
+
+    it("labels the provider's Default apart from the named profile that ran out", async () => {
+      seedProviderState(
+        { 'claude-code': true },
+        'claude-code',
+        { 'claude-code': { available: true, authenticated: true } },
+        {
+          ...MOCK_PROVIDER_CATALOG,
+          profiles: [
+            {
+              id: 'work',
+              providerRef: 'claude-code@work',
+              baseProviderId: 'claude-code',
+              name: 'me@example.com',
+            },
+          ],
+        },
+      );
+      const view = await renderQuotaFailure('claude-code@work');
+
+      expect(
+        view.container.querySelector('[data-testid="quota-provider-label"]')?.textContent,
+      ).toBe('Anthropic Claude Code · me@example.com');
+      const offers = screen.getAllByTestId('retry-with-provider');
+      expect(offers.map((button) => button.textContent?.trim())).toEqual([
+        'Retry on Anthropic Claude Code · Default',
+      ]);
+
+      mocks.dispatch.mockClear();
+      await fireEvent.click(offers[0]);
+      expect(mocks.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'agentSessions/retryWithProviderRequested',
+          payload: ['agent-a', 'workspace-a', 'claude-code'],
+        }),
+      );
     });
   });
 
@@ -4247,15 +4336,26 @@ describe('ChatPanel mounted lifecycle', () => {
     expect(replacementObserver).not.toBe(previousObserver);
     replacementObserver.fire([{ target: shellB, isIntersecting: false }]);
     await tick();
-    const replacementBounds = vi.spyOn(messageB, 'getBoundingClientRect');
+    // The pill scrolls to the pending card itself (found by its daemon key),
+    // not merely to the carrying message.
+    const cardB = document.createElement('div');
+    cardB.setAttribute('data-pending-proposal-key', proposalB.proposalId);
+    messageB.append(cardB);
+    const replacementBounds = vi.spyOn(cardB, 'getBoundingClientRect');
     mocks.animateScrollTo.mockClear();
     await fireEvent.click(screen.getByTestId('pending-proposal-chip'));
     await tick();
     flushFrame();
     await vi.waitFor(() => expect(mocks.animateScrollTo).toHaveBeenCalledOnce());
-    const [getContainer, resolveTarget] = mocks.animateScrollTo.mock.calls[0];
-    resolveTarget(getContainer());
-    expect(replacementBounds).toHaveBeenCalled();
+    const [getContainer, measureTarget] = mocks.animateScrollTo.mock.calls[0];
+    const scroll = screen.getByTestId('chat-transcript-scroll-viewport');
+    expect(getContainer()).toBe(scroll);
+    expect(measureTarget).toEqual(expect.any(Function));
+    expect(replacementBounds).not.toHaveBeenCalled();
+    measureTarget(scroll);
+    expect(replacementBounds).toHaveBeenCalledOnce();
+    messageB.remove();
+    expect(getContainer()).toBeNull();
   });
 
   it('loads a recovered nonresident proposal message before scrolling to its inline card', async () => {
@@ -4408,6 +4508,104 @@ describe('ChatPanel mounted lifecycle', () => {
     mocks.agentSession.set({ id: 'agent-a', retiredAt: '2026-01-02T00:00:00.000Z' });
     await tick();
     expect(screen.queryByTestId('suggested-prompts-surface')).toBeNull();
+  });
+
+  it('sends to a purged (retired) workspace directly, like any archived workspace', async () => {
+    mocks.draftGet.mockResolvedValue(null);
+    mocks.agentSession.set({ id: 'agent-a', messages: [] });
+    const purgedWorkspace = { ...workspace('workspace-a'), status: WorkspaceStatus.Retired };
+    render(ChatPanel, {
+      props: { workspace: purgedWorkspace, agentId: 'agent-a', isActive: true },
+    });
+    await tick();
+    expect(screen.getByTestId('mock-rich-input').getAttribute('data-disabled')).toBe('false');
+    const sends = () =>
+      mocks.dispatch.mock.calls.filter(([action]) => action?.type === 'chatState/sendMessage');
+
+    await fireEvent.input(screen.getByTestId('mock-rich-input-editor'), {
+      target: { value: 'Pick this back up' },
+    });
+    await fireEvent.click(screen.getByTestId('mock-input-submit'));
+    await tick();
+    expect(screen.queryByTestId('retired-send-confirm')).toBeNull();
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0][0].payload.payload).toMatchObject({
+      wsId: 'workspace-a',
+      text: 'Pick this back up',
+    });
+  });
+
+  it('sends a suggested prompt directly in a purged (retired) workspace', async () => {
+    mocks.draftGet.mockResolvedValue(null);
+    mocks.agentSession.set({ id: 'agent-a', messages: [] });
+    mocks.agentMessages.set([
+      {
+        id: 'assistant-with-prompts',
+        role: 'assistant',
+        timestamp: '2026-01-01T00:00:00.000Z',
+        contentBlocks: [
+          { type: 'text', text: 'Done.\n\n<!-- suggested-prompts\nRun the tests\n-->' },
+        ],
+      },
+    ]);
+    render(ChatPanel, {
+      props: {
+        workspace: { ...workspace('workspace-a'), status: WorkspaceStatus.Retired },
+        agentId: 'agent-a',
+        isActive: true,
+      },
+    });
+    await tick();
+    const sends = () =>
+      mocks.dispatch.mock.calls.filter(([action]) => action?.type === 'chatState/sendMessage');
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Run the tests' }));
+    await tick();
+    expect(screen.queryByTestId('retired-send-confirm')).toBeNull();
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0][0].payload.payload).toMatchObject({ text: 'Run the tests' });
+  });
+
+  it('records picked chips for composer sends but not for suggested prompts', async () => {
+    mocks.draftGet.mockResolvedValue(null);
+    mocks.agentSession.set({ id: 'agent-a', messages: [] });
+    mocks.agentMessages.set([
+      {
+        id: 'assistant-with-prompts',
+        role: 'assistant',
+        timestamp: '2026-01-01T00:00:00.000Z',
+        contentBlocks: [
+          { type: 'text', text: 'Done.\n\n<!-- suggested-prompts\nReview @src/a.ts\n-->' },
+        ],
+      },
+    ]);
+    render(ChatPanel, {
+      props: { workspace: workspace('workspace-a'), agentId: 'agent-a', isActive: true },
+    });
+    await tick();
+    const sends = () =>
+      mocks.dispatch.mock.calls
+        .map(([action]) => action)
+        .filter((action) => action?.type === 'chatState/sendMessage');
+
+    // A suggested prompt's text was never in the composer: no record, so the
+    // bubble keeps guessing its paths.
+    await fireEvent.click(screen.getByRole('button', { name: 'Review @src/a.ts' }));
+    await tick();
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0].payload.payload).toMatchObject({ text: 'Review @src/a.ts' });
+    expect(sends()[0].payload.payload.messageMetadata).toBeUndefined();
+
+    await fireEvent.input(screen.getByTestId('mock-rich-input-editor'), {
+      target: { value: 'see @src/picked.ts' },
+    });
+    await fireEvent.click(screen.getByTestId('mock-input-submit'));
+    await tick();
+    expect(sends()).toHaveLength(2);
+    expect(sends()[1].payload.payload).toMatchObject({
+      text: 'see @src/picked.ts',
+      messageMetadata: { mentionTokens: ['@src/picked.ts'] },
+    });
   });
 
   it('reports true-bottom state to the stable header control', async () => {
@@ -5227,6 +5425,23 @@ describe('ChatPanel mounted lifecycle', () => {
     mocks.agentMessages.set([
       { id: 'm1', role: 'assistant', content: 'hello', timestamp: '2026-01-01T00:00:00.000Z' },
     ]);
+    mocks.agentSubscriptionUIEntries['workspace-a:agent-with-visible-subscription'] = {
+      subscriptions: [
+        {
+          id: 'watch-worker',
+          description: 'Waiting for worker',
+          agentId: 'agent-with-visible-subscription',
+          actorIds: ['worker'],
+          eventTypes: ['agent:idle'],
+          createdAt: '2026-01-01T00:00:00Z',
+        },
+      ],
+      delegationGroups: [],
+      agentStatuses: {},
+      waitingState: 'waiting',
+      wokenUpInfo: null,
+      snapshotStatus: 'ready',
+    };
     const currentWorkspace = workspace('workspace-a');
     const view = render(ChatPanel, {
       props: {
@@ -5677,3 +5892,171 @@ describe.each(['workspace-a', 'workspace-b'])(
     });
   },
 );
+
+describe('chat return landing decisions', () => {
+  it('classifies a same-instance return by whether the stop-looking boundary ran while away', () => {
+    expect(
+      classifyChatReturn({ sameInstance: true, dividerSessionEnded: true, hasCachedScroll: true }),
+    ).toBe('workspace');
+    expect(
+      classifyChatReturn({
+        sameInstance: true,
+        dividerSessionEnded: false,
+        hasCachedScroll: false,
+      }),
+    ).toBe('tab');
+  });
+
+  it('classifies a remount by whether the scroll cache survived the boundary', () => {
+    expect(
+      classifyChatReturn({
+        sameInstance: false,
+        dividerSessionEnded: false,
+        hasCachedScroll: true,
+      }),
+    ).toBe('tab');
+    expect(
+      classifyChatReturn({
+        sameInstance: false,
+        dividerSessionEnded: false,
+        hasCachedScroll: false,
+      }),
+    ).toBe('workspace');
+  });
+
+  const probe = (overrides: Partial<ReturnViewportProbe>): ReturnViewportProbe => ({
+    kind: 'workspace',
+    settling: true,
+    userScrolled: false,
+    busy: false,
+    following: false,
+    hasVisibleRow: true,
+    divider: 'none',
+    ...overrides,
+  });
+
+  it('moves a blank viewport to the bottom, or to the divider when one is rendered', () => {
+    expect(decideReturnCorrection(probe({ hasVisibleRow: false }))).toBe('bottom');
+    expect(decideReturnCorrection(probe({ hasVisibleRow: false, divider: 'above' }))).toBe(
+      'divider',
+    );
+    expect(decideReturnCorrection(probe({ hasVisibleRow: false, divider: 'below' }))).toBe(
+      'divider',
+    );
+  });
+
+  it('re-lands on the divider when following the bottom pushed it above the viewport', () => {
+    expect(decideReturnCorrection(probe({ following: true, divider: 'above' }))).toBe('divider');
+    expect(decideReturnCorrection(probe({ following: true, divider: 'visible' }))).toBe('none');
+    // A reader who is not following chose this position.
+    expect(decideReturnCorrection(probe({ following: false, divider: 'above' }))).toBe('none');
+  });
+
+  it('re-lands on the divider only while the entry is settling; later growth is streaming', () => {
+    expect(
+      decideReturnCorrection(probe({ settling: false, following: true, divider: 'above' })),
+    ).toBe('none');
+    // A blank viewport is corrected for the whole window.
+    expect(decideReturnCorrection(probe({ settling: false, hasVisibleRow: false }))).toBe('bottom');
+  });
+
+  it('keeps an agent-tab return following the bottom even with the divider above', () => {
+    // Agent-tab returns keep today's behavior: the divider session survives
+    // the switch, so a following reader must not be pulled up to it.
+    expect(decideReturnCorrection(probe({ kind: 'tab', following: true, divider: 'above' }))).toBe(
+      'none',
+    );
+    // A blank agent-tab viewport is still corrected.
+    expect(decideReturnCorrection(probe({ kind: 'tab', hasVisibleRow: false }))).toBe('bottom');
+  });
+
+  it('never moves after user scroll input or while a fetch, seek, search or skeleton is active', () => {
+    expect(decideReturnCorrection(probe({ hasVisibleRow: false, userScrolled: true }))).toBe(
+      'none',
+    );
+    expect(decideReturnCorrection(probe({ hasVisibleRow: false, busy: true }))).toBe('none');
+    expect(decideReturnCorrection(probe({ following: true, divider: 'above', busy: true }))).toBe(
+      'none',
+    );
+  });
+
+  it('leaves a viewport with visible rows alone', () => {
+    expect(decideReturnCorrection(probe({}))).toBe('none');
+    expect(decideReturnCorrection(probe({ following: true }))).toBe('none');
+  });
+
+  describe('safety-net schedule', () => {
+    function drive(check: (elapsed: number, settling: boolean) => 'continue' | 'stop') {
+      let now = 0;
+      const queue: { at: number; fn: () => void }[] = [];
+      const calls: { elapsed: number; settling: boolean }[] = [];
+      let ended = false;
+      scheduleReturnSafetyNet({
+        now: () => now,
+        schedule: (fn, ms) => queue.push({ at: now + ms, fn }),
+        check: (settling) => {
+          calls.push({ elapsed: now, settling });
+          return check(now, settling);
+        },
+        onEnd: () => {
+          ended = true;
+        },
+      });
+      while (queue.length > 0) {
+        queue.sort((a, b) => a.at - b.at);
+        const next = queue.shift()!;
+        now = next.at;
+        next.fn();
+      }
+      return { calls, ended };
+    }
+
+    it('re-checks after a gated history fetch ends, so a still-blank viewport is corrected', () => {
+      // The fetch gates the net for 2 s; the viewport is still blank after.
+      const corrected: number[] = [];
+      const { calls } = drive((elapsed) => {
+        const busy = elapsed < 2000;
+        const correction = decideReturnCorrection(
+          probe({ busy, hasVisibleRow: corrected.length > 0 }),
+        );
+        if (correction !== 'none') corrected.push(elapsed);
+        return 'continue';
+      });
+      expect(corrected).toHaveLength(1);
+      // Corrected on the first check after the gate lifted, within one interval.
+      expect(corrected[0]).toBeGreaterThanOrEqual(2000);
+      expect(corrected[0]).toBeLessThan(2000 + 250 + 1);
+      expect(calls.at(-1)!.elapsed).toBeLessThanOrEqual(5000);
+    });
+
+    it('checks within 1 s of the reveal and limits the divider re-landing to the settle window', () => {
+      const { calls, ended } = drive(() => 'continue');
+      expect(calls[0].elapsed).toBeLessThan(1000);
+      expect(calls.filter((c) => c.settling).every((c) => c.elapsed <= 1500)).toBe(true);
+      expect(calls.some((c) => !c.settling)).toBe(true);
+      expect(ended).toBe(true);
+    });
+
+    it('stops at the first stop signal (user scroll input or cancelled landing)', () => {
+      const { calls, ended } = drive((elapsed) => (elapsed >= 400 ? 'stop' : 'continue'));
+      expect(calls.at(-1)!.elapsed).toBeLessThan(1000);
+      expect(ended).toBe(true);
+    });
+  });
+
+  it('records at most two breadcrumbs per return landing', () => {
+    // A correction that does not take would otherwise re-log every check.
+    const recorded = Array.from({ length: 19 }).reduce<number>(
+      (count) => (shouldRecordReturnBreadcrumb(count) ? count + 1 : count),
+      0,
+    );
+    expect(recorded).toBe(2);
+  });
+
+  it('restores a cached tab position only once the transcript can hold it', () => {
+    const base = { restoreTop: 3000, clientHeight: 800, attempts: 0, maxAttempts: 10 };
+    expect(resolveTabReturnRestore({ ...base, scrollHeight: 3800 })).toBe('restore');
+    expect(resolveTabReturnRestore({ ...base, scrollHeight: 1200 })).toBe('wait');
+    expect(resolveTabReturnRestore({ ...base, scrollHeight: 1200, attempts: 10 })).toBe('landing');
+  });
+});

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import DisclosureIcon from '$lib/components/icons/DisclosureIcon.svelte';
+
   import type { AgentDelegatedCounts, AgentScopeCounts, AgentSession } from '$shared/types';
   import AgentCard from '$lib/components/chat/AgentCard.svelte';
   import LazyAgentCard from './LazyAgentCard.svelte';
@@ -6,12 +8,13 @@
   import { ListEmpty } from '$lib/components/ui/list';
   import VirtualList from '$lib/components/ui/VirtualList.svelte';
   import { Skeleton } from '$lib/components/ui/skeleton';
-  import { faChevronDown, faRotateLeft } from '@fortawesome/free-solid-svg-icons';
+  import { Separator } from '$lib/components/ui/separator';
+  import { faRotateLeft } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
   import { untrack } from 'svelte';
   import { slide } from '$lib/motion';
   import Button from '$lib/components/ui/button/button.svelte';
-  import Header from '$lib/components/ui/Header.svelte';
+  import SidebarGroupHeader from './sidebar/SidebarGroupHeader.svelte';
   import { formatInteger } from '$lib/i18n/format';
   import {
     buildWorkspaceAgentListRows,
@@ -500,6 +503,74 @@
     return rows;
   });
   const delegatedSectionRows = $derived(buildRows(delegatedSectionAgents));
+
+  // Reveal in Sidebar: open the collapsed bins and groups that hide a loaded
+  // agent, then bring its virtual row into the rendered window.
+  let virtualList = $state<VirtualList>();
+  let retiredVirtualList = $state<VirtualList>();
+  let pendingRevealId = $state<string | null>(null);
+
+  /** Returns false when the agent is not loaded or cannot be listed. */
+  export function revealAgent(agentId: string): boolean {
+    pendingRevealId = null;
+    const agent = agents.find((candidate) => candidate.id === agentId);
+    if (!agent) return false;
+    if (isRetiredAgent(agent)) {
+      if (!showRetiredAgents) toggleRetiredBin();
+      pendingRevealId = agentId;
+      return true;
+    }
+    const index = flatAgentRows.findIndex((row) => row.agent.id === agentId);
+    if (index < 0) return false;
+    const ancestors: AgentSession[] = [];
+    for (let i = index - 1, depth = flatAgentRows[index].depth; i >= 0 && depth > 0; i -= 1) {
+      if (flatAgentRows[i].depth >= depth) continue;
+      ancestors.unshift(flatAgentRows[i].agent);
+      depth = flatAgentRows[i].depth;
+    }
+    const root = ancestors[0] ?? agent;
+    if (isOrphanDelegatedAgent(root)) {
+      if (!showDelegatedAgents) toggleDelegatedBin();
+    } else if (ancestors.length > 0 && !delegatedRowsVisible && !hasDelegatedCounts) {
+      toggleDelegatedBin();
+    }
+    if (
+      standaloneBackgroundAgents.some((candidate) => candidate.id === root.id) &&
+      !isBackgroundRowRendered(root)
+    ) {
+      toggleBackgroundBin();
+    }
+    for (const ancestor of ancestors) {
+      if (!isDelegationExpanded(ancestor.id)) toggleDelegation(ancestor.id);
+    }
+    pendingRevealId = agentId;
+    return true;
+  }
+
+  export function cancelReveal() {
+    pendingRevealId = null;
+  }
+
+  $effect(() => {
+    const id = pendingRevealId;
+    if (!id) return;
+    const rowIndex = shouldUseVirtual
+      ? listRows.findIndex((row) => row.kind === 'agent' && row.agent.id === id)
+      : -1;
+    if (rowIndex >= 0 && virtualList) {
+      virtualList.scrollToIndex(rowIndex);
+      pendingRevealId = null;
+      return;
+    }
+    const retiredIndex = shouldVirtualizeRetired
+      ? retiredAgents.findIndex((agent) => agent.id === id)
+      : -1;
+    if (retiredIndex >= 0 && retiredVirtualList) {
+      retiredVirtualList.scrollToIndex(retiredIndex);
+      pendingRevealId = null;
+    }
+    // Nested rows are always in the DOM once their group opens; the caller scrolls them.
+  });
 </script>
 
 <!-- The one row renderer. Both the nested list (`rowList`) and the flat
@@ -508,19 +579,27 @@
      already bounds the mounted rows). Each row root is exactly one row tall. -->
 {#snippet listRow(row: WorkspaceAgentListRow, lazy: boolean)}
   {#if row.kind === 'header'}
-    <div
-      class={row.section === 'coordinator' ? 'w-full pt-1 pb-0.5' : 'w-full pt-2.5 pb-0.5'}
-      data-agent-list-row="header"
-    >
-      <Header size={6}>
+    <div class="flex h-9 w-full items-center" data-agent-list-row="header">
+      <p class="flex h-7 items-center px-2 type-caption font-normal text-muted-foreground">
         {row.section === 'coordinator'
           ? m.workspace_agentsList_coordinator_label()
           : m.workspace_overviewTimeline_yourAgents_label()}
-      </Header>
+      </p>
     </div>
   {:else if row.kind === 'agent'}
     {@const agent = row.agent}
-    <div class="w-full" style:padding-left={indentFor(row.depth)} data-agent-list-row="agent">
+    <div
+      class="relative w-full"
+      style:padding-left={indentFor(row.depth)}
+      data-agent-list-row="agent"
+    >
+      {#if row.dividerBefore}
+        <!-- Pinned agents sit above this line; drawn inside the row so every
+             row keeps the uniform virtual-list height. -->
+        <div class="pointer-events-none absolute inset-x-2 top-0" data-agent-pinned-divider>
+          <Separator decorative />
+        </div>
+      {/if}
       {#if lazy}
         <LazyAgentCard
           cacheKey={agent.id}
@@ -549,53 +628,49 @@
   {:else if row.kind === 'delegatedGroup'}
     {@const agent = row.parent}
     {@const isExpanded = row.expanded}
-    <!-- Align the toggle text with the parent avatar + gap; the vertical
-         padding pads the h-7 bar out to the shared row height. -->
     <div
-      class="w-full py-1.5"
+      class="flex h-9 w-full items-start"
       style:padding-left={indentFor(row.depth)}
       data-agent-list-row="delegatedGroup"
     >
       <Button
-        variant="ghost-light"
-        size="sm"
-        class="flex h-7 w-full cursor-pointer items-center gap-2 rounded-md bg-transparent px-2 text-sm font-normal text-muted-foreground transition-colors hover:bg-transparent hover:text-foreground active:bg-transparent focus-visible:-outline-offset-2 focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-0"
-        style="padding-left: calc(var(--agent-avatar-emphasized-surface-size) + 0.5rem);"
+        variant="ghost"
+        size="compact"
+        class="flex h-7 w-full items-center gap-2 px-2 type-caption font-normal text-muted-foreground hover:text-foreground"
+        style="padding-left: calc(var(--agent-avatar-emphasized-surface-size) + 1rem);"
         onclick={(event) => {
           event.stopPropagation();
           toggleDelegation(agent.id);
         }}
         aria-expanded={isExpanded}
-        aria-label={isExpanded
-          ? m.ui_vscodePanel_collapse_ariaLabel()
-          : m.ui_vscodePanel_expand_ariaLabel()}
-        data-agent-delegation-toggle={agent.id}
-      >
-        <span class="truncate text-left">
-          {#if !isExpanded && row.running > 0}
-            {m.workspace_agentsList_delegatedRunning_label({
+        aria-label={!isExpanded && row.running > 0
+          ? m.workspace_agentsList_delegatedRunning_label({
               running: formatInteger(row.running),
               total: formatInteger(row.total),
-            })}
-          {:else}
-            {m.workspace_agentsList_delegated_label({ count: formatInteger(row.total) })}
-          {/if}
+            })
+          : m.workspace_agentsList_delegated_label({ count: formatInteger(row.total) })}
+        data-agent-delegation-toggle={agent.id}
+      >
+        <span class="min-w-0 flex-1 truncate text-left"
+          >{m.workspace_agentsList_delegatedGroup_label()}</span
+        >
+        <span class="shrink-0 type-caption leading-none tabular-nums">
+          {!isExpanded && row.running > 0
+            ? m.workspace_agentsList_runningCount_label({
+                running: formatInteger(row.running),
+                total: formatInteger(row.total),
+              })
+            : formatInteger(row.total)}
         </span>
-        <Fa
-          icon={faChevronDown}
-          size="xs"
-          class="ml-auto shrink-0 opacity-50 transition-transform duration-spring-moderate ease-spring-moderate motion-reduce:transition-none {isExpanded
-            ? ''
-            : 'rotate-90'}"
-        />
+        <DisclosureIcon expanded={isExpanded} class="ml-auto" />
       </Button>
     </div>
   {:else}
     <!-- Per-parent read in flight (or about to start): skeleton rows under the
          parent. The whole-bin read shows the bin's skeleton below instead. -->
     <div
-      class="flex h-10 w-full items-center gap-2 rounded-md px-2"
-      style:padding-left={indentFor(row.depth)}
+      class="flex h-9 w-full items-center gap-2 rounded-md px-2"
+      style:padding-left={`calc(${indentFor(row.depth)} + 0.5rem)`}
       data-agent-list-row="delegatedSkeleton"
       data-agent-delegation-loading={row.parentId}
     >
@@ -626,9 +701,9 @@
 {/if}
 
 {#if loading}
-  <div class="space-y-2 py-2">
+  <div class="space-y-2 py-2 opacity-60">
     {#each [1, 2, 3] as { }}
-      <div class="flex h-10 items-center gap-2 rounded-md px-2">
+      <div class="flex h-9 items-center gap-2 rounded-md px-2">
         <Skeleton class="size-6 shrink-0 rounded-md" />
         <Skeleton class="h-3.5 w-24" />
       </div>
@@ -639,7 +714,7 @@
     message={hasActiveSearch
       ? m.workspace_agentsList_noSearchResults_label()
       : m.workspace_agentsList_empty_label()}
-    class={hasActiveSearch ? 'min-h-14 py-3' : undefined}
+    class="min-h-0 px-2 py-2 text-left text-muted-foreground"
     role="status"
     aria-live="polite"
   />
@@ -648,6 +723,7 @@
        uniform-height slots; large lists without a coordinator). -->
   <div class="h-full max-h-150 overflow-hidden">
     <VirtualList
+      bind:this={virtualList}
       items={listRows}
       {itemHeight}
       {containerHeight}
@@ -664,211 +740,198 @@
   </div>
 {/if}
 
-{#if !loading && hasDelegatedBin}
-  <!-- Workspace-level Delegated bin (lazy-bin mode only). Whole-bin mode:
+{#if !loading && (hasDelegatedBin || hasBackgroundBin || hasRetiredBin)}
+  <div class="mt-1 flex flex-col">
+    {#if hasDelegatedBin}
+      <!-- Workspace-level Delegated bin (lazy-bin mode only). Whole-bin mode:
        renders from `scopeCounts.delegated` while collapsed; expanding lazy-loads
        the delegated rows, which then nest under their parents in the tree
        above. Orphan-only mode (`delegatedCounts.orphaned`): renders from
        `orphaned`; expanding lazy-loads the orphaned rows, listed below. -->
-  <div class="container w-full min-w-0 pt-2">
-    <Button
-      variant="ghost-light"
-      size="sm"
-      class="h-9 w-full min-w-0 gap-1.5 rounded-md bg-transparent px-2 text-sm font-normal hover:bg-transparent active:bg-transparent focus-visible:-outline-offset-2 focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-0"
-      onclick={toggleDelegatedBin}
-      aria-expanded={showDelegatedAgents}
-      data-agent-delegated-toggle
-    >
-      <span class="min-w-0 flex-1 truncate text-left">
-        {#if !showDelegatedAgents && runningDelegatedCount > 0}
-          {m.workspace_agentsList_delegatedAgentsRunning_label({
-            running: formatInteger(runningDelegatedCount),
-            total: formatInteger(displayedDelegatedCount),
-          })}
-        {:else}
-          {m.workspace_agentsList_delegatedAgents_label({
-            count: formatInteger(displayedDelegatedCount),
-          })}
-        {/if}
-      </span>
-      <Fa
-        icon={faChevronDown}
-        size="xs"
-        class="ml-auto shrink-0 transition-transform duration-spring-moderate ease-spring-moderate motion-reduce:transition-none {showDelegatedAgents
-          ? ''
-          : 'rotate-90'}"
-      />
-    </Button>
-  </div>
+      <div class="w-full min-w-0">
+        <SidebarGroupHeader
+          title={m.workspace_agentsList_delegatedGroup_label()}
+          meta={!showDelegatedAgents && runningDelegatedCount > 0
+            ? m.workspace_agentsList_runningCount_label({
+                running: formatInteger(runningDelegatedCount),
+                total: formatInteger(displayedDelegatedCount),
+              })
+            : formatInteger(displayedDelegatedCount)}
+          label={!showDelegatedAgents && runningDelegatedCount > 0
+            ? m.workspace_agentsList_delegatedAgentsRunning_label({
+                running: formatInteger(runningDelegatedCount),
+                total: formatInteger(displayedDelegatedCount),
+              })
+            : m.workspace_agentsList_delegatedAgents_label({
+                count: formatInteger(displayedDelegatedCount),
+              })}
+          expanded={showDelegatedAgents}
+          onclick={toggleDelegatedBin}
+          data-agent-delegated-toggle=""
+        />
+      </div>
 
-  {#if showDelegatedSkeleton}
-    <div class="space-y-2 py-2" data-agent-delegated-loading>
-      {#each [1, 2] as { }}
-        <div class="flex h-10 items-center gap-2 rounded-md px-2">
-          <Skeleton class="size-6 shrink-0 rounded-md" />
-          <Skeleton class="h-3.5 w-24" />
+      {#if showDelegatedSkeleton}
+        <div class="space-y-2 py-2 opacity-60" data-agent-delegated-loading>
+          {#each [1, 2] as { }}
+            <div class="flex h-9 items-center gap-2 rounded-md px-2">
+              <Skeleton class="size-6 shrink-0 rounded-md" />
+              <Skeleton class="h-3.5 w-24" />
+            </div>
+          {/each}
         </div>
-      {/each}
-    </div>
-  {:else if delegatedRowsVisible && delegatedSectionAgents.length > 0}
-    <!-- Delegated rows whose parent is not rendered (Background parent not
+      {:else if delegatedRowsVisible && delegatedSectionAgents.length > 0}
+        <!-- Delegated rows whose parent is not rendered (Background parent not
          loaded or its bin collapsed, or a retired parent) list here so the bin
          still holds them; while the parent row renders they nest under it. -->
-    <div class="flex flex-col gap-0.5 pt-1" data-agent-delegated-section>
-      {@render rowList(delegatedSectionRows)}
-    </div>
-  {/if}
-{/if}
-
-{#if !loading && hasBackgroundBin}
-  <div class="container w-full min-w-0 pt-2">
-    <Button
-      variant="ghost-light"
-      size="sm"
-      class="h-9 w-full min-w-0 gap-1.5 rounded-md bg-transparent px-2 text-sm font-normal hover:bg-transparent active:bg-transparent focus-visible:-outline-offset-2 focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-0"
-      onclick={toggleBackgroundBin}
-      aria-expanded={showBackgroundAgents}
-      data-agent-background-toggle
-    >
-      <span class="min-w-0 flex-1 truncate text-left">
-        {#if !showBackgroundAgents && runningBackgroundCount > 0}
-          {m.workspace_agentsList_backgroundAgentsRunning_label({
-            running: formatInteger(runningBackgroundCount),
-            total: formatInteger(displayedBackgroundCount),
-          })}
-        {:else}
-          {m.workspace_agentsList_backgroundAgents_label({
-            count: formatInteger(displayedBackgroundCount),
-          })}
-        {/if}
-      </span>
-      <Fa
-        icon={faChevronDown}
-        size="xs"
-        class="ml-auto shrink-0 transition-transform duration-spring-moderate ease-spring-moderate motion-reduce:transition-none {showBackgroundAgents
-          ? ''
-          : 'rotate-90'}"
-      />
-    </Button>
-  </div>
-
-  {#if showBackgroundSkeleton}
-    <div class="space-y-2 py-2" data-agent-background-loading>
-      {#each [1, 2] as { }}
-        <div class="flex h-10 items-center gap-2 rounded-md px-2">
-          <Skeleton class="size-6 shrink-0 rounded-md" />
-          <Skeleton class="h-3.5 w-24" />
-        </div>
-      {/each}
-    </div>
-  {/if}
-
-  <div class="flex flex-col gap-0.5 pt-1">
-    {#each standaloneBackgroundAgents as agent (agent.id)}
-      {#if hasActiveSearch || showBackgroundAgents || isAgentRunning(agent.id)}
-        <!-- Rendered through the shared rows so a background parent's
-             delegated children nest under it (revealed by the Delegated bin). -->
-        <div transition:slide={{ axis: 'y', tier: 'moderate' }}>
-          {@render rowList(buildRows([agent]))}
+        <div class="flex flex-col gap-0.5 pt-1" data-agent-delegated-section>
+          {@render rowList(delegatedSectionRows)}
         </div>
       {/if}
-    {/each}
-  </div>
-{/if}
+    {/if}
 
-{#if !loading && hasRetiredBin}
-  <div class="container w-full min-w-0 pt-2">
-    <Button
-      variant="ghost-light"
-      size="sm"
-      class="h-9 w-full min-w-0 gap-1.5 rounded-md bg-transparent px-2 text-sm font-normal hover:bg-transparent active:bg-transparent focus-visible:-outline-offset-2 focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-0"
-      onclick={toggleRetiredBin}
-      aria-expanded={showRetiredAgents}
-      data-agent-retired-toggle
-    >
-      <span class="min-w-0 flex-1 truncate text-left">
-        {m.workspace_agentsList_retiredAgents_label({
-          count: formatInteger(displayedRetiredCount),
-        })}
-      </span>
-      <Fa
-        icon={faChevronDown}
-        size="xs"
-        class="ml-auto shrink-0 transition-transform duration-spring-moderate ease-spring-moderate motion-reduce:transition-none {showRetiredAgents
-          ? ''
-          : 'rotate-90'}"
-      />
-    </Button>
-  </div>
+    {#if hasBackgroundBin}
+      <div class="w-full min-w-0">
+        <SidebarGroupHeader
+          title={m.workspace_agentsList_backgroundGroup_label()}
+          meta={!showBackgroundAgents && runningBackgroundCount > 0
+            ? m.workspace_agentsList_runningCount_label({
+                running: formatInteger(runningBackgroundCount),
+                total: formatInteger(displayedBackgroundCount),
+              })
+            : formatInteger(displayedBackgroundCount)}
+          label={!showBackgroundAgents && runningBackgroundCount > 0
+            ? m.workspace_agentsList_backgroundAgentsRunning_label({
+                running: formatInteger(runningBackgroundCount),
+                total: formatInteger(displayedBackgroundCount),
+              })
+            : m.workspace_agentsList_backgroundAgents_label({
+                count: formatInteger(displayedBackgroundCount),
+              })}
+          expanded={showBackgroundAgents}
+          onclick={toggleBackgroundBin}
+          data-agent-background-toggle=""
+        />
+      </div>
 
-  {#if (hasActiveSearch || showRetiredAgents) && !retiredAgentsLoaded && retiredAgents.length === 0}
-    <!-- Lazy retired-only read in flight (or about to start): skeleton rows.
-         Rows already in state (e.g. retired live via agent:retired) render
-         immediately below instead — late-loaded rows merge into them. -->
-    <div class="space-y-2 py-2" data-agent-retired-loading>
-      {#each [1, 2] as { }}
-        <div class="flex h-10 items-center gap-2 rounded-md px-2">
-          <Skeleton class="size-6 shrink-0 rounded-md" />
-          <Skeleton class="h-3.5 w-24" />
-        </div>
-      {/each}
-    </div>
-  {:else if shouldVirtualizeRetired}
-    {#if hasActiveSearch || showRetiredAgents}
-      <!-- Virtual scrolling for large retired sets (flat, uniform-height rows) -->
-      <div class="max-h-150 overflow-hidden pt-1" data-agent-retired-section>
-        <VirtualList
-          items={retiredAgents}
-          {itemHeight}
-          {containerHeight}
-          getKey={(agent: AgentSession) => agent.id}
-        >
-          {#snippet children({ item: agent }: { item: AgentSession })}
-            <div class="w-full opacity-70">
-              <AgentCard
-                agentId={agent.id}
-                agentName={agent.name}
-                isBackground={isBackgroundAgent(agent)}
-                selected={agent.id === selectedAgentId}
-                updatedAt={agent.updatedAt}
-                hidePreview
-                panelRow
-                onclick={(event) => handleAgentClick(agent.id, event)}
-              >
-                {#snippet headerActions()}
-                  {@render retiredActions(agent.id)}
-                {/snippet}
-              </AgentCard>
+      {#if showBackgroundSkeleton}
+        <div class="space-y-2 py-2 opacity-60" data-agent-background-loading>
+          {#each [1, 2] as { }}
+            <div class="flex h-9 items-center gap-2 rounded-md px-2">
+              <Skeleton class="size-6 shrink-0 rounded-md" />
+              <Skeleton class="h-3.5 w-24" />
             </div>
-          {/snippet}
-        </VirtualList>
+          {/each}
+        </div>
+      {/if}
+
+      <div
+        class="flex flex-col gap-0.5 {hasActiveSearch ||
+        showBackgroundAgents ||
+        runningBackgroundCount > 0
+          ? 'pt-1'
+          : ''}"
+      >
+        {#each standaloneBackgroundAgents as agent (agent.id)}
+          {#if hasActiveSearch || showBackgroundAgents || isAgentRunning(agent.id)}
+            <!-- Rendered through the shared rows so a background parent's
+             delegated children nest under it (revealed by the Delegated bin). -->
+            <div transition:slide={{ axis: 'y', tier: 'moderate' }}>
+              {@render rowList(buildRows([agent]))}
+            </div>
+          {/if}
+        {/each}
       </div>
     {/if}
-  {:else}
-    <div class="flex flex-col gap-0.5 pt-1" data-agent-retired-section>
-      {#each retiredAgents as agent (agent.id)}
+
+    {#if hasRetiredBin}
+      <div class="w-full min-w-0">
+        <SidebarGroupHeader
+          title={m.workspace_agentsList_retiredGroup_label()}
+          meta={formatInteger(displayedRetiredCount)}
+          label={m.workspace_agentsList_retiredAgents_label({
+            count: formatInteger(displayedRetiredCount),
+          })}
+          expanded={showRetiredAgents}
+          onclick={toggleRetiredBin}
+          data-agent-retired-toggle=""
+        />
+      </div>
+
+      {#if (hasActiveSearch || showRetiredAgents) && !retiredAgentsLoaded && retiredAgents.length === 0}
+        <!-- Lazy retired-only read in flight (or about to start): skeleton rows.
+         Rows already in state (e.g. retired live via agent:retired) render
+         immediately below instead — late-loaded rows merge into them. -->
+        <div class="space-y-2 py-2 opacity-60" data-agent-retired-loading>
+          {#each [1, 2] as { }}
+            <div class="flex h-9 items-center gap-2 rounded-md px-2">
+              <Skeleton class="size-6 shrink-0 rounded-md" />
+              <Skeleton class="h-3.5 w-24" />
+            </div>
+          {/each}
+        </div>
+      {:else if shouldVirtualizeRetired}
         {#if hasActiveSearch || showRetiredAgents}
-          {#snippet rowActions()}
-            {@render retiredActions(agent.id)}
-          {/snippet}
-          <div transition:slide={{ axis: 'y', tier: 'moderate' }} class="opacity-70">
-            <LazyAgentCard
-              cacheKey={agent.id}
-              agentId={agent.id}
-              agentName={agent.name}
-              isBackground={isBackgroundAgent(agent)}
-              selected={agent.id === selectedAgentId}
-              updatedAt={agent.updatedAt}
-              hidePreview
-              panelRow
-              onclick={(event) => handleAgentClick(agent.id, event)}
-              headerActions={rowActions}
-            />
+          <!-- Virtual scrolling for large retired sets (flat, uniform-height rows) -->
+          <div class="max-h-150 overflow-hidden pt-1" data-agent-retired-section>
+            <VirtualList
+              bind:this={retiredVirtualList}
+              items={retiredAgents}
+              {itemHeight}
+              {containerHeight}
+              getKey={(agent: AgentSession) => agent.id}
+            >
+              {#snippet children({ item: agent }: { item: AgentSession })}
+                <div class="w-full opacity-70">
+                  <AgentCard
+                    agentId={agent.id}
+                    agentName={agent.name}
+                    isBackground={isBackgroundAgent(agent)}
+                    selected={agent.id === selectedAgentId}
+                    updatedAt={agent.updatedAt}
+                    hidePreview
+                    panelRow
+                    onclick={(event) => handleAgentClick(agent.id, event)}
+                  >
+                    {#snippet headerActions()}
+                      {@render retiredActions(agent.id)}
+                    {/snippet}
+                  </AgentCard>
+                </div>
+              {/snippet}
+            </VirtualList>
           </div>
         {/if}
-      {/each}
-    </div>
-  {/if}
+      {:else}
+        <div
+          class="flex flex-col gap-0.5 {hasActiveSearch || showRetiredAgents ? 'pt-1' : ''}"
+          data-agent-retired-section
+        >
+          {#each retiredAgents as agent (agent.id)}
+            {#if hasActiveSearch || showRetiredAgents}
+              {#snippet rowActions()}
+                {@render retiredActions(agent.id)}
+              {/snippet}
+              <div transition:slide={{ axis: 'y', tier: 'moderate' }} class="opacity-70">
+                <LazyAgentCard
+                  cacheKey={agent.id}
+                  agentId={agent.id}
+                  agentName={agent.name}
+                  isBackground={isBackgroundAgent(agent)}
+                  selected={agent.id === selectedAgentId}
+                  updatedAt={agent.updatedAt}
+                  hidePreview
+                  panelRow
+                  onclick={(event) => handleAgentClick(agent.id, event)}
+                  headerActions={rowActions}
+                />
+              </div>
+            {/if}
+          {/each}
+        </div>
+      {/if}
+    {/if}
+  </div>
 {/if}
 
 {#snippet retiredActions(agentId: string)}

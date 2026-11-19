@@ -1,3 +1,4 @@
+import { setupChatMediaIPC } from '../features/hud/main/chat-media.ipc';
 /**
  * Main Process Entry Point
  *
@@ -6,7 +7,16 @@
 
 // The isolated package establishes private paths before any application dependency.
 import './isolated-test-bootstrap.js';
+import { initializeDockContextFeed } from './dock-context-ipc';
+import {
+  syncDockGlobalShortcuts,
+  initializeDockShortcutSettings,
+  dockShortcutMenuKey,
+  requestDockShortcut,
+  dockShortcutAvailable,
+} from './dock-global-shortcuts';
 import { getIsolatedTestProfile, isIsolatedTestBuild } from './isolated-test-profile.js';
+import { configureIntentProtocolClient } from './intent-protocol-client';
 
 // CRITICAL: Import build-time config before application initialization
 // These values are baked in at build time from .env (see scripts/generate-build-config.cjs)
@@ -77,7 +87,6 @@ import { setupConsoleLogCapture } from './logging/console-log-capture.js';
 setupConsoleLogCapture();
 
 // Set the application name early. The same resolved value labels the macOS app menu.
-const isDev = process.env.NODE_ENV === 'development';
 const appName = setResolvedAppName(app);
 
 // Track registered handlers globally
@@ -144,6 +153,7 @@ import {
 } from './utils/graceful-shutdown-runner';
 import { handleUncaughtException, handleUnhandledRejection } from './utils/process-error-handlers';
 import { isWebviewPopupWindow, setupWebviewSecurity } from './webview-security';
+import { getAppWindows, isOffscreenWindow } from './offscreen-window';
 import { attachAppCommandHistoryNavigation } from './app-command-navigation';
 import { attachSwipeHistoryNavigation } from './swipe-navigation';
 import { attachRendererHangMonitor } from './renderer-hang-monitor';
@@ -303,46 +313,87 @@ setupIPCInterceptor();
 // Import new IPC setup functions
 import { registerAcceptChangesHandlers } from '../features/accept-changes/main/accept-changes.ipc';
 import { registerAgentContextHandlers } from '../features/agent/agent-context.ipc';
-import { setupAuggieIPC } from '../features/auggie/main/auggie.ipc';
-import { setupOpencodeIPC } from '../features/opencode/main/opencode.ipc';
-import { setupClaudeCodeIPC } from '../features/claude-code/main/claude-code.ipc';
-import { setupPiIPC } from '../features/pi/main/pi.ipc';
-import { setupCodexIPC } from '../features/codex/main/codex.ipc';
-import { setupCortexIPC } from '../features/cortex/main/cortex.ipc';
-import { setupDroidIPC } from '../features/droid/main/droid.ipc';
-import { setupGrokIPC } from '../features/grok/main/grok.ipc';
-import { setupUnslothIPC } from '../features/unsloth/main/unsloth.ipc';
-import { setupAntigravityIPC } from '../features/antigravity/main/antigravity.ipc';
-import { setupFeatureCodesIPC } from '../features/feature-codes/main/feature-codes.ipc';
+import { featureCodesService } from '../features/feature-codes/main/feature-codes.service';
 import { setupProviderAvailabilityIPC } from '../features/providers/main/provider-availability.service';
+import { setupProviderModelsIPC } from '../features/providers/main/provider-models.ipc';
+import { setupAuggieIPC } from '../features/auggie/main/auggie.ipc';
 import { setupConfigIPC, getConfigManager } from '../features/config/main/config.ipc';
 
 import { setupEventsIPC } from '../features/events/main/events.ipc';
+import { setupDockEvidenceIPC } from '../features/hud/main/dock-evidence.ipc';
+import { setupDockCaptureEditorIPC } from '../features/hud/main/dock-capture-editor-window';
+import {
+  isDockCaptureEditorFocusOwnDoing,
+  isDockCaptureEditorWindow,
+} from './dock-capture-editor-identity';
+import { isDockAnnotationWindow } from './dock-annotation-identity';
+import {
+  closeDockWindow,
+  createDockWindow,
+  focusDockWindow,
+  getDockWindow,
+  isDockFocusOwnDoing,
+  isDockWindow,
+  setDockHideHandler,
+} from './dock-window';
+import { createDockMenuController } from './dock-menu-controller';
+import { dockWindowMenuItems } from './dock-window-menu';
+import { registerDockActivateAppHandler } from './dock-placement-ipc';
+import {
+  deleteRetiredLocalPrefs,
+  getDockEnabledLocalPref,
+  setDockEnabledLocalPref,
+} from './local-prefs';
+import {
+  changeDockLabEnabled,
+  isDockLabEnabled,
+  loadDockLabEnabled,
+  registerDockLabHandlers,
+  startDockLab,
+} from './dock-lab';
+import { registerDockMediaClipboardIPC } from '../features/hud/main/dock-media-clipboard';
+import { loadMachineRailEnabled, registerMachineRailHandlers } from './machine-rail';
+import { FRAME_LAYOUT_CHANGED_EVENT, MACHINE_RAIL_SHOWN_CHANGED_EVENT } from './machine-rail-state';
 import { registerExternalEditorsHandlers } from '../features/external-editors/main/external-editors.ipc';
 import { setupFileIPC } from '../features/file/main/file.ipc';
-import { registerIDEHandlers } from '../features/ide/main/ide.ipc';
 import { setupPanelLayoutHistoryIPC } from '../features/layout/main/panel-layout-history.ipc';
 import { setupLogIPC } from '../features/log/main/log.ipc';
 import { setupNotificationIPC } from '../features/notifications/main/notification.ipc';
 import { getNotificationService } from '../features/notifications/main/notification.service';
 import { setupRulesIPC } from '../features/rules/main/rules.ipc';
-import { setupSpecialistsIPC } from '../features/specialists/main/specialists.ipc';
 import { setupAutoUpdateIPC } from '../features/auto-update/main/auto-update.ipc';
 import { setupReleaseNotesIPC } from '../features/release-notes/main/release-notes.ipc';
+import {
+  setupRecentAgentPageKeys,
+  setupRecentAgentsIPC,
+} from '../features/recent-agents/main/recent-agents.ipc';
 import { isInstallingUpdate } from '../features/auto-update/main/auto-update.service';
 import {
   registerBackendHandlers,
   connectBackendClient,
   disconnectBackendClient,
+  isBackendClientConnected,
+  listMachineRailCandidateIds,
+  listSavedMachineIds,
+  onAnyBackendStatus,
+  retryBackendConnection,
   disposeAllBackendClients,
   isSameHostBackendActive,
+  getBackendClientForId,
 } from '../features/backend/main/backend.ipc';
+import { createDaemonLinks } from '../features/dev-console/main/daemon-links';
 import { registerWorkspaceTransferHandlers } from '../features/backend/main/workspace-transfer.ipc';
 import { registerWorkspaceImportHandlers } from '../features/backend/main/workspace-import.ipc';
+import { registerRemoteMachinesHandlers } from '../features/backend/main/remote-machines.ipc';
+import { registerPairLinkHandlers } from '../features/backend/main/pair-link.ipc';
+import { registerSshSetupHandlers } from '../features/machine-setup/main/ssh-setup.ipc';
 import { getConnectionMode, getDaemonVersionInfo } from '../features/backend/main/connection-mode';
 import { list as listGuestSessions } from '../features/backend/main/guest-sessions-store';
-import { getActiveId, list as listConnections } from '../features/backend/main/connections-store';
-import { LOCAL_CONNECTION_ID } from '../shared/types/connections';
+import {
+  getActiveId,
+  list as listConnections,
+} from '../features/backend/main/desktop-connections-store';
+import { resolveBootWindowBackendId } from './boot-window-backend';
 import {
   probeDaemonVersion,
   resolveSocketPath,
@@ -379,14 +430,11 @@ import { sendWorkspaceCommand as sendWorkspaceMenuCommand } from './menu-workspa
 import { openNewWindowFromMenu } from './menu-new-window';
 import { toggleWindowDevTools } from './menu-devtools-toggle';
 import { handleMenuZoom } from './menu-zoom';
+import { createSettingsMenuItem } from './menu-settings';
 
 import { registerMissingAgentHandlers } from '../features/agent/main/agent-missing.ipc';
 import { registerVoiceLocalHandlers } from '../features/voice/main/voice-local.ipc';
 import { cleanupStaleTempFiles } from '../shared/main/temp-files';
-import {
-  initSpecialistsService,
-  refreshGitHubAuthStatus,
-} from '../features/agent/main/specialists.service';
 import { initAppSettingsService } from '../features/workspace/main/app-settings.service';
 import { workspaceService } from '../features/workspace/main/workspace.service';
 
@@ -400,8 +448,10 @@ import {
 import { handlePairDeepLink, routePairLinkFromOs } from '../features/deeplink/main/pair-deep-link';
 import { scrubToken } from '../features/deeplink/utils/scrub-token';
 import { findIntentUrl } from '../features/deeplink/utils/find-intent-url';
+import { findOpenUrlArg } from '../features/browser/main/sign-in-window';
+import { openWebUrlFromOs } from './open-external';
 import { isInviteUri } from '../shared/utils/invite-uri';
-import { isPairingUri } from '../shared/utils/pairing-uri';
+import { isMainOnlyLinkUri } from '../shared/utils/node-invite-uri';
 import { registerChatExportHandlers } from '../features/export/main/export.ipc';
 import { registerDebugExportHandlers } from '../features/debug-export/main/debug-export.ipc';
 import { protocolAdapter } from '../features/protocol/main/protocol-adapter';
@@ -413,20 +463,22 @@ import {
   disposeDevConsole,
 } from '../features/dev-console/main/dev-console-window';
 import { isHudWindow, isTrackedHudWindow } from './hud-window.js';
-import { getBackendIdForWindow } from './window-backend.js';
+import { getRendererTargets, getShownRendererWebContents } from './window-backend.js';
+import { shownMachine, trackFrameFocus } from './frames.js';
 import { buildWindowMenuEntries } from './window-menu-entries.js';
 import { buildNativeEditMenu, buildNativeViewMenu } from './native-menu-model.js';
+import { setupMetaClipboardShortcuts } from './meta-clipboard-shortcuts.js';
 import { buildAboutDialogOptions, formatThirdPartyCredits } from './about-dialog.js';
 import { getMainWindow } from './state';
 import {
   captureWindowSessionsSnapshot,
-  clearWindowSessionsSnapshot,
   createWindow,
   createWindowForDeepLink,
-  getWindowSessionsPath,
+  discardSavedWindowFrames,
   markWindowSessionTeardown,
   restoreAllBackendWindowSessions,
   saveAllWindowSessions,
+  setSavedMachineIds,
   setOnLastWindowClosedForBackend,
   stampWindowWithBackend,
 } from './window.js';
@@ -476,10 +528,9 @@ async function gracefulShutdown(options: GracefulShutdownOptions = {}) {
         if (isShuttingDown) return false;
         isShuttingDown = true;
         // Quit-time window closes (performGracefulShutdown's
-        // mainWindow.close()) are not deliberate per-backend closes: without
-        // this mark, closing the last window of one backend while another
-        // backend's windows survive would tombstone + prune the bucket that
-        // before-quit just saved. Every quit path (before-quit,
+        // mainWindow.close()) are not deliberate closes: without this mark,
+        // closing one frame while others survive would drop it from the
+        // frames that before-quit just saved. Every quit path (before-quit,
         // window-all-closed, SIGTERM/SIGINT) funnels through here before any
         // window is closed.
         markWindowSessionTeardown();
@@ -487,7 +538,7 @@ async function gracefulShutdown(options: GracefulShutdownOptions = {}) {
       },
       persistWindowSessions: saveOpenWindowSessions,
       onPersistError: (error) => {
-        logger.warn('Failed to save window sessions during shutdown:', error);
+        logger.warn('Failed to save window frames during shutdown:', error);
       },
       cleanup: performGracefulShutdown,
       onHardExit: () => {
@@ -515,7 +566,10 @@ async function performGracefulShutdown() {
     // (750ms overall ack timeout) and fail-soft — never throws, never delays
     // shutdown beyond the timeout, and stays well within the hard-exit
     // watchdog above.
-    await requestHardwareConsoleLightingClear(BrowserWindow.getAllWindows(), ipcMain);
+    await requestHardwareConsoleLightingClear(
+      getRendererTargets(BrowserWindow.getAllWindows()),
+      ipcMain,
+    );
 
     // Cleanup terminals gracefully - this properly cleans up PTY processes
     // to prevent Napi::Error crashes during shutdown
@@ -614,8 +668,8 @@ if (process.env.NODE_ENV === 'development' && process.env.ENABLE_CDP_DEBUG) {
 }
 
 /**
- * Persist every open backend's window sessions. Persisted activeId chooses the
- * first backend restored at boot; it is not the identity of every live window.
+ * Persist every open frame to window-frames.json. Persisted activeId chooses
+ * which frames restore first at boot; it is not the identity of every frame.
  */
 async function saveOpenWindowSessions(): Promise<void> {
   await saveAllWindowSessions();
@@ -654,6 +708,8 @@ const bootFlow = app.whenReady().then(async () => {
 
   // SECURITY: Setup webview security handlers early, before any windows are created
   setupWebviewSecurity();
+  setupMetaClipboardShortcuts();
+  setupRecentAgentPageKeys();
 
   // WebHID handlers for the hardware console (silent grant for supported
   // Work Louder devices) — must be registered before any windows exist.
@@ -664,10 +720,11 @@ const bootFlow = app.whenReady().then(async () => {
   // first boot window becomes the initial owner.
   setupConsoleOwnerTracking();
 
-  // Keep window sessions file up-to-date so it's always available on quit/crash.
-  // This debounced saver fires on window move/resize/navigate to ensure the sessions
-  // file reflects the latest state even when before-quit can't capture windows (e.g.,
-  // on Windows/Linux when closing the last window triggers app.quit()).
+  // Keep window-frames.json up to date so it's always available on quit/crash.
+  // This debounced saver fires on window move/resize, on a machine view's
+  // navigation and on a frame's machine changes, so the file reflects the
+  // latest state even when before-quit can't capture windows (e.g., on
+  // Windows/Linux when closing the last window triggers app.quit()).
   let sessionSaveTimeout: NodeJS.Timeout | null = null;
   const debouncedSaveWindowSessions = () => {
     if (sessionSaveTimeout) clearTimeout(sessionSaveTimeout);
@@ -683,17 +740,19 @@ const bootFlow = app.whenReady().then(async () => {
     disconnectBackendClient(backendId);
   });
 
+  app.on(FRAME_LAYOUT_CHANGED_EVENT, debouncedSaveWindowSessions);
   app.on('browser-window-created', (_event: Electron.Event, window: BrowserWindowType) => {
+    if (isOffscreenWindow(window)) return;
     stampWindowWithBackend(window);
     window.on('resize', debouncedSaveWindowSessions);
     window.on('move', debouncedSaveWindowSessions);
     window.webContents.on('did-navigate', debouncedSaveWindowSessions);
     window.webContents.on('did-navigate-in-page', debouncedSaveWindowSessions);
     // Capture a synchronous snapshot right before the window is destroyed so
-    // the in-memory cache inside saveWindowSessions() holds the final layout.
-    // Needed for the non-macOS window-all-closed path, where the handler runs
-    // after BrowserWindow.getAllWindows() has already emptied and an async
-    // saveWindowSessions() call would otherwise serialize nothing.
+    // the in-memory cache inside saveAllWindowSessions() holds the final
+    // layout. Needed for the non-macOS window-all-closed path, where the
+    // handler runs after BrowserWindow.getAllWindows() has already emptied and
+    // an async saveAllWindowSessions() call would otherwise serialize nothing.
     window.on('close', captureWindowSessionsSnapshot);
     // Windows: forward mouse X-button app-commands to the renderer as
     // app:history-navigate IPC events (see src/main/app-command-navigation.ts).
@@ -828,7 +887,10 @@ const bootFlow = app.whenReady().then(async () => {
             click: () => {
               const mainWindow = getMainWindow();
               if (mainWindow && !mainWindow.isDestroyed()) {
-                mainWindow.webContents.send('navigate', `/workspace/${workspace.id}`);
+                getShownRendererWebContents(mainWindow).send(
+                  'navigate',
+                  `/workspace/${workspace.id}`,
+                );
               }
             },
           });
@@ -862,7 +924,7 @@ const bootFlow = app.whenReady().then(async () => {
         click: () => {
           const focusedWindow = BrowserWindow.getFocusedWindow();
           if (focusedWindow && !focusedWindow.isDestroyed()) {
-            focusedWindow.webContents.send('navigate', '/workspace/new');
+            getShownRendererWebContents(focusedWindow).send('navigate', '/workspace/new');
           }
         },
       },
@@ -915,7 +977,7 @@ const bootFlow = app.whenReady().then(async () => {
         click: () => {
           const focusedWindow = BrowserWindow.getFocusedWindow() ?? getMainWindow();
           if (focusedWindow && !focusedWindow.isDestroyed()) {
-            focusedWindow.webContents.send('menu:import-workspace');
+            getShownRendererWebContents(focusedWindow).send('menu:import-workspace');
           }
         },
       },
@@ -924,16 +986,7 @@ const bootFlow = app.whenReady().then(async () => {
 
     // Add Settings on Windows (before Close Window)
     if (!isMacOS) {
-      fileMenuItems.push({
-        label: m.menu_settings(),
-        accelerator: 'CmdOrCtrl+,',
-        click: () => {
-          const focusedWindow = BrowserWindow.getFocusedWindow();
-          if (focusedWindow && !focusedWindow.isDestroyed()) {
-            focusedWindow.webContents.send('navigate', '/settings');
-          }
-        },
-      });
+      fileMenuItems.push(createSettingsMenuItem(m.menu_settings()));
       fileMenuItems.push({ type: 'separator' });
     }
 
@@ -988,13 +1041,42 @@ const bootFlow = app.whenReady().then(async () => {
     };
   };
 
+  // Menu commands act on the renderer the user is looking at: the window's
+  // own, or the machine view it shows (machine rail).
+  const shownRenderer = (window: BrowserWindowType | null) =>
+    window && {
+      isDestroyed: () => window.isDestroyed(),
+      webContents: getShownRendererWebContents(window),
+    };
+
   const sendWorkspaceCommand = (channel: string): void => {
     sendWorkspaceMenuCommand(
-      BrowserWindow.getFocusedWindow(),
+      shownRenderer(BrowserWindow.getFocusedWindow()),
       channel,
       getFocusedWindowWorkspaceId(),
     );
   };
+
+  const dockMenuController = createDockMenuController({
+    createWindow: createDockWindow,
+    getWindow: getDockWindow,
+    closeWindow: () => closeDockWindow(),
+    focusWindow: () => focusDockWindow(),
+    readEnabledPreference: getDockEnabledLocalPref,
+    writeEnabledPreference: (enabled) =>
+      isShuttingDown ? Promise.resolve() : setDockEnabledLocalPref(enabled),
+    onStateChange: () => {
+      syncDockGlobalShortcuts(isDockLabEnabled() && getDockWindow() !== null);
+      app.emit('dock-window-state-changed');
+    },
+  });
+  // The dock's own Hide turns Notch dock off: hiding the dock and the Settings switch
+  // are one setting. The dock closes at once, even if the save fails.
+  setDockHideHandler(() => {
+    void changeDockLabEnabled(false).catch((error: unknown) => {
+      logger.warn('Failed to remember dock hide', { error });
+    });
+  });
 
   // Function to rebuild and set the application menu. Callers fire-and-forget
   // (`void rebuildMenu()`): the only await, in buildFileMenu, catches internally.
@@ -1008,6 +1090,28 @@ const bootFlow = app.whenReady().then(async () => {
       { role: 'minimize', label: m.menu_minimize(), accelerator: 'CmdOrCtrl+M' },
       { role: 'zoom', label: m.menu_window_fill() },
       { type: 'separator' },
+      // Show Intent Dock is the Notch dock setting (always present); the dock commands
+      // exist only while it is on.
+      ...dockWindowMenuItems({
+        labEnabled: isDockLabEnabled(),
+        dockShown: dockMenuController.isEnabled(),
+        labels: {
+          show: m.menu_show_intent_dock(),
+          focus: m.menu_focus_intent_dock(),
+          record: m.dock_shortcut_record_menu(),
+          capture: m.browser_overflow_screenshot_label(),
+          dictate: m.dock_shortcut_dictate_label(),
+          unavailable: m.dock_shortcut_unavailable(),
+        },
+        hint: (action) => {
+          const key = dockShortcutMenuKey(action);
+          return key ? { available: dockShortcutAvailable(action), key } : null;
+        },
+        setNotchDock: changeDockLabEnabled,
+        requestShortcut: (action) => void requestDockShortcut(action),
+        warn: (error) => logger.warn('Failed to change the dock', { error }),
+        refresh: () => void rebuildMenu(),
+      }),
       {
         label: m.menu_select_previous_tab(),
         accelerator: 'CmdOrCtrl+[',
@@ -1045,7 +1149,12 @@ const bootFlow = app.whenReady().then(async () => {
     // Add the app's open windows to the Window menu, labeled by kind + backend.
     // External webview popups (OAuth/auth flows) are not app windows — skip them.
     const liveWindows = (BrowserWindow.getAllWindows() as BrowserWindowType[]).filter(
-      (w) => !w.isDestroyed() && !isWebviewPopupWindow(w),
+      (w) =>
+        !w.isDestroyed() &&
+        !isWebviewPopupWindow(w) &&
+        !isDockWindow(w) &&
+        !isDockAnnotationWindow(w) &&
+        !isDockCaptureEditorWindow(w),
     );
     if (liveWindows.length > 0) {
       let connections: Awaited<ReturnType<typeof listConnections>> = [];
@@ -1064,7 +1173,7 @@ const bootFlow = app.whenReady().then(async () => {
         liveWindows.map((w) => ({
           windowId: w.id,
           isHud: isHudWindow(w) || isTrackedHudWindow(w),
-          backendId: getBackendIdForWindow(w),
+          backendId: shownMachine(w),
           isFocused: w.isFocused(),
         })),
         connections,
@@ -1330,16 +1439,7 @@ const bootFlow = app.whenReady().then(async () => {
             },
           },
           { type: 'separator' },
-          {
-            label: m.menu_settings(),
-            accelerator: 'CmdOrCtrl+,',
-            click: () => {
-              const focusedWindow = BrowserWindow.getFocusedWindow();
-              if (focusedWindow && !focusedWindow.isDestroyed()) {
-                focusedWindow.webContents.send('navigate', '/settings');
-              }
-            },
-          },
+          createSettingsMenuItem(m.menu_settings()),
           {
             label: m.menu_install_cli(),
             click: async () => {
@@ -1397,9 +1497,11 @@ const bootFlow = app.whenReady().then(async () => {
       buildNativeViewMenu(isMacOS, {
         reload: () => {
           const focusedWindow = BrowserWindow.getFocusedWindow();
-          if (focusedWindow && !focusedWindow.isDestroyed()) focusedWindow.webContents.reload();
+          if (focusedWindow && !focusedWindow.isDestroyed()) {
+            getShownRendererWebContents(focusedWindow).reload();
+          }
         },
-        toggleDevTools: () => toggleWindowDevTools(BrowserWindow.getFocusedWindow()),
+        toggleDevTools: () => toggleWindowDevTools(shownRenderer(BrowserWindow.getFocusedWindow())),
         zoom: (channel) => handleMenuZoom(channel, sendWorkspaceCommand),
       }),
       {
@@ -1442,7 +1544,16 @@ const bootFlow = app.whenReady().then(async () => {
   // Rebuild menu when the active backend changes (backend switch or boot
   // restore of a remote) — the Help ▸ Sample intentd Process item is gated on
   // win32 + local sidecar (#1889)
+  app.on('dock-window-state-changed', () => {
+    void rebuildMenu();
+  });
+
   app.on('backend-connection-changed', () => {
+    void rebuildMenu();
+  });
+
+  // A frame switched the machine it shows: its Window menu entry is labeled by it.
+  app.on(MACHINE_RAIL_SHOWN_CHANGED_EVENT, () => {
     void rebuildMenu();
   });
 
@@ -1527,11 +1638,6 @@ const bootFlow = app.whenReady().then(async () => {
   // sample already sees the sidecar and its agent children.
   startMemoryMonitor();
 
-  // Initialize specialists service BEFORE workspace IPC - this is critical!
-  // The instruction service calls formatSpecialistsForPrompt(), which needs the
-  // specialist file cache initialized.
-  await initSpecialistsService();
-
   // Initialize app settings service for branch prefix and other settings
   await initAppSettingsService();
 
@@ -1539,31 +1645,36 @@ const bootFlow = app.whenReady().then(async () => {
   setupWorkspaceSummaryIPC();
   setupFileIPC();
   setupSystemIPC();
-  setupDevConsoleIPC();
+  setupDockEvidenceIPC();
+  setupChatMediaIPC();
+  setupDockCaptureEditorIPC();
+  // Copy/cut/paste of dock composer screenshots and recordings (dock window only).
+  registerDockMediaClipboardIPC(getDockWindow);
+  setupDevConsoleIPC(
+    createDaemonLinks((backendId) => {
+      try {
+        return getBackendClientForId(backendId);
+      } catch {
+        return undefined;
+      }
+    }),
+  );
   setupPowerStateIPC();
   await setupConfigIPC();
-  registerIDEHandlers(); // Needed for IDE integration
-  registerExternalEditorsHandlers(); // Needed for external editor detection and opening
+  registerExternalEditorsHandlers(); // Needed for the native "Open with…" chooser
   registerWorkspacePRHandlers(); // Needed for PR operations
   registerMissingAgentHandlers(); // Needed for agent context operations
   registerDeepLinkHandlers(); // Needed for deep link and file operations
 
   // These handlers are called immediately on startup, so register them synchronously
-  setupAuggieIPC(); // Needed for auggie:get-models
-  setupOpencodeIPC(); // Needed for opencode:get-models
-  setupClaudeCodeIPC(); // Needed for claude-code:get-models
-  setupCodexIPC(); // Needed for codex:get-models
-  setupCortexIPC(); // Needed for cortex:get-models
-  setupPiIPC(); // Needed for pi:get-models
-  setupDroidIPC(); // Needed for droid:get-models
-  setupGrokIPC(); // Needed for grok:get-models
-  setupUnslothIPC(); // Needed for unsloth:get-models
-  setupAntigravityIPC(); // Needed for antigravity:get-models
-  // Feature codes for gating experimental features; registers handlers after an
-  // async service init, so it is not awaited on the startup critical path.
-  setupFeatureCodesIPC().catch((error: unknown) =>
-    logger.error('Failed to set up feature codes IPC:', error as Error),
-  );
+  setupProviderModelsIPC(); // Needed for providers:get-models
+  setupAuggieIPC(); // Needed for auggie:* session, user and MCP handlers
+  // Feature codes gate experimental providers in provider availability. The
+  // service init is async, so it is not awaited on the startup critical path.
+  // (The feature-codes:* channels are answered by the renderer bridge seeder.)
+  featureCodesService
+    .init()
+    .catch((error: unknown) => logger.error('Failed to initialize feature codes:', error as Error));
   setupProviderAvailabilityIPC(); // Needed for providers:get-availability
   setupEventsIPC(); // Needed for events:query
   registerSetupScriptsHandlers(); // Needed for onboarding setup scripts
@@ -1576,9 +1687,9 @@ const bootFlow = app.whenReady().then(async () => {
   // Pass the shared ConfigManager to workspace rules service
   const configManager = getConfigManager();
   await setupWorkspaceRulesIPC(configManager || undefined); // Needed for initial agent system prompt
-  setupSpecialistsIPC(); // Needed for specialist selection on startup
   setupAutoUpdateIPC(); // Needed for auto-update IPC on startup
   setupReleaseNotesIPC(); // Needed for the Help ▸ Show Release Notes fetch
+  setupRecentAgentsIPC(); // Needed for the recent-agent switcher in every window
 
   // The daemon owns PATH discovery. Seed only after starting/adopting it (at
   // the top of this phase), and retry briefly while a newly spawned sidecar
@@ -1593,15 +1704,47 @@ const bootFlow = app.whenReady().then(async () => {
   registerBackendHandlers(); // Needed for live JSON-RPC transport (workspaces domain)
   registerWorkspaceTransferHandlers(); // Workspace transfer relay (wizard steps 3–4)
   registerWorkspaceImportHandlers(); // Import Workspace from File (File menu)
+  registerRemoteMachinesHandlers(); // Make a machine available to the current backend
+  registerPairLinkHandlers(); // Add a machine or node from a pasted intent:// link
+  registerSshSetupHandlers(); // Set up a new machine over SSH (Labs)
 
   // Every critical handler a renderer invokes on boot now exists: let the
   // window creators in ./window.ts proceed (they all await this gate).
+  // The dock lab is main-owned and on by default; the dock restores only while it is on.
+  await initializeDockShortcutSettings();
+  initializeDockContextFeed();
+  await loadDockLabEnabled();
+  registerDockLabHandlers({
+    show: () => dockMenuController.setEnabled(true),
+    hide: () => dockMenuController.dismiss(),
+    onChange: () => {
+      syncDockGlobalShortcuts(isDockLabEnabled() && getDockWindow() !== null);
+      void rebuildMenu();
+    },
+    restore: () => dockMenuController.restore(),
+    isDock: (sender) => getDockWindow()?.webContents === sender,
+  });
+  // The machine rail is main-owned and on by default.
+  await loadMachineRailEnabled();
+  // Notification clicks and new machines go to the frame focused last.
+  trackFrameFocus();
+  registerMachineRailHandlers({
+    listMachineIds: listMachineRailCandidateIds,
+    connect: connectBackendClient,
+    isConnected: isBackendClientConnected,
+    onConnected: (listener) =>
+      onAnyBackendStatus((backendId, status) => {
+        if (status === 'connected') listener(backendId);
+      }),
+    retry: retryBackendConnection,
+    disconnect: (backendId) => {
+      if (!isShuttingDown) disconnectBackendClient(backendId);
+    },
+  });
   markRendererWindowsAllowed();
-
-  // Hydrate the main-process provider catalog cache (non-blocking): the
-  // JSON-RPC client queues the request until the daemon socket connects.
-  const { primeProviderCatalog } = await import('./utils/provider-catalog-accessor.js');
-  primeProviderCatalog();
+  await startDockLab();
+  syncDockGlobalShortcuts(isDockLabEnabled() && getDockWindow() !== null);
+  void rebuildMenu();
 
   startupMetrics.end('criticalIPC');
 
@@ -1613,6 +1756,7 @@ const bootFlow = app.whenReady().then(async () => {
     startupMetrics.start('secondaryIPC');
     logger.info('Setting up secondary IPC handlers in background');
 
+    void deleteRetiredLocalPrefs();
     setupFirstVisitStateIPC();
     setupPanelLayoutHistoryIPC();
     setupUserActivityIPC();
@@ -1623,11 +1767,9 @@ const bootFlow = app.whenReady().then(async () => {
 
     // setupTerminalIPC(); // Already called in critical IPC setup
     setupLogIPC();
-    // setupAuggieIPC(); // Already called in critical IPC setup
     // setupEventsIPC(); // Already called in critical IPC setup
     // registerAcceptChangesHandlers(); // Already called in critical IPC setup
     setupRulesIPC();
-    // setupSpecialistsIPC(); // Already called in critical IPC setup
     // Token usage is daemon-owned (workspace.getTokenUsage, PROTOCOL §5.23);
     // the renderer reads it directly over the JSON-RPC bridge.
     // setupWorkspaceRulesIPC(); // Already called in critical IPC setup
@@ -1734,7 +1876,7 @@ const bootFlow = app.whenReady().then(async () => {
     // Check for intent:// deep link in process.argv (cold start)
     const intentUrlArg = findIntentUrl(process.argv);
     const isPairLinkArg =
-      intentUrlArg !== undefined && (isPairingUri(intentUrlArg) || isInviteUri(intentUrlArg));
+      intentUrlArg !== undefined && (isMainOnlyLinkUri(intentUrlArg) || isInviteUri(intentUrlArg));
 
     // A pair or invite link is handled fully in the main process: park it now
     // and let the pending-URL pass after window creation route it to its
@@ -1744,46 +1886,47 @@ const bootFlow = app.whenReady().then(async () => {
       await deepLinkHandler.handleDeepLink(intentUrlArg, null);
     }
 
-    // Try to restore saved window sessions (unless we have a deep link to
+    // Try to restore the saved frames (unless we have a deep link to
     // process, which keeps its single-window bypass — pair links are exempt:
-    // they embed nothing in a window, so a pair cold start restores sessions
+    // they embed nothing in a window, so a pair cold start restores frames
     // normally and then connects/foregrounds the linked backend on top).
-    // EVERY backend with a saved session bucket is restored, each bucket's
-    // windows stamped with its own backend id and backed by its own pooled
-    // client (fail-soft — an
-    // unreachable backend still gets its windows behind the stopped overlay).
-    // The last-used bucket (persisted activeId, legacy field) restores first
-    // and provides the main window; each backend's own pooled client connects
-    // on demand, so no boot-time reconciliation of the field is needed.
+    // Each frame reopens with the machines whose pooled client can be built
+    // (fail-soft — an unreachable machine still gets its view behind the
+    // stopped overlay). Frames showing the last-used machine (persisted
+    // activeId, legacy field) restore first and provide the main window.
     const bootBackendId = await getActiveId();
+    // Saved frames drop machines that are no longer saved (fail-soft: a
+    // failed listing keeps every machine).
+    try {
+      setSavedMachineIds(await listSavedMachineIds());
+    } catch (error) {
+      logger.warn('Could not list saved machines; keeping every machine of the saved frames', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
     const restored =
       intentUrlArg && !isPairLinkArg
         ? false
         : await restoreAllBackendWindowSessions(bootBackendId, connectBackendClient);
     if (!restored) {
-      // No saved sessions anywhere (or has deep link) — create a single default
-      // window. A remote boot backend needs its pooled client connected first
-      // (only the local client is created lazily); if its client cannot be
-      // built (deleted record, missing token), fall back to a local window
-      // rather than one whose every RPC fails closed.
-      // An `open` link (the `intent` CLI's folder, or a workspace id) refers
-      // to this machine's daemon, so its boot window is always local.
+      // Nothing saved (or a deep link): one frame on the persisted active
+      // machine, or the local one for an `open` link (the `intent` CLI's
+      // folder, or a workspace id) or when the active client cannot be built.
       const coldStartWantsLocal =
         intentUrlArg !== undefined &&
         !isPairLinkArg &&
         deepLinkHandler.parseDeepLink(intentUrlArg)?.type === 'open';
-      let windowBackendId = coldStartWantsLocal ? LOCAL_CONNECTION_ID : bootBackendId;
-      if (windowBackendId !== LOCAL_CONNECTION_ID) {
-        try {
-          await connectBackendClient(bootBackendId);
-        } catch (error) {
+      const windowBackendId = await resolveBootWindowBackendId({
+        activeId: bootBackendId,
+        wantsLocal: coldStartWantsLocal,
+        connect: connectBackendClient,
+        onFallback: (backendId, error) => {
           logger.warn('Boot backend has no connectable client; opening a local window', {
-            backendId: bootBackendId,
+            backendId,
             error: error instanceof Error ? error.message : String(error),
           });
-          windowBackendId = LOCAL_CONNECTION_ID;
-        }
-      }
+        },
+      });
       await createWindow(windowBackendId);
     }
 
@@ -1791,32 +1934,15 @@ const bootFlow = app.whenReady().then(async () => {
   }
   bootWindowsGate.release();
 
-  // GitHub-dependent specialist filtering is noncritical for first paint. Start
-  // its daemon-backed refresh only after backend handlers and the first window
-  // are available; the service conservatively hides those specialists until it
-  // completes. Do not await this on the first-window startup path.
-  void refreshGitHubAuthStatus();
-
-  // Register intent:// protocol handler with the OS.
-  // In production, electron-builder registers the scheme statically (Info.plist / registry),
-  // but we also call setAsDefaultProtocolClient at runtime as a belt-and-suspenders measure
-  // to ensure the association is set even if the installer didn't complete properly.
-  // In dev mode, we pass extra args so macOS launches the Electron binary correctly.
   try {
-    if (isIsolatedTestBuild()) {
-      // Dedicated test packages do not claim the normal app's OS URL scheme.
-    } else if (isDev) {
-      app.setAsDefaultProtocolClient('intent', process.execPath, [path.resolve(app.getAppPath())]);
-      logger.info('Registered intent:// protocol handler for development mode', {
-        execPath: process.execPath,
-        appPath: path.resolve(app.getAppPath()),
-      });
+    const result = configureIntentProtocolClient(app, isIsolatedTestBuild());
+    if (result === 'failed') {
+      logger.warn('Could not configure the intent:// protocol handler');
     } else {
-      app.setAsDefaultProtocolClient('intent');
-      logger.info('Registered intent:// protocol handler for production mode');
+      logger.info('Configured intent:// protocol handler', { result });
     }
   } catch (error) {
-    logger.warn('Failed to register intent:// protocol handler:', error);
+    logger.warn('Failed to configure intent:// protocol handler:', error);
   }
 
   // Route any deep link URL that arrived before the window was ready (macOS
@@ -1921,9 +2047,10 @@ app.on('before-quit', async (event: Electron.Event) => {
   if (!isShuttingDown) {
     event.preventDefault();
 
-    // Save window sessions now that quit is prevented.
-    // Must be called AFTER event.preventDefault() because saveWindowSessions is async
-    // and preventDefault must be called synchronously within the event handler.
+    // Save the frames now that quit is prevented.
+    // Must be called AFTER event.preventDefault() because saveOpenWindowSessions
+    // is async and preventDefault must be called synchronously within the event
+    // handler.
     await saveOpenWindowSessions();
 
     // Skip the prompt when quitting to install an update: installUpdate()
@@ -1942,24 +2069,15 @@ app.on('before-quit', async (event: Electron.Event) => {
 
 app.on('window-all-closed', async () => {
   // On macOS the app stays alive after all windows are closed.
-  // Clear the saved sessions file so that clicking the dock icon opens a single
+  // Clear the saved frames so that clicking the dock icon opens a single
   // fresh window instead of restoring every window the user just closed.
   // Guard with !isShuttingDown so that an intentional quit (Cmd+Q) — which
-  // already saved sessions in before-quit — doesn't lose them.
+  // already saved the frames in before-quit — doesn't lose them.
   if (process.platform === 'darwin' && !isShuttingDown && !isInstallingUpdate) {
-    try {
-      const sessionsPath = getWindowSessionsPath();
-      if (fs.existsSync(sessionsPath)) {
-        fs.unlinkSync(sessionsPath);
-        logger.info('Cleared window sessions (all windows manually closed on macOS)');
-      }
-    } catch (err) {
-      logger.warn('Failed to clear sessions file on window-all-closed:', err);
-    }
-    // Also wipe the in-memory fallback snapshot so a pending debounced saver,
-    // or any later saveWindowSessions() trigger, can't resurrect the file we
-    // just deleted from the last-known-sessions cache.
-    clearWindowSessionsSnapshot();
+    // Also wipes the in-memory last-known frames, so a pending debounced
+    // saver cannot resurrect the layout just discarded.
+    discardSavedWindowFrames();
+    logger.info('Cleared saved frames (all windows manually closed on macOS)');
   }
 
   // On non-macOS this handler runs the full backend teardown (persist, kill
@@ -1985,9 +2103,9 @@ app.on('window-all-closed', async () => {
       }
       return;
     }
-    // Persist window sessions before handing off to gracefulShutdown().
+    // Persist the frames before handing off to gracefulShutdown().
     // gracefulShutdown() calls app.exit(0), which skips `before-quit` entirely,
-    // so the saveWindowSessions() call inside the before-quit handler never
+    // so the saveOpenWindowSessions() call inside the before-quit handler never
     // fires on this non-macOS last-window-close path. Without this explicit
     // save, window positions/state for the just-closed windows would be lost
     // on next launch. The debounced background saver (1s) is best-effort and
@@ -1997,7 +2115,7 @@ app.on('window-all-closed', async () => {
     } catch (err) {
       logger.error(
         // i18n-ignore (developer log message)
-        'Failed to save window sessions on window-all-closed',
+        'Failed to save window frames on window-all-closed',
         err instanceof Error ? err : new Error(String(err)),
       );
     }
@@ -2060,7 +2178,7 @@ app.on('open-url', async (event: Electron.Event, url: string) => {
   // window (the confirm dialog can show parentless and openBackendWindow
   // creates its own window), which covers macOS staying alive with zero
   // windows open. Before ready, parked as pending for the startup pass.
-  if (isPairingUri(url)) {
+  if (isMainOnlyLinkUri(url)) {
     await routePairLinkFromOs(url, (pending) => deepLinkHandler.handleDeepLink(pending, null));
     return;
   }
@@ -2109,12 +2227,19 @@ if (!gotTheLock) {
   app.on('second-instance', async (_event: Electron.Event, commandLine: string[]) => {
     logger.info('Received second-instance event:', { commandLine: commandLine.map(scrubToken) });
 
+    // A web page sent from the OS (Intent OS routes xdg-open here).
+    const webUrl = findOpenUrlArg(commandLine);
+    if (webUrl) {
+      await openWebUrlFromOs(webUrl);
+      return;
+    }
+
     // Look for intent:// URL in command line arguments
     const deepLinkUrl = findIntentUrl(commandLine);
 
     if (deepLinkUrl) {
       logger.info('Found deep link URL in second instance:', { url: scrubToken(deepLinkUrl) });
-      if (isPairingUri(deepLinkUrl)) {
+      if (isMainOnlyLinkUri(deepLinkUrl)) {
         // Pair links go straight to the main-process handler — the first
         // instance is already running, so no parking or window is needed.
         await handlePairDeepLink(deepLinkUrl);
@@ -2144,15 +2269,39 @@ if (!gotTheLock) {
   });
 }
 
-app.on('activate', async () => {
-  if (isSecondInstance) return;
-
-  // Waits for the boot flow's window creation first, so a first-launch
-  // activate becomes a focus of the boot window rather than a duplicate; the
-  // IPC-readiness wait lives inside the creators (see ./app-activate.ts).
-  await handleActivate<BrowserWindowType>({
+/**
+ * Bring Intent forward as it was: focus the last window, or restore the saved
+ * session when none is open. Waits for the boot flow's window creation first, so
+ * a first-launch activate becomes a focus of the boot window rather than a
+ * duplicate; the IPC-readiness wait lives inside the creators (see
+ * ./app-activate.ts). An OS activation is ignored during a capture, and while the
+ * dock has focus by its own doing (pointer on it, or Intent just focused it), since
+ * that can activate the process; a launcher or Dock-icon reopen still shows Intent.
+ * The dock's own request (`fromDock`, a header double-click) always does.
+ */
+function activateIntent(fromDock: boolean) {
+  return handleActivate<BrowserWindowType>({
     whenBootWindowsReady: () => bootWindowsGate.ready,
-    getAllWindows: () => BrowserWindow.getAllWindows(),
+    shouldIgnoreActivation: () => {
+      if (fromDock) return false;
+      const focused = BrowserWindow.getFocusedWindow();
+      if (!focused) return false;
+      // A capture in progress: never reveal a workspace behind it.
+      if (isDockAnnotationWindow(focused)) return true;
+      // The capture editor Intent just opened is not a request to bring a workspace
+      // window over it; a reopen while it has focus still is.
+      if (isDockCaptureEditorWindow(focused) && isDockCaptureEditorFocusOwnDoing()) return true;
+      // The dock: only its own focusing (pointer on it, or Intent just focused it) is
+      // not a request for the main app; a launcher or Dock-icon reopen is.
+      return isDockWindow(focused) && isDockFocusOwnDoing();
+    },
+    getAllWindows: () =>
+      getAppWindows().filter(
+        (window: BrowserWindowType) =>
+          !isDockWindow(window) &&
+          !isDockAnnotationWindow(window) &&
+          !isDockCaptureEditorWindow(window),
+      ),
     getMainWindow,
     getClaimedWindow: () => getActivationFocusClaim<BrowserWindowType>(),
     focusWindow: (targetWindow) => {
@@ -2165,4 +2314,10 @@ app.on('activate', async () => {
       restoreAllBackendWindowSessions(backendId, connectBackendClient),
     createWindow,
   });
+}
+
+app.on('activate', async () => {
+  if (isSecondInstance) return;
+  await activateIntent(false);
 });
+registerDockActivateAppHandler(() => activateIntent(true));

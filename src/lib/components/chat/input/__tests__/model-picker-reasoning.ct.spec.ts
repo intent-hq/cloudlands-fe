@@ -23,6 +23,11 @@ for (const placement of ['settings', 'composer', 'modal'] as const) {
     const effort = page.getByTestId('effort-picker-trigger');
     if (placement === 'composer') {
       await search.press('Tab');
+      await expect(page.getByRole('button', { name: 'Clear search' })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(page.getByTestId('model-provider-refresh-button')).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(page.getByRole('option', { name: 'Model 2', exact: true })).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(effort).toBeFocused();
       await effort.press('Enter');
@@ -54,6 +59,7 @@ for (const placement of ['settings', 'composer', 'modal'] as const) {
     await trigger.click();
     await search.click();
     if (placement === 'modal') await page.getByRole('heading', { name: 'Model settings' }).click();
+    // eslint-disable-next-line intent/no-unarmed-outside-click-in-ct -- the model popup is the custom ui/dropdown, which handles outside clicks itself; not a bits-ui layer
     else await page.mouse.click(700, 400);
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
     if (placement === 'modal') await expect(page.getByRole('dialog')).toBeVisible();

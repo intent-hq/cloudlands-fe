@@ -18,9 +18,12 @@
   import { Tooltip } from '$lib/components/ui/tooltip';
   import { Button } from '$lib/components/ui/button';
   import { cn } from '$lib/utils';
+  import { hasCapability } from '$lib/utils/platform-capabilities';
   import { watchReducedMotion } from '$lib/utils/reduced-motion.svelte';
   import { selectActiveTab } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
-  import { selectWorkspaceItems } from '$store/renderer/slices/workspace/workspace-selectors';
+  import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
+  import { directSelectorReadable } from '$store/renderer/utils/direct-selector';
+  import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 
   import { onMount } from 'svelte';
   import { writable } from 'svelte/store';
@@ -49,6 +52,10 @@
   import WorkspaceTabStrip from './WorkspaceTabStrip.svelte';
   import WorkspaceRepoLauncher from './WorkspaceRepoLauncher.svelte';
   import SidebarNav from './sidebar-nav/SidebarNav.svelte';
+  import {
+    selectMachineRailShown,
+    selectIsRailMachineShown,
+  } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
   import { selectOnboardingActive } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
 
   interface Props {
@@ -65,6 +72,9 @@
       : null,
   );
   const onboardingActive$ = selectOnboardingActive();
+  // While the machine rail shows, the status menu moves to the machine's rail item.
+  const machineRailShown$ = selectMachineRailShown();
+  const isMachineShown$ = selectIsRailMachineShown();
 
   let fixedControlsEl = $state<HTMLDivElement | null>(null);
   let fixedControlsTrailingInset = $state(0);
@@ -96,23 +106,21 @@
   // Zoom selectors
   const zoomFactor = selectZoomFactor();
   const counterScale = selectCounterScale();
-  const workspaceItems = selectWorkspaceItems();
-  const windowGuestSession$ = selectWindowGuestSession();
+  // The native window title follows Redux per dispatch, not on the
+  // animation-frame cadence, so it updates even while the renderer's frames
+  // are suspended (intent-hq/intent#4622).
+  const windowGuestSession$ = directSelectorReadable(selectWindowGuestSession);
 
-  // Detect platform for conditional styling and shortcuts
-  const isMac = $derived.by(() => {
-    if (typeof navigator === 'undefined') return false;
+  // Reserve traffic-light clearance only in the macOS Electron window; a browser
+  // tab on a Mac has no native window controls in the page.
+  const hasTrafficLights = $derived.by(() => {
+    if (typeof navigator === 'undefined' || !hasCapability('windowChrome')) return false;
     return (
       // @ts-expect-error - userAgentData is not in all browsers
       navigator.userAgentData?.platform === 'macOS' ||
       /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
     );
   });
-
-  // Get workspace data
-  const workspace = $derived(
-    $workspaceItems.find((candidate) => candidate.id === workspaceId) ?? null,
-  );
 
   // Reactive writable store for workspaceId so Redux selectors re-evaluate
   // (initial value only; the $effect below keeps it in sync)
@@ -122,8 +130,12 @@
     workspaceIdStore.set(workspaceId ?? '');
   });
 
+  // Get workspace data (the chief workspace is not a titled workspace item)
+  const workspace$ = directSelectorReadable(selectWorkspaceById, workspaceIdStore);
+  const workspace = $derived(workspaceId === CHIEF_WORKSPACE_ID ? null : ($workspace$ ?? null));
+
   // Reactive selector subscription for the active panel title.
-  const focusedTab$ = selectActiveTab(workspaceIdStore);
+  const focusedTab$ = directSelectorReadable(selectActiveTab, workspaceIdStore);
 
   // Get focused tab info
   const focusedTab = $derived($focusedTab$ ?? null);
@@ -146,6 +158,7 @@
 
   // Update the native window title when displayText changes
   $effect(() => {
+    if (!$isMachineShown$) return;
     const workspaceTitle = displayText || 'Intent';
     const title = $windowGuestSession$
       ? `${workspaceTitle} [${formatGuestSessionLabel($windowGuestSession$)}]`
@@ -166,7 +179,7 @@
 </script>
 
 {#snippet titlebarUtilities(showDaemonStatus: boolean)}
-  {#if showDaemonStatus}
+  {#if showDaemonStatus && !$machineRailShown$}
     <DaemonStatusIndicator />
   {/if}
   <Tooltip content={m.layout_sidebarNav_settings_label()} side="bottom" delayDuration={300}>
@@ -198,7 +211,7 @@
   <div
     class={cn(
       'window-title-bar app-drag-region',
-      isMac ? 'window-title-bar-mac' : 'window-title-bar-windows',
+      hasTrafficLights ? 'window-title-bar-mac' : 'window-title-bar-windows',
     )}
     style:height="{WINDOW_TITLEBAR_HEIGHT_PX}px"
     style:transform="scale({$counterScale})"
@@ -296,6 +309,12 @@
 
   .window-title-bar:global(.window-title-bar-windows) {
     padding-left: 8px; /* Minimal padding for Windows */
+  }
+
+  /* Machine rail: without traffic lights the tabs would start above the
+     rail; start them where the content frame beside the rail starts. */
+  :global(:root[data-machine-rail-shown]) .window-title-bar:global(.window-title-bar-windows) {
+    padding-left: calc(8px + 3rem);
   }
 
   .titlebar-drag-handle {

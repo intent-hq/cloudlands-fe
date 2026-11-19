@@ -21,7 +21,8 @@ vi.mock('$features/scripts/script-definition-transport', () => ({
   scriptDefinitionTransport: transport,
 }));
 vi.mock('./scripts-output-saga', () => ({ scriptsOutputSaga: function* () {} }));
-vi.mock('$lib/components/patterns/notify', () => ({ notify: { error: vi.fn() } }));
+const notify = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock('$lib/components/patterns/notify', () => ({ notify }));
 
 import {
   appendScriptOutput,
@@ -32,6 +33,11 @@ import {
   removeScriptDefinitionRequested,
   refreshScripts,
   deleteScriptRequested,
+  startScriptRequested,
+  stopScriptRequested,
+  restartScriptRequested,
+  getScriptDefinitionRequested,
+  machineRunOperationRequested,
   scriptWorkflowReleased,
   scriptsReducer,
   setScriptsData,
@@ -41,6 +47,9 @@ import { scriptsOperationSaga } from './scripts-operation-saga';
 import { selectScriptWorkflowOutcome } from '../scripts-selectors';
 import { workspaceUnmounted } from '../../workspace-lifecycle/workspace-lifecycle-slice';
 import { createAgentFromConfigRequested } from '../../workspace-agents/workspace-agents-slice';
+import { remoteMachineFailureMessage } from '$features/remote-machines/remote-machines-messages';
+import { m } from '$shared/paraglide/messages.js';
+import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
 
 const WS = 'ws-1';
 const definition = {
@@ -87,6 +96,126 @@ afterEach(() => {
 
 beforeEach(() => {
   transport.detectCandidates.mockResolvedValue(emptyDetection);
+});
+
+describe('scriptsOperationSaga machine runs', () => {
+  it.each(['stop', 'restart'] as const)(
+    "%s addresses the remote agent's machine run, not the backend run",
+    async (operation) => {
+      transport[operation].mockResolvedValueOnce({ success: true });
+      const run = start();
+      run.dispatch(setScriptsData(WS, [definition]));
+      run.channel.put(
+        machineRunOperationRequested(WS, definition.id, 'agent-remote', operation, 'Failed'),
+      );
+
+      await vi.waitFor(() =>
+        expect(transport[operation]).toHaveBeenCalledWith(WS, definition.id, {
+          remoteAgentId: 'agent-remote',
+        }),
+      );
+      expect(notify.error).not.toHaveBeenCalled();
+      await stop(run.task);
+    },
+  );
+
+  it('reports a refused machine-run restart with the backend reason', async () => {
+    transport.restart.mockResolvedValueOnce({
+      success: false,
+      error: 'machine-update-required: update the machine',
+    });
+    const run = start();
+    run.dispatch(setScriptsData(WS, [definition]));
+    run.channel.put(
+      machineRunOperationRequested(WS, definition.id, 'agent-remote', 'restart', 'Failed'),
+    );
+
+    await vi.waitFor(() =>
+      expect(notify.error).toHaveBeenCalledWith('machine-update-required: update the machine'),
+    );
+    await stop(run.task);
+  });
+
+  it('shows a machine refusal of a restart in the app wording, naming the machine', async () => {
+    const failure = {
+      success: false as const,
+      code: 'machine-update-required' as const,
+      update: 'machine' as const,
+      message: 'machine-update-required: the machine links with nodeProtocol 7',
+    };
+    transport.restart.mockResolvedValueOnce({
+      success: false,
+      error: failure.message,
+      machineFailure: failure,
+    });
+    const run = start();
+    Object.assign(run.state, {
+      remoteMachines: { machines: { 'node-mac': { id: 'node-mac', name: 'Mac Studio' } } },
+      connections: {
+        ...(run.state as { connections?: object }).connections,
+        windowBackendId: LOCAL_CONNECTION_ID,
+        connections: createCollection('id', []),
+      },
+    });
+    run.dispatch(
+      setScriptsData(WS, [
+        {
+          ...definition,
+          machineRuns: [
+            {
+              remoteAgentId: 'agent-remote',
+              nodeId: 'node-mac',
+              runtime: { status: 'exited', exitCode: 1, restartCount: 0 },
+            },
+          ],
+        },
+      ]),
+    );
+    run.channel.put(
+      machineRunOperationRequested(WS, definition.id, 'agent-remote', 'restart', 'Failed'),
+    );
+
+    const expected = remoteMachineFailureMessage(failure, {
+      machine: 'Mac Studio',
+      backend: m.layout_daemonStatus_localConnection_label(),
+    });
+    await vi.waitFor(() => expect(notify.error).toHaveBeenCalledWith(expected));
+    expect(expected).toContain('Mac Studio');
+    expect(expected).not.toContain('nodeProtocol');
+    await stop(run.task);
+  });
+
+  it.each(['stop', 'restart'] as const)(
+    'shows a refused %s while the agent is being stopped for good in the app wording',
+    async (operation) => {
+      const wire =
+        'remote-script-agent-ending: agent agent-remote is being stopped for good; its scripts cannot start';
+      transport[operation].mockResolvedValueOnce({ success: false, error: wire });
+      const run = start();
+      run.dispatch(setScriptsData(WS, [definition]));
+      run.channel.put(
+        machineRunOperationRequested(WS, definition.id, 'agent-remote', operation, 'Failed'),
+      );
+
+      await vi.waitFor(() =>
+        expect(notify.error).toHaveBeenCalledWith(m.scripts_remote_agentEnding_error()),
+      );
+      expect(notify.error).not.toHaveBeenCalledWith(wire);
+      await stop(run.task);
+    },
+  );
+
+  it('falls back to the caller message when the transport throws', async () => {
+    transport.stop.mockRejectedValueOnce(new Error(''));
+    const run = start();
+    run.dispatch(setScriptsData(WS, [definition]));
+    run.channel.put(
+      machineRunOperationRequested(WS, definition.id, 'agent-remote', 'stop', 'Stop failed'),
+    );
+
+    await vi.waitFor(() => expect(notify.error).toHaveBeenCalledWith('Stop failed'));
+    await stop(run.task);
+  });
 });
 
 describe('scriptsOperationSaga definition ownership', () => {
@@ -342,7 +471,7 @@ describe('scriptsOperationSaga definition ownership', () => {
     await stop(run.task);
   });
 
-  it('prepares a fix agent from the full definition and live output tail', async () => {
+  it('prepares a fix agent from the retained daemon output when the live tail is short', async () => {
     store.init();
     transport.get.mockResolvedValueOnce({
       ...definition,
@@ -356,7 +485,9 @@ describe('scriptsOperationSaga definition ownership', () => {
         timestamp: '2026-10-15T00:00:00Z',
       }),
     );
-    run.channel.put(createScriptFixAgentRequested(WS, definition.id, 'retained failure'));
+    run.channel.put(
+      createScriptFixAgentRequested(WS, definition.id, '[2 lines]\nearlier\nretained failure\n'),
+    );
 
     await vi.waitFor(() =>
       expect(
@@ -376,8 +507,40 @@ describe('scriptsOperationSaga definition ownership', () => {
       { openAgent: true },
     ]);
     expect(create?.payload[1].initialMessage).toContain('failed with exit code 2');
-    expect(create?.payload[1].initialMessage).toContain('live failure');
-    expect(create?.payload[1].initialMessage).not.toContain('retained failure');
+    // Live output streams only while a viewer is open, so one live line is
+    // just the tail since it opened; the daemon snapshot is complete.
+    expect(create?.payload[1].initialMessage).toContain('earlier\nretained failure\n```');
+    expect(create?.payload[1].initialMessage).not.toContain('[2 lines]');
+    expect(create?.payload[1].initialMessage).not.toContain('live failure');
+    await stop(run.task);
+  });
+
+  it('prepares a fix agent from the live tail once it fills the 100-line window', async () => {
+    store.init();
+    transport.get.mockResolvedValueOnce({
+      ...definition,
+      runtime: { status: 'exited', exitCode: 1, restartCount: 0 },
+    });
+    const run = start();
+    const live = Array.from({ length: 120 }, (_, i) => `live ${i}`).join('\n') + '\n';
+    run.dispatch(
+      appendScriptOutput(WS, definition.id, { text: live, timestamp: '2026-10-15T00:00:00Z' }),
+    );
+    run.channel.put(createScriptFixAgentRequested(WS, definition.id, '[1 lines]\nstale\n'));
+
+    await vi.waitFor(() =>
+      expect(
+        run.actions.some((action) => action.type === createAgentFromConfigRequested.type),
+      ).toBe(true),
+    );
+    const create = run.actions.find(
+      (action) => action.type === createAgentFromConfigRequested.type,
+    ) as ReturnType<typeof createAgentFromConfigRequested> | undefined;
+    const message = create?.payload[1].initialMessage ?? '';
+    expect(message).toContain('live 20\n');
+    expect(message).toContain('live 119');
+    expect(message).not.toContain('live 19\n');
+    expect(message).not.toContain('stale');
     await stop(run.task);
   });
 
@@ -483,6 +646,86 @@ describe('scriptsOperationSaga definition ownership', () => {
       requestId: consumer.requestId,
     });
     expect(run.state.scripts.byWorkspaceId[WS].detectionOperation).toBeUndefined();
+    await stop(run.task);
+  });
+});
+
+it('guest workspace Owner can read one-off definitions without gaining script mutation authority', async () => {
+  const run = start();
+  run.state.principal.snapshot!.principal.isAdministrator = false;
+  run.state.principal.snapshot!.capabilities.workspaceGuestRoles = true;
+  run.state.workspace.workspaces.map[WS].myRole = 'owner';
+  transport.get.mockResolvedValue({ ...definition, purpose: 'oneOff' });
+  const read = getScriptDefinitionRequested(WS, definition.id);
+  run.dispatch(read);
+  await expect(read.promise).resolves.toMatchObject({ id: definition.id, purpose: 'oneOff' });
+  run.dispatch(startScriptRequested(WS, definition.id));
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  expect(transport.start).not.toHaveBeenCalled();
+  await stop(run.task);
+});
+
+describe('Manager saved-script boundary', () => {
+  function manager() {
+    const run = start();
+    run.state.principal.snapshot!.principal.isAdministrator = false;
+    run.state.principal.snapshot!.capabilities.workspaceGuestRoles = true;
+    run.dispatch(setScriptsData(WS, [{ ...definition, purpose: 'saved' }]));
+    run.state.workspace.workspaces.map[WS].myRole = 'manager';
+    run.state.workspace.workspaces.map[WS].canManage = false;
+    return run;
+  }
+  it.each([startScriptRequested, stopScriptRequested, restartScriptRequested])(
+    'runs saved-script action %s using only its ID',
+    async (action) => {
+      const run = manager();
+      transport.start.mockResolvedValue({ success: true });
+      transport.stop.mockResolvedValue({ success: true });
+      transport.restart.mockResolvedValue({ success: true });
+      run.dispatch(action(WS, definition.id));
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      expect([
+        ...transport.start.mock.calls,
+        ...transport.stop.mock.calls,
+        ...transport.restart.mock.calls,
+      ]).toEqual([[WS, definition.id]]);
+      await stop(run.task);
+    },
+  );
+  it('rejects one-off and unknown script operations and definition reads', async () => {
+    const run = manager();
+    run.dispatch(setScriptsData(WS, [{ ...definition, purpose: 'oneOff' }]));
+    run.dispatch(startScriptRequested(WS, definition.id));
+    run.dispatch(stopScriptRequested(WS, 'unknown'));
+    transport.get.mockResolvedValue({ ...definition, purpose: 'oneOff' });
+    const read = getScriptDefinitionRequested(WS, definition.id);
+    run.dispatch(read);
+    await expect(read.promise).rejects.toThrow();
+    expect(transport.start).not.toHaveBeenCalled();
+    expect(transport.stop).not.toHaveBeenCalled();
+    await stop(run.task);
+  });
+  it('reads saved definitions but refuses create, edit and deletion', async () => {
+    const run = manager();
+    transport.get.mockResolvedValue({ ...definition, purpose: 'saved' });
+    const read = getScriptDefinitionRequested(WS, definition.id);
+    run.dispatch(read);
+    await expect(read.promise).resolves.toMatchObject({ id: definition.id });
+    const create = createScriptDefinitionRequested(WS, {
+      name: 'arbitrary',
+      command: 'echo changed',
+      mode: 'command',
+    });
+    run.dispatch(create);
+    await expect(create.promise).rejects.toThrow();
+    const edit = updateScriptDefinitionRequested(WS, definition.id, { command: 'echo changed' });
+    run.dispatch(edit);
+    await expect(edit.promise).rejects.toThrow();
+    run.dispatch(deleteScriptRequested(WS, definition.id));
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(transport.create).not.toHaveBeenCalled();
+    expect(transport.upsert).not.toHaveBeenCalled();
+    expect(transport.remove).not.toHaveBeenCalled();
     await stop(run.task);
   });
 });

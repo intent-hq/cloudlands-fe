@@ -1,4 +1,5 @@
 import type { AgentPlacement, AgentPlacementRequest } from './types/agent-node';
+import type { WorkspaceHome } from './types/workspace-home';
 /**
  * Unified Type Definitions
  *
@@ -312,10 +313,23 @@ export function isWorkspaceAttention(value: unknown): value is WorkspaceAttentio
   );
 }
 
-/** The caller's role in a workspace (PROTOCOL §5.1 membership summary,
- *  multiplayer w1). `collaborator` connections are refused (-32003) on every
- *  owner-only method, so the desktop hides those surfaces up front. */
-export type WorkspaceRole = 'owner' | 'collaborator';
+/** Guest roles retain collaborator as the Participant wire default. Manager
+ * adds scoped agent setup and saved-script operations, never full management. */
+export type WorkspaceGuestRole = 'collaborator' | 'manager';
+export type WorkspaceRole = 'owner' | WorkspaceGuestRole;
+
+/** Every wire role, keyed so adding a role to `WorkspaceRole` fails to compile
+ *  until the runtime guard below accepts it too (intent-hq/intent#7736). */
+const WORKSPACE_ROLES: Record<WorkspaceRole, true> = {
+  owner: true,
+  collaborator: true,
+  manager: true,
+};
+
+/** Runtime guard for BE-sent workspace roles; an unknown value is malformed. */
+export function isWorkspaceRole(value: unknown): value is WorkspaceRole {
+  return typeof value === 'string' && Object.hasOwn(WORKSPACE_ROLES, value);
+}
 
 export interface Workspace {
   id: WorkspaceId;
@@ -342,6 +356,14 @@ export interface Workspace {
    *  content-addressed asset id rendered via `workspace-asset://{id}/{assetId}`;
    *  omitted on the wire until an agent sets one. */
   statusImageAssetId?: string;
+  /** User-chosen workspace label (PROTOCOL §5.1 "Workspace labels"): a trimmed
+   *  1–64 character string, omitted while unset. The reserved value `"pinned"`
+   *  is the built-in Pinned label. Gated on `workspaceLabels: 1`. */
+  label?: string;
+  /** Per-workspace auto-archive opt-out (PROTOCOL §5.1 "Auto-archive opt-out"):
+   *  `true` exempts the workspace from the daemon's automatic archive sweep.
+   *  Omitted while off. Gated on `workspaceAutoArchiveOptOut: 1`. */
+  autoArchiveDisabled?: boolean;
   /** BE-derived in-flight agent state (green dot). Read-only; computed from agent runtime. */
   activity?: 'idle' | 'agent_running';
   /** BE-owned current-cycle display status (intent-hq/intentd#600). Precedence is
@@ -360,6 +382,18 @@ export interface Workspace {
    *  wire — omitted when false, so older daemons (which never send it) read
    *  as not waiting. */
   waiting?: boolean;
+  /** BE-derived orthogonal script flag (PROTOCOL §5.1): true while the
+   *  workspace has a command-mode script run in flight (service scripts such
+   *  as dev servers never count). Presence-detected — omitted when false, so
+   *  older daemons read as no running scripts. Live via
+   *  `workspace:scriptsRunning-changed`. */
+  scriptsRunning?: boolean;
+  /** BE-derived orthogonal background-task flag (PROTOCOL §5.1): true while
+   *  an agent of the workspace has a provider background task (§5.5b, e.g. a
+   *  backgrounded shell command) still running. Presence-detected — omitted
+   *  when false, so older daemons read as none. Live via
+   *  `workspace:backgroundTasksRunning-changed`. */
+  backgroundTasksRunning?: boolean;
   /** Membership summary (PROTOCOL §5.1, intent-hq/intentd#1868). `myRole` is
    *  relative to the caller and absent for a non-member; `memberCount` counts
    *  accepted members; `openInviteCount` counts unredeemed invites. All absent
@@ -385,6 +419,11 @@ export interface Workspace {
   worktreePath?: string;
   scope?: string; // Optional relative path within worktreePath (e.g., "apps/web")
   skipWorktree?: boolean; // If true, workspace was created without a git worktree
+  /**
+   * Plain-folder workspace (PROTOCOL §5.1 Plain-folder workspaces): works directly in an ordinary
+   * folder with no git, checkout or forge. Omitted = false; set only at create.
+   */
+  plainFolder?: boolean;
   /** Shell script that was run during workspace creation */
   setupScript?: string;
   isRemote?: boolean; // Added for remote workspace support
@@ -407,6 +446,8 @@ export interface Workspace {
   environmentConfig?: EnvironmentConfig;
   archived?: boolean;
   archivedAt?: string;
+  /** ISO time the workspace was retired; present only while `status` is `Retired`. */
+  retiredAt?: string;
   /** ISO deadline of an in-memory pending deletion (PROTOCOL §5.1 delete grace
    *  window). Present only while a `workspace.delete { undoDelayMs > 0 }`
    *  grace window is running; cleared by `workspace.cancelDelete` and dropped by
@@ -418,6 +459,10 @@ export interface Workspace {
    *  workspace. Omitted when unpinned (default routing); cleared via
    *  `workspace.setBrowserClient { clientId: null }`. */
   browserClientId?: string;
+  /** The workspace's home machine (PROTOCOL `methods/nodes.md` → "Workspace
+   *  homes"): orchestrator only. Absent everywhere else, which hides every
+   *  home surface. Live via `workspace:updated { changes: { home } }`. */
+  home?: WorkspaceHome;
   defaultModel?: string; // Default model for new agents in this workspace
   /** IDs-only agent membership summary; derive counts from `agentIds.length` and fetch agent details from agent/session sources. */
   agentSummary?: WorkspaceAgentIdSummary;
@@ -425,10 +470,8 @@ export interface Workspace {
   taskStats?: WorkspaceTaskStats;
   /** @deprecated High-frequency data — fetch on demand via WORKSPACE_CHANNELS.GET_GIT_SUMMARY. Excluded from WorkspaceMetadata payloads. */
   gitSummary?: WorkspaceGitSummary; // Git status for list views (commits ahead/behind)
-  /** Copy-on-Write filesystem capability of the workspaces root (a machine capability, independent of the workspace or checkout mode). */
-  cowSupported?: boolean;
-  /** How the daemon provisioned this workspace's checkout (PROTOCOL §5.1). Immutable; omitted for rows without a daemon-provisioned checkout (skip-isolation, remote, …). `direct` = standalone local clone (cache-hydrated picked repos, isNewRepo). */
   defaultAgentPlacement?: AgentPlacementRequest;
+  /** How the daemon provisioned this workspace's checkout (PROTOCOL §5.1). Immutable; omitted for rows without a daemon-provisioned checkout (skip-isolation, remote, …). `direct` = standalone local clone (cache-hydrated picked repos, isNewRepo). */
   checkoutMode?: 'cow' | 'worktree' | 'direct';
   /** Cached physical disk usage of the workspace directory (PROTOCOL §5.1); omitted until the daemon's first computation completes. */
   diskUsage?: WorkspaceDiskUsage;
@@ -508,6 +551,8 @@ export enum WorkspaceStatus {
   Active = 'Active',
   Inactive = 'Inactive',
   Archived = 'Archived',
+  /** Folder deleted, database rows kept read-only (PROTOCOL §5.1 Retired workspaces). */
+  Retired = 'Retired',
   Deleted = 'Deleted',
 }
 
@@ -655,6 +700,12 @@ export interface DiffChunk {
   isBinary?: boolean;
   /** Whether this file was too large to diff */
   isTooLarge?: boolean;
+  /**
+   * Set when the daemon's bounded `git.diffs` read (PROTOCOL §5.6) served
+   * this file without hunks: `fileTooLarge` means no diff read serves it, so
+   * read its sides with `git.showFile` / `file.read`.
+   */
+  truncatedReason?: 'fileTooLarge' | 'pageBudget';
 }
 
 export const CURRENT_DIFF_SUMMARY_VERSION = 1 as const;
@@ -923,6 +974,14 @@ export interface Note {
    */
   contentPreview?: string;
   contentLength?: number;
+  /**
+   * Truncated-read markers (§5.2 "Truncated note reads", `noteTruncatedRead: 1`).
+   * Present only when a `note.get` with `maxContentBytes` returned a prefix of
+   * a larger note: `content` is then that prefix and `contentBytes` the full
+   * UTF-8 size of the stored content. A truncated note is render-only in the app.
+   */
+  contentTruncated?: boolean;
+  contentBytes?: number;
   createdAt: string;
   updatedAt: string;
   is_pinned?: boolean; // Legacy compatibility
@@ -1192,11 +1251,6 @@ export interface AgentMetadata {
   originalAgentId?: string; // Original agent ID if this is a restored/migrated agent
   triggerType?: string; // Type of trigger (e.g., 'commit', 'pr', 'review')
   taskNoteId?: NoteId; // Phase 1C: Task note this agent is working on
-  // Agent sandbox (CoW workspace clone) fields — set by the daemon on
-  // sandboxed agents (agent.list / agent.get carry them in `metadata`).
-  sandboxPath?: string; // Absolute daemon-host path of the sandbox directory
-  sandboxId?: string; // Sandbox identifier
-  sandboxBranch?: string; // Git branch checked out inside the sandbox
   // Question-hold dismissal marker (PROTOCOL §5.5, `agent.dismissQuestions`):
   // id of the question-bearing assistant message the user dismissed. Persisted
   // by the daemon in session metadata so the dismissed question set never
@@ -1222,6 +1276,12 @@ export interface AgentMetadata {
   // rendering so state agrees across reloads and clients. Absent on legacy
   // daemons and while nothing has been resolved.
   proposalResolutions?: Record<string, 'applied' | 'dismissed'>;
+  // Workspaces created by applied workspace-create proposals (PROTOCOL §5.5):
+  // proposalId → workspaceId, recorded by the daemon when it resolves a card
+  // for a create it ran (card Apply with `origin`, `ws.workspace.applyProposal`).
+  // Lets an applied card open its workspace whoever applied it. Detail-only;
+  // absent on older daemons.
+  proposalCreatedWorkspaces?: Record<string, string>;
   // Per-conversation seen marker (PROTOCOL §5.5, `agent.markSeen`): id of the
   // newest message the user had seen. Persisted by the daemon in session
   // metadata, served on AgentLite / agent.getSession, converged via
@@ -1255,7 +1315,8 @@ export interface AgentMetadata {
     | undefined
     | any[]
     | ContextReference[]
-    | Record<string, 'applied' | 'dismissed'>;
+    | Record<string, 'applied' | 'dismissed'>
+    | Record<string, string>;
 }
 
 /**
@@ -1315,6 +1376,8 @@ export interface ToolUseBlock {
   inputTruncated?: boolean;
   /** Slim projection (§5.5): byte size of the full `input` body. */
   inputBytes?: number;
+  /** Client-only: a capped full-block read could not serve it whole (see ContentBlock). */
+  servedTruncation?: ContentBlock['servedTruncation'];
 }
 
 export interface ToolResultBlock {
@@ -1647,6 +1710,28 @@ export interface ContextLink {
   number: number;
 }
 
+/**
+ * `workspace.create` `origin` (PROTOCOL §5.1): the agent whose message carries
+ * the applied proposal and that proposal's pending key
+ * (`applyToolCallId ?? preview.title`).
+ */
+export interface WorkspaceCreateOrigin {
+  kind: 'proposal';
+  agentId: string;
+  proposalId: string;
+}
+
+/**
+ * `workspace.create` result `proposalOrigin` (PROTOCOL §5.1): what the daemon
+ * did with the request's `origin`. Present only on daemons that handle
+ * `origin`; its presence means the client must not resolve the card itself.
+ */
+export interface WorkspaceCreateProposalOutcome {
+  proposalId: string;
+  /** `dismissed` = an earlier resolution kept; `notResolved` = the daemon declined the origin. */
+  outcome: 'applied' | 'dismissed' | 'notResolved';
+}
+
 export interface CreateWorkspaceRequest {
   repositoryCheckout?: import('./types/repository-checkout').CheckoutSelection;
   idempotencyKey?: string;
@@ -1662,9 +1747,28 @@ export interface CreateWorkspaceRequest {
   setupScript?: string; // Shell script to run in worktree after creation
   environmentConfig?: EnvironmentConfig; // Remote environment configuration
   isNewRepo?: boolean; // If true, initialize a new git repository at repositoryPath
+  /**
+   * Create a plain-folder workspace (PROTOCOL §5.1 Plain-folder workspaces) at `repositoryPath`: an
+   * existing non-git folder, or a new folder the daemon creates without `.git`.
+   * Only `true` is sent; it excludes every git-only option.
+   */
+  plainFolder?: true;
   skipIsolation?: boolean; // If true, skip the isolated checkout (worktree or CoW clone) and work directly in the repo folder (wire: canonical for the deprecated skipWorktree alias)
+  /**
+   * Skip the daemon's base fetch and start the checkout at the existing
+   * `refs/remotes/<remote>/<baseRef>` (PROTOCOL §5.1). Sent only by Continue
+   * after a `base-refresh-failed` error (§9.2); older daemons ignore it.
+   */
+  skipBaseRefresh?: boolean;
   progressId?: string; // FE-minted correlation id echoed on git:clone:progress/done frames emitted during this create (PROTOCOL §5.1)
   contextLinks?: ContextLink[]; // Issue/PR context links persisted on the workspace row (PROTOCOL §5.1); omitted when there are none — older daemons ignore the field
+  /**
+   * The proposal card this create applies (PROTOCOL §5.1 "Proposal origin").
+   * The daemon resolves that pending proposal `applied` after a successful
+   * create, so the proposing agent is notified even when its chat is not open.
+   * Older daemons ignore the field.
+   */
+  origin?: WorkspaceCreateOrigin;
   initialAgent?: {
     placement?: AgentPlacement;
     /**
@@ -1730,6 +1834,10 @@ export interface UpdateWorkspaceRequest {
   baseCommitSha?: string;
   status?: WorkspaceStatus;
   statusMessage?: string;
+  /** Workspace label: missing = untouched, `null` = clear, string = set. */
+  label?: string | null;
+  /** Auto-archive opt-out: missing = untouched, boolean = set. */
+  autoArchiveDisabled?: boolean;
   tags?: string[];
   prUrl?: string | null;
   prNumber?: number | null;

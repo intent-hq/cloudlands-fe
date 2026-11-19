@@ -3,12 +3,20 @@
   import { selectWorkspaceCreationVisible } from '$store/renderer/slices/principal/principal-selectors';
   import { selectAgentProvider } from '$store/renderer/slices/agent-session/agent-session-selectors';
   /* eslint-disable max-lines */
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick, type Snippet } from 'svelte';
+  import { composerMinHeight } from '../composer-height';
+  import { pickedMentionsMetadata } from '$lib/services/mentions/registry';
   import { writable } from 'svelte/store';
   import { notify } from '$lib/components/patterns/notify';
   import { withToastCountdown } from '$lib/components/patterns/notify';
   import { createLogger } from '$lib/utils/client-logger';
   import type { Workspace } from '$shared/types';
+  import type {
+    EditorScreenReference,
+    DockEvidenceInsertion,
+    DockInsertionPart,
+    DockReferenceEdit,
+  } from '$shared/dock-evidence';
   import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
   import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
   import {
@@ -20,6 +28,7 @@
   import {
     enhancePrompt,
     EnhancePromptUnavailableError,
+    enhanceUnavailableDetail,
     isEnhancePromptAvailable,
   } from '$lib/client/live/live-prompt-enhancement';
   import { TooltipShortcut } from '$lib/components/ui/tooltip';
@@ -64,15 +73,23 @@
   import { OVERLAY_VIEWPORT_GUTTER } from '$lib/components/ui/overlay-positioning';
   import { ShortcutChip } from '$lib/components/ui/kbd';
   import { pushEscapeLayer } from '$lib/utils/escapeLayers';
+  import { registerEnhancingComposer } from './enhance-escape';
   import type { StackedMenuGroup } from '$lib/components/ui/menu';
   import { parseImageDataUrl } from './image-data-url';
   import { isSupportedImageMimeType } from './image-attachment-format';
   import {
+    selectAgentSkillsMachine,
+    selectAgentSkillsNodeState,
+    selectAgentSkillsState,
     selectSkills,
     selectSkillsError,
     selectSkillsLoading,
   } from '$store/renderer/slices/skills/skills-selectors';
-  import { loadSkillsRequested } from '$store/renderer/slices/skills/skills-slice';
+  import {
+    loadAgentSkillsRequested,
+    loadSkillsRequested,
+  } from '$store/renderer/slices/skills/skills-slice';
+  import { remoteSlashCopy } from './remote-agent-skills';
 
   import {
     togglePanel as togglePanelAction,
@@ -122,6 +139,15 @@
   interface Props {
     value: string;
     placeholder?: string;
+    /** Opt-in: the editor follows later `placeholder` changes. */
+    reactivePlaceholder?: boolean;
+    /**
+     * The host holds content not yet in `value` (e.g. live dictation): Send stays
+     * available and the host's submit barrier commits it before sending.
+     */
+    pendingContent?: boolean;
+    /** The host is preparing this submission: Send shows a busy state. */
+    submitPending?: boolean;
     disabled?: boolean;
     editableWhileDisabled?: boolean;
     /**
@@ -157,8 +183,14 @@
     panelFocused?: boolean;
     /** Whether to use compact mode (shorter height for short panels) */
     compactMode?: boolean;
+    /** Optional detached-host ceiling; preserves room for the transcript. */
+    maxComposerHeight?: number;
     /** Render as the inset ChatPanel composer surface. */
     edgeDocked?: boolean;
+    /** Toast after images are added; compact hosts rely on the staged thumbnail. */
+    announceAddedImages?: boolean;
+    /** Tooltip explaining an enabled composer's Send that is disabled only by an empty draft. */
+    sendDisabledTooltip?: string;
     /** Padding/spacing class applied to the rich text editor content. */
     editorClassName?: string;
     /** Override the horizontal inset applied to context rows and the action bar. */
@@ -167,6 +199,26 @@
     actionBarEndClassName?: string;
     /** Optional local portal target for composer tooltips. */
     tooltipPortalTarget?: Element | string;
+    /** Host tools replace the default attach/enhance/mic group; Send stays canonical. */
+    composerActions?: Snippet;
+    /** Hosts may render the existing attachment collection as a single compact row. */
+    renderAttachments?: Snippet<[ContextItem[]]>;
+    /** A host can replace selected attachment tiles without hiding ordinary context items. */
+    renderCustomAttachments?: Snippet;
+    customContextAttachmentIds?: readonly string[];
+    fileAttachmentPolicy?: FileAttachmentPolicy;
+    screenReferences?: readonly EditorScreenReference[];
+    screenInsertions?: readonly DockEvidenceInsertion[];
+    screenInterim?: readonly DockInsertionPart[];
+    /** Dictation is live (its words land at one speech point). */
+    screenSpeechActive?: boolean;
+    onScreenInsertionApplied?: (id: string, text: string) => void;
+    onCompositionChange?: (composing: boolean) => void;
+    onUserTextInput?: () => void;
+    /** A user edit deleted or brought back reference chips (marks follow their chips). */
+    onScreenReferencesEdited?: (edit: DockReferenceEdit) => void;
+    /** A host with an async stop/flush barrier performs the evidence drain before admission. */
+    deferScreenEvidenceFlush?: boolean;
     /**
      * The parent owns file drag-and-drop (e.g. ChatPanel's full-panel drop
      * target): the container's own drag handlers and drop overlay are disabled
@@ -183,7 +235,8 @@
     oncontextAdd?: (item: ContextItem) => void;
     oncontextRemove?: (id: string) => void;
     onmodelChange?: (modelId: string) => void;
-    onvaluechange?: (value: string) => void;
+    /** `programmatic`: the editor changed itself (screen-reference renumbering), not the user. */
+    onvaluechange?: (value: string, change?: { programmatic: boolean }) => void;
     /** Callback to get previous history item (up arrow) - returns null if at start of history */
     onHistoryPrev?: () => string | null;
     /** Callback to get next history item (down arrow) - returns null if at end of history */
@@ -200,6 +253,7 @@
     placeAttachmentViaTransport,
   } from './attachment-placement';
   import { splitDroppedItems } from '$lib/utils/drop-split';
+  import { fileAttachmentRejection, type FileAttachmentPolicy } from './file-attachment-policy';
   import { cn } from '$lib/utils';
   import { store as appStore } from '$store/renderer/store';
   import { m } from '$shared/paraglide/messages.js';
@@ -214,6 +268,9 @@
   let {
     value = $bindable(''),
     placeholder = m.chat_richInput_askAnything_placeholder(),
+    reactivePlaceholder = false,
+    pendingContent = false,
+    submitPending = false,
     disabled = false,
     editableWhileDisabled = false,
     inputLocked = false,
@@ -235,11 +292,28 @@
     panelFocused = true,
 
     compactMode: _compactMode = false, // Reserved for future use
+    maxComposerHeight,
     edgeDocked = false,
+    announceAddedImages = true,
+    sendDisabledTooltip,
     editorClassName = 'px-2!',
     contentInsetClassName = undefined,
     actionBarEndClassName = 'pr-1.5!',
     tooltipPortalTarget,
+    composerActions,
+    renderAttachments,
+    renderCustomAttachments,
+    customContextAttachmentIds = [],
+    fileAttachmentPolicy,
+    screenReferences,
+    screenInsertions,
+    screenInterim,
+    screenSpeechActive,
+    onScreenInsertionApplied,
+    onCompositionChange,
+    onUserTextInput,
+    onScreenReferencesEdited,
+    deferScreenEvidenceFlush = false,
     externalDropTarget = false,
     onsubmit,
     onforcesubmit,
@@ -261,9 +335,14 @@
   const defaultProviderId$ = selectEffectiveDefaultProviderId(workspaceIdStore);
   const providerCatalogEntries$ = selectProviderCatalogEntries(workspaceIdStore);
 
-  function updateValue(nextValue: string) {
+  let disposed = false;
+  const lifetimeAborter = new AbortController();
+
+  function updateValue(nextValue: string, change?: { programmatic: boolean }) {
+    if (disposed) return;
     value = nextValue;
-    onvaluechange?.(nextValue);
+    if (change) onvaluechange?.(nextValue, change);
+    else onvaluechange?.(nextValue);
   }
 
   // §5.31 gate — enhance is auggie-only; gated on the settings-derived
@@ -305,6 +384,44 @@
   const skillsLoading$ = selectSkillsLoading(workspaceIdStore);
   const skillsError$ = selectSkillsError(workspaceIdStore);
 
+  // A remote agent's `/` menu lists its machine's skills (PROTOCOL §5.34).
+  const skillsAgentIdStore = writable(agentId ?? '');
+  $effect(() => {
+    skillsAgentIdStore.set(agentId ?? '');
+  });
+  const agentSkills$ = selectAgentSkillsState(skillsAgentIdStore);
+  const skillsMachine$ = selectAgentSkillsMachine(skillsAgentIdStore);
+  const skillsNodeState$ = selectAgentSkillsNodeState(skillsAgentIdStore);
+  const skillsMachine = $derived(agentId ? $skillsMachine$ : undefined);
+  const skillsWorkspaceId = $derived(workspace?.id);
+  // Re-read when the agent, its machine or that machine's connection changes.
+  $effect(() => {
+    void $skillsNodeState$;
+    if (skillsMachine && agentId && skillsWorkspaceId) {
+      appStore.dispatch(loadAgentSkillsRequested(skillsWorkspaceId, agentId));
+    }
+  });
+  const composerSkillsLoading = $derived(
+    skillsMachine ? $agentSkills$.loading && $agentSkills$.skills.length === 0 : $skillsLoading$,
+  );
+  const composerSkillsError = $derived(skillsMachine ? $agentSkills$.error : $skillsError$);
+  const remoteSkillsCopy = $derived(
+    remoteSlashCopy(
+      skillsMachine
+        ? {
+            machine: skillsMachine,
+            skills: $agentSkills$.skills,
+            stale: $agentSkills$.stale,
+            unavailable: $agentSkills$.unavailable,
+            ready: $agentSkills$.loaded && !$agentSkills$.error,
+          }
+        : undefined,
+    ),
+  );
+  const composerSkills = $derived(
+    skillsMachine ? (remoteSkillsCopy.hideSkills ? [] : $agentSkills$.skills) : $skills$,
+  );
+
   const participation$ = selectWorkspaceParticipationContext(workspaceIdStore);
   const creation$ = selectWorkspaceCreationVisible();
   const admitted = $derived(workspace?.id ? !!$participation$ : $creation$);
@@ -314,7 +431,7 @@
   // pill must be retried or removed before the message can go out.
   let canSend = $derived(
     admitted &&
-      (value.trim() || contextItems.length > 0 || hasInlineImages) &&
+      (value.trim() || contextItems.length > 0 || hasInlineImages || pendingContent) &&
       !hasBlockingAttachments(contextItems),
   );
 
@@ -440,6 +557,27 @@
   }
 
   // Export clear method for parent components
+  /** The text the editor holds now, including just-committed screen evidence. */
+  export function getValue(): string {
+    return value;
+  }
+
+  export function flushScreenEvidence(): boolean {
+    return tiptap?.flushScreenEvidence() ?? false;
+  }
+
+  export function removeAttachment(id: string): boolean {
+    if (disposed || disabled || inputLocked || !contextItems.some((item) => item.id === id))
+      return false;
+    removeContextItem(id);
+    return true;
+  }
+
+  export async function retryAttachment(id: string): Promise<void> {
+    if (disposed || disabled || inputLocked) return;
+    await runPlacement(id);
+  }
+
   export function clear() {
     if (tiptap?.clear) {
       tiptap.clear();
@@ -536,9 +674,24 @@
           id: `mention-${Date.now()}-${index}`,
           type: 'file' as const,
           label: m.label,
-          path: (m.meta?.fullPath as string) || (m.meta?.path as string) || m.label,
+          // Path chips label themselves with any line suffix (`a.ts:12`); the
+          // path lives in meta (`filename` for bare file names).
+          path:
+            (m.meta?.fullPath as string) ||
+            (m.meta?.path as string) ||
+            (m.meta?.filename as string) ||
+            m.label,
         }),
       );
+  }
+
+  /**
+   * The message metadata recording which file and folder chips are in the
+   * editor, so the sent bubble chips only those and leaves typed or pasted
+   * `@text` (`@scope/pkg@1.2.3`) as text.
+   */
+  export function getPickedMentionsMetadata(): Record<string, unknown> {
+    return pickedMentionsMetadata(tiptap?.getMentions?.() ?? []);
   }
 
   let fileInput = $state<HTMLInputElement | null>(null);
@@ -576,10 +729,6 @@
 
   // Height constraints for auto-expand
   const MIN_HEIGHT = 65;
-  const IDLE_MIN_HEIGHT = 56;
-  const DEFAULT_HEIGHT = 100;
-  const IDLE_DEFAULT_HEIGHT = 80;
-  const COMPACT_PANEL_THRESHOLD = 640; // Keep the composer compact in short and stacked panels
   const MAX_HEIGHT_PERCENTAGE = 0.8; // Max 80% of parent panel
   const MAX_HEIGHT_ABSOLUTE = 800; // Absolute max in pixels
   const FALLBACK_MAX_HEIGHT = 300;
@@ -590,15 +739,11 @@
   const showPlaceholder = $derived(inputLocked || (isComposerFocused && !hasComposerContent));
   // Automatic geometry expands only for real composer content. Focus reveals
   // the placeholder without changing the compact idle height.
-  let dynamicDefaultHeight = $derived.by(() => {
-    if (parentPanelHeight && parentPanelHeight > COMPACT_PANEL_THRESHOLD) {
-      return hasComposerContent ? DEFAULT_HEIGHT : IDLE_DEFAULT_HEIGHT;
-    }
-    return hasComposerContent ? MIN_HEIGHT : IDLE_MIN_HEIGHT;
-  });
+  const dynamicDefaultHeight = $derived(composerMinHeight(parentPanelHeight, hasComposerContent));
 
   // Calculate max height based on parent panel (80% of panel height, capped)
   let maxAutoHeight = $derived.by(() => {
+    if (maxComposerHeight !== undefined) return Math.max(MIN_HEIGHT, maxComposerHeight);
     if (parentPanelHeight && parentPanelHeight > 0) {
       const percentageHeight = Math.floor(parentPanelHeight * MAX_HEIGHT_PERCENTAGE);
       return Math.min(percentageHeight, MAX_HEIGHT_ABSOLUTE);
@@ -620,9 +765,9 @@
   const edgeShadow = 'none';
   const composerStyle = $derived(
     `${
-      isAutoExpand
+      containerHeight === null
         ? `min-height: ${dynamicDefaultHeight}px; max-height: ${maxAutoHeight}px;`
-        : `height: ${containerHeight}px;`
+        : `height: ${Math.min(containerHeight, maxComposerHeight ?? MAX_HEIGHT_ABSOLUTE)}px;`
     }${edgeShadow ? ` box-shadow: ${edgeShadow};` : ''}`,
   );
 
@@ -766,7 +911,19 @@
     modelSwitchDialog = null;
   }
 
-  onDestroy(() => settleModelSwitchDialog(false));
+  onDestroy(() => {
+    disposed = true;
+    lifetimeAborter.abort();
+    for (const aborter of placementAborters.values()) aborter.abort();
+    placementAborters.clear();
+    settleModelSwitchDialog(false);
+    // Keyed composers can reopen the same agent before an old request settles.
+    // Retire both pending results and any surviving toast's Undo closure.
+    enhanceRequestId += 1;
+    isEnhancing = false;
+    enhancementUndoValue = null;
+    enhancedPromptValue = null;
+  });
 
   /**
    * In-flight placement cancellers keyed by context-item id. Removing an
@@ -784,6 +941,7 @@
   }
 
   function handleSubmit() {
+    if (screenReferences && !deferScreenEvidenceFlush && !flushScreenEvidence()) return;
     if (!canSend || disabled || inputLocked || isEnhancing) {
       return;
     }
@@ -795,6 +953,7 @@
   }
 
   function handleForceSubmit() {
+    if (screenReferences && !deferScreenEvidenceFlush && !flushScreenEvidence()) return;
     if (!canSend || disabled || inputLocked || isEnhancing) {
       return;
     }
@@ -804,6 +963,7 @@
   }
 
   async function handleEnhancePrompt() {
+    if (disposed) return;
     if (!admitted || !enhanceAvailable || disabled) return;
     if (!value.trim() || isEnhancing) return;
 
@@ -865,6 +1025,9 @@
           : error instanceof Error && error.message
             ? m.chat_richInput_enhanceFailedDetail_error({ detail: error.message })
             : m.chat_richInput_enhanceFailed_error(),
+        // The backend's reason (e.g. no machine for quick actions is online)
+        // is temporary: the button stays and the next use asks again.
+        enhanceUnavailableDetail(error),
       );
     } finally {
       if (currentRequestId === enhanceRequestId) {
@@ -1016,11 +1179,11 @@
 
   // Handle clipboard paste for files (images and non-images alike)
   async function handlePaste(e: ClipboardEvent) {
-    const items = e.clipboardData?.items;
-    if (!items) return;
+    const clipboard = e.clipboardData;
+    if (!clipboard) return;
 
     const pastedFiles: File[] = [];
-    for (const item of items) {
+    for (const item of Array.from(clipboard.items ?? [])) {
       if (item.kind === 'file') {
         const file = item.getAsFile();
         if (file) {
@@ -1028,6 +1191,11 @@
         }
       }
     }
+
+    // Some native paste events expose files without readable item entries.
+    // The two lists normally describe the same files: use files only as a
+    // fallback so one paste stages each attachment and its notification once.
+    if (pastedFiles.length === 0) pastedFiles.push(...Array.from(clipboard.files ?? []));
 
     if (pastedFiles.length > 0) {
       e.preventDefault(); // Prevent default paste behavior for files
@@ -1040,6 +1208,7 @@
    * flow), non-image files are placed into the workspace via the daemon.
    */
   async function processImageFiles(files: File[]) {
+    if (disposed) return;
     // Images travel as attachment-reference blocks (monorepo#3338), so the
     // composer cap matches the daemon's 30 MiB reference-image limit. The
     // chief virtual workspace has no attachment registry — its images stay
@@ -1048,18 +1217,40 @@
       workspace?.id === CHIEF_WORKSPACE_ID ? INLINE_IMAGE_MAX_BYTES : REFERENCE_IMAGE_MAX_BYTES;
 
     const imageFiles: File[] = [];
+    const notified = new Set<'disabled' | 'limit'>();
     for (const file of files) {
+      if (disposed) return;
       // Non-image files of ANY size are placed into the workspace via the
       // daemon (file.placeAttachment, PROTOCOL §5.9) and referenced by an
       // attachment block — never inlined, never dropped.
       if (!file.type.startsWith('image/')) {
+        const rejected = fileAttachmentRejection(contextItems, fileAttachmentPolicy);
+        if (rejected && fileAttachmentPolicy) {
+          if (!notified.has(rejected)) {
+            notified.add(rejected);
+            notify.error(
+              rejected === 'disabled'
+                ? fileAttachmentPolicy.unavailableMessage
+                : fileAttachmentPolicy.limitMessage,
+            );
+          }
+          continue;
+        }
         await placeNonImageFile(file);
         continue;
       }
       imageFiles.push(file);
     }
 
-    for (const item of await imageFilesToContextItems(imageFiles, { maxBytes })) {
+    if (disposed) return;
+    const items = await imageFilesToContextItems(imageFiles, {
+      maxBytes,
+      signal: lifetimeAborter.signal,
+      announceSuccess: announceAddedImages,
+    });
+    if (disposed) return;
+    for (const item of items) {
+      if (disposed) return;
       contextItems = [...contextItems, item];
       oncontextAdd?.(item);
     }
@@ -1080,6 +1271,7 @@
    * replays the committed attachment instead of placing a duplicate.
    */
   async function placeNonImageFile(file: File) {
+    if (disposed) return;
     const fileName =
       file.name === 'image.png' || file.name === 'image.jpg' || !file.name
         ? `pasted-file-${Date.now()}.${file.type.split('/')[1] || 'bin'}`
@@ -1120,10 +1312,12 @@
    * metadata) or `failed` (pill shows retry; send stays blocked).
    */
   async function runPlacement(itemId: string) {
+    if (disposed) return;
     const item = contextItems.find((i) => i.id === itemId);
     if (!item) return;
 
     const patchItem = (patch: Partial<ContextItem>) => {
+      if (disposed) return;
       contextItems = contextItems.map((i) => (i.id === itemId ? { ...i, ...patch } : i));
     };
 
@@ -1164,6 +1358,7 @@
         aborter.signal,
       );
 
+      if (disposed || aborter.signal.aborted) return;
       patchItem({
         placementStatus: 'placed',
         placementProgress: undefined,
@@ -1175,6 +1370,7 @@
       });
       const placed = contextItems.find((i) => i.id === itemId);
       if (placed) oncontextAdd?.(placed);
+      if (disposed) return;
       logger.debug('Placed attachment in workspace', {
         fileName: result.fileName,
         attachmentId: result.attachmentId,
@@ -1182,6 +1378,7 @@
       });
       notify.success(m.chat_richInput_addedFile_toast({ name: result.fileName }));
     } catch (error) {
+      if (disposed) return;
       if (isPlacementCancellation(error, aborter.signal)) {
         // User removed the attachment mid-upload — the item is already gone
         // and the daemon session was aborted; no failure UI.
@@ -1304,7 +1501,10 @@
     // In edit mode, handle is at bottom so dragging down increases height
     // Otherwise, handle is at top so dragging up increases height
     const deltaY = editMode ? e.clientY - initialY : initialY - e.clientY;
-    const newHeight = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT_ABSOLUTE, initialHeight + deltaY));
+    const newHeight = Math.max(
+      MIN_HEIGHT,
+      Math.min(maxComposerHeight ?? MAX_HEIGHT_ABSOLUTE, initialHeight + deltaY),
+    );
     containerHeight = newHeight;
   }
 
@@ -1352,6 +1552,13 @@
   $effect(() => {
     if (!contextFlyoutOpen) return;
     return pushEscapeLayer(closeContextFlyout);
+  });
+
+  // While enhancing, the editor is locked, so its own Escape handler never
+  // runs; a shared layer routes Escape to this composer (#5758).
+  $effect(() => {
+    if (!isEnhancing) return;
+    return registerEnhancingComposer(() => containerRef, handleCancelEnhance);
   });
 
   $effect(() => {
@@ -1450,14 +1657,20 @@
           ? m.chat_richInput_queueMessage_ariaLabel()
           : m.chat_richInput_sendMessage_ariaLabel(),
   );
+  // The disabled button passes hover to the tooltip's trigger wrapper, so the reason is reachable.
+  const showSendDisabledReason = $derived(
+    !!sendDisabledTooltip && buttonMode === 'send' && !editMode && !disabled && !canSend,
+  );
   const buttonTooltipLabel = $derived(
-    buttonMode === 'stop'
-      ? m.chat_richInput_stop_label()
-      : buttonMode === 'queue'
-        ? m.chat_richInput_queueMessage_ariaLabel()
-        : editMode
-          ? m.chat_richInput_saveAndResend_label()
-          : m.chat_richInput_send_label(),
+    showSendDisabledReason && sendDisabledTooltip
+      ? sendDisabledTooltip
+      : buttonMode === 'stop'
+        ? m.chat_richInput_stop_label()
+        : buttonMode === 'queue'
+          ? m.chat_richInput_queueMessage_ariaLabel()
+          : editMode
+            ? m.chat_richInput_saveAndResend_label()
+            : m.chat_richInput_send_label(),
   );
 </script>
 
@@ -1514,152 +1727,190 @@
     tabindex={-1}
   ></Button>
 
-  <!-- Non-image context items and selections - shown above editor when present -->
-  {#if nonImageItems.length > 0}
-    <div
-      class="flex min-w-0 items-center gap-1 overflow-x-auto pt-1 scrollbar-none {contentInsetClasses}"
-      style="-ms-overflow-style: none; scrollbar-width: none;"
-    >
-      {#each nonImageItems as item (item.id)}
-        {#if item.type === 'selection' && item.content}
-          <TooltipRich side="top" align="start" maxWidth="24rem" delayDuration={300}>
-            {#snippet children()}
-              <ContextChip
-                type="selection"
-                label={item.label}
-                maxLabelWidth="120px"
-                removable
-                onRemove={() => removeContextItem(item.id)}
-              />
-            {/snippet}
-            {#snippet content()}
-              <Header size={6}>{m.chat_richInput_selectedText_label()}</Header>
-              <div class="mt-1 text-xs whitespace-pre-wrap max-w-80 overflow-auto line-clamp-6">
-                {item.content}
-              </div>
-            {/snippet}
-          </TooltipRich>
-        {:else if item.type === 'file' && (item.file || item.imageData || item.attachmentId || item.placementStatus)}
-          <!-- Non-image file with chip preview (placed attachments render
+  <!-- A bounded composer scrolls draft and attachments together, keeping actions visible. -->
+  <div class={maxComposerHeight !== undefined ? 'min-h-6 flex-1 overflow-y-auto' : 'contents'}>
+    {#if renderAttachments}
+      {@render renderAttachments(contextItems)}
+    {/if}
+    {#if !renderAttachments && renderCustomAttachments}
+      <!-- Keep the controller/dialog mounted even when the attachment row becomes empty. -->
+      <div
+        class={cn(
+          'min-w-0',
+          contextItems.some((item) => customContextAttachmentIds.includes(item.id)) &&
+            `pt-1 ${contentInsetClasses}`,
+        )}
+      >
+        {@render renderCustomAttachments()}
+      </div>
+    {/if}
+    <!-- Non-image context items and selections - shown above editor when present -->
+    {#if !renderAttachments && nonImageItems.some((item) => !customContextAttachmentIds.includes(item.id))}
+      <div
+        class="flex min-w-0 items-center gap-1 overflow-x-auto pt-1 scrollbar-none {contentInsetClasses}"
+        style="-ms-overflow-style: none; scrollbar-width: none;"
+      >
+        {#each nonImageItems.filter((item) => !customContextAttachmentIds.includes(item.id)) as item (item.id)}
+          {#if item.type === 'selection' && item.content}
+            <TooltipRich side="top" align="start" maxWidth="24rem" delayDuration={300}>
+              {#snippet children()}
+                <ContextChip
+                  type="selection"
+                  label={item.label}
+                  maxLabelWidth="120px"
+                  removable
+                  onRemove={() => removeContextItem(item.id)}
+                />
+              {/snippet}
+              {#snippet content()}
+                <Header size={6}>{m.chat_richInput_selectedText_label()}</Header>
+                <div class="mt-1 text-xs whitespace-pre-wrap max-w-80 overflow-auto line-clamp-6">
+                  {item.content}
+                </div>
+              {/snippet}
+            </TooltipRich>
+          {:else if item.type === 'file' && (item.file || item.imageData || item.attachmentId || item.placementStatus)}
+            <!-- Non-image file with chip preview (placed attachments render
                from their registry metadata — no File handle, no bytes).
                Staged/placing/failed items render their placement state. -->
+            <AttachmentPreview
+              id={item.id}
+              name={item.label}
+              type={item.file?.type || item.imageMimeType || item.attachmentMimeType || ''}
+              size={item.file?.size ?? item.attachmentSize}
+              file={item.file}
+              imageData={item.imageData}
+              imageMimeType={item.imageMimeType}
+              onRemove={removeContextItem}
+              placementStatus={item.placementStatus}
+              placementProgress={item.placementProgress}
+              placementError={item.placementError}
+              onRetry={(id) => void runPlacement(id)}
+              variant="chip"
+            />
+          {:else}
+            <!-- Other context items (notes, folders, etc.) -->
+            <ContextChip
+              type={item.type}
+              label={item.label}
+              maxLabelWidth="120px"
+              removable
+              onRemove={() => removeContextItem(item.id)}
+            />
+          {/if}
+        {/each}
+      </div>
+    {/if}
+
+    <!-- TipTap Editor replacing textarea so mentions render as pills -->
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="editor-wrapper relative min-h-6 cursor-text {isAutoExpand
+        ? 'flex-1 overflow-y-auto'
+        : 'flex-1 overflow-hidden'} {editMode ? 'pr-5' : ''}"
+      class:placeholder-hidden={!showPlaceholder}
+      onclick={() => tiptap?.focus()}
+    >
+      <TipTapEditor
+        bind:this={tiptap}
+        class={isAutoExpand ? '' : 'h-full overflow-y-auto'}
+        editorClassName={cn('text-sm! leading-5!', editorClassName)}
+        minHeight={20}
+        maxHeight={isAutoExpand ? 9999 : 9999}
+        {autoFocus}
+        {value}
+        {placeholder}
+        {reactivePlaceholder}
+        disabled={disabled || isEnhancing}
+        editableWhileDisabled={editableWhileDisabled && !isEnhancing}
+        {inputLocked}
+        {screenReferences}
+        {screenInsertions}
+        {screenInterim}
+        {screenSpeechActive}
+        {onCompositionChange}
+        {onUserTextInput}
+        {onScreenReferencesEdited}
+        onScreenInsertionApplied={(id, text) => {
+          if (disposed) return;
+          value = text;
+          onScreenInsertionApplied?.(id, text);
+        }}
+        workspace={workspace ?? undefined}
+        skills={composerSkills}
+        skillsLoading={composerSkillsLoading}
+        skillsError={composerSkillsError}
+        slashEmptyLabel={remoteSkillsCopy.emptyLabel}
+        slashNotice={remoteSkillsCopy.notice}
+        unavailableSkillTitle={remoteSkillsCopy.unavailableTitle}
+        onSkillsRetry={() => {
+          if (!workspace?.id) return;
+          if (skillsMachine && agentId) {
+            appStore.dispatch(loadAgentSkillsRequested(workspace.id, agentId));
+          } else {
+            appStore.dispatch(loadSkillsRequested(workspace.id));
+          }
+        }}
+        onUpdate={(text, change) => {
+          handleCancelEnhance();
+          if (
+            enhancementUndoValue !== null &&
+            enhancedPromptValue !== null &&
+            text !== enhancedPromptValue
+          ) {
+            enhancementUndoValue = null;
+            enhancedPromptValue = null;
+          }
+          updateValue(text, change);
+          // Update inline images state for send button reactivity
+          hasInlineImages = (tiptap?.getInlineImages?.() ?? []).length > 0;
+        }}
+        onSubmit={handleSubmit}
+        onForceSubmit={handleForceSubmit}
+        onEscape={isEnhancing ? handleCancelEnhance : editMode ? oncancel : undefined}
+        {onHistoryPrev}
+        {onHistoryNext}
+        onSelectionChange={(selectedText) => (editorSelection = selectedText)}
+        onMentionSelect={(item) => {
+          // Mentions are already rendered as chips in the editor
+          // Don't add them to the context header - that's only for:
+          // - Currently open file/note in main panel
+          // - Selected text
+          // Just log for debugging
+          logger.debug('Mention selected:', item);
+        }}
+      />
+
+      {#if isEnhancing}
+        <div class="shimmer-overlay-wrapper">
+          <div class="shimmer-overlay"></div>
+        </div>
+      {/if}
+    </div>
+
+    <!-- Image attachments - shown below editor in Slack-style thumbnail row -->
+    {#if !renderAttachments && imageAttachments.length > 0}
+      <div
+        class="flex min-w-0 items-center gap-2 overflow-x-auto py-1 scrollbar-none {contentInsetClasses}"
+        style="-ms-overflow-style: none; scrollbar-width: none;"
+      >
+        {#each imageAttachments as item (item.id)}
           <AttachmentPreview
             id={item.id}
             name={item.label}
-            type={item.file?.type || item.imageMimeType || item.attachmentMimeType || ''}
-            size={item.file?.size ?? item.attachmentSize}
+            type={item.file?.type || item.imageMimeType || ''}
+            size={item.file?.size}
             file={item.file}
             imageData={item.imageData}
             imageMimeType={item.imageMimeType}
             onRemove={removeContextItem}
-            placementStatus={item.placementStatus}
-            placementProgress={item.placementProgress}
-            placementError={item.placementError}
-            onRetry={(id) => void runPlacement(id)}
-            variant="chip"
+            variant="thumbnail"
           />
-        {:else}
-          <!-- Other context items (notes, folders, etc.) -->
-          <ContextChip
-            type={item.type}
-            label={item.label}
-            maxLabelWidth="120px"
-            removable
-            onRemove={() => removeContextItem(item.id)}
-          />
-        {/if}
-      {/each}
-    </div>
-  {/if}
-
-  <!-- TipTap Editor replacing textarea so mentions render as pills -->
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class="editor-wrapper relative min-h-6 cursor-text {isAutoExpand
-      ? 'flex-1 overflow-y-auto'
-      : 'flex-1 overflow-hidden'} {editMode ? 'pr-5' : ''}"
-    class:placeholder-hidden={!showPlaceholder}
-    onclick={() => tiptap?.focus()}
-  >
-    <TipTapEditor
-      bind:this={tiptap}
-      class={isAutoExpand ? '' : 'h-full overflow-y-auto'}
-      editorClassName={cn('text-sm! leading-5!', editorClassName)}
-      minHeight={20}
-      maxHeight={isAutoExpand ? 9999 : 9999}
-      {autoFocus}
-      {value}
-      {placeholder}
-      disabled={disabled || isEnhancing}
-      editableWhileDisabled={editableWhileDisabled && !isEnhancing}
-      {inputLocked}
-      workspace={workspace ?? undefined}
-      skills={$skills$}
-      skillsLoading={$skillsLoading$}
-      skillsError={$skillsError$}
-      onSkillsRetry={() => {
-        if (workspace?.id) appStore.dispatch(loadSkillsRequested(workspace.id));
-      }}
-      onUpdate={(text) => {
-        handleCancelEnhance();
-        if (
-          enhancementUndoValue !== null &&
-          enhancedPromptValue !== null &&
-          text !== enhancedPromptValue
-        ) {
-          enhancementUndoValue = null;
-          enhancedPromptValue = null;
-        }
-        updateValue(text);
-        // Update inline images state for send button reactivity
-        hasInlineImages = (tiptap?.getInlineImages?.() ?? []).length > 0;
-      }}
-      onSubmit={handleSubmit}
-      onForceSubmit={handleForceSubmit}
-      onEscape={isEnhancing ? handleCancelEnhance : editMode ? oncancel : undefined}
-      {onHistoryPrev}
-      {onHistoryNext}
-      onSelectionChange={(selectedText) => (editorSelection = selectedText)}
-      onMentionSelect={(item) => {
-        // Mentions are already rendered as chips in the editor
-        // Don't add them to the context header - that's only for:
-        // - Currently open file/note in main panel
-        // - Selected text
-        // Just log for debugging
-        logger.debug('Mention selected:', item);
-      }}
-    />
-
-    {#if isEnhancing}
-      <div class="shimmer-overlay-wrapper">
-        <div class="shimmer-overlay"></div>
+        {/each}
       </div>
     {/if}
   </div>
-
-  <!-- Image attachments - shown below editor in Slack-style thumbnail row -->
-  {#if imageAttachments.length > 0}
-    <div
-      class="flex min-w-0 items-center gap-2 overflow-x-auto py-1 scrollbar-none {contentInsetClasses}"
-      style="-ms-overflow-style: none; scrollbar-width: none;"
-    >
-      {#each imageAttachments as item (item.id)}
-        <AttachmentPreview
-          id={item.id}
-          name={item.label}
-          type={item.file?.type || item.imageMimeType || ''}
-          size={item.file?.size}
-          file={item.file}
-          imageData={item.imageData}
-          imageMimeType={item.imageMimeType}
-          onRemove={removeContextItem}
-          variant="thumbnail"
-        />
-      {/each}
-    </div>
-  {/if}
-
   <!-- Hidden file input - accepts any file type -->
   <Input bind:ref={fileInput} type="file" multiple class="hidden" onchange={handleFileChange} />
   <!-- Action Bar -->
@@ -1711,200 +1962,206 @@
     </div>
 
     <div class="flex min-w-0 shrink-0 items-center gap-1.5" data-chat-input-submit-actions>
-      <div class="relative inline-block">
-        <Menu.Root
-          bind:open={promptActionsOpen}
-          onOpenChange={(open) => {
-            if (open) insertingContextMention = false;
-            else contextFlyoutOpen = false;
-          }}
-        >
-          <Menu.Trigger>
-            {#snippet child({ props })}
-              <Button
-                {...props}
-                variant="ghost-light"
-                size="icon-sm"
-                {disabled}
-                aria-label={m.ui_breadcrumb_more_label()}
-                data-testid="prompt-actions-trigger"
-              >
-                <Fa icon={faPlus} size={16} class="size-4" />
-              </Button>
-            {/snippet}
-          </Menu.Trigger>
-          <Menu.Content
-            align="end"
-            side="top"
-            class="w-60"
-            onInteractOutside={(event) => {
-              if (event.target instanceof Node && contextFlyoutRef?.contains(event.target)) {
-                event.preventDefault();
-              }
-            }}
-            onCloseAutoFocus={(event) => {
-              if (insertingContextMention) event.preventDefault();
+      {#if composerActions}
+        {@render composerActions()}
+      {:else}
+        <div class="relative inline-block">
+          <Menu.Root
+            bind:open={promptActionsOpen}
+            onOpenChange={(open) => {
+              if (open) insertingContextMention = false;
+              else contextFlyoutOpen = false;
             }}
           >
-            {#each promptActionGroups as group, index (group.id)}
-              {#if index > 0}<Menu.Separator />{/if}
-              <Menu.Group>
-                {#each group.items as item (item.id)}
-                  {#if item.id === 'add-context'}
-                    <Popover.Root bind:open={contextFlyoutOpen}>
-                      <Menu.Item
-                        bind:ref={contextFlyoutTrigger}
-                        aria-haspopup="dialog"
-                        aria-expanded={contextFlyoutOpen}
-                        aria-controls={contextFlyoutOpen ? contextFlyoutId : undefined}
-                        onSelect={(event) => {
-                          event.preventDefault();
-                          openContextFlyout();
-                        }}
-                        onpointermove={(event) => {
-                          if (event.pointerType === 'mouse' && !contextFlyoutOpen) {
+            <Menu.Trigger>
+              {#snippet child({ props })}
+                <Button
+                  {...props}
+                  variant="ghost-light"
+                  size="icon-sm"
+                  {disabled}
+                  aria-label={m.ui_breadcrumb_more_label()}
+                  data-testid="prompt-actions-trigger"
+                >
+                  <Fa icon={faPlus} size={16} class="size-4" />
+                </Button>
+              {/snippet}
+            </Menu.Trigger>
+            <Menu.Content
+              align="end"
+              side="top"
+              class="w-60"
+              onInteractOutside={(event) => {
+                if (event.target instanceof Node && contextFlyoutRef?.contains(event.target)) {
+                  event.preventDefault();
+                }
+              }}
+              onCloseAutoFocus={(event) => {
+                if (insertingContextMention) event.preventDefault();
+              }}
+            >
+              {#each promptActionGroups as group, index (group.id)}
+                {#if index > 0}<Menu.Separator />{/if}
+                <Menu.Group>
+                  {#each group.items as item (item.id)}
+                    {#if item.id === 'add-context'}
+                      <Popover.Root bind:open={contextFlyoutOpen}>
+                        <Menu.Item
+                          bind:ref={contextFlyoutTrigger}
+                          aria-haspopup="dialog"
+                          aria-expanded={contextFlyoutOpen}
+                          aria-controls={contextFlyoutOpen ? contextFlyoutId : undefined}
+                          onSelect={(event) => {
+                            event.preventDefault();
                             openContextFlyout();
-                          }
-                        }}
-                        onkeydown={(event) => {
-                          if (event.key !== 'ArrowRight') return;
-                          event.preventDefault();
-                          openContextFlyout();
-                        }}
-                      >
-                        {#snippet leading()}
-                          <Fa icon={faAt} size={16} class="size-4 text-muted-foreground" />
-                        {/snippet}
-                        <span class="min-w-0 flex-1">{item.label}</span>
-                        <span class="ml-5 flex h-lh shrink-0 items-center" aria-hidden="true">
-                          <ShortcutChip>@</ShortcutChip>
-                        </span>
-                        <Menu.Indicator state="submenu" />
-                      </Menu.Item>
-                      <Popover.Content
-                        id={contextFlyoutId}
-                        customAnchor={contextFlyoutTrigger}
-                        role="dialog"
-                        aria-label={m.chat_contextPicker_selectPanels_ariaLabel()}
-                        aria-describedby={`${contextFlyoutId}-description`}
-                        side={contextFlyoutSide}
-                        sideOffset={contextFlyoutGap}
-                        align="start"
-                        class="flex w-80 max-h-(--bits-popover-content-available-height) flex-col p-0"
-                        onCloseAutoFocus={(event) => {
-                          event.preventDefault();
-                          if (restoreContextTrigger && promptActionsOpen) {
-                            contextFlyoutTrigger?.focus();
-                          }
-                        }}
-                        onkeydown={(event) => {
-                          // Text inputs keep Left for moving the caret.
-                          if (event.key !== 'ArrowLeft' || event.target instanceof HTMLInputElement)
-                            return;
-                          event.preventDefault();
-                          closeContextFlyout();
-                        }}
-                      >
-                        <ContextPickerButton
-                          bind:bodyRef={contextFlyoutRef}
-                          panels={availablePanels}
-                          selections={availableSelections}
-                          {workspace}
-                          {disabled}
-                          currentAgentId={agentId}
-                          onToggle={handleTogglePanel}
-                          onToggleSelection={handleToggleSelection}
-                          onInsertMention={async (mention) => {
-                            // The picker calls onPick synchronously; let both focus scopes
-                            // unmount before placing the mention and caret in the editor.
-                            await tick();
-                            tiptap?.insertMention(mention);
                           }}
-                          onPick={() => {
-                            insertingContextMention = true;
-                            contextFlyoutOpen = false;
-                            promptActionsOpen = false;
+                          onpointermove={(event) => {
+                            if (event.pointerType === 'mouse' && !contextFlyoutOpen) {
+                              openContextFlyout();
+                            }
                           }}
-                          renderTrigger={false}
-                          descriptionId={`${contextFlyoutId}-description`}
-                          embedded
-                        />
-                      </Popover.Content>
-                    </Popover.Root>
-                  {:else}
-                    <Menu.CommandItem
-                      icon={item.icon}
-                      label={item.label}
-                      shortcut={item.shortcut}
-                      disabled={item.disabled}
-                      onSelect={item.onSelect}
-                    />
-                  {/if}
-                {/each}
-              </Menu.Group>
-            {/each}
-          </Menu.Content>
-        </Menu.Root>
-      </div>
+                          onkeydown={(event) => {
+                            if (event.key !== 'ArrowRight') return;
+                            event.preventDefault();
+                            openContextFlyout();
+                          }}
+                        >
+                          {#snippet leading()}
+                            <Fa icon={faAt} size={16} class="size-4 text-muted-foreground" />
+                          {/snippet}
+                          <span class="min-w-0 flex-1">{item.label}</span>
+                          <span class="ml-5 flex h-lh shrink-0 items-center" aria-hidden="true">
+                            <ShortcutChip>@</ShortcutChip>
+                          </span>
+                          <Menu.Indicator state="submenu" />
+                        </Menu.Item>
+                        <Popover.Content
+                          id={contextFlyoutId}
+                          customAnchor={contextFlyoutTrigger}
+                          role="dialog"
+                          aria-label={m.chat_contextPicker_selectPanels_ariaLabel()}
+                          aria-describedby={`${contextFlyoutId}-description`}
+                          side={contextFlyoutSide}
+                          sideOffset={contextFlyoutGap}
+                          align="start"
+                          class="flex w-80 max-h-(--bits-popover-content-available-height) flex-col p-0"
+                          onCloseAutoFocus={(event) => {
+                            event.preventDefault();
+                            if (restoreContextTrigger && promptActionsOpen) {
+                              contextFlyoutTrigger?.focus();
+                            }
+                          }}
+                          onkeydown={(event) => {
+                            // Text inputs keep Left for moving the caret.
+                            if (
+                              event.key !== 'ArrowLeft' ||
+                              event.target instanceof HTMLInputElement
+                            )
+                              return;
+                            event.preventDefault();
+                            closeContextFlyout();
+                          }}
+                        >
+                          <ContextPickerButton
+                            bind:bodyRef={contextFlyoutRef}
+                            panels={availablePanels}
+                            selections={availableSelections}
+                            {workspace}
+                            {disabled}
+                            currentAgentId={agentId}
+                            onToggle={handleTogglePanel}
+                            onToggleSelection={handleToggleSelection}
+                            onInsertMention={async (mention) => {
+                              // The picker calls onPick synchronously; let both focus scopes
+                              // unmount before placing the mention and caret in the editor.
+                              await tick();
+                              tiptap?.insertMention(mention);
+                            }}
+                            onPick={() => {
+                              insertingContextMention = true;
+                              contextFlyoutOpen = false;
+                              promptActionsOpen = false;
+                            }}
+                            renderTrigger={false}
+                            descriptionId={`${contextFlyoutId}-description`}
+                            embedded
+                          />
+                        </Popover.Content>
+                      </Popover.Root>
+                    {:else}
+                      <Menu.CommandItem
+                        icon={item.icon}
+                        label={item.label}
+                        shortcut={item.shortcut}
+                        disabled={item.disabled}
+                        onSelect={item.onSelect}
+                      />
+                    {/if}
+                  {/each}
+                </Menu.Group>
+              {/each}
+            </Menu.Content>
+          </Menu.Root>
+        </div>
 
-      {#if micTranscribing}
-        <TooltipShortcut
-          label={m.chat_richInput_micCancelTranscribing_label()}
-          side="top"
-          portalTarget={tooltipPortalTarget}
-        >
-          <Button
-            variant="ghost-light"
-            size="icon-sm"
-            onclick={handleMicCancelTranscription}
-            onmousedown={handleMicMouseDown}
-            aria-label={m.chat_richInput_micCancelTranscribing_label()}
-            data-testid="composer-mic-button"
+        {#if micTranscribing}
+          <TooltipShortcut
+            label={m.chat_richInput_micCancelTranscribing_label()}
+            side="top"
+            portalTarget={tooltipPortalTarget}
           >
-            <IntentMarkLoader size={14} />
-          </Button>
-        </TooltipShortcut>
-      {:else if micRecording}
-        <TooltipShortcut
-          label={m.chat_richInput_micStop_label()}
-          shortcut="Escape"
-          side="top"
-          portalTarget={tooltipPortalTarget}
-        >
-          <Button
-            variant="ghost-light"
-            size="icon-sm"
-            onclick={handleMicClick}
-            onmousedown={handleMicMouseDown}
-            aria-label={m.chat_richInput_micStop_label()}
-            aria-pressed="true"
-            class="text-danger animate-pulse"
-            data-testid="composer-mic-button"
+            <Button
+              variant="ghost-light"
+              size="icon-sm"
+              onclick={handleMicCancelTranscription}
+              onmousedown={handleMicMouseDown}
+              aria-label={m.chat_richInput_micCancelTranscribing_label()}
+              data-testid="composer-mic-button"
+            >
+              <IntentMarkLoader size={14} />
+            </Button>
+          </TooltipShortcut>
+        {:else if micRecording}
+          <TooltipShortcut
+            label={m.chat_richInput_micStop_label()}
+            shortcut="Escape"
+            side="top"
+            portalTarget={tooltipPortalTarget}
           >
-            <Fa icon={faMicrophone} size="sm" />
-          </Button>
-        </TooltipShortcut>
-      {:else if $effectiveVoiceEngine$ !== 'unavailable'}
-        <TooltipShortcut
-          label={m.chat_richInput_micStart_label()}
-          side="top"
-          portalTarget={tooltipPortalTarget}
-        >
-          <Button
-            variant="ghost-light"
-            size="icon-sm"
-            {disabled}
-            onclick={handleMicClick}
-            onmousedown={handleMicMouseDown}
-            aria-label={m.chat_richInput_micStart_label()}
-            aria-pressed="false"
-            data-testid="composer-mic-button"
+            <Button
+              variant="ghost-light"
+              size="icon-sm"
+              onclick={handleMicClick}
+              onmousedown={handleMicMouseDown}
+              aria-label={m.chat_richInput_micStop_label()}
+              aria-pressed="true"
+              class="text-danger animate-pulse"
+              data-testid="composer-mic-button"
+            >
+              <Fa icon={faMicrophone} size="sm" />
+            </Button>
+          </TooltipShortcut>
+        {:else if $effectiveVoiceEngine$ !== 'unavailable'}
+          <TooltipShortcut
+            label={m.chat_richInput_micStart_label()}
+            side="top"
+            portalTarget={tooltipPortalTarget}
           >
-            <Fa icon={faMicrophone} size="sm" />
-          </Button>
-        </TooltipShortcut>
+            <Button
+              variant="ghost-light"
+              size="icon-sm"
+              {disabled}
+              onclick={handleMicClick}
+              onmousedown={handleMicMouseDown}
+              aria-label={m.chat_richInput_micStart_label()}
+              aria-pressed="false"
+              data-testid="composer-mic-button"
+            >
+              <Fa icon={faMicrophone} size="sm" />
+            </Button>
+          </TooltipShortcut>
+        {/if}
       {/if}
-
       {#if editMode}
         <div class="absolute right-2 top-2">
           <TooltipShortcut
@@ -1926,7 +2183,7 @@
       {/if}
       <TooltipShortcut
         label={buttonTooltipLabel}
-        shortcut={buttonMode === 'stop' ? undefined : $sendShortcut$}
+        shortcut={buttonMode === 'stop' || showSendDisabledReason ? undefined : $sendShortcut$}
         secondary={buttonMode === 'queue' && onforcesubmit && $forceSendShortcut$
           ? {
               label: m.chat_queuedMessages_sendImmediately_label(),
@@ -1946,6 +2203,8 @@
             : disabled || inputLocked || !canSend || isEnhancing}
           aria-label={buttonLabel}
           data-mode={buttonMode}
+          aria-busy={submitPending || undefined}
+          data-pending={submitPending || undefined}
           data-testid="composer-submit-button"
         >
           {#key buttonMode === 'stop'}

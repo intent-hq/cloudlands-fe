@@ -39,10 +39,13 @@ vi.mock('$store/renderer/store', async () => {
     await import('$store/renderer/utils/test-helpers/store-mock');
   const { initialState, providerCatalogLoaded, providerCatalogReducer } =
     await import('$store/renderer/slices/provider-catalog/provider-catalog-slice');
-  const { MOCK_PROVIDER_CATALOG } = await import('../../../test/fixtures/provider-catalog.fixture');
+  const { MOCK_CURSOR_PROVIDER, MOCK_PROVIDER_CATALOG } =
+    await import('../../../test/fixtures/provider-catalog.fixture');
   const providerCatalog = providerCatalogReducer(
     initialState,
-    providerCatalogLoaded(MOCK_PROVIDER_CATALOG),
+    providerCatalogLoaded({
+      providers: [...MOCK_PROVIDER_CATALOG.providers, MOCK_CURSOR_PROVIDER],
+    }),
   );
   return createAppStoreMockModule({ state: () => ({ ...authority.state, providerCatalog }) });
 });
@@ -151,6 +154,123 @@ describe('provider-status-bridge-seeder', () => {
       expect(mockedRequest).not.toHaveBeenCalledWith('host.exec', expect.anything());
     },
   );
+  it.each([true, false, null])(
+    'uses daemon discovery for Cursor and preserves auth=%s',
+    async (authenticated) => {
+      routeDaemon({
+        'host.providerDiscovery': {
+          providers: [
+            { id: 'cursor', installed: true, resolvedPath: '/usr/local/bin/cursor-agent' },
+          ],
+        },
+        'host.providerAuthStatus': authOne('cursor', authenticated),
+      });
+      const response = await mockInvoke<Envelope<{ available: boolean; authenticated?: boolean }>>(
+        PROVIDERS_CHANNELS.CHECK_SINGLE,
+        { providerId: 'cursor', force: true },
+      );
+      expect(response).toMatchObject({
+        success: true,
+        providerId: 'cursor',
+        data: { available: true },
+      });
+      expect(response.data?.authenticated).toBe(authenticated ?? undefined);
+      expect(mockedRequest).not.toHaveBeenCalledWith('host.findBinary', expect.anything());
+    },
+  );
+
+  it.each([
+    ['not installed', { id: 'cursor', installed: false, resolvedPath: null }],
+    ['gated off', { id: 'cursor', installed: true, gatedOff: 'feature' }],
+    ['absent from an older daemon', undefined],
+  ])('reports Cursor unavailable when %s, without an auth probe', async (_label, row) => {
+    routeDaemon({ 'host.providerDiscovery': { providers: row ? [row] : [] } });
+    const response = await mockInvoke<Envelope<{ available: boolean; authenticated?: boolean }>>(
+      PROVIDERS_CHANNELS.CHECK_SINGLE,
+      { providerId: 'cursor', force: true },
+    );
+    expect(response).toEqual({ success: true, providerId: 'cursor', data: { available: false } });
+    expect(mockedRequest).not.toHaveBeenCalledWith('host.providerAuthStatus', expect.anything());
+    expect(mockedRequest).not.toHaveBeenCalledWith('host.findBinary', expect.anything());
+  });
+
+  const GROK_REASON =
+    'cursor-agent runs the Grok agent host (grok-agent 1.4.2), not the Cursor CLI. Run "cursor-agent update --channel cursor" to switch back.';
+
+  it.each([PROVIDERS_CHANNELS.CHECK_SINGLE, PROVIDERS_CHANNELS.GET_AVAILABILITY])(
+    'surfaces a refused Cursor CLI as unsupported guidance, not not-installed, through %s',
+    async (channel) => {
+      routeDaemon({
+        'host.checkAuggie': { available: false },
+        'host.toolAvailability': NO_TOOLS,
+        'host.providerAuthStatus': authSweep(),
+        'host.providerDiscovery': {
+          providers: [
+            {
+              id: 'cursor',
+              installed: false,
+              resolvedPath: '/home/u/.local/bin/cursor-agent',
+              cliVersion: 'grok-agent 1.4.2',
+              unavailableReason: GROK_REASON,
+            },
+          ],
+        },
+      });
+      const response = await mockInvoke<
+        Envelope<ProviderAvailabilityResult & { available: boolean }>
+      >(
+        channel,
+        channel === PROVIDERS_CHANNELS.CHECK_SINGLE
+          ? { providerId: 'cursor', force: true }
+          : undefined,
+      );
+      const status =
+        channel === PROVIDERS_CHANNELS.GET_AVAILABILITY
+          ? response.data?.providers.cursor
+          : response.data;
+      expect(status).toEqual({
+        available: false,
+        version: 'grok-agent 1.4.2',
+        unavailableReason: GROK_REASON,
+        warning: `Cursor CLI unsupported: ${GROK_REASON}`,
+      });
+    },
+  );
+
+  it('reports the Cursor CLI version for an installed Cursor', async () => {
+    routeDaemon({
+      'host.providerDiscovery': {
+        providers: [{ id: 'cursor', installed: true, cliVersion: '2026.11.05-86047df' }],
+      },
+      'host.providerAuthStatus': authOne('cursor', true),
+    });
+    const response = await mockInvoke<Envelope<{ available: boolean }>>(
+      PROVIDERS_CHANNELS.CHECK_SINGLE,
+      { providerId: 'cursor', force: true },
+    );
+    expect(response.data).toEqual({
+      available: true,
+      authenticated: true,
+      version: '2026.11.05-86047df',
+    });
+  });
+
+  it.each([
+    ['an installed', { id: 'cursor', installed: true }, true],
+    ['a refused', { id: 'cursor', installed: false, unavailableReason: 'Grok agent host' }, false],
+  ])('counts %s Cursor CLI toward hasAnyProvider like any provider', async (_l, row, hasAny) => {
+    routeDaemon({
+      'host.checkAuggie': { available: false },
+      'host.toolAvailability': NO_TOOLS,
+      'host.providerAuthStatus': authSweep(),
+      'host.providerDiscovery': { providers: [row] },
+    });
+    const response = await mockInvoke<Envelope<ProviderAvailabilityResult>>(
+      PROVIDERS_CHANNELS.GET_AVAILABILITY,
+    );
+    expect(response.data?.hasAnyProvider).toBe(hasAny);
+  });
+
   beforeAll(async () => {
     const { withLegacyPrincipal } = await import('../../../test/fixtures/principal-state');
     authority.state = withLegacyPrincipal({});
@@ -268,98 +388,94 @@ describe('provider-status-bridge-seeder', () => {
     expect(mockedRequest).toHaveBeenCalledTimes(3);
   });
 
-  describe.each([
-    PROVIDERS_CHANNELS.GET_AVAILABILITY,
-    PROVIDERS_CHANNELS.CHECK_SINGLE,
-    'claude-code:check-availability',
-  ])('Claude discovery through %s', (channel) => {
-    const invoke = () =>
-      mockInvoke<
-        Envelope<ProviderAvailabilityResult & { available: boolean; authenticated?: boolean }> & {
-          available: boolean;
-        }
-      >(channel, channel === PROVIDERS_CHANNELS.CHECK_SINGLE ? 'claude-code' : undefined);
+  describe.each([PROVIDERS_CHANNELS.GET_AVAILABILITY, PROVIDERS_CHANNELS.CHECK_SINGLE])(
+    'Claude discovery through %s',
+    (channel) => {
+      const invoke = () =>
+        mockInvoke<
+          Envelope<ProviderAvailabilityResult & { available: boolean; authenticated?: boolean }> & {
+            available: boolean;
+          }
+        >(channel, channel === PROVIDERS_CHANNELS.CHECK_SINGLE ? 'claude-code' : undefined);
 
-    it.each([
-      {
-        name: 'npx launch',
-        row: { id: 'claude-code', installed: true, resolvedPath: '/bin/npx' },
-        available: true,
-      },
-      {
-        name: 'valid adapter override without npx',
-        row: { id: 'claude-code', installed: true, resolvedPath: null },
-        available: true,
-      },
-      { name: 'absent', row: { id: 'claude-code', installed: false }, available: false },
-      {
-        name: 'gated',
-        row: { id: 'claude-code', installed: true, gatedOff: 'disabled' },
-        available: false,
-      },
-      { name: 'missing row', row: undefined, available: false },
-    ])('uses the discovery verdict for $name without binary probes', async ({ row, available }) => {
-      routeDaemon({
-        'host.checkAuggie': { available: false },
-        'host.toolAvailability': NO_TOOLS,
-        'host.providerDiscovery': { providers: row ? [row] : [] },
-        'host.providerAuthStatus': authOne('claude-code', true),
-        'host.findBinary': { available: false },
-      });
-      const response = await invoke();
-      expect(response.success).toBe(true);
-      const status =
-        channel === PROVIDERS_CHANNELS.GET_AVAILABILITY
-          ? response.data?.providers.claudeCode
-          : channel === PROVIDERS_CHANNELS.CHECK_SINGLE
-            ? response.data
-            : response;
-      expect(status?.available).toBe(available);
-      expect(status).not.toHaveProperty('warning');
-      expect(
-        mockedRequest.mock.calls.filter(([method]) => method === 'host.providerDiscovery'),
-      ).toEqual([['host.providerDiscovery', {}]]);
-      expect(mockedRequest).not.toHaveBeenCalledWith('host.findBinary', expect.anything());
-      if (channel === PROVIDERS_CHANNELS.GET_AVAILABILITY) {
-        expect(response.data?.hasAnyProvider).toBe(available);
-        expect(mockedRequest).toHaveBeenCalledWith('host.toolAvailability', {
-          tools: [
-            'codex',
-            'cortex',
-            'opencode',
-            'pi',
-            'droid',
-            'grok',
-            'unsloth',
-            'codex-acp',
-            'npx',
-          ],
-        });
-      }
-    });
-
-    it('preserves discovery failures', async () => {
-      routeDaemon({
-        'host.checkAuggie': { available: false },
-        'host.toolAvailability': NO_TOOLS,
-        'host.findBinary': { available: true },
-        'host.providerAuthStatus': authOne('claude-code', true),
-        'host.providerDiscovery': () => {
-          throw new Error('discovery transport down');
+      it.each([
+        {
+          name: 'npx launch',
+          row: { id: 'claude-code', installed: true, resolvedPath: '/bin/npx' },
+          available: true,
         },
-      });
-      if (channel === 'claude-code:check-availability') {
-        await expect(invoke()).rejects.toThrow('discovery transport down');
-      } else {
+        {
+          name: 'valid adapter override without npx',
+          row: { id: 'claude-code', installed: true, resolvedPath: null },
+          available: true,
+        },
+        { name: 'absent', row: { id: 'claude-code', installed: false }, available: false },
+        {
+          name: 'gated',
+          row: { id: 'claude-code', installed: true, gatedOff: 'disabled' },
+          available: false,
+        },
+        { name: 'missing row', row: undefined, available: false },
+      ])(
+        'uses the discovery verdict for $name without binary probes',
+        async ({ row, available }) => {
+          routeDaemon({
+            'host.checkAuggie': { available: false },
+            'host.toolAvailability': NO_TOOLS,
+            'host.providerDiscovery': { providers: row ? [row] : [] },
+            'host.providerAuthStatus': authOne('claude-code', true),
+            'host.findBinary': { available: false },
+          });
+          const response = await invoke();
+          expect(response.success).toBe(true);
+          const status =
+            channel === PROVIDERS_CHANNELS.GET_AVAILABILITY
+              ? response.data?.providers.claudeCode
+              : response.data;
+          expect(status?.available).toBe(available);
+          expect(status).not.toHaveProperty('warning');
+          expect(
+            mockedRequest.mock.calls.filter(([method]) => method === 'host.providerDiscovery'),
+          ).toEqual([['host.providerDiscovery', {}]]);
+          expect(mockedRequest).not.toHaveBeenCalledWith('host.findBinary', expect.anything());
+          if (channel === PROVIDERS_CHANNELS.GET_AVAILABILITY) {
+            expect(response.data?.hasAnyProvider).toBe(available);
+            expect(mockedRequest).toHaveBeenCalledWith('host.toolAvailability', {
+              tools: [
+                'codex',
+                'cortex',
+                'opencode',
+                'pi',
+                'droid',
+                'grok',
+                'unsloth',
+                'codex-acp',
+                'npx',
+              ],
+            });
+          }
+        },
+      );
+
+      it('preserves discovery failures', async () => {
+        routeDaemon({
+          'host.checkAuggie': { available: false },
+          'host.toolAvailability': NO_TOOLS,
+          'host.findBinary': { available: true },
+          'host.providerAuthStatus': authOne('claude-code', true),
+          'host.providerDiscovery': () => {
+            throw new Error('discovery transport down');
+          },
+        });
         await expect(invoke()).resolves.toEqual({
           success: false,
           error: 'discovery transport down',
           ...(channel === PROVIDERS_CHANNELS.CHECK_SINGLE ? { providerId: 'claude-code' } : {}),
         });
-      }
-      expect(mockedRequest).not.toHaveBeenCalledWith('host.findBinary', expect.anything());
-    });
-  });
+        expect(mockedRequest).not.toHaveBeenCalledWith('host.findBinary', expect.anything());
+      });
+    },
+  );
 
   describe.each([PROVIDERS_CHANNELS.GET_AVAILABILITY, PROVIDERS_CHANNELS.CHECK_SINGLE])(
     'Claude runner guidance through %s',
@@ -488,6 +604,32 @@ describe('provider-status-bridge-seeder', () => {
       );
       expect(response.success).toBe(true);
       expect(response.data?.providers.antigravity?.available).toBe(false);
+    });
+
+    it('attaches discovered CLI versions to available providers only', async () => {
+      routeDaemon({
+        'host.checkAuggie': { available: true },
+        'host.toolAvailability': {
+          tools: { ...NO_TOOLS.tools, codex: { available: true }, npx: { available: true } },
+        },
+        'host.providerAuthStatus': authSweep(),
+        'host.providerDiscovery': {
+          providers: [
+            { id: 'auggie', installed: true, cliVersion: '0.35.0 (commit 9a7f3836)' },
+            { id: 'codex', installed: true, cliVersion: 'codex-cli 0.165.0' },
+            { id: 'claude-code', installed: true, cliVersion: '2.1.303 (Claude Code)' },
+            { id: 'opencode', installed: true, cliVersion: '1.18.18' },
+          ],
+        },
+      });
+      const response = await mockInvoke<Envelope<ProviderAvailabilityResult>>(
+        PROVIDERS_CHANNELS.GET_AVAILABILITY,
+      );
+      const providers = response.data?.providers;
+      expect(providers?.auggie?.version).toBe('0.35.0 (commit 9a7f3836)');
+      expect(providers?.codex?.version).toBe('codex-cli 0.165.0');
+      expect(providers?.claudeCode?.version).toBe('2.1.303 (Claude Code)');
+      expect(providers?.opencode).not.toHaveProperty('version');
     });
 
     it('reports nothing installed honestly — no fake mock@example.com positives', async () => {
@@ -1201,6 +1343,46 @@ describe('provider-status-bridge-seeder', () => {
       });
     });
 
+    it.each([
+      [true, { available: true, version: '1.18.18' }],
+      [false, { available: false }],
+    ])(
+      'reports the discovered CLI version only for an available provider (available=%s)',
+      async (available, data) => {
+        routeDaemon({
+          'host.findBinary': { available, path: '/usr/local/bin/opencode' },
+          'host.providerAuthStatus': () => {
+            throw new Error('transport down');
+          },
+          'host.providerDiscovery': {
+            providers: [{ id: 'opencode', installed: true, cliVersion: '1.18.18' }],
+          },
+        });
+
+        const response = await mockInvoke(PROVIDERS_CHANNELS.CHECK_SINGLE, 'opencode');
+
+        expect(response).toEqual({ success: true, providerId: 'opencode', data });
+      },
+    );
+
+    it('keeps the status when discovery fails while reading the version', async () => {
+      routeDaemon({
+        'host.findBinary': { available: true, path: '/usr/local/bin/opencode' },
+        'host.providerAuthStatus': authOne('opencode', true),
+        'host.providerDiscovery': () => {
+          throw new Error('transport down');
+        },
+      });
+
+      const response = await mockInvoke(PROVIDERS_CHANNELS.CHECK_SINGLE, 'opencode');
+
+      expect(response).toEqual({
+        success: true,
+        providerId: 'opencode',
+        data: { available: true, authenticated: true },
+      });
+    });
+
     it('rejects unknown providers without touching the daemon', async () => {
       const response = await mockInvoke(PROVIDERS_CHANNELS.CHECK_SINGLE, 'not-a-provider');
 
@@ -1523,53 +1705,6 @@ describe('provider-status-bridge-seeder', () => {
         success: true,
         data: { paths: {}, secondaryPaths: {}, npxPackages: {} },
       });
-    });
-  });
-
-  describe('*:check-availability → host.findBinary', () => {
-    it("resolves each provider's binary and reports presence honestly", async () => {
-      routeDaemon({
-        'host.findBinary': (params: unknown) => ({
-          available: (params as { name: string }).name === 'codex',
-          path: '/usr/local/bin/codex',
-        }),
-      });
-
-      await expect(mockInvoke('codex:check-availability')).resolves.toEqual({
-        success: true,
-        available: true,
-      });
-      await expect(mockInvoke('claude-code:check-availability')).resolves.toEqual({
-        success: true,
-        available: false,
-      });
-      // codex keys off the real CLI, not the codex-acp adapter.
-      expect(mockedRequest).toHaveBeenCalledWith('host.findBinary', { name: 'codex' });
-      expect(mockedRequest).toHaveBeenCalledWith('host.providerDiscovery', {});
-      expect(mockedRequest).not.toHaveBeenCalledWith('host.findBinary', { name: 'claude' });
-    });
-
-    it('probes the cortex CLI via host.findBinary (no longer feature-code gated)', async () => {
-      routeDaemon({
-        'host.findBinary': (params: unknown) => ({
-          available: (params as { name: string }).name === 'cortex',
-          path: '/usr/local/bin/cortex',
-        }),
-      });
-      await expect(mockInvoke('cortex:check-availability')).resolves.toEqual({
-        success: true,
-        available: true,
-      });
-      expect(mockedRequest).toHaveBeenCalledWith('host.findBinary', { name: 'cortex' });
-    });
-
-    it('propagates daemon RPC failures (callers fold the rejection to false + warn)', async () => {
-      routeDaemon({
-        'host.findBinary': () => {
-          throw new Error('transport down');
-        },
-      });
-      await expect(mockInvoke('droid:check-availability')).rejects.toThrow('transport down');
     });
   });
 

@@ -25,6 +25,14 @@ const mocks = vi.hoisted(() => ({
   syncState: {
     value: null as { supported: boolean; enabled: boolean; status: null } | null,
   },
+  // The page host (intent-web) the mocked slice reports; null = desktop app.
+  browserHost: {
+    value: null as {
+      manageConnections: boolean;
+      backendBound: boolean;
+      tailcatAvailable: boolean;
+    } | null,
+  },
 }));
 
 vi.mock('svelte-fa', () => ({
@@ -33,9 +41,9 @@ vi.mock('svelte-fa', () => ({
 
 vi.mock('$store/renderer/store', async () => {
   const { createConnectionsHarness } =
-    await import('$store/renderer/slices/connections/test-harness');
+    await import('$store/renderer/slices/connections/connections.test-helpers');
   const harness = createConnectionsHarness(
-    () => ({ keychainSync: mocks.syncState.value }),
+    () => ({ keychainSync: mocks.syncState.value, browserHost: mocks.browserHost.value }),
     mocks.dispatch,
   );
   mocks.start = harness.start;
@@ -50,7 +58,7 @@ vi.mock('$lib/utils/open-external', () => ({
 warmImport(() => import('./ConnectBackendModal.svelte'));
 
 async function fillDetails() {
-  await fireEvent.input(screen.getByLabelText('Device name'), {
+  await fireEvent.input(screen.getByLabelText('Machine name'), {
     target: { value: 'Studio Mac' },
   });
   await fireEvent.input(screen.getByLabelText('Host'), { target: { value: '10.0.0.2' } });
@@ -64,6 +72,7 @@ describe('ConnectBackendModal', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mocks.syncState.value = null;
+    mocks.browserHost.value = null;
     mocks.captureFingerprintRequested.mockImplementation((params) => ({
       payload: [params],
       promise: Promise.resolve({ fingerprint: 'AA:BB:CC:DD', tokenValid: true }),
@@ -181,6 +190,7 @@ describe('ConnectBackendModal', () => {
       fingerprint: 'AA:BB:CC:DD',
       token: 'secret-token',
       detectHosts: true,
+      refuseNode: 'labs-off',
     });
     await vi.waitFor(() => expect(mocks.openConnectionRequested).toHaveBeenCalledWith('r1'));
   });
@@ -207,6 +217,7 @@ describe('ConnectBackendModal', () => {
       fingerprint: 'AA:BB:CC:DD',
       token: 'secret-token',
       detectHosts: false,
+      refuseNode: 'labs-off',
     });
   });
 
@@ -260,7 +271,7 @@ describe('ConnectBackendModal', () => {
       true,
     );
 
-    await fireEvent.input(screen.getByLabelText('Device name'), {
+    await fireEvent.input(screen.getByLabelText('Machine name'), {
       target: { value: 'Render box' },
     });
     expect(screen.queryByRole('button', { name: 'Use Rose accent' })).toBeNull();
@@ -323,9 +334,9 @@ describe('ConnectBackendModal', () => {
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(document.activeElement).toBe(picker);
     // Leave the focus-triggered tooltip before asserting dialog dismissal.
-    const name = screen.getByLabelText('Device name');
+    const name = screen.getByLabelText('Machine name');
     name.focus();
-    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+    await fireEvent.focus(name);
     await fireEvent.keyDown(name, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(mocks.captureFingerprintRequested).not.toHaveBeenCalled();
@@ -499,7 +510,7 @@ describe('ConnectBackendModal', () => {
     const continueBtn = () => screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement;
     expect(continueBtn().disabled).toBe(true);
 
-    await fireEvent.input(screen.getByLabelText('Device name'), {
+    await fireEvent.input(screen.getByLabelText('Machine name'), {
       target: { value: 'Studio Mac' },
     });
     await fireEvent.input(screen.getByLabelText('Host'), { target: { value: '10.0.0.2' } });
@@ -567,6 +578,7 @@ describe('ConnectBackendModal', () => {
         token: 'secret-token',
         detectHosts: true,
         syncExcluded: true,
+        refuseNode: 'labs-off',
       });
       expect(mocks.setKeychainSyncEnabledRequested).not.toHaveBeenCalled();
     });
@@ -691,6 +703,36 @@ describe('ConnectBackendModal', () => {
         render(ConnectBackendModal, { props: { open: true } });
 
         expect(screen.getByRole('switch', { name: 'Save to iCloud' })).toBeTruthy();
+      } finally {
+        delete (window as any).electronAPI.platform;
+      }
+    });
+
+    it('never offers iCloud in a browser served by intent-web, even on a Mac', async () => {
+      // The web shim reports the client's platform (darwin on a Mac) and the
+      // keychain state never loads there, but intent-web stores machines on
+      // the server: there is no keychain to sync to.
+      mocks.browserHost.value = {
+        manageConnections: true,
+        backendBound: true,
+        tailcatAvailable: false,
+      };
+      (window as any).electronAPI = { ...(window as any).electronAPI, platform: 'darwin' };
+      try {
+        const ConnectBackendModal = (await import('./ConnectBackendModal.svelte')).default;
+        render(ConnectBackendModal, { props: { open: true } });
+        await fillDetails();
+        expect(screen.queryByRole('switch', { name: 'Save to iCloud' })).toBeNull();
+        await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+        await screen.findByText('AA:BB:CC:DD');
+        await fireEvent.click(screen.getByRole('button', { name: 'Confirm & connect' }));
+        await waitFor(() => expect(mocks.addConnectionRequested).toHaveBeenCalled());
+        expect(screen.queryByRole('button', { name: 'Add without iCloud' })).toBeNull();
+        expect(mocks.setKeychainSyncEnabledRequested).not.toHaveBeenCalled();
+        expect(mocks.addConnectionRequested.mock.calls[0][0]).not.toHaveProperty(
+          'syncExcluded',
+          true,
+        );
       } finally {
         delete (window as any).electronAPI.platform;
       }

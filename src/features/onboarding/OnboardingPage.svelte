@@ -7,10 +7,10 @@
    * for the workspace creation flow (/workspace/new).
    */
 
-  import { fly } from '$lib/motion';
+  import { fade, fly } from '$lib/motion';
   import { onDestroy, onMount } from 'svelte';
   import Fa from 'svelte-fa';
-  import { faArrowLeft } from '@fortawesome/free-solid-svg-icons';
+  import { faArrowLeft, faChevronLeft, faChevronRight } from '@fortawesome/free-solid-svg-icons';
   import { invoke } from '$shared/generated/ipc-client';
   import { selectHostRole } from '$store/renderer/slices/principal/principal-selectors';
   import {
@@ -22,6 +22,7 @@
   import {
     enhancePrompt,
     EnhancePromptUnavailableError,
+    enhanceUnavailableDetail,
     isEnhancePromptAvailable,
   } from '$lib/client/live/live-prompt-enhancement';
   import {
@@ -51,7 +52,7 @@
     selectGitLabAuthIsAuthenticating,
     selectGitLabAuthIsConfigured,
   } from '$store/renderer/slices/gitlab-auth/gitlab-auth-selectors';
-  import { selectLabsGitLabEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+  import { selectDaemonSupportsSourceControlAuth } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
 
   import ProjectPickerMessage from '$features/onboarding/messages/ProjectPickerMessage.svelte';
   import type { IssueSelectionData } from '$lib/components/workspace/initializer/IssueSuggestions.svelte';
@@ -67,9 +68,28 @@
 
   import OnboardingPromptStep from '$features/onboarding/steps/OnboardingPromptStep.svelte';
   import OnboardingForgeStep from '$features/onboarding/steps/OnboardingForgeStep.svelte';
+  import OnboardingConnectStep from '$features/onboarding/steps/OnboardingConnectStep.svelte';
+  import {
+    stepAfterWelcome,
+    visibleOnboardingSteps,
+  } from '$features/onboarding/utils/onboarding-steps';
+  import {
+    CONNECT_KINDS,
+    type ConnectKind,
+  } from '$features/onboarding/utils/onboarding-connect-step';
+  import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
+  import { selectActiveProviderId } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+  import { providerRefBaseId } from '$shared/provider-profiles';
+  import { profileProviderFromBaseId } from '$lib/provider-profile-kinds';
+  import { onboardingForgeCopy } from '$features/onboarding/utils/onboarding-forge-copy';
+  import OnboardingGitRequiredNotice from '$features/onboarding/steps/OnboardingGitRequiredNotice.svelte';
+  import { needsGitInstallForProject } from '$lib/components/workspace/initializer/plain-folder-create';
   import OnboardingRequirementsStep from '$features/onboarding/steps/OnboardingRequirementsStep.svelte';
+  import OnboardingAgentMachinesNotice from '$features/onboarding/steps/OnboardingAgentMachinesNotice.svelte';
+  import { selectOnboardingAgentMachines } from '$features/onboarding/utils/onboarding-agent-machines';
   import {
     selectAllRequirementsMet,
+    selectGitRequirement,
     selectHostRequirementsHasCheckedOnce,
   } from '$store/renderer/slices/host-requirements/host-requirements-selectors';
   import {
@@ -89,6 +109,8 @@
   } from '$features/onboarding/utils/onboarding-test-prompt';
   import type { ProjectSelection } from '$features/onboarding/messages/ProjectPickerMessage.svelte';
   import { shouldTreatAsNewRepo } from '$features/onboarding/utils/treat-as-new-repo';
+  import { confirmPlainFolderInPlace } from '$lib/components/workspace/initializer/plain-folder-confirm';
+  import { selectWorkspaceItems as selectPlainFolderWorkspaceItems } from '$store/renderer/slices/workspace/workspace-selectors';
   import { parseRuntimeMentions } from '$features/onboarding/utils/parse-context-references';
   import { hasBlockingAttachments, type ContextItem } from '$lib/components/chat/input/context-api';
   import {
@@ -135,9 +157,12 @@
     WorkspaceInitializationJson,
     WorkspaceInitializationOutcome,
     WorkspaceInitializationStagedItem,
+    WorkspaceInitializationStaleBase,
   } from '$store/renderer/slices/workspace-initializer/workspace-initializer-types';
+  import type { BaseRefreshFailure } from '$shared/types/base-refresh-failure';
   import { createLogger } from '$lib/utils/client-logger';
   import { cn } from '$lib/utils';
+  import { createHorizontalPager } from '$lib/interaction';
 
   import { getRandomSuggestions } from '$features/onboarding/utils/prompt-suggestions';
   import {
@@ -176,6 +201,7 @@
   const workspaceInitializerHydrated$ = selectWorkspaceInitializerHydrated();
   const allRequirementsMet$ = selectAllRequirementsMet();
   const requirementsCheckedOnce$ = selectHostRequirementsHasCheckedOnce();
+  const gitRequirement$ = selectGitRequirement();
   const hostRole$ = selectHostRole();
   const providerCatalogEntries$ = selectProviderCatalogEntries();
 
@@ -600,12 +626,20 @@
   }
 
   let isOnboardingCreating = $state(false);
+  let isConfirmingPlainFolder = false;
   let onboardingCreationError = $state<string | null>(null);
   // Daemon-authored machine-readable code from the clone failure taxonomy
   // (`error.data.code`, PROTOCOL §9.1, monorepo#826); accompanies
   // `onboardingCreationError` so the error block classifies without prose
   // matching.
   let onboardingCreationErrorCode = $state<string | null>(null);
+  // `error.data` of a `base-refresh-failed` create (PROTOCOL §9.2): category
+  // guidance plus the base/remote that Continue from last-fetched names.
+  let onboardingBaseRefreshFailure = $state<BaseRefreshFailure | null>(null);
+  // Project and base of the latest submitted create, and of the failure.
+  // Continue re-sends the same create, so it is offered only while they match.
+  let onboardingSubmittedFormKey = '';
+  let onboardingBaseRefreshFormKey = $state('');
 
   // Live setup step statuses for WorkspaceSetupCard during creation
   type SetupStepStatus = 'pending' | 'active' | 'done';
@@ -754,12 +788,48 @@
   });
 
   let hasConnectedProvider = $state(false);
+  // On an orchestrator agents run only on its machines: with none set up the
+  // first workspace could not start its agent, so the welcome step waits.
+  const agentMachines$ = selectOnboardingAgentMachines();
+  // An orchestrator's machines run a provider only with a profile's key or
+  // token, so its onboarding adds the Connect step after the provider pick.
+  const orchestrator$ = selectIsOrchestratorBackend();
+  const onboardingActiveProviderId$ = selectActiveProviderId();
+  const canAdvanceFromWelcome = $derived(hasConnectedProvider && $agentMachines$ !== 'none');
   let agentGridRef: AgentGrid | null = $state(null);
+  const providerPager = createHorizontalPager({ itemSelector: '[data-provider-id]' });
   let onboardingSkipIsolation = $state(false);
 
   let onboardingTestPromptRunning = $state(false);
   let onboardingTestPromptFailure = $state<TestPromptFailureGuidance | null>(null);
   let onboardingGridSelectedProviderId = $state<string | undefined>(undefined);
+  // The card picked on step 1 (its settings write may still be in flight),
+  // else the active provider or profile.
+  const connectBaseId = $derived(
+    onboardingGridSelectedProviderId ?? providerRefBaseId($onboardingActiveProviderId$ ?? ''),
+  );
+  const connectProvider = $derived(profileProviderFromBaseId(connectBaseId));
+  const connectProviderName = $derived(
+    $providerCatalogEntries$.find((entry) => entry.id === connectBaseId)?.displayName ?? '',
+  );
+  let connectStepRef: OnboardingConnectStep | null = $state(null);
+  // Kept here so Back from step 3 (or to step 1 and forward again for the
+  // same provider) keeps an unsaved choice and paste.
+  let connectKind = $state<ConnectKind>(CONNECT_KINDS[0]);
+  let connectSecret = $state('');
+  let connectSaving = $state(false);
+  let connectKindProvider: string | undefined;
+  $effect.pre(() => {
+    const provider = connectProvider;
+    if (provider === connectKindProvider) return;
+    connectKindProvider = provider;
+    connectKind = CONNECT_KINDS[0];
+    connectSecret = '';
+  });
+  // A provider without profile kinds has nothing to connect.
+  $effect(() => {
+    if (isConnectStep && !connectProvider) appStore.dispatch(goToStep('forge'));
+  });
   const onboardingSelectedCatalogEntry = $derived(
     $providerCatalogEntries$.find((entry) => entry.id === onboardingGridSelectedProviderId),
   );
@@ -819,7 +889,7 @@
         onboardingTestPromptRunning = false;
       }
     }
-    appStore.dispatch(goToStep('forge'));
+    appStore.dispatch(goToStep(stepAfterWelcome($orchestrator$)));
   }
 
   // Pull conflict state
@@ -830,6 +900,8 @@
 
   // Track the selected PR's source branch and number
   let selectedPRBranch = $state<string>('');
+  // Continue from last-fetched is offered only while this matches the failed create.
+  const onboardingFormKey = $derived(JSON.stringify([projectSelection, selectedPRBranch]));
   let selectedPRNumber = $state<number | null>(null);
   let lastFetchedPRIdentifier: string | null = null;
   let onboardingContentChangeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -862,8 +934,14 @@
   const isRequirementsStep = $derived($onboardingStep$ === 'requirements');
   const isWelcomeStep = $derived($onboardingStep$ === 'welcome');
   const isForgeStep = $derived($onboardingStep$ === 'forge');
-  const gitlabEnabled$ = selectLabsGitLabEnabled();
+  const isConnectStep = $derived($onboardingStep$ === 'connect');
+  const gitlabSupported$ = selectDaemonSupportsSourceControlAuth();
   const gitlabConfigured$ = selectGitLabAuthIsConfigured();
+  const forgeCopy = $derived(onboardingForgeCopy($gitlabSupported$ || $gitlabConfigured$));
+  // Git may be skipped at the requirements gate (Labs, no forge); a git
+  // project then prompts to install it instead of advancing.
+  const projectNeedsGit = $derived(needsGitInstallForProject(projectSelection, $gitRequirement$));
+  const canAdvanceFromProject = $derived(!!projectSelection?.isValid && !projectNeedsGit);
   const isProjectStep = $derived($onboardingStep$ === 'project');
   const isConfiguringStep = $derived(
     $onboardingStep$ === 'configuring' || $onboardingStep$ === 'ready',
@@ -876,11 +954,7 @@
   // visible order minus the terminal 'ready' entry. Back navigation maps
   // visible step N-1 to the visible order so it never lands on the gate.
   const VISIBLE_STEP_ORDER = $derived(
-    ONBOARDING_STEP_ORDER.filter(
-      (step) =>
-        step !== 'requirements' &&
-        ($hostRole$ !== 'member' || (step !== 'welcome' && step !== 'forge')),
-    ),
+    visibleOnboardingSteps({ hostRole: $hostRole$, orchestrator: $orchestrator$ }),
   );
   const ONBOARDING_TOTAL_STEPS = $derived(VISIBLE_STEP_ORDER.length - 1);
   const onboardingVisibleStep = $derived(
@@ -946,7 +1020,9 @@
       previous.type !== selection.type ||
       previous.repoPath !== selection.repoPath ||
       previous.githubUrl !== selection.githubUrl ||
-      previous.projectName !== selection.projectName;
+      previous.projectName !== selection.projectName ||
+      previous.importSession?.sessionId !== selection.importSession?.sessionId ||
+      previous.importSession?.provider !== selection.importSession?.provider;
 
     // Guard: skip the update entirely when nothing meaningful changed.
     // This prevents effect_update_depth_exceeded caused by BranchSelector
@@ -965,6 +1041,7 @@
     if (projectIdentityChanged) {
       onboardingCreationError = null;
       onboardingCreationErrorCode = null;
+      onboardingBaseRefreshFailure = null;
     }
     appStore.dispatch(
       setProjectConfig({
@@ -1123,6 +1200,7 @@
           : error instanceof Error && error.message
             ? m.onboarding_page_enhanceFailedWithMessage_error({ message: error.message })
             : m.onboarding_page_enhanceFailed_error(),
+        enhanceUnavailableDetail(error),
       );
     } finally {
       isOnboardingEnhancing = false;
@@ -1147,9 +1225,12 @@
     const active = document.activeElement;
     if (active?.closest('.xterm')) return;
 
-    if (isWelcomeStep && hasConnectedProvider) {
+    if (isWelcomeStep && canAdvanceFromWelcome) {
       e.preventDefault();
       advanceFromWelcomeStep();
+    } else if (isConnectStep) {
+      e.preventDefault();
+      connectStepRef?.submit();
     } else if (isForgeStep) {
       // Continue when connected, skip otherwise — both advance to project.
       // Skipping abandons a still-pending device flow (GitHub or GitLab), so
@@ -1163,7 +1244,7 @@
         appStore.dispatch(cancelGitLabAuth());
       }
       appStore.dispatch(goToStep('project'));
-    } else if (isProjectStep && projectSelection?.isValid) {
+    } else if (isProjectStep && canAdvanceFromProject) {
       e.preventDefault();
       appStore.dispatch(goToStep('configuring'));
     }
@@ -1177,6 +1258,8 @@
       onboardingStagedItems = stagedItems.filter((item) => !(item.imageData && item.imageMimeType));
     }
     onboardingCreationErrorCode = outcome?.errorCode ?? null;
+    onboardingBaseRefreshFailure = outcome?.baseRefreshFailure ?? null;
+    onboardingBaseRefreshFormKey = onboardingSubmittedFormKey;
     if (outcome?.stage === 'pull') {
       onboardingPullError = outcome.error || m.onboarding_page_pullFailed_error();
       onboardingShowPullConflictDialog = true;
@@ -1243,6 +1326,7 @@
       onHoldActiveChange(true);
       onFadingOutChange(false);
       if (!active.current()) return;
+      // eslint-disable-next-line intent/no-raw-workspace-navigation -- the initialization saga's installWorkspace already opened this new workspace's tab.
       await goto(`/workspace/${outcome.workspaceId}`, { replaceState: true });
     } finally {
       releaseInitialization(active.seq);
@@ -1252,9 +1336,22 @@
     }
   }
 
-  async function handleOnboardingSubmit() {
+  /** Continue from last-fetched: the same create, without refreshing its base (PROTOCOL §9.2). */
+  function handleOnboardingContinue() {
+    const failure = onboardingBaseRefreshFailure;
+    if (!failure || onboardingBaseRefreshFormKey !== onboardingFormKey) return;
+    void handleOnboardingSubmit({ baseRef: failure.baseRef, remote: failure.remote });
+  }
+
+  async function handleOnboardingSubmit(
+    continueFromLastFetched?: WorkspaceInitializationStaleBase,
+  ) {
     const prompt = onboardingInputValue.trim();
     if (!prompt || isOnboardingCreating || !projectSelection?.isValid) return;
+    if (projectNeedsGit) {
+      appStore.dispatch(goToStep('project'));
+      return;
+    }
     const admission = selectPrincipalActionContext.select(appStore.state);
     if (admission === null || !selectWorkspaceCreationVisible.select(appStore.state)) return;
     const generation = ++onboardingInitializationGeneration;
@@ -1296,12 +1393,30 @@
       return;
     }
 
+    // Agents edit an existing plain folder in place with no undo: confirm
+    // first. Cancel creates nothing.
+    const plainFolder = projectSelection.plainFolder ?? null;
+    if (plainFolder === 'existing') {
+      if (isConfirmingPlainFolder) return;
+      isConfirmingPlainFolder = true;
+      let confirmed = false;
+      try {
+        confirmed = await confirmPlainFolderInPlace(
+          projectSelection.repoPath,
+          selectPlainFolderWorkspaceItems.select(appStore.state),
+        );
+      } finally {
+        isConfirmingPlainFolder = false;
+      }
+      if (!confirmed || !current() || isOnboardingCreating || !projectSelection?.isValid) return;
+    }
+
     const treatAsNewRepo = shouldTreatAsNewRepo(projectSelection);
     const effectiveBranch =
       selectedPRBranch && projectSelection.branch !== selectedPRBranch && !treatAsNewRepo
         ? selectedPRBranch
         : projectSelection.branch;
-    if (!treatAsNewRepo && !effectiveBranch.trim()) {
+    if (!plainFolder && !treatAsNewRepo && !effectiveBranch.trim()) {
       notify.error(m.onboarding_page_branchRequired_toast());
       return;
     }
@@ -1320,6 +1435,8 @@
     isOnboardingCreating = true;
     onboardingCreationError = null;
     onboardingCreationErrorCode = null;
+    onboardingBaseRefreshFailure = null;
+    onboardingSubmittedFormKey = onboardingFormKey;
     setupRepoStatus = 'active';
     setupBranchStatus = 'active';
     setupAgentStatus = 'pending';
@@ -1367,6 +1484,7 @@
         branchBehind: onboardingBranchBehind,
         pullEnabled: onboardingShouldPullBeforeCreate,
         skipIsolation: onboardingSkipIsolation,
+        plainFolder,
         selectedPrNumber: selectedPRNumber ?? null,
         draft: {
           ownerId: onboardingDraftOwnerId,
@@ -1380,12 +1498,22 @@
           branch: projectSelection.branch,
           scope: projectSelection.scope,
         },
+        ...(projectSelection.importSession
+          ? {
+              importSession: {
+                provider: projectSelection.importSession.provider,
+                sessionId: projectSelection.importSession.sessionId,
+                title: projectSelection.importSession.title,
+              },
+            }
+          : {}),
         treatAsNewRepo,
         effectiveBranch,
         selectedModel: onboardingSelectedModel,
         selectedProvider: onboardingSelectedProvider,
         modelWasOverridden: onboardingModelWasOverridden,
         defaultModelPreview: defaultModelPreview ?? undefined,
+        ...(continueFromLastFetched ? { continueFromLastFetched } : {}),
       };
       if (!current()) return;
       handedOff = true;
@@ -1451,6 +1579,7 @@
                 branchStatus={setupBranchStatus}
                 agentStatus={setupAgentStatus}
                 skipIsolation={onboardingSkipIsolation}
+                plainFolder={!!projectSelection?.plainFolder}
                 progressId={onboardingCreateProgressId ?? undefined}
               />
             {/key}
@@ -1482,7 +1611,7 @@
                           </span>
                         {/if}
 
-                        {#if !isRequirementsStep && onboardingVisibleStep > 1}
+                        {#if !isRequirementsStep && onboardingVisibleStep > 1 && !(isConnectStep && connectSaving)}
                           <Button
                             variant="ghost"
                             type="button"
@@ -1531,18 +1660,27 @@
                             </p>
                           </div>
                         </div>
+                      {:else if isConnectStep}
+                        <div in:fly={{ tier: 'slow', distance: 10 }} style="order: 2">
+                          <div class="space-y-3">
+                            <h2 class="text-5xl font-semibold tracking-tight leading-tight">
+                              {m.onboarding_connect_title({ provider: connectProviderName })}
+                            </h2>
+                            <p class="max-w-3xl text-lg text-muted-foreground">
+                              {m.onboarding_connect_description({ provider: connectProviderName })}
+                            </p>
+                          </div>
+                        </div>
                       {:else if isForgeStep}
                         <div in:fly={{ tier: 'slow', distance: 10 }} style="order: 2">
                           <div class="space-y-3">
                             <h2 class="text-5xl font-semibold tracking-tight leading-tight">
-                              {$gitlabEnabled$ || $gitlabConfigured$
-                                ? m.onboarding_page_connectForge_title()
-                                : m.onboarding_forgeStep_connectGithub_label()}
+                              {forgeCopy.title}
                             </h2>
                             <p class="text-lg text-muted-foreground">
-                              {m.onboarding_page_connectForge_before()}
+                              {forgeCopy.before}
                               <br />
-                              {m.onboarding_page_connectForge_after()}
+                              {forgeCopy.after}
                             </p>
                           </div>
                         </div>
@@ -1581,8 +1719,13 @@
                           {/if}
                         </div>
                       {:else if isWelcomeStep}
-                        <div class="py-6 overflow-x-auto scrollbar-none -mx-6">
-                          <div class="pl-[max(1.5rem,calc((100%-64rem)/2))] pr-32">
+                        <!-- Cards start and end on the content column; past it they bleed to the edges. -->
+                        <div
+                          id="onboarding-provider-strip"
+                          class="relative -mx-6 overflow-x-auto scrollbar-none py-6 scroll-px-[max(1.5rem,calc((100%-64rem)/2))]"
+                          {@attach providerPager.attach}
+                        >
+                          <div class="w-fit min-w-full px-[max(1.5rem,calc((100%-64rem)/2))]">
                             <AgentGrid
                               bind:this={agentGridRef}
                               onAvailabilityChange={(hasAny) => {
@@ -1602,23 +1745,54 @@
                           </div>
                         </div>
                         <div class="max-w-5xl mx-auto flex flex-col items-start gap-2 mt-9">
-                          <Button
-                            class="group/button"
-                            size="xl"
-                            variant={!hasConnectedProvider ? 'outline' : 'primary'}
-                            disabled={!hasConnectedProvider}
-                            loading={onboardingTestPromptRunning}
-                            onclick={advanceFromWelcomeStep}
-                          >
-                            {#if onboardingTestPromptRunning}
-                              {m.onboarding_testPrompt_running_label()}
-                            {:else}
-                              {m.onboarding_page_letsGo_label()}
-                              {#if hasConnectedProvider}
-                                <span class="ml-1 opacity-50">⌘↵</span>
+                          <div class="flex w-full items-center justify-between gap-4">
+                            <Button
+                              class="group/button"
+                              size="xl"
+                              variant={!canAdvanceFromWelcome ? 'outline' : 'primary'}
+                              disabled={!canAdvanceFromWelcome}
+                              loading={onboardingTestPromptRunning}
+                              onclick={advanceFromWelcomeStep}
+                            >
+                              {#if onboardingTestPromptRunning}
+                                {m.onboarding_testPrompt_running_label()}
+                              {:else}
+                                {m.onboarding_page_letsGo_label()}
+                                {#if canAdvanceFromWelcome}
+                                  <span class="ml-1 opacity-50">⌘↵</span>
+                                {/if}
                               {/if}
+                            </Button>
+                            {#if providerPager.overflowing}
+                              <!-- aria-disabled (not disabled) keeps keyboard focus on an exhausted arrow. -->
+                              <div
+                                class="flex items-center gap-2"
+                                transition:fade={{ tier: 'fast' }}
+                              >
+                                <Button
+                                  size="icon-lg"
+                                  iconOnly
+                                  aria-label={m.onboarding_page_previousProviders_ariaLabel()}
+                                  aria-controls="onboarding-provider-strip"
+                                  aria-disabled={!providerPager.canScrollBack}
+                                  onclick={() => providerPager.page(-1)}
+                                >
+                                  <Fa icon={faChevronLeft} />
+                                </Button>
+                                <Button
+                                  size="icon-lg"
+                                  iconOnly
+                                  aria-label={m.onboarding_page_nextProviders_ariaLabel()}
+                                  aria-controls="onboarding-provider-strip"
+                                  aria-disabled={!providerPager.canScrollForward}
+                                  onclick={() => providerPager.page(1)}
+                                >
+                                  <Fa icon={faChevronRight} />
+                                </Button>
+                              </div>
                             {/if}
-                          </Button>
+                          </div>
+                          <OnboardingAgentMachinesNotice machines={$agentMachines$} />
                           {#if !hasConnectedProvider}
                             <p class="text-xs text-muted-foreground">
                               {m.onboarding_page_connectAgent_description()}
@@ -1666,6 +1840,19 @@
                             </div>
                           {/if}
                         </div>
+                      {:else if isConnectStep}
+                        <div class="max-w-5xl mx-auto">
+                          {#if connectProvider}
+                            <OnboardingConnectStep
+                              bind:this={connectStepRef}
+                              provider={connectProvider}
+                              bind:kind={connectKind}
+                              bind:secret={connectSecret}
+                              bind:busy={connectSaving}
+                              onContinue={() => appStore.dispatch(goToStep('forge'))}
+                            />
+                          {/if}
+                        </div>
                       {:else if isForgeStep}
                         <div class="max-w-5xl mx-auto">
                           <OnboardingForgeStep
@@ -1677,8 +1864,10 @@
                         <div class="max-w-5xl mx-auto">
                           <ProjectPickerMessage
                             onProjectChange={handleOnboardingProjectChange}
+                            skipIsolation={onboardingSkipIsolation}
+                            onSkipIsolationChange={(value) => (onboardingSkipIsolation = value)}
                             onSelectAndAdvance={() => {
-                              if (projectSelection?.isValid) {
+                              if (canAdvanceFromProject) {
                                 appStore.dispatch(goToStep('configuring'));
                               }
                             }}
@@ -1688,8 +1877,8 @@
                             <Button
                               class="group/button"
                               size="xl"
-                              variant={!projectSelection?.isValid ? 'outline' : 'primary'}
-                              disabled={!projectSelection?.isValid}
+                              variant={!canAdvanceFromProject ? 'outline' : 'primary'}
+                              disabled={!canAdvanceFromProject}
                               onclick={() => appStore.dispatch(goToStep('configuring'))}
                             >
                               {#if projectName}
@@ -1697,11 +1886,13 @@
                               {:else}
                                 {m.onboarding_page_letsGo_label()}
                               {/if}
-                              {#if projectSelection?.isValid}
+                              {#if canAdvanceFromProject}
                                 <span class="ml-1 opacity-50">⌘↵</span>
                               {/if}
                             </Button>
-                            {#if !projectSelection?.isValid}
+                            {#if projectNeedsGit}
+                              <OnboardingGitRequiredNotice />
+                            {:else if !projectSelection?.isValid}
                               <p class="text-xs text-muted-foreground">
                                 {#if projectSelection?.type === 'local'}
                                   {m.onboarding_page_pickProject_label()}
@@ -1723,6 +1914,11 @@
                           {isOnboardingEnhancing}
                           {onboardingCreationError}
                           {onboardingCreationErrorCode}
+                          {onboardingBaseRefreshFailure}
+                          onContinueFromLastFetched={onboardingBaseRefreshFormKey ===
+                          onboardingFormKey
+                            ? handleOnboardingContinue
+                            : undefined}
                           {projectSelection}
                           {onboardingGithubRepoInfo}
                           {selectedPRBranch}
@@ -1743,7 +1939,7 @@
                           selectedModel={onboardingSelectedModel}
                           modelWasOverridden={onboardingModelWasOverridden}
                           onModelChange={handleOnboardingModelChange}
-                          onSubmit={handleOnboardingSubmit}
+                          onSubmit={() => handleOnboardingSubmit()}
                           onEnhancePrompt={handleOnboardingEnhancePrompt}
                           {enhancePromptAvailable}
                           onContentChange={handleOnboardingContentChange}

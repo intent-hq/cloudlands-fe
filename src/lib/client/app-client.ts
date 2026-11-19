@@ -1,7 +1,12 @@
 import type { WorkspaceId } from '$shared/types/branded-ids';
+import type { MoveHomeTarget, WorkspaceHome } from '$shared/types/workspace-home';
+import type { MessageBlockImageReference } from '$shared/types/wire-image-block';
 import type { MergeQueueEntry } from '$lib/utils/merge-queue';
 import type { SubmissionCorrelation } from '$shared/types/agent-message';
 import type { AgentPlacement } from '$shared/types/agent-node';
+import type { AgentPermissionPolicy } from '$shared/types/agent-session';
+import type { BaseRefreshFailure } from '$shared/types/base-refresh-failure';
+import type { SecretAnswerResult, SecretListing } from '$shared/types/secret-request-resource';
 import type {
   ScriptArchiveFilter,
   ScriptListPage,
@@ -59,6 +64,7 @@ import type {
   WorkspaceDiskUsage,
   WorkspaceTask,
   WorkspaceTaskStats,
+  WorkspaceCreateProposalOutcome,
 } from '$shared/types';
 import type { CommitInfo, TrackedChange } from '$features/file-tracking/types';
 import type { WorkspaceEvent } from '$features/events/types';
@@ -75,10 +81,12 @@ import type {
   WorkspaceScript,
 } from '$store/renderer/slices/scripts/scripts-types';
 import type { ScriptMode, ScriptPurpose } from '$features/scripts/types';
-import type { SkillInfo } from '$store/renderer/slices/skills/skills-types';
+import type { AgentSkills, SkillInfo } from '$store/renderer/slices/skills/skills-types';
 import type { AuggieModel } from '$features/auggie/auggie-models.client';
 import type { ProviderCatalogResult } from '$shared/provider-catalog';
 import type {
+  ProviderDefaultUpdateParams,
+  ProviderDefaultUpdateResult,
   ProviderProfileCreateParams,
   ProviderProfileCreateResult,
   ProviderProfileDeleteResult,
@@ -173,6 +181,12 @@ export interface MutationResult extends SubmissionCorrelation {
    * `current` into the domain entity (`Note` / `WorkspaceTask`) before returning.
    */
   conflict?: { current: unknown };
+  /**
+   * Whole-content write refused by the truncated-read write guard (§5.2
+   * "Truncated note reads"): `-32602` with `data.code === "content-base-mismatch"`.
+   * Nothing was written; the caller must re-read the note rather than retry.
+   */
+  contentBaseMismatch?: true;
   /**
    * Queued-message surface returned by `agents.queue` (`agent.queueMessage`,
    * §5.5). Surfaced on the uniform mutation result so the queue-on-send caller
@@ -290,9 +304,11 @@ export interface ResolveInterruptedResult {
 /**
  * One lightweight user-message index item (`agent.listUserMessages`, §5.5).
  * `preview` is the daemon-extracted plain text of the message,
- * server-truncated (default 300 chars); `metadata` is the persisted
- * `messageMetadata` passed through verbatim when present (omitted when
- * absent, never null) so callers can keep filtering automated rows.
+ * server-truncated (default 300 chars); `metadata` carries the persisted
+ * `messageMetadata` classification fields (`type`, `source`, `fromAgentId`,
+ * `fromPrincipalId`, `queueInfo` timing) when present (omitted when absent,
+ * never null) so callers can keep filtering automated rows. Older daemons
+ * sent the whole metadata object; the same fields read the same way.
  */
 export interface UserMessageIndexItem {
   id: string;
@@ -309,8 +325,27 @@ export interface UserMessageIndexItem {
  * `unsupported: false`.
  */
 export type UserMessageIndexResult =
-  | { ok: true; items: UserMessageIndexItem[]; total: number }
+  | {
+      ok: true;
+      items: UserMessageIndexItem[];
+      total: number;
+      /**
+       * The opaque cursor for the next older page, `null` once none remain.
+       * Current daemons page every read; absent only from daemons that
+       * predate default paging (which return the whole index unless `limit`
+       * or `nextToken` is sent), so absent means "complete".
+       */
+      nextToken?: string | null;
+    }
   | { ok: false; unsupported: boolean; error: string };
+
+/** Optional newest-first paging for `agents.listUserMessages` (§5.5). */
+export interface UserMessageIndexPageOptions {
+  /** Newest rows per page (daemon-clamped into [1, 500]). */
+  limit?: number;
+  /** Cursor from a previous page's `nextToken`, passed back verbatim. */
+  nextToken?: string;
+}
 
 /**
  * Post-refresh linkage state returned by `pr.refresh` (PROTOCOL §5.7
@@ -370,6 +405,8 @@ export interface WorkspaceUpdateResult extends MutationResult {
 export interface WorkspaceCreateResult extends MutationResult {
   workspace?: Workspace;
   initialAgent?: { id: string } & Record<string, unknown>;
+  /** The daemon's handling of the request's `origin` (PROTOCOL §5.1). */
+  proposalOrigin?: WorkspaceCreateProposalOutcome;
   /**
    * Machine-readable code for a failed create, surfaced from the transport
    * error's `data.code`. Only daemon-authored codes (e.g.
@@ -381,6 +418,21 @@ export interface WorkspaceCreateResult extends MutationResult {
    * the bridge-mapped values.
    */
   errorCode?: string;
+  /** Set with `errorCode: "launch-failed"`: the workspace was created anyway. */
+  launchFailure?: WorkspaceCreateLaunchFailure;
+  /** Set with `errorCode: "base-refresh-failed"` (PROTOCOL §9.2): the base fetch failed. */
+  baseRefreshFailure?: BaseRefreshFailure;
+}
+
+/**
+ * A `workspace.create` whose remote initial agent failed to start after the
+ * workspace committed (PROTOCOL nodes.md "Placement subset", `launch-failed`):
+ * `data.workspaceId`, `data.launch.agentId` and `data.cause.message`.
+ */
+export interface WorkspaceCreateLaunchFailure {
+  workspaceId: string;
+  agentId?: string;
+  cause?: string;
 }
 
 /**
@@ -417,6 +469,14 @@ export interface WorkspaceCancelDeleteResult extends MutationResult {
   cancelled?: boolean;
 }
 
+/** `workspace.retire` outcome (PROTOCOL §5.1 Retired workspaces). */
+export interface WorkspaceRetireResult extends MutationResult {
+  /** The refreshed retired row on success. */
+  workspace?: Workspace;
+  /** Daemon error discriminator, e.g. `"retire-unsupported"` or `"not-found"`. */
+  errorCode?: string;
+}
+
 export type RepositoryContextUpdate =
   | { type: 'received'; response: RepositoryContextResponse }
   | { type: 'unavailable' | 'retired'; request: RepositoryContextRequest };
@@ -445,7 +505,8 @@ export interface WorkspacesClient {
     request: RepositoryContextRequest,
     handler: (update: RepositoryContextUpdate) => void,
   ): Promise<Unsubscribe>;
-  list(options?: { includeArchived?: boolean }): Promise<Workspace[]>;
+  /** Retired rows are returned only with `includeRetired: true` (strict opt-in, §5.1). */
+  list(options?: { includeArchived?: boolean; includeRetired?: boolean }): Promise<Workspace[]>;
   /**
    * Workspaces linked to a pull-request URL (`workspace.findByPullRequest`,
    * §5.1), most recently linked first, archived included. Callers must gate on
@@ -493,6 +554,12 @@ export interface WorkspacesClient {
   archive(id: string): Promise<MutationResult>;
   /** Unarchive a workspace (`workspace.unarchive`, §5.1) — the archive-undo path. */
   unarchive(id: string): Promise<MutationResult>;
+  /**
+   * Retire a workspace (`workspace.retire`, §5.1): deletes its folder on disk
+   * while every database row stays readable. Unarchive revives it as a fresh
+   * blank workspace.
+   */
+  retire(id: string): Promise<WorkspaceRetireResult>;
   /**
    * Mark a workspace seen (`workspace.markSeen`, §5.1) — clears the unread
    * `attention` flag only (unlike `workspace.dismissAttention`, which also
@@ -547,6 +614,13 @@ export interface WorkspacesClient {
    * `getBrowserClient` shape.
    */
   setBrowserClient(workspaceId: string, clientId: string | null): Promise<WorkspaceBrowserClient>;
+  /**
+   * `workspace.setHome` (PROTOCOL `methods/nodes.md` → "Moving the home"):
+   * start moving the workspace's home to `to`. Resolves with the home in
+   * `state: "moving"`; the move ends with `workspace:updated { changes: { home } }`.
+   * Rejects with the backend's error (`data.code` names documented refusals).
+   */
+  setHome(workspaceId: string, to: MoveHomeTarget): Promise<WorkspaceHome>;
   subscribe(handler: SubscriptionHandler<Workspace[]>): Unsubscribe;
 }
 
@@ -566,6 +640,23 @@ export interface ImageBlock {
   mimeType?: string;
   /** Attachment-registry UUID (reference arm — no bytes on the wire). */
   attachmentId?: string;
+}
+
+/**
+ * One capped `agent.getMessageBlock` read (PROTOCOL §5.5 "Capped and paged
+ * block reads", `messageBlockPages: 1`). `truncated: false` means `block` is
+ * the complete stored block. Otherwise `block` is cut: a paged body
+ * (`field`) is a string slice of its body text (`encoding`), an over-cap
+ * image has no `data` (`dataTruncated` + `dataBytes`), and an unfittable
+ * block keeps only `id` and `type`. `totalBytes` is the full body text size.
+ */
+export interface MessageBlockPage {
+  block: ContentBlock;
+  truncated: boolean;
+  field: string | null;
+  encoding: 'text' | 'json' | null;
+  totalBytes: number | null;
+  nextOffset: number | null;
 }
 
 /**
@@ -727,10 +818,27 @@ export interface AgentsClient {
     workspaceId?: string,
   ): Promise<ContentBlock>;
   /**
-   * The full user-message index of one agent (`agent.listUserMessages`,
-   * §5.5): every **user-role** message as a lightweight
-   * `{ id, preview, createdAt, metadata? }` item, oldest→newest, deliberately
-   * unpaged (the navigator filter needs the whole set client-side).
+   * The capped `agent.getMessageBlock` read with its page fields (PROTOCOL
+   * §5.5 "Capped and paged block reads"). Call only when the daemon
+   * advertises `server.capabilities.messageBlockPages === 1`. Without
+   * `offset` it reads the first page (default 480,000-byte cap); `offset`
+   * (a previous page's `nextOffset`) reads the next slice of a paged text
+   * body. Errors propagate as rejections.
+   */
+  getMessageBlockPage(
+    agentId: string,
+    messageId: string,
+    blockId: string,
+    workspaceId?: string,
+    offset?: number,
+  ): Promise<MessageBlockPage>;
+  /**
+   * The user-message index of one agent (`agent.listUserMessages`, §5.5):
+   * **user-role** messages as lightweight `{ id, preview, createdAt,
+   * metadata? }` items, oldest→newest. Without `page` the whole index is
+   * returned (the navigator filter needs the whole set client-side); with
+   * `page.limit` / `page.nextToken` only the newest rows older than the
+   * cursor are read and the result carries `nextToken`.
    * `previewChars` bounds the preview length (daemon default 300,
    * server-clamped into [1, 2000]). Never rejects: an old daemon lacking the
    * method surfaces as `{ ok: false, unsupported: true }` and any other
@@ -741,6 +849,7 @@ export interface AgentsClient {
     agentId: string,
     previewChars?: number,
     workspaceId?: string,
+    page?: UserMessageIndexPageOptions,
   ): Promise<UserMessageIndexResult>;
   /**
    * Create an agent session (`agent.create`, §5.5). The daemon returns the
@@ -769,7 +878,8 @@ export interface AgentsClient {
     messageId: string;
     content: string;
     model?: string;
-    imageBlocks?: ImageBlock[];
+    /** Block references need `messageBlockPages: 1` (see MessageBlockImageReference). */
+    imageBlocks?: Array<ImageBlock | MessageBlockImageReference>;
     fileBlocks?: FileBlock[];
   }): Promise<MutationResult>;
   /**
@@ -895,6 +1005,24 @@ export interface AgentsClient {
     messageId: string;
   }): Promise<MutationResult>;
   /**
+   * Names of one agent's memory-held secrets and its pending / answered
+   * secret requests (`secret.list`, PROTOCOL §5.56). Never returns values.
+   * `null` when the read fails.
+   */
+  secretList(params: { workspaceId: string; agentId: string }): Promise<SecretListing | null>;
+  /**
+   * Answer a pending secret request with its value (`secret.provide`,
+   * §5.56). The value goes straight to the daemon, which holds it in memory
+   * for the requesting agent only; callers must not store, log or echo it.
+   */
+  secretProvide(params: {
+    workspaceId: string;
+    requestId: string;
+    value: string;
+  }): Promise<SecretAnswerResult>;
+  /** Decline a pending secret request (`secret.dismiss`, §5.56). */
+  secretDismiss(params: { workspaceId: string; requestId: string }): Promise<SecretAnswerResult>;
+  /**
    * Resolve one pending proposal (`agent.resolveProposal`, §5.5). The daemon
    * removes `proposalId` from the session-metadata `pendingProposals` set,
    * persists the resolution outcome, emits `agent:updated`, and delivers a
@@ -952,6 +1080,29 @@ export interface AgentsClient {
     agentId: string;
     workspaceId: string;
     notificationsMuted: boolean;
+  }): Promise<MutationResult>;
+  /**
+   * Pin or unpin an agent in the sidebar (`agent.update { changes: { pinned } }`,
+   * §5.5). The daemon persists the flag without advancing `updatedAt`, serves
+   * it on `AgentLite.pinned`, and emits `agent:updated`. Transport / daemon
+   * errors fold into `{ success: false, error }`.
+   */
+  setPinned(params: {
+    agentId: string;
+    workspaceId: string;
+    pinned: boolean;
+  }): Promise<MutationResult>;
+  /**
+   * Set or clear the per-chat permission policy override
+   * (`agent.update { changes: { permissionPolicy } }`, §5.5). `null` resets to
+   * the daemon default. The daemon persists it without advancing `updatedAt`,
+   * applies it on the next turn, and emits `agent:updated`. Transport / daemon
+   * errors fold into `{ success: false, error }`.
+   */
+  setPermissionPolicy(params: {
+    agentId: string;
+    workspaceId: string;
+    permissionPolicy: AgentPermissionPolicy | null;
   }): Promise<MutationResult>;
   /** Persist foreground/background mode through the partial agent.update writer. */
   setBackground(params: {
@@ -1185,6 +1336,8 @@ export interface TerminalCreateParams {
   rows: number;
   cwd?: string;
   command?: string;
+  /** Layered onto the daemon's inherited environment (later keys override). */
+  env?: Record<string, string>;
 }
 
 /** Decoded `terminal:data` payload — `chunk` is the UTF-8 string the daemon base64-encoded. */
@@ -1288,6 +1441,12 @@ export interface SettingDefinitionWithValue {
   max?: number;
   defaultValue?: unknown;
   sensitive?: boolean;
+  /**
+   * Whether an Assistant chat settings-change card may change this setting.
+   * Always present on daemons that support it; absent on older daemons, which
+   * clients treat as not proposable for settings outside their own schema.
+   */
+  proposable?: boolean;
   /** Approximate prompt-token cost of the gated feature (e.g. "~620 tokens/session"); absent when unannotated. */
   tokenImpact?: string;
   value: unknown;
@@ -1605,56 +1764,24 @@ export interface NoteRestoreResult extends MutationResult {
   note?: Note;
 }
 
-/**
- * Author stamped on an attributed line (PROTOCOL §5.2.1). Mirrors the FE
- * `LineAuthor` shape the tiptap gutter consumes (`line-to-block-mapper.ts`).
- */
-export interface LineAttributionAuthor {
-  id: string;
-  name: string;
-  type: 'user' | 'agent' | 'system';
-  turnNumber?: number;
-}
-
-/**
- * Per-line attribution info (PROTOCOL §5.2.1). `timestamp` is milliseconds
- * since the Unix epoch (JS `Date.now()`-compatible) so the gutter's age math
- * works unchanged.
- */
-export interface LineAttributionInfo {
-  timestamp: number;
-  author?: LineAttributionAuthor;
-}
-
-/**
- * `note.lineAttribution.load` payload (PROTOCOL §5.2.1). Keys of
- * `attributions` are stringified 1-based line numbers so the JSON shape
- * matches what the FE `Record<number, LineAttributionInfo>` decoder in the
- * gutter accepts. `null` when the daemon has not computed attributions yet.
- */
-export interface LineAttributionData {
-  noteId: string;
-  workspaceId: string;
-  computedAt: string;
-  attributions: Record<string, LineAttributionInfo>;
-}
-
-/**
- * `note.lineAttribution.*` seam (PROTOCOL §5.2.1). Attached to `NotesClient`
- * so tiptap components resolve it as `appClient.notes.lineAttribution.*`.
- */
-export interface LineAttributionClient {
+/** Options for `NotesClient.setContent` (`note.setContent`, §5.2). */
+export interface NoteSetContentOptions {
   /**
-   * Load the persisted attribution payload for a note, or `null` when the
-   * daemon has not computed one yet. The `line-attribution:updated` event
-   * (§6.5, relayed via daemon-events-bridge) drives live refreshes.
+   * Truncated-read write guard: the UTF-8 size of the exact base text the
+   * draft was built from. Send only when `supportsTruncatedRead()` is true.
    */
-  load(workspaceId: string, noteId: string): Promise<LineAttributionData | null>;
+  baseContentBytes?: number;
+}
+
+/** Options for `NotesClient.get` (`note.get`, §5.2). */
+export interface NoteGetOptions {
   /**
-   * Force an immediate recompute + persist + `line-attribution:updated` emit,
-   * bypassing the daemon's 5 s debounce. Returns `{ ok: true }` on success.
+   * Opt in to a truncated read ("Truncated note reads", §5.2): a note larger
+   * than this many UTF-8 bytes comes back as a line-aligned prefix flagged
+   * `contentTruncated`. Callers must send it only when
+   * `NotesClient.supportsTruncatedRead()` is true (`noteTruncatedRead: 1`).
    */
-  computeNow(workspaceId: string, noteId: string): Promise<{ ok: boolean }>;
+  maxContentBytes?: number;
 }
 
 export interface NotesClient {
@@ -1674,7 +1801,9 @@ export interface NotesClient {
    * note), so callers that know the workspace MUST pass it rather than relying
    * on the live client's last-writer-wins resolver cache.
    */
-  get(noteId: string, workspaceId?: string): Promise<Note | null>;
+  get(noteId: string, workspaceId?: string, options?: NoteGetOptions): Promise<Note | null>;
+  /** Whether the daemon advertises truncated note reads (`noteTruncatedRead: 1`, §5.2). */
+  supportsTruncatedRead(): Promise<boolean>;
   subscribe(handler: SubscriptionHandler<Note[]>): Unsubscribe;
   /** Create a note (`note.create`); the live client attaches an idempotencyKey (§5.6). */
   create(request: CreateNoteRequest): Promise<MutationResult>;
@@ -1692,6 +1821,7 @@ export interface NotesClient {
     content: string,
     expectedVersion?: number,
     workspaceId?: string,
+    options?: NoteSetContentOptions,
   ): Promise<MutationResult>;
   /** Surgical, append-safe insert (`note.add`). `expectedVersion` (§11.4-D) and `workspaceId` are optional. */
   add(
@@ -1745,13 +1875,6 @@ export interface NotesClient {
     noteId: string,
     versionId: string,
   ): Promise<NoteRestoreResult>;
-  /**
-   * `note.lineAttribution.*` sub-domain (PROTOCOL §5.2.1). Consumed by the
-   * tiptap gutter to render "who last touched each line" over the daemon's
-   * version history; live refreshes flow through the `line-attribution:updated`
-   * event (§6.5) relayed by daemon-events-bridge.
-   */
-  lineAttribution: LineAttributionClient;
 }
 
 /** Inline checkbox status vocabulary (`task.updateStatus` / `task.update`). */
@@ -1970,6 +2093,11 @@ export interface ScriptRunResult {
   warning?: string;
 }
 
+/** A remote agent's run of a saved script on its machine (`remoteAgentId`, PROTOCOL `methods/scripts.md`). */
+export interface ScriptRunTarget {
+  remoteAgentId: string;
+}
+
 export interface ScriptsClient {
   supportsLifecycle?(): Promise<boolean>;
   /** capabilityVerified is only for a caller that just negotiated and revalidated its connection/authority. */
@@ -1997,12 +2125,17 @@ export interface ScriptsClient {
   create(workspaceId: string, input: ScriptCreateInput): Promise<ScriptCreateResult>;
   /** `script.start`. */
   start(workspaceId: string, scriptId: string): Promise<MutationResult>;
-  /** `script.stop`. */
-  stop(workspaceId: string, scriptId: string): Promise<MutationResult>;
-  /** `script.restart`. */
-  restart(workspaceId: string, scriptId: string): Promise<MutationResult>;
-  /** `script.output` — historical output-buffer text. */
-  output(workspaceId: string, scriptId: string, maxLines?: number): Promise<string>;
+  /** `script.stop`; `run` addresses a remote agent's machine run (`remoteScripts: 1`). */
+  stop(workspaceId: string, scriptId: string, run?: ScriptRunTarget): Promise<MutationResult>;
+  /** `script.restart`; `run` restarts a machine run on its machine. */
+  restart(workspaceId: string, scriptId: string, run?: ScriptRunTarget): Promise<MutationResult>;
+  /** `script.output` — historical output-buffer text; `run` reads a machine run's buffer. */
+  output(
+    workspaceId: string,
+    scriptId: string,
+    maxLines?: number,
+    run?: ScriptRunTarget,
+  ): Promise<string>;
   /** `script.status` — the script's runtime state, or null when unavailable. */
   status(workspaceId: string, scriptId: string): Promise<ScriptRuntimeState | null>;
   /** `script.run` — run a command-mode script to completion. */
@@ -2035,6 +2168,8 @@ export interface SetupScriptsClient {
 
 export interface SkillsClient {
   list(workspaceId: string): Promise<SkillInfo[]>;
+  /** A remote agent's machine skills (`skill.list` with `agentId`, §5.34). */
+  listForAgent(workspaceId: string, agentId: string): Promise<AgentSkills>;
   subscribe(handler: SubscriptionHandler<SkillInfo[]>): Unsubscribe;
 }
 
@@ -2047,6 +2182,16 @@ export interface SkillsClient {
  * `behaviorPrompt` mirrors `prompt` (the markdown body). `hidden: true`
  * excludes the specialist from picker surfaces (absent ⇒ not hidden).
  */
+/** PROTOCOL §5.11 `SpecialistBaseline`: a built-in's content, never its model pin. */
+export interface SpecialistBaseline {
+  name: string;
+  description: string;
+  behaviorPrompt: string;
+  roleReminder?: string;
+  reasoningEffort?: string;
+  modelOptions?: { provider?: string; model: string; hint: string; reasoningEffort?: string }[];
+}
+
 export interface SpecialistDef {
   runsOn?: AgentPlacement;
   /** Original Claude definition; read-only in Intent. */
@@ -2076,7 +2221,7 @@ export interface SpecialistDef {
    */
   reasoningEffort?: string;
   /**
-   * Orchestration role (additive, PROTOCOL §5.11): 'orchestrator' powers the
+   * Orchestration role (additive, PROTOCOL §5.11): 'orchestrator' power the
    * New Workspace modal's team card; 'internal' is excluded from the modal's
    * single-agent dropdown only. Omitted for standard specialists.
    */
@@ -2093,9 +2238,24 @@ export interface SpecialistDef {
   icon?: string;
   prompt?: string;
   behaviorPrompt?: string;
+  /**
+   * Set by a paged `specialist.list` when this row's prompt alone exceeds the
+   * page budget: `behaviorPrompt`/`prompt` are absent and `behaviorPromptBytes`
+   * is their size (PROTOCOL §5.11 "Catalog list pages"). The client re-reads
+   * the row with `specialist.get`; a row that still carries it must not be saved.
+   */
+  behaviorPromptOmitted?: boolean;
+  behaviorPromptBytes?: number;
   source: 'project' | 'user' | 'bundled';
   isCustomized?: boolean;
   path?: string;
+  /**
+   * The base-tier (`bundled`) definition of the same id, on a user/project
+   * override of a built-in (additive, PROTOCOL §5.11 `bundled` baseline).
+   */
+  bundled?: SpecialistBaseline;
+  /** Set when a paged `specialist.list` dropped an oversized row's `bundled`. */
+  bundledOmitted?: boolean;
   /**
    * Daemon-computed default-model preview (additive, PROTOCOL §5.11): the
    * model a no-model `agent.create` with this specialist would pin, resolved
@@ -2195,6 +2355,8 @@ export interface ProvidersClient {
   updateProfile(params: ProviderProfileUpdateParams): Promise<ProviderProfileUpdateResult>;
   deleteProfile(profileId: string): Promise<ProviderProfileDeleteResult>;
   reorderProfiles(params: ProviderProfileReorderParams): Promise<ProviderProfileReorderResult>;
+  /** `providers.profiles.updateDefault` (§5.54): the Default configuration's name and env. */
+  updateDefault(params: ProviderDefaultUpdateParams): Promise<ProviderDefaultUpdateResult>;
 }
 
 /** Wire `period` mode for `stats.getUsage`. */
@@ -2525,16 +2687,8 @@ export interface IntegrationsClient {
   subscribe(handler: SubscriptionHandler<{ githubUser: GitHubUser | null }>): Unsubscribe;
 }
 
-/** Machine-level daemon capabilities (`system.capabilities`, PROTOCOL §5.7). */
-export interface SystemCapabilities {
-  /** CoW capability of the workspaces-root filesystem; undefined when the probe could not run. */
-  cowSupported?: boolean;
-}
-
 export interface SystemClient {
   status(): Promise<SystemStatusState>;
-  /** `system.capabilities` (§5.7) — machine capabilities independent of any workspace. */
-  capabilities(workspaceId?: string): Promise<SystemCapabilities>;
   releaseNotes(): Promise<ReleaseNotes | null>;
   autoUpdate(): Promise<AutoUpdateState | null>;
   subscribe(handler: SubscriptionHandler<SystemStatusState>): Unsubscribe;
@@ -2566,6 +2720,22 @@ export interface ServerClient {
   pairingInfo(): Promise<ServerPairingInfo>;
   /** server.rotateToken — local-only (UDS); mints a new token. Throws when INTENTD_AUTH_TOKEN is set. */
   rotateToken(): Promise<{ token: string }>;
+}
+
+/** `push.status` (PROTOCOL §5.58): this machine's push relay state for the caller. */
+export interface PushStatus {
+  enabled: boolean;
+  relayUrl: string;
+  daemonId: string | null;
+  linked: boolean;
+  /** Phones linked to this machine as last reported by the relay; null until it reports. */
+  linkedDevices: number | null;
+  publishing: boolean;
+}
+
+export interface PushClient {
+  /** `push.status`; null when the daemon predates the method (-32601). */
+  status(): Promise<PushStatus | null>;
 }
 
 /** Filter options for `event.query` (PROTOCOL §5.10); all optional. */
@@ -2680,6 +2850,7 @@ export interface AppClient {
   integrations: IntegrationsClient;
   system: SystemClient;
   server: ServerClient;
+  push: PushClient;
   events: EventsClient;
   drafts: DraftsClient;
   clients: ClientsClient;

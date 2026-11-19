@@ -17,6 +17,7 @@
     trigger,
     contextMenu,
     onOpenChange,
+    onInteractOutside,
     ariaLabel,
     open = $bindable(false),
     align = 'start',
@@ -28,6 +29,7 @@
     trigger?: Snippet<[{ props: Record<string, unknown>; open: boolean }]>;
     contextMenu?: { x: number; y: number; returnFocus?: HTMLElement | null };
     onOpenChange?: (open: boolean) => void;
+    onInteractOutside?: (event: PointerEvent) => void;
     ariaLabel: string;
     open?: boolean;
     align?: 'start' | 'center' | 'end';
@@ -91,6 +93,52 @@
   function select(action: ResolvedAction, event: Event) {
     if (action.disabled || action.disabledReason !== undefined) return;
     onAction?.(action.id, event);
+  }
+
+  function moveSwatchFocus(event: KeyboardEvent) {
+    const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+    const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
+    if (!horizontal && !vertical) return;
+    const group = event.currentTarget as HTMLElement;
+    const items = Array.from(
+      group.querySelectorAll<HTMLElement>('[role="menuitemradio"]:not([data-disabled])'),
+    ).filter((item) => item.getAttribute('aria-disabled') !== 'true');
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    if (index < 0 || items.length === 0) return;
+    const current = items[index];
+    const row = items.filter((item) => item.offsetTop === current.offsetTop);
+    let target: HTMLElement | undefined;
+    if (horizontal) {
+      const direction = getComputedStyle(group).direction === 'rtl' ? -1 : 1;
+      const step = (event.key === 'ArrowRight' ? 1 : -1) * direction;
+      target = row[(row.indexOf(current) + step + row.length) % row.length];
+    } else {
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      const rows = items
+        .filter((item) => (item.offsetTop - current.offsetTop) * direction > 0)
+        .sort((a, b) =>
+          a.offsetTop === b.offsetTop
+            ? Math.abs(a.offsetLeft - current.offsetLeft) -
+              Math.abs(b.offsetLeft - current.offsetLeft)
+            : (a.offsetTop - b.offsetTop) * direction,
+        );
+      target = rows[0];
+      if (!target) {
+        const menuItems = Array.from(
+          group.closest('[role="menu"]')?.querySelectorAll<HTMLElement>('[data-menu-item]') ?? [],
+        ).filter(
+          (item) =>
+            !item.hasAttribute('data-disabled') && item.getAttribute('aria-disabled') !== 'true',
+        );
+        const edge = direction < 0 ? items[0] : items.at(-1)!;
+        target =
+          menuItems[(menuItems.indexOf(edge) + direction + menuItems.length) % menuItems.length];
+      }
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   function close() {
@@ -202,8 +250,15 @@
       {@render actionItems(action.children, disabled)}
     </Menu.Group>
   {:else if action.kind === 'radio-group'}
-    <Menu.RadioGroup value={action.value} aria-label={action.label}>
-      {@render groupLabel(action)}
+    <Menu.RadioGroup
+      value={action.value}
+      aria-label={action.label}
+      class={action.presentation === 'swatches'
+        ? 'mx-auto grid w-fit grid-cols-6 gap-0 px-1 py-0.5'
+        : undefined}
+      onkeydown={action.presentation === 'swatches' ? moveSwatchFocus : undefined}
+    >
+      {#if action.presentation !== 'swatches'}{@render groupLabel(action)}{/if}
       {@render actionItems(action.children, disabled)}
     </Menu.RadioGroup>
   {:else if action.children?.length}
@@ -227,6 +282,8 @@
   {:else if action.kind === 'radio'}
     <Menu.RadioItem
       value={action.value}
+      swatch={action.swatch}
+      aria-label={action.swatch ? action.label : undefined}
       leading={action.icon ? leading : undefined}
       {disabled}
       aria-describedby={descriptionId}
@@ -241,6 +298,7 @@
       checked={action.checked}
       leading={action.icon ? leading : undefined}
       indeterminate={action.kind === 'checkbox' && action.indeterminate}
+      indicator={action.kind === 'checkbox' ? action.indicator : undefined}
       {disabled}
       aria-describedby={descriptionId}
       closeOnSelect={action.closeOnSelect ?? false}
@@ -286,7 +344,7 @@
           aria-label={ariaLabel}
           aria-hidden="true"
           tabindex={-1}
-          class="pointer-events-none fixed size-px opacity-0"
+          class="pointer-events-none fixed size-px p-0 opacity-0"
           style={`left: ${contextMenu.x}px; top: ${contextMenu.y}px;`}
         ></Button>
       {:else}
@@ -304,6 +362,7 @@
     aria-label={ariaLabel}
     data-action-menu-owner={uid}
     onCloseAutoFocus={restoreContextFocus}
+    {onInteractOutside}
     onkeydown={handleContextKeydown}
     class={className}
   >

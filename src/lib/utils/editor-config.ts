@@ -1,4 +1,6 @@
 import type { EditorOptions } from '@tiptap/core';
+import { folderSidebarTarget, readMentionChip } from '$lib/services/mentions/chip';
+import { locateItemInSidebarRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
 import { Extension } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import StarterKit from '@tiptap/starter-kit';
@@ -11,6 +13,11 @@ import { TableCell } from '@tiptap/extension-table-cell';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { CommentAnchor } from '$lib/components/tiptap/CommentAnchor';
+import {
+  Suggestion,
+  readSuggestionElement,
+  type SuggestionDetails,
+} from '$lib/components/tiptap/Suggestion';
 import { createCommentDecorationsPlugin } from '$lib/components/tiptap/CommentDecorations';
 import { createWorkspacesLink } from './tiptap-link-extension';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
@@ -37,8 +44,10 @@ import {
 } from '$store/renderer/slices/comments/comments-selectors';
 import { createMentionSuggestionRenderer } from '$lib/components/chat/input/mention-suggestion-renderer';
 import { getMentionSystem, type SearchContext } from '$lib/services/mentions';
-import { toPromptToken } from '$lib/services/mentions/format';
-import { memberMentionLabel } from '$lib/utils/member-mention-token';
+import { toPromptToken } from '$lib/services/mentions/registry';
+import { noteUrl } from '$shared/constants/intent-links';
+import { mentionChipDisplayLabel } from '$lib/utils/note-mention-label';
+import { storeNoteTitleLookup } from '$lib/utils/store-note-title-lookup';
 import { m } from '$shared/paraglide/messages.js';
 
 // Import note primitives extensions
@@ -237,7 +246,7 @@ interface EditorConfigOptions {
   editable: boolean;
   onUpdate: (content: string) => void;
   onSelectionUpdate?: (selectedText: string) => void;
-  onSuggestionClick?: (target: HTMLElement) => void;
+  onSuggestionClick?: (suggestion: SuggestionDetails, element: HTMLElement) => void;
   onCommentClick?: (commentId: string) => void;
   onFilePathClick?: (filePath: string, event: MouseEvent) => void; // Handle clicks on file paths in code elements
   useMarkdown?: boolean;
@@ -490,8 +499,13 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
                   class: 'mention-chip',
                 },
                 renderHTML({ node }: any) {
-                  // Ensure we always have a non-empty label for the mention
-                  const label = node.attrs.label || node.attrs.id || 'mention';
+                  // Note chips show the note's live title; data-label and the
+                  // saved token keep the original, so nothing is rewritten.
+                  const displayLabel = mentionChipDisplayLabel(
+                    node.attrs,
+                    workspace?.id,
+                    storeNoteTitleLookup,
+                  );
                   return [
                     'span',
                     {
@@ -504,7 +518,7 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
                       class: 'mention-chip',
                       tabindex: '0',
                     },
-                    node.attrs.type === 'member' ? memberMentionLabel(label) : label,
+                    displayLabel,
                   ];
                 },
                 renderText: mentionRenderText,
@@ -909,8 +923,13 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
                 },
                 suggestion: mentionSuggestion,
                 renderHTML({ node }: any) {
-                  // Ensure we always have a non-empty label for the mention
-                  const label = node.attrs.label || node.attrs.id || 'mention';
+                  // Note chips show the note's live title; data-label and the
+                  // saved token keep the original, so nothing is rewritten.
+                  const displayLabel = mentionChipDisplayLabel(
+                    node.attrs,
+                    workspace?.id,
+                    storeNoteTitleLookup,
+                  );
                   return [
                     'span',
                     {
@@ -923,7 +942,7 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
                       class: 'mention-chip',
                       tabindex: '0',
                     },
-                    node.attrs.type === 'member' ? memberMentionLabel(label) : label,
+                    displayLabel,
                   ];
                 },
                 renderText: mentionRenderText,
@@ -933,7 +952,7 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
       ];
 
   // Add selection preservation and comment extensions
-  let extensions = [...baseExtensions, SelectionPreservation];
+  let extensions = [...baseExtensions, Suggestion, SelectionPreservation];
 
   if (enableComments) {
     // Anchor-based system with decorations plugin
@@ -960,14 +979,12 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
 
     extensions = [
       ...baseExtensions,
+      Suggestion,
       SelectionPreservation,
       CommentAnchor,
       CommentDecorationsExtension,
     ];
   }
-
-  // Line attribution is now handled by LineAttributionGutter.svelte component
-  // extensions = [...extensions, LineAttributionExtensionV2];
 
   return {
     element,
@@ -1095,58 +1112,48 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
 
         // Check for mention clicks
         const mentionEl = target.closest('[data-mention]') as HTMLElement;
-        if (mentionEl) {
+        const chip = readMentionChip(mentionEl);
+        if (chip) {
           event.preventDefault();
           event.stopPropagation();
-          const mentionType = mentionEl.getAttribute('data-type');
-          const mentionId = mentionEl.getAttribute('data-id');
-          const mentionLabel = mentionEl.getAttribute('data-label');
-          const textContent = mentionEl.textContent?.trim() || '';
-          const metaStr = mentionEl.getAttribute('data-meta');
-          const meta = metaStr ? JSON.parse(metaStr) : {};
 
           // Check if cmd/ctrl was held - opens in adjacent panel
-          const openInAdjacentPanel =
-            mentionType === 'note' || mentionType === 'note-range'
-              ? true
-              : event.metaKey || event.ctrlKey;
+          const openInAdjacentPanel = chip.note ? true : event.metaKey || event.ctrlKey;
 
           // Find the source panel for opening in adjacent (needed for split behavior)
           const panelElement = mentionEl.closest('[data-panel-id]');
           const sourcePanelId = panelElement?.getAttribute('data-panel-id') ?? undefined;
 
-          if (mentionType === 'file' || mentionType === 'file-range') {
+          if (chip.filePath !== undefined) {
             // Open file in main content area
-            // Try multiple sources for the file path, preferring the most complete one:
-            // 1. meta.fullPath - explicitly stored full path
-            // 2. data-label - often contains the display path
-            // 3. textContent - the visible text (usually @path/to/file)
-            // 4. data-id - may only have filename in legacy data
-            let filePath = meta.fullPath || mentionLabel || mentionId;
-
-            // If filePath is just a filename but textContent has a path, use textContent
-            if (filePath && !filePath.includes('/') && textContent.includes('/')) {
-              filePath = textContent;
-            }
-
-            // Strip leading @ if present (cleanup for legacy data or corrupted mentions)
-            if (filePath?.startsWith('@')) {
-              filePath = filePath.slice(1);
-            }
-            if (filePath && workspace?.id) {
+            if (workspace?.id) {
               appStore.dispatch(
-                openWorkspaceFile(workspace.id, filePath, {
-                  line: meta.startLine,
+                openWorkspaceFile(workspace.id, chip.filePath, {
+                  line: chip.line,
                   openInAdjacentPanel,
                   sourcePanelId,
                 }),
               );
             }
-          } else if (mentionType === 'note' || mentionType === 'note-range') {
-            // Open note in main content area
-            if (mentionId && workspace?.id) {
+          } else if (chip.folderPath !== undefined) {
+            if (workspace?.id) {
               appStore.dispatch(
-                openWorkspaceNote(workspace.id, mentionId, {
+                locateItemInSidebarRequested(workspace.id, folderSidebarTarget(chip.folderPath)),
+              );
+            }
+          } else if (chip.note) {
+            // A chip rebuilt from `@note[<ws>/<id>:<title>]` names a sibling
+            // workspace: route through its workspace-qualified link.
+            const { id: noteId, workspaceId: noteWorkspaceId } = chip.note;
+            if (noteWorkspaceId && noteWorkspaceId !== workspace?.id) {
+              handleLink(noteUrl(noteId, noteWorkspaceId), {
+                workspaceId: workspace?.id,
+                sourcePanelId,
+                event,
+              });
+            } else if (workspace?.id) {
+              appStore.dispatch(
+                openWorkspaceNote(workspace.id, noteId, {
                   openInAdjacentPanel,
                   openInNewAdjacentPanel: true,
                   sourcePanelId,
@@ -1154,14 +1161,14 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
               );
             }
           }
-          // Note: folder/source-folder mentions currently don't navigate anywhere
           return true; // Handled
         }
 
-        // Check if clicking on a suggestion
-        if (target.closest('.suggestion') && onSuggestionClick) {
-          onSuggestionClick(target);
-          return true; // Prevent default behavior for suggestions
+        const suggestionElement = target.closest<HTMLElement>('.suggestion[data-suggestion-id]');
+        const suggestion = suggestionElement && readSuggestionElement(suggestionElement);
+        if (suggestionElement && suggestion && onSuggestionClick && _view.editable) {
+          onSuggestionClick(suggestion, suggestionElement);
+          return true;
         }
 
         // Check if clicking on a file path (e.g., "src/components/Button.tsx")

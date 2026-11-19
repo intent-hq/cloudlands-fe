@@ -1,3 +1,5 @@
+import { isDaemonMode, type DaemonMode } from './connections';
+
 /** Raw discovery reads from one acknowledged connection, before wire validation. */
 export interface PrincipalDiscovery {
   hello: unknown;
@@ -25,7 +27,24 @@ interface HostCapabilities {
   submissionCorrelation?: 1;
   /** `workspace.findByPullRequest` support (PROTOCOL §5.1). */
   prWorkspaceLookup?: 1;
+  /** `Workspace.label` + clearable `workspace.update` `label` (PROTOCOL §5.1). */
+  workspaceLabels?: 1;
+  /** Agent secret requests: secret-request cards and `secret.*` (PROTOCOL §5.56). */
+  secretRequests?: 1;
+  /** App-wide Agent Plugins: `plugin.*` methods (PROTOCOL §5.57). */
+  agentPlugins?: 1;
+  /** `Workspace.autoArchiveDisabled` + `workspace.update` toggle (PROTOCOL §5.1). */
+  workspaceAutoArchiveOptOut?: 1;
+  /** Capped `agent.getMessageBlock` pages + editAndRegenerate image block references (PROTOCOL §5.5). */
+  messageBlockPages?: 1;
+  /** A saved script lists remote agents' runs on their machines in `machineRuns` (PROTOCOL `methods/scripts.md`). */
+  remoteScripts?: 1;
+  /** `skill.list` `agentId`: a remote agent's machine skills (PROTOCOL §5.34). */
+  remoteAgentSkills?: 1;
+  /** `agent.importableSessions.list` / `agent.importSession`: New Workspace → Import a session. */
+  sessionImport?: 1;
   invitationAccountSearch?: boolean;
+  workspaceGuestRoles?: boolean;
   hostMembership: boolean;
   collaborationIdentity: boolean;
   personalPairing: boolean;
@@ -35,6 +54,11 @@ interface HostCapabilities {
 export interface PrincipalSnapshot {
   principal: PrincipalMe;
   capabilities: HostCapabilities;
+  /**
+   * The running mode the hello reports (`server.daemonMode`); absent when the
+   * daemon omits it or reports a value this client does not know (unknown).
+   */
+  daemonMode?: DaemonMode;
 }
 
 export interface HostMembershipChange {
@@ -69,7 +93,16 @@ export function parsePrincipalSnapshot(hello: unknown, value: unknown): Principa
     gitlabCheckout: bag.gitlabCheckout === 1,
     ...(bag.submissionCorrelation === 1 ? { submissionCorrelation: 1 as const } : {}),
     ...(bag.prWorkspaceLookup === 1 ? { prWorkspaceLookup: 1 as const } : {}),
+    ...(bag.workspaceLabels === 1 ? { workspaceLabels: 1 as const } : {}),
+    ...(bag.secretRequests === 1 ? { secretRequests: 1 as const } : {}),
+    ...(bag.agentPlugins === 1 ? { agentPlugins: 1 as const } : {}),
+    ...(bag.workspaceAutoArchiveOptOut === 1 ? { workspaceAutoArchiveOptOut: 1 as const } : {}),
+    ...(bag.messageBlockPages === 1 ? { messageBlockPages: 1 as const } : {}),
+    ...(bag.remoteScripts === 1 ? { remoteScripts: 1 as const } : {}),
+    ...(bag.remoteAgentSkills === 1 ? { remoteAgentSkills: 1 as const } : {}),
+    ...(bag.sessionImport === 1 ? { sessionImport: 1 as const } : {}),
     invitationAccountSearch: bag.invitationAccountSearch === 1,
+    workspaceGuestRoles: bag.workspaceGuestRoles === 1,
     hostMembership: bag.hostMembership === 1,
     collaborationIdentity: bag.collaborationIdentity === 1,
     personalPairing: bag.personalPairing === 1,
@@ -94,5 +127,10 @@ export function parsePrincipalSnapshot(hello: unknown, value: unknown): Principa
       value.isAdministrator !== (value.hostRole === 'owner'))
   )
     return null;
-  return { principal: value as unknown as PrincipalMe, capabilities };
+  const daemonMode = hello.server.daemonMode;
+  return {
+    principal: value as unknown as PrincipalMe,
+    capabilities,
+    ...(isDaemonMode(daemonMode) ? { daemonMode } : {}),
+  };
 }

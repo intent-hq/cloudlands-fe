@@ -1,6 +1,7 @@
-import { actionChannel, call, put, select, take, type SagaGenerator } from 'typed-redux-saga';
-import { buffers } from 'redux-saga';
+import { actionChannel, all, call, put, select, take, type SagaGenerator } from 'typed-redux-saga';
+import { buffers, eventChannel } from 'redux-saga';
 import type { Action } from '@redux-saga/types';
+import { workspaceDeleted } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 import {
   setLabsMultiplayerEnabled,
   toggleLabsMultiplayer,
@@ -11,22 +12,50 @@ import {
   setHomePersistenceError,
   updateHomeWorkspaceView,
   resetHomeWorkspaceView,
+  setHomeWorkspaceAside,
+  bringBackHomeWorkspace,
+  homeWorkspaceReturned,
+  homeSetAsideKnownAttentionRecorded,
+  homeSetAsideSynced,
+  homeRepositoryHidden,
+  homeRepositoriesUnhidden,
+  homeHiddenReposSynced,
 } from './home-workspaces-slice';
+import { homeSetAsideSaga } from './home-set-aside-saga';
 
 import {
   getLocalStorageJSON,
   getLocalStorageItem,
   setLocalStorageItem,
 } from '$store/renderer/utils/safe-local-storage-saga';
-import { readHomePersistence, persistedHomeState } from './home-workspaces-persistence';
+import {
+  readHomePersistence,
+  persistedHomeState,
+  normalizeHomeSetAside,
+  normalizeHomeHiddenRepos,
+} from './home-workspaces-persistence';
 
 export function* homeWorkspacesSaga(): SagaGenerator<void> {
-  yield* call(homeWorkspacePersistenceSaga);
+  yield* all([
+    call(homeWorkspacePersistenceSaga),
+    call(homeSetAsideSaga),
+    call(homeSetAsideStorageSyncSaga),
+  ]);
 }
+
+/** View-only writes; they must not replace personal records another window saved. */
+const viewActions = new Set<string>([updateHomeWorkspaceView.type, resetHomeWorkspaceView.type]);
 
 const persistedActions = new Set<string>([
   updateHomeWorkspaceView.type,
   resetHomeWorkspaceView.type,
+  setHomeWorkspaceAside.type,
+  bringBackHomeWorkspace.type,
+  homeWorkspaceReturned.type,
+  homeSetAsideKnownAttentionRecorded.type,
+  workspaceDeleted.type,
+  homeRepositoryHidden.type,
+  homeRepositoriesUnhidden.type,
 ]);
 
 /** Serial storage work keeps identity changes and rapid configuration edits ordered. */
@@ -45,14 +74,12 @@ export function* homeWorkspacePersistenceSaga(): SagaGenerator<void> {
     buffers.expanding<Action>(16),
   );
   let currentScope: string | null | undefined;
-  let lastWritten: string | undefined;
   let action: Action | undefined;
   try {
     while (true) {
       const scope = yield* select(selectHomePersistenceScope.select);
       if (scope !== currentScope) {
         currentScope = scope;
-        lastWritten = undefined;
         const stored = scope ? yield* call(getLocalStorageJSON<unknown>, scope) : undefined;
         // A mocked/asynchronous storage adapter may resolve after identity changes.
         if ((yield* select(selectHomePersistenceScope.select)) !== scope) continue;
@@ -60,13 +87,41 @@ export function* homeWorkspacePersistenceSaga(): SagaGenerator<void> {
       } else if (scope && action) {
         const state = yield* select(selectHomeWorkspaceView.select);
         if (state.persistenceScope === scope && persistedActions.has(action.type)) {
-          const serialized = JSON.stringify(persistedHomeState(state));
-          if (serialized !== lastWritten) {
+          let { setAside, hiddenRepos } = state;
+          if (viewActions.has(action.type)) {
+            // Another window may have saved newer personal records since our last sync.
+            const stored = yield* call(getLocalStorageJSON<unknown>, scope);
+            if (stored !== undefined && stored !== null) {
+              const fresh = readHomePersistence(stored);
+              const freshSetAside = fresh.setAside ?? {};
+              const freshHidden = fresh.hiddenRepos ?? {};
+              const sameScope = (yield* select(selectHomePersistenceScope.select)) === scope;
+              if (
+                sameScope &&
+                JSON.stringify(freshSetAside) !==
+                  JSON.stringify(normalizeHomeSetAside(state.setAside))
+              ) {
+                yield* put(homeSetAsideSynced(scope, freshSetAside));
+              }
+              if (
+                sameScope &&
+                JSON.stringify(freshHidden) !==
+                  JSON.stringify(normalizeHomeHiddenRepos(state.hiddenRepos))
+              ) {
+                yield* put(homeHiddenReposSynced(scope, freshHidden));
+              }
+              setAside = freshSetAside;
+              hiddenRepos = freshHidden;
+            }
+          }
+          const serialized = JSON.stringify(
+            persistedHomeState({ ...state, setAside, hiddenRepos }),
+          );
+          if (serialized !== (yield* call(getLocalStorageItem, scope))) {
             yield* call(setLocalStorageItem, scope, serialized);
             const observed = yield* call(getLocalStorageItem, scope);
             if ((yield* select(selectHomePersistenceScope.select)) === scope) {
               yield* put(setHomePersistenceError(observed !== serialized));
-              if (observed === serialized) lastWritten = serialized;
             }
           }
         }
@@ -75,5 +130,30 @@ export function* homeWorkspacePersistenceSaga(): SagaGenerator<void> {
     }
   } finally {
     actions.close();
+  }
+}
+
+/** Keeps set-aside and hidden-repository records in step across app windows. */
+function* homeSetAsideStorageSyncSaga(): SagaGenerator<void> {
+  if (typeof window === 'undefined') return;
+  const changes = eventChannel<string>((emit) => {
+    const onStorage = (event: StorageEvent) => emit(event.key ?? '');
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, buffers.expanding<string>(8));
+  try {
+    while (true) {
+      const key = yield* take(changes);
+      const scope = yield* select(selectHomePersistenceScope.select);
+      // Only this account/backend's document; '' means storage was cleared.
+      if (!scope || (key !== scope && key !== '')) continue;
+      const stored = yield* call(getLocalStorageJSON<unknown>, scope);
+      if ((yield* select(selectHomePersistenceScope.select)) !== scope) continue;
+      const fresh = readHomePersistence(stored);
+      yield* put(homeSetAsideSynced(scope, fresh.setAside ?? {}));
+      yield* put(homeHiddenReposSynced(scope, fresh.hiddenRepos ?? {}));
+    }
+  } finally {
+    changes.close();
   }
 }

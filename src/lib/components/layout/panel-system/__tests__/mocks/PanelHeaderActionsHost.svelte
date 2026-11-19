@@ -97,7 +97,6 @@
   let moveRightCount = $state(0);
   let closeCount = $state(0);
   let openedExternalUrl = $state('');
-  // eslint-disable-next-line intent/no-component-async-data-fetch -- Test-only IPC boundary records the external-open command without launching a browser.
   const restoreExternalOpen = overrideMockIpcHandler('shell:openExternal', (payload) => {
     openedExternalUrl = (payload as { url: string }).url;
     return { success: true };
@@ -132,7 +131,7 @@
   {:else}
     <Menu.CommandItem
       label={longMenuContent
-        ? 'Content display action with a deliberately long label'
+        ? 'Content display action with a deliberately long label that is wider than any menu may grow'
         : 'Content display action'}
       shortcut={longMenuContent ? 'Ctrl+Shift+Alt+M' : undefined}
       onclick={() => (displayCount += 1)}

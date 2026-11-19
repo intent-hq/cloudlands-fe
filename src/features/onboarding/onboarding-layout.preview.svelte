@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { catalogNow } from '$lib/component-catalog/catalog-clock';
   import { definePreview } from '$lib/component-catalog/preview-definition';
   import type { OnboardingStep } from '$store/renderer/slices/onboarding/onboarding-types';
   /** Seeded forge-auth slice state behind the "Connect a forge" step. */
@@ -13,49 +14,87 @@
     step?: OnboardingStep;
     compact?: boolean;
     forge?: ForgeScenario;
-    gitlabEnabled?: boolean;
     gitlabSetupSupported?: boolean;
     gitlabInstanceBaseUrl?: string;
     settings?: boolean;
+    /** Seed the full provider catalog so the welcome strip overflows. */
+    allProviders?: boolean;
     verificationUri?: string;
     onOpenExternal?: (payload: unknown) => void;
+    /** Plain-folder workspaces Labs on, with the remembered toggle choice. */
+    plainFolder?: 'off' | 'on';
+    /** Adds a mocked Cursor catalog row (signed in unless `unsupported`). */
+    cursor?: boolean | 'unsupported';
+    /**
+     * An orchestrator backend (agents run on its machines): with one machine
+     * in its ordered list, or with an empty list.
+     */
+    orchestrator?: 'machine' | 'no-machine';
+    /** The provider picked on the welcome step (the Connect step's provider). */
+    activeProvider?: string;
   }
+  const ORCHESTRATOR_STEPS = [
+    'requirements',
+    'welcome',
+    'connect',
+    'forge',
+    'project',
+    'configuring',
+  ] as const;
+  /** Each onboarding step on an orchestrator, with and without a machine. */
+  const orchestratorStates = Object.fromEntries(
+    ORCHESTRATOR_STEPS.flatMap((step) => {
+      const name = step === 'configuring' ? 'prompt' : step;
+      return [
+        [`${name}-orchestrator`, { props: { step, orchestrator: 'machine' } }],
+        [`${name}-orchestrator-no-machine`, { props: { step, orchestrator: 'no-machine' } }],
+      ] as const;
+    }),
+  ) as Record<string, { props: Props }>;
   export const preview = definePreview<Props>({
     id: 'onboarding-layout',
     title: 'Onboarding layout',
     defaultState: 'prompt',
     states: {
       welcome: { props: { step: 'welcome' } },
+      'welcome-all-providers': { props: { step: 'welcome', allProviders: true } },
+      'welcome-cursor': { props: { step: 'welcome', cursor: true } },
+      'welcome-cursor-unsupported': { props: { step: 'welcome', cursor: 'unsupported' } },
       forge: { props: { step: 'forge' } },
-      'forge-gitlab-enabled': { props: { step: 'forge', gitlabEnabled: true } },
       'forge-gitlab-update-required': {
-        props: { step: 'forge', gitlabEnabled: true, gitlabSetupSupported: false },
+        props: { step: 'forge', gitlabSetupSupported: false },
       },
       'forge-github-device': { props: { step: 'forge', forge: 'github-device' } },
       'forge-gitlab-device': {
-        props: { step: 'forge', forge: 'gitlab-device', gitlabEnabled: true },
+        props: { step: 'forge', forge: 'gitlab-device' },
       },
       'settings-gitlab-device': {
-        props: { step: 'forge', forge: 'gitlab-device', gitlabEnabled: true, settings: true },
+        props: { step: 'forge', forge: 'gitlab-device', settings: true },
       },
       'settings-gitlab-device-long': {
         props: {
           step: 'forge',
           forge: 'gitlab-device',
-          gitlabEnabled: true,
           settings: true,
           verificationUri:
             'https://engineeringgitlabinstancewithaverylongunbrokensubdomain.internal.example.test:8443/company/platform/identity/authorization/device',
         },
       },
       'forge-gitlab-connecting': {
-        props: { step: 'forge', forge: 'gitlab-connecting', gitlabEnabled: true },
+        props: { step: 'forge', forge: 'gitlab-connecting' },
       },
       'forge-connected-github': { props: { step: 'forge', forge: 'connected-github' } },
       'forge-connected-gitlab': { props: { step: 'forge', forge: 'connected-gitlab' } },
       project: { props: { step: 'project' } },
       prompt: { props: { step: 'configuring' } },
       'new-workspace': { props: { compact: true } },
+      'project-plain-folder': { props: { step: 'project', plainFolder: 'off' } },
+      'new-workspace-plain-folder': { props: { compact: true, plainFolder: 'off' } },
+      'new-workspace-plain-folder-git': { props: { compact: true, plainFolder: 'on' } },
+      ...orchestratorStates,
+      'connect-orchestrator-codex': {
+        props: { step: 'connect', orchestrator: 'machine', activeProvider: 'codex' },
+      },
     },
   });
 </script>
@@ -63,14 +102,31 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import OnboardingPage from './OnboardingPage.svelte';
+  import { ConfirmHost } from '$lib/components/patterns/confirm';
   import GitLabAuthConnection from '$lib/components/settings/GitLabAuthConnection.svelte';
   import { overrideMockIpcHandler } from '$shared/ipc-mock-router';
   import CompactWorkspaceInitializer from '$lib/components/workspace/CompactWorkspaceInitializer.svelte';
-  import { previewProviders } from '$lib/components/settings/provider-selector.preview';
+  import {
+    CURSOR_UNSUPPORTED_PREVIEW_STATUS,
+    previewProviders,
+  } from '$lib/components/settings/provider-selector.preview';
   import { store as appStore } from '$store/renderer/store';
   import { systemStatusSuccess } from '$store/renderer/slices/daemon-health/daemon-health-slice';
-  import { setLabsGitLabEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import { setLabsPlainFolderWorkspacesEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import { safeLocalStorage } from '$lib/utils/safe-storage';
+  import { INITIALIZE_GIT_CHOICE_STORAGE_KEY } from '$lib/components/workspace/initializer/plain-folder-create';
   import { goToStep } from '$store/renderer/slices/onboarding/onboarding-slice';
+  import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
+  import { loadEnabledProvidersFromStorage } from '$store/renderer/slices/provider-settings/provider-settings-slice';
+  import { hydrateDefaultProvider } from '$store/renderer/slices/model/model-slice';
+  import {
+    checkHostRequirementsComplete,
+    ghRequirementResolved,
+    gitRequirementResolved,
+    nodeRequirementResolved,
+  } from '$store/renderer/slices/host-requirements/host-requirements-slice';
+  import { startOnPreviewMachine } from '$lib/components/workspace/initializer/start-on.preview-fixtures';
   import { selectOnboardingStep } from '$store/renderer/slices/onboarding/onboarding-selectors';
   import { selectProviderCatalogEntries } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
   import { providerCatalogLoaded } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
@@ -99,6 +155,10 @@
   import type { GitLabAuthState } from '$store/renderer/slices/gitlab-auth/gitlab-auth-types';
   import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
   import {
+    MOCK_CURSOR_PROVIDER,
+    MOCK_PROVIDER_CATALOG,
+  } from '../../test/fixtures/provider-catalog.fixture';
+  import {
     principalContextChanged,
     principalReceived,
   } from '$store/renderer/slices/principal/principal-slice';
@@ -107,18 +167,20 @@
     step = 'configuring',
     compact = false,
     forge = 'idle',
-    gitlabEnabled = false,
     gitlabSetupSupported = true,
     gitlabInstanceBaseUrl = 'https://gitlab.example.com',
     settings = false,
+    allProviders = false,
     verificationUri,
     onOpenExternal,
+    plainFolder,
+    cursor = false,
+    orchestrator,
+    activeProvider = 'claude-code',
   }: Props = $props();
   const restoreOpen = untrack(() =>
-    // eslint-disable-next-line intent/no-component-async-data-fetch -- Fixture-only navigation interception; restores the original mock handler on teardown and never fetches domain data.
     onOpenExternal ? overrideMockIpcHandler('shell:openExternal', onOpenExternal) : undefined,
   );
-  const previousGitLabEnabled = appStore.state.userPreferences.labsGitLabEnabled;
   const previousStep = selectOnboardingStep.select(appStore.state);
   const previousProviders = selectProviderCatalogEntries.select(appStore.state);
   const previousStatuses = selectProviderStatusMap.select(appStore.state);
@@ -236,7 +298,7 @@
           protocolVersion: '10.5',
           host: { os: 'linux', arch: 'x86_64', locality: 'local' },
         },
-        new Date().toISOString(),
+        new Date(catalogNow()).toISOString(),
         appStore.state.daemonHealth.connectionGeneration,
       ),
     );
@@ -254,25 +316,100 @@
         },
       ),
     );
-    appStore.dispatch(setLabsGitLabEnabled(untrack(() => gitlabEnabled)));
     seedForge(untrack(() => forge));
   }
-  appStore.dispatch(providerCatalogLoaded({ providers: previewProviders }));
-  for (const provider of previewProviders) {
+  const seededPlainFolder = untrack(() => plainFolder);
+  const previousPlainFolderLabs = appStore.state.userPreferences.labsPlainFolderWorkspacesEnabled;
+  const previousInitializeGit = safeLocalStorage.getItem(INITIALIZE_GIT_CHOICE_STORAGE_KEY);
+  if (seededPlainFolder) {
+    // Plain-folder creation needs the Labs flag and a daemon that accepts `plainFolder`; the
+    // remembered toggle choice makes the default deterministic for the scene.
+    appStore.dispatch(
+      systemStatusSuccess(
+        {
+          running: true,
+          listenMode: 'local',
+          protocolVersion: '15.3',
+          host: { os: 'linux', arch: 'x86_64', locality: 'local' },
+        },
+        new Date(catalogNow()).toISOString(),
+        appStore.state.daemonHealth.connectionGeneration,
+      ),
+    );
+    safeLocalStorage.setItem(INITIALIZE_GIT_CHOICE_STORAGE_KEY, String(seededPlainFolder === 'on'));
+    appStore.dispatch(setLabsPlainFolderWorkspacesEnabled(true));
+  }
+  const seededOrchestrator = untrack(() => orchestrator);
+  const previousRemoteAgentsLabs = appStore.state.userPreferences.labsRemoteAgentsEnabled;
+  const previousRemoteMachines = appStore.state.remoteMachines;
+  const previousHostRequirements = appStore.state.hostRequirements;
+  const previousEnabledProviders = appStore.state.providerSettings.enabledProviders;
+  const previousDefaultProvider = appStore.state.model.defaultProviderId;
+  if (seededOrchestrator) {
+    // An orchestrator runs no agents: its ordered machine list (Labs "Remote
+    // agents" on) is where they run. Git is found; Node.js is not, and an
+    // orchestrator never needs it.
+    admitLegacyPrincipal('owner', {}, 'orchestrator');
+    appStore.dispatch(setLabsRemoteAgentsEnabled(true));
+    const studio = startOnPreviewMachine('studio', 'Studio', 'connected');
+    appStore.dispatch(
+      remoteMachinesLoaded({
+        supported: true,
+        initialAgentPlacement: true,
+        machineOrder: true,
+        order:
+          seededOrchestrator === 'machine'
+            ? [{ kind: 'machine', nodeId: studio.id, name: studio.name }]
+            : [],
+        machines: seededOrchestrator === 'machine' ? [studio] : [],
+        localFingerprint: null,
+        executorBackends: null,
+      }),
+    );
+    appStore.dispatch(gitRequirementResolved(true, 'git version 2.47.0'));
+    appStore.dispatch(nodeRequirementResolved(false));
+    appStore.dispatch(ghRequirementResolved(true, 'gh version 2.62.0'));
+    appStore.dispatch(checkHostRequirementsComplete());
+    // The welcome step enables the picked provider; later steps start from it.
+    const picked = untrack(() => activeProvider);
+    appStore.dispatch(
+      loadEnabledProvidersFromStorage({ ...previousEnabledProviders, [picked]: true }),
+    );
+    appStore.dispatch(hydrateDefaultProvider(picked));
+  }
+  const fullCatalog = untrack(() => allProviders);
+  const seededCursor = untrack(() => cursor);
+  // An orchestrator's catalog offers profiles for Claude Code and Codex and
+  // never a test prompt.
+  const seededProviders = [
+    ...(fullCatalog ? MOCK_PROVIDER_CATALOG.providers : previewProviders),
+    ...(seededCursor ? [MOCK_CURSOR_PROVIDER] : []),
+  ].map((entry) =>
+    seededOrchestrator && (entry.id === 'codex' || entry.id === 'claude-code')
+      ? { ...entry, supportsProfiles: true, supportsTestPrompt: false }
+      : entry,
+  );
+  appStore.dispatch(providerCatalogLoaded({ providers: seededProviders }));
+  for (const provider of seededProviders) {
+    const connected = fullCatalog
+      ? provider.id === 'codex' || provider.id === 'claude-code'
+      : provider.id !== 'opencode';
     appStore.dispatch(
       checkSingleProviderSuccess(provider.id, {
-        available: provider.id !== 'opencode',
-        authenticated: provider.id !== 'opencode',
+        available: connected || provider.id === 'auggie',
+        authenticated: connected,
       }),
     );
   }
+  if (seededCursor === 'unsupported')
+    appStore.dispatch(checkSingleProviderSuccess('cursor', CURSOR_UNSUPPORTED_PREVIEW_STATUS));
   appStore.dispatch(checkAllProvidersComplete());
   appStore.dispatch(goToStep(untrack(() => step)));
   onDestroy(() => {
     restoreOpen?.();
     appStore.dispatch(goToStep(previousStep));
     appStore.dispatch(providerCatalogLoaded({ providers: previousProviders }));
-    for (const provider of previewProviders) {
+    for (const provider of seededProviders) {
       appStore.dispatch(
         checkSingleProviderSuccess(
           provider.id,
@@ -281,10 +418,37 @@
       );
     }
     appStore.dispatch(setAllProvidersLoading(previousLoading));
+    if (seededPlainFolder) {
+      appStore.dispatch(setLabsPlainFolderWorkspacesEnabled(previousPlainFolderLabs));
+      if (previousInitializeGit === null)
+        safeLocalStorage.removeItem(INITIALIZE_GIT_CHOICE_STORAGE_KEY);
+      else safeLocalStorage.setItem(INITIALIZE_GIT_CHOICE_STORAGE_KEY, previousInitializeGit);
+    }
+    if (seededOrchestrator) {
+      appStore.dispatch(setLabsRemoteAgentsEnabled(previousRemoteAgentsLabs));
+      appStore.dispatch(
+        remoteMachinesLoaded({
+          supported: previousRemoteMachines.supported,
+          initialAgentPlacement: previousRemoteMachines.initialAgentPlacement,
+          machineOrder: previousRemoteMachines.machineOrder,
+          order: previousRemoteMachines.order,
+          machines: Object.values(previousRemoteMachines.machines),
+          localFingerprint: previousRemoteMachines.localFingerprint,
+          executorBackends: previousRemoteMachines.executorBackends,
+        }),
+      );
+      const { git, node, gh } = previousHostRequirements;
+      appStore.dispatch(gitRequirementResolved(git.available, git.version));
+      appStore.dispatch(nodeRequirementResolved(node.ok, node.version));
+      appStore.dispatch(ghRequirementResolved(gh.available, gh.version));
+      appStore.dispatch(loadEnabledProvidersFromStorage(previousEnabledProviders));
+      appStore.dispatch(hydrateDefaultProvider(previousDefaultProvider));
+    }
     if (seededForge) {
       applyGitHub(previousGitHub);
       applyGitLab(previousGitLab);
-      appStore.dispatch(setLabsGitLabEnabled(previousGitLabEnabled));
+    }
+    if (seededForge || seededOrchestrator) {
       appStore.dispatch(principalContextChanged(previousPrincipal.context));
       if (previousPrincipal.context && previousPrincipal.snapshot) {
         appStore.dispatch(
@@ -298,7 +462,16 @@
   });
 </script>
 
-<div class="relative h-[720px] w-full" data-onboarding-layout-fixture>
+{#if plainFolder}
+  <!-- Hosts the plain-folder in-place warning (mounted by the app layout outside previews). -->
+  <ConfirmHost />
+{/if}
+<!-- Orchestrator scenes are taller so the welcome step's machines notice shows below the cards. -->
+<div
+  class="relative h-[720px] w-full"
+  style:height={orchestrator ? '1100px' : undefined}
+  data-onboarding-layout-fixture
+>
   {#if settings}
     <div class="p-6"><GitLabAuthConnection /></div>
   {:else if compact}

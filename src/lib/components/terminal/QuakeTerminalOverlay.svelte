@@ -79,8 +79,13 @@
     isLiveScriptStatus,
     type ScriptStatusKind,
   } from '$features/scripts/utils/script-status';
+  import { machineRunStatus, scriptMachineRuns } from '$features/scripts/utils/script-location';
+  import ScriptMachineLabel from '$features/scripts/components/ScriptMachineLabel.svelte';
+  import MachineRunOutput from '$features/scripts/components/MachineRunOutput.svelte';
   import { notify } from '$lib/components/patterns/notify';
   import { m } from '$shared/paraglide/messages.js';
+  import { selectWorkspaceHomeView } from '$features/workspace-home/workspace-home-selectors';
+  import { homeRunDisabledReason } from '$features/workspace-home/workspace-home-copy';
   import { rewriteBrowserLinkForDisplay } from '$lib/utils/browser-url-resolution';
   import { resolveBrowserLinkForOpen } from '$lib/utils/browser-link-open';
 
@@ -89,12 +94,14 @@
     selectAllWorkspaceScriptEntries,
     selectWorkspaceScriptsInitialized,
     selectScriptWorkflowOutcome,
+    selectRemoteScriptsSupported,
   } from '$store/renderer/slices/scripts/scripts-selectors';
   import {
     detectScriptDefinitionsRequested,
     startScriptRequested,
     restartScriptRequested,
     stopScriptRequested,
+    machineRunOperationRequested,
     getScriptDefinitionRequested,
     scriptWorkflowConsumed,
     scriptWorkflowReleased,
@@ -110,7 +117,7 @@
   import { Button } from '$lib/components/ui/button';
   import { terminalManager } from '$features/terminal/terminal-manager.svelte';
   import { terminalHistoryTracker } from '$features/terminal/terminal-history-tracker';
-  import { isFocusInTerminal } from '$lib/utils/keyboardShortcuts';
+  import { handleDrawerTerminalCycleKeydown } from './drawer-terminal-cycling';
   import type { WorkspaceId } from '$shared/types/branded-ids';
   import Header from '../ui/Header.svelte';
   import { store as appStore } from '$store/renderer/store';
@@ -132,6 +139,10 @@
   const workspaceId = $derived(propWorkspaceId);
   const workspaceIdStore = writable<string>(ROOT_WORKSPACE_ID);
   $effect(() => workspaceIdStore.set(workspaceId ?? ROOT_WORKSPACE_ID));
+  // Workspace homes: Run waits while the home is detached, moving or starting.
+  const homeView$ = selectWorkspaceHomeView(workspaceIdStore);
+  const runDisabledReason = $derived(homeRunDisabledReason($homeView$));
+  const runDisabledReasonId = $props.id();
 
   // Store bindings
   const isOpen = selectIsTerminalOverlayOpenForWorkspace(workspaceIdStore);
@@ -502,8 +513,10 @@
       icon: any;
       label: string;
       tooltip?: string;
+      disabled?: boolean;
       onClick: (e: MouseEvent) => void;
     }> = [];
+    const blocked = runDisabledReason ? { tooltip: runDisabledReason, disabled: true } : {};
     if (isLiveScriptStatus(script.runtime.status)) {
       actions.push({
         icon: faStop,
@@ -513,12 +526,14 @@
       actions.push({
         icon: faRotateRight,
         label: m.terminal_quakeOverlay_restart_label(),
+        ...blocked,
         onClick: () => handleScriptAction('restart', script.id),
       });
     } else {
       actions.push({
         icon: faPlay,
         label: m.terminal_quakeOverlay_start_label(),
+        ...blocked,
         onClick: () => handleScriptAction('start', script.id),
       });
     }
@@ -575,6 +590,7 @@
       );
       return;
     }
+    if (runDisabledReason) return;
     appStore.dispatch(
       (action === 'start' ? startScriptRequested : restartScriptRequested)(
         mutationWorkspaceId,
@@ -600,6 +616,43 @@
   const canDeleteScript$ = selectCanDeleteScript(workspaceIdStore, selectedScriptIdStore);
 
   const selectedScriptRuntime = $derived(selectedScript?.runtime ?? null);
+
+  // A remote agent's run of the selected script on its machine (`remoteScripts: 1`):
+  // the header and output then show that run instead of the backend's own.
+  const remoteScriptsSupported$ = selectRemoteScriptsSupported();
+  let machineRunSelection = $state<{ scriptId: string; remoteAgentId: string } | null>(null);
+  const selectedMachineRun = $derived(
+    $remoteScriptsSupported$ &&
+      selectedScript &&
+      machineRunSelection?.scriptId === selectedScript.id
+      ? (scriptMachineRuns(selectedScript).find(
+          (run) => run.remoteAgentId === machineRunSelection?.remoteAgentId,
+        ) ?? null)
+      : null,
+  );
+  const selectedMachineRunStatus = $derived(
+    selectedMachineRun ? machineRunStatus(selectedMachineRun.runtime) : null,
+  );
+
+  function selectMachineRun(scriptId: string, remoteAgentId: string): void {
+    machineRunSelection = { scriptId, remoteAgentId };
+    setSelectedScript(scriptId);
+  }
+
+  function handleMachineRunAction(operation: 'stop' | 'restart'): void {
+    if (!workspaceId || !selectedScriptId || !selectedMachineRun) return;
+    appStore.dispatch(
+      machineRunOperationRequested(
+        workspaceId,
+        selectedScriptId,
+        selectedMachineRun.remoteAgentId,
+        operation,
+        operation === 'stop'
+          ? m.terminal_quakeOverlay_stopScriptFailed_error()
+          : m.terminal_quakeOverlay_restartScriptFailed_error(),
+      ),
+    );
+  }
 
   // Display form of the selected script's detected URL: the loopback rewrite
   // only (daemon host in remote mode), NO probe and NO tunnel, so the chip
@@ -1113,38 +1166,12 @@
   // ============================================================================
 
   function handleKeydown(event: KeyboardEvent) {
-    const isMod = event.metaKey || event.ctrlKey;
-
     // Note: Cmd+` is reserved for native macOS window cycling; use Ctrl+` or Cmd+J for terminal toggle
-
-    // Only handle tab cycling when terminal is open
     if (!$isOpen) return;
 
-    // Tab cycling shortcuts (Cmd+Shift+[/]) should only work when focus is in the terminal
-    // This prevents conflicts with panel cycling shortcuts in PanelLayout
-    const isTerminalFocused = isFocusInTerminal(event.target as HTMLElement | null);
-    if (!isTerminalFocused) return;
-
-    // Tab cycling (only with multiple terminals)
-    if ($terminals.length <= 1) return;
-
-    // Cmd+Shift+] - Next terminal
-    // Note: Shift+] produces } on US keyboards, so we check for both
-    if ((event.key === ']' || event.key === '}') && isMod && event.shiftKey) {
-      event.preventDefault();
-      event.stopImmediatePropagation(); // Prevent panel handler from also firing
-      cycleTerminal(1);
-      return;
-    }
-
-    // Cmd+Shift+[ - Previous terminal
-    // Note: Shift+[ produces { on US keyboards, so we check for both
-    if ((event.key === '[' || event.key === '{') && isMod && event.shiftKey) {
-      event.preventDefault();
-      event.stopImmediatePropagation(); // Prevent panel handler from also firing
-      cycleTerminal(-1);
-      return;
-    }
+    // Cmd+Shift+[/] cycles drawer terminals only while a drawer terminal is focused and the
+    // drawer has 2+ terminals; otherwise workspace tab switching handles the chord.
+    handleDrawerTerminalCycleKeydown(event, overlayContainer, $terminals.length, cycleTerminal);
   }
 
   onDestroy(() => {
@@ -1281,15 +1308,31 @@
               </div>
 
               <!-- Status badge -->
-              <span
-                class="{selectedScriptStatusInfo.textClass} flex items-center gap-1 text-xs whitespace-nowrap flex-shrink-0"
-              >
-                <Fa icon={faCircle} size="0.45em" />
-                {selectedScriptStatusInfo.label}
-              </span>
+              {#if selectedMachineRun && selectedMachineRunStatus}
+                <!-- A machine run: its status and machine; its ports are not tunnelled, so no Open link -->
+                <span
+                  class="{selectedMachineRunStatus.kind === 'lost'
+                    ? 'text-warning-ink'
+                    : STATUS_CONFIG[selectedMachineRunStatus.kind]
+                        .textClass} flex items-center gap-1 text-xs whitespace-nowrap flex-shrink-0"
+                  data-machine-run-header-status={selectedMachineRunStatus.kind}
+                >
+                  <Fa icon={faCircle} size="0.45em" />
+                  {selectedMachineRunStatus.label}
+                </span>
+                <ScriptMachineLabel run={selectedMachineRun} variant="label" />
+              {:else}
+                <span
+                  class="{selectedScriptStatusInfo.textClass} flex items-center gap-1 text-xs whitespace-nowrap flex-shrink-0"
+                  data-script-header-status
+                >
+                  <Fa icon={faCircle} size="0.45em" />
+                  {selectedScriptStatusInfo.label}
+                </span>
+              {/if}
 
               <!-- Detected URL (display shows the rewrite-only form) -->
-              {#if selectedScriptRuntime.detectedUrl}
+              {#if !selectedMachineRun && selectedScriptRuntime.detectedUrl}
                 {@const shownUrl = displayedDetectedUrl ?? selectedScriptRuntime.detectedUrl}
                 <Button
                   variant="plain"
@@ -1306,6 +1349,9 @@
 
             <!-- Script Controls -->
             <div class="flex items-center gap-0.5 flex-shrink-0">
+              {#if runDisabledReason}
+                <span id={runDisabledReasonId} class="sr-only">{runDisabledReason}</span>
+              {/if}
               <Button
                 variant="ghost-light"
                 size="icon-xs"
@@ -1316,7 +1362,28 @@
               >
                 <Fa icon={faTableColumns} size="xs" />
               </Button>
-              {#if isLiveScriptStatus(selectedScriptRuntime.status)}
+              {#if selectedMachineRun}
+                {#if isLiveScriptStatus(selectedMachineRun.runtime.status)}
+                  <Button
+                    variant="ghost-light"
+                    size="icon-xs"
+                    onclick={() => handleMachineRunAction('stop')}
+                    tooltip={m.terminal_quakeOverlay_stop_label()}
+                    aria-label={m.terminal_quakeOverlay_stopScript_ariaLabel()}
+                  >
+                    <Fa icon={faStop} size="xs" />
+                  </Button>
+                {/if}
+                <Button
+                  variant="ghost-light"
+                  size="icon-xs"
+                  onclick={() => handleMachineRunAction('restart')}
+                  tooltip={m.terminal_quakeOverlay_restart_label()}
+                  aria-label={m.terminal_quakeOverlay_restartScript_ariaLabel()}
+                >
+                  <Fa icon={faRotateRight} size="xs" />
+                </Button>
+              {:else if isLiveScriptStatus(selectedScriptRuntime.status)}
                 <Button
                   variant="ghost-light"
                   size="icon-xs"
@@ -1329,9 +1396,11 @@
                 <Button
                   variant="ghost-light"
                   size="icon-xs"
+                  disabled={runDisabledReason !== null}
                   onclick={() => handleScriptAction('restart', selectedScriptId!)}
-                  tooltip={m.terminal_quakeOverlay_restart_label()}
+                  tooltip={runDisabledReason ?? m.terminal_quakeOverlay_restart_label()}
                   aria-label={m.terminal_quakeOverlay_restartScript_ariaLabel()}
+                  aria-describedby={runDisabledReason ? runDisabledReasonId : undefined}
                 >
                   <Fa icon={faRotateRight} size="xs" />
                 </Button>
@@ -1339,9 +1408,11 @@
                 <Button
                   variant="ghost-light"
                   size="icon-xs"
+                  disabled={runDisabledReason !== null}
                   onclick={() => handleScriptAction('start', selectedScriptId!)}
-                  tooltip={m.terminal_quakeOverlay_start_label()}
+                  tooltip={runDisabledReason ?? m.terminal_quakeOverlay_start_label()}
                   aria-label={m.terminal_quakeOverlay_startScript_ariaLabel()}
+                  aria-describedby={runDisabledReason ? runDisabledReasonId : undefined}
                 >
                   <Fa icon={faPlay} size="xs" />
                 </Button>
@@ -1505,8 +1576,22 @@
             {/if}
 
             {#if selectedScriptId}
-              {#key `${workspaceId}:${selectedScriptId}`}
-                <ScriptOutputViewer scriptId={selectedScriptId} {workspaceId} class="flex-1" />
+              {#key `${workspaceId}:${selectedScriptId}:${selectedMachineRun?.remoteAgentId ?? ''}`}
+                {#if selectedMachineRun}
+                  <MachineRunOutput
+                    {workspaceId}
+                    scriptId={selectedScriptId}
+                    run={selectedMachineRun}
+                    class="flex-1"
+                  />
+                {:else}
+                  <ScriptOutputViewer
+                    scriptId={selectedScriptId}
+                    {workspaceId}
+                    class="flex-1"
+                    {runDisabledReason}
+                  />
+                {/if}
               {/key}
             {/if}
 
@@ -1522,7 +1607,12 @@
               <TerminalSidebar
                 {workspaceId}
                 {selectedScriptId}
-                onSelectScript={(id) => setSelectedScript(id)}
+                onSelectScript={(id) => {
+                  machineRunSelection = null;
+                  setSelectedScript(id);
+                }}
+                selectedRemoteAgentId={selectedMachineRun?.remoteAgentId ?? null}
+                onSelectMachineRun={selectMachineRun}
               />
             {/key}
           {/if}

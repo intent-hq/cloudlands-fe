@@ -1,5 +1,5 @@
-import { expect, test } from '../../../../test/ct-test';
-import SimpleRichInputQueueHost from './SimpleRichInputQueueHost.svelte';
+import { expect, test, wheelUntilScrolled } from '../../../../test/ct-test';
+import SimpleRichInputQueueTestHost from './SimpleRichInputQueueTestHost.svelte';
 
 for (const submit of ['button', 'Enter'] as const) {
   test(`sends a Chief message with ${submit} without project-role fields`, async ({
@@ -7,7 +7,7 @@ for (const submit of ['button', 'Enter'] as const) {
     page,
   }, testInfo) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const component = await mount(SimpleRichInputQueueHost, {
+    const component = await mount(SimpleRichInputQueueTestHost, {
       props: { chief: true, queueCount: 0, width: 560 },
     });
     const input = component.getByTestId('message-input');
@@ -31,21 +31,15 @@ test('keeps queued messages above subscriptions without moving the composer', as
   page,
 }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  const component = await mount(SimpleRichInputQueueHost, { props: { queueCount: 0, width: 240 } });
+  const component = await mount(SimpleRichInputQueueTestHost, {
+    props: { queueCount: 0, width: 240 },
+  });
   const input = component.getByTestId('message-input');
   const editor = input.locator('.tiptap-editor');
   const queue = component.getByTestId('queued-messages-container');
   const subscriptions = component.getByTestId('event-subscriptions-card');
   await expect(editor).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
-  const textInset = () =>
-    input.evaluate(
-      (node) =>
-        node.querySelector('.tiptap-editor p')!.getBoundingClientRect().top -
-        node.getBoundingClientRect().top -
-        node.clientTop,
-    );
-  await expect.poll(textInset).toBe(12);
   const emptyBox = await input.boundingBox();
   await expect(queue).toHaveCount(0);
 
@@ -73,15 +67,13 @@ test('keeps queued messages above subscriptions without moving the composer', as
   await component.update({ props: { queueCount: 0, width: 240 } });
   await expect(queue).toHaveCount(0);
   await expect.poll(() => input.boundingBox()).toEqual(emptyBox);
-  await expect.poll(textInset).toBe(12);
 });
 
 for (const streaming of [false, true]) {
   test(`keeps the editor and ${streaming ? 'stop' : 'send'} reachable with twelve queued messages`, async ({
     mount,
-    page,
   }, testInfo) => {
-    const component = await mount(SimpleRichInputQueueHost, { props: { streaming } });
+    const component = await mount(SimpleRichInputQueueTestHost, { props: { streaming } });
     const input = component.getByTestId('message-input');
     const queue = component.getByTestId('queued-messages-container');
     const editor = input.locator('.tiptap-editor');
@@ -100,9 +92,7 @@ for (const streaming of [false, true]) {
         ),
       )
       .toBe(true);
-    await queueViewport.hover();
-    await page.mouse.wheel(0, 600);
-    await expect.poll(() => queueViewport.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    await wheelUntilScrolled(queueViewport, { deltaY: 600 });
     await expect.poll(() => input.boundingBox()).toEqual(composerBox);
     await expect(action).toBeInViewport();
     await editor.click();

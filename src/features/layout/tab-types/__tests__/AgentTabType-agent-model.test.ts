@@ -83,7 +83,11 @@ vi.mock('$store/renderer/store', async () => {
     await import('$store/renderer/utils/test-helpers/store-mock');
 
   return createAppStoreMockModule({
-    state: () => ({ agents: mockState.agents.get(), agentMutationUi: { byWorkspaceId: {} } }),
+    state: () => ({
+      agents: mockState.agents.get(),
+      agentMutationUi: { byWorkspaceId: {} },
+      desktopControl: { generation: 0, byKey: {}, seenEvents: [] },
+    }),
     dispatch: mockState.dispatch,
   });
 });
@@ -160,6 +164,15 @@ vi.mock('$store/renderer/slices/model/model-selectors', () => ({
 vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
   selectAgentFontStyle: () => ({
     subscribe: (run: (value: string) => void) => (run('sans'), () => {}),
+  }),
+  selectChatContentWidth: () => ({
+    subscribe: (run: (value: string) => void) => (run('full'), () => {}),
+  }),
+  selectChatAuroraEnabled: () => ({
+    subscribe: (run: (value: boolean) => void) => (run(true), () => {}),
+  }),
+  selectCollapseToolRuns: () => ({
+    subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
   }),
   selectAgentFontStyleLabel: () => ({
     subscribe: (run: (value: string) => void) => (run('Default'), () => {}),

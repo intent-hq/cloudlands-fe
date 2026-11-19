@@ -15,6 +15,7 @@ import {
   mapWorkspacePRs,
   mergeMonitoredPRs,
   prRepoFromUrl,
+  type GitRootPRSource,
 } from './sidebar-changes-utils';
 
 export interface WorkspacePRPresentationOptions {
@@ -24,6 +25,7 @@ export interface WorkspacePRPresentationOptions {
   workspaceRepo: string | undefined;
   buildPrUrl: (prNumber: number, fallbackUrl?: string) => string;
   getDisplayTitle: (pr: PullRequestInfo) => string;
+  secondaryRoots?: GitRootPRSource[];
 }
 
 export interface WorkspacePRPresentationRow extends ReviewMonitorExtension {
@@ -35,9 +37,10 @@ export interface WorkspacePRPresentationRow extends ReviewMonitorExtension {
   repo: string | undefined;
   repoContext: string | undefined;
   status: PRInfo['status'];
-  /** Open PR reported by its monitor snapshot as sitting in the merge queue.
-   * The `status` stays `open` (ordering and `data-pr-status` are unchanged);
-   * only `accessibleStateLabel` / `details` say "Queued". */
+  /** Open PR sitting in the merge queue, per its monitor snapshot or, without
+   * one, the daemon pool entry's `isInMergeQueue`. The `status` stays `open`
+   * (`data-pr-status` is unchanged); the row sorts ahead of every other PR
+   * and `accessibleStateLabel` / `details` say "Queued". */
   queued: boolean;
   statusIcon: IconDefinition;
   foregroundClass: string;
@@ -49,19 +52,21 @@ export interface WorkspacePRPresentationRow extends ReviewMonitorExtension {
 }
 
 /**
- * PR lifecycle order: rows sort earliest-in-flow first, so the first row is
- * the least-progressed PR (a draft ahead of an open PR ahead of a merged one).
- * The workspace card renders only that first row, so the same-status
- * tie-breaker is user-visible: among PRs in the same state the most recently
- * updated one wins (`updatedAt` desc, missing timestamps last), then the
- * higher PR number, then the repo-qualified identity. Merge readiness from a
- * monitor snapshot does not take part in the ranking.
+ * PR ranking: a merge-queued PR comes first — it is the one about to land,
+ * so the workspace card's single pill names it. The rest sort earliest-in-flow
+ * first, so the next row is the least-progressed PR (a draft ahead of an open
+ * PR ahead of a merged one). The workspace card renders only the first row,
+ * so the same-rank tie-breaker is user-visible: the most recently updated PR
+ * wins (`updatedAt` desc, missing timestamps last), then the higher PR number,
+ * then the repo-qualified identity. Other merge-readiness signals from a
+ * monitor snapshot do not take part in the ranking.
  */
-const PR_STATUS_ORDER: Record<PRInfo['status'], number> = {
-  draft: 0,
-  open: 1,
-  merged: 2,
-  closed: 3,
+const PR_RANK: Record<PRInfo['status'] | 'queued', number> = {
+  queued: 0,
+  draft: 1,
+  open: 2,
+  merged: 3,
+  closed: 4,
 };
 
 function prIdentity(repo: string | undefined, number: number): string {
@@ -124,7 +129,7 @@ function getPRStatusPresentation(
  * Build presentation rows for every PR attributable to a workspace. The pool
  * keeps the existing branch/active fallback and monitor wire semantics, then
  * deduplicates by case-insensitive, repo-qualified GitHub identity. Rows are
- * sorted earliest-in-flow first (see `PR_STATUS_ORDER`).
+ * sorted merge-queued first, then earliest-in-flow (see `PR_RANK`).
  */
 export function buildWorkspacePRPresentationModel({
   workspacePRs,
@@ -133,25 +138,32 @@ export function buildWorkspacePRPresentationModel({
   workspaceRepo,
   buildPrUrl,
   getDisplayTitle,
+  secondaryRoots = [],
 }: WorkspacePRPresentationOptions): WorkspacePRPresentationRow[] {
-  const branchSources = workspacePRs?.length ? workspacePRs : activePR ? [activePR] : [];
+  const branchSources = [
+    ...(workspacePRs?.length ? workspacePRs : activePR ? [activePR] : []),
+    ...secondaryRoots.flatMap((root) =>
+      root.repoOwner && root.repoName
+        ? (root.pullRequests ?? []).map((pr) => ({
+            ...pr,
+            url:
+              pr.url || `https://github.com/${root.repoOwner}/${root.repoName}/pull/${pr.number}`,
+          }))
+        : [],
+    ),
+  ];
   // The daemon-merged `pullRequests` pool can contain cross-repo entries whose
   // `url` is authoritative for their repo (intent-hq/intentd#1330) — key each
   // source by its own repo so a cross-repo entry never collides with a
-  // same-numbered workspace-repo PR (intent-hq/intent#3964). Without a
-  // workspace repo, mapWorkspacePRs leaves every row unqualified and lookups
-  // key by bare number, so the sources must too.
+  // same-numbered workspace-repo PR (intent-hq/intent#3964).
   const sourceByIdentity = new Map(
     branchSources.map((pr) => [
-      normalizedPrIdentity(
-        workspaceRepo === undefined ? undefined : (prRepoFromUrl(pr.url) ?? workspaceRepo),
-        pr.number,
-      ),
+      normalizedPrIdentity(prRepoFromUrl(pr.url) ?? workspaceRepo, pr.number),
       pr,
     ]),
   );
   const combined = mergeMonitoredPRs(
-    mapWorkspacePRs(workspacePRs, activePR, buildPrUrl, getDisplayTitle, workspaceRepo),
+    mapWorkspacePRs(branchSources, activePR, buildPrUrl, getDisplayTitle, workspaceRepo),
     monitors,
     workspaceRepo,
   );
@@ -166,32 +178,37 @@ export function buildWorkspacePRPresentationModel({
     }
     existing.monitorAgentId = pr.monitorAgentId ?? existing.monitorAgentId;
     existing.monitorSnapshot = pr.monitorSnapshot ?? existing.monitorSnapshot;
+    existing.isInMergeQueue = existing.isInMergeQueue || pr.isInMergeQueue;
   }
 
-  const statusOf = (pr: PRInfo): PRInfo['status'] => {
+  // Resolve each row's source, display status and queue state once, then
+  // sort and present from those values.
+  const decorated = [...deduplicated.values()].map((pr) => {
     const repo = pr.crossRepo ?? workspaceRepo;
-    return !pr.resource && sourceByIdentity.get(normalizedPrIdentity(repo, pr.number))?.isDraft
-      ? 'draft'
-      : pr.status;
-  };
+    const identity = normalizedPrIdentity(repo, pr.number);
+    const source = pr.resource ? undefined : sourceByIdentity.get(identity);
+    const status: PRInfo['status'] = source?.isDraft ? 'draft' : pr.status;
+    const queued = isPRQueued({ ...pr, status });
+    return {
+      pr,
+      repo,
+      identity,
+      source,
+      status,
+      queued,
+      rank: PR_RANK[queued ? 'queued' : status],
+    };
+  });
 
-  return [...deduplicated.values()]
+  return decorated
     .sort(
       (a, b) =>
-        PR_STATUS_ORDER[statusOf(a)] - PR_STATUS_ORDER[statusOf(b)] ||
-        compareMissingLast(a.updatedAt, b.updatedAt) ||
-        b.number - a.number ||
-        normalizedPrIdentity(a.crossRepo ?? workspaceRepo, a.number).localeCompare(
-          normalizedPrIdentity(b.crossRepo ?? workspaceRepo, b.number),
-        ),
+        a.rank - b.rank ||
+        compareMissingLast(a.pr.updatedAt, b.pr.updatedAt) ||
+        b.pr.number - a.pr.number ||
+        a.identity.localeCompare(b.identity),
     )
-    .map((pr) => {
-      const repo = pr.crossRepo ?? workspaceRepo;
-      const source = pr.resource
-        ? undefined
-        : sourceByIdentity.get(normalizedPrIdentity(repo, pr.number));
-      const status = statusOf(pr);
-      const queued = isPRQueued({ status, monitorSnapshot: pr.monitorSnapshot });
+    .map(({ pr, repo, source, status, queued }) => {
       const sourceDetails = pr.monitorSnapshot ? '' : getPRTooltipContent(source);
       return {
         identity: pr.monitorIdentity ?? prIdentity(repo, pr.number),

@@ -1,9 +1,12 @@
 <script lang="ts">
   import { cn } from '$lib/utils';
+  import { Button } from '$lib/components/ui/button';
   import { Tabs as TabsPrimitive } from 'bits-ui';
-  import { getContext, untrack, type Snippet } from 'svelte';
+  import { getContext, onDestroy, untrack, type Snippet } from 'svelte';
   import type { HTMLButtonAttributes } from 'svelte/elements';
   import { TABS_CONTEXT, type TabsContext } from './context';
+
+  type MultiSelectTriggerProps = { props: Record<string, unknown> };
 
   interface Props extends HTMLButtonAttributes {
     value: string;
@@ -22,15 +25,13 @@
   }: Props = $props();
   const context = getContext<TabsContext>(TABS_CONTEXT);
   const index = context.state.allocate(untrack(() => value));
-  const selected = $derived(context.value === value);
+  const selected = $derived(context.selectedValues.includes(value));
   const proximityActive = $derived(context.state.hover?.activeIndex === index);
   let element = $state<HTMLElement | null>(null);
 
   $effect(() => context.state.update(index, value, disabled || context.disabled));
-  $effect(() => {
-    context.state.register(index, element);
-    return () => context.state.register(index, null);
-  });
+  $effect(() => context.state.register(index, element));
+  onDestroy(() => context.state.release(index));
 
   function handleFocus(event: FocusEvent & { currentTarget: EventTarget & HTMLButtonElement }) {
     context.state.activate(index);
@@ -53,9 +54,27 @@
     context.variant === 'underline' &&
       'h-12 shrink-0 rounded-none border-b-2 border-transparent px-1 whitespace-nowrap hover:text-foreground',
     context.variant === 'underline' && selected && 'border-foreground',
+    context.variant === 'icon' &&
+      'size-10 shrink-0 rounded-(--radius-large) px-0 text-muted-foreground/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+    context.variant === 'icon' && selected && 'text-foreground',
     className,
   )}
+  child={context.multiple ? multiSelectTrigger : undefined}
   {...restProps as any}
 >
   {@render children?.()}
 </TabsPrimitive.Trigger>
+
+{#snippet multiSelectTrigger({ props }: MultiSelectTriggerProps)}
+  <Button
+    {...props}
+    variant="plain"
+    size="default"
+    wrapContent={false}
+    role="tab"
+    aria-selected={selected ? 'true' : 'false'}
+    data-state={selected ? 'active' : 'inactive'}
+  >
+    {@render children?.()}
+  </Button>
+{/snippet}

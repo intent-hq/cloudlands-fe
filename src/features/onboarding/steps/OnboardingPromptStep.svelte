@@ -46,6 +46,7 @@
   import { isRemoteBackend } from '$lib/components/chat/input/attachment-placement';
   import { shouldTreatAsNewRepo } from '$features/onboarding/utils/treat-as-new-repo';
   import { DEFAULT_NEW_WORKSPACE_SPECIALIST_ID } from '$lib/constants/specialists';
+  import type { BaseRefreshFailure } from '$shared/types/base-refresh-failure';
 
   const INITIAL_AGENT_SPECIALIST_ID = DEFAULT_NEW_WORKSPACE_SPECIALIST_ID;
 
@@ -62,6 +63,10 @@
     onboardingCreationError: string | null;
     /** Daemon `error.data.code` for a failed create (PROTOCOL §9.1, monorepo#826). */
     onboardingCreationErrorCode: string | null;
+    /** `error.data` of a `base-refresh-failed` create (PROTOCOL §9.2). */
+    onboardingBaseRefreshFailure?: BaseRefreshFailure | null;
+    /** Continue from last-fetched; offered only for `base-refresh-failed`. */
+    onContinueFromLastFetched?: () => void;
 
     // Project context
     projectSelection: ProjectSelection | null;
@@ -140,6 +145,8 @@
     isOnboardingEnhancing,
     onboardingCreationError,
     onboardingCreationErrorCode,
+    onboardingBaseRefreshFailure = null,
+    onContinueFromLastFetched,
     projectSelection,
     onboardingGithubRepoInfo,
     selectedPRBranch,
@@ -185,8 +192,13 @@
   const treatAsNewRepo = $derived(
     projectSelection ? shouldTreatAsNewRepo(projectSelection) : false,
   );
+  // A plain folder (Labs) has no branch, setup script or issue/PR suggestions.
+  const isPlainFolder = $derived(!!projectSelection?.plainFolder);
   const hasResolvedBranch = $derived(
-    treatAsNewRepo || Boolean(projectSelection?.branch.trim()) || Boolean(selectedPRBranch.trim()),
+    isPlainFolder ||
+      treatAsNewRepo ||
+      Boolean(projectSelection?.branch.trim()) ||
+      Boolean(selectedPRBranch.trim()),
   );
 
   // Drag and drop state
@@ -313,6 +325,12 @@
   function handleSubmit() {
     if (isProcessingImages) return;
     onSubmit();
+  }
+
+  /** Continue from last-fetched is a submit surface too: same image guard. */
+  function handleContinueFromLastFetched() {
+    if (isProcessingImages) return;
+    onContinueFromLastFetched?.();
   }
 
   async function processImageFilesInner(files: File[]) {
@@ -679,16 +697,18 @@
         {/if}
 
         <div class="flex items-center gap-2 px-2.5 pt-1 pb-2.5 overflow-x-auto relative">
-          <IssueSuggestions
-            onSelect={(text, metadata) => {
-              onIssueSelect(text, metadata);
-              if (metadata?.metadata?.sourceBranch) {
-                onBranchSet(metadata.metadata.sourceBranch);
-              }
-            }}
-            repositoryOwner={onboardingGithubRepoInfo?.owner}
-            repositoryName={onboardingGithubRepoInfo?.repo}
-          />
+          {#if !isPlainFolder}
+            <IssueSuggestions
+              onSelect={(text, metadata) => {
+                onIssueSelect(text, metadata);
+                if (metadata?.metadata?.sourceBranch) {
+                  onBranchSet(metadata.metadata.sourceBranch);
+                }
+              }}
+              repositoryOwner={onboardingGithubRepoInfo?.owner}
+              repositoryName={onboardingGithubRepoInfo?.repo}
+            />
+          {/if}
 
           <div class="absolute top-2 right-2.5 flex items-center">
             {#if enhancePromptAvailable}
@@ -724,7 +744,15 @@
 
     <div class="onboarding-metadata-stack flex w-full min-w-0 flex-col gap-2">
       <!-- Branch picker -->
-      {#if projectSelection?.type === 'local' && projectSelection?.repoPath && treatAsNewRepo}
+      {#if isPlainFolder && projectSelection?.repoPath}
+        <div
+          class="onboarding-metadata-row flex min-h-8 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-muted-foreground"
+          data-testid="onboarding-plain-folder-row"
+          in:fly={{ tier: 'moderate', distance: 10 }}
+        >
+          {m.onboarding_promptStep_plainFolder_description()}
+        </div>
+      {:else if projectSelection?.type === 'local' && projectSelection?.repoPath && treatAsNewRepo}
         <div
           class="onboarding-metadata-row flex min-h-8 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-muted-foreground"
           in:fly={{ tier: 'moderate', distance: 10 }}
@@ -812,7 +840,7 @@
       {/if}
 
       <!-- Setup script disclosure -->
-      {#if projectSelection?.repoPath && projectSelection?.type !== 'new'}
+      {#if projectSelection?.repoPath && projectSelection?.type !== 'new' && !isPlainFolder}
         {#if !hideSetupScriptControl}
           <div
             class="onboarding-metadata-row flex min-h-8 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-sm"
@@ -904,7 +932,9 @@
       <WorkspaceCreationError
         message={onboardingCreationError}
         errorCode={onboardingCreationErrorCode}
+        baseRefreshFailure={onboardingBaseRefreshFailure}
         onRetry={handleSubmit}
+        onContinue={onContinueFromLastFetched ? handleContinueFromLastFetched : undefined}
       />
     {/if}
 

@@ -3,10 +3,15 @@ import {
   selectIsHostMember,
 } from '../host-execution/host-execution-selectors';
 import { getItem, getItems } from '@themislib/themis/utils/collections/collection-utils';
-import { providerRefBaseId, type ProviderProfile } from '$shared/provider-profiles';
+import {
+  providerRefBaseId,
+  type ProviderDefaultConfig,
+  type ProviderProfile,
+} from '$shared/provider-profiles';
 import { selectProviderCatalogEntries } from '../provider-catalog/provider-catalog-selectors';
 import type {
   ProviderProfileMutation,
+  ProviderProfileSetup,
   ProviderProfileStatus,
   ProviderProfilesState,
 } from './provider-settings-types';
@@ -37,7 +42,6 @@ export const selectProviderPaths = store.createSelector((state) => state.provide
 export const selectProviderPathsRevision = store.createSelector(
   (state) => state.providerSettings.pathsRevision,
 );
-export const selectPiAdapter = store.createSelector((state) => state.providerSettings.piAdapter);
 
 /**
  * Default provider id — the provider leg of the default model triple
@@ -85,9 +89,10 @@ export const selectEnabledProviderIds = store.createSelector((state): string[] =
   const enabled = new Set(
     catalogEntries.filter((p) => selectIsProviderEnabled.select(state, p.id)).map((p) => p.id),
   );
-  // A default profile reference (§5.54) keeps its base provider listed.
+  // Preserve the startup default fallback, but honor an explicit disable.
   const activeProviderId = selectActiveProviderId.select(state);
-  if (activeProviderId) enabled.add(providerRefBaseId(activeProviderId));
+  const activeBaseId = providerRefBaseId(activeProviderId);
+  if (activeBaseId && enabledProviders[activeBaseId] !== false) enabled.add(activeBaseId);
 
   for (const [providerId, isEnabled] of Object.entries(enabledProviders)) {
     if (isEnabled) {
@@ -109,44 +114,24 @@ function isProviderHidden(state: any, providerId: string): boolean {
   return Boolean(entry?.requiresEnvVar || entry?.requiresFeatureCode);
 }
 
-/** Antigravity model access requires confirmed sign-in, including at startup.
- * Other providers retain their existing model-probe behavior. This does not
- * change enabled/default preferences or require an agent's provider to be enabled. */
-export const selectIsProviderModelAccessAllowed = store.createSelector(
-  (state, providerId: string): boolean => {
-    if (providerId !== 'antigravity') return true;
-    const status = selectProviderStatusMap.select(state)[providerId];
-    return (
-      status?.available === true && isProviderAuthenticationReady(providerId, status.authenticated)
-    );
-  },
-);
-
 /** Enabled, visible providers that are ready for model selection.
  * This set never changes the user's saved provider preference. */
 export const selectAvailableEnabledProviderIds = store.createSelector((state): string[] => {
   const statusMap = selectProviderStatusMap.select(state);
   return selectEnabledProviderIds
     .select(state)
-    .filter(
-      (id) =>
-        !isProviderHidden(state, id) &&
-        statusMap[id]?.available === true &&
-        selectIsProviderModelAccessAllowed.select(state, id),
-    );
+    .filter((id) => !isProviderHidden(state, id) && statusMap[id]?.available === true);
 });
 
 /**
  * Providers a quota-exceeded turn can be retried on (#4455): the
  * available+enabled set narrowed to providers whose sign-in is ready, minus
- * the exhausted provider. `selectAvailableEnabledProviderIds` is a model-picker
- * gate that only applies the auth rule to Antigravity, so a signed-out Codex /
- * Droid / Auggie with `{ available: true, authenticated: false }` would
- * otherwise be offered as a dead-end retry target. Unknown auth (no
- * `authenticated` flag reported) stays offered, matching
- * `isProviderAuthenticationReady`. The picker gate also always admits the
- * active `defaultProviderId` even when explicitly disabled; a retry target
- * must be genuinely enabled or the daemon's setModel gate rejects the switch.
+ * the exhausted provider. `selectAvailableEnabledProviderIds` applies no auth
+ * rule, so a signed-out Codex / Droid / Auggie with
+ * `{ available: true, authenticated: false }` would otherwise be offered as a
+ * dead-end retry target. Unknown auth (no `authenticated` flag reported)
+ * stays offered, matching `isProviderAuthenticationReady`. A retry target
+ * must be explicitly enabled or the daemon's setModel gate rejects the switch.
  * Does not change the generic picker policy.
  */
 export const selectQuotaRetryProviderIds = store.createSelector(
@@ -164,13 +149,12 @@ export const selectQuotaRetryProviderIds = store.createSelector(
   },
 );
 
-/** Initial model fetches may precede general discovery, but not Antigravity auth. */
-export const selectModelFetchProviderIds = store.createSelector((state): string[] => {
-  const ids = selectHasCheckedOnce.select(state)
+/** Initial model fetches may precede general discovery. */
+export const selectModelFetchProviderIds = store.createSelector((state): string[] =>
+  selectHasCheckedOnce.select(state)
     ? selectAvailableEnabledProviderIds.select(state)
-    : selectEnabledProviderIds.select(state);
-  return ids.filter((id) => selectIsProviderModelAccessAllowed.select(state, id));
-});
+    : selectEnabledProviderIds.select(state),
+);
 
 /** Whether the currently active provider is in the available+enabled set. */
 export const selectIsActiveProviderAvailable = store.createSelector((state): boolean => {
@@ -190,6 +174,11 @@ export const selectProviderFastModeValues = store.createSelector(
     for (const [id, edit] of Object.entries(fastMode?.pending ?? {})) values[id] = edit.enabled;
     return values;
   },
+);
+
+/** The backend stores the remote choice: its Default reads carry `remoteLaunch`. */
+export const selectRemoteReadyProfilesSupported = store.createSelector((state) =>
+  Object.values(profilesState(state).defaults).some((config) => config.remoteLaunch !== undefined),
 );
 
 export const selectFastModeSupportedProviders = store.createSelector((state): string[] => {
@@ -219,6 +208,22 @@ export const selectProviderProfilesForBase = store.createSelector(
     ),
 );
 
+/** Base provider ids with at least one named profile. */
+export const selectBaseIdsWithProfiles = store.createSelector((state): string[] => [
+  ...new Set(getItems(profilesState(state).items).map((profile) => profile.baseProviderId)),
+]);
+
+/** Saved Default configurations by base provider id (§5.54); empty on older daemons. */
+export const selectProviderDefaultConfigs = store.createSelector(
+  (state): Record<string, ProviderDefaultConfig> => profilesState(state).defaults,
+);
+
+/** The saved Default configuration of a base provider (§5.54); absent on older daemons. */
+export const selectProviderDefaultConfig = store.createSelector(
+  (state, baseProviderId: string): ProviderDefaultConfig | undefined =>
+    profilesState(state).defaults[baseProviderId],
+);
+
 export const selectProviderProfile = store.createSelector(
   (state, profileId: string): ProviderProfile | undefined =>
     getItem(profilesState(state).items, profileId),
@@ -244,6 +249,20 @@ export const selectProviderProfileActivationMap = store.createSelector(
 export const selectProviderProfileMutations = store.createSelector(
   (state): Record<string, ProviderProfileMutation> =>
     Object.fromEntries(getItems(profilesState(state).mutations).map((item) => [item.id, item])),
+);
+
+const NO_IDENTITY: Record<string, string> = {};
+
+/** Signed-in account email by profile id (Claude profiles that reported `identity`). */
+export const selectProviderProfileIdentityMap = store.createSelector(
+  (state): Record<string, string> => profilesState(state).identity ?? NO_IDENTITY,
+);
+
+const NO_SETUPS: Record<string, ProviderProfileSetup> = {};
+
+/** Add-dialog setups by setup id (Different-login sign-in, key check). */
+export const selectProviderProfileSetups = store.createSelector(
+  (state): Record<string, ProviderProfileSetup> => profilesState(state).setups ?? NO_SETUPS,
 );
 
 /** True while any Settings → Providers panel is open. */

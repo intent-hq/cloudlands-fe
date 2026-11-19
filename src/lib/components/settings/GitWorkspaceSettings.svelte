@@ -12,6 +12,7 @@
     selectSettingsFormError,
   } from '$store/renderer/slices/settings-events/settings-events-selectors';
   import { store as appStore } from '$store/renderer/store';
+  import { selectLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { onMount } from 'svelte';
   import { m } from '$shared/paraglide/messages.js';
   import { validateBranchPrefix, sanitizeBranchPrefix } from '$lib/utils/workspace-validation';
@@ -19,9 +20,7 @@
     SettingsForm,
     defineSettings,
     defineSettingsCustomControls,
-    type SettingsControlContext,
   } from '$lib/components/patterns/settings';
-  import { Checkbox } from '$lib/components/patterns/settings/custom-controls';
   // eslint-disable-next-line intent/settings-use-schema -- shared inline recipe used inside schema description snippets
   import { InlineCode } from '$lib/components/ui/inline-code';
   import PathSettingField from './PathSettingField.svelte';
@@ -38,6 +37,7 @@
   const form$ = selectSettingsForm(identity);
   const entries$ = selectSettingsFormEntries(identity);
   const error$ = selectSettingsFormError(identity);
+  const labsRemoteAgentsEnabled$ = selectLabsRemoteAgentsEnabled();
   const worktreesLocation = $derived(
     String(
       $form$?.drafts['workspace.worktreesLocation'] ??
@@ -52,10 +52,6 @@
   );
   const autoCommit = $derived(
     ($form$?.drafts['git.autoCommit'] ?? $entries$['git.autoCommit']?.value) !== false,
-  );
-  const cowIsolation = $derived(
-    ($form$?.drafts['workspace.cowIsolation'] ?? $entries$['workspace.cowIsolation']?.value) ===
-      true,
   );
   const exposeGitCredential = $derived(
     ($form$?.drafts['sourceControl.github.exposeGitCredentialToChildren'] ??
@@ -74,6 +70,98 @@
     ),
   );
   let branchPrefixError = $state('');
+
+  // Archiving (PROTOCOL §5.12). Archive is the only lifecycle action users
+  // see; two automatic options sit in the Archiving section:
+  // - `workspace.autoArchiveIdleAfterDays`: archive idle workspaces. `0`
+  //   (the default) or absent means off; 7 is suggested when turning it on.
+  //   Reset writes the daemon's advertised default (older daemons: 7).
+  // - `workspace.purgeArchivedAfterDays`: purge the folders of archived
+  //   workspaces (the daemon's retire). Absent/null means off; 7 is suggested
+  //   when turning it on.
+  // Each row shows only when the daemon reports its setting, so older daemons
+  // never get it.
+  const AUTO_ARCHIVE_PATH = 'workspace.autoArchiveIdleAfterDays';
+  const PURGE_PATH = 'workspace.purgeArchivedAfterDays';
+  const DEFAULT_ARCHIVING_DAYS = 7;
+  function draftOrEntry(path: string): unknown {
+    const drafts = $form$?.drafts ?? {};
+    return path in drafts ? drafts[path] : $entries$[path]?.value;
+  }
+  const autoArchiveSupported = $derived($entries$[AUTO_ARCHIVE_PATH] !== undefined);
+  const autoArchiveDays = $derived.by(() => {
+    const value = draftOrEntry(AUTO_ARCHIVE_PATH);
+    return typeof value === 'number' && value > 0 ? value : null;
+  });
+  const autoArchiveOn = $derived(autoArchiveDays !== null);
+  const purgeSupported = $derived($entries$[PURGE_PATH] !== undefined);
+  const purgeDays = $derived.by(() => {
+    const value = draftOrEntry(PURGE_PATH);
+    return typeof value === 'number' && value > 0 ? value : null;
+  });
+  const purgeOn = $derived(purgeDays !== null);
+  // Each days field edits a local value; only a valid integer ≥ 1 becomes a
+  // form draft, so a rejected value can never ride along on another save.
+  let autoArchiveDaysInput = $state<number | null>(null);
+  let autoArchiveDaysError = $state('');
+  let purgeDaysInput = $state<number | null>(null);
+  let purgeDaysError = $state('');
+
+  function setAutoArchive(on: boolean) {
+    autoArchiveDaysInput = null;
+    autoArchiveDaysError = '';
+    appStore.dispatch(
+      settingsFormDraftChanged(identity, AUTO_ARCHIVE_PATH, on ? DEFAULT_ARCHIVING_DAYS : 0),
+    );
+    handleSave();
+  }
+
+  function setPurge(on: boolean) {
+    purgeDaysInput = null;
+    purgeDaysError = '';
+    appStore.dispatch(
+      settingsFormDraftChanged(identity, PURGE_PATH, on ? DEFAULT_ARCHIVING_DAYS : null),
+    );
+    handleSave();
+  }
+
+  /** The daemon's advertised auto-archive default; `0` (off) when it has none. */
+  function autoArchiveDefault(advertised: unknown): number {
+    return typeof advertised === 'number' && Number.isInteger(advertised) && advertised >= 0
+      ? advertised
+      : 0;
+  }
+
+  /** A whole number of days, 1 or more; `null` = invalid. */
+  function validDays(days: number | null): number | null {
+    return days !== null && Number.isInteger(days) && days >= 1 ? days : null;
+  }
+
+  function commitAutoArchiveDays() {
+    if (autoArchiveDaysInput === null) return;
+    const days = validDays(autoArchiveDaysInput);
+    if (days === null) {
+      autoArchiveDaysError = m.settings_gitWorkspace_archivingDays_invalid();
+      return;
+    }
+    autoArchiveDaysError = '';
+    autoArchiveDaysInput = null;
+    appStore.dispatch(settingsFormDraftChanged(identity, AUTO_ARCHIVE_PATH, days));
+    handleSave();
+  }
+
+  function commitPurgeDays() {
+    if (purgeDaysInput === null) return;
+    const days = validDays(purgeDaysInput);
+    if (days === null) {
+      purgeDaysError = m.settings_gitWorkspace_archivingDays_invalid();
+      return;
+    }
+    purgeDaysError = '';
+    purgeDaysInput = null;
+    appStore.dispatch(settingsFormDraftChanged(identity, PURGE_PATH, days));
+    handleSave();
+  }
   const settingsError = $derived($error$);
 
   // The git-credential toggle is only shown when the daemon reports the
@@ -83,19 +171,12 @@
     $entries$['sourceControl.github.exposeGitCredentialToChildren'] !== undefined,
   );
 
-  // CoW toggle is visible only when the machine supports it — a direct probe
-  // of the workspaces root via `system.capabilities` (PROTOCOL §5.7), with no
-  // dependency on an active/hydrated workspace.
-  const cowSupported = $derived($form$?.values.cowSupported === true);
-  const showCowToggle = $derived(cowSupported);
-
   // Daemon setting path per field (PROTOCOL §5.12, BE-owned workspace/git group).
   const SETTING_PATHS = {
     worktreesLocation: 'workspace.worktreesLocation',
     sshKeyPath: 'workspace.sshKeyPath',
     defaultShell: 'workspace.defaultShell',
     autoCommit: 'git.autoCommit',
-    cowIsolation: 'workspace.cowIsolation',
     branchPrefix: 'workspace.branchPrefix',
     exposeGitCredential: 'sourceControl.github.exposeGitCredentialToChildren',
   } as const;
@@ -184,16 +265,23 @@
       [SETTING_PATHS.worktreesLocation]: '',
       [SETTING_PATHS.sshKeyPath]: '',
       [SETTING_PATHS.autoCommit]: true,
-      [SETTING_PATHS.cowIsolation]: false,
       [SETTING_PATHS.defaultShell]: 'auto',
       [SETTING_PATHS.branchPrefix]: '',
       ...(entries[SETTING_PATHS.exposeGitCredential]
         ? { [SETTING_PATHS.exposeGitCredential]: true }
         : {}),
+      ...(entries[AUTO_ARCHIVE_PATH]
+        ? { [AUTO_ARCHIVE_PATH]: autoArchiveDefault(entries[AUTO_ARCHIVE_PATH].defaultValue) }
+        : {}),
+      ...(entries[PURGE_PATH] ? { [PURGE_PATH]: null } : {}),
     };
     for (const [path, value] of Object.entries(defaults))
       appStore.dispatch(settingsFormDraftChanged(identity, path, value));
     branchPrefixError = '';
+    autoArchiveDaysInput = null;
+    autoArchiveDaysError = '';
+    purgeDaysInput = null;
+    purgeDaysError = '';
     handleSave();
   }
 
@@ -242,7 +330,9 @@
               kind: 'switch',
               id: 'git-credentials',
               label: m.settings_gitWorkspace_gitCredentials_label(),
-              description: m.settings_gitWorkspace_gitCredentials_description(),
+              description: $labsRemoteAgentsEnabled$
+                ? `${m.settings_gitWorkspace_gitCredentials_description()} ${m.settings_gitWorkspace_gitCredentials_remoteDescription()}`
+                : m.settings_gitWorkspace_gitCredentials_description(),
               when: () => Boolean(gitCredentialSettingSupported),
               get: () => Boolean(exposeGitCredential),
               set: (value: boolean) => {
@@ -285,13 +375,62 @@
               id: 'worktrees-location',
               label: m.settings_gitWorkspace_worktreesLocation_label(),
             },
+          ],
+        },
+        {
+          id: 'archiving',
+          title: m.settings_section_archiving(),
+          when: () => Boolean(autoArchiveSupported || purgeSupported),
+          entries: [
             {
-              kind: 'custom',
-              id: 'cow-isolation',
-              label: m.settings_gitWorkspace_cowIsolation_label(),
-              description: m.settings_gitWorkspace_cowIsolation_description(),
-              experimental: true,
-              when: () => Boolean(showCowToggle),
+              kind: 'switch',
+              id: 'auto-archive',
+              label: m.settings_gitWorkspace_autoArchive_label(),
+              description: m.settings_gitWorkspace_autoArchive_description(),
+              when: () => Boolean(autoArchiveSupported),
+              get: () => Boolean(autoArchiveOn),
+              set: (value: boolean) => setAutoArchive(value),
+            },
+            {
+              kind: 'number',
+              id: 'auto-archive-days',
+              label: m.settings_gitWorkspace_autoArchiveDays_label(),
+              description: m.settings_gitWorkspace_autoArchiveDays_description(),
+              min: 1,
+              step: 1,
+              when: () => Boolean(autoArchiveSupported && autoArchiveOn),
+              get: () => autoArchiveDaysInput ?? autoArchiveDays ?? DEFAULT_ARCHIVING_DAYS,
+              set: (value: number) => {
+                autoArchiveDaysInput = value;
+                autoArchiveDaysError = '';
+              },
+              onBlur: commitAutoArchiveDays,
+              error: () => autoArchiveDaysError || undefined,
+            },
+            {
+              kind: 'switch',
+              id: 'purge-archived',
+              label: m.settings_gitWorkspace_purge_label(),
+              description: m.settings_gitWorkspace_purge_description(),
+              when: () => Boolean(purgeSupported),
+              get: () => Boolean(purgeOn),
+              set: (value: boolean) => setPurge(value),
+            },
+            {
+              kind: 'number',
+              id: 'purge-archived-days',
+              label: m.settings_gitWorkspace_purgeDays_label(),
+              description: m.settings_gitWorkspace_purgeDays_description(),
+              min: 1,
+              step: 1,
+              when: () => Boolean(purgeSupported && purgeOn),
+              get: () => purgeDaysInput ?? purgeDays ?? DEFAULT_ARCHIVING_DAYS,
+              set: (value: number) => {
+                purgeDaysInput = value;
+                purgeDaysError = '';
+              },
+              onBlur: commitPurgeDays,
+              error: () => purgeDaysError || undefined,
             },
           ],
         },
@@ -348,18 +487,6 @@
   />
 {/snippet}
 
-{#snippet cowControl({ labelId, descriptionId }: SettingsControlContext)}
-  <Checkbox
-    checked={cowIsolation}
-    onCheckedChange={(value) => {
-      appStore.dispatch(settingsFormDraftChanged(identity, SETTING_PATHS.cowIsolation, value));
-      void handleSave();
-    }}
-    ariaLabelledby={labelId}
-    ariaDescribedby={descriptionId}
-  />
-{/snippet}
-
 {#snippet shellAdditionsControl()}
   {@render shellAdditions?.()}
 {/snippet}
@@ -371,7 +498,6 @@
     custom={defineSettingsCustomControls({
       'ssh-key-path': sshKeyControl,
       'worktrees-location': worktreesControl,
-      'cow-isolation': cowControl,
       'cli-optimization': shellAdditionsControl,
     })}
     descriptions={{

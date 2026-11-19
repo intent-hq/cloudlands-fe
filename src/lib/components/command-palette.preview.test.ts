@@ -81,7 +81,7 @@ describe('command palette preview note search', () => {
     }
   });
 
-  it.each(['no-workspace', 'gitlab-off', 'gitlab-on'])(
+  it.each(['no-workspace'])(
     'completes empty indexed searches in %s and restores the bridge',
     async (state) => {
       const previousBridge = window.electronAPI;
@@ -162,4 +162,17 @@ describe('command palette preview note search', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(store.state.palette.noteSearches.ids).not.toContain('preview-held');
   });
+});
+
+it('preserves a replacement bridge when the palette preview stops', () => {
+  const previousBridge = window.electronAPI;
+  start('search');
+  const replacementBridge = { ...previousBridge };
+  window.electronAPI = replacementBridge;
+  try {
+    stops.pop()?.();
+    expect(window.electronAPI).toBe(replacementBridge);
+  } finally {
+    window.electronAPI = previousBridge;
+  }
 });

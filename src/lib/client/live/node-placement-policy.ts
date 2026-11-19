@@ -1,4 +1,4 @@
-import { AgentPlacementRequestSchema } from '$shared/types/agent-node';
+import { AgentPlacementRequestSchema, isCloudTarget } from '$shared/types/agent-node';
 import {
   NodeExecutionClient,
   assertPlacementSupported,
@@ -22,6 +22,35 @@ export function needsPlacementPolicy(method: string, params: unknown): boolean {
     ['agent.create', 'agent.delegate', 'agent.wakeOrCreate', 'workspace.create'].includes(method) ||
     (method === 'workspace.update' && 'defaultAgentPlacement' in object(params))
   );
+}
+
+/**
+ * Daemon-to-daemon placement subset (PROTOCOL `methods/nodes.md`): a backend
+ * advertising `remoteInitialAgent: 1` (with `remoteMachines: 1`, without
+ * `agentNodes`) accepts `workspace.create.initialAgent.placement` as the
+ * closed remote object, validated by the daemon. True when that applies;
+ * a placement outside the closed object throws.
+ */
+async function remoteInitialAgentPlacement(
+  placement: unknown,
+  observeCapabilities: () => Promise<unknown>,
+): Promise<boolean> {
+  const hello = object(await observeCapabilities());
+  const caps = object(object(hello.server).capabilities);
+  if (caps.agentNodes === 1 || caps.remoteMachines !== 1 || caps.remoteInitialAgent !== 1)
+    return false;
+  const checked = AgentPlacementRequestSchema.parse(placement);
+  if (checked.exclusive === true) throw new Error(m.agent_placement_unavailable());
+  // A new cloud machine needs the cloud machines contract as well.
+  if (isCloudTarget(checked.target) && caps.cloudMachines !== 1)
+    throw new Error(m.agent_placement_unavailable());
+  // The provider-neutral target needs `cloudMachineProviders: 1`.
+  if (checked.target === 'cloud' && caps.cloudMachineProviders !== 1)
+    throw new Error(m.agent_placement_unavailable());
+  // A named E2B entry needs a backend that keeps entries.
+  if (checked.cloudMachineId !== undefined && caps.cloudMachineEntries !== 1)
+    throw new Error(m.agent_placement_unavailable());
+  return true;
 }
 
 /** Whole-object precedence: task > call > selected specialist > workspace. */
@@ -66,6 +95,20 @@ export async function prepareNodeRequest(
   if (creation.isolation === 'cow') throw new Error(m.agent_placement_retiredIsolation());
   if (creation.placement !== undefined && creation.isolation !== undefined)
     throw new Error(m.agent_placement_incompatibleIsolation());
+  if (
+    key === 'initialAgent' &&
+    creation.placement != null &&
+    object(creation.placement).target !== 'local'
+  ) {
+    const remoteInitial = await remoteInitialAgentPlacement(
+      creation.placement,
+      observeCapabilities,
+    );
+    if (remoteInitial) {
+      if (!remoteEnabled()) throw new Error(m.agent_placement_labsRequired());
+      return input;
+    }
+  }
   let placement = creation.placement;
   let capabilities = await client.capabilities();
   let readDefaults = false;
@@ -116,14 +159,20 @@ export async function prepareNodeRequest(
     return input;
   }
   const checked = placement == null ? undefined : AgentPlacementRequestSchema.parse(placement);
-  if (!remoteEnabled() && (checked?.target === 'remote' || checked?.exclusive === true))
+  if (
+    !remoteEnabled() &&
+    (checked?.target === 'remote' || isCloudTarget(checked?.target) || checked?.exclusive === true)
+  )
     throw new Error(m.agent_placement_labsRequired());
   if (readDefaults) capabilities = await client.capabilities();
   if (checked) assertPlacementSupported(checked, capabilities);
   else if (!capabilities.agentNodes) throw new Error(m.agent_placement_unavailable());
   // Omitted placement follows the documented head default, without a human launch prompt.
   // Known remote intent remains explicit and must never be converted to a local fallback.
-  if (!remoteEnabled() && (checked?.target === 'remote' || checked?.exclusive === true))
+  if (
+    !remoteEnabled() &&
+    (checked?.target === 'remote' || isCloudTarget(checked?.target) || checked?.exclusive === true)
+  )
     throw new Error(m.agent_placement_labsRequired());
   if (!checked) return input;
   if (creation.isolation !== undefined) throw new Error(m.agent_placement_incompatibleIsolation());
@@ -143,7 +192,10 @@ export function assertRemoteRequestEnabled(method: string, input: unknown, enabl
   placements.push(params.defaultAgentPlacement);
   if (
     placements.some(
-      (placement) => object(placement).target === 'remote' || object(placement).exclusive === true,
+      (placement) =>
+        object(placement).target === 'remote' ||
+        isCloudTarget(object(placement).target) ||
+        object(placement).exclusive === true,
     )
   )
     throw new Error(m.agent_placement_labsRequired());

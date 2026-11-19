@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { PanelTab } from '$store/renderer/slices/panel-layout/panel-layout-types';
 import { m } from '$shared/paraglide/messages.js';
+import { tick } from 'svelte';
+import { workspaceHomeView } from '$features/workspace-home/workspace-home';
 import { fileContentKey } from '$features/file/utils/file-content-key';
 import { appClient } from '$lib/client';
 import { runSaga, stdChannel } from 'redux-saga';
@@ -12,6 +14,27 @@ import { filesReadSaga } from '$store/renderer/slices/files/sagas/files-read-sag
 import { loadFileContentSucceeded } from '$store/renderer/slices/files/files-slice';
 import { invoke } from '$lib/electron-bridge';
 import { notify } from '$lib/components/patterns/notify';
+
+const homeView = vi.hoisted(() => {
+  const subscribers = new Set<(value: unknown) => void>();
+  let value: unknown = null;
+  return {
+    set(next: unknown) {
+      value = next;
+      for (const run of subscribers) run(value);
+    },
+    subscribe(run: (value: unknown) => void) {
+      subscribers.add(run);
+      run(value);
+      return () => subscribers.delete(run);
+    },
+  };
+});
+
+vi.mock('$features/workspace-home/workspace-home-selectors', () => ({
+  // No workspace home unless a test sets one.
+  selectWorkspaceHomeView: () => homeView,
+}));
 
 vi.mock('$lib/components/patterns/notify', () => ({ notify: { error: vi.fn() } }));
 import { backendRequest } from '$lib/client/live/backend-transport';
@@ -27,6 +50,7 @@ const {
   createMockSelector,
   dispatchMock,
   applyExternalFileContentToMockState,
+  flushMockSelectors,
   mockReduxState,
   resetMockReduxState,
 } = vi.hoisted(() => {
@@ -37,6 +61,7 @@ const {
     loading: boolean;
     saving: boolean;
     error: string | null;
+    errorInfo?: { rpcCode: number; data?: unknown } | null;
     isBinary: boolean;
     lastUpdated: number;
     notFoundCandidates?: string[] | null;
@@ -231,6 +256,7 @@ const {
     applyExternalFileContentToMockState,
     createMockSelector,
     dispatchMock,
+    flushMockSelectors,
     mockReduxState,
     resetMockReduxState,
   };
@@ -271,6 +297,9 @@ vi.mock('$store/renderer/slices/files/files-selectors', () => ({
   ),
   selectFileError: createMockSelector((_wsId: string, path: string | null | undefined) =>
     path ? (mockReduxState.files[path]?.error ?? null) : null,
+  ),
+  selectFileErrorInfo: createMockSelector((_wsId: string, path: string | null | undefined) =>
+    path ? (mockReduxState.files[path]?.errorInfo ?? null) : null,
   ),
   selectFileIsBinary: createMockSelector((_wsId: string, path: string | null | undefined) =>
     path ? (mockReduxState.files[path]?.isBinary ?? false) : false,
@@ -559,6 +588,7 @@ describe('FileTabType Redux integration', () => {
         workspaceId: 'ws-1',
         path: 'report.xlsx',
         gitRootId: 'root-external',
+        maxBytes: 480_000,
       });
     } finally {
       await stop();
@@ -566,10 +596,14 @@ describe('FileTabType Redux integration', () => {
   });
 
   it.each([
-    ['No such file or directory (os error 2)', m.files_read_notFound_error()],
-    ['Permission denied (os error 13)', 'Internal error: Permission denied (os error 13)'],
-    ['Connection closed', 'Internal error: Connection closed'],
-  ])('preserves the file-read error panel: %s', async (message, expected) => {
+    ['No such file or directory (os error 2)', m.layout_fileTab_errorNotFound_label(), null],
+    ['Permission denied (os error 13)', m.layout_fileTab_errorAccessDenied_label(), null],
+    [
+      'Connection closed',
+      m.layout_fileTab_errorGeneric_label(),
+      'Internal error: Connection closed',
+    ],
+  ])('preserves the file-read error panel: %s', async (message, expected, detail) => {
     vi.spyOn(appClient.files, 'explorerTree').mockResolvedValue(null);
     vi.spyOn(appClient.files, 'listDirectory').mockResolvedValue([]);
     vi.mocked(backendRequest).mockRejectedValue(
@@ -584,6 +618,8 @@ describe('FileTabType Redux integration', () => {
     try {
       renderFileTab({ ...fileTab, filePath: '.intent/artifacts/report.xlsx' });
       expect(await screen.findByText(expected)).toBeTruthy();
+      if (detail) expect(screen.getByText(detail)).toBeTruthy();
+      else expect(screen.queryByText(/Internal error/)).toBeNull();
       expect(screen.queryByText(m.editor_fileViewer_binary_label())).toBeNull();
       expect(
         screen.queryByRole('button', { name: m.layout_fileTab_downloadFile_label() }),
@@ -647,6 +683,7 @@ describe('FileTabType Redux integration', () => {
           workspaceId: 'ws-1',
           path: 'new.md',
           gitRootId: 'root-a',
+          maxBytes: 480_000,
         });
         expect(dispatchMock).toHaveBeenCalledWith(
           loadFileContentSucceeded(
@@ -670,6 +707,7 @@ describe('FileTabType Redux integration', () => {
           workspaceId: 'ws-1',
           path: 'new.md',
           gitRootId: 'root-b',
+          maxBytes: 480_000,
         });
         expect(
           mockReduxState.files[fileContentKey(`${parentPath}/a/new.md`, 'root-a')].localContent,
@@ -1272,7 +1310,7 @@ describe('FileTabType Redux integration', () => {
 
     expect(await screen.findByTestId('markdown-viewer')).toBeTruthy();
     await fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }));
-    await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Markdown Preview' }));
+    await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Markdown preview' }));
 
     const editor = await screen.findByTestId<HTMLTextAreaElement>('code-editor');
     await fireEvent.input(editor, { target: { value: '# Local draft' } });
@@ -1282,7 +1320,7 @@ describe('FileTabType Redux integration', () => {
     });
 
     await fireEvent.click(
-      await screen.findByRole('menuitemcheckbox', { name: 'Markdown Preview' }),
+      await screen.findByRole('menuitemcheckbox', { name: 'Markdown preview' }),
     );
 
     await waitFor(() =>
@@ -1922,11 +1960,121 @@ describe('FileTabType Redux integration', () => {
 
     renderFileTab({ ...fileTab, id: 'tab-err', title: 'app.ts', filePath: 'src/app.ts' });
 
-    expect(await screen.findByText(m.layout_fileTab_errorLoading_label())).toBeTruthy();
-    expect(screen.getByText('File not found')).toBeTruthy();
+    expect(await screen.findByText(m.layout_fileTab_errorNotFound_label())).toBeTruthy();
+    expect(screen.queryByText('File not found')).toBeNull();
     expect(screen.getByText('src/app.ts')).toBeTruthy();
     expect(screen.queryByText(m.layout_fileTab_didYouMean_label())).toBeNull();
     expect(screen.queryByRole('button', { name: /src\// })).toBeNull();
+  });
+
+  // intent-hq/intent#8644: a read the daemon refuses must not surface the raw
+  // "Internal error: Access denied…" text as the panel's message.
+  it('shows a plain-language message for an access-denied read', async () => {
+    mockReduxState.files['notes/plan.md'] = errorFileEntry({
+      error: 'Internal error: Access denied: path outside workspace',
+    });
+
+    renderFileTab({ ...fileTab, id: 'tab-err', title: 'plan.md', filePath: 'notes/plan.md' });
+
+    expect(await screen.findByText(m.layout_fileTab_errorAccessDenied_label())).toBeTruthy();
+    expect(screen.getByText('notes/plan.md')).toBeTruthy();
+    expect(screen.queryByText(/Internal error/)).toBeNull();
+    expect(screen.queryByText(m.layout_fileTab_errorNotFound_label())).toBeNull();
+  });
+
+  it('shows a plain-language message for a daemon not-found error', async () => {
+    mockReduxState.files['notes/plan.md'] = errorFileEntry({
+      error: 'Internal error: File not found: notes/plan.md',
+    });
+
+    renderFileTab({ ...fileTab, id: 'tab-err', title: 'plan.md', filePath: 'notes/plan.md' });
+
+    expect(await screen.findByText(m.layout_fileTab_errorNotFound_label())).toBeTruthy();
+    expect(screen.getByText('notes/plan.md')).toBeTruthy();
+    expect(screen.queryByText(/Internal error/)).toBeNull();
+  });
+
+  it('keeps the raw error as secondary detail for an unrecognized failure', async () => {
+    mockReduxState.files['notes/plan.md'] = errorFileEntry({
+      error: 'Internal error: disk on fire',
+    });
+
+    renderFileTab({ ...fileTab, id: 'tab-err', title: 'plan.md', filePath: 'notes/plan.md' });
+
+    expect(await screen.findByText(m.layout_fileTab_errorGeneric_label())).toBeTruthy();
+    expect(screen.getByText('Internal error: disk on fire')).toBeTruthy();
+    expect(screen.getByText('notes/plan.md')).toBeTruthy();
+  });
+
+  it.each([
+    [{ starting: true }, () => m.workspaceHome_starting_label()],
+    [{ moving: true }, () => m.workspaceHome_banner_moving()],
+    [{}, () => m.workspaceHome_banner_detachedNoBackup({ name: 'E2B · Team' })],
+  ])('shows the home reason a home-unavailable read carries (%o)', async (flags, reason) => {
+    mockReduxState.files['notes/plan.md'] = errorFileEntry({
+      error: 'Internal error',
+      errorInfo: {
+        rpcCode: -32603,
+        data: { code: 'home-unavailable', name: 'E2B · Team', retryable: true, ...flags },
+      },
+    });
+
+    renderFileTab({ ...fileTab, id: 'tab-err', title: 'plan.md', filePath: 'notes/plan.md' });
+
+    expect(await screen.findByText(reason())).toBeTruthy();
+    expect(screen.queryByText(m.layout_fileTab_errorGeneric_label())).toBeNull();
+    expect(screen.queryByText('Internal error')).toBeNull();
+  });
+
+  it('reads again once when a home-unavailable error arrives while the home is attached', async () => {
+    const view = (state: string) =>
+      workspaceHomeView({
+        home: { homeId: 'h-1', name: 'E2B · Team', state, since: '2026-11-16' },
+      });
+    const failRead = () => {
+      // A new failure: the link dropped mid-read, and the reply came after reattach.
+      mockReduxState.files['notes/plan.md'] = errorFileEntry({
+        error: 'Internal error',
+        errorInfo: {
+          rpcCode: -32603,
+          data: { code: 'home-unavailable', name: 'E2B · Team', starting: true, retryable: true },
+        },
+      });
+      flushMockSelectors();
+    };
+    const reads = () =>
+      vi
+        .mocked(actionMocks.loadFileContentRequested)
+        .mock.calls.filter(([, path]) => path === 'notes/plan.md').length;
+
+    homeView.set(view('attached'));
+    renderFileTab({ ...fileTab, id: 'tab-err', title: 'plan.md', filePath: 'notes/plan.md' });
+    await waitFor(() => expect(reads()).toBe(1));
+
+    failRead();
+    await waitFor(() => expect(reads()).toBe(2));
+    expect(await screen.findByText(m.workspaceHome_starting_label())).toBeTruthy();
+
+    // The retry fails too: no loop until the home goes away and comes back.
+    failRead();
+    homeView.set(view('attached'));
+    expect(reads()).toBe(2);
+    homeView.set(view('starting'));
+    await tick();
+    homeView.set(view('attached'));
+    await waitFor(() => expect(reads()).toBe(3));
+    homeView.set(null);
+  });
+
+  it('keeps the generic failure for another error that carries data', async () => {
+    mockReduxState.files['notes/plan.md'] = errorFileEntry({
+      error: 'Internal error: disk on fire',
+      errorInfo: { rpcCode: -32603, data: { detail: 'disk on fire' } },
+    });
+
+    renderFileTab({ ...fileTab, id: 'tab-err', title: 'plan.md', filePath: 'notes/plan.md' });
+
+    expect(await screen.findByText(m.layout_fileTab_errorGeneric_label())).toBeTruthy();
   });
 
   it('renders clickable candidates and retargets the tab on click', async () => {

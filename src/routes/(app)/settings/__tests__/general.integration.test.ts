@@ -143,10 +143,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   (globalThis as typeof globalThis & { __APP_VERSION__: string }).__APP_VERSION__ = '2.0.10';
   Object.defineProperty(Element.prototype, 'scrollTo', { value: vi.fn(), configurable: true });
-  Object.defineProperty(Element.prototype, 'scrollIntoView', {
-    value: vi.fn(),
-    configurable: true,
-  });
 });
 
 afterEach(() => {
@@ -310,7 +306,7 @@ describe('Settings migration', () => {
     expect(support.getAttribute('target')).toBe('_blank');
     expect(support.getAttribute('rel')).toBe('noopener noreferrer');
     appStore.dispatch(simulateSetState({ status: 'downloaded' }));
-    const update = await screen.findByRole('button', { name: 'Update available' });
+    const update = await screen.findByRole('button', { name: 'Restart to update' });
     const recorder = installDispatchRecorder();
     await fireEvent.click(update);
     expect(recorder.calls).toContainEqual(installUpdate());

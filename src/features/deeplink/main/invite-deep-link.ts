@@ -31,6 +31,7 @@ import { showInviteConsent, type InviteConsentPrompt } from '../../../main/invit
 import { showInviteNotice } from '../../../main/invite-notice';
 import { showInviteProgress, type InviteProgressHandle } from '../../../main/invite-progress';
 import { getMainWindow } from '../../../main/state';
+import { focusInviteWindow } from '../../../main/invite-window';
 import * as guestSessionsStore from '../../backend/main/guest-sessions-store';
 import {
   getConnectedDaemonProtocolVersion,
@@ -229,7 +230,7 @@ interface ConnectingProgress {
 function showConnectingProgress(attempt: InviteAttempt): ConnectingProgress {
   const handle = showInviteProgress(
     { requestId: randomUUID(), phase: 'connecting' },
-    { getParentWindow: () => attempt.parent },
+    { getParentWindow: () => attempt.parent, getRendererWebContents: () => attempt.contents },
   );
   const cancelled: Promise<never> = Promise.race([handle.cancelled, attempt.cancelled]).then(() => {
     throw new InviteCancelledError();
@@ -274,7 +275,10 @@ function createConsentPrompts(
     show(payload) {
       if (!attempt.current()) throw new InviteCancelledError();
       connecting.dismiss();
-      const prompt = showInviteConsent(payload, { getParentWindow: () => attempt.parent });
+      const prompt = showInviteConsent(payload, {
+        getParentWindow: () => attempt.parent,
+        getRendererWebContents: () => attempt.contents,
+      });
       const previous = current;
       let ended = false;
       const handle: InviteConsentPrompt = {
@@ -300,6 +304,7 @@ function createConsentPrompts(
  * while all UI and window work stays bound to the current original attempt.
  */
 let activeInviteAttempt: InviteAttempt | null = null;
+let inviteRequestGeneration = 0;
 
 /** Keep the URL exclusively in main while the original window offers explicit recovery. */
 async function admitInvite(attempt: InviteAttempt): Promise<boolean> {
@@ -318,6 +323,7 @@ async function admitInvite(attempt: InviteAttempt): Promise<boolean> {
       { requestId, phase: 'admission' },
       {
         getParentWindow: () => attempt.parent,
+        getRendererWebContents: () => attempt.contents,
         onRetry: () => {
           if (attempt.admit()) settle(true);
         },
@@ -326,7 +332,7 @@ async function admitInvite(attempt: InviteAttempt): Promise<boolean> {
     void recovery.cancelled.then(() => settle(false));
   };
   // Publication replays readiness in the original renderer. Only its acknowledged response admits.
-  const offPolicy = onCollaborationPolicyPublished(attempt.parent.webContents.id, show);
+  const offPolicy = onCollaborationPolicyPublished(attempt.contents!.id, show);
   const timer = setTimeout(() => settle(false), 5 * 60_000);
   show();
   try {
@@ -352,8 +358,36 @@ export async function handleInviteDeepLink(url: string): Promise<void> {
     });
     return;
   }
+  const parsed = parseInviteUri(url);
+  if (!parsed) {
+    logger.warn('Ignoring deep link that is not an invite URI');
+    return;
+  }
+  const { scope, hosts, port, fingerprint, inviteId, secret, tcAddress } = parsed;
+  const displayHost = hosts[0] ?? tcAddress;
+  if (displayHost == null || port === null || fingerprint === null || !inviteId || !secret) {
+    logger.warn('Ignoring invite link with missing required fields', {
+      hasHost: hosts.length > 0,
+      hasTunnel: tcAddress !== null,
+      hasPort: port !== null,
+      hasFingerprint: fingerprint !== null,
+      hasInviteId: !!inviteId,
+      hasSecret: !!secret,
+    });
+    return;
+  }
+  const generation = ++inviteRequestGeneration;
   activeInviteAttempt?.release();
-  const attempt = captureInviteAttempt();
+  activeInviteAttempt = null;
+  let parent: InviteAttempt['parent'];
+  try {
+    parent = await focusInviteWindow();
+  } catch (error) {
+    logger.warn('Could not prepare an app window for the invite', describeErrorForLog(error));
+    return;
+  }
+  if (generation !== inviteRequestGeneration) return;
+  const attempt = captureInviteAttempt(parent);
   activeInviteAttempt = attempt;
   let connection: InviteConnection | null = null;
   let connecting: ConnectingProgress | null = null;
@@ -361,29 +395,6 @@ export async function handleInviteDeepLink(url: string): Promise<void> {
   // Display labels for the notices, filled in as the flow learns them.
   const labels: NoticeLabels = {};
   try {
-    const parsed = parseInviteUri(url);
-    if (!parsed) {
-      logger.warn('Ignoring deep link that is not an invite URI');
-      return;
-    }
-    const { scope, hosts, port, fingerprint, inviteId, secret, tcAddress } = parsed;
-    // The daemon's default (loopback-bound) invite carries no direct host at
-    // all — `host=` empty, `tc=` set — so a tunnel address satisfies the
-    // "somewhere to dial" requirement on its own.
-    const displayHost = hosts[0] ?? tcAddress;
-    if (displayHost == null || port === null || fingerprint === null || !inviteId || !secret) {
-      // Presence booleans only — never the values (the secret must not leak).
-      logger.warn('Ignoring invite link with missing required fields', {
-        hasHost: hosts.length > 0,
-        hasTunnel: tcAddress !== null,
-        hasPort: port !== null,
-        hasFingerprint: fingerprint !== null,
-        hasInviteId: !!inviteId,
-        hasSecret: !!secret,
-      });
-      return;
-    }
-
     if (!attempt.current() && !(await admitInvite(attempt))) return;
     if (!attempt.current()) return;
     const envelope: InviteEnvelope = {
@@ -653,7 +664,7 @@ async function proveIdentity(
   const current = () =>
     attempt.current() &&
     attempt.local.current() &&
-    attempt.allowed(identity.provider) &&
+    attempt.allowed() &&
     (!identity.collaboration || identity.collaboration.allowed());
   if (!current()) return { kind: 'cancelled' };
   void consent?.cancelledWhileWaiting.then(() => {
@@ -936,7 +947,7 @@ async function signInForCollaboration(
       ...(Object.hasOwn(challenge, 'pinIdentity') ? { pinIdentity: challenge.pinIdentity } : {}),
       ...labels,
     },
-    { attempt, parent: attempt.parent },
+    { attempt, parent: attempt.parent, contents: attempt.contents },
   );
   if (result.kind === 'cancelled') return result;
   if (result.kind === 'error') throw new InviteFlowError('sign-in-failed');
@@ -1285,7 +1296,7 @@ async function joinAsReturningGuest(
     const identity = remote.principal.identity;
     if (inspection.pinIdentity && (!identity || !identitiesEqual(identity, inspection.pinIdentity)))
       continue;
-    if (!attempt.allowed(identity?.provider)) throw new InviteCancelledError();
+    if (!attempt.allowed()) throw new InviteCancelledError();
     verified.push({
       session,
       token,
@@ -1334,8 +1345,7 @@ async function joinAsReturningGuest(
   }
   if (decision === null && !(await showConfirmJoin(selected.login, labels, attempt.parent)))
     return { kind: 'handled' };
-  if (!attempt.current() || !attempt.allowed(selected.identity?.provider))
-    return { kind: 'handled' };
+  if (!attempt.current() || !attempt.allowed()) return { kind: 'handled' };
   let cancelled = false;
   void consent.cancelledWhileWaiting.then(() => {
     cancelled = true;
@@ -1379,7 +1389,7 @@ async function joinAsReturningGuest(
     labels,
     attempt,
     undefined,
-    () => !cancelled && attempt.current() && attempt.allowed(selected.identity?.provider),
+    () => !cancelled && attempt.current() && attempt.allowed(),
     true,
   );
   return { kind: 'handled' };
@@ -1411,7 +1421,8 @@ function requireSameInvitation(original: InviteInspection, next: InviteInspectio
 /**
  * Persist the minted credential as a GUEST session (the store upserts by
  * daemon identity: a returning guest's record keeps its id, takes the fresh
- * token, and gains the workspace) and open the daemon's window, under the
+ * token, and gains the workspace) and show the invited workspace in the original
+ * window's enabled machine rail, or the daemon's window, under the
  * `opening` progress dialog. A store failure here surfaces as a failure,
  * never as a cancellation; a Cancel on the dialog closes it at once and only
  * skips opening the window — the credential is stored, the membership stands,
@@ -1439,7 +1450,7 @@ async function storeCredentialAndOpen(
           phase: 'opening',
           ...labels,
         },
-        { getParentWindow: () => attempt.parent },
+        { getParentWindow: () => attempt.parent, getRendererWebContents: () => attempt.contents },
       )
     : null;
   let cancelled = false;
@@ -1493,7 +1504,13 @@ async function storeCredentialAndOpen(
       logger.info('User closed the join progress dialog; window not opened', { id: record.id });
       return;
     }
-    await openBackendWindow(record.id, { mayOpen: () => !cancelled && mayOpen() });
+    await openBackendWindow(record.id, {
+      mayOpen: () => !cancelled && mayOpen(),
+      parentWindow: attempt.parent,
+      ...(envelope.scope === 'workspace' && credential.workspaceId
+        ? { workspaceId: credential.workspaceId }
+        : {}),
+    });
   } finally {
     dismissOpening();
   }
@@ -1666,7 +1683,7 @@ async function showNotice(
   if (!attempt.current()) return;
   const acknowledged = showInviteNotice(
     { requestId: randomUUID(), ...payload },
-    { getParentWindow: () => attempt.parent },
+    { getParentWindow: () => attempt.parent, getRendererWebContents: () => attempt.contents },
   );
   handoff?.consent?.dismiss(handoff.outcome);
   if (await acknowledged) return;
@@ -1712,6 +1729,8 @@ function classifyInviteFailure(error: unknown): InviteFailureReason {
       return 'workspace-full';
     case 'owner-self-join':
       return 'owner-self-join';
+    case 'github-identity-required':
+      return 'host-forge-required';
     default:
       return 'generic';
   }

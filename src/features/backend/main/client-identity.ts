@@ -48,7 +48,7 @@ export interface ClientHostIdentity {
 export interface MainClientHelloParams extends ClientHostIdentity {
   clientId: string;
   name: string;
-  capabilities: { browserExec: true };
+  capabilities: { browserExec: true; desktopControl?: 1 };
 }
 
 let localHostIdentity: Pick<ClientHostIdentity, 'prettyHostname' | 'deviceKind'> = {};
@@ -74,6 +74,16 @@ export function setLocalHostIdentity(result: unknown): boolean {
   return changed;
 }
 
+/**
+ * This machine's display name for its own Machines row: the local daemon's
+ * `prettyHostname` once captured, else the OS hostname; `undefined` when both
+ * are blank.
+ */
+export function getLocalMachineName(): string | undefined {
+  const { hostname, prettyHostname } = getClientHostIdentity();
+  return prettyHostname || hostname.trim() || undefined;
+}
+
 /** This app's host identification as presented on `client.hello`. */
 export function getClientHostIdentity(): ClientHostIdentity {
   return { hostname: osHostname(), ...localHostIdentity };
@@ -88,10 +98,14 @@ export function getClientHostIdentity(): ClientHostIdentity {
 export async function buildMainClientHelloParams(
   config?: BackendConnectionConfig,
 ): Promise<MainClientHelloParams> {
+  const { desktopNativeAvailable } = await import('../../desktop/main/desktop-native');
   return {
     clientId: await getOrCreateClientId(config),
     name: DESKTOP_CLIENT_NAME,
-    capabilities: { browserExec: true },
+    capabilities: {
+      browserExec: true,
+      ...(desktopNativeAvailable() ? { desktopControl: 1 as const } : {}),
+    },
     ...getClientHostIdentity(),
   };
 }

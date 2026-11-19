@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/experimental-ct-svelte';
-import { expect, test } from '../../../../test/ct-test';
+import { activateHoverAction, expect, test } from '../../../../test/ct-test';
+import { expectDismissibleLayerArmed } from '../../../../test/dismissible-layer';
 import type { CDPSession } from '@playwright/test';
 import ChatMessageNavigatorIntegrationHost from './ChatMessageNavigatorIntegrationHost.svelte';
 
@@ -20,6 +21,29 @@ async function pickerForTrigger(page: Page, trigger: Locator) {
   const picker = page.locator('[data-chat-message-navigator-content]');
   await expectUniqueVisible(picker);
   return picker;
+}
+
+// The panel actions menu moves focus into itself one animation frame after it opens
+// (ui/menu/menu-content.svelte handleOpenAutoFocus). The navigator submenu's search lives
+// in a separate portal, so if the test opens the submenu first, a slow frame lets that
+// deferred focus land afterwards and steal focus from the search. Wait for the
+// open-focus state the menu settles in before driving the navigator item:
+// opened by keyboard, the first item takes focus; opened by pointer, the menu itself does.
+async function waitForPanelMenuOpenFocus(
+  page: Page,
+  menuTrigger: Locator,
+  openedBy: 'keyboard' | 'pointer',
+) {
+  await expect(menuTrigger).toHaveAttribute('aria-expanded', 'true');
+  const menuId = await menuTrigger.getAttribute('aria-controls');
+  if (!menuId) throw new Error('Expected the panel actions trigger to name the menu it opened');
+  const menu = page.locator(`[id="${menuId}"]`);
+  await expectUniqueVisible(menu);
+  if (openedBy === 'keyboard') {
+    await expect(menu.getByRole('menuitem').first()).toBeFocused();
+  } else {
+    await expect(menu).toBeFocused();
+  }
 }
 
 async function classifyMessageIdentityNodes(page: Page, messageId: string) {
@@ -124,6 +148,7 @@ test.describe('chat message navigator production path', () => {
         headerBox.x + headerBox.width + 0.5,
       );
       await panelActionsButton.click();
+      await waitForPanelMenuOpenFocus(page, panelActionsButton, 'pointer');
       await expectUniqueVisible(listButton);
       await expect(page.getByTestId('chat-scroll-to-bottom-button')).toHaveCount(0);
       await expect(downButton).toHaveCount(0);
@@ -146,7 +171,6 @@ test.describe('chat message navigator production path', () => {
       const optionDetails = await options.evaluateAll((nodes) =>
         nodes.map((node) => ({
           text: node.textContent?.trim(),
-          title: node.getAttribute('title'),
           ariaLabel: node.getAttribute('aria-label'),
         })),
       );
@@ -155,13 +179,11 @@ test.describe('chat message navigator production path', () => {
       expect(optionDetails.some((item) => item.text?.includes('queued before you completed'))).toBe(
         false,
       );
-      expect(optionDetails.every((item) => item.title === null)).toBe(true);
       expect(
         optionDetails.some((item) => item.ariaLabel?.includes('queued before you completed')),
       ).toBe(false);
       expect(optionDetails).toContainEqual({
         text: 'Virtualized target six',
-        title: null,
         ariaLabel: null,
       });
       expect(optionDetails.some((item) => item.text === 'OK')).toBe(true);
@@ -237,7 +259,6 @@ test.describe('chat message navigator production path', () => {
       await search.fill('Virtualized target six');
       const option = dialog.getByRole('option', { name: 'Virtualized target six', exact: true });
       await expect(option).toHaveCount(1);
-      await expect(option).not.toHaveAttribute('title', 'Virtualized target six');
       await expect(option).toHaveAttribute('data-navigation-message-id', 'user-6');
       expect(await classifyMessageIdentityNodes(page, 'user-6')).toEqual([
         {
@@ -278,10 +299,12 @@ test.describe('chat message navigator production path', () => {
       await expect(target.getByTestId('queued-message-notice-text')).toHaveText(
         'Waited in queue for 37s',
       );
-      await expect(target.getByTestId('queued-message-notice')).toHaveAttribute('title', /2026/);
       expect(await target.ariaSnapshot()).not.toContain('[SYSTEM NOTE]');
-      await target.hover();
-      await target.getByRole('button', { name: 'Copy message' }).click();
+      // Navigation scrolls the virtualized target into place, so activate the hover-only
+      // action without a pointer that the row could move out from under.
+      await activateHoverAction(target.getByRole('button', { name: 'Copy message' }), target, {
+        requireChange: false,
+      });
       await expect
         .poll(() => page.evaluate(() => navigator.clipboard.readText()))
         .toBe('Virtualized target six');
@@ -319,6 +342,7 @@ test.describe('chat message navigator production path', () => {
         )
         .toBeLessThanOrEqual(2);
       await panelActionsButton.click();
+      await waitForPanelMenuOpenFocus(page, panelActionsButton, 'pointer');
       await expect(downButton).toHaveCount(0);
       await listButton.click();
       await pickerForTrigger(page, listButton);
@@ -344,6 +368,7 @@ test.describe('chat message navigator production path', () => {
     await page.keyboard.press('Tab');
     await expect(closeButton).toBeFocused();
     await panelActions.press('Space');
+    await waitForPanelMenuOpenFocus(page, panelActions, 'keyboard');
     await trigger.focus();
     await trigger.press('ArrowRight');
     await pickerForTrigger(page, trigger);
@@ -357,6 +382,7 @@ test.describe('chat message navigator production path', () => {
     await expect(panelActions).toHaveAttribute('aria-expanded', 'false');
 
     await panelActions.press('Enter');
+    await waitForPanelMenuOpenFocus(page, panelActions, 'keyboard');
     await trigger.focus();
     await trigger.press('Enter');
     await pickerForTrigger(page, trigger);
@@ -371,11 +397,14 @@ test.describe('chat message navigator production path', () => {
     await expect(panelActions).toBeFocused();
 
     await panelActions.click();
+    await waitForPanelMenuOpenFocus(page, panelActions, 'pointer');
     await trigger.hover();
     await pickerForTrigger(page, trigger);
     await expect(search).toBeFocused();
     await picker.getByRole('option').first().focus();
     await expect(picker).toBeVisible();
+    // bits-ui adds focus-outside and pointer-outside handling in the same deferred step.
+    await expectDismissibleLayerArmed(picker);
     await closeButton.focus();
     await expect(picker).toHaveCount(0);
     await expect(closeButton).toBeFocused();
@@ -385,6 +414,7 @@ test.describe('chat message navigator production path', () => {
     await trigger.click();
     await pickerForTrigger(page, trigger);
     await expect(search).toBeFocused();
+    await expectDismissibleLayerArmed(picker);
     await page.mouse.click(0, 0);
     await expect(picker).toHaveCount(0);
     await expect(panelActions).toHaveAttribute('aria-expanded', 'false');

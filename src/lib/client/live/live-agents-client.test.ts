@@ -1,3 +1,4 @@
+import { CURRENT_PROTOCOL_VERSION } from '../../../test/current-protocol-version';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentCreateRequest } from '../app-client';
 
@@ -555,6 +556,9 @@ describe('LiveAgentsClient mutations (fake transport)', () => {
     { queued: true },
     { queued: true, quarantined: true },
   ])('sends one snapshot batch and preserves its outcome: %j', async (outcome) => {
+    backend.onRequest('client.hello', () => ({
+      server: { protocolVersion: CURRENT_PROTOCOL_VERSION },
+    }));
     const response = { success: true, messageIds: ['first', 'second'], ...outcome };
     backend.onRequest('agent.sendQueuedMessagesNow', () => response);
     const result = await new LiveAgentsClient().sendQueuedMessagesNow({
@@ -563,6 +567,7 @@ describe('LiveAgentsClient mutations (fake transport)', () => {
       messageIds: ['first', 'second'],
     });
     expect(backend.requests).toEqual([
+      { method: 'client.hello', params: {} },
       {
         method: 'agent.sendQueuedMessagesNow',
         params: { agentId: 'agent-1', workspaceId: 'ws-1', messageIds: ['first', 'second'] },
@@ -572,6 +577,9 @@ describe('LiveAgentsClient mutations (fake transport)', () => {
   });
 
   it('preserves batch rejection without falling back to individual sends', async () => {
+    backend.onRequest('client.hello', () => ({
+      server: { protocolVersion: CURRENT_PROTOCOL_VERSION },
+    }));
     backend.onRequest('agent.sendQueuedMessagesNow', () => {
       throw new BackendError(
         buildErrorPayload('INVALID_PARAMS', 'message is held', { rpcCode: -32602 }),
@@ -583,7 +591,45 @@ describe('LiveAgentsClient mutations (fake transport)', () => {
       messageIds: ['held'],
     });
     expect(result).toEqual({ success: false, error: expect.stringContaining('message is held') });
-    expect(backend.requests).toHaveLength(1);
+    expect(backend.requests.map((request) => request.method)).toEqual([
+      'client.hello',
+      'agent.sendQueuedMessagesNow',
+    ]);
+  });
+
+  // protocol-version-ok: batch delivery was added in protocol 13.1; 407 uses 11.3.
+  it.each(['11.3', '13.0', undefined, '13.1-preview'])(
+    'gates batch delivery on older or unconfirmed protocol %s while keeping individual delivery',
+    async (protocolVersion) => {
+      backend.onRequest('client.hello', () => ({ server: { protocolVersion } }));
+      backend.onRequest('agent.sendQueuedMessageNow', () => ({ success: true, queued: false }));
+      const client = new LiveAgentsClient();
+      const result = await client.sendQueuedMessagesNow({
+        agentId: 'agent-1',
+        workspaceId: 'ws-1',
+        messageIds: ['first', 'second'],
+      });
+      expect(result).toEqual({ success: false, error: expect.stringContaining('individual') });
+      expect(backend.requests.map((request) => request.method)).toEqual(['client.hello']);
+      expect(
+        await client.sendQueuedNow({ agentId: 'agent-1', workspaceId: 'ws-1', messageId: 'first' }),
+      ).toEqual({ success: true, queued: false });
+      expect(backend.requests.at(-1)?.method).toBe('agent.sendQueuedMessageNow');
+    },
+  );
+
+  it('does not attempt a batch when handshake metadata is unavailable', async () => {
+    backend.onRequest('client.hello', () => {
+      throw new Error('disconnected');
+    });
+    expect(
+      await new LiveAgentsClient().sendQueuedMessagesNow({
+        agentId: 'agent-1',
+        workspaceId: 'ws-1',
+        messageIds: ['first', 'second'],
+      }),
+    ).toMatchObject({ success: false });
+    expect(backend.requests.map((request) => request.method)).toEqual(['client.hello']);
   });
 
   it('sendQueuedNow forwards agent.sendQueuedMessageNow with §5.5 params and folds the daemon body into success', async () => {
@@ -818,6 +864,43 @@ describe('LiveAgentsClient mutations (fake transport)', () => {
       },
     ]);
     expect(JSON.stringify({ queue, messages })).toBe(before);
+  });
+
+  it('getQueue follows nextToken on a paging daemon and returns the whole queue', async () => {
+    backend.onRequest('agent.getQueue', (params) => {
+      const token = (params as { nextToken?: string }).nextToken;
+      return token === 'q2'
+        ? { success: true, queue: [{ id: 'm2' }], queueLength: 2, nextToken: null }
+        : { success: true, queue: [{ id: 'm1' }], queueLength: 2, nextToken: 'q2' };
+    });
+    const client = new LiveAgentsClient();
+
+    expect(await client.getQueue('agent-1', 'ws-1')).toEqual([{ id: 'm1' }, { id: 'm2' }]);
+    expect(backend.requests).toEqual([
+      { method: 'agent.getQueue', params: { agentId: 'agent-1', workspaceId: 'ws-1' } },
+      {
+        method: 'agent.getQueue',
+        params: { agentId: 'agent-1', workspaceId: 'ws-1', nextToken: 'q2' },
+      },
+    ]);
+  });
+
+  it('listWithMeta follows nextToken and keeps the first page counts', async () => {
+    backend.onRequest('agent.list', (params) => {
+      const token = (params as { nextToken?: string }).nextToken;
+      return token === 'p2'
+        ? { agents: [{ id: 'agent-b', workspaceId: 'ws-1' }], retiredCount: 0, nextToken: null }
+        : { agents: [{ id: 'agent-a', workspaceId: 'ws-1' }], retiredCount: 4, nextToken: 'p2' };
+    });
+    const client = new LiveAgentsClient();
+
+    const result = await client.listWithMeta('ws-1');
+    expect(result.agents.map((a) => a.id)).toEqual(['agent-a', 'agent-b']);
+    expect(result.retiredCount).toBe(4);
+    expect(backend.requests.map((r) => r.params)).toEqual([
+      { workspaceId: 'ws-1' },
+      { workspaceId: 'ws-1', nextToken: 'p2' },
+    ]);
   });
 
   it('getQueue returns [] when the daemon body omits queue', async () => {
@@ -1305,6 +1388,84 @@ describe('LiveAgentsClient mutations (fake transport)', () => {
     });
   });
 
+  it('setPinned forwards agent.update with the boolean pinned change (§5.5)', async () => {
+    backend.onRequest('agent.update', () => ({ success: true }));
+    const client = new LiveAgentsClient();
+
+    expect(
+      await client.setPinned({ agentId: 'agent-1', workspaceId: 'ws-1', pinned: true }),
+    ).toEqual({ success: true });
+    expect(
+      await client.setPinned({ agentId: 'agent-1', workspaceId: 'ws-1', pinned: false }),
+    ).toEqual({ success: true });
+    expect(backend.requests.map((request) => request.method)).toEqual([
+      'agent.update',
+      'agent.update',
+    ]);
+    expect(backend.requests.map((request) => request.params)).toEqual([
+      { agentId: 'agent-1', workspaceId: 'ws-1', changes: { pinned: true } },
+      { agentId: 'agent-1', workspaceId: 'ws-1', changes: { pinned: false } },
+    ]);
+  });
+
+  it('setPermissionPolicy forwards agent.update with the policy, including a null reset (§5.5)', async () => {
+    backend.onRequest('agent.update', () => ({ success: true }));
+    const client = new LiveAgentsClient();
+
+    for (const permissionPolicy of ['interactive', 'allow', null] as const) {
+      expect(
+        await client.setPermissionPolicy({
+          agentId: 'agent-1',
+          workspaceId: 'ws-1',
+          permissionPolicy,
+        }),
+      ).toEqual({ success: true });
+    }
+    expect(backend.requests.map((request) => request.params)).toEqual([
+      { agentId: 'agent-1', workspaceId: 'ws-1', changes: { permissionPolicy: 'interactive' } },
+      { agentId: 'agent-1', workspaceId: 'ws-1', changes: { permissionPolicy: 'allow' } },
+      { agentId: 'agent-1', workspaceId: 'ws-1', changes: { permissionPolicy: null } },
+    ]);
+  });
+
+  it('setPermissionPolicy folds a remote-agent rejection (-32602) into {success:false,error}', async () => {
+    backend.onRequest('agent.update', () => {
+      throw new BackendError(
+        buildErrorPayload('BACKEND_ERROR', 'agent.update: permissionPolicy not supported', {
+          rpcCode: -32602,
+        }),
+      );
+    });
+    const client = new LiveAgentsClient();
+
+    const result = await client.setPermissionPolicy({
+      agentId: 'agent-1',
+      workspaceId: 'ws-1',
+      permissionPolicy: 'interactive',
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('permissionPolicy not supported');
+  });
+
+  it('setPinned folds a daemon rejection (older daemon, -32602) into {success:false,error}', async () => {
+    backend.onRequest('agent.update', () => {
+      throw new BackendError(
+        buildErrorPayload('BACKEND_ERROR', 'agent.update: unknown field `pinned`', {
+          rpcCode: -32602,
+        }),
+      );
+    });
+    const client = new LiveAgentsClient();
+
+    const result = await client.setPinned({
+      agentId: 'agent-1',
+      workspaceId: 'ws-1',
+      pinned: true,
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('unknown field `pinned`');
+  });
+
   it('setNotificationsMuted folds a daemon rejection into {success:false,error} (no throw)', async () => {
     backend.onRequest('agent.update', () => {
       throw new BackendError(
@@ -1682,6 +1843,51 @@ describe('LiveAgentsClient reads thread daemon activity flags (PROTOCOL §5.5)',
   });
   afterEach(() => {
     resetMockBackend();
+  });
+
+  it('list reads the permission policy pair and drops non-contract shapes', async () => {
+    backend.onRequest('agent.list', () => ({
+      agents: [
+        {
+          id: 'override',
+          workspaceId: 'ws-1',
+          name: 'A',
+          status: 'active',
+          permissionPolicy: 'interactive',
+          effectivePermissionPolicy: 'interactive',
+        },
+        {
+          id: 'default',
+          workspaceId: 'ws-1',
+          name: 'B',
+          status: 'active',
+          permissionPolicy: null,
+          effectivePermissionPolicy: 'allow',
+        },
+        { id: 'remote', workspaceId: 'ws-1', name: 'C', status: 'active', permissionPolicy: null },
+        { id: 'older', workspaceId: 'ws-1', name: 'D', status: 'active' },
+        {
+          id: 'malformed',
+          workspaceId: 'ws-1',
+          name: 'E',
+          status: 'active',
+          permissionPolicy: 7,
+          effectivePermissionPolicy: false,
+        },
+      ],
+    }));
+    const client = new LiveAgentsClient();
+
+    const agents = await client.list('ws-1');
+    expect(
+      agents.map((agent) => [agent.permissionPolicy, agent.effectivePermissionPolicy]),
+    ).toEqual([
+      ['interactive', 'interactive'],
+      [null, 'allow'],
+      [null, undefined],
+      [undefined, undefined],
+      [undefined, undefined],
+    ]);
   });
 
   it('list carries isResponding/isWaitingOnTool/isWaitingForOtherAgents verbatim', async () => {
@@ -2595,6 +2801,77 @@ describe('LiveAgentsClient reads thread daemon activity flags (PROTOCOL §5.5)',
     );
   });
 
+  it('getMessageBlockPage returns the capped page fields (§5.5 messageBlockPages: 1)', async () => {
+    backend.onRequest('agent.getMessageBlock', () => ({
+      block: { type: 'tool_result', id: 'msg-1:3', tool_use_id: 'call-9', output: 'head' },
+      truncated: true,
+      field: 'output',
+      encoding: 'text',
+      totalBytes: 3_200_000,
+      nextOffset: 479_900,
+    }));
+    const client = new LiveAgentsClient();
+
+    const page = await client.getMessageBlockPage('agent-1', 'msg-1', 'msg-1:3', 'ws-1');
+    expect(backend.requests[0]).toEqual({
+      method: 'agent.getMessageBlock',
+      params: { agentId: 'agent-1', messageId: 'msg-1', blockId: 'msg-1:3', workspaceId: 'ws-1' },
+    });
+    expect(page).toEqual({
+      block: { type: 'tool_result', id: 'msg-1:3', tool_use_id: 'call-9', output: 'head' },
+      truncated: true,
+      field: 'output',
+      encoding: 'text',
+      totalBytes: 3_200_000,
+      nextOffset: 479_900,
+    });
+  });
+
+  it('getMessageBlockPage sends offset for a later page', async () => {
+    backend.onRequest('agent.getMessageBlock', () => ({
+      block: { type: 'text', id: 'msg-1:0', text: 'tail' },
+      truncated: true,
+      field: 'text',
+      encoding: 'text',
+      totalBytes: 600_000,
+      nextOffset: null,
+    }));
+    const client = new LiveAgentsClient();
+
+    await client.getMessageBlockPage('agent-1', 'msg-1', 'msg-1:0', undefined, 479_990);
+    expect(backend.requests[0]).toEqual({
+      method: 'agent.getMessageBlock',
+      params: { agentId: 'agent-1', messageId: 'msg-1', blockId: 'msg-1:0', offset: 479_990 },
+    });
+  });
+
+  it('getMessageBlockPage reads absent or malformed page fields as a whole block', async () => {
+    backend.onRequest('agent.getMessageBlock', () => ({
+      block: { type: 'text', id: 'msg-1:0', text: 'hi' },
+      truncated: 'yes',
+      encoding: 'base64',
+      totalBytes: -1,
+    }));
+    const client = new LiveAgentsClient();
+
+    await expect(client.getMessageBlockPage('agent-1', 'msg-1', 'msg-1:0')).resolves.toEqual({
+      block: { type: 'text', id: 'msg-1:0', text: 'hi' },
+      truncated: false,
+      field: null,
+      encoding: null,
+      totalBytes: null,
+      nextOffset: null,
+    });
+  });
+
+  it('getMessageBlockPage rejects on a missing block envelope', async () => {
+    backend.onRequest('agent.getMessageBlock', () => ({ truncated: true }));
+    const client = new LiveAgentsClient();
+    await expect(client.getMessageBlockPage('agent-1', 'msg-1', 'msg-1:0')).rejects.toThrow(
+      'returned no block',
+    );
+  });
+
   it('getMessageBlock propagates daemon -32602 rejections (unknown ids)', async () => {
     backend.onRequest('agent.getMessageBlock', () => {
       throw new BackendError(buildErrorPayload('INVALID_PARAMS', 'unknown block id: msg-1:99'));
@@ -2665,6 +2942,48 @@ describe('LiveAgentsClient reads thread daemon activity flags (PROTOCOL §5.5)',
         method: 'agent.listUserMessages',
         params: { agentId: 'agent-1', previewChars: 120 },
       });
+      expect(result).toEqual({ ok: true, items: [], total: 0 });
+    });
+
+    it('forwards paging params and surfaces nextToken (string or null)', async () => {
+      backend.onRequest('agent.listUserMessages', (params) => ({
+        agentId: 'agent-1',
+        items: [{ id: 'msg-9', preview: 'newest', createdAt: '2026-08-09T00:00:00Z' }],
+        total: 1,
+        nextToken: (params as { nextToken?: string }).nextToken ? null : 'um1:9',
+      }));
+      const client = new LiveAgentsClient();
+
+      const first = await client.listUserMessages('agent-1', 80, 'ws-1', { limit: 50 });
+      expect(backend.requests[0]).toEqual({
+        method: 'agent.listUserMessages',
+        params: { agentId: 'agent-1', workspaceId: 'ws-1', previewChars: 80, limit: 50 },
+      });
+      expect(first).toMatchObject({ ok: true, total: 1, nextToken: 'um1:9' });
+
+      const older = await client.listUserMessages('agent-1', 80, 'ws-1', {
+        limit: 50,
+        nextToken: 'um1:9',
+      });
+      expect(backend.requests[1].params).toEqual({
+        agentId: 'agent-1',
+        workspaceId: 'ws-1',
+        previewChars: 80,
+        limit: 50,
+        nextToken: 'um1:9',
+      });
+      expect(older).toMatchObject({ ok: true, nextToken: null });
+    });
+
+    it('omits nextToken when the daemon predates paging', async () => {
+      backend.onRequest('agent.listUserMessages', () => ({
+        agentId: 'agent-1',
+        items: [],
+        total: 0,
+      }));
+      const client = new LiveAgentsClient();
+
+      const result = await client.listUserMessages('agent-1', undefined, undefined, { limit: 5 });
       expect(result).toEqual({ ok: true, items: [], total: 0 });
     });
 

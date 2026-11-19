@@ -20,11 +20,14 @@
   import { resolveOnboardingSelectedProvider } from '../utils/resolve-onboarding-selected-provider';
   import { isOnboardingProviderVisible } from '../utils/is-onboarding-provider-visible';
   import { orderOnboardingProviders } from '../utils/order-onboarding-providers';
-  import { stableShuffleOrder, type StableShuffleCache } from '../utils/stable-shuffle-order';
   import { isProviderAuthenticationReady } from '$shared/types/provider-availability';
+  import { providerInstallCommand } from '$features/providers/utils/provider-install-commands';
 
   import { selectIsFeatureEnabled } from '$store/renderer/slices/feature-codes/feature-codes-selectors';
-  import { selectActiveProviderId } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+  import {
+    selectActiveProviderId,
+    selectEnabledProviders,
+  } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
 
   import {
     selectProviderStatusMap,
@@ -37,6 +40,7 @@
     ensureProvidersChecked as ensureProvidersCheckedAction,
   } from '$store/renderer/slices/agent-availability/agent-availability-slice';
 
+  import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
   import { fly } from '$lib/motion';
   import { flip } from 'svelte/animate';
   import { store as appStore } from '$store/renderer/store';
@@ -77,6 +81,9 @@
   const hasCheckedOnce$ = selectHasCheckedOnce();
   const activeProviderId$ = selectActiveProviderId();
   const npxStatus$ = selectNpxStatus();
+  // An orchestrator checks no provider CLI: every enabled provider runs on
+  // its machines (PROTOCOL provider-profiles.md → "Profiles on an orchestrator").
+  const orchestrator$ = selectIsOrchestratorBackend();
 
   /** Brand colors per provider for the card top area.
    *  `color` is the solid brand color; the gradient fades it vertically
@@ -92,80 +99,33 @@
     grok: { color1: '#000000', color2: '#252525' },
     unsloth: { color1: '#0FA47F', color2: '#106B55' },
     cortex: { color1: '#FFA2A3', color2: '#FFA2A3' },
+    cursor: { color1: '#14120B', color2: '#26251E' },
   };
 
   const DEFAULT_BRAND: ProviderBrandColors = { color1: '#555', color2: '#555' };
 
-  /**
-   * Install command + docs URL for each provider.
-   * Shown on the card so users can copy/run them without leaving the app.
-   * Only the install command is surfaced — users uninstall via their package
-   * manager directly when they want to remove a provider.
-   */
-  const PROVIDER_METADATA: Record<string, { installCommand: string; docsUrl: string }> = {
-    antigravity: {
-      installCommand: '',
-      docsUrl: 'https://antigravity.google/docs/ide/extensions/zed',
-    },
-    auggie: {
-      installCommand: 'npm install -g @augmentcode/auggie',
-      docsUrl: 'https://docs.augmentcode.com/cli/overview',
-    },
-    'claude-code': {
-      installCommand: 'curl -fsSL https://claude.ai/install.sh | bash',
-      docsUrl: 'https://code.claude.com/docs/en/quickstart#step-1-install-claude-code',
-    },
-    codex: {
-      installCommand: 'npm i -g @openai/codex',
-      docsUrl: 'https://developers.openai.com/codex/cli#cli-setup',
-    },
-    opencode: {
-      installCommand: 'curl -fsSL https://opencode.ai/install | bash',
-      docsUrl: 'https://opencode.ai/docs#install',
-    },
-    droid: {
-      installCommand: 'curl -fsSL https://app.factory.ai/cli | sh',
-      docsUrl: 'https://docs.factory.ai/cli/getting-started/overview',
-    },
-    grok: {
-      installCommand: 'npm i -g @xai-official/grok',
-      docsUrl: 'https://docs.x.ai/build/overview',
-    },
-    unsloth: {
-      // Unsloth runs local GGUF models through the opencode runtime — the
-      // daemon manages the local server; only the opencode CLI is needed.
-      installCommand: 'curl -fsSL https://opencode.ai/install | bash',
-      docsUrl: 'https://docs.unsloth.ai',
-    },
-    cortex: {
-      installCommand: 'curl -LsS https://ai.snowflake.com/static/cc-scripts/install.sh | sh',
-      docsUrl: 'https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code-cli',
-    },
+  /** Docs URL for each provider (install commands: PROVIDER_INSTALL_COMMANDS). */
+  const PROVIDER_DOCS_URLS: Record<string, string> = {
+    antigravity: 'https://antigravity.google/docs/ide/extensions/zed',
+    auggie: 'https://docs.augmentcode.com/cli/overview',
+    'claude-code': 'https://code.claude.com/docs/en/quickstart#step-1-install-claude-code',
+    codex: 'https://developers.openai.com/codex/cli#cli-setup',
+    opencode: 'https://opencode.ai/docs#install',
+    droid: 'https://docs.factory.ai/cli/getting-started/overview',
+    grok: 'https://docs.x.ai/build/overview',
+    unsloth: 'https://docs.unsloth.ai',
+    cursor: 'https://cursor.com/docs/cli/installation',
+    cortex: 'https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code-cli',
   };
 
   const catalogEntries$ = selectProviderCatalogEntries();
+  const enabledProviders$ = selectEnabledProviders();
   const defaultProviderId$ = selectEffectiveDefaultProviderId();
-
-  /** Cache carrying the per-mount shuffled id order across catalog
-   *  re-emissions. Deliberately non-reactive: it is bookkeeping for
-   *  `stableShuffleOrder`, not render state. */
-  let shuffleCache: StableShuffleCache | null = null;
-
-  /** Randomized provider order — shuffled once per catalog id set. The
-   *  catalog selector emits fresh array references (and fully re-hydrates on
-   *  every daemon reconnect), so the shuffle is keyed on the id set: same-id
-   *  re-emissions map the current entry objects into the cached shuffled
-   *  order; only an added/removed provider id draws a new shuffle. */
-  const randomizedProviderOrder = $derived.by(() => {
-    const result = stableShuffleOrder($catalogEntries$, shuffleCache);
-    shuffleCache = result.cache;
-    return result.entries;
-  });
 
   /** Visible providers (not hidden by env var / feature code gates),
    *  tier-ordered (confirmed-logged-in → installed-not-logged-in-or-unknown →
-   *  not-installed) from the last-known statuses, preserving the mount-time
-   *  shuffle within each tier. Tier 1 requires `authenticated === true` — a
+   *  not-installed) from the last-known statuses, then Claude Code, Codex
+   *  and the rest in catalog order within each tier. Tier 1 requires `authenticated === true` — a
    *  stricter bar than `isProviderReady`, which counts unknown auth as ready. */
   const visibleProviders = $derived.by(() => {
     const state = appStore.state;
@@ -173,17 +133,18 @@
     const statusMap = $providerStatusMap$;
     const loadingMap = $providerLoadingMap$;
     const hasCheckedOnce = $hasCheckedOnce$;
-    return orderOnboardingProviders(randomizedProviderOrder, statusMap)
+    return orderOnboardingProviders($catalogEntries$, statusMap)
       .filter((p) =>
         // Feature-code gate + env-var gate (via availability status, default-deny)
         isOnboardingProviderVisible({
           provider: p,
           isFeatureEnabled: (code) => selectIsFeatureEnabled.select(state, code),
           status: statusMap[p.id],
+          enabled: $enabledProviders$[p.id] === true,
+          orchestrator: $orchestrator$,
         }),
       )
       .map((p) => {
-        const meta = PROVIDER_METADATA[p.id];
         const status = statusMap[p.id];
         const inFlight = loadingMap[p.id];
         return {
@@ -204,14 +165,16 @@
            * something useful out of the CLI stdout — may be undefined.
            */
           authDetails: status?.authDetails,
-          docsUrl: meta?.docsUrl ?? p.loginDocsUrl ?? '',
-          installCommand: meta?.installCommand ?? '',
+          docsUrl: PROVIDER_DOCS_URLS[p.id] ?? p.loginDocsUrl ?? '',
+          // A refused CLI (status.unavailableReason) is present: show its warning, not install steps.
+          installCommand: status?.unavailableReason ? '' : (providerInstallCommand(p.id) ?? ''),
           /** Catalog-provided login command (PROTOCOL §5.38 loginCommandHint);
-           *  rendered as copyable guidance when the provider needs login. */
+           *  enables the card's Log in button. */
           loginCommandHint: p.loginCommandHint,
           hasNpxFallback: status?.hasNpxFallback ?? false,
           /** Status warning surfaced by the availability check (e.g. npx missing). */
           warning: status?.warning,
+          unavailableReason: status?.unavailableReason,
         };
       });
   });
@@ -276,8 +239,8 @@
     });
   }
 
-  // Users complete install/login in their own terminal (the card links out to
-  // the docs); the focus/visibility listeners below re-run detection when they
+  // Install and login run in the root terminal drawer (or the user's own
+  // terminal); the focus/visibility listeners below re-run detection when they
   // return to the app.
   onMount(() => {
     appStore.dispatch(ensureProvidersCheckedAction());
@@ -304,8 +267,10 @@
 
 <div class="flex gap-4 w-full">
   {#each visibleProviders as provider (provider.id)}
+    <!-- w-66 fixes the intrinsic width, so a fit-content parent never sizes cards by their text. -->
     <div
-      class="overflow-hidden transition-all flex flex-col flex-1 min-w-66"
+      data-provider-id={provider.id}
+      class="overflow-hidden transition-all flex flex-col flex-1 w-66 min-w-66"
       in:fly={{ tier: 'slow', distance: 20 }}
       animate:flip={{ duration: 300 }}
     >
@@ -315,7 +280,12 @@
         selected={provider.id === selectedProviderId}
         npxStatus={$npxStatus$}
         onSelect={handleSelectProvider}
+        onMachines={$orchestrator$}
       />
     </div>
+  {/each}
+  <!-- Fewer than three cards (an orchestrator offers two) keep the three-card width, left-aligned. -->
+  {#each Array.from({ length: Math.max(0, 3 - visibleProviders.length) }) as _, index (index)}
+    <div class="flex-1 w-66 min-w-66" aria-hidden="true"></div>
   {/each}
 </div>

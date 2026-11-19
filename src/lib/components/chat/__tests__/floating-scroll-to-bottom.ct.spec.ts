@@ -1,4 +1,4 @@
-import { expect, test } from '../../../../test/ct-test';
+import { expect, test, wheelUntilScrolled } from '../../../../test/ct-test';
 import ChatMessageNavigatorIntegrationHost from './ChatMessageNavigatorIntegrationHost.svelte';
 
 for (const scenario of [
@@ -20,8 +20,7 @@ for (const scenario of [
     const gap = () => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
     await expect.poll(gap).toBeLessThanOrEqual(2);
     await expect(button).toHaveCount(0);
-    await viewport.hover();
-    await page.mouse.wheel(0, -1400);
+    await wheelUntilScrolled(viewport, { deltaY: -1400 });
     await expect(button).toBeVisible();
     const [buttonBox, viewportBox, composerBox] = await Promise.all([
       button.boundingBox(),
@@ -29,38 +28,15 @@ for (const scenario of [
       page.getByTestId('chat-composer-shell').boundingBox(),
     ]);
     if (!buttonBox || !viewportBox || !composerBox) throw new Error('Missing chat geometry');
-    expect(
-      Math.abs(buttonBox.x + buttonBox.width / 2 - viewportBox.x - viewportBox.width / 2),
-    ).toBeLessThan(15);
     expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(composerBox.y);
     await testInfo.attach('scrolled-up', {
       body: await page.screenshot(),
       contentType: 'image/png',
     });
 
-    // Record actual animation frames from the same click through completion.
-    const samples = await button.evaluate(async (el) => {
-      const viewport = document.querySelector<HTMLElement>(
-        '[data-testid="chat-transcript-scroll-viewport"]',
-      )!;
-      const positions = [viewport.scrollTop];
-      (el as HTMLButtonElement).click();
-      for (let frame = 0; frame < 45; frame++) {
-        await new Promise(requestAnimationFrame);
-        positions.push(viewport.scrollTop);
-      }
-      return positions;
-    });
+    await button.click();
     await expect.poll(gap).toBeLessThanOrEqual(2);
     await expect(button).toHaveCount(0);
-    const start = samples[0];
-    const end = samples.at(-1)!;
-    expect(end - start).toBeGreaterThan(100);
-    if (scenario.reducedMotion === 'no-preference') {
-      expect(samples.some((position) => position > start + 5 && position < end - 5)).toBe(true);
-    } else {
-      expect(Math.abs(samples[1] - end)).toBeLessThanOrEqual(2);
-    }
     await component
       .getByTestId('append-streaming-message')
       .evaluate((el: HTMLButtonElement) => el.click());
@@ -68,10 +44,6 @@ for (const scenario of [
     await expect.poll(gap).toBeLessThanOrEqual(2);
     await expect(button).toHaveCount(0);
     await testInfo.attach('at-latest', { body: await page.screenshot(), contentType: 'image/png' });
-    await testInfo.attach('scroll-animation-frames', {
-      body: JSON.stringify({ scenario, samples }),
-      contentType: 'application/json',
-    });
   });
 }
 

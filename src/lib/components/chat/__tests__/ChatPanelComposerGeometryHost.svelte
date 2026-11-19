@@ -1,5 +1,21 @@
+<script module lang="ts">
+  import type { QueuedMessage } from '$shared/types';
+  declare global {
+    interface Window {
+      __queueLifecycle?: {
+        setResponse: (queue: QueuedMessage[], hold?: boolean) => void;
+        release: () => void;
+        emit: (type: string, data?: Record<string, unknown>) => void;
+        reads: () => number;
+      };
+    }
+  }
+</script>
+
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
+  import { appClient } from '$lib/client';
+  import { routeDaemonEventsNotification } from '$features/events/daemon-events-bridge.client';
   import {
     createComposerDraftTransport,
     type ComposerDraftRequest,
@@ -40,6 +56,7 @@
     chatLastAttemptedMessageSet,
     chatSendFailed,
     chatSendStarted,
+    chatTurnEnded,
   } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { setChatDraft } from '$store/renderer/slices/transient-ui/transient-ui-slice';
   import { replaceAgentQueue } from '$store/renderer/slices/agent-queue/agent-queue-slice';
@@ -50,6 +67,12 @@
   } from '$store/renderer/slices/pending-submissions/pending-submissions-slice';
   import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
   import { setAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
+  import {
+    desktopEntryPatched,
+    desktopEventReceived,
+  } from '$store/renderer/slices/desktop-control/desktop-control-slice';
+  import { request as desktopRequest } from '$features/desktop/renderer/desktop-test-fixtures';
+  import { m } from '$shared/paraglide/messages.js';
 
   let {
     theme = 'light',
@@ -58,6 +81,7 @@
     height = 640,
     chief = false,
     streaming = false,
+    interruptedTurnEnd = false,
     draft = '',
     restoredDraft,
     holdDraftRestore = false,
@@ -65,6 +89,7 @@
     persistedDraft = '',
     attention = null,
     queued = false,
+    queueLifecycle = false,
     suggestions = false,
     questions = false,
     newerQuestion = false,
@@ -76,10 +101,12 @@
     settleSubmission,
     submissionStage,
     queuePhase,
+    drainedRow = false,
     followUp,
     historyNotice,
     messages,
     ownerPrincipalId,
+    desktopNotice,
   }: {
     theme?: 'light' | 'dark';
     zoom?: number;
@@ -87,6 +114,8 @@
     height?: number;
     chief?: boolean;
     streaming?: boolean;
+    /** When `streaming` turns off, end the turn with a §7.2 interrupt terminal that names no row. */
+    interruptedTurnEnd?: boolean;
     draft?: string;
     restoredDraft?: string;
     holdDraftRestore?: boolean;
@@ -94,6 +123,7 @@
     persistedDraft?: string;
     attention?: 'blocker' | 'discussion' | null;
     queued?: boolean;
+    queueLifecycle?: boolean;
     suggestions?: boolean;
     questions?: boolean;
     newerQuestion?: boolean;
@@ -105,10 +135,14 @@
     settleSubmission?: 'history' | 'queue' | 'rejected' | 'uncertain' | 'evidence';
     submissionStage?: 'started' | 'ack';
     queuePhase?: 'ready' | 'foreign' | 'restored';
+    /** With `queuePhase`, show a drained (processing) row above the queue card with no working status. */
+    drainedRow?: boolean;
     followUp?: 'blocker' | 'discussion';
     historyNotice?: 'blocker-report' | 'discussion-request' | 'turn-failure' | 'interruption';
     messages?: AgentMessage[];
     ownerPrincipalId?: string;
+    /** `guidance`: macOS setup notice left after a request expired; `request`: consent card. */
+    desktopNotice?: 'guidance' | 'request';
   } = $props();
 
   $effect(() => {
@@ -383,6 +417,13 @@
     const nextStreaming = streaming;
     if (nextStreaming === appliedStreaming) return;
     appliedStreaming = nextStreaming;
+    if (!nextStreaming)
+      store.dispatch(
+        chatTurnEnded(
+          agentId,
+          untrack(() => interruptedTurnEnd),
+        ),
+      );
     store.dispatch(
       updateSession(agentId, {
         status: nextStreaming ? AgentStatus.Active : AgentStatus.RuntimeIdle,
@@ -580,6 +621,26 @@
     if (scope) store.dispatch(pendingEvidenceObserved(scope, 'queue', queue, Date.now()));
     beginSubmissionRead(agentId, workspaceId, 'queue').complete(queue);
     beginSubmissionRead(agentId, workspaceId, 'history').complete([]);
+    const drainedScope = store.state.pendingSubmissions.byAgentId[agentId]?.scope;
+    if (drainedRow && drainedScope)
+      store.dispatch(
+        pendingEvidenceObserved(
+          drainedScope,
+          'processing',
+          [
+            {
+              id: 'drained-row',
+              turnId: 'drained-row',
+              content: 'Delivered ahead of the queued file',
+              queuedAt: timestamp,
+              position: 0,
+              author,
+              submissionIds: ['drained-row'],
+            },
+          ],
+          Date.now(),
+        ),
+      );
     if (queuePhase === 'restored')
       store.dispatch(
         updateSession(agentId, {
@@ -630,6 +691,55 @@
       ),
     );
   });
+  if (queueLifecycle) {
+    const original = appClient.agents.getQueue;
+    let response: QueuedMessage[] = [
+      {
+        id: 'attention-queue-fixture',
+        content: 'Check the narrow layout too.',
+        queuedAt: timestamp,
+        position: 0,
+      },
+    ];
+    let held = false;
+    let reads = 0;
+    let release = () => {};
+    appClient.agents.getQueue = async () => {
+      reads++;
+      const captured = structuredClone(response);
+      if (held)
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return captured;
+    };
+    window.__queueLifecycle = {
+      setResponse: (queue, hold = false) => {
+        response = queue;
+        held = hold;
+      },
+      release: () => {
+        held = false;
+        release();
+      },
+      reads: () => reads,
+      emit: (type, data = {}) =>
+        // eslint-disable-next-line intent/no-component-async-data-fetch -- Test-only protocol event injection into the production bridge.
+        routeDaemonEventsNotification('events.event', {
+          event: {
+            type,
+            workspaceId,
+            timestamp: new Date().toISOString(),
+            data: { agentId, ...data },
+          },
+        }),
+    };
+    onDestroy(() => {
+      release();
+      appClient.agents.getQueue = original;
+      delete window.__queueLifecycle;
+    });
+  }
   store.dispatch(
     initializeLayout(workspaceId, {
       root: { type: 'panel', panelId: 'chat-panel' },
@@ -653,6 +763,28 @@
     }),
   );
   store.dispatch(setRestoreStatus(workspaceId, 'restored'));
+  let appliedDesktopNotice: typeof desktopNotice;
+  $effect(() => {
+    const notice = desktopNotice;
+    if (notice === appliedDesktopNotice) return;
+    appliedDesktopNotice = notice;
+    if (notice === 'request')
+      store.dispatch(
+        desktopEventReceived({
+          id: 'composer-desktop-request',
+          type: 'desktop:permission-requested',
+          data: { ...desktopRequest, workspaceId, agentId, computerName: 'MacBook' },
+        }),
+      );
+    store.dispatch(
+      desktopEntryPatched(workspaceId, agentId, store.state.desktopControl.generation, {
+        error: notice ? m.desktop_os_setup_description() : undefined,
+        osChecklist: notice
+          ? { accessibility: false, screenRecording: false, screenCapture: 'blocked' }
+          : undefined,
+      }),
+    );
+  });
   onDestroy(() => {
     stopChatSagas.forEach((stop) => stop());
     disposeStore();

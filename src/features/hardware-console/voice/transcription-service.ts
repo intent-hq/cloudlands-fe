@@ -15,10 +15,11 @@
  *
  * While the RPC is in flight the bottom-center action HUD shows a
  * "Transcribing…" label (re-shown on an interval shorter than the HUD's
- * inactivity timeout so it stays visible for long transcriptions). Errors
- * surface as toasts: the daemon's no-API-key `-32603` becomes a hint pointing
- * at Settings (the daemon message names the provider), any other failure an
- * error toast.
+ * inactivity timeout so it stays visible for long transcriptions). A
+ * transient failure is retried up to three times with backoff, each failed
+ * attempt shown as a "retrying" toast. Final errors surface as toasts: the
+ * daemon's no-API-key `-32603` becomes a hint pointing at Settings (the
+ * daemon message names the provider), any other failure an error toast.
  *
  * The request carries lightweight dynamic context (workspace title, branch,
  * visible agent names) as `context.keyterms` + `context.prompt`, gathered
@@ -41,7 +42,7 @@ import { store as appStore } from '$store/renderer/store';
 import { createLogger } from '$lib/utils/client-logger';
 import { writeTextToClipboard } from '$lib/utils/clipboard';
 import { getItem, type Collection } from '@themislib/themis/utils/collections/collection-utils';
-import { selectCurrentWorkspaceTabId } from '$store/renderer/slices/tab-state/tab-state-selectors';
+import { getVisibleWorkspaceId } from '$features/workspace/visible-workspace';
 import { m } from '$shared/paraglide/messages.js';
 import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 import type { Workspace } from '$shared/types';
@@ -61,6 +62,7 @@ import {
 } from './prompt-dictation-target';
 import {
   beginTranscriptionSession,
+  cancelActiveTranscription,
   endTranscriptionSession,
   isTranscriptionSessionCurrent,
 } from './transcription-cancellation';
@@ -96,8 +98,41 @@ function focusDictationComposer(agentId: string): void {
   focusAgentComposer(agentId, { source: 'dictation' });
 }
 
+/**
+ * Backoff before each transcription retry; its length is the retry count.
+ * @internal Exported for tests.
+ */
+export const TRANSCRIBE_RETRY_DELAYS_MS = [500, 1_000, 2_000] as const;
+
+/**
+ * An attempt that fails after this long most likely timed out; retrying it
+ * would hold "Transcribing…" for several more timeouts.
+ * @internal Exported for tests.
+ */
+export const TRANSCRIBE_RETRY_MAX_ATTEMPT_MS = 30_000;
+
+/** OS engine failures that repeat on every attempt with the same audio. */
+const NON_RETRYABLE_OS_CODES = new Set([
+  'authorization-denied',
+  'authorization-failed',
+  'helper-missing',
+  'unsupported-platform',
+  'recognizer-unavailable',
+  'audio-unreadable',
+  'bad-arguments',
+]);
+
+/** Provider rejections of the credentials (string `error.data` from the daemon). */
+const AUTH_REJECTED_PATTERN = /\b(401|403)\b|unauthori[sz]ed|forbidden/i;
+
 /** Shared id: transcription toasts replace one another instead of stacking. */
 const TRANSCRIPTION_TOAST_ID = 'hardware-console-voice-transcription';
+
+/**
+ * Retry toasts get a per-run id so a cancelled run can only ever dismiss its
+ * own toast, never the shared-id toast of a later dictation.
+ */
+let retryToastSequence = 0;
 
 /** Lazily pull the toast lib so this service stays light. */
 let toastPromise: Promise<(typeof import('$lib/components/patterns/notify'))['notify']> | null =
@@ -195,7 +230,11 @@ export interface TranscriptionDeps {
   sendComposer?: () => boolean;
   /** Dispatch into the app store. Defaults to `appStore.dispatch`. */
   dispatch?: (action: unknown) => void;
-  /** Current workspace-tab seam. */
+  /**
+   * Visible-workspace seam. Defaults to `getVisibleWorkspaceId`: null on Home
+   * and Settings, so the transcript goes to the focused editable instead of
+   * the unmounted composer of the hidden last workspace tab.
+   */
   getCurrentWorkspaceId?: () => string | null;
   /** Copy text to the clipboard (insert-failed fallback). Defaults to `writeTextToClipboard`. */
   copyToClipboard?: (text: string) => Promise<void>;
@@ -205,6 +244,14 @@ export interface TranscriptionDeps {
 export interface TranscriptionFlowOptions {
   /** Trigger the composer's send after insertion (double-press gestures). */
   autoSend?: boolean;
+  /** Explicit draft destination for non-agent composers. Never auto-sends. */
+  target?: {
+    workspaceId: string;
+    isActive: () => boolean;
+    insertText: (text: string) => void;
+    onStarted: (cancel: () => void) => void;
+    onFinished?: () => void;
+  };
 }
 
 /**
@@ -299,6 +346,25 @@ function isNoApiKeyError(error: unknown): boolean {
   }
   const parts: unknown[] = [(error as { message?: unknown })?.message, data];
   return parts.some((part) => typeof part === 'string' && /no API key/i.test(part));
+}
+
+/**
+ * Configuration failures (missing or rejected key, OS engine denied or
+ * unavailable, unreadable audio) and rejected params fail the same way on
+ * every attempt, so only other failures are retried.
+ */
+function isRetryableTranscriptionError(error: unknown): boolean {
+  if (error instanceof OsTranscriptionError) return !NON_RETRYABLE_OS_CODES.has(error.code);
+  if (isNoApiKeyError(error)) return false;
+  const data = (error as { data?: unknown })?.data;
+  if (
+    typeof data === 'object' &&
+    data !== null &&
+    (data as { code?: unknown }).code === 'invalid-params'
+  ) {
+    return false;
+  }
+  return !AUTH_REJECTED_PATTERN.test(errorDetail(error) ?? '');
 }
 
 function errorDetail(error: unknown): string | undefined {
@@ -455,18 +521,19 @@ export async function handleFinishedRecording(
 ): Promise<void> {
   const dispatch = deps.dispatch ?? ((action: unknown) => appStore.dispatch(action as never));
   const transcribe = deps.transcribe ?? transcribeWithSelectedEngine;
-  const promptTarget = consumePromptDictationTarget();
-  // Consumed unconditionally (one-shot) even when a higher-precedence route
-  // wins, so this session's capture can never leak into a later session.
-  const composerAgentId = consumeComposerDictationTarget();
+  const explicitTarget = options.target;
+  if (explicitTarget && !explicitTarget.isActive()) return;
+  const promptTarget = explicitTarget ? null : consumePromptDictationTarget();
+  // Explicit destinations own their session; ordinary focus routing consumes
+  // its one-shot agent capture even when a higher-precedence prompt wins.
+  const composerAgentId = explicitTarget ? null : consumeComposerDictationTarget();
   // Captured synchronously at recording-finish time, before any await —
   // the modal is what holds focus right now, whatever happens later.
   const dialogFocused = isFocusInsideDialog();
 
   const state = appStore.state as unknown as VoiceContextState;
-  const routeWorkspaceId = (
-    deps.getCurrentWorkspaceId ?? (() => selectCurrentWorkspaceTabId.select(appStore.state))
-  )();
+  const routeWorkspaceId =
+    explicitTarget?.workspaceId ?? (deps.getCurrentWorkspaceId ?? getVisibleWorkspaceId)();
   // A focused modal keeps the insertion: null target → focused-editable
   // caret path, never `focusAgentComposer` stealing focus from the modal.
   const targetAgentId = dialogFocused
@@ -497,16 +564,74 @@ export async function handleFinishedRecording(
     clearInterval(hudRefresh);
     dispatch(voiceTranscriptionFinished());
     dispatch(actionHudHidden());
+    explicitTarget?.onFinished?.();
   };
   // Register the run as the cancellable in-flight session: the mic
   // buttons' cancel affordance runs `settle` immediately (spinner clears,
   // a new recording can start) and abandons the session, so the checks
   // below discard the late-arriving result instead of applying it.
-  const sessionToken = beginTranscriptionSession(settle);
+  const retryToastId = `${TRANSCRIPTION_TOAST_ID}:retry:${++retryToastSequence}`;
+  let retryToastNotify: Awaited<ReturnType<typeof getToast>> | null = null;
+  const clearRetryToast = () => {
+    retryToastNotify?.dismiss(retryToastId);
+    retryToastNotify = null;
+  };
+  let wakeBackoff: (() => void) | null = null;
+  const sessionToken = beginTranscriptionSession(() => {
+    settle();
+    clearRetryToast();
+    wakeBackoff?.();
+  });
+  explicitTarget?.onStarted(() => {
+    if (isTranscriptionSessionCurrent(sessionToken)) cancelActiveTranscription();
+  });
+
+  const isAbandoned = () =>
+    !isTranscriptionSessionCurrent(sessionToken) ||
+    (explicitTarget !== undefined && !explicitTarget.isActive());
+  const transcribeWithRetries = async (): Promise<{ text: string }> => {
+    for (let attempt = 0; ; attempt += 1) {
+      const attemptStartedAt = Date.now();
+      try {
+        return await transcribe(recording.blob, recording.mimeType, context, workspaceId);
+      } catch (error) {
+        const retryDelay = TRANSCRIBE_RETRY_DELAYS_MS[attempt];
+        if (
+          retryDelay === undefined ||
+          isAbandoned() ||
+          !isRetryableTranscriptionError(error) ||
+          Date.now() - attemptStartedAt > TRANSCRIBE_RETRY_MAX_ATTEMPT_MS
+        ) {
+          throw error;
+        }
+        logger.warn('voice.transcribe failed; retrying', { error, retry: attempt + 1 });
+        const notify = await getToast();
+        if (isAbandoned()) throw error;
+        notify.warning(
+          m.hardwareConsole_voice_transcribeRetrying_warning({
+            attempt: attempt + 1,
+            max: TRANSCRIBE_RETRY_DELAYS_MS.length,
+          }),
+          { id: retryToastId, description: errorDetail(error) },
+        );
+        retryToastNotify = notify;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, retryDelay);
+          wakeBackoff = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        wakeBackoff = null;
+        if (isAbandoned()) throw error;
+      }
+    }
+  };
 
   try {
-    const result = await transcribe(recording.blob, recording.mimeType, context, workspaceId);
-    if (!isTranscriptionSessionCurrent(sessionToken)) {
+    const result = await transcribeWithRetries();
+    clearRetryToast();
+    if (isAbandoned()) {
       logger.info('Transcription session was cancelled; discarding the late result');
       return;
     }
@@ -514,9 +639,13 @@ export async function handleFinishedRecording(
     const text = result.text;
     if (typeof text !== 'string' || text.trim().length === 0) {
       logger.info('voice.transcribe returned an empty transcript; nothing to insert');
-      if (options.autoSend && !promptTarget && !dialogFocused) {
+      if (options.autoSend && !explicitTarget && !promptTarget && !dialogFocused) {
         await triggerComposerSend(targetAgentId, deps);
       }
+      return;
+    }
+    if (explicitTarget) {
+      if (explicitTarget.isActive()) explicitTarget.insertText(text);
       return;
     }
     const inserted = promptTarget
@@ -558,7 +687,8 @@ export async function handleFinishedRecording(
       send();
     }
   } catch (error) {
-    if (!isTranscriptionSessionCurrent(sessionToken)) {
+    clearRetryToast();
+    if (isAbandoned()) {
       logger.info('Transcription session was cancelled; discarding the late failure', { error });
       return;
     }
@@ -620,9 +750,7 @@ export async function runTranscriptionFlow(
   if (recording === null) {
     if (!options.autoSend || isFocusInsideDialog()) return;
     const state = appStore.state as unknown as VoiceContextState;
-    const workspaceId = (
-      deps.getCurrentWorkspaceId ?? (() => selectCurrentWorkspaceTabId.select(appStore.state))
-    )();
+    const workspaceId = (deps.getCurrentWorkspaceId ?? getVisibleWorkspaceId)();
     await triggerComposerSend(resolveTargetAgentId(state, workspaceId), deps);
     return;
   }

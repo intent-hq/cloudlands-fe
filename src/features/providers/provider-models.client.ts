@@ -1,11 +1,12 @@
 /**
  * Provider Models Client
  *
- * Single renderer-side client for every provider's `<provider>:get-models`
- * IPC channel. The main-process handlers (and the daemon-build mock-router
- * bridge in `model-catalog-bridge-seeder.ts`) are uniform thin calls to the
- * daemon's per-provider catalog (`models.list { providerId, forceRefresh }`,
- * PROTOCOL §6.7), so one client covers all supported providers.
+ * Single renderer-side client for the shared `providers:get-models` IPC
+ * channel. The main-process handler (and the daemon-build mock-router bridge
+ * in `model-catalog-bridge-seeder.ts`) is a thin call to the daemon's
+ * per-provider catalog (`models.list { providerId, forceRefresh }`, PROTOCOL
+ * §6.7) that takes the provider id, so a new provider needs no wiring here
+ * (intent-hq/intent#9253).
  *
  * `forceRefresh: true` makes the daemon skip its cache read and await a fresh
  * probe — the returned promise resolves only when the probe completes, so
@@ -25,56 +26,27 @@ import { isElectronPlatform } from '$lib/utils/platform-capabilities';
 import { selectProviderDisplayName } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
 import { store as appStore } from '$store/renderer/store';
 import { m } from '$shared/paraglide/messages.js';
+import { PROVIDERS_CHANNELS } from '$shared/ipc/channels';
 import { isProviderProfileRef, providerRefBaseId } from '$shared/provider-profiles';
+import type {
+  GetModelsEnvelope,
+  GetModelsParams,
+  ProviderModelInfo,
+} from '$shared/models/wire-model-info';
 
 const logger = createLogger('ProviderModelsClient');
 
 /** Model row shape shared by every provider's get-models envelope. */
-export interface ProviderModelEntry {
-  value: string;
-  label: string;
-  description?: string;
-  modelGroupPriority?: number;
-  costTier?: number;
-  badges?: Array<{ color: string; label: string; variant?: string }>;
-  effortLevels?: string[];
-  isDefault?: boolean;
-  isLegacyModel?: boolean;
-  priority?: number;
-}
-
-export interface ProviderModelsResult {
-  models: ProviderModelEntry[];
-  /** Daemon-provided reason for fallback/stale/empty data (PROTOCOL §6.7). */
-  warning?: string;
-  /** Present and `true` when the daemon served last-good data after a failed probe. */
-  stale?: boolean;
-}
-
-interface GetModelsEnvelope {
-  success: boolean;
-  data?: ProviderModelEntry[];
-  warning?: string;
-  stale?: boolean;
-  error?: string;
-}
+export type ProviderModelEntry = ProviderModelInfo;
 
 /**
- * The uniform `<provider>:get-models` channels. Recorded in
- * `DYNAMIC_INVOKE_CALL_SITES` (ipc-channel-reconciliation.test.ts) because the
- * concrete channel is selected at runtime.
+ * The reply's optional labels (`warning`, `stale`, `warningKind`, …) exactly
+ * as the shared `toGetModelsEnvelope` builder set them, plus the model rows —
+ * derived from `GetModelsEnvelope` so a new label reaches callers without a
+ * client-side copy.
  */
-const PROVIDER_MODEL_CHANNELS: Record<string, string> = {
-  antigravity: 'antigravity:get-models',
-  auggie: 'auggie:get-models',
-  'claude-code': 'claude-code:get-models',
-  codex: 'codex:get-models',
-  cortex: 'cortex:get-models',
-  droid: 'droid:get-models',
-  grok: 'grok:get-models',
-  opencode: 'opencode:get-models',
-  pi: 'pi:get-models',
-  unsloth: 'unsloth:get-models',
+export type ProviderModelsResult = Omit<GetModelsEnvelope, 'success' | 'data' | 'error'> & {
+  models: ProviderModelEntry[];
 };
 
 function toErrorMessage(error: unknown): string {
@@ -84,25 +56,20 @@ function toErrorMessage(error: unknown): string {
 }
 
 function toProviderError(providerId: string, message: string): Error {
-  // Only prefix with the display name for known providers — the catalog
-  // lookup falls back to the default provider for unknown IDs, which would
-  // mislabel the error with a different provider's name.
-  const providerName =
-    providerRefBaseId(providerId) in PROVIDER_MODEL_CHANNELS
-      ? selectProviderDisplayName.select(appStore.state, providerId) || providerId
-      : providerId;
+  // An id the catalog does not know reads as itself.
+  const providerName = selectProviderDisplayName.select(appStore.state, providerId) || providerId;
   return new Error(
     message.startsWith(`${providerName}:`) ? message : `${providerName}: ${message}`,
   );
 }
 
 /**
- * Invoke a provider model IPC channel, preferring the real Electron bridge
+ * Invoke the model IPC channel, preferring the real Electron bridge
  * (`window.electronAPI`) so the request reaches the live main-process handler.
  * Falls back to the mock-routed invoke when no real bridge is present
  * (daemon/web builds, unit tests) — there the channel is served by
  * `model-catalog-bridge-seeder.ts`. The dev browser mock also installs a
- * `window.electronAPI` (answering `*:get-models` with an empty catalog), so
+ * `window.electronAPI` (answering `providers:get-models` with an empty catalog), so
  * the platform detector — not bridge presence — decides the transport.
  */
 async function invokeModelChannel<T>(channel: string, data?: unknown): Promise<T> {
@@ -125,16 +92,11 @@ export async function getProviderModels(
     return { models: [] };
   }
 
-  // A named profile (§5.54) is served by its base provider's channel with the
-  // reference passed through, so models.list answers for that profile.
-  const channel = PROVIDER_MODEL_CHANNELS[providerRefBaseId(providerId)];
-  const providerRef = isProviderProfileRef(providerId) ? providerId : undefined;
-  if (!channel) {
-    throw toProviderError(
-      providerId,
-      m.providers_modelsClient_unsupportedProvider_error({ id: providerId }),
-    );
-  }
+  // A named profile (§5.54) is listed under its own reference.
+  const params: GetModelsParams = { providerId: providerRefBaseId(providerId) };
+  if (isProviderProfileRef(providerId)) params.providerRef = providerId;
+  if (options.forceRefresh === true) params.forceRefresh = true;
+  if (options.workspaceId) params.workspaceId = options.workspaceId;
 
   try {
     logger.debug('Getting models for provider', {
@@ -142,14 +104,8 @@ export async function getProviderModels(
       forceRefresh: options.forceRefresh === true,
     });
     const result = await invokeModelChannel<GetModelsEnvelope>(
-      channel,
-      options.forceRefresh === true || options.workspaceId || providerRef
-        ? {
-            ...(options.forceRefresh === true ? { forceRefresh: true } : {}),
-            ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
-            ...(providerRef ? { providerRef } : {}),
-          }
-        : undefined,
+      PROVIDERS_CHANNELS.GET_MODELS,
+      params,
     );
 
     if (!result?.success) {
@@ -167,11 +123,8 @@ export async function getProviderModels(
       });
     }
 
-    const models = Array.isArray(result.data) ? result.data : [];
-    const outcome: ProviderModelsResult = { models };
-    if (result.warning) outcome.warning = result.warning;
-    if (result.stale === true) outcome.stale = true;
-    return outcome;
+    const { success: _success, data, error: _error, ...labels } = result;
+    return { ...labels, models: Array.isArray(data) ? data : [] };
   } catch (error) {
     logger.warn('Failed to get provider models', { providerId, error });
     throw toProviderError(providerId, toErrorMessage(error));

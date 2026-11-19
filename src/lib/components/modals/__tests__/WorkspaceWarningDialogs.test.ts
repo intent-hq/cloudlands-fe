@@ -18,10 +18,10 @@ const { dispatch, selectorState } = vi.hoisted(() => ({
     runningAgentsForArchive: [] as string[],
     activeHookNamesForArchive: [] as string[],
     openPrsForArchive: [] as unknown[],
-    localChangesForArchive: null,
     guestsForArchive: null,
     showBulkArchiveConfirm: false,
     showBulkDeleteConfirm: false,
+    showBulkRetireConfirm: false,
     pendingBulkWorkspaceIds: [] as string[],
     pendingBulkWorkspaces: [] as unknown[],
     pendingBulkGroupLabel: null as string | null,
@@ -30,6 +30,8 @@ const { dispatch, selectorState } = vi.hoisted(() => ({
     bulkOpenPrCount: 0,
     bulkGuestCount: 0,
     bulkPreflightReady: false,
+    showRetireConfirm: false,
+    pendingRetireWorkspaceTitle: '',
   },
 }));
 
@@ -55,10 +57,10 @@ vi.mock('$store/renderer/slices/workspace-operations/workspace-operations-select
     selectRunningAgentsForArchive: selector('runningAgentsForArchive'),
     selectActiveHookNamesForArchive: selector('activeHookNamesForArchive'),
     selectOpenPrsForArchive: selector('openPrsForArchive'),
-    selectLocalChangesForArchive: selector('localChangesForArchive'),
     selectGuestsForArchive: selector('guestsForArchive'),
     selectShowBulkArchiveConfirm: selector('showBulkArchiveConfirm'),
     selectShowBulkDeleteConfirm: selector('showBulkDeleteConfirm'),
+    selectShowBulkRetireConfirm: selector('showBulkRetireConfirm'),
     selectPendingBulkWorkspaceIds: selector('pendingBulkWorkspaceIds'),
     selectPendingBulkWorkspaces: selector('pendingBulkWorkspaces'),
     selectPendingBulkGroupLabel: selector('pendingBulkGroupLabel'),
@@ -67,6 +69,8 @@ vi.mock('$store/renderer/slices/workspace-operations/workspace-operations-select
     selectBulkOpenPrCount: selector('bulkOpenPrCount'),
     selectBulkGuestCount: selector('bulkGuestCount'),
     selectBulkPreflightReady: selector('bulkPreflightReady'),
+    selectShowRetireConfirm: selector('showRetireConfirm'),
+    selectPendingRetireWorkspaceTitle: selector('pendingRetireWorkspaceTitle'),
   };
 });
 

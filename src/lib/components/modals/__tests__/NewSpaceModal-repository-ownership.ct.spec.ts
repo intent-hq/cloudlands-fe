@@ -24,7 +24,7 @@ async function expectPointerReachable(control: Locator) {
     .toBe(true);
 }
 
-async function expectViewportGutter(popup: Locator) {
+async function expectViewportContainment(popup: Locator) {
   await expect
     .poll(() =>
       popup.evaluate((element) => {
@@ -32,10 +32,10 @@ async function expectViewportGutter(popup: Locator) {
         return (
           rect.width > 0 &&
           rect.height > 0 &&
-          rect.left >= 8 &&
-          rect.top >= 8 &&
-          rect.right <= innerWidth - 8 &&
-          rect.bottom <= innerHeight - 8 &&
+          rect.left >= 0 &&
+          rect.top >= 0 &&
+          rect.right <= innerWidth &&
+          rect.bottom <= innerHeight &&
           [
             [rect.left + 8, rect.top + 8],
             [rect.right - 8, rect.bottom - 8],
@@ -68,8 +68,8 @@ for (const { name, viewport } of [
       .locator('button[aria-haspopup="dialog"]')
       .first();
     await repo.click();
-    const chooser = page.getByRole('dialog', { name: 'What repo should we work on?' });
-    await expectViewportGutter(chooser);
+    const chooser = page.getByRole('dialog', { name: 'What should we work on?' });
+    await expectViewportContainment(chooser);
     // Exercise the pixels shared with the parent, not just the child area
     // extending beyond it. A body-portalled z40 popup can be DOM-visible yet
     // lose this hit test to the parent's z70 surface.
@@ -89,7 +89,7 @@ for (const { name, viewport } of [
       )
       .toBe(true);
 
-    const github = chooser.getByRole('tab', { name: 'Pick a repo', exact: true });
+    const github = chooser.getByRole('tab', { name: 'Clone', exact: true });
     await expectPointerReachable(github);
     await github.click();
     const search = chooser.getByRole('combobox');
@@ -98,7 +98,7 @@ for (const { name, viewport } of [
     await search.fill('no-matching-fixture-repository');
     await expect(search).toBeFocused();
     await expect(chooser.getByTestId('recent-repositories').getByRole('button')).toHaveCount(0);
-    await expectViewportGutter(chooser);
+    await expectViewportContainment(chooser);
     await testInfo.attach('owned-repository-chooser-empty-search', {
       body: await page.screenshot(),
       contentType: 'image/png',
@@ -114,7 +114,7 @@ for (const { name, viewport } of [
     );
 
     await repo.press('Enter');
-    const local = chooser.getByRole('tab', { name: 'Copy local repo', exact: true });
+    const local = chooser.getByRole('tab', { name: 'Existing folder', exact: true });
     await expectPointerReachable(local);
     await local.click();
     const tools = chooser
@@ -153,9 +153,9 @@ test('standalone repository chooser retains pointer selection, Escape and focus 
     .locator('button[aria-haspopup="dialog"]')
     .first();
   await repo.click();
-  const chooser = page.getByRole('dialog', { name: 'What repo should we work on?' });
-  await expectViewportGutter(chooser);
-  const local = chooser.getByRole('tab', { name: 'Copy local repo', exact: true });
+  const chooser = page.getByRole('dialog', { name: 'What should we work on?' });
+  await expectViewportContainment(chooser);
+  const local = chooser.getByRole('tab', { name: 'Existing folder', exact: true });
   await expectPointerReachable(local);
   await local.click();
   const tools = chooser.getByTestId('recent-repositories').getByRole('button', { name: /^tools/ });

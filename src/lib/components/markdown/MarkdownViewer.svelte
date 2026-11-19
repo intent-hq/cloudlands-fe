@@ -1,11 +1,16 @@
 <script lang="ts">
   import './markdown-math.css';
+  import { folderSidebarTarget, readMentionChip } from '$lib/services/mentions/chip';
+  import { locateItemInSidebarRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
   import { canLoadMediaUrl, filterFileMedia } from '$lib/utils/media-provenance';
   import { classifyMarkdownContent } from '$lib/utils/markdown-content-complexity';
   import { getAllContexts, onDestroy } from 'svelte';
   import { logger } from '$lib/utils/client-logger';
   import { processMarkdownToHTML } from '$lib/utils/markdown-processor';
   import { handleLink } from '$features/navigation/link-handler';
+  import { noteUrl } from '$shared/constants/intent-links';
+  import { relabelNoteChipsInHtml } from '$lib/utils/note-mention-label';
+  import { storeNoteTitleLookup } from '$lib/utils/store-note-title-lookup';
   import { getWorkspaceRouteContext } from '$lib/utils/workspace-route-context';
   import MarkdownMediaPreview from './MarkdownMediaPreview.svelte';
   import ImageActionsMenu from '$lib/components/ui/ImageActionsMenu.svelte';
@@ -47,7 +52,7 @@
       options?: { line?: number; openInAdjacentPanel?: boolean; sourcePanelId?: string },
     ) => void;
     taskBlockRenderMode?: 'placeholder' | 'content';
-    /** Chat transcript only: render inline workspace-file images as fixed square thumbnails. */
+    /** Chat transcript only: cap images at half the viewport and thumbnail unsized workspace files. */
     chatImageThumbnails?: boolean;
     /** Open all http(s) links directly in the external browser (e.g. release notes). */
     forceExternalLinks?: boolean;
@@ -102,8 +107,13 @@
   const renderedContent = $derived(
     filterFileMedia(processedContent, allowFileMedia && canOpenFile?.() !== false),
   );
+  // Note chips show the note's current title at render time; an unchanged
+  // label keeps the same string, so {@html} does not re-render.
+  const labeledContent = $derived(
+    relabelNoteChipsInHtml(renderedContent, workspaceId, storeNoteTitleLookup),
+  );
   // Keep a stable root while media fallbacks replace child nodes.
-  const contentHtml = $derived(`<div class="markdown-content">${renderedContent}</div>`);
+  const contentHtml = $derived(`<div class="markdown-content">${labeledContent}</div>`);
   // Ignore obsolete worker results, including after streaming ends or unmount.
   let renderVersion = 0;
   const STREAMING_THROTTLE_MS = 150;
@@ -289,19 +299,17 @@
     }
 
     // Handle mention chip clicks (file mentions in chat)
-    const mentionEl = target.closest('[data-mention]');
-    if (mentionEl) {
-      const type = mentionEl.getAttribute('data-type');
-      const id = mentionEl.getAttribute('data-id') || '';
-      const meta = JSON.parse(mentionEl.getAttribute('data-meta') || '{}');
+    const chip = readMentionChip(target.closest('[data-mention]'));
+    if (chip) {
+      const { type, meta } = chip;
 
-      if (type === 'file') {
+      if (type === 'file' && chip.filePath) {
         if (canOpenFile?.() === false) return;
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
 
-        const filePath = meta.fullPath || meta.path || meta.filename || id;
+        const filePath = chip.filePath;
         logger.debug('[MarkdownViewer] File mention clicked', { filePath, meta });
 
         // Get source panel ID for same-panel navigation
@@ -310,30 +318,48 @@
 
         // Use onFileClick callback if provided, otherwise use direct navigation
         if (onFileClick) {
-          onFileClick(filePath, { line: meta.line, openInAdjacentPanel, sourcePanelId });
+          onFileClick(filePath, { line: chip.line, openInAdjacentPanel, sourcePanelId });
         } else {
           const wsId = workspaceId;
           if (wsId) {
             appStore.dispatch(
               openWorkspaceFile(wsId, filePath, {
-                line: meta.line,
+                line: chip.line,
                 openInAdjacentPanel,
                 sourcePanelId,
               }),
             );
           }
         }
-      } else if (type === 'note') {
+      } else if (chip.folderPath !== undefined) {
+        if (canOpenFile?.() === false || !workspaceId) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        appStore.dispatch(
+          locateItemInSidebarRequested(workspaceId, folderSidebarTarget(chip.folderPath)),
+        );
+      } else if (type === 'note' && chip.note) {
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
 
-        const noteId = meta.noteId || id;
+        const noteId = chip.note.id;
         logger.debug('[MarkdownViewer] Note mention clicked', { noteId, meta });
 
         // Get source panel ID for same-panel navigation
         const sourcePanelId = getSourcePanelId(event);
         const openInAdjacentPanel = isCmdClickModifier({ event });
+
+        // Cross-workspace note chips carry their workspace in meta.
+        if (chip.note.workspaceId && chip.note.workspaceId !== workspaceId) {
+          handleLink(noteUrl(noteId, chip.note.workspaceId), {
+            workspaceId: workspaceId ? WorkspaceId(workspaceId) : undefined,
+            sourcePanelId,
+            event,
+          });
+          return;
+        }
 
         const wsIdNote = workspaceId;
         if (wsIdNote) {
@@ -890,13 +916,22 @@
     cursor: zoom-in;
   }
 
+  .markdown-viewer.chat-image-thumbnails :global(img) {
+    max-height: 50vh;
+    object-fit: contain;
+  }
+
+  .markdown-viewer.chat-image-thumbnails :global(.markdown-image-frame) {
+    max-width: min(100%, calc(50vh * var(--image-aspect-ratio)));
+  }
+
   /* Chat transcript: inline workspace file images render as fixed square
      bordered thumbnails (cropped), matching ChatImageBlock. Images sized from
      the text block's media sidecar keep their own frame instead. */
   .markdown-viewer.chat-image-thumbnails
     :global(img[src^='workspace-file://']:not([data-image-sized])) {
-    width: 10rem;
-    height: 10rem;
+    width: min(10rem, 50vh);
+    height: min(10rem, 50vh);
     object-fit: cover;
     border: 1px solid hsl(var(--border));
     border-radius: 0.5rem;

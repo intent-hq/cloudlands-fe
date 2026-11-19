@@ -4,6 +4,7 @@
    the production bundle (intent-hq/monorepo#1909). Keep these imports first. */
 @import '$lib/styles/tokens.css';
 @import '$lib/styles/overlay-surface.css';
+@import '$lib/styles/inverse-surface.css';
 @import '$lib/styles/tiptap-editor.css';
 @import '$lib/styles/chat-messages.css';
 @import '$lib/styles/comments.css';
@@ -863,4 +864,64 @@ body.panel-resizing webview {
   align-self: flex-start;
   align-items: center;
   justify-content: center;
+}
+
+/* Machine rail. Every machine has its own renderer (a view) in the
+   window; the rail takes a strip at the left edge of each while the window
+   holds more than one machine. `--machine-rail-inset` keeps the per-machine
+   reconnect overlay off that strip so another machine stays one click away.
+   The frame page under the views paints the shell background for all of them
+   (see routes/frame), so the accent tint cross-fades on a switch. */
+:root[data-machine-rail-shown] {
+  --machine-rail-inset: 3.5rem;
+}
+
+:root[data-machine-rail] .panel-layout-container {
+  background-color: transparent;
+  /* The frame's backdrop paints the accent tint for every machine. */
+  background-image: none !important;
+}
+
+.frame-backdrop {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.frame-backdrop > span {
+  position: absolute;
+  inset: 0;
+  transition: background-color var(--spring-slow) var(--spring-slow-ease);
+}
+
+.frame-backdrop[data-reduced-motion] > span {
+  transition: none;
+}
+
+/* A machine's renderer resolves its backdrop colours from this probe (see the
+   machine rail saga) and hands them to the frame page. */
+.machine-rail-backdrop-probe {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  visibility: hidden;
+  background-color: hsl(var(--background) / 0.35);
+}
+
+:where(.dark) .machine-rail-backdrop-probe {
+  background-color: transparent;
+}
+
+.machine-rail-backdrop-probe[data-shell-opaque] {
+  background-color: hsl(var(--background));
+}
+
+/* Native drag regions ignore opacity and pointer-events, even beneath another
+   machine's view. Only the selected renderer may contribute them. */
+:root[data-machine-hidden],
+:root[data-machine-hidden] *,
+:root[data-machine-hidden] *::before,
+:root[data-machine-hidden] *::after {
+  -webkit-app-region: initial !important;
 }

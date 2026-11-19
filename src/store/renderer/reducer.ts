@@ -1,5 +1,12 @@
+import { dockConversationReducer } from './slices/dock-conversation/dock-conversation-slice';
+import { desktopControlReducer } from './slices/desktop-control/desktop-control-slice';
 import { homeWorkspacesReducer } from '$features/home/home-workspaces-slice';
 import { homeIntegrationsReducer } from '$features/home/home-integrations-slice';
+import { workspaceHomeReducer } from '$features/workspace-home/workspace-home-slice';
+import { remoteMachinesReducer } from '$features/remote-machines/remote-machines-slice';
+import { nodesReducer } from '$features/nodes/nodes-slice';
+import { cloudMachinesReducer } from '$features/cloud-machines/cloud-machines-slice';
+import { machineSetupReducer } from '$features/machine-setup/machine-setup-slice';
 import { pendingSubmissionsReducer } from './slices/pending-submissions/pending-submissions-slice';
 import { repositoryContextReducer } from './slices/repository-context/repository-context-slice';
 import { repositoryCheckoutReducer } from './slices/repository-checkout/repository-checkout-slice';
@@ -8,7 +15,6 @@ import { hostMembershipReducer } from './slices/host-membership/host-membership-
 import { hostExecutionReducer } from './slices/host-execution/host-execution-slice';
 import { providerSettingsReducer } from './slices/provider-settings/provider-settings-slice';
 import { settingsEventsReducer } from './slices/settings-events/settings-events-slice';
-import { antigravitySetupReducer } from './slices/antigravity-setup/antigravity-setup-slice';
 import { providerCatalogReducer } from './slices/provider-catalog/provider-catalog-slice';
 import { providerModelsReducer } from './slices/provider-models/provider-models-slice';
 import { agentModelReducer } from './slices/agent-model/agent-model-slice';
@@ -25,9 +31,12 @@ import { multiPanelContextReducer } from './slices/multi-panel-context/multi-pan
 import { permissionReducer } from './slices/permission/permission-slice';
 import { pipReducer } from './slices/pip/pip-slice';
 import { powerReducer } from './slices/power/power-slice';
+import { machineRailReducer } from './slices/machine-rail/machine-rail-slice';
+import { recentAgentsReducer } from './slices/recent-agents/recent-agents-slice';
 import { featureCodesReducer } from './slices/feature-codes/feature-codes-slice';
 import { globalModalsReducer } from './slices/global-modals/global-modals-slice';
 import { knownReposReducer } from './slices/known-repos/known-repos-slice';
+import { pluginsSettingsReducer } from './slices/plugins-settings/plugins-settings-slice';
 import { deepLinksReducer } from './slices/deep-links/deep-links-slice';
 import { modelReducer } from './slices/model/model-slice';
 import { specialistsReducer } from './slices/specialists/specialists-slice';
@@ -37,8 +46,10 @@ import { workspaceOperationsReducer } from './slices/workspace-operations/worksp
 import { workspaceAgentsReducer } from './slices/workspace-agents/workspace-agents-slice';
 import { agentMutationUiReducer } from './slices/agent-mutation-ui/agent-mutation-ui-slice';
 import { chatPanelUiReducer } from './slices/chat-panel-ui/chat-panel-ui-slice';
+import { inlineVisualsReducer } from './slices/inline-visuals/inline-visuals-slice';
 import { chatDraftsReducer } from './slices/chat-drafts/chat-drafts-slice';
 import { questionUiReducer } from './slices/question-ui/question-ui-slice';
+import { secretRequestsReducer } from './slices/secret-requests/secret-requests-slice';
 import { workspaceNavigationReducer } from './slices/workspace-navigation/workspace-navigation-slice';
 import { workspaceNotesReducer } from './slices/workspace-notes/workspace-notes-slice';
 import { workspaceTasksReducer } from './slices/workspace-tasks/workspace-tasks-slice';
@@ -52,6 +63,7 @@ import { githubAuthReducer } from './slices/github-auth/github-auth-slice';
 import { gitlabAuthReducer } from './slices/gitlab-auth/gitlab-auth-slice';
 import { githubReposReducer } from './slices/github-repos/github-repos-slice';
 import { githubRepoSearchReducer } from './slices/github-repo-search/github-repo-search-slice';
+import { importableSessionsReducer } from './slices/importable-sessions/importable-sessions-slice';
 import { githubUserSearchReducer } from './slices/github-user-search/github-user-search-slice';
 import { directoryPickerReducer } from './slices/directory-picker/directory-picker-slice';
 import { linearAuthReducer } from './slices/linear-auth/linear-auth-slice';
@@ -117,22 +129,25 @@ import { connectionsReducer } from './slices/connections/connections-slice';
 import { guestSessionsReducer } from './slices/guest-sessions/guest-sessions-slice';
 import { principalReducer } from './slices/principal/principal-slice';
 import { presenceFollowReducer } from './slices/presence-follow/presence-follow-slice';
+import { workspaceDiscussionReducer } from './slices/workspace-discussion/workspace-discussion-slice';
 import { presenceReducer } from './slices/presence/presence-slice';
 import { hostRequirementsReducer } from './slices/host-requirements/host-requirements-slice';
 import { hudReducer } from './slices/hud/hud-slice';
 import { setupPromptReducer } from './slices/setup-prompt/setup-prompt-slice';
 import { workspaceTransferReducer } from './slices/workspace-transfer/workspace-transfer-slice';
+import { workspaceBulkTransferReducer } from './slices/workspace-bulk-transfer/workspace-bulk-transfer-slice';
 import { workspaceImportReducer } from './slices/workspace-import/workspace-import-slice';
 import { workspaceShareReducer } from './slices/workspace-share/workspace-share-slice';
 
 export const reducers = {
+  desktopControl: desktopControlReducer,
   homeIntegrations: homeIntegrationsReducer,
   homeWorkspaces: homeWorkspacesReducer,
+  workspaceHome: workspaceHomeReducer,
   repositoryContext: repositoryContextReducer,
   repositoryCheckout: repositoryCheckoutReducer,
   providerSettings: providerSettingsReducer,
   settingsEvents: settingsEventsReducer,
-  antigravitySetup: antigravitySetupReducer,
   providerCatalog: providerCatalogReducer,
   providerModels: providerModelsReducer,
   backgroundAgentSettings: backgroundAgentSettingsReducer,
@@ -147,11 +162,15 @@ export const reducers = {
   featureCodes: featureCodesReducer,
   globalModals: globalModalsReducer,
   knownRepos: knownReposReducer,
+  pluginsSettings: pluginsSettingsReducer,
   deepLinks: deepLinksReducer,
   model: modelReducer,
   agentModel: agentModelReducer,
   pip: pipReducer,
+  dockConversation: dockConversationReducer,
   power: powerReducer,
+  machineRail: machineRailReducer,
+  recentAgents: recentAgentsReducer,
   specialists: specialistsReducer,
   systemStatus: systemStatusReducer,
   transientUi: transientUiReducer,
@@ -160,7 +179,9 @@ export const reducers = {
   agentMutationUi: agentMutationUiReducer,
   chatPanelUi: chatPanelUiReducer,
   chatDrafts: chatDraftsReducer,
+  inlineVisuals: inlineVisualsReducer,
   questionUi: questionUiReducer,
+  secretRequests: secretRequestsReducer,
   workspaceNavigation: workspaceNavigationReducer,
   workspaceNotes: workspaceNotesReducer,
   workspaceTasks: workspaceTasksReducer,
@@ -176,6 +197,7 @@ export const reducers = {
   gitlabAuth: gitlabAuthReducer,
   githubRepos: githubReposReducer,
   githubRepoSearch: githubRepoSearchReducer,
+  importableSessions: importableSessionsReducer,
   githubUserSearch: githubUserSearchReducer,
   directoryPicker: directoryPickerReducer,
   linearAuth: linearAuthReducer,
@@ -241,6 +263,7 @@ export const reducers = {
   connections: connectionsReducer,
   guestSessions: guestSessionsReducer,
   presence: presenceReducer,
+  workspaceDiscussion: workspaceDiscussionReducer,
   presenceFollow: presenceFollowReducer,
   principal: principalReducer,
   hostExecution: hostExecutionReducer,
@@ -248,8 +271,13 @@ export const reducers = {
   hud: hudReducer,
   setupPrompt: setupPromptReducer,
   workspaceTransfer: workspaceTransferReducer,
+  workspaceBulkTransfer: workspaceBulkTransferReducer,
   workspaceImport: workspaceImportReducer,
   workspaceShare: workspaceShareReducer,
   invitationAccountSearch: invitationAccountSearchReducer,
   hostMembership: hostMembershipReducer,
+  remoteMachines: remoteMachinesReducer,
+  nodes: nodesReducer,
+  cloudMachines: cloudMachinesReducer,
+  machineSetup: machineSetupReducer,
 } as const;

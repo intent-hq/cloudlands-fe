@@ -6,7 +6,9 @@
  */
 
 import { z } from 'zod';
+import { emailString, urlString } from '$shared/zod-compat';
 import { BROWSER_PROTOCOLS } from '../shared/constants';
+import { DOCK_SURFACE_MAX_SIZE } from '../shared/dock-placement';
 import type { InviteProgressAction } from '../shared/ipc/invite-progress';
 import { FirstVisitStateSchema, WorkspaceStatusMessageSchema } from '../shared/schemas';
 import { isValidWorkspaceId } from '../shared/types/branded-ids';
@@ -146,10 +148,6 @@ const MessageIdSchema = z.string().min(1, 'Message ID is required');
 // Workspace Schemas
 // ============================================================================
 
-export const WorkspaceGetSchema = z.object({
-  id: WorkspaceIdSchema,
-});
-
 export const WorkspaceGetCurrentSchema = z.object({}).passthrough();
 
 export const WorkspaceGetByIdSchema = z.object({
@@ -180,7 +178,7 @@ export const WorkspaceCreateSchema = z.object({
   statusMessage: WorkspaceStatusMessageSchema.optional(),
   path: z.string().optional(),
   template: z.string().optional(),
-  metadata: z.record(z.any()).optional(),
+  metadata: z.record(z.string(), z.any()).optional(),
   repositoryPath: z.string().optional(),
   githubUrl: z.string().optional(), // GitHub URL to clone (e.g., https://github.com/owner/repo)
   clonePath: z.string().optional(), // User-selected folder path where the GitHub repo should be cloned
@@ -219,7 +217,7 @@ export const WorkspaceCreateSchema = z.object({
           }),
         )
         .optional(),
-      metadata: z.record(z.any()).optional(),
+      metadata: z.record(z.string(), z.any()).optional(),
     })
     .optional(),
 });
@@ -228,10 +226,14 @@ export const WorkspaceUpdateSchema = z.object({
   id: WorkspaceIdSchema,
   title: z.string().optional(),
   statusMessage: WorkspaceStatusMessageSchema.optional(),
+  // Workspace label: undefined = untouched, null = clear, string = set.
+  label: z.string().nullable().optional(),
+  // Auto-archive opt-out: undefined = untouched, boolean = set.
+  autoArchiveDisabled: z.boolean().optional(),
   branch: z.string().optional(),
   baseRef: z.string().optional(),
   baseCommitSha: z.string().optional(),
-  metadata: z.record(z.any()).optional(),
+  metadata: z.record(z.string(), z.any()).optional(),
   // PR-related fields use .nullable() to distinguish between:
   // - undefined (field omitted): don't change the existing value
   // - null: explicitly clear the field (e.g., when PR is closed/merged)
@@ -254,23 +256,9 @@ export const WorkspaceCloseSchema = z.object({
   id: WorkspaceIdSchema,
 });
 
-export const WorkspaceOpenSchema = z.object({
-  id: WorkspaceIdSchema,
-});
-
 export const WorkspaceRenameSchema = z.object({
   id: WorkspaceIdSchema,
   newName: z.string().min(1, 'New name is required').max(255, 'Name too long'),
-});
-
-export const WorkspaceRenameBranchSchema = z.object({
-  id: WorkspaceIdSchema,
-  newBranchName: z.string().min(1, 'New branch name is required'),
-});
-
-export const WorkspaceDuplicateSchema = z.object({
-  id: WorkspaceIdSchema,
-  newTitle: z.string().min(1, 'New title is required').max(255, 'Title too long'),
 });
 
 export const WorkspaceArchiveSchema = z.object({
@@ -299,7 +287,7 @@ export const WorkspaceGetMetadataSchema = z.object({
 
 export const WorkspaceUpdateMetadataSchema = z.object({
   id: WorkspaceIdSchema,
-  metadata: z.record(z.any()),
+  metadata: z.record(z.string(), z.any()),
 });
 
 export const WorkspaceSaveSchema = z.object({
@@ -315,10 +303,6 @@ export const WorkspaceImportSchema = z.object({
   data: z.any(),
 });
 
-export const WorkspaceListSchema = z.object({
-  lite: z.boolean().optional(), // When true, skip heavy computations to avoid blocking other IPC operations
-});
-
 export const WorkspaceGetRecentSchema = z.object({});
 
 export const WorkspaceClearRecentSchema = z.object({});
@@ -331,15 +315,7 @@ export const WorkspaceGetHoverStatusSchema = z.object({
   workspaceId: WorkspaceIdSchema,
 });
 
-// On-demand summary endpoints (data intentionally excluded from workspace metadata payloads)
-export const WorkspaceGetDiffSummarySchema = z.object({
-  workspaceId: WorkspaceIdSchema,
-});
-
-export const WorkspaceGetGitSummarySchema = z.object({
-  workspaceId: WorkspaceIdSchema,
-});
-
+// On-demand task endpoint (data intentionally excluded from workspace metadata payloads)
 export const WorkspaceGetTasksSchema = z.object({
   workspaceId: WorkspaceIdSchema,
 });
@@ -365,29 +341,9 @@ export const WorkspaceGetSettingsSchema = z.object({
   id: WorkspaceIdSchema,
 });
 
-export const WorkspaceUpdateSettingsSchema = z.object({
-  id: WorkspaceIdSchema,
-  settings: z.record(z.any()),
-});
-
-export const WorkspaceGetRecentRepositoriesSchema = z.object({});
-
-export const WorkspaceAddRecentRepositorySchema = z.object({
-  repository: z.string().min(1, 'Repository is required'),
-  name: z.string().optional(),
-  owner: z.string().optional(),
-  githubUrl: z.string().optional(),
-});
-
-export const WorkspaceClearRecentRepositoriesSchema = z.object({});
-
-export const WorkspaceRemoveRecentRepositorySchema = z.object({
-  repository: z.string().min(1, 'Repository path is required'),
-});
-
 export const WorkspaceUpdateGitInfoSchema = z.object({
   id: WorkspaceIdSchema,
-  gitInfo: z.record(z.any()),
+  gitInfo: z.record(z.string(), z.any()),
 });
 
 export const WorkspaceGetSettingsAltSchema = z.object({
@@ -396,7 +352,7 @@ export const WorkspaceGetSettingsAltSchema = z.object({
 
 export const WorkspaceUpdateSettingsAltSchema = z.object({
   id: WorkspaceIdSchema,
-  settings: z.record(z.any()),
+  settings: z.record(z.string(), z.any()),
 });
 
 // ============================================================================
@@ -433,18 +389,6 @@ export const FileHashSchema = z.object({
   path: z.string().min(1, 'Path is required'),
 });
 
-export const FileWriteSchema = z.object({
-  path: z.string().min(1, 'Path is required'),
-  content: z.string(),
-  encoding: z.enum(['utf8', 'ascii', 'base64']).optional(),
-  workspaceId: z.string().optional(), // For immediate file tracking updates
-});
-
-export const FileDeleteSchema = z.object({
-  path: z.string().min(1, 'Path is required'),
-  workspaceId: z.string().optional(),
-});
-
 export const FileListSchema = z.object({
   path: z.string().min(1, 'Path is required'),
   recursive: z.boolean().optional(),
@@ -456,11 +400,6 @@ export const FileReadBatchSchema = z.object({
       path: z.string().min(1, 'Path is required'),
     }),
   ),
-  workspaceId: z.string().optional(), // For remote workspace file routing
-});
-
-export const FileExistsSchema = z.object({
-  path: z.string().min(1, 'Path is required'),
   workspaceId: z.string().optional(), // For remote workspace file routing
 });
 
@@ -500,20 +439,6 @@ export const FileMkdirSchema = z.object({
   path: z.string().min(1, 'Path is required'),
 });
 
-export const FileMoveSchema = z.object({
-  oldPath: z.string().min(1, 'Old path is required'),
-  newPath: z.string().min(1, 'New path is required'),
-});
-
-export const FileCopySchema = z.object({
-  sourcePath: z.string().min(1, 'Source path is required'),
-  destinationPath: z.string().min(1, 'Destination path is required'),
-});
-
-export const FileGetDirectoryStatusSchema = z.object({
-  path: z.string().min(1, 'Path is required'),
-});
-
 // ============================================================================
 // Config Schemas
 // ============================================================================
@@ -546,8 +471,8 @@ const EventActorSchema = z.object({
     .min(1, 'Actor name is required')
     .or(z.literal(''))
     .transform((v) => v || 'Unknown'),
-  email: z.string().email().optional(),
-  metadata: z.record(z.any()).optional(),
+  email: emailString().optional(),
+  metadata: z.record(z.string(), z.any()).optional(),
 });
 
 export const EventsEmitSchema = z.object({
@@ -563,7 +488,7 @@ export const EventsEmitSchema = z.object({
     sessionId: z.string().optional(),
     correlationId: z.string().optional(),
     parentEventId: z.string().optional(),
-    metadata: z.record(z.any()).optional(),
+    metadata: z.record(z.string(), z.any()).optional(),
     data: z.any().optional(),
   }),
   options: z
@@ -572,17 +497,6 @@ export const EventsEmitSchema = z.object({
       persist: z.boolean().optional(),
     })
     .optional(),
-});
-
-export const EventsSubscribeSchema = z.object({
-  subscriptionId: z.string().min(1, 'Subscription ID is required'),
-  filters: z.array(z.any()),
-  includeHistorical: z.boolean().optional(),
-  historicalLimit: z.number().optional(),
-});
-
-export const EventsUnsubscribeSchema = z.object({
-  subscriptionId: z.string().min(1, 'Subscription ID is required'),
 });
 
 export const SystemWriteClipboardSchema = z.object({
@@ -635,7 +549,7 @@ export const TerminalCreateWithCommandSchema = z.object({
   command: z.string().min(1, 'Command is required'),
   cwd: z.string().optional(),
   title: z.string().optional(),
-  env: z.record(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
   /**
    * When `true`, the command text is written to the PTY prompt but NOT
    * executed — the trailing `\r` is skipped so the user has to press
@@ -700,11 +614,35 @@ export const WindowCreateSchema = z.object({
 
 export const WindowOpenNewSchema = z.object({
   route: z.string().optional(),
+  agentId: z.string().min(1).max(256).optional(),
+  workspaceTarget: z
+    .discriminatedUnion('type', [
+      z
+        .object({
+          type: z.literal('file'),
+          filePath: z.string().min(1).max(16384),
+          line: z.number().int().min(0).optional(),
+          gitRootId: z.string().min(1).max(256).optional(),
+          gitRootPath: z.string().min(1).max(16384).optional(),
+        })
+        .strict(),
+      z.object({ type: z.literal('note'), noteId: z.string().min(1).max(256) }).strict(),
+    ])
+    .optional(),
   requestId: z.string().min(1).max(256).optional(),
+  reuseExistingWorkspace: z.boolean().optional(),
 });
 
 export const WindowSetThemeSchema = z.object({
   theme: z.enum(['light', 'dark', 'system']),
+});
+
+export const WindowSetTranslucencySchema = z.object({
+  enabled: z.boolean(),
+});
+
+export const WindowSetMenuBarAutoHideSchema = z.object({
+  enabled: z.boolean(),
 });
 
 export const WindowSetTitleSchema = z.object({
@@ -720,6 +658,109 @@ export const WindowSetOpenWorkspaceTabsSchema = z.object({
   workspaceIds: z.array(z.string()),
 });
 
+export const WindowSetDockPointerRegionSchema = z.object({
+  revision: z.number().int().nonnegative().optional(),
+  active: z.boolean(),
+  regions: z
+    .array(
+      z.object({
+        x: z.number().finite(),
+        y: z.number().finite(),
+        width: z.number().finite().positive(),
+        height: z.number().finite().positive(),
+      }),
+    )
+    .max(128),
+});
+
+const DockSurfaceSizeSchema = z.object({
+  width: z.number().finite().min(24).max(DOCK_SURFACE_MAX_SIZE),
+  height: z.number().finite().min(24).max(DOCK_SURFACE_MAX_SIZE),
+});
+
+export const WindowUpdateDockPlacementSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('dismiss') }),
+  z.object({
+    action: z.literal('release'),
+    editorCompact: z
+      .object({
+        openId: z.guid(),
+        revision: z.number().int().nonnegative(),
+        pointerVersion: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
+  }),
+  z.object({ action: z.literal('focus') }),
+  z.object({
+    action: z.literal('move'),
+    target: z.enum(['notch', 'left', 'right', 'floating', 'reset']),
+  }),
+  z.object({
+    action: z.literal('resize'),
+    compactNotchWingWidth: z.number().finite().min(0).max(256).optional(),
+    sidePanelSize: DockSurfaceSizeSchema.nullable().optional(),
+    sidePanelAnchor: z.number().finite().min(0).max(16384).nullable().optional(),
+    expansionDirection: z.enum(['up', 'down']).nullable().optional(),
+    resizeToken: z.guid().optional(),
+    landingSizes: z
+      .object({
+        notch: DockSurfaceSizeSchema,
+        edge: DockSurfaceSizeSchema,
+        floating: DockSurfaceSizeSchema,
+      })
+      .optional(),
+    width: z.number().finite().min(24).max(DOCK_SURFACE_MAX_SIZE),
+    height: z.number().finite().min(24).max(DOCK_SURFACE_MAX_SIZE),
+    revision: z.number().int().nonnegative(),
+  }),
+  z.object({
+    action: z.literal('begin-resize'),
+    revision: z.number().int().nonnegative(),
+    origin: z.object({
+      x: z.number().finite().nonnegative().max(DOCK_SURFACE_MAX_SIZE),
+      y: z.number().finite().nonnegative().max(DOCK_SURFACE_MAX_SIZE),
+    }),
+  }),
+  ...(['end-resize', 'cancel-resize'] as const).map((action) =>
+    z.object({ action: z.literal(action), token: z.guid() }),
+  ),
+  z.object({
+    action: z.literal('begin-drag'),
+    revision: z.number().int().nonnegative(),
+    headerBounds: z
+      .object({
+        x: z.number().finite().nonnegative().max(DOCK_SURFACE_MAX_SIZE),
+        y: z.number().finite().nonnegative().max(DOCK_SURFACE_MAX_SIZE),
+        width: z.number().finite().positive().max(DOCK_SURFACE_MAX_SIZE),
+        height: z.number().finite().positive().max(64),
+      })
+      .optional(),
+    origin: z.object({
+      x: z.number().finite().nonnegative().max(DOCK_SURFACE_MAX_SIZE),
+      y: z.number().finite().nonnegative().max(DOCK_SURFACE_MAX_SIZE),
+    }),
+  }),
+  z.object({
+    action: z.literal('end-drag'),
+    token: z.guid(),
+    sequence: z.number().int().nonnegative(),
+    releasePoint: z
+      .object({
+        x: z.number().finite().min(-1_000_000).max(1_000_000),
+        y: z.number().finite().min(-1_000_000).max(1_000_000),
+      })
+      .optional(),
+  }),
+  ...(['drag', 'cancel-drag'] as const).map((action) =>
+    z.object({
+      action: z.literal(action),
+      token: z.guid(),
+      sequence: z.number().int().nonnegative(),
+    }),
+  ),
+]);
+
 /** Workspaces a window hosts in the background for agent browser ops. */
 export const BrowserBackgroundHostedWorkspacesSchema = z.object({
   workspaceIds: z.array(z.string()),
@@ -728,6 +769,53 @@ export const BrowserBackgroundHostedWorkspacesSchema = z.object({
 export const WindowSetFullScreenSchema = z.object({
   fullScreen: z.boolean(),
 });
+
+export const WindowSetDockLabSchema = z.object({ enabled: z.boolean() }).strict();
+
+export const MachineRailMachineSchema = z.object({ id: z.string().min(1).max(256) }).strict();
+
+const RecentAgentIdSchema = z.string().min(1).max(512);
+
+export const RecentAgentVisitSchema = z
+  .object({
+    connectionId: RecentAgentIdSchema,
+    workspaceId: RecentAgentIdSchema,
+    workspaceTitle: z.string().max(1024).nullable(),
+    agentId: RecentAgentIdSchema,
+    agentName: z.string().max(1024),
+  })
+  .strict();
+
+export const RecentAgentPageChordSchema = z.object({ binding: z.string().max(128) }).strict();
+
+export const RecentAgentWorkspaceSchema = z
+  .object({ connectionId: RecentAgentIdSchema, workspaceId: RecentAgentIdSchema })
+  .strict();
+
+export const MachineRailForwardToastSchema = z
+  .object({
+    kind: z.enum(['success', 'info', 'warning', 'error']),
+    message: z.string().min(1).max(2000),
+  })
+  .strict();
+
+export const MachineRailSetEnabledSchema = z.object({ enabled: z.boolean() }).strict();
+
+export const MachineRailHealthSchema = z.object({ degraded: z.boolean() }).strict();
+
+/** CSS colour values (resolved by the renderer); bounded, never markup. */
+const CssColorSchema = z
+  .string()
+  .max(256)
+  .regex(/^[\w\s().,%#/-]*$/);
+
+export const MachineRailBackdropSchema = z
+  .object({ background: CssColorSchema, tint: CssColorSchema, reducedMotion: z.boolean() })
+  .strict();
+
+export const MachineRailReorderSchema = z
+  .object({ machineIds: z.array(z.string().min(1).max(256)).min(1).max(9) })
+  .strict();
 
 export const WindowSetBrowserFocusedSchema = z.object({
   browserFocused: z.boolean(),
@@ -771,11 +859,6 @@ export const ShellShowItemInFolderSchema = z.object({
   path: z.string().min(1, 'Path is required'),
 });
 
-export const VscodeOpenGitDiffSchema = z.object({
-  filePath: z.string().min(1, 'File path is required'),
-  workspacePath: z.string().optional(),
-});
-
 export const VscodeOpenDiffSchema = z.object({
   oldContent: z.string(),
   newContent: z.string(),
@@ -784,37 +867,12 @@ export const VscodeOpenDiffSchema = z.object({
   filePath: z.string().min(1, 'File path is required'),
 });
 
-export const VscodeOpenFileSchema = z.object({
-  file: z.string().min(1, 'File path is required'),
-  line: z.number().int().positive().optional(),
-});
-
-// JETBRAINS_CHANNELS schemas
-export const JetbrainsOpenSchema = z.union([
-  z.string().min(1, 'Path is required'),
-  z.object({
-    folder: z.string().min(1, 'Folder path is required'),
-    file: z.string().min(1, 'File path is required'),
-  }),
-]);
-
-// XCODE_CHANNELS schemas
-export const XcodeOpenSchema = z.union([
-  z.string().min(1, 'Path is required'),
-  z.object({
-    folder: z.string().min(1, 'Folder path is required'),
-    file: z.string().optional(),
-    // Optional: list of changed file paths (relative to folder) to help find the right Xcode project in monorepos
-    changedFiles: z.array(z.string()).optional(),
-  }),
-]);
-
 // USER_MCP_CHANNELS schemas
 export const UserMcpAuthenticateSchema = z.object({
   serverId: z.string().min(1, 'Server ID is required'),
   // Advisory only: the handler resolves the OAuth URL from the daemon record
   // by `serverId` and rejects a renderer URL that disagrees with it.
-  url: z.string().url('A valid MCP server URL is required').optional(),
+  url: urlString('A valid MCP server URL is required').optional(),
 });
 
 export const UserMcpCheckAuthSchema = z.object({
@@ -824,7 +882,7 @@ export const UserMcpCheckAuthSchema = z.object({
 
 export const UserMcpTestConnectionSchema = z.object({
   url: z.string().min(1, 'URL is required'),
-  headers: z.record(z.string()).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
   name: z.string().optional(), // Server name for OAuth token lookup
 });
 
@@ -879,7 +937,7 @@ export const WorkspaceUpdateSpecWatcherTimestampSchema = z.object({
 
 export const WorkspaceUpdateCurrentContextSchema = z.object({
   workspaceId: z.string().min(1, 'Workspace ID is required'),
-  context: z.record(z.any()).optional(),
+  context: z.record(z.string(), z.any()).optional(),
 });
 
 export const WorkspaceLoadRulesSchema = z.object({
@@ -941,7 +999,7 @@ export const FirstVisitStateExistsSchema = z.object({
 
 const LayoutSnapshotSchema = z.object({
   root: z.any(),
-  panels: z.record(z.any()),
+  panels: z.record(z.string(), z.any()),
   focusedPanelId: z.string().nullable(),
   timestamp: z.number(),
 });
@@ -1009,59 +1067,6 @@ export const UserRulesGetCombinedPromptSchema = z.object({
 });
 
 // ============================================================================
-// Specialists Schemas
-// ============================================================================
-
-export const SpecialistIdSchema = z.object({
-  id: z.string().min(1, 'Specialist ID is required'),
-  scope: z.enum(['user', 'project']).optional(),
-  workspacePath: z.string().optional(),
-});
-
-export const SpecialistListSchema = z.object({
-  workspacePath: z.string().optional(),
-});
-
-export const SpecialistWriteSchema = z
-  .object({
-    id: z.string().min(1, 'Specialist ID is required'),
-    name: z.string().min(1, 'Specialist name is required'),
-    description: z.string().min(1, 'Description is required'),
-    codingAgent: z.string().optional(),
-    model: z.string().optional(),
-    roleReminder: z.string().optional(),
-    hidden: z.boolean().optional(),
-    modelOptions: z
-      .array(
-        z.object({
-          provider: z
-            .string()
-            .refine((value) => value.trim() !== '', 'Provider must be non-empty when present')
-            .optional(),
-          model: z.string().min(1, 'Model is required'),
-          hint: z.string(),
-          reasoningEffort: z.string().optional(),
-        }),
-      )
-      .optional(),
-    reasoningEffort: z.string().optional(),
-    role: z.enum(['orchestrator', 'internal']).optional(),
-    teamAgents: z.array(z.string().min(1, 'Team agent id must be non-empty')).optional(),
-    icon: z.string().optional(),
-    behaviorPrompt: z.string().min(1, 'Behavior prompt is required'),
-    scope: z.enum(['user', 'project']).optional(),
-    workspacePath: z.string().optional(),
-  })
-  .refine((data) => data.scope !== 'project' || !!data.workspacePath, {
-    message: 'workspacePath is required when scope is "project"',
-    path: ['workspacePath'],
-  });
-
-export const SpecialistExportBuiltinSchema = z.object({
-  id: z.string().min(1, 'Built-in specialist ID is required'),
-});
-
-// ============================================================================
 // Voice (local OS transcription) Schemas
 // ============================================================================
 
@@ -1124,6 +1129,17 @@ export const PresenceReportSchema = z.object({
     .object({ agentId: z.string().min(1, 'Agent id is required') })
     .nullable()
     .optional(),
+  discussionTyping: z
+    .object({
+      workspaceId: z.string().min(1, 'Workspace id is required'),
+      conversationId: z
+        .string()
+        .min(1)
+        .refine((id) => id !== 'new')
+        .optional(),
+    })
+    .nullable()
+    .optional(),
 });
 
 export const ConnectionsCaptureFingerprintSchema = z.object({
@@ -1149,6 +1165,8 @@ export const ConnectionsAddSchema = z.object({
   detectHosts: z.boolean().optional(),
   /** Per-backend keychain-sync opt-out (spec Phase 2); absent = synced. */
   syncExcluded: z.boolean().optional(),
+  /** The current backend can't use nodes: refuse a node before saving. */
+  refuseNode: z.enum(['labs-off', 'backend-unsupported']).optional(),
 });
 
 export const ConnectionsUpdateSchema = z
@@ -1195,6 +1213,11 @@ export const ConnectionsSetTunnelSchema = ConnectionsGetTunnelSchema.extend({
 
 export const ConnectionsOpenSchema = z.object({
   id: z.string().min(1, 'Connection ID is required'),
+  /** Open this agent in the backend's window once it shows (the recent-agent switcher). */
+  agent: z
+    .object({ workspaceId: z.string().min(1).max(512), agentId: z.string().min(1).max(512) })
+    .strict()
+    .optional(),
 });
 
 export const ConnectionsUpdateBackendSchema = z.object({
@@ -1284,3 +1307,26 @@ export const InviteNoticeAckSchema = z.object({
 export const InviteNoticeResponseSchema = z.object({
   requestId: z.string().min(1, 'Request ID is required'),
 });
+
+export const WindowSwitchDockBackendSchema = z
+  .object({
+    backendId: z.string().trim().min(1).max(256),
+  })
+  .strict();
+
+export const WindowShowDockMenuSchema = z
+  .object({
+    machines: z
+      .array(
+        z
+          .object({ id: z.string().trim().min(1).max(256), label: z.string().min(1).max(512) })
+          .strict(),
+      )
+      .max(256)
+      .optional(),
+    currentId: z.string().max(256).optional(),
+    pending: z.string().max(256).nullable().optional(),
+    error: z.boolean().optional(),
+    canTurnOff: z.boolean().optional(),
+  })
+  .strict();

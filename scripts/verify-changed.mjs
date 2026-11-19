@@ -1,13 +1,27 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  writeSync,
+} from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
 import { escape as escapeGlob, globSync } from 'glob';
-import ts from 'typescript';
 import { CT_TEST_DIR, hasCtSpecSuffix, isCtSpec } from '../playwright/ct-spec-pattern.mjs';
 import { isIgnoredRootSpec, isRootSpec, ROOT_TEST_DIR } from '../playwright/root-spec-pattern.mjs';
 import { checkDepsFresh, checkNodeSupport, ensureI18nFresh } from './check-deps-fresh.mjs';
+import { isElectronTestPathInput } from './check-electron-test-paths.mjs';
+import { isTestTypeCheckInput } from './check-test-types.mjs';
+import { isRootSpecStubInput } from './check-root-spec-stubs.mjs';
+import { SKIP_WORKFLOW_LINT_ENV } from './check-workflows.mjs';
 import { isCtContractPath } from './ct-contract-paths.mjs';
 import { gitignoreDirExcludes } from './gitignore-dir-excludes.mjs';
 import { isEnforcedFile } from './hardcoded-strings-scope.mjs';
@@ -29,6 +43,7 @@ import {
   selectDeclaredSuites,
   TRIGGER_MARKER,
 } from './verify-changed-triggers.mjs';
+import { VITEST_INCLUDE_GLOB, vitestExclusions } from './vitest-suite-files.mjs';
 import {
   buildCoverage,
   laneConfig,
@@ -55,12 +70,18 @@ export { acquireVerificationLock, defaultLockPath, lockTimeout };
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FRONTEND_PREFIX = 'packages/cloudlands-fe/';
+const CT_FULL_LABEL = 'Playwright component suite (safe fallback)';
+// cloudlands-fe#3752 measured 2h12m for the full suite (AGENTS.md: about 2h15m).
+export const CT_FULL_EXPECTED_DURATION = 'about 2h15m';
+export const CT_FULL_SEPARATE_COMMAND = 'pnpm run test:ct:full';
+const CT_HARNESS_WIDE_FILES = new Set(['src/test/ct-test.ts']);
 const SKIP_DIRS = new Set([
   '.demo-artifacts',
   '.git',
   '.playwright-cli',
   '.svelte-kit',
   'build',
+  'ct-full-runs',
   'dist',
   'node_modules',
   'playwright-report',
@@ -105,13 +126,149 @@ const LOCALE_COMPLETENESS_INPUTS = new Set([
 const VISUAL_TEST_RE = /\.visual\.spec\.ts$/;
 const INTEGRATION_TEST_RE = /^tests\/integration\/.*\.test\.ts$/;
 const VITEST_EXCLUDED_RE = /(?:^|\/)remote-(?:env|git)\.test\.ts$/;
+// Non-test code whose unit-suite importers `vitest related` follows: shared test
+// helpers and lint rules as well as product and script sources. The unit config
+// excludes tests/integration/, so its helpers have no importers there; changed
+// integration tests run directly in their own lane. A file nothing imports
+// resolves to an empty, passing selection (`vitest related` sets passWithNoTests).
+const RELATED_SOURCE_RE = /^(?:(?:src|scripts|playwright|eslint-rules)\/|tests\/(?!integration\/))/;
 const FULL_RISK_FILES = new Set([
   'package.json',
   'pnpm-lock.yaml',
   'svelte.config.js',
   'vite.config.mjs',
   'vitest.config.ts',
+  'scripts/vitest-native-deps.mjs',
 ]);
+// package.json is a full-risk file only for what it changes. An edit confined
+// to "scripts" cannot change a dependency, the module type or the toolchain, so
+// it selects the lanes that read scripts (lint:package-scripts, the
+// architecture gates, knip, and the suites declaring package.json as a trigger)
+// instead of the full Vitest and component suites. cloudlands-fe#4632 added one
+// lint script and paid a 100-minute full local run. Any other top-level change,
+// or a baseline that cannot be read, keeps the full fallback.
+// A changed script still selects the lane that runs it: each entry names a
+// script this planner invokes. `scriptsReaching` adds its pre/post hooks and
+// every script it calls through `pnpm run` / `npm run` / pnpm-run.mjs.
+const SCRIPT_LANES = Object.freeze({
+  check: 'svelte-check',
+  'generate:build-config': 'main',
+  'generate:ipc-channels': 'preload',
+  'type-check': 'type-check-wrapper',
+  'lint:workflows': 'workflows',
+  'lint:i18n-strings': 'i18n-strings',
+  'test:ui-invariants': 'ui-invariants',
+  'test:ct': 'ct',
+});
+const SCRIPT_REFERENCE_RE = /(?:pnpm-run\.mjs|pnpm(?:\s+run)?|npm\s+run)\s+([\w:.@/-]+)/g;
+
+function scriptsReaching(name, scripts) {
+  const reached = new Set();
+  const pending = [name];
+  while (pending.length) {
+    const current = pending.pop();
+    for (const candidate of [current, `pre${current}`, `post${current}`]) {
+      if (reached.has(candidate)) continue;
+      reached.add(candidate);
+      const body = scripts[candidate];
+      if (typeof body !== 'string') continue;
+      for (const match of body.matchAll(SCRIPT_REFERENCE_RE)) pending.push(match[1]);
+    }
+  }
+  return reached;
+}
+
+/** Planner lanes whose script, or a script it reaches, changed. */
+export function lanesForChangedScripts(change) {
+  const scripts = change.current ?? {};
+  const changed = new Set(change.scripts);
+  const lanes = new Set();
+  for (const [name, lane] of Object.entries(SCRIPT_LANES)) {
+    if ([...scriptsReaching(name, scripts)].some((script) => changed.has(script))) lanes.add(lane);
+  }
+  return lanes;
+}
+
+// A scripts-only edit replaces the full unit fallback, so every unit suite that
+// mentions package.json runs, declared as a trigger or not (a suite asserting
+// what `dist:all` or `test:ct` runs reads the real scripts).
+function packageJsonReaderSuites(root, exclude) {
+  return globSync(VITEST_INCLUDE_GLOB, { cwd: root, ignore: exclude, nodir: true, posix: true })
+    .filter((file) => testRunner(file) === 'vitest')
+    .filter((file) => {
+      try {
+        return readFileSync(resolve(root, file), 'utf8').includes('package.json');
+      } catch {
+        return false;
+      }
+    })
+    .sort();
+}
+
+/**
+ * Classifies a package.json edit from its baseline and current text:
+ * `{ kind: 'scripts-only', scripts }` with the added, removed or changed script
+ * names, or `{ kind: 'other', reason }` for anything else (dependencies,
+ * engines, config, unparsable JSON, a non-object "scripts").
+ */
+export function classifyPackageJsonChange(before, after) {
+  let previous;
+  let current;
+  try {
+    previous = JSON.parse(before);
+    current = JSON.parse(after);
+  } catch {
+    return { kind: 'other', reason: 'unparsable package.json' };
+  }
+  const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (!isObject(previous) || !isObject(current))
+    return { kind: 'other', reason: 'package.json is not an object' };
+  const keys = [...new Set([...Object.keys(previous), ...Object.keys(current)])].sort();
+  const changedKeys = keys.filter(
+    (key) => key !== 'scripts' && !isDeepStrictEqual(previous[key], current[key]),
+  );
+  if (changedKeys.length) return { kind: 'other', reason: `changed ${changedKeys.join(', ')}` };
+  const previousScripts = previous.scripts ?? {};
+  const currentScripts = current.scripts ?? {};
+  if (!isObject(previousScripts) || !isObject(currentScripts))
+    return { kind: 'other', reason: 'scripts is not an object' };
+  const names = [...new Set([...Object.keys(previousScripts), ...Object.keys(currentScripts)])];
+  const scripts = names
+    .filter(
+      (name) =>
+        !Object.hasOwn(previousScripts, name) ||
+        !Object.hasOwn(currentScripts, name) ||
+        previousScripts[name] !== currentScripts[name],
+    )
+    .sort();
+  return { kind: 'scripts-only', scripts, current: currentScripts };
+}
+
+/**
+ * Classifies the worktree package.json against `rev` (the merge-base for a
+ * branch, HEAD otherwise). Unreadable input classifies as `other`, which keeps
+ * the full fallback.
+ */
+export function readPackageJsonChange(root, rev) {
+  let before;
+  let after;
+  try {
+    before = gitRevision(['show', `${rev}:./package.json`], root);
+  } catch {
+    return { kind: 'other', reason: `no package.json at ${rev}` };
+  }
+  try {
+    after = readFileSync(resolve(root, 'package.json'), 'utf8');
+  } catch {
+    return { kind: 'other', reason: 'package.json was deleted' };
+  }
+  return classifyPackageJsonChange(before, after);
+}
+
+// svelte-check's own inputs: its tsconfig decides which files it checks (an
+// over-wide include can silently drop the whole project past the size limit),
+// and the wrapper decides how the run is guarded.
+const SVELTE_CHECK_INPUT_FILES = new Set(['tsconfig.json', 'scripts/run-svelte-check.mjs']);
 // Files that decide which root specs playwright.config.ts runs: the config and the
 // modules it reads its testDir/testMatch/testIgnore from (root-spec-pattern.mjs
 // builds on ct-spec-pattern.mjs's matchers). The pull_request workflow's root
@@ -150,13 +307,25 @@ function assertCanonicalPathInsideRoot(path, root, displayPath) {
 }
 
 export function parseArgs(argv) {
-  const result = { base: null, dryRun: false, help: false, paths: [], resume: false };
+  const result = {
+    base: null,
+    dryRun: false,
+    help: false,
+    keepGoing: false,
+    paths: [],
+    resume: false,
+    skipCtFull: false,
+    static: false,
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--') continue;
     if (arg === '--dry-run') result.dryRun = true;
     else if (arg === '--resolved-plan') result.resolvedPlan = true;
     else if (arg === '--resume') result.resume = true;
+    else if (arg === '--keep-going') result.keepGoing = true;
+    else if (arg === '--skip-ct-full') result.skipCtFull = true;
+    else if (arg === '--static') result.static = true;
     else if (arg === '--max-unit-files' || arg.startsWith('--max-unit-files=')) {
       const value =
         arg === '--max-unit-files' ? argv[(index += 1)] : arg.slice('--max-unit-files='.length);
@@ -173,6 +342,10 @@ export function parseArgs(argv) {
   }
   if (result.dryRun && (result.resolvedPlan || result.maxUnitFiles !== undefined))
     throw new Error('Use --resolved-plan instead of --dry-run to resolve or bound unit files');
+  if (result.static && (result.resolvedPlan || result.maxUnitFiles !== undefined))
+    throw new Error('--static selects no unit tests; drop --resolved-plan and --max-unit-files');
+  if (result.static && result.skipCtFull)
+    throw new Error('--static selects no component tests; drop --skip-ct-full');
   if (result.dryRun && result.resume)
     throw new Error('Use --resolved-plan --resume instead of --dry-run to preview a continuation');
   return result;
@@ -240,32 +413,38 @@ function mergeBase(ref, root) {
   }
 }
 
-// True when HEAD has commits that `ref` does not; false when `ref` cannot be
-// resolved (no remote-tracking ref, detached fixture), so the caller can fall
-// back to the plain "nothing to verify" exit instead of throwing.
-function isAheadOf(ref, root) {
+// 'ahead' when HEAD has commits that `ref` does not; 'unresolved' when git
+// cannot compare them (missing ref, shallow clone without the merge-base), so
+// the caller falls back to the uncommitted set instead of throwing.
+function aheadState(ref, root) {
   try {
-    return mergeBase(ref, root) !== gitRevision(['rev-parse', 'HEAD'], root);
+    return mergeBase(ref, root) === gitRevision(['rev-parse', 'HEAD'], root)
+      ? 'not-ahead'
+      : 'ahead';
   } catch {
-    return false;
+    return 'unresolved';
   }
 }
 
-export function collectChangedFiles(root = REPO_ROOT, options = {}) {
-  const files = [
+function uncommittedFiles(root) {
+  return [
     ...gitNames(['diff', '--name-only', '-z', '--diff-filter=ACMRTUXBD', 'HEAD', '--'], root),
     ...gitNames(['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMRTUXBD', '--'], root),
     ...gitNames(['ls-files', '--others', '--exclude-standard', '-z'], root),
   ];
-  if (options.base) {
-    const base = mergeBase(options.base, root);
-    files.push(
-      ...gitNames(
-        ['diff', '--name-only', '-z', '--diff-filter=ACMRTUXBD', base, 'HEAD', '--'],
-        root,
-      ),
-    );
-  }
+}
+
+function committedFiles(ref, root) {
+  const base = mergeBase(ref, root);
+  return gitNames(
+    ['diff', '--name-only', '-z', '--diff-filter=ACMRTUXBD', base, 'HEAD', '--'],
+    root,
+  );
+}
+
+export function collectChangedFiles(root = REPO_ROOT, options = {}) {
+  const files = uncommittedFiles(root);
+  if (options.base) files.push(...committedFiles(options.base, root));
   return [...new Set(files)].sort();
 }
 
@@ -351,145 +530,6 @@ export function testRunner(file) {
   return 'vitest';
 }
 
-// Vitest's default `test.include`; vitest.config.ts does not override it.
-const VITEST_INCLUDE_GLOB = '**/*.{test,spec}.?(c|m)[jt]s?(x)';
-
-// Bounded static interpretation only: never evaluate a project's config while
-// planning. Unknown expressions must not establish equivalent inventory coverage.
-function literalProperty(object, name) {
-  if (
-    !object ||
-    !ts.isObjectLiteralExpression(object) ||
-    object.properties.some(
-      (property) => ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name),
-    )
-  )
-    return null;
-  const matches = object.properties.filter((property) => property.name.text === name);
-  if (matches.length > 1 || (matches.length && !ts.isPropertyAssignment(matches[0]))) return null;
-  return matches[0]?.initializer;
-}
-
-function vitestExclusions(root, configFile = 'vitest.config.ts') {
-  const unknown = { patterns: [], exclusionsKnown: false, complete: false };
-  const configPath = resolve(root, configFile);
-  if (!existsSync(configPath)) return unknown;
-  const source = ts.createSourceFile(
-    configPath,
-    readFileSync(configPath, 'utf8'),
-    ts.ScriptTarget.Latest,
-    false,
-  );
-  if (source.parseDiagnostics.length) return unknown;
-  const imports = new Map();
-  for (const statement of source.statements.filter(ts.isImportDeclaration)) {
-    const clause = statement.importClause;
-    if (clause?.name) imports.set(clause.name.text, [statement.moduleSpecifier.text, 'default']);
-    if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-      for (const binding of clause.namedBindings.elements)
-        imports.set(binding.name.text, [
-          statement.moduleSpecifier.text,
-          (binding.propertyName ?? binding.name).text,
-        ]);
-    }
-  }
-  const imported = (node, module, name) =>
-    node && ts.isIdentifier(node) && imports.get(node.text)?.join(':') === `${module}:${name}`;
-  const shadowed = new Set();
-  const forgetBindings = (node) => {
-    if (ts.isIdentifier(node)) {
-      imports.delete(node.text);
-      shadowed.add(node.text);
-    } else if (ts.isBindingElement(node)) forgetBindings(node.name);
-    else ts.forEachChild(node, forgetBindings);
-  };
-  for (const statement of source.statements.filter(ts.isVariableStatement))
-    for (const declaration of statement.declarationList.declarations)
-      forgetBindings(declaration.name);
-  const exports = source.statements.filter(ts.isExportAssignment);
-  if (exports.length !== 1 || exports[0].isExportEquals) return unknown;
-  let config = exports[0].expression;
-  if (
-    ts.isCallExpression(config) &&
-    imported(config.expression, 'vitest/config', 'defineConfig') &&
-    config.arguments.length === 1
-  ) {
-    config = config.arguments[0];
-    if (ts.isArrowFunction(config) && config.parameters.length === 0 && ts.isBlock(config.body)) {
-      const statements = config.body.statements;
-      const returned = statements.at(-1);
-      if (
-        !returned ||
-        !ts.isReturnStatement(returned) ||
-        !statements.slice(0, -1).every(ts.isVariableStatement)
-      )
-        return unknown;
-      // A callback-local binding must not masquerade as one of the known imports.
-      for (const statement of statements.slice(0, -1))
-        for (const declaration of statement.declarationList.declarations)
-          forgetBindings(declaration.name);
-      config = returned.expression;
-    }
-  }
-  const test = literalProperty(config, 'test');
-  const exclude = literalProperty(test, 'exclude');
-  if (exclude === null || (exclude && !ts.isArrayLiteralExpression(exclude))) return unknown;
-  // Discovery and execution filters need a real config evaluator; keep the scan then.
-  const complete =
-    literalProperty(config, 'root') === undefined &&
-    [
-      'include',
-      'dir',
-      'root',
-      'projects',
-      'workspace',
-      'testNamePattern',
-      'typecheck',
-      'related',
-      'changed',
-      'shard',
-      'tagsFilter',
-      'cliExclude',
-      'listTags',
-      'clearCache',
-      'mergeReports',
-    ].every((name) => literalProperty(test, name) === undefined);
-  const patterns = [];
-  let exclusionsKnown = true;
-  for (const element of exclude?.elements ?? []) {
-    if (ts.isStringLiteral(element)) {
-      patterns.push(element.text);
-      continue;
-    }
-    // The repo's one computed exclusion source has an existing pure helper.
-    // Accept only its imported call with the exact root .gitignore argument.
-    const call = ts.isSpreadElement(element) ? element.expression : null;
-    const argument =
-      call && ts.isCallExpression(call) && call.arguments.length === 1 ? call.arguments[0] : null;
-    const callee = argument && ts.isCallExpression(argument) ? argument.expression : null;
-    if (
-      call &&
-      ts.isCallExpression(call) &&
-      imported(call.expression, './scripts/gitignore-dir-excludes.mjs', 'gitignoreDirExcludes') &&
-      callee &&
-      ts.isPropertyAccessExpression(callee) &&
-      callee.name.text === 'join' &&
-      (imported(callee.expression, 'path', 'default') ||
-        imported(callee.expression, 'node:path', 'default')) &&
-      argument.arguments.length === 2 &&
-      ts.isIdentifier(argument.arguments[0]) &&
-      argument.arguments[0].text === '__dirname' &&
-      !shadowed.has('__dirname') &&
-      ts.isStringLiteral(argument.arguments[1]) &&
-      argument.arguments[1].text === '.gitignore' &&
-      existsSync(resolve(root, '.gitignore'))
-    ) {
-      patterns.push(...gitignoreDirExcludes(resolve(root, '.gitignore')));
-    } else exclusionsKnown = false;
-  }
-  return { patterns, exclusionsKnown, complete: complete && exclusionsKnown };
-}
-
 export function vitestExcludePatterns(root = REPO_ROOT) {
   return vitestExclusions(root).patterns;
 }
@@ -566,17 +606,28 @@ function isKnownNonCode(file) {
   );
 }
 
-// `lint:workflows` (actionlint) inputs: the workflows and their lint config.
+// `lint:workflows` (actionlint) inputs: the workflows, the local actions they
+// use, the lint config and the gate itself. Only these select its lane.
 function isWorkflowLintInput(file) {
-  return /^\.github\/(?:workflows\/[^/]+|actionlint)\.ya?ml$/.test(file);
+  return (
+    file.startsWith('.github/workflows/') ||
+    /^\.github\/actions\/.+\/action\.ya?ml$/.test(file) ||
+    /^\.github\/actionlint\.ya?ml$/.test(file) ||
+    file === 'scripts/check-workflows.mjs'
+  );
 }
 
-function isArchitectureSource(file) {
+function isArchitectureSource(file, root) {
   return (
     (file.startsWith('src/') && CODE_EXTENSIONS.has(extname(file))) ||
     /^scripts\/check-[^/]+\.mjs$/.test(file) ||
     file === 'scripts/type-check.ts' ||
-    isWorkflowLintInput(file) ||
+    // Electron helpers run only in the merge queue; lint:electron-test-paths checks them.
+    isElectronTestPathInput(file) ||
+    // Unit test programs and their error baselines; lint:test-types checks them.
+    isTestTypeCheckInput(file) ||
+    // Root specs run only nightly; lint:root-spec-stubs checks their virtual-module stubs.
+    isRootSpecStubInput(file, root) ||
     basename(file) === 'AGENTS.md'
   );
 }
@@ -630,14 +681,99 @@ function playwrightCommand(id, label, args, lockKind = null) {
   return { ...command(id, label, args, lockKind), env: { ...PLAYWRIGHT_CHECK_ENV } };
 }
 
+function typeChecks(boundaries, svelteCheck) {
+  const checks = [];
+  if (svelteCheck) checks.push(command('svelte-check', 'Svelte check', ['run', 'check']));
+  if (boundaries.has('renderer')) {
+    checks.push(
+      command('tsc-renderer', 'TypeScript (renderer)', [
+        'exec',
+        'tsc',
+        '-p',
+        'tsconfig.json',
+        '--noEmit',
+      ]),
+    );
+  }
+  if (boundaries.has('main')) {
+    checks.push(
+      command('generate-build-config', 'Generate main build config (if missing)', [
+        'run',
+        'generate:build-config',
+        '--',
+        '--if-missing',
+      ]),
+      command('tsc-main', 'TypeScript (main)', [
+        'exec',
+        'tsc',
+        '-p',
+        'tsconfig.main.json',
+        '--noEmit',
+      ]),
+    );
+  }
+  if (boundaries.has('preload')) {
+    checks.push(
+      command('generate-ipc-channels', 'Generate preload IPC channels', [
+        'run',
+        'generate:ipc-channels',
+      ]),
+      command('tsc-preload', 'TypeScript (preload)', [
+        'exec',
+        'tsc',
+        '-p',
+        'tsconfig.preload.json',
+        '--noEmit',
+      ]),
+    );
+  }
+  return checks;
+}
+
+function formatAndLintChecks(existing) {
+  const formatFiles = existing.filter((file) => FORMAT_EXTENSIONS.has(extname(file)));
+  const lintFiles = existing.filter(isLintable);
+  const checks = [];
+  if (formatFiles.length)
+    checks.push(
+      command('prettier', 'Prettier (changed files)', [
+        'exec',
+        'prettier',
+        '--check',
+        ...formatFiles,
+      ]),
+    );
+  if (lintFiles.length)
+    checks.push(command('eslint', 'ESLint (changed files)', ['exec', 'eslint', ...lintFiles]));
+  return checks;
+}
+
+// Static-only lane: what CI's Type Check & Lint fails on most often, in minutes.
+// Prettier and ESLint follow the change set; knip and every type check are
+// repo-wide, since an edit in one process can break a consumer in another.
+function createStaticVerificationPlan(files, root) {
+  const existing = files.filter((file) => isExisting(file, root));
+  return {
+    files,
+    prerequisites: [],
+    checks: [
+      ...formatAndLintChecks(existing),
+      command('knip', 'Dead code (knip, repo-wide)', ['run', 'lint:dead-code']),
+      ...typeChecks(new Set(['renderer', 'main', 'preload']), true),
+      command('test-types', 'TypeScript (unit tests, error baseline)', ['run', 'lint:test-types']),
+    ],
+    fallbackReasons: [],
+    triggerViolations: [],
+  };
+}
+
 export function createVerificationPlan(files, options = {}) {
   const root = options.root ?? REPO_ROOT;
+  if (options.static) return createStaticVerificationPlan(files, root);
   const declared = options.declaredSuites
     ? { suites: options.declaredSuites, violations: [] }
     : listDeclaredSuites(root);
   const existing = files.filter((file) => isExisting(file, root));
-  const formatFiles = existing.filter((file) => FORMAT_EXTENSIONS.has(extname(file)));
-  const lintFiles = existing.filter(isLintable);
   const snapshots = new Map(
     files
       .filter((file) => extname(file) === '.snap')
@@ -658,16 +794,28 @@ export function createVerificationPlan(files, options = {}) {
   const directUnit = [...new Set([...directTests('vitest'), ...deletedUnitDirectories])];
   const relatedSources = existing.filter(
     (file) =>
-      /^(?:src|scripts|playwright)\//.test(file) &&
+      RELATED_SOURCE_RE.test(file) &&
       CODE_EXTENSIONS.has(extname(file)) &&
       !UNIT_TEST_RE.test(file),
   );
-  const uiInvariants = files.some(isRendererSource);
-  const declaredUnit = selectDeclaredSuites(declared.suites, files).filter(
-    (suite) => !directUnit.some((direct) => suite === direct || suite.startsWith(`${direct}/`)),
-  );
-  let architecture = files.some(isArchitectureSource);
-  const typeCheckWrapper = files.includes('scripts/type-check.ts');
+  const packageScripts = files.includes('package.json');
+  const packageScriptsOnly = packageScripts && options.packageJsonChange?.kind === 'scripts-only';
+  const scriptLanes = packageScriptsOnly
+    ? lanesForChangedScripts(options.packageJsonChange)
+    : new Set();
+  const uiInvariants = files.some(isRendererSource) || scriptLanes.has('ui-invariants');
+  const declaredSelection = selectDeclaredSuites(declared.suites, files);
+  if (packageScriptsOnly && vitestExclude.complete)
+    declaredSelection.push(...packageJsonReaderSuites(root, vitestExclude.patterns));
+  const declaredUnit = [...new Set(declaredSelection)]
+    .sort()
+    .filter(
+      (suite) => !directUnit.some((direct) => suite === direct || suite.startsWith(`${direct}/`)),
+    );
+  let architecture = files.some((file) => isArchitectureSource(file, root));
+  const workflowLint = files.some(isWorkflowLintInput) || scriptLanes.has('workflows');
+  const typeCheckWrapper =
+    files.includes('scripts/type-check.ts') || scriptLanes.has('type-check-wrapper');
   const deadCode = files.some(
     (file) =>
       CODE_EXTENSIONS.has(extname(file)) ||
@@ -678,22 +826,30 @@ export function createVerificationPlan(files, options = {}) {
   const boundaries = new Set();
   let svelteCheck = false;
   let fullUnit = false;
-  let fullCt = false;
+  const fullCtReasons = [];
   let fullPlaywright = false;
   const fallbackReasons = [];
+  if (scriptLanes.has('svelte-check')) svelteCheck = true;
+  if (scriptLanes.has('main')) boundaries.add('main');
+  if (scriptLanes.has('preload')) boundaries.add('preload');
 
   for (const file of files) {
     // A resolved snapshot selects its runner above; it did not change source or types.
     if (snapshots.get(file)) continue;
+    if (file === 'package.json' && packageScriptsOnly) {
+      architecture = true;
+      if (scriptLanes.has('ct')) fullCtReasons.push(file);
+      continue;
+    }
     addBoundary(boundaries, file);
-    if (file.endsWith('.svelte')) svelteCheck = true;
+    if (file.endsWith('.svelte') || SVELTE_CHECK_INPUT_FILES.has(file)) svelteCheck = true;
     if (file === 'tsconfig.json') boundaries.add('renderer');
     else if (file === 'tsconfig.main.json') boundaries.add('main');
     else if (file === 'tsconfig.preload.json') boundaries.add('preload');
     else if (ROOT_PLAYWRIGHT_CONFIG_FILES.has(file)) fullPlaywright = true;
     else if (file === 'vitest.config.ts') fullUnit = true;
-    // Shared with the pull_request workflow's test-ct relevance step.
-    if (isCtContractPath(file)) fullCt = true;
+    // The one CT-contract list (scripts/ct-contract-paths.mjs).
+    if (isCtContractPath(file)) fullCtReasons.push(file);
 
     const known =
       CODE_EXTENSIONS.has(extname(file)) ||
@@ -714,31 +870,30 @@ export function createVerificationPlan(files, options = {}) {
     }
   }
 
-  const checks = [];
-  if (formatFiles.length)
-    checks.push(
-      command('prettier', 'Prettier (changed files)', [
-        'exec',
-        'prettier',
-        '--check',
-        ...formatFiles,
-      ]),
-    );
-  if (lintFiles.length)
-    checks.push(command('eslint', 'ESLint (changed files)', ['exec', 'eslint', ...lintFiles]));
+  const checks = formatAndLintChecks(existing);
+  // actionlint can hang on a loaded host (rhysd/actionlint#702; cloudlands-fe#4332),
+  // so the architecture lane skips it and it runs only for its own inputs.
   if (architecture)
-    checks.push(
-      command('architecture', 'Architecture gates (repo-wide static scans)', [
+    checks.push({
+      ...command('architecture', 'Architecture gates (repo-wide static scans)', [
         'run',
         'lint:architecture',
       ]),
+      env: { [SKIP_WORKFLOW_LINT_ENV]: '1' },
+    });
+  if (workflowLint)
+    checks.push({
+      ...command('workflows', 'Workflow lint (actionlint)', ['run', 'lint:workflows']),
+      // An inherited skip from the caller's shell must not pass this lane unlinted.
+      env: { [SKIP_WORKFLOW_LINT_ENV]: '0' },
+    });
+  if (packageScripts)
+    checks.push(
+      command('package-scripts', 'Package scripts lint', ['run', 'lint:package-scripts']),
     );
   if (typeCheckWrapper)
     checks.push(
-      command('type-check-validate', 'Type check (validate wrapper)', [
-        'run',
-        'type-check:validate',
-      ]),
+      command('type-check-wrapper', 'Type check (wrapper, all programs)', ['run', 'type-check']),
     );
   // Selected test coverage is only equivalent if the real-repository test can run.
   const suiteCovered = (requiredSuite) =>
@@ -752,7 +907,10 @@ export function createVerificationPlan(files, options = {}) {
       ignore: vitestExclude.patterns,
       nodir: true,
     }).length > 0;
-  if (files.some(isEnforcedFile) && !suiteCovered(TRANSLATION_INVENTORY_SUITE))
+  if (
+    scriptLanes.has('i18n-strings') ||
+    (files.some(isEnforcedFile) && !suiteCovered(TRANSLATION_INVENTORY_SUITE))
+  )
     checks.push(
       command('i18n-strings', 'Translation strings (required inventory scan)', [
         'run',
@@ -773,6 +931,10 @@ export function createVerificationPlan(files, options = {}) {
     );
   if (deadCode)
     checks.push(command('knip', 'Dead code (knip, repo-wide)', ['run', 'lint:dead-code']));
+  // Static type checks run before every test lane. A run stops at its first
+  // failure, so a load-sensitive test timeout would otherwise hide a real type
+  // error until it passed (cloudlands-fe#4115 needed three runs to see one).
+  checks.push(...typeChecks(boundaries, svelteCheck));
   if (fullUnit)
     checks.push(
       command(
@@ -845,18 +1007,20 @@ export function createVerificationPlan(files, options = {}) {
     }
   }
 
+  const fullCt = fullCtReasons.length > 0 && !options.skipCtFull;
+  // A skipped full suite still runs the specs that import a changed file, except
+  // through the harness every spec imports, which would select them all again.
   const relatedCt = fullCt
     ? []
-    : findRelatedCtTests([...files, ...directCt], {
-        root,
-        ctTests: options.ctTests,
-        readText: options.readText,
-      });
+    : findRelatedCtTests(
+        [...files.filter((file) => !CT_HARNESS_WIDE_FILES.has(file)), ...directCt],
+        { root, ctTests: options.ctTests, readText: options.readText },
+      );
   if (fullCt)
     checks.push(
       playwrightCommand(
         'ct-full',
-        'Playwright component suite (safe fallback)',
+        CT_FULL_LABEL,
         ['run', 'test:ct', '--', PLAYWRIGHT_RETRIES_ARG],
         'ct',
       ),
@@ -887,50 +1051,6 @@ export function createVerificationPlan(files, options = {}) {
         'test',
         PLAYWRIGHT_RETRIES_ARG,
         ...directPlaywright,
-      ]),
-    );
-  }
-  if (svelteCheck) checks.push(command('svelte-check', 'Svelte check', ['run', 'check']));
-  if (boundaries.has('renderer')) {
-    checks.push(
-      command('tsc-renderer', 'TypeScript (renderer)', [
-        'exec',
-        'tsc',
-        '-p',
-        'tsconfig.json',
-        '--noEmit',
-      ]),
-    );
-  }
-  if (boundaries.has('main')) {
-    checks.push(
-      command('generate-build-config', 'Generate main build config (if missing)', [
-        'run',
-        'generate:build-config',
-        '--',
-        '--if-missing',
-      ]),
-      command('tsc-main', 'TypeScript (main)', [
-        'exec',
-        'tsc',
-        '-p',
-        'tsconfig.main.json',
-        '--noEmit',
-      ]),
-    );
-  }
-  if (boundaries.has('preload')) {
-    checks.push(
-      command('generate-ipc-channels', 'Generate preload IPC channels', [
-        'run',
-        'generate:ipc-channels',
-      ]),
-      command('tsc-preload', 'TypeScript (preload)', [
-        'exec',
-        'tsc',
-        '-p',
-        'tsconfig.preload.json',
-        '--noEmit',
       ]),
     );
   }
@@ -971,8 +1091,23 @@ export function createVerificationPlan(files, options = {}) {
     files,
     prerequisites,
     checks,
+    fullCtReasons,
+    skipped:
+      fullCtReasons.length && options.skipCtFull
+        ? [
+            {
+              id: 'ct-full',
+              label: CT_FULL_LABEL,
+              reasons: fullCtReasons,
+              command: CT_FULL_SEPARATE_COMMAND,
+            },
+          ]
+        : [],
     fallbackReasons: [...new Set(fallbackReasons)].sort(),
     triggerViolations: declared.violations.map((entry) => entry.path),
+    ...(packageScripts && options.packageJsonChange
+      ? { packageJsonChange: options.packageJsonChange }
+      : {}),
   };
 }
 
@@ -989,8 +1124,27 @@ function shellQuote(value) {
 export function printPlan(plan, dryRun, log = console.log) {
   log(`verify:changed: ${plan.files.length} file(s)`);
   for (const file of plan.files) log(`  - ${file}`);
+  if (plan.packageJsonChange?.kind === 'scripts-only') {
+    const names = plan.packageJsonChange.scripts;
+    log(
+      `verify:changed: package.json changes only scripts${names.length ? ` (${names.join(', ')})` : ''}; no full-suite fallback`,
+    );
+  } else if (plan.packageJsonChange?.kind === 'other') {
+    log(`verify:changed: package.json ${plan.packageJsonChange.reason}; full-suite fallback`);
+  }
   if (plan.fallbackReasons.length) {
     log(`verify:changed: safe fallback for ${plan.fallbackReasons.join(', ')}`);
+  }
+  const ctFullBy = plan.fullCtReasons?.join(', ');
+  if (plan.checks.some((check) => check.id === 'ct-full')) {
+    log(
+      `verify:changed: full component suite selected by ${ctFullBy} (CT contract); expect ${CT_FULL_EXPECTED_DURATION} for it alone. --skip-ct-full defers it to a separate run (the nightly run covers it too)`,
+    );
+  }
+  for (const skipped of plan.skipped ?? []) {
+    log(
+      `verify:changed: --skip-ct-full: skipping the full component suite selected by ${skipped.reasons.join(', ')}; run it separately with: ${skipped.command}`,
+    );
   }
   if (plan.triggerViolations?.length) {
     log(
@@ -1034,8 +1188,82 @@ export function checkEnvironment(check, { heldLock = null, baseEnv = process.env
   return env;
 }
 
-async function runCheck(check, root, { heldLock = null } = {}) {
-  console.log(`\n[verify:changed] ${check.label}`);
+/** Retained tail of a captured check's output, enough to explain a failure. */
+const CAPTURED_OUTPUT_LIMIT = 256 * 1024;
+const CAPTURE_DRAIN_MS = 2_000;
+const EXCERPT_LINES = 15;
+const EXCERPT_LINE_WIDTH = 240;
+const PENDING_LINE_LIMIT = 64 * 1024;
+
+/** Terminal text as it reads on screen: no escape codes, and only the last redraw of a `\r` line. */
+function plainLines(text) {
+  return text
+    .split('\n')
+    .map((line) => stripVTControlCharacters(line.replace(/\r$/, '')).split('\r').pop());
+}
+
+/** The last non-blank lines of a failed check's output, for the failure summary. */
+export function failureExcerpt(output, limit = EXCERPT_LINES) {
+  return plainLines(output ?? '')
+    .filter((line) => line.trim() && !/\bELIFECYCLE\b/.test(line))
+    .slice(-limit)
+    .map((line) =>
+      line.length > EXCERPT_LINE_WIDTH ? `${line.slice(0, EXCERPT_LINE_WIDTH - 1)}…` : line,
+    );
+}
+
+/** Appends a check's output to its log as plain text, one complete line at a time per stream. */
+function openCheckLog(path, header) {
+  mkdirSync(dirname(path), { recursive: true });
+  let fd = openSync(path, 'a');
+  writeSync(fd, header);
+  const pending = new Map();
+  const put = (text) => writeSync(fd, `${plainLines(text).join('\n')}\n`);
+  return {
+    write(stream, chunk) {
+      if (fd === null) return;
+      const lines = `${pending.get(stream) ?? ''}${chunk}`.split('\n');
+      let rest = lines.pop();
+      // A redraw-only stream never ends a line; do not hold it in memory unbounded.
+      if (rest.length > PENDING_LINE_LIMIT) {
+        lines.push(rest.split('\r').pop());
+        rest = '';
+      }
+      pending.set(stream, rest);
+      if (lines.length) put(lines.join('\n'));
+    },
+    close() {
+      if (fd === null) return;
+      for (const rest of pending.values()) if (rest) put(rest);
+      closeSync(fd);
+      fd = null;
+    },
+  };
+}
+
+/**
+ * How a check's child process writes its output. Real runs stream it to the
+ * terminal. Under Vitest a check is a practice run that a script test starts
+ * on purpose (often expected to fail), so its output is captured and attached
+ * to the failure instead: its FAIL lines and failure counts must not appear in
+ * the parent suite's log, where they read as real failures (cloudlands-fe#3939).
+ */
+export function checkOutputMode(env = process.env) {
+  return env.VITEST ? 'capture' : 'inherit';
+}
+
+/**
+ * Runs one check. With `logPath`, its stdout and stderr are also written to that
+ * file, so a failure can be read later without rerunning the check.
+ */
+async function runCheck(
+  check,
+  root,
+  { heldLock = null, output = checkOutputMode(), logPath = null } = {},
+) {
+  const capture = output === 'capture';
+  const piped = capture || !!logPath;
+  if (!capture) console.log(`\n[verify:changed] ${check.label}`);
   const launcher =
     check.executable === 'pnpm'
       ? pnpmInvocation(check.args)
@@ -1044,30 +1272,73 @@ async function runCheck(check, root, { heldLock = null } = {}) {
   // lock for direct runs; tell it the lock is already held so it does not
   // wait on its own parent.
   const env = checkEnvironment(check, { heldLock });
+  // A piped child no longer sees a terminal; keep the colors the terminal showed.
+  if (piped && !capture && process.stdout.isTTY && env.NO_COLOR === undefined)
+    env.FORCE_COLOR ??= '1';
+  const checkLog = logPath
+    ? openCheckLog(logPath, `$ ${[check.executable, ...check.args].map(shellQuote).join(' ')}\n\n`)
+    : null;
   await new Promise((resolveRun, reject) => {
     const child = spawn(launcher.executable, launcher.args, {
       cwd: root,
-      stdio: 'inherit',
+      stdio: capture ? ['ignore', 'pipe', 'pipe'] : piped ? ['inherit', 'pipe', 'pipe'] : 'inherit',
       shell: launcher.shell,
       env,
     });
+    let captured = '';
+    for (const [stream, terminal] of [
+      [child.stdout, process.stdout],
+      [child.stderr, process.stderr],
+    ]) {
+      // Decode per stream so a multibyte character split across chunks survives.
+      stream?.setEncoding('utf8');
+      stream?.on('data', (chunk) => {
+        captured = (captured + chunk).slice(-CAPTURED_OUTPUT_LIMIT);
+        checkLog?.write(stream, chunk);
+        if (!capture) terminal.write(chunk);
+      });
+    }
     activeChildren.add(child);
     child.on('error', (error) => {
       activeChildren.delete(child);
+      checkLog?.close();
       reject(error);
     });
-    child.on('exit', (code, signal) => {
+    let settled = false;
+    const settle = (code, signal) => {
+      if (settled) return;
+      settled = true;
       activeChildren.delete(child);
+      checkLog?.close();
       if (code === 0) resolveRun();
-      else
+      else {
+        const reason = `${check.label} failed${signal ? ` with ${signal}` : ` with exit code ${code ?? 1}`}`;
+        const details = capture
+          ? `\n--- captured output of ${check.label} ---\n${captured.trimEnd()}\n--- end of captured output ---`
+          : '';
         reject(
-          Object.assign(
-            new Error(
-              `${check.label} failed${signal ? ` with ${signal}` : ` with exit code ${code ?? 1}`}`,
-            ),
-            { exitCode: code, signal },
-          ),
+          Object.assign(new Error(reason + details), {
+            exitCode: code,
+            signal,
+            ...(piped ? { output: captured } : {}),
+            ...(logPath ? { logPath } : {}),
+          }),
         );
+      }
+    };
+    child.on('exit', (code, signal) => {
+      if (!piped) return settle(code, signal);
+      // Let the pipes drain, but never wait on a grandchild (a CT server, a
+      // Playwright worker) that inherited them and outlives the check.
+      const drained = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        settle(code, signal);
+      }, CAPTURE_DRAIN_MS);
+      child.once('close', () => {
+        clearTimeout(drained);
+        settle(code, signal);
+      });
     });
   });
 }
@@ -1240,12 +1511,32 @@ function describeCoverage(coverage) {
   return `checks ${part(coverage.counts.checks)}; unit files ${part(coverage.counts.unitFiles)}`;
 }
 
+/** A failed check's log path and the last lines of its output, as indented summary lines. */
+function failureDetails(error, root) {
+  if (!error?.logPath) return [];
+  return [
+    `  log: ${slash(relative(root, error.logPath))}`,
+    ...failureExcerpt(error.output).map((line) => `    | ${line}`),
+  ];
+}
+
+/** Whether a check ended because it was interrupted (Ctrl+C or SIGTERM), not because it failed. */
+function isInterruption(error) {
+  return (
+    error?.signal === 'SIGINT' ||
+    error?.signal === 'SIGTERM' ||
+    error?.exitCode === 130 ||
+    error?.exitCode === 143
+  );
+}
+
 export async function runVerificationPlan(plan, root, options = {}) {
   const env = options.env ?? process.env;
   const run = options.runCheck ?? runCheck;
   const acquireLock = options.acquireLock ?? acquireVerificationLock;
   const lockPath = options.lockPath ?? defaultLockPath;
   const log = options.log ?? console.log;
+  const skipped = plan.skipped ?? [];
 
   // Keep prerequisites separate from checks so {...plan, checks: selectedChecks}
   // retains them. Resolve every reference before spawning anything, then validate
@@ -1326,12 +1617,22 @@ export async function runVerificationPlan(plan, root, options = {}) {
   let coverage = null;
   const finish = () => {
     if (!attempt || coverage) return coverage;
-    coverage = buildCoverage({
-      attemptId: attempt.id,
-      obligations: credits?.obligations ?? obligationsFor(plan, selections),
-      credits,
-      results: readResults(attempt.resultsPath) ?? [],
-    });
+    coverage = {
+      ...buildCoverage({
+        attemptId: attempt.id,
+        obligations: credits?.obligations ?? obligationsFor(plan, selections),
+        credits,
+        results: readResults(attempt.resultsPath) ?? [],
+      }),
+      // Skipped on request, so not an obligation of this attempt; a later run
+      // without the flag selects (and --resume reruns) the suite again.
+      skipped: skipped.map(({ id, reasons, command }) => ({
+        id,
+        reason: '--skip-ct-full',
+        selectedBy: reasons,
+        command,
+      })),
+    };
     attempt.writeFile('coverage.json', `${JSON.stringify(coverage, null, 2)}\n`);
     log(
       `verify:changed: coverage ${coverage.complete ? 'complete' : 'incomplete'}: ${describeCoverage(coverage)}`,
@@ -1342,6 +1643,10 @@ export async function runVerificationPlan(plan, root, options = {}) {
   options.onAttempt?.({ attempt, finish });
   if (attempt) log(`verify:changed: record: ${attempt.path}`);
 
+  // With keepGoing a failed check is recorded and the remaining checks still run,
+  // so one attempt reports (and records) every failure instead of the first.
+  const failures = [];
+  let executed = 0;
   try {
     for (const check of plan.checks) {
       if (terminating) throw new Error('verification interrupted');
@@ -1351,7 +1656,12 @@ export async function runVerificationPlan(plan, root, options = {}) {
         log(`\n[verify:changed] ${check.label}: resumed (${execution.skip})`);
         continue;
       }
+      if (check.id === 'ct-full')
+        log(
+          `\n[verify:changed] ${check.label}: expect ${CT_FULL_EXPECTED_DURATION}; to defer it, stop here and rerun with --resume --skip-ct-full`,
+        );
       const command = commandIdentity(check);
+      executed += 1;
       attempt?.append({
         type: 'check-start',
         id: check.id,
@@ -1359,9 +1669,10 @@ export async function runVerificationPlan(plan, root, options = {}) {
         command,
         executed: { executable: execution.check.executable, args: execution.check.args },
       });
+      const logPath = attempt ? join(attempt.directory, 'logs', `${check.id}.log`) : null;
       try {
         const lockKey = verificationLockKey(check, env);
-        if (!lockKey) await run(execution.check, root);
+        if (!lockKey) await run(execution.check, root, { logPath });
         else {
           const timeoutMs = lockTimeout(lockKey, env.VERIFY_CHANGED_LOCK_TIMEOUT_MS);
           log(`\n[verify:changed] waiting up to ${timeoutMs}ms for ${lockKey} lock`);
@@ -1371,23 +1682,37 @@ export async function runVerificationPlan(plan, root, options = {}) {
             cwd: root,
           });
           try {
-            await run(execution.check, root, { heldLock: lockKey });
+            await run(execution.check, root, { heldLock: lockKey, logPath });
           } finally {
             releaseLock();
           }
         }
       } catch (error) {
+        // Ctrl+C reaches the check and this process together, and the check's
+        // exit can be handled before our own signal handler sets `terminating`.
+        const interrupted = terminating || isInterruption(error);
         attempt?.append({
           type: 'check-end',
           id: check.id,
           invocation,
           command,
           // A check stopped by a termination signal is unfinished, not failed.
-          status: terminating ? 'interrupted' : 'failed',
+          status: interrupted ? 'interrupted' : 'failed',
           exitCode: error?.exitCode ?? null,
           signal: error?.signal ?? null,
         });
-        throw error;
+        if (interrupted) throw error;
+        if (!options.keepGoing) {
+          const where = failureDetails(error, root);
+          if (where.length && error instanceof Error)
+            error.message = `${error.message}\n${where.join('\n')}`;
+          throw error;
+        }
+        failures.push({ check, error });
+        log(
+          `[verify:changed] ${error instanceof Error ? error.message : error}\n[verify:changed] --keep-going: continuing with the remaining checks`,
+        );
+        continue;
       }
       attempt?.append({
         type: 'check-end',
@@ -1401,6 +1726,22 @@ export async function runVerificationPlan(plan, root, options = {}) {
   } finally {
     finish();
   }
+  if (failures.length) {
+    const lines = failures.map(({ check, error }) => {
+      const reason = String(error instanceof Error ? error.message : error).split('\n')[0];
+      // A lock timeout, for one, does not name the check it was waiting for.
+      return [
+        `  - ${reason.startsWith(check.label) ? reason : `${check.label}: ${reason}`}`,
+        ...failureDetails(error, root).map((line) => `  ${line}`),
+      ].join('\n');
+    });
+    const next = attempt
+      ? `See ${attempt.path}/coverage.json; rerun with --resume to run only what did not pass.`
+      : 'Rerun to verify again.';
+    throw new Error(
+      `${failures.length} of ${executed} check(s) failed:\n${lines.join('\n')}\n${next}`,
+    );
+  }
   if (coverage && !coverage.complete) {
     const missing = [...coverage.checks, ...coverage.unitFiles].filter(
       (entry) => entry.status !== 'executed-passed' && entry.status !== 'resumed-passed',
@@ -1410,6 +1751,10 @@ export async function runVerificationPlan(plan, root, options = {}) {
       `coverage incomplete: ${missing.length} obligation(s) not satisfied (first: ${first.file ? `${first.lane} ${first.file}` : first.id}, ${first.status}). See ${attempt.path}/coverage.json`,
     );
   }
+  for (const entry of skipped)
+    log(
+      `verify:changed: ${entry.label} skipped (--skip-ct-full); run it separately with: ${entry.command}`,
+    );
 }
 
 export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, options = {}) {
@@ -1421,33 +1766,77 @@ export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, opt
   const args = parseArgs(argv);
   if (args.help) {
     log(
-      'Usage: pnpm run verify:changed -- [--dry-run | --resolved-plan] [--resume] [--max-unit-files N] [--base <ref>] [paths...]',
+      'Usage: pnpm run verify:changed -- [--static] [--dry-run | --resolved-plan] [--resume] [--keep-going] [--skip-ct-full] [--max-unit-files N] [--base <ref>] [paths...]',
+    );
+    log(
+      '  --static: only Prettier and ESLint on the changed files, then knip, svelte-check, the renderer, main and preload type checks and the unit-test type baseline repo-wide; no tests. Runs even with nothing changed.',
     );
     log(
       '  --resume: reuse compatible passing receipts from earlier attempts and run only what remains; completes only when every current check and unit file is covered.',
     );
     log(
-      `  With no paths: verifies the working-tree changes; when the worktree is clean and HEAD is ahead of ${DEFAULT_BASE}, defaults to --base ${DEFAULT_BASE}.`,
+      '  --keep-going: after a failed check, still run (and record) every remaining check, then fail listing all failed checks; prerequisites still stop the run.',
+    );
+    log(
+      `  --skip-ct-full: leave out the full Playwright component suite (${CT_FULL_EXPECTED_DURATION}) that CT-contract paths such as src/app.css select; changed specs still run. coverage.json records the skip. Run the suite separately with ${CT_FULL_SEPARATE_COMMAND}, the sharded full run, which like CI leaves out @quarantine tests and fails on flaky ones.`,
+    );
+    log(
+      "  Each check's output is saved to <record>/logs/<check id>.log; a failure prints its log path and last lines.",
+    );
+    log(
+      `  With no paths: verifies the uncommitted changes plus, when HEAD is ahead of ${DEFAULT_BASE}, the commits since its merge-base (as --base ${DEFAULT_BASE}). The first line names the mode used, also when nothing is left to verify (exit 2).`,
     );
     return 0;
   }
   let base = args.base;
-  let files = args.paths.length
-    ? expandInputPaths(args.paths, root)
-    : collectChangedFiles(root, { base });
-  if (!args.paths.length && !base && files.length === 0 && isAheadOf(DEFAULT_BASE, root)) {
-    base = DEFAULT_BASE;
-    log(`verify:changed: worktree clean; verifying commits since merge-base with ${base}`);
-    files = collectChangedFiles(root, { base });
+  let ahead = null;
+  let mode;
+  if (args.paths.length) mode = 'verifying the given paths';
+  else if (base) mode = `verifying uncommitted changes plus commits since merge-base with ${base}`;
+  else {
+    ahead = aheadState(DEFAULT_BASE, root);
+    if (ahead === 'ahead') {
+      base = DEFAULT_BASE;
+      mode = `verifying uncommitted changes plus commits since merge-base with ${base}`;
+    } else if (ahead === 'not-ahead') {
+      mode = `verifying uncommitted changes only; HEAD is not ahead of ${DEFAULT_BASE}`;
+    } else {
+      mode = `verifying uncommitted changes only; cannot compare HEAD with ${DEFAULT_BASE}, pass --base <ref> to include commits`;
+    }
   }
-  if (!args.paths.length && files.length === 0) {
+  const uncommitted = args.paths.length ? [] : uncommittedFiles(root);
+  const files = args.paths.length
+    ? expandInputPaths(args.paths, root)
+    : [...new Set([...uncommitted, ...(base ? committedFiles(base, root) : [])])].sort();
+  const prefix = args.static ? 'static checks; ' : '';
+  if (args.static && !args.paths.length && files.length === 0) {
+    mode = 'nothing changed, running the repo-wide checks only';
+  } else if (!args.paths.length && files.length === 0) {
     const hint = base
       ? ` and no files changed relative to the merge-base with ${base}`
-      : `; pass --base ${DEFAULT_BASE} to verify this branch's commits against main`;
+      : ahead === 'not-ahead'
+        ? ` and HEAD is not ahead of ${DEFAULT_BASE}`
+        : `; cannot compare HEAD with ${DEFAULT_BASE}, pass --base <ref> to verify this branch's commits`;
     log(`verify:changed: nothing to verify — the worktree is clean${hint}`);
     return 2;
   }
-  const plan = createVerificationPlan(files, { root });
+  if (!args.base && base && uncommitted.length === 0 && files.length) {
+    mode = `worktree clean; verifying commits since merge-base with ${base}`;
+  }
+  log(`verify:changed: ${prefix}${mode}`);
+  const plan = createVerificationPlan(files, {
+    root,
+    static: args.static,
+    skipCtFull: args.skipCtFull,
+    packageJsonChange:
+      !args.static && files.includes('package.json')
+        ? packageJsonChangeFor(root, {
+            base: args.paths.length ? args.base : base,
+            ahead,
+            requireBase: args.paths.length > 0,
+          })
+        : undefined,
+  });
   printPlan(plan, args.dryRun, log);
   if (args.dryRun || plan.checks.length === 0) return 0;
 
@@ -1461,12 +1850,38 @@ export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, opt
     resolvedPlan: args.resolvedPlan,
     maxUnitFiles: args.maxUnitFiles,
     resume: args.resume,
+    keepGoing: args.keepGoing,
     record: true,
     argv,
     onAttempt: options.onAttempt,
     log,
   });
   return 0;
+}
+
+// The baseline package.json: the merge-base with the branch base (explicit
+// --base, else origin/main when HEAD is ahead of it), else HEAD. Comparing the
+// worktree with it covers committed and uncommitted edits alike. Explicit-path
+// runs resolve the default base here, since only package.json needs git; when
+// origin/main cannot be compared, HEAD could hide this branch's committed
+// edits, so they keep the full fallback. Change-set runs then verify only the
+// uncommitted edits, so HEAD is their baseline.
+function packageJsonChangeFor(root, { base, ahead, requireBase }) {
+  let ref = base;
+  if (!ref) {
+    const state = ahead ?? aheadState(DEFAULT_BASE, root);
+    if (state === 'ahead') ref = DEFAULT_BASE;
+    else if (state === 'unresolved' && requireBase)
+      return {
+        kind: 'other',
+        reason: `baseline unresolved; cannot compare HEAD with ${DEFAULT_BASE}, pass --base <ref>`,
+      };
+  }
+  try {
+    return readPackageJsonChange(root, ref ? mergeBase(ref, root) : 'HEAD');
+  } catch (error) {
+    return { kind: 'other', reason: `baseline unreadable (${error.message})` };
+  }
 }
 
 /**

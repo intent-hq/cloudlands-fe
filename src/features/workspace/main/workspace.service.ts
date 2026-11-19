@@ -5,6 +5,7 @@
  * Uses repository pattern for data access and event bus for notifications.
  */
 
+import { collectListPages } from '$shared/paged-list';
 import { BrowserWindow } from 'electron';
 import { promises as fs } from 'fs';
 
@@ -27,6 +28,7 @@ import { CHIEF_WORKSPACE_ID, type WorkspaceId } from '../../../shared/types/bran
 import { isValidWorkspaceIdFormat } from '../../../main/utils/workspace-validation';
 import type { WorkspaceRepository } from './workspace.repository';
 import { DaemonWorkspaceRepository, getChiefWorkspace } from './workspace.repository';
+import { getRendererWebContents } from '../../../main/window-backend';
 
 const logger = new Logger('WorkspaceService');
 
@@ -127,7 +129,7 @@ export class WorkspaceService {
    * a pending entry (`expiresAt === null`) is always reused regardless of how
    * long it has been in flight. A rejected promise is evicted immediately so
    * the next caller retries rather than waiting out the TTL on a cached failure.
-   * Mutation methods (`updateWorkspace`, `duplicateWorkspace`, `deleteWorkspace`,
+   * Mutation methods (`updateWorkspace`, `deleteWorkspace`,
    * `archiveWorkspace`, `unarchiveWorkspace`, `restoreWorkspace`) clear this
    * cache on success so a list requested shortly after a write does not serve
    * pre-mutation rows.
@@ -155,9 +157,13 @@ export class WorkspaceService {
     const entry: { expiresAt: number | null; promise: Promise<Workspace[]> } = {
       expiresAt: null,
       promise: (async () => {
-        const response = (await getBackendClient().request('workspace.list', {
-          includeArchived,
-        })) as { workspaces?: unknown[] };
+        const client = getBackendClient();
+        const response = (await collectListPages(
+          (params) =>
+            client.request('workspace.list', params) as Promise<{ workspaces?: unknown[] }>,
+          { includeArchived },
+          'workspaces',
+        )) as { workspaces?: unknown[] };
         const rows = Array.isArray(response?.workspaces) ? response.workspaces : [];
         return rows.map((raw) => this.normalizeDaemonWorkspace(raw as Record<string, unknown>));
       })(),
@@ -217,6 +223,8 @@ export class WorkspaceService {
         return WorkspaceStatus.Inactive;
       case 'archived':
         return WorkspaceStatus.Archived;
+      case 'retired':
+        return WorkspaceStatus.Retired;
       case 'deleted':
         return WorkspaceStatus.Deleted;
       default:
@@ -352,7 +360,9 @@ export class WorkspaceService {
       // archived filter mirrors the daemon's `includeArchived` so callers that
       // request only active workspaces get the same rows either way.
       const filteredWorkspaces = allWorkspaces.filter((w) => {
-        if (w.status === WorkspaceStatus.Deleted) {
+        // Retired rows need the explicit `includeRetired` opt-in (PROTOCOL §5.1
+        // Retired workspaces), which this list never sends.
+        if (w.status === WorkspaceStatus.Deleted || w.status === WorkspaceStatus.Retired) {
           return false;
         }
         if (w.status === WorkspaceStatus.Archived && !includeArchived) {
@@ -599,8 +609,8 @@ export class WorkspaceService {
     try {
       const windows = BrowserWindow.getAllWindows();
       for (const win of windows) {
-        if (!win.isDestroyed()) {
-          win.webContents.send('workspace:background-enrichment-complete', {
+        for (const contents of getRendererWebContents(win)) {
+          contents.send('workspace:background-enrichment-complete', {
             workspaceId,
             updates,
           });
@@ -860,6 +870,17 @@ export class WorkspaceService {
       // for these, so coerce nulls back to `undefined` before returning.
       if ((merged.prUrl as unknown) === null) merged.prUrl = undefined;
       if ((merged.prNumber as unknown) === null) merged.prNumber = undefined;
+      // The daemon omits `label` from Workspace payloads when it is unset, so
+      // its absence is authoritative: never fall back to a cached label.
+      const daemonLabel = (daemonWorkspace as { label?: unknown }).label;
+      if (typeof daemonLabel === 'string') merged.label = daemonLabel;
+      else delete merged.label;
+      // `autoArchiveDisabled` is likewise omitted while false.
+      if ((daemonWorkspace as { autoArchiveDisabled?: unknown }).autoArchiveDisabled === true) {
+        merged.autoArchiveDisabled = true;
+      } else {
+        delete merged.autoArchiveDisabled;
+      }
 
       if (requestedPrStatus !== undefined) {
         if (requestedPrStatus === null) {
@@ -898,47 +919,6 @@ export class WorkspaceService {
         ok: false,
         error: this.extractErrorMessage(error),
       };
-    }
-  }
-
-  /**
-   * Duplicate a workspace
-   *
-   * Delegates to the daemon (`workspace.duplicate`, PROTOCOL.md §5.1). The
-   * daemon owns fresh-id allocation, worktree provisioning, spec seeding, and
-   * non-spec note copy; the FE only forwards the request.
-   */
-  async duplicateWorkspace(id: WorkspaceId, newTitle?: string): Promise<Result<Workspace, string>> {
-    try {
-      logger.info('Starting duplication of workspace', { workspaceId: id });
-
-      const response = (await getBackendClient().request('workspace.duplicate', {
-        workspaceId: id,
-        ...(newTitle ? { newTitle } : {}),
-      })) as { workspace?: unknown } | unknown;
-      const raw =
-        response && typeof response === 'object' && 'workspace' in response
-          ? (response as { workspace?: unknown }).workspace
-          : response;
-      if (!raw || typeof raw !== 'object') {
-        return { ok: false, error: m.workspaceService_invalidDaemonPayload_error() };
-      }
-      const newWorkspace = this.normalizeDaemonWorkspace(raw as Record<string, unknown>);
-
-      // Invalidate the workspace.list cache so a list requested shortly after
-      // this write does not serve pre-mutation rows.
-      this.workspaceListCache.clear();
-
-      logger.info('Workspace duplicated successfully', {
-        sourceId: id,
-        newId: newWorkspace.id,
-        title: newWorkspace.title,
-      });
-
-      return { ok: true, data: newWorkspace };
-    } catch (error) {
-      logger.error('Error duplicating workspace', error as Error, { workspaceId: id });
-      return { ok: false, error: this.extractErrorMessage(error) };
     }
   }
 

@@ -28,6 +28,7 @@
     closeWorkspaceTab,
     endDrag,
     moveWorkspace,
+    moveWorkspaceTabGroup,
     openWorkspaceTab,
     startDrag,
   } from '$store/renderer/slices/tab-state/tab-state-slice';
@@ -35,18 +36,19 @@
     getReleasedWorkspaceTabMove,
     getWorkspaceTabAutoScrollDelta,
     getWorkspaceTabInsertionIndex,
-    proposeWorkspaceTabOrder,
     type WorkspaceTabSlot,
   } from '$lib/components/workspace/utils/workspace-tab-drag';
   import {
     selectCurrentWorkspaceTabId,
+    selectOpenWorkspaceTabGroupId,
+    selectWorkspaceTabGroups,
     selectWorkspaceTabOrder,
   } from '$store/renderer/slices/tab-state/tab-state-selectors';
   import { selectWorkspaceItems } from '$store/renderer/slices/workspace/workspace-selectors';
   import { selectWorkspaceTabStatuses } from '$store/renderer/slices/hud/hud-selectors';
   import type { WorkspaceTabStatus } from '$store/renderer/slices/hud/hud-types';
   import { WorkspaceStatus } from '$shared/types';
-  import { resolveEmptyWindowDestination } from '$features/workspace/utils/empty-window-destination';
+  import { resolveWindowEmptyDestination } from '$features/workspace/utils/window-empty-destination';
   import {
     WORKSPACE_TAB_MOVED_EVENT,
     type WorkspaceTabMovedEventDetail,
@@ -61,7 +63,23 @@
   } from '$lib/components/ui/sidebar-context-menu/types';
   import WorkspaceTabFlare from './WorkspaceTabFlare.svelte';
   import { buildWorkspaceTabContextMenu } from './workspace-tab-context-actions';
-  import { prepareTabOutros, workspaceTabLifecycleMotion } from './workspace-tab-lifecycle-motion';
+  import WorkspaceTabGroupChip from './WorkspaceTabGroupChip.svelte';
+  import './workspace-tab-groups.css';
+  import WorkspaceTabLoadingTab from './WorkspaceTabLoadingTab.svelte';
+  import {
+    createWorkspaceTabGroupController,
+    type WorkspaceTabMenuTarget,
+  } from './workspace-tab-group-controller';
+  import {
+    getReleasedWorkspaceTabGroupMove,
+    layoutWorkspaceTabStrip,
+    proposeWorkspaceStripDragOrder,
+    workspaceTabGroupItemKey,
+    workspaceTabGroupSlotAttributes,
+    type WorkspaceTabStripItem,
+  } from './workspace-tab-group-items';
+  import { prepareTabOutros, workspaceTabStripItemMotion } from './workspace-tab-strip-item-motion';
+  import { resolveWorkspaceTabKeyAction } from './workspace-tab-strip-keys';
   import {
     WORKSPACE_TAB_CORNER_RADIUS_PX,
     WORKSPACE_TAB_EDGE_FADE_WIDTH_PX,
@@ -96,6 +114,9 @@
   const workspaceTabOrder$ = selectWorkspaceTabOrder();
   const workspaceItems$ = selectWorkspaceItems();
   const workspaceTabStatuses$ = selectWorkspaceTabStatuses();
+  const groups$ = selectWorkspaceTabGroups();
+  const openGroup$ = selectOpenWorkspaceTabGroupId();
+  let editingGroupId = $state<string | null>(null);
   let workspaceHoverCardOpenDelay = $state(WORKSPACE_HOVER_CARD_OPEN_DELAY_MS);
   const openWorkspaceHoverCardIds = new Set<string>();
   const pointerOpenEligibleWorkspaceHoverCardIds = new Set<string>();
@@ -110,14 +131,19 @@
   );
   const visibleTabIds = $derived($workspaceTabOrder$);
   interface WorkspaceTabDragSession {
-    originalOrder: string[];
+    /** Visible tabs and collapsed group chips at drag start. */
+    originalItems: WorkspaceTabStripItem[];
+    /** Every tab at drag start, in store order. */
+    fullOrder: string[];
     pointerOffsetX: number;
     origin: { left: number; top: number; width: number; height: number };
     slots: WorkspaceTabSlot[];
     startScrollLeft: number;
   }
   interface WorkspaceTabPointerGrab {
+    /** The grabbed strip item: a workspace id, or a group chip's item key. */
     workspaceId: string;
+    groupId: string | null;
     pointerId: number;
     startClientX: number;
     startClientY: number;
@@ -126,6 +152,12 @@
     captureTarget: HTMLElement | null;
   }
   let draggedWorkspaceId = $state<string | null>(null);
+  let draggedGroupId = $state<string | null>(null);
+  /** Strip item key of the dragged tab or group chip. */
+  const draggedKey = $derived(
+    draggedGroupId ? workspaceTabGroupItemKey(draggedGroupId) : draggedWorkspaceId,
+  );
+  const dragging = $derived(draggedKey !== null);
   let dragSession = $state<WorkspaceTabDragSession | null>(null);
   let pendingDragPointer: WorkspaceTabPointerGrab | null = null;
   let dragClientX = $state(0);
@@ -138,6 +170,9 @@
     activeWorkspaceId === undefined ? $currentWorkspaceTabId$ : activeWorkspaceId,
   );
   const visualActiveWorkspaceId = $derived(selectedWorkspaceId);
+  const stripLayout = $derived(
+    layoutWorkspaceTabStrip(renderedTabOrder, $groups$, $openGroup$, draggedWorkspaceId),
+  );
   const workspaceTabMotionDuration = $derived(
     reducedMotion.current ? 0 : WORKSPACE_TAB_MOTION_DURATION_MS,
   );
@@ -159,9 +194,9 @@
       : 'black 100%';
     return `linear-gradient(to right, ${leftStops}, ${rightStops})`;
   });
-  const ownedTabIds = $derived(renderedTabOrder.map((id) => `workspace-tab-${id}`).join(' '));
+  const ownedTabIds = $derived(stripLayout.tabIds.map((id) => `workspace-tab-${id}`).join(' '));
   let tabButtons = $state<Record<string, HTMLButtonElement | null>>({});
-  const tabSurfaces = new Map<string, HTMLElement>();
+  const stripItemSurfaces = new Map<string, HTMLElement>();
   const ACTIVE_TAB_EDGE_GAP = 2;
   const POINTER_DRAG_THRESHOLD = 4;
   const activeTabBoundsPollers = new Set<() => void>();
@@ -171,23 +206,44 @@
   let layoutTracking = false;
   let dragTracking = false;
   let scrollTracking = false;
-  let tabContextMenu = $state<(SidebarContextPosition & { workspaceId: string }) | null>(null);
+  let tabContextMenu = $state<(SidebarContextPosition & WorkspaceTabMenuTarget) | null>(null);
   $effect(() => {
-    if (tabContextMenu && !visibleTabIds.includes(tabContextMenu.workspaceId))
-      tabContextMenu = null;
+    void [$groups$, visibleTabIds];
+    if (tabContextMenu && !tabGroups.hasMenuTarget(tabContextMenu)) tabContextMenu = null;
   });
   const tabContextMenuItems = $derived.by<SidebarMenuEntry[]>(() => {
-    if (!tabContextMenu) return [];
-    const { workspaceId } = tabContextMenu;
-    return buildWorkspaceTabContextMenu({
-      order: $workspaceTabOrder$,
+    const menu = tabContextMenu;
+    if (!menu) return [];
+    void $groups$;
+    if (menu.kind === 'group') return tabGroups.groupMenu(menu.groupId);
+    const { workspaceId } = menu;
+    return tabGroups.tabMenu(
       workspaceId,
-      onClose: () => closeWorkspace(workspaceId),
-      onCloseTabs: closeWorkspaceTabs,
-      microConnected: $microConnected$,
-      onDismiss: () => (tabContextMenu = null),
-    });
+      buildWorkspaceTabContextMenu({
+        order: $workspaceTabOrder$,
+        workspaceId,
+        onClose: () => closeWorkspace(workspaceId),
+        onCloseTabs: closeWorkspaceTabs,
+        microConnected: $microConnected$,
+        onDismiss: () => (tabContextMenu = null),
+      }),
+    );
   });
+
+  const tabGroups = createWorkspaceTabGroupController({
+    getSelectedWorkspaceId: () => selectedWorkspaceId,
+    openWorkspace: (workspaceId) => void openWorkspace(workspaceId),
+    closeWorkspaceTabs: (workspaceIds) => closeWorkspaceTabs(workspaceIds),
+    setEditingGroupId: (groupId) => (editingGroupId = groupId),
+  });
+
+  function openTabContextMenu(event: MouseEvent | KeyboardEvent, target: WorkspaceTabMenuTarget) {
+    const position = getSidebarContextPosition(event);
+    if (!position) return;
+    cancelPointerDrag();
+    const tabFocus = target.kind === 'tab' ? tabButtons[target.workspaceId] : undefined;
+    tabContextMenu = { ...position, ...target, returnFocus: tabFocus ?? position.returnFocus };
+  }
   const run = (sync: boolean, fn: () => void) => (sync ? flushSync(fn) : fn());
   const reportActiveTabTracking = ({ sync = true } = {}) =>
     run(sync, () => onActiveTabTrackingChange?.(layoutTracking || dragTracking || scrollTracking));
@@ -300,6 +356,7 @@
   $effect(() => {
     void renderedTabOrder;
     void horizontalPositionTrackingKey;
+    void $openGroup$;
     const trackingDuration = workspaceTabMotionDuration;
     if (activeTabBoundsPollers.size === 0) return;
     layoutTracking = true;
@@ -330,7 +387,7 @@
     };
   });
   $effect(() => {
-    dragTracking = draggedWorkspaceId !== null;
+    dragTracking = dragging;
     reportActiveTabTracking({ sync: false });
     return () => {
       dragTracking = false;
@@ -338,7 +395,7 @@
     };
   });
   $effect(() => {
-    if (!draggedWorkspaceId) return;
+    if (!dragging) return;
     void dragClientX;
     const frame = requestAnimationFrame(() => {
       activeTabBoundsPollers.forEach((poll) => poll());
@@ -388,14 +445,7 @@
       const stripRect = strip?.getBoundingClientRect() ?? null;
       let scrollDelta = 0;
       let scrollTarget: number | null = null;
-      if (
-        allowClamp &&
-        shouldClamp &&
-        strip &&
-        stripRect &&
-        !draggedWorkspaceId &&
-        !layoutTracking
-      ) {
+      if (allowClamp && shouldClamp && strip && stripRect && !dragging && !layoutTracking) {
         if (tabRect.left < stripRect.left + ACTIVE_TAB_EDGE_GAP) {
           scrollDelta = tabRect.left - stripRect.left - ACTIVE_TAB_EDGE_GAP;
         } else if (tabRect.right > stripRect.right - ACTIVE_TAB_EDGE_GAP) {
@@ -525,17 +575,19 @@
     };
   }
 
-  function registerTabSurface(node: HTMLElement, workspaceId: string) {
-    tabSurfaces.set(workspaceId, node);
+  function registerStripItemSurface(node: HTMLElement, key: string | undefined) {
+    if (!key) return;
+    stripItemSurfaces.set(key, node);
     return {
       destroy() {
-        tabSurfaces.delete(workspaceId);
+        stripItemSurfaces.delete(key);
       },
     };
   }
 
   async function openWorkspace(workspaceId: string, restoreFocus = false) {
     appStore.dispatch(openWorkspaceTab(workspaceId));
+    // eslint-disable-next-line intent/no-raw-workspace-navigation -- selects a tab already in the strip; it is focused before navigating so the strip highlights at once.
     await goto(`/workspace/${workspaceId}`);
     if (restoreFocus) requestAnimationFrame(() => tabButtons[workspaceId]?.focus());
   }
@@ -551,10 +603,11 @@
     reportActiveTabTracking();
     activeTabBoundsControllers.get(workspaceId)?.(false);
     if (nextWorkspaceId) activeTabBoundsControllers.get(nextWorkspaceId)?.(true);
+    // eslint-disable-next-line intent/no-raw-workspace-navigation -- tab-close fallback to the tab the strip just selected.
     void goto(
       nextWorkspaceId
         ? `/workspace/${nextWorkspaceId}`
-        : resolveEmptyWindowDestination(selectWorkspaceItems.select(appStore.state)),
+        : resolveWindowEmptyDestination(appStore.state),
     );
   }
 
@@ -573,41 +626,29 @@
       activeTabBoundsControllers.get(closingWorkspaceId)?.(false);
       if (nextWorkspaceId) activeTabBoundsControllers.get(nextWorkspaceId)?.(true);
     }
+    // eslint-disable-next-line intent/no-raw-workspace-navigation -- tab-close fallback to the tab the strip just selected.
     void goto(
       nextWorkspaceId
         ? `/workspace/${nextWorkspaceId}`
-        : resolveEmptyWindowDestination(selectWorkspaceItems.select(appStore.state)),
+        : resolveWindowEmptyDestination(appStore.state),
     );
   }
 
   function handleWorkspaceTabContextMenu(event: MouseEvent | KeyboardEvent, workspaceId: string) {
-    const position = getSidebarContextPosition(event);
-    if (!position) return;
-    cancelPointerDrag();
-    tabContextMenu = { ...position, workspaceId, returnFocus: tabButtons[workspaceId] ?? null };
+    openTabContextMenu(event, { kind: 'tab', workspaceId });
   }
 
-  function moveWorkspaceTab(workspaceId: string, direction: -1 | 1) {
-    const currentIndex = visibleTabIds.indexOf(workspaceId);
-    const targetIndex = currentIndex + direction;
-    const targetId = visibleTabIds[targetIndex];
-    if (currentIndex < 0 || !targetId) return;
-
-    appStore.dispatch(moveWorkspace(workspaceId, targetId, direction === -1 ? 'before' : 'after'));
+  function announceReorder(workspaceId: string, position: number) {
     reorderAnnouncement = m.layout_workspaceTabStrip_reorderAnnouncement({
       name: workspaceById.get(workspaceId)?.title || m.layout_workspaceTabStrip_untitled_label(),
-      position: targetIndex + 1,
+      position,
     });
-    requestAnimationFrame(() => tabButtons[workspaceId]?.focus());
   }
 
   function handleGlobalWorkspaceTabMoved(event: CustomEvent<WorkspaceTabMovedEventDetail>) {
     const { workspaceId, position } = event.detail;
     if (!visibleTabIds.includes(workspaceId) || position < 1) return;
-    reorderAnnouncement = m.layout_workspaceTabStrip_reorderAnnouncement({
-      name: workspaceById.get(workspaceId)?.title || m.layout_workspaceTabStrip_untitled_label(),
-      position,
-    });
+    announceReorder(workspaceId, position);
     requestAnimationFrame(() => {
       const tab = tabButtons[workspaceId];
       if (!tab) return;
@@ -619,34 +660,18 @@
   function handleTabKeydown(event: KeyboardEvent, workspaceId: string) {
     handleWorkspaceTabContextMenu(event, workspaceId);
     if (event.defaultPrevented) return;
-    if (
-      event.altKey &&
-      event.shiftKey &&
-      (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
-    ) {
-      event.preventDefault();
-      moveWorkspaceTab(workspaceId, event.key === 'ArrowLeft' ? -1 : 1);
-      return;
-    }
-
-    if (event.key === 'Delete' || (event.key === 'Backspace' && (event.metaKey || event.ctrlKey))) {
-      event.preventDefault();
-      closeWorkspace(workspaceId, event);
-      return;
-    }
-
-    const currentIndex = visibleTabIds.indexOf(workspaceId);
-    let targetId: string | undefined;
-    if (event.key === 'ArrowLeft')
-      targetId = visibleTabIds[currentIndex - 1] ?? visibleTabIds.at(-1);
-    if (event.key === 'ArrowRight') targetId = visibleTabIds[currentIndex + 1] ?? visibleTabIds[0];
-    if (event.key === 'Home') targetId = visibleTabIds[0];
-    if (event.key === 'End') targetId = visibleTabIds.at(-1);
-    if (!targetId) return;
-
+    const action = resolveWorkspaceTabKeyAction(event, visibleTabIds, workspaceId);
+    if (!action) return;
     event.preventDefault();
-    tabButtons[targetId]?.focus();
-    void openWorkspace(targetId, true);
+    if (action.kind === 'close') return closeWorkspace(workspaceId, event);
+    if (action.kind === 'select') {
+      tabButtons[action.targetId]?.focus();
+      return void openWorkspace(action.targetId, true);
+    }
+    if (!action.targetId) return;
+    appStore.dispatch(moveWorkspace(workspaceId, action.targetId, action.placement));
+    announceReorder(workspaceId, action.position);
+    requestAnimationFrame(() => tabButtons[workspaceId]?.focus());
   }
 
   function ordersMatch(first: string[], second: string[]) {
@@ -660,7 +685,7 @@
   }
 
   function updateProposedTabOrder(clientX: number) {
-    if (!draggedWorkspaceId || !dragSession) return;
+    if (!dragging || !dragSession) return;
     const scrollDelta =
       (stripElement?.scrollLeft ?? dragSession.startScrollLeft) - dragSession.startScrollLeft;
     const slots = dragSession.slots.map((slot) => ({
@@ -673,9 +698,11 @@
       dragSession.origin.width,
       slots,
     );
-    const nextOrder = proposeWorkspaceTabOrder(
-      dragSession.originalOrder,
-      draggedWorkspaceId,
+    const nextOrder = proposeWorkspaceStripDragOrder(
+      dragSession.originalItems,
+      dragSession.fullOrder,
+      $groups$,
+      draggedKey ?? '',
       insertionIndex,
     );
     if (!proposedTabOrder || !ordersMatch(nextOrder, proposedTabOrder)) {
@@ -685,7 +712,7 @@
 
   function runDragAutoScroll() {
     autoScrollFrame = null;
-    if (!draggedWorkspaceId || !dragSession || !stripElement) return;
+    if (!dragging || !dragSession || !stripElement) return;
     const stripRect = stripElement.getBoundingClientRect();
     const delta = getWorkspaceTabAutoScrollDelta(dragClientX, stripRect.left, stripRect.right);
     const maxScrollLeft = Math.max(0, stripElement.scrollWidth - stripElement.clientWidth);
@@ -704,26 +731,25 @@
   }
 
   $effect(() => {
-    if (
-      !draggedWorkspaceId &&
-      proposedTabOrder &&
-      ordersMatch(proposedTabOrder, $workspaceTabOrder$)
-    ) {
+    if (!dragging && proposedTabOrder && ordersMatch(proposedTabOrder, $workspaceTabOrder$)) {
       proposedTabOrder = null;
     }
   });
 
-  function handleDragPointerDown(event: PointerEvent, workspaceId: string) {
-    if (event.button !== 0 || !event.isPrimary || draggedWorkspaceId) return;
+  function handleDragPointerDown(event: PointerEvent, workspaceId: string, groupId?: string) {
+    if (event.button !== 0 || !event.isPrimary || dragging) return;
     const target = event.target as HTMLElement;
-    const tabTarget = target.closest<HTMLElement>('[role="tab"]');
-    if (!tabTarget || target.closest('[data-workspace-tab-close]')) return;
+    const grabTarget = groupId
+      ? target.closest<HTMLElement>('[data-workspace-tab-group-trigger]')
+      : target.closest<HTMLElement>('[role="tab"]');
+    if (!grabTarget || target.closest('[data-workspace-tab-close]')) return;
     suppressClickWorkspaceId = null;
     const surface = event.currentTarget as HTMLElement;
     const captureTarget = stripElement ?? surface;
     const rect = surface.getBoundingClientRect();
     pendingDragPointer = {
       workspaceId,
+      groupId: groupId ?? null,
       pointerId: event.pointerId,
       startClientX: event.clientX,
       startClientY: event.clientY,
@@ -736,17 +762,22 @@
 
   function startPointerDrag(pointerGrab: WorkspaceTabPointerGrab, clientX: number) {
     const rect = pointerGrab.surface.getBoundingClientRect();
-    const originalOrder = [...visibleTabIds];
-    flushSync(() => (draggedWorkspaceId = pointerGrab.workspaceId));
+    const originalItems = [...stripLayout.dragItems];
+    const fullOrder = [...visibleTabIds];
+    flushSync(() => {
+      if (pointerGrab.groupId) draggedGroupId = pointerGrab.groupId;
+      else draggedWorkspaceId = pointerGrab.workspaceId;
+    });
     dragClientX = clientX;
-    proposedTabOrder = originalOrder;
+    proposedTabOrder = fullOrder;
     dragSession = {
-      originalOrder,
+      originalItems,
+      fullOrder,
       pointerOffsetX: pointerGrab.pointerOffsetX,
       origin: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
-      slots: originalOrder.flatMap((id) => {
+      slots: originalItems.flatMap(({ key: id }) => {
         if (id === pointerGrab.workspaceId) return [];
-        const slotRect = tabSurfaces.get(id)?.getBoundingClientRect();
+        const slotRect = stripItemSurfaces.get(id)?.getBoundingClientRect();
         return slotRect ? [{ id, centerX: slotRect.left + slotRect.width / 2 }] : [];
       }),
       startScrollLeft: stripElement?.scrollLeft ?? 0,
@@ -757,7 +788,7 @@
   function handleDragPointerMove(event: PointerEvent) {
     const pointerGrab = pendingDragPointer;
     if (!pointerGrab || event.pointerId !== pointerGrab.pointerId) return;
-    if (!draggedWorkspaceId) {
+    if (!dragging) {
       const distance = Math.hypot(
         event.clientX - pointerGrab.startClientX,
         event.clientY - pointerGrab.startClientY,
@@ -780,38 +811,41 @@
   }
 
   function finishDrag(keepProposedOrder = false) {
-    if (!draggedWorkspaceId) return;
+    if (!dragging) return;
     stopDragAutoScroll();
     pendingDragPointer = null;
     draggedWorkspaceId = null;
+    draggedGroupId = null;
     dragSession = null;
     if (!keepProposedOrder) proposedTabOrder = null;
     appStore.dispatch(endDrag());
   }
 
   function releaseDraggedWorkspace() {
+    if (draggedGroupId && dragSession) {
+      const { fullOrder } = dragSession;
+      const proposed = proposedTabOrder ?? fullOrder;
+      const move = getReleasedWorkspaceTabGroupMove(fullOrder, proposed, $groups$, draggedGroupId);
+      if (move) appStore.dispatch(moveWorkspaceTabGroup(draggedGroupId, ...move));
+      return finishDrag(Boolean(move));
+    }
     if (!draggedWorkspaceId || !dragSession) return;
-    const releasedOrder = proposedTabOrder ?? dragSession.originalOrder;
+    const releasedOrder = proposedTabOrder ?? dragSession.fullOrder;
     const releasedIndex = releasedOrder.indexOf(draggedWorkspaceId);
     const move = getReleasedWorkspaceTabMove(
-      dragSession.originalOrder,
+      dragSession.fullOrder,
       releasedOrder,
       draggedWorkspaceId,
     );
     if (move) {
       appStore.dispatch(moveWorkspace(draggedWorkspaceId, move.targetId, move.placement));
-      reorderAnnouncement = m.layout_workspaceTabStrip_reorderAnnouncement({
-        name:
-          workspaceById.get(draggedWorkspaceId)?.title ||
-          m.layout_workspaceTabStrip_untitled_label(),
-        position: releasedIndex + 1,
-      });
+      announceReorder(draggedWorkspaceId, releasedIndex + 1);
     }
     finishDrag(Boolean(move));
   }
 
   function cancelPointerDrag(suppressFollowingClick = false) {
-    const cancelledWorkspaceId = pendingDragPointer?.workspaceId ?? draggedWorkspaceId;
+    const cancelledWorkspaceId = pendingDragPointer?.workspaceId ?? draggedKey;
     clearPointerGrab();
     finishDrag();
     if (suppressFollowingClick && cancelledWorkspaceId) {
@@ -822,7 +856,7 @@
   function handleDragPointerUp(event: PointerEvent) {
     const pointerGrab = pendingDragPointer;
     if (!pointerGrab || event.pointerId !== pointerGrab.pointerId) return;
-    const didDrag = draggedWorkspaceId === pointerGrab.workspaceId && dragSession !== null;
+    const didDrag = draggedKey === pointerGrab.workspaceId && dragSession !== null;
     if (didDrag) {
       event.preventDefault();
       dragClientX = event.clientX;
@@ -834,6 +868,7 @@
     });
     clearPointerGrab();
     if (didDrag) releaseDraggedWorkspace();
+    else if (pointerGrab.groupId) tabGroups.toggle(pointerGrab.groupId);
     else void openWorkspace(pointerGrab.workspaceId);
   }
 
@@ -848,19 +883,23 @@
   }
 
   function handleDragKeydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || (!pendingDragPointer && !draggedWorkspaceId)) return;
+    if (event.key !== 'Escape' || (!pendingDragPointer && !dragging)) return;
     event.preventDefault();
     cancelPointerDrag(true);
   }
 
+  /** Swallows the click that follows a pointer grab of `key`, which was already handled. */
+  function consumeSuppressedClick(event: MouseEvent, key: string) {
+    if (suppressClickWorkspaceId !== key || event.detail === 0) return false;
+    suppressClickWorkspaceId = null;
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+
   function handleTabClick(event: MouseEvent, workspaceId: string) {
-    if (suppressClickWorkspaceId === workspaceId && event.detail !== 0) {
-      suppressClickWorkspaceId = null;
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
-    void openWorkspace(workspaceId, event.detail === 0);
+    if (!consumeSuppressedClick(event, workspaceId))
+      void openWorkspace(workspaceId, event.detail === 0);
   }
 
   function handleTabIntroEnd(workspaceId: string) {
@@ -897,12 +936,14 @@
     class={cn(
       'flex w-fit min-w-0 items-center gap-0.5 overflow-x-auto overflow-y-hidden pr-3 scrollbar-none transition-[padding-left,margin-right] motion-reduce:transition-none',
       isOverflowing ? 'mr-1' : '-mr-2.5',
-      draggedWorkspaceId && 'cursor-grabbing',
+      dragging && 'cursor-grabbing',
     )}
     role="presentation"
     tabindex="-1"
     style:margin-left={`${scrollerMarginLeftPx}px`}
     style:padding-left={`${getWorkspaceTabScrollerPaddingLeftPx(leadingInsetPx)}px`}
+    style:padding-top="3px"
+    style:margin-top="-3px"
     style:padding-bottom="2px"
     style:margin-bottom="-2px"
     style:mask-image={workspaceTabMaskImage}
@@ -917,26 +958,35 @@
     onpointercancel={handleDragPointerCancel}
     onlostpointercapture={handleLostPointerCapture}
   >
-    {#each renderedTabOrder as workspaceId (workspaceId)}
-      {@const workspace = workspaceById.get(workspaceId)}
-      {@const isDragged = draggedWorkspaceId === workspaceId}
-      {@const isCurrent = workspaceId === visualActiveWorkspaceId}
+    {#each stripLayout.items as item (item.key)}
+      {@const workspaceId = item.kind === 'tab' ? item.workspaceId : item.key}
+      {@const workspace = item.kind === 'tab' ? workspaceById.get(workspaceId) : undefined}
+      {@const isDragged = item.kind === 'tab' && draggedWorkspaceId === workspaceId}
+      {@const isCurrent = item.kind === 'tab' && workspaceId === visualActiveWorkspaceId}
+      {@const isDraggedGroup = item.kind === 'group' && draggedGroupId === item.group.id}
       <div
-        class="w-40 max-w-[40vw] min-w-0 shrink-0"
-        data-workspace-tab-motion={workspaceId}
+        class={cn(
+          'relative min-w-0 shrink-0',
+          item.kind === 'tab'
+            ? 'w-40 max-w-[40vw]'
+            : 'flex h-(--control-height-medium) items-center px-1',
+        )}
+        data-workspace-tab-motion={item.kind === 'tab' ? workspaceId : undefined}
+        use:registerStripItemSurface={item.kind === 'group' ? item.key : undefined}
+        {...workspaceTabGroupSlotAttributes(item)}
         style:width={isDragged ? `${dragSession?.origin.width ?? 160}px` : undefined}
         style:height={isDragged ? `${dragSession?.origin.height ?? 36}px` : undefined}
         animate:flip={{
-          duration: isDragged ? 0 : workspaceTabMotionDuration,
+          duration: isDragged || isDraggedGroup ? 0 : workspaceTabMotionDuration,
           easing: workspaceTabMotionEasing,
         }}
-        in:workspaceTabLifecycleMotion={{
+        in:workspaceTabStripItemMotion={{
           duration: lifecycleMotionReady && !isDragged ? workspaceTabMotionDuration : 0,
           easing: workspaceTabMotionEasing,
           phase: 'intro',
           onFrame: () => scheduleOverflowRefresh(),
         }}
-        out:workspaceTabLifecycleMotion={{
+        out:workspaceTabStripItemMotion={{
           duration: lifecycleMotionReady && !isDragged ? workspaceTabMotionDuration : 0,
           easing: workspaceTabMotionEasing,
           phase: 'outro',
@@ -945,7 +995,23 @@
         onintroend={() => handleTabIntroEnd(workspaceId)}
         onoutroend={() => handleTabOutroEnd(workspaceId)}
       >
-        {#if workspace}
+        {#if item.kind === 'group'}
+          <WorkspaceTabGroupChip
+            group={item.group}
+            open={item.open}
+            editing={editingGroupId === item.group.id}
+            drag={isDraggedGroup && dragSession
+              ? { ...dragSession.origin, left: dragClientX - dragSession.pointerOffsetX }
+              : null}
+            onToggle={(event) => {
+              if (!consumeSuppressedClick(event, item.key)) tabGroups.toggle(item.group.id);
+            }}
+            onPointerDown={(event) => handleDragPointerDown(event, item.key, item.group.id)}
+            onContextMenu={(event) =>
+              openTabContextMenu(event, { kind: 'group', groupId: item.group.id })}
+            onRenameEnd={(name) => tabGroups.finishRename(item.group.id, name)}
+          />
+        {:else if workspace}
           {@const runningAgentIds = getRunningAgentIds(workspaceId)}
           {@const tabStatus = $workspaceTabStatuses$[workspaceId]}
           {@const workspaceStatusState = resolveWorkspaceStatusState(workspace)}
@@ -985,7 +1051,7 @@
             style:transition-duration={isDragged ? '0ms' : `${WORKSPACE_TAB_MOTION_DURATION_MS}ms`}
             style:transition-timing-function={WORKSPACE_TAB_MOTION_EASING}
             use:reportActiveTabBounds={isCurrent}
-            use:registerTabSurface={workspaceId}
+            use:registerStripItemSurface={workspaceId}
             role="presentation"
             onpointerdown={(event) => handleDragPointerDown(event, workspaceId)}
             onmouseenter={() => pointerOpenEligibleWorkspaceHoverCardIds.add(workspaceId)}
@@ -1008,7 +1074,7 @@
                 align="start"
                 delayDuration={workspaceHoverCardOpenDelay}
                 onOpenChange={(open) => handleWorkspaceHoverCardOpenChange(workspaceId, open)}
-                disabled={isCurrent || draggedWorkspaceId !== null}
+                disabled={isCurrent || dragging}
                 showArrow={false}
                 maxWidth="none"
                 class="absolute -inset-px rounded-[inherit]"
@@ -1079,71 +1145,17 @@
             </Button>
           </div>
         {:else}
-          <div
-            class={cn(
-              'group/workspace-tab relative flex h-(--control-height-medium) w-full min-w-0 shrink-0 items-center border transition-[background-color,border-color,opacity,transform] motion-reduce:transition-none',
-              isCurrent
-                ? 'rounded-t-md border-border border-b-0 bg-sidebar text-foreground shadow-none'
-                : 'rounded-md border-transparent text-muted-foreground',
-            )}
-            data-workspace-tab={workspaceId}
-            data-workspace-tab-visual={workspaceId}
-            data-workspace-tab-loading="true"
-            data-active={isCurrent}
-            style:border-radius={isCurrent
-              ? `${WORKSPACE_TAB_CORNER_RADIUS_PX}px ${WORKSPACE_TAB_CORNER_RADIUS_PX}px 0 0`
-              : `${WORKSPACE_TAB_CORNER_RADIUS_PX}px`}
-            style:transition-duration={`${WORKSPACE_TAB_MOTION_DURATION_MS}ms`}
-            style:transition-timing-function={WORKSPACE_TAB_MOTION_EASING}
-            use:reportActiveTabBounds={isCurrent}
-            use:registerTabSurface={workspaceId}
-            role="presentation"
-            oncontextmenu={(event) => handleWorkspaceTabContextMenu(event, workspaceId)}
-          >
-            <WorkspaceTabFlare
-              side="leading"
-              visible={isCurrent}
-              durationMs={WORKSPACE_TAB_MOTION_DURATION_MS}
-            />
-            <WorkspaceTabFlare
-              side="trailing"
-              visible={isCurrent}
-              durationMs={WORKSPACE_TAB_MOTION_DURATION_MS}
-            />
-            <Button
-              variant="plain"
-              type="button"
-              class="absolute -inset-x-px inset-y-0 flex h-auto w-auto min-w-0 cursor-pointer items-center rounded-[inherit] border-0 px-3 pr-10 !px-3 !pr-10 text-left forced-colors:focus-visible:text-[HighlightText]"
-              onclick={(event) => void openWorkspace(workspaceId, event.detail === 0)}
-              onkeydown={(event) => handleTabKeydown(event, workspaceId)}
-              role="tab"
-              aria-label={m.layout_workspaceTabStrip_loading_ariaLabel({ workspaceId })}
-              aria-selected={isCurrent}
-              aria-current={isCurrent ? 'page' : undefined}
-              tabindex={isCurrent ? 0 : -1}
-              bind:ref={tabButtons[workspaceId]}
-              id={`workspace-tab-${workspaceId}`}
-              data-workspace-tab-loading-target
-            >
-              <span
-                class="h-2.5 w-24 animate-pulse rounded-full bg-sidebar-foreground/10 motion-reduce:animate-none"
-                aria-hidden="true"
-                data-workspace-tab-loading-indicator
-              ></span>
-            </Button>
-            <Button
-              variant="plain"
-              size="icon-compact"
-              iconOnly
-              type="button"
-              class="absolute right-1 z-10 flex size-(--control-height-compact) shrink-0 cursor-pointer items-center justify-center rounded text-subtle opacity-70 outline-none! hover:bg-muted hover:text-foreground focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:text-foreground forced-colors:focus-visible:text-[HighlightText]"
-              onclick={(event) => closeWorkspace(workspaceId, event)}
-              aria-label={m.layout_workspaceTabStrip_close_ariaLabel({ name: workspaceId })}
-              data-workspace-tab-close
-            >
-              <Fa icon={faXmark} class="size-3.5!" />
-            </Button>
-          </div>
+          <WorkspaceTabLoadingTab
+            {workspaceId}
+            {isCurrent}
+            bind:ref={tabButtons[workspaceId]}
+            {reportActiveTabBounds}
+            registerTabSurface={registerStripItemSurface}
+            onOpen={(restoreFocus) => void openWorkspace(workspaceId, restoreFocus)}
+            onClose={(event) => closeWorkspace(workspaceId, event)}
+            onKeydown={(event) => handleTabKeydown(event, workspaceId)}
+            onContextMenu={(event) => handleWorkspaceTabContextMenu(event, workspaceId)}
+          />
         {/if}
       </div>
     {/each}
@@ -1176,13 +1188,6 @@
     text-decoration-line: underline;
     text-decoration-thickness: 2px;
     text-underline-offset: 2px;
-  }
-
-  :global(
-    button[data-workspace-tab-loading-target]:focus-visible [data-workspace-tab-loading-indicator]
-  ) {
-    background-color: currentColor;
-    opacity: 0.45;
   }
 
   :global(button[data-workspace-tab-close]:focus-visible svg) {

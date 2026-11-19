@@ -4,6 +4,7 @@ import {
   permuteBaseProfiles,
   type EnvEntryRead,
   type EnvEntryWrite,
+  type ProviderDefaultConfig,
   type ProviderProfile,
   type ProviderProfileFieldError,
 } from '$shared/provider-profiles';
@@ -107,6 +108,33 @@ const backupPreviewProfiles: ProviderProfile[] = [
 ];
 const BACKUP_PROFILE_IDS = new Set(['ppersonal0001', 'pspare0000001']);
 
+/** A remote-choice read: account folders can't be marked; the rest follow `marked`. */
+function remoteRead<
+  T extends {
+    env: EnvEntryRead[];
+    remoteCompatible?: boolean;
+    remoteIncompatibility?: { reason: string; keys: string[] };
+  },
+>(saved: T, marked: boolean): T {
+  const config: T = { ...saved };
+  delete config.remoteIncompatibility;
+  const folders = config.env
+    .filter((entry) => entry.kind === 'set' && /^(CLAUDE_CONFIG_DIR|CODEX_HOME)$/i.test(entry.key))
+    .map((entry) => entry.key);
+  if (folders.length > 0)
+    return {
+      ...config,
+      remoteCompatible: false,
+      remoteIncompatibility: { reason: 'account-folder', keys: folders },
+    };
+  if (marked) return { ...config, remoteCompatible: true };
+  return {
+    ...config,
+    remoteCompatible: false,
+    remoteIncompatibility: { reason: 'not-marked', keys: [] },
+  };
+}
+
 const PREVIEW_AUTH: Record<string, boolean | undefined> = {
   'codex@pwork00000001': true,
   'codex@ppersonal0001': false,
@@ -115,13 +143,26 @@ const PREVIEW_AUTH: Record<string, boolean | undefined> = {
 /**
  * Run the production profiles saga against an isolated in-memory daemon:
  * masked reads, documented validation codes, and activation summaries.
- * `withBackups` adds a second Claude Code account and marks backup profiles.
+ * `withBackups` adds a second Claude Code account and marks backup profiles;
+ * `defaultNames` renames base providers' Default configurations. `remote`
+ * makes the daemon store the remote choice: the listed profiles and base
+ * providers' Defaults are marked; `withoutProfiles` leaves only the Defaults.
  */
 export function setupProviderProfilesPreview({
   appOwned = true,
   runningProcesses = 1,
   withBackups = false,
-}: { appOwned?: boolean; runningProcesses?: number; withBackups?: boolean } = {}) {
+  defaultNames = {},
+  remote,
+  withoutProfiles = false,
+}: {
+  appOwned?: boolean;
+  runningProcesses?: number;
+  withBackups?: boolean;
+  defaultNames?: Record<string, string>;
+  remote?: { markedProfileIds: string[]; markedDefaults: string[] };
+  withoutProfiles?: boolean;
+} = {}) {
   const providers = appClient.providers;
   const original = {
     listProfiles: providers.listProfiles,
@@ -129,6 +170,7 @@ export function setupProviderProfilesPreview({
     updateProfile: providers.updateProfile,
     deleteProfile: providers.deleteProfile,
     reorderProfiles: providers.reorderProfiles,
+    updateDefault: providers.updateDefault,
   };
   const catalog = selectProviderCatalogEntries.select(appStore.state);
   const transport = selectDaemonTransport.select(appStore.state);
@@ -138,11 +180,55 @@ export function setupProviderProfilesPreview({
         backup: BACKUP_PROFILE_IDS.has(profile.id),
       }))
     : previewProfiles.map((profile) => ({ ...profile, backup: false }));
+  if (withoutProfiles) profiles = [];
+  if (remote)
+    profiles = profiles.map((profile) =>
+      remoteRead(profile, remote.markedProfileIds.includes(profile.id)),
+    );
   // Results older than the shown list are ignored, so continue from it.
   let revision = selectProviderProfilesRevision.select(appStore.state) + 1;
 
-  providers.listProfiles = async () => ({ profiles, revision });
-  providers.createProfile = async ({ baseProviderId, name, env = [], backup }) => {
+  let defaults: ProviderDefaultConfig[] = ['codex', 'claude-code'].map((baseProviderId) => ({
+    baseProviderId,
+    providerRef: baseProviderId,
+    name: defaultNames[baseProviderId] ?? 'Default',
+    env: [],
+    ...(remote
+      ? {
+          ...remoteRead({ env: [] }, remote.markedDefaults.includes(baseProviderId)),
+          remoteLaunch: remote.markedDefaults.includes(baseProviderId) ? 'send' : 'machine-sign-in',
+        }
+      : {}),
+  }));
+
+  providers.listProfiles = async () => ({ profiles, revision, defaults });
+  providers.updateDefault = async ({ baseProviderId, name, env, remoteCompatible }) => {
+    const current = defaults.find((d) => d.baseProviderId === baseProviderId)!;
+    let defaultConfig: ProviderDefaultConfig = {
+      ...current,
+      name: name === undefined ? current.name : name.trim() || 'Default',
+      env: env ? maskEnv(env, current.env) : current.env,
+    };
+    if (remote && remoteCompatible !== undefined) {
+      defaultConfig = {
+        ...remoteRead(defaultConfig, remoteCompatible),
+        remoteLaunch: remoteCompatible ? 'send' : 'machine-sign-in',
+      };
+    }
+    defaults = defaults.map((d) => (d.baseProviderId === baseProviderId ? defaultConfig : d));
+    return {
+      defaultConfig,
+      revision: ++revision,
+      activation: { envChanged: false, runningProcesses: 0 },
+    };
+  };
+  providers.createProfile = async ({
+    baseProviderId,
+    name,
+    env = [],
+    backup,
+    remoteCompatible,
+  }) => {
     validate(
       name,
       env,
@@ -159,11 +245,12 @@ export function setupProviderProfilesPreview({
       createdAt: '2026-10-17T11:00:00Z',
       updatedAt: '2026-10-17T11:00:00Z',
       backup: backup === true,
+      ...(remote ? remoteRead({ env: maskEnv(env) }, remoteCompatible === true) : {}),
     };
     profiles = [...profiles, profile];
     return { profile, revision };
   };
-  providers.updateProfile = async ({ profileId, name, env, backup }) => {
+  providers.updateProfile = async ({ profileId, name, env, backup, remoteCompatible }) => {
     const current = profiles.find((profile) => profile.id === profileId);
     if (!current)
       throw Object.assign(new Error('not found'), { rpcCode: -32602, data: { code: 'not-found' } });
@@ -173,7 +260,7 @@ export function setupProviderProfilesPreview({
       profiles.filter((p) => p.baseProviderId === current.baseProviderId && p.id !== profileId),
     );
     const envChanged = env !== undefined && env.some((entry) => entry.kind !== 'keep');
-    const profile: ProviderProfile = {
+    let profile: ProviderProfile = {
       ...current,
       name: (name ?? current.name).trim(),
       env: env ? maskEnv(env, current.env) : current.env,
@@ -182,6 +269,7 @@ export function setupProviderProfilesPreview({
         : current.settingsFingerprint,
       ...(backup !== undefined ? { backup } : {}),
     };
+    if (remote && remoteCompatible !== undefined) profile = remoteRead(profile, remoteCompatible);
     profiles = profiles.map((p) => (p.id === profileId ? profile : p));
     return {
       profile,
@@ -225,10 +313,12 @@ export function setupProviderProfilesPreview({
     }),
   );
   appStore.dispatch(providerSettingsSessionOpened('profiles-preview'));
-  appStore.dispatch(providerProfilesLoaded(profiles, revision));
+  appStore.dispatch(providerProfilesLoaded(profiles, revision, defaults));
   const stop = appStore.runSaga(function* previewProfilesSaga() {
     yield* providerProfilesSaga({
-      authStatus: async (providerRef: string) => PREVIEW_AUTH[providerRef],
+      authStatus: async (providerRef: string) => ({
+        authenticated: PREVIEW_AUTH[providerRef],
+      }),
     });
   });
   return () => {

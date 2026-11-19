@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 vi.mock('$lib/client/live/backend-transport', () => ({
   capturePrMonitorSession: vi.fn(),
   onMonitorReconnected: vi.fn(() => () => {}),
+  prMonitorBackendId: vi.fn(() => undefined),
   backendRequest: vi.fn(),
   backendSubscribe: vi.fn(),
   backendUnsubscribe: vi.fn().mockResolvedValue(undefined),
@@ -134,7 +135,7 @@ describe('Chief PR-monitor subscription ownership', () => {
     });
   });
   it.each([null, OTHER_WORKSPACE])(
-    'requests Chief without changing selected tab %s and hides a confirmed empty footer',
+    'requests Chief without changing selected tab %s and never shows an empty footer while loading',
     async (selected) => {
       let resolveList!: (value: { monitors: PrMonitorRow[] }) => void;
       const pending = new Promise<{ monitors: PrMonitorRow[] }>((resolve) => {
@@ -154,8 +155,11 @@ describe('Chief PR-monitor subscription ownership', () => {
         eventTypes: ['prMonitor:*'],
         workspaceId: CHIEF_WORKSPACE_ID,
       });
-      expect(screen.getByTestId('pr-monitors-snapshot-status').dataset.snapshotStatus).toBe(
-        'loading',
+      // A pending first read is not evidence of anything to show: the footer stays
+      // hidden instead of flashing "Subscribed to events · Loading" and vanishing.
+      expect(screen.queryByTestId('pr-monitors-snapshot-status')).toBeNull();
+      expect(screen.getByTestId('subscription-utility-area').dataset.hasSubscriptions).toBe(
+        'false',
       );
       resolveList({ monitors: [] });
       await waitFor(() => {
@@ -170,7 +174,14 @@ describe('Chief PR-monitor subscription ownership', () => {
 
   it('preserves real errors rather than treating a failed read as an empty snapshot', async () => {
     vi.mocked(backendRequest).mockRejectedValue(new Error('list unavailable'));
-    render(EventSubscriptionsCard, { workspaceId: CHIEF_WORKSPACE_ID, agentId: AGENT });
+    // The service retries with backoff and reports only a run of failures.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      render(EventSubscriptionsCard, { workspaceId: CHIEF_WORKSPACE_ID, agentId: AGENT });
+      await vi.advanceTimersByTimeAsync(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
     await waitFor(() => {
       expect(screen.getByTestId('pr-monitors-snapshot-status').getAttribute('role')).toBe('alert');
       expect(screen.getByTestId('subscription-utility-area').dataset.hasSubscriptions).toBe('true');

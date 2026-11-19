@@ -21,8 +21,7 @@
   import { observeOverflow } from '$lib/actions/observe-overflow';
   import { Button } from '$lib/components/ui/button';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
-  import CopyButton from '$lib/components/ui/CopyButton.svelte';
-  import ClaudeLoginButton from './ClaudeLoginButton.svelte';
+  import ProviderTerminalButton from './ProviderTerminalButton.svelte';
   import { shell } from '$lib/electron-bridge';
   import { m } from '$shared/paraglide/messages.js';
   import { CLAUDE_CODE_NPX_MISSING_WARNING } from '$shared/constants/claude-code';
@@ -41,13 +40,16 @@
     statusLoading: boolean;
     authDetails: string | undefined;
     docsUrl: string;
+    /** Allowlisted install command; its presence enables the Install button. */
     installCommand: string;
     /** Catalog-provided login command (PROTOCOL §5.38 loginCommandHint);
-     *  rendered as copyable guidance when the provider needs login. */
+     *  its presence enables the Log in button. */
     loginCommandHint?: string;
     hasNpxFallback: boolean;
     /** Status warning from the availability check (e.g. npx missing for claude-code). */
     warning?: string;
+    /** The CLI is present but refused (e.g. Cursor's Grok agent host); `warning` explains why. */
+    unavailableReason?: string;
   }
 
   export interface ProviderBrandColors {
@@ -69,9 +71,19 @@
     npxStatus: NpxStatus | null | undefined;
     /** Called when a ready provider is selected */
     onSelect: (providerId: string) => void;
+    /** On an orchestrator: the provider runs on the user's machines, which
+     *  sign in to it, so the ready state says so instead of "Connected". */
+    onMachines?: boolean;
   }
 
-  let { provider, brand, selected = false, npxStatus, onSelect }: Props = $props();
+  let {
+    provider,
+    brand,
+    selected = false,
+    npxStatus,
+    onSelect,
+    onMachines = false,
+  }: Props = $props();
 
   // Explicit-refresh feedback: AgentGrid suppresses `statusLoading` once a
   // status is cached (background rechecks stay silent), so a user-initiated
@@ -91,18 +103,10 @@
   const needsLogin = $derived(
     provider.available && !provider.statusLoading && provider.authenticated === false,
   );
-  const authUnknown = $derived(
-    provider.id === 'antigravity' &&
-      installed &&
-      provider.authenticated === undefined &&
-      !provider.statusLoading,
-  );
   const ready = $derived(
     installed && isProviderAuthenticationReady(provider.id, provider.authenticated),
   );
-  const needsAction = $derived(
-    !provider.statusLoading && (needsInstall || needsLogin || authUnknown),
-  );
+  const needsAction = $derived(!provider.statusLoading && (needsInstall || needsLogin));
   const cardClickable = $derived(
     ready || (!ready && !provider.statusLoading && !!provider.docsUrl),
   );
@@ -161,11 +165,9 @@
         ? selected
           ? m.onboarding_providerCard_selected_ariaLabel({ name: provider.name })
           : m.onboarding_providerCard_use_ariaLabel({ name: provider.name })
-        : authUnknown
-          ? m.providers_antigravity_authUnknown()
-          : needsLogin
-            ? m.onboarding_providerCard_notLoggedIn_ariaLabel({ name: provider.name })
-            : m.onboarding_providerCard_notInstalled_ariaLabel({ name: provider.name })}
+        : needsLogin
+          ? m.onboarding_providerCard_notLoggedIn_ariaLabel({ name: provider.name })
+          : m.onboarding_providerCard_notInstalled_ariaLabel({ name: provider.name })}
   >
     <!-- Gradient overlay — always present, opacity animates on install -->
     <div
@@ -246,8 +248,10 @@
               <Fa icon={faPlug} class="mr-1.5 translate-y-[0.5px] transform rotate-45" size={12} />
             </div>
             <div class="flex items-center whitespace-nowrap truncate font-medium">
-              {m.onboarding_providerCard_connected_label()}
-              {#if provider.authDetails}
+              {onMachines
+                ? m.onboarding_providerCard_onMachines_label()
+                : m.onboarding_providerCard_connected_label()}
+              {#if provider.authDetails && !onMachines}
                 <Tooltip
                   side="top"
                   content={provider.authDetails}
@@ -266,26 +270,28 @@
               {/if}
             </div>
           </div>
-        {:else if authUnknown}
-          <span>{m.providers_antigravity_authUnknown()}</span>
         {:else if needsLogin}
-          {#if provider.id === 'claude-code'}
-            <ClaudeLoginButton />
+          {#if provider.id === 'claude-code' || provider.loginCommandHint}
+            <ProviderTerminalButton providerId={provider.id} kind="login" />
           {:else}
             <span
               class="border border-border rounded-sm bg-background text-foreground px-2.25 py-0.75 font-medium"
               >{m.onboarding_providerCard_logIn_label()}</span
             >
           {/if}
+        {:else if provider.installCommand}
+          <ProviderTerminalButton providerId={provider.id} kind="install" />
         {:else}
           <span
             class="border border-border rounded-sm bg-background text-foreground px-2.25 py-0.75 font-medium"
-            >{m.onboarding_providerCard_notInstalled_label()}</span
+            >{provider.unavailableReason
+              ? m.onboarding_providerCard_unsupported_label()
+              : m.onboarding_providerCard_notInstalled_label()}</span
           >
         {/if}
 
         <div class="flex items-center gap-1.5">
-          {#if needsInstall || needsLogin || authUnknown}
+          {#if needsInstall || needsLogin}
             <Button
               variant="plain"
               type="button"
@@ -311,27 +317,6 @@
           {/if}
         </div>
       </div>
-
-      <!-- Actionable login guidance: the catalog's login command with
-           copy-to-clipboard (docs link above stays the secondary action).
-           Clicks must not bubble to the card (which opens docs). -->
-      {#if needsLogin && provider.id !== 'claude-code' && provider.loginCommandHint}
-        <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-        <div
-          data-testid="provider-card-login-hint"
-          class="mt-2 text-xs"
-          onclick={(e) => e.stopPropagation()}
-        >
-          <span class="opacity-70">{m.onboarding_providerCard_runToLogIn_label()}</span>
-          <div class="mt-1 flex items-center gap-1">
-            <code
-              class="min-w-0 flex-1 truncate rounded bg-background/60 px-1.5 py-0.5 font-mono text-foreground"
-              >{provider.loginCommandHint}</code
-            >
-            <CopyButton text={provider.loginCommandHint} class="hover:bg-background/60" />
-          </div>
-        </div>
-      {/if}
 
       <!-- npx requirement hint for shim providers when binary not installed + npx missing/old -->
       {#if showNpxMissingHint}

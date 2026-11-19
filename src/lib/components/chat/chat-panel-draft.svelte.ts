@@ -1,3 +1,8 @@
+import { persistLiveDraftSnapshot } from './chat-draft-sync';
+import {
+  retainDraftAttachmentScreens,
+  type DraftAttachmentWithScreen,
+} from './chat-draft-attachments';
 /**
  * ChatPanel composer draft restore/save manager (PROTOCOL §5.16 `drafts.*`).
  *
@@ -36,6 +41,7 @@
  * to the pair) keeps the original gated restore below.
  */
 import { untrack } from 'svelte';
+import { getPrincipalActionContext } from '$store/renderer/slices/principal/principal-context';
 import type { Readable } from 'svelte/store';
 
 import { store as appStore } from '$store/renderer/store';
@@ -72,6 +78,14 @@ type ChatDraftAction = ReturnType<
 
 /** Store seam: the app store by default; tests inject a saga-backed store. */
 export interface ChatDraftStorePort {
+  authority?: () => string | null;
+  persistSnapshot?: (
+    ownerId: string,
+    workspaceId: string,
+    agentId: string,
+    snapshot: { text: string; attachments: DraftAttachmentWithScreen[] },
+    authority: string,
+  ) => Promise<void>;
   dispatch: (action: ChatDraftAction) => unknown;
   ownerView: (ownerId: string) => Readable<ChatDraftOwnerView | undefined>;
 }
@@ -92,9 +106,32 @@ export interface ChatDraftManagerOptions {
   onSaveError?: (error: unknown) => void;
 }
 
+export interface ChatDraftCapture {
+  authority: string;
+  ownerId: string;
+  workspaceId: string;
+  agentId: string;
+  text: string;
+  attachments: DraftAttachmentWithScreen[];
+  generation: number;
+  /** Retires attachment editors across removal, clearing, and pair changes; typing does not. */
+  attachmentEpoch: number;
+}
+
 export interface ChatDraftManager {
+  captureDraft(): ChatDraftCapture | null;
+  /** Change only one attachment's draft metadata, conditional on the clicked snapshot. */
+  updateAttachmentScreen(
+    capture: ChatDraftCapture,
+    attachmentId: string,
+    screen: unknown,
+  ): ChatDraftCapture | null;
+  flushDraft(capture: ChatDraftCapture): Promise<boolean>;
+  isCurrentDraft(capture: ChatDraftCapture): boolean;
   /** True while the initial draft restore gates the composer. */
   readonly gateActive: boolean;
+  /** Includes a restore still pending after the typing gate times out. */
+  readonly restorePending: boolean;
   /**
    * True once a gated restore has been in flight for `GATE_VISIBLE_DELAY_MS` —
    * drives the loading indicator so a fast restore renders no spinner at all.
@@ -127,6 +164,8 @@ const GATE_TIMEOUT_MS = 5000;
 const GATE_VISIBLE_DELAY_MS = 500;
 
 const appStorePort = (): ChatDraftStorePort => ({
+  authority: () => getPrincipalActionContext(appStore.state),
+  persistSnapshot: persistLiveDraftSnapshot,
   dispatch: (action) => appStore.dispatch(action),
   ownerView: (ownerId) => selectChatDraftOwnerView.withStore(appStore)(ownerId),
 });
@@ -135,6 +174,7 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
   const port = options.store ?? appStorePort();
   const ownerId = crypto.randomUUID();
   let gateActive = $state(false);
+  let restoring = $state(false);
   let gateVisible = $state(false);
   // Last state known to match the daemon's copy (restored or saved). Null
   // until the restore settles — while unknown, empty saves are suppressed so
@@ -159,6 +199,64 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
     null;
   const saveHandlers: Record<string, (outcome: ChatDraftSaveOutcome) => void> = {};
   let latestView: ChatDraftOwnerView | undefined;
+  let retainedAttachments = $state.raw<DraftAttachmentWithScreen[]>([]);
+  let sharedSeen: string | null = null;
+  let captureGeneration = 0;
+  let captureFingerprint = '';
+  let attachmentEpoch = 0;
+  let attachmentFingerprint = '';
+  const captureDraft = (): ChatDraftCapture | null => {
+    const workspaceId = options.workspaceId();
+    const agentId = options.agentId();
+    if (!workspaceId || !agentId || !(options.active?.() ?? true)) return null;
+    const authority = port.authority?.();
+    if (!authority || destroyed) return null;
+    const text = options.inputValue();
+    const attachments = serializeCurrentAttachments();
+    const shared = latestView?.shared;
+    const sharedLifetime =
+      shared?.workspaceId === workspaceId && shared.agentId === agentId ? shared.lifetime : null;
+    const nextAttachmentFingerprint = JSON.stringify([
+      authority,
+      workspaceId,
+      agentId,
+      invalidations,
+      sharedLifetime,
+      attachments.map((item) => [item.id, item.attachmentId, item.path]),
+    ]);
+    if (nextAttachmentFingerprint !== attachmentFingerprint) {
+      attachmentFingerprint = nextAttachmentFingerprint;
+      attachmentEpoch += 1;
+    }
+    const fingerprint = JSON.stringify([
+      authority,
+      workspaceId,
+      agentId,
+      text,
+      attachments,
+      invalidations,
+    ]);
+    if (fingerprint !== captureFingerprint) {
+      captureFingerprint = fingerprint;
+      captureGeneration += 1;
+    }
+    return {
+      authority,
+      ownerId,
+      workspaceId,
+      agentId,
+      text,
+      attachments: JSON.parse(JSON.stringify(attachments)),
+      generation: captureGeneration,
+      attachmentEpoch,
+    };
+  };
+  let sharedBaseline: { text: string; attachmentsJson: string } | null = null;
+  const serializeCurrentAttachments = () =>
+    serializeDraftAttachments(
+      options.contextItems(),
+      retainDraftAttachmentScreens(options.contextItems(), retainedAttachments),
+    );
 
   const applyOutcomes = (view: ChatDraftOwnerView | undefined) => {
     latestView = view;
@@ -168,9 +266,47 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
       if (restore.status !== 'pending') {
         const { apply } = pendingRestore;
         pendingRestore = null;
+        restoring = false;
+        if (restore.status === 'restored') retainedAttachments = restore.draft?.attachments ?? [];
         apply(restore);
       }
     }
+    const shared = view.shared;
+    if (shared && !restoring && restoreKey === `${shared.workspaceId}\u0000${shared.agentId}`) {
+      const stamp = JSON.stringify([
+        shared.provenance,
+        shared.workspaceId,
+        shared.agentId,
+        shared.lifetime,
+        shared.revision,
+      ]);
+      if (sharedSeen !== stamp) {
+        sharedSeen = stamp;
+        const baseline = sharedBaseline ?? lastPersisted;
+        const untouched =
+          baseline &&
+          options.inputValue() === baseline.text &&
+          JSON.stringify(serializeCurrentAttachments()) === baseline.attachmentsJson;
+        if (shared.origin === ownerId) {
+          sharedBaseline = {
+            text: shared.snapshot.text,
+            attachmentsJson: JSON.stringify(shared.snapshot.attachments),
+          };
+        } else if (untouched) {
+          restoreGeneration += 1;
+          if (hydrateTimeoutId) clearTimeout(hydrateTimeoutId);
+          retainedAttachments = shared.snapshot.attachments;
+          sharedBaseline = lastPersisted = {
+            text: shared.snapshot.text,
+            attachmentsJson: JSON.stringify(retainedAttachments),
+          };
+          options.setInputValue(shared.snapshot.text);
+          options.setContextItems(deserializeDraftAttachments(retainedAttachments));
+          options.applyEditorContent(shared.snapshot.text);
+        }
+      }
+    }
+    untrack(captureDraft);
     const acknowledged: string[] = [];
     for (const save of view.saves) {
       if (save.status === 'pending') continue;
@@ -191,12 +327,14 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
   ) => {
     const requestId = crypto.randomUUID();
     pendingRestore = { requestId, apply };
+    restoring = true;
     port.dispatch(chatDraftRestoreRequested(ownerId, requestId, workspaceId, agentId));
   };
 
   const dropRestore = () => {
     if (!pendingRestore) return;
     pendingRestore = null;
+    restoring = false;
     port.dispatch(chatDraftRestoreInvalidated(ownerId));
   };
 
@@ -258,6 +396,9 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
     untrack(() => {
       // A previous pair's restore/hydration no longer applies.
       lastPersisted = null;
+      sharedBaseline = null;
+      sharedSeen = null;
+      retainedAttachments = [];
       if (gateTimeoutId) clearTimeout(gateTimeoutId);
       clearGateVisible();
       if (hydrateTimeoutId) {
@@ -275,6 +416,7 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
 
       const cached = getCachedDraft(workspaceId, agentId);
       if (cached) {
+        retainedAttachments = cached.attachments;
         // Cache hit: hydrate synchronously, no gate — switch-back to a
         // previously visited pair never shows the loading indicator,
         // regardless of the background revalidation's latency.
@@ -315,8 +457,7 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
           // result if the composer still matches what the cache hydrated.
           const untouched =
             options.inputValue() === hydratedText &&
-            JSON.stringify(serializeDraftAttachments(options.contextItems())) ===
-              hydratedAttachmentsJson;
+            JSON.stringify(serializeCurrentAttachments()) === hydratedAttachmentsJson;
           if (hasLiveAttachments || !untouched) return;
           if (freshText !== hydratedText) {
             options.setInputValue(freshText);
@@ -408,7 +549,8 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
     }
     if (!workspaceId || !agentId) return;
     const currentValue = options.inputValue();
-    const currentAttachments = serializeDraftAttachments(options.contextItems());
+    const currentAttachments = serializeCurrentAttachments();
+    untrack(captureDraft);
 
     untrack(cancelPendingSave);
     // No saves while the initial restore gates the composer.
@@ -428,6 +570,8 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
 
     // The saga debounces the write, refreshes the switch-back cache when it
     // commits, and rolls that cache back to `rollback` if the write fails.
+    if (JSON.stringify(retainedAttachments) !== attachmentsJson)
+      retainedAttachments = currentAttachments;
     const saveKey = `${workspaceId}\u0000${agentId}`;
     const invalidationsAtSchedule = invalidations;
     const requestId = crypto.randomUUID();
@@ -446,6 +590,7 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
       pendingSaveRequestId = requestId;
       port.dispatch(
         chatDraftSaveScheduled(ownerId, requestId, {
+          authority: port.authority?.() ?? undefined,
           workspaceId,
           agentId,
           text: currentValue,
@@ -472,7 +617,45 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
     };
   });
 
+  const isCurrentDraft = (capture: ChatDraftCapture) => {
+    const current = captureDraft();
+    return (
+      current !== null &&
+      current.authority === capture.authority &&
+      current.ownerId === capture.ownerId &&
+      current.workspaceId === capture.workspaceId &&
+      current.agentId === capture.agentId &&
+      current.generation === capture.generation &&
+      current.text === capture.text &&
+      JSON.stringify(current.attachments) === JSON.stringify(capture.attachments)
+    );
+  };
   return {
+    captureDraft,
+    isCurrentDraft,
+    updateAttachmentScreen(capture, attachmentId, screen) {
+      if (!isCurrentDraft(capture) || !capture.attachments.some((item) => item.id === attachmentId))
+        return null;
+      retainedAttachments = capture.attachments.map((item) =>
+        item.id === attachmentId ? { ...item, screen: structuredClone(screen) } : item,
+      );
+      return captureDraft();
+    },
+    async flushDraft(capture) {
+      if (!isCurrentDraft(capture)) return false;
+      if (!port.persistSnapshot) throw new Error('draft-shared-transport-unavailable');
+      await port.persistSnapshot(
+        ownerId,
+        capture.workspaceId,
+        capture.agentId,
+        capture,
+        capture.authority,
+      );
+      return isCurrentDraft(capture);
+    },
+    get restorePending() {
+      return restoring;
+    },
     get gateActive() {
       return gateActive;
     },
@@ -502,6 +685,8 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
       if (restoreKey !== null) {
         const [workspaceId, agentId] = restoreKey.split('\u0000');
         setCachedDraft(workspaceId, agentId, { text: '', attachments: [] });
+        sharedBaseline = null;
+        retainedAttachments = [];
         lastPersisted = { text: '', attachmentsJson: '[]' };
       }
     },

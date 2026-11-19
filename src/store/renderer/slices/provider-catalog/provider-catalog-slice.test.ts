@@ -16,6 +16,7 @@ import {
   selectAllCatalogProviderIds,
   selectNormalizedProviderId,
   selectProviderDisplayName,
+  selectProviderConfigurationLabel,
   selectEffectiveDefaultProviderId,
   selectProviderAuthFailureGuidance,
   selectProviderCatalogEntries,
@@ -24,6 +25,8 @@ import {
   selectProviderCatalogLoaded,
   selectProviderEnabledFromCatalog,
   selectProviderCatalogProfiles,
+  selectProviderCatalogProfilesLoaded,
+  selectProviderCatalogDefaultRemoteIncompatibility,
 } from './provider-catalog-selectors';
 import {
   initialState,
@@ -299,6 +302,80 @@ describe('authoritative provider alias identity', () => {
   );
 });
 
+describe('selectProviderConfigurationLabel', () => {
+  const withProfiles = (defaultNames?: Record<string, string>) =>
+    storeWith(
+      providerCatalogReducer(
+        initialState,
+        providerCatalogLoaded({
+          ...CATALOG,
+          profiles: [
+            { id: 'work', providerRef: 'auggie@work', baseProviderId: 'auggie', name: 'Work' },
+          ],
+          ...(defaultNames ? { defaultNames } : {}),
+        }),
+      ),
+    );
+
+  it('reads the bare provider name while the provider has no profiles', () => {
+    const state = storeWith(providerCatalogReducer(initialState, providerCatalogLoaded(CATALOG)));
+    expect(selectProviderConfigurationLabel.select(state, 'auggie')).toBe('Augment Auggie');
+  });
+
+  it('qualifies the Default as well as named profiles once profiles exist', () => {
+    const state = withProfiles();
+    expect(selectProviderConfigurationLabel.select(state, 'auggie')).toBe(
+      'Augment Auggie · Default',
+    );
+    expect(selectProviderConfigurationLabel.select(state, 'auggie@work')).toBe(
+      'Augment Auggie · Work',
+    );
+    // The plain display name stays bare for every other caller.
+    expect(selectProviderDisplayName.select(state, 'auggie')).toBe('Augment Auggie');
+  });
+
+  it('uses a renamed Default', () => {
+    expect(
+      selectProviderConfigurationLabel.select(withProfiles({ auggie: 'Personal' }), 'auggie'),
+    ).toBe('Augment Auggie · Personal');
+  });
+  it('reads the bare provider, not "Removed profile", until the profiles load', () => {
+    // Shared catalog not hydrated yet: the reference is unknown, not removed.
+    const pending = storeWith(initialState);
+    expect(selectProviderCatalogProfilesLoaded.select(pending)).toBe(false);
+    expect(selectProviderConfigurationLabel.select(pending, 'auggie@work')).toBe('auggie');
+    expect(selectProviderDisplayName.select(pending, 'auggie@work')).toBe('auggie');
+
+    // Shared catalog loaded but the workspace snapshot still pending.
+    const loaded = withProfiles();
+    expect(selectProviderCatalogProfilesLoaded.select(loaded, 'ws-1')).toBe(false);
+    expect(selectProviderConfigurationLabel.select(loaded, 'auggie@work', 'ws-1')).not.toMatch(
+      /Removed profile/,
+    );
+    expect(selectProviderDisplayName.select(loaded, 'auggie@work', 'ws-1')).not.toMatch(
+      /Removed profile/,
+    );
+  });
+
+  it('reports a removed profile once the profiles have loaded', () => {
+    const state = storeWith(providerCatalogReducer(initialState, providerCatalogLoaded(CATALOG)));
+    expect(selectProviderCatalogProfilesLoaded.select(state)).toBe(true);
+    expect(selectProviderConfigurationLabel.select(state, 'auggie@gone')).toBe(
+      'Augment Auggie · Removed profile',
+    );
+    const workspace = storeWith({
+      ...initialState,
+      byWorkspaceId: {
+        'ws-1': { catalog: CATALOG, settings: [], specialists: [], readiness: {} },
+      },
+    } as ProviderCatalogState);
+    expect(selectProviderCatalogProfilesLoaded.select(workspace, 'ws-1')).toBe(true);
+    expect(selectProviderDisplayName.select(workspace, 'auggie@gone', 'ws-1')).toBe(
+      'Augment Auggie · Removed profile',
+    );
+  });
+});
+
 it('retains workspace snapshots during refresh and clears them across connection and workspace lifetimes', async () => {
   const { workspaceCatalogReceived, workspaceCatalogInvalidated } =
     await import('./provider-catalog-slice');
@@ -457,6 +534,40 @@ describe('named profile summaries (§5.54 catalog `profiles`)', () => {
       WITH_PROFILES.profiles,
     );
     expect(selectProviderCatalogProfiles.select(storeWith(state))).toEqual([]);
+  });
+
+  it('keeps remote compatibility on profile rows and the incompatible Defaults', () => {
+    const remote = {
+      ...WITH_PROFILES,
+      profiles: WITH_PROFILES.profiles!.map((profile) => ({
+        ...profile,
+        remoteCompatible: false,
+        remoteIncompatibility: { reason: 'account-folder', keys: ['CODEX_HOME'] },
+      })),
+      defaultRemoteIncompatibility: {
+        'claude-code': { reason: 'account-folder', keys: ['CLAUDE_CONFIG_DIR'] },
+      },
+    };
+    const state = providerCatalogReducer(initialState, providerCatalogLoaded(remote));
+    expect(selectProviderCatalogProfiles.select(storeWith(state))[0]).toMatchObject({
+      remoteCompatible: false,
+      remoteIncompatibility: { reason: 'account-folder', keys: ['CODEX_HOME'] },
+    });
+    expect(selectProviderCatalogDefaultRemoteIncompatibility.select(storeWith(state))).toEqual(
+      remote.defaultRemoteIncompatibility,
+    );
+    // Omitted when every Default is compatible, or by an older daemon.
+    const older = providerCatalogReducer(state, providerCatalogLoaded(CATALOG));
+    expect(selectProviderCatalogDefaultRemoteIncompatibility.select(storeWith(older))).toBe(
+      undefined,
+    );
+    const workspace = {
+      ...initialState,
+      byWorkspaceId: { 'ws-1': { catalog: remote, settings: [], specialists: [], readiness: {} } },
+    } as ProviderCatalogState;
+    expect(
+      selectProviderCatalogDefaultRemoteIncompatibility.select(storeWith(workspace), 'ws-1'),
+    ).toEqual(remote.defaultRemoteIncompatibility);
   });
 
   it('labels a profile reference with its base provider and current name', () => {

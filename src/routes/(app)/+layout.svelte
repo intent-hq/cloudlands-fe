@@ -3,6 +3,7 @@
   import './app-layout.css';
   import { m } from '$shared/paraglide/messages.js';
   import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
+  import { navigateToAppRoute } from '$lib/utils/show-workspace';
   import { page } from '$app/stores';
   import { navigateToSettings } from '$lib/utils/workspace-navigation';
 
@@ -31,20 +32,27 @@
   import ActionKeyHud from '$features/hardware-console/actions/ActionKeyHud.svelte';
   import StatsOverlay from '$features/stats/StatsOverlay.svelte';
   import DaemonStoppedOverlay from '$features/daemon-status/DaemonStoppedOverlay.svelte';
+  import NoBackendScreen from '$features/intent-web/components/NoBackendScreen.svelte';
+  import WebExperimentalNoticeHost from '$features/intent-web/components/WebExperimentalNoticeHost.svelte';
+  import { showsNoBackendScreen } from '$features/intent-web/utils/no-backend-gate';
+  import { selectNoBackendBound } from '$store/renderer/slices/connections/connections-selectors';
   import DaemonUpdatingOverlay from '$features/daemon-status/DaemonUpdatingOverlay.svelte';
   import { registerWorkspaceTabShortcuts } from '$features/workspace/utils/workspace-tab-navigation';
   import { registerWorkspaceSpacesShortcut } from '$features/workspace/utils/workspace-spaces-shortcut';
   import { WORKSPACE_TAB_MOVED_EVENT } from '$features/workspace/utils/workspace-tab-move-event';
   import AuggieSetupGate from '$lib/components/AuggieSetupGate.svelte';
   import CommandPalette from '$lib/components/CommandPalette.svelte';
+  import RecentAgentSwitcher from '$features/recent-agents/RecentAgentSwitcher.svelte';
   import DebugPanel from '$lib/components/debug/DebugPanel.svelte';
   import ErrorBoundary from '$lib/components/ErrorBoundary.svelte';
   import GitCredentialsModal from '$lib/components/GitCredentialsModal.svelte';
   import GitHubAuthModal from '$lib/components/GitHubAuthModal.svelte';
   import KeyboardShortcutsCheatSheet from '$lib/components/layout/KeyboardShortcutsCheatSheet.svelte';
+  import MachineRail from '$features/machine-rail/MachineRail.svelte';
   import WindowTitleBar from '$lib/components/layout/WindowTitleBar.svelte';
   import WorkspaceWarningDialogs from '$lib/components/modals/WorkspaceWarningDialogs.svelte';
   import TransferWorkspaceModalHost from '$lib/components/modals/TransferWorkspaceModalHost.svelte';
+  import BulkTransferModalHost from '$lib/components/modals/BulkTransferModalHost.svelte';
   import ImportWorkspaceModalHost from '$lib/components/modals/ImportWorkspaceModalHost.svelte';
   import ShareWorkspaceDialogHost from '$lib/components/modals/ShareWorkspaceDialogHost.svelte';
   import SetupPromptDialog from '$lib/components/modals/SetupPromptDialog.svelte';
@@ -53,7 +61,7 @@
   import ProviderCliVersionToast from '$features/providers/components/ProviderCliVersionToast.svelte';
   import NodeVersionToast from '$lib/components/NodeVersionToast.svelte';
   import { TooltipProvider } from '$lib/components/ui/tooltip';
-  import { ConfirmHost } from '$lib/components/patterns/confirm';
+  import AppDialogHosts from '$features/machine-setup/AppDialogHosts.svelte';
   import LinkTooltip from '$lib/components/ui/tooltip/LinkTooltip.svelte';
   import LinkActionMenu from '$features/navigation/LinkActionMenu.svelte';
   import OffscreenWebviewHost from '$lib/components/browser/OffscreenWebviewHost.svelte';
@@ -91,9 +99,10 @@
   import { openTabInRightmostColumnRequested } from '$store/renderer/slices/panel-layout/panel-layout-slice';
   import { resolveTerminalShortcutWorkspaceId } from '$features/terminal/terminal-shortcut-context';
   import {
-    selectHidesAgentLifecycleActions,
+    selectHidesAgentCreationActions,
     selectIsCollaboratorOnlyClient,
     selectIsWorkspaceCollaborator,
+    selectWindowBackendListedWorkspaces,
     selectWorkspaceHasLoaded,
     selectWorkspaceItems,
     selectWorkspaceLoading,
@@ -103,13 +112,22 @@
     selectBackendSetupGate,
   } from '$store/renderer/slices/setup-prompt/setup-prompt-selectors';
   import { bootRouteGateResolved } from '$store/renderer/slices/setup-prompt/setup-prompt-slice';
-  import { selectCurrentConnection } from '$store/renderer/slices/connections/connections-selectors';
+  import {
+    selectConnectionsLoaded,
+    selectCurrentConnection,
+  } from '$store/renderer/slices/connections/connections-selectors';
   import { selectShellTransparencyEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { connectionShellTint } from '$lib/utils/connection-accents';
+  import {
+    isOnboardingSkippedForWindow,
+    recordOnboardingSkipMark,
+  } from '$features/onboarding/utils/onboarding-skip-mark';
+  import { getActiveBackendId } from '$store/renderer/utils/backend-storage-namespace';
   import {
     BOOT_ROUTE_HOLD_TIMEOUT_MS,
     decideBootRoute,
     getBootRoutePathname,
+    startVisibleHoldTimer,
   } from '$lib/utils/boot-route-gate';
   import {
     loadWorkspacesRequested,
@@ -118,6 +136,7 @@
   import { createLogger } from '$lib/utils/client-logger';
   import { preloadDiffHighlighter } from '$lib/utils/diff-highlighter-preloader';
   import { isFocusInEditableElement, KeyboardShortcutManager } from '$lib/utils/keyboardShortcuts';
+  import { createAppShortcutRegistrar } from '$lib/utils/app-shortcut-registrar';
   import { registerGlobalSearchShortcuts } from '$lib/utils/global-search-shortcuts';
   import { configureMonacoWorkers } from '$lib/utils/monaco-workers';
   import { hasCapability } from '$lib/utils/platform-capabilities';
@@ -134,11 +153,14 @@
   import RootQuakeTerminalOverlay from '$lib/components/terminal/RootQuakeTerminalOverlay.svelte';
   import FeatureCodeDialog from '$lib/components/modals/FeatureCodeDialog.svelte';
   import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
-  import { selectShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
+  import {
+    selectCreateModalPrefillRequest,
+    selectCreateModalUsesHomeRepository,
+    selectShowCreateModal,
+  } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
   import NewSpaceModal from '$lib/components/modals/NewSpaceModal.svelte';
   import { store as appStore } from '$store/renderer/store';
   import { getEffectiveShortcut } from '$lib/utils/effective-shortcuts';
-  import type { ShortcutId } from '$lib/utils/shortcut-bindings';
   // Installs production bridge handlers before the app sagas and route startup use them.
   import '$store/renderer/seeders';
   import { startAppStoreLifecycle } from '$store/renderer/app-store-lifecycle';
@@ -176,17 +198,22 @@
   const workspaceId = $derived(workspaceIdFromRoute(routePathname, routeWorkspaceId) ?? undefined);
   const workspaceItems = selectWorkspaceItems();
   const workspaceHasLoaded = selectWorkspaceHasLoaded();
+  const windowBackendListedWorkspaces$ = selectWindowBackendListedWorkspaces();
   // Workspace creation (repo picker) is administrator-only (multiplayer w3).
   const isCollaboratorOnlyClient$ = selectIsCollaboratorOnlyClient();
+  const noBackendBound$ = selectNoBackendBound();
   const canCreateWorkspace$ = selectWorkspaceCreationVisible();
   const backendSetupGate = selectBackendSetupGate();
   const bootGateResolved = selectBootRouteGateResolved();
   const currentWorkspaceTabId = selectCurrentWorkspaceTabId();
   const workspaceTabsHydrated = selectWorkspaceTabsHydrated();
   const workspaceTabOrder = selectWorkspaceTabOrder();
+  const connectionsLoaded$ = selectConnectionsLoaded();
   const showReleaseNotesModal$ = selectShowReleaseNotesModal();
   const releaseNotes$ = selectReleaseNotes();
   const showCreateModal$ = selectShowCreateModal();
+  const createModalPrefillRequest$ = selectCreateModalPrefillRequest();
+  const createModalUsesHomeRepository$ = selectCreateModalUsesHomeRepository();
   const currentConnection$ = selectCurrentConnection();
   const shellTransparencyEnabled$ = selectShellTransparencyEnabled();
   const panelLayouts = selectPanelLayoutWorkspaces();
@@ -253,6 +280,12 @@
   // Invite consent modal state (main-process intent://invite GitHub identity prompt)
   let showInviteConsentModal = $state(false);
   let inviteConsentPayload = $state<InviteConsentShowPayload | null>(null);
+  let showCollaborationSignIn = $state(false);
+  let showInviteNotice = $state(false);
+  let showInviteProgress = $state(false);
+  const invitationDialogOpen = $derived(
+    showInviteConsentModal || showCollaborationSignIn || showInviteNotice || showInviteProgress,
+  );
 
   // The root route is a minimal empty state and fresh windows boot at
   // /workspace/new, which renders onboarding. Gate boot (and legacy `/`)
@@ -264,19 +297,41 @@
   // load, so deliberate in-app navigation to `/` or /workspace/new is
   // unaffected. While it holds, WorkspaceSurface suppresses onboarding so the
   // wizard never flashes before a redirect. The hold is bounded: if nothing
-  // settles within BOOT_ROUTE_HOLD_TIMEOUT_MS (e.g. provider probes failing
+  // settles within BOOT_ROUTE_HOLD_TIMEOUT_MS on screen (e.g. provider probes failing
   // forever, so neither a check settlement nor an evaluation ever arrives),
   // bootHoldTimedOut flips and decideBootRoute resolves best-effort instead
   // of holding a blank surface indefinitely.
   let bootHoldTimedOut = $state(false);
+  let bootWorkspaceRouteSettled = $state(false);
   $effect(() => {
-    if ($bootGateResolved) return;
-    const timer = setTimeout(() => {
-      bootHoldTimedOut = true;
-    }, BOOT_ROUTE_HOLD_TIMEOUT_MS);
-    return () => clearTimeout(timer);
+    if (bootWorkspaceRouteSettled || !$connectionsLoaded$ || !$workspaceTabsHydrated) return;
+    bootWorkspaceRouteSettled = true;
+    // The first backend binding can replace tabs opened before its saved strip
+    // loads. Register the direct route afterward so cleanup cannot strand it.
+    untrack(() => {
+      if (workspaceId) {
+        appStore.dispatch(openWorkspaceTab(workspaceId, $page.state?.presenceFollowRequestId));
+        appStore.dispatch(recordWorkspaceView(workspaceId, Date.now()));
+      }
+    });
   });
   $effect(() => {
+    if ($bootGateResolved) return;
+    return startVisibleHoldTimer(() => {
+      bootHoldTimedOut = true;
+    }, BOOT_ROUTE_HOLD_TIMEOUT_MS);
+  });
+  // Once this backend lists any workspace, permanently skip the full-page
+  // onboarding for it: later boots and empty windows fall back to Home.
+  $effect(() => {
+    if (!$windowBackendListedWorkspaces$) return;
+    untrack(() => recordOnboardingSkipMark(getActiveBackendId(appStore.state)));
+  });
+  $effect(() => {
+    // Unknown (null) until the window is bound to its backend.
+    const onboardingSkipped = $connectionsLoaded$
+      ? untrack(() => isOnboardingSkippedForWindow(appStore.state))
+      : null;
     const decision = decideBootRoute({
       bootPathname: getBootRoutePathname(),
       currentPathname: window.location.pathname,
@@ -287,6 +342,7 @@
       tabsHydrated: $workspaceTabsHydrated,
       currentTabId: $currentWorkspaceTabId,
       holdTimedOut: bootHoldTimedOut,
+      onboardingSkipped,
     });
     if (decision.kind !== 'resolve') return;
     untrack(() => {
@@ -333,6 +389,7 @@
   });
 
   let paletteShortcuts: KeyboardShortcutManager | null = null;
+  let machineRail: { getMachineIds(): string[] } | undefined = $state();
 
   onMount(() => {
     // Hide the splash screen from app.html now that Svelte has mounted
@@ -381,29 +438,10 @@
       },
     });
 
-    // Initialize release notes store to detect version changes and show release notes
-    // We need to fetch the channel directly from main process since the auto-update
-    // Redux state hasn't loaded the user's preference yet at this point
+    // Main owns startup version detection and the single app-wide claim.
+    // Subscribe immediately; channel preferences are not a prerequisite.
     if (hasCapability('autoUpdate')) {
-      (async () => {
-        try {
-          // Import dynamically to avoid the formatter removing unused imports
-          const { autoUpdateClient } = await import('$features/auto-update/auto-update.client');
-
-          const updateState = await autoUpdateClient.getState().catch(() => null);
-
-          // Build-time constant — the app version is FE-only, not a daemon surface.
-          const currentVersion = __APP_VERSION__;
-          const channel = updateState?.channel || 'stable';
-
-          logger.info(
-            `[+layout] Initializing release notes: version=${currentVersion}, channel=${channel}`,
-          );
-          appStore.dispatch(initializeReleaseNotes());
-        } catch (e) {
-          logger.warn('[+layout] Failed to initialize release notes store', e);
-        }
-      })();
+      appStore.dispatch(initializeReleaseNotes());
     }
 
     // Recovery mechanism for router corruption after HMR reloads
@@ -445,7 +483,8 @@
     const initialRoute = urlParams.get('initialRoute');
     if (initialRoute) {
       // Navigate to the specified route
-      goto(initialRoute)
+      // A workspace route also opens the workspace's tab.
+      navigateToAppRoute(initialRoute)
         .then(() => {
           // Clear the query parameter from the URL without reloading
           const newUrl = new URL(window.location.href);
@@ -478,47 +517,11 @@
 
     loadData();
 
-    // Direct workspace routes open their tab without mirroring route identity into Redux.
-    if (workspaceId) {
-      appStore.dispatch(openWorkspaceTab(workspaceId, $page.state?.presenceFollowRequestId));
-      appStore.dispatch(recordWorkspaceView(workspaceId, Date.now()));
-    }
     // Register global palette shortcuts (config-driven later)
     paletteShortcuts = new KeyboardShortcutManager();
     const isMac =
       typeof navigator !== 'undefined' && navigator.platform.toUpperCase().includes('MAC');
-    const register = (opts: {
-      key: string;
-      meta?: boolean;
-      ctrl?: boolean;
-      shift?: boolean;
-      alt?: boolean;
-      description: string;
-      skipInEditableElements?: boolean;
-      global?: boolean;
-      ignoreRepeat?: boolean;
-      enabled?: () => boolean;
-      action: () => void;
-      shortcutId?: ShortcutId;
-      binding?: () => string;
-    }) => {
-      paletteShortcuts!.register({
-        key: opts.key,
-        meta: !!opts.meta,
-        ctrl: !!opts.ctrl,
-        shift: !!opts.shift,
-        alt: !!opts.alt,
-        description: opts.description,
-        skipInEditableElements: opts.skipInEditableElements,
-        global: opts.global,
-        ignoreRepeat: opts.ignoreRepeat,
-        enabled: opts.enabled,
-        action: opts.action,
-        binding:
-          opts.binding ??
-          (opts.shortcutId ? () => getEffectiveShortcut(opts.shortcutId!) : undefined),
-      });
-    };
+    const register = createAppShortcutRegistrar(paletteShortcuts, getEffectiveShortcut);
     const openCmd = () => appStore.dispatch(openPalette());
     const openFile = () => appStore.dispatch(openPalette());
     const openSearch = () => appStore.dispatch(openPalette());
@@ -530,9 +533,10 @@
       getCurrentPath: () => window.location.pathname,
       navigate: (path) => goto(path),
       openNewWorkspace: () => appStore.dispatch(setShowCreateModal(true)),
+      getRailMachineIds: () => machineRail?.getMachineIds() ?? [],
       onCreateAgent: (workspaceId) => {
         // `agent.create` is refused (-32003) for a collaborator connection.
-        if (selectHidesAgentLifecycleActions.select(appStore.state, workspaceId)) return;
+        if (selectHidesAgentCreationActions.select(appStore.state, workspaceId)) return;
         appStore.dispatch(createAgentRequested(workspaceId));
       },
       onCreateNote: (workspaceId) => appStore.dispatch(createNoteRequested(workspaceId)),
@@ -622,7 +626,6 @@
       },
       resolveBinding: getEffectiveShortcut,
     });
-    // Cmd+T is registered by registerWorkspaceTabShortcuts (New Panel)
     // F12 - Go to Definition (dispatches event for Monaco editor to handle)
     const goToDefinition = () => {
       dispatchWindowEvent('editor:go-to-definition');
@@ -715,7 +718,8 @@
       action: () => {
         const isOnSettings = $page.url.pathname.startsWith('/settings');
         if (isOnSettings) {
-          goto(lastNonSettingsPath);
+          // The workspace may have been closed while Settings was open.
+          void navigateToAppRoute(lastNonSettingsPath);
         } else {
           navigateToSettings();
         }
@@ -985,6 +989,7 @@
     <!-- Main Content Area -->
     <ErrorBoundary componentName="MainLayout">
       <div class="workspace-frame-row flex flex-1 min-h-0 bg-transparent pb-2 pl-2">
+        <MachineRail bind:this={machineRail} />
         <!-- Workspace content area -->
         <div class="workspace-frame relative mr-2 flex min-h-0 min-w-0 flex-1 bg-transparent">
           <main
@@ -992,7 +997,12 @@
             aria-label={m.layout_appShell_mainContent_ariaLabel()}
           >
             <div class="flex-1 min-h-0 overflow-hidden">
-              {@render children?.()}
+              <!-- intent-web with no machine yet: Settings stays reachable to add one. -->
+              {#if showsNoBackendScreen($noBackendBound$, $page.url.pathname)}
+                <NoBackendScreen />
+              {:else}
+                {@render children?.()}
+              {/if}
             </div>
 
             <!-- Root Quake Terminal Overlay (self-gates on __root__ terminal state) -->
@@ -1004,6 +1014,9 @@
       </div>
     </ErrorBoundary>
   </div>
+
+  <!-- Recent-agent switcher (hold-to-cycle chord; renders only while open) -->
+  <RecentAgentSwitcher />
 
   <!-- Global Command Palette Mount -->
   <CommandPalette
@@ -1038,7 +1051,9 @@
   <AuggieSetupGate />
 
   <Toast />
-  <ConfirmHost />
+  <AppDialogHosts />
+  <!-- Web build only: experimental notice at each start (intent-web). -->
+  <WebExperimentalNoticeHost />
 
   <!-- Session-scoped daemon-host tool warnings (render nothing themselves) -->
   <NodeVersionToast />
@@ -1090,6 +1105,8 @@
   <!-- Create Workspace Modal (opened from sidebar nav + button) -->
   <NewSpaceModal
     open={$showCreateModal$ && $canCreateWorkspace$}
+    prefillRequest={$createModalPrefillRequest$}
+    defaultToHomeRepository={$createModalUsesHomeRepository$}
     onClose={() => appStore.dispatch(setShowCreateModal(false))}
   />
 
@@ -1098,6 +1115,7 @@
 
   <!-- Redux-owned Transfer/Download wizard host (global for all workspace entrypoints) -->
   <TransferWorkspaceModalHost />
+  <BulkTransferModalHost />
 
   <!-- Redux-owned Import-from-file wizard host (opened from the File menu) -->
   <ImportWorkspaceModalHost />
@@ -1107,10 +1125,8 @@
 
   <SetupPromptDialog />
 
-  <!-- Interrupted-agent recovery owns the startup modal slot. Keeping release
-       notes in Redux while this component is unmounted avoids consuming the
-       queued payload through the dialog's close callback. -->
-  {#if !showInterruptedAgentsModal}
+  <!-- Keep notes queued while recovery or invitation dialogs use the modal slot. -->
+  {#if !showInterruptedAgentsModal && !invitationDialogOpen}
     <ReleaseNotesModal
       open={$showReleaseNotesModal$}
       releaseNotes={$releaseNotes$}
@@ -1150,8 +1166,7 @@
     }}
   />
 
-  <!-- Invite Consent Modal (shown when main runs an intent://invite GitHub identity check) -->
-  <CollaborationSignInHost />
+  <CollaborationSignInHost bind:open={showCollaborationSignIn} />
   <InviteConsentModal
     bind:open={showInviteConsentModal}
     payload={inviteConsentPayload}
@@ -1161,11 +1176,8 @@
     }}
   />
 
-  <!-- Invite notice (intent://invite join failed / plaintext credential warning) -->
-  <InviteNoticeHost />
-
-  <!-- Invite progress (spinner + Cancel during the silent phases of an intent://invite join) -->
-  <InviteProgressHost />
+  <InviteNoticeHost bind:open={showInviteNotice} />
+  <InviteProgressHost bind:open={showInviteProgress} />
 
   {#if import.meta.env.DEV}
     <DebugPanel />

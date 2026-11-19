@@ -8,9 +8,13 @@
   import { m } from '$shared/paraglide/messages.js';
   import { providerRefBaseId } from '$shared/provider-profiles';
   import { Menu } from '$lib/components/patterns/settings/custom-controls';
+  import Fa from '$lib/components/shared/icons/FaWrapper.svelte';
+  import { faBolt } from '$lib/icons/phosphor-icons';
   import { store as appStore } from '$store/renderer/store';
   import { setProviderFastMode } from '$store/renderer/slices/provider-settings/provider-settings-slice';
   import { selectProviderFastModeValues } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+  import ProviderMenuHelp from './ProviderMenuHelp.svelte';
+  import ProviderMenuHelpText from './ProviderMenuHelpText.svelte';
 
   interface Props {
     providerRef: string;
@@ -42,10 +46,20 @@
   }
 </script>
 
+<!-- Provider menus place 16px icons inside each row, so this row does the same to keep labels aligned. -->
+{#snippet boltIcon()}
+  <span class="flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
+    <Fa icon={faBolt} class="size-3.5 text-muted-foreground" />
+  </span>
+{/snippet}
+
 {#if isCodex}
   <Menu.Sub>
-    <Menu.SubTrigger>{m.settings_providers_serviceTier_label()}</Menu.SubTrigger>
-    <Menu.SubContent class="w-64">
+    <Menu.SubTrigger class="text-foreground">
+      {@render boltIcon()}
+      {m.settings_providers_serviceTier_label()}
+    </Menu.SubTrigger>
+    <Menu.SubContent class="w-48">
       <Menu.RadioGroup
         value={enabled ? 'fast' : 'standard'}
         aria-label={m.settings_providers_serviceTier_label()}
@@ -53,7 +67,6 @@
         <Menu.RadioItem
           value="standard"
           onSelect={(event) => handleSelectServiceTier(false, event)}
-          aria-describedby={descriptionId}
         >
           {m.settings_providers_serviceTierStandard_label()}
         </Menu.RadioItem>
@@ -62,26 +75,38 @@
           onSelect={(event) => handleSelectServiceTier(true, event)}
           aria-describedby={descriptionId}
         >
-          {m.settings_providers_serviceTierFast_label()}
+          <span class="flex min-w-0 flex-1 items-start gap-1.5">
+            {m.settings_providers_serviceTierFast_label()}
+            <ProviderMenuHelp text={m.settings_providers_fastMode_description()} />
+          </span>
         </Menu.RadioItem>
         <Menu.RadioItem value="ultra-fast" disabled aria-describedby={ultraFastDescriptionId}>
-          {m.settings_providers_serviceTierUltraFast_label()}
+          <span class="flex min-w-0 flex-1 items-start gap-1.5">
+            {m.settings_providers_serviceTierUltraFast_label()}
+            <ProviderMenuHelp text={m.settings_providers_serviceTierUltraFast_description()} />
+          </span>
         </Menu.RadioItem>
       </Menu.RadioGroup>
-      <Menu.Separator />
-      <p id={descriptionId} class="px-2 py-1.5 type-caption text-muted-foreground">
-        {m.settings_providers_fastMode_description()}
-      </p>
-      <p id={ultraFastDescriptionId} class="px-2 py-1.5 type-caption text-muted-foreground">
-        {m.settings_providers_serviceTierUltraFast_description()}
-      </p>
+      <ProviderMenuHelpText id={descriptionId} text={m.settings_providers_fastMode_description()} />
+      <ProviderMenuHelpText
+        id={ultraFastDescriptionId}
+        text={m.settings_providers_serviceTierUltraFast_description()}
+      />
     </Menu.SubContent>
   </Menu.Sub>
 {:else}
-  <Menu.CheckboxItem checked={enabled} onSelect={handleToggle} aria-describedby={descriptionId}>
-    {m.settings_providers_fastMode_label()}
+  <Menu.CheckboxItem
+    class="text-foreground"
+    indicator="switch"
+    checked={enabled}
+    onSelect={handleToggle}
+    aria-describedby={descriptionId}
+  >
+    {@render boltIcon()}
+    <span class="flex min-w-0 flex-1 items-start gap-1.5">
+      {m.settings_providers_fastMode_label()}
+      <ProviderMenuHelp text={m.settings_providers_fastMode_description()} />
+    </span>
   </Menu.CheckboxItem>
-  <p id={descriptionId} class="px-2 py-1.5 type-caption text-muted-foreground">
-    {m.settings_providers_fastMode_description()}
-  </p>
+  <ProviderMenuHelpText id={descriptionId} text={m.settings_providers_fastMode_description()} />
 {/if}

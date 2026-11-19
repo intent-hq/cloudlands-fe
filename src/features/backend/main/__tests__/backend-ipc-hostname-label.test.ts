@@ -114,6 +114,7 @@ vi.mock('../keychain-sync-lifecycle', () => ({
 
 vi.mock('../client-identity', () => ({
   getOrCreateClientId: vi.fn(async () => 'cli-test'),
+  getLocalMachineName: () => undefined,
   persistClientId: vi.fn(async () => {}),
 }));
 
@@ -143,7 +144,7 @@ const store = vi.hoisted(() => ({
   getDetectHosts: vi.fn(),
   setHosts: vi.fn(),
 }));
-vi.mock('../connections-store', () => ({
+vi.mock('../desktop-connections-store', () => ({
   LOCAL_CONNECTION_ID: 'local',
   list: store.list,
   getActiveId: store.getActiveId,
@@ -162,10 +163,11 @@ vi.mock('../connections-store', () => ({
 // instead of the connections registry, and its hostname capture persists to
 // it. Empty by default; the guest test below seeds one record.
 const guestStore = vi.hoisted(() => ({
-  list: vi.fn(async () => []),
+  list: vi.fn<typeof import('../guest-sessions-store').list>(async () => []),
   findById: vi.fn(),
   getDecryptedToken: vi.fn(),
   setHostname: vi.fn(),
+  setDetectedDeviceKind: vi.fn(),
 }));
 vi.mock('../guest-sessions-store', () => ({
   list: guestStore.list,
@@ -175,6 +177,7 @@ vi.mock('../guest-sessions-store', () => ({
   setWorkspaces: vi.fn(async () => false),
   getDecryptedToken: guestStore.getDecryptedToken,
   setHostname: guestStore.setHostname,
+  setDetectedDeviceKind: guestStore.setDetectedDeviceKind,
   setTcAddress: vi.fn(async () => false),
   setHosts: vi.fn(async () => false),
   setPrincipal: vi.fn(async () => true),
@@ -255,6 +258,7 @@ beforeEach(() => {
   guestStore.findById.mockResolvedValue(null);
   guestStore.getDecryptedToken.mockResolvedValue(null);
   guestStore.setHostname.mockResolvedValue(true);
+  guestStore.setDetectedDeviceKind.mockResolvedValue(false);
   vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([]);
 });
 
@@ -398,6 +402,77 @@ describe('openBackendWindow hostname labeling', () => {
     await vi.waitFor(() =>
       expect(send.mock.calls.some(([c]) => c === 'guest-sessions:changed')).toBe(true),
     );
+  });
+
+  it('sends the guest sessions list to every machine shown in a window, not only its own', async () => {
+    systemStatus.value = { prettyHostname: 'Clement’s Mac Studio' };
+    guestStore.findById.mockImplementation(async (id: string) => (id === GUEST.id ? GUEST : null));
+    guestStore.getDecryptedToken.mockResolvedValue('guest-token');
+    const win = {
+      id: 1,
+      backendId: 'local',
+      isDestroyed: () => false,
+      once: vi.fn(),
+      webContents: { send: vi.fn() },
+    };
+    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([win as never]);
+    vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(win as never);
+    const mod = await loadModule();
+    const { bindMachineViewToBackend } = await import('../../../../main/window-backend');
+    const view = { send: vi.fn(), on: vi.fn(), once: vi.fn(), isDestroyed: () => false };
+    bindMachineViewToBackend(win as never, view as never, 'remote-1');
+
+    await mod.openBackendWindow(GUEST.id);
+    fakeClients.at(-1)?.opts.onHelloResult?.({ server: {} });
+
+    await vi.waitFor(() =>
+      expect(view.send.mock.calls.some(([c]) => c === 'guest-sessions:changed')).toBe(true),
+    );
+  });
+});
+
+describe('guest device kind', () => {
+  it('saves the kind a guest host reports in system.status, and broadcasts it', async () => {
+    systemStatus.value = {
+      host: { os: 'macos', arch: 'aarch64', locality: 'remote', deviceKind: 'macStudio' },
+    };
+    guestStore.findById.mockImplementation(async (id: string) => (id === GUEST.id ? GUEST : null));
+    guestStore.getDecryptedToken.mockResolvedValue('guest-token');
+    guestStore.setDetectedDeviceKind.mockResolvedValue(true);
+    const send = installWindow();
+    const mod = await loadModule();
+
+    await mod.openBackendWindow(GUEST.id);
+    fakeClients.at(-1)?.opts.onHelloResult?.({ server: {} });
+
+    await vi.waitFor(() =>
+      expect(guestStore.setDetectedDeviceKind).toHaveBeenCalledWith(
+        GUEST.id,
+        'macStudio',
+        expect.any(Function),
+      ),
+    );
+    expect(guestStore.setHostname).not.toHaveBeenCalled();
+    expect(store.setDetectedDeviceKind).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(send.mock.calls.some(([c]) => c === 'guest-sessions:changed')).toBe(true),
+    );
+  });
+
+  it('saves nothing for a kind the protocol does not define', async () => {
+    systemStatus.value = { host: { os: 'macos', deviceKind: 'toaster' } };
+    guestStore.findById.mockImplementation(async (id: string) => (id === GUEST.id ? GUEST : null));
+    guestStore.getDecryptedToken.mockResolvedValue('guest-token');
+    const mod = await loadModule();
+    await mod.openBackendWindow(GUEST.id);
+    fakeClients.at(-1)?.opts.onHelloResult?.({ server: {} });
+    await vi.waitFor(() =>
+      expect(
+        fakeClients.at(-1)?.request.mock.calls.some(([method]) => method === 'system.status'),
+      ).toBe(true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(guestStore.setDetectedDeviceKind).not.toHaveBeenCalled();
   });
 });
 
@@ -645,7 +720,7 @@ describe('openBackendWindow serialization (monorepo#2221)', () => {
     hostStatus.byHost.set('10.0.0.5', () => new Promise((r) => slowAResolvers.push(r)));
     hostStatus.byHost.set('10.0.0.6', () => Promise.resolve({ hostname: 'beta.local' }));
 
-    const openOrFocus = vi.fn(async () => {});
+    const openOrFocus = vi.fn(async (_backendId: string) => {});
     const mod = await loadModule();
     mod.__setBackendWindowHooksForTesting({ openOrFocus });
 

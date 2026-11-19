@@ -7,6 +7,7 @@
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { providerCatalogLoaded } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
   import { MOCK_PROVIDER_CATALOG } from '../../../../../test/fixtures/provider-catalog.fixture';
+  import { admitLegacyPrincipal } from '../../../../../test/fixtures/principal-state';
   import { setProviderEnabled } from '$store/renderer/slices/provider-settings/provider-settings-slice';
   import {
     checkSingleProviderSuccess,
@@ -20,6 +21,7 @@
   } from '$store/renderer/slices/model/model-slice';
   import { selectDefaultReasoningEffort } from '$store/renderer/slices/model/model-selectors';
   import { registerMockIpcHandler, unregisterMockIpcHandler } from '$shared/ipc-mock-router';
+  import { PROVIDERS_CHANNELS } from '$shared/ipc/channels';
   import { wireModelsToProviderModels } from '$shared/models/wire-model-info';
   import type { SpecialistModelOption } from '$shared/specialist-file-types';
   import { appClient } from '$lib/client';
@@ -42,21 +44,21 @@
     ],
   });
   const disposeStore = startRootStoreLifecycle(store, { startSagas: () => [] });
+  admitLegacyPrincipal();
   store.dispatch(providerCatalogLoaded(MOCK_PROVIDER_CATALOG));
   store.dispatch(hydrateDefaultProvider(consumer === 'specialist' ? 'claude-code' : 'codex'));
+  const otherModels = [{ value: 'other', label: 'Other provider model' }];
+  registerMockIpcHandler(PROVIDERS_CHANNELS.GET_MODELS, (params) => ({
+    success: true,
+    data: (params as { providerId: string }).providerId === 'codex' ? models : otherModels,
+  }));
   for (const providerId of ['codex', 'claude-code']) {
     store.dispatch(setProviderEnabled({ providerId, enabled: true }));
     store.dispatch(
       checkSingleProviderSuccess(providerId, { available: true, authenticated: true }),
     );
-    const providerModels =
-      providerId === 'codex' ? models : [{ value: 'other', label: 'Other provider model' }];
+    const providerModels = providerId === 'codex' ? models : otherModels;
     store.dispatch(providerModelsLoaded(providerId, { models: providerModels }, 0));
-    // eslint-disable-next-line intent/no-component-async-data-fetch -- CT-only in-memory catalogs
-    registerMockIpcHandler(`${providerId}:get-models`, () => ({
-      success: true,
-      data: providerModels,
-    }));
   }
   store.dispatch(checkAllProvidersComplete());
   store.dispatch(setAvailableModels(models, 'codex'));
@@ -89,7 +91,6 @@
   appClient.settings.update = async (changes) => {
     for (const { path, value } of changes) saved.set(path, value);
     // Independent mock daemon delivery; the production writer ignores the response.
-    // eslint-disable-next-line intent/no-component-async-data-fetch -- CT-only mock daemon receipt, not a component transport call
     queueMicrotask(() => applySettingsChanges(changes));
     return changes;
   };
@@ -103,10 +104,7 @@
     appClient.settings.update = originalUpdate;
     appClient.settings.updateSnapshot = originalUpdateSnapshot;
     appClient.settings.listSnapshot = originalListSnapshot;
-    for (const providerId of ['codex', 'claude-code']) {
-      // eslint-disable-next-line intent/no-component-async-data-fetch -- CT-only handler cleanup
-      unregisterMockIpcHandler(`${providerId}:get-models`);
-    }
+    unregisterMockIpcHandler(PROVIDERS_CHANNELS.GET_MODELS);
     disposeStore();
   });
 </script>

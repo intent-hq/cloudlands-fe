@@ -3,8 +3,8 @@ name: Intent PR Checks
 on:
   pull_request:
     branches: ['main', 'feat/up-clean-3-shared-controls']
-  # PRs run metadata, static consumer contracts, the CI policy test, type/lint
-  # and unit tests. The merge queue reruns type/lint and unit tests on the
+  # PRs run metadata, static consumer contracts, the CI policy test, type/lint,
+  # unit tests and repeated runs of any changed component test spec. The merge queue reruns type/lint and unit tests on the
   # merged tree and adds build, integration and relevant browser/native suites
   # (browser suites also run nightly/manually). Release-shaped diffs retain the
   # existing fast path; CI Gate rejects all other unexpected skips.
@@ -32,11 +32,11 @@ env:
 jobs:
   # Fork PRs skip every checkout/routed job. CI Gate alone still runs without
   # checkout or permissions and fails red for the guarded skips.
-  # Decides where the heavy jobs (build-web / test / test-integration) run.
-  # Type Check & Lint (checks) runs on ubuntu-24.04 and keeps `needs: route`
-  # only as its fork-PR guard. The heavy jobs run on
-  # the intent-cache runner slots normally, or on their burst runner (WarpBuild,
-  # or GitHub when CI_WARPBUILD_DISABLED is `true`) when every slot is
+  # Decides where the heavy jobs (build-web / test) run.
+  # Type Check & Lint (checks) and Integration Tests run on ubuntu-24.04 and
+  # keep `needs: route` only as their fork-PR guard. The heavy jobs run on
+  # the intent-cache runner slots normally, or on their burst runner (WarpBuild;
+  # GitHub's larger runners are off) when every slot is
   # occupied, the fleet is unavailable, or the CI_LINUX_RUNNER_DISABLED
   # repository variable is `true`. The script is the shared probe, identical
   # to runner-route.yml in intent, intentd and here (runner-policy.test.cjs).
@@ -50,15 +50,15 @@ jobs:
   # outage, timeout), the routed jobs are skipped and need a re-run — a
   # deliberate trade-off. The seconds-long jobs (pr-title / conflict-markers
   # / gate) are not routed — they pin directly to ubuntu-24.04. Required
-  # test-ct and test-playwright also have fixed hosted runners, but keep
-  # route's fail-safe guard.
+  # test-integration, test-playwright and test-electron also pin to
+  # ubuntu-24.04, but all keep route's fail-safe guard.
   route:
     runs-on: ubuntu-24.04
     # Same-repo PRs only (see fork-PR hardening note above); a skip here also
     # skips the routed heavy jobs through their needs.route.result guard.
     # Runs on merge_group (see the trigger comment) — merge groups come from
     # the repo's own ruleset, so no same-repo guard applies there.
-    if: github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository
+    if: ${{ !cancelled() && (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository) }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -77,22 +77,21 @@ jobs:
           LINUX_RUNNER_DISABLED: ${{ vars.CI_LINUX_RUNNER_DISABLED }}
           # Same switches and limits as runner-route.yml, so every caller honors them.
           XL_THRESHOLD: ${{ vars.CI_LINUX_XL_SLOTS || '0' }}
+          BIGMEM_THRESHOLD: ${{ vars.CI_LINUX_BIGMEM_SLOTS || '0' }}
           WINDOWS_RUNNER_DISABLED: ${{ vars.CI_WINDOWS_RUNNER_DISABLED }}
           MACOS_RUNNER_DISABLED: ${{ vars.CI_MACOS_RUNNER_DISABLED }}
-          # `true` sends every burst to GitHub-hosted runners instead of WarpBuild.
-          WARPBUILD_DISABLED: ${{ vars.CI_WARPBUILD_DISABLED }}
           # The routed heavy jobs; each reads outputs.slots[key] and only as
           # many get a slot as are free (see the slot-fitting note in the
           # script). Minutes are typical merge-queue durations; `events`
           # keeps a queue-only job from holding a slot on a PR; `shards: 4`
           # gives each Unit Tests leg its own key (test-1..test-4). Type Check
           # & Lint is not listed: it runs on the free standard runner (see
-          # the `checks` job).
+          # the `checks` job). Component tests run nightly, not here
+          # (nightly-browser-tests.yml).
           SLOT_JOBS: >-
             [
             {"key":"test","label":"gh-linux-8x","minutes":13,"shards":4},
-            {"key":"build-web","label":"gh-linux-8x","minutes":4,"events":["merge_group"]},
-            {"key":"test-integration","label":"gh-linux-8x","minutes":2,"events":["merge_group"]}
+            {"key":"build-web","label":"gh-linux-8x","minutes":8,"events":["merge_group"]}
             ]
         with:
           # The intent-cache slots serve several repos, so the probe
@@ -115,36 +114,51 @@ jobs:
             // No checkout: routing never executes code from a pull request.
             // Org runners with these labels must be in groups shared with all three CI repos.
             const fleets = {
-              // Heavy jobs (compile Rust or run over ~5 minutes): 8 cores / 48 GB per slot.
+              // Heavy jobs (compile Rust or run over ~5 minutes): 8 threads, 12-36 GB per slot.
               linux: ['self-hosted', 'linux', 'x64', 'intent-cache'],
               // 16-core jobs: 16 threads per slot.
               xl: ['self-hosted', 'linux', 'x64', 'intent-cache-xl'],
+              // Heavy slots with 30 GB or more: the only heavy slots 16-core jobs overflow to
+              // (one of their rustc processes needs over 12 GB).
+              bigmem: ['self-hosted', 'linux', 'x64', 'intent-cache', 'intent-cache-bigmem'],
               arm: ['self-hosted', 'Linux', 'ARM64'],
               windows: ['self-hosted', 'Windows', 'X64'],
               macos: ['self-hosted', 'macOS', 'ARM64'],
-              intel: ['self-hosted', 'macOS', 'X64'],
             };
             const disabled = {
               linux: process.env.LINUX_RUNNER_DISABLED === 'true',
               xl: process.env.LINUX_RUNNER_DISABLED === 'true',
+              bigmem: process.env.LINUX_RUNNER_DISABLED === 'true',
               arm: process.env.LINUX_RUNNER_DISABLED === 'true',
               windows: process.env.WINDOWS_RUNNER_DISABLED === 'true',
               macos: process.env.MACOS_RUNNER_DISABLED === 'true',
-              intel: process.env.MACOS_RUNNER_DISABLED === 'true',
             };
             // Standard GitHub-hosted runners are free for public repositories, so
             // jobs asking for them always run there and never take a self-hosted slot.
             const free = ['ubuntu-22.04', 'ubuntu-24.04', 'ubuntu-latest', 'ubuntu-24.04-arm', 'windows-2022', 'windows-2025'];
-            // Paid GitHub labels and the WarpBuild runner each bursts to instead
-            // (same cores; Windows stays on Server 2022, macOS 15 keeps signed builds
-            // off macOS 26). Intel Macs have no WarpBuild equivalent and stay on GitHub.
+            // The paid sizes jobs ask for and the WarpBuild runner each bursts to.
+            // GitHub's larger runners are off, so a paid size never runs on GitHub
+            // (same cores; Macs stay on 6, as 12 cost twice as much for at most 1.25x;
+            // Windows stays on Server 2022, macOS 15 keeps signed builds off macOS 26).
             const warp = {
               'gh-linux-8x': 'warp-ubuntu-2404-x64-8x',
               'gh-linux-16x': 'warp-ubuntu-2404-x64-16x',
               'gh-linux-arm64-8x': 'warp-ubuntu-2404-arm64-8x',
+              'gh-windows-8x': 'warp-windows-2022-x64-8x',
               'gh-windows-16x': 'warp-windows-2022-x64-16x',
               'macos-26-xlarge': 'warp-macos-26-arm64-6x',
               'macos-15-xlarge': 'warp-macos-15-arm64-6x',
+            };
+            // Fork pull requests never spend WarpBuild minutes: a paid size runs on
+            // the free standard runner of its OS instead.
+            const forkRunner = {
+              'gh-linux-8x': 'ubuntu-24.04',
+              'gh-linux-16x': 'ubuntu-24.04',
+              'gh-linux-arm64-8x': 'ubuntu-24.04-arm',
+              'gh-windows-8x': 'windows-2022',
+              'gh-windows-16x': 'windows-2022',
+              'macos-26-xlarge': 'macos-latest',
+              'macos-15-xlarge': 'macos-15',
             };
             // WarpBuild health is tracked per OS and architecture (ubuntu-x64, ubuntu-arm64, windows-x64, macos-arm64).
             const family = (label) => {
@@ -158,12 +172,14 @@ jobs:
             const reasons = Object.fromEntries(Object.keys(fleets).map(k => [k, 'availability not established']));
             // Free slots per Linux pool: online slots (capped by the threshold) minus jobs queued or running on them.
             const slotsFree = {};
+            // A pool whose slots are also slots of another pool: a grant needs a free slot in both and takes one from each.
+            const within = {bigmem: 'linux'};
+            const hasSlot = (key) => slotsFree[key] > 0 && (!within[key] || slotsFree[within[key]] > 0);
             const pr = context.payload?.pull_request;
             const fork = context.eventName === 'pull_request' && pr?.head?.repo?.full_name !== `${context.repo.owner}/${context.repo.repo}`;
-            // Fork pull requests never spend WarpBuild minutes; the kill switch sends everything to GitHub.
-            const warpOn = !fork && process.env.WARPBUILD_DISABLED !== 'true';
-            // A WarpBuild OS/architecture whose jobs sit queued for 10 minutes is treated as down.
-            // An unreadable queue says nothing about WarpBuild, so it keeps WarpBuild.
+            const warpOn = !fork;
+            // A WarpBuild OS/architecture whose jobs sit queued for 10 minutes is
+            // reported as a warning; with no other burst runner, jobs still go there.
             const warpStuck = Object.fromEntries(Object.values(warp).map(label => [family(label), false]));
             try {
               if (fork) throw new Error('fork pull request requires an isolated hosted runner');
@@ -179,7 +195,8 @@ jobs:
               ]));
               const jobs = [];
               // A missing sibling view is unknown demand, not zero demand. Fail open to burst runners.
-              if (warpOn || Object.values(online).some(rs => rs.length)) {
+              // With no self-hosted runner online there is no demand to weigh, so skip the listing.
+              if (Object.values(online).some(rs => rs.length)) {
                 for (const repo of new Set(['intent', 'intentd', 'cloudlands-fe', context.repo.repo])) {
                   const seen = new Set();
                   for (const status of ['queued', 'in_progress']) {
@@ -196,44 +213,57 @@ jobs:
                 if (!queuedOver(j, 10, false)) continue;
                 for (const label of j.labels || []) if (family(label) in warpStuck) warpStuck[family(label)] = true;
               }
-              const thresholds = {linux: Number(process.env.THRESHOLD || '2'), xl: Number(process.env.XL_THRESHOLD || '0')};
+              const thresholds = {linux: Number(process.env.THRESHOLD || '2'), xl: Number(process.env.XL_THRESHOLD || '0'), bigmem: Number(process.env.BIGMEM_THRESHOLD || '0')};
               if (Object.values(thresholds).some(n => !Number.isInteger(n) || n < 0)) throw new Error('invalid queue threshold');
+              const asks = (j, labels) => labels.every(l => (j.labels || []).some(x => x.toLowerCase() === l.toLowerCase()));
               for (const [key, labels] of Object.entries(fleets)) {
-                const demand = jobs.filter(j => ['queued', 'in_progress'].includes(j.status) && labels.every(l => (j.labels || []).some(x => x.toLowerCase() === l.toLowerCase())));
-                const stale = demand.some(j => queuedOver(j, 15, true));
+                const demand = jobs.filter(j => ['queued', 'in_progress'].includes(j.status) && asks(j, labels));
+                // A job waiting on a sub-pool (bigmem) stalls only that sub-pool; the rest of its parent pool may be idle.
+                const stale = demand.some(j => queuedOver(j, 15, true) && !Object.keys(within).some(sub => within[sub] === key && asks(j, fleets[sub])));
                 const native = !(key in thresholds);
                 const capacity = native ? online[key].filter(r => r.busy === false).length : online[key].length;
                 const limit = native ? capacity - 1 : Math.min(thresholds[key], capacity);
                 const depth = native ? demand.filter(j => j.status === 'queued').length : demand.length;
                 burst[key] = disabled[key] || capacity === 0 || stale || (native ? depth > limit : depth >= limit);
                 if (!native) slotsFree[key] = burst[key] ? 0 : limit - depth;
-                reasons[key] = disabled[key] ? 'disabled for maintenance' : capacity === 0 ? 'no available compatible runner' : stale ? 'stalled or unknown-age queue' : `queue depth=${depth} threshold=${limit} online=${online[key].length}${native ? '' : ` free=${slotsFree[key]}`}`;
+                // Jobs asking only for the parent pool's labels can run on a sub-pool's
+                // runners without counting as its demand, so a sub-pool grant also
+                // needs a runner that is idle and not already claimed by a queued job.
+                const idle = within[key] ? Math.max(0, online[key].filter(r => r.busy === false).length - demand.filter(j => j.status === 'queued').length) : null;
+                if (idle !== null) slotsFree[key] = Math.min(slotsFree[key], idle);
+                reasons[key] = disabled[key] ? 'disabled for maintenance' : capacity === 0 ? 'no available compatible runner' : stale ? 'stalled or unknown-age queue' : `queue depth=${depth} threshold=${limit} online=${online[key].length}${idle === null ? '' : ` idle=${idle}`}${native ? '' : ` free=${slotsFree[key]}`}`;
               }
             } catch (error) {
               for (const key of Object.keys(fleets)) reasons[key] = `probe failed (${error.message})`;
               for (const key of Object.keys(slotsFree)) slotsFree[key] = 0;
             }
-            // Where a GitHub label runs when it does not take a self-hosted slot:
-            // its WarpBuild runner while WarpBuild is on and moving, else itself.
-            const cloud = (label) => warpOn && warp[label] && !warpStuck[family(warp[label])] ? [warp[label]] : [label];
+            // Where a label runs when it does not take a self-hosted slot: a paid
+            // size's WarpBuild runner (its free standard runner on a fork), a free
+            // label itself.
+            const cloud = (label) => warp[label] ? [warpOn ? warp[label] : forkRunner[label]] : [label];
             // Keys are the GitHub labels jobs ask for; values are the self-hosted
             // fleet labels, or the burst runner when the fleet bursts.
             // A label listed under several pools takes the first with a free slot.
             const hosted = {
-              // 16-core jobs prefer xl slots and overflow to heavy slots before
-              // bursting, so with no xl slot free they route as they did
-              // before xl existed. 8-core jobs never take an xl slot.
+              // 16-core jobs prefer xl slots and overflow only to bigmem heavy
+              // slots before bursting (unless a listed job's `pools` excludes
+              // bigmem): a 12 GB heavy slot OOM-kills their rustc.
+              // 8-core jobs never take an xl slot and use every heavy slot.
               xl: ['gh-linux-16x'],
-              linux: ['gh-linux-8x', 'gh-linux-16x'],
+              bigmem: ['gh-linux-16x'],
+              linux: ['gh-linux-8x'],
               arm: ['gh-linux-arm64-8x'],
               windows: ['gh-windows-16x'],
               macos: ['macos-26-xlarge'],
-              intel: ['macos-latest-large'],
             };
             // Free slots go to the caller's listed jobs one at a time: Rust-compiling
             // jobs first (they reuse the slot's local cache), then the longest, then
             // list order. Listed jobs that do not fit, or that skip this event, get
-            // their burst runner directly; matrix legs are ranked separately.
+            // their burst runner directly, sized by `burst` when set (a CPU-bound
+            // job keeps its slot size but bursts bigger); matrix legs are ranked
+            // separately. A job with `pools` takes a slot only in the pools it lists
+            // (e.g. ["xl"]: no overflow to bigmem heavy slots), except while its
+            // WarpBuild burst runner is stuck, when any pool serving its label will do.
             // Concurrent runs read the same free count before either job is queued,
             // so a pool may briefly run a job or two over its slot count.
             let requests = [];
@@ -247,17 +277,22 @@ jobs:
             const ranked = requests.map((r, i) => ({...r, i})).sort((a, b) => (b.rust === true) - (a.rust === true) || (b.minutes || 0) - (a.minutes || 0) || a.i - b.i);
             for (const r of ranked) {
               const runs = !Array.isArray(r.events) || r.events.includes(context.eventName);
-              const key = runs && Object.keys(hosted).find(k => k in slotsFree && hosted[k].includes(r.label) && slotsFree[k] > 0);
+              const allowed = (k) => !Array.isArray(r.pools) || r.pools.includes(k) || warpStuck[family(cloud(r.burst || r.label)[0])] === true;
+              const key = runs && Object.keys(hosted).find(k => k in slotsFree && hosted[k].includes(r.label) && allowed(k) && hasSlot(k));
               if (key) {
                 slotsFree[key] -= 1;
                 granted[key] += 1;
+                if (within[key]) {
+                  slotsFree[within[key]] -= 1;
+                  granted[within[key]] += 1;
+                }
                 slots[r.key] = fleets[key];
-              } else slots[r.key] = cloud(r.label);
+              } else slots[r.key] = cloud(r.burst || r.label);
             }
             // Unlisted jobs (single-job workflows, jobs that start after the listed
             // ones) use a pool only while a slot is still free.
             for (const key of Object.keys(slotsFree)) {
-              burst[key] = slotsFree[key] <= 0;
+              burst[key] = !hasSlot(key);
               if (granted[key]) reasons[key] += ` granted=${granted[key]}`;
             }
             const mapping = Object.fromEntries(free.map(label => [label, [label]]));
@@ -265,9 +300,13 @@ jobs:
               for (const label of labels) if (!mapping[label] || mapping[label][0] !== 'self-hosted') mapping[label] = burst[key] ? cloud(label) : fleets[key];
             }
             // Jobs that must not use a self-hosted runner (sudo, Docker, release signing) read `cloud`.
-            const clouds = Object.fromEntries([...free, ...Object.keys(warp), 'macos-latest-large'].map(label => [label, cloud(label)]));
+            const clouds = Object.fromEntries([...free, ...Object.keys(warp)].map(label => [label, cloud(label)]));
             for (const key of Object.keys(fleets)) core.info(`${key} routing: burst=${burst[key]} (${reasons[key]})`);
-            for (const key of Object.keys(warpStuck)) core.info(`warpbuild ${key}: ${!warpOn ? (fork ? 'off (fork pull request)' : 'off (CI_WARPBUILD_DISABLED)') : warpStuck[key] ? 'off (queued over 10 minutes)' : 'on'}`);
+            for (const key of Object.keys(warpStuck)) {
+              if (!warpOn) core.info(`warpbuild ${key}: off (fork pull request: free standard runners)`);
+              else if (warpStuck[key]) core.warning(`warpbuild ${key}: jobs queued over 10 minutes; bursts still go to WarpBuild`);
+              else core.info(`warpbuild ${key}: on`);
+            }
             core.setOutput('runners', JSON.stringify(mapping));
             core.setOutput('slots', JSON.stringify(slots));
             core.setOutput('cloud', JSON.stringify(clouds));
@@ -330,6 +369,22 @@ jobs:
             ci
             perf
 
+  # Docs-title scope guard: a `docs:` title whose diff changes files that are
+  # not documentation fails, naming them and suggesting a type (test:, fix:,
+  # ...); the docs-with-code-intended label skips it. intentd#2839 ("docs:
+  # explain sidebar multi-pane selection") also carried a flaky-test fix, and a
+  # later search for that fix missed it by title. The check lives in the
+  # monorepo (scripts/check-docs-pr-scope.mjs) and reads the current title and
+  # labels from the API, so after a retitle or label change re-run this job.
+  # Same-repo PRs only (see fork-PR hardening note above); PR-metadata check,
+  # skipped on merge_group like pr-title (the gate accepts the skip there).
+  docs-pr-scope:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: intent-hq/intent/.github/workflows/docs-pr-scope.yml@main
+
   # Conflict-marker guard: fails the PR if any changed file contains committed
   # git conflict markers (ported from intent-hq/intentd#591; the intentd#588
   # incident: release-plz pushed a branch with '<' x7 / '>' x7 marker lines in
@@ -352,7 +407,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Fetch PR base commit
-        run: git fetch --no-tags --depth=1 origin ${{ github.event.pull_request.base.sha }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash "$GITHUB_WORKSPACE/scripts/git-network-retry.sh" run fetch --no-tags --depth=1 origin "$BASE_SHA"
       - name: Scan changed files for conflict markers
         run: |
           set -euo pipefail
@@ -388,7 +445,7 @@ jobs:
   # and intentd sidecar pin bumps (auto-pin-intentd.yml) change only the pin
   # value in intentd.version — in both cases the built/tested code is
   # identical to what main already validated and the heavy jobs (checks /
-  # build-web / test / test-integration / test-ct / test-playwright) add no
+  # build-web / test / test-integration / test-playwright) add no
   # signal — their
   # wall time just delays the release. This job diffs the PR against its base and emits fast_path=true
   # only when the diff has exactly one of those shapes (release: files ⊆
@@ -403,26 +460,20 @@ jobs:
   # empty and falls back to full CI), and pr-title / conflict-markers / route
   # / gate still run on every PR. The only required context is "CI Gate"
   # (which always runs), and a job-level skip is safe for every heavy job —
-  # including the test and test-ct shard matrices, where skipping the job
+  # including the test shard matrix, where skipping the job
   # reports 'skipped' for the whole matrix (no per-leg required contexts
   # exist).
-  # The same checkout + base fetch also computes CT relevance: ct_required
-  # is 'true' when the PR diff touches a CT-contract path (the one list in
-  # scripts/ct-contract-paths.mjs, shared with verify:changed), a CT spec,
-  # or a direct local import of a discovered CT spec in either
-  # base or head (same module). Fixture changes keep focused local selection
-  # but require the hosted suite (see test-ct / gate). Fail-safe the other
-  # way round from fast_path: the script prints ct_required=true on any
-  # internal error, and the step writes 'true' if the script exits non-zero
-  # or prints nothing — a broken relevance check runs CT, never skips it.
   # The job runs on pull_request AND merge_group (see the trigger comment).
   # On merge_group the diff base is merge_group.base_sha: head_sha is the
   # merge of the PR onto the previous entry (or main), so base_sha..head_sha
   # is exactly the entry's own change — the same shape as the pull_request
   # merge ref, so the script needs no event-specific handling (its
-  # merge-base fallback covers the shallow checkout either way). ct_required
-  # is computed in the queue too, and browser suites execute there.
-  # Root and Electron relevance use the same diff and fail-safe behavior.
+  # merge-base fallback covers the shallow checkout either way).
+  # The same checkout + base fetch also computes root Playwright, Electron,
+  # portable-fixture and @intent-hq/web relevance, each fail-safe: a broken
+  # relevance check runs its suite, never skips it. Component tests are not
+  # run on PRs or in the merge queue; nightly-browser-tests.yml runs the
+  # full suite.
   release-fast-path:
     name: Release PR Fast Path
     # Lightweight job on a standard GitHub-hosted Linux runner.
@@ -435,20 +486,46 @@ jobs:
       contents: read
     outputs:
       fast_path: ${{ steps.decide.outputs.fast_path }}
-      ct_required: ${{ steps.ct.outputs.ct_required }}
       root_playwright_required: ${{ steps.root-playwright.outputs.root_playwright_required }}
       electron_required: ${{ steps.electron.outputs.electron_required }}
       portable_fixtures_required: ${{ steps.portable-fixtures.outputs.portable_fixtures_required }}
+      intent_web_package_required: ${{ steps.intent-web-package.outputs.intent_web_package_required }}
     steps:
       - uses: actions/checkout@v7
-      - name: Fetch diff base commit
-        # PR base on pull_request; the queue entry's base on merge_group
-        # (same fallback as LINT_BASELINE_BASE_REF in test).
-        run: git fetch --no-tags --depth=1 origin ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        with:
+          # The checked-out commit and its parents, for Resolve diff base.
+          fetch-depth: 2
+      - name: Resolve diff base
+        # Every step below diffs $BASE_SHA..HEAD. On pull_request HEAD is
+        # GitHub's merge commit of the PR head (second parent) onto the base
+        # tip it was built against (first parent). pull_request.base.sha can
+        # lag that tip, and then the diff also holds every file main changed
+        # in between: cloudlands-fe#4114 (job 126070303811) repeated six specs
+        # only main had changed and was cancelled at its time limit. So the
+        # base is the merge commit's first parent, as in intentd's
+        # coverage-changed (intent-hq/intent#5414). On merge_group it stays
+        # merge_group.base_sha (HEAD is the entry on top of it). Anything
+        # else keeps the event base, fetched as before: a wider diff, never
+        # one that misses a change of the PR.
+        env:
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          base="$EVENT_BASE_SHA"
+          if [ -n "${PR_HEAD_SHA:-}" ] && [ "$(git rev-parse -q --verify 'HEAD^2' || true)" = "$PR_HEAD_SHA" ]; then
+            base=$(git rev-parse 'HEAD^1')
+            echo "diff base: HEAD^1, the base tip the PR merge commit was built on ($base)"
+            if [ "$base" != "$EVENT_BASE_SHA" ]; then
+              echo "pull_request.base.sha $EVENT_BASE_SHA lags it; using HEAD^1"
+            fi
+          else
+            echo "diff base: the event base ($base)"
+            bash "$GITHUB_WORKSPACE/scripts/git-network-retry.sh" run fetch --no-tags --depth=1 origin "$base"
+          fi
+          echo "BASE_SHA=$base" >> "$GITHUB_ENV"
       - name: Evaluate diff shape
         id: decide
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
           # Script contract: prints fast_path=true|false; non-zero exit means
@@ -461,27 +538,8 @@ jobs:
           printf '%s\n' "$out"
           line=$(printf '%s\n' "$out" | grep -E '^fast_path=(true|false)$' | tail -n1 || true)
           echo "${line:-fast_path=false}" >> "$GITHUB_OUTPUT"
-      - name: Evaluate CT relevance
-        id: ct
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: |
-          set -euo pipefail
-          # Script contract: prints exactly one ct_required=true|false line and
-          # always exits 0 (it already reports true on any internal error).
-          # Belt and braces here too: a non-zero exit or a missing line also
-          # requires CT — a relevance failure must run the suite, never skip it.
-          out=$(node scripts/ct-contract-paths.mjs --diff "$BASE_SHA" HEAD) || {
-            echo "ct-contract-paths.mjs exited non-zero — requiring CT (fail-safe)"
-            out="ct_required=true"
-          }
-          printf '%s\n' "$out"
-          line=$(printf '%s\n' "$out" | grep -E '^ct_required=(true|false)$' | tail -n1 || true)
-          echo "${line:-ct_required=true}" >> "$GITHUB_OUTPUT"
       - name: Evaluate root Playwright relevance
         id: root-playwright
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
           # The root suite (playwright.config.ts: test/**/*.spec.ts) is
@@ -490,10 +548,11 @@ jobs:
           # config itself, or the playwright/*-spec-pattern.mjs modules the
           # config reads its testDir/testMatch/testIgnore from (the same set
           # scripts/verify-changed.mjs selects `playwright-full` for). Same
-          # base..head diff and flags as ct-contract-paths.mjs. Fail-safe: a
+          # base..head diff and flags as the other relevance steps. Fail-safe: a
           # git failure requires the suite, never skips it.
           # Keep NUL-delimited paths in a file, never a Bash scalar: otherwise
           # Git quoting or embedded newlines can hide a relevant filename.
+          # Node matches whole path records consistently on BSD and GNU hosts.
           changed_paths=$(mktemp)
           trap 'rm -f "$changed_paths"' EXIT
           if ! git diff --name-only -z --no-renames --diff-filter=ACMD "$BASE_SHA" HEAD > "$changed_paths"; then
@@ -501,21 +560,29 @@ jobs:
             echo "root_playwright_required=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if grep -z -E '^(test/|playwright\.config\.ts$|playwright/(app-stubs/|(root|ct)-spec-pattern\.mjs$)|svelte\.config\.js$|package\.json$|pnpm-lock\.yaml$)' "$changed_paths" >/dev/null; then
-            echo "root_playwright_required=true" | tee -a "$GITHUB_OUTPUT"
-          else
-            echo "root_playwright_required=false" | tee -a "$GITHUB_OUTPUT"
-          fi
+          # Matcher contract: exit 0 = match, exit 3 = no match. Any other status
+          # means the matcher itself failed (Node startup error, a throwing host
+          # --require preload, an unreadable path list) — require the suite, never
+          # skip it (intent-hq/intent#8299).
+          match_status=0
+          node -e 'const fs = require("node:fs"); const paths = fs.readFileSync(process.argv[1], "utf8").split("\0"); const pattern = new RegExp(process.argv[2]); process.exit(paths.some(path => pattern.test(path)) ? 0 : 3);' "$changed_paths" '^(test/|playwright\.config\.ts$|playwright/(app-stubs/|(root|ct)-spec-pattern\.mjs$)|svelte\.config\.js$|package\.json$|pnpm-lock\.yaml$)' || match_status=$?
+          case "$match_status" in
+            0) echo "root_playwright_required=true" | tee -a "$GITHUB_OUTPUT" ;;
+            3) echo "root_playwright_required=false" | tee -a "$GITHUB_OUTPUT" ;;
+            *)
+              echo "relevance matcher exited $match_status — requiring the root Playwright suite (fail-safe)"
+              echo "root_playwright_required=true" | tee -a "$GITHUB_OUTPUT"
+              ;;
+          esac
 
       - name: Evaluate Electron relevance
         id: electron
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
-          # Include lifetime, checkout and monitor fixtures and transports,
+          # Include lifetime, checkout, monitor and companion fixtures and transports,
           # shared harness/config and dependency inputs. --no-renames exposes
           # both sides of a moved test or fixture.
+          # Match NUL-separated records without grep's platform-specific anchors.
           changed_paths=$(mktemp)
           trap 'rm -f "$changed_paths"' EXIT
           if ! git diff --name-only -z --no-renames --diff-filter=ACMD "$BASE_SHA" HEAD > "$changed_paths"; then
@@ -523,16 +590,23 @@ jobs:
             echo "electron_required=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if grep -z -E '^(test/(electron-browser-lifetime[^/]*|fixtures/(browser-lifetime|repository-checkout|pr-monitor-native)/|vite-harness-cache\.)|src/(features/backend/main/(repository-checkout[^/]*|pr-monitor-lifecycle[^/]*|backend\.ipc|json-rpc-client)\.ts$|lib/client/live/(repository-checkout-transport|pr-monitor-transport|electron-ipc-transport)\.ts$|shared/types/(repository-checkout|pr-monitor)\.ts$|preload/index\.template\.ts$)|\.github/workflows/(intent-pr|browser-tests)\.yml$|playwright(\.manual)?\.config\.ts$|playwright/(app-stubs/|(root|ct)-spec-pattern\.mjs$)|svelte\.config\.js$|package\.json$|pnpm-lock\.yaml$)' "$changed_paths" >/dev/null; then
-            echo "electron_required=true" | tee -a "$GITHUB_OUTPUT"
-          else
-            echo "electron_required=false" | tee -a "$GITHUB_OUTPUT"
-          fi
+          # Matcher contract: exit 0 = match, exit 3 = no match. Any other status
+          # means the matcher itself failed (Node startup error, a throwing host
+          # --require preload, an unreadable path list) — require the suite, never
+          # skip it (intent-hq/intent#8299).
+          match_status=0
+          node -e 'const fs = require("node:fs"); const paths = fs.readFileSync(process.argv[1], "utf8").split("\0"); const pattern = new RegExp(process.argv[2]); process.exit(paths.some(path => pattern.test(path)) ? 0 : 3);' "$changed_paths" '^(test/(electron-browser-lifetime[^/]*|fixtures/(browser-lifetime|repository-checkout|pr-monitor-native|dock-placement-native|dock-lab-native)/|vite-harness-cache\.)|src/(features/backend/main/(repository-checkout[^/]*|pr-monitor-lifecycle[^/]*|backend\.ipc|json-rpc-client)\.ts$|lib/client/live/(repository-checkout-transport|pr-monitor-transport|electron-ipc-transport)\.ts$|shared/types/(repository-checkout|pr-monitor)\.ts$|preload/index\.template\.ts$|shared/dock-placement\.ts$|main/(ipc-schemas|dock-lab|window-backend)\.ts$)|\.github/workflows/(intent-pr|browser-tests)\.yml$|playwright(\.manual)?\.config\.ts$|playwright/(app-stubs/|(root|ct)-spec-pattern\.mjs$)|svelte\.config\.js$|package\.json$|pnpm-lock\.yaml$)' || match_status=$?
+          case "$match_status" in
+            0) echo "electron_required=true" | tee -a "$GITHUB_OUTPUT" ;;
+            3) echo "electron_required=false" | tee -a "$GITHUB_OUTPUT" ;;
+            *)
+              echo "relevance matcher exited $match_status — requiring Electron lifetime tests (fail-safe)"
+              echo "electron_required=true" | tee -a "$GITHUB_OUTPUT"
+              ;;
+          esac
 
       - name: Evaluate portable fixture relevance
         id: portable-fixtures
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
           changed_paths=$(mktemp)
@@ -541,11 +615,45 @@ jobs:
             echo "portable_fixtures_required=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if grep -z -E '^(src/features/dev-console/|src/features/backend/main/(backend-connection|__tests__/isolated-test-package)\.test\.ts$|src/main/isolated-test-profile[^/]*\.ts$|src/test/fixtures/isolated-profile-home\.ts$|src/test(-global)?-setup\.ts$|scripts/run-unit-tests\.mjs$|vitest\.config\.ts$|package\.json$|pnpm-lock\.yaml$|\.github/workflows/intent-pr\.yml$)' "$changed_paths" >/dev/null; then
-            echo "portable_fixtures_required=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "portable_fixtures_required=false" >> "$GITHUB_OUTPUT"
+          # grep exits 0 on a match and 1 on no match; any other status (2 =
+          # error) must require the suite, never skip it (intent-hq/intent#8299).
+          match_status=0
+          grep -z -E '^(src/features/dev-console/|src/features/backend/main/(backend-connection|__tests__/isolated-test-package)\.test\.ts$|src/main/isolated-test-profile[^/]*\.ts$|src/test/fixtures/isolated-profile-home\.ts$|src/test(-global)?-setup\.ts$|scripts/run-unit-tests\.mjs$|vitest\.config\.ts$|scripts/vitest-native-deps\.mjs$|package\.json$|pnpm-lock\.yaml$|\.github/workflows/intent-pr\.yml$)' "$changed_paths" >/dev/null || match_status=$?
+          case "$match_status" in
+            0) echo "portable_fixtures_required=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "portable_fixtures_required=false" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "relevance grep exited $match_status — requiring portable fixture tests (fail-safe)"
+              echo "portable_fixtures_required=true" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+      - name: Evaluate @intent-hq/web package relevance
+        id: intent-web-package
+        run: |
+          set -euo pipefail
+          # Everything the package build reads: the bundled server's source
+          # dirs, the npm README (scripts/intent-web-package.test.ts checks
+          # this covers every bundled and copied file), the packaging
+          # scripts, the web build config, the shipped legal files,
+          # dependencies and the workflows that run
+          # it. Fail-safe like the suites above: an error requires the job.
+          changed_paths=$(mktemp)
+          trap 'rm -f "$changed_paths"' EXIT
+          if ! git diff --name-only -z --no-renames --diff-filter=ACMD "$BASE_SHA" HEAD > "$changed_paths"; then
+            echo "intent_web_package_required=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          match_status=0
+          grep -z -E '^(src/(features/[^/]+/(main|utils)/|features/intent-web/package/|main/|shared/)|scripts/(build-intent-web-package|smoke-intent-web-package|intent-web-publish-plan|intent-web-dist-tag-sync)\.mjs$|scripts/fetch-tailcat\.cjs$|vite\.config\.mjs$|svelte\.config\.js$|LICENSE$|NOTICE$|package\.json$|pnpm-lock\.yaml$|\.github/workflows/(intent-pr|intent-web-package|publish-intent-web)\.yml$)' "$changed_paths" >/dev/null || match_status=$?
+          case "$match_status" in
+            0) echo "intent_web_package_required=true" | tee -a "$GITHUB_OUTPUT" ;;
+            1) echo "intent_web_package_required=false" | tee -a "$GITHUB_OUTPUT" ;;
+            *)
+              echo "relevance grep exited $match_status — requiring the @intent-hq/web package job (fail-safe)"
+              echo "intent_web_package_required=true" | tee -a "$GITHUB_OUTPUT"
+              ;;
+          esac
 
   # Consolidated typecheck + lint job. Previously four separate ubuntu-latest
   # jobs (typecheck-renderer, typecheck-main, typecheck-preload,
@@ -667,8 +775,10 @@ jobs:
         env:
           NODE_OPTIONS: '--max-old-space-size=8192'
         run: pnpm run check
+      # `type-check` also covers main, but "Build main process" below compiles
+      # tsconfig.main.json anyway; checking it here would add ~100 s for nothing.
       - name: Type check (renderer)
-        run: pnpm run type-check
+        run: pnpm run type-check:renderer
       - name: Type check (preload)
         run: pnpm exec tsc --noEmit -p tsconfig.preload.json
       - name: Accessibility lint
@@ -676,52 +786,22 @@ jobs:
       # Architecture gates are added to `lint:architecture` in package.json (run
       # by both this step and `verify:changed`), never as separate workflow steps.
       - name: Architecture validation
+        # lint:workflows may fetch the pinned actionlint through the REST API
+        # when the release download fails; the token lifts the anonymous
+        # 60-requests-per-hour limit that shared runner IPs exhaust.
+        # TYPE_CHECK_SKIP_RENDERER: "Type check (renderer)" above already ran
+        # the renderer tsc that validate:architecture chains (~40 s).
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TYPE_CHECK_SKIP_RENDERER: '1'
         run: pnpm run validate:architecture
       - name: Build main process
         run: pnpm run build:main
-      - name: Verify main process has no devDependency imports
-        run: |
-          # svelte is a devDependency stripped from packaged builds.
-          # Hide it and try importing files reachable from the main-
-          # process entry. If any module in the chain transitively
-          # resolves 'svelte', Node fails with ERR_MODULE_NOT_FOUND —
-          # the same crash that occurs inside the packaged app.asar.
-          #
-          # We cannot import dist/main/index.js directly because it
-          # requires 'electron' (unavailable in plain Node), which may
-          # error out *before* the resolver reaches the svelte path,
-          # producing a false pass (this is exactly the bug that let
-          # PR #654 through). Instead we import the specific service
-          # modules that sit on the boundary between the main process
-          # and renderer-only dependencies.
-          mv node_modules/svelte node_modules/svelte.HIDDEN
-
-          FAILED=0
-          for MODULE in \
-            dist/features/agent/services/stream-manager.js \
-            dist/features/agent/main/consolidated-backend.service.js \
-            dist/features/agent/main/agent-backend-handler.service.js; do
-
-            EXIT_CODE=0
-            OUTPUT=$(node --input-type=module \
-              -e "await import('./$MODULE'); process.exit(0);" \
-              2>&1) || EXIT_CODE=$?
-
-            if [ "$EXIT_CODE" -ne 0 ] && grep -q "Cannot find package 'svelte'" <<<"$OUTPUT"; then
-              echo "FAIL: $MODULE"
-              echo "$OUTPUT" | head -3
-              FAILED=1
-            fi
-          done
-
-          mv node_modules/svelte.HIDDEN node_modules/svelte
-
-          if [ "$FAILED" -ne 0 ]; then
-            echo "::error::Main-process modules transitively import svelte. This will crash packaged builds."
-            exit 1
-          fi
-
-          echo "✓ No svelte imports found in main-process module graph."
+      - name: Verify main process imports only runtime dependencies
+        # Walks the built import graph from dist/main/index.js and fails on a
+        # devDependency, an unresolved alias, or a missing module: each one
+        # crashes the packaged app (cloudlands-fe#654, intent-hq/intent#8971).
+        run: pnpm run verify:main-runtime-imports
 
   build-web:
     name: Build (web)
@@ -731,7 +811,7 @@ jobs:
     # comment for the full skip/fail-safe rationale.
     needs: [route, release-fast-path]
     if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.route.result == 'success' && needs.release-fast-path.outputs.fast_path != 'true' }}
-    runs-on: ${{ fromJSON(needs.route.outputs.slots || '{}')['build-web'] || fromJSON('["gh-linux-8x"]') }}
+    runs-on: ${{ fromJSON(needs.route.outputs.slots || '{}')['build-web'] || fromJSON('["warp-ubuntu-2404-x64-8x"]') }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -773,6 +853,20 @@ jobs:
             exit 1
           }
           echo "✓ dist/web/index.html present."
+      - name: Build desktop renderer at the local heap default
+        # Local `pnpm run build:renderer` gets scripts/vite-build.mjs's
+        # DEFAULT_HEAP_FLAG, while every other CI and release build exports
+        # a 12-16 GB cap, so the bundle outgrew the local default unnoticed
+        # (it OOMed at 4608 MB while CI stayed green). An empty NODE_OPTIONS
+        # overrides the job's 16384 and makes the wrapper apply its default,
+        # exactly as on a developer machine: outgrowing it fails here. Fix by
+        # raising DEFAULT_HEAP_FLAG with headroom, never by exporting a cap.
+        # build:web above already generated the i18n messages this needs.
+        # ~3-4 min on an idle 32-core host; 15 leaves room for a loaded one.
+        timeout-minutes: 15
+        env:
+          NODE_OPTIONS: ''
+        run: pnpm run build:renderer
 
   test:
     # Four-way Vitest shard matrix (two-way since intent-hq/monorepo#4260;
@@ -792,8 +886,7 @@ jobs:
     # once.
     # Known trade-off: vitest.config.ts caps CI workers per JOB (min(16,
     # cores/2), monorepo#3082), so concurrent legs on one self-hosted host
-    # can run a multiple of that fork count (plus the now-concurrent test-integration
-    # job). Per-leg wall time halves the exposure window and the 60s CI
+    # can run a multiple of that fork count. Per-leg wall time halves the exposure window and the 60s CI
     # test timeout gives slack; if #3082-class load flakes reappear, halve
     # the vitest.config.ts worker cap when --shard is in play.
     # Skipped at job level on release-fast-path PRs — see the checks job's
@@ -803,10 +896,10 @@ jobs:
     name: Unit Tests (shard ${{ matrix.shard }}/4)
     needs: [route, release-fast-path]
     if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.route.result == 'success' && needs.release-fast-path.outputs.fast_path != 'true' }}
-    runs-on: ${{ fromJSON(needs.route.outputs.slots || '{}')[format('test-{0}', matrix.shard)] || fromJSON('["gh-linux-8x"]') }}
+    runs-on: ${{ fromJSON(needs.route.outputs.slots || '{}')[format('test-{0}', matrix.shard)] || fromJSON('["warp-ubuntu-2404-x64-8x"]') }}
     strategy:
       # Let the sibling shard finish so one flaky leg doesn't hide the
-      # other leg's results (same rationale as test-ct).
+      # other leg's results.
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
@@ -829,20 +922,17 @@ jobs:
         with:
           python-version: '3.12'
       - name: Checkout shared transfer-selection fixtures
-        uses: actions/checkout@v7
+        uses: ./.github/actions/checkout-pinned
         with:
-          repository: intent-hq/intent
           ref: main
           path: .cache/transfer-selection-contract
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
           sparse-checkout: |
             /docs/protocol/fixtures/transfer-selection/
             /scripts/
       - name: Fetch baseline comparison commit
         run: |
           if [ -n "$LINT_BASELINE_BASE_REF" ]; then
-            git fetch --no-tags --depth=1 origin "$LINT_BASELINE_BASE_REF"
+            bash "$GITHUB_WORKSPACE/scripts/git-network-retry.sh" run fetch --no-tags --depth=1 origin "$LINT_BASELINE_BASE_REF"
           fi
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -860,22 +950,60 @@ jobs:
         id: backend-keychain-fixtures
         run: node scripts/backend-keychain-fixtures.mjs | tee -a "$GITHUB_OUTPUT"
       - name: Checkout pinned backend Keychain contract
-        uses: actions/checkout@v7
+        uses: ./.github/actions/checkout-pinned
         with:
-          repository: intent-hq/intent
           ref: ${{ steps.backend-keychain-fixtures.outputs.sourceCommit }}
           path: .cache/backend-keychain-contract
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
           sparse-checkout: |
             /docs/protocol/fixtures/backend-keychain/v1/
             /scripts/backend-keychain-contract.mjs
+            /scripts/lib/fixture-copy.mjs
       - name: Verify backend Keychain fixture provenance
         env:
           SOURCE_COMMIT: ${{ steps.backend-keychain-fixtures.outputs.sourceCommit }}
         run: >-
           node .cache/backend-keychain-contract/scripts/backend-keychain-contract.mjs verify
           --source-root .cache/backend-keychain-contract --source-commit "$SOURCE_COMMIT"
+          --component cloudlands-fe --component-root .
+      - name: Read suggested-prompts case pin
+        id: suggested-prompts-cases
+        run: node scripts/suggested-prompts-fixtures.mjs | tee -a "$GITHUB_OUTPUT"
+      - name: Checkout pinned suggested-prompts cases
+        uses: ./.github/actions/checkout-pinned
+        with:
+          ref: ${{ steps.suggested-prompts-cases.outputs.sourceCommit }}
+          path: .cache/suggested-prompts-contract
+          sparse-checkout: |
+            /docs/protocol/fixtures/suggested-prompts/v1/
+            /scripts/suggested-prompts-contract.mjs
+            /scripts/lib/fixture-copy.mjs
+      - name: Verify suggested-prompts case provenance
+        env:
+          SOURCE_COMMIT: ${{ steps.suggested-prompts-cases.outputs.sourceCommit }}
+        run: >-
+          node .cache/suggested-prompts-contract/scripts/suggested-prompts-contract.mjs verify
+          --source-root .cache/suggested-prompts-contract --source-commit "$SOURCE_COMMIT"
+          --component cloudlands-fe --component-root .
+      - name: Read turn-start events pin
+        id: turn-start-events
+        # bash implies pipefail, so a loader error is not hidden by tee.
+        shell: bash
+        run: node scripts/turn-start-fixtures.mjs | tee -a "$GITHUB_OUTPUT"
+      - name: Checkout pinned turn-start events
+        uses: ./.github/actions/checkout-pinned
+        with:
+          ref: ${{ steps.turn-start-events.outputs.sourceCommit }}
+          path: .cache/turn-start-contract
+          sparse-checkout: |
+            /docs/protocol/fixtures/turn-start/turn-start-events.json
+            /scripts/turn-start-contract.mjs
+            /scripts/lib/fixture-copy.mjs
+      - name: Verify turn-start events provenance
+        env:
+          SOURCE_COMMIT: ${{ steps.turn-start-events.outputs.sourceCommit }}
+        run: >-
+          node .cache/turn-start-contract/scripts/turn-start-contract.mjs verify
+          --source-root .cache/turn-start-contract --source-commit "$SOURCE_COMMIT"
           --component cloudlands-fe --component-root .
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -895,12 +1023,11 @@ jobs:
 
   test-portable-fixtures:
     name: Portable Fixtures (macOS ARM64, ${{ matrix.zone.name }})
-    # Straight to the burst runner (WarpBuild macOS 26, or GitHub's
-    # macos-26-xlarge when WarpBuild is off or the route job failed); never
-    # the persistent self-hosted Mac.
+    # Straight to the burst runner (WarpBuild macOS 26, also its fallback
+    # if the route job failed); never the persistent self-hosted Mac.
     needs: [route, release-fast-path]
     if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.release-fast-path.result == 'success' && needs.release-fast-path.outputs.fast_path != 'true' && needs.release-fast-path.outputs.portable_fixtures_required != 'false' }}
-    runs-on: ${{ fromJSON(needs.route.outputs.cloud || '{}')['macos-26-xlarge'] || fromJSON('["macos-26-xlarge"]') }}
+    runs-on: ${{ fromJSON(needs.route.outputs.cloud || '{}')['macos-26-xlarge'] || fromJSON('["warp-macos-26-arm64-6x"]') }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -976,6 +1103,8 @@ jobs:
     # own routed job rather than a step on a unit shard so neither leg is
     # asymmetrically longer and a unit-shard flake can't hide integration
     # results. The suite itself is short (~1 min); setup dominates.
+    # It peaks near 2 CPUs and 4 GB, so it runs on the free ubuntu-24.04
+    # runner (4 CPUs / 16 GB) and never holds a heavy slot or a paid runner.
     # MERGE-QUEUE-ONLY (see the trigger comment): skipped on pull_request
     # — the gate accepts that skip unconditionally — and run only on
     # merge_group, where the gate requires success EXCEPT on a
@@ -986,7 +1115,7 @@ jobs:
     name: Integration Tests
     needs: [route, release-fast-path]
     if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.route.result == 'success' && needs.release-fast-path.outputs.fast_path != 'true' }}
-    runs-on: ${{ fromJSON(needs.route.outputs.slots || '{}')['test-integration'] || fromJSON('["gh-linux-8x"]') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -1020,18 +1149,10 @@ jobs:
       - name: Integration tests
         run: pnpm run test:integration
 
-  # Browser suites run selectively on PRs; nightly-browser-tests.yml runs all.
+  # Browser suites run selectively in the merge queue; nightly-browser-tests.yml
+  # runs all of them, including the component tests (suite: ct), which run
+  # only there and on manual dispatch — never on PRs or in the merge queue.
   # Keep route as a direct guard so failed routing and fork PRs stay fail-safe.
-  test-ct:
-    needs: [route, release-fast-path]
-    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.release-fast-path.outputs.ct_required == 'true' && needs.route.result == 'success' && needs.release-fast-path.outputs.fast_path != 'true' }}
-    permissions:
-      contents: read
-    uses: ./.github/workflows/browser-tests.yml
-    with:
-      suite: ct
-      cloud: ${{ needs.route.outputs.cloud }}
-
   test-playwright:
     needs: [route, release-fast-path]
     if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.release-fast-path.outputs.root_playwright_required == 'true' && needs.route.result == 'success' && needs.release-fast-path.outputs.fast_path != 'true' }}
@@ -1086,6 +1207,23 @@ jobs:
       component: cloudlands-fe
       head-sha: ${{ github.event.pull_request.head.sha || github.sha }}
 
+  # Builds @intent-hq/web and runs its npm pack smoke test on PRs and queue
+  # entries whose diff the package build reads (release-fast-path's
+  # intent_web_package_required), so a broken package cannot merge. The
+  # build itself lives in intent-web-package.yml, shared with the publish
+  # workflow.
+  intent-web-package:
+    needs: [route, release-fast-path]
+    if: ${{ !cancelled() && needs.route.result == 'success' && needs.release-fast-path.result == 'success' && needs.release-fast-path.outputs.fast_path != 'true' && needs.release-fast-path.outputs.intent_web_package_required != 'false' }}
+    permissions:
+      contents: read
+      actions: read
+    secrets:
+      CI_QUEUE_READ_TOKEN: ${{ secrets.CI_QUEUE_READ_TOKEN }}
+    uses: ./.github/workflows/intent-web-package.yml
+    with:
+      ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
   # CI Gate is the required context on both events. PRs require metadata,
   # static consumer contracts and routing policy. Queue entries require builds,
   # tests and every relevant browser/native suite. Only validated release-only
@@ -1112,23 +1250,24 @@ jobs:
         release-fast-path,
         pr-static,
         pr-title,
+        docs-pr-scope,
         conflict-markers,
         checks,
         build-web,
         test,
         test-integration,
         test-portable-fixtures,
-        test-ct,
         test-playwright,
         test-electron,
         monorepo-consumer-checks,
+        intent-web-package,
       ]
     steps:
       - name: Check results
         env:
           FAST_PATH: ${{ needs.release-fast-path.outputs.fast_path }}
           PORTABLE_FIXTURES_REQUIRED: ${{ needs.release-fast-path.outputs.portable_fixtures_required }}
-          CT_REQUIRED: ${{ needs.release-fast-path.outputs.ct_required }}
+          INTENT_WEB_PACKAGE_REQUIRED: ${{ needs.release-fast-path.outputs.intent_web_package_required }}
           ROOT_PLAYWRIGHT_REQUIRED: ${{ needs.release-fast-path.outputs.root_playwright_required }}
           ELECTRON_REQUIRED: ${{ needs.release-fast-path.outputs.electron_required }}
         run: |
@@ -1144,9 +1283,9 @@ jobs:
             echo "release-fast-path must succeed so skips are backed by a classified diff"
             exit 1
           fi
-          # pr-title / conflict-markers are PR-metadata checks that only run
-          # on pull_request; on merge_group they skip (already validated on
-          # the PR) and the gate accepts that.
+          # pr-title / docs-pr-scope / conflict-markers are PR-metadata
+          # checks that only run on pull_request; on merge_group they skip
+          # (already validated on the PR) and the gate accepts that.
           if [ "${{ github.event_name }}" = "merge_group" ]; then
             check_pr_meta() {
               if [ "$2" != "success" ] && [ "$2" != "skipped" ]; then
@@ -1163,6 +1302,7 @@ jobs:
             }
           fi
           check_pr_meta "pr-title" "${{ needs.pr-title.result }}"
+          check_pr_meta "docs-pr-scope" "${{ needs.docs-pr-scope.result }}"
           check_pr_meta "conflict-markers" "${{ needs.conflict-markers.result }}"
           # Heavy jobs required on this event: success, or skipped ONLY via the
           # release-PR fast path. Shared by the PR suites and the queue jobs.
@@ -1177,6 +1317,20 @@ jobs:
             echo "$1 result '$2' not acceptable on ${{ github.event_name }} (fast_path='$FAST_PATH')"
             exit 1
           }
+          # The @intent-hq/web package job runs on both events when the diff
+          # reaches the package: success, or skipped only via the release fast
+          # path or an explicit irrelevant-path classification.
+          if [ "$INTENT_WEB_PACKAGE_REQUIRED" != "true" ] && [ "$INTENT_WEB_PACKAGE_REQUIRED" != "false" ]; then
+            echo "intent-web-package relevance output '$INTENT_WEB_PACKAGE_REQUIRED' is missing or invalid"
+            exit 1
+          fi
+          intent_web_result="${{ needs.intent-web-package.result }}"
+          if [ "$intent_web_result" != "success" ]; then
+            if [ "$intent_web_result" != "skipped" ] || { [ "$FAST_PATH" != "true" ] && [ "$INTENT_WEB_PACKAGE_REQUIRED" != "false" ]; }; then
+              echo "intent-web-package result '$intent_web_result' not acceptable (required='$INTENT_WEB_PACKAGE_REQUIRED', fast_path='$FAST_PATH')"
+              exit 1
+            fi
+          fi
           # PRs run the Linux policy job, static consumer contracts, type/lint
           # and unit tests before queueing. Type/lint and unit tests may skip
           # only via the release-PR fast path; the remaining heavy jobs are
@@ -1188,7 +1342,6 @@ jobs:
             check_heavy "test" "${{ needs.test.result }}"
             case "${{ needs.build-web.result }}" in success|skipped) ;; *) exit 1 ;; esac
             case "${{ needs.test-portable-fixtures.result }}" in success|skipped) ;; *) exit 1 ;; esac
-            case "${{ needs.test-ct.result }}" in success|skipped) ;; *) exit 1 ;; esac
             case "${{ needs.test-playwright.result }}" in success|skipped) ;; *) exit 1 ;; esac
             case "${{ needs.test-electron.result }}" in success|skipped) ;; *) exit 1 ;; esac
             case "${{ needs.test-integration.result }}" in success|skipped) ;; *) exit 1 ;; esac
@@ -1228,7 +1381,6 @@ jobs:
             echo "$1 result '$2' not acceptable (required='$3', fast_path='$FAST_PATH')"
             exit 1
           }
-          check_browser "test-ct" "${{ needs.test-ct.result }}" "$CT_REQUIRED"
           check_browser "test-playwright" "${{ needs.test-playwright.result }}" "$ROOT_PLAYWRIGHT_REQUIRED"
           check_browser "test-electron" "${{ needs.test-electron.result }}" "$ELECTRON_REQUIRED"
           # monorepo-consumer-checks: success outright on both events (see

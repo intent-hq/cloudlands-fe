@@ -40,35 +40,54 @@ export function toSidebarActions(
     if (entry.submenu) {
       // Explicit radio groups avoid guessing whether independent checked items are exclusive.
       if (entry.selection === 'single') {
-        const children: RadioAction[] = entry.submenu.map((child) => ({
+        // Children without `checked` are commands (e.g. "New label…") listed after the choices.
+        const choices = entry.submenu.filter((child) => child.checked !== undefined);
+        const commands = entry.submenu.filter((child) => child.checked === undefined);
+        const children: RadioAction[] = choices.map((child) => ({
           kind: 'radio',
           id: child.id,
           value: child.id,
           label: child.label,
+          swatch: child.swatch,
           icon: child.icon,
           disabled: child.disabled,
           disabledReason: child.disabledReason,
           shortcut: child.shortcut,
           closeOnSelect: child.closeOnSelect,
         }));
+        const selectionGroup = {
+          kind: 'radio-group' as const,
+          id: `${entry.id}-selection`,
+          label: entry.label,
+          value: choices.find((child) => child.checked)?.id ?? '',
+          presentation: entry.presentation,
+          children,
+        };
+        if (entry.presentation === 'swatches') {
+          actions.push(
+            { ...base, ...selectionGroup },
+            ...toSidebarActions(commands).map((action) => ({ ...action, group: String(group) })),
+          );
+          continue;
+        }
         actions.push({
           ...base,
           kind: 'submenu',
           children: [
-            {
-              kind: 'radio-group',
-              id: `${entry.id}-selection`,
-              label: entry.label,
-              value: entry.submenu.find((child) => child.checked)?.id ?? '',
-              children,
-            },
+            ...(children.length > 0 ? [selectionGroup] : []),
+            ...toSidebarActions(commands),
           ],
         });
       } else {
         actions.push({ ...base, kind: 'submenu', children: toSidebarActions(entry.submenu) });
       }
     } else if (entry.checked !== undefined) {
-      actions.push({ ...base, kind: 'checkbox', checked: entry.checked });
+      actions.push({
+        ...base,
+        kind: 'checkbox',
+        checked: entry.checked,
+        indicator: entry.indicator,
+      });
     } else {
       actions.push({ ...base, kind: 'action', destructive: entry.destructive });
     }

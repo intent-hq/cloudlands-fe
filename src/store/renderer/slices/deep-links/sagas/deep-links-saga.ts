@@ -14,14 +14,20 @@
  * - `create` / `clone`: open the New Space form prefilled from the link. The
  *   link never creates a workspace by itself (`autoCreate` is ignored).
  * - `settings?beta=`: switch the update channel; `settings` alone opens Settings.
+ * - `node-link` (queued by main for a node's `intent://pair` link, pending id
+ *   only): Settings → Machines and the "make available" prompt.
+ * - `node-invite` (queued by main for an `intent://node` link, pending id and
+ *   name only): Settings → Machines, the prompt, then the backend claims it.
  */
 
+import { handleNotificationNavigate } from '$features/notifications/notification-navigation';
 import { call, delay, put, race, take, type SagaGenerator } from 'typed-redux-saga';
 
 import { notify } from '$lib/components/patterns/notify';
 import { invoke, isElectron } from '$lib/electron-bridge';
 import { createLogger } from '$lib/utils/client-logger';
 import { navigateToRoute } from '$lib/utils/navigation.client';
+import { showWorkspaceSaga } from '$lib/utils/show-workspace';
 import { DEEP_LINK_CHANNELS } from '$shared/ipc/channels';
 import { m } from '$shared/paraglide/messages.js';
 import type { Workspace } from '$shared/types';
@@ -35,11 +41,15 @@ import {
 } from '../../principal/principal-slice';
 import { selectShowCreateModal } from '../../sidebar-nav/sidebar-nav-selectors';
 import { setShowCreateModal } from '../../sidebar-nav/sidebar-nav-slice';
-import { openWorkspaceTab } from '../../tab-state/tab-state-slice';
 import { selectUpdateChannel } from '../../user-preferences/user-preferences-selectors';
 import { setUpdateChannel } from '../../user-preferences/user-preferences-slice';
 import { workspaceClient } from '../../workspace/utils/workspace.client';
 import type { DeepLinkActionPayload } from '../deep-links-types';
+import {
+  nodeConnectionOpened,
+  nodeInviteReceived,
+  nodeLinkReceived,
+} from '$features/nodes/nodes-slice';
 import {
   WORKSPACE_PREFILL_KEY,
   buildCreatePrefill,
@@ -62,8 +72,7 @@ function* listWorkspaces(): SagaGenerator<Workspace[]> {
 }
 
 function* showWorkspace(workspaceId: string): SagaGenerator<void> {
-  yield* put(openWorkspaceTab(workspaceId));
-  yield* call(navigateToRoute, `/workspace/${encodeURIComponent(workspaceId)}`);
+  yield* call(showWorkspaceSaga, workspaceId);
 }
 
 function* openFolder(rawPath: string, alias?: string): SagaGenerator<void> {
@@ -165,6 +174,38 @@ export function* handleDeepLinkAction(action: DeepLinkActionPayload): SagaGenera
     case 'settings':
       if (params.beta !== undefined) return yield* call(switchUpdateChannel, params.beta);
       return yield* call(navigateToRoute, '/settings');
+    case 'node-link':
+      if (params.connectionId) {
+        yield* put(nodeConnectionOpened(params.connectionId, params.added === 'true'));
+        return;
+      }
+      if (params.pendingId) {
+        yield* put(
+          nodeLinkReceived({
+            pendingId: params.pendingId,
+            label: params.label ?? '',
+            existingId: params.existingId || null,
+          }),
+        );
+        return;
+      }
+      break;
+    case 'node-invite':
+      if (params.pendingId) {
+        yield* put(nodeInviteReceived({ pendingId: params.pendingId, label: params.label ?? '' }));
+        return;
+      }
+      break;
+    case 'notification':
+      // A notification click queued by main while this renderer was starting.
+      if (params.workspaceId) {
+        return yield* call(handleNotificationNavigate, {
+          workspaceId: params.workspaceId,
+          ...(params.chief === 'true' ? { chief: true } : {}),
+          ...(params.agentId ? { agentId: params.agentId } : {}),
+        });
+      }
+      break;
   }
   logger.warn('Unsupported deep link', { type: action.type, keys: Object.keys(params) });
   yield* call(notify.error, m.deeplink_links_unsupported_error());
@@ -180,7 +221,7 @@ function isActionPayload(value: unknown): value is DeepLinkActionPayload {
 }
 
 /** Action types that never need daemon authority (navigation, the desktop updater). */
-const DESKTOP_ONLY_TYPES = ['settings'];
+const DESKTOP_ONLY_TYPES = ['settings', 'node-link', 'node-invite'];
 
 /**
  * Take this window's queued actions from main and handle them in order.

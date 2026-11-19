@@ -7,7 +7,7 @@
   - Error/Timeout: clear failed state with Try Again button
 -->
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, type Snippet } from 'svelte';
   import { crispOut, fade } from '$lib/motion';
   import Fa from 'svelte-fa';
   import { faRotateRight, faExclamationTriangle, faStop } from '@fortawesome/free-solid-svg-icons';
@@ -67,15 +67,15 @@
      * Provider usage-limit recovery (#4455): set when the daemon reported
      * `errorCode: "quota-exceeded"` for the failed turn. `providerId` is the
      * provider that ran out (already excluded from `quotaRetryProviders`).
-     * Retrying the same provider cannot succeed, so the banner offers the
-     * available alternatives instead of a bare "Try again".
+     * The banner leads with the available alternatives but keeps a plain
+     * retry on the same provider: usage limits reset, so a later retry there
+     * can succeed.
      */
     quotaExceeded?: { providerId: string; displayName?: string } | null;
     /**
      * Alternative providers offerable for a quota retry — enabled, installed
      * and authenticated, minus the exhausted one. Empty means no alternative
-     * is usable, so the banner falls back to the plain error surface rather
-     * than dangling an action that cannot work.
+     * is usable, so the card offers only Retry.
      */
     quotaRetryProviders?: Array<{ id: string; displayName: string }>;
     /** Transient lifecycle status events from the backend */
@@ -108,6 +108,12 @@
     onStop?: () => void;
     /** Callback to cancel the stalled turn and re-send the last input (monorepo#3402) */
     onStalledRetry?: () => void;
+    /**
+     * Shown in place of the phase line while the turn works, e.g. the cloud
+     * machine start line before the agent's machine is up. A stall row (with
+     * Stop and Retry) still shows below it.
+     */
+    startLine?: Snippet | null;
     /** Additional class names */
     class?: string;
   }
@@ -138,6 +144,7 @@
     onRetryWithProvider,
     onStop,
     onStalledRetry,
+    startLine = null,
     class: className = '',
   }: Props = $props();
 
@@ -150,10 +157,9 @@
   let status: Status = $derived.by(() => {
     if (attempting) return 'normal';
     if (modelUnavailable) return 'model-unavailable';
-    // Only claim the quota surface when there is somewhere to go: with no
-    // usable alternative provider the offer would be a dead end, so fall
-    // through to the ordinary error banner and its "Try again".
-    if (quotaExceeded && quotaRetryProviders.length > 0) return 'quota-exceeded';
+    // The quota card keeps its plain Retry (limits reset) even when no other
+    // provider is usable; it only drops the "switch provider" hint then.
+    if (quotaExceeded) return 'quota-exceeded';
     if (error) return 'error';
     return 'normal';
   });
@@ -183,10 +189,12 @@
   // Daemon-reported mid-turn stall (monorepo#3402): only meaningful while the
   // turn is still active — turn end/failure clears statusEvents or flips
   // status away from 'normal', so the stalled row can never outlive the turn.
+  let startLineVisible = $derived(turnActive && !!startLine);
+  const rowOffsetClass = 'mt-[var(--space-3)]';
   let stalledEvent = $derived(
     turnActive && !queueWait ? getActiveStalledEvent(statusEvents, lastChunkTime) : null,
   );
-  let thinkingVisible = $derived(turnActive && !stalledEvent);
+  let thinkingVisible = $derived(turnActive && !stalledEvent && !startLine);
   let queueWaitMessage = $derived(
     queueWait
       ? queueWait.reason === 'memory-budget'
@@ -253,6 +261,12 @@
   let errorDisplay = $derived(deriveErrorDisplay(error, sessionCorrupted));
 </script>
 
+{#if startLineVisible && startLine}
+  <div class="{rowOffsetClass} {className}" data-stream-start-line>
+    {@render startLine()}
+  </div>
+{/if}
+
 <StreamingTypingIndicator
   visible={thinkingVisible}
   message={m.chat_streamingStatus_thinking_label()}
@@ -261,7 +275,7 @@
   elapsed={elapsedTime}
   onHoverChange={(hovered) => (thinkingHovered = hovered)}
   variant={markVariant}
-  class="mt-[var(--space-3)] {className}"
+  class="{rowOffsetClass} {className}"
 />
 
 {#if queueWait && queueWaitMessage}
@@ -340,18 +354,37 @@
   </div>
 {/if}
 
+{#snippet warningSummary(
+  title: string,
+  subject: string,
+  hint: string,
+  testId: string,
+  subjectTestId: string,
+)}
+  <Fa icon={faExclamationTriangle} class="mt-0.5 size-3 shrink-0 text-warning-ink" />
+  <div class="flex min-w-0 flex-1 flex-col gap-0.5" data-testid={testId}>
+    <span class="font-medium text-warning-ink"
+      >{title}{#if failedAt}
+        <span class="type-caption ml-1.5 leading-4 font-normal text-muted-foreground">
+          <RelativeTime date={failedAt} />
+        </span>
+      {/if}</span
+    >
+    <span class="min-w-0 break-words text-foreground" data-testid={subjectTestId}>{subject}</span>
+    <span class="text-muted-foreground">{hint}</span>
+  </div>
+{/snippet}
+
 {#if visible}
   {#if status !== 'normal'}
     <div
-      role={status === 'error' ? 'alert' : undefined}
-      aria-live={status === 'error' ? 'assertive' : undefined}
+      role="alert"
+      aria-live="assertive"
       data-stream-terminal-error="true"
       data-testid="failure-recovery-card"
       class={cn(
         'type-caption flex min-w-0 flex-col gap-2 rounded-md border border-border bg-card p-3',
         status === 'error' && 'mt-2',
-        (status === 'model-unavailable' || status === 'quota-exceeded') &&
-          'rounded-md border border-warning/20 bg-warning/5 pl-2 pr-3',
         className,
       )}
       in:fade={{ tier: 'moderate' }}
@@ -360,21 +393,23 @@
       <div class="flex min-w-0 flex-col gap-2">
         <div class="flex min-w-0 flex-1 items-start gap-2">
           {#if status === 'model-unavailable' && modelUnavailable}
-            <Fa icon={faExclamationTriangle} class="shrink-0 text-warning-ink" />
-            <span class="text-warning-ink">
-              {m.chat_streamingStatus_modelUnavailable_before()}
-              <code class="px-1 py-0.5 bg-muted rounded text-ui"
-                >{modelUnavailable.failedModel}</code
-              >
-              {m.chat_streamingStatus_modelUnavailable_after()}
-            </span>
+            {@render warningSummary(
+              m.chat_streamingStatus_modelUnavailable_title(),
+              modelUnavailable.failedModel,
+              m.chat_streamingStatus_modelUnavailable_hint(),
+              'error-model-unavailable',
+              'model-unavailable-label',
+            )}
           {:else if status === 'quota-exceeded' && quotaExceeded}
-            <Fa icon={faExclamationTriangle} class="shrink-0 text-warning/70" />
-            <span class="text-warning" data-testid="error-quota-exceeded">
-              {m.chat_streamingStatus_quotaExceeded_before()}
-              <code class="px-1 py-0.5 bg-muted rounded text-ui">{quotaProviderLabel}</code>
-              {m.chat_streamingStatus_quotaExceeded_after()}
-            </span>
+            {@render warningSummary(
+              m.chat_streamingStatus_quotaExceeded_title(),
+              quotaProviderLabel,
+              quotaRetryProviders.length > 0
+                ? m.chat_streamingStatus_quotaExceeded_hint()
+                : m.chat_streamingStatus_quotaExceeded_hintResetOnly(),
+              'error-quota-exceeded',
+              'quota-provider-label',
+            )}
           {:else if status === 'error' && errorDisplay}
             <div class="flex min-w-0 flex-1 flex-col gap-0.5">
               <span class="font-medium text-danger" data-testid="error-title"
@@ -440,6 +475,18 @@
                 {m.chat_streamingStatus_retryOnProvider_label({ provider: alt.displayName })}
               </Button>
             {/each}
+            {#if onRetry}
+              <Button
+                variant="secondary"
+                size="sm"
+                onclick={onRetry}
+                data-testid="quota-retry-same-provider"
+                class="type-caption h-7 shrink-0 gap-1.5 px-2 text-muted-foreground"
+              >
+                <Fa icon={faRotateRight} class="size-3" />
+                {m.chat_shared_retry_label()}
+              </Button>
+            {/if}
           {:else if status === 'model-unavailable' && modelUnavailable && onRetryWithModel}
             <Button
               variant="default"

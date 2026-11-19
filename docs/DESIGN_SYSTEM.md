@@ -123,6 +123,14 @@ Give the trigger a purpose-specific accessible name; the selected value and sear
 placeholder are not substitutes for that name. `Combobox` requires `ariaLabel` and also
 accepts `ariaLabelledby` and `ariaDescribedby` for field integration.
 
+For click-to-edit text, use `Input variant="inline"` or `Textarea variant="inline"`.
+These inherit surrounding typography without form padding, borders, or fixed heights.
+Match the display text's type role, padding, width, and alignment in both states;
+keep icons and adjacent actions in place. The caller owns a neutral background fill
+for the editing affordance, without an outline around the field.
+Result panels keep the menu's inner gutter, including with `inputVariant="search"`.
+Use `viewportClass` to remove it only when the enclosing picker supplies that inset.
+
 `onsearch(query)` may return options or groups synchronously or asynchronously. Supply
 localized `emptyText`, `errorText`, and `retryText` where the default is insufficient;
 `onsearcherror(error, query)` reports a rejected request without turning it into an empty
@@ -130,6 +138,7 @@ result. Status messages and retry controls live outside the option collection. C
 clearing, or selecting invalidates pending searches; selected labels survive filtering.
 Single selection closes, multiple selection stays open. Preserve each option's stable
 `value` and optional metadata, rather than looking up a selected option in filtered results.
+Use `optionLabel` to render a label with custom typography while keeping `option.label` searchable and accessible.
 `onchange(value, option?)` reports value changes; `oncommit(value, option)` reports accepted
 user activation, including explicit reselection of the current single value. Reselection
 does not clear that value. Use `oncommit` instead of a second `onchange` handler when a
@@ -141,6 +150,13 @@ dismissal. Coordinate `onopenchange(false)` or the existing shared Escape layer 
 host so one Escape closes the picker and returns focus without dismissing its parent.
 Keep group actions outside selectable options; use
 `ComboboxGroup.collapsed` to hide options without discarding their selected identities.
+
+Search inside a menu or picker has one appearance: `<Input variant="search">`,
+`<Combobox inputVariant="search">`, and the built-in `Dropdown` search. It is
+the same text size as options and transparent on the popover surface, with a light placeholder and
+caret focus. Use a 4px top inset and a 4px gap before results. Do not add a border, focus ring, leading
+icon, title block, or custom padding. Put a compact control such as refresh or clear beside the field with
+`Combobox inputAction` or `Dropdown searchAction`. Preview: `/sandbox/menu-search`.
 
 ### …show empty, loading, or error state
 
@@ -258,6 +274,7 @@ same `ContentDialog` API as product flows:
 - Never use arbitrary or Tailwind-scale duration/easing utilities (`duration-300`, `ease-out`), or arbitrary background/text-color utilities; use semantic tokens.
 - Never mount `Dialog.Root` directly in a feature; use `FormDialog`, `ContentDialog`, or the Confirm service.
 - Never hand-compose settings row layout from primitives; use `SettingsFieldRow` for bespoke controls, or define a schema and render `SettingsForm` for a settings section.
+- Never hand-build an inverted surface with `bg-foreground text-background`, mix hints with `text-background/N`, or repaint a default tooltip through `contentClass`. Use `surface-inverse` with the normal neutral roles, a Tooltip `variant`, or `TooltipRich`. `intent/no-raw-inverse-surface` enforces this.
 
 ## Default surface choices
 
@@ -267,11 +284,15 @@ Use exactly three default choices when composing a page:
 | ----------------- | ------------------------------------------------------------------------------------ | ------------------- |
 | Canvas            | The page background and ordinary content; group related controls with spacing first. | `bg-background`     |
 | Contained section | A distinct group that needs one enclosing boundary, such as a panel or card.         | `bg-card`           |
-| Floating overlay  | Temporary content above the page, such as a menu, popover or tooltip.                | `bg-popover`        |
+| Floating overlay  | Temporary content above the page, such as a menu or popover.                         | `bg-popover`        |
 
 Use one enclosing boundary per group. Do not wrap an already contained section in another
 bordered or shadowed surface just to group it. Internal surface levels 1–8 and their helpers
 remain available for compatibility; they are not additional default composition choices.
+
+Default tooltips, slider value bubbles and floating pills are short labels on the inverse surface
+(`surface-inverse`), which paints the foreground color. Components own that surface; pages do not
+compose with it.
 
 ## Choose a semantic role
 
@@ -279,7 +300,8 @@ remain available for compatibility; they are not additional default composition 
 | ---------------------- | ---------------------------------------------------------- | ------------------------ | ------------------------------ |
 | Canvas                 | `--background`, `bg-background`, `text-foreground`         | Main content             | `bg-white`, `dark:bg-gray-900` |
 | Contained section      | `--card`, `bg-card`, `text-card-foreground`                | Panel or card            | Raw neutral palette            |
-| Floating overlay       | `--popover`, `bg-popover`, `text-popover-foreground`       | Menu or tooltip          | Adapter variables              |
+| Floating overlay       | `--popover`, `bg-popover`, `text-popover-foreground`       | Menu or popover          | Adapter variables              |
+| Inverse surface        | `surface-inverse`                                          | Tooltip or value bubble  | `bg-foreground` text pairs     |
 | Primary action         | `--primary`, `bg-primary`, `text-primary-foreground`       | Default button           | Brand or source-theme colors   |
 | Secondary action       | `--secondary`, `bg-secondary`, `text-secondary-foreground` | Secondary button         | Raw neutral palette            |
 | Hover preview          | `--hover`, `bg-hover`                                      | Hovered or nearest row   | Hard-coded alpha colors        |
@@ -301,6 +323,12 @@ remain available for compatibility; they are not additional default composition 
 Use a role's `*-foreground` partner when text is rendered on a solid semantic background. Alpha
 variants such as `bg-success/20` may use `text-success` when the surrounding theme surface remains
 the effective background.
+
+Inside `surface-inverse`, keep the normal neutral roles: `text-foreground`, `text-muted-foreground`,
+`ShortcutChip`, `border-border` and `bg-muted`. The surface retunes them for the inverted pair, so
+the same content stays readable in both themes. Status colors are not retuned; put status, rich or
+interactive content in `TooltipRich`. `cn()` treats `surface-inverse` as a background and text paint,
+so a later `bg-*` class turns the element back into a normal surface.
 
 ## Non-color scales
 
@@ -333,6 +361,10 @@ navigation. `scripts/design-token-allowlist.json` caps this file at those two ar
   smaller public control size.
 - Shape and elevation: `--radius-{small,medium,large}` all resolve to 8px. `--elevation-raised` is a quiet
   one-pixel lift; `--elevation-overlay` is reserved for floating overlays.
+  Bordered Button backgrounds belong on the control root, alongside its border. The browser then
+  keeps inner corners aligned for custom radii and joined controls with a border removed on one side.
+  The inset `button-surface` is reserved for borderless fills and effects; do not repaint it for an
+  outlined state. Review `/sandbox/button?state=surface-geometry` in both themes.
 - Motion: use `--spring-{fast,moderate,slow}` (80/160/240ms) with the matching
   `--spring-*-ease`, or Tailwind `duration-spring-*` and `ease-spring-*`. Exits use the shorter
   `--spring-*-exit` / `duration-spring-*-exit` tweens. Existing `--motion-*` and `--ease-*` names
@@ -404,12 +436,14 @@ an existing description reference is preserved. Do not rely on color alone to ex
 a command is unavailable.
 
 The public `menuOverlay()` recipe from `$lib/components/ui/menu` supplies the same shell
-for adapters that cannot use `Menu.Content`; `menuItem()` supplies row anatomy. Prefer
-the semantic components in feature code. Recipes provide styling, not keyboard, focus,
+for adapters that cannot use `Menu.Content`; `menuItem()` supplies row anatomy. Both use
+`type-caption`, so custom content and summaries in nested menus match the option text.
+Give row values, descriptions and notes `menuDescription`, the same quiet ink as shortcut
+hints. Prefer the semantic components in feature code. Recipes provide styling, not keyboard, focus,
 checked-state, or dismissal behavior.
 
 `Menu.Indicator` owns the trailing glyph, slot, and decorative `aria-hidden` contract for
-menus and value pickers. Its `state` is `checked`, `mixed`, `submenu`, or `empty`; keep the
+menus and value pickers. Its `state` is `checked`, `mixed`, `submenu`, `empty`, or `on` / `off` (a switch); keep the
 empty state rendered to reserve the same trailing space. It accepts optional `data-slot`,
 `class`, and span attributes. It is decoration only: the host still owns `aria-checked`
 or `aria-selected`. Do not recreate check/minus/chevron glyphs in feature rows.
@@ -419,7 +453,8 @@ or `aria-selected`. Do not recreate check/minus/chevron glyphs in feature rows.
 The [ActionMenu renderer](../src/lib/components/patterns/action-menu/ActionMenu.svelte)
 owns both trigger- and pointer-anchored menus. Its action kinds are `action`, `checkbox`,
 `radio-group` (with `radio` children), `submenu`, `section`, and `label`. Use a checkbox for an
-independent setting and a radio group for one choice among alternatives. Commands close
+independent setting and a radio group for one choice among alternatives. Give a checkbox that
+turns a setting on or off `indicator: 'switch'`. Commands close
 by default; checkbox and radio choices remain open unless `closeOnSelect` requests otherwise.
 `when` controls visibility; `disabled` and localized `disabledReason` retain unavailable
 commands without invoking them. Stable IDs and optional `commandId` distinguish action
@@ -431,7 +466,8 @@ and is excluded from ActionBar inline buttons. The sidebar compatibility model a
 
 Existing `SidebarContextMenu` and `SidebarOverflowMenu` adapters translate the same
 `SidebarMenuEntry[]` into that renderer. Checked compatibility entries become checkbox
-items; a submenu with `selection: 'single'` becomes an exclusive radio group. Use
+items and keep their `indicator`; a submenu with `selection: 'single'` becomes an exclusive
+radio group. Use
 `getSidebarContextPosition(event)` from `$lib/components/ui/sidebar-context-menu/types` for
 both `contextmenu` and keyboard events: it recognizes Shift+F10 and the context-menu key
 and records the invoking element. Pass that `returnFocus` through to the context adapter.
@@ -444,12 +480,18 @@ are distinct capabilities, not duplicate commands. Dropdowns and submenus must r
 least an 8px viewport gutter, including when their trigger sits at an edge. Menu labels
 and descriptions are left-aligned; trailing shortcuts and indicators keep their own slots.
 When any visible row has a leading icon, reserve that icon column across the entire popup,
-including group headings and rows separated by dividers. Descriptions align with their labels.
+including group headings and rows separated by dividers. Section captions can use
+`Menu.Label alignIconColumn={false}` to align with the leading artwork instead. Descriptions align with their labels.
 Each submenu decides independently; entirely iconless popups do not reserve an icon column.
 Align leading icons and trailing shortcuts with the first line of the label, not the vertical
 center of a multiline label or description. Keep this contract in shared row anatomy so
 composed panel menus and action-model menus behave the same way.
 Destructive leading icons inherit the label's destructive color, including hover and focus.
+Use `Menu.CheckboxItem indicator="switch"` with an `icon` for independent on/off settings. The row remains
+a menu checkbox with one keyboard target; the switch is a decorative state indicator and does
+not paint the row as a selected choice. Keep the default check for marks within a set, such as
+a multi-select filter. `Menu.Footer` provides a flush metadata strip; any
+action it contains still uses a semantic menu item.
 Submenus prefer the right side and align their first row with the parent row; viewport
 collisions may flip or shift them, while preserving the viewport gutter.
 Menus must fit the viewport, scroll internally, support keyboard/typeahead navigation, and
@@ -552,6 +594,7 @@ compares the tree with the PR base revision to reject baseline additions while a
 | `intent/no-raw-controls`                 | `Button`, `Input`, `Select`, or `Textarea`           |
 | `intent/no-raw-menu-surface`             | `Menu.Content` / the internal `menuOverlay()` recipe |
 | `intent/no-raw-menu-row`                 | Semantic Menu rows / the shared `menuItem()` recipe  |
+| `intent/no-raw-inverse-surface`          | `surface-inverse` or a Tooltip `variant`             |
 | `intent/no-direct-toast`                 | `notify` from the Notify pattern                     |
 | `intent/no-native-dialogs`               | `confirm()` from the Confirm pattern                 |
 | `intent/no-adhoc-transitions`            | shared motion tiers from `$lib/motion`               |
@@ -663,7 +706,8 @@ target below the supported ladder.
 New product controls compose the canonical primitives; do not introduce raw `button`, `input`,
 `select`, or `textarea` hosts. The raw-element audit is a shrinking ratchet: remove an exception or
 lower a ceiling when a migration lands, and never raise a ceiling to accommodate new markup.
-After an intentional fixture or catalog-contract change, update catalog snapshots with `NODE_OPTIONS=--max-old-space-size=4096 pnpm vitest run src/lib/component-catalog/catalog-contract.test.ts --maxWorkers=1 -u` and review the generated diff before staging it.
+The catalog contract suite checks accessibility with axe. Review appearance changes in the browser
+with the relevant sandbox scene; do not pin CSS classes or serialized fixture markup in snapshots.
 
 ## Verification and audits
 

@@ -9,6 +9,51 @@ import type { ScriptOperationState, ScriptListEntry } from './scripts-types';
 import { emptyOutputBuffer, emptyWorkspaceState } from './scripts-slice';
 import type { StoreState } from '$store/renderer/types';
 import { getItem } from '@themislib/themis/utils/collections/collection-utils';
+import {
+  selectCanManageWorkspace,
+  selectWorkspaceParticipationContext,
+  selectWorkspaceGuestManagerContext,
+} from '../workspace/workspace-selectors';
+
+/** Remember the guest scope while identity refresh is pending; cached output must fail closed. */
+export const selectUsesGuestScriptScope = store.createSelector((state, workspaceId: string) => {
+  if (
+    selectCanManageWorkspace.select(state, workspaceId) &&
+    selectWorkspaceParticipationContext.select(state, workspaceId)
+  )
+    return false;
+  const snapshot = state.principal?.snapshot;
+  return (
+    snapshot?.capabilities.workspaceGuestRoles === true &&
+    (snapshot.capabilities.hostMembership
+      ? snapshot.principal.hostRole === 'guest'
+      : !snapshot.principal.isAdministrator)
+  );
+});
+
+/**
+ * The backend lists remote agents' runs of a saved script on their machines
+ * in `machineRuns` (`client.hello` capability `remoteScripts: 1`). Without it
+ * the panel shows every script as before.
+ */
+export const selectRemoteScriptsSupported = store.createSelector(
+  (state): boolean => state.principal?.snapshot?.capabilities.remoteScripts === 1,
+);
+
+export const selectCanReadScriptDefinition = store.createSelector(
+  (state, workspaceId: string, script: { purpose?: string } | null | undefined): boolean =>
+    !selectUsesGuestScriptScope.select(state, workspaceId) ||
+    (!!selectWorkspaceGuestManagerContext.select(state, workspaceId) &&
+      script?.purpose === 'saved'),
+);
+
+function visibleScript(
+  state: StoreState,
+  wsId: string | null | undefined,
+  script: ScriptListEntry | undefined,
+) {
+  return !!wsId && !!script && selectCanReadScriptDefinition.select(state, wsId, script);
+}
 
 function getWs(state: StoreState, wsId: string | null | undefined) {
   if (!wsId) return emptyWorkspaceState;
@@ -28,9 +73,13 @@ export const selectScriptEntries = store.createSelector(
   (state, wsId: string | null): ScriptListEntry[] => {
     const ws = getWs(state, wsId);
     if (ws.activeScriptIds) {
-      return ws.activeScriptIds.flatMap((id) => (ws.scripts[id] ? [ws.scripts[id]] : []));
+      return ws.activeScriptIds.flatMap((id) =>
+        visibleScript(state, wsId, ws.scripts[id]) ? [ws.scripts[id]] : [],
+      );
     }
-    return Object.values(ws.scripts).filter((script) => !script.archivedAt);
+    return Object.values(ws.scripts).filter(
+      (script) => !script.archivedAt && visibleScript(state, wsId, script),
+    );
   },
 );
 
@@ -47,15 +96,14 @@ export const selectRunningScripts = store.createSelector(
 export const selectScriptById = store.createSelector(
   (state, wsId: string | null, scriptId: string) => {
     const ws = getWs(state, wsId);
-    return ws.scripts[scriptId] ?? null;
+    return visibleScript(state, wsId, ws.scripts[scriptId]) ? ws.scripts[scriptId] : null;
   },
 );
 
 /** Get runtime state for a specific script (active workspace). */
 export const selectScriptRuntime = store.createSelector(
   (state, wsId: string | null, scriptId: string) => {
-    const ws = getWs(state, wsId);
-    return ws.scripts[scriptId]?.runtime ?? createDefaultRuntimeState();
+    return selectScriptById.select(state, wsId, scriptId)?.runtime ?? createDefaultRuntimeState();
   },
 );
 
@@ -63,7 +111,9 @@ export const selectScriptRuntime = store.createSelector(
 export const selectScriptOutput = store.createSelector(
   (state, wsId: string | null, scriptId: string) => {
     const ws = getWs(state, wsId);
-    return ws.outputBuffers[scriptId] ?? emptyOutputBuffer;
+    return selectCanReadScriptDefinition.select(state, wsId ?? '', ws.scripts[scriptId])
+      ? (ws.outputBuffers[scriptId] ?? emptyOutputBuffer)
+      : emptyOutputBuffer;
   },
 );
 
@@ -71,8 +121,27 @@ export const selectScriptOutput = store.createSelector(
 export const selectScriptRetainedOutput = store.createSelector(
   (state, wsId: string, scriptId: string, viewerId: string) => {
     const output = getWs(state, wsId).retainedOutputs?.[viewerId];
-    return output?.scriptId === scriptId ? output : undefined;
+    return output?.scriptId === scriptId &&
+      selectCanReadScriptDefinition.select(state, wsId, getWs(state, wsId).scripts[scriptId])
+      ? output
+      : undefined;
   },
+);
+
+/**
+ * Workspaces with at least one mounted script output viewer, sorted. The live
+ * `script:output` stream is subscribed only for these workspaces.
+ */
+export const selectScriptOutputViewerWorkspaceIds = store.createSelector((state): string[] =>
+  Object.entries(state.scripts?.byWorkspaceId ?? {})
+    .filter(([, ws]) => Object.keys(ws.retainedOutputs ?? {}).length > 0)
+    .map(([wsId]) => wsId)
+    .sort(),
+);
+
+/** Whether the workspace's live `script:output` lease is subscribed and routable. */
+export const selectScriptOutputStreamReady = store.createSelector(
+  (state, wsId: string): boolean => !!state.scripts?.byWorkspaceId[wsId]?.outputStreamReady,
 );
 
 /** Scripts data for a specific workspace (parameterized). */
@@ -84,9 +153,13 @@ export const selectWorkspaceScriptEntries = store.createSelector(
   (state, wsId: string): ScriptListEntry[] => {
     const ws = getWs(state, wsId);
     if (ws.activeScriptIds) {
-      return ws.activeScriptIds.flatMap((id) => (ws.scripts[id] ? [ws.scripts[id]] : []));
+      return ws.activeScriptIds.flatMap((id) =>
+        visibleScript(state, wsId, ws.scripts[id]) ? [ws.scripts[id]] : [],
+      );
     }
-    return Object.values(ws.scripts).filter((script) => !script.archivedAt);
+    return Object.values(ws.scripts).filter(
+      (script) => !script.archivedAt && visibleScript(state, wsId, script),
+    );
   },
 );
 
@@ -119,14 +192,16 @@ export const selectScriptWorkflowOutcome = store.createSelector(
 /** Get runtime for a script in a specific workspace (parameterized). */
 export const selectWorkspaceScriptRuntime = store.createSelector(
   (state, wsId: string, scriptId: string) => {
-    const ws = getWs(state, wsId);
-    return ws.scripts[scriptId]?.runtime ?? createDefaultRuntimeState();
+    return selectScriptById.select(state, wsId, scriptId)?.runtime ?? createDefaultRuntimeState();
   },
 );
 
 /** Loaded script rows; output viewers retain their selected IDs separately. */
 export const selectAllWorkspaceScriptEntries = store.createSelector(
-  (state, wsId: string): ScriptListEntry[] => Object.values(getWs(state, wsId).scripts),
+  (state, wsId: string): ScriptListEntry[] =>
+    Object.values(getWs(state, wsId).scripts).filter((script) =>
+      visibleScript(state, wsId, script),
+    ),
 );
 
 /** Request-owned event journal; absence means the request was invalidated. */
@@ -140,7 +215,6 @@ export const selectCanDeleteScript = store.createSelector(
     const script = selectScriptById.select(state, wsId, scriptId);
     return (
       !!script &&
-      !isLiveScriptStatus(script.runtime?.status) &&
       !getWs(state, wsId).detectionOperation?.pending &&
       !getWs(state, wsId).operations[scriptId]?.pending
     );

@@ -16,6 +16,7 @@ import type {
   ChatAgentState,
   ChatStateSlice,
   HydratedBlockEntry,
+  HydratedBlockTruncation,
   StatusEvent,
   LastAttemptedMessage,
   LiveStreamPhase,
@@ -58,6 +59,7 @@ import { m } from '$shared/paraglide/messages.js';
 export const emptyChatAgentState: ChatAgentState = {
   agentId: '',
   isInterrupting: false,
+  lastTurnInterrupted: false,
   error: null,
   lastChunkTime: null,
   receivedFirstChunk: false,
@@ -77,6 +79,7 @@ export const emptyChatAgentState: ChatAgentState = {
   scrollbackGapBlocked: false,
   fetchingGapFill: false,
   scrollbackOlderToken: null,
+  scrollbackOlderTokenAnchorId: null,
   scrollbackWalkStarted: false,
   scrollbackGapToken: null,
   fetchingHistorySeek: false,
@@ -193,7 +196,7 @@ function setHydratedBlock(
   key: string,
   entry:
     | { status: 'loading' }
-    | { status: 'loaded'; block: ContentBlock }
+    | { status: 'loaded'; block: ContentBlock; truncation?: HydratedBlockTruncation }
     | { status: 'error'; error: string },
 ): Record<string, HydratedBlockEntry> {
   const current = agent.hydratedBlocks ?? {};
@@ -799,6 +802,14 @@ export const streamTimedOut = createAction<[agentId: string]>('chatState/streamT
 /** Clear error */
 export const chatErrorCleared = createAction<[agentId: string]>('chatState/errorCleared');
 
+/**
+ * A turn's terminal `agent:stream:end` arrived. Records whether it was
+ * interrupted independently of transcript rows: a startup interrupt has no
+ * `messageId` and persists no assistant row (PROTOCOL §7.2).
+ */
+export const chatTurnEnded =
+  createAction<[agentId: string, interrupted: boolean]>('chatState/turnEnded');
+
 /** Set isInterrupting flag (stop chat in progress) */
 export const chatStopInitiated = createAction<[agentId: string]>('chatState/stopInitiated');
 
@@ -912,7 +923,7 @@ export const olderHistoryPageRequested = createAction<[wsId: string, agentId: st
 /**
  * UI request: fetch ONE page refilling the hole between the
  * scrollback history segment and the live tail. Deduped per agent by the
- * `fetchingGapFill` flag; a no-op unless the segment's `gapToTail` is open.
+ * `fetchingGapFill` flag; a no-op unless the segment's `detachedFromTail` is open.
  */
 export const historyGapFillRequested = createAction<[wsId: string, agentId: string]>(
   'chatState/historyGapFillRequested',
@@ -1004,13 +1015,13 @@ export const scrollbackFetchStarted = createAction<
 /**
  * An older scrollback page fetch settled (success or swallowed error).
  * Clears `fetchingOlderHistory` and persists the backward continuation
- * cursor (`null` on error or exhaustion ⇒ the next request re-seeks). Also
- * drops the gap-refill cursor: the prepend may have cap-pruned history's
- * newest side, so a forward walk continuing from the old position would
- * skip the pruned rows.
+ * cursor (`null` on error or exhaustion ⇒ the next request re-seeks) with
+ * the oldest loaded row it continues below (`anchorId`). Also drops the
+ * forward cursor: the prepend may have cap-pruned the window's newest side,
+ * so a forward walk continuing from the old position would skip those rows.
  */
 export const scrollbackOlderPageSettled = createAction<
-  [agentId: string, nextToken: string | null, blocked?: boolean]
+  [agentId: string, nextToken: string | null, blocked?: boolean, anchorId?: string | null]
 >('chatState/scrollbackOlderPageSettled');
 
 /**
@@ -1035,7 +1046,12 @@ export const scrollbackGapPageSettled = createAction<
 export const scrollbackSeekSettled = createAction<
   [
     agentId: string,
-    tokens: { nextToken: string | null; prevToken: string | null },
+    tokens: {
+      nextToken: string | null;
+      prevToken: string | null;
+      /** Oldest loaded row the backward `nextToken` continues below. */
+      olderAnchorId?: string | null;
+    },
     unsupported?: boolean,
   ]
 >('chatState/scrollbackSeekSettled');
@@ -1073,9 +1089,18 @@ export const messageBlockHydrationRequested = createAction<
   [agentId: string, messageId: string, blockId: string]
 >('chatState/messageBlockHydrationRequested');
 
-/** The full block arrived: cache it for rendering (bounded, oldest evicted). */
+/**
+ * The block arrived: cache it for rendering (bounded, oldest evicted).
+ * `truncation` is set when a capped read served it cut (§5.5).
+ */
 export const messageBlockHydrated = createAction<
-  [agentId: string, messageId: string, blockId: string, block: ContentBlock]
+  [
+    agentId: string,
+    messageId: string,
+    blockId: string,
+    block: ContentBlock,
+    truncation?: HydratedBlockTruncation,
+  ]
 >('chatState/messageBlockHydrated');
 
 /** The fetch failed: record the error so the next expand can retry. */
@@ -1325,6 +1350,11 @@ chatStateReducer.with(chatModelUnavailableCleared, (state, { payload: [agentId] 
 chatStateReducer.with(chatErrorCleared, (state, { payload: [agentId] }) =>
   updateAgent(state, agentId, { error: null, failureCorrelation: undefined, quotaExceeded: null }),
 );
+chatStateReducer.with(chatTurnEnded, (state, { payload: [agentId, interrupted] }) =>
+  (state.byAgentId[agentId]?.lastTurnInterrupted ?? false) === interrupted
+    ? state
+    : updateAgent(state, agentId, { lastTurnInterrupted: interrupted }),
+);
 chatStateReducer.with(chatStopInitiated, (state, { payload: [agentId] }) =>
   updateAgent(state, agentId, { isInterrupting: true }),
 );
@@ -1436,7 +1466,10 @@ chatStateReducer.with(
       // its original discard/cursors must not restart an existing walk.
       ...(!replayed ? { scrollbackOlderBlocked: false, scrollbackGapBlocked: false } : {}),
       ...(!agent.scrollbackWalkStarted && meta.resumed !== true && meta.nextToken !== undefined
-        ? { scrollbackOlderToken: meta.nextToken }
+        ? {
+            scrollbackOlderToken: meta.nextToken,
+            scrollbackOlderTokenAnchorId: meta.oldestMessageId ?? null,
+          }
         : {}),
       // §7.1 `resumed: false` discard: the retained transcript (history
       // segment included) is dropped, so the whole scrollback walk resets
@@ -1456,6 +1489,7 @@ chatStateReducer.with(
             fetchingHistorySeek: false,
             scrollbackWalkStarted: false,
             scrollbackOlderToken: meta.nextToken ?? null,
+            scrollbackOlderTokenAnchorId: meta.oldestMessageId ?? null,
             scrollbackGapToken: null,
             scrollbackDiscardEpoch: agent.scrollbackDiscardEpoch + 1,
           }
@@ -1481,12 +1515,16 @@ chatStateReducer.with(
 );
 chatStateReducer.with(
   messageBlockHydrated,
-  (state, { payload: [agentId, messageId, blockId, block] }) => {
+  (state, { payload: [agentId, messageId, blockId, block, truncation] }) => {
     const agent = getAgent(state, agentId);
     const key = hydratedBlockKey(messageId, blockId);
     return updateAgent(state, agentId, {
       agentId,
-      hydratedBlocks: setHydratedBlock(agent, key, { status: 'loaded', block }),
+      hydratedBlocks: setHydratedBlock(agent, key, {
+        status: 'loaded',
+        block,
+        ...(truncation ? { truncation } : {}),
+      }),
     });
   },
 );
@@ -1582,11 +1620,12 @@ chatStateReducer.with(scrollbackFetchStarted, (state, { payload: [agentId, direc
 );
 chatStateReducer.with(
   scrollbackOlderPageSettled,
-  (state, { payload: [agentId, nextToken, blocked] }) =>
+  (state, { payload: [agentId, nextToken, blocked, anchorId] }) =>
     updateAgent(state, agentId, {
       agentId,
       fetchingOlderHistory: false,
       scrollbackOlderToken: nextToken,
+      scrollbackOlderTokenAnchorId: nextToken === null ? null : (anchorId ?? null),
       scrollbackWalkStarted: true,
       scrollbackOlderBlocked: blocked === true,
       scrollbackGapToken: null,
@@ -1602,6 +1641,7 @@ chatStateReducer.with(
       scrollbackWalkStarted: true,
       scrollbackGapBlocked: blocked === true,
       scrollbackOlderToken: null,
+      scrollbackOlderTokenAnchorId: null,
     }),
 );
 chatStateReducer.with(scrollbackSeekSettled, (state, { payload: [agentId, tokens, unsupported] }) =>
@@ -1611,6 +1651,7 @@ chatStateReducer.with(scrollbackSeekSettled, (state, { payload: [agentId, tokens
     scrollbackOlderBlocked: false,
     scrollbackGapBlocked: false,
     scrollbackOlderToken: tokens.nextToken,
+    scrollbackOlderTokenAnchorId: tokens.nextToken === null ? null : (tokens.olderAnchorId ?? null),
     scrollbackWalkStarted: true,
     scrollbackGapToken: tokens.prevToken,
     ...(unsupported ? { historySeekUnsupported: true } : {}),
@@ -1689,7 +1730,13 @@ chatStateReducer.with(scrollbackContinuationReset, (state, { payload: [agentId] 
     fetchingGapFill: false,
     fetchingHistorySeek: false,
     scrollbackOlderToken: null,
+    scrollbackOlderTokenAnchorId: null,
     scrollbackGapToken: null,
+    // The window was dropped (e.g. the reader returned to the tail): a page
+    // or seek landing still in flight belongs to it and must not land.
+    ...(agent.fetchingOlderHistory || agent.fetchingGapFill || agent.fetchingHistorySeek
+      ? { scrollbackDiscardEpoch: agent.scrollbackDiscardEpoch + 1 }
+      : {}),
   });
 });
 chatStateReducer.with(

@@ -8,8 +8,9 @@
  * fabricated ['main','master',...] fallback.
  */
 import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/svelte';
+import { waitForLayerExit } from '../../../../../test/layer-exit';
 import { flushSync } from 'svelte';
-import { describe, expect, it, vi, beforeEach, beforeAll, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 const {
   mockGetBranches,
@@ -17,6 +18,7 @@ const {
   mockGithubBranches,
   mockGithubBranchesCached,
   mockToastError,
+  mockSettingsGet,
   debugFlags,
   savedBranchByRepo,
   connectionFixture,
@@ -26,6 +28,7 @@ const {
   mockGithubBranches: vi.fn(),
   mockGithubBranchesCached: vi.fn(),
   mockToastError: vi.fn(),
+  mockSettingsGet: vi.fn(),
   // Mutable knobs for the module-level mocks below. Tests arm form
   // persistence + a saved branch; both are reset in beforeEach.
   debugFlags: {} as Record<string, boolean>,
@@ -43,6 +46,7 @@ const {
 vi.mock('$lib/client', () => ({
   appClient: {
     git: { getBranches: mockGetBranches, branchStatus: mockBranchStatus },
+    settings: { get: mockSettingsGet },
     integrations: {
       githubBranches: mockGithubBranches,
       githubBranchesCached: mockGithubBranchesCached,
@@ -94,6 +98,19 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async () => {
   };
 });
 
+// The connected person owns the host, so nothing gates a settings read.
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('$store/renderer/slices/principal/principal-selectors')>();
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
+  const store = createAppStoreMock({ state: {} });
+  return {
+    ...actual,
+    selectHostRole: store.createSelector(() => 'owner'),
+    selectPrincipalActionContext: store.createSelector(() => 'host-a:owner'),
+  };
+});
+
 vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-slice', () => ({
   setWorkspaceInitializerBranchForRepo: (repoPath: string, branch: string) => ({
     type: 'workspaceInitializer/setBranchForRepo',
@@ -113,10 +130,6 @@ vi.mock('$lib/utils/performance', () => ({
 import { m } from '$shared/paraglide/messages.js';
 import BranchSelector from '../BranchSelector.svelte';
 import { pushEscapeLayer } from '$lib/utils/escapeLayers';
-
-beforeAll(() => {
-  Element.prototype.scrollIntoView = vi.fn();
-});
 
 /** Open the dropdown by clicking the select trigger (first button rendered). */
 async function openDropdown(container: HTMLElement) {
@@ -142,6 +155,7 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
     mockGithubBranches.mockReset();
     mockGithubBranchesCached.mockReset();
     mockToastError.mockReset();
+    mockSettingsGet.mockReset().mockResolvedValue({ path: 'workspace.any', value: true });
     for (const key of Object.keys(debugFlags)) delete debugFlags[key];
     for (const key of Object.keys(savedBranchByRepo)) delete savedBranchByRepo[key];
     // Default: cold cache — the cached-first path is a no-op unless a test arms it.
@@ -475,7 +489,7 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
     expect(onchange.mock.calls[1][0].detail).toEqual({ branch: 'feature/task-29' });
   });
 
-  it('local repo: turning "work directly" off closes the menu and returns focus to the trigger', async () => {
+  it('local repo: enabling isolation keeps the menu open and restores branch selection', async () => {
     mockGetBranches.mockResolvedValue({
       branches: ['main'],
       remoteBranches: [],
@@ -483,7 +497,7 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
       currentBranch: 'main',
     });
     const onSkipIsolationChange = vi.fn();
-    const { container } = render(BranchSelector, {
+    const { container, rerender } = render(BranchSelector, {
       props: {
         repoPath: '/tmp/repo',
         repoType: 'local',
@@ -494,22 +508,122 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
     });
 
     await waitFor(() => expect(mockGetBranches).toHaveBeenCalledWith('/tmp/repo', true));
-    await openDropdown(container);
     const trigger = container.querySelector('button')!;
-    const toggle = await screen.findByRole('checkbox', {
-      name: m.workspace_branchSelector_workDirectlyOnBranch_label({ branch: 'main' }),
+    await fireEvent.click(trigger);
+    const toggle = await screen.findByRole('switch', {
+      name: m.workspace_branchSelector_isolation_label({ isolationLabel: 'worktree' }),
     });
     toggle.focus();
     expect(document.activeElement).toBe(toggle);
 
-    // Disabling the toggle closes the content directly (no selectBranch) —
-    // the unmounted toggle must not strand focus on <body> (#5197).
     await fireEvent.click(toggle);
     await waitFor(() => expect(onSkipIsolationChange).toHaveBeenCalledWith(false));
+    await rerender({ skipIsolation: false });
+    await screen.findByRole('combobox');
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it('local repo: the isolation switch always offers a worktree and reads no setting', async () => {
+    mockGetBranches.mockResolvedValue({
+      branches: ['main'],
+      remoteBranches: [],
+      defaultBranch: 'main',
+      currentBranch: 'main',
+    });
+    const { container } = render(BranchSelector, {
+      props: {
+        repoPath: '/tmp/repo',
+        repoType: 'local',
+        value: 'main',
+        skipIsolation: true,
+        onSkipIsolationChange: vi.fn(),
+      },
+    });
+
+    await waitFor(() => expect(mockGetBranches).toHaveBeenCalledWith('/tmp/repo', true));
+    await fireEvent.click(container.querySelector('button')!);
+    await screen.findByRole('switch', {
+      name: m.workspace_branchSelector_isolation_label({ isolationLabel: 'worktree' }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync();
+    expect(
+      screen.getByRole('switch', {
+        name: m.workspace_branchSelector_isolation_label({ isolationLabel: 'worktree' }),
+      }),
+    ).toBeTruthy();
+    expect(mockSettingsGet).not.toHaveBeenCalled();
+  });
+
+  it('local repo: turning isolation off works in the folder on its current branch without switching', async () => {
+    mockGetBranches.mockResolvedValue({
+      branches: ['main', 'feature/x'],
+      remoteBranches: [],
+      defaultBranch: 'main',
+      currentBranch: 'feature/x',
+    });
+    const onSkipIsolationChange = vi.fn();
+    const onchange = vi.fn();
+    const { container, rerender } = render(BranchSelector, {
+      props: {
+        repoPath: '/tmp/repo',
+        repoType: 'local',
+        value: 'main',
+        skipIsolation: false,
+        rowLabel: 'Branch',
+        onSkipIsolationChange,
+        onchange,
+      },
+    });
+
+    await waitFor(() => expect(mockGetBranches).toHaveBeenCalledWith('/tmp/repo', true));
+    await fireEvent.click(container.querySelector('button')!);
+    const toggle = await screen.findByRole('switch', {
+      name: m.workspace_branchSelector_isolation_label({ isolationLabel: 'worktree' }),
+    });
+    expect((toggle as HTMLButtonElement).getAttribute('aria-checked')).toBe('true');
+
+    await fireEvent.click(toggle);
+    await waitFor(() => expect(onSkipIsolationChange).toHaveBeenLastCalledWith(true));
+    // Direct mode takes the folder's checked-out branch as-is; the git client
+    // exposes no checkout here, so any branch switch would throw.
     await waitFor(() =>
-      expect(screen.queryByPlaceholderText('Search or enter branch name...')).toBeNull(),
+      expect(onchange.mock.calls.at(-1)?.[0].detail).toEqual({ branch: 'feature/x' }),
     );
-    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    await rerender({ skipIsolation: true, value: 'feature/x' });
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(await screen.findByText(m.workspace_branchSelector_folderBranch_label())).toBeTruthy();
+    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('false');
+  });
+
+  // Isolation off works in the folder on its current branch, whichever control
+  // turned it off (the folder-picker git switch or this selector).
+  it('local repo: isolation turned off elsewhere selects the folder’s current branch', async () => {
+    mockGetBranches.mockResolvedValue({
+      branches: ['main', 'feature'],
+      remoteBranches: [],
+      defaultBranch: 'main',
+      currentBranch: 'feature',
+    });
+    const onchange = vi.fn();
+    const onSkipIsolationChange = vi.fn();
+    const { rerender } = render(BranchSelector, {
+      props: {
+        repoPath: '/tmp/repo',
+        repoType: 'local',
+        value: 'main',
+        skipIsolation: false,
+        onchange,
+        onSkipIsolationChange,
+      },
+    });
+    await waitFor(() => expect(mockGetBranches).toHaveBeenCalledWith('/tmp/repo', true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(onchange.mock.lastCall?.[0].detail.branch).not.toBe('feature');
+
+    await rerender({ skipIsolation: true });
+    await waitFor(() => expect(onchange.mock.lastCall?.[0].detail).toEqual({ branch: 'feature' }));
+    expect(onSkipIsolationChange).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1185,6 +1299,8 @@ describe('BranchSelector (server-side prefix search, github.branches.list prefix
     // 'feat/beyond-page' occurrence is the trigger's selected-branch label —
     // the search-result list entry must be dropped.
     await fireEvent.pointerUp(match, { pointerType: 'mouse' });
+    // Reopen only after the closing dropdown has finished its exit.
+    await waitForLayerExit(searchInput);
     await openDropdown(container);
     await waitFor(() => expect(screen.getByText('main')).toBeTruthy());
     expect(screen.getAllByText('feat/beyond-page')).toHaveLength(1);
@@ -1303,12 +1419,12 @@ describe('BranchSelector (uncommitted-changes indicator gated on skipIsolation, 
     showUncommittedIndicator: true,
   };
 
-  /** The warning status dot (trigger + dropdown notice share the same marker). */
+  /** The trigger warning status dot. */
   function uncommittedDot(root: ParentNode) {
     return root.querySelector('.bg-warning');
   }
 
-  it('shows the indicator and dropdown notice with uncommitted changes on the current branch', async () => {
+  it('shows the trigger indicator with uncommitted changes on the current branch', async () => {
     mockBranchStatus.mockResolvedValue({ behind: 0, hasUncommittedChanges: true });
     const { container } = render(BranchSelector, {
       props: { ...localProps, skipIsolation: false },
@@ -1318,14 +1434,9 @@ describe('BranchSelector (uncommitted-changes indicator gated on skipIsolation, 
     // Trigger dot appears once the status settles (isolated checkout planned →
     // uncommitted working-directory changes really are left behind).
     await waitFor(() => expect(uncommittedDot(container)).toBeTruthy());
-
-    await openDropdown(container);
-    await waitFor(() =>
-      expect(screen.getByText("Uncommitted changes won't be included.")).toBeTruthy(),
-    );
   });
 
-  it('hides the indicator and dropdown notice when skipIsolation is on', async () => {
+  it('hides the trigger indicator when skipIsolation is on', async () => {
     // Identical daemon-reported status — only skipIsolation differs. Working
     // directly on the current branch DOES include uncommitted changes, so the
     // warning would be misleading.
@@ -1338,22 +1449,18 @@ describe('BranchSelector (uncommitted-changes indicator gated on skipIsolation, 
     // Let the settled status render before asserting absence.
     await waitFor(() => expect(screen.getByText('main')).toBeTruthy());
     expect(uncommittedDot(container)).toBeNull();
-
-    await openDropdown(container);
-    expect(screen.queryByText("Uncommitted changes won't be included.")).toBeNull();
   });
 
-  it('keeps the behind-branch notice visible when skipIsolation hides the uncommitted one', async () => {
+  it('keeps direct mode on the current branch when the remote has newer commits', async () => {
     mockBranchStatus.mockResolvedValue({ behind: 2, hasUncommittedChanges: true });
     const { container } = render(BranchSelector, {
       props: { ...localProps, skipIsolation: true },
     });
 
     await waitFor(() => expect(mockBranchStatus).toHaveBeenCalledWith('/tmp/repo', 'main'));
-    await openDropdown(container);
-    await waitFor(() =>
-      expect(screen.getByText("We'll pull the latest changes into your workspace.")).toBeTruthy(),
-    );
-    expect(screen.queryByText("Uncommitted changes won't be included.")).toBeNull();
+    await fireEvent.click(container.querySelector('button')!);
+    const menu = await screen.findByRole('dialog');
+    expect(menu.textContent).toContain('main');
+    expect(screen.queryByRole('combobox')).toBeNull();
   });
 });

@@ -1,27 +1,116 @@
-// @verify-changed-triggers: src/assets/icons/app-icon/*.png, electron-builder.yml,
+// @verify-changed-triggers: src/assets/icons/app-icon/*.png, build/macos-icon-pin/*, electron-builder.yml,
 //   .github/workflows/release-alpha.yml, .github/workflows/manual-signed-build.yml
 
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import sharp from 'sharp';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import buildModernMacOSIcon, {
+  ACTOOL_TIMEOUT_MS,
   compileModernMacOSIcon,
-  createReleaseMark,
   ICON_DOCUMENT,
+  iconInputsDigest,
+  PIN_DIRECTORY,
+  pinCompiledIcon,
 } from './build-macos-icon.js';
 
+// Smallest file that looks like an actool asset catalog holding the Intent icon.
+const VALID_CAR = 'BOMStore\u0000\u0000Intent.iconstack\u0000compiled';
+
 const temporaryDirectories: string[] = [];
-const approvedReleaseHashes: Record<string, string> = {
-  'Icon-32.png': '43c66ef86942ded6c9d1c571a51d9033bcf1523f227257efcdb6e7efc9d5d50d',
-  'Icon-64.png': '6c1604960a14c54343778c31f8cfadc84b5ef193d2210c78f8929701e32b0b4d',
-  'Icon-128.png': 'a75c9ef3a7a9bab995bed53550704c6f87e3af7f310b4e57d547da9859baa2ae',
-  'Icon-256.png': '48f4424865e81f6dcf3347f7a39fea33cb40130415a16bbb53dbaaa8c91456b3',
-  'Icon-512.png': '7f044671234348b6fe1c66f1c8b5c3b9d21432bc950c6364280d62b62e1d70dc',
-  'Icon-1024.png': 'bb4b11616fc1c3409315334fc1dd040dbe7d642f5e1e84eba235118b35958649',
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Puts a fake `xcrun` first on PATH. `--find` and `xcodebuild -version` answer
+ * like Xcode 26; the first `hangAttempts` `actool` runs start a grandchild that
+ * sleeps for 8 s (recording its pid) and wait on it, like the hung actool on
+ * WarpBuild runners; later runs write Assets.car to the --compile directory.
+ */
+function fakeXcrun(hangAttempts: number) {
+  const state = temporaryDirectory();
+  const bin = join(state, 'bin');
+  const script = join(bin, 'xcrun');
+  mkdirSync(bin);
+  writeFileSync(
+    script,
+    `#!/bin/sh
+case "$1" in
+  --find) echo /fake/actool ;;
+  xcodebuild) echo 'Xcode 26.0.1' ;;
+  actool)
+    n=$(( $(cat "${state}/count" 2>/dev/null || echo 0) + 1 ))
+    echo "$n" > "${state}/count"
+    if [ "$n" -le ${hangAttempts} ]; then
+      sleep 8 &
+      echo "$!" > "${state}/grandchild-$n"
+      wait
+      echo done > "${state}/finished-$n"
+      exit 1
+    fi
+    while [ "$1" != --compile ]; do shift; done
+    printf 'BOMStore Intent.iconstack compiled\\n' > "$2/Assets.car"
+    ;;
+esac
+`,
+  );
+  chmodSync(script, 0o755);
+  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+  return {
+    attempts: () => Number(readFileSync(join(state, 'count'), 'utf8')),
+    grandchild: (n: number) => Number(readFileSync(join(state, `grandchild-${n}`), 'utf8')),
+    finished: (n: number) => existsSync(join(state, `finished-${n}`)),
+  };
+}
+
+const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
+
+const xcode26 = (_command: string, args: string[]) => {
+  if (args[0] === '--find') return '/Applications/Xcode.app/usr/bin/actool';
+  if (args[0] === 'xcodebuild') return 'Xcode 26.3\nBuild version 17C529';
+  throw new Error(`unexpected synchronous xcrun ${args[0]}`);
 };
+
+const actoolMustNotRun = async () => {
+  throw new Error('actool must not run when a matching pinned icon exists');
+};
+
+/** A pin directory with no pin in it, so compilation goes through actool. */
+function noPin() {
+  return temporaryDirectory();
+}
+
+async function writePin(car: string | Buffer, overrides: Record<string, string> = {}) {
+  const pinDirectory = temporaryDirectory();
+  writeFileSync(join(pinDirectory, 'Assets.car'), car);
+  writeFileSync(
+    join(pinDirectory, 'pin.json'),
+    JSON.stringify({
+      inputsSha256: await iconInputsDigest(),
+      assetsSha256: sha256(car),
+      xcode: 'Xcode 26.3 (17C529)',
+      ...overrides,
+    }),
+  );
+  return pinDirectory;
+}
 
 function temporaryDirectory() {
   const directory = mkdtempSync(join(tmpdir(), 'intent-macos-icon-test-'));
@@ -30,48 +119,15 @@ function temporaryDirectory() {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const directory of temporaryDirectories.splice(0)) {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
 describe('modern macOS icon compiler', () => {
-  it('pins every approved release PNG input', () => {
-    const sourceDirectory = join(process.cwd(), 'src/assets/icons/app-icon');
-    for (const [filename, expectedHash] of Object.entries(approvedReleaseHashes)) {
-      const actualHash = createHash('sha256')
-        .update(readFileSync(join(sourceDirectory, filename)))
-        .digest('hex');
-      expect(actualHash, filename).toBe(expectedHash);
-    }
-  });
-
   it('keeps non-macOS packaging unchanged', () => {
     expect(buildModernMacOSIcon({ electronPlatformName: 'win32' })).toBeUndefined();
-  });
-
-  it('extracts the approved lime mark without changing its colors', async () => {
-    const approvedSource = join(process.cwd(), 'src/assets/icons/app-icon/Icon-1024.png');
-    const [source, mark] = await Promise.all([
-      sharp(approvedSource).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
-      createReleaseMark(approvedSource).then((data) =>
-        sharp(data).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
-      ),
-    ]);
-
-    expect(mark.info).toMatchObject({ width: source.info.width, height: source.info.height });
-    let opaquePixels = 0;
-    let colorMismatch = false;
-    for (let offset = 0; offset < source.data.length; offset += 4) {
-      if (mark.data[offset + 3] === 0) continue;
-      opaquePixels += 1;
-      colorMismatch ||= !mark.data
-        .subarray(offset, offset + 3)
-        .equals(source.data.subarray(offset, offset + 3));
-    }
-    expect(opaquePixels).toBeGreaterThan(70_000);
-    expect(opaquePixels).toBeLessThan(80_000);
-    expect(colorMismatch).toBe(false);
   });
 
   it('compiles a native black background and the approved mark without added effects', async () => {
@@ -80,7 +136,12 @@ describe('modern macOS icon compiler', () => {
       expect(command).toBe('xcrun');
       if (args[0] === '--find') return '/Applications/Xcode.app/usr/bin/actool';
       if (args[0] === 'xcodebuild') return 'Xcode 26.0.1\nBuild version 17A400';
-
+      throw new Error(`unexpected synchronous xcrun ${args[0]}`);
+    };
+    const runActool = async (command: string, args: string[], options: { timeoutMs: number }) => {
+      expect(command).toBe('xcrun');
+      expect(args[0]).toBe('actool');
+      expect(options.timeoutMs).toBe(ACTOOL_TIMEOUT_MS);
       const iconPackage = args[1];
       expect(readFileSync(join(iconPackage, 'icon.json'), 'utf8')).toBe(
         `${JSON.stringify(ICON_DOCUMENT, null, 2)}\n`,
@@ -89,13 +150,14 @@ describe('modern macOS icon compiler', () => {
       expect(args).toEqual(
         expect.arrayContaining(['--app-icon', 'Intent', '--platform', 'macosx']),
       );
-      writeFileSync(join(outputDirectory, 'Assets.car'), 'compiled icon');
-      return undefined;
+      const compileDirectory = args[args.indexOf('--compile') + 1];
+      expect(compileDirectory).not.toBe(outputDirectory);
+      writeFileSync(join(compileDirectory, 'Assets.car'), VALID_CAR);
     };
 
-    await expect(compileModernMacOSIcon({ execute, outputDirectory })).resolves.toBe(
-      join(outputDirectory, 'Assets.car'),
-    );
+    await expect(
+      compileModernMacOSIcon({ execute, runActool, outputDirectory, pinDirectory: noPin() }),
+    ).resolves.toBe(join(outputDirectory, 'Assets.car'));
     expect(ICON_DOCUMENT.fill).toEqual({
       solid: 'extended-srgb:0.03137,0.03137,0.03137,1.00000',
     });
@@ -145,10 +207,184 @@ describe('modern macOS icon compiler', () => {
 
   it('packages the modern resource and declares the legacy fallback', () => {
     const config = readFileSync(join(process.cwd(), 'electron-builder.yml'), 'utf8');
-    expect(config).toMatch(/^beforePack: scripts\/build-macos-icon\.js$/m);
+    expect(config).toMatch(/^beforePack: scripts\/desktop-before-pack\.mjs$/m);
     expect(config).toContain('    - from: build/macos-icon/Assets.car\n      to: Assets.car');
     expect(config).toContain('    CFBundleIconName: Intent');
     expect(config).toContain('    CFBundleIconFile: icon.icns');
     expect(config).toContain('  icon: src/assets/icons/icon.icns');
+  });
+
+  it('stops a hung actool, kills its process tree, and retries', async () => {
+    const xcrun = fakeXcrun(1);
+    const outputDirectory = join(temporaryDirectory(), 'output');
+    await expect(
+      compileModernMacOSIcon({
+        outputDirectory,
+        pinDirectory: noPin(),
+        actoolTimeoutMs: 2_000,
+        actoolAttempts: 3,
+      }),
+    ).resolves.toBe(join(outputDirectory, 'Assets.car'));
+    expect(readFileSync(join(outputDirectory, 'Assets.car'), 'utf8')).toBe(
+      'BOMStore Intent.iconstack compiled\n',
+    );
+    expect(xcrun.attempts()).toBe(2);
+    // The hung attempt was stopped at its deadline rather than left to finish.
+    expect(xcrun.finished(1)).toBe(false);
+    expect(alive(xcrun.grandchild(1))).toBe(false);
+  });
+
+  it('fails clearly once every actool attempt has hung', async () => {
+    const xcrun = fakeXcrun(2);
+    await expect(
+      compileModernMacOSIcon({
+        outputDirectory: join(temporaryDirectory(), 'output'),
+        pinDirectory: noPin(),
+        actoolTimeoutMs: 2_000,
+        actoolAttempts: 2,
+      }),
+    ).rejects.toThrow(/actool .*did not finish within .* after 2 attempts/);
+    expect(xcrun.attempts()).toBe(2);
+    expect(alive(xcrun.grandchild(1))).toBe(false);
+    expect(alive(xcrun.grandchild(2))).toBe(false);
+  });
+
+  it('logs the stuck process tree when an actool attempt hangs', async () => {
+    fakeXcrun(1);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await compileModernMacOSIcon({
+        outputDirectory: join(temporaryDirectory(), 'output'),
+        pinDirectory: noPin(),
+        actoolTimeoutMs: 2_000,
+        actoolAttempts: 2,
+      });
+      const output = log.mock.calls.map((call) => call.join(' ')).join('\n');
+      expect(output).toMatch(/Hung xcrun actool process tree/);
+      expect(output).toMatch(/sleep 8/);
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
+
+describe('pinned macOS icon resource', () => {
+  it('uses a pin that matches the icon inputs without running actool', async () => {
+    const outputDirectory = join(temporaryDirectory(), 'output');
+    const pinDirectory = await writePin(VALID_CAR);
+    await expect(
+      compileModernMacOSIcon({
+        execute: xcode26,
+        runActool: actoolMustNotRun,
+        outputDirectory,
+        pinDirectory,
+      }),
+    ).resolves.toBe(join(outputDirectory, 'Assets.car'));
+    expect(readFileSync(join(outputDirectory, 'Assets.car'), 'utf8')).toBe(VALID_CAR);
+  });
+
+  it('compiles with actool when the pin was made from different icon inputs', async () => {
+    const outputDirectory = join(temporaryDirectory(), 'output');
+    const pinDirectory = await writePin(VALID_CAR, { inputsSha256: '0'.repeat(64) });
+    const runActool = vi.fn(async (_command: string, args: string[]) => {
+      writeFileSync(join(args[args.indexOf('--compile') + 1], 'Assets.car'), `${VALID_CAR}-fresh`);
+    });
+    await compileModernMacOSIcon({ execute: xcode26, runActool, outputDirectory, pinDirectory });
+    expect(runActool).toHaveBeenCalledTimes(1);
+    expect(readFileSync(join(outputDirectory, 'Assets.car'), 'utf8')).toBe(`${VALID_CAR}-fresh`);
+  });
+
+  it('refuses a pinned resource whose bytes do not match the pin record', async () => {
+    const pinDirectory = await writePin(VALID_CAR, { assetsSha256: sha256('something else') });
+    await expect(
+      compileModernMacOSIcon({
+        execute: xcode26,
+        runActool: actoolMustNotRun,
+        outputDirectory: join(temporaryDirectory(), 'output'),
+        pinDirectory,
+      }),
+    ).rejects.toThrow(/pinned .*Assets\.car does not match/);
+  });
+
+  it('refuses a pinned resource that is not an asset catalog with the Intent icon', async () => {
+    const pinDirectory = await writePin('BOMStore without the icon');
+    await expect(
+      compileModernMacOSIcon({
+        execute: xcode26,
+        runActool: actoolMustNotRun,
+        outputDirectory: join(temporaryDirectory(), 'output'),
+        pinDirectory,
+      }),
+    ).rejects.toThrow(/not a compiled asset catalog containing the Intent icon/);
+  });
+
+  it('refuses actool output that is not an asset catalog with the Intent icon', async () => {
+    const runActool = async (_command: string, args: string[]) => {
+      writeFileSync(join(args[args.indexOf('--compile') + 1], 'Assets.car'), 'garbage');
+    };
+    await expect(
+      compileModernMacOSIcon({
+        execute: xcode26,
+        runActool,
+        outputDirectory: join(temporaryDirectory(), 'output'),
+        pinDirectory: noPin(),
+      }),
+    ).rejects.toThrow(/not a compiled asset catalog containing the Intent icon/);
+  });
+
+  it('re-pins with a fresh actool compile that later builds reuse', async () => {
+    const pinDirectory = await writePin(VALID_CAR);
+    const runActool = vi.fn(async (_command: string, args: string[]) => {
+      writeFileSync(join(args[args.indexOf('--compile') + 1], 'Assets.car'), `${VALID_CAR}-new`);
+    });
+    await pinCompiledIcon({
+      execute: xcode26,
+      runActool,
+      outputDirectory: join(temporaryDirectory(), 'output'),
+      pinDirectory,
+    });
+    expect(runActool).toHaveBeenCalledTimes(1);
+    const pin = JSON.parse(readFileSync(join(pinDirectory, 'pin.json'), 'utf8'));
+    expect(pin).toEqual({
+      inputsSha256: await iconInputsDigest(),
+      assetsSha256: sha256(`${VALID_CAR}-new`),
+      xcode: 'Xcode 26.3 (17C529)',
+    });
+
+    const outputDirectory = join(temporaryDirectory(), 'output');
+    await compileModernMacOSIcon({
+      execute: xcode26,
+      runActool: actoolMustNotRun,
+      outputDirectory,
+      pinDirectory,
+    });
+    expect(readFileSync(join(outputDirectory, 'Assets.car'), 'utf8')).toBe(`${VALID_CAR}-new`);
+  });
+
+  it('keys the pin on the icon artwork', async () => {
+    const changed = join(temporaryDirectory(), 'Icon-1024.png');
+    copyFileSync(join(process.cwd(), 'src/assets/icons/app-icon/Icon-1024.png'), changed);
+    const sharp = (await import('sharp')).default;
+    await sharp(changed).flop().toFile(`${changed}.flopped.png`);
+    expect(await iconInputsDigest(`${changed}.flopped.png`)).not.toBe(await iconInputsDigest());
+  });
+
+  // Changing the artwork, icon.json document or actool options needs a new pin:
+  // on a Mac with Xcode 26 run `node scripts/build-macos-icon.js --pin` and commit
+  // build/macos-icon-pin/. Release builds otherwise fall back to actool, which
+  // hangs on some WarpBuild runners.
+  it('ships a pin that matches the current icon inputs', async () => {
+    const pin = JSON.parse(readFileSync(join(PIN_DIRECTORY, 'pin.json'), 'utf8'));
+    const repin =
+      'on a Mac with Xcode 26 run `node scripts/build-macos-icon.js --pin`, then commit build/macos-icon-pin/';
+    expect(pin.inputsSha256, `Icon inputs changed since the pin: ${repin}`).toBe(
+      await iconInputsDigest(),
+    );
+    const car = readFileSync(join(PIN_DIRECTORY, 'Assets.car'));
+    expect(sha256(car), `Pinned Assets.car does not match pin.json: ${repin}`).toBe(
+      pin.assetsSha256,
+    );
+    expect(car.subarray(0, 8).toString('latin1')).toBe('BOMStore');
+    expect(car.includes('Intent.iconstack')).toBe(true);
   });
 });

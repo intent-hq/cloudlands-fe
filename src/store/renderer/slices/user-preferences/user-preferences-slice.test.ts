@@ -23,6 +23,7 @@ import {
   resetShortcutOverride,
   saveActivityLogPreset,
   setChatAuroraEnabled,
+  setChatContentWidth,
   setCollapseToolRuns,
   setCodeFontFamily,
   setGroupByRepo,
@@ -30,8 +31,8 @@ import {
   setHasCompletedProviderSetup,
   providerSetupHydrated,
   setLabsMultiplayerEnabled,
-  setLabsGitLabEnabled,
   setLabsRemoteAgentsEnabled,
+  setLabsPlainFolderWorkspacesEnabled,
   setLabsSettingsVisible,
   setNotificationEnabled,
   setNoteFontStyle,
@@ -53,8 +54,8 @@ import {
   toggleChatAurora,
   toggleCollapseToolRuns,
   toggleLabsMultiplayer,
-  toggleLabsGitLab,
   toggleLabsRemoteAgents,
+  toggleLabsPlainFolderWorkspaces,
   toggleLabsSettingsVisibility,
   toggleReduceMotionOnBattery,
   toggleShowArchived,
@@ -69,6 +70,7 @@ import {
   selectAgentFontStyleLabel,
   selectActivityLogPresets,
   selectChatAuroraEnabled,
+  selectChatContentWidth,
   selectCollapseToolRuns,
   selectCodeFontFamily,
   selectCodeFontFamilyCSS,
@@ -80,7 +82,6 @@ import {
   selectIsAgentMonospace,
   selectIsNoteMonospace,
   selectLabsMultiplayerEnabled,
-  selectLabsGitLabEnabled,
   selectLabsRemoteAgentsEnabled,
   selectLabsSettingsVisible,
   selectLanguagePreference,
@@ -525,6 +526,36 @@ describe('userPreferencesReducer', () => {
   });
 
   describe('appearance preference actions', () => {
+    it('keeps full-width chat by default and supports changing and resetting the limit', () => {
+      expect(initialState.chatContentWidth).toBe('full');
+      let state = initialState;
+      for (const width of ['800', 'full'] as const) {
+        state = userPreferencesReducer(state, setChatContentWidth(width));
+        expect(selectChatContentWidth.select({ userPreferences: state } as any)).toBe(width);
+      }
+      expect(selectChatContentWidth.select({} as any)).toBe('full');
+    });
+
+    it.each([
+      null,
+      undefined,
+      800,
+      '0',
+      '-640',
+      '640',
+      '750',
+      '960',
+      '1200',
+      '800px',
+      '',
+      NaN,
+      Infinity,
+      {},
+    ])('ignores an invalid chat width preference: %j', (value) => {
+      const state = userPreferencesReducer(initialState, setChatContentWidth('800'));
+      expect(userPreferencesReducer(state, setChatContentWidth(value as never))).toBe(state);
+    });
+
     it('defaults aurora and shell transparency to enabled and reduceMotionOnBattery to disabled', () => {
       expect(initialState.chatAuroraEnabled).toBe(true);
       expect(initialState.shellTransparencyEnabled).toBe(true);
@@ -547,10 +578,10 @@ describe('userPreferencesReducer', () => {
 
     it('defaults to condensed transcript, then sets and toggles it', () => {
       expect(initialState.collapseToolRuns).toBe(true);
-      const enabled = userPreferencesReducer(initialState, setCollapseToolRuns(true));
-      const disabled = userPreferencesReducer(enabled, toggleCollapseToolRuns());
-      expect(enabled.collapseToolRuns).toBe(true);
+      const disabled = userPreferencesReducer(initialState, setCollapseToolRuns(false));
+      const enabled = userPreferencesReducer(disabled, toggleCollapseToolRuns());
       expect(disabled.collapseToolRuns).toBe(false);
+      expect(enabled.collapseToolRuns).toBe(true);
     });
 
     it('selects condensed by default while preserving an explicit full transcript choice', () => {
@@ -578,7 +609,6 @@ describe('userPreferencesReducer', () => {
 
       const shown = userPreferencesReducer(fresh, setLabsSettingsVisible(true));
       expect(selectLabsSettingsVisible.select({ userPreferences: shown } as any)).toBe(true);
-      expect(shown.labsGitLabEnabled).toBe(false);
       const hidden = userPreferencesReducer(shown, setLabsSettingsVisible(false));
       expect(hidden.labsSettingsVisible).toBe(false);
       const toggled = userPreferencesReducer(hidden, toggleLabsSettingsVisibility());
@@ -589,21 +619,20 @@ describe('userPreferencesReducer', () => {
     });
 
     it('preserves experiment values while showing and hiding Settings', () => {
-      const multiplayer = userPreferencesReducer(initialState, setLabsMultiplayerEnabled(true));
-      const enabled = userPreferencesReducer(multiplayer, setLabsGitLabEnabled(true));
+      const enabled = userPreferencesReducer(initialState, setLabsRemoteAgentsEnabled(true));
       const shown = userPreferencesReducer(enabled, setLabsSettingsVisible(true));
       const hidden = userPreferencesReducer(shown, toggleLabsSettingsVisibility());
       expect(shown.labsMultiplayerEnabled).toBe(true);
       expect(hidden.labsMultiplayerEnabled).toBe(true);
-      expect(shown.labsGitLabEnabled).toBe(true);
-      expect(hidden.labsGitLabEnabled).toBe(true);
+      expect(shown.labsRemoteAgentsEnabled).toBe(true);
+      expect(hidden.labsRemoteAgentsEnabled).toBe(true);
       expect(hidden).toEqual(enabled);
     });
   });
 
   describe('labs preference actions', () => {
-    it('defaults the Multiplayer lab to disabled', () => {
-      expect(initialState.labsMultiplayerEnabled).toBe(false);
+    it('defaults Multiplayer to on: it is no longer an opt-in lab', () => {
+      expect(initialState.labsMultiplayerEnabled).toBe(true);
     });
 
     it('sets and toggles labsMultiplayerEnabled', () => {
@@ -615,16 +644,10 @@ describe('userPreferencesReducer', () => {
   });
 
   describe('labs preference actions', () => {
-    it('defaults the GitLab lab to disabled', () => {
-      expect(initialState.labsGitLabEnabled).toBe(false);
+    it('has no GitLab lab: GitLab is always on', () => {
+      expect(initialState).not.toHaveProperty('labsGitLabEnabled');
     });
 
-    it('sets and toggles labsGitLabEnabled', () => {
-      const enabled = userPreferencesReducer(initialState, setLabsGitLabEnabled(true));
-      const disabled = userPreferencesReducer(enabled, toggleLabsGitLab());
-      expect(enabled.labsGitLabEnabled).toBe(true);
-      expect(disabled.labsGitLabEnabled).toBe(false);
-    });
     it('defaults the RemoteAgents lab to disabled', () => {
       expect(initialState.labsRemoteAgentsEnabled).toBe(false);
     });
@@ -634,6 +657,17 @@ describe('userPreferencesReducer', () => {
       const disabled = userPreferencesReducer(enabled, toggleLabsRemoteAgents());
       expect(enabled.labsRemoteAgentsEnabled).toBe(true);
       expect(disabled.labsRemoteAgentsEnabled).toBe(false);
+    });
+
+    it('defaults the plain-folder workspaces lab to disabled and sets/toggles it', () => {
+      expect(initialState.labsPlainFolderWorkspacesEnabled).toBe(false);
+      const enabled = userPreferencesReducer(
+        initialState,
+        setLabsPlainFolderWorkspacesEnabled(true),
+      );
+      const disabled = userPreferencesReducer(enabled, toggleLabsPlainFolderWorkspaces());
+      expect(enabled.labsPlainFolderWorkspacesEnabled).toBe(true);
+      expect(disabled.labsPlainFolderWorkspacesEnabled).toBe(false);
     });
 
     it('has no Provider profiles lab preference: profiles are always on', () => {
@@ -726,25 +760,12 @@ describe('userPreferencesReducer', () => {
       expect(selectReduceMotionOnBattery.select({} as any)).toBe(false);
     });
 
-    it('selects labsMultiplayerEnabled (default false, missing slice safe)', () => {
-      expect(selectLabsMultiplayerEnabled.select(state)).toBe(false);
-      expect(
-        selectLabsMultiplayerEnabled.select({
-          userPreferences: { ...initialState, labsMultiplayerEnabled: true },
-        } as any),
-      ).toBe(true);
-      expect(selectLabsMultiplayerEnabled.select({} as any)).toBe(false);
+    it('selects labsMultiplayerEnabled (default true, missing slice safe)', () => {
+      expect(selectLabsMultiplayerEnabled.select({ userPreferences: initialState } as any)).toBe(
+        true,
+      );
+      expect(selectLabsMultiplayerEnabled.select({} as any)).toBe(true);
     });
-    it('selects labsGitLabEnabled (default false, missing slice safe)', () => {
-      expect(selectLabsGitLabEnabled.select(state)).toBe(false);
-      expect(
-        selectLabsGitLabEnabled.select({
-          userPreferences: { ...initialState, labsGitLabEnabled: true },
-        } as any),
-      ).toBe(true);
-      expect(selectLabsGitLabEnabled.select({} as any)).toBe(false);
-    });
-
     it('selects labsRemoteAgentsEnabled (default false, missing slice safe)', () => {
       expect(selectLabsRemoteAgentsEnabled.select(state)).toBe(false);
       expect(
@@ -777,8 +798,7 @@ describe('userPreferencesReducer', () => {
       expect(selectLabsRemoteAgentsEnabled.select({ userPreferences: disabled } as any)).toBe(
         false,
       );
-      expect(disabled.labsMultiplayerEnabled).toBe(false);
-      expect(disabled.labsGitLabEnabled).toBe(false);
+      expect(disabled.labsMultiplayerEnabled).toBe(true);
     });
 
     it('selects font settings from userPreferences', () => {

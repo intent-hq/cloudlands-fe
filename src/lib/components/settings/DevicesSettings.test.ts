@@ -10,6 +10,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/svelte';
+import { waitForLayerExit } from '../../../test/layer-exit';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'svelte';
 import { m } from '$shared/paraglide/messages.js';
@@ -90,7 +91,11 @@ import DevicesSettings from './DevicesSettings.svelte';
 import MobileSettings from '$features/settings/MobileSettings.svelte';
 import { websocketApiSaga } from '$store/renderer/slices/websocket-api/sagas/websocket-api-saga';
 import { principalReceived } from '$store/renderer/slices/principal/principal-slice';
-import { setLabsMultiplayerEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+import {
+  setLabsMultiplayerEnabled,
+  setLabsRemoteAgentsEnabled,
+} from '$store/renderer/slices/user-preferences/user-preferences-slice';
+import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
 import { selectCollaborationCapabilities } from '$store/renderer/slices/principal/principal-selectors';
 
 function enablePersonalDevices() {
@@ -281,7 +286,9 @@ describe('DevicesSettings', () => {
     await openAction('Connect');
     expect(mocks.open).toHaveBeenCalledWith(remote.id);
     await fireEvent.click(screen.getByRole('button', { name: m.settings_devices_add_label() }));
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(dispatchSpy.mock.calls.map(([action]) => (action as { type: string }).type)).toContain(
+      'machineSetup/opened',
+    );
   });
 
   it('preserves local icon editing and Mobile configuration with personal capabilities enabled', async () => {
@@ -331,7 +338,7 @@ describe('DevicesSettings', () => {
     expect(mocks.update).not.toHaveBeenCalled();
   });
 
-  it('shows only the raw version beside the name when connected', () => {
+  it('shows no hostname or version beside the name when connected', () => {
     mocks.connections = [
       local,
       { ...remote, hostname: 'studio-host', status: 'connected', intentdVersion: '6.8.0' },
@@ -339,7 +346,7 @@ describe('DevicesSettings', () => {
     render(DevicesSettings);
 
     expect(screen.queryByText('studio-host')).toBeNull();
-    expect(screen.getByText('6.8.0')).toBeTruthy();
+    expect(screen.queryByText('6.8.0')).toBeNull();
     expect(screen.queryByText('10.0.0.2:5181')).toBeNull();
     for (const status of screen.getAllByRole('status')) {
       expect(status.getAttribute('aria-label')).toBeTruthy();
@@ -482,54 +489,18 @@ describe('DevicesSettings', () => {
     expect(screen.getByText(m.settings_devices_empty_title())).toBeTruthy();
   });
 
-  it('cycles automatic accents through only the selectable palette', async () => {
-    mocks.connections = [
-      local,
-      remote,
-      { ...remote, id: 'remote-2' },
-      { ...remote, id: 'remote-3' },
-    ];
-    render(DevicesSettings);
-
-    await fireEvent.click(screen.getByRole('button', { name: m.settings_devices_add_label() }));
-
-    expect(
-      screen.getByRole('button', { name: 'Use Teal accent' }).getAttribute('aria-pressed'),
-    ).toBe('true');
-    expect(screen.queryByRole('button', { name: 'Use Rose accent' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Use Orange accent' })).toBeNull();
-  });
-
   async function openAction(
     name: 'Connect' | 'Edit' | 'Remove' | 'Update',
     deviceName = 'Studio Mac',
   ) {
     await fireEvent.click(screen.getByRole('button', { name: `Actions for ${deviceName}` }));
-    await fireEvent.click(await screen.findByRole('menuitem', { name }));
+    const item = await screen.findByRole('menuitem', { name });
+    await fireEvent.click(item);
+    // Let this menu finish its exit so the next action cannot pick a stale item.
+    await waitForLayerExit(item);
   }
 
   describe('behind-pin indicator and Update action', () => {
-    const behindLabel = m.settings_devices_daemonBehind_tooltip({
-      daemonVersion: '0.9.0',
-      pinnedVersion: '0.9.1',
-    });
-
-    it('describes the displayed version when the captured daemon version is behind the pin', async () => {
-      mocks.pinnedVersion = '0.9.1';
-      mocks.connections = [
-        local,
-        { ...remote, daemonVersion: 'v0.9.0', intentdVersion: '6.8.0', status: 'connected' },
-      ];
-      render(DevicesSettings);
-
-      const version = screen.getByRole('button', { name: '6.8.0' });
-      version.focus();
-      const tooltip = await screen.findByRole('tooltip');
-      expect(tooltip.textContent?.trim()).toBe(behindLabel);
-      expect(version.getAttribute('aria-describedby')).toBe(tooltip.id);
-      expect(screen.queryByRole('img', { name: behindLabel })).toBeNull();
-    });
-
     it.each(['disconnected', 'missing'] as const)(
       'does not invent a displayed version for a %s behind device',
       (state) => {
@@ -547,11 +518,10 @@ describe('DevicesSettings', () => {
 
         expect(screen.queryByText('6.8.0')).toBeNull();
         expect(screen.queryByText('0.9.0')).toBeNull();
-        expect(screen.queryByRole('img', { name: behindLabel })).toBeNull();
       },
     );
 
-    it('leaves a current displayed version without a warning trigger', () => {
+    it('hides a current version', () => {
       mocks.pinnedVersion = '0.9.1';
       mocks.connections = [
         local,
@@ -559,8 +529,7 @@ describe('DevicesSettings', () => {
       ];
       render(DevicesSettings);
 
-      expect(screen.getByText('6.8.0')).toBeTruthy();
-      expect(screen.queryByRole('button', { name: '6.8.0' })).toBeNull();
+      expect(screen.queryByText('6.8.0')).toBeNull();
     });
 
     it('shows no indicator for up-to-date or unknown versions', () => {
@@ -653,10 +622,6 @@ describe('DevicesSettings', () => {
 
   describe('local device row', () => {
     const localLabel = m.layout_daemonStatus_localConnection_label();
-    const behindLabel = m.settings_devices_daemonBehind_tooltip({
-      daemonVersion: '0.9.0',
-      pinnedVersion: '0.9.1',
-    });
 
     it('allows editing the local machine without remote-only connection actions', async () => {
       render(DevicesSettings);
@@ -702,10 +667,6 @@ describe('DevicesSettings', () => {
         remote,
       ];
       render(DevicesSettings);
-
-      const version = screen.getByRole('button', { name: '0.9.0' });
-      version.focus();
-      expect((await screen.findByRole('tooltip')).textContent?.trim()).toBe(behindLabel);
 
       await fireEvent.click(screen.getByRole('button', { name: `Actions for ${localLabel}` }));
       expect(await screen.findByRole('menuitem', { name: 'Update' })).toBeTruthy();
@@ -1092,7 +1053,7 @@ describe('DevicesSettings', () => {
   it('edits the host machine icon from a remote window without opening host settings', async () => {
     mocks.currentConnectionId = 'remote-1';
     render(DevicesSettings);
-    const name = m.settings_devices_hostMachine_label();
+    const name = m.layout_daemonStatus_localConnection_label();
     expect(screen.queryByTestId('device-icon-picker-trigger')).toBeNull();
     await openAction('Edit', name);
     expect(screen.getByTestId('device-icon-picker-trigger')).toBeTruthy();
@@ -1102,6 +1063,22 @@ describe('DevicesSettings', () => {
     await openAction('Edit', name);
     expect(screen.queryByTestId('device-icon-picker-trigger')).toBeNull();
   });
+
+  it.each(['local', 'remote-1'])(
+    'names the local row after this machine when %s is the current backend',
+    (currentConnectionId) => {
+      mocks.currentConnectionId = currentConnectionId;
+      mocks.connections = [{ ...local, machineName: 'Clément’s Mac Studio' }, remote];
+      render(DevicesSettings);
+      expect(screen.getByText('Clément’s Mac Studio (local)')).toBeTruthy();
+      expect(screen.queryByText(m.layout_daemonStatus_localConnection_label())).toBeNull();
+      expect(
+        screen.getByText(
+          currentConnectionId === 'remote-1' ? 'Studio Mac (connected backend)' : 'Studio Mac',
+        ),
+      ).toBeTruthy();
+    },
+  );
 
   it.each(['local', 'remote'])('toggles the %s editor with the Edit action', async (kind) => {
     render(DevicesSettings);
@@ -1340,5 +1317,181 @@ describe('DevicesSettings', () => {
     }));
     await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(mocks.forget).toHaveBeenCalledTimes(2));
+  });
+  describe('platform, providers and the connected backend', () => {
+    const intent1: ConnectionRecord = {
+      ...remote,
+      id: 'intent1',
+      label: 'intent1',
+      host: '10.0.0.9',
+      fingerprint: 'CC:DD',
+      status: 'connected',
+      intentdVersion: '0.11.120',
+      hostOs: 'linux',
+      providers: [
+        { id: 'claude-code', displayName: 'Claude Code' },
+        { id: 'codex', displayName: 'Codex' },
+      ],
+    };
+    const rowNames = () =>
+      screen.getAllByRole('article').map((row) => row.getAttribute('aria-labelledby'));
+
+    it('labels the backend this window uses and lists it right after the local row', () => {
+      mocks.connections = [local, remote, intent1];
+      mocks.currentConnectionId = 'intent1';
+      render(DevicesSettings);
+
+      expect(rowNames()).toEqual([
+        'device-local-name',
+        'device-intent1-name',
+        'device-remote-1-name',
+      ]);
+      expect(screen.getByRole('article', { name: 'intent1 (connected backend)' })).toBeTruthy();
+      expect(screen.getByRole('article', { name: 'Studio Mac' })).toBeTruthy();
+    });
+
+    it('keeps the saved order and plain names when the window uses the local machine', () => {
+      mocks.connections = [local, remote, intent1];
+      render(DevicesSettings);
+
+      expect(rowNames()).toEqual([
+        'device-local-name',
+        'device-remote-1-name',
+        'device-intent1-name',
+      ]);
+      expect(screen.getByRole('article', { name: 'intent1' })).toBeTruthy();
+    });
+
+    it("shows a connected machine's platform and its providers as named icons", () => {
+      mocks.connections = [local, intent1];
+      render(DevicesSettings);
+
+      const row = within(screen.getByRole('article', { name: 'intent1' }));
+      expect(row.getByRole('img', { name: 'Linux' })).toBeTruthy();
+      const providers = row.getByRole('list', { name: m.settings_devices_providers_ariaLabel() });
+      expect(
+        within(providers)
+          .getAllByRole('img')
+          .map((icon) => icon.getAttribute('aria-label')),
+      ).toEqual(['Claude Code', 'Codex']);
+      expect(within(providers).queryByText('Claude Code')).toBeNull();
+    });
+
+    it('keeps arrow-key focus inside the machine row when a provider icon is focused', async () => {
+      mocks.connections = [local, intent1, remote];
+      render(DevicesSettings);
+
+      const article = screen.getByRole('article', { name: 'intent1' });
+      const providers = within(article).getByRole('list', {
+        name: m.settings_devices_providers_ariaLabel(),
+      });
+      const item = within(providers).getAllByRole('listitem')[0]!;
+      const focusTarget =
+        item.querySelector<HTMLElement>('[tabindex="0"]') ?? (item as HTMLElement);
+      focusTarget.focus();
+      await fireEvent.keyDown(focusTarget, { key: 'ArrowDown' });
+      await fireEvent.keyDown(focusTarget, { key: 'End' });
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+      await waitFor(() => expect(article.contains(document.activeElement)).toBe(true));
+      expect(
+        within(providers)
+          .getAllByRole('listitem')
+          .filter((entry) => entry.getAttribute('tabindex') === '0'),
+      ).toHaveLength(0);
+    });
+
+    it('shows no platform or providers for an offline machine', () => {
+      mocks.connections = [local, { ...remote, status: 'disconnected' }];
+      render(DevicesSettings);
+
+      const row = within(screen.getByRole('article', { name: 'Studio Mac' }));
+      expect(row.queryByRole('img', { name: /macOS|Windows|Linux/ })).toBeNull();
+      expect(
+        row.queryByRole('list', { name: m.settings_devices_providers_ariaLabel() }),
+      ).toBeNull();
+    });
+
+    it("reads a machine made available to the backend from the backend's machine report", () => {
+      store.dispatch(setLabsRemoteAgentsEnabled(true));
+      store.dispatch(
+        remoteMachinesLoaded({
+          supported: true,
+          localFingerprint: null,
+          executorBackends: [],
+          machines: [
+            {
+              id: 'm-studio',
+              name: 'Mac Studio',
+              platform: { os: 'windows', arch: 'x86_64' },
+              hosts: ['10.0.0.2'],
+              port: 5181,
+              fingerprint: remote.fingerprint!,
+              state: 'connected',
+              runningAgents: 0,
+              capabilities: {
+                providers: [
+                  { id: 'claude-code', status: 'signed-in', models: [] },
+                  { id: 'grok', status: 'cli-missing', models: [] },
+                ],
+              },
+              addedAt: '2026-11-01T00:00:00Z',
+            },
+          ],
+        }),
+      );
+      mocks.connections = [local, intent1, remote];
+      mocks.currentConnectionId = 'intent1';
+      render(DevicesSettings);
+
+      const row = within(screen.getByRole('article', { name: 'Studio Mac' }));
+      expect(row.getByRole('img', { name: 'Windows' })).toBeTruthy();
+      expect(row.queryByText('0.11.120')).toBeNull();
+      const providers = row.getByRole('list', { name: m.settings_devices_providers_ariaLabel() });
+      expect(within(providers).getAllByRole('img')).toHaveLength(1);
+      expect(within(providers).getByRole('img', { name: 'claude-code' })).toBeTruthy();
+    });
+
+    it('shows the platform and providers but no version for a connected machine made available to the backend', () => {
+      store.dispatch(setLabsRemoteAgentsEnabled(true));
+      store.dispatch(
+        remoteMachinesLoaded({
+          supported: true,
+          localFingerprint: null,
+          executorBackends: [],
+          machines: [
+            {
+              id: 'm-studio',
+              name: 'Mac Studio',
+              platform: { os: 'macos', arch: 'aarch64' },
+              hosts: ['10.0.0.2'],
+              port: 5181,
+              fingerprint: remote.fingerprint!,
+              state: 'connected',
+              runningAgents: 0,
+              addedAt: '2026-11-01T00:00:00Z',
+            },
+          ],
+        }),
+      );
+      mocks.connections = [
+        local,
+        intent1,
+        {
+          ...remote,
+          status: 'connected',
+          intentdVersion: '0.11.120',
+          hostOs: 'macos',
+          providers: [{ id: 'codex', displayName: 'Codex' }],
+        },
+      ];
+      mocks.currentConnectionId = 'intent1';
+      render(DevicesSettings);
+
+      const row = within(screen.getByRole('article', { name: 'Studio Mac' }));
+      expect(row.queryByText('0.11.120')).toBeNull();
+      expect(row.getByRole('img', { name: 'macOS' })).toBeTruthy();
+      const providers = row.getByRole('list', { name: m.settings_devices_providers_ariaLabel() });
+      expect(within(providers).getByRole('img', { name: 'Codex' })).toBeTruthy();
+    });
   });
 });

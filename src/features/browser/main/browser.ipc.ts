@@ -1,3 +1,4 @@
+import { isDockLoopbackHostname } from '../../../shared/dock-shortcuts';
 /**
  * Browser IPC Handlers
  *
@@ -6,13 +7,14 @@
  * of known browser actions.
  */
 
-import { app, ipcMain } from 'electron';
+import { app, ipcMain, webContents } from 'electron';
 import { z } from 'zod';
 import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { BROWSER_PROTOCOLS } from '../../../shared/constants';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
 import { workspaceCommandPayload } from '../../../shared/ipc/workspace-command-payloads';
 import { Logger } from '../../../shared/logger';
+import { describeUrlForLog } from '../../../shared/utils/sanitize-credentials';
 import { executeActions, type ExecutionResult } from './browser-action-executor';
 import type { BrowserExecutionBackendContext } from './browser-exec-reverse';
 import { embeddedBrowserCdp } from './embedded-browser-cdp-service';
@@ -34,20 +36,27 @@ import {
 import {
   BACKEND_CLIENT_DISCONNECTED_EVENT,
   getBackendClientForId,
+  getBackendClientForConnection,
   getBackendIdForIpcSender,
   getConnectedDaemonProtocolVersion,
 } from '../../backend/main/backend.ipc';
 import { getFocusedWindowBackendId } from '../../../main/window';
+import { startRailMachineRenderer } from '../../../main/machine-rail-state';
 import { DirectRelay } from '../../backend/main/direct-relay';
 import { TunnelManager } from '../../backend/main/tunnel-manager';
 import {
   adoptWorkspaceForBackgroundHosting,
+  hasWorkspaceShellFor,
   sendToWorkspaceWindows,
 } from '../../system/main/system.ipc';
 import { LOCAL_CONNECTION_ID } from '../../../shared/types/connections';
 import type { BrowserTabListing } from '../../../shared/types/browser-clients';
 
 const logger = new Logger('BrowserIPC');
+/** Packaged-build breadcrumbs for agent background hosting (intent-hq/intent#7855). */
+const hostingLogger = new Logger('BrowserHosting');
+/** Last background-hosting state logged per workspace (log on change only). */
+const lastLoggedHostingState = new Map<string, string>();
 
 /** Confirm renderer reporting reached the same daemon that will route follow-up actions. */
 async function waitForDaemonTab(
@@ -199,6 +208,14 @@ function openBrowserTab(
     };
   }
   logger.info('Sent browser:open-tab', { url, position, workspaceId, tabId, allowDuplicate, pin });
+  hostingLogger.info('open-tab sent', {
+    tabId,
+    workspaceId,
+    windows: delivery.windowCount,
+    hidden: visible === false,
+    owned: ownerAgentId !== undefined,
+    url: describeUrlForLog(url),
+  });
   // i18n-ignore (agent-facing protocol message, not user-facing)
   return { success: true, message: `Opening browser tab with URL: ${url}`, tabId };
 }
@@ -207,6 +224,7 @@ function openBrowserTab(
 const RegisterTabSchema = z.object({
   tabId: z.string(),
   webContentsId: z.number(),
+  workspaceId: z.string().min(1).optional(),
 });
 
 const UnregisterTabSchema = z.object({
@@ -250,7 +268,7 @@ const ClearAgentTabsSchema = z.object({
 });
 
 const ExecSchema = z.object({
-  actions: z.array(z.record(z.unknown())),
+  actions: z.array(z.record(z.string(), z.unknown())),
   tabId: z.string().optional(),
   // i18n-ignore (agent-facing IPC validation message, not user-facing)
   workspaceId: z.string().refine((value) => value.trim().length > 0, 'Workspace ID is required'),
@@ -299,6 +317,38 @@ function getDaemonLoopbackContext(
  */
 const tunnelManagers = new Map<BrowserExecutionBackendContext['client'], TunnelManager>();
 let directRelay: DirectRelay | null = null;
+
+/** Read only: translate a current listener on this backend, never create a forward. */
+export function dockServiceAddress(url: string, backendId: string): string | undefined {
+  try {
+    const parsed = new URL(url);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return;
+    if (!isDockLoopbackHostname(parsed.hostname)) return parsed.href;
+    const client = getBackendClientForConnection(backendId);
+    if (!client) return;
+    const config = client.getConfig();
+    const remote = loopbackContextFromTransport(
+      backendId === LOCAL_CONNECTION_ID && config.transport === 'uds',
+      config,
+      backendId !== LOCAL_CONNECTION_ID,
+    ).daemonIsRemote;
+    const provider = tunnelManagers.get(client) ?? (!remote ? directRelay : null);
+    const forward = provider
+      ?.activeForwards()
+      .find(
+        (row) => row.localPort === Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80)),
+      );
+    if (forward) {
+      parsed.hostname = '127.0.0.1';
+      parsed.port = String(forward.remotePort);
+      return parsed.href;
+    }
+    if (remote || parsed.hostname === 'daemon.localhost') return;
+    return parsed.href;
+  } catch {
+    return;
+  }
+}
 
 function getBrowserTunnelProvider(
   backendContext: BrowserExecutionBackendContext,
@@ -439,7 +489,12 @@ export async function executeBrowserActions(
   deadline?: number,
 ): Promise<ExecutionResult> {
   const resolvedBackendContext = backendContext ?? getFocusedBrowserBackendContext();
-  ensureBrowserWorkspaceHost(actions, workspaceId, resolvedBackendContext.backendId);
+  await ensureBrowserWorkspaceHost(
+    actions,
+    workspaceId,
+    resolvedBackendContext.backendId,
+    deadline,
+  );
   return executeActions(
     { actions, tabId },
     (
@@ -478,6 +533,39 @@ export async function executeBrowserActions(
   );
 }
 
+/** Longest a browser op waits for a rail machine's renderer to start. */
+const RAIL_RENDERER_START_MS = 20_000;
+
+/**
+ * A machine in a window's machine rail that was never opened has no renderer
+ * to host its workspaces: start one, hidden, and wait until it reports its
+ * workspace shell. Half the request budget at most, so the actions keep the
+ * rest.
+ */
+async function startRailMachineShell(backendId: string, deadline?: number): Promise<void> {
+  const budget =
+    deadline === undefined
+      ? RAIL_RENDERER_START_MS
+      : Math.min(RAIL_RENDERER_START_MS, (deadline - Date.now()) / 2);
+  if (budget <= 0) return;
+  const startBy = Date.now() + budget;
+  if (!(await startRailMachineRenderer(backendId, startBy))) return;
+  if (hasWorkspaceShellFor(backendId)) return;
+  const events = app as NodeJS.EventEmitter;
+  await new Promise<void>((resolve) => {
+    const finish = (): void => {
+      clearTimeout(timer);
+      events.removeListener('window-workspace-state-changed', check);
+      resolve();
+    };
+    const check = (): void => {
+      if (hasWorkspaceShellFor(backendId)) finish();
+    };
+    const timer = setTimeout(finish, Math.max(0, startBy - Date.now()));
+    events.on('window-workspace-state-changed', check);
+  });
+}
+
 /**
  * Actions that never touch a tab — tunnels, and capture bookkeeping main
  * answers from its own session state and the capture directory — so they
@@ -501,15 +589,18 @@ const TAB_FREE_ACTIONS = new Set([
  * used to fail with "not open in any window"; now one window hosts it in
  * the background — no tab, no navigation, no focus — so its saved layout
  * hydrates and its tabs mount offscreen. The CDP service is told so its
- * first tab-list request waits for that cold hydration. When no window is
- * connected to the backend at all, nothing changes and the ops fail with
- * their existing not-open / workspace-not-visible errors.
+ * first tab-list request waits for that cold hydration. A machine in a
+ * window's machine rail that has no renderer yet (never opened) gets one,
+ * hidden, first. When no window is connected to the backend at all, nothing
+ * changes and the ops fail with their existing not-open /
+ * workspace-not-visible errors.
  */
-function ensureBrowserWorkspaceHost(
+async function ensureBrowserWorkspaceHost(
   actions: unknown[],
   workspaceId: string | undefined,
   backendId: string,
-): void {
+  deadline?: number,
+): Promise<void> {
   const payload = workspaceCommandPayload(workspaceId);
   if (!payload) return;
   // Malformed actions fail validation without touching a tab.
@@ -518,8 +609,27 @@ function ensureBrowserWorkspaceHost(
     return typeof name === 'string' && !TAB_FREE_ACTIONS.has(name);
   });
   if (!touchesTabs) return;
-  const { adopted } = adoptWorkspaceForBackgroundHosting(payload.workspaceId, backendId);
+  if (!hasWorkspaceShellFor(backendId)) await startRailMachineShell(backendId, deadline);
+  const { windowId, adopted } = adoptWorkspaceForBackgroundHosting(payload.workspaceId, backendId);
   if (adopted) embeddedBrowserCdp.noteWorkspaceAdopted(payload.workspaceId);
+  // Log the hosting state per workspace only when it changes: agents retry
+  // browser actions in loops, and an unchanged state adds nothing.
+  const hostingState =
+    windowId === undefined ? 'none' : adopted ? `adopted:${windowId}` : `hosted:${windowId}`;
+  if (lastLoggedHostingState.get(payload.workspaceId) !== hostingState) {
+    lastLoggedHostingState.set(payload.workspaceId, hostingState);
+    if (windowId === undefined) {
+      hostingLogger.info('no window can host workspace', {
+        workspaceId: payload.workspaceId,
+        backendId,
+      });
+    } else if (adopted) {
+      hostingLogger.info('workspace adopted for background hosting', {
+        workspaceId: payload.workspaceId,
+        windowId,
+      });
+    }
+  }
 }
 
 /**
@@ -578,8 +688,21 @@ export function registerBrowserHandlers(): void {
     IPC_CHANNELS.BROWSER.REGISTER_TAB,
     createSafeValidatedHandler(
       RegisterTabSchema,
-      async (_event, validated) => {
-        embeddedBrowserCdp.registerTab(validated.tabId, validated.webContentsId);
+      async (event, validated) => {
+        const guest = webContents.fromId(validated.webContentsId);
+        if (
+          !guest ||
+          guest.isDestroyed() ||
+          guest.hostWebContents !== event.sender ||
+          event.senderFrame !== event.sender.mainFrame
+        ) {
+          throw new Error('Browser registration requires its live host main frame');
+        }
+        embeddedBrowserCdp.registerTab(
+          validated.tabId,
+          validated.webContentsId,
+          validated.workspaceId,
+        );
         return { success: true };
       },
       IPC_CHANNELS.BROWSER.REGISTER_TAB,

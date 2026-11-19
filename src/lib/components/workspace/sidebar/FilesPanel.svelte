@@ -404,6 +404,14 @@
     return fileTreeRef?.getHasExpandedDirectories() ?? false;
   }
 
+  export function revealPath(path: string): Promise<HTMLElement | null> {
+    return fileTreeRef?.revealPath(path) ?? Promise.resolve(null);
+  }
+
+  export function cancelReveal() {
+    fileTreeRef?.cancelReveal();
+  }
+
   // Export startCreatingFile for parent components to trigger inline file creation
   export function startCreatingFile(dirPath?: string) {
     fileTreeRef?.startCreatingFile(dirPath);
@@ -415,7 +423,12 @@
   }
 </script>
 
-<div class={cn('flex h-full min-h-0 flex-col pb-3', className)}>
+<div
+  class={cn(
+    'flex h-full min-h-0 flex-col pb-3 [--file-tree-state-inset:var(--space-3)]',
+    className,
+  )}
+>
   {#if $fileExplorerWorkspacePath}
     <div class="min-h-0 flex-1 overflow-hidden">
       <FileTreeView
@@ -432,7 +445,9 @@
       />
     </div>
   {:else}
-    <div class="px-4 py-3 text-sm text-subtle">{m.workspace_filesPanel_noFolderLinked_label()}</div>
+    <p class="px-3 py-2 type-caption text-muted-foreground">
+      {m.workspace_filesPanel_noFolderLinked_label()}
+    </p>
   {/if}
 </div>
 

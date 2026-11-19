@@ -20,9 +20,12 @@ import {
   type ProviderProfile,
 } from '$shared/provider-profiles';
 import {
+  providerDefaultUpdateRequested,
+  providerDefaultUpdateSucceeded,
   providerProfileCheckRequested,
   providerProfileCreateRequested,
   providerProfileDeleteRequested,
+  providerProfileIdentityChanged,
   providerProfileMutationFailed,
   providerProfileMutationSucceeded,
   providerProfileReorderRequested,
@@ -50,18 +53,28 @@ import { providerCatalogLoaded } from '../../provider-catalog/provider-catalog-s
 import { hydrateProviderCatalog } from '../../provider-catalog/sagas/provider-catalog-saga';
 import { selectProviderCatalogProfiles } from '../../provider-catalog/provider-catalog-selectors';
 import { selectProfileSignInStatuses } from '../provider-profile-status-selectors';
+import { checkSingleProviderRequested } from '../../agent-availability/agent-availability-slice';
 
 const logger = createLogger('ProviderProfilesSaga');
 
 export interface ProviderProfilesSagaDeps {
-  /** `host.providerAuthStatus { providerId: providerRef }` verdict: true / false / unknown. */
-  authStatus(providerRef: string, force: boolean): Promise<boolean | undefined>;
+  /**
+   * `host.providerAuthStatus { providerId: providerRef }` verdict: true / false /
+   * unknown, plus the signed-in email when the provider reports `identity`.
+   */
+  authStatus(providerRef: string, force: boolean): Promise<ProfileAuthVerdict>;
 }
+
+export type ProfileAuthVerdict = { authenticated: boolean | undefined; email?: string };
 
 const defaultDeps: ProviderProfilesSagaDeps = {
   async authStatus(providerRef, force) {
     const verdicts = await getProviderAuthVerdicts({ providerId: providerRef, force });
-    return verdicts[providerRef]?.authenticated;
+    const verdict = verdicts[providerRef];
+    return {
+      authenticated: verdict?.authenticated,
+      ...(verdict?.email ? { email: verdict.email } : {}),
+    };
   },
 };
 
@@ -74,21 +87,27 @@ function toStatus(authenticated: boolean | undefined): ProviderProfileStatus {
 function* checkProfile(deps: ProviderProfilesSagaDeps, profile: ProviderProfile, force: boolean) {
   yield* put(providerProfileStatusChanged(profile.id, 'checking'));
   let status: ProviderProfileStatus = 'configured';
+  let email: string | undefined;
   try {
-    status = toStatus(yield* call([deps, deps.authStatus], profile.providerRef, force));
+    const verdict = yield* call([deps, deps.authStatus], profile.providerRef, force);
+    status = toStatus(verdict.authenticated);
+    if (verdict.authenticated === true) email = verdict.email;
   } catch (error) {
     logger.warn('Provider profile status check failed', { profileId: profile.id, error });
   }
   // A profile deleted while its probe was pending must not reappear.
-  if (yield* selectProviderProfile.effect(profile.id))
+  if (yield* selectProviderProfile.effect(profile.id)) {
     yield* put(providerProfileStatusChanged(profile.id, status));
+    // An unknown verdict keeps the last account; signed out clears it.
+    if (status !== 'configured') yield* put(providerProfileIdentityChanged(profile.id, email));
+  }
 }
 
 function* loadProfiles(deps: ProviderProfilesSagaDeps) {
   if ((yield* selectProfileCapableProviderIds.effect()).length === 0) return;
   try {
     const result = yield* call([appClient.providers, appClient.providers.listProfiles]);
-    yield* put(providerProfilesLoaded(result.profiles, result.revision));
+    yield* put(providerProfilesLoaded(result.profiles, result.revision, result.defaults));
     for (const profile of result.profiles) yield* fork(checkProfile, deps, profile, false);
   } catch (error) {
     logger.warn('providers.profiles.list failed', { error });
@@ -142,6 +161,7 @@ function takeEnv(envRef: number | undefined): EnvEntryWrite[] | undefined {
 }
 
 type MutationAction =
+  | ReturnType<typeof providerDefaultUpdateRequested>
   | ReturnType<typeof providerProfileCreateRequested>
   | ReturnType<typeof providerProfileUpdateRequested>
   | ReturnType<typeof providerProfileDeleteRequested>
@@ -170,9 +190,42 @@ function* runReorder(action: ReturnType<typeof providerProfileReorderRequested>)
   }
 }
 
+/**
+ * Save one Default configuration (`providers.profiles.updateDefault`). Its
+ * account status is the base provider's row, so an env change re-checks it.
+ */
+function* runDefaultUpdate(action: ReturnType<typeof providerDefaultUpdateRequested>) {
+  const { requestId, baseProviderId, name, envRef, remoteCompatible } = action.payload;
+  try {
+    const env = takeEnv(envRef);
+    const result = yield* call([appClient.providers, appClient.providers.updateDefault], {
+      baseProviderId,
+      ...(name !== undefined ? { name } : {}),
+      ...(env ? { env } : {}),
+      ...(remoteCompatible !== undefined ? { remoteCompatible } : {}),
+    });
+    yield* put(
+      providerDefaultUpdateSucceeded(requestId, {
+        revision: result.revision,
+        defaultConfig: result.defaultConfig,
+        activation: result.activation,
+      }),
+    );
+    if (result.activation.envChanged) yield* put(checkSingleProviderRequested(baseProviderId));
+  } catch (error) {
+    const failure = classifyProviderProfileError(error);
+    logger.warn('Provider default configuration update rejected', { kind: failure.kind });
+    yield* put(providerProfileMutationFailed(requestId, failure));
+  }
+}
+
 function* runMutation(deps: ProviderProfilesSagaDeps, action: MutationAction) {
   if (action.type === providerProfileReorderRequested.type) {
     yield* call(runReorder, action as ReturnType<typeof providerProfileReorderRequested>);
+    return;
+  }
+  if (action.type === providerDefaultUpdateRequested.type) {
+    yield* call(runDefaultUpdate, action as ReturnType<typeof providerDefaultUpdateRequested>);
     return;
   }
   const isDelete = (a: MutationAction): a is ReturnType<typeof providerProfileDeleteRequested> =>
@@ -186,7 +239,7 @@ function* runMutation(deps: ProviderProfilesSagaDeps, action: MutationAction) {
       ).payload.requestId;
   try {
     if (action.type === providerProfileCreateRequested.type) {
-      const { baseProviderId, name, envRef, backup } = (
+      const { baseProviderId, name, envRef, backup, remoteCompatible } = (
         action as ReturnType<typeof providerProfileCreateRequested>
       ).payload;
       const env = takeEnv(envRef);
@@ -195,6 +248,7 @@ function* runMutation(deps: ProviderProfilesSagaDeps, action: MutationAction) {
         name,
         ...(env ? { env } : {}),
         ...(backup !== undefined ? { backup } : {}),
+        ...(remoteCompatible !== undefined ? { remoteCompatible } : {}),
       });
       yield* put(
         providerProfileMutationSucceeded(requestId, {
@@ -204,7 +258,7 @@ function* runMutation(deps: ProviderProfilesSagaDeps, action: MutationAction) {
       );
       yield* fork(checkProfile, deps, result.profile, true);
     } else if (action.type === providerProfileUpdateRequested.type) {
-      const { profileId, name, envRef, backup } = (
+      const { profileId, name, envRef, backup, remoteCompatible } = (
         action as ReturnType<typeof providerProfileUpdateRequested>
       ).payload;
       const env = takeEnv(envRef);
@@ -213,6 +267,7 @@ function* runMutation(deps: ProviderProfilesSagaDeps, action: MutationAction) {
         ...(name !== undefined ? { name } : {}),
         ...(env ? { env } : {}),
         ...(backup !== undefined ? { backup } : {}),
+        ...(remoteCompatible !== undefined ? { remoteCompatible } : {}),
       });
       yield* put(
         providerProfileMutationSucceeded(requestId, {
@@ -251,6 +306,7 @@ function* mutationLoop(deps: ProviderProfilesSagaDeps) {
       providerProfileUpdateRequested,
       providerProfileDeleteRequested,
       providerProfileReorderRequested,
+      providerDefaultUpdateRequested,
     ],
     buffers.expanding(),
   );
@@ -277,7 +333,9 @@ function* ensureSummaryStatuses(
     yield* fork(function* () {
       let status: ProviderProfileStatus = 'configured';
       try {
-        status = toStatus(yield* call([deps, deps.authStatus], profile.providerRef, false));
+        status = toStatus(
+          (yield* call([deps, deps.authStatus], profile.providerRef, false)).authenticated,
+        );
       } catch (error) {
         logger.warn('Provider profile status check failed', { profileId: profile.id, error });
       } finally {

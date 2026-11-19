@@ -7,20 +7,25 @@ import {
 } from '../../workspace/utils/workspace-deletion';
 import { buffers, channel, type Channel } from 'redux-saga';
 import {
+  actionChannel,
   all,
   call,
   delay,
+  flush,
   fork,
   put,
   race,
   spawn,
   take,
   takeEvery,
+  takeLatest,
   takeLeading,
   type SagaGenerator,
 } from 'typed-redux-saga';
 
 import { invoke } from '$lib/electron-bridge';
+import { appClient } from '$lib/client';
+import { selectActiveBackendId } from '../../../utils/backend-storage-namespace';
 import { getProposalId } from '$lib/components/chat/proposals/proposal-id';
 import { withToastCountdown } from '$lib/components/patterns/notify';
 import { getActiveWorkNames, type ActiveWorkNames } from '$lib/utils/delete-warning-utils';
@@ -32,12 +37,18 @@ import { WorkspaceStatusEnum, type Workspace } from '$shared/types';
 import type { WorkspaceId } from '$shared/types/branded-ids';
 import { isBulkOperationProposal, isWorkspaceCreateProposal } from '$shared/types/proposal';
 import { navigateAwayIfViewing } from '$features/workspace/navigate-away-if-viewing';
-import { navigateToRoute } from '$lib/utils/navigation.client';
-import { removeRepo } from '../../known-repos/known-repos-slice';
-import { openWorkspaceTab, restoreWorkspaceTab } from '../../tab-state/tab-state-slice';
+import { showWorkspaceSaga } from '$lib/utils/show-workspace';
+import {
+  loadKnownRepos,
+  recentRepositoryRemovalFailed,
+  removeRecentRepository,
+  removeRepo,
+} from '../../known-repos/known-repos-slice';
+import { restoreWorkspaceTab } from '../../tab-state/tab-state-slice';
 import {
   proposalApplyStarted,
   proposalApplySucceeded,
+  proposalCreateOutcomeReported,
   proposalFailed,
 } from '../../proposal-lifecycle/proposal-lifecycle-slice';
 import { selectProposalLifecycleEntry } from '../../proposal-lifecycle/proposal-lifecycle-selectors';
@@ -51,6 +62,7 @@ import {
   updateWorkspaceEntity,
 } from '../../workspace/workspace-slice';
 import { selectWorkspaceById, selectWorkspaceItems } from '../../workspace/workspace-selectors';
+import { workspaceDeleted } from '../../workspace-lifecycle/workspace-lifecycle-slice';
 import { workspaceClient } from '../../workspace/utils/workspace.client';
 import {
   applyWorkspaceProposal,
@@ -60,13 +72,18 @@ import {
   closeArchiveWarning,
   closeBulkArchiveConfirm,
   closeBulkDeleteConfirm,
+  closeBulkRetireConfirm,
   closeDeleteWarning,
   closeRemoveRepoConfirm,
   confirmArchiveWorkspace,
   confirmBulkArchive,
   confirmBulkDelete,
+  confirmBulkRetire,
   confirmDeleteWorkspace,
   confirmRemoveRepo,
+  closeRetireConfirm,
+  confirmRetireWorkspace,
+  loadRetiredWorkspacesRequested,
   openArchiveWarning,
   openBulkArchiveConfirm,
   openBulkDeleteConfirm,
@@ -83,8 +100,10 @@ import {
   selectPendingBulkWorkspaceIds,
   selectPendingDeleteWorkspaceId,
   selectPendingRemoveRepoPath,
+  selectPendingRetireWorkspaceId,
 } from '../workspace-operations-selectors';
 import { buildCreateWorkspaceRequestFromProposal } from '../utils/workspace-create-proposal';
+import { outstandingWork, type WorkspaceRemovalKind } from '../outstanding-work';
 
 const logger = createLogger('WorkspaceOperationsSaga');
 export const WORKSPACE_OPERATION_UNDO_DURATION_MS = 15_000;
@@ -117,32 +136,28 @@ function workspacesForIds(workspaceIds: string[], workspaces: Workspace[]): Work
   });
 }
 
-// Single-workspace gating: guests alone (collaborators or open invites) open
-// the warning too, since archive/delete removes them from the workspace.
-function hasActiveWork({
-  agentNames,
-  hookNames,
-  openPrs,
-  localChanges,
-  guests,
-}: ActiveWorkNames): boolean {
-  return (
-    agentNames.length > 0 ||
-    hookNames.length > 0 ||
-    openPrs.length > 0 ||
-    Boolean(localChanges?.hasUnpushedCommits || localChanges?.hasUncommittedChanges) ||
-    guests.collaboratorCount + guests.openInviteCount > 0
-  );
+// Single-workspace gating shares the dialog's rule, so the warning never opens empty.
+function needsConfirmation(kind: WorkspaceRemovalKind, work: ActiveWorkNames): boolean {
+  return outstandingWork(kind, {
+    agentCount: work.agentNames.length,
+    hookCount: work.hookNames.length,
+    openPrCount: work.openPrs.length,
+    localChanges: work.localChanges,
+    guests: work.guests,
+  }).needsConfirmation;
 }
 
-// Single-workspace gating: the only path that fetches `workspace.localChanges`.
+// Single-workspace gating: the only path that fetches `workspace.localChanges` (delete only).
 function* getSingleWorkspaceActiveWork(
   workspaceId: string,
-  kind: 'archive' | 'delete',
+  kind: WorkspaceRemovalKind,
 ): SagaGenerator<ActiveWorkNames | null> {
   const context = yield* selectPrincipalActionContext.effect();
   if (!context) return null;
-  const result = yield* call(getActiveWorkNames, workspaceId, { includeLocalChanges: true });
+  // Archive keeps local changes on disk, so only delete checks for them.
+  const result = yield* call(getActiveWorkNames, workspaceId, {
+    includeLocalChanges: kind === 'delete',
+  });
   if ((yield* selectPrincipalActionContext.effect()) !== context) return null;
   if (!result) {
     const notify = yield* call(getToast);
@@ -291,7 +306,7 @@ function* requestDelete(action: ReturnType<typeof requestDeleteWorkspace>): Saga
   if (!operation) return;
   const activeWork = yield* getSingleWorkspaceActiveWork(workspaceId, 'delete');
   if (!activeWork || !operation.current()) return;
-  if (hasActiveWork(activeWork)) {
+  if (needsConfirmation('delete', activeWork)) {
     yield* put(openDeleteWarning({ workspaceId, ...activeWork }));
     return;
   }
@@ -334,10 +349,9 @@ function* watchArchiveUndo(workspaceId: WorkspaceId, undo: Channel<true>): SagaG
         archived: false,
       });
       // The daemon `workspace:updated` event restores the tab in the background;
-      // an explicit undo also focuses the restored workspace.
-      yield* put(openWorkspaceTab(workspaceId));
+      // an explicit undo also shows and focuses the restored workspace.
       try {
-        yield* call(navigateToRoute, `/workspace/${workspaceId}`);
+        yield* call(showWorkspaceSaga, workspaceId);
       } catch (error) {
         logger.warn('Failed to navigate to the unarchived workspace', { workspaceId, error });
       }
@@ -353,8 +367,9 @@ function* archive(action: ReturnType<typeof requestArchiveWorkspace>): SagaGener
   if (!workspace) return;
   const activeWork = yield* getSingleWorkspaceActiveWork(workspaceId, 'archive');
   if (!activeWork) return;
-  if (hasActiveWork(activeWork)) {
-    yield* put(openArchiveWarning({ workspaceId, ...activeWork }));
+  if (needsConfirmation('archive', activeWork)) {
+    const { agentNames, hookNames, openPrs, guests } = activeWork;
+    yield* put(openArchiveWarning({ workspaceId, agentNames, hookNames, openPrs, guests }));
     return;
   }
   yield* call(archiveWorkspaceById, workspaceId);
@@ -409,9 +424,13 @@ function* unarchive(action: ReturnType<typeof requestUnarchiveWorkspace>): SagaG
       notify.error(m.workspace_ops_unarchiveFailed_error());
       return;
     }
+    // A retired workspace revives through the same call (PROTOCOL §5.1), so
+    // drop `retiredAt` too; the daemon delta carries the new branch.
     yield* applyWorkspaceChanges(workspaceId, {
       status: WorkspaceStatusEnum.Active,
       archived: false,
+      archivedAt: undefined,
+      retiredAt: undefined,
     });
     notify.success(
       m.workspace_ops_unarchived_toast({
@@ -421,6 +440,116 @@ function* unarchive(action: ReturnType<typeof requestUnarchiveWorkspace>): SagaG
   } catch (error) {
     logger.error('workspace.unarchive failed', { workspaceId, error });
     notify.error(m.workspace_ops_unarchiveFailed_error());
+  }
+}
+
+function* confirmRetire(): SagaGenerator<void> {
+  const workspaceId = yield* selectPendingRetireWorkspaceId.effect();
+  yield* put(closeRetireConfirm());
+  if (!workspaceId) return;
+  const notify = yield* call(getToast);
+  const workspace = yield* selectWorkspaceById.effect(workspaceId);
+  try {
+    const result = yield* call(
+      [workspaceClient, workspaceClient.retire],
+      workspaceId as WorkspaceId,
+    );
+    if (!result.ok) {
+      notify.error(
+        result.errorCode === 'retire-unsupported'
+          ? m.workspace_ops_purgeUnsupported_error()
+          : m.workspace_ops_purgeFailed_error(),
+      );
+      return;
+    }
+    yield* applyWorkspaceChanges(workspaceId, {
+      status: WorkspaceStatusEnum.Retired,
+      archived: true,
+      ...(result.data?.archivedAt ? { archivedAt: result.data.archivedAt } : {}),
+      ...(result.data?.retiredAt ? { retiredAt: result.data.retiredAt } : {}),
+    });
+    notify.success(
+      m.workspace_ops_purged_toast({
+        title: workspace?.title || m.workspace_ops_space_fallback(),
+      }),
+    );
+  } catch (error) {
+    logger.error('workspace.retire failed', { workspaceId, error });
+    notify.error(m.workspace_ops_purgeFailed_error());
+  }
+}
+
+type RetiredReadJournalAction = ReturnType<
+  | typeof setWorkspaceEntity
+  | typeof updateWorkspaceEntity
+  | typeof bulkUpdateWorkspaceEntities
+  | typeof removeWorkspaceEntity
+  | typeof markWorkspacePendingDeletion
+  | typeof workspaceDeleted
+>;
+
+function* loadRetiredWorkspaces(
+  action: ReturnType<typeof loadRetiredWorkspacesRequested>,
+): SagaGenerator<void> {
+  const [options] = action.payload;
+  // Same staleness guard as the ordinary list refresh: a response that lands
+  // after the backend, principal or store changed must not leak across them.
+  const dispatch = store.dispatch;
+  const backendId = yield* selectActiveBackendId();
+  const context = yield* selectPrincipalActionContext.effect();
+  function* stale(): SagaGenerator<boolean> {
+    return (
+      store.dispatch !== dispatch ||
+      backendId !== (yield* selectActiveBackendId()) ||
+      context !== (yield* selectPrincipalActionContext.effect())
+    );
+  }
+  // Journal entity changes made while the read is in flight (same ordering as
+  // the ordinary list refresh): a restore, update or delete that lands first
+  // wins over the snapshot, so a restored row never flips back to retired and
+  // a deleted row is never resurrected.
+  const changes = yield* actionChannel(
+    [
+      setWorkspaceEntity,
+      updateWorkspaceEntity,
+      bulkUpdateWorkspaceEntities,
+      removeWorkspaceEntity,
+      markWorkspacePendingDeletion,
+      workspaceDeleted,
+    ],
+    buffers.expanding<RetiredReadJournalAction>(),
+  );
+  try {
+    const result = yield* call([appClient.workspaces, appClient.workspaces.list], {
+      includeArchived: true,
+      includeRetired: true,
+    });
+    if (yield* stale()) return;
+    const rows = new Map(result.map((row) => [row.id as string, row]));
+    const record = (journaled: RetiredReadJournalAction) => {
+      if (journaled.type === bulkUpdateWorkspaceEntities.type) {
+        for (const nested of journaled.payload[0] as ReturnType<typeof updateWorkspaceEntity>[])
+          record(nested);
+      } else if (journaled.type === setWorkspaceEntity.type) {
+        const row = journaled.payload[0] as Workspace;
+        rows.set(row.id, row);
+      } else if (journaled.type === updateWorkspaceEntity.type) {
+        const [id, patch] = journaled.payload as [string, Partial<Workspace>];
+        const row = rows.get(id);
+        if (row) rows.set(id, { ...row, ...patch });
+      } else rows.delete(journaled.payload[0] as string);
+    };
+    for (const journaled of yield* flush(changes)) record(journaled);
+    for (const row of rows.values()) {
+      if (row.status === WorkspaceStatusEnum.Retired) yield* put(setWorkspaceEntity(row));
+    }
+  } catch (error) {
+    logger.warn('workspace.list { includeRetired } failed', { error });
+    if (options?.quiet || (yield* stale())) return;
+    const notify = yield* call(getToast);
+    if (!(yield* stale())) notify.error(m.home_archived_loadFailed_error());
+  } finally {
+    changes.close();
   }
 }
 
@@ -679,10 +808,111 @@ function* bulkDelete(): SagaGenerator<void> {
   }
 }
 
+/**
+ * Retire (purge the folder of) each archived workspace that still has one, one at a time.
+ * Like `bulkDelete`, the batch belongs to the store, backend and admission that confirmed
+ * it: when any of them changes, it stops and stays silent.
+ */
+function* bulkRetire(): SagaGenerator<void> {
+  if (yield* selectBulkOperationInFlight.effect()) return;
+  const workspaceIds = yield* selectPendingBulkWorkspaceIds.effect();
+  const workspaces = yield* selectWorkspaceItems.effect();
+  const targets = workspacesForIds(workspaceIds, workspaces).filter(
+    (workspace) => workspace.status === WorkspaceStatusEnum.Archived,
+  );
+  const dispatch = store.dispatch;
+  const backend = store.state.connections.windowBackendId;
+  const admission = selectPrincipalActionContext.select(store.state);
+  const reservedIds = targets.map(({ id }) => id);
+  const ownsBulk = () => {
+    try {
+      return (
+        store.dispatch === dispatch &&
+        store.state.connections.windowBackendId === backend &&
+        store.state.workspaceOperations.bulkReservedWorkspaceIds === reservedIds
+      );
+    } catch {
+      return false;
+    }
+  };
+  const current = () =>
+    ownsBulk() &&
+    admission !== null &&
+    selectPrincipalActionContext.select(store.state) === admission;
+  yield* put(bulkOperationStarted({ kind: 'retire', workspaceIds: reservedIds }));
+  yield* put(closeBulkRetireConfirm());
+  try {
+    const notify = yield* call(getToast);
+    if (!current()) return;
+    if (targets.length === 0) {
+      notify.info(m.workspace_ops_noFoldersToPurge_message());
+      return;
+    }
+    let retiredCount = 0;
+    let failCount = 0;
+    for (const workspace of targets) {
+      if (!current()) return;
+      try {
+        const result = yield* call([workspaceClient, workspaceClient.retire], workspace.id);
+        if (!current()) return;
+        if (!result.ok) {
+          failCount++;
+          continue;
+        }
+        retiredCount++;
+        yield* applyWorkspaceChanges(workspace.id, {
+          status: WorkspaceStatusEnum.Retired,
+          archived: true,
+          ...(result.data?.archivedAt ? { archivedAt: result.data.archivedAt } : {}),
+          ...(result.data?.retiredAt ? { retiredAt: result.data.retiredAt } : {}),
+        });
+      } catch (error) {
+        if (!current()) return;
+        logger.error('workspace.retire failed', { workspaceId: workspace.id, error });
+        failCount++;
+      }
+    }
+    if (retiredCount > 0) {
+      notify.success(
+        retiredCount === 1
+          ? m.workspace_ops_purgedCount_one({ count: retiredCount })
+          : m.workspace_ops_purgedCount_many({ count: retiredCount }),
+      );
+    }
+    if (failCount > 0) {
+      notify.error(
+        failCount === 1
+          ? m.workspace_ops_purgeFailedCount_one({ count: failCount })
+          : m.workspace_ops_purgeFailedCount_many({ count: failCount }),
+      );
+    }
+  } finally {
+    // An obsolete admission may settle its own lock, never a replacement store's.
+    if (ownsBulk()) dispatch(bulkOperationFinished());
+  }
+}
+
 function* removeRepoFromRegistry(): SagaGenerator<void> {
   const repoPath = yield* selectPendingRemoveRepoPath.effect();
   yield* put(closeRemoveRepoConfirm());
   if (!repoPath) return;
+  if (yield* call(removeRecentRepositoryOnDaemon, repoPath)) yield* put(removeRepo(repoPath));
+}
+
+function* removeRecentRepositoryNow({
+  payload: [repoPath, hiddenKey],
+}: ReturnType<typeof removeRecentRepository>): SagaGenerator<void> {
+  // The reducer already dropped the row; a refusal restores it from the daemon.
+  if (yield* call(removeRecentRepositoryOnDaemon, repoPath)) return;
+  yield* put(
+    hiddenKey
+      ? recentRepositoryRemovalFailed(repoPath, hiddenKey)
+      : recentRepositoryRemovalFailed(repoPath),
+  );
+  yield* put(loadKnownRepos());
+}
+
+function* removeRecentRepositoryOnDaemon(repoPath: string): SagaGenerator<boolean> {
   try {
     const result = yield* call(
       invoke<RemoveRepoResponse>,
@@ -692,10 +922,11 @@ function* removeRepoFromRegistry(): SagaGenerator<void> {
       },
     );
     if (!result?.success) throw new Error(result?.error || m.workspace_ops_removeFailed_error());
-    yield* put(removeRepo(repoPath));
+    return true;
   } catch (error) {
     logger.error('Failed to remove repository from registry', error);
     (yield* call(getToast)).error(m.workspace_ops_removeRepoFailed_error());
+    return false;
   }
 }
 
@@ -713,9 +944,9 @@ function* failProposal(proposalId: string, error: string, errorCode?: string): S
 }
 
 function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGenerator<void> {
-  const { proposal, editedFields } = payload;
+  const { proposal, editedFields, origin } = payload;
   if (!isWorkspaceCreateProposal(proposal)) return;
-  const proposalId = getProposalId(proposal);
+  const proposalId = payload.lifecycleId ?? getProposalId(proposal);
   const lifecycle = yield* selectProposalLifecycleEntry.effect(proposalId);
   if (lifecycle?.status === 'applying' || lifecycle?.status === 'applied') return;
   yield* put(proposalApplyStarted({ proposalId, startedAt: Date.now() }));
@@ -727,8 +958,15 @@ function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGener
       resolveAgentName: (specialistId) =>
         (specialistId ? specialists.find((s) => s.id === specialistId)?.name : undefined) ??
         m.workspace_fileChanges_agent_label(),
+      origin,
     });
     const result = yield* call([workspaceClient, workspaceClient.create], request);
+    if (!result.ok && result.errorCode === 'launch-failed') {
+      // The workspace committed and the daemon resolved the card applied; only
+      // its first agent failed to start (PROTOCOL nodes.md "Placement subset").
+      yield* applyLaunchFailedProposal(proposalId, result.launchFailure, result.error);
+      return;
+    }
     if (!result.ok) {
       yield* failProposal(proposalId, result.error, result.errorCode);
       return;
@@ -741,16 +979,58 @@ function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGener
     // Show the new workspace in the tab strip without focusing it: the user
     // stays in the conversation that proposed it.
     yield* put(restoreWorkspaceTab(result.data.workspace.id));
+    const { proposalOrigin } = result.data;
+    const applyResult = {
+      workspaceId: result.data.workspace.id,
+      ...(proposalOrigin ? { proposalOrigin } : {}),
+    };
+    // The workspace exists; the card follows the daemon's reported outcome
+    // (PROTOCOL §5.1). No report (an older daemon) keeps the applied state and
+    // the chat fallback resolves the card.
     yield* put(
-      proposalApplySucceeded({
-        proposalId,
-        completedAt: Date.now(),
-        result: { workspaceId: result.data.workspace.id },
-      }),
+      proposalOrigin
+        ? proposalCreateOutcomeReported({
+            proposalId,
+            completedAt: Date.now(),
+            outcome: proposalOrigin.outcome,
+            result: applyResult,
+          })
+        : proposalApplySucceeded({ proposalId, completedAt: Date.now(), result: applyResult }),
     );
   } catch (error) {
     yield* failProposal(proposalId, error instanceof Error ? error.message : String(error));
   }
+}
+
+async function readKeptWorkspace(workspaceId: string): Promise<Workspace | null> {
+  try {
+    return (await appClient.workspaces.get(workspaceId)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function* applyLaunchFailedProposal(
+  proposalId: string,
+  launch: { workspaceId: string; cause?: string } | undefined,
+  error: string,
+): SagaGenerator<void> {
+  const workspaceId = launch?.workspaceId as WorkspaceId | undefined;
+  const workspace = workspaceId ? yield* call(readKeptWorkspace, workspaceId) : null;
+  if (workspace && workspaceId) {
+    yield* put(setWorkspaceEntity(workspace));
+    yield* put(restoreWorkspaceTab(workspaceId));
+  }
+  yield* put(
+    proposalApplySucceeded({
+      proposalId,
+      completedAt: Date.now(),
+      result: {
+        ...(workspaceId ? { workspaceId } : {}),
+        launchError: m.chat_proposalCard_launchFailed_label({ cause: launch?.cause || error }),
+      },
+    }),
+  );
 }
 
 function* applyBulkProposal(payload: WorkspaceProposalApplyPayload): SagaGenerator<void> {
@@ -866,9 +1146,13 @@ export function* workspaceOperationsSaga(): SagaGenerator<void> {
     takeEvery(openBulkArchiveConfirm, computeBulkArchiveActiveWork),
     takeEvery(openBulkDeleteConfirm, computeBulkDeleteActiveWork),
     takeEvery(requestUnarchiveWorkspace, unarchive),
+    takeLeading(confirmRetireWorkspace, confirmRetire),
+    takeLatest(loadRetiredWorkspacesRequested, loadRetiredWorkspaces),
     takeLeading(confirmBulkArchive, bulkArchive),
     takeLeading(confirmBulkDelete, bulkDelete),
+    takeLeading(confirmBulkRetire, bulkRetire),
     takeEvery(confirmRemoveRepo, removeRepoFromRegistry),
+    takeEvery(removeRecentRepository, removeRecentRepositoryNow),
     takeEvery(applyWorkspaceProposal, applyProposal),
   ]);
 }

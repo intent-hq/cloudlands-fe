@@ -9,6 +9,11 @@
    * Renders an agent chat panel with header actions for copy, delete, task note, and font style.
    */
 
+  import DesktopConsentToast from '$features/desktop/renderer/DesktopConsentToast.svelte';
+  import DesktopOsChecklist from '$features/desktop/renderer/DesktopOsChecklist.svelte';
+  import { Card } from '$lib/components/ui/card';
+  import { selectDesktopEntry } from '$store/renderer/slices/desktop-control/desktop-control-selectors';
+  import { desktopReadRequested } from '$store/renderer/slices/desktop-control/desktop-control-slice';
   import { onDestroy, untrack } from 'svelte';
   import { writable } from 'svelte/store';
   import type { TabTypeComponentProps } from './registry';
@@ -42,9 +47,7 @@
   import {
     faBoxArchive,
     faBell,
-    faBellSlash,
     faCheck,
-    faCircleInfo,
     faCopy,
     faRightLeft,
     faTrash,
@@ -75,10 +78,15 @@
 
   let { tab, workspaceId, isActive, isPanelFocused }: TabTypeComponentProps = $props();
 
+  $effect(() => {
+    if (tab.agentId) appStore.dispatch(desktopReadRequested(workspaceId, tab.agentId));
+  });
+
   const headerContext = getPanelHeaderContext();
 
   const workspaceIdStore = writable('');
   const agentIdStore = writable('');
+  const desktop = selectDesktopEntry(workspaceIdStore, agentIdStore);
   const mutationConsumerId = crypto.randomUUID();
   const mutation$ = selectAgentMutationUi(workspaceIdStore, mutationConsumerId);
   $effect(() => {
@@ -298,11 +306,17 @@
     if (delegatedByName)
       subtitleParts.push(m.layout_panelTabBar_delegatedBy_label({ name: delegatedByName }));
     const subtitle = subtitleParts.length > 0 ? subtitleParts.join(' · ') : undefined;
+    const hasLifecycleActions =
+      canReplaceAgent ||
+      ($retirementSupported$ && $agent$ && !$agent$.retiredAt) ||
+      !$hidesAgentLifecycleActions$;
+    const hasMetadata = !!(agentSpecialistName || harnessVersion);
     untrack(() => {
       headerContext.registerActions({
         display: agentDisplayActions,
-        actions: agentActions,
-        additional: agentAdditionalActions,
+        conversation: agentConversationActions,
+        lifecycle: hasLifecycleActions ? agentLifecycleActions : undefined,
+        footer: hasMetadata ? agentMetadata : undefined,
       });
       headerContext.registerState({ subtitle });
     });
@@ -310,10 +324,20 @@
 </script>
 
 {#snippet agentDisplayActions()}
-  <AgentViewSettingsDropdown embedded />
+  <AgentViewSettingsDropdown embedded {workspaceId} agentId={tab.agentId} />
+  {#if $agent$}
+    <Menu.CheckboxItem
+      indicator="switch"
+      icon={faBell}
+      checked={!isNotificationsMuted}
+      onCheckedChange={handleToggleNotificationsMuted}
+    >
+      {m.settings_section_notifications()}
+    </Menu.CheckboxItem>
+  {/if}
 {/snippet}
 
-{#snippet agentActions()}
+{#snippet agentConversationActions(menuOpen: boolean)}
   <Menu.CommandItem
     icon={agentCopyFeedback ? faCheck : faCopy}
     iconWeight="regular"
@@ -321,6 +345,39 @@
     onclick={handleCopyAgentConversation}
     disabled={agentMessages.length === 0}
   />
+  <TaskProgressControl
+    tasks={taskProgressItems}
+    {workspaceId}
+    isActive={isActive && menuOpen}
+    embedded
+  />
+  <ChatMessageNavigator
+    embedded
+    messages={chatNavigationState.userMessages}
+    isAtBottom={chatNavigationState.isAtBottom}
+    isLoadingIndex={chatNavigationState.isLoadingUserMessageIndex}
+    onSelectMessage={(messageId) => chatPanelRef?.navigateToUserMessage(messageId) ?? false}
+    onScrollToBottom={() => chatPanelRef?.scrollToBottom()}
+    onOpen={() => chatPanelRef?.refreshUserMessageIndex()}
+  />
+
+  {#if agentTaskNoteId}
+    <Menu.CommandItem
+      icon={faNote}
+      iconWeight="regular"
+      label={m.layout_agentTab_goToTaskNote_tooltip()}
+      onclick={(event) => handleGoToTaskNote(event)}
+    />
+  {/if}
+  {#if tab.agentId}
+    <BrowserTabsMenu {workspaceId} agentId={tab.agentId} embedded />
+  {/if}
+  {#each $presencePeople$ as person (person.principalId)}
+    <Menu.CommandItem icon={faUserTie} label={presencePersonLabel(person)} disabled />
+  {/each}
+{/snippet}
+
+{#snippet agentLifecycleActions()}
   {#if canReplaceAgent}
     <Menu.CommandItem
       icon={faRightLeft}
@@ -349,66 +406,23 @@
   {/if}
 {/snippet}
 
-{#snippet agentAdditionalActions(menuOpen: boolean)}
-  {#each $presencePeople$ as person (person.principalId)}
-    <Menu.CommandItem icon={faUserTie} label={presencePersonLabel(person)} disabled />
-  {/each}
-  <TaskProgressControl
-    tasks={taskProgressItems}
-    {workspaceId}
-    isActive={isActive && menuOpen}
-    embedded
-  />
-  {#if tab.agentId}
-    <BrowserTabsMenu {workspaceId} agentId={tab.agentId} embedded />
-  {/if}
-  <ChatMessageNavigator
-    embedded
-    messages={chatNavigationState.userMessages}
-    isAtBottom={chatNavigationState.isAtBottom}
-    isLoadingIndex={chatNavigationState.isLoadingUserMessageIndex}
-    onSelectMessage={(messageId) => chatPanelRef?.navigateToUserMessage(messageId) ?? false}
-    onScrollToBottom={() => chatPanelRef?.scrollToBottom()}
-    onOpen={() => chatPanelRef?.refreshUserMessageIndex()}
-  />
-
-  {#if agentTaskNoteId}
-    <Menu.CommandItem
-      icon={faNote}
-      iconWeight="regular"
-      label={m.layout_agentTab_goToTaskNote_tooltip()}
-      onclick={(event) => handleGoToTaskNote(event)}
-    />
-  {/if}
-  {#if $agent$}
-    <Menu.CommandItem
-      icon={isNotificationsMuted ? faBell : faBellSlash}
-      iconWeight="regular"
-      label={isNotificationsMuted
-        ? m.chat_agentCard_menu_unmuteNotifications_label()
-        : m.chat_agentCard_menu_muteNotifications_label()}
-      onclick={handleToggleNotificationsMuted}
-    />
-  {/if}
-  {#if agentSpecialistName || harnessVersion}
-    <Menu.Separator />
-    {#if agentSpecialistName}
-      <Menu.CommandItem
-        icon={faUserTie}
-        iconWeight="regular"
-        label={m.chat_agentCard_menu_specialist_label({ name: agentSpecialistName })}
-        disabled
-      />
-    {/if}
+{#snippet agentMetadata()}
+  <Menu.Footer>
     {#if harnessVersion}
       <Menu.CommandItem
-        icon={faCircleInfo}
-        iconWeight="regular"
-        label={m.chat_agentCard_menu_harnessVersion_label({ version: harnessVersion })}
+        class="min-h-0 px-0 py-0"
+        label={[
+          agentSpecialistName,
+          m.chat_agentCard_menu_harnessVersion_label({ version: harnessVersion }),
+        ]
+          .filter(Boolean)
+          .join(' · ')}
         onclick={() => (harnessModalOpen = true)}
       />
+    {:else if agentSpecialistName}
+      <span class="block min-w-0 truncate">{agentSpecialistName}</span>
     {/if}
-  {/if}
+  </Menu.Footer>
 {/snippet}
 
 {#if harnessVersion}
@@ -416,6 +430,7 @@
     bind:open={harnessModalOpen}
     version={harnessVersion}
     features={harnessFeatures}
+    agentId={tab.agentId ?? undefined}
   />
 {/if}
 
@@ -440,19 +455,39 @@
 {#if tab.agentId}
   {#if $workspace}
     {#key tab.agentId}
-      <div class="flex h-full min-h-0 w-full flex-1">
-        <ChatPanel
-          bind:this={chatPanelRef}
-          workspace={$workspace}
-          agentId={tab.agentId}
-          tabId={tab.id}
-          {agentModel}
-          {isActive}
-          {isPanelFocused}
-          {isInitialWorkspaceAgent}
-          onNavigationStateChange={(state) => (chatNavigationState = state)}
-          onTaskProgressChange={(tasks) => (taskProgressItems = tasks)}
-        />
+      <div class="flex h-full min-h-0 w-full flex-1 flex-col">
+        <!-- Capped notices leave the chat, and its prompt box, the remaining height. -->
+        {#if $desktop?.error && !$desktop.pending}
+          <Card class="m-3 max-h-[40%] shrink-0 gap-2 p-3">
+            {#if $desktop.osChecklist}
+              <DesktopOsChecklist checklist={$desktop.osChecklist} />
+            {/if}
+            <p role="status" class="min-h-0 overflow-y-auto text-sm">{$desktop.error}</p>
+          </Card>
+        {/if}
+        {#if $desktop?.pending}
+          <Card class="m-3 max-h-[40%] shrink-0 p-3">
+            <DesktopConsentToast
+              {workspaceId}
+              agentId={tab.agentId}
+              requestId={$desktop.pending.requestId}
+            />
+          </Card>
+        {/if}
+        <div class="min-h-0 flex-1">
+          <ChatPanel
+            bind:this={chatPanelRef}
+            workspace={$workspace}
+            agentId={tab.agentId}
+            tabId={tab.id}
+            {agentModel}
+            {isActive}
+            {isPanelFocused}
+            {isInitialWorkspaceAgent}
+            onNavigationStateChange={(state) => (chatNavigationState = state)}
+            onTaskProgressChange={(tasks) => (taskProgressItems = tasks)}
+          />
+        </div>
       </div>
     {/key}
   {:else}

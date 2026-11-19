@@ -8,13 +8,18 @@
   import Fa from 'svelte-fa';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import BranchSelector, { type BranchListInfo, type BranchStatus } from './BranchSelector.svelte';
-  import RepoSelector from './RepoSelector.svelte';
+  import RepoSelector, {
+    type RepoSelectorGitChoice,
+    type RepoSelectorSessions,
+  } from './RepoSelector.svelte';
   import GitLabBranchPicker from './GitLabBranchPicker.svelte';
   import type { GitLabProjectPickerProps, GitLabBranchPickerProps } from './gitlab-picker-types';
   import { m } from '$shared/paraglide/messages.js';
+  import { workspacePickerStyles } from './workspace-picker-styles';
 
   type RepoSelectorHandle = {
     focusInput: () => void;
+    openOnLocalTab: (tab?: 'local' | 'new') => void;
   };
 
   export interface RemoteSetup {
@@ -42,6 +47,7 @@
     isValidPath?: boolean;
     scope?: string;
     remoteSetup?: RemoteSetup;
+    plainFolder?: 'existing' | 'new';
   }
 
   export interface BranchChangeDetail {
@@ -72,7 +78,7 @@
     /** Callback when the branch list has been fetched successfully */
     onBranchesLoaded?: (info: BranchListInfo) => void;
     /** Visual presentation for embedding in quiet metadata rows */
-    presentation?: 'default' | 'metadata';
+    presentation?: 'default' | 'metadata' | 'form';
     /** Which picker field to render */
     field?: 'both' | 'repo' | 'branch';
     /** Shows a quiet branch metadata loading affordance */
@@ -81,6 +87,14 @@
     detectedGitHubOwner?: string | null;
     /** Detected GitHub repo for the selected local repo (shown as dimmed suffix) */
     detectedGitHubRepo?: string | null;
+    /** "Initialize as git repository" is off (Labs); forwarded to the repo selector. */
+    plainFolderMode?: boolean;
+    /** The selection is a plain folder (Labs): no branch is shown. */
+    plainFolder?: 'existing' | 'new' | null;
+    /** The git choice (Labs), forwarded to the repo selector's folder tabs. */
+    gitChoice?: RepoSelectorGitChoice;
+    /** The Sessions tab of the form's codebase picker (see RepoSelector). */
+    sessions?: RepoSelectorSessions;
   }
 
   let {
@@ -107,9 +121,14 @@
     isLoading = false,
     detectedGitHubOwner = null,
     detectedGitHubRepo = null,
+    plainFolderMode = false,
+    plainFolder = null,
+    gitChoice,
+    sessions,
   }: Props = $props();
 
   const isMetadataPresentation = $derived(presentation === 'metadata');
+  const isFormPresentation = $derived(presentation === 'form');
 
   // Whole-sentence messages split around the widget slots ('\u0000') so
   // translators control word order; chunks render in the existing spans
@@ -137,6 +156,9 @@
       }),
     ),
   );
+  const workInFolderParts = $derived(
+    sentenceParts(m.workspace_repoAndBranchPicker_workInFolder_label({ repo: SLOT })),
+  );
   const workOnRemoteParts = $derived(
     sentenceParts(
       (skipIsolation
@@ -153,20 +175,19 @@
       ? 'block w-full min-w-0 text-sm text-foreground'
       : 'flex items-center flex-wrap gap-x-0.5 gap-y-1 [&>div]:min-w-0 [&>div]:max-w-full',
   );
-  const metadataTriggerSurfaceClass =
-    'rounded-md bg-muted/40! shadow-none! outline-none! hover:bg-muted/60! active:bg-muted/70! data-[state=open]:bg-muted/70! data-[state=open]:text-foreground focus-visible:bg-muted/70! focus-visible:text-foreground focus-visible:outline-none! focus-visible:outline-offset-0! focus-visible:ring-0! focus-visible:ring-offset-0! focus-visible:shadow-none! disabled:bg-muted/50! disabled:text-muted-foreground disabled:hover:bg-muted/50! forced-colors:border forced-colors:border-[ButtonText] forced-colors:bg-[ButtonFace] forced-colors:text-[ButtonText]'; // i18n-ignore (Tailwind class list)
+  const metadataTriggerSurfaceClass = workspacePickerStyles.metadataTriggerSurface;
   const repoTriggerClass = $derived(
     isMetadataPresentation
-      ? `group/metadata-trigger min-w-0 px-2! py-1! text-sm leading-5 font-normal text-foreground ${metadataTriggerSurfaceClass}`
+      ? `${workspacePickerStyles.metadataTrigger} ${metadataTriggerSurfaceClass}`
       : 'px-1 font-medium text-sm bg-transparent h-auto min-h-(--control-height-compact) py-0.5 rounded-(--radius-medium)', // i18n-ignore (Tailwind class list)
   );
   const branchTriggerClass = $derived(
     isMetadataPresentation
-      ? `group/metadata-trigger w-full min-w-0 px-2! py-1! text-sm leading-5 font-normal text-foreground overflow-hidden ${metadataTriggerSurfaceClass}`
+      ? `${workspacePickerStyles.metadataTrigger} w-full overflow-hidden ${metadataTriggerSurfaceClass}`
       : 'px-1 font-medium text-sm bg-transparent h-auto min-h-(--control-height-compact) py-0.5 rounded-(--radius-medium) overflow-hidden', // i18n-ignore (Tailwind class list)
   );
-  const metadataChevronClass = 'h-2.5 w-2.5 shrink-0 text-ghost opacity-70';
-  const metadataValueClass = 'text-foreground font-normal';
+  const metadataChevronClass = workspacePickerStyles.metadataChevron;
+  const metadataValueClass = 'text-foreground font-medium';
   // Match the branch trigger's explicit color (BranchSelector sets text-muted-foreground)
   // so the repo name renders with the same brightness as the branch name.
   const defaultValueClass = 'text-muted-foreground';
@@ -262,12 +283,98 @@
   export function focusInput() {
     repoSelector?.focusInput?.();
   }
+
+  /** Open the repo picker on its local folder tab. */
+  export function openFolderSelection(tab: 'local' | 'new' = 'local') {
+    repoSelector?.openOnLocalTab?.(tab);
+  }
 </script>
 
-<div class={pickerClass}>
-  {#if field === 'repo'}
+<div class={isFormPresentation ? 'grid min-w-0 gap-1' : pickerClass}>
+  {#if isFormPresentation}
     <RepoSelector
       {gitlab}
+      {plainFolderMode}
+      {gitChoice}
+      {sessions}
+      bind:this={repoSelector}
+      variant="ghost"
+      gitlabSelected={repoType === 'gitlab'}
+      plainFolderSelected={!!plainFolder && repoType === 'local'}
+      value={repoOnlyValue}
+      onchange={handleRepoChange}
+      rowLabel={m.workspace_compactInitializer_repository_label()}
+      triggerClass={workspacePickerStyles.fieldTrigger}
+      displayValue={metadataRepoName || undefined}
+      triggerValueClass="text-foreground"
+      triggerContentClass="gap-1"
+    />
+    {#if !isNewRepo && hasRepo && !(plainFolder && repoType === 'local')}
+      <div class="min-w-0">
+        {#if repoType === 'gitlab'}
+          {#if gitlabBranch}
+            <GitLabBranchPicker
+              {...gitlabBranch}
+              rowLabel={m.workspace_compactInitializer_branch_label()}
+              triggerClass={workspacePickerStyles.fieldTrigger}
+              showTriggerChevron={false}
+            />
+          {/if}
+        {:else if repoType === 'remote' && remoteSetup}
+          <div class="flex min-h-10 min-w-0 items-center gap-2 pl-0 pr-2 py-2 text-sm leading-5">
+            <span class={workspacePickerStyles.fieldLabel}
+              >{m.workspace_compactInitializer_branch_label()}</span
+            >
+            <span class="min-w-0 truncate"
+              >{remoteSetup.branch || 'main'}<!-- i18n-ignore (git branch name) --></span
+            >
+          </div>
+        {:else}
+          <BranchSelector
+            variant="ghost"
+            rowLabel={m.workspace_compactInitializer_branch_label()}
+            triggerClass={workspacePickerStyles.fieldTrigger}
+            value={branch}
+            repoPath={branchRepoPath}
+            repoType={repoType as 'local' | 'github'}
+            {githubUrl}
+            {skipIsolation}
+            {suggestedBranch}
+            hasTriggerIcon={false}
+            disabled={!hasRepo}
+            showUncommittedIndicator
+            triggerContentClass="w-full gap-2"
+            onSkipIsolationChange={(value) => onSkipIsolationChange?.(value)}
+            onGitHubAuthNeededChange={(value) => onGitHubAuthNeededChange?.(value)}
+            {onBranchStatusChange}
+            {onBranchesLoaded}
+            onchange={handleBranchChange}
+          />
+        {/if}
+      </div>
+    {/if}
+    {#if repoType === 'remote' && remoteSetup}
+      <p
+        class="min-w-0 truncate text-sm text-muted-foreground"
+        use:truncatedTitle={remoteDisplayPath}
+      >
+        {remoteDisplayPath}
+      </p>
+      {#if typeof onSkipIsolationChange === 'function'}
+        <label class="flex items-center gap-2 py-2 text-sm text-muted-foreground">
+          <Checkbox
+            checked={skipIsolation}
+            onCheckedChange={(value) => onSkipIsolationChange?.(value)}
+          />
+          {m.workspace_repoAndBranchPicker_workDirectly_label()}
+        </label>
+      {/if}
+    {/if}
+  {:else if field === 'repo'}
+    <RepoSelector
+      {gitlab}
+      {plainFolderMode}
+      {gitChoice}
       bind:this={repoSelector}
       variant="ghost"
       gitlabSelected={repoType === 'gitlab'}
@@ -328,6 +435,8 @@
     {/if}
     <RepoSelector
       {gitlab}
+      {plainFolderMode}
+      {gitChoice}
       bind:this={repoSelector}
       variant="ghost"
       value=""
@@ -341,6 +450,35 @@
     {#if !isMetadataPresentation && workOnRepoParts[1]}
       <span class="text-sm text-subtle whitespace-nowrap shrink-0">{workOnRepoParts[1]}</span>
     {/if}
+  {:else if plainFolder && repoType === 'local'}
+    <!-- Plain folder (Labs): the folder only, no branch -->
+    {#if !isMetadataPresentation}
+      {#if plainFolder === 'new'}
+        <Fa icon={faPlus} size="sm" class="ml-0.75 mr-2 shrink-0" />
+        <span class="text-sm text-subtle whitespace-nowrap shrink-0"
+          >{m.workspace_repoAndBranchPicker_createFolder_label()}</span
+        >
+      {:else if workInFolderParts[0]}
+        <span class="text-sm text-subtle whitespace-nowrap shrink-0">{workInFolderParts[0]}</span>
+      {/if}
+    {/if}
+    <RepoSelector
+      {gitlab}
+      {plainFolderMode}
+      {gitChoice}
+      variant="ghost"
+      value={repoPath}
+      onchange={handleRepoChange}
+      triggerClass={repoTriggerClass}
+      displayValue={isMetadataPresentation ? metadataRepoName : undefined}
+      triggerValueClass={isMetadataPresentation ? metadataValueClass : defaultValueClass}
+      triggerContentClass={isMetadataPresentation ? 'gap-1.5' : 'gap-0.75'}
+      showTriggerChevron={isMetadataPresentation}
+      triggerChevronClass={metadataChevronClass}
+    />
+    {#if !isMetadataPresentation && plainFolder !== 'new' && workInFolderParts[1]}
+      <span class="text-sm text-subtle whitespace-nowrap shrink-0">{workInFolderParts[1]}</span>
+    {/if}
   {:else if isNewRepo}
     <!-- New repo mode: show create with repo selector -->
     {#if !isMetadataPresentation}
@@ -351,6 +489,8 @@
     {/if}
     <RepoSelector
       {gitlab}
+      {plainFolderMode}
+      {gitChoice}
       variant="ghost"
       value={repoPath}
       onchange={handleRepoChange}
@@ -364,6 +504,8 @@
   {:else if ((repoType === 'github' && githubUrl) || repoType === 'gitlab') && isMetadataPresentation}
     <RepoSelector
       {gitlab}
+      {plainFolderMode}
+      {gitChoice}
       gitlabSelected={repoType === 'gitlab'}
       variant="ghost"
       value={repoType === 'gitlab' ? '' : repoPath}
@@ -385,6 +527,8 @@
     {/if}
     <RepoSelector
       {gitlab}
+      {plainFolderMode}
+      {gitChoice}
       gitlabSelected={repoType === 'gitlab'}
       variant="ghost"
       value={repoType === 'gitlab' ? '' : repoPath}
@@ -435,6 +579,8 @@
   {:else if repoType === 'remote' && remoteSetup && isMetadataPresentation}
     <RepoSelector
       {gitlab}
+      {plainFolderMode}
+      {gitChoice}
       variant="ghost"
       value={remoteSetup.name}
       onchange={handleRepoChange}
@@ -455,6 +601,8 @@
     {/if}
     <RepoSelector
       {gitlab}
+      {plainFolderMode}
+      {gitChoice}
       variant="ghost"
       value={remoteSetup.name}
       onchange={handleRepoChange}
@@ -510,6 +658,8 @@
   {:else if isMetadataPresentation}
     <RepoSelector
       {gitlab}
+      {plainFolderMode}
+      {gitChoice}
       variant="ghost"
       value={repoPath}
       onchange={handleRepoChange}
@@ -532,6 +682,8 @@
     {/if}
     <RepoSelector
       {gitlab}
+      {plainFolderMode}
+      {gitChoice}
       variant="ghost"
       value={repoPath}
       onchange={handleRepoChange}

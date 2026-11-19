@@ -14,7 +14,8 @@
  * version always matches the CT transform version, then forwards all CLI
  * args to `playwright test -c playwright-ct.config.ts`.
  *
- * Local CT bundle builds need the same 8 GB heap cap as CI's build step;
+ * Local CT bundle builds need the same heap cap as CI's build step
+ * (`CT_BUILD_HEAP_MB`, 12 GiB);
  * Node's default heap can run out while Vite bundles the component registry.
  * Apply the heap default unless the caller already chose a heap cap: an unset
  * NODE_OPTIONS gets the flag, a pre-set one without a heap flag (e.g. a
@@ -22,7 +23,7 @@
  * intent-hq/intent#4565) keeps its options with the flag appended, and one that
  * already carries --max-old-space-size or --max-old-space-size-percentage (or
  * their V8 underscore aliases) is left untouched.
- * CI keeps its per-step limits: 8 GB for building, 4 GB for cached test runs,
+ * CI keeps its per-step limits: 12 GiB for building, 4 GiB for cached test runs,
  * so the larger build allowance does not leak into its long-lived test phase.
  * Playwright rebuilds in-process when sources change between dependency
  * population and begin(), so concurrent edits during a cold build can exceed
@@ -39,11 +40,13 @@
  * The launcher pins `PLAYWRIGHT_HTML_OPEN=never` unless the caller opts in
  * from an interactive terminal (see `usage()`).
  *
- * Test runs hold the same host-wide `ct-<CT_PORT>` lock `verify:changed` uses
+ * Test runs hold the same host-wide `ct-<port>` lock `verify:changed` uses
  * (intent-hq/intent#4964): the CT runtime reuses any endpoint already
  * listening on its port, so an unlocked second run from another worktree
  * would test against that tree's component registry and then fail with
- * ECONNREFUSED when the first run exits.
+ * ECONNREFUSED when the first run exits. Without CT_PORT the port is derived
+ * from the worktree (scripts/verification-lock.mjs `ctPort`), so separate
+ * worktrees do not contend for one lock by default.
  *
  * Before a test run it also provisions the gitignored Paraglide bundle
  * (src/shared/paraglide) through the same stale-aware `ensureI18nFresh`
@@ -51,6 +54,13 @@
  * is missing or its recorded input hash no longer matches messages/*.json, so
  * a fresh worktree's first CT run builds without a manual generate:i18n. The
  * CI helpers and `--help` skip the preflight.
+ *
+ * Right before a test run starts it checks the host load (scripts/host-load.mjs):
+ * on a shared dev host another workspace can keep the load far above the CPU
+ * count, and the resulting setup and page-call timeouts look like real failures
+ * (on 2026-11-01 a CT stress check that passes 480/480 in 12 minutes hit 225
+ * timeouts in 2 hours). A host at 1.5x its CPU count or more gets a warning
+ * naming the busiest commands, repeated after a failed run.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync, statSync } from 'node:fs';
@@ -59,6 +69,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ensureI18nFresh } from './check-deps-fresh.mjs';
 import { CT_BROWSER, resolveCtAlignedPlaywrightCli, resolveCtBrowser } from './ct-browser.mjs';
+import { checkHostLoad, hostLoadReminder, hostLoadWarning } from './host-load.mjs';
 import { nonFontPackagesFromDryRun } from './playwright-os-deps-lib.mjs';
 import {
   acquireVerificationLock,
@@ -90,17 +101,21 @@ export function usage() {
     'Runs Playwright component tests with the CT-aligned playwright CLI.',
     'All arguments are forwarded to `playwright test -c playwright-ct.config.ts`.',
     'Tests that pass only on retry fail the run; retries and reports are preserved.',
+    'A host already loaded past 1.5x its CPU count is reported before the run (and again',
+    'after a failed one), since its timeouts may come from other workspaces.',
     '',
     'Launcher options:',
     `  ${OPEN_REPORT_FLAG}     Serve the HTML report after the run (same as ${CT_HTML_REPORT_ENV}=open).`,
     '  --help, -h        Show this help.',
     '',
     'Environment:',
-    '  CT_PORT           Component server port (default 3100). The port keys the component',
-    '                    server, the host-wide ct-<CT_PORT> lock verify:changed uses, and the',
-    '                    playwright/.cache-<CT_PORT> bundle cache (bare playwright/.cache when',
-    '                    unset or blank), so runs on distinct ports never share a server or a',
-    '                    bundle — even within one worktree; use a free port to run concurrently.',
+    '  CT_PORT           Component server port. Default: a per-worktree port hashed from',
+    '                    this package path (10100-14099), or 3100 on CI. The port keys the',
+    '                    component server and the host-wide ct-<port> lock verify:changed uses,',
+    '                    so separate worktrees never share either. An explicit CT_PORT also',
+    '                    keys the playwright/.cache-<CT_PORT> bundle cache (bare',
+    '                    playwright/.cache when unset or blank); set one to run two CT runs',
+    '                    concurrently in the same worktree.',
     '  VERIFY_CHANGED_LOCK_TIMEOUT_MS',
     '                    How long to wait for that lock (default 240000, capped at 300000).',
     `  ${CT_HTML_REPORT_ENV}=open|always|on-failure|never`,
@@ -110,6 +125,9 @@ export function usage() {
     '                    show-report`). Opt-in values only take effect on an interactive',
     '                    terminal; automated (non-TTY) runs never block on the report.',
     '  CT_NODE_ARGS      Space-separated Node flags (default: empty; no shell quoting).',
+    `  NODE_OPTIONS      Gets ${CT_HEAP_FLAG} (CI's CT bundle build heap) unless it`,
+    '                    already sets --max-old-space-size or --max-old-space-size-percentage;',
+    '                    a heap flag in CT_NODE_ARGS overrides it.',
     '  CT_ALLOW_CORE=1   Allow CT runs with core dumps in the package root.',
     '  PLAYWRIGHT_HTML_OPEN',
     `                    When set, respected verbatim (overrides ${CT_HTML_REPORT_ENV}).`,
@@ -328,6 +346,25 @@ export function heapExhaustionHint({ code, signal, env }) {
   ].join('\n');
 }
 
+/**
+ * Warn before a test run when the host is far busier than its CPU count, and
+ * wrap `exit` so a failed run repeats the warning as its last word (Playwright's
+ * own output would otherwise bury it). `check` / `log` are injectable for tests.
+ */
+export function guardHostLoad({
+  exit,
+  check = checkHostLoad,
+  log = (message) => console.error(message),
+}) {
+  const report = check();
+  if (!report) return exit;
+  log(hostLoadWarning(report, 'run-ct-tests'));
+  return (code) => {
+    if (code !== 0) log(hostLoadReminder(report, 'run-ct-tests'));
+    exit(code);
+  };
+}
+
 /** How long a signalled Playwright child gets to tear down before SIGKILL. */
 export const CHILD_SHUTDOWN_GRACE_MS = 10_000;
 
@@ -371,8 +408,17 @@ export function forwardSignalsToChild({
 
 export { resolveCtAlignedPlaywrightCli } from './ct-browser.mjs';
 
+/**
+ * Heap (MB) of CI's "Build CT bundle" step (test-ct in browser-tests.yml), the
+ * single source for every CT bundle build: the launcher default below and
+ * scripts/ct-changed-repeat.mjs's build step. A lower local value let a full
+ * local run die with "JavaScript heap out of memory" while CI passed the same
+ * code (cloudlands-fe#4632); scripts/run-ct-tests.test.ts and
+ * scripts/ct-changed-repeat.test.ts check it against the workflow.
+ */
+export const CT_BUILD_HEAP_MB = 12288;
 /** Heap cap applied to the Playwright child unless the caller chose one. */
-const CT_HEAP_FLAG = '--max-old-space-size=8192';
+const CT_HEAP_FLAG = `--max-old-space-size=${CT_BUILD_HEAP_MB}`;
 // Both heap caps accept the V8 underscore alias (`--max_old_space_size=`, as
 // scripts/vite-build.mjs also honours). The percentage flag is Node's own and
 // also takes its value as the next token; the absolute flag is a V8
@@ -405,6 +451,26 @@ function parseHeapFlags(options) {
     flags.push({ kind, token, value });
   }
   return flags;
+}
+
+/**
+ * The option string with every heap-cap flag `parseHeapFlags` recognizes
+ * removed (quoted, aliased, and percentage flags with a separate value
+ * token included); other tokens are kept as written. For callers that set
+ * their own cap, such as scripts/ct-changed-repeat.mjs.
+ */
+export function removeHeapFlags(options) {
+  const tokens = options?.trim().split(/\s+/).filter(Boolean) ?? [];
+  const kept = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const match = HEAP_FLAG_RE.exec(tokens[i].replaceAll('"', ''));
+    if (!match) {
+      kept.push(tokens[i]);
+      continue;
+    }
+    if (match.groups.percentage && match.groups.value === undefined) i++;
+  }
+  return kept.join(' ');
 }
 
 /**
@@ -549,16 +615,17 @@ async function main(argv) {
       console.error(
         `[run-ct-tests] ${error instanceof Error ? error.message : error}\n` +
           `[run-ct-tests] another CT run owns port ${ctPort()}; wait for it to finish or ` +
-          'set a free CT_PORT (two worktrees must not share one component server)',
+          'set a free CT_PORT (two runs must not share one component server)',
       );
       process.exit(1);
     }
   }
 
-  const exit = (code) => {
+  const releaseAndExit = (code) => {
     releaseLock();
     process.exit(code);
   };
+  const exit = args[0] === 'test' ? guardHostLoad({ exit: releaseAndExit }) : releaseAndExit;
   const child = runPlaywright({ cliPath: launchCliPath, args, env, exit });
   forwardSignalsToChild({ child });
 }

@@ -17,6 +17,12 @@ import { get } from 'svelte/store';
 import type { WorkspaceId } from '$shared/types/branded-ids';
 import type { ScriptWithState } from '$features/scripts/types';
 
+vi.mock('$features/workspace-home/workspace-home-selectors', async () => {
+  const { readable } = await import('svelte/store');
+  // No workspace home: Run is available.
+  return { selectWorkspaceHomeView: () => readable(null) };
+});
+
 vi.mock('$store/renderer/store', async () => {
   const { scriptsReducer } = await import('$store/renderer/slices/scripts/scripts-slice');
   const { terminalsReducer } = await import('$store/renderer/slices/terminals/terminals-slice');
@@ -103,16 +109,6 @@ vi.mock('$lib/components/ui/tooltip', async () => {
 });
 vi.mock('$lib/components/ui/button/button.svelte', async () => ({
   default: (await import('./mocks/MockButton.svelte')).default,
-}));
-vi.mock('$features/scripts/scripts.client', () => ({
-  scriptsClient: {
-    detect: vi.fn(),
-    start: vi.fn().mockResolvedValue({ success: true }),
-    stop: vi.fn(),
-    restart: vi.fn(),
-    remove: vi.fn(),
-    update: vi.fn(),
-  },
 }));
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { success: vi.fn(), info: vi.fn(), error: vi.fn(), warning: vi.fn() },

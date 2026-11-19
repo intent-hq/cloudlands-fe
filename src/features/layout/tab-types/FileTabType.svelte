@@ -18,6 +18,7 @@
     selectFileContent,
     selectFileContentEntry,
     selectFileError,
+    selectFileErrorInfo,
     selectFileIsBinary,
     selectFileIsDirty,
     selectFileLastUpdated,
@@ -77,6 +78,11 @@
   import { store as appStore } from '$store/renderer/store';
   import { getEffectiveShortcut } from '$lib/utils/effective-shortcuts';
   import { matchesShortcut, type ShortcutId } from '$lib/utils/shortcut-bindings';
+  import { classifyFileReadError, fileReadErrorLabel } from './file-read-error';
+  import { getHomePanelContext } from '$features/workspace-home/home-panel-context';
+  import { homeErrorView, homeUnavailableError } from '$features/workspace-home/workspace-home';
+  import { selectWorkspaceHomeView } from '$features/workspace-home/workspace-home-selectors';
+  import WorkspaceHomePanelNotice from '$features/workspace-home/components/WorkspaceHomePanelNotice.svelte';
 
   const lineWrapping = selectLineWrapping();
   const diffIndicators = selectDiffIndicators();
@@ -115,6 +121,10 @@
   // svelte-ignore state_referenced_locally
   const fileErrorStore = selectFileError(workspaceId, filePathStore);
   // svelte-ignore state_referenced_locally
+  const fileErrorInfoStore = selectFileErrorInfo(workspaceId, filePathStore);
+  // svelte-ignore state_referenced_locally
+  const homeView$ = selectWorkspaceHomeView(workspaceId);
+  // svelte-ignore state_referenced_locally
   const fileNotFoundCandidatesStore = selectFileNotFoundCandidates(workspaceId, filePathStore);
   // svelte-ignore state_referenced_locally
   const isFileBinaryStore = selectFileIsBinary(workspaceId, filePathStore);
@@ -139,9 +149,33 @@
   );
 
   const fileContent = $derived($fileContentStore);
+  // Workspace homes: once the file loaded, the home gate never remounts this
+  // editor to retry, so its undo history and selection survive a disconnect.
+  const homePanel = getHomePanelContext();
+  $effect(() => {
+    if (fileContent !== null && fileContent !== undefined) homePanel?.markContentLoaded();
+  });
   const fileLoading = $derived($fileLoadingStore);
   const fileSaving = $derived($fileSavingStore);
   const fileError = $derived($fileErrorStore);
+  const fileErrorKind = $derived(fileError ? classifyFileReadError(fileError) : 'generic');
+  // A read that failed because the home is away shows that reason. While the
+  // home is attached, such a read runs again once per attached period: it may
+  // have failed before a reattach, or arrived late from a dropped link.
+  const fileHomeError = $derived(fileError ? homeUnavailableError($fileErrorInfoStore) : null);
+  let homeReadRetry = $state(0);
+  let retriedWhileAttached = false;
+  $effect(() => {
+    const view = $homeView$;
+    if (!view || view.unavailable) {
+      retriedWhileAttached = false;
+      return;
+    }
+    if (fileHomeError && !retriedWhileAttached) {
+      retriedWhileAttached = true;
+      untrack(() => homeReadRetry++);
+    }
+  });
   // Suffix-resolution candidates recorded by the read saga on a not-found
   // error (see files-read-saga); capped for display in the error panel.
   const MAX_NOT_FOUND_CANDIDATES = 5;
@@ -377,6 +411,7 @@
     const filePath = tab.filePath;
     const absolutePath = fileAbsolutePath;
     const wsId = workspaceId;
+    void homeReadRetry;
     if (!isActive) return;
 
     // `file.read` is scoped by workspaceId and accepts a repository-relative
@@ -695,11 +730,15 @@
           {/each}
         </div>
       </div>
+    {:else if fileHomeError}
+      <WorkspaceHomePanelNotice view={homeErrorView(fileHomeError)} />
     {:else if fileError}
       <div class="flex flex-col items-center justify-center h-full text-subtle gap-2">
-        <p class="text-danger">{m.layout_fileTab_errorLoading_label()}</p>
-        <p class="text-xs">{fileError}</p>
+        <p class="text-danger" role="alert">{fileReadErrorLabel(fileErrorKind)}</p>
         <p class="text-xs font-mono">{tab.filePath}</p>
+        {#if fileErrorKind === 'generic'}
+          <p class="text-xs">{fileError}</p>
+        {/if}
         {#if fileNotFoundCandidates.length > 0}
           <p class="text-xs mt-2">{m.layout_fileTab_didYouMean_label()}</p>
           <ul class="flex flex-col items-center gap-1">
@@ -741,7 +780,9 @@
           {fileContent}
           language={fileLanguage}
           isBinary={isFileBinary}
-          allowDownload={!isReadOnly}
+          onDownload={handleDownloadFile}
+          allowDownload={!isReadOnly && downloadReady}
+          {downloading}
         />
       {:else if isMarkdownFile && markdownPreview}
         <div class="h-full overflow-auto p-4">

@@ -38,7 +38,11 @@ vi.mock('../../workspace/utils/workspace.client', () => ({
 vi.mock('$features/workspace/navigate-away-if-viewing', () => ({
   navigateAwayIfViewing: mocks.navigate,
 }));
-vi.mock('$lib/utils/navigation.client', () => ({ navigateToRoute: mocks.navigateToRoute }));
+vi.mock('$lib/utils/navigation.client', async () => {
+  const { landingNavigation } =
+    await import('$store/renderer/utils/test-helpers/landing-navigation');
+  return { navigateToRoute: landingNavigation(mocks.navigateToRoute) };
+});
 vi.mock('$lib/utils/delete-warning-utils', () => ({
   getActiveWorkNames: mocks.getActiveWorkNames,
 }));
@@ -57,6 +61,7 @@ import { initialState as proposalLifecycleInitialState } from '../../proposal-li
 import { initialState as specialistsInitialState } from '../../specialists/specialists-slice';
 import { initialState as workspaceInitializerInitialState } from '../../workspace-initializer/workspace-initializer-slice';
 import { openWorkspaceTab } from '../../tab-state/tab-state-slice';
+import { removeRecentRepository } from '../../known-repos/known-repos-slice';
 import {
   initialState as workspaceInitialState,
   removeWorkspaceEntity,
@@ -138,6 +143,7 @@ const noActiveWork = {
   localChanges: null,
   guests: noGuests,
 };
+const noArchiveWork = { agentNames: [], hookNames: [], openPrs: [], guests: noGuests };
 
 const localChanges = {
   roots: [
@@ -617,7 +623,7 @@ describe('workspaceOperationsSaga', () => {
 
     expect(mocks.archive).not.toHaveBeenCalled();
     expect(mocks.getActiveWorkNames).toHaveBeenCalledExactlyOnceWith('ws-1', {
-      includeLocalChanges: true,
+      includeLocalChanges: false,
     });
     expect(run.dispatch.mock.calls.flat()).toContainEqual({
       type: 'workspaceOperations/openArchiveWarning',
@@ -627,7 +633,6 @@ describe('workspaceOperationsSaga', () => {
           agentNames: [],
           hookNames: ['pr-watch'],
           openPrs: [],
-          localChanges: null,
           guests: noGuests,
         },
       ],
@@ -666,15 +671,24 @@ describe('workspaceOperationsSaga', () => {
     expect(mocks.archive).not.toHaveBeenCalled();
     expect(run.dispatch.mock.calls.flat()).toContainEqual({
       type: 'workspaceOperations/openArchiveWarning',
-      payload: [{ workspaceId: 'ws-2', ...noActiveWork, openPrs }],
+      payload: [{ workspaceId: 'ws-2', ...noArchiveWork, openPrs }],
     });
 
     run.task.cancel();
     await run.task.toPromise();
   });
 
-  it('shows the delete and archive warnings when only local changes exist (zero agents/hooks/PRs)', async () => {
-    mocks.getActiveWorkNames.mockResolvedValue({ ...noActiveWork, localChanges });
+  it('warns before delete but archives without a dialog when only local changes exist', async () => {
+    mocks.getActiveWorkNames.mockImplementation(
+      async (_id: string, options?: { includeLocalChanges?: boolean }) => ({
+        ...noActiveWork,
+        localChanges: options?.includeLocalChanges ? localChanges : null,
+      }),
+    );
+    mocks.archive.mockResolvedValue({
+      ok: true,
+      data: workspace('ws-2', WorkspaceStatusEnum.Archived),
+    });
     const run = harness([workspace('ws-1'), workspace('ws-2')]);
 
     run.send(requestDeleteWorkspace('ws-1'));
@@ -687,15 +701,14 @@ describe('workspaceOperationsSaga', () => {
       payload: [{ workspaceId: 'ws-1', ...noActiveWork, localChanges }],
     });
 
+    // Archive keeps local changes on disk, so they are not outstanding work.
     run.send(requestArchiveWorkspace('ws-2'));
     await settle();
-    expect(mocks.archive).not.toHaveBeenCalled();
-    expect(run.state().workspaceOperations.showArchiveWarning).toBe(true);
-    expect(run.state().workspaceOperations.localChangesForArchive).toEqual(localChanges);
-    expect(run.dispatch.mock.calls.flat()).toContainEqual({
-      type: 'workspaceOperations/openArchiveWarning',
-      payload: [{ workspaceId: 'ws-2', ...noActiveWork, localChanges }],
-    });
+    expect(mocks.archive).toHaveBeenCalledExactlyOnceWith('ws-2');
+    expect(run.state().workspaceOperations.showArchiveWarning).toBe(false);
+    expect(run.dispatch.mock.calls.flat().map((action) => action.type)).not.toContain(
+      'workspaceOperations/openArchiveWarning',
+    );
 
     run.task.cancel();
     await run.task.toPromise();
@@ -727,7 +740,7 @@ describe('workspaceOperationsSaga', () => {
       expect(run.state().workspaceOperations.guestsForArchive).toEqual(guests);
       expect(run.dispatch.mock.calls.flat()).toContainEqual({
         type: 'workspaceOperations/openArchiveWarning',
-        payload: [{ workspaceId: 'ws-2', ...noActiveWork, guests }],
+        payload: [{ workspaceId: 'ws-2', ...noArchiveWork, guests }],
       });
 
       run.task.cancel();
@@ -760,17 +773,16 @@ describe('workspaceOperationsSaga', () => {
         hasUncommittedChanges: false,
       },
     });
-    mocks.archive.mockResolvedValue({
-      ok: true,
-      data: workspace('ws-1', WorkspaceStatusEnum.Archived),
-    });
+    mocks.deleteWorkspace.mockResolvedValue({ ok: true, data: undefined });
     const run = harness([workspace('ws-1')]);
 
-    run.send(requestArchiveWorkspace('ws-1'));
+    run.send(requestDeleteWorkspace('ws-1'));
     await settle();
 
-    expect(run.state().workspaceOperations.showArchiveWarning).toBe(false);
-    expect(mocks.archive).toHaveBeenCalledExactlyOnceWith('ws-1');
+    expect(run.state().workspaceOperations.showDeleteWarning).toBe(false);
+    expect(mocks.deleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1', {
+      undoDelayMs: WORKSPACE_OPERATION_UNDO_DURATION_MS,
+    });
     run.task.cancel();
     await run.task.toPromise();
   });
@@ -894,7 +906,7 @@ describe('workspaceOperationsSaga', () => {
     );
     latestUndo()?.();
     await settle();
-    // Undo focuses the restored workspace: tab reopen + navigation
+    // Undo shows the restored workspace through the shared helper: navigation, then tab
     expect(run.dispatch.mock.calls.flat()).toContainEqual({
       type: 'tabState/openWorkspaceTab',
       payload: ['ws-1'],
@@ -1186,6 +1198,35 @@ describe('workspaceOperationsSaga', () => {
     await run.task.toPromise();
   });
 
+  it('deletes a recent repository and reloads the list when the daemon refuses', async () => {
+    mocks.invoke
+      .mockResolvedValueOnce({ success: true, data: { removed: true } })
+      .mockResolvedValueOnce({ success: false, error: 'denied' });
+    const run = harness([]);
+    run.send(removeRecentRepository('/repo/one'));
+    await settle();
+    expect(mocks.invoke.mock.calls[0]).toEqual([
+      'workspace:remove-recent-repository',
+      { repository: '/repo/one' },
+    ]);
+    const reloads = () =>
+      run.dispatch.mock.calls
+        .flat()
+        .filter((action) => action?.type === 'knownRepos/loadKnownRepos');
+    expect(reloads()).toHaveLength(0);
+    run.send(removeRecentRepository('/repo/two', '/repo/two'));
+    await settle();
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+    expect(reloads()).toHaveLength(1);
+    expect(run.dispatch.mock.calls.flat()).toContainEqual({
+      type: 'knownRepos/recentRepositoryRemovalFailed',
+      payload: ['/repo/two', '/repo/two'],
+    });
+    expect(mocks.notify.error).toHaveBeenCalledTimes(1);
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
   it('applies edited create proposals, stores success, and preserves structured failure', async () => {
     mocks.create
       .mockResolvedValueOnce({ ok: true, data: { workspace: workspace('ws-created') } })
@@ -1216,6 +1257,8 @@ describe('workspaceOperationsSaga', () => {
     });
     expect(mocks.create.mock.calls[0]?.[0]?.initialAgent?.specialist).toBeUndefined();
     expect(mocks.create.mock.calls[0]?.[0]?.initialAgent).not.toHaveProperty('agentId');
+    // No origin on the apply payload → none on the wire.
+    expect(mocks.create.mock.calls[0]?.[0]).not.toHaveProperty('origin');
     expect(getItem(run.state().workspace.workspaces, 'ws-created')).toBeDefined();
     expect(run.state().proposalLifecycle['create-success']).toMatchObject({
       status: 'applied',
@@ -1230,6 +1273,180 @@ describe('workspaceOperationsSaga', () => {
       errorCode: 'base-ref-unresolvable',
     });
     expect(mocks.notify.error).toHaveBeenCalledWith('cannot resolve base ref');
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
+  it('toasts the readable base-refresh cause when an applied create fails, never "Internal error"', async () => {
+    mocks.create.mockResolvedValueOnce({
+      ok: false,
+      error: "Couldn't update main from origin: Permission denied (publickey)",
+      errorCode: 'base-refresh-failed',
+    });
+    const run = harness([]);
+    run.send(applyWorkspaceProposal({ proposal: createProposal('create-base-refresh') }));
+    await settle();
+    expect(mocks.notify.error).toHaveBeenCalledWith(
+      "Couldn't update main from origin: Permission denied (publickey)",
+    );
+    expect(mocks.notify.error).not.toHaveBeenCalledWith('Internal error');
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
+  it('applies a card whose first agent failed to start after the workspace committed', async () => {
+    mocks.create.mockResolvedValueOnce({
+      ok: false,
+      error: 'Internal error',
+      errorCode: 'launch-failed',
+      launchFailure: {
+        workspaceId: 'ws-kept',
+        agentId: 'agent-kept',
+        cause: 'Mac mini went offline before the agent started.',
+      },
+    });
+    const run = harness([]);
+    run.send(applyWorkspaceProposal({ proposal: createProposal('create-launch-failed') }));
+    await settle();
+    const entry = run.state().proposalLifecycle['create-launch-failed'];
+    expect(entry).toMatchObject({ status: 'applied', result: { workspaceId: 'ws-kept' } });
+    expect(entry?.result?.launchError).toContain('Mac mini went offline');
+    expect(mocks.notify.error).not.toHaveBeenCalled();
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
+  it('keeps a launch-failed card applied even when the error carries no workspace id', async () => {
+    mocks.create.mockResolvedValueOnce({
+      ok: false,
+      error: 'first agent failed to start',
+      errorCode: 'launch-failed',
+    });
+    const run = harness([]);
+    run.send(applyWorkspaceProposal({ proposal: createProposal('create-launch-bare') }));
+    await settle();
+    const entry = run.state().proposalLifecycle['create-launch-bare'];
+    expect(entry?.status).toBe('applied');
+    expect(entry?.result?.launchError).toContain('first agent failed to start');
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
+  it('creates for a second id-less card whose payload matches an applied one', async () => {
+    mocks.create
+      .mockResolvedValueOnce({ ok: true, data: { workspace: workspace('ws-first') } })
+      .mockResolvedValueOnce({ ok: true, data: { workspace: workspace('ws-second') } });
+    const { applyToolCallId: _drop, ...idless } = createProposal('unused');
+    const run = harness([]);
+    run.send(applyWorkspaceProposal({ proposal: idless, lifecycleId: 'card-a' }));
+    await settle();
+    run.send(applyWorkspaceProposal({ proposal: { ...idless }, lifecycleId: 'card-b' }));
+    await settle();
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+    expect(run.state().proposalLifecycle['card-a']).toMatchObject({
+      status: 'applied',
+      result: { workspaceId: 'ws-first' },
+    });
+    expect(run.state().proposalLifecycle['card-b']).toMatchObject({
+      status: 'applied',
+      result: { workspaceId: 'ws-second' },
+    });
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
+  it('keeps a failed create retryable and applies it when the retry succeeds', async () => {
+    mocks.create
+      .mockResolvedValueOnce({ ok: false, error: 'repository not found' })
+      .mockRejectedValueOnce(new Error('daemon unavailable'))
+      .mockResolvedValueOnce({ ok: true, data: { workspace: workspace('ws-retried') } });
+    const proposal = createProposal('create-retry');
+    const run = harness([]);
+    run.send(applyWorkspaceProposal({ proposal }));
+    await settle();
+    expect(run.state().proposalLifecycle['create-retry']).toMatchObject({
+      status: 'failed',
+      error: 'repository not found',
+    });
+    run.send(applyWorkspaceProposal({ proposal }));
+    await settle();
+    expect(run.state().proposalLifecycle['create-retry']).toMatchObject({
+      status: 'failed',
+      error: 'daemon unavailable',
+    });
+    run.send(applyWorkspaceProposal({ proposal }));
+    await settle();
+    expect(mocks.create).toHaveBeenCalledTimes(3);
+    expect(run.state().proposalLifecycle['create-retry']).toMatchObject({
+      status: 'applied',
+      error: undefined,
+      result: { workspaceId: 'ws-retried' },
+    });
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
+  it('forwards the card origin on workspace.create (intent-hq/intent#8086)', async () => {
+    mocks.create.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        workspace: workspace('ws-origin'),
+        proposalOrigin: { proposalId: 'create-origin', outcome: 'applied' },
+      },
+    });
+    const run = harness([]);
+    const origin = { kind: 'proposal' as const, agentId: 'agent-1', proposalId: 'create-origin' };
+    run.send(applyWorkspaceProposal({ proposal: createProposal('create-origin'), origin }));
+    await settle();
+    expect(mocks.create.mock.calls[0]?.[0]?.origin).toEqual(origin);
+    // The daemon's report is kept so the chat fallback knows not to resolve.
+    expect(run.state().proposalLifecycle['create-origin']).toMatchObject({
+      status: 'applied',
+      result: {
+        workspaceId: 'ws-origin',
+        proposalOrigin: { proposalId: 'create-origin', outcome: 'applied' },
+      },
+    });
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
+  it('maps the daemon proposalOrigin outcome onto the card lifecycle (intent-hq/intent#8086)', async () => {
+    const run = harness([]);
+    const cases = [
+      ['card-dismissed', 'dismissed', 'dismissed'],
+      ['card-declined', 'notResolved', 'idle'],
+    ] as const;
+    for (const [id, outcome, status] of cases) {
+      mocks.create.mockResolvedValueOnce({
+        ok: true,
+        data: { workspace: workspace(`ws-${id}`), proposalOrigin: { proposalId: id, outcome } },
+      });
+      run.send(
+        applyWorkspaceProposal({
+          proposal: createProposal(id),
+          origin: { kind: 'proposal', agentId: 'agent-1', proposalId: id },
+        }),
+      );
+      await settle();
+      // The workspace exists either way; only the card state follows the daemon.
+      expect(run.state().proposalLifecycle[id]).toMatchObject({
+        status,
+        result: { workspaceId: `ws-${id}`, proposalOrigin: { proposalId: id, outcome } },
+      });
+    }
+    // A declined card stays re-appliable: Apply runs workspace.create again.
+    mocks.create.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        workspace: workspace('ws-card-declined'),
+        proposalOrigin: { proposalId: 'card-declined', outcome: 'applied' },
+      },
+    });
+    run.send(applyWorkspaceProposal({ proposal: createProposal('card-declined') }));
+    await settle();
+    expect(mocks.create).toHaveBeenCalledTimes(3);
+    expect(run.state().proposalLifecycle['card-declined']?.status).toBe('applied');
     run.task.cancel();
     await run.task.toPromise();
   });

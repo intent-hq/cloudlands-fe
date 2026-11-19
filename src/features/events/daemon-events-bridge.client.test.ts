@@ -1,5 +1,7 @@
 import { presenceMembershipChanged } from '$store/renderer/slices/presence/presence-slice';
 import { getItems } from '@themislib/themis/utils/collections/collection-utils';
+import { request as desktopPermissionRequest } from '$features/desktop/renderer/desktop-test-fixtures';
+import { desktopKey } from '$store/renderer/slices/desktop-control/desktop-control-types';
 import { workspaceCatalogReceived } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentStatus } from '$shared/types/agent.types';
@@ -108,16 +110,6 @@ vi.mock('$features/workspace/navigate-away-if-viewing', async (importOriginal) =
   navigateAwayIfViewing: navigateAwayIfViewingSpy,
 }));
 
-// Fake the mark-workspace-seen helper so the attention suite can assert the
-// bridge never auto-clears an unread raise (unread persists until each agent
-// conversation is read — the bridge must not call `workspace.markSeen`).
-const { markWorkspaceSeenSpy } = vi.hoisted(() => ({
-  markWorkspaceSeenSpy: vi.fn(),
-}));
-vi.mock('$features/workspace/mark-workspace-seen', () => ({
-  markWorkspaceSeen: markWorkspaceSeenSpy,
-}));
-
 // The bridge now dispatches refreshWorkspaceSubscriptionEntriesRequested instead
 // of calling the service directly — the saga handles the actual fetch. No mock needed.
 
@@ -140,15 +132,18 @@ const {
   showAgentAttentionToastSpy,
   dismissAgentAttentionToastSpy,
   showWorkspaceAutoUnarchiveToastSpy,
+  showWorkspaceAccessRemovedToastSpy,
 } = vi.hoisted(() => ({
   showAgentAttentionToastSpy: vi.fn(() => Promise.resolve()),
   dismissAgentAttentionToastSpy: vi.fn(() => Promise.resolve()),
   showWorkspaceAutoUnarchiveToastSpy: vi.fn(() => Promise.resolve()),
+  showWorkspaceAccessRemovedToastSpy: vi.fn((_notice: unknown) => Promise.resolve()),
 }));
 vi.mock('$features/agent/agent-attention-toast-service', () => ({
   showAgentAttentionToast: showAgentAttentionToastSpy,
   dismissAgentAttentionToast: dismissAgentAttentionToastSpy,
   showWorkspaceAutoUnarchiveToast: showWorkspaceAutoUnarchiveToastSpy,
+  showWorkspaceAccessRemovedToast: showWorkspaceAccessRemovedToastSpy,
 }));
 
 // Fake the terminal manager (dynamically imported by the bridge) so the
@@ -220,6 +215,10 @@ import {
 } from '$features/agent/utils/chat-subscription-registry';
 import type { StoredAgentSession } from '$store/renderer/slices/agent-session/agent-session-types';
 import { selectAgentIsResponding } from '$store/renderer/slices/agent-session/agent-session-selectors';
+import {
+  selectChatIsInterrupting,
+  selectChatLastTurnInterrupted,
+} from '$store/renderer/slices/chat-state/chat-state-selectors';
 import { selectEnabledProviderIds } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
 import {
   DAEMON_EVENTS_SUBSCRIBE_TYPES,
@@ -228,6 +227,8 @@ import {
   routeDaemonEventsNotification,
 } from '$features/events/daemon-events-bridge.client';
 import { selectContextItems } from '$store/renderer/slices/context/context-selectors';
+import { selectChiefThreads } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
+import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 import { selectLockedAgentIds } from '$store/renderer/slices/agent-lock/agent-lock-selectors';
 import {
   chatQueuedRetryRecordSet,
@@ -470,6 +471,70 @@ describe('daemonEventsBridge (wire contract — agent:idle clears the spinner)',
   });
 
   afterEach(() => vi.clearAllMocks());
+
+  it('keeps desktop consent pending after a real agent:idle notification', async () => {
+    seedSession({ isStreaming: true, status: AgentStatus.Active });
+    await primeBridge();
+    const data = { ...desktopPermissionRequest, workspaceId: WS, agentId: AGENT };
+    capturedHandlers[0]!({
+      method: 'events.event',
+      params: {
+        subscriptionId: 'sub-1',
+        event: {
+          id: 'desktop-pending-turn',
+          type: 'desktop:permission-requested',
+          workspaceId: WS,
+          data,
+        },
+      },
+    });
+    capturedHandlers[0]!({
+      method: 'events.event',
+      params: {
+        subscriptionId: 'sub-1',
+        event: {
+          id: 'desktop-turn-ended',
+          type: 'agent:idle',
+          workspaceId: WS,
+          timestamp: new Date().toISOString(),
+          data: { agentId: AGENT },
+        },
+      },
+    });
+    expect(selectAgentIsResponding.select(appStore.state, AGENT)).toBe(false);
+    expect(appStore.state.desktopControl.byKey[desktopKey(WS, AGENT)]?.pending).toEqual(data);
+  });
+
+  it('desktop:session-changed also feeds the routed-client refresh for its workspace', async () => {
+    const { browserRouteInputChanged } =
+      await import('$store/renderer/slices/browser-clients/browser-clients-slice');
+    await primeBridge();
+    const dispatchSpy = vi.fn(appStore.dispatch);
+    const dispatchGetterSpy = vi.spyOn(appStore, 'dispatch', 'get').mockReturnValue(dispatchSpy);
+    capturedHandlers[0]!({
+      method: 'events.event',
+      params: {
+        subscriptionId: 'sub-1',
+        event: {
+          id: 'desktop-session-ended',
+          type: 'desktop:session-changed',
+          workspaceId: WS,
+          data: {
+            workspaceId: WS,
+            agentId: AGENT,
+            sessionId: 'session-1',
+            computerId: 'computer-1',
+            computerName: 'Desk',
+            status: 'ended',
+          },
+        },
+      },
+    });
+    expect(dispatchSpy).toHaveBeenCalledWith(
+      browserRouteInputChanged(WS, { kind: 'desktop-session' }),
+    );
+    dispatchGetterSpy.mockRestore();
+  });
 
   it('agent:idle notification flips selectAgentIsResponding from true → false', async () => {
     // Optimistic chatSendStarted-style flag: the FE reducer marks isStreaming
@@ -893,6 +958,62 @@ describe('daemonEventsBridge (wire contract — agent:idle clears the spinner)',
     };
     expect(state.providerSettings.enabledProviders).toEqual({ auggie: true, codex: true });
     expect(selectEnabledProviderIds.select(appStore.state)).toContain('codex');
+  });
+
+  describe('agents.permissionPolicy default change', () => {
+    const settingsChanged = (id: string, path: string, value: unknown) => ({
+      method: 'events.event',
+      params: {
+        event: {
+          id,
+          timestamp: '2026-01-02T00:00:00.000Z',
+          type: 'settings:changed',
+          actor: { type: 'system' },
+          data: { changes: [{ path, value }] },
+        },
+      },
+    });
+
+    function seedPolicySessions(): void {
+      seedSession({
+        id: 'policy-default',
+        permissionPolicy: null,
+        effectivePermissionPolicy: 'interactive',
+      });
+      seedSession({
+        id: 'policy-override',
+        permissionPolicy: 'interactive',
+        effectivePermissionPolicy: 'interactive',
+      });
+      // Older daemon / remote agent: no permissionPolicy field at all.
+      seedSession({ id: 'policy-absent' });
+    }
+
+    it('refetches only loaded sessions without a per-chat override', async () => {
+      await primeBridge();
+      seedPolicySessions();
+      refreshAgentSessionAfterEventSpy.mockClear();
+
+      capturedHandlers[0]!(settingsChanged('evt-policy-1', 'agents.permissionPolicy', 'allow'));
+      await flush();
+
+      const refreshed = refreshAgentSessionAfterEventSpy.mock.calls.map(
+        (call) => (call as unknown[])[0],
+      );
+      expect(refreshed).toEqual(['policy-default']);
+      expect(refreshAgentSessionAfterEventSpy).toHaveBeenCalledWith('policy-default', WS);
+    });
+
+    it('refetches nothing for an unrelated settings key', async () => {
+      await primeBridge();
+      seedPolicySessions();
+      refreshAgentSessionAfterEventSpy.mockClear();
+
+      capturedHandlers[0]!(settingsChanged('evt-policy-2', 'mcp.enableUserServers', true));
+      await flush();
+
+      expect(refreshAgentSessionAfterEventSpy).not.toHaveBeenCalled();
+    });
   });
 
   it('invalidates existing model catalogs on host settings invalidation without another reader', async () => {
@@ -2850,6 +2971,26 @@ describe('daemonEventsBridge (interrupt regression — interrupted deltas stay v
     );
   });
 
+  it('records a startup-window interrupt (§7.2 stream:end WITHOUT messageId) as an interrupted turn, and the next normal terminal clears it', async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+    // A Stop from another client during turn startup persists no assistant
+    // row, so the transcript cannot tell the queue-drain prediction that
+    // this turn was stopped; the turn-scoped flag must.
+    handler(
+      notification('agent:stream:end', {
+        agentId: AGENT,
+        stopReason: 'interrupted',
+        interruptReason: 'user_stop',
+      }),
+    );
+    expect(selectChatLastTurnInterrupted.select(appStore.state, AGENT)).toBe(true);
+    expect(selectChatIsInterrupting.select(appStore.state, AGENT)).toBe(false);
+
+    handler(notification('agent:stream:end', { agentId: AGENT, messageId: MESSAGE_ID }));
+    expect(selectChatLastTurnInterrupted.select(appStore.state, AGENT)).toBe(false);
+  });
+
   it('agent preemption mid-stream (§7.2 interruptedBy agent): the reason-specific label resolves LIVE without a reload', async () => {
     await primeBridge();
     const handler = capturedHandlers[0]!;
@@ -4242,6 +4383,230 @@ describe('daemonEventsBridge (queue drain-start — agent:queue:processing → c
   });
 });
 
+// PROTOCOL §6.5/§6.6: a queue-drained prompt turn emits no
+// `agent:stream:start`; `agent:queue:processing` is its explicit drain-start
+// signal. The bridge must open the Thinking/busy state on it — otherwise the
+// drained user row renders with no indicator until the model's first output.
+describe('daemonEventsBridge (queue drain-start — agent:queue:processing opens the turn UI)', () => {
+  beforeAll(() => {
+    appStore.init();
+  });
+
+  beforeEach(async () => {
+    appStore.dispatch(clearAllSessions());
+    appStore.dispatch(chatReset(AGENT));
+    onBackendNotificationSpy.mockClear();
+    backendRequestSpy.mockClear();
+    __resetDaemonEventsBridgeForTests();
+    capturedHandlers.length = 0;
+    // The previous turn just ended (`agent:stream:end` cleared the flags).
+    seedSession({ status: AgentStatus.Idle, isStreaming: false, isProcessing: false });
+    markStandingChatSubscription(AGENT);
+    captureStreamUpdates();
+  });
+
+  afterEach(() => {
+    restoreDispatch();
+    clearAllStandingChatSubscriptions();
+    vi.clearAllMocks();
+  });
+
+  function processing(
+    handler: (n: { method: string; params?: unknown }) => void,
+    data: Record<string, unknown> = {},
+  ): void {
+    handler(
+      notification('agent:queue:processing', {
+        agentId: AGENT,
+        messageId: 'q-1',
+        content: 'queued follow-up',
+        turnId: 'turn-drain-1',
+        ...data,
+      }),
+    );
+  }
+
+  function statusEvent(handler: (n: { method: string; params?: unknown }) => void): void {
+    handler(
+      notification('agent:stream:status', {
+        agentId: AGENT,
+        phase: 'prompt',
+        message: 'Sent prompt…',
+        timestamp: 1000,
+      }),
+    );
+  }
+
+  it('opens the Thinking/busy state before any stream activity, without adding a user row', async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+    expect(selectAgentIsResponding.select(appStore.state, AGENT)).toBe(false);
+
+    processing(handler);
+
+    expect(selectAgentIsResponding.select(appStore.state, AGENT)).toBe(true);
+    const session = readSession();
+    expect(session?.liveTurnOpen).toBe(true);
+    // Daemon-owned liveness only: the send-path flags stay untouched.
+    expect(session?.isStreaming).toBe(false);
+    expect(session?.isProcessing).toBe(false);
+    // The drained row arrives on its own `agent:message` echo; the drain-start
+    // signal never fabricates one.
+    expect((session?.messages ?? []).filter((m) => m.role === 'user')).toEqual([]);
+  });
+
+  it('opens the turn for a batch flush carrying queuedMessages', async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+    const row = (id: string, position: number) => ({
+      id,
+      turnId: `turn-${id}`,
+      content: id,
+      queuedAt: '2026-10-02T00:00:00Z',
+      position,
+    });
+
+    processing(handler, {
+      messageId: 'a',
+      turnId: 'turn-a',
+      content: 'a',
+      queuedMessages: [row('a', 0), row('b', 1)],
+    });
+
+    expect(selectAgentIsResponding.select(appStore.state, AGENT)).toBe(true);
+  });
+
+  it("keeps a drained turn live when the previous turn's completion already settled the session idle", async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+    // The old turn's terminal chat frame settled the session before the drain.
+    appStore.dispatch(
+      updateSession(AGENT, {
+        status: AgentStatus.RuntimeIdle,
+        isActive: true,
+        liveTurnOpen: false,
+        liveTurnOpenedAt: undefined,
+      }),
+    );
+
+    processing(handler);
+    // A later refresh re-stores the renderer's own copy of the session.
+    appStore.dispatch(upsertSession({ ...readSession()!, workspaceId: WS }));
+
+    expect(readSession()?.status).toBe(AgentStatus.Active);
+    expect(readSession()?.liveTurnOpen).toBe(true);
+    expect(selectAgentIsResponding.select(appStore.state, AGENT)).toBe(true);
+  });
+
+  it("stamps the drain frame's daemon timestamp as the live-turn ordering signal", async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+
+    processing(handler);
+
+    // The chat-subscribe snapshot guard compares this against the old turn's
+    // terminal row, so a late idle snapshot cannot close the drained turn.
+    expect(readSession()?.liveTurnOpen).toBe(true);
+    expect(readSession()?.liveTurnOpenedAt).toBe('2026-01-02T00:00:00.000Z');
+  });
+
+  it('a replayed frame mid-turn leaves the Thinking timer and status lines untouched', async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+    processing(handler);
+    statusEvent(handler);
+    const statusEventsBefore = readStatusEvents();
+    expect(statusEventsBefore.length).toBeGreaterThan(0);
+
+    processing(handler, { messageId: 'q-recovered' });
+
+    expect(selectAgentIsResponding.select(appStore.state, AGENT)).toBe(true);
+    expect(readStatusEvents()).toEqual(statusEventsBefore);
+  });
+
+  it('does not restart a local send that the daemon auto-queued and then drained', async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+    // Turn-startup race: the send path opened the turn, the daemon queued it.
+    appStore.dispatch(chatSendStarted(AGENT, WS));
+    statusEvent(handler);
+    const startedAt = appStore.state.chatState.byAgentId[AGENT].streamingStartTime;
+    const statusEventsBefore = readStatusEvents();
+    expect(startedAt).toEqual(expect.any(Number));
+
+    processing(handler);
+
+    expect(selectAgentIsResponding.select(appStore.state, AGENT)).toBe(true);
+    expect(appStore.state.chatState.byAgentId[AGENT].streamingStartTime).toBe(startedAt);
+    expect(readStatusEvents()).toEqual(statusEventsBefore);
+  });
+
+  it('a legacy frame without turnId still opens the turn', async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+
+    processing(handler, { turnId: undefined });
+
+    expect(selectAgentIsResponding.select(appStore.state, AGENT)).toBe(true);
+  });
+
+  it('a malformed frame does not open the turn', async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+
+    handler(notification('agent:queue:processing', { agentId: AGENT }));
+    processing(handler, { queuedMessages: [] });
+
+    expect(selectAgentIsResponding.select(appStore.state, AGENT)).toBe(false);
+  });
+
+  it('a drained turn that fails before streaming clears the busy state and shows the error', async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+    processing(handler);
+    expect(selectAgentIsResponding.select(appStore.state, AGENT)).toBe(true);
+
+    handler(
+      notification('agent:failed', {
+        agentId: AGENT,
+        error: 'boom',
+        status: 'error',
+        turnId: 'turn-drain-1',
+      }),
+    );
+
+    expect(selectAgentIsResponding.select(appStore.state, AGENT)).toBe(false);
+    expect(appStore.state.chatState.byAgentId[AGENT].error).toBe('boom');
+  });
+
+  it('ignores a frame from a workspace that does not own the agent', async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+    const foreign = notification('agent:queue:processing', {
+      agentId: AGENT,
+      messageId: 'q-1',
+      turnId: 'turn-foreign',
+    });
+    foreign.params.event.workspaceId = 'ws-other';
+
+    handler(foreign);
+
+    expect(selectAgentIsResponding.select(appStore.state, AGENT)).toBe(false);
+  });
+
+  it('never fabricates a placeholder session for an agent that is not hydrated yet', async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+
+    processing(handler, { agentId: 'agent-unknown' });
+
+    const state = appStore.state as {
+      agentSessions?: { byAgentId: Record<string, StoredAgentSession> };
+    };
+    expect(state.agentSessions?.byAgentId['agent-unknown']).toBeUndefined();
+  });
+});
+
 describe('daemonEventsBridge (fan-out scope gate — subscriptionId-aware delivery)', () => {
   beforeAll(() => {
     appStore.init();
@@ -4867,29 +5232,6 @@ describe('daemonEventsBridge (legacy mock-IPC relay — daemon events → listen
     expect(gitSeen).toEqual([]);
   });
 
-  it('re-emits line-attribution:updated with { workspaceId, noteId, attributions } for the gutter', async () => {
-    // PROTOCOL §5.2.1 / §6.5 — daemon emits the self-sufficient payload; the
-    // bridge forwards it so LineAttributionGutter's listenSync path fires.
-    await primeBridge();
-    const seen = listenOn('line-attribution:updated');
-
-    const attributions = {
-      '1': {
-        timestamp: 1720193696000,
-        author: { id: 'system', name: 'intentd', type: 'system' as const },
-      },
-    };
-    capturedHandlers[0]!(
-      notification('line-attribution:updated', {
-        workspaceId: WS,
-        noteId: 'note-abc',
-        attributions,
-      }),
-    );
-
-    expect(seen).toEqual([{ workspaceId: WS, noteId: 'note-abc', attributions }]);
-  });
-
   it('re-emits workspace:updated with the event data as changes', async () => {
     await primeBridge();
     const seen = listenOn('workspace:updated');
@@ -5343,6 +5685,52 @@ describe('daemonEventsBridge (permission flow — PROTOCOL §8 request/resolved 
         { id: 'reject_once', label: 'Deny', destructive: true },
       ],
     });
+  });
+
+  it('keeps option kind and allow_always scope from agent:permission:request (PROTOCOL §8)', async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+
+    handler(
+      notification('agent:permission:request', {
+        requestId: 'perm-option-kind',
+        sessionId: AGENT,
+        title: 'Run command',
+        options: [
+          { id: 'allow-once', label: 'Yes', destructive: false, kind: 'allow_once' },
+          {
+            id: 'allow-with-updates',
+            label: 'Yes, and do not ask again',
+            destructive: false,
+            kind: 'allow_always',
+            scope: 'workspace',
+          },
+          { id: 'odd', label: 'Odd', kind: 'later_maybe', scope: 'galaxy' },
+        ],
+        timestamp: 1718600000000,
+      }),
+    );
+
+    expect(
+      readPermissionRequests().find((r) => r.requestId === 'perm-option-kind')?.options,
+    ).toEqual([
+      { id: 'allow-once', label: 'Yes', destructive: false, kind: 'allow_once' },
+      {
+        id: 'allow-with-updates',
+        label: 'Yes, and do not ask again',
+        destructive: false,
+        kind: 'allow_always',
+        scope: 'workspace',
+      },
+      { id: 'odd', label: 'Odd' },
+    ]);
+
+    handler(
+      notification('agent:permission:resolved', {
+        requestId: 'perm-option-kind',
+        outcome: { outcome: 'cancelled' },
+      }),
+    );
   });
 
   it('clears the request via removePermissionRequest on agent:permission:resolved', async () => {
@@ -6127,6 +6515,100 @@ describe('daemonEventsBridge (session lifecycle — agent:created/renamed/update
     expect(state.agentSessions.byAgentId[AGENT]?.messages[0].id).toBe('asst-1');
   });
 
+  it('agent:renamed retitles a self-named Assistant chat synchronously', () => {
+    const chiefAgent = 'agent-chief-self-named';
+    appStore.dispatch(
+      bulkUpsertSessions([
+        {
+          id: chiefAgent,
+          backendSessionId: 'backend-chief',
+          workspaceId: CHIEF_WORKSPACE_ID,
+          name: 'Assistant',
+          nameExplicitlySet: false,
+          status: AgentStatus.Active,
+          messages: [
+            {
+              id: 'user-1',
+              role: 'user',
+              contentBlocks: [{ type: 'text', text: 'tell me about the latest speech model' }],
+              timestamp: '2026-01-02T00:00:00.000Z',
+            },
+          ],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        } as AgentSession,
+      ]),
+    );
+    const titleOf = () =>
+      selectChiefThreads.select(appStore.state).find((thread) => thread.agentId === chiefAgent)
+        ?.title;
+    expect(titleOf()).toBe('tell me about the latest speech model');
+
+    capturedHandlers[0]!({
+      method: 'events.event',
+      params: {
+        event: {
+          id: 'evt-chief-renamed',
+          workspaceId: CHIEF_WORKSPACE_ID,
+          timestamp: '2026-01-02T00:00:01.000Z',
+          type: 'agent:renamed',
+          actor: { type: 'agent', id: chiefAgent },
+          data: { agentId: chiefAgent, name: 'Speech model' },
+        },
+      },
+    });
+
+    expect(titleOf()).toBe('Speech model');
+  });
+
+  it('agent:renamed with nameExplicitlySet: false keeps the first-message preview', () => {
+    const chiefAgent = 'agent-chief-implicit-rename';
+    appStore.dispatch(
+      bulkUpsertSessions([
+        {
+          id: chiefAgent,
+          backendSessionId: 'backend-chief-implicit',
+          workspaceId: CHIEF_WORKSPACE_ID,
+          name: 'Assistant',
+          nameExplicitlySet: false,
+          status: AgentStatus.Active,
+          messages: [
+            {
+              id: 'user-1',
+              role: 'user',
+              contentBlocks: [{ type: 'text', text: 'summarize the release notes' }],
+              timestamp: '2026-01-02T00:00:00.000Z',
+            },
+          ],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        } as AgentSession,
+      ]),
+    );
+    const titleOf = () =>
+      selectChiefThreads.select(appStore.state).find((thread) => thread.agentId === chiefAgent)
+        ?.title;
+    expect(titleOf()).toBe('summarize the release notes');
+
+    capturedHandlers[0]!({
+      method: 'events.event',
+      params: {
+        event: {
+          id: 'evt-chief-implicit-renamed',
+          workspaceId: CHIEF_WORKSPACE_ID,
+          timestamp: '2026-01-02T00:00:01.000Z',
+          type: 'agent:renamed',
+          actor: { type: 'system' },
+          data: { agentId: chiefAgent, name: 'Auto title', nameExplicitlySet: false },
+        },
+      },
+    });
+
+    const session = appStore.state.agentSessions.byAgentId[chiefAgent];
+    expect(session).toMatchObject({ name: 'Auto title', nameExplicitlySet: false });
+    expect(titleOf()).toBe('summarize the release notes');
+  });
+
   it('agent:updated re-reads through the seam and does not clobber the local transcript', async () => {
     const message: AgentMessage = {
       id: 'asst-keep',
@@ -6175,6 +6657,31 @@ describe('daemonEventsBridge (session lifecycle — agent:created/renamed/update
     // transcript on metadata-only reads (see FE 69f8c74c).
     expect(state.agentSessions.byAgentId[AGENT]?.messages).toHaveLength(1);
     expect(state.agentSessions.byAgentId[AGENT]?.messages[0].id).toBe('asst-keep');
+  });
+
+  it('agent:updated carrying permissionPolicy re-reads so the effective policy converges', async () => {
+    appStore.dispatch(
+      bulkUpsertSessions([
+        {
+          id: AGENT,
+          backendSessionId: 'backend-1',
+          workspaceId: WS,
+          name: 'A',
+          status: AgentStatus.Active,
+          messages: [],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        } as AgentSession,
+      ]),
+    );
+    refreshAgentSessionAfterEventSpy.mockClear();
+
+    capturedHandlers[0]!(
+      notification('agent:updated', { agentId: AGENT, permissionPolicy: 'interactive' }),
+    );
+    await flush();
+
+    expect(refreshAgentSessionAfterEventSpy).toHaveBeenCalledWith(AGENT, WS);
   });
 
   it('forwards an agent:updated event that arrives while the prior refresh is in flight', async () => {
@@ -8608,7 +9115,7 @@ describe('daemonEventsBridge (task:status-changed → applyTaskStatusChanged)', 
   });
 });
 
-describe('daemonEventsBridge (comment:added / comment:resolved → applyCommentFromEvent)', () => {
+describe('daemonEventsBridge (comment:added / comment:resolved → commentEventReceived)', () => {
   const COMMENT_WS = 'ws-comment-1';
 
   beforeAll(() => appStore.init());
@@ -9537,6 +10044,39 @@ describe('daemonEventsBridge (workspace:updated → workspace slice)', () => {
     expect(ws.archivedAt).toBeUndefined();
   });
 
+  it('merges the retire delta and clears retiredAt on the revive delta', async () => {
+    await seedWorkspace();
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+
+    handler(
+      updatedNotification({
+        archived: true,
+        status: 'Retired',
+        archivedAt: '2026-10-01T00:00:00.000Z',
+        retiredAt: '2026-10-20T00:00:00.000Z',
+      }),
+    );
+    let ws = await readWorkspace();
+    expect(ws.status).toBe('Retired');
+    expect(ws.retiredAt).toBe('2026-10-20T00:00:00.000Z');
+
+    handler(
+      updatedNotification({
+        archived: false,
+        status: 'Active',
+        archivedAt: null,
+        retiredAt: null,
+        branch: 'intent/revived',
+        revived: { reason: 'manual' },
+      }),
+    );
+    ws = await readWorkspace();
+    expect(ws.status).toBe('Active');
+    expect(ws.retiredAt).toBeUndefined();
+    expect(ws.branch).toBe('intent/revived');
+  });
+
   it('merges a statusImageAssetId delta onto the entity (agent setStatusImage parity)', async () => {
     await seedWorkspace();
     await primeBridge();
@@ -9550,6 +10090,84 @@ describe('daemonEventsBridge (workspace:updated → workspace slice)', () => {
     expect(ws.statusImageAssetId).toBe('asset-abc123');
     // Unrelated fields on the entity stay intact.
     expect(ws.branch).toBe('main');
+  });
+
+  it('applies, replaces and clears a workspace label delta (PROTOCOL §5.1 labels)', async () => {
+    await seedWorkspace();
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+
+    handler(updatedNotification({ label: 'pinned' }));
+    expect((await readWorkspace()).label).toBe('pinned');
+
+    handler(updatedNotification({ label: 'For Later' }));
+    expect((await readWorkspace()).label).toBe('For Later');
+
+    // A delta without the key leaves the label untouched.
+    handler(updatedNotification({ title: 'Renamed' }));
+    expect((await readWorkspace()).label).toBe('For Later');
+
+    // The explicit wire null clears it.
+    handler(updatedNotification({ label: null }));
+    const ws = await readWorkspace();
+    expect(ws.label).toBeUndefined();
+    expect(ws.branch).toBe('main');
+  });
+
+  it('applies and clears the auto-archive opt-out delta (PROTOCOL §5.1)', async () => {
+    await seedWorkspace();
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+
+    handler(updatedNotification({ autoArchiveDisabled: true }));
+    expect((await readWorkspace()).autoArchiveDisabled).toBe(true);
+
+    // A delta without the key leaves the flag untouched.
+    handler(updatedNotification({ title: 'Renamed' }));
+    expect((await readWorkspace()).autoArchiveDisabled).toBe(true);
+
+    // `false` turns it off; the entity keeps the wire shape (absent while off).
+    handler(updatedNotification({ autoArchiveDisabled: false }));
+    expect((await readWorkspace()).autoArchiveDisabled).toBeUndefined();
+
+    // A non-boolean value is ignored.
+    handler(updatedNotification({ autoArchiveDisabled: 'yes' }));
+    expect((await readWorkspace()).autoArchiveDisabled).toBeUndefined();
+  });
+
+  it('merges a home delta (PROTOCOL nodes.md "Workspace homes")', async () => {
+    await seedWorkspace();
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+    const home = {
+      homeId: 'h-1',
+      nodeId: 'd-mac-studio',
+      name: 'Mac Studio',
+      state: 'detached',
+      since: '2026-11-12T09:42:00Z',
+      lastBackupAt: '2026-11-12T09:41:00Z',
+    };
+
+    handler(updatedNotification({ home }));
+    expect((await readWorkspace()).home).toEqual(home);
+
+    // A delta without the key leaves the home untouched.
+    handler(updatedNotification({ title: 'Renamed' }));
+    expect((await readWorkspace()).home).toEqual(home);
+
+    // A move: the next delta replaces the whole home.
+    const moving = { ...home, homeId: 'h-2', state: 'moving', since: '2026-11-12T10:00:00Z' };
+    handler(updatedNotification({ home: moving }));
+    expect((await readWorkspace()).home).toEqual(moving);
+
+    // A value outside the contract (no homeId) is ignored.
+    handler(updatedNotification({ home: { ...home, homeId: '' } }));
+    expect((await readWorkspace()).home).toEqual(moving);
+
+    // A state this app does not know is kept as served, never dropped.
+    const later = { ...moving, state: 'hibernating', since: '2026-11-12T10:05:00Z' };
+    handler(updatedNotification({ home: later }));
+    expect((await readWorkspace()).home).toEqual(later);
   });
 
   it('clears statusImageAssetId on an explicit null in the delta', async () => {
@@ -9618,6 +10236,84 @@ describe('daemonEventsBridge (workspace:updated → workspace slice)', () => {
   // (`workspace.get`, single-flight + trailing coalesce), and the production
   // warning path is driven end-to-end with no manual row re-seed or list
   // refresh in between.
+  describe('this guest window removed from the workspace (members.remove / members.leave)', () => {
+    // The window's backend id is the guest session id; the default local id
+    // stands in for it so the real connections state binds the session.
+    const SESSION_ID = 'local';
+    const PRINCIPAL = 'p-guest';
+
+    async function bindGuestSession(): Promise<void> {
+      const { guestSessionsListReceived } =
+        await import('$store/renderer/slices/guest-sessions/guest-sessions-slice');
+      appStore.dispatch(
+        guestSessionsListReceived({
+          sessions: [
+            {
+              id: SESSION_ID,
+              label: 'studio.local',
+              host: '10.0.0.7',
+              hosts: ['10.0.0.7'],
+              port: 8443,
+              fingerprint: 'AB:CD',
+              tcAddress: null,
+              hostname: 'studio.local',
+              principalId: PRINCIPAL,
+              login: 'octocat',
+              tokenEncrypted: true,
+              workspaces: [{ id: WS_UPD, title: 'Original' }],
+              updatedAt: 1,
+            },
+          ],
+          openIds: [SESSION_ID],
+          connectedIds: [SESSION_ID],
+        }),
+      );
+    }
+
+    afterEach(async () => {
+      const { guestSessionsListReceived } =
+        await import('$store/renderer/slices/guest-sessions/guest-sessions-slice');
+      appStore.dispatch(guestSessionsListReceived({ sessions: [], openIds: [], connectedIds: [] }));
+    });
+
+    it('says "you left" for this window\'s own leave and consumes the marker, even after the leave settled', async () => {
+      const { leaveWorkspaceOperationSettled, leaveWorkspaceOperationStarted } =
+        await import('$store/renderer/slices/guest-sessions/guest-sessions-slice');
+      await seedWorkspace();
+      await bindGuestSession();
+      await primeBridge();
+      const handler = capturedHandlers[0]!;
+      appStore.dispatch(leaveWorkspaceOperationStarted(SESSION_ID, WS_UPD));
+      // The host's reply can overtake its asynchronously delivered delta.
+      appStore.dispatch(leaveWorkspaceOperationSettled(SESSION_ID, WS_UPD));
+
+      handler(
+        updatedNotification({ members: true, removedPrincipalId: PRINCIPAL, memberCount: 1 }),
+      );
+
+      expect(showWorkspaceAccessRemovedToastSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ workspaceId: WS_UPD, title: 'Original', selfInitiated: true }),
+      );
+      const state = appStore.state as { guestSessions: { selfLeaveWorkspaceKeys: string[] } };
+      expect(state.guestSessions.selfLeaveWorkspaceKeys).toEqual([]);
+    });
+
+    it('says "you were removed" when the owner removed this guest', async () => {
+      await seedWorkspace();
+      await bindGuestSession();
+      await primeBridge();
+      const handler = capturedHandlers[0]!;
+
+      handler(
+        updatedNotification({ members: true, removedPrincipalId: PRINCIPAL, memberCount: 1 }),
+      );
+
+      expect(showWorkspaceAccessRemovedToastSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ workspaceId: WS_UPD, selfInitiated: false }),
+      );
+    });
+  });
+
   describe('membership summary convergence → archive / delete warning gating', () => {
     let daemonRow: { memberCount: number; openInviteCount: number };
     let stopOperationsSaga: (() => void) | undefined;
@@ -10399,7 +11095,6 @@ describe('daemonEventsBridge (workspace:attention-changed → workspace slice)',
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
-    markWorkspaceSeenSpy.mockClear();
     __resetDaemonEventsBridgeForTests();
     capturedHandlers.length = 0;
   });
@@ -10566,7 +11261,9 @@ describe('daemonEventsBridge (workspace:attention-changed → workspace slice)',
 
       const ws = await readWorkspace();
       expect(ws.attention).toBe('unread');
-      expect(markWorkspaceSeenSpy).not.toHaveBeenCalled();
+      expect(backendRequestSpy.mock.calls.map(([method]) => method)).not.toContain(
+        'workspace.markSeen',
+      );
     } finally {
       window.history.pushState({}, '', '/');
     }
@@ -10580,7 +11277,9 @@ describe('daemonEventsBridge (workspace:attention-changed → workspace slice)',
     handler(attentionChangedNotification('none'));
     handler(attentionChangedNotification('review_required'));
 
-    expect(markWorkspaceSeenSpy).not.toHaveBeenCalled();
+    expect(backendRequestSpy.mock.calls.map(([method]) => method)).not.toContain(
+      'workspace.markSeen',
+    );
   });
 
   it('prefers data.workspaceId over the envelope workspaceId (self-sufficient payload)', async () => {
@@ -10807,6 +11506,190 @@ describe('daemonEventsBridge (workspace:waiting-changed → workspace slice)', (
 
     const ws = await readWorkspace();
     expect(ws.waiting).toBe(true);
+  });
+});
+
+describe('daemonEventsBridge (workspace:scriptsRunning-changed → workspace slice)', () => {
+  const WS_SCRIPTS = 'ws-scripts-running-1';
+
+  beforeAll(() => appStore.init());
+
+  beforeEach(async () => {
+    onBackendNotificationSpy.mockClear();
+    backendRequestSpy.mockClear();
+    __resetDaemonEventsBridgeForTests();
+    capturedHandlers.length = 0;
+  });
+
+  afterEach(() => vi.clearAllMocks());
+
+  async function seedWorkspace(): Promise<void> {
+    const { setWorkspaceEntity } = await import('$store/renderer/slices/workspace/workspace-slice');
+    const { WorkspaceStatus } = await import('$shared/types');
+    appStore.dispatch(
+      setWorkspaceEntity({
+        id: WS_SCRIPTS,
+        title: 'Scripts ws',
+        branch: 'main',
+        status: WorkspaceStatus.Active,
+        changesets: [],
+        timeline: [],
+        conversationInfo: [],
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      } as never),
+    );
+  }
+
+  async function readWorkspace(): Promise<{ scriptsRunning?: boolean }> {
+    const { getItem } = await import('@themislib/themis/utils/collections/collection-utils');
+    const state = appStore.state as { workspace: { workspaces: unknown } };
+    return (getItem(state.workspace.workspaces as never, WS_SCRIPTS) ?? {}) as never;
+  }
+
+  function notification(scriptsRunning: unknown, envelopeWorkspaceId?: string) {
+    return {
+      method: 'events.event',
+      params: {
+        event: {
+          id: `evt-scripts-${String(scriptsRunning)}-${envelopeWorkspaceId ?? 'none'}`,
+          ...(envelopeWorkspaceId ? { workspaceId: envelopeWorkspaceId } : {}),
+          timestamp: '2026-01-02T00:00:00.000Z',
+          type: 'workspace:scriptsRunning-changed',
+          actor: { type: 'system' },
+          data: { workspaceId: WS_SCRIPTS, scriptsRunning },
+        },
+      },
+    };
+  }
+
+  it('subscribes to workspace:scriptsRunning-changed in the bridge firehose filter', () => {
+    expect(DAEMON_EVENTS_SUBSCRIBE_TYPES).toContain('workspace:scriptsRunning-changed');
+  });
+
+  it('merges scriptsRunning transitions onto the workspace entity', async () => {
+    await seedWorkspace();
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+
+    handler(notification(true, WS_SCRIPTS));
+    expect((await readWorkspace()).scriptsRunning).toBe(true);
+
+    handler(notification(false, WS_SCRIPTS));
+    expect((await readWorkspace()).scriptsRunning).toBe(false);
+  });
+
+  it('ignores a non-boolean flag', async () => {
+    await seedWorkspace();
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+
+    handler(notification(true, WS_SCRIPTS));
+    handler(notification('yes', WS_SCRIPTS));
+    expect((await readWorkspace()).scriptsRunning).toBe(true);
+  });
+
+  it('applies the self-sufficient payload without an envelope workspaceId', async () => {
+    await seedWorkspace();
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+
+    handler(notification(true));
+    expect((await readWorkspace()).scriptsRunning).toBe(true);
+  });
+});
+
+describe('daemonEventsBridge (workspace:backgroundTasksRunning-changed → workspace slice)', () => {
+  const WS_BACKGROUND = 'ws-background-tasks-running-1';
+
+  beforeAll(() => appStore.init());
+
+  beforeEach(async () => {
+    onBackendNotificationSpy.mockClear();
+    backendRequestSpy.mockClear();
+    __resetDaemonEventsBridgeForTests();
+    capturedHandlers.length = 0;
+  });
+
+  afterEach(() => vi.clearAllMocks());
+
+  async function seedWorkspace(): Promise<void> {
+    const { setWorkspaceEntity } = await import('$store/renderer/slices/workspace/workspace-slice');
+    const { WorkspaceStatus } = await import('$shared/types');
+    appStore.dispatch(
+      setWorkspaceEntity({
+        id: WS_BACKGROUND,
+        title: 'Background ws',
+        branch: 'main',
+        status: WorkspaceStatus.Active,
+        changesets: [],
+        timeline: [],
+        conversationInfo: [],
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      } as never),
+    );
+  }
+
+  async function readWorkspace(): Promise<{
+    backgroundTasksRunning?: boolean;
+    scriptsRunning?: boolean;
+  }> {
+    const { getItem } = await import('@themislib/themis/utils/collections/collection-utils');
+    const state = appStore.state as { workspace: { workspaces: unknown } };
+    return (getItem(state.workspace.workspaces as never, WS_BACKGROUND) ?? {}) as never;
+  }
+
+  function notification(backgroundTasksRunning: unknown, envelopeWorkspaceId?: string) {
+    return {
+      method: 'events.event',
+      params: {
+        event: {
+          id: `evt-background-${String(backgroundTasksRunning)}-${envelopeWorkspaceId ?? 'none'}`,
+          ...(envelopeWorkspaceId ? { workspaceId: envelopeWorkspaceId } : {}),
+          timestamp: '2026-01-02T00:00:00.000Z',
+          type: 'workspace:backgroundTasksRunning-changed',
+          actor: { type: 'system' },
+          data: { workspaceId: WS_BACKGROUND, backgroundTasksRunning },
+        },
+      },
+    };
+  }
+
+  it('subscribes to workspace:backgroundTasksRunning-changed in the bridge firehose filter', () => {
+    expect(DAEMON_EVENTS_SUBSCRIBE_TYPES).toContain('workspace:backgroundTasksRunning-changed');
+  });
+
+  it('merges backgroundTasksRunning transitions without touching scriptsRunning', async () => {
+    await seedWorkspace();
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+
+    handler(notification(true, WS_BACKGROUND));
+    expect((await readWorkspace()).backgroundTasksRunning).toBe(true);
+    expect((await readWorkspace()).scriptsRunning).toBeUndefined();
+
+    handler(notification(false, WS_BACKGROUND));
+    expect((await readWorkspace()).backgroundTasksRunning).toBe(false);
+  });
+
+  it('ignores a non-boolean flag', async () => {
+    await seedWorkspace();
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+
+    handler(notification(true, WS_BACKGROUND));
+    handler(notification('yes', WS_BACKGROUND));
+    expect((await readWorkspace()).backgroundTasksRunning).toBe(true);
+  });
+
+  it('applies the self-sufficient payload without an envelope workspaceId', async () => {
+    await seedWorkspace();
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+
+    handler(notification(true));
+    expect((await readWorkspace()).backgroundTasksRunning).toBe(true);
   });
 });
 
@@ -11060,6 +11943,44 @@ describe('daemonEventsBridge (dropped deltas for unhydrated workspaces → targe
     pendingFetches[1]!({ workspace: fresh });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect((await readWorkspace(WS))?.attention).toBe('unread');
+  });
+
+  // Regression (cloudlands-fe#3647 review): presence-detected flags
+  // (`scriptsRunning`, `waiting`) are omitted when false (PROTOCOL §5.1), so a
+  // trailing workspace.get row without them must clear the value the leading
+  // read stored — a shallow upsert would keep the stale `true` and leave Home
+  // showing Running/Waiting after the command or watch ended.
+  it('a trailing workspace.get that omits a presence-detected flag clears the leading value', async () => {
+    const WS = 'ws-unhydrated-omitted-flag';
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+    const leading = await makeWorkspace(WS, { scriptsRunning: true, waiting: true });
+    const trailing = await makeWorkspace(WS, {});
+
+    const pendingFetches: Array<(value: unknown) => void> = [];
+    backendRequestSpy.mockImplementation(async (method: string) => {
+      if (method !== 'workspace.get') return { subscriptionId: 'sub-1' };
+      return new Promise((resolve) => {
+        pendingFetches.push(resolve);
+      });
+    });
+
+    handler(changedNotification('workspace:scriptsRunning-changed', WS, { scriptsRunning: true }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(pendingFetches).toHaveLength(1);
+
+    handler(changedNotification('workspace:scriptsRunning-changed', WS, { scriptsRunning: false }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    pendingFetches[0]!({ workspace: leading });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((await readWorkspace(WS))?.scriptsRunning).toBe(true);
+
+    expect(pendingFetches).toHaveLength(2);
+    pendingFetches[1]!({ workspace: trailing });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((await readWorkspace(WS))?.scriptsRunning).toBeUndefined();
+    expect((await readWorkspace(WS))?.waiting).toBeUndefined();
   });
 });
 
@@ -11738,11 +12659,13 @@ describe('daemonEventsBridge (persisted message pushes)', () => {
         agentId: AGENT,
         pendingProposals: [],
         proposalResolutions: { p1: 'applied' },
+        proposalCreatedWorkspaces: { p1: 'ws-created' },
       }),
     );
     expect(appStore.state.agentSessions.byAgentId[AGENT]?.metadata).toMatchObject({
       pendingProposals: [],
       proposalResolutions: { p1: 'applied' },
+      proposalCreatedWorkspaces: { p1: 'ws-created' },
     });
     expect(refreshAgentSessionAfterEventSpy).not.toHaveBeenCalled();
     handler(notification('agent:updated', { agentId: AGENT, modelId: 'new-provider-model' }));
@@ -13958,6 +14881,42 @@ describe('daemonEventsBridge (create-progress wire contract — git:clone:progre
     });
   });
 
+  it('keeps transfer counters on receiving frames only', async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+    appStore.dispatch(beginWorkspaceCreateProgress(PROGRESS_ID));
+    const transfer = {
+      receivedObjects: 5,
+      totalObjects: 10,
+      receivedBytes: 100,
+      bytesPerSecond: 50,
+    };
+
+    handler(
+      cloneNotification('git:clone:progress', {
+        progressId: PROGRESS_ID,
+        phase: 'receiving',
+        percent: 30,
+        transfer,
+      }),
+    );
+    expect(selectWorkspaceCreateProgress.select(appStore.state, PROGRESS_ID)?.transfer).toEqual(
+      transfer,
+    );
+
+    handler(
+      cloneNotification('git:clone:progress', {
+        progressId: PROGRESS_ID,
+        phase: 'submodules',
+        percent: 72,
+        transfer,
+      }),
+    );
+    expect(
+      selectWorkspaceCreateProgress.select(appStore.state, PROGRESS_ID)?.transfer,
+    ).toBeUndefined();
+  });
+
   it('marks the entry terminal on git:clone:done with ok', async () => {
     await primeBridge();
     const handler = capturedHandlers[0]!;
@@ -14229,6 +15188,34 @@ describe('daemonEventsBridge (REV-2 §5.17 — client:* / browser:tab-* / browse
     handler(tabNotification('browser:tab-closed', { tab: moved }));
     expect(dispatchSpy).toHaveBeenCalledWith(browserTabClosed(WS_BC, TAB.tabId));
     expect(selectWorkspaceBrowserTabsRevision.select(appStore.state, WS_BC)).toBe(3);
+
+    // Unclaimed opens/closes and navigation-only updates cannot move the routed client.
+    const { browserRouteInputChanged } =
+      await import('$store/renderer/slices/browser-clients/browser-clients-slice');
+    const routeInputs = () =>
+      dispatchSpy.mock.calls
+        .map(([action]) => action)
+        .filter((action) => action.type === browserRouteInputChanged.type);
+    expect(routeInputs()).toEqual([]);
+
+    const claimed = { ...TAB, tabId: 'tab-2', ownerAgentId: 'agent-1' };
+    handler(tabNotification('browser:tab-opened', { tab: claimed }));
+    handler(
+      tabNotification('browser:tab-updated', {
+        tab: { ...claimed, hostClientId: 'cli-laptop' },
+        changes: { hostClientId: 'cli-laptop' },
+      }),
+    );
+    handler(tabNotification('browser:tab-closed', { tab: claimed }));
+    expect(routeInputs()).toEqual([
+      browserRouteInputChanged(WS_BC, { kind: 'tab', tab: claimed as never, change: 'opened' }),
+      browserRouteInputChanged(WS_BC, {
+        kind: 'tab',
+        tab: { ...claimed, hostClientId: 'cli-laptop' } as never,
+        change: 'rehomed',
+      }),
+      browserRouteInputChanged(WS_BC, { kind: 'tab', tab: claimed as never, change: 'closed' }),
+    ]);
 
     // Self-sufficient payloads: no browser.listTabs refetch is issued.
     expect(backendRequestSpy.mock.calls.filter(([m]) => m === 'browser.listTabs')).toEqual([]);

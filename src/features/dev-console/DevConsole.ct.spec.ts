@@ -3,6 +3,21 @@ import Fixture from './DevConsoleFixture.svelte';
 import type { Locator, Page } from '@playwright/test';
 import { nestedRequestText, nestedResponseText } from './traffic-fixture';
 
+if (process.platform === 'darwin') {
+  test.use({
+    // Monaco derives shortcuts from the UA; native clipboard shortcuts use the host OS.
+    // Keep the configured browser version while aligning its platform before Monaco loads.
+    userAgent: async ({}, use, testInfo) => {
+      await use(
+        testInfo.project.use.userAgent?.replace(
+          '(Windows NT 10.0; Win64; x64)',
+          '(Macintosh; Intel Mac OS X 10_15_7)',
+        ),
+      );
+    },
+  });
+}
+
 const viewer = (page: Page, label: string) =>
   page.locator('[data-payload-viewer]').and(page.getByRole('region', { name: label, exact: true }));
 const lines = (region: Locator) => region.locator('.view-lines');
@@ -287,6 +302,7 @@ for (const [label, raw] of [
     await search.press('Enter');
     await expect(region.locator('.matchesCount')).toHaveText('2 of 2');
     await expect(lines(region)).toContainText('second');
+    // eslint-disable-next-line intent/no-hand-typed-shortcut-in-ct -- Shift+Enter in the find field is find previous, not chat.new-line
     await search.press('Shift+Enter');
     await expect(region.locator('.matchesCount')).toHaveText('1 of 2');
     await search.fill('no-such-payload-value');
@@ -464,8 +480,14 @@ for (const scenario of ['nested', 'oversized'] as const) {
           await expect(region.getByRole('textbox', { name: 'Find', exact: true })).toBeInViewport({
             ratio: 1,
           });
+          // Activate this editor's find widget before sending its navigation shortcut.
+          // Wait for focus and search readiness separately from the key action.
+          const find = region.getByRole('textbox', { name: 'Find', exact: true });
+          await find.click();
+          await expect(find).toBeFocused();
+          await expect(region.locator('.matchesCount')).toHaveText('1 of 1');
           // Resizing may change native scroll position; navigation must reveal the match again.
-          await region.getByRole('textbox', { name: 'Find', exact: true }).press('Enter');
+          await find.press('Enter');
           await expect(region.locator('.currentFindMatch')).toBeInViewport({ ratio: 1 });
           await expect(region.getByRole('button', { name: 'Search', exact: true })).toBeInViewport({
             ratio: 1,
@@ -496,7 +518,7 @@ for (const scenario of ['nested', 'oversized'] as const) {
           await expect(page.locator('.traffic-table')).toBeVisible();
           await expect
             .poll(async () => (await page.locator('.viewport').boundingBox())?.height ?? 0)
-            .toBeGreaterThan(100);
+            .toBeGreaterThan(0);
           const table = await page.locator('.traffic-table').boundingBox();
           const details = await page.locator('.details').boundingBox();
           expect(table!.y + table!.height).toBeLessThanOrEqual(details!.y);

@@ -33,9 +33,38 @@ import type {
   WorkspaceProgressHeadline,
   WorkspaceProgressInput,
 } from './workspace-types';
+import {
+  canManageWorkspace,
+  workspaceManagementDenied,
+  workspaceManagementVisible,
+  workspaceParticipationContext,
+  workspacePermissionContext,
+  type WorkspaceAuthority,
+} from './workspace-authority';
 import { m } from '$shared/paraglide/messages.js';
 import { formatInteger, formatNumber } from '$lib/i18n/format';
 import { getPrChipLabel } from '$lib/utils/pr-chip-label';
+import { isPlainFolderWorkspace } from '$lib/utils/plain-folder-workspace';
+
+/** Workspace entity changes observed by independent UI projections. */
+export const selectWorkspaceEntities = store.createSelector((state) => state.workspace.workspaces);
+
+// Recomputed only when the workspace collection changes.
+let titlesSource: unknown;
+let titlesById: Record<string, string> = {};
+
+/** Workspace titles keyed by id, for views that label rows by workspace id. */
+export const selectWorkspaceTitlesById = store.createSelector<[], Record<string, string>>(
+  (state) => {
+    if (state.workspace.workspaces !== titlesSource) {
+      titlesSource = state.workspace.workspaces;
+      titlesById = Object.fromEntries(
+        getItems(state.workspace.workspaces).map((workspace) => [workspace.id, workspace.title]),
+      );
+    }
+    return titlesById;
+  },
+);
 
 export const selectWorkspaceLoading = store.createSelector((state) => {
   return state.workspace.loading;
@@ -122,6 +151,11 @@ export const selectWorkspaceById = store.createSelector<[wsId: string], Workspac
   },
 );
 
+/** Plain-folder workspace (no git): every git surface hides. See `isPlainFolderWorkspace`. */
+export const selectIsPlainFolderWorkspace = store.createSelector<[wsId: string], boolean>(
+  (state, wsId) => isPlainFolderWorkspace(selectWorkspaceById.select(state, wsId)),
+);
+
 /**
  * Whether the stored row has been hydrated from `workspace.get` (slim
  * `workspace.list` rows omit the detail-only fields — see
@@ -199,46 +233,41 @@ export const selectCanSetWorkspacePrimaryClient = store.createSelector<[wsId: st
   },
 );
 
-/** Server management authority, independent of owner metadata and experimental visibility. */
+/** Principal facts shared by every per-workspace authority rule (see `workspace-authority`). */
+export const selectWorkspaceAuthority = store.createSelector((state): WorkspaceAuthority => {
+  const snapshot = selectPrincipalSnapshot.select(state);
+  const hostMembership = snapshot?.capabilities.hostMembership === true;
+  return {
+    snapshotReady: !!snapshot,
+    hostMembership,
+    role: selectHostRole.select(state),
+    revoked: selectPrincipalRevoked.select(state),
+    canAdministerHost: selectCanAdministerHost.select(state),
+    collaborationReady: selectCollaborationReady.select(state),
+    capabilitiesReady: hostMembership && selectWorkspaceCapabilitiesReady.select(state),
+    actionContext: selectPrincipalActionContext.select(state),
+  };
+});
+
 export const selectCanManageWorkspace = store.createSelector<[wsId: string], boolean>(
-  (state, wsId) => {
-    const snapshot = selectPrincipalSnapshot.select(state);
-    const role = selectHostRole.select(state);
-    if (!snapshot || role === null) return false;
-    // Virtual host administration never inherits member workspace rights.
-    if (wsId === CHIEF_WORKSPACE_ID || wsId === ROOT_WORKSPACE_ID) return role === 'owner';
-    const workspace = selectWorkspaceById.select(state, wsId);
-    if (!workspace) return false;
-    if (snapshot.capabilities.hostMembership) {
-      return selectWorkspaceCapabilitiesReady.select(state) && workspace?.canManage === true;
-    }
-    // A guest may retain ownership of one workspace without owning the host.
-    return (
-      workspace.myRole === 'owner' || (role === 'owner' && workspace.myRole !== 'collaborator')
-    );
-  },
+  (state, wsId) =>
+    canManageWorkspace(selectWorkspaceAuthority.select(state), wsId, () =>
+      selectWorkspaceById.select(state, wsId),
+    ),
 );
 
-/** Confirmed denial permits destructive cleanup; unknown authority and lab visibility do not. */
 export const selectWorkspaceManagementDenied = store.createSelector<[wsId: string], boolean>(
-  (state, wsId) => {
-    if (selectPrincipalRevoked.select(state)) return true;
-    const role = selectHostRole.select(state);
-    if (role === null) return false;
-    if (wsId === CHIEF_WORKSPACE_ID || wsId === ROOT_WORKSPACE_ID) return role !== 'owner';
-    const workspace = selectWorkspaceById.select(state, wsId);
-    if (selectPrincipalSnapshot.select(state)?.capabilities.hostMembership) {
-      return selectWorkspaceCapabilitiesReady.select(state) && workspace?.canManage === false;
-    }
-    return workspace?.myRole === 'collaborator';
-  },
+  (state, wsId) =>
+    workspaceManagementDenied(selectWorkspaceAuthority.select(state), wsId, () =>
+      selectWorkspaceById.select(state, wsId),
+    ),
 );
 
-/** Existing owner controls remain ordinary UI; member management is an experimental surface. */
 const selectWorkspaceManagementVisible = store.createSelector<[wsId: string], boolean>(
   (state, wsId) =>
-    selectCanManageWorkspace.select(state, wsId) &&
-    (selectCanAdministerHost.select(state) || selectCollaborationReady.select(state)),
+    workspaceManagementVisible(selectWorkspaceAuthority.select(state), wsId, () =>
+      selectWorkspaceById.select(state, wsId),
+    ),
 );
 
 /** Compatibility name for existing workspace-management consumers. */
@@ -279,6 +308,17 @@ export const selectWorkspaceItems = store.createSelector<[], Workspace[]>((state
     (workspace) => workspace.id !== CHIEF_WORKSPACE_ID,
   );
 });
+
+/**
+ * True when the loaded workspace list belongs to this window's backend and
+ * has at least one workspace. Rows from a previous backend never count.
+ */
+export const selectWindowBackendListedWorkspaces = store.createSelector(
+  (state) =>
+    state.connections?.hasReceivedList === true &&
+    state.workspace.loadedBackendId === state.connections.windowBackendId &&
+    selectWorkspaceItems.select(state).length > 0,
+);
 
 export const selectWorkspaceIsEmpty = store.createSelector((state) => {
   return state.workspace.workspaces.ids.length === 0;
@@ -837,36 +877,20 @@ export const selectWorkspaceActionContext = store.createSelector<[wsId: string],
       : null,
 );
 
-/** Collaborators retain ordinary chat/permission rights, without management authority. */
 export const selectWorkspaceParticipationContext = store.createSelector<
   [wsId: string],
   string | null
->((state, wsId) => {
-  const snapshot = selectPrincipalSnapshot.select(state);
-  if (!snapshot) return null;
-  // Chief is a host-owner surface, without an ordinary workspace membership row.
-  if (wsId === CHIEF_WORKSPACE_ID)
-    return selectCanAdministerHost.select(state)
-      ? selectPrincipalActionContext.select(state)
-      : null;
-  if (snapshot.capabilities.hostMembership && !selectWorkspaceCapabilitiesReady.select(state))
-    return null;
-  if (!selectCanAdministerHost.select(state) && !selectCollaborationReady.select(state))
-    return null;
-  const row = selectWorkspaceById.select(state, wsId);
-  if (!row || (row.myRole !== 'owner' && row.myRole !== 'collaborator' && row.canManage !== true))
-    return null;
-  return selectPrincipalActionContext.select(state);
-});
+>((state, wsId) =>
+  workspaceParticipationContext(selectWorkspaceAuthority.select(state), wsId, () =>
+    selectWorkspaceById.select(state, wsId),
+  ),
+);
 
-/** Current shared-host prompt service uses canManage; legacy guest prompts keep their wire rights. */
 export const selectWorkspacePermissionContext = store.createSelector<[wsId: string], string | null>(
   (state, wsId) =>
-    selectPrincipalSnapshot.select(state)?.capabilities.hostMembership
-      ? selectWorkspaceManagementVisible.select(state, wsId)
-        ? selectPrincipalActionContext.select(state)
-        : null
-      : selectWorkspaceParticipationContext.select(state, wsId),
+    workspacePermissionContext(selectWorkspaceAuthority.select(state), wsId, () =>
+      selectWorkspaceById.select(state, wsId),
+    ),
 );
 
 /** workspace.update collaborator fields from the frozen daemon capability contract. */
@@ -885,3 +909,59 @@ export const selectWorkspaceUpdateContext = store.createSelector<
     ? context
     : null;
 });
+
+/** Guest Manager adds only agent setup and saved-script operation, never host execution. */
+export const selectWorkspaceGuestManagerContext = store.createSelector<
+  [wsId: string],
+  string | null
+>((state, wsId) => {
+  if (wsId === CHIEF_WORKSPACE_ID || wsId === ROOT_WORKSPACE_ID) return null;
+  if (selectPrincipalSnapshot.select(state)?.capabilities.workspaceGuestRoles !== true) return null;
+  if (selectWorkspaceById.select(state, wsId)?.myRole !== 'manager') return null;
+  return selectWorkspaceParticipationContext.select(state, wsId);
+});
+
+export const selectWorkspaceAgentManagementContext = store.createSelector<
+  [wsId: string],
+  string | null
+>(
+  (state, wsId) =>
+    selectWorkspaceActionContext.select(state, wsId) ??
+    selectWorkspaceGuestManagerContext.select(state, wsId),
+);
+
+export const selectWorkspaceSavedScriptContext = store.createSelector<
+  [wsId: string],
+  string | null
+>(
+  (state, wsId) =>
+    selectWorkspaceActionContext.select(state, wsId) ??
+    selectWorkspaceGuestManagerContext.select(state, wsId),
+);
+
+/** Workspace owners retain script reads independently of host-execution authority. */
+export const selectWorkspaceScriptReadContext = store.createSelector<[wsId: string], string | null>(
+  (state, wsId) =>
+    selectWorkspaceSavedScriptContext.select(state, wsId) ??
+    (selectCanManageWorkspace.select(state, wsId)
+      ? selectWorkspaceParticipationContext.select(state, wsId)
+      : null),
+);
+
+export const selectHidesAgentCreationActions = store.createSelector<[wsId: string], boolean>(
+  (state, wsId) => selectWorkspaceAgentManagementContext.select(state, wsId) === null,
+);
+
+/**
+ * Named provider profiles (§5.54) are the host administrator's private
+ * configuration. A guest — a guest window, or a seat that cannot manage the
+ * workspace's agents — never sees their names: profile labels read as the
+ * bare provider instead (a guest's catalog cannot resolve them anyway, so
+ * they would otherwise read "Removed profile"). Fails closed, like the agent
+ * management gate, while the window's identity is still settling.
+ */
+export const selectHidesProviderProfileNames = store.createSelector<[wsId: string], boolean>(
+  (state, wsId) =>
+    selectHostRole.select(state) === 'guest' ||
+    (!!wsId && selectHidesAgentCreationActions.select(state, wsId)),
+);

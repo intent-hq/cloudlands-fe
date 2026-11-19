@@ -10,6 +10,7 @@ import type {
   AgentScopeCounts,
 } from '$shared/types';
 import type { UnifiedAgentConfig } from '$shared/types/agent.types';
+import type { AgentPermissionPolicy } from '$shared/types/agent-session';
 import { isBackgroundAgentSession } from '$shared/utils/agent-scope';
 import { createAction, createAsyncAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
@@ -35,7 +36,19 @@ export interface WorkspaceAgentState {
   agentIds: string[];
   /** Ordered list of foreground agent IDs belonging to this workspace. */
   foregroundAgentIds: AgentId[];
+  /**
+   * True once a full agent-list read has stored its rows, counts and sessions: the
+   * read sets it last, so when it first turns on the list is complete. It stays true
+   * across later reads, which replace rows (`setAgents`) before their sessions land;
+   * use `agentsReadRevision` to tell when a later read has finished.
+   */
   agentsLoaded: boolean;
+  /**
+   * Bumped each time a full agent-list read has stored its rows and sessions. Unlike
+   * `agentsLoaded`, which stays true after the first read, a change proves the agent
+   * data is at least as fresh as that read.
+   */
+  agentsReadRevision: number;
   isLoadingAgents: boolean;
   initialAgentId: string | null;
   recentlyCreatedAgents: string[];
@@ -276,6 +289,7 @@ export const emptyWorkspaceAgentState: WorkspaceAgentState = {
   agentIds: [],
   foregroundAgentIds: [],
   agentsLoaded: false,
+  agentsReadRevision: 0,
   isLoadingAgents: false,
   initialAgentId: null,
   recentlyCreatedAgents: [],
@@ -322,6 +336,8 @@ const { getWorkspaceState, setWorkspaceState, clearWorkspaceState } =
 export const setAgents = createAction<[wsId: string, agents: AgentSession[]]>(
   'workspaceAgents/setAgents',
 );
+/** A full agent-list read finished storing its rows and sessions. */
+export const agentsReadSettled = createAction<[wsId: string]>('workspaceAgents/agentsReadSettled');
 export const addAgent = createAction<[wsId: string, agent: AgentSession]>(
   'workspaceAgents/addAgent',
 );
@@ -567,6 +583,25 @@ export const setAgentNotificationsMutedRequested = createAsyncAction<
   'workspaceAgents/setAgentNotificationsMuted',
   'workspaceAgents/setAgentNotificationsMutedRequested',
 );
+/**
+ * Pin or unpin an agent in the sidebar (`agent.update { changes: { pinned } }`,
+ * §5.5). The saga applies the flag optimistically, reverts on a daemon
+ * failure, and lets the `agent:updated` push converge the session.
+ */
+export const setAgentPinnedRequested = createAsyncAction<
+  [wsId: string, agentId: string, pinned: boolean],
+  void
+>('workspaceAgents/setAgentPinned', 'workspaceAgents/setAgentPinnedRequested');
+/**
+ * Set or clear the per-chat permission policy override
+ * (`agent.update { changes: { permissionPolicy } }`, §5.5; `null` = daemon
+ * default). The saga applies it optimistically, reverts on a daemon failure,
+ * and lets the `agent:updated` refetch converge `effectivePermissionPolicy`.
+ */
+export const setAgentPermissionPolicyRequested = createAsyncAction<
+  [wsId: string, agentId: string, permissionPolicy: AgentPermissionPolicy | null],
+  void
+>('workspaceAgents/setAgentPermissionPolicy', 'workspaceAgents/setAgentPermissionPolicyRequested');
 /** Persist mode before reconciling the session and scoped agent list. */
 export const setAgentBackgroundRequested = createAsyncAction<
   [wsId: string, agentId: string, isBackground: boolean],
@@ -577,13 +612,21 @@ export const deleteAgentSessionRequested = createAsyncAction<[wsId: string, agen
   'workspaceAgents/deleteAgentSessionRequested',
 );
 export const deleteAgentWithUndoRequested = createAsyncAction<
-  [wsId: string, agentId: string, agentName?: string],
+  [wsId: string, agentId: string, agentName?: string, options?: { undoToast?: boolean }],
   AgentSession | null
 >('workspaceAgents/deleteAgentWithUndo', 'workspaceAgents/deleteAgentWithUndoRequested');
+/** Delete several agents in one grace window, with a single Undo toast for all of them. */
+export const deleteAgentsWithUndoRequested = createAction<
+  [wsId: string, agents: Array<{ agentId: string; name?: string }>]
+>('workspaceAgents/deleteAgentsWithUndoRequested');
 export const undoAgentDeletionRequested = createAsyncAction<
   [wsId: string, agentId: string],
   boolean
 >('workspaceAgents/undoAgentDeletion', 'workspaceAgents/undoAgentDeletionRequested');
+/** Undo several pending deletions; one error toast reports any that could not be undone. */
+export const undoAgentDeletionsRequested = createAction<[wsId: string, agentIds: string[]]>(
+  'workspaceAgents/undoAgentDeletionsRequested',
+);
 
 // Stream lifecycle actions
 
@@ -644,6 +687,11 @@ export const agentRetirementSupportReceived = createAction<
 export const retireAgentRequested = createAsyncAction<[wsId: string, agentId: string], void>(
   'workspaceAgents/retireAgent',
   'workspaceAgents/retireAgentRequested',
+);
+
+/** Retire several agents from a list action; one error toast reports any refusal. */
+export const retireAgentsRequested = createAction<[wsId: string, agentIds: string[]]>(
+  'workspaceAgents/retireAgentsRequested',
 );
 
 /**
@@ -798,6 +846,13 @@ workspaceAgentsReducer.with(setAgentsLoaded, (state, { payload: [wsId, agentsLoa
     return state;
   }
   return setWorkspaceState(state, wsId, { ...workspaceState, agentsLoaded });
+});
+workspaceAgentsReducer.with(agentsReadSettled, (state, { payload: [wsId] }) => {
+  const workspaceState = getWorkspaceState(state, wsId);
+  return setWorkspaceState(state, wsId, {
+    ...workspaceState,
+    agentsReadRevision: workspaceState.agentsReadRevision + 1,
+  });
 });
 workspaceAgentsReducer.with(setIsLoadingAgents, (state, { payload: [wsId, isLoadingAgents] }) => {
   const workspaceState = getWorkspaceState(state, wsId);

@@ -10,7 +10,12 @@
  * the store has caught up (see `reconcileDisplayStatusOverride`).
  */
 
+import {
+  isOlderDockConversation,
+  isRecentDockConversation,
+} from '$features/hud/utils/dock-recency';
 import { store } from '../../store';
+import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 import { getItem, getItems } from '@themislib/themis/utils/collections/collection-utils';
 import type { StoreState } from '../../types';
 import { sumHudUsageTotals, type HudFeedEntry } from './hud-slice';
@@ -58,6 +63,26 @@ import { isQuestionMessageDismissed } from '$shared/utils/question-dismissal';
 import { classifyTool } from '$lib/utils/tool-classifier';
 import { getLastMeaningfulLine } from '$lib/utils/text-utils';
 import { selectHardwareConsoleKeySlots } from '../hardware-console/hardware-console-selectors';
+
+import { ownedDockRecording } from '$features/hud/utils/dock-recording-indicator';
+import { getPrincipalActionContext } from '../principal/principal-context';
+
+/** A live native recording owned by this dock's selected draft and principal. */
+export const selectDockRecordingIndicator = store.createSelector((state) => {
+  const dock = state.dockConversation;
+  const pairId =
+    dock.workspaceId && dock.agentId ? JSON.stringify([dock.workspaceId, dock.agentId]) : null;
+  return ownedDockRecording(
+    {
+      workspaceId: dock.workspaceId,
+      agentId: dock.agentId,
+      authority: dock.authority,
+      nativePairId: dock.nativeSpeech.pairId,
+      evidence: pairId ? getItem(dock.evidence, pairId) : null,
+    },
+    getPrincipalActionContext(state),
+  );
+});
 
 export const selectHudActive = store.createSelector((state) => state.hud.active);
 
@@ -138,10 +163,6 @@ export const selectHudAttentionByWorkspaceId = store.createSelector(
   (state) => state.hud.attentionByWorkspaceId,
 );
 
-export const selectHudQuestionsByAgentId = store.createSelector(
-  (state) => state.hud?.questionsByAgentId ?? {},
-);
-
 /** Whether an agent has a captured, unanswered question. */
 export const selectHudAgentHasPendingQuestion = store.createSelector((state, agentId: string) => {
   const question = state.hud?.questionsByAgentId?.[agentId];
@@ -176,6 +197,7 @@ const selectHudWorkspaces = store.createSelector((state): Workspace[] => {
     .filter(
       (workspace) =>
         workspace.status !== WorkspaceStatus.Archived &&
+        workspace.status !== WorkspaceStatus.Retired &&
         workspace.status !== WorkspaceStatus.Deleted,
     )
     .map((workspace) => {
@@ -1429,3 +1451,141 @@ export const selectHudTakeoverView = store.createSelector(
     };
   },
 );
+
+export type DockWorkspaceBadgeKind = 'failure' | 'blocker' | 'question' | 'review' | 'none';
+
+type DockWorkspacePriorityGroup = 'action' | 'unread' | 'active';
+
+/** One workspace shown in the dock, projected from the existing workspace and HUD views. */
+export interface DockWorkspaceView {
+  workspace: Workspace;
+  badgeKind: DockWorkspaceBadgeKind;
+  priorityGroup: DockWorkspacePriorityGroup;
+  isUnread: boolean;
+  isRunning: boolean;
+  isWaiting: boolean;
+}
+
+const DOCK_ACTION_CATEGORIES: ReadonlySet<WorkspaceTabStatusCategory> = new Set([
+  'failed',
+  'blocker',
+  'question',
+  'discussion',
+  'needs_input',
+  'review',
+]);
+
+function dockBadgeKind(status: WorkspaceTabStatus | undefined): DockWorkspaceBadgeKind {
+  for (const item of status?.categories ?? []) {
+    switch (item.category) {
+      case 'failed':
+        return 'failure';
+      case 'blocker':
+        return 'blocker';
+      case 'question':
+        return 'question';
+      case 'review':
+        return 'review';
+    }
+  }
+  return 'none';
+}
+
+/** Workspace grouping, admitted and ordered only by confirmed human conversation. */
+export const selectDockWorkspaces = store.createSelector(
+  (state, age: 'recent' | 'older' = 'recent'): DockWorkspaceView[] => {
+    const cards = selectHudWorkspaceCards.select(state);
+    const statuses = selectWorkspaceTabStatuses.select(state);
+    const workspacesById = new Map(
+      selectHudWorkspaces.select(state).map((workspace) => [String(workspace.id), workspace]),
+    );
+    const groups: Record<DockWorkspacePriorityGroup, DockWorkspaceView[]> = {
+      action: [],
+      unread: [],
+      active: [],
+    };
+
+    for (const card of cards) {
+      const workspace = workspacesById.get(card.workspaceId);
+      if (!workspace || workspace.id === CHIEF_WORKSPACE_ID) continue;
+      if (
+        !(age === 'older' ? isOlderDockConversation : isRecentDockConversation)(
+          state.hud.dockConversationAtByWorkspaceId[card.workspaceId],
+          state.hud.dockRecencyNow,
+        )
+      )
+        continue;
+      const status = statuses[card.workspaceId];
+      const categories = status?.categories ?? [];
+      const hasAction = categories.some((item) => DOCK_ACTION_CATEGORIES.has(item.category));
+      const isUnread = card.isUnread;
+      const isRunning = categories.some((item) => item.category === 'running');
+      const priorityGroup: DockWorkspacePriorityGroup | null = hasAction
+        ? 'action'
+        : isUnread
+          ? 'unread'
+          : 'active';
+      if (!priorityGroup) continue;
+      groups[priorityGroup].push({
+        workspace,
+        badgeKind: dockBadgeKind(status),
+        priorityGroup,
+        isUnread,
+        isRunning,
+        isWaiting: card.isWaiting,
+      });
+    }
+
+    return [...groups.action, ...groups.unread, ...groups.active].sort(
+      (left, right) =>
+        state.hud.dockConversationAtByWorkspaceId[String(right.workspace.id)] -
+          state.hud.dockConversationAtByWorkspaceId[String(left.workspace.id)] ||
+        String(left.workspace.id).localeCompare(String(right.workspace.id)),
+    );
+  },
+);
+
+export const selectDockPlacement = store.createSelector((state) => state.hud.dockPlacement);
+export const selectDockPlacementError = store.createSelector(
+  (state) => state.hud.dockPlacementError,
+);
+export const selectDockFocusRequest = store.createSelector((state) => state.hud.dockFocusRequest);
+export const selectDockCloseRequest = store.createSelector((state) => state.hud.dockCloseRequest);
+
+export const selectDockDragStartResult = store.createSelector(
+  (state) => state.hud.dockDragStartResult,
+);
+export const selectDockResizeStartResult = store.createSelector(
+  (state) => state.hud.dockResizeStartResult,
+);
+
+export const selectDockMachineSwitch = store.createSelector((state) => ({
+  pending: state.hud.dockMachineSwitching,
+  error: state.hud.dockMachineSwitchError,
+}));
+
+/** An editor collapse belongs only to its original conversation lifetime and authority. */
+export const selectDockEditorCompactRequest = store.createSelector((state) => {
+  const request = state.hud.dockEditorCompactRequest;
+  const dock = state.dockConversation;
+  const evidence =
+    dock.workspaceId && dock.agentId
+      ? getItem(dock.evidence, JSON.stringify([dock.workspaceId, dock.agentId]))
+      : null;
+  const inputLive =
+    !!dock.nativeSpeech.activeId ||
+    !!evidence?.annotation ||
+    evidence?.clips.some((clip) => clip.status === 'recording') ||
+    state.hardwareConsole.pttRecording ||
+    state.hardwareConsole.voiceTranscribing;
+  return request &&
+    !inputLive &&
+    state.hud.active &&
+    request.conversationGeneration === dock.generation &&
+    request.authority === getPrincipalActionContext(state) &&
+    request.backendId === state.connections.windowBackendId &&
+    request.workspaceId === state.dockConversation.workspaceId &&
+    request.agentId === state.dockConversation.agentId
+    ? request
+    : null;
+});

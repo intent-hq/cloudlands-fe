@@ -292,6 +292,25 @@ describe('settings-hydration-service (boot read + applySettingsChanges)', () => 
     expect(specialists().defaultSpecialistId).toBe('');
   });
 
+  it('hydrates workspace.autoArchiveIdleAfterDays into the sidebar-nav slice (number, null-off)', () => {
+    const days = () =>
+      (appStore.state as { sidebarNav: { autoArchiveIdleAfterDays: number | null } }).sidebarNav
+        .autoArchiveIdleAfterDays;
+    applySettingsChanges([{ path: 'workspace.autoArchiveIdleAfterDays', value: 7 }]);
+    expect(days()).toBe(7);
+
+    // Non-number garbage is ignored (except null, which means off).
+    applySettingsChanges([{ path: 'workspace.autoArchiveIdleAfterDays', value: 'soon' }]);
+    expect(days()).toBe(7);
+
+    applySettingsChanges([{ path: 'workspace.autoArchiveIdleAfterDays', value: 0 }]);
+    expect(days()).toBe(0);
+
+    applySettingsChanges([{ path: 'workspace.autoArchiveIdleAfterDays', value: 3 }]);
+    applySettingsChanges([{ path: 'workspace.autoArchiveIdleAfterDays', value: null }]);
+    expect(days()).toBe(0);
+  });
+
   it('ignores non-string model.defaultReasoningEffort values', () => {
     applySettingsChanges([{ path: 'model.defaultReasoningEffort', value: 'medium' }]);
     applySettingsChanges([
@@ -351,20 +370,6 @@ describe('settings-hydration-service (boot read + applySettingsChanges)', () => 
         typeOverrides: Record<string, string>;
       };
     };
-
-    // The global test-setup localStorage mock is a no-op stub; the migration's
-    // run-once marker needs real read-back, so back it with an in-memory map.
-    const storage = new Map<string, string>();
-    beforeEach(() => {
-      storage.clear();
-      vi.mocked(localStorage.getItem).mockImplementation((key: string) => storage.get(key) ?? null);
-      vi.mocked(localStorage.setItem).mockImplementation((key: string, value: string) => {
-        storage.set(key, String(value));
-      });
-      vi.mocked(localStorage.removeItem).mockImplementation((key: string) => {
-        storage.delete(key);
-      });
-    });
 
     it('marks legacy model migration complete only after persistence acknowledges success', async () => {
       let accept!: (result: { applied: AppliedSettingChange[]; revision: number }) => void;

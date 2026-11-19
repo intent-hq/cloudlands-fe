@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/experimental-ct-svelte';
-import { expect, test } from '../../../../test/ct-test';
+import { expect, test, wheelUntilScrolled } from '../../../../test/ct-test';
 import ChatViewportFillHost from './ChatViewportFillHost.svelte';
 
 test.setTimeout(120_000);
@@ -42,8 +42,12 @@ test('fills with serial five-row pages despite virtual spacers, then stays at th
     before.requests.length,
   );
   await page.screenshot({
-    path: '../../.intent/artifacts/five-message-filled.png',
+    path: test.info().outputPath('five-message-filled.png'),
     fullPage: true,
+  });
+  await test.info().attach('five-message-filled.png', {
+    path: test.info().outputPath('five-message-filled.png'),
+    contentType: 'image/png',
   });
 });
 
@@ -202,46 +206,32 @@ test('retained placeholders hydrate before requesting another page', async ({ mo
 });
 
 for (const scenario of ['gap-error-once', 'gap-error', 'gap-stalled'] as const) {
-  test(`${scenario} stops automatic forward paging but allows one page per retry click`, async ({
+  test(`${scenario} stops automatic forward paging without a Load more button`, async ({
     mount,
     page,
   }) => {
     const component = await mount(ChatViewportFillHost, { props: { scenario, height: 1600 } });
     const result = async () => JSON.parse(await component.getByTestId('requests').innerText());
-    const retry = component.getByTestId('chat-history-gap-load-button');
     await expect.poll(async () => (await result()).requests.length).toBe(1);
-    await expect(retry).toBeVisible();
+    await expect(component.getByTestId('chat-history-forward-edge')).toHaveCount(1);
+    await expect(
+      component.getByRole('button', { name: 'Load more of the conversation' }),
+    ).toHaveCount(0);
     await component.update({ props: { scenario, height: 1700 } });
     await page.waitForTimeout(500);
-    expect((await result()).requests).toHaveLength(1);
-    await retry.click();
-    await expect.poll(async () => (await result()).requests.length).toBe(2);
-    if (scenario === 'gap-error-once') {
-      await expect(component.getByTestId('chat-history-gap')).toHaveCount(0);
-      await expect(component.locator('[data-message-id="m-5"]').first()).toBeVisible();
-      await expect(component.locator('[data-message-id="m-6"]').first()).toBeVisible();
-    } else {
-      await expect(retry).toBeVisible();
-      await component.update({ props: { scenario, height: 1600 } });
-      await page.waitForTimeout(500);
-      expect((await result()).requests).toHaveLength(2);
-      await retry.click();
-      await expect.poll(async () => (await result()).requests.length).toBe(3);
-      await expect(retry).toBeVisible();
-    }
-    await page.waitForTimeout(500);
     const { requests, maxInFlight } = await result();
-    expect(requests).toHaveLength(scenario === 'gap-error-once' ? 2 : 3);
+    expect(requests).toHaveLength(1);
     expect(maxInFlight).toBe(1);
-    expect(requests.every((request: { limit: number }) => request.limit === 5)).toBe(true);
     expect(requests[0]).toMatchObject({ nextToken: 'after-4', limit: 5 });
-    expect(requests[1]).toMatchObject(
-      scenario === 'gap-stalled' ? { nextToken: 'after-4' } : { aroundMessageId: 'm-4' },
-    );
+    // A stopped forward walk never strands the reader: jump-to-latest stays
+    // available and returns to the live tail.
+    await component.getByRole('button', { name: 'Scroll to bottom' }).click();
+    await expect(component.getByTestId('chat-history-forward-edge')).toHaveCount(0);
+    await expect(component.locator('[data-message-id="m-10"]').first()).toBeVisible();
   });
 }
 
-test('a direct message seek keeps the live tail and fills from the sought cursor', async ({
+test('a direct message seek shows only the sought window and fills forward from its cursor', async ({
   mount,
   page,
 }) => {
@@ -272,7 +262,8 @@ test('a direct message seek keeps the live tail and fills from the sought cursor
         request.limit === 5 && request.nextToken !== 'before-995',
     ),
   ).toBe(true);
-  await expect(component.locator('[data-message-id="m-995"]').first()).toHaveCount(1);
+  // The live tail stays loaded but is not shown behind the unloaded rows.
+  await expect(component.locator('[data-message-id="m-995"]')).toHaveCount(0);
   await expect(component.locator('[data-message-id="m-503"]').first()).toHaveCount(1);
 });
 
@@ -329,7 +320,11 @@ test('keeps the newest row anchored after each controlled older page', async ({
     body: JSON.stringify({ bottom, samples }),
     contentType: 'application/json',
   });
-  await page.screenshot({ path: '../../.intent/artifacts/chat-pages-after.png', fullPage: true });
+  await page.screenshot({ path: test.info().outputPath('chat-pages-after.png'), fullPage: true });
+  await test.info().attach('chat-pages-after.png', {
+    path: test.info().outputPath('chat-pages-after.png'),
+    contentType: 'image/png',
+  });
   expect(Math.max(...samples.flat().map((frame) => Math.abs(frame.bottom - bottom)))).toBeLessThan(
     3,
   );
@@ -349,12 +344,13 @@ test('keeps the reading row when the user scrolls up with an older page pending'
   await expect.poll(async () => (await result()).requests.length).toBe(2);
   await component.update({ props: { controlled: true, height: 500, releasedPages: 1 } });
   await page.waitForTimeout(500);
-  await viewport.hover();
-  await page.mouse.wheel(0, -60);
+  await expect(component.getByTestId('fill-host')).toHaveAttribute('data-following', 'true');
+  await wheelUntilScrolled(viewport, { deltaY: -60 });
   await expect
     .poll(() => viewport.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
     .toBeGreaterThan(20);
   await page.waitForTimeout(150);
+  await expect(component.getByTestId('fill-host')).toHaveAttribute('data-following', 'false');
   const reading = await viewport.evaluate((node) => {
     const top = node.getBoundingClientRect().top;
     const row = [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(
@@ -367,9 +363,9 @@ test('keeps the reading row when the user scrolls up with an older page pending'
   await page.waitForTimeout(500);
   const after = await component.locator(`[data-message-id="${reading.id}"]`).first().boundingBox();
   expect(Math.abs(after!.y - reading.top)).toBeLessThan(5);
-  expect(
-    await viewport.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop),
-  ).toBeGreaterThan(20);
+  // Regrouped turns can change the content below this row. Follow ownership,
+  // rather than a bottom-distance threshold, proves the reader remains in control.
+  await expect(component.getByTestId('fill-host')).toHaveAttribute('data-following', 'false');
 });
 
 for (const total of [1, 19, 20, 21]) {
@@ -387,11 +383,16 @@ for (const total of [1, 19, 20, 21]) {
     const requests = async () =>
       JSON.parse(await component.getByTestId('requests').innerText()).requests;
     expect(await requests()).toHaveLength(0);
-    if (total === 21)
+    if (total === 21) {
       await page.screenshot({
-        path: '../../.intent/artifacts/chat-progressive-partial.png',
+        path: test.info().outputPath('chat-progressive-partial.png'),
         fullPage: true,
       });
+      await test.info().attach('chat-progressive-partial.png', {
+        path: test.info().outputPath('chat-progressive-partial.png'),
+        contentType: 'image/png',
+      });
+    }
     for (let received = 2; received <= Math.min(20, total); received++) {
       await component.update({
         props: { progressive: total, height: 900, controlled: true, received },
@@ -420,11 +421,16 @@ for (const total of [1, 19, 20, 21]) {
     });
     await expect(newest).toBeVisible();
     expect(await requests()).toHaveLength(0);
-    if (total === 1)
+    if (total === 1) {
       await page.screenshot({
-        path: '../../.intent/artifacts/chat-progressive-short.png',
+        path: test.info().outputPath('chat-progressive-short.png'),
         fullPage: true,
       });
+      await test.info().attach('chat-progressive-short.png', {
+        path: test.info().outputPath('chat-progressive-short.png'),
+        contentType: 'image/png',
+      });
+    }
     if (total === 21) {
       await expect(component.getByText('Message 11.', { exact: true })).toBeVisible();
       const layout = await viewport.evaluate((node) =>
@@ -447,21 +453,26 @@ for (const total of [1, 19, 20, 21]) {
         if (index > 0) expect(layout[index].top).toBeGreaterThan(layout[index - 1].top);
       }
       await page.screenshot({
-        path: '../../.intent/artifacts/chat-progressive-complete.png',
+        path: test.info().outputPath('chat-progressive-complete.png'),
         fullPage: true,
+      });
+      await test.info().attach('chat-progressive-complete.png', {
+        path: test.info().outputPath('chat-progressive-complete.png'),
+        contentType: 'image/png',
       });
       // The pinned user prompt can cover the top assistant line at the bottom
       // position. Scroll to make the complete turn readable in the evidence.
-      await viewport.hover();
-      await page.mouse.wheel(0, -120);
-      await expect
-        .poll(
-          async () => (await component.getByText('Message 11.', { exact: true }).boundingBox())!.y,
-        )
-        .toBeGreaterThan(100);
+      await wheelUntilScrolled(viewport, { deltaY: -120 });
+      await expect(component.getByText('Message 11.', { exact: true })).toBeInViewport({
+        ratio: 1,
+      });
       await page.screenshot({
-        path: '../../.intent/artifacts/chat-progressive-readable.png',
+        path: test.info().outputPath('chat-progressive-readable.png'),
         fullPage: true,
+      });
+      await test.info().attach('chat-progressive-readable.png', {
+        path: test.info().outputPath('chat-progressive-readable.png'),
+        contentType: 'image/png',
       });
     }
   });
@@ -483,14 +494,13 @@ test('progressive empty history waits for explicit completion without fetching o
 test('progressive prepends preserve a reader who scrolls away before completion', async ({
   mount,
   page,
-}) => {
+}, testInfo) => {
   const component = await mount(ChatViewportFillHost, {
     props: { progressive: 21, received: 12, height: 500, controlled: true },
   });
   const viewport = component.getByTestId('chat-transcript-scroll-viewport');
   await expect(component.locator('[data-message-id="m-20"]').first()).toBeVisible();
-  await viewport.hover();
-  await page.mouse.wheel(0, -160);
+  await wheelUntilScrolled(viewport, { deltaY: -160 });
   await expect
     .poll(() => viewport.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
     .toBeGreaterThan(80);
@@ -524,7 +534,7 @@ test('progressive prepends preserve a reader who scrolls away before completion'
     )
     .toBeLessThan(5);
   await page.screenshot({
-    path: '../../.intent/artifacts/chat-progressive-reader.png',
+    path: testInfo.outputPath('chat-progressive-reader.png'),
     fullPage: true,
   });
   expect(JSON.parse(await component.getByTestId('requests').innerText()).requests).toHaveLength(0);
@@ -555,7 +565,7 @@ const offsetFromViewportTop = (viewport: Locator, selector: string) =>
 test('unread entry holds at the oldest loaded unseen row, then never jumps at completion', async ({
   mount,
   page,
-}) => {
+}, testInfo) => {
   // Marker m-6: unseen tail m-7..m-20 (taller than the viewport) arrives
   // before the marker row, which is the 15th row delivered.
   const component = await mount(ChatViewportFillHost, { props: unreadProps('m-6', 1) });
@@ -597,7 +607,7 @@ test('unread entry holds at the oldest loaded unseen row, then never jumps at co
   const settled = await offsetFromViewportTop(viewport, '[data-new-messages-divider]');
   expect(Math.abs(settled! - landed!)).toBeLessThanOrEqual(2);
   await page.screenshot({
-    path: '../../.intent/artifacts/chat-unread-entry-settled.png',
+    path: testInfo.outputPath('chat-unread-entry-settled.png'),
     fullPage: true,
   });
 });
@@ -652,8 +662,7 @@ test('user scroll during the unread entry hold keeps the reader position through
   await expect(component.locator('[data-message-id="m-9"]').first()).toHaveCount(1);
   await expect.poll(() => distanceFromBottom(viewport)).toBeGreaterThan(200);
   // Stay clearly away from the bottom so the read position is row-anchored.
-  await viewport.hover();
-  await page.mouse.wheel(0, 60);
+  await wheelUntilScrolled(viewport, { deltaY: 60 });
   await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBeGreaterThan(20);
   const reading = await viewport.evaluate((node) => {
     const top = node.getBoundingClientRect().top;

@@ -12,6 +12,38 @@ const principal = {
 };
 
 describe('principal discovery wire contract', () => {
+  it.each([
+    ['orchestrator', 'orchestrator'],
+    ['regular', 'regular'],
+    ['node', 'node'],
+    // Absent (older daemon) or a value this client does not know: unknown.
+    [undefined, undefined],
+    ['hub', undefined],
+    [1, undefined],
+  ])('carries the reported daemonMode %j as %j', (reported, expected) => {
+    const snapshot = parsePrincipalSnapshot(
+      { server: { capabilities: {}, ...(reported === undefined ? {} : { daemonMode: reported }) } },
+      principal,
+    );
+    expect(snapshot).not.toBeNull();
+    expect(snapshot?.daemonMode).toBe(expected);
+    expect(snapshot && 'daemonMode' in snapshot).toBe(expected !== undefined);
+  });
+
+  it.each([undefined, false, true, 0, 1, 2, '1', null])(
+    'admits guest role changes only for exact server capability 1 (%j)',
+    (flag) => {
+      const snapshot = parsePrincipalSnapshot(
+        {
+          capabilities: { workspaceGuestRoles: 1 },
+          server: { capabilities: { workspaceGuestRoles: flag } },
+        },
+        principal,
+      );
+      expect(snapshot?.capabilities.workspaceGuestRoles).toBe(flag === 1);
+    },
+  );
+
   it.each([undefined, false, true, 0, 1, 2, '1', null])(
     'admits full-instance setup only for exact server gitlabCheckout 1 (%j)',
     (flag) => {
@@ -20,6 +52,36 @@ describe('principal discovery wire contract', () => {
         principal,
       );
       expect(snapshot?.capabilities.gitlabCheckout).toBe(flag === 1);
+    },
+  );
+  it.each([undefined, false, true, 0, 1, 2, '1', null])(
+    'admits remote scripts only for exact server capability 1 (%j)',
+    (flag) => {
+      const snapshot = parsePrincipalSnapshot(
+        { server: { capabilities: { remoteScripts: flag } } },
+        principal,
+      );
+      expect(snapshot?.capabilities.remoteScripts).toBe(flag === 1 ? 1 : undefined);
+    },
+  );
+  it.each([undefined, false, true, 0, 1, 2, '1', null])(
+    'admits remote agent skills only for exact server capability 1 (%j)',
+    (flag) => {
+      const snapshot = parsePrincipalSnapshot(
+        { server: { capabilities: { remoteAgentSkills: flag } } },
+        principal,
+      );
+      expect(snapshot?.capabilities.remoteAgentSkills).toBe(flag === 1 ? 1 : undefined);
+    },
+  );
+  it.each([undefined, false, true, 0, 1, 2, '1', null])(
+    'admits session import only for exact server capability 1 (%j)',
+    (flag) => {
+      const snapshot = parsePrincipalSnapshot(
+        { server: { capabilities: { sessionImport: flag } } },
+        principal,
+      );
+      expect(snapshot?.capabilities.sessionImport).toBe(flag === 1 ? 1 : undefined);
     },
   );
   it('preserves simultaneous submission and invitation capabilities', () => {

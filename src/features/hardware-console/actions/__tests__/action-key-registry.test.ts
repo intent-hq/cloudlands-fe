@@ -78,7 +78,11 @@ import {
   type ActionKeyContext,
   type ActionKeyState,
 } from '../action-key-registry';
-import { ACTION_KEY_ACTION_IDS, DEFAULT_ACTION_MAPPINGS } from '../action-mapping';
+import {
+  ACTION_KEY_ACTION_IDS,
+  DEFAULT_ACTION_MAPPINGS,
+  type ActionKeyActionId,
+} from '../action-mapping';
 import { DEFAULT_CYCLE_SCOPES, type CycleScope, type CycleScopeFamilyId } from '../cycle-scope';
 
 function makeWorkspace(id: string, attention?: 'unread'): Workspace {
@@ -102,6 +106,10 @@ function makeSession(
 interface StateOptions {
   currentWorkspaceId?: string | null;
   workspaces?: string[];
+  /** Workspace ids open as top tabs, in strip order (default: every workspace). */
+  tabs?: string[];
+  /** Raw tab strip stacks; overrides `tabs`. */
+  tabStacks?: string[][];
   agentsByWorkspace?: Record<
     string,
     { ids: string[]; activeAgentId?: string | null; subAgentIds?: string[] }
@@ -150,6 +158,9 @@ function makeState(options: StateOptions = {}): TestActionKeyState {
     },
     workspaceAgents: { byWorkspaceId },
     agentSessions: { byAgentId },
+    tabState: {
+      workspaceStacks: options.tabStacks ?? (options.tabs ?? workspaceIds).map((id) => [id]),
+    },
     hardwareConsole: {
       cycleScopeByFamily: { ...DEFAULT_CYCLE_SCOPES, ...options.cycleScopes },
     },
@@ -196,6 +207,7 @@ function questionMessage(messageId: string) {
 function makeContext(state: TestActionKeyState) {
   const dispatch = vi.fn();
   const navigate = vi.fn(() => Promise.resolve());
+  const showWorkspace = vi.fn((_workspaceId: string): Promise<unknown> => Promise.resolve(true));
   const focusComposer = vi.fn();
   const showHint = vi.fn();
   const context: ActionKeyContext = {
@@ -203,10 +215,11 @@ function makeContext(state: TestActionKeyState) {
     workspaceId: state.currentWorkspaceId,
     dispatch,
     navigate,
+    showWorkspace,
     focusComposer,
     showHint,
   };
-  return { context, dispatch, navigate, focusComposer, showHint };
+  return { context, dispatch, navigate, showWorkspace, focusComposer, showHint };
 }
 
 /** The setActiveAgentId payloads dispatched, in order. */
@@ -330,11 +343,11 @@ describe('global cycle family', () => {
       agentsByWorkspace: { 'ws-1': { ids: ['a-1'] }, 'ws-2': { ids: ['a-2'] } },
       sessionOverrides: { 'a-2': { attentionRequestKind: 'blocker' } },
     });
-    const { context, dispatch, navigate } = makeContext(state);
+    const { context, dispatch, showWorkspace } = makeContext(state);
     const definition = getActionKeyDefinition('cycle-attention-agents');
     expect(definition.isAvailable(context)).toBe(true);
     definition.execute(context);
-    expect(navigate).toHaveBeenCalledWith('/workspace/ws-2');
+    expect(showWorkspace).toHaveBeenCalledWith('ws-2');
     expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'workspaceAgents/setActiveAgentId',
@@ -369,11 +382,11 @@ describe('global cycle family', () => {
       },
       unreadWorkspaceIds: ['ws-2'],
     });
-    const { context, dispatch, navigate } = makeContext(state);
+    const { context, dispatch, showWorkspace } = makeContext(state);
     const definition = getActionKeyDefinition('cycle-unread-agents');
     expect(definition.isAvailable(context)).toBe(true);
     definition.execute(context);
-    expect(navigate).toHaveBeenCalledWith('/workspace/ws-2');
+    expect(showWorkspace).toHaveBeenCalledWith('ws-2');
     expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'workspaceAgents/setActiveAgentId',
@@ -603,12 +616,12 @@ describe('cycle-unread-agents union (unread workspaces + attention requests)', (
       },
       sessionOverrides: { 'a-2': { attentionRequestKind: 'blocker' } },
     });
-    const { context, dispatch, navigate } = makeContext(state);
+    const { context, dispatch, showWorkspace } = makeContext(state);
     const definition = getActionKeyDefinition('cycle-unread-agents');
     // Available even though no workspace is unread (DoD: attention-only).
     expect(definition.isAvailable(context)).toBe(true);
     definition.execute(context);
-    expect(navigate).toHaveBeenCalledWith('/workspace/ws-2');
+    expect(showWorkspace).toHaveBeenCalledWith('ws-2');
     expect(activeAgentDispatches(dispatch)).toEqual([['ws-2', 'a-2']]);
     // No attention-clearing side effect — only focus/HUD dispatches.
     const types = dispatch.mock.calls.map(([action]) => (action as { type: string }).type);
@@ -755,6 +768,77 @@ describe('cycle-unread-agents union (unread workspaces + attention requests)', (
     ]);
   });
 
+  it('keeps each priority group in tab order, not workspace list order', () => {
+    const state = makeState({
+      currentWorkspaceId: null,
+      workspaces: ['ws-1', 'ws-2', 'ws-3', 'ws-4'],
+      tabs: ['ws-4', 'ws-3', 'ws-2', 'ws-1'],
+      agentsByWorkspace: {
+        'ws-1': { ids: ['b-1'] },
+        'ws-2': { ids: ['u-1'] },
+        'ws-3': { ids: ['u-2'] },
+        'ws-4': { ids: ['b-2'] },
+      },
+      unreadWorkspaceIds: ['ws-2', 'ws-3'],
+      sessionOverrides: {
+        'b-1': { attentionRequestKind: 'blocker' },
+        'b-2': { attentionRequestKind: 'blocker' },
+      },
+    });
+    const { context, dispatch } = makeContext(state);
+    const definition = getActionKeyDefinition('cycle-unread-agents');
+    for (let press = 0; press < 5; press += 1) definition.execute(context);
+    expect(activeAgentDispatches(dispatch)).toEqual([
+      ['ws-4', 'b-2'],
+      ['ws-1', 'b-1'],
+      ['ws-3', 'u-2'],
+      ['ws-2', 'u-1'],
+      ['ws-4', 'b-2'],
+    ]);
+  });
+
+  it('resumes in the same priority group at the next tab when the visited stop clears', () => {
+    const workspaces = ['ws-1', 'ws-2', 'ws-3', 'ws-4'];
+    const agentsByWorkspace = {
+      'ws-1': { ids: ['b-1'] },
+      'ws-2': { ids: ['b-2'] },
+      'ws-3': { ids: ['b-3'] },
+      'ws-4': { ids: ['u-4'] },
+    };
+    const blockers = (ids: string[]) =>
+      Object.fromEntries(ids.map((id) => [id, { attentionRequestKind: 'blocker' }]));
+    const definition = getActionKeyDefinition('cycle-unread-agents');
+    const first = makeContext(
+      makeState({
+        currentWorkspaceId: null,
+        workspaces,
+        agentsByWorkspace,
+        unreadWorkspaceIds: ['ws-4'],
+        sessionOverrides: blockers(['b-1', 'b-2', 'b-3']),
+      }),
+    );
+    definition.execute(first.context);
+    definition.execute(first.context);
+    expect(activeAgentDispatches(first.dispatch)).toEqual([
+      ['ws-1', 'b-1'],
+      ['ws-2', 'b-2'],
+    ]);
+
+    // b-2's blocker was resolved: the walk continues with the next blocker
+    // tab, not back at the first blocker nor ahead at the unread tab.
+    const second = makeContext(
+      makeState({
+        currentWorkspaceId: 'ws-2',
+        workspaces,
+        agentsByWorkspace,
+        unreadWorkspaceIds: ['ws-4'],
+        sessionOverrides: blockers(['b-1', 'b-3']),
+      }),
+    );
+    definition.execute(second.context);
+    expect(activeAgentDispatches(second.dispatch)).toEqual([['ws-3', 'b-3']]);
+  });
+
   it("the attention portion honors the 'cycle-attention-agents' scope", () => {
     const makeSubAgentState = (scope: CycleScope) =>
       makeState({
@@ -808,9 +892,9 @@ describe('cycle-unread-agents last-active pick (intent-hq/monorepo#1779)', () =>
         'b-3': { lastActivity: '2026-08-01T10:00:00.000Z' },
       },
     });
-    const { context, dispatch, navigate } = makeContext(state);
+    const { context, dispatch, showWorkspace } = makeContext(state);
     getActionKeyDefinition('cycle-unread-agents').execute(context);
-    expect(navigate).toHaveBeenCalledWith('/workspace/ws-2');
+    expect(showWorkspace).toHaveBeenCalledWith('ws-2');
     expect(activeAgentDispatches(dispatch)).toEqual([['ws-2', 'b-2']]);
   });
 
@@ -1012,9 +1096,9 @@ describe('cycle-unread-agents unhydrated workspaces (intent-hq/monorepo#2438)', 
       agentsByWorkspace: { 'ws-1': { ids: ['a-1'], activeAgentId: 'a-1' } },
       unreadWorkspaceIds: ['ws-2'],
     });
-    const { context, dispatch, navigate, focusComposer } = makeContext(state);
+    const { context, dispatch, showWorkspace, focusComposer } = makeContext(state);
     getActionKeyDefinition('cycle-unread-agents').execute(context);
-    expect(navigate).toHaveBeenCalledWith('/workspace/ws-2');
+    expect(showWorkspace).toHaveBeenCalledWith('ws-2');
     expect(hydrateDispatches(dispatch)).toEqual([['ws-2']]);
     expect(activeAgentDispatches(dispatch)).toEqual([]);
     expect(focusComposer).not.toHaveBeenCalled();
@@ -1026,7 +1110,7 @@ describe('cycle-unread-agents unhydrated workspaces (intent-hq/monorepo#2438)', 
       agentsByWorkspace: { 'ws-1': { ids: ['a-1'], activeAgentId: null } },
       unreadWorkspaceIds: ['ws-1', 'ws-2'],
     });
-    const { context, dispatch, navigate } = makeContext(state);
+    const { context, dispatch, showWorkspace } = makeContext(state);
     const definition = getActionKeyDefinition('cycle-unread-agents');
     definition.execute(context);
     definition.execute(context);
@@ -1036,7 +1120,7 @@ describe('cycle-unread-agents unhydrated workspaces (intent-hq/monorepo#2438)', 
       ['ws-1', 'a-1'],
     ]);
     expect(hydrateDispatches(dispatch)).toEqual([['ws-2']]);
-    expect(navigate.mock.calls).toEqual([['/workspace/ws-2']]);
+    expect(showWorkspace.mock.calls).toEqual([['ws-2']]);
   });
 
   it('counts an unhydrated unread workspace as one remaining stop in the HUD', () => {
@@ -1063,12 +1147,12 @@ describe('cycle-unread-agents unhydrated workspaces (intent-hq/monorepo#2438)', 
       agentsByWorkspace: { 'ws-1': { ids: ['a-1'], activeAgentId: null } },
       unreadWorkspaceIds: ['ws-2'],
     });
-    const { context, dispatch, navigate, showHint } = makeContext(state);
+    const { context, dispatch, showWorkspace, showHint } = makeContext(state);
     getActionKeyDefinition('cycle-unread-agents').execute(context);
     expect(showHint).toHaveBeenCalledWith(
       m.hardwareConsole_actionKey_noOtherUnreadAgents_message(),
     );
-    expect(navigate).not.toHaveBeenCalled();
+    expect(showWorkspace).not.toHaveBeenCalled();
     // Still re-requests hydration so the press converges the session cache
     // even if the route-mount hydration failed.
     expect(hydrateDispatches(dispatch)).toEqual([['ws-2']]);
@@ -1247,10 +1331,10 @@ describe('round-robin across presses', () => {
         'b-1': { stopReasonTimestamp: '2026-08-01T10:00:00.000Z' },
       },
     });
-    const { context, dispatch, navigate } = makeContext(state);
+    const { context, dispatch, showWorkspace } = makeContext(state);
     const definition = getActionKeyDefinition('cycle-in-progress-agents');
     definition.execute(context);
-    expect(navigate).toHaveBeenCalledWith('/workspace/ws-2');
+    expect(showWorkspace).toHaveBeenCalledWith('ws-2');
     // Second press: the store still says ws-1/a-1 is active (navigation is
     // async), but the cursor knows the walk is at b-1 → wrap back to a-1.
     definition.execute(context);
@@ -1268,13 +1352,13 @@ describe('round-robin across presses', () => {
         'ws-2': { ids: ['b-1'] },
       },
     });
-    const { context, dispatch, navigate, showHint } = makeContext(state);
+    const { context, dispatch, showWorkspace, showHint } = makeContext(state);
     const definition = getActionKeyDefinition('cycle-workspace-agents');
     expect(definition.isAvailable(context)).toBe(true);
     definition.execute(context);
     definition.execute(context);
     expect(showHint).not.toHaveBeenCalled();
-    expect(navigate).toHaveBeenCalledWith('/workspace/ws-2');
+    expect(showWorkspace).toHaveBeenCalledWith('ws-2');
     expect(activeAgentDispatches(dispatch)).toEqual([
       ['ws-2', 'b-1'],
       ['ws-1', 'a-1'],
@@ -1287,9 +1371,9 @@ describe('round-robin across presses', () => {
       workspaces: ['ws-1'],
       agentsByWorkspace: { 'ws-1': { ids: ['a-1'] } },
     });
-    const { context, dispatch, navigate } = makeContext(state);
+    const { context, dispatch, showWorkspace } = makeContext(state);
     getActionKeyDefinition('cycle-workspace-agents').execute(context);
-    expect(navigate).toHaveBeenCalledWith('/workspace/ws-1');
+    expect(showWorkspace).toHaveBeenCalledWith('ws-1');
     expect(activeAgentDispatches(dispatch)).toEqual([['ws-1', 'a-1']]);
   });
 
@@ -1310,6 +1394,428 @@ describe('round-robin across presses', () => {
     definition.execute(second.context);
     expect(activeAgentDispatches(dispatch)[0]).toEqual(['ws-1', 'a-1']);
     expect(activeAgentDispatches(second.dispatch)[0]).toEqual(['ws-1', 'a-2']);
+  });
+});
+
+describe('cycling follows the top workspace tabs', () => {
+  const FAMILY_MATCHERS: [ActionKeyActionId, Partial<StateOptions>][] = [
+    ['cycle-workspace-agents', {}],
+    ['cycle-in-progress-agents', { inProgressAgentIds: ['b-1'] }],
+    [
+      'cycle-attention-agents',
+      { sessionOverrides: { 'b-1': { attentionRequestKind: 'blocker' } } },
+    ],
+    ['cycle-idle-agents', {}],
+    ['cycle-failed-agents', { sessionOverrides: { 'b-1': { status: 'error' } } }],
+    ['cycle-unread-agents', { unreadWorkspaceIds: ['ws-2'] }],
+  ];
+
+  it.each(FAMILY_MATCHERS)('%s ignores workspaces that are not open as tabs', (id, matcher) => {
+    const build = (tabs: string[]) =>
+      makeState({
+        currentWorkspaceId: 'ws-1',
+        workspaces: ['ws-1', 'ws-2'],
+        tabs,
+        agentsByWorkspace: { 'ws-2': { ids: ['b-1'] } },
+        ...matcher,
+      });
+    const definition = getActionKeyDefinition(id);
+    const closed = makeContext(build(['ws-1']));
+    expect(definition.isAvailable(closed.context)).toBe(false);
+    definition.execute(closed.context);
+    expect(closed.showWorkspace).not.toHaveBeenCalled();
+
+    const open = makeContext(build(['ws-1', 'ws-2']));
+    expect(definition.isAvailable(open.context)).toBe(true);
+  });
+
+  it('walks workspaces in tab strip order, not workspace list order, and wraps', () => {
+    const state = makeState({
+      currentWorkspaceId: null,
+      workspaces: ['ws-1', 'ws-2', 'ws-3'],
+      tabs: ['ws-3', 'ws-1', 'ws-2'],
+      agentsByWorkspace: {
+        'ws-1': { ids: ['a-1'] },
+        'ws-2': { ids: ['b-1'] },
+        'ws-3': { ids: ['c-1'] },
+      },
+      unreadWorkspaceIds: ['ws-1', 'ws-2', 'ws-3'],
+    });
+    const { context, dispatch } = makeContext(state);
+    const definition = getActionKeyDefinition('cycle-unread-agents');
+    for (let press = 0; press < 4; press += 1) definition.execute(context);
+    expect(activeAgentDispatches(dispatch)).toEqual([
+      ['ws-3', 'c-1'],
+      ['ws-1', 'a-1'],
+      ['ws-2', 'b-1'],
+      ['ws-3', 'c-1'],
+    ]);
+  });
+
+  it('in-progress walks tabs in order even when a later tab idled more recently', () => {
+    const state = makeState({
+      currentWorkspaceId: null,
+      workspaces: ['ws-1', 'ws-2'],
+      agentsByWorkspace: { 'ws-1': { ids: ['a-1'] }, 'ws-2': { ids: ['b-1'] } },
+      inProgressAgentIds: ['a-1', 'b-1'],
+      sessionOverrides: {
+        'a-1': { stopReasonTimestamp: '2026-08-01T10:00:00.000Z' },
+        'b-1': { stopReasonTimestamp: '2026-08-01T12:00:00.000Z' },
+      },
+    });
+    const { context, dispatch } = makeContext(state);
+    getActionKeyDefinition('cycle-in-progress-agents').execute(context);
+    expect(activeAgentDispatches(dispatch)).toEqual([['ws-1', 'a-1']]);
+  });
+
+  it('resumes at the next tab when the visited stop is read before the next press', () => {
+    const workspaces = ['ws-1', 'ws-2', 'ws-3', 'ws-4'];
+    const agentsByWorkspace = {
+      'ws-1': { ids: ['a-1'] },
+      'ws-2': { ids: ['b-1'] },
+      'ws-3': { ids: ['c-1'], activeAgentId: 'c-1' },
+      'ws-4': { ids: ['d-1'] },
+    };
+    const definition = getActionKeyDefinition('cycle-unread-agents');
+    const first = makeContext(
+      makeState({
+        currentWorkspaceId: 'ws-1',
+        workspaces,
+        agentsByWorkspace,
+        unreadWorkspaceIds: ['ws-3', 'ws-4'],
+      }),
+    );
+    definition.execute(first.context);
+    expect(activeAgentDispatches(first.dispatch)).toEqual([['ws-3', 'c-1']]);
+
+    // Visiting ws-3 read it; ws-2 (an earlier tab) became unread meanwhile.
+    const second = makeContext(
+      makeState({
+        currentWorkspaceId: 'ws-3',
+        workspaces,
+        agentsByWorkspace,
+        unreadWorkspaceIds: ['ws-2', 'ws-4'],
+      }),
+    );
+    definition.execute(second.context);
+    expect(activeAgentDispatches(second.dispatch)).toEqual([['ws-4', 'd-1']]);
+
+    const third = makeContext(
+      makeState({
+        currentWorkspaceId: 'ws-4',
+        workspaces,
+        agentsByWorkspace,
+        unreadWorkspaceIds: ['ws-2'],
+      }),
+    );
+    definition.execute(third.context);
+    expect(activeAgentDispatches(third.dispatch)).toEqual([['ws-2', 'b-1']]);
+  });
+
+  it('flattens multi-workspace tab stacks in strip order', () => {
+    const state = makeState({
+      currentWorkspaceId: null,
+      workspaces: ['ws-1', 'ws-2', 'ws-3'],
+      tabStacks: [['ws-2', 'ws-1'], ['ws-3']],
+      agentsByWorkspace: {
+        'ws-1': { ids: ['a-1'] },
+        'ws-2': { ids: ['b-1'] },
+        'ws-3': { ids: ['c-1'] },
+      },
+    });
+    const { context, dispatch } = makeContext(state);
+    const definition = getActionKeyDefinition('cycle-workspace-agents');
+    for (let press = 0; press < 3; press += 1) definition.execute(context);
+    expect(activeAgentDispatches(dispatch)).toEqual([
+      ['ws-2', 'b-1'],
+      ['ws-1', 'a-1'],
+      ['ws-3', 'c-1'],
+    ]);
+  });
+
+  it('resumes after the dropped stop on the same tab, not at the tab start', () => {
+    const agentsByWorkspace = { 'ws-1': { ids: ['a-1', 'a-2', 'a-3'] } };
+    const definition = getActionKeyDefinition('cycle-in-progress-agents');
+    const first = makeContext(
+      makeState({
+        currentWorkspaceId: null,
+        agentsByWorkspace,
+        inProgressAgentIds: ['a-1', 'a-2', 'a-3'],
+      }),
+    );
+    definition.execute(first.context);
+    definition.execute(first.context);
+    // a-2 finished: the walk moves on to a-3, not back to a-1.
+    const second = makeContext(
+      makeState({
+        currentWorkspaceId: null,
+        agentsByWorkspace,
+        inProgressAgentIds: ['a-1', 'a-3'],
+      }),
+    );
+    definition.execute(second.context);
+    expect(activeAgentDispatches(first.dispatch)).toEqual([
+      ['ws-1', 'a-1'],
+      ['ws-1', 'a-2'],
+    ]);
+    expect(activeAgentDispatches(second.dispatch)).toEqual([['ws-1', 'a-3']]);
+  });
+
+  it('a hydrated workspace-level unread cursor stays in the unread group', () => {
+    const workspaces = ['ws-1', 'ws-2', 'ws-3'];
+    const definition = getActionKeyDefinition('cycle-unread-agents');
+    // ws-1 is unread with no hydrated sessions: a workspace-level stop.
+    const first = makeContext(
+      makeState({
+        currentWorkspaceId: null,
+        workspaces,
+        agentsByWorkspace: { 'ws-2': { ids: ['u-2'] } },
+        unreadWorkspaceIds: ['ws-1', 'ws-2'],
+      }),
+    );
+    definition.execute(first.context);
+    expect(first.showWorkspace).toHaveBeenCalledWith('ws-1');
+
+    // ws-1 hydrated and was read, but holds a focused blocker; the walk
+    // continues with the next unread tab instead of jumping to blockers.
+    const second = makeContext(
+      makeState({
+        currentWorkspaceId: 'ws-1',
+        workspaces,
+        agentsByWorkspace: {
+          'ws-1': { ids: ['b-1'], activeAgentId: 'b-1' },
+          'ws-2': { ids: ['u-2'] },
+          'ws-3': { ids: ['b-3'] },
+        },
+        unreadWorkspaceIds: ['ws-2'],
+        sessionOverrides: {
+          'b-1': { attentionRequestKind: 'blocker' },
+          'b-3': { attentionRequestKind: 'blocker' },
+        },
+      }),
+    );
+    definition.execute(second.context);
+    expect(activeAgentDispatches(second.dispatch)).toEqual([['ws-2', 'u-2']]);
+  });
+
+  it('the first press starts at the current tab and wraps', () => {
+    const state = makeState({
+      currentWorkspaceId: 'ws-2',
+      workspaces: ['ws-1', 'ws-2', 'ws-3'],
+      agentsByWorkspace: {
+        'ws-1': { ids: ['a-1'] },
+        'ws-2': { ids: ['b-1'] },
+        'ws-3': { ids: ['c-1'] },
+      },
+      unreadWorkspaceIds: ['ws-1', 'ws-3'],
+    });
+    const { context, dispatch } = makeContext(state);
+    const definition = getActionKeyDefinition('cycle-unread-agents');
+    definition.execute(context);
+    definition.execute(context);
+    expect(activeAgentDispatches(dispatch)).toEqual([
+      ['ws-3', 'c-1'],
+      ['ws-1', 'a-1'],
+    ]);
+  });
+
+  it('the first unread press keeps blockers first, wrapping to an earlier blocker tab', () => {
+    const state = makeState({
+      currentWorkspaceId: 'ws-2',
+      workspaces: ['ws-1', 'ws-2', 'ws-3'],
+      agentsByWorkspace: {
+        'ws-1': { ids: ['b-1'] },
+        'ws-2': { ids: ['x-2'] },
+        'ws-3': { ids: ['u-3'] },
+      },
+      unreadWorkspaceIds: ['ws-3'],
+      sessionOverrides: { 'b-1': { attentionRequestKind: 'blocker' } },
+    });
+    const { context, dispatch } = makeContext(state);
+    getActionKeyDefinition('cycle-unread-agents').execute(context);
+    expect(activeAgentDispatches(dispatch)).toEqual([['ws-1', 'b-1']]);
+  });
+
+  it('finishes a priority group round the strip before the next group', () => {
+    const state = makeState({
+      currentWorkspaceId: 'ws-2',
+      workspaces: ['ws-1', 'ws-2', 'ws-3', 'ws-4'],
+      agentsByWorkspace: {
+        'ws-1': { ids: ['b-1'] },
+        'ws-2': { ids: ['x-2'] },
+        'ws-3': { ids: ['b-3'] },
+        'ws-4': { ids: ['u-4'] },
+      },
+      unreadWorkspaceIds: ['ws-4'],
+      sessionOverrides: {
+        'b-1': { attentionRequestKind: 'blocker' },
+        'b-3': { attentionRequestKind: 'blocker' },
+      },
+    });
+    const { context, dispatch } = makeContext(state);
+    const definition = getActionKeyDefinition('cycle-unread-agents');
+    for (let press = 0; press < 4; press += 1) definition.execute(context);
+    expect(activeAgentDispatches(dispatch)).toEqual([
+      ['ws-3', 'b-3'],
+      ['ws-1', 'b-1'],
+      ['ws-4', 'u-4'],
+      ['ws-3', 'b-3'],
+    ]);
+  });
+
+  it('a walk started mid-strip keeps going round from that tab', () => {
+    const state = makeState({
+      currentWorkspaceId: 'ws-3',
+      workspaces: ['ws-1', 'ws-2', 'ws-3', 'ws-4'],
+      agentsByWorkspace: {
+        'ws-1': { ids: ['a-1'] },
+        'ws-2': { ids: ['b-1'] },
+        'ws-3': { ids: ['c-1'], activeAgentId: 'c-1' },
+        'ws-4': { ids: ['d-1'] },
+      },
+    });
+    const { context, dispatch } = makeContext(state);
+    const definition = getActionKeyDefinition('cycle-workspace-agents');
+    for (let press = 0; press < 5; press += 1) definition.execute(context);
+    expect(activeAgentDispatches(dispatch)).toEqual([
+      ['ws-4', 'd-1'],
+      ['ws-1', 'a-1'],
+      ['ws-2', 'b-1'],
+      ['ws-3', 'c-1'],
+      ['ws-4', 'd-1'],
+    ]);
+  });
+
+  it('a round started off the strip keeps its left-edge order after navigating', () => {
+    const options = {
+      workspaces: ['ws-1', 'ws-2', 'ws-3', 'ws-4'],
+      agentsByWorkspace: {
+        'ws-1': { ids: ['u-1'] },
+        'ws-2': { ids: ['x-2'] },
+        'ws-3': { ids: ['b-3'] },
+        'ws-4': { ids: ['u-4'] },
+      },
+      unreadWorkspaceIds: ['ws-1', 'ws-4'],
+      sessionOverrides: { 'b-3': { attentionRequestKind: 'blocker' } },
+    };
+    const definition = getActionKeyDefinition('cycle-unread-agents');
+    const fromHome = makeContext(makeState({ ...options, currentWorkspaceId: null }));
+    definition.execute(fromHome.context);
+    expect(activeAgentDispatches(fromHome.dispatch)).toEqual([['ws-3', 'b-3']]);
+
+    // Navigation landed on ws-3: the round keeps walking from the left edge.
+    const onTab = makeContext(makeState({ ...options, currentWorkspaceId: 'ws-3' }));
+    definition.execute(onTab.context);
+    definition.execute(onTab.context);
+    expect(activeAgentDispatches(onTab.dispatch)).toEqual([
+      ['ws-1', 'u-1'],
+      ['ws-4', 'u-4'],
+    ]);
+  });
+
+  it('the first press skips the workspace-level stop of the current tab', () => {
+    const state = makeState({
+      currentWorkspaceId: 'ws-2',
+      workspaces: ['ws-1', 'ws-2', 'ws-3'],
+      agentsByWorkspace: { 'ws-3': { ids: ['c-1'] } },
+      unreadWorkspaceIds: ['ws-2', 'ws-3'],
+    });
+    const { context, dispatch, showWorkspace } = makeContext(state);
+    getActionKeyDefinition('cycle-unread-agents').execute(context);
+    expect(showWorkspace).toHaveBeenCalledWith('ws-3');
+    expect(activeAgentDispatches(dispatch)).toEqual([['ws-3', 'c-1']]);
+  });
+
+  it('continues from the current tab when the last visited tab was closed', () => {
+    const workspaces = ['ws-1', 'ws-2', 'ws-3', 'ws-4'];
+    const agentsByWorkspace = {
+      'ws-1': { ids: ['a-1'] },
+      'ws-2': { ids: ['b-1'] },
+      'ws-3': { ids: ['c-1'], activeAgentId: 'c-1' },
+      'ws-4': { ids: ['d-1'] },
+    };
+    const definition = getActionKeyDefinition('cycle-unread-agents');
+    const first = makeContext(
+      makeState({
+        currentWorkspaceId: null,
+        workspaces,
+        agentsByWorkspace,
+        unreadWorkspaceIds: ['ws-1', 'ws-2', 'ws-4'],
+      }),
+    );
+    definition.execute(first.context);
+    definition.execute(first.context);
+    expect(activeAgentDispatches(first.dispatch)).toEqual([
+      ['ws-1', 'a-1'],
+      ['ws-2', 'b-1'],
+    ]);
+
+    // ws-2 was closed and the user moved to ws-3: the walk continues from
+    // ws-3 rightwards (ws-4), not back at the leftmost unread tab.
+    const second = makeContext(
+      makeState({
+        currentWorkspaceId: 'ws-3',
+        workspaces,
+        tabs: ['ws-1', 'ws-3', 'ws-4'],
+        agentsByWorkspace,
+        unreadWorkspaceIds: ['ws-1', 'ws-2', 'ws-4'],
+      }),
+    );
+    definition.execute(second.context);
+    expect(activeAgentDispatches(second.dispatch)).toEqual([['ws-4', 'd-1']]);
+  });
+
+  it('restarts at the first stop when the last visited tab was closed and no tab is current', () => {
+    const workspaces = ['ws-1', 'ws-2', 'ws-3'];
+    const agentsByWorkspace = {
+      'ws-1': { ids: ['a-1'] },
+      'ws-2': { ids: ['b-1'] },
+      'ws-3': { ids: ['c-1'] },
+    };
+    const definition = getActionKeyDefinition('cycle-unread-agents');
+    const first = makeContext(
+      makeState({
+        currentWorkspaceId: null,
+        workspaces,
+        agentsByWorkspace,
+        unreadWorkspaceIds: workspaces,
+      }),
+    );
+    definition.execute(first.context);
+    definition.execute(first.context);
+    const second = makeContext(
+      makeState({
+        currentWorkspaceId: null,
+        workspaces,
+        tabs: ['ws-1', 'ws-3'],
+        agentsByWorkspace,
+        unreadWorkspaceIds: workspaces,
+      }),
+    );
+    definition.execute(second.context);
+    expect(activeAgentDispatches(second.dispatch)).toEqual([['ws-1', 'a-1']]);
+  });
+
+  it('counts only open tabs in the unread HUD remaining count', () => {
+    const state = makeState({
+      currentWorkspaceId: null,
+      workspaces: ['ws-1', 'ws-2', 'ws-3'],
+      tabs: ['ws-1', 'ws-2'],
+      agentsByWorkspace: {
+        'ws-1': { ids: ['a-1'] },
+        'ws-2': { ids: ['b-1'] },
+        'ws-3': { ids: ['c-1'] },
+      },
+      unreadWorkspaceIds: ['ws-1', 'ws-2', 'ws-3'],
+    });
+    const { context, dispatch } = makeContext(state);
+    getActionKeyDefinition('cycle-unread-agents').execute(context);
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'hardwareConsole/actionHudShown',
+        payload: [m.hardwareConsole_actionKey_cycleUnreadAgents_hudRemaining_one({ count: 1 })],
+      }),
+    );
   });
 });
 
@@ -1340,12 +1846,12 @@ describe('cycle step side-effect failures', () => {
 
   it('a rejected navigate is logged as a warning and does not throw', async () => {
     const state = makeUnreadState();
-    const { context, navigate } = makeContext(state);
+    const { context, showWorkspace } = makeContext(state);
     const error = new Error('goto stalled');
-    navigate.mockImplementation(() => Promise.reject(error));
+    showWorkspace.mockImplementation(() => Promise.reject(error));
     const definition = getActionKeyDefinition('cycle-unread-agents');
     expect(() => definition.execute(context)).not.toThrow();
-    expect(navigate).toHaveBeenCalledWith('/workspace/ws-2');
+    expect(showWorkspace).toHaveBeenCalledWith('ws-2');
     await vi.waitFor(() => expect(loggerWarnMock).toHaveBeenCalled());
     expect(loggerWarnMock).toHaveBeenCalledWith(
       expect.any(String),
@@ -1498,16 +2004,16 @@ describe('cycle step side-effect failures', () => {
     // settles, the next press must retry the stop that never mounted rather
     // than skipping past it.
     const state = makeUnreadState();
-    const { context, navigate } = makeContext(state);
-    navigate.mockImplementation(() => Promise.reject(new Error('goto stalled')));
+    const { context, showWorkspace } = makeContext(state);
+    showWorkspace.mockImplementation(() => Promise.reject(new Error('goto stalled')));
     const definition = getActionKeyDefinition('cycle-unread-agents');
     definition.execute(context);
-    expect(navigate).toHaveBeenCalledWith('/workspace/ws-2');
+    expect(showWorkspace).toHaveBeenCalledWith('ws-2');
     await vi.waitFor(() => expect(loggerWarnMock).toHaveBeenCalled());
 
     const second = makeContext(state);
     definition.execute(second.context);
-    expect(second.navigate).toHaveBeenCalledWith('/workspace/ws-2');
+    expect(second.showWorkspace).toHaveBeenCalledWith('ws-2');
     expect(activeAgentDispatches(second.dispatch)).toEqual([['ws-2', 'b-1']]);
     expect(hudDispatches(second.dispatch)).toHaveLength(1);
   });
@@ -1520,18 +2026,18 @@ describe('cycle step side-effect failures', () => {
     const definition = getActionKeyDefinition('cycle-unread-agents');
     let rejectFirst: (error: Error) => void = () => {};
     const first = makeContext(state);
-    first.navigate.mockImplementation(
+    first.showWorkspace.mockImplementation(
       () =>
         new Promise<void>((_, reject) => {
           rejectFirst = reject;
         }),
     );
     definition.execute(first.context);
-    expect(first.navigate).toHaveBeenCalledWith('/workspace/ws-2');
+    expect(first.showWorkspace).toHaveBeenCalledWith('ws-2');
 
     const second = makeContext(state);
     definition.execute(second.context);
-    expect(second.navigate).toHaveBeenCalledWith('/workspace/ws-3');
+    expect(second.showWorkspace).toHaveBeenCalledWith('ws-3');
     expect(activeAgentDispatches(second.dispatch)).toEqual([['ws-3', 'c-1']]);
 
     rejectFirst(new Error('goto stalled'));
@@ -1539,7 +2045,7 @@ describe('cycle step side-effect failures', () => {
 
     const third = makeContext(state);
     definition.execute(third.context);
-    expect(third.navigate).not.toHaveBeenCalled();
+    expect(third.showWorkspace).not.toHaveBeenCalled();
     expect(activeAgentDispatches(third.dispatch)).toEqual([['ws-1', 'a-1']]);
   });
 
@@ -1547,7 +2053,7 @@ describe('cycle step side-effect failures', () => {
   function pressWithPendingNavigate(state: TestActionKeyState) {
     let reject: (error: Error) => void = () => {};
     const made = makeContext(state);
-    made.navigate.mockImplementation(
+    made.showWorkspace.mockImplementation(
       () =>
         new Promise<void>((_, rejectNavigate) => {
           reject = rejectNavigate;
@@ -1565,7 +2071,7 @@ describe('cycle step side-effect failures', () => {
     const definition = getActionKeyDefinition('cycle-unread-agents');
     const first = pressWithPendingNavigate(state);
     definition.execute(first.context);
-    expect(first.navigate).toHaveBeenCalledWith('/workspace/ws-2');
+    expect(first.showWorkspace).toHaveBeenCalledWith('ws-2');
 
     const second = makeContext(state);
     const failure = new Error('open tab failed');
@@ -1598,7 +2104,7 @@ describe('cycle step side-effect failures', () => {
     const definition = getActionKeyDefinition('cycle-unread-agents');
     const first = pressWithPendingNavigate(state);
     definition.execute(first.context);
-    expect(first.navigate).toHaveBeenCalledWith('/workspace/ws-2');
+    expect(first.showWorkspace).toHaveBeenCalledWith('ws-2');
 
     const targets: Array<[string, string]> = [];
     for (let i = 0; i < 3; i += 1) {
@@ -1653,11 +2159,11 @@ describe('single-candidate toast', () => {
         agentsByWorkspace: { 'ws-1': { ids: ['a-1'], activeAgentId: 'a-1' } },
         ...options,
       });
-      const { context, dispatch, navigate, showHint } = makeContext(state);
+      const { context, dispatch, showWorkspace, showHint } = makeContext(state);
       getActionKeyDefinition(id).execute(context);
       expect(showHint, id).toHaveBeenCalledExactlyOnceWith(hint);
       expect(dispatch, id).not.toHaveBeenCalled();
-      expect(navigate, id).not.toHaveBeenCalled();
+      expect(showWorkspace, id).not.toHaveBeenCalled();
     }
   });
 
@@ -1696,7 +2202,7 @@ describe('execute dispatch', () => {
   });
 
   it('cycle-in-progress-agents navigates cross-workspace to the next running agent', () => {
-    const { context, dispatch, navigate } = makeContext(
+    const { context, dispatch, showWorkspace } = makeContext(
       makeState({
         workspaces: ['ws-1', 'ws-2'],
         agentsByWorkspace: {
@@ -1707,7 +2213,7 @@ describe('execute dispatch', () => {
       }),
     );
     getActionKeyDefinition('cycle-in-progress-agents').execute(context);
-    expect(navigate).toHaveBeenCalledWith('/workspace/ws-2');
+    expect(showWorkspace).toHaveBeenCalledWith('ws-2');
     expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'workspaceAgents/setActiveAgentId',
@@ -2049,10 +2555,10 @@ describe('execute dispatch', () => {
   });
 
   it('none executes as a no-op', () => {
-    const { context, dispatch, navigate } = makeContext(makeState());
+    const { context, dispatch, showWorkspace } = makeContext(makeState());
     getActionKeyDefinition('none').execute(context);
     expect(dispatch).not.toHaveBeenCalled();
-    expect(navigate).not.toHaveBeenCalled();
+    expect(showWorkspace).not.toHaveBeenCalled();
   });
 });
 
@@ -2103,6 +2609,60 @@ describe('cycle-open-windows', () => {
       expect(showHint).toHaveBeenCalledExactlyOnceWith(
         m.hardwareConsole_actionKey_noOtherOpenWindows_message(),
       );
+    });
+  });
+
+  describe('with the machine rail on', () => {
+    const railState = (selectedId: string, machineIds = ['local', 'g1', 'b']) => ({
+      ...makeState(),
+      machineRail: { enabled: true, machineIds, selectedId },
+      connections: {
+        connections: createCollection('id', [
+          { id: 'local', label: 'local', host: null, port: null, fingerprint: null, isLocal: true },
+          {
+            id: 'b',
+            label: 'Build box',
+            host: '10.0.0.2',
+            port: 5181,
+            fingerprint: null,
+            isLocal: false,
+          },
+        ]),
+      },
+      guestSessions: { sessions: createCollection('id', [{ id: 'g1' }]) },
+    });
+
+    it('shows the next own machine, skipping guest hosts, instead of cycling windows', () => {
+      const { context, dispatch, showHint } = makeContext(railState('local') as never);
+      definition().execute(context);
+      expect(dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'machineRail/selectRequested', payload: ['b'] }),
+      );
+      expect(dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'hardwareConsole/actionHudShown' }),
+      );
+      expect(invokeMock).not.toHaveBeenCalled();
+      expect(showHint).not.toHaveBeenCalled();
+    });
+
+    it('loops back to the first machine', () => {
+      const { context, dispatch } = makeContext(railState('b') as never);
+      definition().execute(context);
+      expect(dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'machineRail/selectRequested', payload: ['local'] }),
+      );
+    });
+
+    it('hints when there is no other own machine', () => {
+      const { context, dispatch, showHint } = makeContext(
+        railState('local', ['local', 'g1']) as never,
+      );
+      definition().execute(context);
+      expect(showHint).toHaveBeenCalledExactlyOnceWith(
+        m.hardwareConsole_actionKey_noOtherMachines_message(),
+      );
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(invokeMock).not.toHaveBeenCalled();
     });
   });
 
@@ -2277,7 +2837,7 @@ describe('actionSlotIcons', () => {
     );
   });
 
-  it('maps none to a null icon and label (blank key face, no tooltip)', () => {
+  it('maps none to a null icon and label', () => {
     expect(actionSlotIcons(['none', 'new-agent', 'none'])).toEqual([
       { icon: null, label: null },
       {

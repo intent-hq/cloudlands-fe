@@ -21,7 +21,13 @@ import { TC_ADDRESS } from '../../../../test/fixtures/tc-address.fixture';
 
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ConnectionsListResult } from '$shared/types/connections';
+import { NODE_REFUSED_MARKER } from '$shared/types/pair-link';
 
+const desktopPermissions = vi.hoisted(() => vi.fn());
+vi.mock('../../../desktop/main/desktop-permissions', () => ({
+  requestDesktopPermissions: desktopPermissions,
+}));
 // Backend state is reloaded per case, but the generated translation catalog is
 // immutable for this suite. Keep its real exports shared: recompiling every
 // locale on each reset retains enough VM code to exhaust the worker heap.
@@ -34,7 +40,10 @@ vi.mock('../../../../shared/paraglide/messages.js', async (importOriginal) =>
 // ---------------------------------------------------------------------------
 
 /** Global lifecycle log so tests can assert construct/start/dispose ordering. */
-const lifecycle = vi.hoisted(() => ({ events: [] as Array<{ type: string; seq: number }> }));
+const lifecycle = vi.hoisted(() => ({
+  events: [] as Array<{ type: string; seq: number }>,
+  seq: 0,
+}));
 
 /** Steerable per-method RPC responder for the fake client (tests override). */
 const rpc = vi.hoisted(() => ({
@@ -56,9 +65,8 @@ const rpc = vi.hoisted(() => ({
 }));
 
 vi.mock('../json-rpc-client', () => {
-  let seq = 0;
   class FakeJsonRpcClient {
-    private readonly id = ++seq;
+    private readonly id = ++lifecycle.seq;
     private readonly config: unknown;
     private readonly onHelloResult?: (result: unknown) => void;
     private status = 'disconnected';
@@ -90,6 +98,7 @@ vi.mock('../json-rpc-client', () => {
     dispose(): void {
       lifecycle.events.push({ type: 'dispose', seq: this.id });
     }
+    readHelloSnapshot = vi.fn(async (): Promise<unknown> => ({}));
     request = vi.fn(async (method: string, params?: unknown, options?: { timeoutMs?: number }) => {
       rpc.calls.push(method);
       rpc.payloads.push([method, params]);
@@ -118,12 +127,16 @@ vi.mock('../json-rpc-client', () => {
     getConnectionLimitRetryAfterMs(): number | null {
       return null;
     }
+    getStartupState(): unknown {
+      return null;
+    }
   }
   return { JsonRpcClient: FakeJsonRpcClient };
 });
 
 vi.mock('../client-identity', () => ({
   getOrCreateClientId: vi.fn(async () => 'cli-test'),
+  getLocalMachineName: () => undefined,
   persistClientId: vi.fn(async () => {}),
 }));
 
@@ -166,10 +179,20 @@ vi.mock('../backend-connection', async (importActual) => {
   };
 });
 
-const importedPrincipal = vi.hoisted(() => ({ inspect: vi.fn() }));
+const importedPrincipal = vi.hoisted(() => ({
+  inspect: vi.fn(),
+  daemonMode: null as 'regular' | 'node' | 'orchestrator' | null,
+  modeReported: false,
+}));
 vi.mock('../invited-principal', async (actual) => ({
   ...(await actual<typeof import('../invited-principal')>()),
   inspectPersonalCredential: importedPrincipal.inspect,
+  inspectPairCredential: async (candidate: unknown) => ({
+    snapshot: await importedPrincipal.inspect(candidate),
+    daemonMode: importedPrincipal.daemonMode,
+    modeReported: importedPrincipal.modeReported,
+    name: null,
+  }),
 }));
 // Connections store: in-test doubles for the CRUD + active-id surface.
 const store = vi.hoisted(() => ({
@@ -184,12 +207,13 @@ const store = vi.hoisted(() => ({
   setHostname: vi.fn(),
   setDetectedDeviceKind: vi.fn(),
   setDaemonVersion: vi.fn(),
+  setDaemonMode: vi.fn(),
   setUpdateSupported: vi.fn(),
   setTcAddress: vi.fn(),
   setHosts: vi.fn(),
   getDetectHosts: vi.fn(),
 }));
-vi.mock('../connections-store', () => ({
+vi.mock('../desktop-connections-store', () => ({
   LOCAL_CONNECTION_ID: 'local',
   list: store.list,
   getActiveId: store.getActiveId,
@@ -202,6 +226,7 @@ vi.mock('../connections-store', () => ({
   setHostname: store.setHostname,
   setDetectedDeviceKind: store.setDetectedDeviceKind,
   setDaemonVersion: store.setDaemonVersion,
+  setDaemonMode: store.setDaemonMode,
   setUpdateSupported: store.setUpdateSupported,
   setTcAddress: store.setTcAddress,
   setHosts: store.setHosts,
@@ -220,7 +245,7 @@ const guestStore = vi.hoisted(() => ({
   forget: vi.fn(),
   leaveWorkspace: vi.fn(),
   setWorkspaces: vi.fn(),
-  setPrincipal: vi.fn(async () => true),
+  setPrincipal: vi.fn<typeof import('../guest-sessions-store').setPrincipal>(async () => true),
   getDecryptedToken: vi.fn(),
   setTcAddress: vi.fn(),
   setHosts: vi.fn(),
@@ -238,6 +263,7 @@ vi.mock('../guest-sessions-store', () => ({
   createInvitedSyncAdapter: vi.fn(() => ({})),
   getDecryptedToken: guestStore.getDecryptedToken,
   setHostname: vi.fn(async () => false),
+  setDetectedDeviceKind: async () => false,
   setTcAddress: guestStore.setTcAddress,
   setHosts: guestStore.setHosts,
   listSyncRecords: vi.fn(async () => []),
@@ -341,7 +367,7 @@ async function loadModule() {
   const mod = await import('../backend.ipc');
   // The openOrFocus spy records into the shared lifecycle log so ordering vs
   // client construct/start can be asserted (open AFTER the client connects).
-  const openOrFocus = vi.fn(async () => {
+  const openOrFocus = vi.fn(async (_backendId: string) => {
     lifecycle.events.push({ type: 'open', seq: 0 });
   });
   const ensureLocalWindowBeforeClose = vi.fn();
@@ -366,9 +392,14 @@ async function loadModule() {
  */
 function installWindow(backendId?: string) {
   const send = vi.fn();
-  const window = { id: 1, backendId, isDestroyed: () => false, webContents: { send } };
+  const window = {
+    id: 1,
+    backendId,
+    isDestroyed: () => false,
+    webContents: { send, isDestroyed: () => false },
+  };
   vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([window as never]);
-  vi.mocked(BrowserWindow.fromWebContents).mockImplementation((sender) =>
+  vi.mocked(BrowserWindow.fromWebContents).mockImplementation((sender: unknown) =>
     sender === window.webContents ? (window as never) : null,
   );
   return send;
@@ -383,16 +414,16 @@ function installBackendWindows() {
     id: 1,
     backendId: 'local',
     isDestroyed: () => false,
-    webContents: { ...localSender, send: localSend },
+    webContents: { ...localSender, send: localSend, isDestroyed: () => false },
   };
   const remoteWindow = {
     id: 2,
     backendId: 'remote-1',
     isDestroyed: () => false,
-    webContents: { ...remoteSender, send: remoteSend },
+    webContents: { ...remoteSender, send: remoteSend, isDestroyed: () => false },
   };
   vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([localWindow, remoteWindow] as never);
-  vi.mocked(BrowserWindow.fromWebContents).mockImplementation((sender) => {
+  vi.mocked(BrowserWindow.fromWebContents).mockImplementation((sender: unknown) => {
     if (sender === localSender) return localWindow as never;
     if (sender === remoteSender) return remoteWindow as never;
     if (sender === localWindow.webContents) return localWindow as never;
@@ -411,6 +442,7 @@ beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
   lifecycle.events = [];
+  lifecycle.seq = 0;
   importedPrincipal.inspect.mockResolvedValue({
     principal: {
       id: 'owner',
@@ -474,6 +506,33 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('openBackendWindow connect-before-open', () => {
+  it('routes an invitation through its original window before considering a new window', async () => {
+    const { mod, openOrFocus } = await loadModule();
+    const openInWindow = vi.fn(async () => true);
+    mod.__setBackendWindowHooksForTesting({ openOrFocus, openInWindow });
+    const parentWindow = {} as BrowserWindow;
+    const mayOpen = () => true;
+    await mod.openBackendWindow('remote-1', { parentWindow, workspaceId: 'invited-ws', mayOpen });
+    expect(openInWindow).toHaveBeenCalledWith('remote-1', parentWindow, 'invited-ws', mayOpen);
+    expect(openOrFocus).not.toHaveBeenCalled();
+  });
+
+  it('opens the invited workspace in a backend window when the rail is disabled', async () => {
+    const { mod, openOrFocus } = await loadModule();
+    const showWorkspace = vi.fn();
+    mod.__setBackendWindowHooksForTesting({
+      openOrFocus,
+      openInWindow: async () => false,
+      showWorkspace,
+    });
+    await mod.openBackendWindow('remote-1', {
+      parentWindow: {} as BrowserWindow,
+      workspaceId: 'invited-ws',
+    });
+    expect(openOrFocus).toHaveBeenCalledWith('remote-1');
+    expect(showWorkspace).toHaveBeenCalledWith('remote-1', 'invited-ws');
+  });
+
   it('keeps local connected, connects the target, then opens its window', async () => {
     const { mod, openOrFocus } = await loadModule();
     mod.getBackendClient(); // client #1 (local)
@@ -1796,7 +1855,7 @@ describe('connections:* IPC handlers', () => {
       expect(statusPayloads()[0]).not.toHaveProperty(MARKER);
     });
 
-    it('never sends the local marker to a remote window (unscoped orphan-restart broadcast)', async () => {
+    it('keeps the orphan-restart push and its local marker out of remote windows', async () => {
       const { mod, update, statusPayloads, localStatusPayloads } = await setupConnectedRemote();
       const connectionMode = await import('../connection-mode');
       connectionMode.setConnectionMode('external');
@@ -1811,15 +1870,19 @@ describe('connections:* IPC handlers', () => {
           expect.objectContaining({ status: 'disconnected', [MARKER]: T0 + 1_000 }),
         );
 
+        const remoteBefore = statusPayloads().length;
         mockRestartOrphanedSidecar.mockResolvedValueOnce({ ok: true, spawned: true });
         await expect(
           findHandler('backend:restart-orphaned-sidecar')!({}, undefined),
         ).resolves.toMatchObject({ ok: true });
         expect(mockRestartOrphanedSidecar).toHaveBeenCalledTimes(1);
 
-        // The unscoped restart broadcast reached the remote window without the
-        // local marker; nothing the remote window received carried it.
-        expect(statusPayloads().length).toBeGreaterThan(0);
+        // The restart push is the LOCAL client's status: local windows get it
+        // with the local marker; the remote window receives nothing from it.
+        expect(localStatusPayloads().at(-1)).toEqual(
+          expect.objectContaining({ status: 'disconnected', [MARKER]: T0 + 1_000 }),
+        );
+        expect(statusPayloads()).toHaveLength(remoteBefore);
         for (const payload of statusPayloads()) expect(payload).not.toHaveProperty(MARKER);
       } finally {
         connectionMode.__resetConnectionModeForTesting();
@@ -2000,6 +2063,100 @@ describe('connections:* IPC handlers', () => {
     await expect(handler!({}, params)).resolves.toEqual({ connection: REMOTE, switched: false });
     expect(store.add).toHaveBeenCalledWith(params);
     expect(send.mock.calls.some(([c]) => c === 'connections:changed')).toBe(true);
+  });
+
+  describe('connections:add for a node', () => {
+    const params = {
+      label: 'GPU rig',
+      host: '10.0.0.9',
+      port: 7443,
+      fingerprint: 'AA:BB:CC:DD',
+      token: 'secret-token',
+    };
+    afterEach(() => {
+      importedPrincipal.daemonMode = null;
+      importedPrincipal.modeReported = false;
+    });
+
+    it.each(['labs-off', 'backend-unsupported'] as const)(
+      'refuses a node before saving anything when the backend cannot use it (%s)',
+      async (refuseNode) => {
+        importedPrincipal.daemonMode = 'node';
+        installWindow();
+        const { mod } = await loadModule();
+        mod.registerBackendHandlers();
+        const handler = findHandler('connections:add');
+
+        await expect(handler!({}, { ...params, refuseNode })).rejects.toThrow(
+          `${NODE_REFUSED_MARKER}:${refuseNode}`,
+        );
+        // Neither a new record nor the credential of an already saved node changes.
+        expect(store.add).not.toHaveBeenCalled();
+      },
+    );
+
+    it('saves nothing when the mode stays unknown while nodes are refused', async () => {
+      importedPrincipal.daemonMode = null;
+      installWindow();
+      const { mod } = await loadModule();
+      mod.registerBackendHandlers();
+      const handler = findHandler('connections:add');
+
+      await expect(handler!({}, { ...params, refuseNode: 'labs-off' })).rejects.toThrow(
+        `${NODE_REFUSED_MARKER}:unknown`,
+      );
+      expect(store.add).not.toHaveBeenCalled();
+    });
+
+    it('saves an allowed node with its detected mode', async () => {
+      importedPrincipal.daemonMode = 'node';
+      store.add.mockResolvedValue({ ...REMOTE, daemonMode: 'node' });
+      installWindow();
+      const { mod } = await loadModule();
+      mod.registerBackendHandlers();
+      const handler = findHandler('connections:add');
+
+      await handler!({}, params);
+      expect(store.add).toHaveBeenCalledWith({ ...params, daemonMode: 'node' });
+    });
+
+    it('saves an orchestrator as a backend even when nodes would be refused', async () => {
+      importedPrincipal.daemonMode = 'orchestrator';
+      importedPrincipal.modeReported = true;
+      store.add.mockResolvedValue(REMOTE);
+      installWindow();
+      const { mod } = await loadModule();
+      mod.registerBackendHandlers();
+      const handler = findHandler('connections:add');
+
+      await handler!({}, { ...params, refuseNode: 'labs-off' });
+      expect(store.add).toHaveBeenCalledWith({ ...params, daemonMode: 'orchestrator' });
+    });
+
+    it('saves a daemon reporting a mode this app does not know, with no mode', async () => {
+      importedPrincipal.daemonMode = null;
+      importedPrincipal.modeReported = true;
+      store.add.mockResolvedValue(REMOTE);
+      installWindow();
+      const { mod } = await loadModule();
+      mod.registerBackendHandlers();
+      const handler = findHandler('connections:add');
+
+      await handler!({}, { ...params, refuseNode: 'labs-off' });
+      expect(store.add).toHaveBeenCalledWith(params);
+    });
+
+    it('saves a full daemon even when nodes would be refused', async () => {
+      importedPrincipal.daemonMode = 'regular';
+      store.add.mockResolvedValue(REMOTE);
+      installWindow();
+      const { mod } = await loadModule();
+      mod.registerBackendHandlers();
+      const handler = findHandler('connections:add');
+
+      await handler!({}, { ...params, refuseNode: 'labs-off' });
+      expect(store.add).toHaveBeenCalledWith({ ...params, daemonMode: 'regular' });
+    });
   });
 
   it('connections:add passes the detectHosts option through to the store (#1746)', async () => {
@@ -2772,13 +2929,18 @@ describe('connections:* IPC handlers', () => {
         ]),
       });
     });
-    // Only the self-fingerprint probe and the reconnect-hello hostname +
-    // updateSupported re-captures may hit the wire here — never a
-    // fingerprint capture.
+    // Only the self-fingerprint probe, the reconnect-hello hostname,
+    // updateSupported and provider re-captures, and the daemon-mode probe of a
+    // hello without `daemonMode` may hit the wire here — never a fingerprint capture.
     expect(
       rpc.calls.every(
         (method) =>
-          method === 'server.pairingInfo' || method === 'host.status' || method === 'system.status',
+          method === 'server.pairingInfo' ||
+          method === 'host.status' ||
+          method === 'system.status' ||
+          method === 'host.providerDiscovery' ||
+          method === 'host.executionContext' ||
+          method === 'workspace.get',
       ),
     ).toBe(true);
     expect(mockCaptureFingerprint).not.toHaveBeenCalled();
@@ -2791,6 +2953,204 @@ describe('connections:* IPC handlers', () => {
       expect(record).toMatchObject({ status: 'disconnected' });
       expect(record).not.toHaveProperty('intentdVersion');
     });
+  });
+
+  it("carries a connected remote's host OS and installed providers only while it is connected", async () => {
+    const send = installWindow();
+    rpc.handler = async (method) => {
+      if (method === 'host.status') return { os: 'linux', arch: 'x86_64', hostname: 'intent1' };
+      if (method === 'host.providerDiscovery')
+        return {
+          providers: [
+            { id: 'claude-code', displayName: 'Claude Code', installed: true },
+            { id: 'pi', displayName: 'Pi', installed: false },
+          ],
+        };
+      return {};
+    };
+    const { mod } = await loadModule();
+    mod.getBackendClient();
+    const remote = (await mod.connectBackendClient(REMOTE.id)) as unknown as {
+      emit(event: string, arg: unknown): void;
+      hello(result: unknown): void;
+    };
+    mod.registerBackendHandlers();
+    const remoteRecord = () => {
+      const changed = send.mock.calls.filter(([channel]) => channel === 'connections:changed');
+      const payload = changed.at(-1)?.[1] as ConnectionsListResult | undefined;
+      return payload?.connections.find((connection) => connection.id === REMOTE.id);
+    };
+
+    remote.hello({ server: { version: '6.8.0' } });
+    remote.emit('status', 'connected');
+    await vi.waitFor(() =>
+      expect(remoteRecord()).toMatchObject({
+        status: 'connected',
+        hostOs: 'linux',
+        hostArch: 'x86_64',
+        providers: [{ id: 'claude-code', displayName: 'Claude Code' }],
+      }),
+    );
+    expect(rpc.payloads).toContainEqual(['host.providerDiscovery', {}]);
+
+    remote.emit('status', 'disconnected');
+    await vi.waitFor(() => expect(remoteRecord()).toMatchObject({ status: 'disconnected' }));
+    expect(remoteRecord()).not.toHaveProperty('hostOs');
+    expect(remoteRecord()).not.toHaveProperty('hostArch');
+    expect(remoteRecord()).not.toHaveProperty('providers');
+  });
+
+  it("hides a connected daemon's installed-but-disabled providers and shows them again when re-enabled", async () => {
+    const send = installWindow();
+    let enabledProviderIds = ['claude-code'];
+    rpc.handler = async (method) => {
+      if (method === 'host.status') return { os: 'linux', arch: 'x86_64', hostname: 'intent1' };
+      if (method === 'host.providerDiscovery')
+        return {
+          providers: [
+            { id: 'claude-code', displayName: 'Claude Code', installed: true },
+            { id: 'codex', displayName: 'Codex', installed: true },
+          ],
+        };
+      if (method === 'host.executionContext')
+        return { defaultProviderId: null, defaultModelId: null, enabledProviderIds };
+      return {};
+    };
+    const { mod } = await loadModule();
+    mod.getBackendClient();
+    const remote = (await mod.connectBackendClient(REMOTE.id)) as unknown as {
+      emit(event: string, arg: unknown): void;
+      hello(result: unknown): void;
+    };
+    mod.registerBackendHandlers();
+    const remoteRecord = () => {
+      const changed = send.mock.calls.filter(([channel]) => channel === 'connections:changed');
+      const payload = changed.at(-1)?.[1] as ConnectionsListResult | undefined;
+      return payload?.connections.find((connection) => connection.id === REMOTE.id);
+    };
+
+    remote.hello({ server: { version: '6.8.0' } });
+    remote.emit('status', 'connected');
+    await vi.waitFor(() =>
+      expect(remoteRecord()).toMatchObject({
+        status: 'connected',
+        providers: [{ id: 'claude-code', displayName: 'Claude Code' }],
+      }),
+    );
+    expect(rpc.payloads).toContainEqual(['host.executionContext', {}]);
+
+    enabledProviderIds = ['claude-code', 'codex'];
+    remote.emit('notification', {
+      jsonrpc: '2.0',
+      method: 'events.event',
+      params: {
+        subscriptionId: 'renderer-sub',
+        event: { type: 'host:execution-context-changed', data: { enabledProviderIds } },
+      },
+    });
+    await vi.waitFor(() =>
+      expect(remoteRecord()?.providers).toEqual([
+        { id: 'claude-code', displayName: 'Claude Code' },
+        { id: 'codex', displayName: 'Codex' },
+      ]),
+    );
+  });
+
+  it('drops an enabled-providers read that an execution-context change overtook', async () => {
+    const send = installWindow();
+    let releaseStale: (value: unknown) => void = () => {};
+    let contextReads = 0;
+    rpc.handler = async (method) => {
+      if (method === 'host.providerDiscovery')
+        return {
+          providers: [
+            { id: 'claude-code', displayName: 'Claude Code', installed: true },
+            { id: 'codex', displayName: 'Codex', installed: true },
+          ],
+        };
+      if (method === 'host.executionContext') {
+        contextReads += 1;
+        if (contextReads === 1) return new Promise((resolve) => (releaseStale = resolve));
+        return { enabledProviderIds: ['claude-code', 'codex'] };
+      }
+      return {};
+    };
+    const { mod } = await loadModule();
+    mod.getBackendClient();
+    const remote = (await mod.connectBackendClient(REMOTE.id)) as unknown as {
+      emit(event: string, arg: unknown): void;
+      hello(result: unknown): void;
+    };
+    mod.registerBackendHandlers();
+    const remoteRecord = () => {
+      const changed = send.mock.calls.filter(([channel]) => channel === 'connections:changed');
+      const payload = changed.at(-1)?.[1] as ConnectionsListResult | undefined;
+      return payload?.connections.find((connection) => connection.id === REMOTE.id);
+    };
+
+    remote.hello({ server: { version: '6.8.0' } });
+    remote.emit('status', 'connected');
+    await vi.waitFor(() => expect(contextReads).toBe(1));
+    remote.emit('notification', {
+      jsonrpc: '2.0',
+      method: 'events.event',
+      params: { subscriptionId: 's', event: { type: 'host:execution-context-changed' } },
+    });
+    await vi.waitFor(() => expect(remoteRecord()?.providers).toHaveLength(2));
+
+    releaseStale({ enabledProviderIds: ['claude-code'] });
+    for (let tick = 0; tick < 10; tick++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(remoteRecord()?.providers).toEqual([
+      { id: 'claude-code', displayName: 'Claude Code' },
+      { id: 'codex', displayName: 'Codex' },
+    ]);
+  });
+
+  it('keeps showing installed providers when an older host has no enablement projection', async () => {
+    const send = installWindow();
+    rpc.handler = async (method) => {
+      if (method === 'host.providerDiscovery')
+        return { providers: [{ id: 'codex', displayName: 'Codex', installed: true }] };
+      if (method === 'host.executionContext') throw new Error('Method not found');
+      return {};
+    };
+    const { mod } = await loadModule();
+    mod.getBackendClient();
+    const remote = (await mod.connectBackendClient(REMOTE.id)) as unknown as {
+      emit(event: string, arg: unknown): void;
+      hello(result: unknown): void;
+    };
+    mod.registerBackendHandlers();
+
+    remote.hello({ server: { version: '6.8.0' } });
+    remote.emit('status', 'connected');
+    await vi.waitFor(() => {
+      const changed = send.mock.calls.filter(([channel]) => channel === 'connections:changed');
+      const payload = changed.at(-1)?.[1] as ConnectionsListResult | undefined;
+      const record = payload?.connections.find((connection) => connection.id === REMOTE.id);
+      expect(record?.providers).toEqual([{ id: 'codex', displayName: 'Codex' }]);
+    });
+  });
+
+  it('does not ask a guest session for its installed providers', async () => {
+    guestStore.findById.mockImplementation(async (id: string) =>
+      id === REMOTE.id ? { id } : null,
+    );
+    installWindow();
+    const { mod } = await loadModule();
+    mod.getBackendClient();
+    const remote = (await mod.connectBackendClient(REMOTE.id)) as unknown as {
+      emit(event: string, arg: unknown): void;
+      hello(result: unknown): void;
+    };
+    mod.registerBackendHandlers();
+
+    remote.hello({ server: { version: '6.8.0' } });
+    remote.emit('status', 'connected');
+    await vi.waitFor(() => expect(guestStore.findById).toHaveBeenCalledWith(REMOTE.id));
+    for (let tick = 0; tick < 5; tick++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(rpc.calls).not.toContain('host.providerDiscovery');
+    expect(rpc.calls).not.toContain('host.executionContext');
   });
 
   it('connections:add upserting a NON-active connection does not reconnect', async () => {
@@ -2909,6 +3269,39 @@ describe('connections:* IPC handlers', () => {
     expect(mod.getBackendClientForConnection('local')).toBe(local);
     expect(openOrFocus).toHaveBeenCalledWith('remote-1');
     expect(store.setActiveId).not.toHaveBeenCalled();
+  });
+
+  it('connections:open never opens a window for a node (refusal probe on an older daemon)', async () => {
+    const { JsonRpcError } = await import('../json-rpc-errors');
+    rpc.handler = async (method) => {
+      if (method === 'workspace.get')
+        throw new JsonRpcError({ code: -32003, message: 'node', data: { code: 'node-mode' } });
+      return {};
+    };
+    const { mod, openOrFocus } = await loadModule();
+    mod.registerBackendHandlers();
+    const handler = findHandler('connections:open');
+
+    await expect(handler!({}, { id: 'remote-1' })).resolves.toEqual({
+      status: 'node',
+      id: 'remote-1',
+    });
+    expect(openOrFocus).not.toHaveBeenCalled();
+    expect(store.setDaemonMode).toHaveBeenCalledWith('remote-1', 'node');
+  });
+
+  it('connections:open trusts a stored node mode without probing', async () => {
+    store.list.mockResolvedValue([LOCAL, { ...REMOTE, daemonMode: 'node' }]);
+    const { mod, openOrFocus } = await loadModule();
+    mod.registerBackendHandlers();
+    const handler = findHandler('connections:open');
+
+    await expect(handler!({}, { id: 'remote-1' })).resolves.toEqual({
+      status: 'node',
+      id: 'remote-1',
+    });
+    expect(openOrFocus).not.toHaveBeenCalled();
+    expect(rpc.calls).not.toContain('workspace.get');
   });
 
   it('connections:open opens the window and retains the client when the remote rejects requests', async () => {
@@ -3110,13 +3503,15 @@ describe('remote Tailcat settings IPC', () => {
   });
 
   async function connectedHandlers() {
+    rpc.handler = async (method) =>
+      method === 'server.pairingInfo' ? { tcAddress: TC_ADDRESS } : {};
     const loaded = await loadModule();
     loaded.mod.registerBackendHandlers();
     await loaded.mod.openBackendWindow(REMOTE.id);
     const client = loaded.mod.getBackendClientForId(REMOTE.id);
     await vi.waitFor(() => expect(client.request).toHaveBeenCalledWith('server.pairingInfo'));
     client.emit('status', 'connected');
-    await vi.waitFor(() => expect(store.setTcAddress).toHaveBeenCalledWith(REMOTE.id, null));
+    await vi.waitFor(() => expect(store.setTcAddress).toHaveBeenCalledWith(REMOTE.id, TC_ADDRESS));
     vi.mocked(client.request).mockClear();
     store.setTcAddress.mockClear();
     store.setHosts.mockClear();
@@ -3178,6 +3573,30 @@ describe('remote Tailcat settings IPC', () => {
       expect(store.replaceSecret).not.toHaveBeenCalled();
     },
   );
+
+  it('keeps the saved address when enabling answers before the sidecar is up', async () => {
+    const { client, set } = await connectedHandlers();
+    store.getDetectHosts.mockResolvedValue(false);
+    vi.mocked(client.request).mockImplementation(async (method) => {
+      if (method === 'settings.list') return settings(false);
+      if (method === 'settings.update') {
+        return { applied: [{ path: 'server.tunnel.enabled', value: true }], revision: 2 };
+      }
+      if (method === 'server.pairingInfo') {
+        return { certFingerprint: REMOTE.fingerprint, localIps: ['10.0.0.99'] };
+      }
+      throw new Error(`Unexpected request: ${method}`);
+    });
+
+    await expect(set({}, { id: REMOTE.id, enabled: true })).resolves.toEqual({
+      supported: true,
+      enabled: true,
+    });
+    expect(vi.mocked(client.request).mock.calls.map(([method]) => method)).toContain(
+      'server.pairingInfo',
+    );
+    expect(store.setTcAddress).not.toHaveBeenCalled();
+  });
 
   it('reports unsupported without writing when the setting is absent', async () => {
     const { client, get, set } = await connectedHandlers();
@@ -3413,6 +3832,20 @@ describe('keychain-sync settings IPC (T4)', () => {
     keychainSync.initOptions?.onStatusChanged?.(status);
     expect(send).toHaveBeenCalledWith('connections:sync-status-changed', status);
   });
+
+  it('sends the keychain sync status to every machine shown in a window', async () => {
+    installWindow();
+    const { mod } = await loadModule();
+    mod.registerBackendHandlers();
+    const [win] = BrowserWindow.getAllWindows();
+    const { bindMachineViewToBackend } = await import('../../../../main/window-backend');
+    const view = { send: vi.fn(), on: vi.fn(), once: vi.fn(), isDestroyed: () => false };
+    bindMachineViewToBackend(Object.assign(win, { once: vi.fn() }), view as never, 'remote-1');
+
+    const status = { state: 'unavailable', reason: 'unavailable', message: 'locked' };
+    keychainSync.initOptions?.onStatusChanged?.(status);
+    expect(view.send).toHaveBeenCalledWith('connections:sync-status-changed', status);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -3439,11 +3872,20 @@ describe('self-publish IPC', () => {
     isLocal: false,
   };
 
-  function installPairingInfo(overrides: Partial<typeof PAIRING_INFO> | null = {}) {
+  function installPairingInfo(
+    overrides: (Partial<typeof PAIRING_INFO> & { tcAddress?: string }) | null = {},
+    tunnelEnabled?: boolean,
+  ) {
     rpc.handler = async (method) => {
       if (method === 'server.pairingInfo') {
         if (overrides === null) throw new Error('server.* methods are local-only');
         return { ...PAIRING_INFO, ...overrides };
+      }
+      if (method === 'settings.list' && tunnelEnabled !== undefined) {
+        return {
+          settings: [{ path: 'server.tunnel.enabled', type: 'boolean', value: tunnelEnabled }],
+          revision: 1,
+        };
       }
       return {};
     };
@@ -3574,18 +4016,34 @@ describe('self-publish IPC', () => {
     expect(store.setTcAddress).toHaveBeenCalledWith('self-1', TC_ADDRESS);
   });
 
-  it('connections:publish-self clears the tcAddress when pairingInfo omits it (tunnel down)', async () => {
-    installPairingInfo();
+  it('connections:publish-self clears the tcAddress when the local tunnel is off', async () => {
+    installPairingInfo({}, false);
     store.add.mockResolvedValue(SELF_RECORD);
     installWindow();
     const { mod } = await loadModule();
     mod.registerBackendHandlers();
 
     await findHandler('connections:publish-self')!({}, undefined);
-    // pairingInfo omits the field whenever the tunnel is not running — a
-    // conclusive clear so a stale address never keeps syncing.
     expect(store.setTcAddress).toHaveBeenCalledWith('self-1', null);
   });
+
+  it.each([
+    ['on (sidecar restarting)', true],
+    ['unreadable', undefined],
+  ])(
+    'connections:publish-self keeps the tcAddress pairingInfo omits while the tunnel setting is %s',
+    async (_label, tunnelEnabled) => {
+      installPairingInfo({}, tunnelEnabled);
+      store.add.mockResolvedValue(SELF_RECORD);
+      installWindow();
+      const { mod } = await loadModule();
+      mod.registerBackendHandlers();
+
+      await findHandler('connections:publish-self')!({}, undefined);
+      expect(store.setHosts).toHaveBeenCalledWith('self-1', PAIRING_INFO.localIps);
+      expect(store.setTcAddress).not.toHaveBeenCalled();
+    },
+  );
 
   it('connections:publish-self re-publish clears the "do not auto-publish" marker', async () => {
     installPairingInfo();
@@ -3834,11 +4292,20 @@ describe('self-entry refresh IPC', () => {
     isLocal: false,
   };
 
-  function installPairingInfo(overrides: Partial<typeof PAIRING_INFO> | null = {}) {
+  function installPairingInfo(
+    overrides: (Partial<typeof PAIRING_INFO> & { tcAddress?: string }) | null = {},
+    tunnelEnabled?: boolean,
+  ) {
     rpc.handler = async (method) => {
       if (method === 'server.pairingInfo') {
         if (overrides === null) throw new Error('server.* methods are local-only');
         return { ...PAIRING_INFO, ...overrides };
+      }
+      if (method === 'settings.list' && tunnelEnabled !== undefined) {
+        return {
+          settings: [{ path: 'server.tunnel.enabled', type: 'boolean', value: tunnelEnabled }],
+          revision: 1,
+        };
       }
       return {};
     };
@@ -3881,7 +4348,7 @@ describe('self-entry refresh IPC', () => {
     expect(send.mock.calls.some(([c]) => c === 'connections:changed')).toBe(true);
   });
 
-  it('refresh-self propagates a rotated tcAddress (and clears an omitted one)', async () => {
+  it('refresh-self propagates a rotated tcAddress and clears it only when the tunnel is off', async () => {
     installPairingInfo({ tcAddress: 'tc9d0c22.tailcat.net' });
     store.list.mockResolvedValue([LOCAL, { ...REMOTE, id: 'self-1', fingerprint: '11:22:33:44' }]);
     store.add.mockResolvedValue(SELF_RECORD);
@@ -3892,9 +4359,15 @@ describe('self-entry refresh IPC', () => {
     await findHandler('connections:refresh-self')!({}, undefined);
     expect(store.setTcAddress).toHaveBeenCalledWith('self-1', 'tc9d0c22.tailcat.net');
 
-    // A later refresh without the field (tunnel disabled) conclusively clears.
+    // A token rotation while the sidecar restarts omits the field: kept.
     store.setTcAddress.mockClear();
-    installPairingInfo();
+    installPairingInfo({ token: 'b'.repeat(64) }, true);
+    await findHandler('connections:refresh-self')!({}, undefined);
+    expect(store.add).toHaveBeenLastCalledWith(expect.objectContaining({ token: 'b'.repeat(64) }));
+    expect(store.setTcAddress).not.toHaveBeenCalled();
+
+    // Turning the local tunnel off clears it.
+    installPairingInfo({}, false);
     await findHandler('connections:refresh-self')!({}, undefined);
     expect(store.setTcAddress).toHaveBeenCalledWith('self-1', null);
   });
@@ -4067,6 +4540,155 @@ describe('connections:list hides the self entry on the owning machine', () => {
     await expect(findHandler('connections:list')!({}, undefined)).resolves.toMatchObject({
       connections: [LOCAL, REMOTE],
     });
+  });
+
+  it('keeps a persisted self record while an open window uses its ID, then hides it on release', async () => {
+    localPrefs.values.set('selfBackendFingerprint', '11:22:33:44');
+    store.list.mockResolvedValue([LOCAL, REMOTE, SELF_ENTRY]);
+    installWindow(SELF_ENTRY.id);
+    const window = BrowserWindow.getAllWindows()[0];
+    const { mod, openOrFocus, closeForBackend } = await loadModule();
+    mod.registerBackendHandlers();
+    const list = findHandler('connections:list')!;
+
+    await expect(list({ sender: window.webContents }, undefined)).resolves.toMatchObject({
+      connections: [LOCAL, REMOTE, SELF_ENTRY],
+      windowBackendId: SELF_ENTRY.id,
+    });
+    expect((window as unknown as { backendId: string }).backendId).toBe(SELF_ENTRY.id);
+    expect(openOrFocus).not.toHaveBeenCalled();
+    expect(closeForBackend).not.toHaveBeenCalled();
+
+    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([]);
+    await expect(list({}, undefined)).resolves.toMatchObject({ connections: [LOCAL, REMOTE] });
+  });
+
+  it('keeps a self record a frame holds and hides unrelated self records', async () => {
+    localPrefs.values.set('selfBackendFingerprint', '11:22:33:44');
+    const otherSelf = { ...SELF_ENTRY, id: 'unreferenced-self' };
+    store.list.mockResolvedValue([LOCAL, SELF_ENTRY, otherSelf]);
+    installWindow();
+    const { mod } = await loadModule();
+    const { writeWindowRail } = await import('../../../../main/machine-rail-state');
+    const { markFrameWindow } = await import('../../../../main/window-backend');
+    markFrameWindow(BrowserWindow.getAllWindows()[0]);
+    writeWindowRail(BrowserWindow.getAllWindows()[0], {
+      machineIds: ['local', SELF_ENTRY.id],
+      selectedId: SELF_ENTRY.id,
+    });
+    mod.registerBackendHandlers();
+
+    await expect(findHandler('connections:list')!({}, undefined)).resolves.toMatchObject({
+      connections: [LOCAL, SELF_ENTRY],
+      windowBackendId: 'local',
+    });
+  });
+
+  it('keeps the home record when the live self probe later refreshes the list', async () => {
+    const send = installWindow(SELF_ENTRY.id);
+    store.list.mockResolvedValue([LOCAL, SELF_ENTRY]);
+    let finishProbe!: (value: unknown) => void;
+    const pairingInfo = new Promise<unknown>((resolve) => {
+      finishProbe = resolve;
+    });
+    rpc.handler = async (method) => (method === 'server.pairingInfo' ? pairingInfo : {});
+    const { mod, openOrFocus, closeForBackend } = await loadModule();
+    mod.registerBackendHandlers();
+
+    await expect(findHandler('connections:list')!({}, undefined)).resolves.toMatchObject({
+      connections: [LOCAL, SELF_ENTRY],
+    });
+    finishProbe(LIVE_PAIRING_INFO);
+    await vi.waitFor(() => {
+      const changed = send.mock.calls.filter(([channel]) => channel === 'connections:changed');
+      expect(changed.at(-1)?.[1]).toMatchObject({
+        connections: [LOCAL, SELF_ENTRY],
+        windowBackendId: SELF_ENTRY.id,
+      });
+    });
+    expect(openOrFocus).not.toHaveBeenCalled();
+    expect(closeForBackend).not.toHaveBeenCalled();
+  });
+
+  it('retains a resolved live record after duplicate consolidation without authorizing its removed ID', async () => {
+    installWindow(REMOTE.id);
+    const { mod, openOrFocus, closeForBackend } = await loadModule();
+    // A live backend resolves its saved record before its renderer opens.
+    await expect(mod.resolveBackendRecord(REMOTE.id)).resolves.toMatchObject({ id: REMOTE.id });
+    mod.registerBackendHandlers();
+    const survivor = { ...REMOTE, id: 'surviving-duplicate', label: 'Surviving device' };
+    store.list.mockResolvedValue([LOCAL, survivor]);
+    const list = findHandler('connections:list')!;
+
+    await expect(list({}, undefined)).resolves.toMatchObject({
+      connections: [LOCAL, survivor, REMOTE],
+    });
+    // Presentation snapshots cannot supply credentials or resurrect a removed backend.
+    await expect(mod.resolveBackendRecord(REMOTE.id)).resolves.toBeNull();
+    expect(openOrFocus).not.toHaveBeenCalled();
+    expect(closeForBackend).not.toHaveBeenCalled();
+    expect(lifecycle.events.filter(({ type }) => type === 'dispose')).toEqual([]);
+
+    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([]);
+    await expect(list({}, undefined)).resolves.toMatchObject({ connections: [LOCAL, survivor] });
+    // Reusing an absent ID after its last window closed must not recover old metadata.
+    installWindow(REMOTE.id);
+    await expect(list({}, undefined)).resolves.toMatchObject({ connections: [LOCAL, survivor] });
+  });
+
+  it('offers only current saved non-self devices as rail candidates, never presentation snapshots', async () => {
+    localPrefs.values.set('selfBackendFingerprint', '11:22:33:44');
+    store.list.mockResolvedValue([LOCAL, REMOTE, SELF_ENTRY]);
+    installWindow(REMOTE.id);
+    const { mod } = await loadModule();
+    const { writeWindowRail } = await import('../../../../main/machine-rail-state');
+    const { markFrameWindow } = await import('../../../../main/window-backend');
+    markFrameWindow(BrowserWindow.getAllWindows()[0]);
+    writeWindowRail(BrowserWindow.getAllWindows()[0], {
+      machineIds: [REMOTE.id, SELF_ENTRY.id],
+      selectedId: REMOTE.id,
+    });
+    await mod.resolveBackendRecord(REMOTE.id);
+    const survivor = { ...REMOTE, id: 'surviving-duplicate' };
+    store.list.mockResolvedValue([LOCAL, survivor, SELF_ENTRY]);
+    guestStore.list.mockResolvedValue([GUEST]);
+    mod.registerBackendHandlers();
+
+    await expect(findHandler('connections:list')!({}, undefined)).resolves.toMatchObject({
+      connections: [LOCAL, survivor, SELF_ENTRY, REMOTE],
+    });
+    await expect(mod.listMachineRailCandidateIds()).resolves.toEqual([
+      'local',
+      survivor.id,
+      GUEST.id,
+    ]);
+  });
+
+  it('lists every saved machine (self records and nodes included) for restoring frames', async () => {
+    store.list.mockResolvedValue([LOCAL, REMOTE, SELF_ENTRY]);
+    guestStore.list.mockResolvedValue([GUEST]);
+    const { mod } = await loadModule();
+
+    await expect(mod.listSavedMachineIds()).resolves.toEqual([
+      LOCAL.id,
+      REMOTE.id,
+      SELF_ENTRY.id,
+      GUEST.id,
+    ]);
+  });
+
+  it('clears retained display records on pool teardown', async () => {
+    installWindow(REMOTE.id);
+    const { mod } = await loadModule();
+    await mod.resolveBackendRecord(REMOTE.id);
+    store.list.mockResolvedValue([LOCAL]);
+    mod.registerBackendHandlers();
+    const list = findHandler('connections:list')!;
+    await expect(list({}, undefined)).resolves.toMatchObject({ connections: [LOCAL, REMOTE] });
+
+    mod.disposeAllBackendClients();
+
+    await expect(list({}, undefined)).resolves.toMatchObject({ connections: [LOCAL] });
   });
 
   it('matches the fingerprint case-insensitively (store dedupe normalization)', async () => {
@@ -4376,7 +4998,7 @@ describe('multi-host candidates (#1746)', () => {
     await vi.waitFor(() => expect(store.setTcAddress).toHaveBeenCalledWith('remote-1', TC_ADDRESS));
   });
 
-  it('clears the stored tcAddress when a successful pairingInfo omits it', async () => {
+  it('keeps the stored tcAddress when a successful pairingInfo omits it', async () => {
     installWindow();
     rpc.handler = async (method) => {
       if (method === 'server.pairingInfo') {
@@ -4387,7 +5009,8 @@ describe('multi-host candidates (#1746)', () => {
     const { mod } = await loadModule();
     await mod.openBackendWindow('remote-1');
 
-    await vi.waitFor(() => expect(store.setTcAddress).toHaveBeenCalledWith('remote-1', null));
+    await vi.waitFor(() => expect(store.setHosts).toHaveBeenCalledWith('remote-1', ['10.0.0.5']));
+    expect(store.setTcAddress).not.toHaveBeenCalledWith('remote-1', null);
   });
 
   it('skips the pairingInfo refresh when the record opted out of IP detection', async () => {
@@ -4607,6 +5230,16 @@ describe('backend client pool', () => {
   it('treats the focused remote window as current for menu and quit gates', async () => {
     const { localWindow, remoteWindow } = installBackendWindows();
     const { mod } = await loadModule();
+    // Both are frames, each showing its machine.
+    const { markFrameWindow } = await import('../../../../main/window-backend');
+    const { writeWindowRail } = await import('../../../../main/machine-rail-state');
+    for (const [window, id] of [
+      [localWindow, 'local'],
+      [remoteWindow, 'remote-1'],
+    ] as const) {
+      markFrameWindow(window as never);
+      writeWindowRail(window as never, { machineIds: [id], selectedId: id });
+    }
     mod.getBackendClient();
     await mod.connectBackendClient('remote-1');
 
@@ -4714,6 +5347,63 @@ describe('per-window backend IPC routing', () => {
       expect.objectContaining({ activeId: 'local', windowBackendId: 'remote-1' }),
     );
     expect(store.setActiveId).not.toHaveBeenCalled();
+  });
+
+  it('binds OS onboarding to the sender backend and returns failures without forwarding native operations', async () => {
+    const { mod } = await loadModule();
+    const localClient = mod.getBackendClient();
+    const remoteClient = await mod.connectBackendClient('remote-1');
+    const { localSender, remoteSender } = installBackendWindows();
+    mod.registerBackendHandlers();
+    const request = findHandler('backend:desktop-permissions')!;
+    const params = { workspaceId: 'w', agentId: 'a', requestId: 'r', decision: 'allow_once' };
+    desktopPermissions.mockResolvedValue({
+      platform: 'macos',
+      accessibility: false,
+      screenRecording: false,
+    });
+    await expect(request({ sender: localSender }, params)).resolves.toMatchObject({
+      ok: true,
+      result: { accessibility: false },
+    });
+    expect(desktopPermissions).toHaveBeenLastCalledWith(localClient, params);
+    await request({ sender: remoteSender }, params);
+    expect(desktopPermissions).toHaveBeenLastCalledWith(remoteClient, params);
+    desktopPermissions.mockRejectedValueOnce(new Error('stale permission'));
+    await expect(request({ sender: remoteSender }, params)).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'stale permission' },
+    });
+  });
+
+  it('reads hello metadata from the sender backend without renegotiating either connection', async () => {
+    const { mod } = await loadModule();
+    const localClient = mod.getBackendClient();
+    const remoteClient = await mod.connectBackendClient('remote-1');
+    const { localSender, remoteSender } = installBackendWindows();
+    mod.registerBackendHandlers();
+    const local = { clientId: 'local-client', server: { capabilities: { desktopControl: 1 } } };
+    const remote = { clientId: 'remote-client', server: { capabilities: {} } };
+    vi.mocked(localClient.readHelloSnapshot).mockResolvedValue(local);
+    vi.mocked(remoteClient.readHelloSnapshot).mockResolvedValue(remote);
+    vi.mocked(localClient.request).mockClear();
+    vi.mocked(remoteClient.request).mockClear();
+    const request = findHandler('backend:request')!;
+    await expect(
+      request({ sender: localSender }, { method: 'client.hello', params: {} }),
+    ).resolves.toEqual({ ok: true, result: local });
+    await expect(
+      request({ sender: remoteSender }, { method: 'client.hello', params: {} }),
+    ).resolves.toEqual({ ok: true, result: remote });
+    await expect(
+      request({ sender: remoteSender }, { method: 'client.hello', localMachine: true }),
+    ).resolves.toEqual({ ok: true, result: local });
+    vi.mocked(remoteClient.readHelloSnapshot).mockRejectedValue(new Error('Handshake unavailable'));
+    await expect(
+      request({ sender: remoteSender }, { method: 'client.hello', params: {} }),
+    ).resolves.toMatchObject({ ok: false });
+    expect(localClient.request).not.toHaveBeenCalled();
+    expect(remoteClient.request).not.toHaveBeenCalled();
   });
 
   it('routes requests, subscriptions, unsubscriptions, and status to the sender client', async () => {
@@ -5324,9 +6014,10 @@ describe('guest-sessions:* IPC handlers', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(guestStore.setWorkspaces).not.toHaveBeenCalled();
-      expect(
-        (await findHandler('guest-sessions:list')!({}, undefined)).sessions[0].workspaces,
-      ).toEqual([]);
+      expect(await findHandler('guest-sessions:list')!({}, undefined)).toHaveProperty(
+        ['sessions', 0, 'workspaces'],
+        [],
+      );
     });
 
     it('a snapshot requested before a Leave the host already applied (-32602) is discarded too', async () => {
@@ -6380,7 +7071,7 @@ it('reopens a saved instance through IPC after navigation policy is republished 
   const publish = findHandler(COLLABORATION_AUTH.POLICY)!;
   const open = findHandler('connections:open')!;
   try {
-    await publish(event, { multiplayer: true, gitlab: false });
+    await publish(event, { multiplayer: true });
     await expect(open(event, { id: member.id })).resolves.toEqual({
       status: 'opened',
       id: member.id,
@@ -6389,7 +7080,7 @@ it('reopens a saved instance through IPC after navigation policy is republished 
     sender.emit('did-navigate-in-page');
     await expect(open(event, { id: member.id })).rejects.toThrow(/Multiplayer is unavailable/);
     mod.disconnectBackendClient(member.id);
-    await publish(event, { multiplayer: true, gitlab: false });
+    await publish(event, { multiplayer: true });
     await expect(open(event, { id: member.id })).resolves.toEqual({
       status: 'opened',
       id: member.id,
@@ -6398,10 +7089,115 @@ it('reopens a saved instance through IPC after navigation policy is republished 
     expect(openOrFocus).toHaveBeenNthCalledWith(1, member.id);
     expect(openOrFocus).toHaveBeenNthCalledWith(2, member.id);
     expect(store.setActiveId).not.toHaveBeenCalled();
-    await publish(event, { multiplayer: false, gitlab: false });
+    await publish(event, { multiplayer: false });
     await expect(open(event, { id: member.id })).rejects.toThrow(/Multiplayer is unavailable/);
     expect(openOrFocus).toHaveBeenCalledTimes(2);
   } finally {
     sender.emit('destroyed');
   }
+});
+
+describe('startup status IPC ownership', () => {
+  it('routes startup pushes and status snapshots only to the owning backend', async () => {
+    const { mod } = await loadModule();
+    const { localSender, remoteSender, localSend, remoteSend } = installBackendWindows();
+    mod.registerBackendHandlers();
+    const remote = await mod.connectBackendClient('remote-1');
+    const startup = {
+      state: 'starting',
+      available: true,
+      snapshot: {
+        startupStatus: 1,
+        attemptId: 'remote-boot',
+        phase: 'preparing',
+        elapsedMs: 0,
+        phaseElapsedMs: 0,
+        progressAgeMs: 0,
+        retryAfterMs: 1000,
+      },
+    };
+    remote.getStartupState = () => startup as ReturnType<typeof remote.getStartupState>;
+    localSend.mockClear();
+    remoteSend.mockClear();
+    remote.emit('startup');
+    expect(remoteSend).toHaveBeenCalledWith(
+      'backend:status',
+      expect.objectContaining({ daemonStartup: startup }),
+    );
+    expect(localSend.mock.calls.some(([channel]) => channel === 'backend:status')).toBe(false);
+    const getStatus = findHandler('backend:get-status')!;
+    expect(await getStatus({ sender: remoteSender }, undefined)).toMatchObject({
+      daemonStartup: startup,
+    });
+    expect(await getStatus({ sender: localSender }, undefined)).toMatchObject({
+      daemonStartup: null,
+    });
+  });
+
+  it('sends the full per-backend field set on every scoped status push', async () => {
+    const { mod } = await loadModule();
+    const { remoteSender, localSend, remoteSend } = installBackendWindows();
+    mod.registerBackendHandlers();
+    const remote = await mod.connectBackendClient('remote-1');
+    remote.isConnectionLimited = () => true;
+    remote.getConnectionLimitRetryAfterMs = () => 30_000;
+    localSend.mockClear();
+    remoteSend.mockClear();
+
+    remote.emit('status', 'connecting');
+    remote.emit('startup');
+    remote.emit('reconnected');
+
+    const payloads = remoteSend.mock.calls
+      .filter(([channel]) => channel === 'backend:status')
+      .map(([, payload]) => payload as Record<string, unknown>);
+    expect(payloads).toHaveLength(3);
+    for (const payload of payloads) {
+      expect(payload).toMatchObject({
+        transport: expect.any(Object),
+        reconnectAttempts: 0,
+        daemonStartup: null,
+        connectionLimited: true,
+        connectionLimitRetryAfterMs: 30_000,
+      });
+    }
+    // The `reconnected` push used to omit the connection-limit state.
+    expect(payloads[2]).toMatchObject({ status: 'connected', reconnected: true });
+    expect(localSend.mock.calls.some(([channel]) => channel === 'backend:status')).toBe(false);
+    expect(
+      await findHandler('backend:get-status')!({ sender: remoteSender }, undefined),
+    ).toMatchObject({ connectionLimited: true, connectionLimitRetryAfterMs: 30_000 });
+  });
+
+  it('sends the orphan-restart status only to local windows', async () => {
+    const { mod } = await loadModule();
+    const { localSend, remoteSend } = installBackendWindows();
+    mod.registerBackendHandlers();
+    await mod.connectBackendClient('remote-1');
+    const local = mod.getBackendClient();
+    local.getStartupState = () =>
+      ({ state: 'starting', available: true, snapshot: null }) as ReturnType<
+        typeof local.getStartupState
+      >;
+    local.isConnectionLimited = () => true;
+    localSend.mockClear();
+    remoteSend.mockClear();
+
+    mockRestartOrphanedSidecar.mockResolvedValueOnce({ ok: true, spawned: true });
+    await findHandler('backend:restart-orphaned-sidecar')!({}, undefined);
+
+    const statusPayloads = (send: typeof localSend) =>
+      send.mock.calls
+        .filter(([channel]) => channel === 'backend:status')
+        .map(([, payload]) => payload as Record<string, unknown>);
+    // The local client's status, startup state and connection-limit state
+    // reach local windows only; a remote window's dead backend is untouched.
+    expect(statusPayloads(localSend)).toEqual([
+      expect.objectContaining({
+        daemonStartup: { state: 'starting', available: true, snapshot: null },
+        connectionLimited: true,
+      }),
+    ]);
+    expect(statusPayloads(remoteSend)).toEqual([]);
+  });
 });

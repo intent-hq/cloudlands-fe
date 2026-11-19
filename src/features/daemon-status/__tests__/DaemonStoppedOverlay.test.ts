@@ -90,6 +90,7 @@ import type { BackendTransportInfo } from '$store/renderer/slices/daemon-health/
 import { daemonHealthSaga } from '$store/renderer/slices/daemon-health/sagas/daemon-health-saga';
 import {
   authRejectedReceived,
+  browserHostDetected,
   certWarningsReceived,
   connectionsListReceived,
   connectOperationStarted,
@@ -231,6 +232,81 @@ describe('DaemonStoppedOverlay', () => {
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  describe('daemon startup', () => {
+    const snapshot = {
+      startupStatus: 1 as const,
+      attemptId: 'boot-a',
+      phase: 'preparing' as const,
+      elapsedMs: 3000,
+      phaseElapsedMs: 3000,
+      progressAgeMs: 0,
+      retryAfterMs: 1000,
+    };
+
+    it('shows startup progress at once, without recovery actions, and dismisses when ready', async () => {
+      render(DaemonStoppedOverlay);
+      bootTransport = externalTransport;
+      dispatchAndFlush(connectionStatusChanged('connected', externalTransport));
+      await vi.advanceTimersByTimeAsync(10);
+      dispatchAndFlush(
+        connectionStatusChanged('connecting', externalTransport, {
+          daemonStartup: { state: 'starting', snapshot, available: true },
+        }),
+      );
+      // No grace period: startup can take minutes.
+      await vi.waitFor(() => expect(overlay()).toBeTruthy());
+      const progress = screen.getByTestId('daemon-startup-progress');
+      expect(overlay()!.getAttribute('aria-labelledby')).toBe(
+        progress.querySelector('h2')!.getAttribute('id'),
+      );
+      // A starting daemon is not lost: no spawn fallback, no retry counter.
+      expect(screen.queryByTestId('daemon-stopped-spawn-sidecar')).toBeNull();
+      expect(screen.queryByTestId('daemon-stopped-retrying')).toBeNull();
+
+      dispatchAndFlush(connectionStatusChanged('connected', externalTransport));
+      await vi.waitFor(() => expect(overlay()).toBeNull());
+    });
+
+    it('shows a failed start with the reconnect indicator and the usual fallback', async () => {
+      render(DaemonStoppedOverlay);
+      bootTransport = externalTransport;
+      dispatchAndFlush(connectionStatusChanged('connected', externalTransport));
+      await vi.advanceTimersByTimeAsync(10);
+      dispatchAndFlush(
+        connectionStatusChanged('disconnected', externalTransport, {
+          daemonStartup: {
+            state: 'failed',
+            snapshot: null,
+            available: false,
+            message: 'Daemon startup failed. Check daemon logs.',
+          },
+        }),
+      );
+      await vi.waitFor(() => expect(overlay()).toBeTruthy());
+      expect(screen.getByTestId('daemon-startup-progress')).toBeTruthy();
+      expect(screen.getByTestId('daemon-stopped-retrying')).toBeTruthy();
+      expect(screen.getByTestId('daemon-stopped-spawn-sidecar')).toBeTruthy();
+    });
+
+    it('returns to the connection-lost posture when the daemon goes away while starting', async () => {
+      render(DaemonStoppedOverlay);
+      bootTransport = externalTransport;
+      dispatchAndFlush(connectionStatusChanged('connected', externalTransport));
+      await vi.advanceTimersByTimeAsync(10);
+      dispatchAndFlush(
+        connectionStatusChanged('connecting', externalTransport, {
+          daemonStartup: { state: 'starting', snapshot, available: true },
+        }),
+      );
+      await vi.waitFor(() => expect(overlay()).toBeTruthy());
+      dispatchAndFlush(
+        connectionStatusChanged('disconnected', externalTransport, { daemonStartup: null }),
+      );
+      expect(screen.queryByTestId('daemon-startup-progress')).toBeNull();
+      expect(screen.getByTestId('daemon-stopped-spawn-sidecar')).toBeTruthy();
+    });
   });
 
   it('stays hidden while the daemon is healthy', async () => {
@@ -500,9 +576,6 @@ describe('DaemonStoppedOverlay', () => {
       const hosts = screen.getAllByTestId('daemon-stopped-cert-warning-host');
       expect(hosts).toHaveLength(1);
       expect(hosts[0].textContent).toContain('10.0.0.6');
-      // Fingerprint detail is exposed on the row (title attribute).
-      expect(hosts[0].getAttribute('title')).toContain('AB:CD');
-      expect(hosts[0].getAttribute('title')).toContain('EF:01');
       // Passive: the retrying indicator stays — nothing is blocked.
       expect(screen.getByTestId('daemon-stopped-retrying')).toBeTruthy();
     });
@@ -765,6 +838,31 @@ describe('DaemonStoppedOverlay', () => {
         ),
       ).toBe(false);
       dispatchSpy.mockRestore();
+    });
+
+    it('offers the local machine as a tab instead of Switch to Local on an intent-web host', async () => {
+      // intent-web serves the app to a browser tab: it cannot spawn or open
+      // desktop windows, but it can open the local machine in a new tab.
+      render(DaemonStoppedOverlay);
+      dispatchAndFlush(
+        browserHostDetected({
+          manageConnections: true,
+          backendBound: true,
+          tailcatAvailable: false,
+        }),
+      );
+      await showOverlay(wsTransport);
+      bindWindowToRemote();
+
+      expect(screen.queryByTestId('daemon-stopped-spawn-sidecar')).toBeNull();
+      expect(screen.queryByText('Switch to Local')).toBeNull();
+      const openButtons = screen.getAllByTestId('daemon-stopped-open-backend');
+      expect(openButtons.map((button) => button.textContent?.trim())).toEqual([
+        expect.stringContaining('This machine (local)'),
+        expect.stringContaining('Other Mac'),
+      ]);
+      await fireEvent.click(openButtons[0]);
+      expect(invokeMock).not.toHaveBeenCalledWith(BACKEND.OPEN_LOCAL_AND_SPAWN);
     });
 
     it('surfaces a secret-unavailable open inline and prefills the re-pair modal for that backend (#3783)', async () => {

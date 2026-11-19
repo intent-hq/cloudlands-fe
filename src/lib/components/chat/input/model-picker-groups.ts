@@ -2,25 +2,43 @@ import type { DropdownGroup, DropdownOption } from '$lib/components/ui/dropdown'
 import {
   selectAllCatalogProviderIds,
   selectNormalizedProviderId,
+  selectProviderCatalogDefaultNames,
+  selectProviderCatalogProfilesLoaded,
   selectProviderDisplayName,
 } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
 import { store as appStore } from '$store/renderer/store';
 import { m } from '$shared/paraglide/messages.js';
 import {
   expandProviderIdsWithProfiles,
+  isProviderProfileRef,
   providerRefBaseId,
   type ProviderProfileRefInfo,
 } from '$shared/provider-profiles';
 import { formatProviderRefLabel } from '$shared/provider-ref-label';
 
+import type { ProviderProfileSummary, RemoteIncompatibility } from '$shared/provider-catalog';
+import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
+import type { RemoteMachine } from '$shared/types/remote-machines';
+import {
+  isMachineProviderOffered,
+  defaultRemoteOwnSignIn,
+  defaultRemoteSends,
+  remoteAutoPickProfile,
+  remoteIncompatibilityFor,
+} from '$features/remote-machines/remote-model-picker';
 import { formatProviderLoadError, type ProviderLoadError } from './model-picker-provider-errors';
-import { filterDefaultPseudoOptions, toDropdownOptions } from './model-picker-utils';
+import {
+  filterDefaultPseudoOptions,
+  isDefaultPseudoModelId,
+  toDropdownOptions,
+} from './model-picker-utils';
 
 type ModelPickerOptions = Parameters<typeof toDropdownOptions>[0];
 
 export const AUGGIE_LEGACY_GROUP_KEY = 'auggie:legacy-models';
 
 interface BuildGroupedModelOptionsParams {
+  workspaceId?: string;
   showDefaultOption: boolean;
   useDefaultOption: DropdownOption;
   effectiveProviderId: string;
@@ -56,6 +74,7 @@ interface BuildGroupedModelOptionsParams {
 }
 
 export function buildGroupedModelOptions({
+  workspaceId,
   showDefaultOption,
   useDefaultOption,
   effectiveProviderId,
@@ -81,7 +100,7 @@ export function buildGroupedModelOptions({
 
   const state = appStore.state;
   const normalizedEnabledProviderIds = new Set(
-    enabledProviderIds.map((pid) => selectNormalizedProviderId.select(state, pid)),
+    enabledProviderIds.map((pid) => selectNormalizedProviderId.select(state, pid, workspaceId)),
   );
   // Keep the agent's current provider group visible while that provider is
   // merely unavailable (or a guest window cannot see the host's settings), so
@@ -90,6 +109,7 @@ export function buildGroupedModelOptions({
   const normalizedEffectiveProviderId = selectNormalizedProviderId.select(
     state,
     effectiveProviderId,
+    workspaceId,
   );
   // Settings win: `enabledProviderIds` also carries the active provider, which
   // can still name the disabled one until the daemon re-derives the default.
@@ -98,19 +118,23 @@ export function buildGroupedModelOptions({
   // loaded for the effective provider (see availableModelsProviderId doc).
   const fallbackModelsMatchEffectiveProvider =
     availableModelsProviderId !== '' &&
-    selectNormalizedProviderId.select(state, availableModelsProviderId) ===
+    selectNormalizedProviderId.select(state, availableModelsProviderId, workspaceId) ===
       normalizedEffectiveProviderId;
 
+  const defaultNames = selectProviderCatalogDefaultNames.select(state, workspaceId);
+  const profilesLoaded = selectProviderCatalogProfilesLoaded.select(state, workspaceId);
   const groupLabel = (pid: string) =>
     formatProviderRefLabel(
       pid,
-      selectProviderDisplayName.select(state, providerRefBaseId(pid)),
+      selectProviderDisplayName.select(state, providerRefBaseId(pid), workspaceId),
       profiles,
       providerRefBaseId(pid),
+      defaultNames,
+      profilesLoaded,
     );
 
   for (const pid of expandProviderIdsWithProfiles(
-    selectAllCatalogProviderIds.select(state),
+    selectAllCatalogProviderIds.select(state, workspaceId),
     profiles,
   )) {
     const isDisabledEffectiveProvider =
@@ -202,5 +226,128 @@ export function buildGroupedModelOptions({
     }
   }
 
+  return groups;
+}
+
+interface BuildMachineModelGroupsParams {
+  machine: RemoteMachine;
+  /** Provider refs (base ids and profile refs) in display order. */
+  providerRefs: readonly string[];
+  groupLabel: (providerRef: string) => string;
+  /**
+   * Backend catalog rows by provider ref: labels and descriptions for the
+   * machine's models, and the list itself when the machine reports none for
+   * a configuration that brings its own credentials.
+   */
+  catalogModels: Record<string, DropdownOption[] | undefined>;
+  catalogProfiles: readonly ProviderProfileSummary[];
+  defaultRemoteIncompatibility?: Record<string, RemoteIncompatibility>;
+  /** Catalog `defaultRemoteLaunch` (what each Default does on a remote machine). */
+  defaultRemoteLaunch?: Record<string, string>;
+  /**
+   * The picker starts an agent, so the plain Default may auto-pick a Remote
+   * Ready profile. A model switch (`agent.setModel`) never auto-picks.
+   */
+  allowAutoPick?: boolean;
+  /**
+   * Whether each base provider's Default saves env overrides (an API key
+   * runs without the machine's sign-in), from the admin-only profile list.
+   * Absent when unknown.
+   */
+  defaultHasOverrides?: Record<string, boolean>;
+  useDefaultOption?: DropdownOption;
+}
+
+/**
+ * The configurations a remote machine can run, one group each, listing the
+ * machine's models (labels from the backend catalog, else the raw id). A
+ * provider must be installed there and not hidden (`visible: false`); then (a) its Default runs with the
+ * machine's own sign-in when it has one (signed in, or unknown), and (b) a
+ * remote-compatible configuration from this backend may be sent: a marked
+ * profile, or the marked Default when it brings credentials. Anything else is
+ * not offered, except that when starting an agent (`allowAutoPick`) the plain
+ * Default on a machine without sign-in runs the first Remote Ready profile of
+ * its provider (auto-pick). An E2B
+ * sandbox has no sign-in of its own, so only (b) applies.
+ * When the machine lists no models for a configuration that brings its own
+ * credentials, the backend catalog's models stand in. A configuration with
+ * no models is left out, unless the machine has not listed them yet
+ * (`modelsStale`, as in its first report after joining a backend): its tab
+ * then holds one disabled row saying so, since an orchestrator has no catalog
+ * of its own to stand in.
+ */
+export function buildMachineModelGroups({
+  machine,
+  providerRefs,
+  groupLabel,
+  catalogModels,
+  catalogProfiles,
+  defaultRemoteIncompatibility,
+  defaultRemoteLaunch,
+  defaultHasOverrides,
+  useDefaultOption,
+  allowAutoPick = false,
+}: BuildMachineModelGroupsParams): DropdownGroup[] {
+  const defaults = { defaultRemoteLaunch, defaultRemoteIncompatibility, defaultHasOverrides };
+  const reported = new Map(
+    (machine.capabilities?.providers ?? []).map((provider) => [provider.id, provider]),
+  );
+  const groups: DropdownGroup[] = [];
+  if (useDefaultOption) groups.push({ key: 'default', label: '', options: [useDefaultOption] });
+  for (const ref of providerRefs) {
+    const base = providerRefBaseId(ref);
+    const provider = reported.get(base);
+    if (!provider || !isMachineProviderOffered(provider)) continue;
+    const isProfile = isProviderProfileRef(ref);
+    const sendable = isProfile
+      ? !remoteIncompatibilityFor(ref, catalogProfiles)
+      : defaultRemoteSends(base, defaults);
+    const ownSignIn = !isProfile && defaultRemoteOwnSignIn(machine, base, defaults);
+    const autoPick = allowAutoPick
+      ? remoteAutoPickProfile({ machine, providerRef: ref, catalogProfiles, ...defaults })
+      : null;
+    if (!ownSignIn && !sendable && !autoPick) continue;
+    const modelSource = autoPick ? autoPick.providerRef : ref;
+    const labelled = new Map(
+      (catalogModels[modelSource] ?? catalogModels[base] ?? []).map((option) => [
+        splitLegacyCompoundId(option.value).modelId,
+        option,
+      ]),
+    );
+    const listsBackendModels =
+      isProfile || defaultHasOverrides?.[base] === true || autoPick !== null;
+    // Only the configuration's own list: a profile can serve other models than its Default.
+    // An auto-picked profile serves its own list.
+    const modelIds =
+      provider.models.length > 0 || !listsBackendModels
+        ? provider.models
+        : (catalogModels[modelSource] ?? [])
+            .filter((option) => !isDefaultPseudoModelId(option.value))
+            .map((option) => splitLegacyCompoundId(option.value).modelId);
+    const options = modelIds.map((modelId): DropdownOption => {
+      const known = labelled.get(modelId);
+      return known ? { ...known, value: modelId } : { value: modelId, label: modelId };
+    });
+    if (options.length === 0) {
+      // Nothing to pick: no tab, unless the machine's list isn't in yet.
+      if (provider.modelsStale !== true) continue;
+      groups.push({
+        key: ref,
+        label: groupLabel(ref),
+        options: [
+          {
+            value: `machine-models-pending:${ref}`,
+            label: m.chat_modelPicker_remoteModelsPending_label({ machine: machine.name }),
+            description: m.chat_modelPicker_remoteModelsPending_hint(),
+            disabled: true,
+            class: 'cursor-default disabled:opacity-100',
+            data: { machineModelsPending: true },
+          },
+        ],
+      });
+      continue;
+    }
+    groups.push({ key: ref, label: groupLabel(ref), options });
+  }
   return groups;
 }

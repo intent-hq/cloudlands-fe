@@ -173,8 +173,14 @@ vi.mock('../json-rpc-client', () => {
 
 vi.mock('../client-identity', () => ({
   getOrCreateClientId: vi.fn(async () => 'cli-test'),
+  getLocalMachineName: vi.fn((): string | undefined => undefined),
   persistClientId: vi.fn(async () => {}),
 }));
+
+vi.mock('../../../desktop/main/desktop-native', async (importActual) => {
+  const actual = await importActual<typeof import('../../../desktop/main/desktop-native')>();
+  return { ...actual, desktopNativeAvailable: vi.fn(() => false) };
+});
 
 vi.mock('../intentd-sidecar', () => ({
   onSidecarGaveUp: vi.fn(),
@@ -298,7 +304,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  const store = await import('../connections-store');
+  const store = await import('../desktop-connections-store');
   await store.__drainWriteChainForTesting();
   await fs.rm(tmpDir, { recursive: true, force: true });
   vi.doUnmock('../backend.ipc');
@@ -355,7 +361,7 @@ describe('multi-backend connect — end-to-end journey', () => {
     await expect(
       invoke('connections:add', { ...REMOTE_INPUT, fingerprint: FINGERPRINT }),
     ).rejects.toThrow('Personal credential identity unavailable');
-    const store = await import('../connections-store');
+    const store = await import('../desktop-connections-store');
     expect((await store.list()).filter((record) => !record.isLocal)).toEqual([]);
     expect(openOrFocus).not.toHaveBeenCalled();
   });
@@ -390,6 +396,26 @@ describe('multi-backend connect — end-to-end journey', () => {
     await expect(
       invoke('connections:list', undefined, remoteWindow.webContents),
     ).resolves.toMatchObject({ activeId: 'local', windowBackendId: remoteId });
+  });
+
+  it('names only the local entry with this machine’s name on connections:list', async () => {
+    const { mod } = await loadModule();
+    const identity = await import('../client-identity');
+    vi.mocked(identity.getLocalMachineName).mockReturnValue('Clément’s Mac Studio');
+    mod.registerBackendHandlers();
+    await invoke('connections:add', { ...REMOTE_INPUT, fingerprint: FINGERPRINT });
+
+    const result = await invoke<{ connections: { isLocal: boolean; machineName?: string }[] }>(
+      'connections:list',
+    );
+    const [local, remote] = result.connections;
+    expect(local).toMatchObject({ isLocal: true, machineName: 'Clément’s Mac Studio' });
+    expect(remote).toMatchObject({ isLocal: false });
+    expect(remote).not.toHaveProperty('machineName');
+
+    vi.mocked(identity.getLocalMachineName).mockReturnValue(undefined);
+    const unnamed = await invoke<{ connections: { isLocal: boolean }[] }>('connections:list');
+    expect(unnamed.connections.find((c) => c.isLocal)).not.toHaveProperty('machineName');
   });
 
   it('adds a remote, confirms its fingerprint, and opens it with the decrypted stored token', async () => {
@@ -460,7 +486,7 @@ describe('multi-backend connect — end-to-end journey', () => {
     });
     expect(openOrFocus).toHaveBeenCalledWith(remoteId);
 
-    const remoteConfig = mod.getBackendClientForId(remoteId).getConfig() as Record<string, unknown>;
+    const remoteConfig = mod.getBackendClientForId(remoteId).getConfig();
     expect(remoteConfig).toMatchObject({
       transport: 'wss',
       host: '10.0.0.5',
@@ -472,7 +498,7 @@ describe('multi-backend connect — end-to-end journey', () => {
     // The open never flips the persisted whole-app selection; the always-on
     // local member (never a wss transport) keeps serving local windows.
     await expect(invoke('connections:list')).resolves.toMatchObject({ activeId: 'local' });
-    const localConfig = mod.getBackendClient().getConfig() as Record<string, unknown>;
+    const localConfig = mod.getBackendClient().getConfig();
     expect(localConfig.transport).not.toBe('wss');
   });
 
@@ -524,7 +550,7 @@ describe('multi-backend connect — end-to-end journey', () => {
     expect(openOrFocus).not.toHaveBeenCalled();
 
     // The rebuilt client carries the rotated token, and only one record remains.
-    const config = mod.getBackendClientForId('dup-2').getConfig() as Record<string, unknown>;
+    const config = mod.getBackendClientForId('dup-2').getConfig();
     expect(config).toMatchObject({ transport: 'wss', token: 'rotated-token' });
     const listed = await invoke<{ connections: Array<{ id: string }>; activeId: string }>(
       'connections:list',
@@ -711,7 +737,7 @@ describe('multi-backend connect — notifications survive client churn (T9 guard
 
     // The representative daemon event kinds must still reach the handler that
     // was registered BEFORE any client churn — on the always-on local client.
-    const client = mod.getBackendClient() as unknown as { emit(e: string, arg: unknown): void };
+    const client = mod.getBackendClient() as unknown as { emit(e: string, arg?: unknown): void };
     const events = [
       { method: 'events.event', params: { event: { type: 'terminal:data' } } },
       { method: 'events.event', params: { event: { type: 'terminal:exit' } } },

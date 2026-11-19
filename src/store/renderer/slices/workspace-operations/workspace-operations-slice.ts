@@ -26,11 +26,13 @@ export type WorkspaceOperationsState = {
   runningAgentNamesForArchive: string[];
   activeHookNamesForArchive: string[];
   openPrsForArchive: Collection<OpenPrWarningItem, 'number'>;
-  localChangesForArchive: LocalChangesWarning | null;
   guestsForArchive: GuestsWarning | null;
   showBulkArchiveConfirm: boolean;
   showBulkDeleteConfirm: boolean;
+  /** Bulk retire (purge folders) confirmation; it needs no active-work preflight. */
+  showBulkRetireConfirm: boolean;
   pendingBulkWorkspaceIds: string[];
+  /** `null` titles the bulk dialog by count (a Home selection) instead of by group. */
   pendingBulkGroupLabel: string | null;
   bulkActiveAgentCount: number;
   bulkActiveHookCount: number;
@@ -40,11 +42,16 @@ export type WorkspaceOperationsState = {
   /** Monotonic token; only the compute matching the latest open folds its counts. */
   bulkComputeToken: number;
   bulkOperationInFlight: boolean;
-  bulkOperationKind: 'archive' | 'delete' | null;
+  bulkOperationKind: BulkOperationKind | null;
   bulkReservedWorkspaceIds: string[];
   showRemoveRepoConfirm: boolean;
   pendingRemoveRepoPath: string | null;
+  /** Retire confirmation (PROTOCOL §5.1 Retired workspaces): folder deleted, rows kept. */
+  showRetireConfirm: boolean;
+  pendingRetireWorkspaceId: string | null;
 };
+
+export type BulkOperationKind = 'archive' | 'delete' | 'retire';
 
 const emptyOpenPrs = () => createCollection<OpenPrWarningItem, 'number'>('number');
 
@@ -61,10 +68,10 @@ export const initialState: WorkspaceOperationsState = {
   runningAgentNamesForArchive: [],
   activeHookNamesForArchive: [],
   openPrsForArchive: emptyOpenPrs(),
-  localChangesForArchive: null,
   guestsForArchive: null,
   showBulkArchiveConfirm: false,
   showBulkDeleteConfirm: false,
+  showBulkRetireConfirm: false,
   pendingBulkWorkspaceIds: [],
   pendingBulkGroupLabel: null,
   bulkActiveAgentCount: 0,
@@ -78,6 +85,8 @@ export const initialState: WorkspaceOperationsState = {
   bulkReservedWorkspaceIds: [],
   showRemoveRepoConfirm: false,
   pendingRemoveRepoPath: null,
+  showRetireConfirm: false,
+  pendingRetireWorkspaceId: null,
 };
 
 export const requestDeleteWorkspace = createAction<[workspaceId: string]>(
@@ -92,6 +101,24 @@ export const requestArchiveWorkspace = createAction<[workspaceId: string]>(
 
 export const requestUnarchiveWorkspace = createAction<[workspaceId: string]>(
   'workspaceOperations/requestUnarchiveWorkspace',
+);
+
+/** Open the retire confirmation; nothing is retired until it is confirmed. */
+export const requestRetireWorkspace = createAction<[workspaceId: string]>(
+  'workspaceOperations/requestRetireWorkspace',
+);
+
+export const closeRetireConfirm = createAction('workspaceOperations/closeRetireConfirm');
+
+export const confirmRetireWorkspace = createAction('workspaceOperations/confirmRetireWorkspace');
+
+/**
+ * Fetch retired workspaces with the explicit `includeRetired` opt-in and fold
+ * them into the store. Dispatched only by surfaces that opt in to retired
+ * rows: the Home Retired chip and search (`quiet` suppresses the error toast).
+ */
+export const loadRetiredWorkspacesRequested = createAction<[options?: { quiet?: boolean }]>(
+  'workspaceOperations/loadRetiredWorkspacesRequested',
 );
 
 export const applyWorkspaceProposal = createAction<[payload: WorkspaceProposalApplyPayload]>(
@@ -120,7 +147,6 @@ export const openArchiveWarning = createAction<
       agentNames: string[];
       hookNames: string[];
       openPrs: OpenPrWarningItem[];
-      localChanges?: LocalChangesWarning | null;
       guests?: GuestsWarning | null;
     },
   ]
@@ -131,7 +157,7 @@ export const closeArchiveWarning = createAction('workspaceOperations/closeArchiv
 export const confirmArchiveWorkspace = createAction('workspaceOperations/confirmArchiveWorkspace');
 
 export const openBulkArchiveConfirm = createAction<
-  [payload: { workspaceIds: string[]; groupLabel: string }]
+  [payload: { workspaceIds: string[]; groupLabel?: string }]
 >('workspaceOperations/openBulkArchiveConfirm');
 
 export const closeBulkArchiveConfirm = createAction('workspaceOperations/closeBulkArchiveConfirm');
@@ -139,12 +165,21 @@ export const closeBulkArchiveConfirm = createAction('workspaceOperations/closeBu
 export const confirmBulkArchive = createAction('workspaceOperations/confirmBulkArchive');
 
 export const openBulkDeleteConfirm = createAction<
-  [payload: { workspaceIds: string[]; groupLabel: string }]
+  [payload: { workspaceIds: string[]; groupLabel?: string }]
 >('workspaceOperations/openBulkDeleteConfirm');
 
 export const closeBulkDeleteConfirm = createAction('workspaceOperations/closeBulkDeleteConfirm');
 
 export const confirmBulkDelete = createAction('workspaceOperations/confirmBulkDelete');
+
+/** Open the bulk retire (purge folders) confirmation; nothing is retired until confirmed. */
+export const openBulkRetireConfirm = createAction<[payload: { workspaceIds: string[] }]>(
+  'workspaceOperations/openBulkRetireConfirm',
+);
+
+export const closeBulkRetireConfirm = createAction('workspaceOperations/closeBulkRetireConfirm');
+
+export const confirmBulkRetire = createAction('workspaceOperations/confirmBulkRetire');
 
 export const bulkActiveWorkComputed = createAction<
   [
@@ -160,7 +195,7 @@ export const bulkActiveWorkComputed = createAction<
 >('workspaceOperations/bulkActiveWorkComputed');
 
 export const bulkOperationStarted = createAction<
-  [payload: { kind: 'archive' | 'delete'; workspaceIds: string[] }]
+  [payload: { kind: BulkOperationKind; workspaceIds: string[] }]
 >('workspaceOperations/bulkOperationStarted');
 
 export const bulkOperationFinished = createAction('workspaceOperations/bulkOperationFinished');
@@ -202,17 +237,13 @@ workspaceOperationsReducer.with(closeDeleteWarning, (state) => ({
 }));
 workspaceOperationsReducer.with(
   openArchiveWarning,
-  (
-    state,
-    { payload: [{ workspaceId, agentNames, hookNames, openPrs, localChanges, guests }] },
-  ) => ({
+  (state, { payload: [{ workspaceId, agentNames, hookNames, openPrs, guests }] }) => ({
     ...state,
     showArchiveWarning: true,
     pendingArchiveWorkspaceId: workspaceId,
     runningAgentNamesForArchive: agentNames,
     activeHookNamesForArchive: hookNames,
     openPrsForArchive: createCollection<OpenPrWarningItem, 'number'>('number', openPrs),
-    localChangesForArchive: localChanges ?? null,
     guestsForArchive: guests ?? null,
   }),
 );
@@ -223,7 +254,6 @@ workspaceOperationsReducer.with(closeArchiveWarning, (state) => ({
   runningAgentNamesForArchive: [],
   activeHookNamesForArchive: [],
   openPrsForArchive: emptyOpenPrs(),
-  localChangesForArchive: null,
   guestsForArchive: null,
 }));
 workspaceOperationsReducer.with(
@@ -235,8 +265,9 @@ workspaceOperationsReducer.with(
           ...state,
           showBulkArchiveConfirm: true,
           showBulkDeleteConfirm: false,
+          showBulkRetireConfirm: false,
           pendingBulkWorkspaceIds: workspaceIds,
-          pendingBulkGroupLabel: groupLabel,
+          pendingBulkGroupLabel: groupLabel ?? null,
           bulkActiveAgentCount: 0,
           bulkActiveHookCount: 0,
           bulkOpenPrCount: 0,
@@ -265,8 +296,9 @@ workspaceOperationsReducer.with(
           ...state,
           showBulkArchiveConfirm: false,
           showBulkDeleteConfirm: true,
+          showBulkRetireConfirm: false,
           pendingBulkWorkspaceIds: workspaceIds,
-          pendingBulkGroupLabel: groupLabel,
+          pendingBulkGroupLabel: groupLabel ?? null,
           bulkActiveAgentCount: 0,
           bulkActiveHookCount: 0,
           bulkOpenPrCount: 0,
@@ -285,6 +317,24 @@ workspaceOperationsReducer.with(closeBulkDeleteConfirm, (state) => ({
   bulkOpenPrCount: 0,
   bulkGuestCount: 0,
   bulkPreflightReady: false,
+}));
+workspaceOperationsReducer.with(openBulkRetireConfirm, (state, { payload: [{ workspaceIds }] }) =>
+  state.bulkOperationInFlight
+    ? state
+    : {
+        ...state,
+        showBulkArchiveConfirm: false,
+        showBulkDeleteConfirm: false,
+        showBulkRetireConfirm: true,
+        pendingBulkWorkspaceIds: workspaceIds,
+        pendingBulkGroupLabel: null,
+      },
+);
+workspaceOperationsReducer.with(closeBulkRetireConfirm, (state) => ({
+  ...state,
+  showBulkRetireConfirm: false,
+  pendingBulkWorkspaceIds: [],
+  pendingBulkGroupLabel: null,
 }));
 workspaceOperationsReducer.with(
   bulkActiveWorkComputed,
@@ -332,4 +382,14 @@ workspaceOperationsReducer.with(closeRemoveRepoConfirm, (state) => ({
   ...state,
   showRemoveRepoConfirm: false,
   pendingRemoveRepoPath: null,
+}));
+workspaceOperationsReducer.with(requestRetireWorkspace, (state, { payload: [workspaceId] }) => ({
+  ...state,
+  showRetireConfirm: true,
+  pendingRetireWorkspaceId: workspaceId,
+}));
+workspaceOperationsReducer.with(closeRetireConfirm, (state) => ({
+  ...state,
+  showRetireConfirm: false,
+  pendingRetireWorkspaceId: null,
 }));

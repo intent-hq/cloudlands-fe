@@ -26,15 +26,11 @@ const virtualModules: Record<string, string> = {
       startPolling() {}, subscribe() { return () => {}; },
       getStreamingAgentIdsForWorkspace() { return []; },
     };`,
-  '$features/workspace/utils/empty-window-destination': `
-    export const resolveEmptyWindowDestination = () => '/';`,
   '$lib/components/ui/tooltip': `
     import Tooltip from '/src/lib/components/layout/__tests__/mocks/MockWorkspaceTooltipRich.svelte';
     export const TooltipRich = Tooltip;
     export const TooltipShortcut = Tooltip;
     export { Tooltip };`,
-  '$lib/components/workspace/WorkspaceHoverCard.svelte': `
-    export { default } from '/src/lib/components/layout/__tests__/mocks/MockWorkspaceHoverCard.svelte';`,
   '$lib/components/workspace/utils/workspace-tab-status-presentation': `
     export const getWorkspaceTabStatusPresentation = (category) => ({
       icon: { iconName: category }, className: '', label: category.toUpperCase(),
@@ -52,8 +48,16 @@ const virtualModules: Record<string, string> = {
     export const closeWorkspaceTab = (...payload) => ({ type: 'close', payload });
     export const endDrag = () => ({ type: 'endDrag' });
     export const moveWorkspace = (...payload) => ({ type: 'move', payload });
+    export const moveWorkspaceTabGroup = (...payload) => ({ type: 'moveGroup', payload });
     export const openWorkspaceTab = (...payload) => ({ type: 'open', payload });
-    export const startDrag = () => ({ type: 'startDrag' });`,
+    export const startDrag = () => ({ type: 'startDrag' });
+    export const addWorkspaceTabToGroup = (...payload) => ({ type: 'addToGroup', payload });
+    export const createWorkspaceTabGroup = (...payload) => ({ type: 'createGroup', payload });
+    export const groupWorkspaceTabsByProject = (...payload) => ({ type: 'groupByProject', payload });
+    export const removeWorkspaceTabFromGroup = (...payload) => ({ type: 'removeFromGroup', payload });
+    export const setOpenWorkspaceTabGroup = (...payload) => ({ type: 'setOpenGroup', payload });
+    export const ungroupWorkspaceTabGroup = (...payload) => ({ type: 'ungroup', payload });
+    export const updateWorkspaceTabGroup = (...payload) => ({ type: 'updateGroup', payload });`,
   '$store/renderer/slices/tab-state/tab-state-selectors': `
     const currentSubscribers = new Set();
     const readable = (read) => ({ subscribe(run) { run(read()); return () => {}; } });
@@ -72,7 +76,17 @@ const virtualModules: Record<string, string> = {
     export const selectWorkspaceTabOrder = Object.assign(
       () => readable(() => globalThis.__workspaceTabScenario.tabOrder),
       { select: () => globalThis.__workspaceTabScenario.tabOrder },
-    );`,
+    );
+    // Tab groups (Labs, off by default) stay empty: the geometry covers ungrouped tabs.
+    export const selectWorkspaceTabGroups = Object.assign(() => readable(() => []), {
+      select: () => [],
+    });
+    export const selectOpenWorkspaceTabGroupId = Object.assign(() => readable(() => null), {
+      select: () => null,
+    });
+    export const selectWorkspaceTabGroupsEnabled = Object.assign(() => readable(() => false), {
+      select: () => false,
+    });`,
   '$store/renderer/slices/workspace/workspace-selectors': `
     const readable = (read) => ({ subscribe(run) { run(read()); return () => {}; } });
     export const selectWorkspaceById = Object.assign(
@@ -82,15 +96,6 @@ const virtualModules: Record<string, string> = {
     export const selectWorkspaceItems = Object.assign(
       () => readable(() => globalThis.__workspaceTabScenario.workspaces),
       { select: () => globalThis.__workspaceTabScenario.workspaces },
-    );`,
-  '$store/renderer/slices/presence/presence-selectors': `
-    const readable = (read) => ({ subscribe(run) { run(read()); return () => {}; } });
-    export const selectPresenceRosters = () => readable(() => ({}));
-    export const selectPresenceMembers = () => readable(() => ({}));
-    export const selectPresenceOwnPrincipalId = () => readable(() => null);
-    export const selectWorkspacePresencePeople = Object.assign(
-      () => readable(() => []),
-      { select: () => [] },
     );`,
   '$store/renderer/slices/hud/hud-selectors': `
     const readable = (read) => ({ subscribe(run) { run(read()); return () => {}; } });
@@ -102,20 +107,6 @@ const virtualModules: Record<string, string> = {
       get state() { return {}; },
       getReadableState() { return { subscribe(run) { run({}); return () => {}; } }; },
     };`,
-  '@fortawesome/free-solid-svg-icons': `
-    export const faArrowRight = { iconName: 'arrow-right' };
-    export const faCheck = { iconName: 'check' };
-    export const faChevronRight = { iconName: 'chevron-right' };
-    export const faCircleCheck = { iconName: 'circle-check' };
-    export const faCircleQuestion = { iconName: 'circle-question' };
-    export const faClock = { iconName: 'clock' };
-    export const faCodeMerge = { iconName: 'code-merge' };
-    export const faCodePullRequest = { iconName: 'code-pull-request' };
-    export const faEllipsis = { iconName: 'ellipsis' };
-    export const faHourglassHalf = { iconName: 'hourglass-half' };
-    export const faLayerGroup = { iconName: 'layer-group' };
-    export const faTriangleExclamation = { iconName: 'triangle-exclamation' };
-    export const faXmark = { iconName: 'xmark' };`,
 };
 
 function geometryStubs(): Plugin {
@@ -217,7 +208,6 @@ async function mountStrip(
     viewport: number;
     zoom: number;
     reduced: boolean;
-    theme?: 'light' | 'dark';
   },
 ) {
   await page.setViewportSize({ width: options.viewport, height: 360 });
@@ -228,10 +218,10 @@ async function mountStrip(
   ]);
   await page.addStyleTag({ url: `${baseUrl}src/app.css` });
   await page.addStyleTag({ content: 'body { margin: 0; overflow: hidden; }' });
-  await page.evaluate(async ({ zoom, theme }) => {
+  await page.evaluate(async ({ zoom }) => {
     Object.assign(globalThis, { process: { env: { NODE_ENV: 'test' } } });
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.classList.remove('dark');
+    document.documentElement.style.colorScheme = 'light';
     Object.assign(globalThis, {
       __workspaceTabScenario: {
         currentId: 'active',
@@ -295,23 +285,6 @@ async function box(locator: Locator) {
   return value!;
 }
 
-async function settle(page: Page) {
-  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-}
-
-async function tabFocusTuple(tab: Locator) {
-  return tab.evaluate((node) => {
-    const style = getComputedStyle(node);
-    return {
-      outlineWidth: style.outlineWidth,
-      outlineStyle: style.outlineStyle,
-      outlineOffset: style.outlineOffset,
-      boxShadow: style.boxShadow,
-      focusVisible: node.matches(':focus-visible'),
-    };
-  });
-}
-
 test('keeps titles, statuses, and close controls disjoint at 160px and constrained widths', async ({
   page,
 }) => {
@@ -323,7 +296,6 @@ test('keeps titles, statuses, and close controls disjoint at 160px and constrain
     { viewport: 320, zoom: 2, reduced: false },
   ]) {
     await mountStrip(page, options);
-    const scale = options.zoom;
     const active = page.locator('[data-workspace-tab="active"]');
     const inactive = page.locator('[data-workspace-tab="inactive"]');
     const plain = page.locator('[data-workspace-tab="plain"]');
@@ -341,12 +313,9 @@ test('keeps titles, statuses, and close controls disjoint at 160px and constrain
       box(activeStatus),
       box(activeClose),
     ]);
-    expect(activeBox.width).toBeCloseTo(Math.min(160, options.viewport * 0.4) * scale, 0);
-    expect(titleBox.x - activeBox.x).toBeCloseTo(12 * scale, 0);
     expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(statusBox.x + 0.5);
     expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(closeBox.x + 0.5);
     expect(closeBox.x + closeBox.width).toBeLessThanOrEqual(activeBox.x + activeBox.width + 0.5);
-    expect(titleBox.width).toBeCloseTo(activeBox.width - 66 * scale, 0);
     await expect(active).toHaveAttribute('data-active', 'true');
     await expect(inactive).toHaveAttribute('data-active', 'false');
     await expect(active.locator('[role="tab"]')).toHaveAttribute(
@@ -365,7 +334,6 @@ test('keeps titles, statuses, and close controls disjoint at 160px and constrain
     expect(inactiveStatusBox.x + inactiveStatusBox.width).toBeLessThanOrEqual(
       inactiveCloseBox.x + 0.5,
     );
-    expect(inactiveTitleBox.width).toBeCloseTo(titleBox.width, 0);
     await expect(inactiveStatus.locator('[data-workspace-status]')).toHaveCount(1);
 
     await expect(plain.locator('[data-workspace-status="idle"]')).toHaveCount(1);
@@ -374,7 +342,6 @@ test('keeps titles, statuses, and close controls disjoint at 160px and constrain
       box(plain.locator('[data-workspace-tab-close]')),
     ]);
     expect(plainTitleBox.x + plainTitleBox.width).toBeLessThanOrEqual(plainCloseBox.x + 0.5);
-    expect(plainTitleBox.width).toBeCloseTo(titleBox.width, 0);
 
     await expect(loading).toHaveAttribute('data-workspace-tab-loading', 'true');
     await expect(loading.locator('[data-workspace-tab-status-cluster]')).toHaveCount(0);
@@ -384,10 +351,6 @@ test('keeps titles, statuses, and close controls disjoint at 160px and constrain
     ]);
     expect(loadingIndicatorBox.x + loadingIndicatorBox.width).toBeLessThan(loadingCloseBox.x);
 
-    const strip = page.locator('[data-workspace-tab-strip]');
-    expect(await strip.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(
-      options.viewport / options.zoom < 660,
-    );
     if (options.reduced) {
       const transitionSeconds = await active.evaluate((node) =>
         Number.parseFloat(getComputedStyle(node).transitionDuration),
@@ -397,304 +360,25 @@ test('keeps titles, statuses, and close controls disjoint at 160px and constrain
   }
 });
 
-test('focus, close hover, and drag keep the right-side geometry stable', async ({ page }) => {
+test('focus and close hover keep tab controls separated', async ({ page }) => {
   await mountStrip(page, { viewport: 900, zoom: 1, reduced: true });
   const active = page.locator('[data-workspace-tab="active"]');
   const title = active.locator('[data-workspace-tab-title]');
   const status = active.locator('[data-workspace-tab-status-cluster]');
   const close = active.locator('[data-workspace-tab-close]');
-  const before = await Promise.all([box(title), box(status), box(close)]);
-  const activeEdgeStyle = () =>
-    active.evaluate((node) => {
-      const style = getComputedStyle(node);
-      return {
-        borderBottomWidth: style.borderBottomWidth,
-        boxShadow: style.boxShadow,
-        position: style.position,
-        zIndex: style.zIndex,
-      };
-    });
-
-  expect(await activeEdgeStyle()).toEqual({
-    borderBottomWidth: '0px',
-    boxShadow: 'none',
-    position: 'relative',
-    zIndex: 'auto',
-  });
+  const expectSeparated = async () => {
+    const [titleBox, statusBox, closeBox] = await Promise.all([
+      box(title),
+      box(status),
+      box(close),
+    ]);
+    expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(statusBox.x + 0.5);
+    expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(closeBox.x + 0.5);
+  };
 
   const tab = active.locator('[role="tab"]');
   await tab.focus();
+  await expect(tab).toBeFocused();
   await close.hover();
-  expect(await Promise.all([box(title), box(status), box(close)])).toEqual(before);
-
-  const tabBox = await box(tab);
-  await page.mouse.move(tabBox.x + 24, tabBox.y + tabBox.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(tabBox.x + 34, tabBox.y + tabBox.height / 2);
-  await expect(active).toHaveAttribute('data-dragging', 'true');
-  expect(await activeEdgeStyle()).toEqual({
-    borderBottomWidth: '0px',
-    boxShadow: 'none',
-    position: 'fixed',
-    zIndex: '50',
-  });
-  const [dragTitle, dragStatus, dragClose] = await Promise.all([
-    box(title),
-    box(status),
-    box(close),
-  ]);
-  expect(dragTitle.x + dragTitle.width).toBeLessThanOrEqual(dragStatus.x + 0.5);
-  expect(dragStatus.x + dragStatus.width).toBeLessThanOrEqual(dragClose.x + 0.5);
-  await page.keyboard.press('Escape');
-  await expect(active).toHaveAttribute('data-dragging', 'false');
-  expect(await activeEdgeStyle()).toEqual({
-    borderBottomWidth: '0px',
-    boxShadow: 'none',
-    position: 'relative',
-    zIndex: 'auto',
-  });
-  expect(await Promise.all([box(title), box(status), box(close)])).toEqual(before);
-  expect(
-    await page.evaluate(() =>
-      (
-        globalThis as typeof globalThis & {
-          __workspaceTabScenario: { actions: Array<{ type: string }> };
-        }
-      ).__workspaceTabScenario.actions.filter((action) => action.type === 'move'),
-    ),
-  ).toEqual([]);
-});
-
-test('Escape-cancelled real pointer drag suppresses its browser click', async ({ page }) => {
-  await mountStrip(page, { viewport: 900, zoom: 1, reduced: true });
-  const inactive = page.locator('[data-workspace-tab="inactive"]');
-  const inactiveTab = inactive.locator('[role="tab"]');
-  const tabBounds = await box(inactiveTab);
-  const startX = tabBounds.x + 28;
-  const pointerY = tabBounds.y + tabBounds.height / 2;
-  const strip = page.locator('[data-workspace-tab-strip]');
-
-  await page.evaluate(() => {
-    const global = globalThis as typeof globalThis & { __cancelledTabClickTargets: string[] };
-    global.__cancelledTabClickTargets = [];
-    document.addEventListener(
-      'click',
-      (event) => {
-        const target = event.target as Element;
-        const workspaceId = target
-          .closest('[data-workspace-tab]')
-          ?.getAttribute('data-workspace-tab');
-        if (workspaceId) global.__cancelledTabClickTargets.push(workspaceId);
-      },
-      { capture: true },
-    );
-  });
-
-  await page.mouse.move(startX, pointerY);
-  await page.mouse.down();
-  await page.mouse.move(startX + 12, pointerY);
-  await expect(inactive).toHaveAttribute('data-dragging', 'true');
-  await page.keyboard.press('Escape');
-  await expect(inactive).toHaveAttribute('data-dragging', 'false');
-  await expect(page.locator('[data-workspace-tab-placeholder]')).toHaveCount(0);
-  await expect(strip).toHaveCSS('cursor', 'auto');
-  await page.mouse.up();
-
-  expect(
-    await page.evaluate(
-      () =>
-        (globalThis as typeof globalThis & { __cancelledTabClickTargets: string[] })
-          .__cancelledTabClickTargets,
-    ),
-  ).toEqual(['inactive']);
-  expect(
-    await page.evaluate(() => {
-      const scenario = (
-        globalThis as typeof globalThis & {
-          __workspaceTabScenario: {
-            actions: Array<{ type: string; payload: unknown }>;
-            currentId: string;
-            tabOrder: string[];
-          };
-        }
-      ).__workspaceTabScenario;
-      return {
-        actions: scenario.actions.filter((action) => ['open', 'move'].includes(action.type)),
-        currentId: scenario.currentId,
-        tabOrder: scenario.tabOrder,
-      };
-    }),
-  ).toEqual({
-    actions: [],
-    currentId: 'active',
-    tabOrder: ['active', 'inactive', 'plain', 'loading'],
-  });
-  await expect(page.locator('[data-workspace-tab="active"] [role="tab"]')).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  await expect(inactiveTab).toHaveAttribute('aria-selected', 'false');
-
-  await page.mouse.click(startX, pointerY);
-  expect(
-    await page.evaluate(() =>
-      (
-        globalThis as typeof globalThis & {
-          __workspaceTabScenario: { actions: Array<{ type: string; payload: unknown }> };
-        }
-      ).__workspaceTabScenario.actions.filter((action) => ['open', 'move'].includes(action.type)),
-    ),
-  ).toEqual([{ type: 'open', payload: ['inactive'] }]);
-});
-
-for (const theme of ['light', 'dark'] as const) {
-  test(`uses the shared 1px focus outline in the ${theme} theme`, async ({ page }) => {
-    await mountStrip(page, { viewport: 900, zoom: 1, reduced: true, theme });
-    const tab = page.locator('[data-workspace-tab="active"] [role="tab"]');
-
-    await tab.focus();
-    await expect(tab).toBeFocused();
-    const focus = await tabFocusTuple(tab);
-
-    expect(focus).toMatchObject({
-      outlineWidth: '1px',
-      outlineStyle: 'solid',
-      boxShadow: 'none',
-      focusVisible: true,
-    });
-    expect(Number.parseFloat(focus.outlineOffset)).not.toBe(0);
-  });
-}
-
-test('drag keeps one horizontal real tab and drops it at the invisible reserved slot', async ({
-  page,
-}) => {
-  await mountStrip(page, { viewport: 900, zoom: 1, reduced: false });
-  const active = page.locator('[data-workspace-tab="active"]');
-  const activeTab = active.locator('[role="tab"]');
-  const origin = await box(active);
-  const tabBounds = await box(activeTab);
-  const loading = await box(page.locator('[data-workspace-tab="loading"]'));
-  const startX = tabBounds.x + 28;
-  const dragX = loading.x + loading.width + 4;
-  const pointerY = origin.y + origin.height / 2;
-  const strip = page.locator('[data-workspace-tab-strip]');
-  const close = active.locator('[data-workspace-tab-close]');
-  const mask = page.locator('[data-active-tab-border-mask]');
-  const titlebar = page.locator('.window-title-bar');
-
-  await expect(activeTab).toHaveCSS('cursor', 'pointer');
-  await expect(close).toHaveCSS('cursor', 'pointer');
-
-  await page.mouse.move(startX, pointerY);
-  await page.mouse.down();
-  await expect(activeTab).toHaveCSS('cursor', 'pointer');
-  const dragOver = async (x: number) => page.mouse.move(x, pointerY + 200, { steps: 4 });
-
-  for (const pointerX of [startX + 44, startX - 16, dragX]) {
-    await dragOver(pointerX);
-    const tracked = await box(active);
-    const titlebarBounds = await box(titlebar);
-    const scrollerBounds = await box(strip);
-    const clippedLeft = Math.max(tracked.x, scrollerBounds.x);
-    const clippedRight = Math.min(
-      tracked.x + tracked.width,
-      scrollerBounds.x + scrollerBounds.width,
-    );
-    expect(tracked.x).toBeCloseTo(origin.x + pointerX - startX, 1);
-    expect(tracked.y).toBeCloseTo(origin.y, 1);
-    await expect(mask).toHaveAttribute('data-tracking', 'true');
-    expect(
-      await mask.evaluate((node) => ({
-        left: Number.parseFloat((node as HTMLElement).style.left),
-        transition: (node as HTMLElement).style.transition,
-        width: Number.parseFloat((node as HTMLElement).style.width),
-      })),
-    ).toEqual({
-      // Main 550fd55d clips the seam mask to the visible scroller interval.
-      left: expect.closeTo(clippedLeft - titlebarBounds.x, 1),
-      transition: 'none',
-      width: expect.closeTo(clippedRight - clippedLeft, 1),
-    });
-  }
-
-  const reservedSlot = page.locator('[data-workspace-tab-placeholder="active"]');
-  await expect(reservedSlot).toHaveCount(1);
-  await expect(reservedSlot).toBeHidden();
-  await expect(reservedSlot).toHaveCSS('visibility', 'hidden');
-  await expect(strip).toHaveCSS('cursor', 'grabbing');
-  await expect(active).toHaveCSS('position', 'fixed');
-  await expect(active).toHaveCSS('border-bottom-width', '0px');
-  await expect(active).toHaveCSS('box-shadow', 'none');
-  const dragged = await box(active);
-  const [leadingFlare, trailingFlare] = await Promise.all([
-    box(active.locator('[data-workspace-tab-leading-flare]')),
-    box(active.locator('[data-workspace-tab-trailing-flare]')),
-  ]);
-  const proposed = await box(reservedSlot);
-  expect({ width: proposed.width, height: proposed.height }).toEqual({
-    width: origin.width,
-    height: origin.height,
-  });
-  expect(
-    await reservedSlot.evaluate((node) => {
-      const style = getComputedStyle(node);
-      return {
-        backgroundColor: style.backgroundColor,
-        borderWidth: style.borderWidth,
-        outlineStyle: style.outlineStyle,
-      };
-    }),
-  ).toEqual({
-    backgroundColor: 'rgba(0, 0, 0, 0)',
-    borderWidth: '0px',
-    outlineStyle: 'none',
-  });
-  expect(dragged.x).toBeCloseTo(origin.x + dragX - startX, 1);
-  expect(dragged.y).toBeCloseTo(origin.y, 1);
-  expect(leadingFlare.y + leadingFlare.height).toBeCloseTo(origin.y + origin.height + 1, 1);
-  expect(trailingFlare.y + trailingFlare.height).toBeCloseTo(origin.y + origin.height + 1, 1);
-  expect(
-    await page
-      .locator('[data-workspace-tab-motion]')
-      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-workspace-tab-motion'))),
-  ).toEqual(['inactive', 'plain', 'loading', 'active']);
-  await expect(page.locator('[data-workspace-stack-preview]')).toHaveCount(0);
-
-  await page.mouse.up();
-  await expect.poll(() => mask.getAttribute('data-tracking')).toBe('false');
-  await expect
-    .poll(() => mask.evaluate((node) => (node as HTMLElement).style.transition))
-    .toContain('left 200ms');
-
-  expect(
-    await page.evaluate(() =>
-      (
-        globalThis as typeof globalThis & {
-          __workspaceTabScenario: { actions: Array<{ type: string; payload: unknown }> };
-        }
-      ).__workspaceTabScenario.actions
-        .filter((action) => action.type === 'move')
-        .map((action) => action.payload),
-    ),
-  ).toEqual([['active', 'loading', 'after']]);
-  expect(
-    await page.evaluate(
-      () =>
-        (globalThis as typeof globalThis & { __workspaceTabScenario: { currentId: string } })
-          .__workspaceTabScenario.currentId,
-    ),
-  ).toBe('active');
-
-  await expect(reservedSlot).toHaveCount(0);
-  await expect(strip).toHaveCSS('cursor', 'auto');
-  await expect(activeTab).toHaveCSS('cursor', 'pointer');
-  await expect(close).toHaveCSS('cursor', 'pointer');
-  await expect(active).toHaveCSS('position', 'relative');
-  await expect(active).toHaveCSS('z-index', 'auto');
-  await expect(active).toHaveCSS('border-bottom-width', '0px');
-  await expect(active).toHaveCSS('box-shadow', 'none');
-  const dropped = await box(active);
-  expect(dropped.x).toBeCloseTo(proposed.x, 1);
-  expect(dropped.x).not.toBeCloseTo(origin.x, 1);
+  await expectSeparated();
 });

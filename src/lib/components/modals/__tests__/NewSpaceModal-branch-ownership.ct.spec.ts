@@ -73,6 +73,30 @@ for (const { name, viewport } of [
   });
 }
 
+test('worktree toggle changes isolation without dismissing the workspace dialog', async ({
+  mount,
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mount(Harness);
+  await page.getByRole('button', { name: 'Open workspace form' }).click();
+  const parent = page.getByRole('dialog', { name: 'New Workspace', exact: true });
+  await parent.getByRole('button', { name: /^Select a branch:/ }).click();
+  const chooser = page.getByRole('dialog', { name: 'What branch should we start from?' });
+  await expect(chooser.getByRole('combobox')).toHaveAttribute('aria-busy', 'false');
+  const isolation = chooser.getByRole('switch', { name: /use an isolated/i });
+  await expectReachable(isolation);
+  for (const checked of [false, true]) {
+    await isolation.click();
+    await expect(isolation).toBeChecked({ checked });
+    await expect(parent).toBeVisible();
+  }
+  await page.keyboard.press('Escape');
+  await expect(chooser).toHaveCount(0);
+  await expect(parent).toBeVisible();
+});
+
 test('standalone branch chooser keeps pointer selection and focus return', async ({
   mount,
   page,

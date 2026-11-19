@@ -171,6 +171,49 @@ describe('WorkspaceSetupCard live clone progress', () => {
     expect(result.container.textContent).not.toContain('Creating an isolated copy of');
   });
 
+  it('shows download size and rate while receiving, and hides them after', async () => {
+    renderCard(PID);
+
+    dispatchToSlice(
+      workspaceCreateProgressReceived(PID, {
+        phase: 'receiving',
+        percent: 40,
+        transfer: { receivedObjects: 1, totalObjects: 1000 },
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('setup-card-progress-label').textContent).toContain('40%');
+    });
+    // No bytes yet: nothing to show.
+    expect(screen.queryByTestId('setup-card-progress-transfer')).toBeNull();
+
+    dispatchToSlice(
+      workspaceCreateProgressReceived(PID, {
+        phase: 'receiving',
+        percent: 45,
+        transfer: {
+          receivedObjects: 500,
+          totalObjects: 1000,
+          receivedBytes: 120_000_000,
+          bytesPerSecond: 1_000_000,
+        },
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('setup-card-progress-transfer').textContent).toBe(
+        '120 MB · 1 MB/s',
+      );
+    });
+
+    dispatchToSlice(workspaceCreateProgressReceived(PID, { phase: 'resolving', percent: 60 }));
+    await waitFor(() => {
+      expect(screen.getByTestId('setup-card-progress-label').textContent).toContain(
+        'Resolving deltas…',
+      );
+    });
+    expect(screen.queryByTestId('setup-card-progress-transfer')).toBeNull();
+  });
+
   it('never moves percent or bar backwards on a lower late frame', async () => {
     renderCard(PID);
 
@@ -203,5 +246,57 @@ describe('WorkspaceSetupCard live clone progress', () => {
     const bar = screen.getByTestId('setup-card-progress-bar');
     expect(bar.getAttribute('style')).toContain('width: 100%');
     expect(bar.getAttribute('aria-valuenow')).toBe('100');
+  });
+});
+
+describe('WorkspaceSetupCard git vs plain-folder copy', () => {
+  beforeEach(() => {
+    setSliceState(initialState);
+    mockStore.specialists = [];
+  });
+
+  function renderSteps(status: 'active' | 'done', plainFolder?: boolean) {
+    return render(WorkspaceSetupCard, {
+      props: {
+        repoName: 'notes',
+        repoPath: '/home/me/notes',
+        branch: status === 'done' ? 'feature' : undefined,
+        repoStatus: status,
+        branchStatus: status,
+        agentStatus: 'pending' as const,
+        ...(plainFolder === undefined ? {} : { plainFolder }),
+      },
+    });
+  }
+
+  it('git: says an isolated copy and a branch are being created', () => {
+    const text = renderSteps('active').container.textContent ?? '';
+    expect(text).toContain('Creating an isolated copy of');
+    expect(text).toContain('Creating a new branch');
+  });
+
+  it('plain folder: opens the folder with no copy or branch step while creating', () => {
+    const text = renderSteps('active', true).container.textContent ?? '';
+    expect(text).toContain('Opening');
+    expect(text).not.toContain('isolated copy');
+    expect(text).not.toMatch(/branch/i);
+  });
+
+  it('git: says an isolated copy and a branch were created', () => {
+    const text = renderSteps('done').container.textContent ?? '';
+    expect(text).toContain('We created an isolated copy of');
+    expect(text).toMatch(/branch/i);
+  });
+
+  it('plain folder: says agents work directly in the folder with no copy, branch or undo', () => {
+    renderSteps('done', true);
+    const line = screen.getByTestId('setup-card-plain-folder').textContent ?? '';
+    expect(line).toContain('Working directly in your folder');
+    expect(line).toContain('no copy and no branch');
+    expect(line).toContain('no undo');
+    const text = document.body.textContent ?? '';
+    expect(text).not.toContain('isolated copy');
+    expect(text).not.toContain('Branch created');
+    expect(text).not.toContain('new branch');
   });
 });

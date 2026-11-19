@@ -7,12 +7,17 @@
     textEntryControlClasses,
     textEntryFocusResetClasses,
     textEntryHeight,
+    textEntryInlineClasses,
+    textEntrySearchClasses,
+    type TextEntryVariant,
   } from '../text-entry';
   import { cn, type WithElementRef } from '$lib/utils.js';
 
   type InputType = Exclude<HTMLInputTypeAttribute, 'file'>;
   type SharedProps = Omit<HTMLInputAttributes, 'size' | 'type'> & {
     size?: UiSize | number;
+    /** `inline` preserves surrounding text styles; `search` is the flat menu search field. */
+    variant?: TextEntryVariant;
     noFocusStyle?: boolean;
     message?: string;
     error?: string;
@@ -33,6 +38,7 @@
     type,
     size,
     files = $bindable(),
+    variant = 'default',
     noFocusStyle = false,
     message,
     error,
@@ -99,14 +105,27 @@
     {id}
     data-slot={dataSlot}
     data-size={resolvedSize}
-    class={cn(
-      'type-caption text-foreground selection:bg-primary selection:text-primary-foreground placeholder:text-muted-foreground flex w-full min-w-0 rounded-(--radius-medium) border px-3 py-1',
-      textEntryControlClasses,
-      textEntryCaretFocusClasses,
-      textEntryHeight(resolvedSize),
-      noFocusStyle && textEntryFocusResetClasses,
-      className,
-    )}
+    data-variant={variant === 'default' ? undefined : variant}
+    class={variant === 'inline'
+      ? cn(
+          'selection:bg-primary selection:text-primary-foreground',
+          textEntryInlineClasses,
+          className,
+        )
+      : variant === 'search'
+        ? cn(
+            'flex selection:bg-primary selection:text-primary-foreground',
+            textEntrySearchClasses,
+            className,
+          )
+        : cn(
+            'type-caption text-foreground selection:bg-primary selection:text-primary-foreground placeholder:text-muted-foreground flex w-full min-w-0 rounded-(--radius-medium) border px-3 py-1',
+            textEntryControlClasses,
+            textEntryCaretFocusClasses,
+            textEntryHeight(resolvedSize),
+            noFocusStyle && textEntryFocusResetClasses,
+            className,
+          )}
     {type}
     size={nativeSize}
     aria-describedby={describedBy}

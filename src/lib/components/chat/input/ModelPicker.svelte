@@ -2,8 +2,11 @@
   import { truncatedTitle } from '$lib/actions/observe-overflow';
   import { selectPrincipalConnectionContext } from '$store/renderer/slices/principal/principal-selectors';
   /* eslint-disable max-lines */
-  import { selectIsHostMember } from '$store/renderer/slices/host-execution/host-execution-selectors';
-  const hostMember$ = selectIsHostMember();
+  import {
+    selectCanAdministerHost,
+    selectIsOrchestratorBackend,
+  } from '$store/renderer/slices/principal/principal-selectors';
+  const canAdministerHost$ = selectCanAdministerHost();
   import { onDestroy, onMount, untrack } from 'svelte';
   import { writable, derived } from 'svelte/store';
 
@@ -23,6 +26,7 @@
     hasProviderIcon,
   } from '$features/agent/components/AgentProviderIcon.svelte';
   import { faSettings } from '$lib/icons/phosphor-icons';
+  import { workspacePickerStyles } from '$lib/components/workspace/initializer/workspace-picker-styles';
   import ModelPickerEmptyState from './ModelPickerEmptyState.svelte';
   import EffortGauge from './EffortGauge.svelte';
   import EffortPicker from './EffortPicker.svelte';
@@ -34,6 +38,7 @@
   } from './ModelPickerProviderNotice.svelte';
   import ModelProviderErrorItem from './ModelProviderErrorItem.svelte';
   import { ContentDialog } from '$lib/components/patterns/confirm';
+  import { useDialogPortalTarget } from '$lib/components/ui/dialog';
   import { createAgentModelMutator } from './agent-model-mutator';
   import {
     selectAgentModelMutationPending,
@@ -65,24 +70,27 @@
     selectIsDaemonAppOwned,
   } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
   import { ensureProvidersChecked } from '$store/renderer/slices/agent-availability/agent-availability-slice';
-  import {
-    selectIsProviderModelAccessAllowed,
-    selectActiveProviderId,
-  } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+  import { selectActiveProviderId } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
   import {
     selectContextDefaultProvider,
     selectContextReadinessLoaded,
     selectContextSelectedModel,
     selectContextProviderWarnings,
     selectContextProviderStaleFlags,
+    selectContextProviderWarningKinds,
     selectContextProviderEntries,
     selectContextModelProviderIds,
     selectContextAvailableProviderIds,
+    selectContextListedProviderIds,
     selectContextEnabledProviders,
     selectWorkspaceCatalogEpoch,
   } from '$store/renderer/slices/provider-catalog/workspace-catalog-selectors';
   import { ensureWorkspaceCatalogRequested } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
-  import { selectProviderCatalogProfiles } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
+  import {
+    selectProviderCatalogDefaultNames,
+    selectProviderCatalogProfiles,
+    selectProviderCatalogProfilesLoaded,
+  } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
   import { selectProfileSignInStatuses } from '$store/renderer/slices/provider-settings/provider-profile-status-selectors';
   import { providerProfileSummaryStatusesEnsured } from '$store/renderer/slices/provider-settings/provider-settings-slice';
   import {
@@ -107,10 +115,17 @@
 
   import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
   import { modelIdForDisplay, resolveModelDisplayName } from '$shared/utils/model-display-name';
-  import { selectIsWorkspaceCollaborator } from '$store/renderer/slices/workspace/workspace-selectors';
+  import {
+    selectHidesAgentCreationActions,
+    selectHidesProviderProfileNames,
+  } from '$store/renderer/slices/workspace/workspace-selectors';
   import { getAgentProvider } from '$shared/types/agent-session';
   import { formatProviderLoadError, type ProviderLoadError } from './model-picker-provider-errors';
-  import { AUGGIE_LEGACY_GROUP_KEY, buildGroupedModelOptions } from './model-picker-groups';
+  import {
+    AUGGIE_LEGACY_GROUP_KEY,
+    buildGroupedModelOptions,
+    buildMachineModelGroups,
+  } from './model-picker-groups';
   import {
     filterDefaultPseudoOptions,
     findModelFallbackOption,
@@ -137,6 +152,36 @@
     faTriangleExclamation,
     faCircleInfo,
   } from '@fortawesome/free-solid-svg-icons';
+  import { faCloud, faDesktop } from '$lib/icons/phosphor-icons';
+  import {
+    agentMachineChipLabel,
+    agentMachineLocation,
+    machineLocation,
+  } from '$features/remote-machines/agent-location';
+  import {
+    selectDefaultHasOverrides,
+    selectRemoteMachine,
+    selectRemoteMachines,
+    selectRemoteMachineOperations,
+    selectRemoteMachinesVisible,
+    selectRemoteModelSwitchSupport,
+  } from '$features/remote-machines/remote-machines-selectors';
+  import {
+    machineRefreshKey,
+    remoteMachineRefreshRequested,
+  } from '$features/remote-machines/remote-machines-slice';
+  import {
+    isRemoteRefSignedOut,
+    remoteAutoPickProfile,
+    machineReportFreshness,
+    orchestratorCatalogModels,
+  } from '$features/remote-machines/remote-model-picker';
+  import { formatDistanceToNow } from '$lib/utils/date';
+  import {
+    selectProviderCatalogDefaultRemoteIncompatibility,
+    selectProviderCatalogDefaultRemoteLaunch,
+  } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
+  import { providerProfilesRequested } from '$store/renderer/slices/provider-settings/provider-settings-slice';
   import Fa from 'svelte-fa';
 
   const logger = createLogger('ModelPicker');
@@ -174,6 +219,8 @@
       baseName,
       $providerProfiles$,
       baseId,
+      $providerDefaultNames$,
+      $providerProfilesLoaded$,
     );
   }
   function baseProviderDisplayName(providerId: string): string {
@@ -186,6 +233,16 @@
   }
   function providerTabLabel(providerId: string): string {
     const label = providerDisplayName(providerId);
+    if (remoteScoped && remoteLocation)
+      return remoteSignedOutCue(providerId)
+        ? m.chat_modelPicker_remoteProviderTabSignedOut_label({
+            provider: label,
+            machine: remoteLocation.name,
+          })
+        : m.chat_modelPicker_remoteProviderTab_label({
+            provider: label,
+            machine: remoteLocation.name,
+          });
     return isProfileSignedOut(providerId)
       ? m.chat_modelPicker_profileSignedOut_ariaLabel({ provider: label })
       : label;
@@ -219,23 +276,13 @@
     return $providerCatalogEntries$.some((p) => p.id === normalizeProviderId(providerId));
   }
 
-  const antigravityModelsAllowed$ = selectIsProviderModelAccessAllowed('antigravity');
-  // Antigravity sign-in is a guest-local fact; a guest-locked picker reads the
-  // host catalog regardless (`isGuestLocked` is declared with the props below
-  // and only read once the picker is rendering).
   function canUseProviderModels(providerId: string, allowLoadedCatalog = false): boolean {
     if (workspaceId && isGuestLocked && providerId) return true;
     // An existing models.list response has its own provider provenance. Keep
     // its labels during registry hydration; writes still require a registry row.
-    if (
-      !hasResolvedProvider(providerId) &&
-      !(allowLoadedCatalog && providerId && providerId === $availableModelsProviderId$)
-    )
-      return false;
     return (
-      normalizeProviderId(providerId) !== 'antigravity' ||
-      (workspaceId ? $modelFetchProviderIds$.includes(providerId) : $antigravityModelsAllowed$) ||
-      isGuestLocked
+      hasResolvedProvider(providerId) ||
+      (allowLoadedCatalog && !!providerId && providerId === $availableModelsProviderId$)
     );
   }
   const availableModels$ = selectAvailableModels();
@@ -286,8 +333,39 @@
     deferUpdate?: boolean;
     variant?: 'ghost' | 'ghost-light' | 'underline' | 'outline' | 'default';
     size?: 'xs' | 'sm' | 'icon';
+    /** Stretch the trigger to its container. */
+    fullWidth?: boolean;
+    /** Field label rendered inside a full-width trigger, before the value. */
+    rowLabel?: string;
+    /** Keep the field label accessible without showing it in a compact trigger. */
+    showRowLabel?: boolean;
+    /** Show decorative provider and reasoning icons inside the trigger. */
+    showTriggerIcons?: boolean;
+    /**
+     * Show the selected profile name beside the model. When false, a narrow
+     * trigger keeps the model; the accessible label still names the profile, and
+     * so does the hover tooltip unless a model warning replaces it.
+     */
+    showProfileName?: boolean;
+    /** Preferred side for the open menu; `left` falls back to vertical without room. */
+    menuSide?: 'bottom' | 'left';
+    /** Gap between the trigger and a `left`-side menu. */
+    menuSideOffset?: number;
+    /** Open menu height in pixels; the panel still shrinks to the available space. */
+    menuMaxHeight?: 360 | 440;
     workspaceId?: string;
     agentId?: string;
+    /**
+     * Machine an agent that is not created yet will start on (New Workspace →
+     * Start On): the picker lists that machine's models like a remote agent's.
+     * Ignored with `agentId`, whose own placement decides.
+     */
+    machineId?: string;
+    /**
+     * Name the remote machine on the trigger. Off where a neighbouring row
+     * already names it (New Workspace → Start On).
+     */
+    showMachine?: boolean;
     showManageLink?: boolean;
     portal?: boolean;
     modalAware?: boolean;
@@ -328,14 +406,6 @@
     defaultReasoningEffort?: string | null;
     onReasoningChange?: (effort: string | null) => boolean | void | Promise<boolean | void>;
     reasoningDisabled?: boolean;
-    showProviderWarningNotice?: boolean;
-    /**
-     * Extra classes for the provider notice boxes. Callers that render the
-     * picker inside a flex row use this to let the notice break onto its own
-     * full-width line (e.g. `basis-full w-full max-w-full` + `flex-wrap` on
-     * the row) instead of sitting inline next to the trigger.
-     */
-    noticeClass?: string;
   }
 
   let {
@@ -351,8 +421,18 @@
     deferUpdate = false,
     variant = 'ghost-light',
     size = 'sm',
+    fullWidth = false,
+    rowLabel,
+    showRowLabel = true,
+    showTriggerIcons = true,
+    showProfileName = true,
+    menuSide = 'bottom',
+    menuSideOffset,
+    menuMaxHeight = 360,
     workspaceId,
     agentId,
+    machineId,
+    showMachine = true,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     showManageLink = true,
     portal = true,
@@ -375,10 +455,9 @@
     defaultReasoningEffort,
     onReasoningChange,
     reasoningDisabled = false,
-    showProviderWarningNotice,
-    noticeClass,
   }: Props = $props();
 
+  const dialogPortalTarget = useDialogPortalTarget();
   const workspaceIdStore = writable(untrack(() => workspaceId) ?? '');
   const defaultProviderId$ = selectContextDefaultProvider(workspaceIdStore);
   const directActiveProviderId$ = selectActiveProviderId();
@@ -391,6 +470,9 @@
   // available base is followed by its profile references, which the picker
   // then treats as providers of their own (catalog fetch, group, tab).
   const providerProfiles$ = selectProviderCatalogProfiles(workspaceIdStore);
+  // Until the profiles load, an unmatched reference is unknown, not removed.
+  const providerProfilesLoaded$ = selectProviderCatalogProfilesLoaded(workspaceIdStore);
+  const providerDefaultNames$ = selectProviderCatalogDefaultNames(workspaceIdStore);
   const baseModelFetchProviderIds$ = selectContextModelProviderIds(workspaceIdStore);
   const baseAvailableEnabledProviderIds$ = selectContextAvailableProviderIds(workspaceIdStore);
   // A signed-out profile stays selectable but is flagged (§5.54 status mapping:
@@ -398,7 +480,7 @@
   const profileSignInStatuses$ = selectProfileSignInStatuses();
   $effect(() => {
     const profiles = $providerProfiles$;
-    if (profiles.length === 0 || isGuestLocked) return;
+    if (profiles.length === 0 || isGuestLocked || !$canAdministerHost$) return;
     appStore.dispatch(
       providerProfileSummaryStatusesEnsured(
         profiles.map(({ id, providerRef }) => ({ id, providerRef })),
@@ -416,8 +498,10 @@
   const enabledProviders$ = selectContextEnabledProviders(workspaceIdStore);
   const selectedModel$ = selectContextSelectedModel(workspaceIdStore);
   const hasCheckedOnce$ = selectContextReadinessLoaded(workspaceIdStore);
+  const listedProviderIds$ = selectContextListedProviderIds(workspaceIdStore);
   const allProviderWarnings$ = selectContextProviderWarnings(workspaceIdStore);
   const allProviderStaleFlags$ = selectContextProviderStaleFlags(workspaceIdStore);
+  const allProviderWarningKinds$ = selectContextProviderWarningKinds(workspaceIdStore);
   const workspaceCatalogEpoch$ = selectWorkspaceCatalogEpoch();
   $effect(() => {
     // An open picker can outlive its workspace lifecycle subscription. Refresh
@@ -425,12 +509,6 @@
     void $workspaceCatalogEpoch$;
     if (workspaceId) appStore.dispatch(ensureWorkspaceCatalogRequested(workspaceId));
   });
-
-  // `default`-variant pickers stack the notice directly under a full-width
-  // trigger, so give it a default top margin; callers can still override it.
-  const resolvedNoticeClass = $derived(
-    variant === 'default' ? cn('mt-2', noticeClass) : noticeClass,
-  );
 
   const agentSession$ = useAgentSession(() => agentId);
 
@@ -490,12 +568,151 @@
   // host: the agent-bound picker renders read-only with the host catalog
   // label and no availability warnings (intent#5378). The selector fails
   // closed while the window's identity is still the boot-time default.
-  const isWorkspaceCollaborator$ = selectIsWorkspaceCollaborator(workspaceIdStore);
+  const isWorkspaceCollaborator$ = selectHidesAgentCreationActions(workspaceIdStore);
   $effect(() => {
     workspaceIdStore.set(workspaceId ?? '');
   });
   const isGuestLocked = $derived(!!agentId && !!workspaceId && $isWorkspaceCollaborator$);
-  const effectiveLocked = $derived(isLocked || isGuestLocked);
+  // Profile names are the host administrator's private configuration: a guest
+  // sees the bare provider, never a profile (or "Removed profile") label.
+  const hidesProfileNames$ = selectHidesProviderProfileNames(workspaceIdStore);
+  // A remote agent runs on another machine, so the backend's own models say
+  // nothing about it. Backends that support it switch the model on that
+  // machine (PROTOCOL nodes.md "Switching a remote agent's model"): the picker
+  // then lists only the machine's reported providers and models. Older
+  // backends refuse every change (`remote-model-change-unsupported`), so the
+  // picker stays locked and names the machine, as it does with the Labs flag
+  // off (no machine report to list) and for a revoked machine.
+  const remoteNodeId$ = writable('');
+  const remoteMachine$ = selectRemoteMachine(remoteNodeId$);
+  const remoteMachinesVisible$ = selectRemoteMachinesVisible();
+  const remoteSwitchSupport$ = selectRemoteModelSwitchSupport(workspaceIdStore);
+  const defaultRemoteIncompatibility$ =
+    selectProviderCatalogDefaultRemoteIncompatibility(workspaceIdStore);
+  const defaultRemoteLaunch$ = selectProviderCatalogDefaultRemoteLaunch(workspaceIdStore);
+  const remoteMachinesPending$ = selectRemoteMachineOperations();
+  const defaultHasOverrides$ = selectDefaultHasOverrides();
+  const remoteLocation = $derived(
+    agentId
+      ? !isGuestLocked && $agentSession$?.id === agentId
+        ? agentMachineLocation($agentSession$, $remoteMachine$)
+        : null
+      : machineLocation(machineId ?? '', $remoteMachine$),
+  );
+  $effect(() => {
+    remoteNodeId$.set(remoteLocation?.nodeId ?? '');
+  });
+  const remoteScoped = $derived(
+    remoteLocation !== null &&
+      remoteLocation.state !== 'revoked' &&
+      $remoteMachinesVisible$ &&
+      $remoteSwitchSupport$ === 'supported',
+  );
+  // The catalog alone can't tell without profile rows; the profile list's
+  // Default rows can. Until it is read, the picker stays locked. The list is
+  // admin-only, so other members keep the locked picker in that case.
+  $effect(() => {
+    if (
+      remoteLocation &&
+      $remoteMachinesVisible$ &&
+      $canAdministerHost$ &&
+      $remoteSwitchSupport$ === 'unknown'
+    )
+      untrack(() => appStore.dispatch(providerProfilesRequested()));
+  });
+  const remoteLocked = $derived(remoteLocation !== null && !remoteScoped);
+  const remoteReportNow = $derived.by(() => {
+    void $remoteMachine$;
+    void dropdownOpen;
+    return Date.now();
+  });
+  const remoteFreshness = $derived(
+    remoteScoped ? machineReportFreshness($remoteMachine$, remoteReportNow) : 'fresh',
+  );
+  const remoteReportedAgo = $derived(
+    $remoteMachine$?.observedAt ? formatDistanceToNow($remoteMachine$.observedAt) : '',
+  );
+  const remoteRefreshing = $derived(
+    !!remoteLocation &&
+      $remoteMachinesPending$[machineRefreshKey(remoteLocation.nodeId)] === 'refreshing',
+  );
+  // Why a cloud agent's picker is empty, only on a positive signal: `paused`
+  // names the agent's own sandbox (never the cloud entry), `gone` means the
+  // next message starts a new one, `waiting` covers a running sandbox and a
+  // row not loaded yet. remoteMachines.refresh can't reach a sandbox.
+  const remoteCloudEmpty = $derived.by((): 'paused' | 'gone' | 'waiting' | null => {
+    const cloud = remoteLocation?.cloud;
+    if (!remoteLocation || !cloud) return null;
+    if (!remoteLocation.nodeId) return cloud.state === 'starting' ? 'waiting' : 'gone';
+    if (cloud.state === 'paused' || cloud.state === 'pausing') return 'paused';
+    if (cloud.state === 'stopping') return 'gone';
+    return 'waiting';
+  });
+  const remoteCloudSandbox = $derived(
+    remoteLocation?.cloud && $remoteMachine$?.id === remoteLocation.nodeId
+      ? ($remoteMachine$.cloud?.sandboxId ?? '')
+      : '',
+  );
+  const remoteMissingCopy = $derived.by(() => {
+    if (remoteCloudEmpty === 'paused' && remoteCloudSandbox)
+      return {
+        title: m.chat_modelPicker_cloudPaused_title({ sandbox: remoteCloudSandbox }),
+        description: m.chat_modelPicker_cloudPaused_description(),
+      };
+    if (remoteCloudEmpty === 'paused' || remoteCloudEmpty === 'gone')
+      return {
+        title: m.chat_modelPicker_cloudNoSandbox_title(),
+        description: m.chat_modelPicker_cloudNoSandbox_description(),
+      };
+    if (remoteCloudEmpty === 'waiting')
+      return {
+        title: m.chat_modelPicker_cloudWaiting_title(),
+        description: m.chat_modelPicker_cloudWaiting_description(),
+      };
+    const machine = remoteLocation?.name ?? '';
+    // A report that offers nothing this agent can use (every provider signed
+    // out or not installed there).
+    if (remoteFreshness !== 'missing')
+      return {
+        title: m.chat_modelPicker_remoteEmpty_title({ machine }),
+        description: m.chat_modelPicker_remoteEmpty_description({ machine }),
+      };
+    return {
+      title: m.chat_modelPicker_remoteMissing_title({ machine }),
+      description: m.chat_modelPicker_remoteMissing_description({ machine }),
+    };
+  });
+  function refreshRemoteMachine() {
+    if (remoteLocation) appStore.dispatch(remoteMachineRefreshRequested(remoteLocation.nodeId));
+  }
+  /**
+   * The machine's own login for `providerRef` is signed out and matters: not
+   * for a Default known to save its own credentials (an API key).
+   */
+  function remoteSignedOutCue(providerRef: string): boolean {
+    return (
+      isRemoteRefSignedOut($remoteMachine$, providerRef) &&
+      $defaultHasOverrides$[providerRefBaseId(providerRef)] !== true &&
+      !remoteAutoPick(providerRef)
+    );
+  }
+  /**
+   * The Remote Ready profile the plain Default uses on this machine instead,
+   * or null. Only when starting an agent: a model switch never auto-picks.
+   */
+  function remoteAutoPick(providerRef: string) {
+    const machine = $remoteMachine$;
+    if (!machine || agentId) return null;
+    return remoteAutoPickProfile({
+      machine,
+      providerRef,
+      catalogProfiles: $providerProfiles$,
+      defaultRemoteIncompatibility: $defaultRemoteIncompatibility$,
+      defaultRemoteLaunch: $defaultRemoteLaunch$,
+      defaultHasOverrides: $defaultHasOverrides$,
+    });
+  }
+  const effectiveLocked = $derived(isLocked || isGuestLocked || remoteLocked);
 
   // §5.54 profile state the daemon reports on this agent's AgentLite row.
   const boundSession = $derived(
@@ -511,14 +728,6 @@
 
   import { store as appStore } from '$store/renderer/store';
 
-  function getProviderWarningNotice(
-    providerId: string,
-    warnings: Record<string, string>,
-  ): ProviderWarningNotice | null {
-    const normalizedId = normalizeProviderId(providerId);
-    return createProviderWarningNotice(normalizedId, warnings[normalizedId]);
-  }
-
   // The saga owns the catalog and request generations. Read-through cache rows
   // render synchronously on remount while the owner revalidates in the background.
   const providerCatalogs$ = selectProviderModelsCacheMap(workspaceIdStore);
@@ -528,12 +737,32 @@
   const catalogProviderIds = $derived(
     $modelFetchProviderIds$.filter((id) => canUseProviderModels(id)).map(normalizeProviderId),
   );
+  const orchestratorBackend$ = selectIsOrchestratorBackend();
+  const remoteMachines$ = selectRemoteMachines();
   const allProviderModels = $derived.by(() => {
     const models: Record<string, DropdownOption[]> = {};
+    const now = Date.now();
     for (const pid of catalogProviderIds) {
       const entry = $providerCatalogs$[pid];
-      if (entry) models[pid] = toDropdownOptions(entry.models);
+      if (!entry) continue;
+      models[pid] = toDropdownOptions(entry.models);
+      // An orchestrator's own catalog is always empty: its machines' models
+      // stand in, but only for a picker not tied to one machine (a machine's
+      // picker lists that machine's models only).
+      if (entry.models.length === 0 && $orchestratorBackend$ && !remoteScoped)
+        models[pid] = orchestratorCatalogModels($remoteMachines$, pid, now).map((value) => ({
+          value,
+          label: value,
+        }));
     }
+    return models;
+  });
+  // Labels for a remote agent's machine models: any cached backend catalog.
+  const remoteCatalogModels = $derived.by(() => {
+    if (!remoteScoped) return {};
+    const models: Record<string, DropdownOption[]> = {};
+    for (const [pid, entry] of Object.entries($providerCatalogs$))
+      if (entry) models[pid] = toDropdownOptions(entry.models);
     return models;
   });
   const allProviderErrors = $derived.by(() => {
@@ -571,27 +800,14 @@
     isProviderEnabled($availableEnabledProviderIds$, effectiveProviderId),
   );
 
-  // An existing agent whose current provider was explicitly disabled in
-  // Settings > Agents (intent#5737). Read from `providers.enabled` alone — not
-  // the available+enabled set, which also drops providers whose probe failed,
-  // and not a daemon event — so the picker can warn before any message is
-  // sent. The daemon refuses to run the agent on a disabled provider and
-  // re-homes it on the next send, so unlike the cloudlands-fe#749 policy
-  // (keep a since-unavailable provider selectable) the model is reported as
-  // unavailable and the disabled provider's group is not offered. A
-  // guest-locked picker never sees the host's settings and stays read-only.
+  // Explicit disablement also gates cached rows in settings and specialist
+  // pickers. Failed probes alone do not; guests retain the host-owned receipt.
   const isEffectiveProviderDisabled = $derived(
-    !!agentId &&
-      !isGuestLocked &&
-      isProviderDisabledInSettings($enabledProviders$, effectiveProviderId),
+    !isGuestLocked && isProviderDisabledInSettings($enabledProviders$, effectiveProviderId),
   );
 
-  // Providers whose models the picker may offer. The available+enabled set
-  // always admits the default provider (`model.defaultProvider`) even when it
-  // was disabled in settings, so its catalog keeps loading for the fetch and
-  // warning paths — but the daemon refuses every turn on a disabled provider
-  // and a disabled default has no re-home target, so its rows must not be
-  // selectable (intent#5737). Same settings blind spot as above for guests.
+  // Disabled providers cannot supply selectable rows, including the default
+  // (intent#5737). Guest pickers use the host's enabled-provider receipt.
   const selectableProviderIds = $derived(
     $availableEnabledProviderIds$.filter(
       (pid) =>
@@ -686,6 +902,16 @@
         .map((request) => request.providerId),
     ),
   );
+
+  // The refresh icon is the picker's only loading indicator: it spins for a refresh
+  // the user started, or a provider still loading with no models to show yet.
+  // Only a running refresh blocks another one.
+  function isRefreshBusy(providerId: string): boolean {
+    return (
+      refreshingProviders.has(providerId) ||
+      (Boolean(allProviderLoading[providerId]) && !allProviderModels[providerId]?.length)
+    );
+  }
 
   function handleRefreshProvider(providerId: string) {
     if (!canUseProviderModels(providerId)) return;
@@ -889,7 +1115,12 @@
       return;
     }
     const pick = model === undefined ? undefined : (picked ?? resolvePickedTriple(model));
-    if (pick && (!hasResolvedProvider(pick.providerId) || !canUseProviderModels(pick.providerId))) {
+    if (
+      pick &&
+      (!hasResolvedProvider(pick.providerId) ||
+        !canUseProviderModels(pick.providerId) ||
+        (!isGuestLocked && isProviderDisabledInSettings($enabledProviders$, pick.providerId)))
+    ) {
       dropdownValue = currentDropdownValue();
       return;
     }
@@ -905,10 +1136,11 @@
       return;
     }
     if (updateGlobalDefault) {
+      if (!$canAdministerHost$) return;
       // Defaults have one Redux-rendered selection. Dispatch before returning
       // from the click; never stage a component draft or an agent request.
       onModelChange?.(model ?? '', pick);
-      if (pick && !effectiveLocked && !destroyed && !$hostMember$)
+      if (pick && !effectiveLocked && !destroyed && $canAdministerHost$)
         appStore.dispatch(selectModel(pick.modelId, pick.providerId));
       return;
     }
@@ -1283,33 +1515,6 @@
       : [],
   );
 
-  const providerFallbackWarnings = $derived.by<ProviderWarningNotice[]>(() => {
-    const warnings = $allProviderWarnings$;
-    return $availableEnabledProviderIds$
-      .map((pid) => getProviderWarningNotice(pid, warnings))
-      .filter((warning): warning is ProviderWarningNotice => Boolean(warning));
-  });
-
-  // A stale warning (PROTOCOL §5.30 `stale: true`) accompanies the daemon's
-  // last-known-good list after a transient probe failure: the models on screen
-  // are real and usable, so the "install Codex CLI" notice would be wrong.
-  // The notice stays for the degraded case (warning with no codex models).
-  // Named Codex profiles (§5.54) have their own catalogs and get the same rule.
-  function hasCatalogModels(providerId: string): boolean {
-    return (
-      (allProviderModels[providerId]?.length ?? 0) > 0 ||
-      (normalizeProviderId(effectiveProviderId) === providerId &&
-        (agentProviderModels?.length ?? 0) > 0)
-    );
-  }
-  const codexFallbackWarning = $derived(
-    providerFallbackWarnings.find(
-      (warning) =>
-        providerRefBaseId(warning.providerId) === 'codex' &&
-        !($allProviderStaleFlags$[warning.providerId] && hasCatalogModels(warning.providerId)),
-    ) ?? null,
-  );
-
   // D1(B): when no provider is available at all, never fall back to a
   // default provider/model — surface an explicit failure instead.
   // Per-provider fetch failures / a single unavailable effective provider
@@ -1323,9 +1528,11 @@
   // authoritative and can transiently empty the available-provider set until
   // the reconnect listener re-runs the check and heals the map. Daemon-down
   // and degraded failures are surfaced by the daemon-health UI instead.
+  // A remote agent's providers are the machine's, not the backend's.
   const hasNoAvailableProvider = $derived(
     !providerId &&
       !isGuestLocked &&
+      !remoteScoped &&
       $hasCheckedOnce$ &&
       $daemonHealth$ === 'healthy' &&
       $availableEnabledProviderIds$.length === 0,
@@ -1337,7 +1544,7 @@
   let noProviderToastShown = false;
 
   function openProviderSettings() {
-    if ($hostMember$) return;
+    if (!$canAdministerHost$) return;
     dropdownOpen = false;
     void navigateToSettings({ tab: 'accounts', hash: 'providers' }).catch((error: unknown) => {
       logger.error('Failed to open provider settings from model picker', error);
@@ -1349,13 +1556,13 @@
       if (!noProviderToastShown) {
         noProviderToastShown = true;
         notify.error(
-          $hostMember$
+          !$canAdministerHost$
             ? m.hostExecution_providerSetup_description()
             : m.chat_modelPicker_noProviderAvailable_toast(),
           {
             id: 'no-provider-available',
             duration: 6000,
-            action: $hostMember$
+            action: !$canAdministerHost$
               ? undefined
               : {
                   label: m.chat_modelPicker_noProviderAvailable_openSettings_label(),
@@ -1391,8 +1598,37 @@
     };
   });
 
-  const groupedModelOptions = $derived.by(() =>
-    buildGroupedModelOptions({
+  const groupedModelOptions = $derived.by(() => {
+    void $providerCatalogEntries$;
+    // Group labels read the renamed Default (catalog `defaultNames`).
+    void $providerDefaultNames$;
+    if (remoteScoped) {
+      // Only the machine's providers and models; the backend's own
+      // availability does not matter there, its settings still do.
+      const machine = $remoteMachine$;
+      if (!machine || remoteFreshness === 'missing') return [];
+      return buildMachineModelGroups({
+        machine,
+        providerRefs: expandProviderIdsWithProfiles(
+          $providerCatalogEntries$.map((entry) => entry.id),
+          $providerProfiles$,
+        ).filter(
+          (ref) =>
+            (allowProviderSwitch || ref === normalizeProviderId(effectiveProviderId)) &&
+            !isProviderDisabledInSettings($enabledProviders$, ref),
+        ),
+        groupLabel: providerDisplayName,
+        catalogModels: { ...remoteCatalogModels, ...allProviderModels },
+        catalogProfiles: $providerProfiles$,
+        defaultRemoteIncompatibility: $defaultRemoteIncompatibility$,
+        defaultRemoteLaunch: $defaultRemoteLaunch$,
+        defaultHasOverrides: $defaultHasOverrides$,
+        useDefaultOption: showDefaultOption ? useDefaultOption : undefined,
+        allowAutoPick: !agentId,
+      });
+    }
+    return buildGroupedModelOptions({
+      workspaceId,
       showDefaultOption,
       useDefaultOption,
       effectiveProviderId,
@@ -1406,9 +1642,12 @@
       allProviderWarnings: $allProviderWarnings$,
       profiles: $providerProfiles$,
     }).filter(
-      (group) => group.key === 'default' || canUseProviderModels(group.parentKey ?? group.key),
-    ),
-  );
+      (group) =>
+        group.key === 'default' ||
+        ($listedProviderIds$.includes(providerRefBaseId(group.parentKey ?? group.key)) &&
+          canUseProviderModels(group.parentKey ?? group.key)),
+    );
+  });
   let legacyModelsExpanded = $state(false);
   let modelSearchValue = $state('');
   const onlyLegacyAuggieModels = $derived(
@@ -1507,7 +1746,8 @@
 
   const providerTabIds = $derived.by(() => [
     ...new Set([
-      ...selectableProviderIds.map((id) => normalizeProviderId(id)),
+      // A remote agent's rail shows only the machine's providers.
+      ...(remoteScoped ? [] : selectableProviderIds.map((id) => normalizeProviderId(id))),
       ...groupedModelOptions
         .filter((group) => group.key !== 'default')
         .map((group) => group.parentKey ?? group.key),
@@ -1541,12 +1781,51 @@
     }
   });
 
+  // The "install Codex CLI" notice lives inside the open picker and only on
+  // the Codex tab being browsed: it concerns Codex's list alone, so it must not
+  // repeat under every closed picker or on other providers' tabs.
+  // A stale warning (PROTOCOL §5.30 `stale: true`) accompanies the daemon's
+  // last-known-good list after a transient probe failure: the models on screen
+  // are real and usable, so the notice would be wrong there.
+  // The notice shows only when the daemon labels the warning `warningKind:
+  // "cli-missing"` (§5.30); every other degraded warning — an adapter crash,
+  // a timeout, missing Node.js — keeps the generic failure row with Details,
+  // never an install prompt keyed on the warning text.
+  // Named Codex profiles (§5.54) have their own catalogs and get the same rule.
+  function hasCatalogModels(providerId: string): boolean {
+    return (
+      (allProviderModels[providerId]?.length ?? 0) > 0 ||
+      (normalizeProviderId(effectiveProviderId) === providerId &&
+        (agentProviderModels?.length ?? 0) > 0)
+    );
+  }
+  // Same browsed provider as `activeProviderIssue` (falls back to the
+  // preferred tab before the first browse), limited to enabled providers.
+  const codexFallbackWarning = $derived.by<ProviderWarningNotice | null>(() => {
+    const providerId = normalizeProviderId(activeBrowseProviderId || preferredBrowseProviderId);
+    if (!providerId || providerRefBaseId(providerId) !== 'codex') return null;
+    if (!$availableEnabledProviderIds$.some((id) => normalizeProviderId(id) === providerId))
+      return null;
+    if ($allProviderStaleFlags$[providerId] && hasCatalogModels(providerId)) return null;
+    if ($allProviderWarningKinds$[providerId] !== 'cli-missing') return null;
+    return createProviderWarningNotice(providerId, $allProviderWarnings$[providerId]);
+  });
+  // The notice restates the catalog's fallback warning, so drop the generic
+  // row for it; a request error on the same provider still gets its own row.
+  const footerProviderWarnings = $derived(
+    codexFallbackWarning &&
+      !$providerRequests$[activeBrowseProviderId || preferredBrowseProviderId]?.error
+      ? []
+      : nonBlockingProviderWarnings,
+  );
+
   // Display groups — every picker browses one provider at a time.
   const displayGroups = $derived.by(() => {
     // Once every catalog attempt settles without usable models, use the
-    // existing terminal error/Retry surface rather than disabled error rows.
+    // existing terminal error surface rather than disabled error rows.
     // Pending retries and partial/cached success keep their groups/default row.
     if (
+      !remoteScoped &&
       !hasLoadedModelOptions &&
       blockingLoadError &&
       allProvidersLoaded &&
@@ -1753,22 +2032,40 @@
   const triggerLabel = $derived(currentModelLabel);
   // The selection's configuration (§5.54): its profile name next to the model
   // once its base provider has profiles (`Default` for the original one).
-  const triggerProfileName = $derived.by(() => {
+  const triggerProfileParts = $derived.by(() => {
     const ref = triggerProviderId;
-    if (!ref) return undefined;
+    if (!ref || $hidesProfileNames$) return undefined;
     const baseId = normalizeProviderId(providerRefBaseId(ref));
     const isProfile = isProviderProfileRef(ref);
-    return providerRefProfileName(
-      providerRefLabelParts(isProfile ? ref : baseId, $providerProfiles$, baseId),
+    return providerRefLabelParts(
+      isProfile ? ref : baseId,
+      $providerProfiles$,
+      baseId,
+      $providerDefaultNames$,
     );
   });
+  // A profile reference the catalog can't name yet is still loading: show a
+  // placeholder rather than briefly calling it "Removed profile".
+  const triggerProfileLoading = $derived(
+    triggerProfileParts?.kind === 'missing' && !$providerProfilesLoaded$,
+  );
+  const triggerProfileName = $derived(
+    triggerProfileParts && !triggerProfileLoading
+      ? providerRefProfileName(triggerProfileParts)
+      : undefined,
+  );
   const modelAccessibleLabel = $derived(
-    triggerProfileName
-      ? m.chat_modelPicker_modelWithProfile_ariaLabel({
+    remoteLocation
+      ? m.chat_modelPicker_remoteMachine_ariaLabel({
           model: currentModelLabel,
-          provider: providerDisplayName(triggerProviderId),
+          machine: remoteLocation.name,
         })
-      : currentModelLabel,
+      : triggerProfileName
+        ? m.chat_modelPicker_modelWithProfile_ariaLabel({
+            model: currentModelLabel,
+            provider: providerDisplayName(triggerProviderId),
+          })
+        : currentModelLabel,
   );
   const triggerAccessibleLabel = $derived(
     [
@@ -1789,7 +2086,9 @@
   const lockedButtonTitle = $derived(
     isGuestLocked
       ? m.chat_modelPicker_guestLocked_title()
-      : lockedTitle?.trim() ||
+      : remoteLocation
+        ? m.chat_modelPicker_remoteLocked_title({ machine: remoteLocation.name })
+        : lockedTitle?.trim() ||
           m.chat_modelPicker_modelLocked_title({ model: triggerAccessibleLabel }),
   );
   // The in-flight commit window is announced with `aria-busy` and re-entry is
@@ -1806,11 +2105,13 @@
       reasoningLevels.length === 0,
   );
   const refreshProviderId = $derived(activeBrowseProviderId || preferredBrowseProviderId);
+  const refreshBusy = $derived(isRefreshBusy(refreshProviderId));
+  // Issue rows and Details wait for the load to settle.
+  const showProviderIssue = $derived(activeProviderIssue !== null && !refreshBusy);
+  // A remote agent's list comes from its machine: the backend's own catalog
+  // loads and failures say nothing about it.
   const showDropdownFooter = $derived(
-    showReasoningFooter ||
-      (!allProvidersLoaded && Object.keys(allProviderModels).length > 0) ||
-      activeProviderIssue !== null ||
-      refreshingProviders.has(refreshProviderId),
+    showReasoningFooter || (!remoteScoped && (codexFallbackWarning !== null || showProviderIssue)),
   );
 
   const railProviderIds = $derived(providerTabIds);
@@ -1891,6 +2192,7 @@
   const showModelWarning = $derived(
     !!agentId &&
       !isGuestLocked &&
+      !remoteLocation &&
       (replacementRequired !== null || isSelectedModelUnavailable || $fallbackInfo$ !== null),
   );
 
@@ -2002,7 +2304,9 @@
   // Only applies to pickers tied to an existing agent — onboarding doesn't need this.
   $effect(() => {
     if (!agentId) return;
-    if (isGuestLocked) return;
+    // A remote agent's model is fixed on its machine (and the backend catalog
+    // says nothing about it): no fallback toast, fallback info or setModel.
+    if (isGuestLocked || remoteLocation) return;
     // A disabled provider is re-homed by the daemon on the next send; the FE
     // must not `agent.setModel` its way around the gate (intent#5737).
     if (isSelectedModelProviderDisabled) return;
@@ -2120,7 +2424,7 @@
 
   $effect(() => {
     if (!silentFallback) return;
-    if (isGuestLocked) return;
+    if (isGuestLocked || remoteLocation) return;
     if (isApplyingModelUpdate || pendingModelUpdate) return;
     if (!canUseProviderModels(selectedModelProviderId || effectiveProviderId)) return;
     if (!isSelectedModelMissingAfterLoad) return;
@@ -2275,14 +2579,23 @@
 
 {#if effectiveLocked}
   <!-- Show locked state without dropdown -->
+  <!-- A remote lock stays focusable at full contrast so its explanation can be read. -->
   <Button
     {variant}
     size={buttonSize}
-    class={cn(buttonClass, 'cursor-default')}
+    class={cn(
+      buttonClass,
+      'cursor-default',
+      remoteLocation && 'pointer-events-auto! cursor-default! opacity-100! min-w-0 shrink!',
+    )}
     title={lockedButtonTitle}
     tooltip={lockedButtonTitle}
+    tooltipClass={remoteLocation ? 'min-w-0' : undefined}
+    labelClass={remoteLocation ? 'flex items-center justify-start gap-1.5' : undefined}
     aria-label={triggerAccessibleLabel}
-    disabled={true}
+    disabled={!remoteLocation}
+    aria-disabled={remoteLocation ? 'true' : undefined}
+    data-remote-model-lock={remoteLocation ? '' : undefined}
   >
     {#if isCompact}
       <Fa icon={faLock} class="h-4 w-4" />
@@ -2293,8 +2606,27 @@
       {#if hasProviderIcon(triggerProviderId)}
         <ProviderIcon providerId={triggerProviderId} class="size-3.5" />
       {/if}
-      <span class="flex-1 text-left truncate">{triggerLabel}</span>
-      {#if triggerProfileName}
+      <span class={cn('flex-1 text-left truncate', remoteLocation && 'min-w-[1.75rem]!')}
+        >{triggerLabel}</span
+      >
+      {#if remoteLocation}
+        {#if showMachine}
+          <span
+            class="inline-flex min-w-[0.875rem]! max-w-28 shrink-[4] items-center gap-1 overflow-hidden text-subtle"
+            aria-hidden="true"
+            data-remote-model-machine
+          >
+            <Fa icon={remoteLocation.cloud ? faCloud : faDesktop} class="size-3!" />
+            <span class="truncate">{agentMachineChipLabel(remoteLocation)}</span>
+          </span>
+        {/if}
+      {:else if triggerProfileLoading}
+        <span
+          class="h-3 w-12 shrink rounded-sm bg-muted/50 animate-pulse"
+          aria-hidden="true"
+          data-testid="model-picker-profile-loading"
+        ></span>
+      {:else if triggerProfileName}
         <span class="min-w-0 max-w-24 shrink truncate text-subtle" aria-hidden="true"
           >{triggerProfileName}</span
         >
@@ -2317,7 +2649,24 @@
           <ProviderIcon providerId={triggerProviderId} class="size-3.5" />
         {/if}
         <span class="text-xs truncate">{triggerLabel}</span>
-        {#if triggerProfileName}
+        {#if remoteLocation}
+          {#if showMachine}
+            <span
+              class="inline-flex min-w-[0.875rem]! max-w-28 shrink-[4] items-center gap-1 overflow-hidden text-xs text-subtle"
+              aria-hidden="true"
+              data-remote-model-machine
+            >
+              <Fa icon={remoteLocation.cloud ? faCloud : faDesktop} class="size-3!" />
+              <span class="truncate">{agentMachineChipLabel(remoteLocation)}</span>
+            </span>
+          {/if}
+        {:else if triggerProfileLoading}
+          <span
+            class="h-3 w-12 shrink rounded-sm bg-muted/50 animate-pulse"
+            aria-hidden="true"
+            data-testid="model-picker-profile-loading"
+          ></span>
+        {:else if triggerProfileName}
           <span class="text-xs min-w-0 max-w-24 shrink truncate text-subtle" aria-hidden="true"
             >{triggerProfileName}</span
           >
@@ -2355,18 +2704,50 @@
         onToggle={toggleGroup}
         onRefresh={handleRefreshProvider}
       />
+    {:else if remoteScoped && remoteLocation && group.key !== 'default'}
+      {#if baseHasProfiles(group.key)}
+        <div
+          class="truncate px-(--model-picker-row-gutter) pt-1.5 pb-0.5 text-xs text-subtle"
+          data-testid="model-picker-profile-group"
+        >
+          {group.label}
+        </div>
+      {/if}
+      {@const autoPick = remoteAutoPick(group.key)}
+      {#if autoPick}
+        <div
+          class="px-(--model-picker-row-gutter) pt-1 pb-1 text-xs text-subtle"
+          role="status"
+          data-testid="model-picker-remote-auto-pick"
+        >
+          {m.chat_modelPicker_remoteAutoPick_label({
+            profile: autoPick.name,
+            machine: remoteLocation.name,
+          })}
+        </div>
+      {:else if remoteSignedOutCue(group.key)}
+        <div
+          class="flex items-start gap-2 px-(--model-picker-row-gutter) pt-1 pb-1 text-xs"
+          role="status"
+          data-testid="model-picker-remote-signed-out"
+        >
+          <ModelProviderErrorItem
+            providerId={group.key}
+            providerLabel={group.label}
+            error={m.chat_modelPicker_remoteSignedOut_label({ machine: remoteLocation.name })}
+            hint={m.chat_modelPicker_remoteSignedOut_hint({ machine: remoteLocation.name })}
+            compact={true}
+          />
+        </div>
+      {/if}
     {:else if group.key !== 'default' && baseHasProfiles(group.parentKey ?? group.key)}
-      <!-- Tabs show icons only; name the configuration being browsed (§5.54). -->
-      <div
-        class="truncate px-2 pt-1.5 pb-0.5 text-xs text-subtle"
-        data-testid="model-picker-profile-group"
-      >
+      <span class="sr-only" data-testid="model-picker-profile-group">
         {group.label}
-      </div>
+      </span>
       {#if isProfileSignedOut(group.key)}
         <!-- Same cue as a provider's sign-in failure; the models stay selectable. -->
         <div
-          class="flex items-start gap-2 px-2 pb-1 text-xs"
+          class="flex items-start gap-2 px-(--model-picker-row-gutter) pb-1 text-xs"
           role="status"
           data-testid="model-picker-profile-signed-out"
         >
@@ -2382,56 +2763,66 @@
     {/if}
   {/snippet}
 
+  {#snippet providerDetailsLink(issue: ProviderLoadError)}
+    <Button
+      type="button"
+      variant="link"
+      size="xs"
+      class="h-auto shrink-0 p-0"
+      onclick={() => showProviderDetails(issue)}
+    >
+      {m.chat_modelPicker_errorDetails_label()}
+    </Button>
+  {/snippet}
+
   {#snippet dropdownFooter()}
-    {#if !allProvidersLoaded && Object.keys(allProviderModels).length > 0}
-      <div class="px-3 py-2 flex items-center gap-2 text-xs text-muted-foreground">
-        <IntentMarkLoader size={12} />
-        <span>{m.chat_modelPicker_loadingMore_label()}</span>
-      </div>
-    {/if}
-    {#if nonBlockingProviderWarnings.length > 0}
-      <div class="px-3 py-2 space-y-1.5 text-xs">
-        {#each nonBlockingProviderWarnings as warning (warning.providerId)}
-          <div class="flex items-start gap-2 text-muted-foreground" role="status">
-            <ModelProviderErrorItem
-              providerId={warning.providerId}
-              providerLabel={warning.providerName}
-              error={warning.message}
-              hint={warning.hint}
-              compact={true}
-            />
-          </div>
-        {/each}
-      </div>
-    {/if}
-    {#if activeProviderIssue || refreshingProviders.has(refreshProviderId)}
-      <div class="flex flex-wrap items-center gap-2 px-3 py-2">
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          disabled={refreshingProviders.has(refreshProviderId)}
-          aria-label={m.chat_modelPicker_retry_label()}
-          aria-busy={refreshingProviders.has(refreshProviderId)}
-          onclick={() => handleRefreshProvider(refreshProviderId)}
-        >
-          {#if refreshingProviders.has(refreshProviderId)}<IntentMarkLoader size={12} />{/if}
-          {m.chat_modelPicker_retry_label()}
-        </Button>
-        {#if activeProviderIssue}
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            onclick={() => activeProviderIssue && showProviderDetails(activeProviderIssue)}
-          >
-            {m.chat_modelPicker_errorDetails_label()}
-          </Button>
-        {/if}
-      </div>
+    {#if !remoteScoped}
+      {#if codexFallbackWarning}
+        <div class="px-(--model-picker-gutter) py-2">
+          <ModelPickerProviderNotice
+            warning={codexFallbackWarning.message}
+            docsUrl={codexFallbackWarning.docsUrl}
+            show={true}
+            variant="warning"
+            class="max-w-none"
+          />
+        </div>
+      {/if}
+      <!-- The refresh icon retries the browsed provider; the footer states the issue and offers Details. -->
+      {#if footerProviderWarnings.length > 0 && !refreshBusy}
+        <div class="px-(--model-picker-gutter) py-2 space-y-1.5 text-xs">
+          {#each footerProviderWarnings as warning (warning.providerId)}
+            <div class="flex items-start gap-2">
+              <div
+                class="flex min-w-0 flex-1 items-start gap-2 text-muted-foreground"
+                role="status"
+              >
+                <ModelProviderErrorItem
+                  providerId={warning.providerId}
+                  providerLabel={warning.providerName}
+                  error={warning.message}
+                  hint={warning.hint}
+                  compact={true}
+                />
+              </div>
+              {#if warning === activeProviderIssue}
+                {@render providerDetailsLink(warning)}
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
+      {#if showProviderIssue && activeProviderIssue && !footerProviderWarnings.includes(activeProviderIssue)}
+        <div class="px-(--model-picker-gutter) py-2">
+          {@render providerDetailsLink(activeProviderIssue)}
+        </div>
+      {/if}
     {/if}
     {#if showReasoningFooter}
-      <div class="w-full min-w-0 px-3 py-2" data-testid="model-reasoning-section">
+      <div
+        class="w-full min-w-0 px-(--model-picker-gutter) py-2"
+        data-testid="model-reasoning-section"
+      >
         <EffortPicker
           mode="embedded"
           class="w-full min-w-0 gap-2! [&>div]:w-24 [&>span]:min-w-0 [&>span>span]:truncate"
@@ -2463,23 +2854,37 @@
     variant={variant === 'outline' ? 'outline' : variant === 'default' ? 'default' : 'ghost'}
     size={size === 'xs' ? 'xs' : 'sm'}
     searchable={!hasNoAvailableProvider}
-    searchChrome
-    placeholder={m.ui_dropdown_search_ariaLabel()}
-    class="min-w-0 max-w-full"
-    headerClass={cn('model-picker-header border-b-0!', !hasNoAvailableProvider && 'pt-9')}
+    placeholder={m.chat_modelPicker_searchModels_placeholder()}
+    searchAriaLabel={m.chat_modelPicker_searchModels_placeholder()}
+    inputClass={rowLabel ? undefined : 'ps-1.5'}
+    class={cn('min-w-0 max-w-full', fullWidth && 'w-full')}
+    headerClass="model-picker-header border-b-0!"
     triggerClass={cn(
-      'max-w-full px-2!',
+      'px-2!',
+      rowLabel && showRowLabel ? 'max-w-none' : 'max-w-full',
       (variant === 'outline' || variant === 'default') && 'w-full justify-between border-border!',
+      fullWidth && 'w-full justify-between',
       triggerClass,
     )}
     contentClass={cn(
-      'model-picker-panel max-w-[calc(100vw-16px)] bg-popover! text-foreground! w-96 h-[360px] min-h-0 flex flex-col rounded-xl pl-12',
+      'model-picker-panel max-w-[calc(100vw-16px)] bg-popover! text-foreground! w-96 min-h-0 flex flex-col rounded-xl pl-12',
+      // Every row starts at the option text: the gutter from the panel edge, the
+      // row gutter from the list's own inset.
+      rowLabel
+        ? '[--model-picker-gutter:1.25rem] [--model-picker-row-gutter:0.75rem] [&>[data-scroll-container]]:px-2'
+        : '[--model-picker-gutter:0.875rem] [--model-picker-row-gutter:0.625rem]',
+      '[&_[data-dropdown-no-results]]:px-(--model-picker-row-gutter)',
+      menuMaxHeight === 440 ? 'h-[440px]' : 'h-[360px]',
       pointerInteraction && 'model-picker-pointer',
     )}
-    contentMaxHeight={360}
+    rowClass={rowLabel ? workspacePickerStyles.row : undefined}
+    contentMaxHeight={menuMaxHeight}
+    side={menuSide}
+    sideOffset={menuSideOffset}
     fillContentHeight
     animate={false}
     {portal}
+    portalTarget={modalAware ? dialogPortalTarget() : undefined}
     {collisionBoundary}
     {groupHeader}
     footer={showDropdownFooter ? dropdownFooter : undefined}
@@ -2492,10 +2897,13 @@
       open: boolean;
       value: string | string[] | undefined;
     })}
+      {#if rowLabel}
+        <span class={showRowLabel ? workspacePickerStyles.fieldLabel : 'sr-only'}>{rowLabel}</span>
+      {/if}
       <span
         class={cn(
           'inline-flex items-center gap-2 truncate min-w-0',
-          (variant === 'outline' || variant === 'default') && 'flex-1',
+          (variant === 'outline' || variant === 'default' || fullWidth) && 'flex-1',
         )}
         title={isTriggerLabelResolved ? triggerTitle : ''}
         aria-label={isTriggerLabelResolved ? triggerAccessibleLabel : undefined}
@@ -2503,25 +2911,42 @@
         {#if isCompact}
           <Fa icon={faSettings} class="h-4 w-4" />
         {:else if isTriggerLabelResolved}
-          {#if showModelWarning}
+          {#if showModelWarning || (remoteScoped && remoteFreshness !== 'fresh')}
             <Fa icon={faTriangleExclamation} class="h-3 w-3 text-warning-ink shrink-0" />
           {:else if usingEarlierProfileSettings}
             <Fa icon={faCircleInfo} class="h-3 w-3 text-muted-foreground shrink-0" />
           {/if}
-          {#if hasProviderIcon(triggerProviderId)}
+          {#if (showTriggerIcons || variant === 'ghost-light') && hasProviderIcon(triggerProviderId)}
             <ProviderIcon providerId={triggerProviderId} class="size-3.5" />
           {/if}
           <span class="truncate" use:truncatedTitle={triggerTitle ? undefined : triggerLabel}
             >{triggerLabel}</span
           >
-          {#if triggerProfileName}
+          {#if remoteLocation}
+            {#if showMachine}
+              <span
+                class="inline-flex min-w-[0.875rem]! max-w-28 shrink-[4] items-center gap-1 overflow-hidden text-subtle"
+                aria-hidden="true"
+                data-remote-model-machine
+              >
+                <Fa icon={remoteLocation.cloud ? faCloud : faDesktop} class="size-3!" />
+                <span class="truncate">{remoteLocation.name}</span>
+              </span>
+            {/if}
+          {:else if triggerProfileLoading && showProfileName}
+            <span
+              class="h-3 w-12 shrink rounded-sm bg-muted/50 animate-pulse"
+              aria-hidden="true"
+              data-testid="model-picker-profile-loading"
+            ></span>
+          {:else if triggerProfileName && showProfileName}
             <span
               class="min-w-0 max-w-24 shrink truncate text-subtle"
               aria-hidden="true"
               data-testid="model-picker-profile">{triggerProfileName}</span
             >
           {/if}
-          {#if showTriggerReasoningGauge}
+          {#if showTriggerIcons && showTriggerReasoningGauge}
             <EffortGauge
               value={currentReasoningLevelIndex}
               max={Math.max(1, reasoningLevels.length - 1)}
@@ -2534,8 +2959,61 @@
           <div class="h-3.5 w-24 bg-muted/50 rounded-sm animate-pulse"></div>
         {/if}
       </span>
-      {#if variant === 'outline' || variant === 'default'}
-        <Fa icon={faChevronDown} class="h-2 w-2 opacity-50 shrink-0" />
+      {#if !rowLabel && (variant === 'outline' || variant === 'default' || fullWidth)}
+        <Fa
+          icon={faChevronDown}
+          class={fullWidth
+            ? 'size-3 shrink-0 text-muted-foreground'
+            : 'h-2 w-2 opacity-50 shrink-0'}
+        />
+      {/if}
+    {/snippet}
+
+    {#snippet searchAction()}
+      <span class="inline-flex size-(--control-height-compact) shrink-0">
+        {#if modelSearchValue}
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            iconOnly
+            class="shrink-0"
+            aria-label={m.chat_modelPicker_clearSearch_ariaLabel()}
+            onclick={clearModelSearch}
+          >
+            <Fa icon={faXmark} class="size-3" />
+          </Button>
+        {/if}
+      </span>
+      {#if refreshProviderId && !remoteScoped}
+        <!-- aria-disabled, not disabled: keyboard focus stays here through a refresh.
+             The end margin puts the icon on the right gutter: 16px = the search row's
+             8px inset + the 12px icon's 8px inset in its 28px button. -->
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          iconOnly={true}
+          title={m.chat_modelPicker_refreshGroup_title({
+            group: providerDisplayName(refreshProviderId),
+          })}
+          aria-label={m.chat_modelPicker_refreshGroup_title({
+            group: providerDisplayName(refreshProviderId),
+          })}
+          class="shrink-0 text-subtle hover:bg-muted/40 me-[calc(var(--model-picker-gutter)-16px)]"
+          data-testid="model-provider-refresh-button"
+          aria-busy={refreshBusy}
+          aria-disabled={refreshingProviders.has(refreshProviderId) || undefined}
+          onclick={() => void handleRefreshProvider(refreshProviderId)}
+        >
+          {#if refreshBusy}
+            <IntentMarkLoader size={12} />
+          {:else}
+            <Fa
+              icon={faArrowsRotate}
+              size={10}
+              class="text-subtle transition-transform duration-spring-slow ease-spring-slow motion-reduce:transition-none"
+            />
+          {/if}
+        </Button>
       {/if}
     {/snippet}
 
@@ -2548,7 +3026,9 @@
           class="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto"
           role="tablist"
           aria-orientation="vertical"
-          aria-label={m.chat_modelPicker_modelProviders_label()}
+          aria-label={remoteScoped && remoteLocation
+            ? m.chat_modelPicker_remoteMachine_providers_label({ machine: remoteLocation.name })
+            : m.chat_modelPicker_modelProviders_label()}
           data-testid="model-provider-tabs"
         >
           {#each railProviderIds as providerTabId (providerTabId)}
@@ -2569,7 +3049,7 @@
               onkeydown={(event) => handleProviderTabKeydown(event, providerTabId)}
             >
               <ProviderIcon providerId={providerTabId} class="size-4" size={16} />
-              {#if isProfileSignedOut(providerTabId)}
+              {#if isProfileSignedOut(providerTabId) || (remoteScoped && remoteSignedOutCue(providerTabId))}
                 <span
                   class="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-warning"
                   aria-hidden="true"
@@ -2585,7 +3065,7 @@
             </Button>
           {/each}
         </div>
-        {#if !hasNoAvailableProvider && !$hostMember$}
+        {#if !hasNoAvailableProvider && $canAdministerHost$}
           <Button
             variant="ghost"
             size="icon-sm"
@@ -2599,51 +3079,86 @@
           </Button>
         {/if}
       </div>
-      {#if modelSearchValue}
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          iconOnly
-          class="absolute right-10 top-1.5 z-20"
-          aria-label={m.chat_modelPicker_clearSearch_ariaLabel()}
-          onclick={clearModelSearch}
+      {#if remoteScoped && remoteLocation}
+        <!-- The machine whose models these are, and how recent its report is. -->
+        <div
+          class="flex items-center gap-2 border-y border-border px-(--model-picker-gutter) py-2"
+          data-testid="model-picker-remote-header"
         >
-          <Fa icon={faXmark} class="size-3" />
-        </Button>
-      {/if}
-      {#if refreshProviderId}
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          iconOnly={true}
-          title={m.chat_modelPicker_refreshGroup_title({
-            group: providerDisplayName(refreshProviderId),
-          })}
-          aria-label={m.chat_modelPicker_refreshGroup_title({
-            group: providerDisplayName(refreshProviderId),
-          })}
-          class={cn(
-            'absolute right-2 top-1.5 text-subtle hover:bg-muted/40',
-            refreshingProviders.has(refreshProviderId) && 'opacity-50!',
-          )}
-          data-testid="model-provider-refresh-button"
-          aria-busy={refreshingProviders.has(refreshProviderId)}
-          disabled={refreshingProviders.has(refreshProviderId)}
-          onclick={() => void handleRefreshProvider(refreshProviderId)}
-        >
-          {#if refreshingProviders.has(refreshProviderId)}
-            <IntentMarkLoader size={12} />
-          {:else}
-            <Fa
-              icon={faArrowsRotate}
-              size={10}
-              class="text-subtle transition-transform duration-spring-slow ease-spring-slow motion-reduce:transition-none"
-            />
+          <Fa
+            icon={remoteLocation.cloud ? faCloud : faDesktop}
+            class="size-3.5! shrink-0 text-muted-foreground"
+          />
+          <div class="min-w-0 flex-1">
+            <div class="truncate text-xs font-medium text-foreground">
+              {m.chat_modelPicker_remoteMachine_title({ machine: remoteLocation.name })}
+            </div>
+            <div class="truncate text-xs text-subtle">
+              {[
+                remoteLocation.platform,
+                remoteFreshness === 'missing' &&
+                (remoteCloudEmpty === 'paused' || remoteCloudEmpty === 'gone')
+                  ? m.chat_modelPicker_remoteMachine_notRunning()
+                  : remoteFreshness === 'missing' || !remoteReportedAgo
+                    ? m.chat_modelPicker_remoteMachine_noReport()
+                    : m.chat_modelPicker_remoteMachine_reported({ time: remoteReportedAgo }),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </div>
+          </div>
+          {#if !remoteLocation.cloud}
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              iconOnly={true}
+              title={m.chat_modelPicker_remoteMachine_refresh_label({
+                machine: remoteLocation.name,
+              })}
+              aria-label={m.chat_modelPicker_remoteMachine_refresh_label({
+                machine: remoteLocation.name,
+              })}
+              class={cn('text-subtle hover:bg-muted/40', remoteRefreshing && 'opacity-50!')}
+              data-testid="model-picker-remote-refresh"
+              aria-busy={remoteRefreshing}
+              disabled={remoteRefreshing}
+              onclick={refreshRemoteMachine}
+            >
+              {#if remoteRefreshing}
+                <IntentMarkLoader size={12} />
+              {:else}
+                <Fa icon={faArrowsRotate} size={10} class="text-subtle" />
+              {/if}
+            </Button>
           {/if}
-        </Button>
+        </div>
+        {#if remoteFreshness === 'stale'}
+          <div
+            class="border-b border-border bg-warning/5 px-(--model-picker-gutter) py-2.5"
+            data-testid="model-picker-remote-stale"
+          >
+            <div class="flex items-start gap-2" role="status">
+              <Fa
+                icon={faTriangleExclamation}
+                class="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-ink"
+              />
+              <div class="min-w-0">
+                <div class="text-xs leading-tight font-medium text-foreground">
+                  {m.chat_modelPicker_remoteStale_title()}
+                </div>
+                <div class="mt-0.5 text-xs leading-tight text-subtle">
+                  {m.chat_modelPicker_remoteStale_description({
+                    machine: remoteLocation.name,
+                    time: remoteReportedAgo,
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        {/if}
       {/if}
       {#if showModelWarning && warningMessage}
-        <div class="px-3 py-2.5 border-b border-border bg-warning/5">
+        <div class="px-(--model-picker-gutter) py-2.5 border-b border-border bg-warning/5">
           <div class="flex items-start gap-2" role="alert">
             <Fa icon={faTriangleExclamation} class="h-3.5 w-3.5 text-warning-ink mt-0.5 shrink-0" />
             <div class="min-w-0">
@@ -2657,7 +3172,10 @@
           </div>
         </div>
       {:else if usingEarlierProfileSettings}
-        <div class="px-3 py-2.5 border-b border-border" data-testid="model-picker-earlier-settings">
+        <div
+          class="px-(--model-picker-gutter) py-2.5 border-b border-border"
+          data-testid="model-picker-earlier-settings"
+        >
           <div class="flex items-start gap-2" role="status">
             <Fa icon={faCircleInfo} class="h-3.5 w-3.5 text-muted-foreground mt-0.5 shrink-0" />
             <div class="min-w-0">
@@ -2676,12 +3194,17 @@
     {#snippet item({ option, selected }: DropdownItemProps)}
       {@const providerLoadError = option.data?.providerLoadError as ProviderLoadError | undefined}
       {@const providerLoading = option.data?.providerLoading as boolean | undefined}
+      {@const machineModelsPending = option.data?.machineModelsPending as boolean | undefined}
 
-      <div class="flex items-center gap-2.5 w-full min-w-0 py-1">
+      <div class={cn('flex items-center w-full min-w-0', rowLabel ? 'gap-2' : 'gap-2.5 py-1')}>
         {#if providerLoading}
-          <div class="flex items-center gap-2 text-muted-foreground text-sm">
-            <IntentMarkLoader size={12} />
-            <span>{option.label}</span>
+          <span class={cn('text-muted-foreground', !rowLabel && 'text-sm')}>{option.label}</span>
+        {:else if machineModelsPending}
+          <div class="min-w-0 flex-1 whitespace-normal" data-testid="model-picker-remote-pending">
+            <span class={cn('block text-muted-foreground', !rowLabel && 'text-sm')}>
+              {option.label}
+            </span>
+            <span class="mt-0.5 block text-xs text-subtle">{option.description}</span>
           </div>
         {:else if providerLoadError}
           <ModelProviderErrorItem
@@ -2694,7 +3217,8 @@
           <div class="flex-1 min-w-0">
             <span
               class={cn(
-                'block truncate text-sm font-normal',
+                'block truncate font-medium',
+                !rowLabel && 'text-sm',
                 option.value === USE_DEFAULT_VALUE && 'text-muted-foreground',
               )}
             >
@@ -2702,7 +3226,10 @@
             </span>
             {#if option.description}
               <div
-                class="text-xs text-subtle truncate mt-0.5"
+                class={cn(
+                  'truncate mt-0.5',
+                  rowLabel ? 'type-caption text-muted-foreground' : 'text-xs text-subtle',
+                )}
                 use:truncatedTitle={option.description}
               >
                 {option.description}
@@ -2715,25 +3242,48 @@
     {/snippet}
 
     {#snippet empty()}
-      <ModelPickerEmptyState
-        {isLoadingModels}
-        blockingLoadError={activeProviderIssue ?? blockingLoadError}
-        retryInFooter={activeProviderIssue !== null || refreshingProviders.has(refreshProviderId)}
-        {hasNoAvailableProvider}
-        hostManaged={$hostMember$}
-        onOpenProviderSettings={openProviderSettings}
-        onRetry={handleRetry}
-      />
+      {#if remoteScoped && remoteLocation && (remoteFreshness === 'missing' || !remoteLocation.cloud)}
+        <div
+          class="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-6 text-center"
+          role="status"
+          data-testid={remoteFreshness === 'missing'
+            ? 'model-picker-remote-missing'
+            : 'model-picker-remote-empty'}
+        >
+          <Fa icon={faCircleInfo} class="size-4! text-muted-foreground" />
+          <div class="text-sm font-medium text-foreground">
+            {remoteMissingCopy.title}
+          </div>
+          <div class="text-xs text-subtle">
+            {remoteMissingCopy.description}
+          </div>
+          {#if !remoteLocation.cloud}
+            <Button
+              variant="secondary"
+              size="sm"
+              class="mt-1"
+              disabled={remoteRefreshing}
+              aria-busy={remoteRefreshing}
+              onclick={refreshRemoteMachine}
+            >
+              {#if remoteRefreshing}<IntentMarkLoader size={12} />{/if}
+              {m.remoteAgent_notice_checkAgain_label()}
+            </Button>
+          {/if}
+        </div>
+      {:else}
+        <ModelPickerEmptyState
+          {isLoadingModels}
+          blockingLoadError={activeProviderIssue ?? blockingLoadError}
+          hideRetry={activeProviderIssue !== null || refreshBusy}
+          {hasNoAvailableProvider}
+          hostManaged={!$canAdministerHost$}
+          onOpenProviderSettings={openProviderSettings}
+          onRetry={handleRetry}
+        />
+      {/if}
     {/snippet}
   </Dropdown>
-
-  <ModelPickerProviderNotice
-    warning={codexFallbackWarning?.message}
-    docsUrl={codexFallbackWarning?.docsUrl}
-    show={(showProviderWarningNotice ?? variant === 'default') && Boolean(codexFallbackWarning)}
-    variant="warning"
-    class={resolvedNoticeClass}
-  />
 {/if}
 
 <ContentDialog
@@ -2749,30 +3299,6 @@
 </ContentDialog>
 
 <style>
-  :global(.model-picker-panel > div:has(> input[role='searchbox'])) {
-    position: absolute;
-    top: 0.25rem;
-    left: 3.5rem;
-    right: 2.5rem;
-    width: auto;
-    padding: 0;
-    z-index: 10;
-    background: transparent;
-    border-radius: var(--radius-medium);
-  }
-  :global(.model-picker-panel > div:has(> input[role='searchbox']) > svg) {
-    display: none;
-  }
-  :global(.model-picker-panel input[role='searchbox']) {
-    height: 2rem;
-    padding: 0 1.75rem 0 0.25rem;
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-    outline: none;
-    border-radius: var(--radius-medium);
-    caret-color: var(--color-foreground);
-  }
   :global(.model-picker-panel.model-picker-pointer) {
     transition: opacity var(--spring-fast) var(--spring-fast-ease);
     @starting-style {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getOwnedPopupContext } from '$lib/components/ui/owned-popup-context';
   /**
    * ContextPickerButton
    *
@@ -97,7 +98,14 @@
     class: className = '',
   }: Props = $props();
 
+  const popupOwner = getOwnedPopupContext();
   let isOpen = $state(false);
+  $effect(() => {
+    if (!bodyRef || !popupOwner || embedded) return;
+    return popupOwner.register(bodyRef, () => {
+      isOpen = false;
+    });
+  });
   let triggerRef = $state<HTMLButtonElement | null>(null);
   let externalAnchor = $state<HTMLElement | null>(null);
   let searchInputRef = $state<{ focus: () => void } | null>(null);
@@ -593,7 +601,7 @@
                   for={`${pickerId}-panel-${panel.id}`}
                   class={cn(
                     OPTION_LIST_ROW_CLASS,
-                    'flex h-auto w-full items-center justify-start gap-2 transition-colors',
+                    'flex h-auto w-full items-center justify-start gap-2 font-medium transition-colors',
                     isCurrentAgent
                       ? 'opacity-50 cursor-not-allowed'
                       : 'hover:bg-muted/40 cursor-pointer',
@@ -627,7 +635,7 @@
                   for={`${pickerId}-selection-${selection.id}`}
                   class={cn(
                     OPTION_LIST_ROW_CLASS,
-                    'flex h-auto w-full items-center justify-start gap-2 hover:bg-hover cursor-pointer transition-colors',
+                    'flex h-auto w-full items-center justify-start gap-2 font-medium hover:bg-hover cursor-pointer transition-colors',
                   )}
                 >
                   <Checkbox
@@ -655,7 +663,7 @@
 {#if embedded}
   {@render pickerBody()}
 {:else if isOpen}
-  <Portal zIndex={60}>
+  <Portal target={popupOwner?.target() ?? 'body'} zIndex={60}>
     {@render pickerBody()}
   </Portal>
 {/if}

@@ -45,7 +45,7 @@ const mockedRequest = vi.mocked(backendRequest);
 describe('LiveWorkspacesClient mutations (fake transport)', () => {
   afterEach(() => vi.clearAllMocks());
 
-  it('create forwards workspace.create with the request + an idempotencyKey and 120s timeout override', async () => {
+  it('create forwards workspace.create with the request + an idempotencyKey and 300s timeout override', async () => {
     mockedRequest.mockResolvedValueOnce({ id: 'ws-1' });
     const client = new LiveWorkspacesClient();
 
@@ -55,9 +55,9 @@ describe('LiveWorkspacesClient mutations (fake transport)', () => {
     } as CreateWorkspaceRequest);
 
     expect(result).toEqual({ success: true });
-    // The 120s override keeps cold Claude Code ACP session opens (daemon's
-    // 70s NPX budget + first-turn overhead) from tripping the flat 30s
-    // transport default.
+    // The 300s override outlasts the daemon's 100s base fetch bound plus the
+    // per-repo lock wait, provisioning and a cold ACP session open, so a slow
+    // but successful create never shows a client timeout (brief M5).
     expect(mockedRequest).toHaveBeenCalledWith(
       'workspace.create',
       expect.objectContaining({
@@ -65,8 +65,102 @@ describe('LiveWorkspacesClient mutations (fake transport)', () => {
         scope: 'apps/web',
         idempotencyKey: expect.any(String),
       }),
-      { timeoutMs: 120_000 },
+      { timeoutMs: 300_000 },
     );
+  });
+
+  it('create forwards skipBaseRefresh on the wire (PROTOCOL §5.1, Continue from last-fetched)', async () => {
+    mockedRequest.mockResolvedValueOnce({ id: 'ws-1' });
+    const client = new LiveWorkspacesClient();
+
+    await client.create({ title: 'Continue', skipBaseRefresh: true } as CreateWorkspaceRequest);
+
+    expect(mockedRequest).toHaveBeenCalledWith(
+      'workspace.create',
+      expect.objectContaining({ skipBaseRefresh: true }),
+      { timeoutMs: 300_000 },
+    );
+  });
+
+  it('create surfaces a base-refresh-failed error with its code, readable message and data (PROTOCOL §9.2)', async () => {
+    const error = Object.assign(
+      new Error("Couldn't update main from origin: Permission denied (publickey)"),
+      {
+        rpcCode: -32603,
+        data: {
+          code: 'base-refresh-failed',
+          category: 'auth-required',
+          detail: 'git@github.com: Permission denied (publickey).',
+          baseRef: 'main',
+          remote: 'origin',
+        },
+      },
+    );
+    mockedRequest.mockRejectedValueOnce(error);
+    const client = new LiveWorkspacesClient();
+
+    const result = await client.create({ title: 'Worktree' } as CreateWorkspaceRequest);
+
+    expect(result).toEqual({
+      success: false,
+      error: "Couldn't update main from origin: Permission denied (publickey)",
+      errorCode: 'base-refresh-failed',
+      baseRefreshFailure: {
+        category: 'auth-required',
+        detail: 'git@github.com: Permission denied (publickey).',
+        baseRef: 'main',
+        remote: 'origin',
+      },
+    });
+  });
+
+  it('create reads an unknown base-refresh category as other (PROTOCOL §9.2)', async () => {
+    const error = Object.assign(new Error("Couldn't update main from origin: boom"), {
+      data: {
+        code: 'base-refresh-failed',
+        category: 'brand-new',
+        detail: 'boom',
+        baseRef: 'main',
+        remote: 'origin',
+      },
+    });
+    mockedRequest.mockRejectedValueOnce(error);
+    const client = new LiveWorkspacesClient();
+
+    const result = await client.create({ title: 'Worktree' } as CreateWorkspaceRequest);
+
+    if (result.success) throw new Error('unreachable');
+    expect(result.baseRefreshFailure?.category).toBe('other');
+  });
+
+  it('create folds a generic -32603 string data cause into the message (brief S1)', async () => {
+    const error = Object.assign(new Error('Internal error'), {
+      rpcCode: -32603,
+      data: 'git worktree add failed: fatal: invalid reference: main',
+    });
+    mockedRequest.mockRejectedValueOnce(error);
+    const client = new LiveWorkspacesClient();
+
+    const result = await client.create({ title: 'Generic' } as CreateWorkspaceRequest);
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Internal error: git worktree add failed: fatal: invalid reference: main',
+    });
+  });
+
+  it('create folds a normalized data.detail cause into the message (brief S1)', async () => {
+    const error = Object.assign(new Error('Internal error'), {
+      rpcCode: -32603,
+      data: { detail: 'git fetch failed: Permission denied (publickey)' },
+    });
+    mockedRequest.mockRejectedValueOnce(error);
+    const client = new LiveWorkspacesClient();
+
+    const result = await client.create({ title: 'Generic' } as CreateWorkspaceRequest);
+
+    if (result.success) throw new Error('unreachable');
+    expect(result.error).toBe('Internal error: git fetch failed: Permission denied (publickey)');
   });
 
   it('create forwards the FE-minted progressId on the wire (PROTOCOL §5.1 clone-progress correlation)', async () => {
@@ -83,7 +177,7 @@ describe('LiveWorkspacesClient mutations (fake transport)', () => {
     expect(mockedRequest).toHaveBeenCalledWith(
       'workspace.create',
       expect.objectContaining({ progressId }),
-      { timeoutMs: 120_000 },
+      { timeoutMs: 300_000 },
     );
     // The wire params (minus the per-call idempotencyKey) must satisfy the
     // shared request schema, which now admits progressId.
@@ -123,7 +217,7 @@ describe('LiveWorkspacesClient mutations (fake transport)', () => {
     expect(mockedRequest).toHaveBeenCalledWith(
       'workspace.create',
       expect.objectContaining({ contextLinks, branch: 'feature/pr-head', baseRef: 'main' }),
-      { timeoutMs: 120_000 },
+      { timeoutMs: 300_000 },
     );
     // The wire params (minus the per-call idempotencyKey) must satisfy the
     // shared request schema, which now admits contextLinks.
@@ -155,6 +249,35 @@ describe('LiveWorkspacesClient mutations (fake transport)', () => {
       title: 'Fresh',
       branch: 'intent/fresh',
     });
+  });
+
+  it('create forwards origin and surfaces the daemon proposalOrigin report (intent-hq/intent#8086)', async () => {
+    mockedRequest.mockResolvedValueOnce({
+      workspace: { id: 'ws-origin', title: 'Follow-up', branch: 'b', status: 'Active' },
+      proposalOrigin: { proposalId: 'card-1', outcome: 'applied' },
+    });
+    const client = new LiveWorkspacesClient();
+    const origin = { kind: 'proposal' as const, agentId: 'agent-1', proposalId: 'card-1' };
+
+    const result = await client.create({ title: 'Follow-up', origin } as CreateWorkspaceRequest);
+
+    const [method, params] = mockedRequest.mock.calls[0];
+    expect(method).toBe('workspace.create');
+    expect(CreateWorkspaceRequestSchema.parse(params).origin).toEqual(origin);
+    expect(result.proposalOrigin).toEqual({ proposalId: 'card-1', outcome: 'applied' });
+  });
+
+  it('ignores a malformed proposalOrigin so the client fallback stays on', async () => {
+    const client = new LiveWorkspacesClient();
+    for (const proposalOrigin of [true, {}, 'x', { proposalId: 'card-1', outcome: 'maybe' }]) {
+      mockedRequest.mockResolvedValueOnce({
+        workspace: { id: 'ws-origin', title: 'Follow-up', branch: 'b', status: 'Active' },
+        proposalOrigin,
+      });
+      const result = await client.create({ title: 'Follow-up' } as CreateWorkspaceRequest);
+      expect(result.success).toBe(true);
+      expect(result).not.toHaveProperty('proposalOrigin');
+    }
   });
 
   it('open sends the exact workspace.get request and unwraps the protocol response', async () => {
@@ -208,7 +331,7 @@ describe('LiveWorkspacesClient mutations (fake transport)', () => {
       expect(mockedRequest).toHaveBeenCalledExactlyOnceWith(
         'workspace.create',
         { idempotencyKey: 'effort-create', repositoryPath: '/repo', initialAgent },
-        { timeoutMs: 120_000 },
+        { timeoutMs: 300_000 },
       );
       expect(result).toMatchObject({
         success: true,
@@ -241,7 +364,7 @@ describe('LiveWorkspacesClient mutations (fake transport)', () => {
       const request = { idempotencyKey: 'general-create', repositoryPath: '/repo', initialAgent };
       const result = await new LiveWorkspacesClient().create(request);
       expect(mockedRequest).toHaveBeenCalledExactlyOnceWith('workspace.create', request, {
-        timeoutMs: 120_000,
+        timeoutMs: 300_000,
       });
       expect(result).toMatchObject({ success: true, initialAgent: agent });
     },
@@ -356,6 +479,41 @@ describe('LiveWorkspacesClient mutations (fake transport)', () => {
     expect(result.error).not.toBe('Internal error');
   });
 
+  it('create surfaces the created workspace and agent of a remote launch-failed error', async () => {
+    // PROTOCOL nodes.md "Placement subset": the workspace and its initial
+    // agent were committed, only the remote start failed.
+    const error = Object.assign(new Error('initial agent launch failed'), {
+      data: {
+        code: 'launch-failed',
+        retryable: false,
+        workspaceId: 'ws-9',
+        launch: { agentId: 'agent-9', state: 'failed' },
+        cause: { code: 'provider-exited', message: 'provider exited' },
+      },
+    });
+    mockedRequest.mockRejectedValueOnce(error);
+    const client = new LiveWorkspacesClient();
+
+    const result = await client.create({ title: 'Remote' } as CreateWorkspaceRequest);
+
+    expect(result).toEqual({
+      success: false,
+      error: 'initial agent launch failed',
+      errorCode: 'launch-failed',
+      launchFailure: { workspaceId: 'ws-9', agentId: 'agent-9', cause: 'provider exited' },
+    });
+  });
+
+  it('create omits launchFailure when a launch-failed error names no workspace', async () => {
+    const error = Object.assign(new Error('launch failed'), { data: { code: 'launch-failed' } });
+    mockedRequest.mockRejectedValueOnce(error);
+    const client = new LiveWorkspacesClient();
+
+    const result = await client.create({ title: 'Remote' } as CreateWorkspaceRequest);
+
+    expect(result).toEqual({ success: false, error: 'launch failed', errorCode: 'launch-failed' });
+  });
+
   it('create omits errorCode when the daemon error carries no string data.code', async () => {
     const error = Object.assign(new Error('boom'), { data: { detail: 'no code here' } });
     mockedRequest.mockRejectedValueOnce(error);
@@ -425,7 +583,7 @@ describe('LiveWorkspacesClient mutations (fake transport)', () => {
     const result = await client.create(request);
 
     expect(mockedRequest).toHaveBeenCalledExactlyOnceWith('workspace.create', request, {
-      timeoutMs: 120_000,
+      timeoutMs: 300_000,
     });
     expect(result).toMatchObject({
       success: true,
@@ -551,6 +709,27 @@ describe('LiveWorkspacesClient mutations (fake transport)', () => {
 describe('LiveWorkspacesClient.get (PROTOCOL §5.1, fake transport)', () => {
   afterEach(() => vi.clearAllMocks());
 
+  it('keeps a served home and drops one outside the contract (nodes.md "Workspace homes")', async () => {
+    const home = {
+      homeId: 'h-1',
+      nodeId: 'd-mac-studio',
+      name: 'Mac Studio',
+      state: 'detached',
+      since: '2026-11-12T09:42:00Z',
+      lastBackupAt: '2026-11-12T09:41:00Z',
+      backupWarning: true,
+    };
+    const base = { id: 'ws-home', title: 'Home', branch: 'main', status: 'Active' };
+    mockedRequest.mockResolvedValueOnce({ workspace: { ...base, home } });
+    const client = new LiveWorkspacesClient();
+    expect((await client.get('ws-home'))?.home).toEqual(home);
+
+    mockedRequest.mockResolvedValueOnce({ workspace: { ...base, home: { name: 'x' } } });
+    const served = await new LiveWorkspacesClient().get('ws-home');
+    expect(served).toMatchObject({ id: 'ws-home' });
+    expect(served && 'home' in served).toBe(false);
+  });
+
   it('shares one in-flight workspace.get between open() and the on-demand detail helper', async () => {
     const workspace = {
       id: '88888888-8888-4888-8888-888888888888',
@@ -672,6 +851,68 @@ describe('LiveWorkspacesClient.list (PROTOCOL §5.1, fake transport)', () => {
       title: 'Rollup ws',
       displayStatus: 'in_progress',
     });
+  });
+
+  it('never opts in to retired rows unless includeRetired is passed', async () => {
+    mockedRequest
+      .mockResolvedValueOnce({ workspaces: [] })
+      .mockResolvedValueOnce({ workspaces: [] });
+    const client = new LiveWorkspacesClient();
+
+    await client.list({ includeArchived: true });
+    expect(mockedRequest).toHaveBeenLastCalledWith('workspace.list', { includeArchived: true });
+
+    await client.list({ includeArchived: true, includeRetired: true });
+    expect(mockedRequest).toHaveBeenLastCalledWith('workspace.list', {
+      includeArchived: true,
+      includeRetired: true,
+    });
+  });
+
+  it('never shares an in-flight retired read between callers', async () => {
+    mockedRequest
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockReturnValueOnce(new Promise(() => {}));
+    const client = new LiveWorkspacesClient();
+
+    void client.list({ includeArchived: true, includeRetired: true });
+    void client.list({ includeArchived: true, includeRetired: true });
+
+    expect(mockedRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps separate single-flight entries per archive/retire scope', async () => {
+    mockedRequest
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockReturnValueOnce(new Promise(() => {}));
+    const client = new LiveWorkspacesClient();
+
+    void client.list({ includeArchived: true });
+    void client.list({ includeArchived: true, includeRetired: true });
+
+    expect(mockedRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('normalizes the Retired status and keeps retiredAt', async () => {
+    mockedRequest.mockResolvedValueOnce({
+      workspaces: [
+        {
+          id: '44444444-4444-4444-8444-444444444444',
+          title: 'Retired ws',
+          branch: 'intent/retired',
+          status: 'Retired',
+          archived: true,
+          retiredAt: '2026-10-20T00:00:00.000Z',
+          createdAt: '2026-07-01T00:00:00.000Z',
+          updatedAt: '2026-07-01T00:00:00.000Z',
+        },
+      ],
+    });
+    const client = new LiveWorkspacesClient();
+
+    const [row] = await client.list({ includeArchived: true, includeRetired: true });
+
+    expect(row).toMatchObject({ status: 'Retired', retiredAt: '2026-10-20T00:00:00.000Z' });
   });
 
   it("passes the 'idle' wire value through normalization (intentd#793)", async () => {
@@ -927,6 +1168,48 @@ describe('LiveWorkspacesClient update/archive/unarchive (PROTOCOL §5.1, fake tr
 
     expect(await client.unarchive('ws-1')).toEqual({ success: true });
     expect(mockedRequest).toHaveBeenCalledWith('workspace.unarchive', { workspaceId: 'ws-1' });
+  });
+
+  it('retire forwards workspace.retire and surfaces the retired workspace', async () => {
+    mockedRequest.mockResolvedValueOnce({
+      workspace: {
+        id: '55555555-5555-4555-8555-555555555555',
+        title: 'Old work',
+        branch: 'intent/old',
+        status: 'Retired',
+        archived: true,
+        archivedAt: '2026-10-01T00:00:00.000Z',
+        retiredAt: '2026-10-20T00:00:00.000Z',
+      },
+    });
+    const client = new LiveWorkspacesClient();
+
+    const result = await client.retire('55555555-5555-4555-8555-555555555555');
+
+    expect(mockedRequest).toHaveBeenCalledWith('workspace.retire', {
+      workspaceId: '55555555-5555-4555-8555-555555555555',
+    });
+    expect(result.success).toBe(true);
+    expect(result.workspace).toMatchObject({
+      id: '55555555-5555-4555-8555-555555555555',
+      status: 'Retired',
+      retiredAt: '2026-10-20T00:00:00.000Z',
+    });
+  });
+
+  it('retire folds the daemon error code (retire-unsupported) into the result', async () => {
+    mockedRequest.mockRejectedValueOnce(
+      Object.assign(new Error('workspace cannot be retired'), {
+        data: { code: 'retire-unsupported', checkoutMode: 'cow' },
+      }),
+    );
+    const client = new LiveWorkspacesClient();
+
+    expect(await client.retire('ws-1')).toEqual({
+      success: false,
+      error: 'workspace cannot be retired',
+      errorCode: 'retire-unsupported',
+    });
   });
 });
 
@@ -1249,6 +1532,56 @@ describe('LiveWorkspacesClient browser client pin (REV-2 PROTOCOL §5.17, fake t
     const client = new LiveWorkspacesClient();
 
     expect(await client.getBrowserClient('ws-abc')).toEqual({ source: 'default', resolved: null });
+  });
+
+  it.each([
+    ['an agent', { agentId: 'agent-1' }],
+    ['a machine', { kind: 'machine', nodeId: 'd-garage' }],
+    ['a cloud entry', { kind: 'cloud', cloudMachineId: 'e2b-team' }],
+  ] as const)(
+    'setHome sends the documented `to` for %s and returns the moving home',
+    async (_, to) => {
+      const home = {
+        homeId: 'h-2',
+        name: 'Garage node',
+        state: 'moving',
+        since: '2026-11-12T10:00:00Z',
+        lastBackupAt: '2026-11-12T09:41:00Z',
+      };
+      mockedRequest.mockResolvedValueOnce({ home });
+      const client = new LiveWorkspacesClient();
+
+      expect(await client.setHome('ws-abc', to)).toEqual(home);
+      expect(mockedRequest).toHaveBeenCalledWith('workspace.setHome', {
+        workspaceId: 'ws-abc',
+        to,
+      });
+    },
+  );
+
+  it('setHome propagates a documented refusal with its data.code', async () => {
+    mockedRequest.mockRejectedValueOnce(
+      new BackendError({
+        code: 'INVALID_PARAMS',
+        message: 'a move is already running',
+        rpcCode: -32602,
+        data: { code: 'home-moving' },
+      }),
+    );
+    const client = new LiveWorkspacesClient();
+
+    await expect(
+      client.setHome('ws-abc', { kind: 'machine', nodeId: 'd-garage' }),
+    ).rejects.toMatchObject({ rpcCode: -32602, data: { code: 'home-moving' } });
+  });
+
+  it('setHome rejects a result without a documented home', async () => {
+    mockedRequest.mockResolvedValueOnce({ home: { state: 'moving' } });
+    const client = new LiveWorkspacesClient();
+
+    await expect(client.setHome('ws-abc', { agentId: 'agent-1' })).rejects.toThrow(
+      'Invalid workspace.setHome response shape',
+    );
   });
 
   it('setBrowserClient sends the pinned clientId and returns the new pin state', async () => {

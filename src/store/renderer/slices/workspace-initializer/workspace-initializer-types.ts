@@ -6,6 +6,7 @@ import type { CreateWorkspaceRequest, Workspace } from '$shared/types';
 import type { KnownRepo } from '$shared/types/known-repo';
 import type { CheckoutSelection } from '$shared/types/repository-checkout';
 import type { SetupScriptNameSource } from '$features/setup-scripts/repo-config';
+import type { BaseRefreshFailure } from '$shared/types/base-refresh-failure';
 
 type WorkspaceInitializerRepoType = 'local' | 'github' | 'remote';
 
@@ -34,6 +35,11 @@ export interface WorkspaceInitializerRepoSelection {
   isValidPath?: boolean;
   scope?: string;
   remoteSetup?: WorkspaceInitializerRemoteSetup;
+  /**
+   * A plain (non-git) folder remembered from the last create (Labs). The next
+   * form re-checks the folder before restoring it as an existing plain folder.
+   */
+  plainFolder?: true;
 }
 
 export interface WorkspaceInitializerRecentRepo {
@@ -44,6 +50,13 @@ export interface WorkspaceInitializerRecentRepo {
   owner?: string;
   /** Display identity only; null explicitly marks unqualified legacy metadata. */
   repositoryIdentity?: RepositoryTarget | null;
+  /**
+   * The folder of a plain-folder workspace row (Labs). A hint only: picking
+   * the entry still probes the folder; the hint applies when the probe cannot run.
+   */
+  plainFolder?: true;
+  /** ISO time the repo was last used (registry or newest workspace), when known. */
+  lastUsedAt?: string;
 }
 
 export interface WorkspaceInitializerRecentRepoRefresh {
@@ -86,6 +99,11 @@ export interface WorkspaceInitializerAgentSettings {
   isTeamMode?: boolean;
   /** Provider the persisted `selectedModel` belongs to. */
   selectedProvider?: string;
+  /**
+   * New Workspace → Start On: the machine the first agent starts on; absent or
+   * blank for the current backend. Sent as `initialAgent.placement`.
+   */
+  startOnMachineId?: string;
 }
 
 export interface CompactWorkspaceInitializerFormState extends WorkspaceInitializerAgentSettings {
@@ -246,7 +264,16 @@ export interface WorkspaceInitializationRequest {
   entrypoint: 'compact' | 'onboarding';
   admission: string;
   createRequest?: CreateWorkspaceRequest;
-  resume?: { workspaceId: string; agentId?: string; workspacePath?: string };
+  resume?: {
+    workspaceId: string;
+    agentId?: string;
+    workspacePath?: string;
+    /**
+     * The workspace was created but never installed (its follow-up read failed
+     * after a remote `launch-failed`): read and install it before continuing.
+     */
+    install?: boolean;
+  };
   pull?: { repositoryPath: string; branch: string };
   agentTitle: string;
   coordinator: boolean;
@@ -263,6 +290,19 @@ export interface WorkspaceInitializationRequest {
   setupScriptRecord?: WorkspaceInitializationSetupScriptRecord;
   /** Form completion applied once the workspace is created, before the success outcome. */
   completion?: WorkspaceInitializationCompletion;
+  /** Set on a Continue create (`skipBaseRefresh`): warn on this computer once it succeeds. */
+  staleBase?: WorkspaceInitializationStaleBase;
+  /**
+   * Import this existing session as the first agent (`agent.importSession`)
+   * once the workspace exists, instead of creating an initial agent.
+   */
+  importSession?: WorkspaceInitializationImportSession;
+}
+
+interface WorkspaceInitializationImportSession {
+  provider: string;
+  sessionId: string;
+  name?: string;
 }
 
 export interface WorkspaceInitializationSetupScriptRecord {
@@ -328,8 +368,26 @@ interface WorkspaceInitializationSubmissionBase {
   branchBehind: number;
   pullEnabled: boolean;
   skipIsolation: boolean;
+  /**
+   * Plain-folder create (Labs, PROTOCOL §5.1): `'existing'` works in an
+   * existing non-git folder, `'new'` has the daemon create the folder. Absent
+   * or null keeps today's git create.
+   */
+  plainFolder?: 'existing' | 'new' | null;
   selectedPrNumber: number | null;
   draft: NonNullable<WorkspaceInitializationCompletion['draft']>;
+  /**
+   * Continue from last-fetched after a `base-refresh-failed` create (PROTOCOL
+   * §9.2): the same create is re-sent with `skipBaseRefresh: true`, and a
+   * may-be-out-of-date toast names this base and remote once it succeeds.
+   */
+  continueFromLastFetched?: WorkspaceInitializationStaleBase;
+}
+
+/** The base a Continue create started from without refreshing it. */
+export interface WorkspaceInitializationStaleBase {
+  baseRef: string;
+  remote: string;
 }
 
 export interface CompactWorkspaceInitializationSubmission extends WorkspaceInitializationSubmissionBase {
@@ -359,6 +417,12 @@ export interface CompactWorkspaceInitializationSubmission extends WorkspaceIniti
   setupScriptProbeKey: string | null;
   setupScriptRepoKey: string | null;
   formPersistence: boolean;
+  /** New Workspace → Import a session: the picked session, else absent. */
+  importSession?: {
+    provider: string;
+    sessionId: string;
+    title: string;
+  } | null;
 }
 
 export interface OnboardingWorkspaceInitializationSubmission extends WorkspaceInitializationSubmissionBase {
@@ -372,6 +436,12 @@ export interface OnboardingWorkspaceInitializationSubmission extends WorkspaceIn
   };
   treatAsNewRepo: boolean;
   effectiveBranch: string;
+  /** Onboarding → Sessions: the picked session becomes the first agent. */
+  importSession?: {
+    provider: string;
+    sessionId: string;
+    title: string;
+  };
   selectedModel?: string;
   selectedProvider?: string;
   modelWasOverridden: boolean;
@@ -411,6 +481,8 @@ export interface WorkspaceInitializationOutcome extends WorkspaceInitializationC
   pullCompleted?: boolean;
   error?: string;
   errorCode?: string;
+  /** Set with `errorCode: "base-refresh-failed"` (PROTOCOL §9.2). */
+  baseRefreshFailure?: BaseRefreshFailure;
   stagedItems?: WorkspaceInitializationStagedItem[];
   retryImageBlocks?: WorkspaceInitializationImageBlock[];
   /** Set on a failure whose request was retained for resume. */

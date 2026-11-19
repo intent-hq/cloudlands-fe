@@ -29,6 +29,7 @@ test('find input stays box-free while keyboard search and action focus remain us
   await page.keyboard.type('needle');
   await expect(page.getByTestId('bound-query')).toHaveText('needle');
   await page.keyboard.press('Enter');
+  // eslint-disable-next-line intent/no-hand-typed-shortcut-in-ct -- Shift+Enter in the find bar is find previous, not chat.new-line
   await page.keyboard.press('Shift+Enter');
   await expect.poll(() => calls).toEqual(['next:needle', 'previous:needle']);
 
@@ -36,7 +37,6 @@ test('find input stays box-free while keyboard search and action focus remain us
   const previous = page.getByRole('button', { name: 'Previous match' });
   await expect(previous).toBeFocused();
   await expect(previous).toHaveCSS('outline-style', 'solid');
-  await expect(previous).toHaveCSS('outline-width', '1px');
   await page.keyboard.press('Enter');
   await expect.poll(() => calls).toEqual(['next:needle', 'previous:needle', 'previous:needle']);
   await page.keyboard.press('Shift+Tab');

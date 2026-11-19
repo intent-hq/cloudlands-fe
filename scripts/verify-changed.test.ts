@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   acquireVerificationLock,
   checkEnvironment,
+  classifyPackageJsonChange,
   collectChangedFiles,
   createVerificationPlan,
   expandInputPaths,
@@ -33,7 +34,8 @@ import {
   verificationLockKey,
   vitestExcludePatterns,
 } from './verify-changed.mjs';
-import { HELD_LOCK_ENV, lockOwner } from './verification-lock.mjs';
+import { SKIP_WORKFLOW_LINT_ENV } from './check-workflows.mjs';
+import { HELD_LOCK_ENV, lockOwner, worktreeCtPort } from './verification-lock.mjs';
 import { createCtGateFixture } from './test-fixtures/ct-gate.mjs';
 import { loadTransferSelectionFixtures } from './transfer-selection-fixtures.mjs';
 
@@ -173,10 +175,17 @@ describe('verify-changed arguments and paths', () => {
       base: null,
       dryRun: true,
       help: false,
+      keepGoing: false,
       paths: ['src/a.ts'],
       resume: false,
+      skipCtFull: false,
+      static: false,
     });
     expect(() => parseArgs(['--wat'])).toThrow('unknown option');
+    expect(parseArgs(['--skip-ct-full', 'src/app.css'])).toMatchObject({
+      skipCtFull: true,
+      paths: ['src/app.css'],
+    });
   });
 
   it('parses --resume, allows a resolved-plan preview and rejects it with --dry-run', () => {
@@ -189,6 +198,15 @@ describe('verify-changed arguments and paths', () => {
       resume: true,
     });
     expect(() => parseArgs(['--dry-run', '--resume'])).toThrow(/--resolved-plan --resume/);
+  });
+
+  it('parses --keep-going, off by default and combinable with --resume', () => {
+    expect(parseArgs([])).toMatchObject({ keepGoing: false });
+    expect(parseArgs(['--keep-going', '--resume', 'src/a.ts'])).toMatchObject({
+      keepGoing: true,
+      resume: true,
+      paths: ['src/a.ts'],
+    });
   });
 
   it('parses --base in both spellings and requires a value', () => {
@@ -299,8 +317,8 @@ describe('verification planning', () => {
         'eslint',
         'architecture',
         'knip',
-        'vitest-direct',
         'tsc-renderer',
+        'vitest-direct',
       ]);
     });
 
@@ -328,13 +346,13 @@ describe('verification planning', () => {
         'eslint',
         'architecture',
         'knip',
+        'svelte-check',
+        'tsc-renderer',
         'vitest-direct',
         'vitest-related',
         'vitest-declared',
         'vitest-ui-invariants',
         'ct-related',
-        'svelte-check',
-        'tsc-renderer',
       ]);
       expect(plan.checks.find((check) => check.id === 'vitest-direct')?.args).toEqual([
         'exec',
@@ -358,13 +376,13 @@ describe('verification planning', () => {
       expect(plan.fallbackReasons).toEqual(['native/tool.bin']);
       expect(plan.checks.map((check) => check.id)).toEqual([
         'architecture',
-        'vitest-full',
         'svelte-check',
         'tsc-renderer',
         'generate-build-config',
         'tsc-main',
         'generate-ipc-channels',
         'tsc-preload',
+        'vitest-full',
       ]);
     });
 
@@ -588,9 +606,9 @@ describe('verification planning', () => {
       'eslint',
       'architecture',
       'knip',
+      'tsc-renderer',
       'vitest-related',
       'vitest-ui-invariants',
-      'tsc-renderer',
     ]);
   });
 
@@ -639,7 +657,7 @@ describe('verification planning', () => {
       'src/hooks.client.ts',
       'src/routes/(app)/+layout.svelte',
       'src/features/settings/labels.ts',
-      'src/features/agent/main/stream-manager.ts',
+      'src/features/agent/main/agent-missing.ipc.ts',
       'src/shared/errors/messages.ts',
       'src/store/renderer/seeders/provider-status-bridge-seeder.ts',
       'src/lib/components/chat/streaming-status.preview-fixtures.svelte',
@@ -1320,12 +1338,96 @@ describe('verification planning', () => {
     expect(otherScript.checks.map((check) => check.id)).not.toContain('architecture');
   });
 
-  it('runs the architecture gates (actionlint) when a workflow or its lint config changes', () => {
+  it('runs the architecture gates when an Electron helper or its tsconfig changes', () => {
+    const changed = [
+      'test/electron-browser-capture.fixture.ts',
+      'test/fixtures/dock-placement-native/harness.ts',
+      'tsconfig.electron-tests.json',
+    ];
+    const root = fixtureRoot({
+      ...Object.fromEntries(changed.map((file) => [file, ''])),
+      'test/catalog-shell.spec.ts': '',
+    });
+    for (const file of changed) {
+      const plan = createVerificationPlan([file], { root, ctTests: [] });
+      expect(
+        plan.checks.map((check) => check.id),
+        file,
+      ).toContain('architecture');
+    }
+    const spec = createVerificationPlan(['test/catalog-shell.spec.ts'], { root, ctTests: [] });
+    expect(spec.checks.map((check) => check.id)).not.toContain('architecture');
+  });
+
+  it('runs the architecture gates when a unit-test tsconfig or type baseline changes', () => {
+    const changed = [
+      'tsconfig.main-tests.json',
+      'tsconfig.main.json',
+      'tsconfig.renderer-tests.json',
+      'scripts/check-test-types.mjs',
+      'scripts/test-type-baselines/main/src/main/__tests__/a.test.ts.json',
+    ];
+    const root = fixtureRoot(Object.fromEntries(changed.map((file) => [file, '{}'])));
+    for (const file of changed) {
+      const plan = createVerificationPlan([file], { root, ctTests: [] });
+      expect(
+        plan.checks.map((check) => check.id),
+        file,
+      ).toContain('architecture');
+    }
+  });
+
+  it('runs the architecture gates when a root spec with virtual-module stubs changes', () => {
+    const root = fixtureRoot({
+      'test/tab-strip.spec.ts': [
+        "const stubs: Record<string, string> = { '$lib/a': 'export const a = 1;' };",
+        'export const plugin = { load: (id: string) => stubs[id] };',
+      ].join('\n'),
+      'test/catalog-shell.spec.ts': "const labels = { '$lib/a': 'plain text' };",
+    });
+    const plan = (file: string) =>
+      createVerificationPlan([file], { root, ctTests: [] }).checks.map((check) => check.id);
+    expect(plan('test/tab-strip.spec.ts')).toContain('architecture');
+    expect(plan('test/catalog-shell.spec.ts')).not.toContain('architecture');
+  });
+
+  // actionlint can hang on a loaded host (rhysd/actionlint#702) and failed the
+  // architecture lane of a change with no workflow edits (cloudlands-fe#4332).
+  const dryRun = (files: string[], root: string) => {
+    const lines: string[] = [];
+    printPlan(createVerificationPlan(files, { root, ctTests: [] }), true, (line: string) =>
+      lines.push(line),
+    );
+    return lines.join('\n');
+  };
+
+  it('runs actionlint in its own lane only when a workflow lint input changes', () => {
     const changed = [
       '.github/workflows/promote-beta.yml',
       '.github/workflows/example.yaml',
       '.github/actionlint.yaml',
       '.github/actionlint.yml',
+      '.github/actions/checkout-pinned/action.yml',
+      'scripts/check-workflows.mjs',
+    ];
+    const root = fixtureRoot(Object.fromEntries(changed.map((file) => [file, ''])));
+    for (const file of changed) {
+      const plan = createVerificationPlan([file], { root, ctTests: [] });
+      const workflows = plan.checks.find((check) => check.id === 'workflows');
+      expect(workflows?.args, file).toEqual(['run', 'lint:workflows']);
+      expect(workflows?.env, file).toEqual({ [SKIP_WORKFLOW_LINT_ENV]: '0' });
+      expect(dryRun([file], root), file).toContain('pnpm run lint:workflows');
+    }
+  });
+
+  it('skips actionlint for changes that touch no workflow lint input', () => {
+    const changed = [
+      'src/main/index.ts',
+      'AGENTS.md',
+      'scripts/check-saga-watcher-ownership.mjs',
+      'package.json',
+      'unknown.toml',
+      '.github/dependabot.yml',
     ];
     const root = fixtureRoot(Object.fromEntries(changed.map((file) => [file, ''])));
     for (const file of changed) {
@@ -1333,7 +1435,13 @@ describe('verification planning', () => {
       expect(
         plan.checks.map((check) => check.id),
         file,
-      ).toContain('architecture');
+      ).not.toContain('workflows');
+      const architecture = plan.checks.find((check) => check.id === 'architecture');
+      if (architecture) {
+        expect(architecture.args, file).toEqual(['run', 'lint:architecture']);
+        expect(architecture.env, file).toEqual({ [SKIP_WORKFLOW_LINT_ENV]: '1' });
+      }
+      expect(dryRun([file], root), file).not.toContain('lint:workflows');
     }
   });
 
@@ -1367,7 +1475,7 @@ describe('verification planning', () => {
     ]);
   });
 
-  it('runs the type-check:validate wrapper only when scripts/type-check.ts changes', () => {
+  it('runs the type-check wrapper only when scripts/type-check.ts changes', () => {
     const root = fixtureRoot({
       'scripts/type-check.ts': '',
       'src/store/renderer/slices/unread-tracking/sagas/unread-tracking-saga.ts': '',
@@ -1375,10 +1483,10 @@ describe('verification planning', () => {
     const wrapper = createVerificationPlan(['scripts/type-check.ts'], { root, ctTests: [] });
     const ids = wrapper.checks.map((check) => check.id);
     expect(ids).toContain('architecture');
-    expect(ids).toContain('type-check-validate');
-    expect(ids.indexOf('type-check-validate')).toBe(ids.indexOf('architecture') + 1);
-    const validate = wrapper.checks.find((check) => check.id === 'type-check-validate');
-    expect(validate?.args).toEqual(['run', 'type-check:validate']);
+    expect(ids).toContain('type-check-wrapper');
+    expect(ids.indexOf('type-check-wrapper')).toBe(ids.indexOf('architecture') + 1);
+    const validate = wrapper.checks.find((check) => check.id === 'type-check-wrapper');
+    expect(validate?.args).toEqual(['run', 'type-check']);
     expect(validate?.lockKind).toBeNull();
 
     const saga = createVerificationPlan(
@@ -1386,7 +1494,7 @@ describe('verification planning', () => {
       { root, ctTests: [] },
     );
     expect(saga.checks.map((check) => check.id)).toContain('architecture');
-    expect(saga.checks.map((check) => check.id)).not.toContain('type-check-validate');
+    expect(saga.checks.map((check) => check.id)).not.toContain('type-check-wrapper');
   });
 
   it('runs the architecture gates when an AGENTS.md instruction file changes', () => {
@@ -1491,10 +1599,14 @@ describe('verification planning', () => {
       'src/lib/component-catalog/catalog.ts': '',
       'src/foo.test.ts': '',
       'src/lib/example.ts': '',
+      'playwright/ct-port.ts': '',
+      'playwright/ct-port.test.ts': '',
+      'playwright/root-harness-import-guard.test.ts': '',
     });
     const ids = (files: string[]) =>
       createVerificationPlan(files, { root, ctTests: [] }).checks.map((check) => check.id);
     for (const file of [
+      'playwright/ct-port.ts',
       'src/lib/styles/tokens.css',
       'src/lib/styles/removed.css',
       'src/app.css',
@@ -1515,10 +1627,14 @@ describe('verification planning', () => {
       'src/lib/component-catalog/catalog.ts',
       'src/lib/component-catalog/geometry-probe.ts',
       'scripts/verify-changed.mjs',
+      // cloudlands-fe#4060: Vitest suites under playwright/ are not harness inputs.
+      'playwright/ct-port.test.ts',
+      'playwright/root-harness-import-guard.test.ts',
     ]) {
       expect(ids([file]), file).not.toContain('ct-full');
       expect(ids([file]), file).not.toContain('ct-related');
     }
+    expect(ids(['playwright/ct-port.test.ts'])).toContain('vitest-direct');
   });
 
   it('keeps CT specs and their imported previews on the related lane, not the full suite', () => {
@@ -1534,6 +1650,84 @@ describe('verification planning', () => {
       expect(ids([file]), file).toContain('ct-related');
       expect(ids([file]), file).not.toContain('ct-full');
     }
+  });
+
+  // The hide-single-machine-rail workspace (cloudlands-fe#4777) changed one rule
+  // in src/app.css and waited about an hour on the full component suite before
+  // stopping it by hand.
+  describe('full component suite notice and --skip-ct-full', () => {
+    const spec = 'src/lib/components/ui/button/button.keyboard.ct.spec.ts';
+    const helperSpec = 'src/lib/components/ui/input/inline-edit.ct.spec.ts';
+    const files = {
+      'src/app.css': '.rail { display: none; }',
+      'src/test/ct-test.ts': '',
+      'playwright/inline-edit-assertions.ts': '',
+      [spec]: "import { test } from '../../../../test/ct-test';",
+      [helperSpec]:
+        "import { test } from '../../../../test/ct-test';\nimport { x } from '../../../../../playwright/inline-edit-assertions';",
+    };
+    const plan = (changed: string[], skipCtFull = false) =>
+      createVerificationPlan(changed, {
+        root: fixtureRoot(files),
+        ctTests: [spec, helperSpec],
+        skipCtFull,
+      });
+    const printed = (changed: string[], skipCtFull = false) => {
+      const lines: string[] = [];
+      printPlan(plan(changed, skipCtFull), true, (line: string) => lines.push(line));
+      return lines;
+    };
+
+    it('names the files that select the full suite and its run time before the checks', () => {
+      const lines = printed(['src/app.css', 'src/test/ct-test.ts']);
+      const notice = lines.findIndex((line) => line.includes('full component suite'));
+      expect(lines[notice]).toContain('src/app.css, src/test/ct-test.ts');
+      expect(lines[notice]).toContain('about 2h15m');
+      expect(lines[notice]).toContain('--skip-ct-full');
+      expect(notice).toBeLessThan(lines.findIndex((line) => / check\(s\)$/.test(line)));
+    });
+
+    it('prints no notice when the full suite is not selected', () => {
+      expect(printed([spec]).join('\n')).not.toContain('full component suite');
+    });
+
+    it('drops only the full suite, keeps the rest of the plan and records why', () => {
+      const full = plan(['src/app.css', 'src/lib/example.ts']);
+      const skipped = plan(['src/app.css', 'src/lib/example.ts'], true);
+      const ids = (value: typeof full) => value.checks.map((check) => check.id);
+      expect(ids(full)).toContain('ct-full');
+      expect(ids(skipped)).toEqual(ids(full).filter((id) => id !== 'ct-full'));
+      expect(skipped.skipped).toEqual([
+        expect.objectContaining({
+          id: 'ct-full',
+          reasons: ['src/app.css'],
+          command: 'pnpm run test:ct:full',
+        }),
+      ]);
+      expect(full.skipped).toEqual([]);
+    });
+
+    it('still runs changed specs, but not every spec through a skipped harness file', () => {
+      const relatedArgs = (changed: string[]) =>
+        plan(changed, true).checks.find((check) => check.id === 'ct-related')?.args ?? [];
+      expect(relatedArgs(['src/app.css', spec])).toContain(spec);
+      expect(relatedArgs(['src/test/ct-test.ts'])).toEqual([]);
+      // A contract helper that only some specs import still selects them.
+      const helper = relatedArgs(['playwright/inline-edit-assertions.ts']);
+      expect(helper).toContain(helperSpec);
+      expect(helper).not.toContain(spec);
+    });
+
+    it('rejects --skip-ct-full with --static, which selects no component tests', () => {
+      expect(() => parseArgs(['--static', '--skip-ct-full'])).toThrow(/drop --skip-ct-full/);
+    });
+
+    it('prints the command that runs the skipped suite separately', () => {
+      const text = printed(['src/app.css'], true).join('\n');
+      expect(text).toContain('--skip-ct-full');
+      expect(text).toContain('pnpm run test:ct:full');
+      expect(text).not.toContain('pnpm run test:ct -- --retries=2');
+    });
   });
 
   describe('suites declaring verify:changed triggers', () => {
@@ -1710,9 +1904,9 @@ describe('verification planning', () => {
 
     const lines: string[] = [];
     printPlan(plan, true, (line: string) => lines.push(line));
-    const commandLines = lines.filter((line) => /: pnpm (?:exec|run) /.test(line));
+    const commandLines = lines.filter((line) => /: (?:[A-Z_]+=\S+ )*pnpm (?:exec|run) /.test(line));
     expect(commandLines).toHaveLength(plan.checks.length);
-    for (const line of commandLines) expect(line).toMatch(/: pnpm (?:exec|run) /);
+    for (const line of commandLines) expect(line).toMatch(/: (?:[A-Z_]+=\S+ )*pnpm (?:exec|run) /);
   });
 
   it('selects a component test that directly imports a changed Svelte component', () => {
@@ -1726,6 +1920,15 @@ describe('verification planning', () => {
     expect(plan.checks.map((check) => check.id)).toContain('ct-related');
     expect(plan.checks.map((check) => check.id)).toContain('svelte-check');
   });
+
+  it.each(['tsconfig.json', 'scripts/run-svelte-check.mjs'])(
+    'runs svelte-check when its own input %s changes',
+    (file) => {
+      const root = fixtureRoot({ [file]: '{}' });
+      const plan = createVerificationPlan([file], { root });
+      expect(plan.checks.map((check) => check.id)).toContain('svelte-check');
+    },
+  );
 
   it.each(['edit', 'delete', 'rename'])(
     'keeps a fixture %s on the focused component lane',
@@ -1835,6 +2038,44 @@ describe('verification planning', () => {
     expect(rendererPlan.checks.map((check) => check.id)).not.toContain('generate-build-config');
   });
 
+  // A load-sensitive Vitest timeout must not hide a real type error behind it: the
+  // run stops at the first failure, and a Mobile-tab type error surfaced only after
+  // three ~17-minute runs when the type checks ran last (cloudlands-fe#4115).
+  it.each([
+    ['a selective plan', ['src/lib/Widget.svelte', 'src/shared/protocol.ts'], ['ct-related']],
+    [
+      'a plan with integration, full CT and full Playwright lanes',
+      [
+        'src/lib/Widget.svelte',
+        'src/shared/protocol.ts',
+        'src/app.css',
+        'playwright.config.ts',
+        'tests/integration/example.test.ts',
+      ],
+      ['vitest-integration', 'ct-full', 'playwright-full'],
+    ],
+    ['the safe fallback', ['native/tool.bin'], ['vitest-full']],
+  ])('runs every static type check before any test lane in %s', (_name, files, lanes) => {
+    const root = fixtureRoot({
+      'src/lib/Widget.svelte': '<button />',
+      'src/lib/Widget.ct.spec.ts': "import Widget from './Widget.svelte';",
+      'src/shared/protocol.ts': '',
+      'src/app.css': '',
+      'playwright.config.ts': '',
+      'tests/integration/example.test.ts': '',
+      'native/tool.bin': 'data',
+    });
+    const ids = createVerificationPlan(files, {
+      root,
+      ctTests: ['src/lib/Widget.ct.spec.ts'],
+    }).checks.map((check) => check.id);
+    const staticChecks = ['svelte-check', 'tsc-renderer', 'tsc-main', 'tsc-preload'];
+    const isTestLane = (id: string) => /^(?:vitest|ct|playwright)-/.test(id);
+    expect(ids).toEqual(expect.arrayContaining([...staticChecks, ...lanes]));
+    const lastStatic = Math.max(...staticChecks.map((id) => ids.indexOf(id)));
+    expect(lastStatic).toBeLessThan(ids.findIndex(isTestLane));
+  });
+
   it('checks all process boundaries for shared source', () => {
     const root = fixtureRoot({ 'src/shared/protocol.ts': '' });
     const plan = createVerificationPlan(['src/shared/protocol.ts'], { root, ctTests: [] });
@@ -1848,13 +2089,13 @@ describe('verification planning', () => {
     expect(plan.fallbackReasons).toEqual(['native/tool.bin']);
     expect(plan.checks.map((check) => check.id)).toEqual([
       'architecture',
-      'vitest-full',
       'svelte-check',
       'tsc-renderer',
       'generate-build-config',
       'tsc-main',
       'generate-ipc-channels',
       'tsc-preload',
+      'vitest-full',
     ]);
     expect(plan.checks.find((check) => check.id === 'vitest-full')?.lockKind).toBe('vitest-full');
     expect(plan.checks.find((check) => check.id === 'vitest-full')?.args).toEqual([
@@ -2206,6 +2447,32 @@ describe('verification planning', () => {
     expect(related?.args).toContain('playwright/ct-spec-pattern.mjs');
   });
 
+  it.each([
+    ['a shared test helper', 'tests/helpers/contrast.ts'],
+    ['a nested test helper', 'tests/member-controls/harness.ts'],
+    ['a lint rule', 'eslint-rules/no-example.js'],
+    ['a lint rule library', 'eslint-rules/lib/scope.js'],
+  ])('feeds %s to vitest related so the suites importing it run', (_name, file) => {
+    const root = fixtureRoot({ [file]: 'export const value = 1;' });
+    const plan = createVerificationPlan([file], { root, ctTests: [], declaredSuites: [] });
+    const related = plan.checks.find((check) => check.id === 'vitest-related');
+    expect(related?.args.slice(-1)).toEqual([file]);
+    expect(plan.checks.map((check) => check.id)).not.toContain('vitest-full');
+    expect(plan.fallbackReasons).toEqual([]);
+  });
+
+  it('keeps tests, integration helpers and data files out of the related lane', () => {
+    const files = [
+      'tests/unit/example.test.ts',
+      'eslint-rules/no-example.test.js',
+      'tests/integration/helpers/server.ts',
+      'eslint-rules/baselines/no-example.json',
+    ];
+    const root = fixtureRoot(Object.fromEntries(files.map((file) => [file, ''])));
+    const plan = createVerificationPlan(files, { root, ctTests: [], declaredSuites: [] });
+    expect(plan.checks.map((check) => check.id)).not.toContain('vitest-related');
+  });
+
   it('runs the whole Playwright browser suite when its config changes', () => {
     const root = fixtureRoot({ 'playwright.config.ts': '', 'test/a.spec.ts': '' });
     const plan = createVerificationPlan(['playwright.config.ts', 'test/a.spec.ts'], {
@@ -2244,34 +2511,37 @@ describe('empty change set guard', () => {
     return { lines, options: { log: (line: string) => lines.push(line) } };
   }
 
-  async function expectNothingToVerify(root: string) {
+  const UNRESOLVED =
+    "verify:changed: nothing to verify — the worktree is clean; cannot compare HEAD with origin/main, pass --base <ref> to verify this branch's commits";
+  const NOT_AHEAD =
+    'verify:changed: nothing to verify — the worktree is clean and HEAD is not ahead of origin/main';
+
+  async function expectNothingToVerify(root: string, message: string) {
     for (const argv of [[], ['--dry-run']]) {
       const { lines, options } = capture();
       expect(await runCli(argv, root, options), argv.join(' ')).toBe(2);
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain('nothing to verify');
-      expect(lines[0]).toContain('pass --base origin/main');
+      expect(lines).toEqual([message]);
     }
   }
 
   it('exits 2 with the --base hint when a clean worktree has no origin/main ref', async () => {
-    await expectNothingToVerify(gitRepository());
+    await expectNothingToVerify(gitRepository(), UNRESOLVED);
   });
 
-  it('exits 2 with the --base hint when a clean worktree is not ahead of origin/main', async () => {
+  it('exits 2 without a --base hint when a clean worktree is not ahead of origin/main', async () => {
     const root = gitRepository();
     trackOriginMain(root);
-    await expectNothingToVerify(root);
+    await expectNothingToVerify(root, NOT_AHEAD);
 
     branchWithCommit(root);
     trackOriginMain(root, 'refs/heads/feature');
-    await expectNothingToVerify(root);
+    await expectNothingToVerify(root, NOT_AHEAD);
   });
 
   it('exits 2 without throwing when a clean branch is ahead but origin/main is missing', async () => {
     const root = gitRepository();
     branchWithCommit(root);
-    await expectNothingToVerify(root);
+    await expectNothingToVerify(root, UNRESOLVED);
   });
 
   it('defaults to origin/main as the base on a clean branch that is ahead of it', async () => {
@@ -2300,16 +2570,89 @@ describe('empty change set guard', () => {
     }
   });
 
-  it('verifies the working-tree set without the fallback when changes are uncommitted', async () => {
+  // cloudlands-fe#4431: a dirty tree used to hide the branch's committed files.
+  it('adds the committed branch diff to uncommitted changes when HEAD is ahead', async () => {
     const root = gitRepository();
     const committed = branchWithCommit(root);
+    trackOriginMain(root);
+    writeFileSync(join(root, 'src/base.ts'), 'edited');
+    writeFileSync(join(root, 'src/untracked.ts'), '');
+    for (const argv of [[], ['--dry-run']]) {
+      const { lines, options } = capture();
+      const planned: string[][] = [];
+      const gates = {
+        checkNode: () => ({ ok: true, reason: null }),
+        checkDeps: () => ({ ok: true, reason: null }),
+        ensureI18n: async () => ({ ok: true, reason: null }),
+        runPlan: async (plan: { files: string[] }) => {
+          planned.push(plan.files);
+        },
+      };
+      expect(await runCli(argv, root, { ...options, ...gates }), argv.join(' ')).toBe(0);
+      expect(lines[0]).toBe(
+        'verify:changed: verifying uncommitted changes plus commits since merge-base with origin/main',
+      );
+      expect(lines.some((line) => line.includes('worktree clean'))).toBe(false);
+      for (const file of [committed, 'src/base.ts', 'src/untracked.ts'])
+        expect(lines).toContain(`  - ${file}`);
+      expect(planned).toEqual(
+        argv.includes('--dry-run') ? [] : [[committed, 'src/base.ts', 'src/untracked.ts'].sort()],
+      );
+    }
+  });
+
+  it('verifies only uncommitted changes when HEAD is not ahead of origin/main', async () => {
+    const root = gitRepository();
     trackOriginMain(root);
     writeFileSync(join(root, 'src/untracked.ts'), '');
     const { lines, options } = capture();
     expect(await runCli(['--dry-run'], root, options)).toBe(0);
+    expect(lines[0]).toBe(
+      'verify:changed: verifying uncommitted changes only; HEAD is not ahead of origin/main',
+    );
+    expect(lines).toContain('  - src/untracked.ts');
+  });
+
+  it('verifies only uncommitted changes and says why when HEAD cannot be compared', async () => {
+    const root = gitRepository();
+    const committed = branchWithCommit(root);
+    writeFileSync(join(root, 'src/untracked.ts'), '');
+    const { lines, options } = capture();
+    expect(await runCli(['--dry-run'], root, options)).toBe(0);
+    expect(lines[0]).toBe(
+      'verify:changed: verifying uncommitted changes only; cannot compare HEAD with origin/main, pass --base <ref> to include commits',
+    );
     expect(lines).toContain('  - src/untracked.ts');
     expect(lines).not.toContain(`  - ${committed}`);
-    expect(lines.some((line) => line.includes('worktree clean'))).toBe(false);
+  });
+
+  it('reports the explicit --base mode', async () => {
+    const root = gitRepository();
+    const committed = branchWithCommit(root);
+    writeFileSync(join(root, 'src/untracked.ts'), '');
+    const { lines, options } = capture();
+    expect(await runCli(['--dry-run', '--base', 'main'], root, options)).toBe(0);
+    expect(lines[0]).toBe(
+      'verify:changed: verifying uncommitted changes plus commits since merge-base with main',
+    );
+    expect(lines).toContain(`  - ${committed}`);
+    expect(lines).toContain('  - src/untracked.ts');
+  });
+
+  it('rejects an explicit --base that cannot be resolved', async () => {
+    const root = gitRepository();
+    writeFileSync(join(root, 'src/untracked.ts'), '');
+    const { options } = capture();
+    await expect(runCli(['--dry-run', '--base', 'no-such-ref'], root, options)).rejects.toThrow(
+      /cannot resolve --base no-such-ref/,
+    );
+  });
+
+  it('reports explicit paths without reading git', async () => {
+    const root = gitRepository();
+    const { lines, options } = capture();
+    expect(await runCli(['--dry-run', 'src/base.ts'], root, options)).toBe(0);
+    expect(lines[0]).toBe('verify:changed: verifying the given paths');
   });
 
   it('omits the hint when --base was already supplied', async () => {
@@ -2411,10 +2754,10 @@ describe('dependency freshness gate', () => {
     expect(calls).toEqual([`checkNode:${root}`]);
   });
 
-  it('runs the dependency-free Node preflight before this module resolves node_modules', () => {
+  it('runs the dependency-free Node and install-presence preflight before this module resolves node_modules', () => {
     const scripts = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')).scripts;
     expect(scripts['verify:changed']).toMatch(
-      /^node scripts\/check-node\.mjs && node scripts\/verify-changed\.mjs\b/,
+      /^node scripts\/check-deps-fresh\.mjs --installed-only && node scripts\/verify-changed\.mjs\b/,
     );
   });
 
@@ -2587,11 +2930,18 @@ describe('expensive-check coordination', () => {
   });
 
   it('uses per-kind keys and bounded default waits', () => {
-    expect(verificationLockKey(testCheck('ct', 'ct'), {})).toBe('ct-3100');
+    const worktreeKey = `ct-${worktreeCtPort()}`;
+    expect(worktreeKey).not.toBe('ct-3100');
+    expect(verificationLockKey(testCheck('ct', 'ct'), {})).toBe(worktreeKey);
     expect(verificationLockKey(testCheck('ct', 'ct'), { CT_PORT: '03101' })).toBe('ct-3101');
     expect(verificationLockKey(testCheck('ct', 'ct'), { CT_PORT: ' 3102 ' })).toBe('ct-3102');
-    expect(verificationLockKey(testCheck('ct', 'ct'), { CT_PORT: '' })).toBe('ct-3100');
-    expect(verificationLockKey(testCheck('ct', 'ct'), { CT_PORT: ' ' })).toBe('ct-3100');
+    expect(verificationLockKey(testCheck('ct', 'ct'), { CT_PORT: '3100' })).toBe('ct-3100');
+    expect(verificationLockKey(testCheck('ct', 'ct'), { CT_PORT: '' })).toBe(worktreeKey);
+    expect(verificationLockKey(testCheck('ct', 'ct'), { CT_PORT: ' ' })).toBe(worktreeKey);
+    expect(verificationLockKey(testCheck('ct', 'ct'), { CI: 'true' })).toBe('ct-3100');
+    expect(verificationLockKey(testCheck('ct', 'ct'), { CI: 'true', CT_PORT: '3999' })).toBe(
+      'ct-3999',
+    );
     expect(verificationLockKey(testCheck('vitest', 'vitest-full'), {})).toBe('vitest-full');
     expect(verificationLockKey(testCheck('tsc', null), {})).toBeNull();
     expect(lockTimeout('ct-3100', undefined)).toBe(240_000);
@@ -2726,6 +3076,206 @@ describe('expensive-check coordination', () => {
     expect(started).toEqual(expect.arrayContaining(['vitest', 'ct']));
     gate.resolve();
     await Promise.all(runs);
+  });
+});
+
+describe('skipped full component suite', () => {
+  const identities = () => ({
+    source: { digest: 'source', files: {} },
+    configuration: 'configuration',
+    commands: [],
+    selections: [],
+  });
+  const skipped = {
+    id: 'ct-full',
+    label: 'Playwright component suite (safe fallback)',
+    reasons: ['src/app.css'],
+    command: 'pnpm run test:ct:full',
+  };
+
+  it('passes, records the skip in the receipt and repeats the command to run it', async () => {
+    const root = temporaryDirectory();
+    const ran: string[] = [];
+    const lines: string[] = [];
+    await runVerificationPlan(
+      { ...testPlan(testCheck('tsc-renderer', null)), skipped: [skipped] },
+      root,
+      {
+        runCheck: async (check: ReturnType<typeof testCheck>) => {
+          ran.push(check.id);
+        },
+        record: true,
+        identities,
+        log: (line: string) => lines.push(line),
+      },
+    );
+    expect(ran).toEqual(['tsc-renderer']);
+    const record = lines.find((line) => line.startsWith('verify:changed: record: '));
+    const coverage = JSON.parse(
+      readFileSync(
+        join(root, record!.slice('verify:changed: record: '.length), 'coverage.json'),
+        'utf8',
+      ),
+    );
+    expect(coverage.complete).toBe(true);
+    expect(coverage.skipped).toEqual([
+      {
+        id: 'ct-full',
+        reason: '--skip-ct-full',
+        selectedBy: ['src/app.css'],
+        command: 'pnpm run test:ct:full',
+      },
+    ]);
+    expect(lines.at(-1)).toContain('pnpm run test:ct:full');
+  });
+
+  it('forwards --skip-ct-full from the command line to the planner', async () => {
+    const root = fixtureRoot({ 'src/app.css': '' });
+    const plans: Array<{ checks: Array<{ id: string }>; skipped?: unknown[] }> = [];
+    await runCli(['--skip-ct-full', 'src/app.css'], root, {
+      log: () => {},
+      checkNode: () => ({ ok: true }),
+      checkDeps: () => ({ ok: true }),
+      ensureI18n: async () => ({ ok: true }),
+      runPlan: async (plan: (typeof plans)[number]) => {
+        plans.push(plan);
+      },
+    });
+    expect(plans[0].checks.map((check) => check.id)).not.toContain('ct-full');
+    expect(plans[0].skipped).toEqual([expect.objectContaining({ id: 'ct-full' })]);
+  });
+});
+
+// A slow or flaky lane must not hide later checks: with --keep-going one run
+// reports every failure (an i18n timeout hid a real type error for three runs
+// on cloudlands-fe#4115).
+describe('keep-going runs', () => {
+  function failing(ids: string[]) {
+    const ran: string[] = [];
+    const runCheck = async (check: ReturnType<typeof testCheck>) => {
+      ran.push(check.id);
+      if (ids.includes(check.id))
+        throw Object.assign(new Error(`${check.label} failed with exit code 1\ndetails`), {
+          exitCode: 1,
+        });
+    };
+    return { ran, runCheck };
+  }
+  const plan = () =>
+    testPlan(
+      testCheck('vitest-related', null),
+      testCheck('tsc-renderer', null),
+      testCheck('ct-related', null),
+      testCheck('playwright-related', null),
+    );
+
+  it('stops at the first failing check by default', async () => {
+    const { ran, runCheck } = failing(['vitest-related']);
+    await expect(
+      runVerificationPlan(plan(), temporaryDirectory(), { runCheck, log: () => {} }),
+    ).rejects.toThrow(/^vitest-related failed with exit code 1/);
+    expect(ran).toEqual(['vitest-related']);
+  });
+
+  it('runs every selected check after a failure, then lists all failures', async () => {
+    const { ran, runCheck } = failing(['vitest-related', 'ct-related']);
+    const lines: string[] = [];
+    const run = runVerificationPlan(plan(), temporaryDirectory(), {
+      runCheck,
+      keepGoing: true,
+      log: (line: string) => lines.push(line),
+    });
+    await expect(run).rejects.toThrow(
+      /2 of 4 check\(s\) failed:\n {2}- vitest-related failed with exit code 1\n {2}- ct-related failed with exit code 1\n/,
+    );
+    expect(ran).toEqual(['vitest-related', 'tsc-renderer', 'ct-related', 'playwright-related']);
+    // Each failure's full message is logged when it happens, before later checks start.
+    expect(lines).toContain(
+      '[verify:changed] vitest-related failed with exit code 1\ndetails\n[verify:changed] --keep-going: continuing with the remaining checks',
+    );
+  });
+
+  // Ctrl+C reaches the running check and the parent together; the child's exit can
+  // be handled before the parent's own signal handler runs, so the loop must not
+  // treat an interrupted check as an ordinary failure and start the next one.
+  it.each([
+    ['killed by SIGINT', { signal: 'SIGINT', exitCode: null }],
+    ['killed by SIGTERM', { signal: 'SIGTERM', exitCode: null }],
+    ['exiting 130 after Ctrl+C', { signal: null, exitCode: 130 }],
+    ['exiting 143 after SIGTERM', { signal: null, exitCode: 143 }],
+  ])('stops instead of continuing when a check was %s', async (_name, fields) => {
+    const ran: string[] = [];
+    const runCheck = async (check: ReturnType<typeof testCheck>) => {
+      ran.push(check.id);
+      if (check.id === 'tsc-renderer')
+        throw Object.assign(new Error(`${check.label} interrupted`), fields);
+    };
+    await expect(
+      runVerificationPlan(plan(), temporaryDirectory(), {
+        runCheck,
+        keepGoing: true,
+        log: () => {},
+      }),
+    ).rejects.toThrow(/^tsc-renderer interrupted/);
+    expect(ran).toEqual(['vitest-related', 'tsc-renderer']);
+  });
+
+  it('names the check when its failure message does not, as for a lock timeout', async () => {
+    const runCheck = async (check: ReturnType<typeof testCheck>) => {
+      if (check.id === 'ct-related')
+        throw new Error('verification lock /tmp/ct-3100.lock: held by pid 1; waited 5ms');
+    };
+    await expect(
+      runVerificationPlan(plan(), temporaryDirectory(), {
+        runCheck,
+        keepGoing: true,
+        log: () => {},
+      }),
+    ).rejects.toThrow(
+      /1 of 4 check\(s\) failed:\n {2}- ct-related: verification lock \/tmp\/ct-3100\.lock: held by pid 1; waited 5ms\n/,
+    );
+  });
+
+  it('passes when every check passes', async () => {
+    const { ran, runCheck } = failing([]);
+    await runVerificationPlan(plan(), temporaryDirectory(), {
+      runCheck,
+      keepGoing: true,
+      log: () => {},
+    });
+    expect(ran).toHaveLength(4);
+  });
+
+  it('still stops on a failed prerequisite, which every dependent lane needs', async () => {
+    const { ran, runCheck } = failing(['generated-build-config']);
+    const withPrerequisite = {
+      ...plan(),
+      prerequisites: [testCheck('generated-build-config', null)],
+      checks: plan().checks.map((check) => ({ ...check, dependsOn: ['generated-build-config'] })),
+    };
+    await expect(
+      runVerificationPlan(withPrerequisite, temporaryDirectory(), {
+        runCheck,
+        keepGoing: true,
+        log: () => {},
+      }),
+    ).rejects.toThrow(/^generated-build-config failed/);
+    expect(ran).toEqual(['generated-build-config']);
+  });
+
+  it('forwards --keep-going from the command line to the plan runner', async () => {
+    const root = fixtureRoot({ 'src/lib/utils.ts': '' });
+    const seen: Array<Record<string, unknown>> = [];
+    await runCli(['--keep-going', 'src/lib/utils.ts'], root, {
+      log: () => {},
+      checkNode: () => ({ ok: true }),
+      checkDeps: () => ({ ok: true }),
+      ensureI18n: async () => ({ ok: true }),
+      runPlan: async (_plan: unknown, _root: string, options: Record<string, unknown>) => {
+        seen.push(options);
+      },
+    });
+    expect(seen).toEqual([expect.objectContaining({ keepGoing: true })]);
   });
 });
 
@@ -2990,4 +3540,435 @@ describe.each(['missing', 'obsolete'])('generated build input plan prerequisite 
       expect(existsSync(join(root, 'observed.json'))).toBe(false);
     },
   );
+});
+
+describe('static-only lane (--static)', () => {
+  const REPO_WIDE = [
+    'knip',
+    'svelte-check',
+    'tsc-renderer',
+    'generate-build-config',
+    'tsc-main',
+    'generate-ipc-channels',
+    'tsc-preload',
+    'test-types',
+  ];
+  const gates = {
+    checkNode: () => ({ ok: true, reason: null }),
+    checkDeps: () => ({ ok: true, reason: null }),
+    ensureI18n: async () => ({ ok: true, reason: null }),
+  };
+
+  it('parses --static and rejects the unit-selection options with it', () => {
+    expect(parseArgs(['--static', '--base', 'main', 'src/a.ts'])).toMatchObject({
+      static: true,
+      base: 'main',
+      paths: ['src/a.ts'],
+    });
+    expect(parseArgs(['--static', '--dry-run'])).toMatchObject({ static: true, dryRun: true });
+    expect(parseArgs(['--static', '--keep-going', '--resume'])).toMatchObject({
+      static: true,
+      keepGoing: true,
+      resume: true,
+    });
+    expect(() => parseArgs(['--static', '--resolved-plan'])).toThrow(/--static/);
+    expect(() => parseArgs(['--static', '--max-unit-files', '3'])).toThrow(/--static/);
+  });
+
+  it('scopes Prettier and ESLint to changed files and never plans a test or architecture lane', () => {
+    const root = fixtureRoot({
+      'src/lib/Widget.svelte': '<button />',
+      'src/lib/Widget.test.ts': '',
+      'src/lib/Widget.ct.spec.ts': "import Widget from './Widget.svelte';",
+      'docs/guide.md': '# Guide',
+    });
+    const files = [
+      'docs/guide.md',
+      'src/lib/Widget.ct.spec.ts',
+      'src/lib/Widget.svelte',
+      'src/lib/Widget.test.ts',
+      'src/lib/deleted.ts',
+    ];
+    const plan = createVerificationPlan(files, {
+      root,
+      ctTests: ['src/lib/Widget.ct.spec.ts'],
+      static: true,
+    });
+    expect(plan.checks.map((check) => check.id)).toEqual(['prettier', 'eslint', ...REPO_WIDE]);
+    expect(plan.checks[0].args).toEqual(['exec', 'prettier', '--check', ...files.slice(0, 4)]);
+    expect(plan.checks[1].args).toEqual(['exec', 'eslint', ...files.slice(1, 4)]);
+    expect(plan.prerequisites).toEqual([]);
+  });
+
+  // Each of these failed CI after a scoped local run skipped it (cloudlands-fe#4491).
+  it.each([
+    ['a main-process change', 'src/main/index.ts'],
+    ['a docs-only change', 'docs/guide.md'],
+    ['an unknown high-risk change', 'native/tool.bin'],
+  ])('runs every repo-wide type check and knip for %s', (_name, file) => {
+    const root = fixtureRoot({ [file]: 'x' });
+    const ids = createVerificationPlan([file], { root, ctTests: [], static: true }).checks.map(
+      (check) => check.id,
+    );
+    expect(ids).toEqual(expect.arrayContaining(REPO_WIDE));
+    expect(ids.filter((id) => !REPO_WIDE.includes(id))).toEqual(
+      ids.filter((id) => id === 'prettier' || id === 'eslint'),
+    );
+  });
+
+  it('runs the repo-wide checks on a clean worktree instead of exiting 2', async () => {
+    const root = gitRepository();
+    trackOriginMain(root);
+    const lines: string[] = [];
+    const planned: string[][] = [];
+    const runPlan = async (plan: { checks: Array<{ id: string }> }) => {
+      planned.push(plan.checks.map((check) => check.id));
+    };
+    expect(
+      await runCli(['--static'], root, { log: (line) => lines.push(line), ...gates, runPlan }),
+    ).toBe(0);
+    expect(lines[0]).toBe(
+      'verify:changed: static checks; nothing changed, running the repo-wide checks only',
+    );
+    expect(planned).toEqual([REPO_WIDE]);
+  });
+
+  it('still runs the repo-wide checks when the given paths match no existing file', async () => {
+    const root = gitRepository();
+    const planned: string[][] = [];
+    const runPlan = async (plan: { checks: Array<{ id: string }> }) => {
+      planned.push(plan.checks.map((check) => check.id));
+    };
+    expect(
+      await runCli(['--static', 'src/missing.ts'], root, { log: () => {}, ...gates, runPlan }),
+    ).toBe(0);
+    expect(planned).toEqual([REPO_WIDE]);
+  });
+
+  it('names the static mode on the first line of a run with changes', async () => {
+    const root = gitRepository();
+    const committed = branchWithCommit(root);
+    trackOriginMain(root);
+    const lines: string[] = [];
+    expect(await runCli(['--static', '--dry-run'], root, { log: (line) => lines.push(line) })).toBe(
+      0,
+    );
+    expect(lines[0]).toBe(
+      'verify:changed: static checks; worktree clean; verifying commits since merge-base with origin/main',
+    );
+    expect(lines).toContain(`  - ${committed}`);
+  });
+});
+
+describe('package.json lane selection', () => {
+  const manifest = {
+    name: 'fixture',
+    type: 'module',
+    scripts: { lint: 'eslint .', 'test:ct': 'node scripts/run-ct-tests.mjs' },
+    dependencies: { svelte: '5.0.0' },
+    engines: { node: '>=22' },
+  };
+  const text = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+  const withScripts = (scripts: Record<string, string>) =>
+    text({ ...manifest, scripts: { ...manifest.scripts, ...scripts } });
+  const ids = (plan: { checks: { id: string }[] }) => plan.checks.map((check) => check.id);
+
+  describe('classifyPackageJsonChange', () => {
+    it('reports the added, changed and removed script names of a scripts-only edit', () => {
+      const { lint: _lint, ...rest } = manifest.scripts;
+      const after = text({
+        ...manifest,
+        scripts: { ...rest, 'test:ct': 'node other.mjs', 'lint:new': 'node new.mjs' },
+      });
+      expect(classifyPackageJsonChange(text(manifest), after)).toMatchObject({
+        kind: 'scripts-only',
+        scripts: ['lint', 'lint:new', 'test:ct'],
+      });
+    });
+
+    it('treats formatting and top-level key order as no change', () => {
+      const { scripts, ...rest } = manifest;
+      expect(
+        classifyPackageJsonChange(text(manifest), JSON.stringify({ scripts, ...rest })),
+      ).toMatchObject({ kind: 'scripts-only', scripts: [] });
+    });
+
+    it.each([
+      ['dependencies', { ...manifest, dependencies: { svelte: '5.1.0' } }],
+      ['devDependencies', { ...manifest, devDependencies: { vitest: '4.0.0' } }],
+      ['engines', { ...manifest, engines: { node: '>=24' } }],
+      ['type', { ...manifest, type: 'commonjs' }],
+      ['pnpm', { ...manifest, pnpm: { overrides: { a: '1' } } }],
+      [
+        'scripts and dependencies',
+        { ...manifest, scripts: { lint: 'x' }, dependencies: { svelte: '6.0.0' } },
+      ],
+    ])('classifies a %s edit as other', (_, after) => {
+      expect(classifyPackageJsonChange(text(manifest), text(after)).kind).toBe('other');
+    });
+
+    it.each([
+      ['unparsable JSON', '{'],
+      ['a non-object manifest', '[]'],
+      ['a non-object scripts value', text({ ...manifest, scripts: 'lint' })],
+    ])('classifies %s as other', (_, after) => {
+      expect(classifyPackageJsonChange(text(manifest), after).kind).toBe('other');
+    });
+  });
+
+  describe('createVerificationPlan', () => {
+    function planFor(packageJsonChange?: unknown) {
+      const root = fixtureRoot({ 'package.json': text(manifest) });
+      return createVerificationPlan(['package.json'], {
+        root,
+        ctTests: [],
+        declaredSuites: [
+          { path: 'scripts/reads-package.test.ts', triggers: ['package.json'] },
+          { path: 'scripts/unrelated.test.ts', triggers: ['src/other.ts'] },
+        ],
+        packageJsonChange,
+      });
+    }
+
+    it('selects the script readers but no full Vitest or CT fallback for a scripts-only edit', () => {
+      const plan = planFor(scriptsOnly(['lint:root-spec-stubs']));
+      expect(plan.fallbackReasons).toEqual([]);
+      expect(ids(plan)).not.toContain('vitest-full');
+      expect(ids(plan)).not.toContain('ct-full');
+      expect(ids(plan)).not.toContain('svelte-check');
+      expect(ids(plan)).toEqual(
+        expect.arrayContaining(['prettier', 'architecture', 'package-scripts', 'knip']),
+      );
+      const declared = plan.checks.find((check) => check.id === 'vitest-declared');
+      expect(declared?.args).toContain('scripts/reads-package.test.ts');
+      expect(declared?.args).not.toContain('scripts/unrelated.test.ts');
+    });
+
+    const scriptsOnly = (scripts: string[], current: Record<string, string> = {}) => ({
+      kind: 'scripts-only',
+      scripts,
+      current: { ...manifest.scripts, ...current },
+    });
+
+    it.each([
+      ['test:ct', {}],
+      ['pretest:ct', {}],
+      ['ct:helper', { 'test:ct': 'node scripts/pnpm-run.mjs ct:helper && node run.mjs' }],
+    ])(
+      'still selects the full CT suite when %s, which test:ct runs, changes',
+      (script, current) => {
+        const plan = planFor(scriptsOnly([script], current));
+        expect(ids(plan)).toContain('ct-full');
+        expect(ids(plan)).not.toContain('vitest-full');
+      },
+    );
+
+    it.each([
+      ['check', 'svelte-check'],
+      ['generate:build-config', 'tsc-main'],
+      ['generate:ipc-channels', 'tsc-preload'],
+      ['type-check', 'type-check-wrapper'],
+      ['lint:workflows', 'workflows'],
+      ['lint:i18n-strings', 'i18n-strings'],
+      ['test:ui-invariants', 'vitest-ui-invariants'],
+    ])('reruns the lane that runs a changed %s script', (script, lane) => {
+      const before = ids(planFor(scriptsOnly(['lint'])));
+      expect(before).not.toContain(lane);
+      const plan = planFor(scriptsOnly([script]));
+      expect(ids(plan)).toContain(lane);
+      expect(ids(plan)).not.toContain('vitest-full');
+    });
+
+    it('follows script references transitively to the lane that runs them', () => {
+      const plan = planFor(
+        scriptsOnly(['inner'], {
+          check: 'npm run middle',
+          middle: 'pnpm run inner && svelte-check',
+          inner: 'node x.mjs',
+        }),
+      );
+      expect(ids(plan)).toContain('svelte-check');
+    });
+
+    it('runs every unit suite that mentions package.json, declared or not', () => {
+      const root = fixtureRoot({
+        'package.json': text(manifest),
+        'vitest.config.ts': 'export default { test: { exclude: [] } };',
+        'scripts/reads-scripts.test.ts': "readFileSync('package.json', 'utf8');",
+        'tests/unit/pkg.test.ts': "import pkg from '../../package.json';",
+        'scripts/unrelated.test.ts': "readFileSync('README.md', 'utf8');",
+        'scripts/reads.visual.spec.ts': "readFileSync('package.json', 'utf8');",
+      });
+      const plan = createVerificationPlan(['package.json'], {
+        root,
+        ctTests: [],
+        declaredSuites: [],
+        packageJsonChange: scriptsOnly(['lint']),
+      });
+      const declared = plan.checks.find((check) => check.id === 'vitest-declared');
+      expect(declared?.args).toEqual(
+        expect.arrayContaining(['scripts/reads-scripts.test.ts', 'tests/unit/pkg.test.ts']),
+      );
+      expect(declared?.args).not.toContain('scripts/unrelated.test.ts');
+      expect(declared?.args).not.toContain('scripts/reads.visual.spec.ts');
+    });
+
+    it.each([
+      ['a dependency edit', { kind: 'other', reason: 'changed dependencies' }],
+      ['an unclassified edit', undefined],
+    ])('keeps the full Vitest and CT fallback for %s', (_, change) => {
+      const plan = planFor(change);
+      expect(plan.fallbackReasons).toEqual(['package.json']);
+      expect(ids(plan)).toEqual(
+        expect.arrayContaining(['vitest-full', 'ct-full', 'architecture', 'package-scripts']),
+      );
+    });
+
+    it('keeps other files on their own lanes beside a scripts-only edit', () => {
+      const root = fixtureRoot({ 'package.json': text(manifest), 'vitest.config.ts': '' });
+      const plan = createVerificationPlan(['package.json', 'vitest.config.ts'], {
+        root,
+        ctTests: [],
+        declaredSuites: [],
+        packageJsonChange: { kind: 'scripts-only', scripts: ['lint'], current: manifest.scripts },
+      });
+      expect(plan.fallbackReasons).toEqual(['vitest.config.ts']);
+      expect(ids(plan)).toContain('vitest-full');
+    });
+  });
+
+  describe('runCli', () => {
+    function repository({ origin = true } = {}) {
+      const root = gitRepository();
+      writeFileSync(join(root, 'package.json'), text(manifest));
+      git(root, 'add', 'package.json');
+      git(root, 'commit', '-q', '-m', 'manifest');
+      if (origin) trackOriginMain(root);
+      return root;
+    }
+
+    async function dryRun(root: string, argv: string[]) {
+      const lines: string[] = [];
+      expect(await runCli(['--dry-run', ...argv], root, { log: (line) => lines.push(line) })).toBe(
+        0,
+      );
+      return lines;
+    }
+
+    const fallback = (lines: string[]) => lines.some((line) => line.includes('safe fallback'));
+    const full = (lines: string[]) =>
+      ['vitest run --config vitest.config.ts --maxWorkers=1', 'pnpm run test:ct'].every((command) =>
+        lines.some((line) => line.includes(command)),
+      );
+
+    it.each([[['package.json']], [[]]])(
+      'plans no full suite for an uncommitted scripts-only edit (paths %j)',
+      async (argv) => {
+        const root = repository();
+        writeFileSync(join(root, 'package.json'), withScripts({ 'lint:new': 'node new.mjs' }));
+        const lines = await dryRun(root, argv);
+        expect(lines).toContain(
+          'verify:changed: package.json changes only scripts (lint:new); no full-suite fallback',
+        );
+        expect(fallback(lines)).toBe(false);
+        expect(full(lines)).toBe(false);
+      },
+    );
+
+    it.each([[['package.json']], [[]]])(
+      'keeps the full fallback for an uncommitted dependency edit (paths %j)',
+      async (argv) => {
+        const root = repository();
+        writeFileSync(
+          join(root, 'package.json'),
+          text({ ...manifest, dependencies: { svelte: '6.0.0' } }),
+        );
+        const lines = await dryRun(root, argv);
+        expect(lines).toContain(
+          'verify:changed: package.json changed dependencies; full-suite fallback',
+        );
+        expect(fallback(lines)).toBe(true);
+        expect(full(lines)).toBe(true);
+      },
+    );
+
+    it.each([[['package.json']], [[]]])(
+      'compares a committed branch edit with the origin/main merge-base (paths %j)',
+      async (argv) => {
+        const root = repository();
+        trackOriginMain(root);
+        git(root, 'checkout', '-q', '-b', 'feature');
+        writeFileSync(
+          join(root, 'package.json'),
+          text({ ...manifest, dependencies: { svelte: '6.0.0' } }),
+        );
+        git(root, 'commit', '-q', '-am', 'bump');
+        writeFileSync(
+          join(root, 'package.json'),
+          text({
+            ...manifest,
+            dependencies: { svelte: '6.0.0' },
+            scripts: { ...manifest.scripts, lint: 'x' },
+          }),
+        );
+        const lines = await dryRun(root, argv);
+        expect(fallback(lines)).toBe(true);
+        expect(full(lines)).toBe(true);
+      },
+    );
+
+    it('keeps the full fallback for a new package.json with no baseline', async () => {
+      const root = gitRepository();
+      trackOriginMain(root);
+      writeFileSync(join(root, 'package.json'), text(manifest));
+      const lines = await dryRun(root, ['package.json']);
+      expect(lines).toContain(
+        'verify:changed: package.json no package.json at HEAD; full-suite fallback',
+      );
+      expect(full(lines)).toBe(true);
+    });
+
+    function branchWithScriptsEdit() {
+      const root = repository({ origin: false });
+      git(root, 'checkout', '-q', '-b', 'feature');
+      writeFileSync(join(root, 'package.json'), withScripts({ lint: 'x' }));
+      git(root, 'commit', '-q', '-am', 'scripts');
+      return root;
+    }
+
+    it('compares with the merge-base of an explicit --base, ignoring later base commits', async () => {
+      const root = branchWithScriptsEdit();
+      git(root, 'checkout', '-q', 'main');
+      writeFileSync(join(root, 'package.json'), text({ ...manifest, engines: { node: '>=99' } }));
+      git(root, 'commit', '-q', '-am', 'main moves on');
+      git(root, 'checkout', '-q', 'feature');
+      for (const argv of [
+        ['--base', 'main'],
+        ['--base', 'main', 'package.json'],
+      ]) {
+        const lines = await dryRun(root, argv);
+        expect(lines, argv.join(' ')).toContain(
+          'verify:changed: package.json changes only scripts (lint); no full-suite fallback',
+        );
+        expect(fallback(lines)).toBe(false);
+      }
+    });
+
+    it('keeps the full fallback for explicit paths when origin/main cannot be compared', async () => {
+      const root = branchWithScriptsEdit();
+      writeFileSync(join(root, 'package.json'), withScripts({ lint: 'y' }));
+      const lines = await dryRun(root, ['package.json']);
+      expect(lines.some((line) => line.includes('baseline unresolved'))).toBe(true);
+      expect(full(lines)).toBe(true);
+    });
+
+    it('compares uncommitted edits with HEAD when no base can be compared and no paths are given', async () => {
+      const root = branchWithScriptsEdit();
+      writeFileSync(join(root, 'package.json'), withScripts({ lint: 'y' }));
+      const lines = await dryRun(root, []);
+      expect(lines).toContain(
+        'verify:changed: package.json changes only scripts (lint); no full-suite fallback',
+      );
+    });
+  });
 });

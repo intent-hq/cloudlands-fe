@@ -5,21 +5,29 @@
   import { menuOverlay } from '../menu/menu-recipes';
   import { cn } from '$lib/utils';
   import { clampSurface, setSurface, useSurface } from '$lib/components/ui/surface-context';
-  import { OPTION_LIST_CONTAINER_CLASS } from '$lib/styles/option-list-row';
   import { OVERLAY_VIEWPORT_GUTTER } from '$lib/components/ui/overlay-positioning';
+  import {
+    createOwnedPopupRegistration,
+    getOwnedPopupContext,
+  } from '$lib/components/ui/owned-popup-context';
+  import { useDialogPortalTarget } from '$lib/components/ui/dialog';
+
+  const popupOwner = getOwnedPopupContext();
+  const registerOwnedPopup = createOwnedPopupRegistration();
 
   let {
     wrapperId,
     class: className = '',
     wrapperClass = '',
     dropUp = false,
-    portal = false,
+    portal,
     children,
   }: {
     wrapperId?: string;
     class?: string;
     wrapperClass?: string;
     dropUp?: boolean;
+    /** Body portal when true; inline when false; unset (and not dropUp) portals into an enclosing dialog, else inline. */
     portal?: boolean;
     children?: Snippet;
   } = $props();
@@ -29,7 +37,11 @@
     wrapperProps: Record<string, unknown>;
   };
 
-  const usePortal = $derived(dropUp || portal);
+  const usePortal = $derived(dropUp || portal === true);
+  // Inside a dialog, an inline list is clipped by the dialog's scroll body and
+  // a body portal sits under the modal layer and outside its focus scope, so
+  // portal into the dialog itself (see useDialogPortalTarget).
+  const dialogPortalTarget = useDialogPortalTarget();
   const surface = clampSurface(useSurface() + 2);
   setSurface(surface);
   const select = getContext<{
@@ -53,9 +65,7 @@
 </script>
 
 {#snippet contentBody()}
-  <SelectPrimitive.Viewport
-    class="{OPTION_LIST_CONTAINER_CLASS} relative min-h-0 flex-1 overflow-y-auto {wrapperClass}"
-  >
+  <SelectPrimitive.Viewport class="relative min-h-0 flex-1 overflow-y-auto p-1.5 {wrapperClass}">
     {#snippet child({ props: viewportProps })}
       <div
         {...viewportProps}
@@ -74,7 +84,7 @@
 <!-- i18n-ignore (snippet parameter type annotation, not UI text) -->
 {#snippet staticContentChild({ props }: StaticContentChildProps)}
   {@const contentProps = withoutListboxSemantics(props)}
-  <div {...contentProps} {...wrapperId ? { id: wrapperId } : {}}>
+  <div use:registerOwnedPopup {...contentProps} {...wrapperId ? { id: wrapperId } : {}}>
     {@render contentBody()}
   </div>
 {/snippet}
@@ -83,7 +93,7 @@
 {#snippet contentChild({ props, wrapperProps }: ContentChildProps)}
   {@const contentProps = withoutListboxSemantics(props)}
   <div {...wrapperProps} {...wrapperId ? { id: wrapperId } : {}}>
-    <div {...contentProps}>{@render contentBody()}</div>
+    <div use:registerOwnedPopup {...contentProps}>{@render contentBody()}</div>
   </div>
 {/snippet}
 
@@ -94,24 +104,26 @@
     data-slot="select-content"
     data-static-position
     data-surface-level={surface}
-    class={cn(menuOverlay(), 'w-full max-h-60 rounded-(--radius-medium)', className)}
+    class={cn(menuOverlay(), 'w-full max-h-60', className)}
     style="max-width: calc(100vw - var(--space-4));"
     child={staticContentChild}
   />
 {:else}
-  <SelectPrimitive.Portal disabled={!usePortal}>
+  {@const dialogTarget = portal === undefined && !dropUp ? dialogPortalTarget() : undefined}
+  <SelectPrimitive.Portal
+    disabled={!usePortal && !dialogTarget}
+    to={dialogTarget ?? popupOwner?.target()}
+  >
     <SelectPrimitive.Content
+      strategy={dialogTarget ? 'absolute' : 'fixed'}
+      hideWhenDetached={dialogTarget !== undefined}
       onEscapeKeydown={restoreTriggerFocusOnEscape}
       data-slot="select-content"
       data-surface-level={surface}
       side={dropUp ? 'top' : 'bottom'}
       sideOffset={4}
       collisionPadding={OVERLAY_VIEWPORT_GUTTER}
-      class={cn(
-        menuOverlay(),
-        'w-(--bits-select-anchor-width) max-h-60 rounded-(--radius-medium)',
-        className,
-      )}
+      class={cn(menuOverlay(), 'w-(--bits-select-anchor-width) max-h-60', className)}
       style="max-width: calc(100vw - var(--space-4));"
       child={contentChild}
     />

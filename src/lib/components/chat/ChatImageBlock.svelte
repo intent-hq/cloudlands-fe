@@ -36,6 +36,12 @@
     hydrationLoading?: boolean;
     /** Fetch the original via agent.getMessageBlock; absent → no hydration. */
     onHydrate?: () => void;
+    /**
+     * The original is over the capped `agent.getMessageBlock` read (§5.5,
+     * `messageBlockPages: 1`): keep the thumbnail, show a notice, and stop
+     * offering to load the full image.
+     */
+    tooLarge?: boolean;
   }
 
   let {
@@ -50,6 +56,7 @@
     dataIsThumbnail = false,
     hydrationLoading = false,
     onHydrate,
+    tooLarge = false,
   }: Props = $props();
   let lightboxOpen = $state(false);
   let imageActionsOpen = $state(false);
@@ -63,7 +70,7 @@
   // for the original first — the lightbox opens once hydration swaps the
   // full block in (dataTruncated then disappears from the merged block).
   const hasOriginal = $derived(!dataTruncated && !dataIsThumbnail);
-  const needsHydration = $derived(!hasOriginal && onHydrate !== undefined);
+  const needsHydration = $derived(!hasOriginal && onHydrate !== undefined && !tooLarge);
   // Same validation as the Markdown sidecar transform: intrinsic pixel
   // dimensions are positive integers, anything else renders the legacy tile.
   const isPositiveInteger = (value: unknown): value is number =>
@@ -104,9 +111,10 @@
         ? 'overflow-hidden rounded-lg border border-border bg-muted/30'
         : sized
           ? 'max-w-full'
-          : 'size-40'}"
+          : 'size-[min(10rem,50vh)]'}"
       style:aspect-ratio={sized ? `${width} / ${height}` : undefined}
       style:width={sized ? `min(${width}px, 100%)` : undefined}
+      style:max-width={sized ? `min(100%, calc(50vh * ${width} / ${height}))` : undefined}
       data-image-sized={sized || undefined}
       data-loaded={sized ? String(hasLoaded) : undefined}
     >
@@ -119,7 +127,7 @@
         type="button"
         class="block {fileCard
           ? 'h-auto w-full rounded-none border-0 bg-transparent'
-          : `${sized ? 'absolute inset-0 size-full' : 'size-40'} rounded-lg border border-border bg-muted/30 shadow-(--elevation-raised)`} cursor-zoom-in overflow-hidden p-0 transition-opacity hover:opacity-90 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 {showPlaceholder
+          : `${sized ? 'absolute inset-0' : ''} size-full rounded-lg border border-border bg-muted/30 shadow-(--elevation-raised)`} cursor-zoom-in overflow-hidden p-0 transition-opacity hover:opacity-90 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 {showPlaceholder
           ? 'border-dashed'
           : ''} {hydrationLoading ? 'animate-pulse' : ''}"
         onclick={handleClick}
@@ -140,7 +148,7 @@
           loading="lazy"
           decoding="async"
           class="block {fileCard
-            ? 'h-auto max-h-80 w-full object-contain'
+            ? 'h-auto max-h-[min(20rem,50vh)] w-full object-contain'
             : `size-full ${sized ? 'object-contain' : 'object-cover'}`} {showPlaceholder
             ? 'opacity-0'
             : ''}"
@@ -193,8 +201,17 @@
         />
       {/if}
     </div>
+    {#if tooLarge}
+      <p class="mt-1 type-caption text-subtle" role="note" data-testid="chat-image-too-large">
+        {m.chat_imageBlock_tooLarge_label()}
+      </p>
+    {/if}
   {:else if imageUnavailable}
     <MediaUnavailable name={alt} reason="load-failed" />
+  {:else if dataTruncated && tooLarge}
+    <p class="type-caption text-subtle" role="note" data-testid="chat-image-too-large">
+      {m.chat_imageBlock_tooLarge_label()}
+    </p>
   {:else if dataTruncated}
     <!-- Legacy slim row with no persisted thumbnail: placeholder chip with
          the same on-demand fetch. -->

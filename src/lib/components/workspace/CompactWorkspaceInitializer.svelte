@@ -13,7 +13,7 @@
     readSkipIsolation,
     resolveSidebarRepositoryDefault,
   } from './initializer/sidebar-repository-default';
-  import { tick, untrack, onMount, onDestroy, type Snippet } from 'svelte';
+  import { tick, untrack, onMount, onDestroy } from 'svelte';
   import {
     type InitialRepoInfo,
     getLastSelectedRepoHydrationAction,
@@ -24,7 +24,7 @@
   import { goto } from '$app/navigation';
   import { v4 as uuidv4 } from 'uuid';
   import { registerWorkspaceInitializationPreparation } from './initializer/workspace-initialization-preparation';
-  import SetupScriptTrigger from './initializer/SetupScriptTrigger.svelte';
+  import SetupScriptPicker from './initializer/SetupScriptPicker.svelte';
   import {
     SETUP_SCRIPT_TEMPLATES,
     getTemplateContent,
@@ -34,8 +34,8 @@
     repoIdentityKey,
     toRepoConfigSubset,
     type RepoIdentity,
-    setupScriptDisplayName,
     REPO_CONFIG_SCRIPT_NAME,
+    type SetupScriptChoice,
     type SetupScriptNameSource,
   } from '$features/setup-scripts';
   import { getLastUsedSetupScript } from '$features/setup-scripts/last-used';
@@ -74,8 +74,11 @@
     WorkspaceInitializationOutcome,
     WorkspaceInitializerAgentSettings,
     WorkspaceInitializationStagedItem,
+    WorkspaceInitializationStaleBase,
     WorkspaceInitializerRepoSelection,
   } from '$store/renderer/slices/workspace-initializer/workspace-initializer-types';
+  import type { BaseRefreshFailure } from '$shared/types/base-refresh-failure';
+  import WorkspaceCreationError from '$features/onboarding/steps/WorkspaceCreationError.svelte';
   import RichTextarea from '$lib/components/ui/RichTextarea.svelte';
   import { Input } from '$lib/components/ui/input';
   import { debugConfig } from '$lib/config/debug';
@@ -116,6 +119,7 @@
   import {
     enhancePrompt,
     EnhancePromptUnavailableError,
+    enhanceUnavailableDetail,
     isEnhancePromptAvailable,
   } from '$lib/client/live/live-prompt-enhancement';
   import Fa from 'svelte-fa';
@@ -126,12 +130,25 @@
   import Button from '../ui/button/button.svelte';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import CreateButtonProgress from './initializer/CreateButtonProgress.svelte';
+  import WorkspaceCreateButton from './initializer/WorkspaceCreateButton.svelte';
+  import { selectEffectiveStartOn } from '$features/remote-machines/remote-machines-selectors';
   import InitialAgentPicker from './initializer/InitialAgentPicker.svelte';
+  import type { SessionImportSelection } from '$features/session-import/importable-session';
+  import {
+    gitRootFromSubdirectory,
+    matchSessionRepository,
+    sessionBaseBranch,
+  } from '$features/session-import/utils/session-import-match';
+  import { appClient } from '$lib/client';
   import IssueSuggestions, {
     preloadIssues,
     type IssueSelectionData,
   } from './initializer/IssueSuggestions.svelte';
   import RepoAndBranchPicker from './initializer/RepoAndBranchPicker.svelte';
+  import { createInitializeGitChoice } from './initializer/initialize-git-choice.svelte';
+  import { confirmPlainFolderInPlace } from './initializer/plain-folder-confirm';
+  import { skipIsolationForPick } from './initializer/plain-folder-create';
+  import { selectWorkspaceItems as selectPlainFolderWorkspaceItems } from '$store/renderer/slices/workspace/workspace-selectors';
   import type {
     GitLabProjectPickerProps,
     GitLabBranchPickerProps,
@@ -164,10 +181,10 @@
     selectCheckoutSelection,
     selectCheckoutCanCreate,
   } from '$store/renderer/slices/repository-checkout/repository-checkout-selectors';
-  import { selectLabsGitLabEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
     selectGitLabAuthInstanceBaseUrl,
     selectGitLabAuthIsConfigured,
+    selectGitLabInstanceSetupSupported,
     selectGitLabStatusReady,
   } from '$store/renderer/slices/gitlab-auth/gitlab-auth-selectors';
   import SetupScriptModal from '../modals/SetupScriptModal.svelte';
@@ -322,6 +339,7 @@
     /** Use the sidebar repository once when mounting the New Workspace dialog. */
     defaultToSidebarRepository?: boolean;
     oncreate?: () => void;
+    onNavigateAway?: () => void;
     /** Let a containing dialog own initial focus instead of focusing the prompt. */
     autoFocus?: boolean;
     /** Show contextual hints for first-time users */
@@ -332,6 +350,7 @@
     initialRepo,
     defaultToSidebarRepository = false,
     oncreate,
+    onNavigateAway,
     autoFocus = true,
     showFirstTimeHints = false,
   }: Props = $props();
@@ -390,6 +409,12 @@
         const checkoutDraft = readRepositoryCheckoutDraft(data.repositoryCheckoutDraft);
         if (hasCheckoutDraft) restoreCheckout(checkoutDraft, !checkoutDraft);
         else if (data.repoPath) {
+          const repositoryChanged = repositorySelectionChanged({
+            repoPath: data.repoPath,
+            repoType: 'local',
+            githubUrl: '',
+            isNewRepo: false,
+          });
           repoPath = data.repoPath;
           repoType = 'local';
           githubUrl = '';
@@ -403,7 +428,7 @@
           // checkout or a branch that doesn't exist in the local repo. An
           // explicit data.branch (applied below) still wins.
           remoteSetup = null;
-          branch = '';
+          if (repositoryChanged) branch = '';
         } else if (data.githubUrl) {
           // A GitHub repo from a deep link (clone, "Fix in Intent"): select it
           // the same way the Home GitHub prefill does — a local checkout of
@@ -417,7 +442,13 @@
             );
           if (match) {
             try {
-              await preselectGitHubPrefillRepo({ owner: match[1], repo: match[2] });
+              // The command palette's GitHub rows ask for the remote itself
+              // (`exactRemote`); other links may resolve to a local clone.
+              await preselectGitHubPrefillRepo(
+                { owner: match[1], repo: match[2] },
+                undefined,
+                data.exactRemote === true,
+              );
             } catch (e) {
               logger.warn('Failed to select the GitHub repo from prefill', { error: e });
             }
@@ -427,6 +458,12 @@
         // A link for a folder with no workspace (the `intent` CLI) asks for
         // no worktree: the workspace works in the folder itself.
         if (!hasCheckoutDraft && data.repoPath && data.skipIsolation === true) skipIsolation = true;
+        // A plain-folder prefill (the palette's Folder rows) runs the picker's
+        // folder check, so a non-git folder opens as a plain folder (Labs).
+        if (!hasCheckoutDraft && data.repoPath && data.plainFolder === true) {
+          folderSelectionRevision++;
+          void restoreRememberedPlainFolder(data.repoPath, true);
+        }
 
         // Apply remote environment settings
         if (!hasCheckoutDraft && data.environmentType === 'remote' && data.sshConfig) {
@@ -532,11 +569,50 @@
   let branch = $state(savedState?.branch ?? '');
   let isNewRepo = $state(savedState?.isNewRepo ?? false);
   let isValidPath = $state(savedState?.isValidPath ?? false);
+
+  function repositorySelectionChanged(
+    next: Pick<
+      CompactWorkspaceInitializerFormState,
+      'repoPath' | 'repoType' | 'githubUrl' | 'isNewRepo'
+    >,
+  ): boolean {
+    return (
+      (next.repoPath ?? repoPath) !== repoPath ||
+      (next.repoType ?? repoType) !== repoType ||
+      (next.githubUrl ?? githubUrl) !== githubUrl ||
+      (next.isNewRepo ?? isNewRepo) !== isNewRepo
+    );
+  }
+  // Plain-folder workspaces (Labs). The pick is bound to its path, so any other
+  // repo change (restore, prefill, new pick) drops it.
+  const initializeGitChoice = createInitializeGitChoice();
+  const plainFolderMode = $derived(!initializeGitChoice.initializeGit);
+  let plainFolderPick = $state<{ path: string; kind: 'existing' | 'new' } | null>(null);
+  let isConfirmingPlainFolder = $state(false);
+  const plainFolder = $derived(
+    plainFolderMode && repoType === 'local' && plainFolderPick && plainFolderPick.path === repoPath
+      ? plainFolderPick.kind
+      : null,
+  );
+  // What the picker's git switch acts on in the Existing folder tab.
+  const gitSwitchFolder = $derived<'git-repo' | 'folder' | null>(
+    repoType !== 'local' || !repoPath
+      ? null
+      : plainFolder !== null || isNewRepo
+        ? 'folder'
+        : 'git-repo',
+  );
+  // With the toggle off, git-only controls are hidden until a git repo is picked.
+  const plainFolderCreate = $derived(
+    plainFolderMode && repoType === 'local' && (plainFolder !== null || !repoPath),
+  );
+  const plainFolderWorkspaces$ = selectPlainFolderWorkspaceItems();
   const checkoutFormId = uuidv4();
-  const labsGitLab$ = selectLabsGitLabEnabled();
   const gitlabInstance$ = selectGitLabAuthInstanceBaseUrl();
   const gitlabConfigured$ = selectGitLabAuthIsConfigured();
   const gitlabStatusReady$ = selectGitLabStatusReady();
+  // GitLab projects need the host's checkout contract; main refuses capture without it.
+  const gitlabCheckoutSupported$ = selectGitLabInstanceSetupSupported();
   const checkoutForm$ = selectCheckoutForm(checkoutFormId);
   const checkoutSelection$ = selectCheckoutSelection(checkoutFormId);
   const checkoutProjects$ = selectCheckoutProjects(checkoutFormId);
@@ -588,13 +664,7 @@
     appStore.dispatch(projectSelected(checkoutFormId, scopeKey, path));
   }
   function pickRecentCheckoutProject(projectPath: string, instanceBaseUrl: string) {
-    if (
-      !$labsGitLab$ ||
-      !$gitlabStatusReady$ ||
-      !$gitlabConfigured$ ||
-      instanceBaseUrl !== $gitlabInstance$
-    )
-      return;
+    if (!$gitlabStatusReady$ || !$gitlabConfigured$ || instanceBaseUrl !== $gitlabInstance$) return;
     const form = selectCheckoutForm.select(appStore.state, checkoutFormId);
     if (form?.status === 'unavailable') return;
     if (form?.scopeKey) {
@@ -677,6 +747,11 @@
   // Context items for attachments: images (thumbnail pills) and staged
   // non-image files (path-only until placed at workspace.create redemption)
   let contextItems = $state<ContextItem[]>([]);
+  // Start On: a remote agent starts from the workspace's last commit, which a
+  // new repository or a plain folder lacks, so then the first agent stays here.
+  const startOnBackendOnly = $derived<'new-repo' | 'plain-folder' | null>(
+    plainFolder !== null ? 'plain-folder' : isNewRepo ? 'new-repo' : null,
+  );
   // Use saved state first, then fall back to last submitted values, then defaults
   // NOTE: selectedSpecialist can be null (meaning "General / no specialist").
   // We check !== undefined instead of using ?? because null is a valid value
@@ -722,6 +797,9 @@
   // Track if team mode is selected (the orchestrator specialist coordinates).
   // Defaults to single-agent mode on first launch; a remembered choice wins.
   let isTeamMode = $state<boolean>(savedAgentSettings?.isTeamMode ?? false);
+  // Start On: remembered machine id ('' = the current backend). The row
+  // resolves it against the machines available now (selectEffectiveStartOn).
+  let startOnMachineId = $state<string>(savedAgentSettings?.startOnMachineId ?? '');
 
   function resetUnavailableSpecialist(): void {
     selectedSpecialist = isTeamMode
@@ -743,11 +821,27 @@
   // form state.
   let setupScript = $state('');
   let showSetupScript = $state(false); // Always collapsed on mount
+  let showSetupScriptPicker = $state(false);
+  let createSetupScript = $state(false);
+  function openSetupScript(createNew = false) {
+    // The editor captures the persistent field as its focus-return target.
+    controlsContainer?.querySelector<HTMLElement>('[data-setup-script-trigger]')?.focus();
+    createSetupScript = createNew;
+    showSetupScript = true;
+  }
   let setupScriptName = $state('Custom');
   let setupScriptNameSource = $state<SetupScriptNameSource>('custom');
   let isCustomSetupScript = $state(false);
   let setupScriptExplicit = false;
   let repoConfigError = $state(false);
+
+  function selectSetupScript(choice: SetupScriptChoice) {
+    setupScript = choice.content;
+    setupScriptName = choice.name;
+    setupScriptNameSource = choice.source;
+    isCustomSetupScript = choice.source === 'custom';
+    setupScriptExplicit = true;
+  }
 
   // Repo-committed setup script from <repo>/.intent/config.json (local repos
   // read the file over IPC; GitHub repos use `github.repoConfig.get`).
@@ -810,6 +904,8 @@
   // 'unknown' = the probe couldn't run (transport failure / daemon unreachable)
   const gitAvailability$ = selectWorkspaceInitializerGitAvailability();
   const gitAvailable = $derived($gitAvailability$);
+  // A plain-folder create needs no git, so it never shows the git banners or hint.
+  const gitNoticeAvailability = $derived(plainFolderCreate ? true : gitAvailable);
 
   // GitHub auth state - tracks if user needs to authenticate for private repos
   let githubAuthNeeded = $state<'none' | 'not-authenticated' | 'no-access'>('none');
@@ -827,6 +923,14 @@
   // The PR's target (base) branch — sent as `baseRef` on create so the
   // workspace diffs/merges against the PR's merge target (PROTOCOL §5.1)
   let selectedPRTargetBranch = $state<string>('');
+
+  function usePrBranch() {
+    if (!selectedPRBranch) return;
+    branch = selectedPRBranch;
+    document.dispatchEvent(
+      new CustomEvent('initializer-branch-updated', { detail: { branch: selectedPRBranch } }),
+    );
+  }
 
   let didApplyHydratedCompactState = $state(false);
   let didApplyHydratedLastSelectedRepo = $state(false);
@@ -848,6 +952,7 @@
     if (!settings || agentSetupPinned()) return;
     if (settings.selectedSpecialist !== undefined) selectedSpecialist = settings.selectedSpecialist;
     if (settings.isTeamMode !== undefined) isTeamMode = settings.isTeamMode;
+    if (settings.startOnMachineId !== undefined) startOnMachineId = settings.startOnMachineId;
     selectedProvider = settings.selectedProvider ?? selectedProvider;
     const model = settings.selectedModel;
     // A persisted bare model id belongs to the provider persisted with it;
@@ -896,6 +1001,51 @@
     scope = data.scope || '';
   }
 
+  /**
+   * Reopen a plain folder remembered from the last create (Labs) as an
+   * existing plain folder with the git switch off. The folder is checked
+   * first: one that has become a git repository opens as a git repo, and a
+   * missing or unreadable one, or Labs off, preselects nothing.
+   * With `prefilled`, `path` is already selected as a local repo (a palette
+   * Folder row): the same check then only upgrades it to a plain folder.
+   */
+  let folderSelectionRevision = 0;
+
+  async function restoreRememberedPlainFolder(path: string, prefilled = false) {
+    const revision = folderSelectionRevision;
+    let status: {
+      exists: boolean;
+      isDirectory: boolean;
+      isGitRepo: boolean;
+      isSubdirectoryOfGitRepo?: boolean;
+      relativePathFromGitRoot?: string;
+    } | null = null;
+    try {
+      const result = await invoke<any>('file:getDirectoryStatus', { path });
+      status = result?.success && result.data ? result.data : null;
+    } catch (err) {
+      logger.warn('Failed to check the remembered plain folder', err);
+    }
+    // Anything picked while the folder was checked wins.
+    const selectionTaken = prefilled ? repoPath !== path || repoType !== 'local' : !!repoPath;
+    if (!mounted || revision !== folderSelectionRevision || selectionTaken || repoType === 'gitlab')
+      return;
+    if (!status?.exists || !status.isDirectory) return;
+    if (status.isGitRepo || status.isSubdirectoryOfGitRepo) {
+      applyLastSelectedRepo({
+        path,
+        type: 'local',
+        isValidPath: true,
+        scope: status.isSubdirectoryOfGitRepo ? status.relativePathFromGitRoot : undefined,
+      });
+      return;
+    }
+    if (!initializeGitChoice.available) return;
+    if (initializeGitChoice.initializeGit) initializeGitChoice.set(false);
+    applyLastSelectedRepo({ path, type: 'local', isValidPath: true });
+    plainFolderPick = { path, kind: 'existing' };
+  }
+
   $effect(() => {
     if (!$workspaceInitializerHydrated$ || didApplyHydratedCompactState) return;
     if ($compactFormState$) {
@@ -922,6 +1072,7 @@
         settings.selectedProvider ??
         $defaultProviderId$) === provider;
     isTeamMode = settings.isTeamMode ?? false;
+    startOnMachineId = settings.startOnMachineId ?? '';
     selectedSpecialist =
       settings.selectedSpecialist !== undefined
         ? settings.selectedSpecialist
@@ -998,7 +1149,9 @@
     if (hydrationAction === 'wait') return;
 
     didApplyHydratedLastSelectedRepo = true;
-    if (hydrationAction === 'restore' && lastSelectedRepo) {
+    if (hydrationAction === 'restore' && lastSelectedRepo?.plainFolder) {
+      void restoreRememberedPlainFolder(lastSelectedRepo.path);
+    } else if (hydrationAction === 'restore' && lastSelectedRepo) {
       applyLastSelectedRepo(lastSelectedRepo);
     } else if (hydrationAction === 'restore-recent' && recentRepos.length > 0) {
       // Fall back to the most recently used repository
@@ -1208,11 +1361,17 @@
 
         // Apply repo and branch settings — a repoPath prefill is always a
         // local repo, so set the full selection (clearing any restored
-        // github state) so the picker opens on the Copy local repo tab
+        // github state) so the picker opens on the Existing folder tab
         const hasCheckoutDraft = data.repositoryCheckoutDraft !== undefined;
         const checkoutDraft = readRepositoryCheckoutDraft(data.repositoryCheckoutDraft);
         if (hasCheckoutDraft) restoreCheckout(checkoutDraft, !checkoutDraft);
         else if (data.repoPath) {
+          const repositoryChanged = repositorySelectionChanged({
+            repoPath: data.repoPath,
+            repoType: 'local',
+            githubUrl: '',
+            isNewRepo: false,
+          });
           repoPath = data.repoPath;
           repoType = 'local';
           githubUrl = '';
@@ -1226,7 +1385,7 @@
           // checkout or a branch that doesn't exist in the local repo. An
           // explicit data.branch (applied below) still wins.
           remoteSetup = null;
-          branch = '';
+          if (repositoryChanged) branch = '';
         }
         if (!hasCheckoutDraft && data.branch) branch = data.branch;
         // A link for a folder with no workspace (the `intent` CLI) asks for
@@ -1347,6 +1506,7 @@
   async function preselectGitHubPrefillRepo(
     target: { owner: string; repo: string },
     isStale?: () => boolean,
+    exactRemote = false,
   ) {
     const candidates: GitHubPrefillRepoCandidate[] = [];
     if (repoPath && repoType !== 'remote' && repoType !== 'gitlab') {
@@ -1364,6 +1524,7 @@
     const selection = await matchGitHubPrefillRepo({
       owner: target.owner,
       repo: target.repo,
+      exactRemote,
       candidates,
       probeRemote: async (path) => {
         if (typeof window === 'undefined' || !window.electronAPI) return null;
@@ -1456,6 +1617,7 @@
       queueMicrotask(() => {
         lastAppliedInitialRepoKey = repoKey;
         const formState = mapInitialRepoToFormState(repo);
+        const repositoryChanged = repositorySelectionChanged(formState);
         if (formState.repoType === 'gitlab')
           restoreCheckout(formState.repositoryCheckoutDraft, formState.invalidCheckoutDraft);
 
@@ -1463,7 +1625,8 @@
         if (formState.isValidPath !== undefined) isValidPath = formState.isValidPath;
         if (formState.isNewRepo !== undefined) isNewRepo = formState.isNewRepo;
         if (formState.scope !== undefined) scope = formState.scope;
-        if (formState.branch !== undefined) branch = formState.branch;
+        if (formState.branch !== undefined && (repositoryChanged || formState.branch !== ''))
+          branch = formState.branch;
         if (formState.repoType !== undefined) repoType = formState.repoType;
         if (formState.githubUrl !== undefined) githubUrl = formState.githubUrl;
         if (formState.remoteSetup) remoteSetup = formState.remoteSetup;
@@ -1679,6 +1842,30 @@
   // on the Create button; null when no create is running.
   let activeCreateProgressId: string | null = $state(null);
   let error: string | null = $state(null);
+  // The create failure behind `error`, shown in the shared creation error box
+  // (cause, guidance, Try again, and Continue for `base-refresh-failed`). It
+  // applies only while `error` still holds its message, so every existing
+  // `error = null` reset also hides the box.
+  let createFailure: {
+    message: string;
+    errorCode: string | null;
+    baseRefreshFailure: BaseRefreshFailure | null;
+    /** The repository and base the failed create used; see `createFormKey`. */
+    formKey: string;
+  } | null = $state(null);
+  // Repository and base of the latest submitted create. Continue re-sends the
+  // same create, so it is offered only while the form still matches it.
+  let submittedFormKey = '';
+  const createFormKey = $derived(
+    JSON.stringify([
+      repoType,
+      repoPath,
+      githubUrl,
+      branch,
+      selectedPRBranch,
+      selectedPRTargetBranch,
+    ]),
+  );
   let controlsContainer: HTMLDivElement | null = $state(null);
   let richTextarea: RichTextarea | null = $state(null);
 
@@ -1788,6 +1975,7 @@
     untrack(() => {
       if (previousSetupScriptProbeKey !== key) {
         showSetupScript = false;
+        showSetupScriptPicker = false;
         previousSetupScriptProbeKey = key;
         repoConfigScript = null;
         repoConfigScriptRepo = null;
@@ -1807,6 +1995,7 @@
         repoConfigScriptRepo = null;
         setupScriptExplicit = false;
         showSetupScript = false;
+        showSetupScriptPicker = false;
 
         // On initial mount, don't override if there's already a setup script
         // set (e.g., from restored form state). On repo switches, always
@@ -1860,21 +2049,57 @@
   // `gitAvailable === 'unknown'` (probe couldn't run) does NOT block: only a
   // daemon-confirmed missing git (false) or a still-pending probe (null) gates.
   // A failed/placing attachment pill also blocks (retry or remove to proceed).
+  // New Workspace → Import a session: Create waits while the picked session's
+  // repository and branch are still being matched (see selectImportSession).
+  let importSessionMatching = $state(false);
   const isValid = $derived(
     $canCreateWorkspace$ &&
-      (gitAvailable === true || gitAvailable === 'unknown') &&
-      (repoType === 'gitlab'
-        ? $checkoutCanCreate$
-        : !!repoPath &&
-          isValidPath &&
-          // No worktree on a local folder needs no branch (it may not be a repo).
-          (isNewRepo ||
-            !!branch ||
-            repoType === 'remote' ||
-            (skipIsolation && repoType === 'local')) &&
-          (repoType !== 'github' || githubAuthNeeded === 'none')) &&
-      !hasBlockingAttachments(contextItems),
+      // A plain folder needs no git.
+      (plainFolder !== null || gitAvailable === true || gitAvailable === 'unknown') &&
+      (plainFolder !== null
+        ? !!repoPath && isValidPath
+        : repoType === 'gitlab'
+          ? $checkoutCanCreate$
+          : !!repoPath &&
+            isValidPath &&
+            // No worktree on a local folder needs no branch (it may not be a repo).
+            (isNewRepo ||
+              !!branch ||
+              repoType === 'remote' ||
+              (skipIsolation && repoType === 'local')) &&
+            (repoType !== 'github' || githubAuthNeeded === 'none')) &&
+      !hasBlockingAttachments(contextItems) &&
+      !importSessionMatching,
   );
+
+  /**
+   * The user flipped the git switch in the picker's Existing folder or New tab.
+   * For a picked git repo it is the isolation setting (on: its own worktree;
+   * off: in place on its current branch), shared with the branch selector.
+   * Otherwise it drops a pick made for the other mode and reopens that tab. A
+   * GitHub/GitLab selection stays until a folder is picked (cloning is always git).
+   */
+  function handleInitializeGitChange(value: boolean, tab: 'local' | 'new') {
+    folderSelectionRevision++;
+    // Read before the choice flips: the plain-folder kind derives from it.
+    const folder = gitSwitchFolder;
+    initializeGitChoice.set(value);
+    if (repoType !== 'local' || !repoPath) return;
+    if (tab === 'local' && folder === 'git-repo') {
+      skipIsolation = !value;
+      return;
+    }
+    if (plainFolderPick?.path === repoPath || isNewRepo) {
+      repoPath = '';
+      isNewRepo = false;
+      isValidPath = false;
+      branch = '';
+      scope = '';
+      plainFolderPick = null;
+      // Clearing the pick remounts the picker; keep the user in the same tab.
+      void tick().then(() => repoAndBranchPicker?.openFolderSelection?.(tab));
+    }
+  }
 
   // Derived GitHub repo info for IssueSuggestions
   const githubRepoInfo = $derived.by(() => {
@@ -1908,10 +2133,13 @@
     if (!isExpanded) return;
 
     function handleGlobalKeydown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        collapse();
-      }
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // The containing dialog owns dismissal; menus own their own Escape.
+      if (controlsContainer?.closest('[data-slot="dialog-content"]')) return;
+      if (e.target instanceof Element && e.target.closest('[role="menu"], [role="listbox"]'))
+        return;
+      e.preventDefault();
+      collapse();
     }
 
     window.addEventListener('keydown', handleGlobalKeydown);
@@ -1970,20 +2198,41 @@
       isValidPath?: boolean;
       scope?: string;
       remoteSetup?: any;
+      plainFolder?: 'existing' | 'new';
     }>,
   ) {
+    // Another codebase pick replaces the session's codebase: drop the import.
+    if (!applyingImportSessionMatch) {
+      cancelImportSessionMatch();
+      importSessionPick = null;
+    }
+    const repositoryChanged =
+      repositorySelectionChanged({
+        repoPath: event.detail.path,
+        repoType: event.detail.type,
+        githubUrl: event.detail.githubUrl || '',
+        isNewRepo: !!event.detail.isNewRepo,
+      }) || plainFolderPick?.kind !== event.detail.plainFolder;
     appStore.dispatch(checkoutClosed(checkoutFormId));
+    folderSelectionRevision++;
     repoPath = event.detail.path;
     repoType = event.detail.type === 'remote' ? 'remote' : event.detail.type;
+    plainFolderPick = event.detail.plainFolder
+      ? { path: event.detail.path, kind: event.detail.plainFolder }
+      : null;
+    // A plain folder has no PR context; drop one picked before switching.
+    if (plainFolderPick) selectedPRNumber = null;
     isNewRepo = event.detail.isNewRepo || false;
     isValidPath = event.detail.isValidPath ?? false;
     scope = event.detail.scope || '';
     githubUrl = event.detail.githubUrl || '';
-    branch = isNewRepo
-      ? 'main'
-      : event.detail.type === 'remote'
-        ? event.detail.remoteSetup?.branch || 'main'
-        : '';
+    if (repositoryChanged || event.detail.type === 'remote') {
+      branch = isNewRepo
+        ? 'main'
+        : event.detail.type === 'remote'
+          ? event.detail.remoteSetup?.branch || 'main'
+          : '';
+    }
 
     // Handle remote setup from repo selector
     if (event.detail.type === 'remote' && event.detail.remoteSetup) {
@@ -1998,19 +2247,128 @@
     if (event.detail.type === 'github') {
       skipIsolation = false;
     }
+    // The git switch decides how a local pick is worked on (Labs): a git repo
+    // follows it, a new repository works in place on main with no new branch.
+    if (initializeGitChoice.visible && event.detail.type === 'local') {
+      const next = skipIsolationForPick(
+        plainFolderPick && plainFolderMode ? 'plain' : isNewRepo ? 'new-repo' : 'git-repo',
+        initializeGitChoice.initializeGit,
+      );
+      if (next !== null) skipIsolation = next;
+    }
 
-    // Reset GitHub auth state when repo changes - will be updated by BranchSelector
-    githubAuthNeeded = 'none';
-
-    // Reset branch status state when repo changes
-    branchBehind = 0;
-    pullError = null;
-    selectedPRBranch = '';
-    selectedPRTargetBranch = '';
+    // Reselecting the same repository does not reload BranchSelector.
+    if (repositoryChanged) {
+      githubAuthNeeded = 'none';
+      branchBehind = 0;
+      pullError = null;
+      selectedPRBranch = '';
+      selectedPRTargetBranch = '';
+    }
   }
+
+  // New Workspace → Import a session: the picked session becomes the first agent.
+  let importSessionPick = $state<SessionImportSelection | null>(null);
+  // Each repo/branch match for a picked session gets a revision. Any other
+  // repo or branch change, a new pick, or a submit bumps it, so a late result
+  // never overrides the user's choice or a create already under way.
+  let importSessionRevision = 0;
+  // True only while a match result is being applied through the shared handlers.
+  let applyingImportSessionMatch = false;
+
+  function cancelImportSessionMatch() {
+    importSessionRevision++;
+    importSessionMatching = false;
+  }
+
+  function applyImportSessionMatch(apply: () => void) {
+    applyingImportSessionMatch = true;
+    try {
+      apply();
+    } finally {
+      applyingImportSessionMatch = false;
+    }
+  }
+
+  /**
+   * The git root holding the session: the daemon's `repoRoot` (the tab picks it),
+   * else a known repository or the folder's status on the daemon host.
+   */
+  async function sessionRepositoryRoot(pick: SessionImportSelection): Promise<string | null> {
+    if (pick.repoRoot) return pick.repoRoot;
+    const cwd = pick.cwd;
+    const recent = matchSessionRepository(cwd, [
+      ...(repoPath && repoType === 'local' ? [{ path: repoPath, type: 'local' as const }] : []),
+      ...$recentRepos$,
+    ]);
+    if (recent) return recent.path;
+    try {
+      const result = await invoke<{
+        success?: boolean;
+        data?: {
+          exists?: boolean;
+          isGitRepo?: boolean;
+          isSubdirectoryOfGitRepo?: boolean;
+          relativePathFromGitRoot?: string;
+        };
+      }>('file:getDirectoryStatus', { path: cwd });
+      const status = result?.success ? result.data : undefined;
+      if (!status?.exists) return null;
+      if (status.isGitRepo) return cwd;
+      if (status.isSubdirectoryOfGitRepo && status.relativePathFromGitRoot)
+        return gitRootFromSubdirectory(cwd, status.relativePathFromGitRoot);
+    } catch (err) {
+      logger.debug('Could not check the imported session folder', err);
+    }
+    return null;
+  }
+
+  /**
+   * Pick (or clear) a session to import. Preselects the repository holding the
+   * session's cwd and, when it still exists there, its last branch as the base.
+   */
+  async function selectImportSession(pick: SessionImportSelection | null) {
+    const revision = ++importSessionRevision;
+    importSessionPick = pick;
+    importSessionMatching = !!pick;
+    if (!pick) return;
+    const current = () => mounted && revision === importSessionRevision;
+    try {
+      const root = await sessionRepositoryRoot(pick);
+      if (!current() || !root) return;
+      if (repoType !== 'local' || repoPath !== root) {
+        const detail = { path: root, type: 'local' as const, isValidPath: true };
+        applyImportSessionMatch(() => handleRepoChange({ detail } as CustomEvent<typeof detail>));
+      }
+      if (!pick.gitBranch) return;
+      const listing = await appClient.git.getBranches(root, true);
+      if (!current() || repoPath !== root) return;
+      const base = sessionBaseBranch(pick.gitBranch, listing);
+      if (base)
+        applyImportSessionMatch(() =>
+          handleBranchChange(new CustomEvent('branch', { detail: { branch: base } })),
+        );
+    } finally {
+      if (revision === importSessionRevision) importSessionMatching = false;
+    }
+  }
+
+  // A GitLab or other non-local pick also replaces the session's codebase.
+  $effect(() => {
+    if (importSessionPick && !importSessionMatching && repoType !== 'local')
+      untrack(() => (importSessionPick = null));
+  });
+
+  const importSessionChoice = {
+    get selected() {
+      return importSessionPick;
+    },
+    onSelect: (pick: SessionImportSelection) => void selectImportSession(pick),
+  };
 
   function handleBranchChange(event: CustomEvent<{ branch: string }>) {
     logger.debug('handleBranchChange called', { branch: event.detail.branch });
+    if (!applyingImportSessionMatch) cancelImportSessionMatch();
     branch = event.detail.branch;
 
     // Dispatch event for context mention pills to know the current branch
@@ -2055,7 +2413,31 @@
     await submitWorkspace();
   }
 
-  async function submitWorkspace(continuation?: () => boolean) {
+  /** Continue from last-fetched: the same create, without refreshing its base (PROTOCOL §9.2). */
+  async function handleContinueFromLastFetched() {
+    const failure =
+      createFailure?.message === error && createFailure.formKey === createFormKey
+        ? createFailure.baseRefreshFailure
+        : null;
+    if (!failure) return;
+    await submitWorkspace(undefined, { baseRef: failure.baseRef, remote: failure.remote });
+  }
+
+  /**
+   * The cause of a failed create as the daemon sent it: never rewritten into
+   * generic git text. Only the client-side transport timeout keeps its
+   * "may still be finishing" wording.
+   */
+  function createFailureMessage(failureMessage: string): string {
+    return failureMessage.toLowerCase().includes('json-rpc request timed out: workspace.create') // i18n-ignore (transport error text)
+      ? getGitErrorMessage(failureMessage)
+      : failureMessage;
+  }
+
+  async function submitWorkspace(
+    continuation?: () => boolean,
+    continueFromLastFetched?: WorkspaceInitializationStaleBase,
+  ) {
     if (continuation && !continuation()) return;
     if (selectWorkspaceInitializationResume.select(appStore.state, initializationConsumerId)) {
       await retryPendingFirstMessage();
@@ -2072,6 +2454,22 @@
       hasBlockingAttachments(contextItems)
     )
       return;
+    // Agents edit an existing plain folder in place with no undo: confirm first.
+    // Cancel creates nothing.
+    if (!continuation && plainFolder === 'existing') {
+      if (isConfirmingPlainFolder) return;
+      const confirmedPath = repoPath;
+      isConfirmingPlainFolder = true;
+      let confirmed = false;
+      try {
+        confirmed = await confirmPlainFolderInPlace(confirmedPath, $plainFolderWorkspaces$);
+      } finally {
+        isConfirmingPlainFolder = false;
+      }
+      if (!confirmed || !mounted || plainFolder !== 'existing' || repoPath !== confirmedPath)
+        return;
+      if (!isValid || isCreating) return;
+    }
     const repositoryCheckout =
       repoType === 'gitlab' ? selectCheckoutSelection.select(appStore.state, checkoutFormId) : null;
     if (repoType === 'gitlab' && !repositoryCheckout) return;
@@ -2105,8 +2503,11 @@
       });
     const preparationCurrent = () => current() && setupScriptProbeKey === preparationRepoKey;
     pullContinuation = null;
+    // A create is under way: a match still in flight must not change the form.
+    cancelImportSessionMatch();
     isCreating = true;
     error = null;
+    submittedFormKey = createFormKey;
 
     const initializationResourceId = `${admission}:${generation}`;
     let handedOff = false;
@@ -2171,17 +2572,21 @@
 
             if (mention.type === 'script') {
               try {
-                const { selectScriptOutput, selectScriptById, selectScriptRuntime } =
+                const { selectScriptById, selectScriptRuntime } =
                   await import('$store/renderer/slices/scripts/scripts-selectors');
                 if (!preparationCurrent()) return null;
-                const { scriptOutputToLines } = await import('$lib/utils/script-output-text');
+                const { readScriptContextOutputLines } =
+                  await import('$features/scripts/utils/script-context-output');
                 if (!current()) return null;
                 const scriptId = mention.id;
                 const wsId = (mention.meta?.workspaceId as string) || null;
-                const state = appStore.state;
-                const outputLines = scriptOutputToLines(
-                  selectScriptOutput.select(state, wsId, scriptId),
+                const outputLines = await readScriptContextOutputLines(
+                  appStore.state,
+                  wsId,
+                  scriptId,
                 );
+                if (!preparationCurrent()) return null;
+                const state = appStore.state;
                 const script = selectScriptById.select(state, wsId, scriptId);
                 const runtime = selectScriptRuntime.select(state, wsId, scriptId);
 
@@ -2268,6 +2673,7 @@
         branchBehind,
         pullEnabled: shouldPullBeforeCreate,
         skipIsolation,
+        plainFolder,
         selectedPrNumber: selectedPRNumber,
         draft: {
           ownerId: draftOwnerId,
@@ -2297,6 +2703,10 @@
           selectedReasoningEffort,
           isTeamMode,
           selectedProvider,
+          // A new repository or a plain folder has no commit for a remote agent to start from.
+          startOnMachineId: startOnBackendOnly
+            ? ''
+            : selectEffectiveStartOn.select(appStore.state, startOnMachineId, selectedProvider),
         },
         rememberAgentRepoKey,
         setupScriptExplicit,
@@ -2305,6 +2715,14 @@
         setupScriptProbeKey: setupScriptProbeKey ?? null,
         setupScriptRepoKey: setupScriptRepoKey ?? null,
         formPersistence: debugConfig.get('enableFormPersistence'),
+        importSession: importSessionPick
+          ? {
+              provider: importSessionPick.provider,
+              sessionId: importSessionPick.sessionId,
+              title: importSessionPick.title,
+            }
+          : null,
+        ...(continueFromLastFetched ? { continueFromLastFetched } : {}),
       };
       if (!preparationCurrent()) return;
       const initialization = workspaceInitializationSubmitted(submission, {
@@ -2365,6 +2783,7 @@
         draftCleared = true;
         clearForm(true);
         if (!active.current()) return;
+        // eslint-disable-next-line intent/no-raw-workspace-navigation -- the initialization saga's installWorkspace already opened this new workspace's tab.
         const navigation = goto(`/workspace/${outcome.workspaceId}`);
         if (active.current()) oncreate?.();
         await navigation;
@@ -2395,6 +2814,17 @@
         appStore.dispatch(refetchSpecialistsRequested());
         resetUnavailableSpecialist();
         error = m.workspace_compactInitializer_specialistUnavailable_error();
+      } else if (outcome.stage === 'create') {
+        const message = failureMessage
+          ? createFailureMessage(failureMessage)
+          : m.workspace_compactInitializer_createFailed_error();
+        error = message;
+        createFailure = {
+          message,
+          errorCode: outcome.errorCode ?? null,
+          baseRefreshFailure: outcome.baseRefreshFailure ?? null,
+          formKey: submittedFormKey,
+        };
       } else {
         error = failureMessage
           ? getGitErrorMessage(failureMessage)
@@ -2430,6 +2860,15 @@
       isNewRepo = false;
       isValidPath = true;
     }
+    // A plain folder now exists (one made with New too), so it stays selected
+    // as an existing plain folder; the in-place warning still guards each create.
+    const keptPlainFolder = !preserveSubmission && plainFolder !== null && !!repoPath;
+    if (keptPlainFolder) {
+      plainFolderPick = { path: repoPath, kind: 'existing' };
+      isValidPath = true;
+      branch = '';
+      scope = '';
+    }
     if (
       !preserveSubmission &&
       debugConfig.get('enableFormPersistence') &&
@@ -2443,6 +2882,7 @@
           ...(githubUrl ? { githubUrl } : {}),
           isValidPath,
           ...(scope ? { scope } : {}),
+          ...(keptPlainFolder ? { plainFolder: true as const } : {}),
         }),
       );
     }
@@ -2456,6 +2896,8 @@
       scope = '';
     }
     remoteSetup = null;
+    cancelImportSessionMatch();
+    importSessionPick = null;
     // A late drafts.get or its delayed editor update must not refill the form.
     draftRestoreCancelled = true;
     initialPrompt = '';
@@ -2465,13 +2907,14 @@
     // These are preserved so the user's last agent selection persists across workspace creations
     setupScript = '';
     showSetupScript = false;
+    showSetupScriptPicker = false;
     setupScriptName = 'Custom';
     setupScriptNameSource = 'custom';
     isCustomSetupScript = false;
 
     // Restore the last used setup script for the preserved repo so the next
     // workspace creation defaults to the same script
-    if (repoPath && repoType !== 'gitlab') {
+    if (repoPath && repoType !== 'gitlab' && !keptPlainFolder) {
       restoreLastUsedSetupScript(repoPath);
     }
 
@@ -2506,15 +2949,21 @@
       selectedReasoningEffort,
       isTeamMode,
       selectedProvider,
+      // A new repository or a plain folder has no commit for a remote agent to start from.
+      startOnMachineId: startOnBackendOnly
+        ? ''
+        : selectEffectiveStartOn.select(appStore.state, startOnMachineId),
       skipIsolation,
       remoteSetup, // null at this point
-      // Repo selection — preserved so the next form re-opens on the same repo
-      repoPath,
+      // Repo selection — preserved so the next form re-opens on the same repo.
+      // A plain folder is not saved here (it would reopen as a git pick): the
+      // next form restores it from the last selected repo after re-checking it.
+      repoPath: keptPlainFolder ? '' : repoPath,
       repoType,
       githubUrl,
       branch,
       isNewRepo,
-      isValidPath,
+      isValidPath: keptPlainFolder ? false : isValidPath,
       scope,
       scopeRepoPath: scope ? repoPath : undefined,
     };
@@ -3023,6 +3472,7 @@
                 message: error.message,
               })
             : m.workspace_compactInitializer_enhanceFailed_error(),
+        enhanceUnavailableDetail(error),
       );
     } finally {
       if (currentRequestId !== cancelledRequestId) {
@@ -3093,7 +3543,7 @@
 <svelte:window onkeydowncapture={handleMicEscape} />
 
 <!-- Compact Initializer -->
-<div class="w-full mx-auto" bind:this={controlsContainer}>
+<div class="workspace-initializer w-full mx-auto" bind:this={controlsContainer}>
   <!-- Hidden file input for file attachment (images inserted inline, other files as mentions) -->
   <Input
     type="file"
@@ -3104,487 +3554,499 @@
     onchange={handleFileInputChange}
   />
 
-  <!-- Bordered container: Linear issues + Text area -->
-  <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
-  <div
-    class="relative w-full rounded-lg border border-border bg-background transition-all duration-spring-moderate ease-spring-moderate motion-reduce:transition-none"
-    class:drag-over={isDraggingOver}
-    ondragover={handleDragOver}
-    ondragleave={handleDragLeave}
-    ondrop={handleDrop}
-    onpaste={handlePaste}
-    onclick={(event) => {
-      if (event.isTrusted && !hasFiredClick) {
-        hasFiredClick = true;
-      }
-    }}
-    role="region"
-  >
-    <!-- Drag overlay -->
-    {#if isDraggingOver}
+  <div class="initializer-layout" class:expanded={isExpanded}>
+    <div
+      class="prompt-pane min-w-0 transition-opacity duration-spring-moderate ease-spring-moderate motion-reduce:transition-none"
+    >
+      <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
       <div
-        class="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-primary/5 pointer-events-none"
-      >
-        <div class="flex flex-col items-center gap-2 text-primary-ink">
-          <Fa icon={faPaperclip} class="w-6 h-6" />
-          <span class="text-sm font-medium">{m.workspace_compactInitializer_dropFiles_label()}</span
-          >
-        </div>
-      </div>
-    {/if}
-
-    <!-- Text area -->
-    <div class="w-full relative overflow-hidden rounded-t-xl">
-      <RichTextarea
-        ariaLabel={m.ui_richTextarea_prompt_ariaLabel()}
-        bind:this={richTextarea}
-        bind:value={initialPrompt}
-        placeholder={m.workspace_compactInitializer_prompt_placeholder()}
-        disabled={isEnhancing || isCreating}
-        repoPath={repoType === 'local' ? repoPath : undefined}
-        onfocus={() => {
-          isExpanded = true;
-        }}
-        onkeydown={(event) => {
-          if (
-            event.isTrusted &&
-            !hasFiredType &&
-            !event.metaKey &&
-            !(event.ctrlKey && !event.altKey)
-          ) {
-            // Allow single chars, IME (Process/Dead), and non-BMP (length > 1)
-            const isTyping =
-              event.key.length === 1 ||
-              event.key === 'Process' ||
-              event.key === 'Dead' ||
-              event.key === 'Unidentified';
-            if (isTyping) {
-              hasFiredType = true;
-            }
+        class="prompt-composer relative w-full rounded-lg {isExpanded
+          ? 'bg-transparent'
+          : 'bg-background'} transition-all duration-spring-moderate ease-spring-moderate motion-reduce:transition-none"
+        class:collapsed={!isExpanded}
+        class:drag-over={isDraggingOver}
+        ondragover={handleDragOver}
+        ondragleave={handleDragLeave}
+        ondrop={handleDrop}
+        onpaste={handlePaste}
+        onclick={(event) => {
+          if (event.isTrusted && !hasFiredClick) {
+            hasFiredClick = true;
           }
         }}
-        onblur={handleBlur}
-        onsubmit={handleSubmit}
-        onchange={handleContentChange}
-        minHeight={147}
-        maxHeight={Math.min(window?.innerHeight * 0.3 || 300, 500)}
-        class="bg-transparent border-none"
-      />
-
-      {#if isEnhancing}
-        <div class="enhance-shimmer-wrapper">
-          <div class="enhance-shimmer"></div>
-        </div>
-      {/if}
-    </div>
-
-    <!-- Attachment previews: image thumbnails plus staged non-image file
-         chips (placed at workspace.create; failed pills show retry) -->
-    {#if contextItems.some(isPreviewableAttachment)}
-      <div class="px-2.5 pt-2 pb-1 flex flex-wrap gap-2 items-center">
-        {#each contextItems.filter(isPreviewableAttachment) as item (item.id)}
-          <AttachmentPreview
-            id={item.id}
-            name={item.label}
-            type={item.type === 'folder'
-              ? 'folder'
-              : item.file?.type || item.imageMimeType || item.attachmentMimeType || ''}
-            size={item.file?.size ?? item.attachmentSize}
-            file={item.file}
-            imageData={item.imageData}
-            imageMimeType={item.imageMimeType}
-            onRemove={removeContextItem}
-            variant={isImageAttachment(item) ? 'thumbnail' : 'chip'}
-            placementStatus={item.placementStatus}
-            placementError={item.placementError}
-            onRetry={retryStagedItem}
-          />
-        {/each}
-      </div>
-    {/if}
-
-    <!-- Linear issue row (inside border, top-left) -->
-    {#if isExpanded}
-      <div
-        class="linear-row flex items-center gap-2 px-2.5 pt-1 pb-2.5 overflow-x-auto relative"
-        transition:slide={{ axis: 'y', tier: 'moderate' }}
+        role="region"
       >
-        <IssueSuggestions
-          onSelect={handleIssueSelect}
-          repositoryOwner={githubRepoInfo?.owner}
-          repositoryName={githubRepoInfo?.repo}
-        />
+        <!-- Drag overlay -->
+        {#if isDraggingOver}
+          <div
+            class="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-primary/5 pointer-events-none"
+          >
+            <div class="flex flex-col items-center gap-2 text-primary-ink">
+              <Fa icon={faPaperclip} class="w-6 h-6" />
+              <span class="text-sm font-medium"
+                >{m.workspace_compactInitializer_dropFiles_label()}</span
+              >
+            </div>
+          </div>
+        {/if}
 
-        <!-- Mic latch button: click starts dictation, click again (Esc
+        <!-- Text area -->
+        <div class="prompt-input w-full relative overflow-hidden rounded-t-xl">
+          <RichTextarea
+            ariaLabel={m.ui_richTextarea_prompt_ariaLabel()}
+            bind:this={richTextarea}
+            bind:value={initialPrompt}
+            placeholder={m.workspace_compactInitializer_prompt_placeholder()}
+            disabled={isEnhancing || isCreating}
+            repoPath={repoType === 'local' ? repoPath : undefined}
+            onfocus={() => {
+              isExpanded = true;
+            }}
+            onkeydown={(event) => {
+              if (
+                event.isTrusted &&
+                !hasFiredType &&
+                !event.metaKey &&
+                !(event.ctrlKey && !event.altKey)
+              ) {
+                // Allow single chars, IME (Process/Dead), and non-BMP (length > 1)
+                const isTyping =
+                  event.key.length === 1 ||
+                  event.key === 'Process' ||
+                  event.key === 'Dead' ||
+                  event.key === 'Unidentified';
+                if (isTyping) {
+                  hasFiredType = true;
+                }
+              }
+            }}
+            onblur={handleBlur}
+            onsubmit={handleSubmit}
+            onchange={handleContentChange}
+            minHeight={isExpanded ? 260 : 147}
+            maxHeight={Math.min(window?.innerHeight * 0.5 || 400, 500)}
+            class="bg-transparent border-none"
+          />
+
+          {#if isEnhancing}
+            <div class="enhance-shimmer-wrapper">
+              <div class="enhance-shimmer"></div>
+            </div>
+          {/if}
+        </div>
+
+        <!-- Attachment previews: image thumbnails plus staged non-image file
+         chips (placed at workspace.create; failed pills show retry) -->
+        {#if contextItems.some(isPreviewableAttachment)}
+          <div
+            class="px-2.5 pt-2 pb-1 flex flex-wrap gap-2 items-center"
+            data-testid="new-workspace-attachments"
+          >
+            {#each contextItems.filter(isPreviewableAttachment) as item (item.id)}
+              <AttachmentPreview
+                id={item.id}
+                name={item.label}
+                type={item.type === 'folder'
+                  ? 'folder'
+                  : item.file?.type || item.imageMimeType || item.attachmentMimeType || ''}
+                size={item.file?.size ?? item.attachmentSize}
+                file={item.file}
+                imageData={item.imageData}
+                imageMimeType={item.imageMimeType}
+                onRemove={removeContextItem}
+                variant={isImageAttachment(item) ? 'thumbnail' : 'chip'}
+                placementStatus={item.placementStatus}
+                placementError={item.placementError}
+                onRetry={retryStagedItem}
+              />
+            {/each}
+          </div>
+        {/if}
+
+        {#if isExpanded}
+          <div class="prompt-footer" transition:slide={{ axis: 'y', tier: 'moderate' }}>
+            <div class="prompt-context">
+              {#if !plainFolderCreate}
+                <IssueSuggestions
+                  iconOnly
+                  onSelect={handleIssueSelect}
+                  repositoryOwner={githubRepoInfo?.owner}
+                  repositoryName={githubRepoInfo?.repo}
+                />
+              {/if}
+            </div>
+            <div class="prompt-actions">
+              <!-- Enhance prompt button (§5.31 auggie-only gate) -->
+              {#if enhanceAvailable}
+                <Button
+                  type="button"
+                  onclick={isEnhancing ? handleCancelEnhance : handleEnhancePrompt}
+                  size="icon"
+                  variant="ghost"
+                  disabled={!initialPrompt.trim() && !isEnhancing}
+                  tooltip={isEnhancing
+                    ? m.workspace_compactInitializer_stopEnhancing_tooltip()
+                    : m.workspace_compactInitializer_enhancePrompt_tooltip()}
+                  tooltipSide="top"
+                >
+                  {#if isEnhancing}
+                    <Fa icon={faStop} class="text-danger" />
+                  {:else}
+                    <Fa icon={faMagicWandSparkles} />
+                  {/if}
+                </Button>
+              {/if}
+
+              <!-- File upload button -->
+              <Button
+                type="button"
+                onclick={handleImageButtonClick}
+                size="icon"
+                variant="ghost"
+                tooltip={m.workspace_compactInitializer_addFiles_tooltip()}
+                tooltipSide="top"
+              >
+                <Fa icon={faPaperclip} />
+              </Button>
+              <div class="flex items-center">
+                <!-- Mic latch button: click starts dictation, click again (Esc
              cancels) stops and transcribes into this prompt at the caret. -->
-        <div class="absolute top-2 {enhanceAvailable ? 'right-[62px]' : 'right-9'}">
-          {#if micTranscribing}
-            <!-- Clickable while transcribing: cancel abandons the in-flight
+                {#if micTranscribing}
+                  <!-- Clickable while transcribing: cancel abandons the in-flight
                  session (a hung provider's late result is discarded) and
                  returns the button to idle immediately. -->
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="ghost-light"
-              onclick={handleMicCancelTranscription}
-              tooltip={m.chat_richInput_micCancelTranscribing_label()}
-              tooltipSide="top"
-              aria-label={m.chat_richInput_micCancelTranscribing_label()}
-              data-testid="initializer-mic-button"
-            >
-              <IntentMarkLoader size={12} />
-            </Button>
-          {:else if micRecording}
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="ghost-light"
-              onclick={handleMicClick}
-              tooltip={m.chat_richInput_micStop_label()}
-              tooltipSide="top"
-              aria-label={m.chat_richInput_micStop_label()}
-              aria-pressed="true"
-              class="text-danger animate-pulse"
-              data-testid="initializer-mic-button"
-            >
-              <Fa icon={faMicrophone} size="xs" />
-            </Button>
-          {:else}
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="ghost-light"
-              onclick={handleMicClick}
-              tooltip={m.chat_richInput_micStart_label()}
-              tooltipSide="top"
-              aria-label={m.chat_richInput_micStart_label()}
-              aria-pressed="false"
-              data-testid="initializer-mic-button"
-            >
-              <Fa icon={faMicrophone} size="xs" />
-            </Button>
-          {/if}
-        </div>
-
-        <!-- Enhance prompt button (§5.31 auggie-only gate) -->
-        {#if enhanceAvailable}
-          <div class="absolute top-2 right-9">
-            <Button
-              type="button"
-              onclick={isEnhancing ? handleCancelEnhance : handleEnhancePrompt}
-              size="icon-xs"
-              variant="ghost-light"
-              disabled={!initialPrompt.trim() && !isEnhancing}
-              tooltip={isEnhancing
-                ? m.workspace_compactInitializer_stopEnhancing_tooltip()
-                : m.workspace_compactInitializer_enhancePrompt_tooltip()}
-              tooltipSide="top"
-            >
-              {#if isEnhancing}
-                <Fa icon={faStop} size="xs" class="text-danger" />
-              {:else}
-                <Fa icon={faMagicWandSparkles} size="xs" />
-              {/if}
-            </Button>
-          </div>
-        {/if}
-
-        <!-- File upload button -->
-        <Button
-          type="button"
-          onclick={handleImageButtonClick}
-          class="absolute top-2 right-2.5"
-          size="icon-xs"
-          variant="ghost-light"
-          title={m.workspace_compactInitializer_addFiles_tooltip()}
-        >
-          <Fa icon={faPaperclip} size="xs" />
-        </Button>
-      </div>
-    {/if}
-  </div>
-
-  <!-- First-time user hint -->
-  {#if showFirstTimeHints && !isExpanded}
-    <p class="mt-3 text-xs text-subtle leading-relaxed" transition:fade={{ tier: 'moderate' }}>
-      {m.workspace_compactInitializer_firstTimeHint_label()}
-    </p>
-  {/if}
-
-  <!-- Bottom: Agent picker, Setup script, Create button -->
-  {#if isExpanded}
-    <div class="mt-4 mb-1 w-full min-w-0" transition:slide={{ axis: 'y', tier: 'moderate' }}>
-      <!-- Git not installed banner -->
-      {#if gitAvailable === false}
-        <div
-          class="mx-0 mb-3 px-4 py-3 bg-danger-background/10 border border-danger/30 rounded-md text-sm"
-          transition:slide={{ axis: 'y', tier: 'moderate' }}
-        >
-          <div class="flex items-start gap-3">
-            <Fa icon={faExclamationTriangle} class="text-danger mt-0.5 shrink-0" />
-            <div>
-              <p class="font-medium text-danger">
-                {m.workspace_compactInitializer_gitNotInstalled_label()}
-              </p>
-              <p class="text-subtle mt-1">
-                {m.workspace_compactInitializer_gitRequired_description()}
-              </p>
-              <Button
-                variant="ghost"
-                class="mt-2 text-primary-ink hover:text-primary-ink/80 underline cursor-pointer"
-                onclick={() => {
-                  if (typeof window !== 'undefined' && window.electronAPI) {
-                    invoke('shell:openExternal', {
-                      url: 'https://git-scm.com/downloads',
-                    });
-                  }
-                }}
-              >
-                {m.workspace_compactInitializer_downloadGit_label()}
-              </Button>
-            </div>
-          </div>
-        </div>
-      {:else if gitAvailable === 'unknown'}
-        <!-- Non-blocking notice: the git probe couldn't run (transport failure) -->
-        <div
-          class="mx-0 mb-3 px-4 py-3 bg-warning/10 border border-warning/30 rounded-md text-sm"
-          transition:slide={{ axis: 'y', tier: 'moderate' }}
-        >
-          <div class="flex items-start gap-3">
-            <Fa icon={faExclamationTriangle} class="text-warning-ink mt-0.5 shrink-0" />
-            <div>
-              <p class="font-medium text-warning-ink">
-                {m.workspace_compactInitializer_gitCheckUnknown_label()}
-              </p>
-              <p class="text-subtle mt-1">
-                {m.workspace_compactInitializer_gitCheckUnknown_description()}
-              </p>
-            </div>
-          </div>
-        </div>
-      {/if}
-
-      <!-- Agent picker row -->
-      <div
-        class="flex w-full min-w-0 flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5 shadow-xs"
-      >
-        <div class="flex-1 min-w-fit flex-col">
-          <!-- Repo + Branch picker row (above border) -->
-          {#if isExpanded}
-            <div class="repo-picker-row" transition:slide={{ axis: 'y', tier: 'moderate' }}>
-              <RepoAndBranchPicker
-                bind:this={repoAndBranchPicker}
-                repoPath={repoType === 'gitlab'
-                  ? ($checkoutForm$?.project?.projectPath ?? '')
-                  : repoPath}
-                branch={repoType === 'gitlab' ? ($checkoutForm$?.branch?.name ?? '') : branch}
-                gitlab={$labsGitLab$ || repoType === 'gitlab' ? gitlabPicker : undefined}
-                gitlabBranch={gitlabBranchPicker}
-                {repoType}
-                {githubUrl}
-                {skipIsolation}
-                {isNewRepo}
-                {remoteSetup}
-                {detectedGitHubOwner}
-                {detectedGitHubRepo}
-                suggestedBranch={selectedPRBranch}
-                onRepoChange={handleRepoChange}
-                onBranchChange={handleBranchChange}
-                onSkipIsolationChange={(value) => (skipIsolation = value)}
-                onGitHubAuthNeededChange={(value) => (githubAuthNeeded = value)}
-                onBranchStatusChange={handleBranchStatusChange}
-              />
-            </div>
-          {/if}
-        </div>
-
-        <!-- Create button -->
-        {#snippet createButton(progressLabel?: Snippet)}
-          <Button
-            variant="primary"
-            data-dialog-primary-action
-            onclick={handleSubmit}
-            disabled={!isValid || isCreating || isEnhancing || isProcessingImages}
-          >
-            {#if isCreating}
-              <IntentMarkLoader size={14} />
-              <span class="min-w-[160px] text-left">
-                {#if isPulling}
-                  {m.workspace_compactInitializer_pullingLatest_label()}
-                {:else if progressLabel}
-                  {@render progressLabel()}
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    onclick={handleMicCancelTranscription}
+                    tooltip={m.chat_richInput_micCancelTranscribing_label()}
+                    tooltipSide="top"
+                    aria-label={m.chat_richInput_micCancelTranscribing_label()}
+                    data-testid="initializer-mic-button"
+                  >
+                    <IntentMarkLoader size={16} />
+                  </Button>
+                {:else if micRecording}
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    onclick={handleMicClick}
+                    tooltip={m.chat_richInput_micStop_label()}
+                    tooltipSide="top"
+                    aria-label={m.chat_richInput_micStop_label()}
+                    aria-pressed="true"
+                    class="text-danger animate-pulse"
+                    data-testid="initializer-mic-button"
+                  >
+                    <Fa icon={faMicrophone} />
+                  </Button>
                 {:else}
-                  {CREATION_STAGES[creationStage]}
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    onclick={handleMicClick}
+                    tooltip={m.chat_richInput_micStart_label()}
+                    tooltipSide="top"
+                    aria-label={m.chat_richInput_micStart_label()}
+                    aria-pressed="false"
+                    data-testid="initializer-mic-button"
+                  >
+                    <Fa icon={faMicrophone} />
+                  </Button>
                 {/if}
-              </span>
-            {:else}
-              <span>{m.workspace_compactInitializer_createWorkspace_label()}</span>
-              <!-- Always rendered so the button never resizes when validity flips;
-                   `invisible` reserves the space while hiding it (incl. from AT). -->
-              <span
-                class="opacity-50 ml-1"
-                class:invisible={!isValid}
-                aria-hidden={!isValid ? 'true' : undefined}
-              >
-                {navigator.userAgent?.includes('Mac') ? '⌘' : 'Ctrl'} + ↵
-              </span>
-            {/if}
-          </Button>
-        {/snippet}
-        <div class="shrink-0">
-          {#if isCreating && !isPulling && activeCreateProgressId}
-            <!-- Key on the progressId: the component binds its selector at
-                 init, so a new create must destroy/recreate it. It wraps the
-                 Button so the bottom-edge bar is a sibling overlay of the
-                 button rather than a child of its content slot. -->
-            {#key activeCreateProgressId}
-              <CreateButtonProgress
-                progressId={activeCreateProgressId}
-                fallbackLabel={CREATION_STAGES[creationStage]}
-              >
-                {#snippet children(label)}
-                  {@render createButton(label)}
-                {/snippet}
-              </CreateButtonProgress>
-            {/key}
-          {:else}
-            {@render createButton()}
-          {/if}
-        </div>
+              </div>
+              {#if repoType !== 'gitlab' && selectedPRBranch && branch !== selectedPRBranch && !isNewRepo}
+                <div class="pr-branch-slot" transition:fade={{ tier: 'moderate' }}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="compact"
+                    class="max-w-full shrink rounded-full text-primary-ink"
+                    tooltip={selectedPRBranch}
+                    tooltipSide="top"
+                    tooltipClass="min-w-0 max-w-full"
+                    data-testid="initializer-use-pr-branch"
+                    onclick={usePrBranch}
+                  >
+                    <Fa icon={faCodeBranch} size="sm" class="shrink-0" />
+                    <span class="shrink-0">{m.workspace_branchSelector_usePrBranch_label()}</span>
+                    <strong class="min-w-0 truncate font-semibold">{selectedPRBranch}</strong>
+                  </Button>
+                </div>
+              {/if}
+            </div>
+          </div>
+        {/if}
       </div>
 
-      {#if isExpanded && repoType === 'gitlab' && ($checkoutForm$?.status === 'unavailable' || $checkoutForm$?.warmStatus === 'warming' || $checkoutForm$?.contextUrl)}
-        <div class="mt-2 flex min-w-0 flex-wrap items-center gap-2 text-sm">
-          {#if $checkoutForm$?.status === 'unavailable' && $checkoutForm$.unavailable}
-            <p class="text-subtle">{checkoutFailureMessage($checkoutForm$.unavailable)}</p>
-            <Button variant="plain" onclick={() => recoverCheckout(checkoutScope)}
-              >{m.collaboration_host_refresh_label()}</Button
-            >
-          {:else if $checkoutForm$?.warmStatus === 'warming'}
-            <p class="text-subtle">{m.gitlabCheckout_warming_description()}</p>
-          {/if}
-          {#if $checkoutForm$?.contextUrl}<a
-              class="min-w-0 truncate text-primary-ink"
-              href={$checkoutForm$.contextUrl}
-              target="_blank"
-              rel="noopener noreferrer">{$checkoutForm$.contextUrl}</a
-            >{/if}
-        </div>
+      <!-- First-time user hint -->
+      {#if showFirstTimeHints && !isExpanded}
+        <p class="mt-3 text-xs text-subtle leading-relaxed" transition:fade={{ tier: 'moderate' }}>
+          {m.workspace_compactInitializer_firstTimeHint_label()}
+        </p>
       {/if}
-
-      <!-- Error message -->
-      {#if error}
-        <div
-          class="mt-3 mb-3 px-4.5 py-2 text-sm bg-danger-background text-danger"
-          transition:slide={{ axis: 'y', tier: 'moderate' }}
-        >
-          {error}
-        </div>
-        {#if repoType === 'gitlab' && $checkoutForm$?.status === 'ready' && !isCreating}
-          <p class="text-sm text-subtle">{m.gitlabCheckout_createRecovery_description()}</p>
-          <Button variant="plain" onclick={() => recoverCheckout(checkoutScope)}
-            >{m.collaboration_host_refresh_label()}</Button
+    </div>
+    {#if isExpanded}
+      <div
+        class="settings-pane min-w-0 transition-opacity duration-spring-moderate ease-spring-moderate motion-reduce:transition-none"
+        transition:slide={{ axis: 'y', tier: 'moderate' }}
+      >
+        <!-- Git not installed banner -->
+        {#if gitNoticeAvailability === false}
+          <div
+            class="mx-0 mb-3 px-4 py-3 bg-danger-background/10 border border-danger/30 rounded-md text-sm"
+            transition:slide={{ axis: 'y', tier: 'moderate' }}
           >
+            <div class="flex items-start gap-3">
+              <Fa icon={faExclamationTriangle} class="text-danger mt-0.5 shrink-0" />
+              <div>
+                <p class="font-medium text-danger">
+                  {m.workspace_compactInitializer_gitNotInstalled_label()}
+                </p>
+                <p class="text-subtle mt-1">
+                  {m.workspace_compactInitializer_gitRequired_description()}
+                </p>
+                <Button
+                  variant="ghost"
+                  class="mt-2 text-primary-ink hover:text-primary-ink/80 underline cursor-pointer"
+                  onclick={() => {
+                    if (typeof window !== 'undefined' && window.electronAPI) {
+                      invoke('shell:openExternal', {
+                        url: 'https://git-scm.com/downloads',
+                      });
+                    }
+                  }}
+                >
+                  {m.workspace_compactInitializer_downloadGit_label()}
+                </Button>
+              </div>
+            </div>
+          </div>
+        {:else if gitNoticeAvailability === 'unknown'}
+          <!-- Non-blocking notice: the git probe couldn't run (transport failure) -->
+          <div
+            class="mx-0 mb-3 px-4 py-3 bg-warning/10 border border-warning/30 rounded-md text-sm"
+            transition:slide={{ axis: 'y', tier: 'moderate' }}
+          >
+            <div class="flex items-start gap-3">
+              <Fa icon={faExclamationTriangle} class="text-warning-ink mt-0.5 shrink-0" />
+              <div>
+                <p class="font-medium text-warning-ink">
+                  {m.workspace_compactInitializer_gitCheckUnknown_label()}
+                </p>
+                <p class="text-subtle mt-1">
+                  {m.workspace_compactInitializer_gitCheckUnknown_description()}
+                </p>
+              </div>
+            </div>
+          </div>
         {/if}
-      {/if}
-      <!-- Validation hint -->
-      {#if repoType !== 'gitlab' && isExpanded && !isValid && !isCreating && !error && (gitAvailable !== true || !repoPath || !isValidPath || (repoType === 'github' && githubAuthNeeded !== 'none'))}
-        <div
-          class="mt-2 px-4.5 text-sm text-subtle"
-          transition:slide={{ axis: 'y', tier: 'moderate' }}
-        >
-          {#if gitAvailable === false}
-            {m.workspace_compactInitializer_gitRequiredHint_label()}
-          {:else if gitAvailable === null}
-            {m.workspace_compactInitializer_checkingDependencies_label()}
-          {:else if !repoPath}
-            {m.workspace_compactInitializer_selectRepoHint_label()}
-          {:else if !isValidPath}
-            {m.workspace_compactInitializer_invalidPathHint_label()}
-          {:else if repoType === 'github' && githubAuthNeeded !== 'none'}
-            {m.workspace_compactInitializer_githubAuthRequired_label()}
-          {/if}
-        </div>
-      {/if}
-      <!-- Use PR branch suggestion - show when a PR is selected but branch doesn't match -->
-      {#if repoType !== 'gitlab' && selectedPRBranch && branch !== selectedPRBranch && !isNewRepo}
-        <div class="mt-2" transition:slide={{ axis: 'y', tier: 'moderate' }}>
-          <Button
-            variant="plain"
-            class="flex items-center gap-2 mt-2 mb-1 px-1 text-sm text-primary-ink hover:text-primary-ink/80 cursor-pointer"
-            onclick={() => {
-              branch = selectedPRBranch;
-              // Dispatch branch change event to update the UI
-              document.dispatchEvent(
-                new CustomEvent('initializer-branch-updated', {
-                  detail: { branch: selectedPRBranch },
-                }),
-              );
-            }}
-          >
-            <Fa icon={faCodeBranch} size="sm" class="shrink-0" />
-            <span
-              >{m.workspace_branchSelector_usePrBranch_label()}
-              <strong>{selectedPRBranch}</strong></span
-            >
-          </Button>
-        </div>
-      {/if}
 
-      <div class="mt-4 w-full">
-        <div class="mb-4">
-          <InitialAgentPicker
-            bind:selectedSpecialist
-            {selectedModel}
-            onModelChange={(model) => {
-              selectedModel = model;
-              // An explicit pick pins the model for this form session so late
-              // hydration cannot overwrite it (intent-hq/monorepo#2678).
-              if (model) modelPickedThisSession = true;
-            }}
-            bind:selectedReasoningEffort
-            onReasoningEffortChange={() => (effortPickedThisSession = true)}
-            onSetupPick={() => (setupPickedThisSession = true)}
-            bind:modelWasOverridden
-            bind:isTeamMode
-            bind:selectedProvider
+        <div class="grid min-w-0 gap-1">
+          <RepoAndBranchPicker
+            bind:this={repoAndBranchPicker}
+            presentation="form"
+            repoPath={repoType === 'gitlab'
+              ? ($checkoutForm$?.project?.projectPath ?? '')
+              : repoPath}
+            branch={repoType === 'gitlab' ? ($checkoutForm$?.branch?.name ?? '') : branch}
+            gitlab={$gitlabCheckoutSupported$ || repoType === 'gitlab' ? gitlabPicker : undefined}
+            gitlabBranch={gitlabBranchPicker}
+            {repoType}
+            {githubUrl}
+            {skipIsolation}
+            {isNewRepo}
+            {remoteSetup}
+            {detectedGitHubOwner}
+            {detectedGitHubRepo}
+            {plainFolderMode}
+            {plainFolder}
+            gitChoice={initializeGitChoice.visible
+              ? {
+                  checked: initializeGitChoice.initializeGit,
+                  folder: gitSwitchFolder,
+                  worktree: !skipIsolation,
+                  disabled: isCreating,
+                  onCheckedChange: handleInitializeGitChange,
+                }
+              : undefined}
+            suggestedBranch={selectedPRBranch}
+            onRepoChange={handleRepoChange}
+            onBranchChange={handleBranchChange}
+            onSkipIsolationChange={(value) => (skipIsolation = value)}
+            onGitHubAuthNeededChange={(value) => (githubAuthNeeded = value)}
+            onBranchStatusChange={handleBranchStatusChange}
+            sessions={importSessionChoice}
           />
+          {#if importSessionPick}
+            <p class="type-caption text-muted-foreground" data-testid="import-session-note">
+              {m.sessionImport_picker_note_description()}
+            </p>
+          {/if}
         </div>
         <!-- Setup script -->
-        <div class="space-y-2">
-          <SetupScriptTrigger
-            value={setupScriptDisplayName(setupScriptName, setupScriptNameSource)}
+        <div
+          class="grid gap-2"
+          class:hidden={plainFolderCreate}
+          data-testid="initializer-setup-script"
+        >
+          <SetupScriptPicker
+            bind:open={showSetupScriptPicker}
+            value={setupScript}
+            scriptName={setupScriptName}
+            scriptNameSource={setupScriptNameSource}
+            repositoryKey={setupScriptRepoKey ?? undefined}
+            githubUrl={repoType === 'github' ? githubUrl : null}
+            repoConfigScript={repoConfigScriptRepo === setupScriptProbeKey
+              ? repoConfigScript
+              : null}
             loading={isRepoConfigLoading}
-            expanded={showSetupScript}
-            onOpen={() => (showSetupScript = true)}
+            onSelect={selectSetupScript}
+            onEdit={() => openSetupScript()}
+            onCreate={() => openSetupScript(true)}
           />
           {#if repoConfigError}
             <p class="text-sm text-subtle" role="status">
               {m.workspace_setupScript_configUnavailable_description()}
             </p>
           {/if}
-          <SetupScriptModal
-            bind:open={showSetupScript}
-            repoPath={repoType === 'gitlab' ? '' : repoPath}
-            repositoryKey={setupScriptRepoKey ?? undefined}
-            githubUrl={repoType === 'github' ? githubUrl : null}
-            repoConfigScript={repoConfigScriptRepo === setupScriptProbeKey
-              ? repoConfigScript
-              : null}
-            bind:value={setupScript}
-            bind:scriptName={setupScriptName}
-            bind:scriptNameSource={setupScriptNameSource}
-            bind:isCustomScript={isCustomSetupScript}
-            onCommit={() => {
-              setupScriptExplicit = true;
-            }}
-            onClose={() => (showSetupScript = false)}
-          />
+        </div>
+
+        {#if isExpanded && repoType === 'gitlab' && ($checkoutForm$?.status === 'unavailable' || $checkoutForm$?.warmStatus === 'warming' || $checkoutForm$?.contextUrl)}
+          <div class="mt-2 flex min-w-0 flex-wrap items-center gap-2 text-sm">
+            {#if $checkoutForm$?.status === 'unavailable' && $checkoutForm$.unavailable}
+              <p class="text-subtle">{checkoutFailureMessage($checkoutForm$.unavailable)}</p>
+              <Button variant="plain" onclick={() => recoverCheckout(checkoutScope)}
+                >{m.collaboration_host_refresh_label()}</Button
+              >
+            {:else if $checkoutForm$?.warmStatus === 'warming'}
+              <p class="text-subtle">{m.gitlabCheckout_warming_description()}</p>
+            {/if}
+            {#if $checkoutForm$?.contextUrl}<a
+                class="min-w-0 truncate text-primary-ink"
+                href={$checkoutForm$.contextUrl}
+                target="_blank"
+                rel="noopener noreferrer">{$checkoutForm$.contextUrl}</a
+              >{/if}
+          </div>
+        {/if}
+
+        <div class="mt-3 border-t border-border pt-3">
+          {#if !importSessionPick}
+            <InitialAgentPicker
+              presentation="form"
+              {onNavigateAway}
+              bind:selectedSpecialist
+              {selectedModel}
+              onModelChange={(model, automatic) => {
+                selectedModel = model;
+                // An explicit pick pins the model for this form session so late
+                // hydration cannot overwrite it (intent-hq/monorepo#2678). A
+                // model chosen for the Start On machine is not a user pick.
+                if (model && !automatic) modelPickedThisSession = true;
+              }}
+              bind:startOnMachineId
+              {startOnBackendOnly}
+              bind:selectedReasoningEffort
+              onReasoningEffortChange={() => (effortPickedThisSession = true)}
+              onSetupPick={() => (setupPickedThisSession = true)}
+              bind:modelWasOverridden
+              bind:isTeamMode
+              bind:selectedProvider
+            />
+          {/if}
+        </div>
+
+        <!-- Error message -->
+        {#if error && createFailure?.message === error}
+          <div class="mt-3 mb-3 px-4.5" transition:slide={{ axis: 'y', tier: 'moderate' }}>
+            <WorkspaceCreationError
+              message={createFailure.message}
+              errorCode={createFailure.errorCode}
+              baseRefreshFailure={createFailure.baseRefreshFailure}
+              onRetry={isCreating ? undefined : handleSubmit}
+              onContinue={isCreating || createFailure.formKey !== createFormKey
+                ? undefined
+                : handleContinueFromLastFetched}
+            />
+          </div>
+        {:else if error}
+          <div
+            class="mt-3 mb-3 px-4.5 py-2 text-sm bg-danger-background text-danger"
+            transition:slide={{ axis: 'y', tier: 'moderate' }}
+          >
+            {error}
+          </div>
+        {/if}
+        {#if error && repoType === 'gitlab' && $checkoutForm$?.status === 'ready' && !isCreating}
+          <p class="text-sm text-subtle">{m.gitlabCheckout_createRecovery_description()}</p>
+          <Button variant="plain" onclick={() => recoverCheckout(checkoutScope)}
+            >{m.collaboration_host_refresh_label()}</Button
+          >
+        {/if}
+        <!-- Validation hint -->
+        {#if repoType !== 'gitlab' && isExpanded && !isValid && !isCreating && !error && (gitNoticeAvailability !== true || !repoPath || !isValidPath || (repoType === 'github' && githubAuthNeeded !== 'none'))}
+          <div
+            class="mt-2 text-sm leading-5 text-subtle"
+            transition:slide={{ axis: 'y', tier: 'moderate' }}
+          >
+            {#if gitNoticeAvailability === false}
+              {m.workspace_compactInitializer_gitRequiredHint_label()}
+            {:else if gitNoticeAvailability === null}
+              {m.workspace_compactInitializer_checkingDependencies_label()}
+            {:else if !repoPath}
+              {m.workspace_compactInitializer_selectRepoHint_label()}
+            {:else if !isValidPath}
+              {m.workspace_compactInitializer_invalidPathHint_label()}
+            {:else if repoType === 'github' && githubAuthNeeded !== 'none'}
+              {m.workspace_compactInitializer_githubAuthRequired_label()}
+            {/if}
+          </div>
+        {/if}
+        <div class="settings-footer mt-auto pt-6">
+          <!-- Create button -->
+          <div class="w-full">
+            <CreateButtonProgress
+              class="w-full"
+              progressId={isCreating && !isPulling ? activeCreateProgressId : null}
+              fallbackLabel={CREATION_STAGES[creationStage]}
+            >
+              {#snippet children(progressLabel)}
+                <WorkspaceCreateButton
+                  creating={isCreating}
+                  valid={isValid}
+                  onclick={handleSubmit}
+                  disabled={isEnhancing || isProcessingImages}
+                  label={isPulling
+                    ? m.workspace_compactInitializer_pullingLatest_label()
+                    : progressLabel}
+                />
+              {/snippet}
+            </CreateButtonProgress>
+          </div>
         </div>
       </div>
-    </div>
-  {/if}
+    {/if}
+  </div>
+  <SetupScriptModal
+    createNew={createSetupScript}
+    bind:open={showSetupScript}
+    repoPath={repoType === 'gitlab' ? '' : repoPath}
+    repositoryKey={setupScriptRepoKey ?? undefined}
+    githubUrl={repoType === 'github' ? githubUrl : null}
+    repoConfigScript={repoConfigScriptRepo === setupScriptProbeKey ? repoConfigScript : null}
+    bind:value={setupScript}
+    bind:scriptName={setupScriptName}
+    bind:scriptNameSource={setupScriptNameSource}
+    bind:isCustomScript={isCustomSetupScript}
+    onCommit={() => {
+      setupScriptExplicit = true;
+    }}
+    onClose={() => (showSetupScript = false)}
+  />
 </div>
 
 <!-- Pull Conflict Dialog -->
@@ -3604,8 +4066,8 @@
 
     // If resolveConflicts flag is set, configure agent for conflict resolution
     if (options?.resolveConflicts) {
-      // Override to use implementor specialist in single agent mode with appropriate prompt
-      selectedSpecialist = 'implementor';
+      // Use a general agent with the conflict-resolution prompt
+      selectedSpecialist = null;
       isTeamMode = false;
 
       // Generate appropriate prompt based on error type
@@ -3651,14 +4113,120 @@
 />
 
 <style>
-  .repo-picker-row,
-  .linear-row {
-    scrollbar-width: none; /* Firefox */
-    -ms-overflow-style: none; /* IE/Edge */
+  .workspace-initializer {
+    container-type: inline-size;
+    position: relative;
   }
-  .repo-picker-row::-webkit-scrollbar,
-  .linear-row::-webkit-scrollbar {
-    display: none; /* Chrome, Safari, Opera */
+
+  .initializer-layout {
+    display: grid;
+    grid-template-areas: 'prompt';
+    min-width: 0;
+    gap: 1.5rem;
+  }
+
+  .initializer-layout.expanded {
+    grid-template-areas: 'prompt' 'settings';
+  }
+
+  .prompt-pane {
+    grid-area: prompt;
+  }
+
+  .prompt-pane,
+  .prompt-composer,
+  .settings-pane {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .prompt-composer {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .prompt-composer.collapsed {
+    border: 1px solid var(--color-border);
+  }
+
+  .prompt-input {
+    flex: 1;
+  }
+
+  .expanded .prompt-input :global(.rich-textarea-editor) {
+    padding-inline: 0;
+    line-height: 1.5;
+  }
+
+  .settings-pane {
+    grid-area: settings;
+    gap: 0.25rem;
+    padding: 1rem;
+    background: var(--color-sidebar);
+  }
+
+  :global(.dark) .settings-pane {
+    background: var(--color-background);
+  }
+
+  .prompt-footer {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    min-height: 2.75rem;
+    margin-inline: 0;
+    column-gap: 0.25rem;
+  }
+
+  .prompt-actions {
+    grid-column: 2;
+    grid-row: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    min-width: 0;
+    gap: 0.25rem;
+    min-height: 2.75rem;
+  }
+
+  .prompt-context {
+    display: contents;
+  }
+
+  .pr-branch-slot {
+    display: flex;
+    flex: 1 1 0;
+    justify-content: flex-end;
+    min-width: 9rem;
+  }
+
+  .prompt-footer :global(.context-picker-trigger) {
+    grid-column: 1;
+    justify-content: center;
+  }
+
+  @container (min-width: 48rem) {
+    .initializer-layout.expanded {
+      grid-template-areas: 'settings prompt';
+      grid-template-columns: 19rem minmax(0, 1fr);
+      min-height: min(32rem, calc(100dvh - 12rem));
+      column-gap: 2rem;
+    }
+
+    .expanded .prompt-pane {
+      padding-block: 1rem;
+    }
+  }
+
+  @container (width < 48rem) {
+    .settings-pane {
+      margin-inline: -1rem;
+    }
+
+    .prompt-input :global(.rich-textarea-editor) {
+      min-height: 10rem !important;
+    }
   }
 
   /* Shimmer overlay for enhancement loading state */

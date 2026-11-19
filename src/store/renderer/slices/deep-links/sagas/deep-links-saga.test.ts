@@ -11,10 +11,19 @@ const mocks = vi.hoisted(() => ({
   notifySuccess: vi.fn(),
   notifyInfo: vi.fn(),
   admission: 'admitted' as string | null,
+  handleNotificationNavigate: vi.fn(async () => undefined),
+}));
+
+vi.mock('$features/notifications/notification-navigation', () => ({
+  handleNotificationNavigate: mocks.handleNotificationNavigate,
 }));
 
 vi.mock('$lib/electron-bridge', () => ({ isElectron: mocks.isElectron, invoke: mocks.invoke }));
-vi.mock('$lib/utils/navigation.client', () => ({ navigateToRoute: mocks.navigateToRoute }));
+vi.mock('$lib/utils/navigation.client', async () => {
+  const { landingNavigation } =
+    await import('$store/renderer/utils/test-helpers/landing-navigation');
+  return { navigateToRoute: landingNavigation(mocks.navigateToRoute) };
+});
 vi.mock('$lib/utils/client-logger', () => ({
   createLogger: () => ({ warn: vi.fn(), debug: vi.fn(), info: vi.fn() }),
 }));
@@ -39,6 +48,7 @@ import { openWorkspaceTab } from '../../tab-state/tab-state-slice';
 import { setUpdateChannel } from '../../user-preferences/user-preferences-slice';
 import type { DeepLinkActionPayload } from '../deep-links-types';
 import { deepLinksSaga, drainPendingDeepLinks, handleDeepLinkAction } from './deep-links-saga';
+import { nodeConnectionOpened, nodeLinkReceived } from '$features/nodes/nodes-slice';
 
 function workspace(overrides: Partial<Workspace>): Workspace {
   return {
@@ -96,8 +106,9 @@ describe('intent://open?path (the intent CLI)', () => {
     });
     const dispatched = await run({ type: 'open', params: { path: '/Users/me/' } });
     expect(mocks.create).not.toHaveBeenCalled();
-    expect(dispatched).toContainEqual(openWorkspaceTab('home'));
     expect(mocks.navigateToRoute).toHaveBeenCalledWith('/workspace/home');
+    // The tab opens once the navigation resolves, through the shared helper.
+    expect(dispatched).toContainEqual(openWorkspaceTab('home'));
   });
 
   it('matches a workspace created through the symlinked path the CLI sends as alias', async () => {
@@ -163,6 +174,15 @@ describe('intent://open?id', () => {
     const dispatched = await run({ type: 'open', params: { id: 'ws-9' } });
     expect(dispatched).toContainEqual(openWorkspaceTab('ws-9'));
     expect(mocks.navigateToRoute).toHaveBeenCalledWith('/workspace/ws-9');
+  });
+
+  it('opens no tab and reports the error when the navigation fails', async () => {
+    mocks.navigateToRoute.mockRejectedValueOnce(new Error('route rejected'));
+    mocks.list.mockResolvedValue({ ok: true, data: [workspace({ id: 'ws-9' })] });
+    const dispatched = await run({ type: 'open', params: { id: 'ws-9' } });
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith('/workspace/ws-9');
+    expect(dispatched).not.toContainEqual(openWorkspaceTab('ws-9'));
+    expect(mocks.notifyError).toHaveBeenCalledTimes(1);
   });
 
   it('shows an error for an unknown workspace id', async () => {
@@ -252,6 +272,48 @@ describe('intent://settings', () => {
   });
 });
 
+describe('node links', () => {
+  it('hands a held node link (pending id only) to the node flow', async () => {
+    const dispatched = await run({
+      type: 'node-link',
+      params: { pendingId: 'p1', label: 'GPU rig', existingId: '' },
+    });
+    expect(dispatched).toEqual([
+      nodeLinkReceived({ pendingId: 'p1', label: 'GPU rig', existingId: null }),
+    ]);
+  });
+
+  it('hands a just-saved node found at window time to the node flow as added', async () => {
+    const dispatched = await run({
+      type: 'node-link',
+      params: { connectionId: 'gpu-rig', added: 'true' },
+    });
+    expect(dispatched).toEqual([nodeConnectionOpened('gpu-rig', true)]);
+  });
+});
+
+describe('queued notification clicks', () => {
+  it('opens the workspace of a click queued while the renderer was starting', async () => {
+    await run({ type: 'notification', params: { workspaceId: 'ws-1' } });
+    expect(mocks.handleNotificationNavigate).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: 'ws-1',
+    });
+    expect(mocks.notifyError).not.toHaveBeenCalled();
+  });
+
+  it('opens the Assistant thread of a queued chief click', async () => {
+    await run({
+      type: 'notification',
+      params: { workspaceId: 'chief', chief: 'true', agentId: 'agent-1' },
+    });
+    expect(mocks.handleNotificationNavigate).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: 'chief',
+      chief: true,
+      agentId: 'agent-1',
+    });
+  });
+});
+
 it('shows an error instead of silently dropping a link it cannot handle', async () => {
   await run({ type: 'open', params: {} });
   await run({ type: 'create', params: { title: 'only a title' } });
@@ -277,7 +339,7 @@ describe('pending queue draining', () => {
     await expect(runDrain()).resolves.toBe(0);
 
     expect(mocks.invoke).toHaveBeenNthCalledWith(1, 'deep-link:consume-pending', {
-      types: ['settings'],
+      types: ['settings', 'node-link', 'node-invite'],
     });
     expect(mocks.invoke).toHaveBeenNthCalledWith(2, 'deep-link:consume-pending', {});
     expect(mocks.notifySuccess).toHaveBeenCalledTimes(1);
@@ -294,7 +356,9 @@ describe('pending queue draining', () => {
     await expect(runDrain()).resolves.toBe(1);
 
     expect(mocks.invoke).toHaveBeenCalledTimes(1);
-    expect(mocks.invoke).toHaveBeenCalledWith('deep-link:consume-pending', { types: ['settings'] });
+    expect(mocks.invoke).toHaveBeenCalledWith('deep-link:consume-pending', {
+      types: ['settings', 'node-link', 'node-invite'],
+    });
     expect(mocks.notifySuccess).toHaveBeenCalledTimes(1);
   });
 

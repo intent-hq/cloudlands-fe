@@ -17,6 +17,8 @@ import { ACPServer } from '../../acp-official/main/server/acp-server';
 import type { ACPServerConfig } from '../../acp-official/main/server/acp-server';
 import { getBackendClient } from '../../backend/main/backend.ipc';
 import { isProjectionRejected } from '$shared/utils/note-content';
+import { requestAllPages, requestWholeNote } from '$shared/utils/paged-list';
+import { COMMENT_LIST_PAGE_LIMIT, NOTE_LIST_PAGE_LIMIT } from '$shared/constants/notes';
 import { Logger } from '$shared/logger';
 import type { Result, PullRequestInfo } from '$shared/types';
 import type { UserContext, ToolPermissions } from '../../tools/types';
@@ -133,6 +135,10 @@ export class ProtocolAdapter {
     id: string;
     title?: string;
     statusMessage?: string;
+    /** Workspace label: missing = untouched, `null` = clear, string = set. */
+    label?: string | null;
+    /** Auto-archive opt-out: missing = untouched, boolean = set. */
+    autoArchiveDisabled?: boolean;
     branch?: string;
     baseRef?: string;
     status?: string;
@@ -160,17 +166,6 @@ export class ProtocolAdapter {
   async unarchiveWorkspace(id: string): Promise<Result<any, string>> {
     logger.info('Protocol: unarchiveWorkspace', { workspaceId: id });
     return await this.workspaceService.unarchiveWorkspace(createWorkspaceId(id));
-  }
-
-  async duplicateWorkspace(params: {
-    id: string;
-    newTitle?: string;
-  }): Promise<Result<any, string>> {
-    logger.info('Protocol: duplicateWorkspace', { workspaceId: params.id });
-    return await this.workspaceService.duplicateWorkspace(
-      createWorkspaceId(params.id),
-      params.newTitle,
-    );
   }
 
   async cleanupWorkspace(id: string): Promise<Result<void, string>> {
@@ -252,19 +247,19 @@ export class ProtocolAdapter {
     // contentPreview; agents fetch full bodies via getNote. Falls back to a
     // plain full list on daemons that reject the unknown param (-32602).
     try {
-      let result: { notes: any[] };
+      // §5.2 bounded reads: page with `limit` + `nextToken`.
+      const page = (params: Record<string, unknown>) =>
+        getBackendClient().request<{ notes: any[] }>('note.list', params);
       try {
-        result = await getBackendClient().request<{ notes: any[] }>('note.list', {
-          workspaceId,
-          projection: 'slim',
-        });
+        return await requestAllPages(
+          page,
+          { workspaceId, projection: 'slim', limit: NOTE_LIST_PAGE_LIMIT },
+          'notes',
+        );
       } catch (error) {
         if (!isProjectionRejected(error)) throw error;
-        result = await getBackendClient().request<{ notes: any[] }>('note.list', {
-          workspaceId,
-        });
+        return await requestAllPages(page, { workspaceId, limit: NOTE_LIST_PAGE_LIMIT }, 'notes');
       }
-      return Array.isArray(result?.notes) ? result.notes : [];
     } catch (error) {
       logger.error('Failed to list notes', error as Error);
       return [];
@@ -296,10 +291,10 @@ export class ProtocolAdapter {
     });
 
     try {
-      const result = await getBackendClient().request<{ note: any }>('note.get', {
-        workspaceId: actualWorkspaceId,
-        noteId: actualNoteId,
-      });
+      const result = (await requestWholeNote(
+        (params) => getBackendClient().request('note.get', params),
+        { workspaceId: actualWorkspaceId, noteId: actualNoteId },
+      )) as { note: any } | undefined;
       const note = result?.note ?? null;
       return isMcpStyle ? note : { ok: true, data: note };
     } catch (error) {
@@ -471,11 +466,12 @@ export class ProtocolAdapter {
       };
       if (params.filters?.status !== undefined) daemonParams.status = params.filters.status;
       if (params.filters?.author !== undefined) daemonParams.author = params.filters.author;
-      const result = await getBackendClient().request<{ threads: any[] }>(
-        'comment.list',
-        daemonParams,
+      // §5.2 bounded reads: page with `limit` + `nextToken`.
+      const threads: any[] = await requestAllPages(
+        (p) => getBackendClient().request<{ threads: any[] }>('comment.list', p),
+        { ...daemonParams, limit: COMMENT_LIST_PAGE_LIMIT },
+        'threads',
       );
-      const threads = Array.isArray(result?.threads) ? result.threads : [];
       const comments: any[] = [];
       for (const thread of threads) {
         const threadComments = Array.isArray(thread?.comments) ? thread.comments : [];
@@ -754,7 +750,6 @@ export class ProtocolAdapter {
       deleteWorkspace: (p) => this.deleteWorkspace(p.id || p.workspaceId),
       archiveWorkspace: (p) => this.archiveWorkspace(p.id || p.workspaceId),
       unarchiveWorkspace: (p) => this.unarchiveWorkspace(p.id || p.workspaceId),
-      duplicateWorkspace: (p) => this.duplicateWorkspace(p),
       cleanupWorkspace: (p) => this.cleanupWorkspace(p.id || p.workspaceId),
       updateCurrentContext: (p) => this.updateCurrentContext(p),
 

@@ -4,11 +4,13 @@ import {
   applyShortcutCapture,
   matchesShortcutPattern,
   getShortcutSequenceTrigger,
+  isEventClaimedByCustomBinding,
   SHORTCUT_DEFAULTS,
   matchesShortcut,
   normalizeShortcut,
   resolveShortcut,
   sanitizeShortcutOverrides,
+  shortcutDefault,
   shortcutFromKeyboardEvent,
 } from './shortcut-bindings';
 import { SHORTCUT_REGISTRY, SHORTCUTS } from './shortcuts';
@@ -65,6 +67,25 @@ describe('shortcut bindings', () => {
       'mod+shift+p',
     );
     expect(shortcutFromKeyboardEvent({ ...keyPress, ctrlKey: true }, true)).toBe('ctrl+shift+p');
+  });
+
+  it('captures the Super key as its own modifier off macOS', () => {
+    const superTab = {
+      key: 'Tab',
+      code: 'Tab',
+      metaKey: true,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+    };
+    expect(shortcutFromKeyboardEvent(superTab, false)).toBe('super+tab');
+    expect(shortcutFromKeyboardEvent(superTab, true)).toBe('mod+tab');
+    expect(matchesShortcut(superTab, 'super+tab', false)).toBe(true);
+    expect(matchesShortcut(superTab, 'mod+tab', false)).toBe(false);
+    expect(
+      matchesShortcut({ ...superTab, metaKey: false, ctrlKey: true }, 'super+tab', false),
+    ).toBe(false);
+    expect(normalizeShortcut('Shift+Win+Tab')).toBe('super+shift+tab');
   });
 
   it('rejects modifier-only and unrepresentable key presses', () => {
@@ -152,5 +173,110 @@ describe('shortcut bindings', () => {
     }
     expect(normalizeShortcut('alt+x + 1-9')).toBe('alt+x + 1-9');
     expect(getShortcutSequenceTrigger('alt+x + 1-9')).toBe('alt+x');
+  });
+});
+
+describe('platform defaults', () => {
+  it('puts the recent-agent switcher on Option+Tab, Super+Tab on Linux, and nothing on Windows', () => {
+    expect(shortcutDefault('navigation.recent-agents', 'mac')).toBe('alt+tab');
+    expect(shortcutDefault('navigation.recent-agents', 'linux')).toBe('super+tab');
+    expect(shortcutDefault('navigation.recent-agents', 'windows')).toBe('');
+    expect(shortcutDefault('global.next-space', 'linux')).toBe('ctrl+tab');
+  });
+
+  it.each([
+    [true, 'mac'],
+    [false, 'linux'],
+  ] as const)('gives no other default the switcher chord (mac=%s)', (mac, platform) => {
+    const chord = shortcutDefault('navigation.recent-agents', platform);
+    const press = (shiftKey: boolean) => ({
+      key: 'Tab',
+      metaKey: chord.startsWith('super') || (mac && chord.startsWith('mod')),
+      ctrlKey: false,
+      altKey: chord.startsWith('alt'),
+      shiftKey,
+    });
+    const claimed = (Object.keys(SHORTCUT_DEFAULTS) as (keyof typeof SHORTCUT_DEFAULTS)[])
+      .filter((id) => id !== 'navigation.recent-agents' && !id.startsWith('leader.'))
+      .filter((id) =>
+        [false, true].some(
+          (shift) => matchesShortcutPattern(press(shift), shortcutDefault(id, platform), mac) >= 0,
+        ),
+      );
+    expect(claimed).toEqual([]);
+  });
+
+  it('never matches an empty (no default) binding', () => {
+    const press = { key: 'Tab', metaKey: false, ctrlKey: false, altKey: true, shiftKey: false };
+    expect(matchesShortcut(press, '', false)).toBe(false);
+    expect(matchesShortcutPattern(press, '', false)).toBe(-1);
+  });
+});
+
+describe('workspace tab and column focus defaults', () => {
+  const key = (
+    k: string,
+    mods: Partial<Record<'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey', boolean>>,
+  ) => ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
+
+  it('keeps Ctrl+Tab and adds separate Mod+Shift bracket rows', () => {
+    expect(SHORTCUT_DEFAULTS['global.next-space']).toBe('ctrl+tab');
+    expect(SHORTCUT_DEFAULTS['global.previous-space']).toBe('ctrl+shift+tab');
+    expect(SHORTCUT_DEFAULTS['global.next-space-alt']).toBe('mod+shift+]');
+    expect(SHORTCUT_DEFAULTS['global.previous-space-alt']).toBe('mod+shift+[');
+    expect(SHORTCUT_DEFAULTS['panel.focus-next-column']).toBe('mod+alt+right');
+    expect(SHORTCUT_DEFAULTS['panel.focus-previous-column']).toBe('mod+alt+left');
+  });
+
+  it.each([
+    [true, { metaKey: true }],
+    [false, { ctrlKey: true }],
+  ] as const)('matches the new chords on mac=%s', (mac, mod) => {
+    expect(matchesShortcut(key('}', { ...mod, shiftKey: true }), 'mod+shift+]', mac)).toBe(true);
+    expect(matchesShortcut(key('{', { ...mod, shiftKey: true }), 'mod+shift+[', mac)).toBe(true);
+    expect(matchesShortcut(key('ArrowRight', { ...mod, altKey: true }), 'mod+alt+right', mac)).toBe(
+      true,
+    );
+    expect(matchesShortcut(key('ArrowLeft', { ...mod, altKey: true }), 'mod+alt+left', mac)).toBe(
+      true,
+    );
+  });
+
+  it('keeps a pre-upgrade custom binding that equals a new default', () => {
+    expect(
+      sanitizeShortcutOverrides({
+        'panel.focus-next-column': 'mod+shift+]',
+        'global.next-space': 'mod+shift+]',
+      }),
+    ).toEqual({ 'panel.focus-next-column': 'mod+shift+]', 'global.next-space': 'mod+shift+]' });
+  });
+
+  it('reports a default chord claimed by a custom binding on another action', () => {
+    const overrides = { 'panel.focus-next-column': 'mod+shift+]' } as const;
+    const resolve = (id: keyof typeof SHORTCUT_DEFAULTS) => resolveShortcut(id, overrides);
+    const press = key('}', { metaKey: true, shiftKey: true });
+
+    expect(isEventClaimedByCustomBinding('global.next-space-alt', press, resolve, true)).toBe(true);
+    // The customized action itself is never blocked.
+    expect(isEventClaimedByCustomBinding('panel.focus-next-column', press, resolve, true)).toBe(
+      false,
+    );
+    expect(
+      isEventClaimedByCustomBinding(
+        'global.previous-space-alt',
+        key('{', { metaKey: true, shiftKey: true }),
+        resolve,
+        true,
+      ),
+    ).toBe(false);
+    // Leader keys only match after the leader prefix, so they never claim a direct chord.
+    expect(
+      isEventClaimedByCustomBinding(
+        'global.next-space-alt',
+        press,
+        (id) => (id === 'leader.toggle-zoom' ? 'mod+shift+]' : SHORTCUT_DEFAULTS[id]),
+        true,
+      ),
+    ).toBe(false);
   });
 });

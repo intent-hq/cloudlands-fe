@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => {
     getRemoteUrl: vi.fn<(repoPath: string) => Promise<unknown>>(),
     workspaceCreate: vi.fn<(params: Record<string, unknown>) => Promise<unknown>>(),
     toastError: vi.fn(),
+    toastWarning: vi.fn(),
     gitPull: vi.fn<() => Promise<{ success: boolean; error?: string }>>(),
     // Default implementations are (re)installed per test by the top-level
     // beforeEach (installDefaultMockImplementations) after every shared mock
@@ -130,7 +131,7 @@ vi.mock('$lib/client/live/live-prompt-enhancement', () => ({
 }));
 
 vi.mock('$lib/components/patterns/notify', () => ({
-  notify: { success: vi.fn(), error: mocks.toastError },
+  notify: { success: vi.fn(), error: mocks.toastError, warning: mocks.toastWarning },
 }));
 
 vi.mock('$features/onboarding/utils/resolve-onboarding-model', () => ({
@@ -1284,6 +1285,11 @@ describe('onboarding remote-URL probe race (cloudlands-fe#443)', () => {
 });
 
 describe('onboarding model picker (initial Developer agent)', () => {
+  const initializationResult = () =>
+    dispatchedActions().findLast(
+      (action) => action.asyncActionType === 'workspaceInitializer/initializationSubmitted',
+    )?.promise;
+
   const captured = () =>
     (
       window as unknown as {
@@ -1426,16 +1432,15 @@ describe('onboarding model picker (initial Developer agent)', () => {
 
     // The onboarding choice seeds the New Workspace modal's remembered agent
     // (single-agent Developer, carrying the explicit pick).
-    await waitFor(() =>
-      expect(appStore.state.workspaceInitializer.lastSubmittedAgent).toEqual({
-        selectedSpecialist: 'developer',
-        isTeamMode: false,
-        selectedModel: PICKED,
-        modelWasOverridden: true,
-        selectedReasoningEffort: undefined,
-        selectedProvider: 'pi',
-      }),
-    );
+    await expect(initializationResult()).resolves.toMatchObject({ workspaceId: 'ws-1' });
+    expect(appStore.state.workspaceInitializer.lastSubmittedAgent).toEqual({
+      selectedSpecialist: 'developer',
+      isTeamMode: false,
+      selectedModel: PICKED,
+      modelWasOverridden: true,
+      selectedReasoningEffort: undefined,
+      selectedProvider: 'pi',
+    });
   });
 
   it('resolves without an override when the user never picked a model', async () => {
@@ -1466,16 +1471,15 @@ describe('onboarding model picker (initial Developer agent)', () => {
     expect(createRequest.initialAgent.provider).toBe('auggie');
     expect(createRequest.initialAgent.specialist).toBe('developer');
 
-    await waitFor(() =>
-      expect(appStore.state.workspaceInitializer.lastSubmittedAgent).toEqual({
-        selectedSpecialist: 'developer',
-        isTeamMode: false,
-        selectedModel: undefined,
-        modelWasOverridden: false,
-        selectedReasoningEffort: undefined,
-        selectedProvider: undefined,
-      }),
-    );
+    await expect(initializationResult()).resolves.toMatchObject({ workspaceId: 'ws-1' });
+    expect(appStore.state.workspaceInitializer.lastSubmittedAgent).toEqual({
+      selectedSpecialist: 'developer',
+      isTeamMode: false,
+      selectedModel: undefined,
+      modelWasOverridden: false,
+      selectedReasoningEffort: undefined,
+      selectedProvider: undefined,
+    });
   });
 
   it('creates a General agent (no specialist) when the resolved config falls back from Developer', async () => {
@@ -1507,7 +1511,8 @@ describe('onboarding model picker (initial Developer agent)', () => {
     await waitFor(() => expect(mocks.workspaceCreate).toHaveBeenCalledTimes(1));
     const createRequest = mocks.workspaceCreate.mock.calls[0][0] as {
       initialAgent: {
-        name: string;
+        name?: string;
+        nameExplicitlySet?: boolean;
         specialist?: string;
         behaviorPrompt?: string;
         metadata: { specialist?: string };
@@ -1516,14 +1521,14 @@ describe('onboarding model picker (initial Developer agent)', () => {
     expect(createRequest.initialAgent.specialist).toBeUndefined();
     expect(createRequest.initialAgent.metadata.specialist).toBeUndefined();
     expect(createRequest.initialAgent.behaviorPrompt).toBeUndefined();
-    expect(createRequest.initialAgent.name).toBeTruthy();
-    expect(createRequest.initialAgent.name).not.toBe('Developer');
+    // General takes the daemon's placeholder name and renames itself.
+    expect(createRequest.initialAgent.name).toBeUndefined();
+    expect(createRequest.initialAgent.nameExplicitlySet).toBe(false);
 
     // The remembered modal choice is single-agent General.
-    await waitFor(() =>
-      expect(appStore.state.workspaceInitializer.lastSubmittedAgent).toEqual(
-        expect.objectContaining({ selectedSpecialist: null, isTeamMode: false }),
-      ),
+    await expect(initializationResult()).resolves.toMatchObject({ workspaceId: 'ws-1' });
+    expect(appStore.state.workspaceInitializer.lastSubmittedAgent).toEqual(
+      expect.objectContaining({ selectedSpecialist: null, isTeamMode: false }),
     );
 
     // A General agent does not get the spec-first (coordinator) layout.
@@ -1561,6 +1566,112 @@ describe('onboarding model picker (initial Developer agent)', () => {
       initialAgent: { id: 'agent-1' },
     },
   };
+
+  describe('base-refresh-failed: Continue from last-fetched (PROTOCOL §9.2)', () => {
+    const baseRefreshFailure = {
+      category: 'auth-required',
+      detail: 'git@github.com: Permission denied (publickey).',
+      baseRef: 'main',
+      remote: 'origin',
+    };
+    const failedCreate = {
+      ok: false,
+      error: "Couldn't update main from origin: Permission denied (publickey)",
+      errorCode: 'base-refresh-failed',
+      baseRefreshFailure,
+    };
+    type ErrorProps = {
+      message: string | null;
+      errorCode: string | null;
+      baseRefreshFailure: unknown;
+    };
+    const step = () =>
+      (
+        window as unknown as {
+          __mockOnboardingPromptStep: {
+            getCreationError: () => ErrorProps;
+            getSetupScript: () => string;
+            setSetupScript: (value: string) => void;
+            onContinueFromLastFetched?: () => void;
+          };
+        }
+      ).__mockOnboardingPromptStep;
+
+    it('passes the cause and failure data to the error box, then Continue re-sends with skipBaseRefresh', async () => {
+      mocks.workspaceCreate
+        .mockResolvedValueOnce(failedCreate)
+        .mockResolvedValueOnce(okCreateResult);
+      renderPage();
+      selectLocalRepo('/repo/a');
+      step().setSetupScript('pnpm install');
+      captured().setInputValue('Build the thing');
+      captured().onSubmit();
+
+      await waitFor(() =>
+        expect(step().getCreationError()).toEqual({
+          message: "Couldn't update main from origin: Permission denied (publickey)",
+          errorCode: 'base-refresh-failed',
+          baseRefreshFailure,
+        }),
+      );
+      const first = mocks.workspaceCreate.mock.calls[0][0] as Record<string, unknown>;
+      expect(first).not.toHaveProperty('skipBaseRefresh');
+      expect(mocks.toastWarning).not.toHaveBeenCalled();
+      // Inputs survive the failure.
+      expect(step().getSetupScript()).toBe('pnpm install');
+
+      step().onContinueFromLastFetched?.();
+
+      await waitFor(() => expect(mocks.workspaceCreate).toHaveBeenCalledTimes(2));
+      const second = mocks.workspaceCreate.mock.calls[1][0] as Record<string, unknown>;
+      expect(second).toMatchObject({
+        skipBaseRefresh: true,
+        repositoryPath: '/repo/a',
+        baseRef: 'main',
+      });
+      const { progressId: _a, ...firstRest } = first;
+      const { progressId: _b, skipBaseRefresh: _c, ...secondRest } = second;
+      expect(secondRest).toEqual(firstRest);
+      await waitFor(() =>
+        expect(mocks.toastWarning).toHaveBeenCalledWith(
+          'Started from main as last fetched from origin; it may be out of date.',
+        ),
+      );
+      await waitFor(() =>
+        expect(mocks.goto).toHaveBeenCalledWith('/workspace/ws-1', { replaceState: true }),
+      );
+    });
+
+    it('stops offering Continue once the branch changes after the failure', async () => {
+      mocks.workspaceCreate.mockResolvedValueOnce(failedCreate);
+      renderPage();
+      selectLocalRepo('/repo/a');
+      captured().setInputValue('Build the thing');
+      captured().onSubmit();
+      await waitFor(() => expect(step().onContinueFromLastFetched).toBeTypeOf('function'));
+
+      selectLocalRepo('/repo/a', { branch: 'develop' });
+
+      await waitFor(() => expect(step().onContinueFromLastFetched).toBeUndefined());
+      expect(mocks.workspaceCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it('a plain failure carries no base-refresh data', async () => {
+      mocks.workspaceCreate.mockResolvedValue({ ok: false, error: 'Internal error: boom' });
+      renderPage();
+      selectLocalRepo('/repo/a');
+      captured().setInputValue('Build the thing');
+      captured().onSubmit();
+
+      await waitFor(() =>
+        expect(step().getCreationError()).toEqual({
+          message: 'Internal error: boom',
+          errorCode: null,
+          baseRefreshFailure: null,
+        }),
+      );
+    });
+  });
 
   it('commits the default (never-touched) selection at submit: provider + bare model (monorepo#3044)', async () => {
     mocks.resolveModel.mockImplementation(async () => ({

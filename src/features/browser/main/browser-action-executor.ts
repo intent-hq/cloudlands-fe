@@ -20,6 +20,7 @@ import {
   type CaptureErrorCode,
 } from './embedded-browser-cdp-service';
 import { browserCapture } from './browser-capture-service';
+import { INPUT_ACTIONS, INPUT_ERROR_CODES, type InputErrorCode } from './browser-input';
 import type { SnapshotOptions, SessionOptions, CaptureStepOptions } from './browser-capture-types';
 import {
   rewriteLoopbackUrl,
@@ -29,10 +30,34 @@ import {
 import { resolveRewrittenRemoteTarget, type TunnelProvider } from './loopback-url-resolver';
 // Visibility checks use ANY_HOST: the executor has no host for the workspace
 // (the embedded browser service keys tabs by workspace id alone).
-import { getWindowIdForWorkspace, getWindowIdsForWorkspace } from '../../system/main/system.ipc';
+import {
+  getWindowIdForWorkspace,
+  getWindowIdsForWorkspace,
+  sendToWorkspaceWindows,
+} from '../../system/main/system.ipc';
 import { ANY_HOST } from '../../system/main/window-workspace-tracking';
+import { IPC_CHANNELS } from '../../../shared/ipc-registry';
 
 const logger = new Logger('BrowserActionExecutor');
+
+/**
+ * Ask the windows hosting `workspaceId` to log their view of a tab whose
+ * webview did not register in time (intent-hq/intent#7855): where it sits in
+ * the layout, its URL and host, and why the offscreen host skips it.
+ * Diagnostics only — never affects the action's result.
+ */
+function requestTabDiagnosis(workspaceId: string, tabId: string, stage: 'open' | 'mount'): void {
+  try {
+    sendToWorkspaceWindows(
+      workspaceId,
+      IPC_CHANNELS.BROWSER.DIAGNOSE_TAB,
+      { workspaceId, tabId, stage },
+      ANY_HOST,
+    );
+  } catch (err) {
+    logger.debug('browser:diagnose-tab could not be sent', { workspaceId, tabId, err });
+  }
+}
 
 /**
  * Registration-wait budget for the capture-path mount-on-demand
@@ -62,9 +87,13 @@ function stageBudgetMs(capMs: number, deadline?: number): number {
 }
 
 /** Structured cause carried by a capture-stage error thrown by the CDP service. */
-function captureErrorCode(error: unknown): CaptureErrorCode | undefined {
+function captureErrorCode(error: unknown): CaptureErrorCode | InputErrorCode | undefined {
   const code = (error as { errorCode?: unknown } | null)?.errorCode;
-  return code === 'not-painting' || code === 'deadline-exhausted' ? code : undefined;
+  return code === 'not-painting' ||
+    code === 'deadline-exhausted' ||
+    (INPUT_ERROR_CODES as readonly unknown[]).includes(code)
+    ? (code as CaptureErrorCode | InputErrorCode)
+    : undefined;
 }
 
 // ============================================================================
@@ -101,6 +130,13 @@ const GetAccessibilityTreeActionSchema = z.object({
 const ScreenshotActionSchema = z.object({
   action: z.literal('screenshot'),
   tabId: z.string().optional(),
+});
+
+const PreviewHtmlActionSchema = z.object({
+  action: z.literal('previewHtml'),
+  html: z.string().min(1).max(512_000),
+  width: z.number().int().min(320).max(1600).optional(),
+  appearance: z.enum(['light', 'dark']).optional(),
 });
 
 const EvaluateActionSchema = z.object({
@@ -295,6 +331,64 @@ const CloseTunnelActionSchema = z
   })
   .strict();
 
+// Trusted input actions (intent#9266). Pointer actions take exactly one
+// target: a CSS selector in the top document, or viewport CSS-pixel x/y.
+const pointTargetFields = {
+  tabId: z.string().optional(),
+  selector: z.string().min(1).optional(),
+  x: z.number().finite().optional(),
+  y: z.number().finite().optional(),
+};
+const hasOnePointTarget = (a: { selector?: string; x?: number; y?: number }) =>
+  a.selector !== undefined
+    ? a.x === undefined && a.y === undefined
+    : a.x !== undefined && a.y !== undefined;
+const POINT_TARGET_MESSAGE = 'Pass either selector or both x and y'; // i18n-ignore (agent-facing protocol error, not user-facing)
+
+const ClickActionSchema = z
+  .object({
+    action: z.literal('click'),
+    ...pointTargetFields,
+    button: z.enum(['left', 'right', 'middle']).optional(),
+    clickCount: z.number().int().min(1).max(3).optional(),
+  })
+  .strict()
+  .refine(hasOnePointTarget, POINT_TARGET_MESSAGE);
+
+const HoverActionSchema = z
+  .object({ action: z.literal('hover'), ...pointTargetFields })
+  .strict()
+  .refine(hasOnePointTarget, POINT_TARGET_MESSAGE);
+
+const TypeActionSchema = z
+  .object({
+    action: z.literal('type'),
+    tabId: z.string().optional(),
+    selector: z.string().min(1).optional(),
+    text: z.string(),
+    clear: z.boolean().optional(),
+    mode: z.enum(['keys', 'insert']).optional(),
+  })
+  .strict();
+
+const PressActionSchema = z
+  .object({
+    action: z.literal('press'),
+    tabId: z.string().optional(),
+    key: z.string().min(1),
+    modifiers: z.array(z.enum(['Alt', 'Control', 'Meta', 'Shift', 'ControlOrMeta'])).optional(),
+  })
+  .strict();
+
+const SelectOptionActionSchema = z
+  .object({
+    action: z.literal('selectOption'),
+    tabId: z.string().optional(),
+    selector: z.string().min(1),
+    value: z.union([z.string(), z.array(z.string()).min(1)]),
+  })
+  .strict();
+
 // Union of all action schemas
 const BrowserActionSchema = z.discriminatedUnion('action', [
   ListTabsActionSchema,
@@ -302,6 +396,7 @@ const BrowserActionSchema = z.discriminatedUnion('action', [
   ShowTabActionSchema,
   GetAccessibilityTreeActionSchema,
   ScreenshotActionSchema,
+  PreviewHtmlActionSchema,
   EvaluateActionSchema,
   SnapshotActionSchema,
   StartSessionActionSchema,
@@ -322,6 +417,11 @@ const BrowserActionSchema = z.discriminatedUnion('action', [
   OpenTunnelActionSchema,
   ListTunnelsActionSchema,
   CloseTunnelActionSchema,
+  ClickActionSchema,
+  HoverActionSchema,
+  TypeActionSchema,
+  PressActionSchema,
+  SelectOptionActionSchema,
 ]);
 
 type BrowserAction = z.infer<typeof BrowserActionSchema>;
@@ -492,8 +592,10 @@ async function ensureCaptureTabMounted(
   if (mountBudgetMs <= 0) return exhaustedBeforeMount();
   const mounted = await embeddedBrowserCdp.waitForTabRegistration(tabId, mountBudgetMs);
   if (!mounted) {
+    requestTabDiagnosis(workspaceId, tabId, 'mount');
     const notVisible = getWindowIdForWorkspace(workspaceId, ANY_HOST) === undefined;
     const deadlineBound = mountBudgetMs < CAPTURE_MOUNT_TIMEOUT_MS;
+    const registryUrl = listed.tabs.find((t) => t.tabId === tabId)?.url;
     return {
       failure: {
         action: actionName,
@@ -506,7 +608,7 @@ async function ensureCaptureTabMounted(
         error: deadlineBound
           ? `Cannot run '${actionName}' on tab ${tabId}: the tab's webview did not mount within the ${mountBudgetMs}ms left of the request deadline. Retry the capture, or use { action: "listTabs" } to verify the tab still exists.` // i18n-ignore (agent-facing protocol error, not user-facing)
           : notVisible
-            ? `Cannot run '${actionName}' on tab ${tabId}: the tab's webview did not mount within the wait budget (workspace ${workspaceId} is not visible in the app and the offscreen mount did not complete). Retry shortly, or use { action: "listTabs" } to verify the tab still exists.` // i18n-ignore (agent-facing protocol error, not user-facing)
+            ? notVisibleMountTimeoutError(actionName, tabId, workspaceId, registryUrl)
             : `Cannot run '${actionName}' on tab ${tabId}: the tab's webview did not mount within the wait budget. Use { action: "focusTab", tabId: "${tabId}" } to mount it, or { action: "listTabs" } to verify the tab still exists.`, // i18n-ignore (agent-facing protocol error, not user-facing)
       },
     };
@@ -520,6 +622,30 @@ async function ensureCaptureTabMounted(
     ...workspaceNotVisibleWarning(workspaceId),
     ...(registryUrl ? { registryUrl } : {}),
   };
+}
+
+/**
+ * The mount-timeout error for a workspace no window displays (intent#7855).
+ * "Not displayed" covers two different situations: no window hosts the
+ * workspace at all, or a window hosts it in the background (an adoption,
+ * not a view) and its guest has not registered. A guest registers for
+ * automation only once its first page load reaches dom-ready, so in the
+ * hosted case the page is usually still loading or unreachable.
+ */
+function notVisibleMountTimeoutError(
+  actionName: string,
+  tabId: string,
+  workspaceId: string,
+  registryUrl: string | undefined,
+): string {
+  const [hostWindowId] = getWindowIdsForWorkspace(workspaceId, ANY_HOST);
+  if (hostWindowId === undefined) {
+    // i18n-ignore (agent-facing protocol error, not user-facing)
+    return `Cannot run '${actionName}' on tab ${tabId}: the tab's webview did not mount within the wait budget because no app window hosts workspace ${workspaceId} (it is not displayed in any window and none hosts it in the background). Open an Intent window and retry, or use { action: "listTabs" } to verify the tab still exists.`;
+  }
+  const page = registryUrl ? ` (${registryUrl})` : '';
+  // i18n-ignore (agent-facing protocol error, not user-facing)
+  return `Cannot run '${actionName}' on tab ${tabId}: workspace ${workspaceId} is not displayed but is hosted in the background by app window ${hostWindowId}, and the tab's webview did not register within the wait budget — either its offscreen mount has not started or its first page load has not reached dom-ready. The page${page} may be slow or unreachable from the app; retry shortly, or use { action: "listTabs" } to verify the tab still exists.`;
 }
 
 /** Actions that capture the workspace's default tab when given no `tabId`. */
@@ -652,7 +778,8 @@ interface ActionResult {
     | 'workspace-not-visible'
     | 'still-loading'
     | 'navigated-away'
-    | CaptureErrorCode;
+    | CaptureErrorCode
+    | InputErrorCode;
   /** Owning agent for ownership errors; null when the tab is unowned. */
   ownerAgentId?: string | null;
   /** Owning agent's display name for ownership errors, when resolvable. */
@@ -688,7 +815,35 @@ const OWNERSHIP_ENFORCED_ACTIONS = new Set([
   'resizeTab',
   'navigate',
   'closeTab',
+  ...INPUT_ACTIONS,
 ]);
+
+/**
+ * Content actions that keep the agent's own tab drawing at full frame rate
+ * while they run and for a short idle window after (see
+ * EmbeddedBrowserCdpService.beginAgentDrawing), so animation and timing
+ * measured across consecutive actions are real. Every entry is
+ * ownership-enforced; the service also re-checks that the caller owns the
+ * tab.
+ */
+const AGENT_DRAWING_ACTIONS = new Set([
+  'focusTab',
+  'getAccessibilityTree',
+  'screenshot',
+  'evaluate',
+  'snapshot',
+  'startSession',
+  'navigate',
+  ...INPUT_ACTIONS,
+]);
+
+/**
+ * Capture-session actions that drive the session's tab and so take the same
+ * hold. Teardown and read-only ones (endSession, stopTrace, endCapture,
+ * readCapture, getSummary) deliberately do not: they would keep an idle tab
+ * and its window unthrottled for another idle window.
+ */
+const SESSION_DRAWING_ACTIONS = new Set(['startCapture', 'captureStep', 'startTrace']);
 
 /**
  * Per-`executeActions` memo of the owner display-name lookup, keyed by agent
@@ -849,11 +1004,16 @@ async function executeAction(
     }
   }
 
+  // Input mutates the page: pin a tab-less action to the tab checked below so
+  // a tab registering during the mount/settle wait cannot receive it.
+  if (!tabId && INPUT_ACTIONS.has(action.action)) tabId = embeddedBrowserCdp.getFirstTab()?.tabId;
+
   // Ownership enforcement (monorepo#2857): resolve the tab the action will
   // actually hit — including the first-tab fallback the underlying service
   // methods apply — and reject agent calls on tabs the agent does not own.
   // A missing target falls through so the action fails with its own
   // descriptive "no tabs" error.
+  let drawingTabId: string | undefined;
   if (agentId && OWNERSHIP_ENFORCED_ACTIONS.has(action.action)) {
     const targetTabId = tabId ?? embeddedBrowserCdp.getFirstTab()?.tabId;
     if (targetTabId) {
@@ -861,16 +1021,26 @@ async function executeAction(
       if (owner !== agentId) {
         return notOwnerResult(action.action, targetTabId, owner, workspaceId, ownerNameCache);
       }
+      if (AGENT_DRAWING_ACTIONS.has(action.action)) drawingTabId = targetTabId;
     }
   }
 
+  // Agent activity keeps the owned tab drawing at full frame rate for the
+  // whole action (including a tab it mounts on demand), and for an idle
+  // window after it ends.
+  let endDrawing: (() => void) | undefined;
+  if (drawingTabId && agentId) {
+    endDrawing = embeddedBrowserCdp.beginAgentDrawing(drawingTabId, agentId);
+  }
   try {
-    if ('sessionId' in action)
-      browserCapture.assertSessionOwner(
-        action.sessionId,
-        requireWorkspaceId(workspaceId, action.action),
-        agentId,
-      );
+    if ('sessionId' in action) {
+      const sessionWorkspaceId = requireWorkspaceId(workspaceId, action.action);
+      browserCapture.assertSessionOwner(action.sessionId, sessionWorkspaceId, agentId);
+      if (agentId && !endDrawing && SESSION_DRAWING_ACTIONS.has(action.action)) {
+        const sessionTabId = browserCapture.getSessionTabId(action.sessionId, sessionWorkspaceId);
+        if (sessionTabId) endDrawing = embeddedBrowserCdp.beginAgentDrawing(sessionTabId, agentId);
+      }
+    }
     switch (action.action) {
       case 'listTabs': {
         const scope = action.scope ?? 'all';
@@ -1041,6 +1211,16 @@ async function executeAction(
         };
       }
 
+      case 'previewHtml': {
+        requireWorkspaceId(workspaceId, action.action);
+        const { previewInlineHtml } = await import('./inline-html-preview-service');
+        return {
+          action: 'previewHtml',
+          success: true,
+          result: await previewInlineHtml(action, deadline),
+        };
+      }
+
       case 'screenshot': {
         const mount = await ensureCaptureTabMounted(action.action, tabId, workspaceId, deadline);
         if (mount.failure) return mount.failure;
@@ -1073,6 +1253,29 @@ async function executeAction(
         const result = await embeddedBrowserCdp.evaluate(tabId, action.expression, { deadline });
         return {
           action: 'evaluate',
+          success: true,
+          result,
+          ...(mount.warning ? { warning: mount.warning } : {}),
+        };
+      }
+
+      case 'click':
+      case 'hover':
+      case 'type':
+      case 'press':
+      case 'selectOption': {
+        const mount = await ensureCaptureTabMounted(action.action, tabId, workspaceId, deadline);
+        if (mount.failure) return mount.failure;
+        const guest = await ensureCaptureGuestSettled(
+          action.action,
+          tabId,
+          mount.registryUrl,
+          deadline,
+        );
+        if (guest.failure) return guest.failure;
+        const result = await embeddedBrowserCdp.input(tabId, action, { deadline });
+        return {
+          action: action.action,
           success: true,
           result,
           ...(mount.warning ? { warning: mount.warning } : {}),
@@ -1557,6 +1760,7 @@ async function executeAction(
         if (result.success && effectiveTabId) {
           const registered = await embeddedBrowserCdp.waitForTabRegistration(effectiveTabId);
           if (!registered) {
+            if (workspaceId) requestTabDiagnosis(workspaceId, effectiveTabId, 'open');
             return {
               action: 'openTab',
               success: false,
@@ -1876,6 +2080,8 @@ async function executeAction(
       // i18n-ignore (agent-facing protocol error, not user-facing)
       error: error instanceof Error ? error.message : 'Unknown error',
     };
+  } finally {
+    endDrawing?.();
   }
 }
 
@@ -1922,12 +2128,12 @@ export async function executeActions(
   // Validate input against schema
   const parseResult = ActionSequenceSchema.safeParse(input);
   if (!parseResult.success) {
-    logger.error('Invalid action sequence', { errors: parseResult.error.errors });
+    logger.error('Invalid action sequence', { errors: parseResult.error.issues });
     return {
       success: false,
       results: [],
       // i18n-ignore (agent-facing protocol error, not user-facing)
-      error: `Invalid action sequence: ${parseResult.error.errors.map((e) => `${e.path.join('.')}: ${e.message}`).join(', ')}`,
+      error: `Invalid action sequence: ${parseResult.error.issues.map((e) => `${e.path.join('.')}: ${e.message}`).join(', ')}`,
     };
   }
 

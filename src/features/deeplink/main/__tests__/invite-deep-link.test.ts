@@ -129,6 +129,7 @@ vi.mock('../invite-attempt', () => ({
       id: 'controlled-invite-attempt',
       metadataRevision: 0,
       parent: null,
+      contents: null,
       current: () => live && lifetimeCurrent,
       alive: () => live && lifetimeCurrent,
       admit: () => live && lifetimeCurrent,
@@ -145,6 +146,10 @@ vi.mock('../invite-attempt', () => ({
       },
     };
   },
+}));
+vi.mock('../../../../main/invite-window', () => ({
+  getInviteWindow: () => null,
+  focusInviteWindow: async () => null,
 }));
 const remoteIdentity = vi.fn();
 vi.mock('../../../backend/main/invited-principal', () => ({
@@ -491,7 +496,14 @@ describe('handleInviteDeepLink', () => {
       token: TOKEN,
       workspace: { id: 'ws-1', title: 'Shared workspace' },
     });
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({
+        mayOpen: expect.any(Function),
+        parentWindow: null,
+        workspaceId: CREDENTIAL.workspaceId,
+      }),
+    );
     expect(close).toHaveBeenCalledTimes(1);
   });
 
@@ -568,7 +580,10 @@ describe('handleInviteDeepLink', () => {
         token: TOKEN,
       }),
     );
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
   });
 
   // The daemon's tunnel-only invite omits `host` entirely (no empty `host=`):
@@ -593,7 +608,10 @@ describe('handleInviteDeepLink', () => {
         token: TOKEN,
       }),
     );
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
   });
 
   it('refuses a first write when OS encryption is unavailable', async () => {
@@ -642,6 +660,29 @@ describe('handleInviteDeepLink', () => {
     expect(openBackendWindow).not.toHaveBeenCalled();
     expect(close).toHaveBeenCalledTimes(1);
     expect(logLines.join('\n')).toContain('invite-expired');
+  });
+
+  // The host owner has no GitHub or GitLab connected: intentd refuses
+  // redemption with `github-identity-required` (provider-neutral). The guest
+  // gets its own sentence naming the cause, not the generic one; no gist.
+  it('github-identity-required challenge refusal: distinct failure dialog, code logged, no gist', async () => {
+    challenge.mockRejectedValue(
+      new InviteRpcError(-32603, { code: 'github-identity-required', detail: SECRET }),
+    );
+    await expect(handleInviteDeepLink(LINK)).resolves.toBeUndefined();
+    const forgeDialog = showMessageBox.mock.calls.at(-1)?.[0] as { type: string; message: string };
+    expect(forgeDialog).toMatchObject({ type: 'error' });
+    expect(localCalls('github.identityProof.create')).toEqual([]);
+    expect(guestAdd).not.toHaveBeenCalled();
+    expect(openBackendWindow).not.toHaveBeenCalled();
+    const allLogs = logLines.join('\n');
+    expect(allLogs).toContain('"inviteCode":"github-identity-required"');
+    expect(allLogs).not.toContain(SECRET);
+
+    challenge.mockRejectedValue(new InviteRpcError(-32603, { code: 'some-unknown-code' }));
+    await expect(handleInviteDeepLink(LINK)).resolves.toBeUndefined();
+    const genericDialog = showMessageBox.mock.calls.at(-1)?.[0] as { message: string };
+    expect(genericDialog.message).not.toBe(forgeDialog.message);
   });
 
   // Multiplayer guest caps (intent-hq/intentd#1917): the guest cap is spent
@@ -760,7 +801,10 @@ describe('handleInviteDeepLink', () => {
     });
     await handleInviteDeepLink(LINK);
     expect(guestAdd).toHaveBeenCalledTimes(1);
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
     expect(showMessageBox).toHaveBeenCalledTimes(1);
     await vi.waitFor(() =>
       expect(logLines.join('\n')).toContain('Could not delete the identity proof'),
@@ -886,7 +930,10 @@ describe('handleInviteDeepLink — renderer consent modal (prove)', () => {
     });
     expect(guestAdd).toHaveBeenCalledWith(expect.objectContaining({ token: TOKEN }));
     expect(prompt.dismiss).toHaveBeenCalledExactlyOnceWith('joined');
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
     expect(showMessageBox).not.toHaveBeenCalled();
     expect(close).toHaveBeenCalledTimes(1);
   });
@@ -1033,7 +1080,10 @@ describe('handleInviteDeepLink — renderer consent modal (prove)', () => {
     expect(box.message).toContain(CHALLENGE.workspaceTitle);
     expect(box.message).not.toContain(CONNECT.userCode);
     expect(openExternal).not.toHaveBeenCalled();
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
   });
 
   it('prove refusal after join: dismiss failed before the failure box, gist deleted', async () => {
@@ -1088,7 +1138,10 @@ describe('handleInviteDeepLink — renderer consent modal (prove)', () => {
       // Both gists are deleted: the refused one and the accepted one.
       expect(localCalls('github.identityProof.delete')).toHaveLength(2);
       expect(guestAdd).toHaveBeenCalledTimes(1);
-      expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+      expect(openBackendWindow).toHaveBeenCalledWith(
+        'guest-id',
+        expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+      );
     },
   );
 
@@ -1148,7 +1201,7 @@ describe('handleInviteDeepLink — older local daemon recovery', () => {
     await handleInviteDeepLink(LINK);
     expect(showInviteNotice).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'collaboration-upgrade-required' }),
-      { getParentWindow: expect.any(Function) },
+      { getParentWindow: expect.any(Function), getRendererWebContents: expect.any(Function) },
     );
     expect(localCalls('github.connect')).toEqual([]);
     expect(localCalls('sourceControl.connect')).toEqual([]);
@@ -1162,7 +1215,7 @@ describe('handleInviteDeepLink — older local daemon recovery', () => {
     await handleInviteDeepLink(LINK);
     expect(showInviteNotice).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'collaboration-upgrade-required' }),
-      { getParentWindow: expect.any(Function) },
+      { getParentWindow: expect.any(Function), getRendererWebContents: expect.any(Function) },
     );
     expect(localCalls('github.connect')).toEqual([]);
     expect(guestAdd).not.toHaveBeenCalled();
@@ -1320,7 +1373,10 @@ describe('handleInviteDeepLink — cancel after the grant is a no-op', () => {
     releaseStore();
     await pending;
 
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
     expect(dismissesSent()).toEqual([{ requestId, outcome: 'joined' }]);
     expect(showMessageBox).not.toHaveBeenCalled();
     expect(close).toHaveBeenCalledTimes(1);
@@ -1366,7 +1422,10 @@ describe('handleInviteDeepLink — cancel after the grant is a no-op', () => {
     await pending;
 
     expect(guestAdd).toHaveBeenCalledTimes(1);
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
     expect(dismissesSent()).toEqual([{ requestId, outcome: 'joined' }]);
     expect(showMessageBox).not.toHaveBeenCalled();
     expect(logLines.join('\n')).toContain('cancel-after-grant');
@@ -1466,7 +1525,10 @@ describe('handleInviteDeepLink — returning guest', () => {
       workspace: { id: 'ws-1', title: 'Shared workspace' },
     });
     expect(prompt.dismiss).toHaveBeenCalledExactlyOnceWith('joined');
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
     expect(close).toHaveBeenCalledTimes(1);
   });
 
@@ -1522,7 +1584,10 @@ describe('handleInviteDeepLink — returning guest', () => {
     expect(showInviteConsent.mock.calls[0][0]).toMatchObject({ mode: 'confirm', login: 'octocat' });
     expect(accept).toHaveBeenCalledWith('inv-1', SECRET, STORED_TOKEN);
     expectNoProof();
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
   });
 
   it('a tunnel-only link matches the session keyed on the tc address', async () => {
@@ -1551,7 +1616,10 @@ describe('handleInviteDeepLink — returning guest', () => {
     expect(guestAdd).toHaveBeenCalledWith(
       expect.objectContaining({ token: STORED_TOKEN, retainPairing: true }),
     );
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
   });
   it('cancel on the confirm prompt: dismiss cancelled, nothing accepted, stored, or opened', async () => {
     const { prompt } = fakeConsent('cancel');
@@ -1624,7 +1692,10 @@ describe('handleInviteDeepLink — returning guest', () => {
     expect(box.message).not.toContain(CONNECT.userCode);
     expect(accept).toHaveBeenCalledWith('inv-1', SECRET, STORED_TOKEN);
     expectNoProof();
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
   });
 
   it('cancelling the native confirm box aborts without accepting', async () => {
@@ -1661,7 +1732,10 @@ describe('handleInviteDeepLink — returning guest', () => {
     expect(prove).toHaveBeenCalledTimes(1);
     expect(guestAdd).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ token: TOKEN }));
     expect(provePrompt.dismiss).toHaveBeenCalledExactlyOnceWith('joined');
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
     expect(logLines.join('\n')).toContain('"reason":"credential-invalid"');
   });
 
@@ -1689,6 +1763,25 @@ describe('handleInviteDeepLink — returning guest', () => {
     expect(logLines.join('\n')).toContain('"inviteCode":"owner-self-join"');
   });
 
+  // A returning guest's stored credential is refused because the host owner
+  // has no forge: the proof would be refused the same way, so no proof runs.
+  it('github-identity-required on accept: the confirm prompt fails, no proof runs, distinct failure dialog', async () => {
+    const confirmPrompt = fakeConsent('open').prompt;
+    showInviteConsent.mockReturnValueOnce(confirmPrompt);
+    accept.mockRejectedValue(new InviteRpcError(-32603, { code: 'github-identity-required' }));
+
+    await handleInviteDeepLink(LINK);
+
+    expect(confirmPrompt.dismiss).toHaveBeenCalledExactlyOnceWith('failed');
+    expect(challenge).not.toHaveBeenCalled();
+    expect(prove).not.toHaveBeenCalled();
+    expectNoProof();
+    expect(guestAdd).not.toHaveBeenCalled();
+    const dialog = showMessageBox.mock.calls.at(-1)?.[0] as { type: string; message: string };
+    expect(dialog).toMatchObject({ type: 'error' });
+    expect(logLines.join('\n')).toContain('"inviteCode":"github-identity-required"');
+  });
+
   it.each([
     ['no stored session', () => guestFindMatching.mockResolvedValue(null), 'no-session'],
     ['no token for the session', () => guestGetDecryptedToken.mockResolvedValue(null), 'no-token'],
@@ -1712,7 +1805,10 @@ describe('handleInviteDeepLink — returning guest', () => {
       expect(showInviteConsent).toHaveBeenCalledTimes(1);
       expect(showInviteConsent.mock.calls[0][0]).toMatchObject({ mode: 'prove' });
       expect(guestAdd).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ token: TOKEN }));
-      expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+      expect(openBackendWindow).toHaveBeenCalledWith(
+        'guest-id',
+        expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+      );
       expect(logLines.join('\n')).toContain(`"reason":"${reason}"`);
     },
   );
@@ -1882,7 +1978,6 @@ describe('handleInviteDeepLink — renderer notice modal', () => {
       scope: 'workspace',
       kind: 'failed',
       reason: 'encryption-unavailable',
-      scope: 'workspace',
       workspaceTitle: 'Shared workspace',
       hostLabel: 'Studio',
     });
@@ -1953,7 +2048,7 @@ describe('handleInviteDeepLink — renderer notice modal', () => {
   it.each([
     [
       'pin mismatch',
-      () => openInviteConnection.mockRejectedValue(new PinMismatchError()),
+      () => openInviteConnection.mockRejectedValue(new PinMismatchError('AA:BB', 'CC:DD')),
       'cert-mismatch',
     ],
     [
@@ -2098,7 +2193,7 @@ describe('handleInviteDeepLink — GitLab identity', () => {
     expect(localCalls('github.connect')).toEqual([]);
     expect(showInviteNotice).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'collaboration-upgrade-required' }),
-      { getParentWindow: expect.any(Function) },
+      { getParentWindow: expect.any(Function), getRendererWebContents: expect.any(Function) },
     );
     expect(prove).not.toHaveBeenCalled();
   });
@@ -2148,7 +2243,10 @@ describe('handleInviteDeepLink — GitLab identity', () => {
       expect.objectContaining({ principalId: 'gl:4711', login: 'gl-user', token: TOKEN }),
     );
     expect(prompt.dismiss).toHaveBeenCalledExactlyOnceWith('joined');
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
   });
 
   it('legacy missing pin metadata keeps GitHub first when both forges are connected', async () => {
@@ -2233,7 +2331,7 @@ describe('handleInviteDeepLink — GitLab identity', () => {
     expect(localCalls('github.connect')).toEqual([]);
     expect(showInviteNotice).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'collaboration-upgrade-required' }),
-      { getParentWindow: expect.any(Function) },
+      { getParentWindow: expect.any(Function), getRendererWebContents: expect.any(Function) },
     );
     expect(localCalls('sourceControl.identityProof.create')).toEqual([]);
     expect(prove).not.toHaveBeenCalled();
@@ -2522,7 +2620,7 @@ describe('handleInviteDeepLink — invitation identity requirements', () => {
           reason: pinned ? 'pin-mismatch' : 'identity-unavailable',
           accountProvider: identity.provider,
         }),
-        { getParentWindow: expect.any(Function) },
+        { getParentWindow: expect.any(Function), getRendererWebContents: expect.any(Function) },
       );
       expect(localCalls('settings.set')).toEqual([]);
       expect(localCalls('sourceControl.revoke')).toEqual([]);
@@ -2550,7 +2648,7 @@ describe('handleInviteDeepLink — invitation identity requirements', () => {
     expect(showInviteConsent).not.toHaveBeenCalled();
     expect(showInviteNotice).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'pin-mismatch' }),
-      { getParentWindow: expect.any(Function) },
+      { getParentWindow: expect.any(Function), getRendererWebContents: expect.any(Function) },
     );
   });
 
@@ -2578,7 +2676,7 @@ describe('handleInviteDeepLink — invitation identity requirements', () => {
     expect(localRequest).not.toHaveBeenCalled();
     expect(showInviteNotice).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'pin-mismatch' }),
-      { getParentWindow: expect.any(Function) },
+      { getParentWindow: expect.any(Function), getRendererWebContents: expect.any(Function) },
     );
     expect(showInviteNotice.mock.calls.at(-1)?.[0].accountProvider).toBeUndefined();
   });
@@ -2632,7 +2730,7 @@ describe('handleInviteDeepLink — invitation identity requirements', () => {
     expect(localCalls('github.getUser')).toEqual([]);
     expect(showInviteNotice).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'identity-unavailable' }),
-      { getParentWindow: expect.any(Function) },
+      { getParentWindow: expect.any(Function), getRendererWebContents: expect.any(Function) },
     );
   });
 
@@ -2645,7 +2743,7 @@ describe('handleInviteDeepLink — invitation identity requirements', () => {
     expect(localCalls('github.getUser')).toEqual([]);
     expect(showInviteNotice).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'identity-unavailable' }),
-      { getParentWindow: expect.any(Function) },
+      { getParentWindow: expect.any(Function), getRendererWebContents: expect.any(Function) },
     );
   });
 
@@ -2782,7 +2880,7 @@ describe('handleInviteDeepLink — invitation identity requirements', () => {
     expect(localCalls('github.getUser')).toEqual([]);
     expect(showInviteNotice).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'gitlab-rate-limited' }),
-      { getParentWindow: expect.any(Function) },
+      { getParentWindow: expect.any(Function), getRendererWebContents: expect.any(Function) },
     );
   });
 
@@ -2920,7 +3018,10 @@ describe('handleInviteDeepLink — progress dialog', () => {
     expect(payload).toEqual({ requestId: expect.any(String), phase: 'connecting' });
     expect(JSON.stringify(payload)).not.toContain(SECRET);
     expect(connecting.handle.update).toHaveBeenCalledTimes(1);
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
   });
 
   it('connecting is dismissed before the native prove box when no renderer shows the consent', async () => {
@@ -2936,7 +3037,10 @@ describe('handleInviteDeepLink — progress dialog', () => {
     await handleInviteDeepLink(LINK);
 
     expect(order.slice(0, 2)).toEqual(['dismiss:connecting', 'native-box']);
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
   });
 
   it('connecting is dismissed before the failure notice when the dial fails', async () => {
@@ -2986,7 +3090,10 @@ describe('handleInviteDeepLink — progress dialog', () => {
 
     // The in-flight guard was released.
     await handleInviteDeepLink(LINK);
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
   });
 
   it('cancel while the challenge is in flight: connection closed, nothing proven, no notice', async () => {
@@ -3064,7 +3171,10 @@ describe('handleInviteDeepLink — progress dialog', () => {
     // The in-flight guard was released.
     signedInDaemon();
     await handleInviteDeepLink(LINK);
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
   });
 
   it('cancel while the stored session is looked up: nothing inspected or proven, connection closed', async () => {
@@ -3254,7 +3364,10 @@ describe('handleInviteDeepLink — progress dialog', () => {
     opening.cancel();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
     expect(openBackendWindow).toHaveBeenCalledTimes(1);
     expect(guestAdd).toHaveBeenCalledTimes(1);
     expect(logLines.join('\n')).not.toContain('window not opened');
@@ -3275,7 +3388,10 @@ describe('handleInviteDeepLink — progress dialog', () => {
 
     const pending = handleInviteDeepLink(LINK);
     await vi.waitFor(() =>
-      expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) }),
+      expect(openBackendWindow).toHaveBeenCalledWith(
+        'guest-id',
+        expect.objectContaining({ mayOpen: expect.any(Function) }),
+      ),
     );
     expect(opening.handle.dismiss).not.toHaveBeenCalled();
     opening.cancel();
@@ -3322,7 +3438,10 @@ describe('handleInviteDeepLink — progress dialog', () => {
     await handleInviteDeepLink(LINK);
     expect(progressPhases()).toEqual(['connecting', 'opening']);
     expect(guestAdd).toHaveBeenCalledTimes(1);
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
   });
 });
 
@@ -3330,7 +3449,10 @@ describe('routeInviteLinkFromOs', () => {
   it('handles the link when the app is ready even with no window', async () => {
     const park = vi.fn();
     await routeInviteLinkFromOs(LINK, park);
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
     expect(park).not.toHaveBeenCalled();
   });
 
@@ -3402,6 +3524,7 @@ describe('handleInviteDeepLink — collaboration-only continuation', () => {
         },
         {
           parent: null,
+          contents: null,
           attempt: expect.objectContaining({ id: expect.any(String), metadataRevision: 0 }),
         },
       );
@@ -3487,7 +3610,7 @@ describe('handleInviteDeepLink — collaboration-only continuation', () => {
         openBrowser: async () => {},
         isLatest: () => true,
       });
-      await flow.action({ type: 'policy', policy: { multiplayer: true, gitlab: true } });
+      await flow.action({ type: 'policy', policy: { multiplayer: true } });
       expect(flow.snapshot()).toMatchObject({
         phase: 'account',
         user: { id: '42', login: 'octocat' },
@@ -3527,7 +3650,10 @@ describe('handleInviteDeepLink — collaboration-only continuation', () => {
       }),
     );
     expect(guestAdd.mock.calls[0][0]).not.toHaveProperty('workspace');
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
     expect(localCalls('sourceControl.identityProof.delete')).toHaveLength(1);
   });
   it.each([
@@ -3799,7 +3925,10 @@ describe('host-scoped invitations (controlled FE protocol fixtures)', () => {
       }),
     );
     expect(guestAdd.mock.calls[0][0]).not.toHaveProperty('workspace');
-    expect(openBackendWindow).toHaveBeenCalledWith('guest-id', { mayOpen: expect.any(Function) });
+    expect(openBackendWindow).toHaveBeenCalledWith(
+      'guest-id',
+      expect.objectContaining({ mayOpen: expect.any(Function), parentWindow: null }),
+    );
   });
   it.each([
     { ...preview, scope: undefined },

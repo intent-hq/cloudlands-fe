@@ -174,49 +174,43 @@ describe('buildCreateWorkspaceRequestFromProposal', () => {
     expect(request.contextLinks).toEqual(contextLinks);
   });
 
-  it("fills the initial agent's provider, model and effort from an adopted repository setup", () => {
-    const request = buildCreateWorkspaceRequestFromProposal(
-      makeProposal({ repositoryPath: '/repo', initialAgent: { prompt: 'Go' } }),
-      {
-        specialist: 'coordinator',
-        agentSetup: { provider: 'claude-code', model: 'claude-opus-4-5', reasoningEffort: 'high' },
-      },
-    );
-    expect(request.initialAgent).toMatchObject({
-      specialist: 'coordinator',
-      provider: 'claude-code',
-      model: 'claude-opus-4-5',
-      reasoningEffort: 'high',
-    });
-  });
-
-  it('never overrides provider, model or effort the proposal set itself', () => {
+  it("replaces the proposal's provider, model and effort with the Model row's", () => {
     const request = buildCreateWorkspaceRequestFromProposal(
       makeProposal({
         repositoryPath: '/repo',
         initialAgent: {
           prompt: 'Go',
-          provider: 'codex',
-          model: 'gpt-fixture',
-          reasoningEffort: '',
+          provider: 'auggie',
+          model: 'auggie-fixture',
+          reasoningEffort: 'low',
         },
       }),
       {
-        agentSetup: { provider: 'claude-code', model: 'claude-opus-4-5', reasoningEffort: 'high' },
+        specialist: 'implementor',
+        agentPick: { provider: 'codex', model: 'gpt-5.5', reasoningEffort: 'high' },
       },
     );
     expect(request.initialAgent).toMatchObject({
+      specialist: 'implementor',
       provider: 'codex',
-      model: 'gpt-fixture',
-      reasoningEffort: '',
+      model: 'gpt-5.5',
+      reasoningEffort: 'high',
     });
   });
 
-  it('does not mix an adopted model into a proposal that chose its own provider', () => {
+  it("never keeps a proposal model or effort the pick didn't include", () => {
     const request = buildCreateWorkspaceRequestFromProposal(
-      makeProposal({ repositoryPath: '/repo', initialAgent: { prompt: 'Go', provider: 'codex' } }),
+      makeProposal({
+        repositoryPath: '/repo',
+        initialAgent: {
+          prompt: 'Go',
+          provider: 'auggie',
+          model: 'auggie-fixture',
+          reasoningEffort: 'low',
+        },
+      }),
       {
-        agentSetup: { provider: 'claude-code', model: 'claude-opus-4-5', reasoningEffort: 'high' },
+        agentPick: { provider: 'codex' },
       },
     );
     expect(request.initialAgent.provider).toBe('codex');
@@ -224,10 +218,25 @@ describe('buildCreateWorkspaceRequestFromProposal', () => {
     expect(request.initialAgent).not.toHaveProperty('reasoningEffort');
   });
 
-  it('ignores a malformed adopted setup', () => {
+  it("keeps the card's Start on placement alongside a picked provider", () => {
+    const placement = { target: 'remote', checkout: 'isolated', nodeId: 'd-mac' };
     const request = buildCreateWorkspaceRequestFromProposal(
-      makeProposal({ repositoryPath: '/repo', initialAgent: { prompt: 'Go' } }),
-      { agentSetup: { provider: 7, model: '', reasoningEffort: null } },
+      makeProposal({
+        repositoryPath: '/repo',
+        initialAgent: { prompt: 'Go', placement: { target: 'local', checkout: 'worktree' } },
+      }),
+      { agentPick: { provider: 'codex', model: 'gpt-5.5' }, placement },
+    );
+    expect(request.initialAgent).toMatchObject({ provider: 'codex', model: 'gpt-5.5', placement });
+  });
+
+  it("ignores malformed Model row values without keeping the proposal's", () => {
+    const request = buildCreateWorkspaceRequestFromProposal(
+      makeProposal({
+        repositoryPath: '/repo',
+        initialAgent: { prompt: 'Go', provider: 'auggie', model: 'auggie-fixture' },
+      }),
+      { agentPick: { provider: 7, model: '', reasoningEffort: null } },
     );
     expect(request.initialAgent).not.toHaveProperty('provider');
     expect(request.initialAgent).not.toHaveProperty('model');
@@ -278,11 +287,17 @@ describe('buildCreateWorkspaceRequestFromProposal', () => {
       { specialist: 'planner' },
     );
 
+    // A name derived from the specialist is a placeholder the agent replaces.
     expect(fromPayload.initialAgent).toMatchObject({
       name: 'Coordinator',
+      nameExplicitlySet: false,
       specialist: 'coordinator',
     });
-    expect(fromEdit.initialAgent).toMatchObject({ name: 'Planner', specialist: 'planner' });
+    expect(fromEdit.initialAgent).toMatchObject({
+      name: 'Planner',
+      nameExplicitlySet: false,
+      specialist: 'planner',
+    });
   });
 
   it('keeps an explicit payload agent name when the specialist is unchanged', () => {
@@ -306,6 +321,7 @@ describe('buildCreateWorkspaceRequestFromProposal', () => {
       name: 'Named by producer',
       specialist: 'coordinator',
     });
+    expect(fromPayload.initialAgent?.nameExplicitlySet).toBeUndefined();
     expect(resolve).not.toHaveBeenCalled();
   });
 
@@ -328,6 +344,7 @@ describe('buildCreateWorkspaceRequestFromProposal', () => {
 
     expect(fromEdit.initialAgent).toMatchObject({ name: 'Implementor', specialist: 'implementor' });
     expect(toGeneral.initialAgent?.name).toBe('Agent');
+    expect(toGeneral.initialAgent?.nameExplicitlySet).toBe(false);
     expect(toGeneral.initialAgent?.specialist).toBeUndefined();
     expect(fromUnnamedPayload.initialAgent).toMatchObject({
       name: 'Planner',
@@ -455,11 +472,75 @@ describe('buildCreateWorkspaceRequestFromProposal', () => {
       isNewRepo: false,
       initialAgent: {
         name: 'Implementor',
+        nameExplicitlySet: false,
         prompt: 'Edited prompt',
         specialist: 'implementor',
         agentType: 'workspace',
         metadata: { specialist: 'implementor', isInitialAgent: true },
       },
+    });
+  });
+
+  it('sends the applying card as origin and drops any origin carried in the payload', () => {
+    const origin = { kind: 'proposal' as const, agentId: 'agent-1', proposalId: 'tc-1' };
+    const forged = makeProposal({
+      title: 'Follow-up',
+      idempotencyKey: 'card-key',
+      origin: { kind: 'proposal', agentId: 'someone-else', proposalId: 'their-card' },
+    });
+
+    expect(
+      buildCreateWorkspaceRequestFromProposal(forged, undefined, { resolveAgentName, origin })
+        .origin,
+    ).toEqual(origin);
+    expect(buildCreateWorkspaceRequestFromProposal(forged, undefined)).not.toHaveProperty('origin');
+    // The daemon binds the origin to the card's own key, so it must travel too.
+    expect(
+      buildCreateWorkspaceRequestFromProposal(forged, undefined, { resolveAgentName, origin })
+        .idempotencyKey,
+    ).toBe('card-key');
+  });
+
+  describe('Start on placement', () => {
+    const remote = { target: 'remote', checkout: 'isolated', nodeId: 'd-mac' } as const;
+
+    it('sends the card choice as initialAgent.placement', () => {
+      const request = buildCreateWorkspaceRequestFromProposal(
+        makeProposal({ title: 'T', initialAgent: { prompt: 'go' } }),
+        { placement: remote },
+      );
+      expect(request.initialAgent?.placement).toEqual(remote);
+    });
+
+    it('replaces a payload placement with the card choice', () => {
+      const request = buildCreateWorkspaceRequestFromProposal(
+        makeProposal({ title: 'T', initialAgent: { placement: remote } }),
+        { placement: { target: 'e2b', checkout: 'isolated', cloudMachineId: 'e2b-1' } },
+      );
+      expect(request.initialAgent?.placement).toEqual({
+        target: 'e2b',
+        checkout: 'isolated',
+        cloudMachineId: 'e2b-1',
+      });
+    });
+
+    it('drops any payload placement when the card picks the backend', () => {
+      const request = buildCreateWorkspaceRequestFromProposal(
+        makeProposal({ title: 'T', initialAgent: { placement: remote } }),
+        { placement: null },
+      );
+      expect(request.initialAgent).not.toHaveProperty('placement');
+    });
+
+    it('keeps the payload as sent when the card has no Start on row', () => {
+      const request = buildCreateWorkspaceRequestFromProposal(
+        makeProposal({ title: 'T', initialAgent: { placement: remote } }),
+        {},
+      );
+      expect(request.initialAgent?.placement).toEqual(remote);
+      expect(
+        buildCreateWorkspaceRequestFromProposal(makeProposal({ title: 'T' }), {}).initialAgent,
+      ).not.toHaveProperty('placement');
     });
   });
 });

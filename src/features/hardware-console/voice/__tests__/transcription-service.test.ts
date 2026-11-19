@@ -65,8 +65,10 @@ vi.mock('$store/renderer/store', () => ({
 }));
 
 const toastError = vi.fn();
+const toastWarning = vi.fn();
+const toastDismiss = vi.fn();
 vi.mock('$lib/components/patterns/notify', () => ({
-  notify: { error: toastError, info: vi.fn() },
+  notify: { error: toastError, warning: toastWarning, dismiss: toastDismiss, info: vi.fn() },
 }));
 
 const transcribeWithOsMock = vi.fn();
@@ -98,6 +100,8 @@ import {
   gatherTranscriptionContext,
   handleFinishedRecording,
   mergeOsContextualStrings,
+  TRANSCRIBE_RETRY_DELAYS_MS,
+  TRANSCRIBE_RETRY_MAX_ATTEMPT_MS,
   resolveTargetAgentId,
   runTranscriptionFlow,
 } from '../transcription-service';
@@ -132,6 +136,8 @@ const TRANSCRIBE_RESULT = {
 };
 
 beforeEach(() => {
+  // The current workspace tab is on screen unless a scenario opens Home.
+  window.history.replaceState(null, '', '/workspace/ws-1');
   mockState = baseState();
   dispatched.length = 0;
   getWorkspaceVocabularyTermsMock.mockResolvedValue([]);
@@ -522,9 +528,10 @@ describe('handleFinishedRecording', () => {
       focusComposer: vi.fn(),
       insertText: vi.fn().mockReturnValue(true),
     });
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(10_000);
     await flow;
 
+    expect(transcribeWithOsMock).toHaveBeenCalledTimes(1 + TRANSCRIBE_RETRY_DELAYS_MS.length);
     expect(dispatched.some((action) => action.type === voiceTranscriptionFinished.type)).toBe(true);
     expect(dispatched.some((action) => action.type === actionHudHidden.type)).toBe(true);
     expect(toastError).toHaveBeenCalledWith(
@@ -539,6 +546,7 @@ describe('handleFinishedRecording', () => {
     // No active workspace → the insertion runs synchronously, so its throw
     // propagates into the flow instead of a timer callback.
     mockState.tabState.currentTabId = null;
+    window.history.replaceState(null, '', '/');
     const transcribe = vi.fn().mockResolvedValue(TRANSCRIBE_RESULT);
     const insertText = vi.fn(() => {
       throw new Error('boom');
@@ -667,6 +675,7 @@ describe('handleFinishedRecording', () => {
       insertText: vi.fn(),
       focusComposer: vi.fn(),
     });
+    expect(transcribe).toHaveBeenCalledTimes(1);
     expect(toastError).toHaveBeenCalledWith(
       m.hardwareConsole_voice_transcribeFailed_error(),
       expect.objectContaining({ description: 'audio must be non-empty base64' }),
@@ -684,6 +693,9 @@ describe('handleFinishedRecording', () => {
       insertText: vi.fn(),
       focusComposer: vi.fn(),
     });
+    // A rejected key fails the same way on every attempt: no retry.
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(toastWarning).not.toHaveBeenCalled();
     expect(toastError).toHaveBeenCalledWith(
       m.hardwareConsole_voice_transcribeFailed_error(),
       expect.objectContaining({ description: 'elevenlabs returned 401 Unauthorized: invalid key' }),
@@ -797,6 +809,222 @@ describe('handleFinishedRecording', () => {
       m.hardwareConsole_voice_insertFailedCopied_error(),
       expect.objectContaining({ description: TRANSCRIBE_RESULT.text }),
     );
+  });
+});
+
+describe('handleFinishedRecording transcription retries', () => {
+  const transientError = () =>
+    Object.assign(new Error('Internal error'), { data: 'elevenlabs request timed out' });
+  const retryToast = (attempt: number) =>
+    m.hardwareConsole_voice_transcribeRetrying_warning({
+      attempt,
+      max: TRANSCRIBE_RETRY_DELAYS_MS.length,
+    });
+
+  it('retries a transient failure three times, toasting each retry, then shows the failure toast', async () => {
+    const transcribe = vi.fn().mockRejectedValue(transientError());
+    vi.useFakeTimers();
+    const flow = handleFinishedRecording(RECORDING, {
+      transcribe,
+      insertText: vi.fn(),
+      focusComposer: vi.fn(),
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await flow;
+
+    expect(TRANSCRIBE_RETRY_DELAYS_MS).toHaveLength(3);
+    expect(transcribe).toHaveBeenCalledTimes(4);
+    expect(toastWarning.mock.calls.map(([message]) => message)).toEqual([
+      retryToast(1),
+      retryToast(2),
+      retryToast(3),
+    ]);
+    expect(toastWarning).toHaveBeenCalledWith(
+      retryToast(1),
+      expect.objectContaining({ description: 'elevenlabs request timed out' }),
+    );
+    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(toastError).toHaveBeenCalledWith(
+      m.hardwareConsole_voice_transcribeFailed_error(),
+      expect.objectContaining({ description: 'elevenlabs request timed out' }),
+    );
+    // Retry toasts share one id, so each replaces the previous one; the
+    // retry toast is cleared before the final failure toast appears.
+    const retryIds = new Set(toastWarning.mock.calls.map(([, opts]) => opts.id));
+    expect(retryIds.size).toBe(1);
+    const [retryId] = retryIds;
+    expect(toastDismiss).toHaveBeenCalledWith(retryId);
+    expect(toastDismiss.mock.invocationCallOrder[0]).toBeLessThan(
+      toastError.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('keeps the Transcribing… state until the retries finish', async () => {
+    const transcribe = vi.fn().mockRejectedValue(transientError());
+    vi.useFakeTimers();
+    const flow = handleFinishedRecording(RECORDING, {
+      transcribe,
+      insertText: vi.fn(),
+      focusComposer: vi.fn(),
+    });
+    await vi.advanceTimersByTimeAsync(TRANSCRIBE_RETRY_DELAYS_MS[0]);
+    expect(dispatched.some((action) => action.type === voiceTranscriptionFinished.type)).toBe(
+      false,
+    );
+    await vi.advanceTimersByTimeAsync(10_000);
+    await flow;
+    expect(dispatched.some((action) => action.type === voiceTranscriptionFinished.type)).toBe(true);
+  });
+
+  it('inserts the transcript and clears the retry toast when a retry succeeds', async () => {
+    const transcribe = vi
+      .fn()
+      .mockRejectedValueOnce(transientError())
+      .mockResolvedValueOnce(TRANSCRIBE_RESULT);
+    const insertText = vi.fn().mockReturnValue(true);
+    vi.useFakeTimers();
+    const flow = handleFinishedRecording(RECORDING, {
+      transcribe,
+      insertText,
+      focusComposer: vi.fn(),
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await flow;
+
+    expect(transcribe).toHaveBeenCalledTimes(2);
+    expect(toastWarning).toHaveBeenCalledTimes(1);
+    expect(toastDismiss).toHaveBeenCalledWith(toastWarning.mock.calls[0][1].id);
+    expect(toastError).not.toHaveBeenCalled();
+    expect(insertText).toHaveBeenCalledWith(TRANSCRIBE_RESULT.text);
+  });
+
+  it('does not retry a missing API key (retrying cannot fix configuration)', async () => {
+    const transcribe = vi.fn().mockRejectedValue(
+      Object.assign(new Error('Internal error'), {
+        data: { code: 'voice-no-api-key', detail: 'voice: no API key found for elevenlabs' },
+      }),
+    );
+    await handleFinishedRecording(RECORDING, {
+      transcribe,
+      insertText: vi.fn(),
+      focusComposer: vi.fn(),
+    });
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(toastWarning).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith(
+      m.hardwareConsole_voice_noKey_error(),
+      expect.anything(),
+    );
+  });
+
+  it('does not retry OS engine failures that repeat on every attempt', async () => {
+    const { OsTranscriptionError } = await import('$features/voice/os-transcription-service');
+    for (const code of [
+      'authorization-denied',
+      'authorization-failed',
+      'helper-missing',
+      'unsupported-platform',
+      'recognizer-unavailable',
+      'audio-unreadable',
+      'bad-arguments',
+    ]) {
+      const transcribe = vi.fn().mockRejectedValue(new OsTranscriptionError(code, code));
+      await handleFinishedRecording(RECORDING, {
+        transcribe,
+        insertText: vi.fn(),
+        focusComposer: vi.fn(),
+      });
+      expect(transcribe).toHaveBeenCalledTimes(1);
+    }
+    expect(toastWarning).not.toHaveBeenCalled();
+  });
+
+  it('stops retrying when the user cancels during the retry wait', async () => {
+    const transcribe = vi.fn().mockRejectedValue(transientError());
+    vi.useFakeTimers();
+    const flow = handleFinishedRecording(RECORDING, {
+      transcribe,
+      insertText: vi.fn(),
+      focusComposer: vi.fn(),
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(toastWarning).toHaveBeenCalledTimes(1);
+    expect(cancelActiveTranscription()).toBe(true);
+    // The retry toast clears at cancel time, not when the backoff ends.
+    expect(toastDismiss).toHaveBeenCalledWith(toastWarning.mock.calls[0][1].id);
+    await flow;
+
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it('does not retry an attempt that failed slowly (likely a timeout)', async () => {
+    const transcribe = vi.fn(
+      () =>
+        new Promise<{ text: string }>((_, reject) =>
+          setTimeout(() => reject(transientError()), TRANSCRIBE_RETRY_MAX_ATTEMPT_MS + 1),
+        ),
+    );
+    vi.useFakeTimers();
+    const flow = handleFinishedRecording(RECORDING, {
+      transcribe,
+      insertText: vi.fn(),
+      focusComposer: vi.fn(),
+    });
+    await vi.advanceTimersByTimeAsync(TRANSCRIBE_RETRY_MAX_ATTEMPT_MS + 10_000);
+    await flow;
+
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(toastWarning).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledTimes(1);
+  });
+
+  it('a cancelled run never dismisses the next dictation\u2019s toast', async () => {
+    let rejectSecondAttempt!: (error: unknown) => void;
+    const first = vi
+      .fn()
+      .mockRejectedValueOnce(transientError())
+      .mockReturnValueOnce(
+        new Promise<{ text: string }>((_, reject) => {
+          rejectSecondAttempt = reject;
+        }),
+      );
+    vi.useFakeTimers();
+    const firstFlow = handleFinishedRecording(RECORDING, {
+      transcribe: first,
+      insertText: vi.fn(),
+      focusComposer: vi.fn(),
+    });
+    await vi.advanceTimersByTimeAsync(TRANSCRIBE_RETRY_DELAYS_MS[0] + 100);
+    expect(first).toHaveBeenCalledTimes(2);
+    const firstRetryToastId = toastWarning.mock.calls[0][1].id;
+
+    // Cancel while the retry request is in flight: its toast clears now.
+    expect(cancelActiveTranscription()).toBe(true);
+    expect(toastDismiss).toHaveBeenCalledWith(firstRetryToastId);
+
+    // The next dictation ends with its own failure toast …
+    const second = vi.fn().mockRejectedValue(
+      Object.assign(new Error('Internal error'), {
+        data: { code: 'voice-no-api-key', detail: 'no API key found for elevenlabs' },
+      }),
+    );
+    await handleFinishedRecording(RECORDING, {
+      transcribe: second,
+      insertText: vi.fn(),
+      focusComposer: vi.fn(),
+    });
+    const secondToastId = toastError.mock.calls[0][1].id;
+    expect(secondToastId).not.toBe(firstRetryToastId);
+    toastDismiss.mockClear();
+
+    // … which the first run's late failure must leave alone.
+    rejectSecondAttempt(transientError());
+    await vi.advanceTimersByTimeAsync(10_000);
+    await firstFlow;
+    expect(toastDismiss).not.toHaveBeenCalledWith(secondToastId);
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(toastError).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1252,6 +1480,111 @@ describe('cancelActiveTranscription during an in-flight transcription', () => {
   });
 });
 
+describe('explicit discussion draft targets', () => {
+  it('inserts into the captured draft without changing focus or sending', async () => {
+    const insertText = vi.fn();
+    const focusComposer = vi.fn();
+    const sendComposer = vi.fn();
+    const transcribe = vi.fn().mockResolvedValue({ text: 'Discussion draft' });
+    await runTranscriptionFlow(
+      RECORDING,
+      {
+        autoSend: true,
+        target: {
+          workspaceId: 'discussion-workspace',
+          isActive: () => true,
+          insertText,
+          onStarted: vi.fn(),
+        },
+      },
+      { transcribe, focusComposer, sendComposer },
+    );
+    expect(transcribe).toHaveBeenCalledWith(
+      RECORDING.blob,
+      RECORDING.mimeType,
+      undefined,
+      'discussion-workspace',
+    );
+    expect(insertText).toHaveBeenCalledExactlyOnceWith('Discussion draft');
+    expect(focusComposer).not.toHaveBeenCalled();
+    expect(sendComposer).not.toHaveBeenCalled();
+  });
+  it('discards a late result after its composer unmounts', async () => {
+    let finish!: (result: { text: string }) => void;
+    let active = true;
+    const insertText = vi.fn();
+    const run = runTranscriptionFlow(
+      RECORDING,
+      {
+        target: { workspaceId: 'ws-1', isActive: () => active, insertText, onStarted: vi.fn() },
+      },
+      {
+        transcribe: () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      },
+    );
+    active = false;
+    finish({ text: 'late text' });
+    await run;
+    expect(insertText).not.toHaveBeenCalled();
+    expect(hasActiveTranscriptionSession()).toBe(false);
+  });
+  it('cancels only its own transcription and cannot cancel a later session', async () => {
+    let finishFirst!: (result: { text: string }) => void;
+    let finishSecond!: (result: { text: string }) => void;
+    let cancelFirst!: () => void;
+    const firstInsert = vi.fn();
+    const secondInsert = vi.fn();
+    const first = runTranscriptionFlow(
+      RECORDING,
+      {
+        target: {
+          workspaceId: 'ws-1',
+          isActive: () => true,
+          insertText: firstInsert,
+          onStarted: (cancel) => {
+            cancelFirst = cancel;
+          },
+        },
+      },
+      {
+        transcribe: () =>
+          new Promise((resolve) => {
+            finishFirst = resolve;
+          }),
+      },
+    );
+    cancelFirst();
+    expect(hasActiveTranscriptionSession()).toBe(false);
+    const second = runTranscriptionFlow(
+      RECORDING,
+      {
+        target: {
+          workspaceId: 'ws-1',
+          isActive: () => true,
+          insertText: secondInsert,
+          onStarted: vi.fn(),
+        },
+      },
+      {
+        transcribe: () =>
+          new Promise((resolve) => {
+            finishSecond = resolve;
+          }),
+      },
+    );
+    cancelFirst();
+    expect(hasActiveTranscriptionSession()).toBe(true);
+    finishFirst({ text: 'cancelled' });
+    finishSecond({ text: 'current' });
+    await Promise.all([first, second]);
+    expect(firstInsert).not.toHaveBeenCalled();
+    expect(secondInsert).toHaveBeenCalledExactlyOnceWith('current');
+  });
+});
+
 describe('runTranscriptionFlow', () => {
   it('without a recording and with autoSend, sends the composer content as-is', async () => {
     const transcribe = vi.fn();
@@ -1322,6 +1655,40 @@ describe('runTranscriptionFlow', () => {
     await vi.advanceTimersByTimeAsync(1000);
     await flow;
     expect(insertText).toHaveBeenCalledWith(TRANSCRIBE_RESULT.text);
+    expect(sendComposer).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('transcription from Home or Settings', () => {
+  // Home and Settings keep the last workspace (ws-1) as the current tab; its
+  // chat composer is not mounted, so the transcript must not be routed there.
+  it.each(['/', '/settings'])(
+    'inserts into the focused editable without workspace context on %s',
+    async (path) => {
+      window.history.replaceState(null, '', path);
+      const transcribe = vi.fn().mockResolvedValue(TRANSCRIBE_RESULT);
+      const focusComposer = vi.fn();
+      const insertText = vi.fn().mockReturnValue(true);
+
+      await handleFinishedRecording(RECORDING, { transcribe, focusComposer, insertText });
+
+      expect(transcribe).toHaveBeenCalledWith(
+        RECORDING.blob,
+        RECORDING.mimeType,
+        undefined,
+        undefined,
+      );
+      expect(focusComposer).not.toHaveBeenCalled();
+      expect(insertText).toHaveBeenCalledWith(TRANSCRIBE_RESULT.text);
+    },
+  );
+
+  it('sends the focused composer for a no-audio send gesture from Home', async () => {
+    window.history.replaceState(null, '', '/');
+    const sendComposer = vi.fn().mockReturnValue(true);
+    const focusComposer = vi.fn();
+    await runTranscriptionFlow(null, { autoSend: true }, { sendComposer, focusComposer });
+    expect(focusComposer).not.toHaveBeenCalled();
     expect(sendComposer).toHaveBeenCalledTimes(1);
   });
 });

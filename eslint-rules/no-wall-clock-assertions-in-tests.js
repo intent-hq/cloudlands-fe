@@ -1,4 +1,7 @@
 import { relativeFilename } from './design-system/common.js';
+import { suppressedLines } from './lib/disable-directives.js';
+
+const RULE_NAME = 'no-wall-clock-assertions-in-tests';
 
 const MESSAGE =
   'Asserting an elapsed wall-clock difference against a millisecond budget fails under CI load: ' +
@@ -15,9 +18,11 @@ const MATCHERS = new Set([
   'toBeGreaterThanOrEqual',
 ]);
 
-const CLOCK_CALLEES = new Set([
+export const CLOCK_CALLEES = new Set([
   'performance.now',
   'Date.now',
+  'globalThis.Date.now',
+  'window.Date.now',
   'globalThis.performance.now',
   'window.performance.now',
 ]);
@@ -30,7 +35,7 @@ const ARITHMETIC = new Set(['+', '-', '*', '/', '%']);
 const MAX_RESOLVE_DEPTH = 8;
 
 // Dotted name of an identifier / identifier-only member chain (`window.performance.now`).
-function dottedName(node) {
+export function dottedName(node) {
   if (node.type === 'Identifier') return node.name;
   if (node.type === 'MemberExpression' && !node.computed && node.property.type === 'Identifier') {
     const object = dottedName(node.object);
@@ -197,7 +202,15 @@ export default {
       },
       'Program:exit'() {
         if (fakeTimers) return;
-        for (const node of offenders.slice(allowed)) {
+        const suppressed = suppressedLines(context.sourceCode, RULE_NAME);
+        let seen = 0;
+        for (const node of offenders) {
+          // A reasoned disable still gets its report, so ESLint counts the directive as
+          // used, but it does not use up the baseline allowance.
+          if (!suppressed(node.loc.start.line)) {
+            seen += 1;
+            if (seen <= allowed) continue;
+          }
           context.report({ node, messageId: 'wallClockBudget' });
         }
       },

@@ -1,5 +1,7 @@
+import { getShownRendererWebContents, getWindowForWebContents } from '../../../main/window-backend';
 import { randomUUID } from 'node:crypto';
-import { BrowserWindow, ipcMain, shell, type WebContents } from 'electron';
+import { BrowserWindow, ipcMain, type WebContents } from 'electron';
+import { openExternal } from '../../../main/open-external';
 import { z } from 'zod';
 import { getMainWindow } from '../../../main/state';
 import { captureLocalIdentityConnection, onBackendStatus } from '../../backend/main/backend.ipc';
@@ -20,7 +22,7 @@ const actionSchema = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('policy'),
-      policy: z.object({ multiplayer: z.boolean(), gitlab: z.boolean() }).strict(),
+      policy: z.object({ multiplayer: z.boolean() }).strict(),
     })
     .strict(),
   z
@@ -36,7 +38,7 @@ const actionSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal(type) }).strict(),
   ),
 ]);
-const messageSchema = z.object({ requestId: z.string().uuid(), action: actionSchema }).strict();
+const messageSchema = z.object({ requestId: z.guid(), action: actionSchema }).strict();
 let active: { flow: CollaborationAuthFlow; contentsId: number; requestId: string } | null = null;
 let sequence = 0;
 let releaseAttempt: (() => void) | undefined;
@@ -97,35 +99,41 @@ export function onCollaborationPolicyPublished(
 }
 
 /** A joined-host action is bound to the requesting renderer's original feature-policy lifetime. */
-export function captureCollaborationPolicy(
-  contentsId: number | null,
-): (provider?: 'github' | 'gitlab') => boolean {
+export function captureCollaborationPolicy(contentsId: number | null): () => boolean {
   const revision = contentsId === null ? undefined : policyRevisions.get(contentsId);
-  return (provider) => {
+  return () => {
     if (contentsId === null || revision !== policyRevisions.get(contentsId)) return false;
-    const policy = policies.get(contentsId);
-    return policy?.multiplayer === true && (provider !== 'gitlab' || policy.gitlab === true);
+    return policies.get(contentsId)?.multiplayer === true;
   };
 }
 
 /** Narrow continuation consumed by invitation joining; no redemption or session storage here. */
 export function prepareCollaborationIdentity(
   request: CollaborationRequest,
-  options: { attempt?: CollaborationAttempt; parent?: BrowserWindow | null } = {},
+  options: {
+    attempt?: CollaborationAttempt;
+    parent?: BrowserWindow | null;
+    contents?: Electron.WebContents | null;
+  } = {},
 ): Promise<CollaborationOutcome<PreparedCollaborationIdentity>> {
   const parent =
     options.parent === undefined
       ? (BrowserWindow.getFocusedWindow() ?? getMainWindow())
       : options.parent;
   request = structuredClone(request);
-  if (!parent || parent.isDestroyed() || parent.webContents.isDestroyed())
+  const contents =
+    options.contents === undefined
+      ? parent && !parent.isDestroyed()
+        ? getShownRendererWebContents(parent)
+        : null
+      : options.contents;
+  if (!parent || parent.isDestroyed() || !contents || contents.isDestroyed())
     return Promise.resolve({ kind: 'cancelled', request });
   registerCollaborationAuthHandlers();
   active?.flow.cancel();
   releaseAttempt?.();
   const generation = ++sequence;
   const requestId = randomUUID();
-  const contents = parent.webContents;
   let windowAlive = true;
   const original = options.attempt ?? { id: requestId, metadataRevision: 0, current: () => true };
   const attempt: CollaborationAttempt = {
@@ -167,9 +175,9 @@ export function prepareCollaborationIdentity(
     const flow = new CollaborationAuthFlow(requestId, request, {
       local: captureLocalIdentityConnection(),
       attempt,
-      policy: () => policies.get(contents.id) ?? { multiplayer: false, gitlab: false },
+      policy: () => policies.get(contents.id) ?? { multiplayer: false },
       isLatest: () => generation === sequence,
-      openBrowser: (url) => shell.openExternal(url),
+      openBrowser: (url) => openExternal(url),
       show: (view) => {
         acknowledged = true;
         if (!send(COLLABORATION_AUTH.SHOW, view)) flow.cancel();
@@ -193,17 +201,11 @@ export function registerCollaborationAuthHandlers(): void {
   if (registered) return;
   registered = true;
   ipcMain.handle(COLLABORATION_AUTH.POLICY, async (event, input: unknown) => {
-    const parsed = z
-      .object({ multiplayer: z.boolean(), gitlab: z.boolean() })
-      .strict()
-      .safeParse(input);
+    const parsed = z.object({ multiplayer: z.boolean() }).strict().safeParse(input);
     if (!parsed.success) return { ok: false };
     observePolicyWindow(event.sender);
     const previous = policies.get(event.sender.id);
-    const changed =
-      !previous ||
-      previous.multiplayer !== parsed.data.multiplayer ||
-      previous.gitlab !== parsed.data.gitlab;
+    const changed = !previous || previous.multiplayer !== parsed.data.multiplayer;
     if (changed)
       policyRevisions.set(event.sender.id, (policyRevisions.get(event.sender.id) ?? 0) + 1);
     policies.set(event.sender.id, parsed.data);
@@ -215,8 +217,11 @@ export function registerCollaborationAuthHandlers(): void {
   });
   ipcMain.handle(COLLABORATION_AUTH.OPEN, (event) => {
     // Only the local sign-in surface can open; it performs the flag handshake before any RPC.
-    const parent = BrowserWindow.fromWebContents(event.sender);
-    void prepareCollaborationIdentity({ scope: 'settings' }, { parent }).catch(() => {});
+    const parent = getWindowForWebContents(event.sender);
+    void prepareCollaborationIdentity(
+      { scope: 'settings' },
+      { parent, contents: event.sender },
+    ).catch(() => {});
     return { ok: true };
   });
   ipcMain.handle(COLLABORATION_AUTH.ACTION, async (event, input: unknown) => {

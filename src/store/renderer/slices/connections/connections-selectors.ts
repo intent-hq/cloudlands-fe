@@ -32,14 +32,26 @@ export const selectConnectionRecoveryTarget = store.createSelector((state, id: s
   connection: getItem(state.connections.connections, id),
 }));
 
-/** Full ordered connections list (local first, then remotes). */
+/** Full ordered saved connections list (local first, then remotes). */
 export const selectConnections = store.createSelector((state) =>
-  getItems(state.connections.connections),
+  getItems(state.connections.connections).filter((connection) => !connection.displayOnly),
+);
+
+/**
+ * Connections that can be a backend: every saved connection except nodes,
+ * which only run agents for other backends and never open a window.
+ */
+export const selectBackendConnections = store.createSelector((state) =>
+  getItems(state.connections.connections).filter(
+    (connection) => !connection.displayOnly && connection.daemonMode !== 'node',
+  ),
 );
 
 /** Saved remote machines only (the synthetic local record is excluded). */
 export const selectRemoteConnections = store.createSelector((state) =>
-  getItems(state.connections.connections).filter((connection) => !connection.isLocal),
+  getItems(state.connections.connections).filter(
+    (connection) => !connection.displayOnly && !connection.isLocal,
+  ),
 );
 
 /** Whether the authoritative connection list has completed its first hydration. */
@@ -174,3 +186,19 @@ export const selectProtocolMismatchModal = store.createSelector((state) => {
 export const selectKeychainSyncState = store.createSelector(
   (state) => state.connections.keychainSync,
 );
+
+/** True when the page host edits connections itself (intent-web): Machines works without Electron. */
+export const selectHostManagesConnections = store.createSelector(
+  (state) => state.connections.browserHost?.manageConnections === true,
+);
+
+/** True when the page host has no backend bound to this tab yet ("Add your first machine"). */
+export const selectNoBackendBound = store.createSelector(
+  (state) => state.connections.browserHost?.backendBound === false,
+);
+
+/** True when the page host manages connections but cannot dial tailcat tunnel routes. */
+export const selectHostTailcatUnavailable = store.createSelector((state) => {
+  const host = state.connections.browserHost;
+  return host?.manageConnections === true && !host.tailcatAvailable;
+});

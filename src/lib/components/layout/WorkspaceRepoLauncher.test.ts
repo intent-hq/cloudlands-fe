@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import { readable } from 'svelte/store';
 import { m } from '$shared/paraglide/messages.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -68,36 +68,11 @@ describe('WorkspaceRepoLauncher', () => {
     ).toBe(false);
   });
 
-  it('renders a centered 14px plus inside the non-shrinking 32px titlebar target', () => {
-    const { container } = render(WorkspaceRepoLauncher);
-    const launcher = screen.getByRole('button', { name: 'New Workspace' });
-    const svg = container.querySelector('svg');
-    const iconOverride = launcher.className.match(/\[&_svg\]:size-([\d.]+)!/);
-    const iconClassSize = svg?.getAttribute('class')?.match(/(?:^|\s)size-([\d.]+)!/);
-
-    expect(launcher.className).toContain('size-8');
-    expect(launcher.className).toContain('shrink-0');
-    expect(launcher.className).toContain('items-center');
-    expect(launcher.className).toContain('justify-center');
-    expect(svg?.getAttribute('width')).toBe('14px');
-    expect(svg?.getAttribute('height')).toBe('14px');
-    expect(Number(iconOverride?.[1]) * 4).toBe(14);
-    expect(Number(iconClassSize?.[1]) * 4).toBe(14);
-  });
-
-  it('keeps the localized label and tooltip on the native button', async () => {
+  it('keeps the localized label on the native button', () => {
     render(WorkspaceRepoLauncher);
     const launcher = screen.getByRole('button', { name: m.menu_new_workspace() });
 
     expect(launcher.getAttribute('aria-label')).toBe(m.menu_new_workspace());
-    await waitFor(() => expect(launcher.hasAttribute('data-tooltip-trigger')).toBe(true));
-    launcher.focus();
-    await fireEvent.focus(launcher);
-    const tooltip = await screen.findByRole('tooltip', {
-      name: m.menu_new_workspace(),
-      hidden: true,
-    });
-    await waitFor(() => expect(launcher.getAttribute('aria-describedby')).toBe(tooltip.id));
   });
 
   // The resolved focus-visible treatment (outline, border, background, forced

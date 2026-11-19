@@ -17,9 +17,13 @@ import {
   join,
   put,
   take,
+  takeLeading,
   type SagaGenerator,
 } from 'typed-redux-saga';
 
+import { dockPlacementSaga } from './dock-placement-saga';
+import { dockMachineSaga } from './dock-machine-saga';
+import { dockRecencySaga } from './dock-recency-saga';
 import { takeSingleFlightInContext } from '../../../utils/context-saga-effects';
 import { getLocalStorageJSON, setLocalStorageJSON } from '../../../utils/safe-local-storage-saga';
 import {
@@ -66,14 +70,11 @@ import {
   resetWorkspaceState,
   setWorkspaceEntity,
 } from '../../workspace/workspace-slice';
-import {
-  hydrateAgentsRequested,
-  setAgents,
-  setAgentsLoaded,
-} from '../../workspace-agents/workspace-agents-slice';
+import { hydrateAgentsRequested, setAgents } from '../../workspace-agents/workspace-agents-slice';
 import { selectHudGridFilter, selectHudWorkspaceEntities } from '../hud-selectors';
 import {
   hudActivated,
+  dockActivated,
   hudAttentionChanged,
   hudDeactivated,
   hudDisplayStatusChanged,
@@ -339,7 +340,9 @@ function* hydrateHudWorkspaceAgents(
     const agents = listed
       .filter((agent) => !agent.pendingDeleteAt && !isAgentDeletionPending(String(agent.id)))
       .map((agent) => ({ ...agent, messages: agent.messages ?? [] }));
-    yield* put(setAgentsLoaded(workspaceId, true));
+    // No `setAgentsLoaded`: this read is partial (top-level rows plus point
+    // reads, no bin counts). The full read requested alongside it via
+    // `hydrateAgentsRequested` owns the flag and sets it once its rows land.
     if (agents.length === 0) return;
     yield* put(setAgents(workspaceId, agents));
     yield* put(bulkUpsertSessions(agents, { listProjection: true }));
@@ -355,6 +358,7 @@ function* hydrateVisibleWorkspaceAgents(runtime: HudRuntime): SagaGenerator<void
   for (const workspace of workspaces) {
     if (
       workspace.status === WorkspaceStatus.Archived ||
+      workspace.status === WorkspaceStatus.Retired ||
       workspace.status === WorkspaceStatus.Deleted
     ) {
       continue;
@@ -657,12 +661,32 @@ function* hudActiveLifetime(): SagaGenerator<void> {
   }
 }
 
-/** Root-owned HUD lifetime. The route only dispatches activation intent. */
-export function* hudSaga(): SagaGenerator<never> {
-  while (true) {
-    yield* take(hudActivated);
-    const lifetime = yield* fork(hudActiveLifetime);
+function* hudRouteLifetime(): SagaGenerator<void> {
+  const lifetime = yield* fork(hudActiveLifetime);
+  try {
     yield* take(hudDeactivated);
+  } finally {
     yield* cancel(lifetime);
   }
+}
+
+function* dockRouteLifetime(): SagaGenerator<void> {
+  const placement = yield* fork(dockPlacementSaga);
+  const machine = yield* fork(dockMachineSaga);
+  const recency = yield* fork(dockRecencySaga);
+  try {
+    yield* call(hudRouteLifetime);
+  } finally {
+    yield* cancel(recency);
+    yield* cancel(placement);
+    yield* cancel(machine);
+  }
+}
+
+/** Each route activation has one owner; teardown cancels its attached work. */
+export function* hudSaga(): SagaGenerator<void> {
+  yield* all([
+    takeLeading(hudActivated, hudRouteLifetime),
+    takeLeading(dockActivated, dockRouteLifetime),
+  ]);
 }

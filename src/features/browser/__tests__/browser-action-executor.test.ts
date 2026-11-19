@@ -22,6 +22,7 @@ vi.mock('../main/embedded-browser-cdp-service', () => ({
     findModelTabByRequestedUrl: vi.fn().mockResolvedValue(undefined),
     getFirstTab: vi.fn().mockReturnValue(null),
     evaluate: vi.fn().mockResolvedValue(undefined),
+    input: vi.fn().mockResolvedValue({ x: 1, y: 2 }),
     focusTab: vi.fn().mockResolvedValue(true),
     showTab: vi.fn().mockResolvedValue(undefined),
     waitForTabRegistration: vi.fn().mockResolvedValue(true),
@@ -36,6 +37,7 @@ vi.mock('../main/embedded-browser-cdp-service', () => ({
     claimTab: vi.fn().mockReturnValue({ status: 'claimed', alreadyOwned: false }),
     resizeTab: vi.fn().mockReturnValue(undefined),
     resolveTabOwner: vi.fn().mockResolvedValue(undefined),
+    beginAgentDrawing: vi.fn(),
     listAllTabs: vi.fn().mockResolvedValue({ tabs: [], stale: false }),
     // Default: capture targets are already mounted so the mount-on-demand
     // path (monorepo#4103) stays out of unrelated tests.
@@ -99,9 +101,12 @@ const mockGetWindowIdForWorkspace = vi.fn<(workspaceId: string) => number | unde
 // Workspace-open-anywhere probe for the capture mount fail-fast
 // (monorepo#4103). Defaults to one hosting window.
 const mockGetWindowIdsForWorkspace = vi.fn<(workspaceId: string) => number[]>(() => [1]);
+// Registration-timeout diagnosis requests (intent-hq/intent#7855).
+const mockSendToWorkspaceWindows = vi.fn();
 vi.mock('../../system/main/system.ipc', () => ({
   getWindowIdForWorkspace: (workspaceId: string) => mockGetWindowIdForWorkspace(workspaceId),
   getWindowIdsForWorkspace: (workspaceId: string) => mockGetWindowIdsForWorkspace(workspaceId),
+  sendToWorkspaceWindows: (...args: unknown[]) => mockSendToWorkspaceWindows(...args),
 }));
 
 import { executeActions } from '../main/browser-action-executor';
@@ -1276,6 +1281,30 @@ describe('browser-action-executor', () => {
       expect(result.results[0]?.action).toBe('openTab');
       expect(result.results[0]?.error).toContain('did not mount in time');
       expect(result.results[0]?.error).toContain('tab-slow');
+      // The hosting windows are asked to log their view of the stuck tab.
+      expect(mockSendToWorkspaceWindows).toHaveBeenCalledWith(
+        'ws-1',
+        'browser:diagnose-tab',
+        { workspaceId: 'ws-1', tabId: 'tab-slow', stage: 'open' },
+        expect.anything(),
+      );
+    });
+
+    it('asks for no diagnosis when the webview registers', async () => {
+      const { embeddedBrowserCdp } = await import('../main/embedded-browser-cdp-service');
+      vi.mocked(embeddedBrowserCdp.waitForTabRegistration).mockResolvedValueOnce(true);
+      const openTabWithId = vi
+        .fn()
+        .mockReturnValue({ success: true, message: 'opened', tabId: 'tab-fast' });
+
+      await executeActions(
+        { actions: [{ action: 'openTab', url: 'http://example.com' }] },
+        openTabWithId,
+        undefined,
+        'ws-1',
+      );
+
+      expect(mockSendToWorkspaceWindows).not.toHaveBeenCalled();
     });
 
     it('does not wait when openTabFn reports failure or returns no tabId', async () => {
@@ -1731,8 +1760,62 @@ describe('browser-action-executor', () => {
 
       expect(result.success).toBe(false);
       expect(result.results[0]?.errorCode).toBe('workspace-not-visible');
-      expect(result.results[0]?.error).toContain('did not mount within the wait budget');
+      expect(result.results[0]?.error).toContain('did not register within the wait budget');
       expect(embeddedBrowserCdp.screenshot).not.toHaveBeenCalled();
+      expect(mockSendToWorkspaceWindows).toHaveBeenCalledWith(
+        'workspace-a',
+        'browser:diagnose-tab',
+        { workspaceId: 'workspace-a', tabId: 'tab-hidden', stage: 'mount' },
+        expect.anything(),
+      );
+    });
+
+    // intent#7855: a background-hosted workspace (a window hosts it but does
+    // not display it) whose guest never registers must not read as "not
+    // visible and the offscreen mount did not complete" — that is the same
+    // text as no window hosting it at all.
+    it('names the background host and the page-load state when a hosted guest never registers', async () => {
+      const { embeddedBrowserCdp } = await import('../main/embedded-browser-cdp-service');
+      vi.mocked(embeddedBrowserCdp.isTabMounted).mockReturnValue(false);
+      vi.mocked(embeddedBrowserCdp.listAllTabs).mockResolvedValue(hiddenTabList as any);
+      vi.mocked(embeddedBrowserCdp.waitForTabRegistration).mockResolvedValue(false);
+      mockGetWindowIdForWorkspace.mockReturnValue(undefined);
+      mockGetWindowIdsForWorkspace.mockReturnValue([7]);
+
+      const result = await executeActions(
+        { actions: [{ action: 'evaluate', tabId: 'tab-hidden', expression: '1' }] },
+        undefined,
+        undefined,
+        'workspace-a',
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.results[0]?.errorCode).toBe('workspace-not-visible');
+      const error = result.results[0]?.error ?? '';
+      expect(error).toContain('hosted in the background by app window 7');
+      expect(error).toContain('first page load has not reached dom-ready');
+      expect(error).toContain('http://127.0.0.1:5199/');
+      expect(error).not.toContain('offscreen mount did not complete');
+    });
+
+    it('says no app window hosts the workspace when none does and the guest never registers', async () => {
+      const { embeddedBrowserCdp } = await import('../main/embedded-browser-cdp-service');
+      vi.mocked(embeddedBrowserCdp.isTabMounted).mockReturnValue(false);
+      vi.mocked(embeddedBrowserCdp.listAllTabs).mockResolvedValue(hiddenTabList as any);
+      vi.mocked(embeddedBrowserCdp.waitForTabRegistration).mockResolvedValue(false);
+      mockGetWindowIdForWorkspace.mockReturnValue(undefined);
+      mockGetWindowIdsForWorkspace.mockReturnValue([]);
+
+      const result = await executeActions(
+        { actions: [{ action: 'evaluate', tabId: 'tab-hidden', expression: '1' }] },
+        undefined,
+        undefined,
+        'workspace-a',
+      );
+
+      expect(result.results[0]?.errorCode).toBe('workspace-not-visible');
+      expect(result.results[0]?.error).toContain('no app window hosts workspace workspace-a');
+      expect(result.results[0]?.error).not.toContain('hosted in the background');
     });
 
     it('reports tab-not-found (no errorCode) when a fresh tab list lacks the tab', async () => {
@@ -2079,6 +2162,88 @@ describe('browser-action-executor', () => {
   // =========================================================================
   // closeTab action (intent-hq/monorepo#1931)
   // =========================================================================
+  describe('trusted input actions (intent#9266)', () => {
+    it('runs on the owned tab with the request deadline and returns the result', async () => {
+      const { embeddedBrowserCdp } = await import('../main/embedded-browser-cdp-service');
+      vi.mocked(embeddedBrowserCdp.resolveTabOwner).mockResolvedValueOnce('agent-1');
+      const deadline = Date.now() + 10_000;
+      const action = { action: 'click', tabId: 'tab-1', selector: '#go', clickCount: 2 } as const;
+
+      const result = await executeActions(
+        { actions: [action] },
+        mockOpenTabFn,
+        'agent-1',
+        'ws-1',
+        undefined,
+        undefined,
+        deadline,
+      );
+
+      expect(result.results[0]).toEqual({ action: 'click', success: true, result: { x: 1, y: 2 } });
+      expect(embeddedBrowserCdp.input).toHaveBeenCalledWith('tab-1', action, { deadline });
+      expect(embeddedBrowserCdp.beginAgentDrawing).toHaveBeenCalledWith('tab-1', 'agent-1');
+    });
+
+    it('pins a tab-less input action to the tab whose owner was checked', async () => {
+      const { embeddedBrowserCdp } = await import('../main/embedded-browser-cdp-service');
+      vi.mocked(embeddedBrowserCdp.getFirstTab).mockReturnValueOnce({
+        tabId: 'tab-checked',
+      } as any);
+      vi.mocked(embeddedBrowserCdp.resolveTabOwner).mockResolvedValueOnce('agent-1');
+
+      await executeActions(
+        { actions: [{ action: 'press', key: 'Enter' }] },
+        mockOpenTabFn,
+        'agent-1',
+        'ws-1',
+      );
+
+      expect(embeddedBrowserCdp.resolveTabOwner).toHaveBeenCalledWith('tab-checked', 'ws-1');
+      expect(embeddedBrowserCdp.input).toHaveBeenCalledWith(
+        'tab-checked',
+        { action: 'press', key: 'Enter' },
+        { deadline: undefined },
+      );
+    });
+
+    it('surfaces the structured input error code', async () => {
+      const { embeddedBrowserCdp } = await import('../main/embedded-browser-cdp-service');
+      vi.mocked(embeddedBrowserCdp.input).mockRejectedValueOnce(
+        Object.assign(new Error('No element matches "#nope"'), { errorCode: 'element-not-found' }),
+      );
+
+      const result = await executeActions({
+        actions: [{ action: 'type', tabId: 'tab-1', selector: '#nope', text: 'x' }],
+      });
+
+      expect(result.results[0]).toMatchObject({
+        action: 'type',
+        success: false,
+        errorCode: 'element-not-found',
+        error: 'No element matches "#nope"',
+      });
+    });
+
+    it.each([
+      { action: 'click', tabId: 'tab-1' },
+      { action: 'click', tabId: 'tab-1', x: 1 },
+      { action: 'click', tabId: 'tab-1', selector: '#a', x: 1, y: 1 },
+      { action: 'click', tabId: 'tab-1', selector: '#a', clickCount: 4 },
+      { action: 'click', tabId: 'tab-1', selector: '#a', clickCount: 0 },
+      { action: 'hover', tabId: 'tab-1', selector: '#a', force: true },
+      { action: 'press', tabId: 'tab-1', key: 'a', modifiers: ['Hyper'] },
+      { action: 'selectOption', tabId: 'tab-1', selector: '#s', value: [] },
+      { action: 'type', tabId: 'tab-1', text: 'x', mode: 'paste' },
+    ])('rejects the invalid input action %o before touching the tab', async (action) => {
+      const { embeddedBrowserCdp } = await import('../main/embedded-browser-cdp-service');
+
+      const result = await executeActions({ actions: [action] } as any);
+
+      expect(result.success).toBe(false);
+      expect(embeddedBrowserCdp.input).not.toHaveBeenCalled();
+    });
+  });
+
   describe('closeTab action', () => {
     it('should close the tab and return the tabId', async () => {
       const { embeddedBrowserCdp } = await import('../main/embedded-browser-cdp-service');
@@ -3781,6 +3946,11 @@ describe('browser-action-executor', () => {
       { action: 'resizeTab', tabId: 'tab-x', width: 1024 },
       { action: 'navigate', tabId: 'tab-x', url: 'https://example.test/' },
       { action: 'closeTab', tabId: 'tab-x' },
+      { action: 'click', tabId: 'tab-x', selector: '#go' },
+      { action: 'hover', tabId: 'tab-x', x: 1, y: 1 },
+      { action: 'type', tabId: 'tab-x', text: 'hi' },
+      { action: 'press', tabId: 'tab-x', key: 'Enter' },
+      { action: 'selectOption', tabId: 'tab-x', selector: '#s', value: 'a' },
     ] as const;
 
     it.each(enforcedActions)(
@@ -3877,6 +4047,110 @@ describe('browser-action-executor', () => {
 
       expect(result.success).toBe(true);
       expect(embeddedBrowserCdp.screenshot).toHaveBeenCalled();
+    });
+
+    // Agents measuring animation or timing need their own tab at full frame
+    // rate: every content action on an owned tab holds it drawing for the
+    // whole action (the idle window starts when the action ends).
+    it('an owner evaluate keeps its tab drawing for the whole action', async () => {
+      const { embeddedBrowserCdp } = await import('../main/embedded-browser-cdp-service');
+      vi.mocked(embeddedBrowserCdp.resolveTabOwner).mockResolvedValue('agent-1');
+      const order: string[] = [];
+      vi.mocked(embeddedBrowserCdp.beginAgentDrawing).mockImplementationOnce(() => {
+        order.push('begin');
+        return () => order.push('end');
+      });
+      vi.mocked(embeddedBrowserCdp.evaluate).mockImplementationOnce(async () => {
+        order.push('evaluate');
+        return 2;
+      });
+
+      const result = await executeActions(
+        { actions: [{ action: 'evaluate', tabId: 'tab-x', expression: '1 + 1' }] },
+        mockOpenTabFn,
+        'agent-1',
+        'ws-1',
+      );
+
+      expect(result.success).toBe(true);
+      expect(order).toEqual(['begin', 'evaluate', 'end']);
+      expect(embeddedBrowserCdp.beginAgentDrawing).toHaveBeenCalledWith('tab-x', 'agent-1');
+    });
+
+    it('a failing owner action still ends its drawing hold', async () => {
+      const { embeddedBrowserCdp } = await import('../main/embedded-browser-cdp-service');
+      vi.mocked(embeddedBrowserCdp.resolveTabOwner).mockResolvedValue('agent-1');
+      const end = vi.fn();
+      vi.mocked(embeddedBrowserCdp.beginAgentDrawing).mockReturnValueOnce(end);
+      vi.mocked(embeddedBrowserCdp.evaluate).mockRejectedValueOnce(new Error('boom'));
+
+      const result = await executeActions(
+        { actions: [{ action: 'evaluate', tabId: 'tab-x', expression: 'x' }] },
+        mockOpenTabFn,
+        'agent-1',
+        'ws-1',
+      );
+
+      expect(result.success).toBe(false);
+      expect(end).toHaveBeenCalledOnce();
+    });
+
+    it('no drawing hold for non-owners, user calls, or tab lifecycle actions', async () => {
+      const { embeddedBrowserCdp } = await import('../main/embedded-browser-cdp-service');
+      vi.mocked(embeddedBrowserCdp.resolveTabOwner).mockResolvedValueOnce('agent-owner');
+      await executeActions(
+        { actions: [{ action: 'evaluate', tabId: 'tab-x', expression: '1' }] },
+        mockOpenTabFn,
+        'agent-intruder',
+        'ws-1',
+      );
+      await executeActions(
+        { actions: [{ action: 'evaluate', tabId: 'tab-x', expression: '1' }] },
+        mockOpenTabFn,
+        undefined,
+        'ws-1',
+      );
+      vi.mocked(embeddedBrowserCdp.resolveTabOwner).mockResolvedValue('agent-1');
+      await executeActions(
+        { actions: [{ action: 'closeTab', tabId: 'tab-x' }] },
+        mockOpenTabFn,
+        'agent-1',
+        'ws-1',
+      );
+
+      expect(embeddedBrowserCdp.beginAgentDrawing).not.toHaveBeenCalled();
+    });
+
+    // Session steps that drive the tab take the hold; teardown and
+    // read-only ones must not keep an idle tab unthrottled for another
+    // idle window.
+    it('capture-session steps hold the session tab, teardown steps do not', async () => {
+      const { embeddedBrowserCdp } = await import('../main/embedded-browser-cdp-service');
+      const { browserCapture } = await import('../main/browser-capture-service');
+      vi.mocked(browserCapture.getSessionTabId).mockReturnValue('tab-session');
+      vi.mocked(browserCapture.startTrace).mockResolvedValue(undefined as never);
+
+      await executeActions(
+        { actions: [{ action: 'startTrace', sessionId: 'sess-1', traceName: 't' }] },
+        mockOpenTabFn,
+        'agent-1',
+        'ws-1',
+      );
+      expect(browserCapture.assertSessionOwner).toHaveBeenCalledWith('sess-1', 'ws-1', 'agent-1');
+      expect(embeddedBrowserCdp.beginAgentDrawing).toHaveBeenCalledExactlyOnceWith(
+        'tab-session',
+        'agent-1',
+      );
+
+      for (const action of [
+        { action: 'endCapture', sessionId: 'sess-1' },
+        { action: 'stopTrace', sessionId: 'sess-1', traceName: 't' },
+        { action: 'endSession', sessionId: 'sess-1' },
+      ] as const) {
+        await executeActions({ actions: [action] }, mockOpenTabFn, 'agent-1', 'ws-1');
+      }
+      expect(embeddedBrowserCdp.beginAgentDrawing).toHaveBeenCalledOnce();
+      vi.mocked(browserCapture.getSessionTabId).mockReturnValue(undefined);
     });
 
     it("user-initiated calls (no agentId) are unrestricted on any agent's tab", async () => {

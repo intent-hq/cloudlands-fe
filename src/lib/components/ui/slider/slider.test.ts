@@ -131,25 +131,6 @@ describe('Slider', () => {
     expect(committedValues).toEqual([45, 100]);
   });
 
-  it('shows a hover preview tooltip and hides it while pressed', async () => {
-    vi.useFakeTimers();
-    const { container } = render(Slider, {
-      props: { 'aria-label': 'Preview', value: 25, formatValue: (value) => `${value}%` },
-    });
-    const track = mockTrack(container);
-
-    await fireEvent.pointerEnter(track);
-    await fireEvent.pointerMove(track, { clientX: 100 });
-    expect(container.querySelector('[data-slot="slider-tooltip"]')).toBeNull();
-    await vi.advanceTimersByTimeAsync(100);
-    expect(container.querySelector('[data-slot="slider-tooltip"]')?.textContent).toBe('50%');
-
-    await fireEvent.pointerDown(track, { clientX: 100, pointerId: 1, button: 0 });
-    expect(
-      (container.querySelector('[data-slot="slider-tooltip"]') as HTMLOutputElement).hidden,
-    ).toBe(true);
-  });
-
   it('derives bounds from discrete steps, snaps, and renders pips', async () => {
     const onValueChange = vi.fn();
     const steps = [0.1, 0.5, 0.7, 1.3];
@@ -197,39 +178,6 @@ describe('Slider', () => {
     await fireEvent.keyDown(cancelledEditor, { key: 'Escape' });
     expect(container.querySelector('[data-slot="slider-value"]')?.textContent).toBe('90');
     expect(onValueChange).toHaveBeenCalledOnce();
-  });
-
-  it.each(['left', 'right', 'top'] as const)(
-    'reserves the same readout width across values and editing at %s',
-    async (valuePosition) => {
-      const { container, getByRole } = render(Slider, {
-        props: { value: 8, showValue: true, valuePosition, 'aria-label': 'Stable value' },
-      });
-      const readout = container.querySelector<HTMLElement>('[data-slot="slider-value"]')!;
-      expect(readout.style.width).toBe('3ch');
-      expect(readout.style.textAlign).toBe(valuePosition === 'top' ? 'center' : 'right');
-      await fireEvent.keyDown(getByRole('slider'), { key: 'End' });
-      expect(readout.textContent).toBe('100');
-      expect(readout.style.width).toBe('3ch');
-      await fireEvent.click(getByRole('button'));
-      expect(getByRole('spinbutton').classList.contains('w-full')).toBe(true);
-      expect(readout.style.width).toBe('3ch');
-      await fireEvent.keyDown(getByRole('spinbutton'), { key: 'Escape' });
-      expect(readout.style.width).toBe('3ch');
-    },
-  );
-
-  it.each([
-    { min: -100, max: 100, step: 0.01, width: '10ch' },
-    { min: 0, max: 1, step: 1e-7, width: '12ch' },
-    { min: 0, max: 100, steps: [0, 0.12345, 100], width: '10ch' },
-  ])('reserves signs, decimals and suffixes for $width', ({ width, ...bounds }) => {
-    const { container } = render(Slider, {
-      props: { ...bounds, showValue: true, formatValue: (value) => `${value} ms` },
-    });
-    expect(container.querySelector<HTMLElement>('[data-slot="slider-value"]')!.style.width).toBe(
-      width,
-    );
   });
 
   it('is inert when disabled and uses danger visuals when invalid', async () => {
@@ -309,18 +257,14 @@ describe('Slider', () => {
     );
   });
 
-  it('publishes the full interaction fixture contract', () => {
+  it('publishes the value interaction fixture contract', () => {
     expect(() => parseUiComponentMetadata(sliderMetadata)).not.toThrow();
     expect(sliderFixtures.flatMap(({ states }) => states)).toEqual(
       expect.arrayContaining([
-        'hover-preview',
-        'hover-tooltip',
-        'drag-tooltip-hidden',
         'inline-value-edit',
         'discrete-steps',
         'step-pips',
         'transparent-overlay-track',
-        'capture-hover-drag-200ms',
         'reduced-motion',
       ]),
     );

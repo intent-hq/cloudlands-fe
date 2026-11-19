@@ -1,3 +1,4 @@
+// @verify-changed-triggers: src/routes/**, scripts/production-routes.mjs
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -66,6 +67,7 @@ describe('production route graph', () => {
       '(app)/+layout.svelte',
       '(app)/+page.svelte',
       '(app)/agent/[id]/+page.svelte',
+      '(app)/desktop-control-agent/+page.svelte',
       '(app)/settings/+page.svelte',
       '(app)/workspace/[id]/+page.svelte',
       '(app)/workspace/[id]/files/+page.svelte',
@@ -73,7 +75,12 @@ describe('production route graph', () => {
       '+error.svelte',
       '+layout.svelte',
       '+layout.ts',
+      'desktop-overlay/+page.svelte',
       'dev-console/+page.svelte',
+      'dock-annotation/+page.svelte',
+      'dock-capture-editor/+page.svelte',
+      'dock/+page.svelte',
+      'frame/+page.svelte',
       'hud/+layout.svelte',
       'hud/+page.svelte',
     ]);

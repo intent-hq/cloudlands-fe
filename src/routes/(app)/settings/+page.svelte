@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { SettingsFieldRow, SettingsSection } from '$lib/components/patterns/settings';
+  import {
+    SettingsDisclosure,
+    SettingsFieldRow,
+    SettingsSection,
+  } from '$lib/components/patterns/settings';
   import { browser } from '$app/environment';
   import { page } from '$app/state';
   import {
     selectIsReadyToInstall,
-    selectAutoUpdateStatus,
     selectShareUpdateStatistics,
   } from '$store/renderer/slices/auto-update/auto-update-selectors';
   import {
@@ -12,6 +15,7 @@
     setShareUpdateStatistics,
     simulateSetState,
   } from '$store/renderer/slices/auto-update/auto-update-slice';
+  import { showReleaseNotes } from '$store/renderer/slices/release-notes/release-notes-slice';
   import AdministratorSettings from '$lib/components/settings/AdministratorSettings.svelte';
   import AIBehaviorEditor from '$lib/components/settings/AIBehaviorEditor.svelte';
   import AIBehaviorSidebar, {
@@ -20,8 +24,9 @@
   import { SettingsPage, type SettingsTab } from '$lib/components/patterns/settings';
   import DevicesSettings from '$lib/components/settings/DevicesSettings.svelte';
   import MobileSettings from '$features/settings/MobileSettings.svelte';
+  import FontPicker from '$features/settings/FontPicker.svelte';
   import GuestSessionsSettings from '$lib/components/settings/GuestSessionsSettings.svelte';
-  import BackendSyncSettings from '$lib/components/settings/BackendSyncSettings.svelte';
+  import DevicesConnectionSections from '$lib/components/settings/DevicesConnectionSections.svelte';
   import VoiceSettings from '$lib/components/settings/VoiceSettings.svelte';
   import GitWorkspaceSettings from '$lib/components/settings/GitWorkspaceSettings.svelte';
   import OpenInAppsSettings from '$lib/components/settings/OpenInAppsSettings.svelte';
@@ -29,7 +34,10 @@
   import GitHubLinkSettings from '$lib/components/settings/GitHubLinkSettings.svelte';
   import KeyboardShortcutsSettings from '$lib/components/settings/KeyboardShortcutsSettings.svelte';
   import ColorThemeSettings from '$lib/components/settings/ColorThemeSettings.svelte';
+  import ChatAppearanceSettings from '$lib/components/settings/ChatAppearanceSettings.svelte';
+  import MenuBarAutoHideSettings from '$lib/components/settings/MenuBarAutoHideSettings.svelte';
   import ReduceMotionOnBatterySettings from '$lib/components/settings/ReduceMotionOnBatterySettings.svelte';
+  import PauseAnimationsWhenUnfocusedSettings from '$lib/components/settings/PauseAnimationsWhenUnfocusedSettings.svelte';
   import NotificationSettings from '$lib/components/settings/NotificationSettings.svelte';
   import RtkSettings from '$lib/components/settings/RtkSettings.svelte';
   import HardwareConsoleSettings from '$lib/components/settings/HardwareConsoleSettings.svelte';
@@ -43,6 +51,7 @@
   import { Switch } from '$lib/components/ui/switch';
   import * as ToggleGroup from '$lib/components/ui/toggle-group';
   import { selectDaemonTransport } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
+  import { selectHostManagesConnections } from '$store/renderer/slices/connections/connections-selectors';
   import { selectIsCollaboratorOnlyClient } from '$store/renderer/slices/workspace/workspace-selectors';
   import {
     selectPrincipalActionContext,
@@ -54,8 +63,6 @@
   import {
     resetNotificationSettings,
     setAgentFontStyle,
-    setChatAuroraEnabled,
-    setCollapseToolRuns,
     setCodeFontFamily,
     setNoteFontStyle,
     setShellTransparencyEnabled,
@@ -64,8 +71,6 @@
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import {
     selectAgentFontStyle,
-    selectChatAuroraEnabled,
-    selectCollapseToolRuns,
     selectCodeFontFamily,
     selectCodeFontFamilyCSS,
     selectCodeFontOptions,
@@ -80,9 +85,14 @@
   import { Select } from '$lib/components/ui/select';
   import { m } from '$shared/paraglide/messages.js';
   import { resolveHashToTarget } from '$shared/app-ui-targets';
+  import { isSettingsTab, resolveHashTab } from './settings-hash-tab';
 
   import SettingsSidebarBack from '$lib/components/settings/SettingsSidebarBack.svelte';
   import { isElectronPlatform } from '$lib/utils/platform-capabilities';
+  import { isMacPlatform } from '$lib/utils/shortcuts';
+  import DockLabSettings from '$lib/components/settings/DockLabSettings.svelte';
+  import LabsSettings from '$lib/components/settings/LabsSettings.svelte';
+  import MachineRailSettings from '$lib/components/settings/MachineRailSettings.svelte';
   import { getNavigatorHid } from '$features/hardware-console/device/platform';
   import { watchSupportedDevicePresence } from '$features/hardware-console/device/presence';
   import { getHardwareConsoleManager } from '$features/hardware-console/instance';
@@ -92,7 +102,6 @@
   import { store as appStore } from '$store/renderer/store';
 
   const isReadyToInstall$ = selectIsReadyToInstall();
-  const autoUpdateStatus$ = selectAutoUpdateStatus();
   const updateChannel$ = selectUpdateChannel();
   const shareUpdateStatistics$ = selectShareUpdateStatistics();
   const noteFontStyle = selectNoteFontStyle();
@@ -101,8 +110,6 @@
   const codeFontFamily = selectCodeFontFamily();
   const codeFontFamilyCSS = selectCodeFontFamilyCSS();
   const codeFontOptions = selectCodeFontOptions();
-  const chatAuroraEnabled = selectChatAuroraEnabled();
-  const collapseToolRuns = selectCollapseToolRuns();
   const shellTransparencyEnabled = selectShellTransparencyEnabled();
   const themePreference = selectThemePreference();
   const daemonTransport$ = selectDaemonTransport();
@@ -110,6 +117,9 @@
   const collaborationContext$ = selectPrincipalActionContext();
   const hostAdministrationDenied$ = selectHostAdministrationDenied();
   const labsMultiplayerEnabled$ = selectLabsMultiplayerEnabled();
+  // intent-web serves this page and owns the machines list: there is no
+  // keychain sync and no mobile pairing on that host.
+  const hostManagesConnections$ = selectHostManagesConnections();
 
   // UDS socket path of the connected intentd; null hides the Connection section
   // (external-ws, unknown transport, or missing target).
@@ -120,85 +130,6 @@
       ? $daemonTransport$.target
       : null,
   );
-
-  const validTabs: SettingsTab[] = [
-    'display',
-    'app-behavior',
-    'agent-behavior',
-    'providers',
-    'connections',
-    'devices',
-    'mobile',
-    'collaboration',
-    'setup',
-    'advanced',
-    'input',
-    'specialists',
-  ];
-
-  function isSettingsTab(tab: string): tab is SettingsTab {
-    return validTabs.includes(tab as SettingsTab);
-  }
-
-  const hashToTab: Record<string, SettingsTab> = {
-    'default-model': 'providers',
-    'global-instructions': 'agent-behavior',
-    specialists: 'agent-behavior',
-    agents: 'agent-behavior',
-    'all-agents': 'agent-behavior',
-    'create-specialist': 'specialists',
-    'quickActions.defaultModel': 'providers',
-    'backgroundAgents.defaultModel': 'providers',
-    providers: 'providers',
-    integrations: 'connections',
-    devices: 'devices',
-    machines: 'devices',
-    'backend-sync': 'devices',
-    mobile: 'mobile',
-    'websocket-api': 'mobile',
-    'remote-access': 'mobile',
-    collaboration: 'collaboration',
-    'guest-sessions': 'collaboration',
-    sharing: 'collaboration',
-    voice: 'input',
-    'keyboard-shortcuts': 'input',
-    'git-workspace': 'setup',
-    git: 'setup',
-    shell: 'setup',
-    workspace: 'setup',
-    notifications: 'app-behavior',
-    licenses: 'app-behavior',
-    updates: 'app-behavior',
-    language: 'display',
-    theme: 'display',
-    appearance: 'display',
-    'chat-aurora': 'display',
-    'collapse-tool-runs': 'display',
-    'translucent-window': 'display',
-    'font-style': 'display',
-    'color-theme': 'display',
-    'note-font': 'display',
-    'agent-chat-font': 'display',
-    'code-font': 'display',
-    'open-in': 'app-behavior',
-    'github-link-action': 'app-behavior',
-    'mcp-servers': 'connections',
-    'cli-optimization': 'setup',
-    'workspace-api': 'advanced',
-    'agent-features': 'agent-behavior',
-    'agent-backend': 'advanced',
-    'utility-default-model': 'providers',
-    hardware: 'advanced',
-    connection: 'advanced',
-    reset: 'advanced',
-    general: 'advanced',
-    developer: 'advanced',
-  };
-
-  function resolveHashTab(targetId: string): SettingsTab | undefined {
-    const targetTab = hashToTab[targetId] ?? resolveHashToTarget(targetId)?.tab;
-    return targetTab && isSettingsTab(targetTab) ? targetTab : undefined;
-  }
 
   function resolveLegacyTab(tabParam: string): SettingsTab | undefined {
     if (tabParam === 'guest-sessions' || tabParam === 'sharing') return 'collaboration';
@@ -262,12 +193,13 @@
   const hiddenTabs = $derived.by(() => {
     const tabs: SettingsTab[] = $isCollaboratorOnlyClient$ ? ['providers', 'connections'] : [];
     if (!$labsMultiplayerEnabled$) tabs.push('collaboration');
+    if ($hostManagesConnections$) tabs.push('mobile');
     return tabs;
   });
   $effect(() => {
     if (
       hiddenTabs.includes(activeTab) &&
-      (activeTab === 'collaboration' || $hostAdministrationDenied$)
+      (activeTab === 'collaboration' || activeTab === 'mobile' || $hostAdministrationDenied$)
     ) {
       setActiveTab('display');
     }
@@ -410,6 +342,10 @@
     );
   });
 
+  // Hash targets rendered inside the collapsed Agent defaults "Advanced" disclosure.
+  const AGENT_ADVANCED_TARGETS = new Set(['agent-features', 'tool-approvals']);
+  let agentAdvancedOpen = $state(false);
+
   // Listen for hash changes while already on the settings page
   let hashScrollTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
@@ -434,6 +370,7 @@
     if (targetTab && targetTab !== activeTab) {
       activeTab = targetTab;
     }
+    if (AGENT_ADVANCED_TARGETS.has(targetId)) agentAdvancedOpen = true;
 
     // Scroll to hash target after tab switch
     hashScrollTimer = setTimeout(() => {
@@ -535,30 +472,32 @@
     class="shrink-0 border-t border-border dark:border-border px-5 py-4 type-caption text-subtle"
   >
     <div class="flex w-full items-baseline justify-between gap-2">
-      <div class="flex items-baseline gap-1.5">
-        <!-- i18n-ignore (brand name) -->
-        <strong class="text-foreground">Intent</strong>
+      <Button
+        variant="plain"
+        class="h-auto items-baseline gap-1.5 hover:text-foreground"
+        tooltip={m.releaseNotes_modal_title_generic()}
+        onclick={() => appStore.dispatch(showReleaseNotes())}
+      >
+        <strong class="text-foreground">Intent</strong><!-- i18n-ignore (brand name) -->
         <span>v{appVersion || '...'}</span>
-      </div>
-      {#if $isReadyToInstall$}
-        <Button
-          variant="plain"
-          class="type-body cursor-pointer border-none bg-transparent p-0 font-medium text-primary-ink underline hover:text-primary-ink/80"
-          onclick={() => appStore.dispatch(installUpdate())}
-        >
-          {m.settings_footer_updateAvailable()}
-        </Button>
-      {:else if $autoUpdateStatus$ === 'not-available' || $autoUpdateStatus$ === 'idle'}
-        <span>{m.settings_footer_upToDate()}</span>
-      {/if}
+      </Button>
+      <a
+        href="https://www.intentapp.dev/docs"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="cursor-pointer text-muted-foreground transition-colors hover:text-foreground"
+        >{m.settings_footer_support()}</a
+      >
     </div>
-    <a
-      href="https://www.intentapp.dev/docs"
-      target="_blank"
-      rel="noopener noreferrer"
-      class="mt-1.5 block cursor-pointer text-muted-foreground transition-colors hover:text-foreground"
-      >{m.settings_footer_support()}</a
-    >
+    {#if $isReadyToInstall$}
+      <Button
+        variant="plain"
+        class="type-caption mt-1.5 h-auto cursor-pointer border-none bg-transparent p-0 font-medium text-primary-ink underline hover:text-primary-ink/80"
+        onclick={() => appStore.dispatch(installUpdate())}
+      >
+        {m.settings_footer_restartToUpdate_label()}
+      </Button>
+    {/if}
   </div>
 {/snippet}
 
@@ -589,26 +528,17 @@
           <AdministratorSettings tab={activeTab} workspaceId={settingsWorkspaceId} />
         {/if}
 
-        <!-- Machines -->
         {#if activeTab === 'devices'}
           <div id="devices" class="scroll-mt-20">
             <DevicesSettings />
           </div>
 
-          <!-- Backend sync (iCloud Keychain) -->
-          <div id="backend-sync" class="scroll-mt-20">
-            <h2 class="type-title mb-3 text-foreground">
-              {m.settings_section_backendSync()}
-            </h2>
-            <div class="flex flex-col bg-card rounded-xl divide-y divide-border">
-              <section data-slot="settings-section-body" class="px-6 py-4">
-                <BackendSyncSettings />
-              </section>
-            </div>
-          </div>
+          {#if !$hostManagesConnections$}
+            <DevicesConnectionSections />
+          {/if}
         {/if}
 
-        {#if activeTab === 'mobile'}
+        {#if activeTab === 'mobile' && !hiddenTabs.includes('mobile')}
           <div id="mobile" data-highlight-id="mobile" use:highlightTarget class="scroll-mt-20">
             <div id="websocket-api" data-highlight-id="websocket-api" use:highlightTarget>
               <MobileSettings />
@@ -687,50 +617,7 @@
               >
                 <ColorThemeSettings bind:this={colorThemeSettingsRef} />
               </section>
-              <section
-                id="chat-aurora"
-                data-highlight-id="chat-aurora"
-                use:highlightTarget
-                data-slot="settings-section-body"
-                class="px-6 py-4"
-              >
-                <SettingsFieldRow
-                  id="settings-appearance-chatAurora-label-field"
-                  label={m.settings_appearance_chatAurora_label()}
-                  description={m.settings_appearance_chatAurora_description()}
-                >
-                  <Switch
-                    id="chat-aurora-switch"
-                    size="sm"
-                    class="mb-auto"
-                    checked={$chatAuroraEnabled}
-                    onCheckedChange={(enabled) => appStore.dispatch(setChatAuroraEnabled(enabled))}
-                    ariaLabel={m.settings_appearance_chatAurora_label()}
-                  />
-                </SettingsFieldRow>
-              </section>
-              <section
-                id="collapse-tool-runs"
-                data-highlight-id="collapse-tool-runs"
-                use:highlightTarget
-                data-slot="settings-section-body"
-                class="px-6 py-4"
-              >
-                <SettingsFieldRow
-                  id="settings-appearance-collapseToolRuns-label-field"
-                  label={m.settings_appearance_collapseToolRuns_label()}
-                  description={m.settings_appearance_collapseToolRuns_description()}
-                >
-                  <Switch
-                    id="collapse-tool-runs-switch"
-                    size="sm"
-                    class="mb-auto"
-                    checked={!$collapseToolRuns}
-                    onCheckedChange={(enabled) => appStore.dispatch(setCollapseToolRuns(!enabled))}
-                    ariaLabel={m.settings_appearance_collapseToolRuns_label()}
-                  />
-                </SettingsFieldRow>
-              </section>
+              <ChatAppearanceSettings />
               <section
                 id="translucent-window"
                 data-highlight-id="translucent-window"
@@ -754,6 +641,17 @@
                   />
                 </SettingsFieldRow>
               </section>
+              {#if isElectronPlatform() && !isMacPlatform()}
+                <section
+                  id="menu-bar-auto-hide"
+                  data-highlight-id="menu-bar-auto-hide"
+                  use:highlightTarget
+                  data-slot="settings-section-body"
+                  class="px-6 py-4"
+                >
+                  <MenuBarAutoHideSettings />
+                </section>
+              {/if}
               <section
                 id="reduce-motion-on-battery"
                 data-highlight-id="reduce-motion-on-battery"
@@ -763,6 +661,27 @@
               >
                 <ReduceMotionOnBatterySettings />
               </section>
+              <section
+                id="pause-animations-when-unfocused"
+                data-highlight-id="pause-animations-when-unfocused"
+                use:highlightTarget
+                data-slot="settings-section-body"
+                class="px-6 py-4"
+              >
+                <PauseAnimationsWhenUnfocusedSettings />
+              </section>
+              <DockLabSettings />
+              {#if isElectronPlatform()}
+                <section
+                  id="machine-rail"
+                  data-highlight-id="machine-rail"
+                  use:highlightTarget
+                  data-slot="settings-section-body"
+                  class="px-6 py-4"
+                >
+                  <MachineRailSettings />
+                </section>
+              {/if}
             </div>
           </div>
 
@@ -850,24 +769,15 @@
                   description={m.settings_font_code_description()}
                 >
                   {#snippet control({ labelId, descriptionId })}
-                    <div class="w-[180px] flex-shrink-0">
-                      <Select.Root value={$codeFontFamily} onchange={handleCodeFontChange}>
-                        <Select.Trigger aria-labelledby={labelId} aria-describedby={descriptionId}>
-                          <span class="truncate" style:font-family={$codeFontFamilyCSS}>
-                            {$codeFontOptions.find((option) => option.value === $codeFontFamily)
-                              ?.label ?? $codeFontFamily}
-                          </span>
-                        </Select.Trigger>
-                        <Select.Content portal class="max-h-[300px] w-[180px]">
-                          {#each $codeFontOptions as option}
-                            <Select.Item value={option.value}>
-                              <span class="truncate" style:font-family={option.fontFamily}>
-                                {option.label}
-                              </span>
-                            </Select.Item>
-                          {/each}
-                        </Select.Content>
-                      </Select.Root>
+                    <div class="w-45 max-w-full flex-shrink-0">
+                      <FontPicker
+                        value={$codeFontFamily}
+                        options={$codeFontOptions}
+                        fontFamily={$codeFontFamilyCSS}
+                        ariaLabelledby={labelId}
+                        ariaDescribedby={descriptionId}
+                        onchange={handleCodeFontChange}
+                      />
                     </div>
                   {/snippet}
                 </SettingsFieldRow>
@@ -990,7 +900,14 @@
             />
           </div>
 
-          <AgentFeaturesSettings />
+          <SettingsDisclosure
+            label={m.settings_agentBehavior_advanced_label()}
+            flush
+            muted
+            bind:open={agentAdvancedOpen}
+          >
+            <AgentFeaturesSettings />
+          </SettingsDisclosure>
         {/if}
 
         <!-- Input -->
@@ -1018,6 +935,8 @@
 
         <!-- Advanced -->
         {#if activeTab === 'advanced'}
+          <LabsSettings />
+
           <!-- Agent Backend -->
           <div id="agent-backend" data-highlight-id="agent-backend" use:highlightTarget>
             <h2 class="type-title mb-3 text-foreground">

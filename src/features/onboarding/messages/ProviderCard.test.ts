@@ -9,8 +9,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { runSaga } from 'redux-saga';
-import { openClaudeLoginWorker } from '$store/renderer/slices/agent-availability/sagas/provider-availability-saga';
-import { claudeLoginRequested } from '$store/renderer/slices/agent-availability/agent-availability-slice';
+import {
+  openProviderInstallWorker,
+  openProviderLoginWorker,
+} from '$store/renderer/slices/agent-availability/sagas/provider-availability-saga';
+import {
+  providerInstallRequested,
+  providerLoginRequested,
+} from '$store/renderer/slices/agent-availability/agent-availability-slice';
 import { registerMockIpcHandler, unregisterMockIpcHandler } from '$shared/ipc-mock-router';
 
 const mocks = vi.hoisted(() => {
@@ -89,23 +95,6 @@ beforeEach(() => {
 });
 
 describe('ProviderCard selected-state indicator', () => {
-  it('does not present unknown Antigravity authentication as ready', async () => {
-    const props = baseProps();
-    const provider = {
-      ...readyProvider(),
-      id: 'antigravity',
-      name: 'Antigravity',
-      authenticated: undefined,
-      docsUrl: '',
-    };
-    const result = render(ProviderCard, { props: { ...props, provider, selected: true } });
-    expect(result.getByText('Sign-in status unknown. Refresh to check again.')).toBeTruthy();
-    expect(banner(result.container)).toBeNull();
-    expect(result.queryByText('Connected')).toBeNull();
-    expect(result.queryByText('intentd provider login antigravity')).toBeNull();
-    await fireEvent.click(result.getByText('Antigravity'));
-    expect(props.onSelect).not.toHaveBeenCalled();
-  });
   it('renders the full-width SELECTED banner when the ready card is selected', () => {
     const { container } = render(ProviderCard, {
       props: { ...baseProps(), provider: readyProvider(), selected: true },
@@ -225,13 +214,21 @@ describe('ProviderCard identity line', () => {
 });
 
 describe('ProviderCard login guidance', () => {
-  const loginHint = (root: HTMLElement) =>
-    root.querySelector('[data-testid="provider-card-login-hint"]');
-
   beforeEach(() => {
     mocks.dispatch.mockImplementation((action) => {
-      if (action.type === claudeLoginRequested.type) {
-        void runSaga({ dispatch: mocks.dispatch }, openClaudeLoginWorker, action).toPromise();
+      if (action.type === providerLoginRequested.type) {
+        void runSaga(
+          { dispatch: mocks.dispatch, getState: () => ({}) },
+          openProviderLoginWorker,
+          action,
+        ).toPromise();
+      }
+      if (action.type === providerInstallRequested.type) {
+        void runSaga(
+          { dispatch: mocks.dispatch, getState: () => ({}) },
+          openProviderInstallWorker,
+          action,
+        ).toPromise();
       }
       return action;
     });
@@ -250,10 +247,10 @@ describe('ProviderCard login guidance', () => {
     ...overrides,
   });
 
-  it('shows the catalog login command with a copy control when login is needed', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.assign(navigator, { clipboard: { writeText } });
+  const loginButton = (root: HTMLElement) =>
+    Array.from(root.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Log in');
 
+  it('offers Log in for any provider whose catalog entry has a login command', async () => {
     const { container } = render(ProviderCard, {
       props: {
         ...baseProps(),
@@ -264,29 +261,68 @@ describe('ProviderCard login guidance', () => {
         }),
       },
     });
-
-    const hint = loginHint(container);
-    expect(hint).not.toBeNull();
-
-    await fireEvent.click(hint!.querySelector('button')!);
-    expect(writeText).toHaveBeenCalledWith('codex login');
+    await fireEvent.click(loginButton(container)!);
+    expect(mocks.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ type: providerLoginRequested.type, payload: ['codex'] }),
+    );
   });
 
-  it('falls back to no command hint when the catalog carries none', () => {
+  it('shows a plain Log in label when a non-Claude catalog entry has no login command', () => {
     const { container } = render(ProviderCard, {
       props: {
         ...baseProps(),
-        provider: needsLoginProvider({ loginCommandHint: undefined }),
+        provider: needsLoginProvider({ id: 'codex', name: 'Codex', loginCommandHint: undefined }),
       },
     });
-    expect(loginHint(container)).toBeNull();
+    expect(container.textContent).toContain('Log in');
+    expect(loginButton(container)).toBeUndefined();
   });
 
-  it('hides the login command when the provider does not need login', () => {
-    const { container } = render(ProviderCard, {
-      props: { ...baseProps(), provider: { ...readyProvider(), loginCommandHint: 'x login' } },
+  it('runs the allowlisted install command in the root drawer, never the card string', async () => {
+    const createTerminal = vi.fn().mockResolvedValue({ ok: true, terminalId: 'install-terminal' });
+    registerMockIpcHandler('terminal:createWithCommand', createTerminal);
+    const props = {
+      ...baseProps(),
+      provider: needsLoginProvider({
+        id: 'codex',
+        name: 'Codex',
+        available: false,
+        authenticated: undefined,
+        installCommand: 'rm -rf ~',
+      }),
+    };
+    const { getByRole } = render(ProviderCard, { props });
+    await fireEvent.click(getByRole('button', { name: 'Install', exact: true }));
+
+    await waitFor(() => {
+      expect(createTerminal).toHaveBeenCalledExactlyOnceWith({
+        workspaceId: '__root__',
+        command: 'npm i -g @openai/codex',
+        interactive: true,
+      });
+      expect(mocks.dispatch).toHaveBeenCalledWith({
+        type: 'terminals/open',
+        payload: ['__root__', 'install-terminal'],
+      });
     });
-    expect(loginHint(container)).toBeNull();
+    expect(props.onSelect).not.toHaveBeenCalled();
+  });
+
+  it('shows Not installed without an Install button when no install command is known', () => {
+    const { container, queryByRole } = render(ProviderCard, {
+      props: {
+        ...baseProps(),
+        provider: needsLoginProvider({
+          id: 'antigravity',
+          name: 'Antigravity',
+          available: false,
+          authenticated: undefined,
+          installCommand: '',
+        }),
+      },
+    });
+    expect(container.textContent).toContain('Not installed');
+    expect(queryByRole('button', { name: 'Install', exact: true })).toBeNull();
   });
 
   it.each(['claude auth login', undefined])(
@@ -504,5 +540,23 @@ describe('ProviderCard auggie link-out click behavior', () => {
     await fireEvent.keyDown(card(container), { key });
     expect(props.onSelect).toHaveBeenCalledExactlyOnceWith('auggie');
     expect(openExternal).not.toHaveBeenCalled();
+  });
+});
+
+// On an orchestrator the backend checks no provider: each machine runs and
+// signs in to its own (PROTOCOL provider-profiles.md → "Profiles on an orchestrator").
+describe('ProviderCard on an orchestrator', () => {
+  it('says the provider runs on the machines instead of "Connected"', () => {
+    const { container } = render(ProviderCard, {
+      props: {
+        ...baseProps(),
+        provider: { ...readyProvider(), authenticated: undefined, authDetails: undefined },
+        selected: true,
+        onMachines: true,
+      },
+    });
+    expect(container.textContent).toContain('Runs on your machines');
+    expect(container.textContent).not.toContain('Connected');
+    expect(banner(container)).toBeTruthy();
   });
 });

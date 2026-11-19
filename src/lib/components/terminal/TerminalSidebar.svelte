@@ -4,6 +4,7 @@
     selectScriptWorkflowOutcome,
     selectWorkspaceScriptsInitialized,
     selectScriptDetectionOperation,
+    selectRemoteScriptsSupported,
   } from '$store/renderer/slices/scripts/scripts-selectors';
   import { loadMoreScripts, refreshScripts } from '$store/renderer/slices/scripts/scripts-slice';
   import { Input } from '$lib/components/ui/input';
@@ -11,6 +12,8 @@
   import { prefersReducedMotion, spring } from '$lib/motion';
   import type { ScriptMode, ScriptListEntry } from '$features/scripts/types';
   import { getScriptStatusKind, isLiveScriptStatus } from '$features/scripts/utils/script-status';
+  import { isLostRun, scriptMachineRuns } from '$features/scripts/utils/script-location';
+  import MachineRunRow from '$features/scripts/components/MachineRunRow.svelte';
 
   import { selectScriptEntries } from '$store/renderer/slices/scripts/scripts-selectors';
   import {
@@ -50,18 +53,37 @@
   import Fa from 'svelte-fa';
   import { store as appStore } from '$store/renderer/store';
   import { m } from '$shared/paraglide/messages.js';
+  import { selectWorkspaceHomeView } from '$features/workspace-home/workspace-home-selectors';
+  import { homeRunDisabledReason } from '$features/workspace-home/workspace-home-copy';
 
   interface Props {
     workspaceId: string;
     selectedScriptId?: string | null;
     onSelectScript?: (scriptId: string | null) => void;
+    /** The selected remote agent's run of `selectedScriptId` (`remoteScripts: 1`). */
+    selectedRemoteAgentId?: string | null;
+    onSelectMachineRun?: (scriptId: string, remoteAgentId: string) => void;
     class?: string;
   }
 
-  let { workspaceId, selectedScriptId = null, onSelectScript, class: className }: Props = $props();
+  let {
+    workspaceId,
+    selectedScriptId = null,
+    onSelectScript,
+    selectedRemoteAgentId = null,
+    onSelectMachineRun,
+    class: className,
+  }: Props = $props();
+
+  // Remote agents' runs on their machines, listed under each script.
+  const remoteScriptsSupported$ = selectRemoteScriptsSupported();
 
   const workspaceIdStore = writable('');
   $effect(() => workspaceIdStore.set(workspaceId));
+  // Workspace homes: Run waits while the home is detached, moving or starting.
+  const homeView$ = selectWorkspaceHomeView(workspaceIdStore);
+  const runDisabledReason = $derived(homeRunDisabledReason($homeView$));
+  const runDisabledReasonId = $props.id();
   const logger = createLogger('TerminalSidebar');
   const createConsumerId = crypto.randomUUID();
   const removeConsumerId = crypto.randomUUID();
@@ -236,6 +258,8 @@
     completeWorkflow(createConsumerId, outcome);
     if (outcome.status !== 'success' || !outcome.result || Array.isArray(outcome.result)) {
       logger.error('Script creation failed', outcome.error);
+      // Keep the form open so the user can fix the field the daemon named.
+      notify.error(outcome.error ?? m.terminal_sidebar_createScriptFailed_error());
       return;
     }
     const script = outcome.result as { id: string };
@@ -288,7 +312,10 @@
       return;
     pendingUpdate = null;
     completeWorkflow(updateConsumerId, outcome);
-    if (outcome.status !== 'success') logger.error('Script update failed', outcome.error);
+    if (outcome.status !== 'success') {
+      logger.error('Script update failed', outcome.error);
+      notify.error(outcome.error ?? m.terminal_quakeOverlay_renameScriptFailed_error());
+    }
   });
 
   // ---- Sort function ----
@@ -307,7 +334,7 @@
   }
 
   // ---- Status dot helpers ----
-  function getStatusColor(script: ScriptListEntry): string {
+  function getStatusColor(script: Pick<ScriptListEntry, 'runtime'>): string {
     const kind = getScriptStatusKind(script.runtime);
     if (kind === 'running' || kind === 'succeeded') return 'bg-green-500';
     if (kind === 'restarting') return 'bg-warning';
@@ -337,8 +364,10 @@
       icon: any;
       label: string;
       tooltip?: string;
+      disabled?: boolean;
       onClick: (e: MouseEvent) => void;
     }> = [];
+    const blocked = runDisabledReason ? { tooltip: runDisabledReason, disabled: true } : {};
     if (isLiveScriptStatus(script.runtime.status)) {
       actions.push({
         icon: faStop,
@@ -348,12 +377,14 @@
       actions.push({
         icon: faRotateRight,
         label: m.terminal_quakeOverlay_restart_label(),
+        ...blocked,
         onClick: () => handleRestart(script.id),
       });
     } else {
       actions.push({
         icon: faPlay,
         label: m.terminal_quakeOverlay_start_label(),
+        ...blocked,
         onClick: () => handleStart(script.id),
       });
     }
@@ -361,6 +392,7 @@
   }
 
   function handleStart(scriptId: string) {
+    if (runDisabledReason) return;
     appStore.dispatch(
       startScriptRequested(
         workspaceId,
@@ -379,6 +411,7 @@
   }
 
   function handleRestart(scriptId: string) {
+    if (runDisabledReason) return;
     appStore.dispatch(
       restartScriptRequested(
         workspaceId,
@@ -791,7 +824,7 @@
                     selectedScriptIds.has(script.id) && 'bg-accent/50! hover:bg-accent/60!',
                   )}
                   title={editingScriptId === script.id ? '' : script.name}
-                  active={selectedScriptId === script.id}
+                  active={selectedScriptId === script.id && !selectedRemoteAgentId}
                   onclick={(e) => handleSelectScript(script.id, e as MouseEvent)}
                   ondblclick={() => startEditingScript(script.id, script.name)}
                   oncontextmenu={(e) => handleScriptContextMenu(script.id, e as MouseEvent)}
@@ -817,6 +850,7 @@
                     >
                       {#if editingScriptId === script.id}
                         <Input
+                          variant="inline"
                           type="text"
                           data-edit-script={script.id}
                           bind:value={editingScriptName}
@@ -831,14 +865,27 @@
                       <span
                         aria-hidden="true"
                         data-script-rename-decoration={script.id}
-                        class="pointer-events-none absolute z-0 rounded-(--radius-small) border transition-[inset,border-color,background-color] duration-(--motion-standard) ease-(--ease-standard) motion-reduce:transition-none {editingScriptId ===
+                        class="pointer-events-none absolute z-0 rounded-(--radius-small) transition-[inset,background-color] duration-(--motion-standard) ease-(--ease-standard) motion-reduce:transition-none {editingScriptId ===
                         script.id
-                          ? '-inset-x-2 -inset-y-1.5 border-ring/60 bg-sidebar'
-                          : '-inset-x-1 -inset-y-0.5 border-transparent bg-transparent'}"
+                          ? '-inset-x-2 -inset-y-0.5 bg-hover dark:bg-surface-1'
+                          : '-inset-x-1 -inset-y-0.5 bg-transparent'}"
                       ></span>
                     </div>
                   {/snippet}
                 </ListItem>
+                {#if $remoteScriptsSupported$}
+                  {#each scriptMachineRuns(script) as run (run.remoteAgentId)}
+                    <MachineRunRow
+                      {workspaceId}
+                      scriptId={script.id}
+                      {run}
+                      dotClass={isLostRun(run.runtime) ? 'bg-warning' : getStatusColor(run)}
+                      active={selectedScriptId === script.id &&
+                        selectedRemoteAgentId === run.remoteAgentId}
+                      onSelect={() => onSelectMachineRun?.(script.id, run.remoteAgentId)}
+                    />
+                  {/each}
+                {/if}
               </div>
             {/each}
             {#if showScriptListToggle}
@@ -867,6 +914,9 @@
               class="fixed z-50 bg-popover border border-border rounded-md shadow-lg py-1"
               style="left: {contextMenuPos.x}px; top: {contextMenuPos.y}px;"
             >
+              {#if runDisabledReason}
+                <span id={runDisabledReasonId} class="sr-only">{runDisabledReason}</span>
+              {/if}
               {#if contextMenuScriptId}
                 {@const script = $scriptEntries$.find((s) => s.id === contextMenuScriptId)}
                 {#if script}
@@ -876,6 +926,10 @@
                       variant="ghost-light"
                       type="button"
                       class="w-full text-left px-3 py-1.5 type-caption hover:bg-accent cursor-pointer transition-colors"
+                      disabled={runDisabledReason !== null}
+                      aria-label={m.terminal_sidebar_startAll_label()}
+                      aria-describedby={runDisabledReason ? runDisabledReasonId : undefined}
+                      tooltip={runDisabledReason ?? undefined}
                       onclick={() => handleContextMenuAction('startAll')}
                     >
                       {m.terminal_sidebar_startAll_label()}
@@ -903,6 +957,10 @@
                         variant="ghost-light"
                         type="button"
                         class="w-full text-left px-3 py-1.5 type-caption hover:bg-accent cursor-pointer transition-colors"
+                        disabled={runDisabledReason !== null}
+                        aria-label={m.terminal_quakeOverlay_restart_label()}
+                        aria-describedby={runDisabledReason ? runDisabledReasonId : undefined}
+                        tooltip={runDisabledReason ?? undefined}
                         onclick={() => handleContextMenuAction('restart')}
                       >
                         {m.terminal_quakeOverlay_restart_label()}
@@ -912,6 +970,10 @@
                         variant="ghost-light"
                         type="button"
                         class="w-full text-left px-3 py-1.5 type-caption hover:bg-accent cursor-pointer transition-colors"
+                        disabled={runDisabledReason !== null}
+                        aria-label={m.terminal_quakeOverlay_start_label()}
+                        aria-describedby={runDisabledReason ? runDisabledReasonId : undefined}
+                        tooltip={runDisabledReason ?? undefined}
                         onclick={() => handleContextMenuAction('start')}
                       >
                         {m.terminal_quakeOverlay_start_label()}

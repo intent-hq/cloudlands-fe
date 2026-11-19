@@ -20,7 +20,7 @@
   import { notify } from '$lib/components/patterns/notify';
 
   import { createWorkspacePageState } from './composables/workspace-page-state.svelte';
-  import { useCloseHandlers, usePanelShortcuts, useTabManagement } from './composables';
+  import { useCloseHandlers, useCreationTransition, usePanelShortcuts } from './composables';
   import {
     dispatchCreateFileRequest,
     handleCommandPaletteCreateFile,
@@ -43,7 +43,7 @@
     selectWorkspaceIsEmpty,
     selectIsNewWorkspaceSession,
     selectIsWorkspaceCollaborator,
-    selectHidesAgentLifecycleActions,
+    selectHidesAgentCreationActions,
   } from '$store/renderer/slices/workspace/workspace-selectors';
   import {
     selectWorkspaceLoadResult,
@@ -75,7 +75,6 @@
   import InputDialog from '$lib/components/modals/InputDialog.svelte';
   import QuakeTerminalOverlay from '$lib/components/terminal/QuakeTerminalOverlay.svelte';
   import { PanelLayout } from '$lib/components/layout/panel-system';
-  import { getPanelLayoutManager } from '$features/layout/panel-layout-adapter';
 
   import { selectPanelLayoutRoot } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
 
@@ -95,10 +94,13 @@
     createAgentWithSpecialistRequested,
   } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
   import MultiSelectTabbedSidebar from '$lib/components/workspace/MultiSelectTabbedSidebar.svelte';
+  import RetiredWorkspaceBanner from '$lib/components/workspace/RetiredWorkspaceBanner.svelte';
+  import WorkspaceHomeBannerHost from '$features/workspace-home/components/WorkspaceHomeBannerHost.svelte';
+  import MoveHomeDialogHost from '$features/workspace-home/components/MoveHomeDialogHost.svelte';
+  import { WorkspaceStatusEnum } from '$shared/types';
   import { m } from '$shared/paraglide/messages.js';
   import { store as appStore } from '$store/renderer/store';
 
-  // eslint-disable-next-line intent/no-component-async-data-fetch -- Constructs a logger; no domain data is fetched.
   const logger = createLogger('workspace-page');
 
   interface Props {
@@ -200,11 +202,15 @@
   // Agent create / delegate / delete are refused (-32003) for a collaborator
   // connection; the sidebar and panel creation affordances are withheld by
   // passing no handler, exactly as the terminal / browser ones are.
-  const hidesAgentLifecycleActions$ = selectHidesAgentLifecycleActions(workspaceIdStore);
+  const hidesAgentLifecycleActions$ = selectHidesAgentCreationActions(workspaceIdStore);
   // Guest window (multiplayer w4): `/workspace/new` shows the guest empty
   // state instead of the (administrator-only) workspace onboarding, and the
   // nav bar stays visible so Settings → Guest Sessions remains reachable.
   const windowGuestSession$ = selectWindowGuestSession();
+  // Retired workspace (PROTOCOL §5.1): the folder is gone and every write is
+  // refused, so the view is read-only — no creation affordances, no terminal.
+  const isRetired = $derived($workspace?.status === WorkspaceStatusEnum.Retired);
+  const hidesCreateActions = $derived($hidesAgentLifecycleActions$ || isRetired);
 
   $effect(() => {
     const currentWorkspaceId = workspaceId;
@@ -481,14 +487,14 @@
   }
 
   // ============================================================================
-  // Tab Management
+  // Creation transition
   // ============================================================================
-  const tabManagement = useTabManagement({
+  // The page never opens its own workspace tab: callers jump with
+  // openAndShowWorkspace ($lib/utils/show-workspace), and +layout.svelte opens
+  // the boot route's tab.
+  const creationTransition = useCreationTransition({
     get workspaceId() {
       return workspaceId;
-    },
-    get workspaceState() {
-      return workspaceState;
     },
     get previousWorkspaceId() {
       return previousWorkspaceId;
@@ -500,7 +506,7 @@
   // ============================================================================
 
   // Track if we're in a transition to prevent skeleton loaders
-  let isInTransition = $derived(tabManagement.isInTransition);
+  let isInTransition = $derived(creationTransition.isInTransition);
 
   // Surface any workspace creation error captured before navigation.
   // Initial-agent activation and panel opening are owned by the daemon +
@@ -662,16 +668,6 @@
       return active;
     },
     // Cmd+B is registered once by the global workspace shortcut router.
-    onOpenAgentOverview: () => {
-      // Open the Agent Overview panel tab
-      const layoutManager = getPanelLayoutManager(panelLayoutId);
-      layoutManager.openTab({
-        type: 'agent-overview',
-        title: m.layout_tabTypes_agentOverview_title(),
-        closable: true,
-        workspaceId,
-      });
-    },
     onFocusSidebar: () => {
       // Focus the first focusable element in the sidebar
       focusFirstInContainer('[data-panel="sidebar"]');
@@ -795,12 +791,12 @@
         {active}
         workspaceId={$workspace?.id || workspaceId}
         {panelLayoutId}
-        onCreateNote={handleCreateNote}
-        onCreateFile={handleCreateFile}
+        onCreateNote={isRetired ? undefined : handleCreateNote}
+        onCreateFile={isRetired ? undefined : handleCreateFile}
         onFileRenamed={handleFileRenamed}
         isNewWorkspaceSession={$isNewWorkspaceSession$}
-        onCreateAgent={$hidesAgentLifecycleActions$ ? undefined : handleCreateAgent}
-        onCreateAgentWithSpecialist={$hidesAgentLifecycleActions$
+        onCreateAgent={hidesCreateActions ? undefined : handleCreateAgent}
+        onCreateAgentWithSpecialist={hidesCreateActions
           ? undefined
           : handleCreateAgentWithSpecialist}
       />
@@ -848,19 +844,37 @@
             ? 'animation: fadeInContent 600ms cubic-bezier(0.16, 1, 0.3, 1) 250ms forwards; opacity: 0;'
             : ''}
         >
-          <!-- Panel-based layout when using TabbedSidebar -->
-          <PanelLayout
-            workspaceId={$workspace?.id || workspaceId}
-            layoutId={panelLayoutId}
-            {active}
-            onCreateAgent={$hidesAgentLifecycleActions$
-              ? undefined
-              : (panelId) => handleCreateAgent(undefined, panelId)}
-            onCreateAgentWithSpecialist={$hidesAgentLifecycleActions$
-              ? undefined
-              : handleCreateAgentWithSpecialist}
-            onCreateNote={handleCreateNote}
-          />
+          {#snippet panels()}
+            <!-- Panel-based layout when using TabbedSidebar -->
+            <PanelLayout
+              workspaceId={$workspace?.id || workspaceId}
+              layoutId={panelLayoutId}
+              {active}
+              onCreateAgent={hidesCreateActions
+                ? undefined
+                : (panelId) => handleCreateAgent(undefined, panelId)}
+              onCreateAgentWithSpecialist={hidesCreateActions
+                ? undefined
+                : handleCreateAgentWithSpecialist}
+              onCreateNote={isRetired ? undefined : handleCreateNote}
+            />
+          {/snippet}
+          {#if isRetired}
+            <div class="flex h-full w-full flex-col">
+              <RetiredWorkspaceBanner
+                workspaceId={$workspace?.id || workspaceId}
+                canRestore={!$hidesAgentLifecycleActions$}
+              />
+              <div class="relative min-h-0 flex-1">{@render panels()}</div>
+            </div>
+          {:else}
+            <!-- Workspace homes (orchestrator only): the banner renders nothing
+                 without a home, so the panels keep one stable parent. -->
+            <div class="flex h-full w-full flex-col">
+              <WorkspaceHomeBannerHost workspaceId={$workspace?.id || workspaceId} />
+              <div class="relative min-h-0 flex-1">{@render panels()}</div>
+            </div>
+          {/if}
         </div>
       {/if}
     {/if}
@@ -869,7 +883,7 @@
 
 <!-- Terminal Overlay Snippet -->
 {#snippet terminalOverlayContent()}
-  {#if active && !$isCollaborator$}
+  {#if active && !$isCollaborator$ && !isRetired}
     <QuakeTerminalOverlay
       workspaceId={WorkspaceId($workspace?.id || workspaceId)}
       showDockWhenClosed={false}
@@ -881,6 +895,7 @@
 {#snippet modalsContent()}
   {#if active}
     <WorkspaceModals workspace={$workspace ?? null} showPRCreator={false} />
+    <MoveHomeDialogHost workspaceId={$workspace?.id || workspaceId} />
     <InputDialog
       bind:open={createFileDialogOpen}
       title={m.workspace_page_createFile_title()}
@@ -909,6 +924,7 @@
       >
         {#snippet children()}
           <WorkspaceLayout
+            {workspaceId}
             {active}
             sidebar={sidebarContent}
             content={mainContent}

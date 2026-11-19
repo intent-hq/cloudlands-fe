@@ -10,7 +10,7 @@
     findToolResult,
     getStandaloneToolResultPresentation,
     getToolResultPayload,
-    getToolResultText,
+    resolveToolState,
     isStandaloneToolResult,
   } from './tool-result-pairing';
   import { isHydrationPending, mergeHydratedContent } from './block-hydration';
@@ -18,7 +18,11 @@
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { selectCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { groupMessageBlocks } from './operational-run-collapse';
-  import { prepareMessageBlocks, renderedBlockText } from './prepare-message-blocks';
+  import {
+    prepareMessageBlocks,
+    renderedBlockText,
+    rendersReasoningAsText,
+  } from './prepare-message-blocks';
   import { getProposalFromBlock } from '$shared/types/proposal-resource';
   import { getContentBlockText } from '$shared/utils/content-block-helpers';
   import type { DiagramPrimitive } from '$shared/types/notes-primitives';
@@ -27,6 +31,7 @@
   import ReasoningHistoryBlock from './ReasoningHistoryBlock.svelte';
   import ExecutionPlanCard from './ExecutionPlanCard.svelte';
   import CodeBlock from '$lib/components/editor/CodeBlock.svelte';
+  import InlineHtmlBlock from '$features/inline-html/InlineHtmlBlock.svelte';
   import MarkdownViewer from '$lib/components/markdown/MarkdownViewer.svelte';
   import AugmentCodeSnippet from '$lib/components/editor/AugmentCodeSnippet.svelte';
   import ChatDiffViewer from './ChatDiffViewer.svelte';
@@ -149,7 +154,12 @@
   // One shared preparation step (also used by chat search) so search block
   // paths always address the rendered rows.
   const blocks = $derived(
-    prepareMessageBlocks(hydratedContent, { role, workspaceId, isStreaming }),
+    prepareMessageBlocks(hydratedContent, {
+      role,
+      workspaceId,
+      isStreaming,
+      reasoningAsText: rendersReasoningAsText($mediaAgent$),
+    }),
   );
 
   // Group content blocks by <group:Name> tags at the ContentBlock level.
@@ -175,24 +185,7 @@
       if (block.type === 'tool_use') {
         const toolBlock = block as ToolUseBlock;
         const result = findToolResult(toolResultsMap, toolBlock);
-        if (result) {
-          // Check both snake_case and camelCase for error flag
-          const isError = result.is_error || result.isError;
-          // Also detect errors from the result payload text (§7.1 `output`,
-          // legacy `content` fallback; e.g., "Error:" prefix or "Tool Error:")
-          // Note: We no longer check for ❌ emoji as it may be used as a visual indicator in content
-          const contentText = getToolResultText(result);
-          const hasErrorInContent =
-            // i18n-ignore (wire-content sniffing of tool result payloads, not rendered)
-            contentText.startsWith('Error:') || contentText.includes('Tool Error:');
-          states.set(toolBlock.id, isError || hasErrorInContent ? 'error' : 'completed');
-        } else if (!isStreaming) {
-          // Not streaming and no result - mark as completed
-          states.set(toolBlock.id, 'completed');
-        } else {
-          // Still streaming
-          states.set(toolBlock.id, 'running');
-        }
+        states.set(toolBlock.id, resolveToolState(toolBlock, result, isStreaming));
       }
     }
     return states;
@@ -349,13 +342,14 @@
   parsedBlock: ParsedContent,
   insetProse = false,
   media: TextBlockMedia | undefined = undefined,
+  contentBlockKey = '',
 )}
   {#if insetProse}
     <div class={OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS}>
-      {@render renderParsedContentBlockBody(parsedBlock, insetProse, media)}
+      {@render renderParsedContentBlockBody(parsedBlock, insetProse, media, contentBlockKey)}
     </div>
   {:else}
-    {@render renderParsedContentBlockBody(parsedBlock, insetProse, media)}
+    {@render renderParsedContentBlockBody(parsedBlock, insetProse, media, contentBlockKey)}
   {/if}
 {/snippet}
 
@@ -363,6 +357,7 @@
   parsedBlock: ParsedContent,
   insetProse: boolean,
   media: TextBlockMedia | undefined,
+  contentBlockKey: string,
 )}
   {#if parsedBlock.type === 'augment_code_snippet'}
     <AugmentCodeSnippet
@@ -442,6 +437,15 @@
         showExportButton
       />
     </DiagramPresentation>
+  {:else if parsedBlock.type === 'html'}
+    <InlineHtmlBlock
+      block={parsedBlock}
+      {role}
+      {workspaceId}
+      {agentId}
+      {messageId}
+      {contentBlockKey}
+    />
   {:else if parsedBlock.type === 'code'}
     <CodeBlock
       code={parsedBlock.content || ''}
@@ -506,7 +510,12 @@
       {:else if parsedContent.length > 0}
         <!-- Render parsed content blocks -->
         {#each parsedContent as renderBlock, parsedBlockIndex (`${parsedKey}-parsed-${parsedBlockIndex}`)}
-          {@render renderParsedContentBlock(renderBlock as ParsedContent, !nested, block.media)}
+          {@render renderParsedContentBlock(
+            renderBlock as ParsedContent,
+            !nested,
+            block.media,
+            block.id ?? parsedKey,
+          )}
         {/each}
       {:else}
         <!-- Only render fallback if text has content after stripping suggested prompts -->
@@ -542,6 +551,7 @@
         dataIsThumbnail={block.dataIsThumbnail === true}
         hydrationLoading={imageHydrationLoading(block.id)}
         onHydrate={agentId && messageId && block.id ? () => hydrateImageBlock(block.id) : undefined}
+        tooLarge={block.servedTruncation !== undefined}
       />
     </div>
   {:else if block.type === 'video' && block.source}
@@ -798,7 +808,7 @@
         : getOperationalClusterSpacingClass(groupedBlocks, blockIndex, isVisibleTopLevelBlock)}
       data-operational-cluster-row={isOperationalClusterBlock(block) ? block.type : undefined}
       data-message-content-block={block.type}
-      data-chat-search-block-path={block.type === 'text'
+      data-chat-search-block-path={block.type === 'text' || block.type === 'thinking'
         ? chatSearchBlockPath(blockIndex)
         : undefined}
     >

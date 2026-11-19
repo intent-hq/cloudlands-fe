@@ -14,13 +14,14 @@
     faSquare,
     faCircleExclamation,
     faUser,
+    faTerminal,
+    faPlay,
+    faFolder,
   } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
-  import {
-    memberMentionLabel,
-    memberMentionSubtitle,
-    parseMemberMention,
-  } from '$lib/utils/member-mention-token';
+  import { memberMentionLabel, memberMentionSubtitle } from '$lib/utils/member-mention-token';
+  import { folderSidebarTarget } from '$lib/services/mentions/chip';
+  import { locateItemInSidebarRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
   import { Button } from '$lib/components/ui/button';
   import { onDestroy } from 'svelte';
   import StreamingMessageContent from './StreamingMessageContent.svelte';
@@ -38,7 +39,12 @@
   import { getModelChangeNotice } from './model-change-notice';
   import { getEffortChangeNotice } from './effort-change-notice';
   import { getAttentionNotice } from './attention-notice';
-  import { parseStoredMessage } from '$lib/utils/parseStoredMessage';
+  import {
+    consumeDockEvidencePrefix,
+    parseStoredMessage,
+    restoreDockEvidenceForEdit,
+  } from '$lib/utils/parseStoredMessage';
+  import { notify } from '$lib/components/patterns/notify';
   import { safeDisclosureTransition } from './disclosure-motion';
   import type { ContextItem } from './input/context-api';
   import type { FileBlock, ImageBlock } from '$lib/client/app-client';
@@ -51,11 +57,19 @@
   import { selectAgentMessageById } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
-  import { isHydrationPending, mergeHydratedContent } from './block-hydration';
+  import { hydratedBlockKey } from '$store/renderer/slices/chat-state/chat-state-types';
+  import {
+    cutMessageBlockIds,
+    isHydrationPending,
+    mergeHydratedContent,
+    withoutOmittedStubs,
+  } from './block-hydration';
   import { createLogger } from '$lib/utils/client-logger';
   import { shouldShowStoppedIndicator as resolveShouldShowStoppedIndicator } from './message-display-utils';
   import { splitTextByUrls } from './message-link-utils';
-  import { findInlineMentions } from './mention-match-utils';
+  import { decodeInlineMention, findInlineMentions } from './mention-match-utils';
+  import { readPickedMentionTokens } from '$lib/services/mentions/registry';
+  import { noteUrl } from '$shared/constants/intent-links';
   import { USER_MESSAGE_SURFACE_CLASS, USER_MESSAGE_TEXT_CLASS } from './user-message-surface';
   import {
     isQuestionOnlyContent,
@@ -84,6 +98,16 @@
   } from '$lib/utils/message-authorship';
   import { getQueueInfo } from '$lib/utils/queue-info';
   import { getPresentedUserMessageText } from '$lib/utils/user-message-presentation';
+  import {
+    consumeEditedCaptureEnvelope,
+    dockCaptureDisplayCandidates,
+    editedCaptureCards,
+    dockEvidenceMarks,
+    dockEvidenceRecordingNumbers,
+    isDockEvidenceMessage,
+    splitScreenTokens,
+  } from '$lib/utils/dock-evidence-display';
+  import EditedCaptureCard from './EditedCaptureCard.svelte';
   import AutomatedWakeCardHeader from './AutomatedWakeCardHeader.svelte';
   import { getAutomatedWakePresentation } from './automated-wake-presentation';
   import { isAutomaticMessage } from './event-wake-summary';
@@ -95,6 +119,8 @@
     SUBSCRIPTION_WAKE_BODY_PADDING_CLASS,
   } from './subscription-disclosure';
   import QuestionsDismissedNotice from './QuestionsDismissedNotice.svelte';
+  import SecretRequestNotice from './secrets/SecretRequestNotice.svelte';
+  import { getSecretRequestNotice } from './secrets/secret-request-notice';
   import { getQuestionsDismissedNotice } from './questions-dismissed-notice';
   import AutoUnarchivedNotice from './AutoUnarchivedNotice.svelte';
   import { getAutoUnarchivedNotice } from './auto-unarchived-notice';
@@ -147,6 +173,13 @@
     const workspaceId = getOwningWorkspaceId();
     if (!workspaceId) return;
     appStore.dispatch(openWorkspaceFile(workspaceId, path, getPanelOptions(event, line)));
+  }
+
+  function revealChatFolder(path: string) {
+    if (readOnly || !canOpenAgentPath(appStore.state, agentId)) return;
+    const workspaceId = getOwningWorkspaceId();
+    if (!workspaceId) return;
+    appStore.dispatch(locateItemInSidebarRequested(workspaceId, folderSidebarTarget(path)));
   }
 
   function openChatNote(noteId: string, event?: MouseEvent) {
@@ -211,7 +244,8 @@
         line?: number;
         noteId?: string;
         url?: string;
-      };
+      }
+    | { type: 'screen-ref'; kind: 'mark' | 'clip-start' | 'clip-end'; n: number };
 
   interface Props {
     /**
@@ -357,6 +391,7 @@
   let isEditing = $state(false);
   let editValue = $state('');
   let editContextItems = $state<ContextItem[]>([]);
+  let originalEditContextItems = $state.raw<ContextItem[]>([]);
   let editSelectedModel = $state<string | null | undefined>(undefined);
   // Go/no-go confirmation gate before the destructive edit-and-regenerate.
   let showEditConfirm = $state(false);
@@ -373,6 +408,7 @@
   let effortChangeNotice = $derived(getEffortChangeNotice(message));
 
   let questionsDismissedNotice = $derived(getQuestionsDismissedNotice(message));
+  let secretRequestNotice = $derived(getSecretRequestNotice(message));
 
   // Daemon-persisted auto-unarchive transcript row (metadata type "auto_unarchived")
   let autoUnarchivedNotice = $derived(getAutoUnarchivedNotice(message));
@@ -380,7 +416,8 @@
   // Daemon-persisted provider re-home transcript row (metadata type "provider_rehomed")
   let providerRehomedNotice = $derived(getProviderRehomedNotice(message));
 
-  // Daemon-persisted quota failover transcript row (metadata type "provider_failover")
+  // Daemon-persisted automatic provider switch rows (provider_failover,
+  // provider_returned, provider_auto_selected)
   let providerFailoverNotice = $derived(getProviderSwitchNotice(message));
 
   // Daemon-persisted attention-request row (meta.kind "discussion-request"/"blocker-report")
@@ -434,6 +471,8 @@
         return m.chat_chatMessage_finishReasonRefusal_label();
       case 'max-tokens':
         return m.chat_chatMessage_finishReasonMaxTokens_label();
+      case 'cancelled-empty':
+        return m.chat_chatMessage_finishReasonCancelledEmpty_label();
       default: {
         // Compile-time exhaustiveness: a new descriptor kind is a type error
         // here; at runtime an unknown kind renders no notice.
@@ -524,9 +563,19 @@
 
   // Parse context pills from message text
   // Context format: [Currently viewing file: path] or [Currently viewing note: title] etc.
-  function parseContextFromMessage(text: string): { pills: ContextPill[]; cleanText: string } {
+  function parseContextFromMessage(text: string): {
+    pills: ContextPill[];
+    cleanText: string;
+    evidence: boolean;
+    editedCaptures: boolean;
+    captureMetadata: Record<string, unknown> | null;
+  } {
     const pills: ContextPill[] = [];
     let cleanText = text;
+    let evidence = false;
+    let editedCaptures = false;
+    let captureMetadata: Record<string, unknown> | null = null;
+    const candidates = dockCaptureDisplayCandidates(message?.metadata);
 
     // Match context patterns at the start of the message
     // Each pattern can optionally be followed by a code block containing the content
@@ -581,6 +630,49 @@
     let foundMatch = true;
     while (foundMatch) {
       foundMatch = false;
+      const matching = !editedCaptures
+        ? candidates.filter((candidate) => consumeEditedCaptureEnvelope(cleanText, candidate))
+        : [];
+      const edited = matching.length === 1 && consumeEditedCaptureEnvelope(cleanText, matching[0]);
+      if (edited) {
+        editedCaptures = true;
+        captureMetadata = matching[0];
+        cleanText = edited.remaining;
+        foundMatch = true;
+        continue;
+      }
+      // A batch contribution owns both adjacent producer blocks only after its
+      // exact Edited envelope matches. Never trust a batch's unrelated Screen block.
+      if (!editedCaptures && !isDockEvidenceMessage(message?.metadata)) {
+        const screen = consumeDockEvidencePrefix(cleanText, { trusted: true });
+        const matches = screen
+          ? candidates.flatMap((candidate) => {
+              const envelope = consumeEditedCaptureEnvelope(screen.remaining, candidate);
+              return envelope ? [{ candidate, envelope }] : [];
+            })
+          : [];
+        if (matches.length === 1) {
+          captureMetadata = matches[0].candidate;
+          editedCaptures = true;
+          evidence = true;
+          cleanText = matches[0].envelope.remaining;
+          foundMatch = true;
+          continue;
+        }
+      }
+      // Keep display and edit recognition identical. The message's own metadata
+      // trusts the exact header + fence; without it only a valid body is accepted.
+      // The agent-readable block stays in the text sent to the agent; it is hidden
+      // here (no pill: the attachments and inline chips already show it).
+      const prefix = consumeDockEvidencePrefix(cleanText, {
+        trusted: isDockEvidenceMessage(message?.metadata),
+      });
+      if (prefix) {
+        evidence = true;
+        cleanText = prefix.remaining;
+        foundMatch = true;
+        continue;
+      }
       for (const pattern of contextPatterns) {
         const match = cleanText.match(pattern.regex);
         if (match) {
@@ -634,22 +726,24 @@
       }
     }
 
-    return { pills, cleanText: cleanText.trim() };
+    return { pills, cleanText: cleanText.trim(), evidence, editedCaptures, captureMetadata };
   }
 
   // Parse text into segments with inline mentions rendered as chips
-  // Matches @note/..., @file paths, @context[...], etc.
+  // Matches @note[...], @note/..., @file paths, @context[...], etc.
   // refsByIdentifier: Map of identifier -> context reference (for URL lookup)
   function parseInlineMentions(
     text: string,
     refsByIdentifier?: Map<string, any>,
+    picked: readonly string[] | null = null,
   ): MessageSegment[] {
     const segments: MessageSegment[] = [];
 
     let lastIndex = 0;
 
-    // Matching (shared with StickyMessageHeader) lives in mention-match-utils
-    for (const match of findInlineMentions(text)) {
+    // Matching lives in mention-match-utils; `picked` limits file and folder
+    // chips to the ones the sender picked from the @ menu.
+    for (const match of findInlineMentions(text, picked)) {
       // Add text before the match
       if (match.index > lastIndex) {
         const textBefore = text.slice(lastIndex, match.index);
@@ -659,71 +753,33 @@
       }
 
       const fullMatch = match.fullMatch; // e.g., "@context[linear|AU-123|Title]" or "@note/spec"
-      const captured = match.captured; // e.g., "context[linear|AU-123|Title]" or "note/spec"
+      const decoded = decodeInlineMention(match);
 
-      if (captured.startsWith('member[')) {
-        const member = parseMemberMention(fullMatch);
-        if (member) {
-          segments.push({
-            type: 'mention',
-            mentionType: 'member',
-            label: memberMentionLabel(member.label),
-            description: memberMentionSubtitle(member),
-            id: member.id,
-            icon: faUser,
-          });
-        } else {
-          segments.push({ type: 'text', content: fullMatch });
-        }
-      } else if (captured.startsWith('context[')) {
-        // Context mention: @context[provider|identifier|title] or @context[base64JSON]
-        const inner = captured.slice(8, -1); // Remove "context[" and "]"
-
-        let provider = 'browser';
-        let identifier = '';
-        let title = '';
-        let url: string | undefined;
-
-        // Check if this is base64-encoded JSON (starts with eyJ which is {"  in base64)
-        if (inner.startsWith('eyJ')) {
-          try {
-            const decoded = atob(inner);
-            const json = JSON.parse(decoded);
-            provider = json.provider || 'browser';
-            identifier = json.identifier || '';
-            title = json.title || identifier || m.chat_shared_context_fallback();
-            url = json.url;
-          } catch {
-            // Fall back to treating as pipe-separated format
-            const parts = inner.split('|');
-            provider = parts[0] || 'browser';
-            identifier = parts[1] || '';
-            title = parts[2] || identifier;
-          }
-        } else {
-          // Standard pipe-separated format: provider|identifier|title
-          const parts = inner.split('|');
-          provider = parts[0] || 'browser';
-          identifier = parts[1] || '';
-          title = parts[2] || identifier;
-        }
-
+      if (decoded.kind === 'text') {
+        segments.push({ type: 'text', content: fullMatch });
+      } else if (decoded.kind === 'member') {
+        const { member } = decoded;
+        segments.push({
+          type: 'mention',
+          mentionType: 'member',
+          label: memberMentionLabel(member.label),
+          description: memberMentionSubtitle(member),
+          id: member.id,
+          icon: faUser,
+        });
+      } else if (decoded.kind === 'context') {
+        const { provider, identifier, title } = decoded;
         // Look up URL and metadata from refs if not already set
         const ref = identifier ? refsByIdentifier?.get(identifier) : undefined;
-        if (!url) {
-          url = ref?.url;
-        }
+        let url = decoded.url || ref?.url;
 
         // Fix GitHub URLs - the stored URL may be the author's profile instead of the PR/issue URL
         if (provider === 'github') {
           url = fixGitHubUrl(provider, identifier, url, ref?.metadata);
         }
 
-        // Determine icon based on provider (fallback, ProviderIcon is used in template)
-        let icon = faFile;
-        if (provider === 'linear') icon = faClipboard;
-        else if (provider === 'github') icon = faFile;
-        else if (provider === 'sentry') icon = faFile;
+        // ProviderIcon is used in the template for context providers; this is the fallback.
+        const icon = provider === 'linear' ? faClipboard : faFile;
 
         segments.push({
           type: 'mention',
@@ -734,36 +790,53 @@
           icon,
           url,
         });
-      } else if (captured.startsWith('note/')) {
-        // Note mention: @note/{noteId}
-        const noteId = captured.slice(5); // Remove "note/" prefix
-        const wsId = getOwningWorkspaceId() ?? '';
-        const allNotes = selectAllNotes.select(appStore.state, wsId);
-        const matchingNote = allNotes.find((n) => n.id === noteId) ?? null;
-        const label = matchingNote?.title || noteId;
+      } else if (decoded.kind === 'note') {
+        // The id drives lookup/navigation; the saved title is the fallback label.
+        const { note } = decoded;
+        const owningWsId = getOwningWorkspaceId() ?? '';
+        const crossWorkspace = !!note.workspaceId && note.workspaceId !== owningWsId;
+        const lookupWsId = crossWorkspace ? note.workspaceId! : owningWsId;
+        const matchingNote =
+          selectAllNotes.select(appStore.state, lookupWsId).find((n) => n.id === note.id) ?? null;
+        const isSpec = note.id === 'spec' && !crossWorkspace;
 
         segments.push({
           type: 'mention',
-          mentionType: noteId === 'spec' ? 'spec' : 'note',
-          label,
-          id: noteId,
-          icon: noteId === 'spec' ? faClipboard : faNoteSticky,
-          noteId,
+          mentionType: isSpec ? 'spec' : 'note',
+          label: matchingNote?.title || note.title,
+          id: note.id,
+          icon: isSpec ? faClipboard : faNoteSticky,
+          noteId: note.id,
+          url: crossWorkspace && !readOnly ? noteUrl(note.id, note.workspaceId) : undefined,
+        });
+      } else if (decoded.kind === 'runtime') {
+        // Terminal/script chips name a live resource; there is no click target.
+        const { mention } = decoded;
+        segments.push({
+          type: 'mention',
+          mentionType: mention.kind,
+          label: mention.name,
+          id: mention.id,
+          icon: mention.kind === 'terminal' ? faTerminal : faPlay,
+        });
+      } else if (decoded.kind === 'folder') {
+        segments.push({
+          type: 'mention',
+          mentionType: 'folder',
+          label: decoded.label,
+          id: decoded.path,
+          icon: faFolder,
+          path: decoded.path,
         });
       } else {
-        // File/folder mention: @path/to/file.ext
-        const { path, line } = parseFilePathLineSuffix(captured);
-        const fileName = path.split('/').pop() || path;
-        const suffix = captured.slice(path.length);
-
         segments.push({
           type: 'mention',
           mentionType: 'file',
-          label: `${fileName}${suffix}`,
-          id: path,
+          label: decoded.label,
+          id: decoded.path,
           icon: faFile,
-          path,
-          line,
+          path: decoded.path,
+          line: decoded.line,
         });
       }
 
@@ -982,6 +1055,7 @@
       }
       void resolveAttachmentImageUrl(wsId, attachmentId).then((url) => {
         if (url) referenceImageUrls = { ...referenceImageUrls, [attachmentId]: url };
+        else failedReferenceImages = { ...failedReferenceImages, [attachmentId]: true };
       });
     }
   });
@@ -1205,7 +1279,7 @@
     const rawText =
       automatedWakePresentation?.bodyText ??
       (role === 'user' && message
-        ? getPresentedUserMessageText(message, workspace?.ownerPrincipalId)
+        ? getPresentedUserMessageText(fullTextMessage ?? message, workspace?.ownerPrincipalId)
         : extractTextFromMessage());
     if (role === 'user') {
       const parsed = parseContextFromMessage(rawText);
@@ -1224,7 +1298,18 @@
 
       // Parse inline mentions first to collect which identifiers are in the text
       // (we'll skip adding metadata pills for these since they're already shown inline)
-      const segments = parseInlineMentions(parsed.cleanText, refsByIdentifier);
+      const mentionSegments = parseInlineMentions(
+        parsed.cleanText,
+        refsByIdentifier,
+        readPickedMentionTokens(message?.metadata),
+      );
+      // Evidence messages show their reference tokens as the composer's chips.
+      const segments: MessageSegment[] =
+        parsed.evidence || parsed.editedCaptures || isDockEvidenceMessage(message?.metadata)
+          ? mentionSegments.flatMap((segment): MessageSegment[] =>
+              segment.type === 'text' ? splitScreenTokens(segment.content) : [segment],
+            )
+          : mentionSegments;
 
       // Collect identifiers that appear as inline mentions in the text
       const inlineIdentifiers = new Set<string>();
@@ -1251,12 +1336,120 @@
     return {
       pills: [],
       cleanText: rawText,
-      segments: [{ type: 'text' as const, content: rawText }],
+      evidence: false,
+      editedCaptures: false,
+      captureMetadata: null,
+      segments: [{ type: 'text' as const, content: rawText }] as MessageSegment[],
     };
   });
 
+  // Evidence chips and attachment labels come from the message's own metadata.
+  const evidenceMetadata = $derived(
+    parsedMessage.captureMetadata ??
+      (isDockEvidenceMessage(message?.metadata)
+        ? (message?.metadata as unknown as Record<string, unknown>)
+        : null),
+  );
+  const captureCards = $derived(
+    parsedMessage.editedCaptures
+      ? editedCaptureCards(parsedMessage.captureMetadata, message?.contentBlocks ?? [])
+      : [],
+  );
+  const captureResourceIds = $derived(
+    new Set(
+      captureCards.flatMap((capture) => [
+        ...(capture.primaryId ? [capture.primaryId] : []),
+        ...(capture.frames ?? []).map((frame) => frame.attachment_id),
+      ]),
+    ),
+  );
+  const captureImageSources = $derived(
+    Object.fromEntries(
+      imageBlocks
+        .filter((block) => block.attachmentId && captureResourceIds.has(block.attachmentId))
+        .map((block) => [block.attachmentId!, imageBlockSrc(block)]),
+    ),
+  );
+  const ordinaryImageBlocks = $derived(
+    imageBlocks.filter(
+      (block) => !block.attachmentId || !captureResourceIds.has(block.attachmentId),
+    ),
+  );
+  const ordinaryFileBlocks = $derived(
+    fileBlocks.filter(
+      (block) => !block.attachmentId || !captureResourceIds.has(block.attachmentId),
+    ),
+  );
+  function openCaptureImage(id: string, opener: HTMLButtonElement) {
+    const index = imageBlocks.findIndex((block) => block.attachmentId === id);
+    if (index >= 0) openImageLightbox(imageBlocks[index], opener, index);
+  }
+  const evidenceMarks = $derived(dockEvidenceMarks(evidenceMetadata));
+  const toolLabels: Record<string, string> = {
+    pick: m.dock_composer_pick_label(),
+    box: m.dock_composer_box_label(),
+    pen: m.dock_composer_pen_label(),
+    arrow: m.annotation_arrow_label(),
+  };
+  function screenRefLabel(segment: { kind: 'mark' | 'clip-start' | 'clip-end'; n: number }) {
+    const n = formatInteger(segment.n);
+    if (segment.kind === 'clip-start') return m.dock_composer_recordingStart_chip({ n });
+    if (segment.kind === 'clip-end') return m.dock_composer_recordingEnd_chip({ n });
+    const mark = evidenceMarks.get(segment.n);
+    return m.chat_screenReference_ariaLabel({
+      number: n,
+      label: mark?.name || (mark?.tool ? (toolLabels[mark.tool] ?? '') : ''),
+    });
+  }
+  /** A sent recording reads 'Recording n', not its file name. */
+  function fileChipName(block: ContentBlock): string {
+    const n =
+      (parsedMessage.evidence || evidenceMetadata) && block.attachmentId
+        ? dockEvidenceRecordingNumbers(evidenceMetadata, fileBlocks).get(block.attachmentId)
+        : undefined;
+    return n ? m.dock_composer_recordingStart_chip({ n: formatInteger(n) }) : `${block.fileName}`;
+  }
+
+  // Single-message bound (§5.5): a message that alone was over the page
+  // budget arrives with text previews (`textTruncated`) and omitted-block
+  // stubs (`bodyOmitted`). Loaded blocks are merged back in; unloaded stubs
+  // are hidden until "Show full message" loads them.
+  const hydrationMessageKey = $derived(message?.id ?? messageId);
+  const mergedContent = $derived(
+    mergeHydratedContent(message?.contentBlocks || [], hydrationMessageKey, $hydratedBlocks$),
+  );
+  // Offered only once the message is complete: while it streams, the live
+  // preview keeps growing and a loaded copy would go stale.
+  const cutBlockIds = $derived(
+    isStreaming || message?.isStreaming === true
+      ? []
+      : cutMessageBlockIds(message?.contentBlocks || [], hydrationMessageKey, $hydratedBlocks$),
+  );
+  const fullMessageLoading = $derived(
+    isHydrationPending($hydratedBlocks$, hydrationMessageKey, cutBlockIds),
+  );
+  const fullMessageFailed = $derived(
+    !!hydrationMessageKey &&
+      cutBlockIds.some(
+        (blockId) =>
+          $hydratedBlocks$?.[hydratedBlockKey(hydrationMessageKey, blockId)]?.status === 'error',
+      ),
+  );
+  // The user-message text view reads the merged blocks once any are loaded.
+  const fullTextMessage = $derived(
+    message && mergedContent !== message.contentBlocks
+      ? { ...message, contentBlocks: mergedContent }
+      : undefined,
+  );
+  function showFullMessage() {
+    if (!agentId || !hydrationMessageKey) return;
+    for (const blockId of cutBlockIds) {
+      appStore.dispatch(messageBlockHydrationRequested(agentId, hydrationMessageKey, blockId));
+    }
+  }
+
   // Get combined content for StreamingMessageContent - use $derived for reactivity
-  const combinedContent = $derived(message?.contentBlocks || []);
+  const combinedContent = $derived(withoutOmittedStubs(mergedContent));
 
   // Agent Q&A wizard-only rendering: question-only turns render no bubble.
   const questionOnlyTurn = $derived(role === 'assistant' && isQuestionOnlyContent(combinedContent));
@@ -1373,8 +1566,25 @@
     const rawText = message
       ? getPresentedUserMessageText(message, workspace?.ownerPrincipalId)
       : getMessageText();
-    const parsed = parseStoredMessage(rawText);
+    const evidenceMessage = isDockEvidenceMessage(message?.metadata);
+    const parsed = parseStoredMessage(rawText, {
+      trustedEvidence: evidenceMessage,
+      metadata: message?.metadata,
+      blocks: message?.contentBlocks ?? [],
+    });
     editValue = parsed.userMessage;
+    // Evidence screenshots are 'Image n' in image order, recordings 'Recording n'.
+    let imageNumber = 0;
+    const imageLabel = () =>
+      m.chat_screenEvidence_image_label({ n: formatInteger((imageNumber += 1)) });
+    const recordingNumbers =
+      evidenceMessage ||
+      parsed.contextItems.some((item) => item.metadata?.kind === 'dock_screen_evidence')
+        ? dockEvidenceRecordingNumbers(
+            evidenceMetadata,
+            (message?.contentBlocks ?? []).filter(isFileBlock),
+          )
+        : new Map<string, number>();
 
     // Start with parsed context items (from text patterns)
     const contextItemsForEdit: ContextItem[] = [...parsed.contextItems];
@@ -1389,7 +1599,7 @@
           contextItemsForEdit.push({
             id: `image-attachment-${block.attachmentId}`,
             type: 'file',
-            label: `Image ${index + 1}`,
+            label: imageLabel(),
             description: block.mimeType || 'image',
             attachmentId: block.attachmentId,
             // `imageMimeType` doubles as the image marker downstream; a
@@ -1402,7 +1612,7 @@
           contextItemsForEdit.push({
             id: `image-${message.id}-${index}`,
             type: 'file',
-            label: `Image ${index + 1}`,
+            label: imageLabel(),
             description: block.mimeType,
             imageData: block.data,
             imageMimeType: block.mimeType,
@@ -1413,7 +1623,12 @@
           contextItemsForEdit.push({
             id: `attachment-${block.attachmentId}`,
             type: 'file',
-            label: block.fileName,
+            label: recordingNumbers.has(block.attachmentId)
+              ? m.dock_composer_recordingStart_chip({
+                  n: formatInteger(recordingNumbers.get(block.attachmentId)!),
+                })
+              : block.fileName,
+            metadata: { fileName: block.fileName },
             description: block.mimeType || m.chat_shared_file_fallback(),
             attachmentId: block.attachmentId,
             attachmentMimeType: block.mimeType,
@@ -1424,6 +1639,7 @@
     }
 
     editContextItems = contextItemsForEdit;
+    originalEditContextItems = structuredClone(contextItemsForEdit);
     editSelectedModel = editModel;
     isEditing = true;
     onEditStateChange?.(true);
@@ -1434,6 +1650,7 @@
     onEditStateChange?.(false);
     editValue = '';
     editContextItems = [];
+    originalEditContextItems = [];
     editSelectedModel = undefined;
   }
 
@@ -1451,6 +1668,17 @@
   // handleCancelEdit exits edit mode.
   function handleConfirmEditSubmit() {
     showEditConfirm = false;
+    const content = restoreDockEvidenceForEdit(
+      originalEditContextItems,
+      editContextItems,
+      editValue,
+    );
+    if (content === null) {
+      // Keep both text and remaining media available for correction. The user
+      // can remove the evidence context explicitly; never invent new joins.
+      notify.error(m.agent_editRegenerate_failed_error());
+      return;
+    }
     // An attachmentId item marked as an image (imageMimeType) re-sends as an
     // image-reference block (monorepo#3338); inline imageData items re-send
     // inline (the edit saga places them and swaps to references).
@@ -1478,7 +1706,8 @@
       .map((item) => ({
         type: 'file' as const,
         attachmentId: item.attachmentId!,
-        fileName: item.label,
+        // A recording shows 'Recording n' but is re-sent under its stored file name.
+        fileName: typeof item.metadata?.fileName === 'string' ? item.metadata.fileName : item.label,
         ...(item.attachmentMimeType ? { mimeType: item.attachmentMimeType } : {}),
         ...(item.attachmentSize !== undefined ? { size: item.attachmentSize } : {}),
       }));
@@ -1489,7 +1718,7 @@
             ...(fileBlocks.length > 0 ? { fileBlocks } : {}),
           }
         : undefined;
-    onEditSubmit?.(editValue, editSelectedModel ?? undefined, blocks);
+    onEditSubmit?.(content, editSelectedModel ?? undefined, blocks);
     handleCancelEdit();
   }
 
@@ -1545,6 +1774,29 @@
   });
 </script>
 
+{#snippet fullMessageAction()}
+  <!-- Single-message bound (§5.5): load the cut text and omitted blocks. -->
+  <div class="mt-2 flex flex-wrap items-center gap-2" data-testid="chat-message-full-message">
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      data-testid="chat-message-show-full-message"
+      disabled={fullMessageLoading || !agentId}
+      onclick={showFullMessage}
+    >
+      {fullMessageLoading
+        ? m.chat_chatMessage_loadingFullMessage_label()
+        : m.chat_chatMessage_showFullMessage_button()}
+    </Button>
+    {#if fullMessageFailed && !fullMessageLoading}
+      <span class="type-caption text-danger" role="status">
+        {m.chat_chatMessage_fullMessageFailed_label()}
+      </span>
+    {/if}
+  </div>
+{/snippet}
+
 {#if !message}
   <!-- Guard against null message prop -->
   <div class="type-caption p-2 text-subtle">{m.chat_chatMessage_loading_label()}</div>
@@ -1562,6 +1814,8 @@
   />
 {:else if questionsDismissedNotice}
   <QuestionsDismissedNotice title={extractAllContent(message) || undefined} />
+{:else if secretRequestNotice}
+  <SecretRequestNotice notice={secretRequestNotice} />
 {:else if autoUnarchivedNotice}
   <!-- Daemon-persisted auto-unarchive notice row - centered inline divider -->
   <AutoUnarchivedNotice title={extractAllContent(message) || undefined} />
@@ -1627,7 +1881,9 @@
               ? `relative ${suppressAutomatedWakeTopSpacing ? 'mt-0' : SUBSCRIPTION_IN_THREAD_CARD_SPACING_CLASS} ${SUBSCRIPTION_CARD_CONTAINMENT_CLASS} ${SUBSCRIPTION_CARD_SURFACE_CLASS}`
               : isAutomaticMessage(message)
                 ? 'relative min-w-0 px-2 py-1 text-muted-foreground'
-                : USER_MESSAGE_SURFACE_CLASS} {onEditSubmit &&
+                : parsedMessage.editedCaptures
+                  ? 'relative overflow-hidden rounded-(--radius-large) border border-border bg-surface-2 shadow-none p-2 text-card-foreground'
+                  : USER_MESSAGE_SURFACE_CLASS} {onEditSubmit &&
           !agentAttribution &&
           !automatedWakePresentation
             ? 'cursor-pointer'
@@ -1743,13 +1999,146 @@
                   : undefined}
               transition:safeSubscriptionSlide
             >
+              {#snippet messageImagePreviews()}
+                {#if captureCards.length && !isSticky}
+                  <div class="mb-3 flex min-w-0 flex-wrap gap-2">
+                    {#each captureCards as capture (capture.id)}
+                      <EditedCaptureCard
+                        compact
+                        {capture}
+                        workspaceId={getOwningWorkspaceId()}
+                        {readOnly}
+                        videoMimeType={fileBlocks.find(
+                          (block) => block.attachmentId === capture.primaryId,
+                        )?.mimeType === 'video/webm'
+                          ? 'video/webm'
+                          : 'video/mp4'}
+                        images={captureImageSources}
+                        imageFailures={failedReferenceImages}
+                        onImage={openCaptureImage}
+                        onImageError={(id, src) => {
+                          const block = imageBlocks.find((block) => block.attachmentId === id);
+                          if (block) handleReferenceImageError(block, src);
+                        }}
+                        onOpenFile={(id) => {
+                          const block = fileBlocks.find((block) => block.attachmentId === id);
+                          if (block) openAttachmentReference(block);
+                        }}
+                      />
+                    {/each}
+                  </div>
+                {/if}
+                <!-- Attached images -->
+                {#if ordinaryImageBlocks.length > 0 && !isSticky}
+                  <div
+                    class="flex flex-wrap gap-1.5 {parsedMessage.editedCaptures ? 'mb-3' : 'mt-2'}"
+                  >
+                    {#each ordinaryImageBlocks as imageBlock, i (i)}
+                      {@const src = imageBlockSrc(imageBlock)}
+                      <Button
+                        type="button"
+                        variant="plain"
+                        wrapContent={false}
+                        class="relative group/image p-0 border-0 bg-transparent cursor-pointer overflow-hidden {parsedMessage.editedCaptures
+                          ? 'w-24 h-16 rounded-lg'
+                          : 'w-10 h-10 rounded'} shrink-0 {isAttachmentHydrationLoading(
+                          imageBlock.id,
+                        )
+                          ? 'animate-pulse'
+                          : ''}"
+                        aria-busy={isAttachmentHydrationLoading(imageBlock.id)}
+                        onclick={(e) => {
+                          openImageLightbox(
+                            imageBlock,
+                            e.currentTarget as HTMLButtonElement,
+                            imageBlocks.indexOf(imageBlock),
+                          );
+                        }}
+                        onkeydown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            e.currentTarget.click();
+                          }
+                        }}
+                        aria-label={m.chat_chatMessage_viewAttachedImage_ariaLabel({
+                          number: formatInteger(i + 1),
+                          total: formatInteger(imageBlocks.length),
+                        })}
+                      >
+                        {#if src}
+                          <img
+                            {src}
+                            alt={m.chat_chatMessage_attachedImage_alt({
+                              number: formatInteger(i + 1),
+                            })}
+                            class="w-full h-full rounded border border-border object-cover hover:opacity-90 transition-opacity"
+                            onerror={() => handleReferenceImageError(imageBlock, src)}
+                          />
+                        {:else}
+                          <!-- Reference still resolving, failed to load, or its
+                         file is gone: neutral placeholder tile instead of a
+                         broken img. -->
+                          <div
+                            class="w-full h-full rounded border border-border bg-muted/50"
+                            data-testid="chat-message-image-placeholder"
+                          ></div>
+                        {/if}
+                      </Button>
+                    {/each}
+                  </div>
+                {/if}
+                <!-- Attached files: attachment-reference chips open the file in a
+               tab (resolved by attachmentId). -->
+                {#if ordinaryFileBlocks.length > 0 && !isSticky}
+                  <div
+                    class="flex flex-wrap gap-1.5 {parsedMessage.editedCaptures ? 'mb-3' : 'mt-2'}"
+                  >
+                    {#each ordinaryFileBlocks as fileBlock, i (i)}
+                      {@const secondary = fileChipSecondaryText(fileBlock)}
+                      <Button
+                        type="button"
+                        variant="plain"
+                        data-testid="chat-message-file-chip"
+                        class="type-caption flex cursor-pointer items-center gap-1.5 rounded border border-border bg-muted/50 px-2 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                        href={!fileBlock.attachmentId && fileBlock.data && !fileBlock.dataTruncated
+                          ? `data:application/octet-stream;base64,${fileBlock.data}`
+                          : undefined}
+                        download={!fileBlock.attachmentId ? fileBlock.fileName : undefined}
+                        disabled={isAttachmentHydrationLoading(fileBlock.id) ||
+                          (pendingFileHydration !== null && canHydrateFile(fileBlock)) ||
+                          (!fileBlock.attachmentId &&
+                            !fileBlock.data &&
+                            !canHydrateFile(fileBlock))}
+                        onclick={() => {
+                          if (fileBlock.attachmentId) openAttachmentReference(fileBlock);
+                          else if (fileBlock.dataTruncated) hydrateFileAttachment(fileBlock);
+                        }}
+                        title={m.chat_chatMessage_openAttachment_title({
+                          name: fileChipName(fileBlock),
+                        })}
+                      >
+                        <Fa icon={faFile} class="w-3 h-3" />
+                        <span class="truncate" style="max-width: 150px;"
+                          >{fileChipName(fileBlock)}</span
+                        >
+                        {#if secondary}
+                          <span class="shrink-0">{secondary}</span>
+                        {/if}
+                      </Button>
+                    {/each}
+                  </div>
+                {/if}
+              {/snippet}
+              {#if parsedMessage.editedCaptures}{@render messageImagePreviews()}{/if}
               <div
                 class="type-body select-text text-pretty {agentAttribution ||
                 automatedWakePresentation
                   ? 'font-medium text-foreground'
                   : isAutomaticMessage(message)
                     ? 'font-normal text-muted-foreground'
-                    : USER_MESSAGE_TEXT_CLASS} {agentAttribution
+                    : parsedMessage.editedCaptures
+                      ? 'px-2 type-body font-normal text-card-foreground selection:bg-primary selection:text-primary-foreground'
+                      : USER_MESSAGE_TEXT_CLASS} {agentAttribution
                   ? ''
                   : isSticky
                     ? 'line-clamp-2'
@@ -1833,6 +2222,19 @@
                               }}>{part.url}</a
                             >{:else}{part.content}{/if}{/each}</span
                       >
+                    {:else if segment.type === 'screen-ref'}
+                      <!-- The composer's reference chip: a mark's number disc, or a
+                       recording start/end pill. -->
+                      <span
+                        class="screen-reference-chip"
+                        data-reference-kind={segment.kind === 'mark' ? undefined : segment.kind}
+                        data-reference-number={segment.n}
+                        role="img"
+                        aria-label={screenRefLabel(segment)}
+                        >{segment.kind === 'mark'
+                          ? formatInteger(segment.n)
+                          : screenRefLabel(segment)}</span
+                      >
                     {:else if segment.type === 'mention'}
                       {@const isContextProvider = [
                         'linear',
@@ -1861,6 +2263,8 @@
                                 event: e,
                               });
                             }
+                          } else if (segment.path && segment.mentionType === 'folder') {
+                            revealChatFolder(segment.path);
                           } else if (segment.path) {
                             openChatFile(segment.path, e, segment.line);
                           } else if (segment.noteId) {
@@ -1895,92 +2299,9 @@
                   {/each}
                 {/if}
               </div>
-              <!-- Attached images -->
-              {#if imageBlocks.length > 0 && !isSticky}
-                <div class="flex flex-wrap gap-1.5 mt-2">
-                  {#each imageBlocks as imageBlock, i (i)}
-                    {@const src = imageBlockSrc(imageBlock)}
-                    <Button
-                      type="button"
-                      variant="plain"
-                      wrapContent={false}
-                      class="relative group/image p-0 border-0 bg-transparent cursor-pointer overflow-hidden w-10 h-10 shrink-0 rounded {isAttachmentHydrationLoading(
-                        imageBlock.id,
-                      )
-                        ? 'animate-pulse'
-                        : ''}"
-                      aria-busy={isAttachmentHydrationLoading(imageBlock.id)}
-                      onclick={(e) => {
-                        openImageLightbox(imageBlock, e.currentTarget as HTMLButtonElement, i);
-                      }}
-                      onkeydown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          e.currentTarget.click();
-                        }
-                      }}
-                      aria-label={m.chat_chatMessage_viewAttachedImage_ariaLabel({
-                        number: formatInteger(i + 1),
-                        total: formatInteger(imageBlocks.length),
-                      })}
-                    >
-                      {#if src}
-                        <img
-                          {src}
-                          alt={m.chat_chatMessage_attachedImage_alt({
-                            number: formatInteger(i + 1),
-                          })}
-                          class="w-full h-full rounded border border-border object-cover hover:opacity-90 transition-opacity"
-                          onerror={() => handleReferenceImageError(imageBlock, src)}
-                        />
-                      {:else}
-                        <!-- Reference still resolving, failed to load, or its
-                         file is gone: neutral placeholder tile instead of a
-                         broken img. -->
-                        <div
-                          class="w-full h-full rounded border border-border bg-muted/50"
-                          data-testid="chat-message-image-placeholder"
-                        ></div>
-                      {/if}
-                    </Button>
-                  {/each}
-                </div>
-              {/if}
-
-              <!-- Attached files: attachment-reference chips open the file in a
-               tab (resolved by attachmentId). -->
-              {#if fileBlocks.length > 0 && !isSticky}
-                <div class="flex flex-wrap gap-1.5 mt-2">
-                  {#each fileBlocks as fileBlock, i (i)}
-                    {@const secondary = fileChipSecondaryText(fileBlock)}
-                    <Button
-                      type="button"
-                      variant="plain"
-                      data-testid="chat-message-file-chip"
-                      class="type-caption flex cursor-pointer items-center gap-1.5 rounded border border-border bg-muted/50 px-2 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      href={!fileBlock.attachmentId && fileBlock.data && !fileBlock.dataTruncated
-                        ? `data:application/octet-stream;base64,${fileBlock.data}`
-                        : undefined}
-                      download={!fileBlock.attachmentId ? fileBlock.fileName : undefined}
-                      disabled={isAttachmentHydrationLoading(fileBlock.id) ||
-                        (pendingFileHydration !== null && canHydrateFile(fileBlock)) ||
-                        (!fileBlock.attachmentId && !fileBlock.data && !canHydrateFile(fileBlock))}
-                      onclick={() => {
-                        if (fileBlock.attachmentId) openAttachmentReference(fileBlock);
-                        else if (fileBlock.dataTruncated) hydrateFileAttachment(fileBlock);
-                      }}
-                      title={m.chat_chatMessage_openAttachment_title({
-                        name: `${fileBlock.fileName}`,
-                      })}
-                    >
-                      <Fa icon={faFile} class="w-3 h-3" />
-                      <span class="truncate" style="max-width: 150px;">{fileBlock.fileName}</span>
-                      {#if secondary}
-                        <span class="shrink-0">{secondary}</span>
-                      {/if}
-                    </Button>
-                  {/each}
-                </div>
+              {#if !parsedMessage.editedCaptures}{@render messageImagePreviews()}{/if}
+              {#if cutBlockIds.length > 0}
+                {@render fullMessageAction()}
               {/if}
 
               <!-- Send failure indicator for optimistic user messages -->
@@ -1999,8 +2320,10 @@
       {/if}
     {:else if role === 'assistant'}
       <!-- Assistant Message -->
-      <!-- Reserve toolbar height only for rendered prose, never empty or tool-only rows. -->
-      <div class="type-body has-[[data-assistant-prose]]:min-h-8 text-pretty text-foreground">
+      <!-- Reserve action space for prose and inline visual controls, never empty or tool-only rows. -->
+      <div
+        class="type-body has-[[data-assistant-prose]]:min-h-8 has-[[data-inline-html]]:pb-8 text-pretty text-foreground"
+      >
         <StreamingMessageContent
           content={combinedContent}
           {isStreaming}
@@ -2012,6 +2335,9 @@
           activityStartedAt={activityStartedAt ?? message.metadata?.firstChunkTime}
           activityDurationMs={activityDurationMs ?? message.metadata?.duration_ms}
         />
+        {#if cutBlockIds.length > 0}
+          {@render fullMessageAction()}
+        {/if}
 
         {#snippet stoppedIndicatorLeading()}
           <Fa icon={faSquare} class="{CHAT_OPERATIONAL_ICON_CLASS} text-subtle opacity-50" />
@@ -2039,7 +2365,7 @@
           />
         {/if}
 
-        <!-- Abnormal-finish notice (refusal / token limit, PROTOCOL §7.3) -->
+        <!-- Abnormal-finish notice (refusal / token limit / empty cancel, PROTOCOL §7.3) -->
         {#if finishReasonNoticeLabel}
           <ChatOperationalRow
             leading={finishReasonLeading}
@@ -2102,3 +2428,27 @@
   onConfirm={handleConfirmEditSubmit}
   onCancel={() => (showEditConfirm = false)}
 />
+
+<style>
+  /* A sent message's screen references: the composer's chip look. */
+  .screen-reference-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    vertical-align: baseline;
+    min-width: 18px;
+    height: 18px;
+    margin-inline: 1px;
+    padding-inline: 2px;
+    border-radius: var(--radius-full);
+    background: var(--color-primary);
+    color: var(--color-primary-foreground);
+    font-size: var(--text-caption-size);
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .screen-reference-chip[data-reference-kind] {
+    padding-inline: 6px;
+  }
+</style>

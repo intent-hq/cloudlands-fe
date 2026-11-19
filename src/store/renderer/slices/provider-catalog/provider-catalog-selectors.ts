@@ -20,8 +20,12 @@ import { isProviderAuthenticationErrorForEntry } from '$shared/provider-catalog'
 import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
 import { store } from '../../store';
 import type { ProviderCatalogEntry } from './provider-catalog-types';
-import type { ProviderProfileSummary } from '$shared/provider-catalog';
-import { isProviderProfileRef, providerRefBaseId } from '$shared/provider-profiles';
+import type { ProviderProfileSummary, RemoteIncompatibility } from '$shared/provider-catalog';
+import {
+  isProviderProfileRef,
+  providerRefBaseId,
+  type ProviderDefaultNames,
+} from '$shared/provider-profiles';
 import { formatProviderRefLabel } from '$shared/provider-ref-label';
 
 /** True once the first `providers.catalog` hydration landed. */
@@ -55,9 +59,64 @@ export const selectProviderCatalogProfiles = store.createSelector(
   },
 );
 
+const NO_DEFAULT_NAMES: ProviderDefaultNames = {};
+
+/**
+ * True once the catalog that `selectProviderCatalogProfiles` reads for the
+ * same `workspaceId` has loaded: the workspace snapshot when scoped, the
+ * shared catalog otherwise. Until then an unmatched profile reference is
+ * unknown, not removed, so labels must not call it "Removed profile".
+ */
+export const selectProviderCatalogProfilesLoaded = store.createSelector(
+  (state, workspaceId?: string): boolean =>
+    workspaceId
+      ? state.providerCatalog?.byWorkspaceId?.[workspaceId] !== undefined
+      : (state.providerCatalog?.loaded ?? false),
+);
+
+/**
+ * Renamed Default configurations (§5.54 catalog `defaultNames`) by base
+ * provider id. Empty on older daemons, before hydration and when no Default
+ * is renamed; labels then read `Default`.
+ */
+export const selectProviderCatalogDefaultNames = store.createSelector(
+  (state, workspaceId?: string): ProviderDefaultNames => {
+    const names = workspaceId
+      ? state.providerCatalog?.byWorkspaceId?.[workspaceId]?.catalog.defaultNames
+      : state.providerCatalog?.defaultNames;
+    return names && Object.keys(names).length > 0 ? names : NO_DEFAULT_NAMES;
+  },
+);
+
+/**
+ * Default configurations that can't run on another machine (§5.54 catalog
+ * `defaultRemoteIncompatibility`) by base provider id. Undefined when the
+ * catalog omits it: every Default is compatible, or the daemon predates it.
+ */
+export const selectProviderCatalogDefaultRemoteIncompatibility = store.createSelector(
+  (state, workspaceId?: string): Record<string, RemoteIncompatibility> | undefined =>
+    workspaceId
+      ? state.providerCatalog?.byWorkspaceId?.[workspaceId]?.catalog.defaultRemoteIncompatibility
+      : state.providerCatalog?.defaultRemoteIncompatibility,
+);
+
+/**
+ * What a remote launch of each base provider's Default does (§5.54 catalog
+ * `defaultRemoteLaunch`). Undefined on daemons that predate it.
+ */
+export const selectProviderCatalogDefaultRemoteLaunch = store.createSelector(
+  (state, workspaceId?: string): Record<string, string> | undefined =>
+    workspaceId
+      ? state.providerCatalog?.byWorkspaceId?.[workspaceId]?.catalog.defaultRemoteLaunch
+      : state.providerCatalog?.defaultRemoteLaunch,
+);
+
 /** All provider ids in registry order. */
 export const selectAllCatalogProviderIds = store.createSelector(
-  (state): string[] => state.providerCatalog?.providers.ids ?? [],
+  (state, workspaceId?: string): string[] =>
+    workspaceId
+      ? selectProviderCatalogEntries.select(state, workspaceId).map((entry) => entry.id)
+      : (state.providerCatalog?.providers.ids ?? []),
 );
 
 /**
@@ -161,6 +220,9 @@ export const selectProviderDisplayName = store.createSelector(
         providerId,
         baseName,
         selectProviderCatalogProfiles.select(state, workspaceId),
+        baseId,
+        undefined,
+        selectProviderCatalogProfilesLoaded.select(state, workspaceId),
       );
     }
     return (
@@ -171,15 +233,24 @@ export const selectProviderDisplayName = store.createSelector(
 );
 
 /**
- * Whether a (legacy compound or bare) model id belongs to
- * `targetProviderId`; bare ids attribute to the effective default provider.
+ * Label that tells a provider's configurations apart (§5.54): the bare name
+ * while the base has no profiles, then `<Provider> · Default` (or its renamed
+ * Default) for the base id and `<Provider> · <Profile>` for a profile ref.
+ * Unlike `selectProviderDisplayName`, the base id is qualified too, so a
+ * recovery action never reads the same as the configuration that failed.
  */
-export const selectIsModelValidForProvider = store.createSelector(
-  (state, model: string, targetProviderId: string): boolean =>
-    selectNormalizedProviderId.select(
-      state,
-      splitLegacyCompoundId(model).providerId ?? selectEffectiveDefaultProviderId.select(state),
-    ) === selectNormalizedProviderId.select(state, targetProviderId),
+export const selectProviderConfigurationLabel = store.createSelector(
+  (state, providerRef: string, workspaceId?: string): string => {
+    const baseId = providerRefBaseId(providerRef);
+    return formatProviderRefLabel(
+      providerRef,
+      selectProviderDisplayName.select(state, baseId, workspaceId),
+      selectProviderCatalogProfiles.select(state, workspaceId),
+      baseId,
+      selectProviderCatalogDefaultNames.select(state, workspaceId),
+      selectProviderCatalogProfilesLoaded.select(state, workspaceId),
+    );
+  },
 );
 
 /**

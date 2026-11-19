@@ -6,10 +6,15 @@ import type {
   ScriptWithState,
 } from '$store/renderer/slices/scripts/scripts-types';
 import type { TerminalTab } from '$store/renderer/slices/terminals/terminals-slice';
+import type { WorkspaceHomeView } from '$features/workspace-home/workspace-home';
+import { workspaceHomeView } from '$features/workspace-home/workspace-home';
 
 const mocks = vi.hoisted(() => {
   const openUserTab = vi.fn();
   return {
+    isCollaborator: false,
+    actionContext: 'admitted' as string | null,
+    confirmScriptDeletion: vi.fn(),
     dispatch: vi.fn(),
     openUserTab,
     getPanelLayoutManager: vi.fn(() => ({ openUserTab })),
@@ -25,6 +30,7 @@ const mocks = vi.hoisted(() => {
       }
     >,
     placements: {} as Record<string, Record<string, 'overlay' | 'panel'>>,
+    homeView: null as WorkspaceHomeView | null,
   };
 });
 
@@ -93,6 +99,19 @@ vi.mock('$store/renderer/slices/terminals/terminals-selectors', () => ({
   },
 }));
 
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+  selectIsWorkspaceCollaborator: workspaceReadable(() => mocks.isCollaborator),
+  selectWorkspaceActionContext: workspaceReadable(() => mocks.actionContext),
+}));
+
+vi.mock('$features/workspace-home/workspace-home-selectors', () => ({
+  selectWorkspaceHomeView: workspaceReadable(() => mocks.homeView),
+}));
+
+vi.mock('$features/scripts/confirm-script-deletion', () => ({
+  confirmScriptDeletion: mocks.confirmScriptDeletion,
+}));
+
 vi.mock('$features/layout/panel-layout-adapter', () => ({
   getPanelLayoutManager: mocks.getPanelLayoutManager,
 }));
@@ -124,8 +143,26 @@ function script(
 }
 
 describe('WorkspaceShellList development script controls', () => {
+  it('Manager Shell exposes saved scripts without mounting raw terminal controls', async () => {
+    mocks.isCollaborator = true;
+    mocks.terminals[WS] = [{ id: 'raw', name: 'Raw terminal' } as TerminalTab];
+    mocks.scripts[WS] = [script('saved', 'Saved check', 'idle')];
+    render(WorkspaceShellList, { props: { workspaceId: WS } });
+    expect(screen.queryByText('Raw terminal')).toBeNull();
+    expect(screen.getByText('Saved check')).toBeTruthy();
+    await fireEvent.click(screen.getByText('Saved check'));
+    expect(mocks.openUserTab).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'terminal', scriptId: 'saved' }),
+    );
+    expect(
+      mocks.dispatch.mock.calls.some(([a]) => a.type === 'terminals/openTerminalOverlay'),
+    ).toBe(false);
+  });
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.isCollaborator = false;
+    mocks.homeView = null;
+    mocks.actionContext = 'admitted';
     mocks.scripts = {};
     mocks.operations = {};
     mocks.terminals = {};
@@ -147,7 +184,7 @@ describe('WorkspaceShellList development script controls', () => {
   }
 
   async function chooseSurface(row: HTMLElement, name: string) {
-    await fireEvent.click(within(row).getByRole('button', { name: 'Open in...' }));
+    await fireEvent.click(within(row).getByRole('button', { name: /^(Open in\.\.\.|Actions)$/ }));
     await fireEvent.click(await screen.findByRole('menuitem', { name }));
   }
 
@@ -264,6 +301,49 @@ describe('WorkspaceShellList development script controls', () => {
         type: 'terminals/setPlacement',
         payload: [WS, 'script-1', 'panel'],
       });
+    });
+  });
+
+  describe('script deletion', () => {
+    async function openActions(id: string) {
+      await fireEvent.click(within(scriptRow(id)).getByRole('button', { name: 'Actions' }));
+    }
+
+    it.each(['idle', 'running'] as const)(
+      'confirms deletion of a %s script from its actions menu',
+      async (status) => {
+        mocks.scripts[WS] = [script('script-1', 'Dev server', status)];
+        render(WorkspaceShellList, { props: { workspaceId: WS } });
+        await openActions('script-1');
+        await fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete script' }));
+        expect(mocks.confirmScriptDeletion).toHaveBeenCalledExactlyOnceWith(
+          WS,
+          'script-1',
+          expect.any(Function),
+        );
+        expect(mocks.confirmScriptDeletion.mock.calls[0][2]()).toBe(true);
+      },
+    );
+
+    it('disables deletion while another script operation is pending', async () => {
+      mocks.scripts[WS] = [script('script-1', 'Dev server', 'running')];
+      mocks.operations[WS] = { 'script-1': { action: 'stop', pending: true } };
+      render(WorkspaceShellList, { props: { workspaceId: WS } });
+      await openActions('script-1');
+      expect(
+        (await screen.findByRole('menuitem', { name: 'Delete script' })).getAttribute(
+          'aria-disabled',
+        ),
+      ).toBe('true');
+    });
+
+    it('hides deletion without workspace management authority', async () => {
+      mocks.actionContext = null;
+      mocks.scripts[WS] = [script('script-1', 'Dev server', 'idle')];
+      render(WorkspaceShellList, { props: { workspaceId: WS } });
+      await openActions('script-1');
+      await screen.findByRole('menuitem', { name: 'Show in a panel' });
+      expect(screen.queryByRole('menuitem', { name: 'Delete script' })).toBeNull();
     });
   });
 
@@ -388,7 +468,6 @@ describe('WorkspaceShellList development script controls', () => {
       ['restarting', 'Worker'],
     ]) {
       expect(within(scriptRow(id)).getByRole('button', { name: 'Stop' })).toBeTruthy();
-      expect(within(scriptRow(id)).getByRole('button', { name: `Restart ${name}` })).toBeTruthy();
       expect(within(scriptRow(id)).queryByRole('button', { name: `Start ${name}` })).toBeNull();
     }
     for (const [id, name] of [
@@ -430,7 +509,7 @@ describe('WorkspaceShellList development script controls', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Start Build' }));
     await fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
-    await fireEvent.click(screen.getByRole('button', { name: 'Restart Dev' }));
+    await chooseSurface(scriptRow('running'), 'Restart Dev');
 
     expect(mocks.dispatch.mock.calls.map(([action]) => action)).toEqual([
       { type: 'scripts/startScriptRequested', payload: [WS, 'idle'] },
@@ -440,6 +519,44 @@ describe('WorkspaceShellList development script controls', () => {
     expect(mocks.dispatch).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: 'terminals/open' }),
     );
+  });
+
+  it('disables Start and Restart with the home reason while the home is away', async () => {
+    mocks.scripts[WS] = [script('idle', 'Build', 'idle'), script('running', 'Dev', 'running')];
+    const home = (state: string) =>
+      workspaceHomeView({
+        home: { homeId: 'h-1', name: 'E2B · Team', state, since: '2026-11-16T02:00:00Z' },
+      });
+    mocks.homeView = home('starting');
+    render(WorkspaceShellList, { props: { workspaceId: WS } });
+
+    const start = screen.getByRole('button', { name: 'Start Build' }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+    expect(document.getElementById(start.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+      'Starting home…',
+    );
+    await fireEvent.click(within(scriptRow('running')).getByRole('button', { name: 'Actions' }));
+    const restart = await screen.findByRole('menuitem', { name: 'Restart Dev' });
+    expect(restart.getAttribute('aria-disabled') ?? restart.getAttribute('data-disabled')).not.toBe(
+      null,
+    );
+    await fireEvent.click(start);
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+    // Stop still reaches the script's own run.
+    expect((screen.getByRole('button', { name: 'Stop' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
+  it('keeps Start enabled while the home is attached', () => {
+    mocks.scripts[WS] = [script('idle', 'Build', 'idle')];
+    mocks.homeView = workspaceHomeView({
+      home: { homeId: 'h-1', name: 'Mac Studio', state: 'attached', since: '2026-11-16T02:00:00Z' },
+    });
+    render(WorkspaceShellList, { props: { workspaceId: WS } });
+    expect(
+      (screen.getByRole('button', { name: 'Start Build' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 
   it('keeps pending and failure state isolated by workspace', () => {
@@ -456,7 +573,7 @@ describe('WorkspaceShellList development script controls', () => {
     expect(screen.queryByText('offline')).toBeNull();
   });
 
-  it('keeps pending controls disabled, busy, and geometrically stable', () => {
+  it('keeps pending controls disabled, busy, and geometrically stable', async () => {
     mocks.scripts[WS] = [script('idle', 'Build', 'idle'), script('running', 'Dev', 'running')];
     mocks.operations[WS] = {
       idle: { action: 'start', pending: true },
@@ -466,14 +583,15 @@ describe('WorkspaceShellList development script controls', () => {
 
     const start = screen.getByRole('button', { name: 'Start Build' }) as HTMLButtonElement;
     const stop = screen.getByRole('button', { name: 'Stop' }) as HTMLButtonElement;
-    const restart = screen.getByRole('button', { name: 'Restart Dev' }) as HTMLButtonElement;
+    await fireEvent.click(within(scriptRow('running')).getByRole('button', { name: 'Actions' }));
+    const restart = await screen.findByRole('menuitem', { name: 'Restart Dev' });
     expect(start.disabled).toBe(true);
     expect(start.getAttribute('aria-busy')).toBe('true');
     expect(stop.disabled).toBe(true);
-    expect(stop.getAttribute('aria-busy')).toBeNull();
-    expect(restart.disabled).toBe(true);
+    expect(stop.getAttribute('aria-busy')).toBe('true');
+    expect(restart.getAttribute('aria-disabled')).toBe('true');
     expect(restart.getAttribute('aria-busy')).toBe('true');
     expect(within(start).getByRole('status')).toBeTruthy();
-    expect(within(restart).getByRole('status')).toBeTruthy();
+    expect(within(stop).getByRole('status')).toBeTruthy();
   });
 });

@@ -508,7 +508,9 @@ describe('connected principal hydration', () => {
     expect(wire.request).toHaveBeenCalledTimes(1);
   });
 
-  it('preserves ordinary legacy owner controls with Multiplayer off or missing', async () => {
+  it('preserves ordinary legacy owner controls with the internal Multiplayer gate off or preferences missing', async () => {
+    // Multiplayer is always on for users; the gate remains an internal seam until its branches are removed.
+    store.dispatch(setLabsMultiplayerEnabled(false));
     wire.request.mockResolvedValue({
       hello: { server: {} },
       principal: {
@@ -533,10 +535,8 @@ describe('connected principal hydration', () => {
     expect(selectCanAdministerHost.select(withoutPreferences)).toBe(true);
   });
 
-  it.each([false, true])('keeps rollout separate with GitLab flag %s', async (gitlab) => {
-    // Main has no GitLab lab yet; an additive preference cannot bypass Multiplayer.
-    dispose();
-    dispose = store.init({ userPreferences: { labsGitLabEnabled: gitlab } } as never);
+  it('keeps collaboration gated on Multiplayer alone', async () => {
+    store.dispatch(setLabsMultiplayerEnabled(false));
     const pending = defer();
     start();
     workspace(true);

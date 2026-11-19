@@ -17,17 +17,24 @@ import { BrowserWindow, dialog, ipcMain, webContents } from 'electron';
 import { m } from '$shared/paraglide/messages.js';
 import { Logger } from '$shared/logger';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
+import { getRendererWebContents } from '../../../main/window-backend';
 import type {
   TransferFinalizeParams,
   TransferProgressEvent,
   TransferStartParams,
 } from '../../../shared/types/workspace-transfer';
-import { buildConfigForConnection, getBackendClientForIpcEvent } from './backend.ipc';
+import {
+  buildConfigForConnection,
+  getBackendClientForIpcEvent,
+  openBackendWindow,
+} from './backend.ipc';
 import { JsonRpcClient } from './json-rpc-client';
 import { getOrCreateClientId } from './client-identity';
+import { requestRouted } from './transfer-connections';
 import {
   createWorkspaceTransferRelay,
   type FileSink,
+  type RelayRpcClient,
   type TargetClientHandle,
   type WorkspaceTransferRelay,
 } from './workspace-transfer-relay';
@@ -40,14 +47,15 @@ let relay: WorkspaceTransferRelay | null = null;
 
 function broadcastProgress(event: TransferProgressEvent): void {
   for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
-    try {
-      win.webContents.send(TRANSFER.PROGRESS, event);
-    } catch (error) {
-      logger.warn('Failed to broadcast transfer progress', {
-        windowId: win.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
+    for (const renderer of getRendererWebContents(win)) {
+      try {
+        renderer.send(TRANSFER.PROGRESS, event);
+      } catch (error) {
+        logger.warn('Failed to broadcast transfer progress', {
+          windowId: win.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
 }
@@ -104,11 +112,37 @@ async function openFileSink(filePath: string): Promise<FileSink> {
   };
 }
 
+/**
+ * Connect the target backend, open or focus its window (restoring its saved
+ * layout when every window for it was closed), then show the transferred
+ * workspace in it. `window.ts` is imported lazily so this module (and its
+ * tests) does not pull the window layer in at load time.
+ */
+async function openTargetWorkspace(connectionId: string, workspaceId: string): Promise<void> {
+  await openBackendWindow(connectionId);
+  const { showWorkspaceInBackendWindow } = await import('../../../main/window');
+  showWorkspaceInBackendWindow(connectionId, workspaceId);
+}
+
 /** A session owner is gone once its WebContents no longer exists (window
  * closed) — its leftover session is then released for other windows. */
 function isOwnerGone(ownerId: number): boolean {
   const contents = webContents.fromId(ownerId);
   return !contents || contents.isDestroyed();
+}
+
+/**
+ * The source client as the relay sees it: export chunks
+ * (`workspace.export.read`, up to ~21 MiB of base64 each) ride a per-transfer
+ * connection on a remote backend so they never block the main connection;
+ * control calls and notifications stay on the main client.
+ */
+function routeSourceTransfers(source: JsonRpcClient, backendId: string): RelayRpcClient {
+  return {
+    request: (method, params, options) => requestRouted(source, method, params, options, backendId),
+    on: (event, listener) => source.on(event, listener),
+    off: (event, listener) => source.off(event, listener),
+  };
 }
 
 function getRelay(): WorkspaceTransferRelay {
@@ -119,6 +153,7 @@ function getRelay(): WorkspaceTransferRelay {
       openFileSink,
       broadcastProgress,
       isOwnerGone,
+      openTargetWorkspace,
       logger: {
         info: (msg, meta) => logger.info(msg, meta),
         warn: (msg, meta) => logger.warn(msg, meta),
@@ -140,9 +175,11 @@ export function registerWorkspaceTransferHandlers(): void {
     // The SOURCE is the backend bound to the invoking window — not the global
     // primary client, which may point at a different daemon.
     let source: JsonRpcClient;
+    let sourceBackendId: string;
     try {
       const bound = getBackendClientForIpcEvent(event);
       source = bound.client;
+      sourceBackendId = bound.backendId;
       if (params.proposalId) {
         if (
           !params.sourceWorkspacePath ||
@@ -187,7 +224,7 @@ export function registerWorkspaceTransferHandlers(): void {
         ...(params.proposalId ? { failurePhase: 'preflight' } : {}),
       };
     }
-    return getRelay().start(params, source, event.sender.id);
+    return getRelay().start(params, routeSourceTransfers(source, sourceBackendId), event.sender.id);
   });
 
   ipcMain.handle(TRANSFER.FINALIZE, async (event, params: TransferFinalizeParams) => {

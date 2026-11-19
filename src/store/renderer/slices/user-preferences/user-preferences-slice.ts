@@ -1,12 +1,18 @@
+import {
+  isDockShortcutId,
+  type DockShortcutSettingsSnapshot,
+  type DockShortcutIssue,
+} from '$shared/dock-shortcut-settings';
 import { createAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
 import { createBooleanPreference } from '@themislib/themis/utils/store/boolean-preference';
 import { SYSTEM_LANGUAGE_PREFERENCE } from '$shared/i18n/locale-matcher';
+import { isChatContentWidth, type ChatContentWidth } from '$shared/chat-content-width';
 import type { GithubLinkDefaultAction } from '$shared/utils/link-helpers';
 import type { UpdateChannel } from '$features/auto-update/types';
 import type { AgentRulesEditorState, UserPreferencesStoreState } from './user-preferences-types';
 import {
-  SHORTCUT_DEFAULTS,
+  shortcutDefault,
   isShortcutId,
   normalizeShortcut,
   sanitizeShortcutOverrides,
@@ -46,6 +52,10 @@ export interface ActivityLogPresetPreference {
 }
 
 export type UserPreferencesState = {
+  dockShortcuts?: DockShortcutSettingsSnapshot | null;
+  dockShortcutPending?: boolean;
+  dockShortcutCaptureToken?: string | null;
+  dockShortcutError?: DockShortcutIssue | null;
   updateChannel: UpdateChannel;
   spellcheckEnabled: boolean;
   zoomFactor: number;
@@ -55,19 +65,39 @@ export type UserPreferencesState = {
   /** Whether reasoning (thinking) dropdowns are shown in chat transcripts. */
   showReasoningBlocks: boolean;
   chatAuroraEnabled: boolean;
+  chatContentWidth: ChatContentWidth;
   /** Whether runs of consecutive tool calls and thinking steps collapse into one chat row. */
   collapseToolRuns: boolean;
   shellTransparencyEnabled: boolean;
+  /** Linux/Windows: hide the native menu bar until Alt is pressed. */
+  menuBarAutoHide: boolean;
   /** Whether motion is reduced while the machine runs on battery. */
   reduceMotionOnBattery: boolean;
+  /** Whether looping animations pause while the window is not focused. */
+  pauseAnimationsWhenUnfocused: boolean;
   /** Whether the experimental Labs tab is visible in Settings. */
   labsSettingsVisible: boolean;
-  /** Whether the Multiplayer lab (experimental) is enabled. */
+  /**
+   * Multiplayer is always on; this is no longer a user preference. The field and its
+   * actions remain only as an internal seam until the disabled-mode branches are removed.
+   */
   labsMultiplayerEnabled: boolean;
-  /** Whether new GitLab setup is offered in Labs. Existing connections are preserved. */
-  labsGitLabEnabled: boolean;
   /** Offers new remote setup/placement only; never restricts existing sessions or local execution. */
   labsRemoteAgentsEnabled: boolean;
+  /** Offers plain-folder (git-optional) creation only; existing plain-folder workspaces keep working when off. */
+  labsPlainFolderWorkspacesEnabled: boolean;
+  labsTabGroupsEnabled: boolean;
+  /** Labs: E2B cloud machines (setup, sandbox list, Start On). Existing E2B agents always render. */
+  labsCloudMachinesEnabled: boolean;
+  /** Labs: Set up a new machine over SSH (desktop app only). */
+  labsSshMachineSetupEnabled: boolean;
+  /**
+   * Internal gate for the native review pull-request flow. Off for everyone, so PR creation
+   * keeps the classic flow; not persisted and has no UI. Tests and previews turn it on.
+   */
+  nativeReviewEnabled: boolean;
+  /** Saved preferences have been read from local storage at least once this session. */
+  preferencesHydrated: boolean;
   agentFontStyle: AgentFontStyle;
   noteFontStyle: NoteFontStyle;
   codeFontFamily: string;
@@ -135,13 +165,21 @@ export const initialState: UserPreferencesStoreState = {
   providerSetupHydratedBackendId: null,
   showReasoningBlocks: false,
   chatAuroraEnabled: true,
+  chatContentWidth: 'full',
   collapseToolRuns: true,
   shellTransparencyEnabled: true,
+  menuBarAutoHide: false,
   reduceMotionOnBattery: false,
+  pauseAnimationsWhenUnfocused: false,
   labsSettingsVisible: false,
-  labsMultiplayerEnabled: false,
-  labsGitLabEnabled: false,
+  labsMultiplayerEnabled: true,
   labsRemoteAgentsEnabled: false,
+  labsPlainFolderWorkspacesEnabled: false,
+  labsTabGroupsEnabled: false,
+  labsCloudMachinesEnabled: false,
+  labsSshMachineSetupEnabled: false,
+  nativeReviewEnabled: false,
+  preferencesHydrated: false,
   ...fontSettingsInitialState,
   ...notificationSettingsInitialState,
   notificationVolumeEditId: 0,
@@ -265,6 +303,21 @@ export const setGithubLinkDefaultAction = createAction<[action: GithubLinkDefaul
   'userPreferences/setGithubLinkDefaultAction',
 );
 
+export const dockShortcutSettingsReceived = createAction<[snapshot: DockShortcutSettingsSnapshot]>(
+  'userPreferences/dockShortcutSettingsReceived',
+);
+export const dockShortcutPendingSet = createAction<[pending: boolean]>(
+  'userPreferences/dockShortcutPendingSet',
+);
+export const dockShortcutCaptureRequested = createAction<[active: boolean]>(
+  'userPreferences/dockShortcutCaptureRequested',
+);
+export const dockShortcutCaptureTokenSet = createAction<[token: string | null]>(
+  'userPreferences/dockShortcutCaptureTokenSet',
+);
+export const dockShortcutErrorSet = createAction<[issue: DockShortcutIssue | null]>(
+  'userPreferences/dockShortcutErrorSet',
+);
 export const hydrateShortcutOverrides = createAction<[overrides: unknown]>(
   'userPreferences/hydrateShortcutOverrides',
 );
@@ -308,6 +361,8 @@ const hasCompletedProviderSetupPreference = createBooleanPreference<UserPreferen
   toggleActionName: 'toggleHasCompletedProviderSetup',
 });
 
+export const userPreferencesHydrated = createAction('userPreferences/hydrated');
+
 export const providerSetupHydrated = createAction<[backendId: string, completed: boolean]>(
   'userPreferences/providerSetupHydrated',
 );
@@ -338,6 +393,10 @@ export const setChatAuroraEnabled = chatAuroraPreference.setAction;
 
 export const toggleChatAurora = chatAuroraPreference.toggleAction;
 
+export const setChatContentWidth = createAction<[width: ChatContentWidth]>(
+  'userPreferences/setChatContentWidth',
+);
+
 const collapseToolRunsPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
   field: 'collapseToolRuns',
@@ -360,6 +419,17 @@ export const setShellTransparencyEnabled = shellTransparencyPreference.setAction
 
 export const toggleShellTransparency = shellTransparencyPreference.toggleAction;
 
+const menuBarAutoHidePreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'menuBarAutoHide',
+  setActionName: 'setMenuBarAutoHide',
+  toggleActionName: 'toggleMenuBarAutoHide',
+});
+
+export const setMenuBarAutoHide = menuBarAutoHidePreference.setAction;
+
+export const toggleMenuBarAutoHide = menuBarAutoHidePreference.toggleAction;
+
 const reduceMotionOnBatteryPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
   field: 'reduceMotionOnBattery',
@@ -370,6 +440,18 @@ const reduceMotionOnBatteryPreference = createBooleanPreference<UserPreferencesS
 export const setReduceMotionOnBattery = reduceMotionOnBatteryPreference.setAction;
 
 export const toggleReduceMotionOnBattery = reduceMotionOnBatteryPreference.toggleAction;
+
+const pauseAnimationsWhenUnfocusedPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'pauseAnimationsWhenUnfocused',
+  setActionName: 'setPauseAnimationsWhenUnfocused',
+  toggleActionName: 'togglePauseAnimationsWhenUnfocused',
+});
+
+export const setPauseAnimationsWhenUnfocused = pauseAnimationsWhenUnfocusedPreference.setAction;
+
+export const togglePauseAnimationsWhenUnfocused =
+  pauseAnimationsWhenUnfocusedPreference.toggleAction;
 
 const labsSettingsVisibilityPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
@@ -393,17 +475,6 @@ export const setLabsMultiplayerEnabled = labsMultiplayerPreference.setAction;
 
 export const toggleLabsMultiplayer = labsMultiplayerPreference.toggleAction;
 
-const labsGitLabPreference = createBooleanPreference<UserPreferencesStoreState>({
-  sliceName: 'userPreferences',
-  field: 'labsGitLabEnabled',
-  setActionName: 'setLabsGitLabEnabled',
-  toggleActionName: 'toggleLabsGitLab',
-});
-
-export const setLabsGitLabEnabled = labsGitLabPreference.setAction;
-
-export const toggleLabsGitLab = labsGitLabPreference.toggleAction;
-
 const labsRemoteAgentsPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
   field: 'labsRemoteAgentsEnabled',
@@ -414,6 +485,59 @@ const labsRemoteAgentsPreference = createBooleanPreference<UserPreferencesStoreS
 export const setLabsRemoteAgentsEnabled = labsRemoteAgentsPreference.setAction;
 
 export const toggleLabsRemoteAgents = labsRemoteAgentsPreference.toggleAction;
+
+const labsPlainFolderWorkspacesPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'labsPlainFolderWorkspacesEnabled',
+  setActionName: 'setLabsPlainFolderWorkspacesEnabled',
+  toggleActionName: 'toggleLabsPlainFolderWorkspaces',
+});
+
+export const setLabsPlainFolderWorkspacesEnabled = labsPlainFolderWorkspacesPreference.setAction;
+
+export const toggleLabsPlainFolderWorkspaces = labsPlainFolderWorkspacesPreference.toggleAction;
+
+const labsTabGroupsPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'labsTabGroupsEnabled',
+  setActionName: 'setLabsTabGroupsEnabled',
+  toggleActionName: 'toggleLabsTabGroups',
+});
+
+export const setLabsTabGroupsEnabled = labsTabGroupsPreference.setAction;
+
+export const toggleLabsTabGroups = labsTabGroupsPreference.toggleAction;
+
+const labsCloudMachinesPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'labsCloudMachinesEnabled',
+  setActionName: 'setLabsCloudMachinesEnabled',
+  toggleActionName: 'toggleLabsCloudMachines',
+});
+
+export const setLabsCloudMachinesEnabled = labsCloudMachinesPreference.setAction;
+
+export const toggleLabsCloudMachines = labsCloudMachinesPreference.toggleAction;
+
+const labsSshMachineSetupPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'labsSshMachineSetupEnabled',
+  setActionName: 'setLabsSshMachineSetupEnabled',
+  toggleActionName: 'toggleLabsSshMachineSetup',
+});
+
+export const setLabsSshMachineSetupEnabled = labsSshMachineSetupPreference.setAction;
+
+export const toggleLabsSshMachineSetup = labsSshMachineSetupPreference.toggleAction;
+
+const nativeReviewPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'nativeReviewEnabled',
+  setActionName: 'setNativeReviewEnabled',
+  toggleActionName: 'toggleNativeReview',
+});
+
+export const setNativeReviewEnabled = nativeReviewPreference.setAction;
 
 export const userPreferencesReducer = createReducer<UserPreferencesStoreState>(initialState);
 userPreferencesReducer.with(agentRulesEditorOpened, (state) => ({
@@ -512,6 +636,10 @@ spellcheckPreference.register(userPreferencesReducer);
 showArchivedPreference.register(userPreferencesReducer);
 groupByRepoPreference.register(userPreferencesReducer);
 hasCompletedProviderSetupPreference.register(userPreferencesReducer);
+userPreferencesReducer.with(userPreferencesHydrated, (state) => ({
+  ...state,
+  preferencesHydrated: true,
+}));
 userPreferencesReducer.with(
   providerSetupHydrated,
   (state, { payload: [backendId, completed] }) => ({
@@ -522,13 +650,24 @@ userPreferencesReducer.with(
 );
 showReasoningBlocksPreference.register(userPreferencesReducer);
 chatAuroraPreference.register(userPreferencesReducer);
+userPreferencesReducer.with(setChatContentWidth, (state, { payload: [width] }) =>
+  !isChatContentWidth(width) || state.chatContentWidth === width
+    ? state
+    : { ...state, chatContentWidth: width },
+);
 collapseToolRunsPreference.register(userPreferencesReducer);
 shellTransparencyPreference.register(userPreferencesReducer);
+menuBarAutoHidePreference.register(userPreferencesReducer);
 reduceMotionOnBatteryPreference.register(userPreferencesReducer);
+pauseAnimationsWhenUnfocusedPreference.register(userPreferencesReducer);
 labsSettingsVisibilityPreference.register(userPreferencesReducer);
 labsMultiplayerPreference.register(userPreferencesReducer);
-labsGitLabPreference.register(userPreferencesReducer);
 labsRemoteAgentsPreference.register(userPreferencesReducer);
+labsPlainFolderWorkspacesPreference.register(userPreferencesReducer);
+labsTabGroupsPreference.register(userPreferencesReducer);
+labsCloudMachinesPreference.register(userPreferencesReducer);
+labsSshMachineSetupPreference.register(userPreferencesReducer);
+nativeReviewPreference.register(userPreferencesReducer);
 userPreferencesReducer.with(setUpdateChannel, (state, { payload: [channel] }) => ({
   ...state,
   updateChannel: channel,
@@ -649,18 +788,27 @@ userPreferencesReducer.with(setGithubLinkDefaultAction, (state, { payload: [acti
 }));
 userPreferencesReducer.with(hydrateShortcutOverrides, (state, { payload: [overrides] }) => ({
   ...state,
-  shortcutOverrides: sanitizeShortcutOverrides(overrides),
+  shortcutOverrides: {
+    ...Object.fromEntries(
+      Object.entries(state.shortcutOverrides).filter(([id]) => isDockShortcutId(id)),
+    ),
+    ...Object.fromEntries(
+      Object.entries(sanitizeShortcutOverrides(overrides)).filter(([id]) => !isDockShortcutId(id)),
+    ),
+  },
 }));
 userPreferencesReducer.with(setShortcutOverride, (state, { payload: [id, shortcut] }) => {
+  if (isDockShortcutId(id)) return state;
   if (!isShortcutId(id)) return state;
   const normalized = normalizeShortcut(shortcut);
   if (!normalized) return state;
   const shortcutOverrides = { ...state.shortcutOverrides };
-  if (normalized === SHORTCUT_DEFAULTS[id]) delete shortcutOverrides[id];
+  if (normalized === shortcutDefault(id)) delete shortcutOverrides[id];
   else shortcutOverrides[id] = normalized;
   return { ...state, shortcutOverrides };
 });
 userPreferencesReducer.with(resetShortcutOverride, (state, { payload: [id] }) => {
+  if (isDockShortcutId(id)) return state;
   if (!(id in state.shortcutOverrides)) return state;
   const shortcutOverrides = { ...state.shortcutOverrides };
   delete shortcutOverrides[id];
@@ -668,5 +816,38 @@ userPreferencesReducer.with(resetShortcutOverride, (state, { payload: [id] }) =>
 });
 userPreferencesReducer.with(resetAllShortcutOverrides, (state) => {
   if (Object.keys(state.shortcutOverrides).length === 0) return state;
-  return { ...state, shortcutOverrides: {} };
+  return {
+    ...state,
+    shortcutOverrides: Object.fromEntries(
+      Object.entries(state.shortcutOverrides).filter(([id]) => isDockShortcutId(id)),
+    ),
+  };
 });
+
+userPreferencesReducer.with(dockShortcutSettingsReceived, (state, { payload: [snapshot] }) => {
+  // Invokes can resolve after a newer authoritative change event from another window.
+  if (state.dockShortcuts && snapshot.revision < state.dockShortcuts.revision) return state;
+  return {
+    ...state,
+    dockShortcuts: snapshot,
+    dockShortcutCaptureToken: snapshot.capturing ? state.dockShortcutCaptureToken : null,
+    shortcutOverrides: {
+      ...Object.fromEntries(
+        Object.entries(state.shortcutOverrides).filter(([id]) => !isDockShortcutId(id)),
+      ),
+      ...snapshot.overrides,
+    },
+  };
+});
+userPreferencesReducer.with(
+  dockShortcutPendingSet,
+  (state, { payload: [dockShortcutPending] }) => ({ ...state, dockShortcutPending }),
+);
+userPreferencesReducer.with(
+  dockShortcutCaptureTokenSet,
+  (state, { payload: [dockShortcutCaptureToken] }) => ({ ...state, dockShortcutCaptureToken }),
+);
+userPreferencesReducer.with(dockShortcutErrorSet, (state, { payload: [dockShortcutError] }) => ({
+  ...state,
+  dockShortcutError,
+}));

@@ -63,6 +63,7 @@
   import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import { setViewedFiles } from '$store/renderer/slices/transient-ui/transient-ui-slice';
   import { getWorkspaceRouteContext } from '$lib/utils/workspace-route-context';
+  import { isPlainFolderWorkspace } from '$lib/utils/plain-folder-workspace';
   import { selectLockedFilePaths } from '$store/renderer/slices/agent-lock/agent-lock-selectors';
 
   const routeWorkspaceId = getWorkspaceRouteContext()?.workspaceId ?? '';
@@ -187,7 +188,10 @@
   const nodeOwnedPaths = $derived(
     !!agentId && (!$agentSession$ || hasNodeOwnedAgentPath($agentSession$)),
   );
-  const showStagingControls = $derived(showStagingControlsProp && !nodeOwnedPaths);
+  // Plain folders have no git index: no stage, unstage or revert controls.
+  const showStagingControls = $derived(
+    showStagingControlsProp && !nodeOwnedPaths && !isPlainFolderWorkspace($workspace$),
+  );
   const isAggregate = $derived(isAggregateProp && !nodeOwnedPaths);
   const offlineNode = $derived(nodeOwnedPaths && $agentSession$?.nodeState === 'offline');
 
@@ -812,6 +816,23 @@
 
     observer.observe(node);
 
+    return {
+      destroy() {
+        observer.disconnect();
+      },
+    };
+  }
+
+  // Publish the sticky file header's height on its card so in-diff sticky UI
+  // (the line-selection toolbar) can pin directly below it (#5700).
+  function publishStickyHeaderHeight(node: HTMLElement) {
+    const card = node.parentElement;
+    if (!card) return {};
+    const publish = () =>
+      card.style.setProperty('--change-file-header-height', `${node.offsetHeight}px`);
+    const observer = new ResizeObserver(publish);
+    observer.observe(node);
+    publish();
     return {
       destroy() {
         observer.disconnect();
@@ -1955,7 +1976,7 @@
     class="mb-4 bg-sidebar border border-border rounded-lg overflow-clip transition-all duration-spring-slow ease-spring-slow motion-reduce:transition-none {isViewed
       ? 'opacity-50'
       : ''}"
-    style="overflow-anchor: none;"
+    style="overflow-anchor: none; --change-file-sticky-top: {stickyTop};"
     data-change-card-key={expandKey}
   >
     <!-- File Header (sticky within scroll container) -->
@@ -1972,6 +1993,7 @@
         : 'transparent'}"
       data-change-header-key={expandKey}
       data-change-sticky-top={stickyTop}
+      use:publishStickyHeaderHeight
       data-change-search-text={displayPath}
     >
       <Button
@@ -2149,8 +2171,9 @@
 
     <!-- Inline Diff (when expanded) - lazy loaded via Intersection Observer -->
     {#if expandedFiles.has(expandKey)}
+      <!-- The panel is the scroll container: let in-diff sticky UI pin to it (#5700). -->
       <div
-        class="border-t border-border"
+        class="border-t border-border [&_.tracked-change-diff-viewer]:overflow-visible!"
         transition:safeDisclosureTransition={{ tier: 'moderate' }}
         use:observeVisibility={expandKey}
       >

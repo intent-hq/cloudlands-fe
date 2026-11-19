@@ -30,6 +30,7 @@ import {
 } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
 import { selectHasCheckedOnce } from '$store/renderer/slices/agent-availability/agent-availability-selectors';
 import { selectIsHostMember } from '$store/renderer/slices/host-execution/host-execution-selectors';
+import { selectWorkspaceGuestManagerContext } from '$store/renderer/slices/workspace/workspace-selectors';
 import { selectPrincipalActionContext } from '$store/renderer/slices/principal/principal-selectors';
 
 import { store as appStore } from '$store/renderer/store';
@@ -342,17 +343,17 @@ export class UnifiedAgentFactory {
         (workspace.id === CHIEF_WORKSPACE_ID ? '/tmp' : undefined);
 
       // Step 6.5: Determine provider early (needed for model resolution)
-      // Determine provider: use explicit config.provider, or get from Redux active-provider slice
-      let provider = config.provider;
+      // Determine provider: use explicit normalized provider, or get from Redux active-provider slice
+      let provider = normalized.provider;
       if (!provider && !isBackend && !normalized.metadata?.specialist) {
         const activeId = await getActiveProviderId();
         if (activeId) {
           // D1(B): never silently spawn on an unavailable provider — this is
           // how an implicit (no explicit provider/specialist codingAgent)
           // agent creation ended up targeting an uninstalled Auggie binary.
-          // An explicit config.provider is a caller's deliberate choice and
+          // An explicit provider is a caller's deliberate choice and
           // is not gated here; only this active-provider fallback is.
-          let isActiveProviderAvailable = activeId !== 'antigravity';
+          let isActiveProviderAvailable = true;
           try {
             // Only refuse once availability is confirmed known; while the
             // first check hasn't resolved yet, selectAvailableEnabledProviderIds
@@ -360,10 +361,10 @@ export class UnifiedAgentFactory {
             // unavailable" — that would refuse creation during initial load.
             const availabilityKnown = selectHasCheckedOnce.select(appStore.state);
             isActiveProviderAvailable =
-              (!availabilityKnown && activeId !== 'antigravity') ||
+              !availabilityKnown ||
               selectAvailableEnabledProviderIds.select(appStore.state).includes(activeId);
           } catch {
-            // Keep other providers' unknown-state behavior; Antigravity needs confirmation.
+            // Keep unknown-state behavior: do not refuse on a selector failure.
           }
           if (!isActiveProviderAvailable) {
             logger.error('Active provider is unavailable; refusing to create agent', {
@@ -427,7 +428,10 @@ export class UnifiedAgentFactory {
       };
 
       // Step 7: Validate workspace path for backend operations
-      if (!workspacePath) {
+      if (
+        !workspacePath &&
+        !selectWorkspaceGuestManagerContext.select(appStore.state, String(workspace.id))
+      ) {
         return {
           success: false,
           error: m.agent_factory_invalidWorkspacePath_error(),
@@ -450,7 +454,7 @@ export class UnifiedAgentFactory {
 
         const backendResult = await this.createInBackend(
           agent,
-          workspacePath,
+          workspacePath ?? '',
           normalized.behaviorPrompt,
           normalized.workspaceContext,
           provider,
@@ -719,8 +723,10 @@ export class UnifiedAgentFactory {
       rememberSpecialist: config.rememberSpecialist,
       nameExplicitlySet: config.nameExplicitlySet, // Wire `nameExplicitlySet` — false marks a generated placeholder name
       workspaceId: config.workspaceId || (workspace.id as BrandedWorkspaceId),
-      model: config.model, // Don't set default here - createAgent handles provider-aware defaults
-      provider: config.provider, // Preserve provider for propagation to session
+      // A blank model or provider is "no choice" (an unloaded catalog yields ''):
+      // omit it so the daemon resolves its default (intent-hq/intent#8621).
+      model: config.model?.trim() ? config.model : undefined,
+      provider: config.provider?.trim() ? config.provider : undefined,
       reasoningEffort: config.reasoningEffort, // Explicit effort override (triple's third leg)
       initialMessage: config.initialMessage,
       appMessageId: config.appMessageId,
@@ -783,10 +789,14 @@ export class UnifiedAgentFactory {
     cause?: unknown;
   }> {
     try {
+      const guestManager = !!selectWorkspaceGuestManagerContext.select(
+        appStore.state,
+        String(agent.workspaceId),
+      );
       const request = {
-        ...(placement ? { placement } : {}),
+        ...(!guestManager && placement ? { placement } : {}),
         workspaceId: String(agent.workspaceId),
-        workspacePath,
+        ...(!guestManager ? { workspacePath } : {}),
         name: agent.name,
         // Wire `nameExplicitlySet` (PROTOCOL §5.5): false marks a generated
         // placeholder name so the created agent stays self-renameable. Only
@@ -798,15 +808,19 @@ export class UnifiedAgentFactory {
         // Explicit reasoning-effort override (Option B session field, §5.5);
         // omitted so the daemon resolves the default when the caller sent none.
         reasoningEffort: agent.reasoningEffort ?? undefined,
-        agentType: agent.metadata?.agentType, // Daemon builds system prompt from this
+        ...(!guestManager ? { agentType: agent.metadata?.agentType } : {}),
         prompt: behaviorPrompt, // Maps to wire `behaviorPrompt` (AgentCreateRequest.prompt)
         // Maps to wire `specialistId` (PROTOCOL §5.5) — the daemon persists the
         // session specialist from the top-level param only; `metadata.specialist`
         // is NOT harvested, so it must be lifted onto the request here.
         specialist: agent.metadata?.specialist ?? (rememberSpecialist ? null : undefined),
-        ...(rememberSpecialist !== undefined ? { rememberSpecialist } : {}),
-        metadata: agent.metadata,
-        workspaceContext: workspaceContext as Record<string, unknown> | undefined,
+        ...(!guestManager && rememberSpecialist !== undefined ? { rememberSpecialist } : {}),
+        ...(!guestManager
+          ? {
+              metadata: agent.metadata,
+              workspaceContext: workspaceContext as Record<string, unknown> | undefined,
+            }
+          : {}),
       };
 
       logger.info('📤 Creating agent via daemon (agent.create)', {

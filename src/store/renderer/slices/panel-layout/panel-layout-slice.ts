@@ -308,13 +308,18 @@ export const panelLayoutScopeUnmounted = createAction<[layoutId: string]>(
  * Main owns URL/owner dedupe; a redelivered id is a no-op, even if hidden.
  * Populated panels do not navigate or reveal; an empty panel displays its
  * first tab with autofocus suppressed. Neither truncates layout history.
+ * When the owner agent's chat is displayed, the tab is shown beside it
+ * instead (see `showBesideOwnerAgent`); that visible change is recorded in
+ * layout history.
  */
 export const openTabBehindActive = createAction(
   'panelLayout/openTabBehindActive',
-  (wsId: string, tab: Omit<PanelTab, 'id'>, newTabId?: string) => ({
+  (wsId: string, tab: Omit<PanelTab, 'id'>, newTabId?: string, newPanelId?: string) => ({
     wsId,
     tab,
     newTabId: newTabId ?? generateTabId(),
+    newPanelId: newPanelId ?? generatePanelId(),
+    timestamp: Date.now(),
   }),
 );
 
@@ -903,9 +908,10 @@ export const clearPanelLayout = createAction<[wsId: string]>('panelLayout/clearP
  */
 export const destroyTabsByType = createAction(
   'panelLayout/destroyTabsByType',
-  (wsId: string, tabType: PanelTabType, timestamp?: number) => ({
+  (wsId: string, tabType: PanelTabType, timestamp?: number, preservedScriptIds: string[] = []) => ({
     wsId,
     tabType,
+    preservedScriptIds,
     timestamp: timestamp ?? Date.now(),
   }),
 );
@@ -1002,6 +1008,52 @@ function activateTabPreservingFocus(
       },
     },
     pendingPanelReveal: createPanelRevealRequest(panelId, tabId, tabId, true),
+  };
+}
+
+/**
+ * Show an agent-owned tab beside its owner's displayed chat, without moving
+ * focus: in the next column to the right, else to the left, else in a new
+ * column split off to the right. A focused neighbour is skipped so the
+ * user's working content is never covered. Returns null when the owner's
+ * chat is not the active tab of any column (or no column can be added), so
+ * the caller keeps its own placement. A visible layout change, so it is
+ * recorded in layout history.
+ */
+function showBesideOwnerAgent(
+  ws: WorkspacePanelLayoutState,
+  tab: Omit<PanelTab, 'id'>,
+  tabId: string,
+  newPanelId: string,
+  timestamp: number,
+): WorkspacePanelLayoutState | null {
+  const ownerAgentId = tab.ownerAgentId;
+  if (!ownerAgentId) return null;
+  const order = getPanelOrder(ws.root).filter((panelId) => ws.panels[panelId]);
+  const agentIndex = order.findIndex((panelId) => {
+    const panel = ws.panels[panelId];
+    const active = panel.tabs.find((entry) => entry.id === panel.activeTabId);
+    return active?.type === 'agent' && active.agentId === ownerAgentId;
+  });
+  if (agentIndex < 0) return null;
+  const neighborPanelId = [order[agentIndex + 1], order[agentIndex - 1]].find(
+    (panelId) => panelId !== undefined && panelId !== ws.focusedPanelId,
+  );
+  if (neighborPanelId) {
+    return activateTabPreservingFocus(ws, neighborPanelId, tab, tabId, timestamp);
+  }
+  const inserted = insertFixedColumn(
+    saveToHistory(ws, timestamp),
+    order[agentIndex],
+    { id: newPanelId, tabs: [{ ...tab, id: tabId }], activeTabId: tabId },
+    'after',
+    getPanelCreationWidthForType(tab.type),
+  );
+  if (!inserted) return null;
+  return {
+    ...inserted,
+    focusedPanelId: ws.focusedPanelId,
+    pendingPanelReveal: createPanelRevealRequest(newPanelId, tabId, tabId, true),
   };
 }
 
@@ -1976,14 +2028,17 @@ export const openHiddenTab = createAction(
  * `focus: false` (agent showTab without focus, monorepo#3045) adds the pane
  * to another stack when available and activates it there via a
  * focus-preserving reveal, so it is displayed without moving panel focus.
+ * When the owner agent's chat is displayed, it goes beside that chat
+ * (see `showBesideOwnerAgent`).
  */
 export const restoreHiddenTab = createAction(
   'panelLayout/restoreHiddenTab',
-  (wsId: string, tabId: string, timestamp?: number, focus?: boolean) => ({
+  (wsId: string, tabId: string, timestamp?: number, focus?: boolean, newPanelId?: string) => ({
     wsId,
     tabId,
     timestamp: timestamp ?? Date.now(),
     focus: focus ?? true,
+    newPanelId: newPanelId ?? generatePanelId(),
   }),
 );
 
@@ -2341,12 +2396,14 @@ panelLayoutReducer.with(loadLayoutHistory, (state, { payload }) => {
 });
 // --- Open Tab ---
 panelLayoutReducer.with(openTabBehindActive, (state, { payload }) => {
-  const { wsId, tab, newTabId } = payload;
+  const { wsId, tab, newTabId, newPanelId, timestamp } = payload;
   if (!panelTabBelongsToLayout(wsId, tab)) return state;
   const ws = getWorkspaceState(state, wsId);
   if (getItem(ws.hiddenTabs, newTabId)) return state;
   if (Object.values(ws.panels).some((panel) => panel.tabs.some((entry) => entry.id === newTabId)))
     return state;
+  const beside = showBesideOwnerAgent(ws, tab, newTabId, newPanelId, timestamp);
+  if (beside) return setWorkspaceState(state, wsId, beside);
 
   const panelId = ws.focusedPanelId ?? getPanelOrder(ws.root)[0];
   const panel = panelId ? ws.panels[panelId] : undefined;
@@ -2838,8 +2895,10 @@ panelLayoutReducer.with(closeTabsByType, (state, { payload }) => {
 });
 // --- Destroy Tabs By Type (multiplayer w3) ---
 panelLayoutReducer.with(destroyTabsByType, (state, { payload }) => {
-  const { wsId, tabType, timestamp } = payload;
-  const isType = (tab: PanelTab) => tab.type === tabType;
+  const { wsId, tabType, timestamp, preservedScriptIds } = payload;
+  const isType = (tab: PanelTab) =>
+    tab.type === tabType &&
+    !(tab.type === 'terminal' && tab.scriptId && preservedScriptIds.includes(tab.scriptId));
   const before = getWorkspaceState(state, wsId);
   const tabsToDestroy: { tabId: string; panelId: string }[] = [];
   for (const [pId, panel] of Object.entries(before.panels)) {
@@ -2997,7 +3056,7 @@ panelLayoutReducer.with(openHiddenTab, (state, { payload }) => {
 });
 // --- Restore Hidden Tab (monorepo#2857) ---
 panelLayoutReducer.with(restoreHiddenTab, (state, { payload }) => {
-  const { wsId, tabId, timestamp, focus } = payload;
+  const { wsId, tabId, timestamp, focus, newPanelId } = payload;
   let ws = getWorkspaceState(state, wsId);
   const hiddenTab = getItem(ws.hiddenTabs, tabId);
   if (!hiddenTab) return state;
@@ -3033,6 +3092,14 @@ panelLayoutReducer.with(restoreHiddenTab, (state, { payload }) => {
   // focus: false (agent showTab without focus): add the pane to another stack
   // when available and activate it there without moving panel focus, so the
   // tab is displayed (monorepo#3045) while the user's focused content stays.
+  const beside = showBesideOwnerAgent(
+    { ...ws, hiddenTabs: removeItem(ws.hiddenTabs, tabId) },
+    hiddenTab,
+    hiddenTab.id,
+    newPanelId,
+    timestamp,
+  );
+  if (beside) return setWorkspaceState(state, wsId, beside);
   const previousFocusedPanelId = ws.focusedPanelId;
   const order = getPanelOrder(ws.root);
   const targetPanelId =
@@ -4739,3 +4806,155 @@ panelLayoutReducer.with(revealHiddenTabAvoidingPanel, (state, { payload }) => {
 
 // Wire up the mutable reference for recursive dispatch
 _reducerRef = panelLayoutReducer;
+
+/** Promote the local composer in every restorable layout without changing tab identity. */
+export const promoteDiscussionTab = createAction<
+  [layoutId: string, tabId: string, conversationId: string, title: string]
+>('panelLayout/promoteDiscussionTab');
+panelLayoutReducer.with(
+  promoteDiscussionTab,
+  (state, { payload: [layoutId, tabId, conversationId, title] }) => {
+    if (!conversationId || conversationId === 'new' || conversationId === 'default') return state;
+    const ws = getWorkspaceState(state, layoutId);
+    const promote = (tab: PanelTab): PanelTab =>
+      tab.id === tabId && tab.type === 'discussion' && tab.data?.conversationId === 'new'
+        ? { ...tab, data: { ...tab.data, conversationId }, title }
+        : tab;
+    const panels = (value: Record<string, PanelState>) =>
+      Object.fromEntries(
+        Object.entries(value).map(([id, panel]) => [
+          id,
+          { ...panel, tabs: panel.tabs.map(promote) },
+        ]),
+      );
+    return setWorkspaceState(state, layoutId, {
+      ...ws,
+      panels: panels(ws.panels),
+      hiddenTabs: createCollection('id', getItems(ws.hiddenTabs).map(promote)),
+      recentlyClosed: ws.recentlyClosed.map((entry) => ({ ...entry, tab: promote(entry.tab) })),
+      recentlyClosedColumns: createCollection(
+        'historyId',
+        getItems(
+          ws.recentlyClosedColumns ??
+            createCollection<RecentlyClosedPanelColumn, 'historyId'>('historyId'),
+        ).map((entry) => ({
+          ...entry,
+          panel: { ...entry.panel, tabs: entry.panel.tabs.map(promote) },
+        })),
+      ),
+      layoutHistory: ws.layoutHistory.map((snapshot) => ({
+        ...snapshot,
+        panels: panels(snapshot.panels),
+      })),
+    });
+  },
+);
+
+/** Apply daemon discussion metadata or deletion to every restorable copy. */
+export const syncDiscussionTabs = createAction<
+  [workspaceId: string, conversationId: string, title: string | null]
+>('panelLayout/syncDiscussionTabs');
+panelLayoutReducer.with(
+  syncDiscussionTabs,
+  (state, { payload: [workspaceId, conversationId, title] }) => {
+    let result = state;
+    for (const [layoutId, current] of Object.entries(state.byWorkspaceId)) {
+      const matches = (tab: PanelTab) =>
+        tab.type === 'discussion' &&
+        (tab.workspaceId ?? layoutId) === workspaceId &&
+        (tab.data?.conversationId ?? 'default') === conversationId;
+      const transform = (tabs: PanelTab[]) =>
+        title === null
+          ? tabs.filter((tab) => !matches(tab))
+          : tabs.map((tab) => (matches(tab) && tab.title !== title ? { ...tab, title } : tab));
+      const pruned = title === null ? purgeTabsFromLayoutHistory(current, matches) : current;
+      let changed = pruned !== current;
+      const panels = (value: Record<string, PanelState>) =>
+        Object.fromEntries(
+          Object.entries(value).map(([id, panel]) => {
+            const tabs = transform(panel.tabs);
+            if (
+              tabs.length === panel.tabs.length &&
+              tabs.every((tab, index) => tab === panel.tabs[index])
+            )
+              return [id, panel];
+            changed = true;
+            return [
+              id,
+              {
+                ...panel,
+                tabs,
+                activeTabId: tabs.some((tab) => tab.id === panel.activeTabId)
+                  ? panel.activeTabId
+                  : (tabs[0]?.id ?? null),
+                attentionTabIds: panel.attentionTabIds?.filter((tabId) =>
+                  tabs.some((tab) => tab.id === tabId),
+                ),
+              },
+            ];
+          }),
+        );
+      const nextPanels = panels(current.panels);
+      const hidden = getItems(current.hiddenTabs);
+      const hiddenTabs = transform(hidden);
+      const recentlyClosed = current.recentlyClosed.flatMap((entry) => {
+        const [tab] = transform([entry.tab]);
+        if (tab === entry.tab) return [entry];
+        changed = true;
+        return tab ? [{ ...entry, tab }] : [];
+      });
+      if (
+        hiddenTabs.length !== hidden.length ||
+        hiddenTabs.some((tab, index) => tab !== hidden[index])
+      )
+        changed = true;
+      const layoutHistory = pruned.layoutHistory.map((snapshot) => ({
+        ...snapshot,
+        panels: panels(snapshot.panels),
+      }));
+      const columns = getItems(
+        pruned.recentlyClosedColumns ??
+          createCollection<RecentlyClosedPanelColumn, 'historyId'>('historyId'),
+      );
+      const recentlyClosedColumns = columns.map((entry) => ({
+        ...entry,
+        panel: panels({ [entry.panel.id]: entry.panel })[entry.panel.id],
+      }));
+      if (!changed) continue;
+      let next: WorkspacePanelLayoutState = {
+        ...current,
+        panels: nextPanels,
+        hiddenTabs: createCollection('id', hiddenTabs),
+        recentlyClosed,
+        layoutHistory,
+        recentlyClosedColumns: createCollection(
+          'historyId',
+          title === null
+            ? recentlyClosedColumns.filter((entry) => entry.panel.tabs.length > 0)
+            : recentlyClosedColumns,
+        ),
+      };
+      if (title === null) {
+        const removedIds = new Set(
+          Object.values(current.panels).flatMap((panel) =>
+            panel.tabs.filter(matches).map((tab) => tab.id),
+          ),
+        );
+        next = {
+          ...next,
+          focusHistory: next.focusHistory.filter((entry) => !removedIds.has(entry.tabId)),
+          pendingFocusTabId:
+            next.pendingFocusTabId && removedIds.has(next.pendingFocusTabId)
+              ? null
+              : next.pendingFocusTabId,
+          pendingPanelReveal:
+            next.pendingPanelReveal?.tabId && removedIds.has(next.pendingPanelReveal.tabId)
+              ? null
+              : next.pendingPanelReveal,
+        };
+      }
+      result = setWorkspaceState(result, layoutId, next);
+    }
+    return result;
+  },
+);

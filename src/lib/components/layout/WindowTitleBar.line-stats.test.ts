@@ -18,6 +18,7 @@ const readable = <T>(value: T) => ({
 });
 
 const guestSession = writable<{ hostname: string | null; label: string } | null>(null);
+const railShown = writable(true);
 vi.mock('$store/renderer/slices/guest-sessions/guest-sessions-selectors', () => ({
   selectWindowGuestSession: () => guestSession,
 }));
@@ -34,19 +35,27 @@ vi.mock('$lib/components/ui/button', () => ({ Button: () => null }));
 vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
   selectActiveTab: () => readable(null),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
-  selectWorkspaceItems: () =>
-    readable([
-      { id: 'ws-1', title: 'One' },
-      { id: 'ws-2', title: 'Two', attention: 'unread' },
-    ]),
-}));
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async () => {
+  const { derived } = await import('svelte/store');
+  const workspaces = [
+    { id: 'ws-1', title: 'One' },
+    { id: 'ws-2', title: 'Two', attention: 'unread' },
+  ];
+  return {
+    selectWorkspaceById: (id$: import('svelte/store').Readable<string>) =>
+      derived(id$, (id) => workspaces.find((workspace) => workspace.id === id)),
+  };
+});
 vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
   selectZoomFactor: () => readable(1),
   selectCounterScale: () => readable(1),
 }));
 vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', () => ({
   selectOnboardingActive: () => readable(false),
+}));
+vi.mock('$store/renderer/slices/machine-rail/machine-rail-selectors', () => ({
+  selectMachineRailShown: () => readable(false),
+  selectIsRailMachineShown: () => railShown,
 }));
 vi.mock('$lib/utils/workspace-navigation', () => ({
   navigateBackFromSettings: vi.fn(),
@@ -64,6 +73,7 @@ describe('WindowTitleBar', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     guestSession.set(null);
+    railShown.set(true);
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -71,6 +81,19 @@ describe('WindowTitleBar', () => {
         disconnect() {}
       },
     );
+  });
+
+  it('holds hidden-device titles and publishes the latest title when the device returns', async () => {
+    railShown.set(false);
+    const view = render(WindowTitleBar, { workspaceId: 'ws-1' });
+    await tick();
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    await view.rerender({ workspaceId: 'ws-2' });
+    await tick();
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    railShown.set(true);
+    await tick();
+    expect(mocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.WINDOW.SET_TITLE, { title: 'Two' });
   });
 
   it('does not issue unused line-stat reads on mount or workspace changes', async () => {

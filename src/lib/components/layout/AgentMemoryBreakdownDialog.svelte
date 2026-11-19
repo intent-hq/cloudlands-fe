@@ -16,6 +16,7 @@
   import Fa from 'svelte-fa';
   import { faTriangleExclamation } from '@fortawesome/free-solid-svg-icons';
   import { Tooltip } from '$lib/components/ui/tooltip';
+  import { Badge } from '$lib/components/ui/badge';
   import {
     Accordion,
     AccordionContent,
@@ -29,6 +30,12 @@
     selectAgentMemoryUsage,
     selectAgentMemoryUsageError,
   } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
+  import { selectWorkspaceTitlesById } from '$store/renderer/slices/workspace/workspace-selectors';
+  import { selectProviderCatalogEntries } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
+  import type {
+    AgentMemoryRemoteOwner,
+    AgentMemoryUsageAgentWirePayload,
+  } from '$store/renderer/slices/daemon-health/daemon-health-types';
   import { formatMemory } from './DaemonStatusIndicator.svelte';
 
   interface Props {
@@ -40,6 +47,8 @@
 
   const agentMemoryUsage$ = selectAgentMemoryUsage();
   const agentMemoryUsageError$ = selectAgentMemoryUsageError();
+  const providerEntries$ = selectProviderCatalogEntries();
+  const workspaceTitles$ = selectWorkspaceTitlesById();
 
   let open = $state(true);
   // Agent ids whose process list is expanded.
@@ -49,6 +58,65 @@
     return count === 1
       ? m.layout_agentMemoryBreakdown_processes_one({ count: formatNumber(count) })
       : m.layout_agentMemoryBreakdown_processes_many({ count: formatNumber(count) });
+  }
+
+  // The owning backend's name, falling back to a short backend id.
+  function ownerName(owner: AgentMemoryRemoteOwner): string {
+    return owner.backendName.trim() || owner.backendId.slice(0, 8);
+  }
+
+  // Provider display names from the daemon catalog; unknown ids pass through.
+  function providerName(providerId: string): string {
+    return $providerEntries$.find((entry) => entry.id === providerId)?.shortName ?? providerId;
+  }
+
+  // An agent run for another backend is named by its launch on newer
+  // daemons; older ones send no name and a backend workspace id that cannot
+  // be resolved here, so fall back to provider and model, then a short id.
+  function agentLabel(agent: AgentMemoryUsageAgentWirePayload): string {
+    const name = agent.agentName?.trim();
+    if (name) return name;
+    if (agent.remoteOwner && agent.provider) return providerModel(agent);
+    return m.layout_agentMemoryBreakdown_unnamedAgent_label({ id: agent.agentId.slice(0, 8) });
+  }
+
+  function providerModel(agent: AgentMemoryUsageAgentWirePayload): string {
+    const provider = providerName(agent.provider ?? '');
+    // i18n-ignore (separator between provider and model names)
+    return agent.model ? `${provider} · ${agent.model}` : provider;
+  }
+
+  // "for <backend>", plus the backend's workspace title when the launch sent one.
+  function ownerTag(agent: AgentMemoryUsageAgentWirePayload, owner: AgentMemoryRemoteOwner) {
+    const tag = m.layout_agentMemoryBreakdown_remoteOwner_label({ backend: ownerName(owner) });
+    const workspace = agent.workspaceTitle?.trim();
+    return workspace ? `${tag} · ${workspace}` : tag; // i18n-ignore (separator)
+  }
+
+  // Local rows carry no title: resolve it from this client's workspaces.
+  function localWorkspaceLabel(workspaceId: string): string {
+    return $workspaceTitles$[workspaceId]?.trim() || workspaceId;
+  }
+
+  function providerDetail(agent: AgentMemoryUsageAgentWirePayload): string {
+    if (!agent.provider) return '';
+    return agent.model ? `${agent.provider}/${agent.model}` : agent.provider;
+  }
+
+  // Local rows: workspace (title, else id) and provider/model. Remote rows:
+  // provider/model only when the label is the agent's name.
+  function agentDetail(agent: AgentMemoryUsageAgentWirePayload): string {
+    if (agent.remoteOwner) return agent.agentName?.trim() ? providerDetail(agent) : '';
+    const parts: string[] = [];
+    if (agent.workspaceId) {
+      parts.push(
+        m.layout_agentMemoryBreakdown_workspace_label({
+          workspace: localWorkspaceLabel(agent.workspaceId),
+        }),
+      );
+    }
+    if (agent.provider) parts.push(providerDetail(agent));
+    return parts.join(' · '); // i18n-ignore (separator between already-localized parts)
   }
 </script>
 
@@ -102,13 +170,17 @@
               <AccordionTrigger>
                 <span class="flex items-center justify-between gap-3 min-w-0">
                   <span class="flex min-w-0 flex-col">
-                    <span class="truncate text-foreground">{agent.agentName}</span>
-                    <span class="truncate">
-                      {m.layout_agentMemoryBreakdown_workspace_label({
-                        workspace: agent.workspaceId,
-                      })}
-                      · {agent.provider}{agent.model ? `/${agent.model}` : ''}
+                    <span class="flex min-w-0 items-center gap-1.5">
+                      <span class="truncate text-foreground">{agentLabel(agent)}</span>
+                      {#if agent.remoteOwner}
+                        <Badge variant="dot" size="compact" class="min-w-0 shrink">
+                          <span class="min-w-0 truncate">{ownerTag(agent, agent.remoteOwner)}</span>
+                        </Badge>
+                      {/if}
                     </span>
+                    {#if agentDetail(agent)}
+                      <span class="truncate">{agentDetail(agent)}</span>
+                    {/if}
                   </span>
                   <span class="flex shrink-0 flex-col items-end tabular-nums">
                     <span class="text-foreground">{formatMemory(agent.memoryBytes)}</span>
@@ -124,7 +196,7 @@
                 getText={(proc) => proc.name}
                 virtualize={false}
                 ariaLabel={m.layout_agentMemoryBreakdown_processList_ariaLabel({
-                  agent: agent.agentName,
+                  agent: agentLabel(agent),
                 })}
               >
                 {#snippet row({ item: proc })}

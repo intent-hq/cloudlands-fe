@@ -1,7 +1,7 @@
 name: Nightly Shifted-Clock Unit Tests
 
 # Runs the unit suite with the real clock moved to an odd UTC time of day
-# (src/shifted-test-clock.ts). A test that pins a fake clock and then falls back
+# (src/test/shifted-test-clock.ts). A test that pins a fake clock and then falls back
 # to the real one passes or fails depending on when CI runs: cloudlands-fe#3574
 # passed its PR checks in the morning and failed 20/20 in the merge queue after
 # 08:00 UTC (merge_group run 39583441525). The intent/no-fake-clock-reset-before-assertion
@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   # Where paid-label jobs run: a free self-hosted slot first, else WarpBuild
-  # (GitHub when WarpBuild is off); `cloud` skips the self-hosted step.
+  # (GitHub's larger runners are off); `cloud` skips the self-hosted step.
   # See runner-route.yml.
   runner-route:
     uses: ./.github/workflows/runner-route.yml
@@ -43,7 +43,7 @@ jobs:
     needs: runner-route
     # A failed route job must not block this job: it runs on its fallback label.
     if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON(needs.runner-route.outputs.slots || '{}')[format('test-unit-{0}', matrix.shard)] || fromJSON('["gh-linux-8x"]') }}
+    runs-on: ${{ fromJSON(needs.runner-route.outputs.slots || '{}')[format('test-unit-{0}', matrix.shard)] || fromJSON('["warp-ubuntu-2404-x64-8x"]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -62,13 +62,10 @@ jobs:
         with:
           python-version: '3.12'
       - name: Checkout shared transfer-selection fixtures
-        uses: actions/checkout@v7
+        uses: ./.github/actions/checkout-pinned
         with:
-          repository: intent-hq/intent
           ref: main
           path: .cache/transfer-selection-contract
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
           sparse-checkout: |
             /docs/protocol/fixtures/transfer-selection/
             /scripts/
@@ -88,22 +85,60 @@ jobs:
         id: backend-keychain-fixtures
         run: node scripts/backend-keychain-fixtures.mjs | tee -a "$GITHUB_OUTPUT"
       - name: Checkout pinned backend Keychain contract
-        uses: actions/checkout@v7
+        uses: ./.github/actions/checkout-pinned
         with:
-          repository: intent-hq/intent
           ref: ${{ steps.backend-keychain-fixtures.outputs.sourceCommit }}
           path: .cache/backend-keychain-contract
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
           sparse-checkout: |
             /docs/protocol/fixtures/backend-keychain/v1/
             /scripts/backend-keychain-contract.mjs
+            /scripts/lib/fixture-copy.mjs
       - name: Verify backend Keychain fixture provenance
         env:
           SOURCE_COMMIT: ${{ steps.backend-keychain-fixtures.outputs.sourceCommit }}
         run: >-
           node .cache/backend-keychain-contract/scripts/backend-keychain-contract.mjs verify
           --source-root .cache/backend-keychain-contract --source-commit "$SOURCE_COMMIT"
+          --component cloudlands-fe --component-root .
+      - name: Read suggested-prompts case pin
+        id: suggested-prompts-cases
+        run: node scripts/suggested-prompts-fixtures.mjs | tee -a "$GITHUB_OUTPUT"
+      - name: Checkout pinned suggested-prompts cases
+        uses: ./.github/actions/checkout-pinned
+        with:
+          ref: ${{ steps.suggested-prompts-cases.outputs.sourceCommit }}
+          path: .cache/suggested-prompts-contract
+          sparse-checkout: |
+            /docs/protocol/fixtures/suggested-prompts/v1/
+            /scripts/suggested-prompts-contract.mjs
+            /scripts/lib/fixture-copy.mjs
+      - name: Verify suggested-prompts case provenance
+        env:
+          SOURCE_COMMIT: ${{ steps.suggested-prompts-cases.outputs.sourceCommit }}
+        run: >-
+          node .cache/suggested-prompts-contract/scripts/suggested-prompts-contract.mjs verify
+          --source-root .cache/suggested-prompts-contract --source-commit "$SOURCE_COMMIT"
+          --component cloudlands-fe --component-root .
+      - name: Read turn-start events pin
+        id: turn-start-events
+        # bash implies pipefail, so a loader error is not hidden by tee.
+        shell: bash
+        run: node scripts/turn-start-fixtures.mjs | tee -a "$GITHUB_OUTPUT"
+      - name: Checkout pinned turn-start events
+        uses: ./.github/actions/checkout-pinned
+        with:
+          ref: ${{ steps.turn-start-events.outputs.sourceCommit }}
+          path: .cache/turn-start-contract
+          sparse-checkout: |
+            /docs/protocol/fixtures/turn-start/turn-start-events.json
+            /scripts/turn-start-contract.mjs
+            /scripts/lib/fixture-copy.mjs
+      - name: Verify turn-start events provenance
+        env:
+          SOURCE_COMMIT: ${{ steps.turn-start-events.outputs.sourceCommit }}
+        run: >-
+          node .cache/turn-start-contract/scripts/turn-start-contract.mjs verify
+          --source-root .cache/turn-start-contract --source-commit "$SOURCE_COMMIT"
           --component cloudlands-fe --component-root .
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

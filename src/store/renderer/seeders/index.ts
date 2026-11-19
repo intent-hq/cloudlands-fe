@@ -6,19 +6,20 @@
  * hydration and business subscriptions are owned by the root sagas.
  */
 import './workspaces-seeder';
-import './active-streams-bridge-seeder';
 import './agent-ipc-bridge-seeder';
 import './backend-status-bridge-seeder';
 import './connections-bridge-seeder';
+import './machine-setup-bridge-seeder';
 import './guest-sessions-bridge-seeder';
+import './machine-rail-bridge-seeder';
+import './recent-agents-bridge-seeder';
+import './remote-machines-bridge-seeder';
 import './presence-bridge-seeder';
 import './host-bridge-seeder';
 import './git-bridge-seeder';
 import './file-bridge-seeder';
 import './repo-config-bridge-seeder';
 import './provider-status-bridge-seeder';
-import './antigravity-setup-bridge-seeder';
-import './pi-mcp-bridge-seeder';
 import './user-mcp-bridge-seeder';
 import './shell-reveal-bridge-seeder';
 import './model-catalog-bridge-seeder';

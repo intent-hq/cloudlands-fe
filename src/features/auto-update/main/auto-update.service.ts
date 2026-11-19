@@ -49,6 +49,7 @@ import {
 } from './update-telemetry';
 import { estimateDirCreatedAtMs } from './user-data-age';
 import { isUpdateChannel, type UpdateChannel, type UpdateState, type UpdateStatus } from '../types';
+import type { LocalPrefKey } from '../../../main/local-pref-keys';
 
 const { autoUpdater } = electronUpdater;
 
@@ -109,6 +110,7 @@ class AutoUpdateService {
     error: null,
     channel: 'stable',
     shareStatistics: true,
+    downloadedToastDismissedAt: null,
   };
 
   private initialized = false;
@@ -489,7 +491,7 @@ class AutoUpdateService {
    */
   private markCheckSucceededToday(periods: RequestPeriods): void {
     const now = new Date();
-    const updates: Array<[string, string]> = [];
+    const updates: Array<[LocalPrefKey, string]> = [];
     const today = utcDay(now);
     if (this.lastSuccessfulCheckDay !== today) {
       this.lastSuccessfulCheckDay = today;
@@ -637,6 +639,7 @@ class AutoUpdateService {
         this.maybeRunQueuedChannelSwitchRecheck('available');
         return;
       }
+      this.state.downloadedToastDismissedAt = null;
       this.state.updateInfo = {
         version: info.version,
         releaseDate: info.releaseDate,
@@ -841,6 +844,11 @@ class AutoUpdateService {
     await setLocalPref(UPDATE_CHANNEL_STORAGE_KEY, channel);
   }
 
+  /** @internal Test seam: run an automatic (startup/periodic/daily) check and await its state. */
+  __checkForUpdatesForTesting(trigger: UpdateCheckTrigger): Promise<UpdateState> {
+    return this.checkForUpdates(trigger);
+  }
+
   private async checkForUpdates(trigger: UpdateCheckTrigger = 'periodic'): Promise<UpdateState> {
     // 'disabled' suppresses every automatic check path funneling through
     // here (startup timer, periodic interval, focus/resume staleness check).
@@ -975,6 +983,7 @@ class AutoUpdateService {
    */
   async checkForUpdatesManual(trigger: UpdateCheckTrigger = 'manual'): Promise<UpdateState> {
     assertNormalAppOperation();
+    this.state.downloadedToastDismissedAt = null;
     // A 'downloaded' state does not early-return: a manual check must still
     // query the feed so a newer version can supersede the pending artifact.
     // A same-version answer keeps the 'downloaded' UI (no "up to date" toast,
@@ -1013,7 +1022,9 @@ class AutoUpdateService {
 
     logger.info('Manual update check initiated', { trigger });
     this.isManualCheck = true;
-    return this.checkForUpdates(trigger);
+    const state = await this.checkForUpdates(trigger);
+    this.sendToRenderer('auto-update:status-changed', this.state);
+    return state;
   }
 
   /**
@@ -1177,13 +1188,13 @@ class AutoUpdateService {
         return;
       }
 
-      logger.info('Saving window sessions before installing update...');
-      // Persist every live backend. activeId remains only the boot restore default.
+      logger.info('Saving window frames before installing update...');
+      // Persist every live frame. activeId remains only the boot restore default.
       await saveAllWindowSessions();
       isInstallingUpdate = true;
       // quitAndInstall() closes every window BEFORE before-quit fires (macOS),
-      // so mark teardown now — the window close listeners must not tombstone/
-      // prune the buckets saveAllWindowSessions() just wrote.
+      // so mark teardown now — the window close listeners must not drop the
+      // frames saveAllWindowSessions() just wrote.
       markWindowSessionTeardown();
 
       logger.info('Installing update and restarting...');
@@ -1200,6 +1211,13 @@ class AutoUpdateService {
     } finally {
       this.isConfirmingInstall = false;
     }
+  }
+
+  /** A user dismissal belongs to the app, including renderers created later. */
+  dismissDownloadedToast(): void {
+    if (this.state.status !== 'downloaded') return;
+    this.state.downloadedToastDismissedAt = Date.now();
+    this.sendToRenderer('auto-update:status-changed', this.state);
   }
 
   getState(): UpdateState {
@@ -1348,6 +1366,7 @@ export const autoUpdateService = new AutoUpdateService();
 
 /**
  * Flag indicating the app is quitting to install an update.
- * When true, the window-all-closed handler should not delete window-sessions.json.
+ * When true, the window-all-closed handler should not discard the saved frames
+ * (window-frames.json).
  */
 export let isInstallingUpdate = false;

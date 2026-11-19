@@ -4,9 +4,17 @@
  * Handles app-level and system operations.
  */
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  nativeTheme,
+  shell,
+  webContents as electronWebContents,
+} from 'electron';
 import { assertNormalAppOperation, isIsolatedTestBuild } from '../../../main/isolated-test-profile';
-import { spawn } from 'child_process';
 import {
   ANY_HOST,
   collectOpenWorkspaceIds,
@@ -18,7 +26,15 @@ import {
   type WindowHostChecker,
   type WindowHostScope,
 } from './window-workspace-tracking';
-import { getBackendIdForWindow } from '../../../main/window-backend';
+import {
+  getBackendIdForWebContents,
+  getBackendIdForWindow,
+  getRendererWebContents,
+  getShownRendererWebContents,
+  getWindowForWebContents,
+  isMachineViewOf,
+  isShownRenderer,
+} from '../../../main/window-backend';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
 import {
   clearWindowBrowserFocusOwner,
@@ -37,7 +53,6 @@ import {
   DialogMessageSchema,
   DialogOpenSchema,
   EmptySchema,
-  JetbrainsOpenSchema,
   ShellOpenExternalSchema,
   ShellShowItemInFolderSchema,
   SystemExecuteCommandSchema,
@@ -47,22 +62,20 @@ import {
   UserMcpCheckAuthSchema,
   UserMcpTestConnectionSchema,
   VscodeOpenDiffSchema,
-  VscodeOpenFileSchema,
-  VscodeOpenGitDiffSchema,
   WindowCreateSchema,
   WindowOpenNewSchema,
   WindowSetThemeSchema,
+  WindowSetTranslucencySchema,
+  WindowSetMenuBarAutoHideSchema,
   WindowSetTitleSchema,
   WindowSetInWorkspaceSchema,
   WindowSetOpenWorkspaceTabsSchema,
   WindowSetBrowserFocusedSchema,
   WindowSetFullScreenSchema,
-  XcodeOpenSchema,
 } from '../../../main/ipc-schemas';
 import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { broadcastToBrowserIpcClients } from '../../../main/browser-ipc-broadcast-adapter';
 import { execFileAsync } from '../../../shared/git/git-env';
-import { findBinary } from '../../../shared/main/find-binary';
 import { getBackendClient, getBackendIdForIpcSender } from '../../backend/main/backend.ipc';
 import { hostExec } from '../../../shared/main/host-exec';
 import { hostExecStream } from '../../../shared/main/host-exec-stream';
@@ -70,26 +83,25 @@ import {
   APP_CHANNELS,
   DEEP_LINK_CHANNELS,
   DIALOG_CHANNELS,
-  JETBRAINS_CHANNELS,
   LEGACY_CHANNELS,
   SHELL_CHANNELS,
   SYSTEM_CHANNELS,
   USER_MCP_CHANNELS,
   VSCODE_CHANNELS,
   WINDOW_CHANNELS,
-  XCODE_CHANNELS,
 } from '../../../shared/ipc/channels';
 import { Logger } from '../../../shared/logger';
 import { m } from '../../../shared/paraglide/messages.js';
-import { MINIMUM_NODE_VERSION } from '../../../shared/constants/auggie';
 import { findVSCodeAsync } from '../../../shared/main/async-utils';
 import { withDiffTempFiles } from '../../ide/main/diff-temp-files.service';
 import {
+  applyMenuBarAutoHide,
+  applyWindowTranslucency,
   getWindowAppearanceOptions,
   getWindowBackgroundColor,
   getWindowTitleBarOptions,
+  setWindowTranslucencyEnabled,
 } from '../../../shared/main/window-appearance';
-import { meetsMinimumVersion } from '../../../shared/utils/version-compare';
 import { posixSingleQuote } from '../../../shared/utils/posix-single-quote';
 import { resolveAppIconPath } from '../../../main/utils/resolve-app-icon';
 import {
@@ -97,8 +109,22 @@ import {
   registerWindowTitleListener,
 } from '../../../main/utils/resolve-app-title';
 import { isHudWindow, isTrackedHudWindow } from '../../../main/hud-window';
+import {
+  frameMachines,
+  frameToShow,
+  isFrame,
+  rendererFor,
+  shownMachine,
+} from '../../../main/frames';
+import { selectFrameMachine } from '../../../main/machine-rail-state';
+import { isDockWindow } from '../../../main/dock-window';
+import { saveMenuBarAutoHidePref } from '../../../main/menu-bar-auto-hide-pref';
+import { registerDockPlacementHandlers } from '../../../main/dock-placement-ipc';
+import { isDockAnnotationWindow } from '../../../main/dock-annotation-identity';
 import { LOCAL_CONNECTION_ID } from '../../../shared/types/connections';
 import { CHIEF_WORKSPACE_ID } from '../../../shared/types/branded-ids';
+import { isDesktopOverlayWindow } from '../../../shared/main/desktop-overlay-window';
+import { openExternal } from '../../../main/open-external';
 
 // ESM-compatible __dirname
 const __filename = fileURLToPath(import.meta.url);
@@ -111,7 +137,8 @@ let nativeThemeBackgroundSyncInstalled = false;
 const WINDOW_OPEN_REQUEST_RETENTION_MS = 5 * 60 * 1000;
 const MAX_TRACKED_WINDOW_OPEN_REQUESTS = 256;
 
-type WindowOpenResult = { success: true; windowId: number } | { success: false; error: string };
+type WindowOpenResult =
+  { success: true; windowId: number; reused?: boolean } | { success: false; error: string };
 type WindowOpenRequestEntry = {
   result: Promise<WindowOpenResult>;
   settledAt?: number;
@@ -120,6 +147,8 @@ type WindowOpenRequestEntry = {
 function refreshNativeWindowBackgrounds(): void {
   const backgroundColor = getWindowBackgroundColor(nativeTheme.shouldUseDarkColors);
   for (const window of BrowserWindow.getAllWindows()) {
+    if (isDockWindow(window) || isDockAnnotationWindow(window) || isDesktopOverlayWindow(window))
+      continue;
     window.setBackgroundColor(backgroundColor);
   }
 }
@@ -184,30 +213,38 @@ function getPayloadWorkspaceId(data: unknown): string | undefined {
 // Window Workspace State Tracking
 // ============================================================================
 
-/** Track which windows are currently in a workspace (for menu state) */
+/*
+ * Each map below is keyed by the renderer that reported its entry: a window's
+ * own renderer by the window id, a machine view (machine rail) by its negated
+ * web contents id. So each machine in a window hosts its own workspaces,
+ * shown or hidden, and agent browser ops for a machine reach its renderer.
+ * Lookups about what a window shows (menus, focus) read its shown renderer.
+ */
+
+/** Track which renderers are currently in a workspace (for menu state) */
 const windowWorkspaceState = new Map<number, boolean>();
 /**
- * Track which workspace each window is viewing, with the host (backend id)
- * the window was connected to when it reported it. Workspace ids are only
+ * Track which workspace each renderer is viewing, with the host (backend id)
+ * the renderer was connected to when it reported it. Workspace ids are only
  * unique per host, so every lookup by workspace id takes a host scope.
  */
 const windowWorkspaceIds = new Map<number, ActiveWorkspaceEntry>();
 /**
- * Diagnostic only: the last workspace each window ever reported, kept when the
- * window leaves the workspace so hang/crash logs still carry context.
+ * Diagnostic only: the last workspace each renderer ever reported, kept when it
+ * leaves the workspace so hang/crash logs still carry context.
  */
 const lastKnownWindowWorkspaceIds = new Map<number, string>();
-/** Track which workspace tabs are open per window, with the window's host. */
+/** Track which workspace tabs are open per renderer, with the renderer's host. */
 const windowOpenWorkspaceTabs = new Map<number, OpenWorkspaceTabsEntry>();
 /**
- * Workspaces each window hosts in the background for agent browser ops
+ * Workspaces each renderer hosts in the background for agent browser ops
  * (see {@link adoptWorkspaceForBackgroundHosting}): no tab, never displayed,
- * but routed to like an open workspace. `confirmed` is what the window last
+ * but routed to like an open workspace. `confirmed` is what the renderer last
  * reported hosting; `pending` holds adoptions sent but not yet reported,
  * each with an expiry so a request the renderer never received (it was
- * booting, or reloading) cannot pin the workspace to a window that does not
- * host it — the next browser op adopts again. Dropped when the window closes
- * or its renderer reloads.
+ * booting, or reloading) cannot pin the workspace to a renderer that does not
+ * host it — the next browser op adopts again. Dropped when the renderer goes
+ * away or reloads.
  */
 interface BackgroundAdoptions {
   backendId: string;
@@ -216,49 +253,126 @@ interface BackgroundAdoptions {
 }
 const windowBackgroundAdoptions = new Map<number, BackgroundAdoptions>();
 
-/** How long an adoption may stay unconfirmed by the window before it lapses. */
+/** How long an adoption may stay unconfirmed by the renderer before it lapses. */
 const BACKGROUND_ADOPTION_CONFIRM_MS = 10_000;
 
-/** The background-hosted workspaces in effect per window (lapsed pending ones dropped). */
+/** The background-hosted workspaces in effect per renderer (lapsed pending ones dropped). */
 function windowBackgroundWorkspaces(): Map<number, OpenWorkspaceTabsEntry> {
   const now = Date.now();
   const effective = new Map<number, OpenWorkspaceTabsEntry>();
-  for (const [windowId, adoptions] of windowBackgroundAdoptions) {
+  for (const [key, adoptions] of windowBackgroundAdoptions) {
     for (const [workspaceId, expiresAt] of adoptions.pending) {
       if (now >= expiresAt) adoptions.pending.delete(workspaceId);
     }
     const workspaceIds = [...new Set([...adoptions.confirmed, ...adoptions.pending.keys()])];
     if (workspaceIds.length === 0) {
-      windowBackgroundAdoptions.delete(windowId);
+      windowBackgroundAdoptions.delete(key);
       continue;
     }
-    effective.set(windowId, { workspaceIds, backendId: adoptions.backendId });
+    effective.set(key, { workspaceIds, backendId: adoptions.backendId });
   }
   return effective;
 }
 
-/** Liveness + current host of a tracked window, read from Electron. */
+/** The registry key of `contents`, a renderer `window` hosts. */
+function rendererKey(window: BrowserWindow, contents: Electron.WebContents): number {
+  return contents !== window.webContents && isMachineViewOf(window, contents)
+    ? -contents.id
+    : window.id;
+}
+
+function shownRendererKey(window: BrowserWindow): number {
+  return rendererKey(window, getShownRendererWebContents(window));
+}
+
+interface Renderer {
+  window: BrowserWindow;
+  contents: Electron.WebContents;
+}
+
+/** The live renderer behind a registry key, or null once it is gone. */
+function resolveRendererKey(key: number): Renderer | null {
+  if (key > 0) {
+    const window = BrowserWindow.fromId(key);
+    return window && !window.isDestroyed() ? { window, contents: window.webContents } : null;
+  }
+  const contents = electronWebContents.fromId(-key);
+  if (!contents || contents.isDestroyed()) return null;
+  const window = getWindowForWebContents(contents);
+  return window && isMachineViewOf(window, contents) ? { window, contents } : null;
+}
+
+/** Liveness + current host of a tracked renderer, read from Electron. */
 const liveWindowHostChecker: WindowHostChecker = {
-  isAlive(windowId: number) {
-    const win = BrowserWindow.fromId(windowId);
-    return !!win && !win.isDestroyed();
+  isAlive(key: number) {
+    return resolveRendererKey(key) !== null;
   },
-  backendIdOf(windowId: number) {
-    const win = BrowserWindow.fromId(windowId);
-    return win && !win.isDestroyed() ? getBackendIdForWindow(win) : null;
+  backendIdOf(key: number) {
+    const renderer = resolveRendererKey(key);
+    if (!renderer) return null;
+    // A positive key is a window's own page (a HUD; frames' pages report nothing).
+    return key > 0
+      ? getBackendIdForWindow(renderer.window)
+      : getBackendIdForWebContents(renderer.contents);
   },
 };
 
+function forgetRenderer(key: number): void {
+  clearWindowBrowserFocusOwner(key);
+  windowWorkspaceState.delete(key);
+  windowWorkspaceIds.delete(key);
+  lastKnownWindowWorkspaceIds.delete(key);
+  windowOpenWorkspaceTabs.delete(key);
+  windowBackgroundAdoptions.delete(key);
+  app.emit('window-workspace-state-changed');
+}
+
+const observedMachineViews = new WeakSet<Electron.WebContents>();
+
 /**
- * The workspace a window is viewing, only while the window is still on the
- * host it reported from (a window that switched hosts has not re-reported).
+ * A machine view's entries go with it; a reload drops what it hosted in the
+ * background. (A window's own renderer is observed when the window is created.)
  */
-function currentViewedWorkspaceId(windowId: number): string | undefined {
-  const entry = windowWorkspaceIds.get(windowId);
+function observeMachineView(key: number, contents: Electron.WebContents): void {
+  if (key > 0 || observedMachineViews.has(contents)) return;
+  observedMachineViews.add(contents);
+  const forgetBackgroundWorkspaces = () => {
+    clearWindowBrowserFocusOwner(key);
+    if (windowBackgroundAdoptions.delete(key)) app.emit('window-workspace-state-changed');
+  };
+  contents.on('did-navigate', forgetBackgroundWorkspaces);
+  contents.on('render-process-gone', forgetBackgroundWorkspaces);
+  contents.once('destroyed', () => forgetRenderer(key));
+}
+
+/** The reporting renderer of an IPC event, keyed for the maps above. */
+function reportingRenderer(
+  sender: Electron.WebContents,
+): { window: BrowserWindow; key: number } | null {
+  const window = getWindowForWebContents(sender);
+  if (!window) return null;
+  const key = rendererKey(window, sender);
+  observeMachineView(key, sender);
+  return { window, key };
+}
+
+/**
+ * The workspace the renderer `window` shows is viewing, only while that
+ * renderer is still on the host it reported from (a window that switched
+ * hosts has not re-reported).
+ */
+function currentViewedWorkspaceId(window: BrowserWindow): string | undefined {
+  const key = shownRendererKey(window);
+  const entry = windowWorkspaceIds.get(key);
   if (!entry) return undefined;
-  return entryMatchesScope(windowId, entry.backendId, ANY_HOST, liveWindowHostChecker)
+  return entryMatchesScope(key, entry.backendId, ANY_HOST, liveWindowHostChecker)
     ? entry.workspaceId
     : undefined;
+}
+
+/** The workspace the renderer `window` shows is viewing (see {@link currentViewedWorkspaceId}). */
+export function getViewedWorkspaceId(window: BrowserWindow): string | undefined {
+  return window.isDestroyed() ? undefined : currentViewedWorkspaceId(window);
 }
 
 /**
@@ -268,7 +382,7 @@ function currentViewedWorkspaceId(windowId: number): string | undefined {
 export function isFocusedWindowInWorkspace(): boolean {
   const focusedWindow = BrowserWindow.getFocusedWindow();
   if (!focusedWindow) return false;
-  return windowWorkspaceState.get(focusedWindow.id) ?? false;
+  return windowWorkspaceState.get(shownRendererKey(focusedWindow)) ?? false;
 }
 
 /**
@@ -278,33 +392,22 @@ export function isFocusedWindowInWorkspace(): boolean {
 export function getFocusedWindowWorkspaceId(): string | undefined {
   const focusedWindow = BrowserWindow.getFocusedWindow();
   if (!focusedWindow) return undefined;
-  return currentViewedWorkspaceId(focusedWindow.id);
+  return currentViewedWorkspaceId(focusedWindow);
 }
 
-/**
- * Get the workspace ID a specific window is viewing right now (focused or
- * not). Returns undefined when the window is not in a workspace view. Lets
- * callers rank windows that actively show a workspace above windows that only
- * hold it in a background tab.
- */
-export function getViewedWorkspaceIdForWindow(windowId: number): string | undefined {
-  return currentViewedWorkspaceId(windowId);
-}
-
-/**
- * Get the last-known workspace ID viewed by a specific window, for diagnostics.
- * Unlike the current-workspace maps this survives the window navigating away
- * from the workspace; it returns undefined only when the window has never
- * reported a workspace view.
- */
-export function getWorkspaceIdForWindow(windowId: number): string | undefined {
-  return lastKnownWindowWorkspaceIds.get(windowId);
+/** The workspace `contents` (a window's own page or a machine view, shown or not) last showed. */
+export function getLastKnownWorkspaceIdForRenderer(
+  contents: Electron.WebContents,
+): string | undefined {
+  if (contents.isDestroyed()) return undefined;
+  const window = getWindowForWebContents(contents);
+  return window ? lastKnownWindowWorkspaceIds.get(rendererKey(window, contents)) : undefined;
 }
 
 /**
  * Get all workspace IDs that have an open Electron window.
- * Includes both the currently viewed workspace per window AND all workspace
- * tabs open in each window. This ensures that workspaces open in background
+ * Includes both the currently viewed workspace per renderer AND all workspace
+ * tabs open in each renderer. This ensures that workspaces open in background
  * tabs (with running agents) are not treated as orphaned during memory cleanup.
  */
 export function getAllOpenWorkspaceIds(): string[] {
@@ -317,9 +420,9 @@ export function getAllOpenWorkspaceIds(): string[] {
 }
 
 /**
- * Get the Electron window ID actively viewing a workspace on the hosts allowed
+ * Get the Electron window ID actively showing a workspace on the hosts allowed
  * by `scope` (the owning backend id, or the explicit `ANY_HOST`).
- * Returns undefined if no such window is currently viewing that workspace.
+ * Returns undefined if no such window is currently showing that workspace.
  * NOTE: Returns only the FIRST matching window. Use getWindowIdsForWorkspace()
  * when you need all windows viewing a workspace (e.g., for broadcasting).
  */
@@ -327,30 +430,30 @@ export function getWindowIdForWorkspace(
   workspaceId: string,
   scope: WindowHostScope,
 ): number | undefined {
-  for (const [windowId, entry] of windowWorkspaceIds) {
+  for (const [key, entry] of windowWorkspaceIds) {
     if (entry.workspaceId !== workspaceId) continue;
-    if (!liveWindowHostChecker.isAlive(windowId)) {
+    const renderer = resolveRendererKey(key);
+    if (!renderer) {
       // Clean up stale entry
-      windowWorkspaceIds.delete(windowId);
+      windowWorkspaceIds.delete(key);
       continue;
     }
-    if (entryMatchesScope(windowId, entry.backendId, scope, liveWindowHostChecker)) {
-      return windowId;
+    if (
+      shownRendererKey(renderer.window) === key &&
+      entryMatchesScope(key, entry.backendId, scope, liveWindowHostChecker)
+    ) {
+      return renderer.window.id;
     }
   }
   return undefined;
 }
 
 /**
- * Get ALL Electron window IDs that have a workspace open on the hosts allowed
- * by `scope` — the backend id that owns the workspace, or the explicit
- * `ANY_HOST` opt-out. Workspace ids are only unique per host (the Assistant's
- * id is the same on every daemon), so the scope is required.
- * Multiple windows can view the same workspace simultaneously.
- * Includes windows where the workspace is in background tabs, not just actively viewed.
- * Returns an empty array if no windows have the workspace open.
+ * Registry keys of every renderer that has a workspace open (or hosts it in
+ * the background) on the hosts allowed by `scope`. Resolve a key's backend
+ * with {@link getBackendIdForRendererKey}.
  */
-export function getWindowIdsForWorkspace(workspaceId: string, scope: WindowHostScope): number[] {
+export function getRendererKeysForWorkspace(workspaceId: string, scope: WindowHostScope): number[] {
   return collectWindowIdsForWorkspace(
     workspaceId,
     scope,
@@ -362,22 +465,94 @@ export function getWindowIdsForWorkspace(workspaceId: string, scope: WindowHostS
 }
 
 /**
- * Make sure some window on `backendId` (the host that owns the workspace)
+ * Live web contents of every renderer (a window's own, or a machine view the
+ * window may not show) that has `workspaceId` open or hosts it in the
+ * background on the hosts allowed by `scope`. Send workspace-scoped messages
+ * here, not to the hosting window's own web contents: a hidden machine view's
+ * workspace lives in that view, while the window's own renderer belongs to
+ * another host.
+ */
+export function getRendererWebContentsForWorkspace(
+  workspaceId: string,
+  scope: WindowHostScope,
+): Electron.WebContents[] {
+  return getRendererKeysForWorkspace(workspaceId, scope).flatMap((key) => {
+    const contents = resolveRendererKey(key)?.contents;
+    return contents && !contents.isDestroyed() ? [contents] : [];
+  });
+}
+
+/**
+ * Whether a renderer connected to `backendId` runs the workspace shell (it
+ * reported its tab strip), so it can host that backend's workspaces.
+ */
+export function hasWorkspaceShellFor(backendId: string): boolean {
+  for (const [key, entry] of windowOpenWorkspaceTabs) {
+    if (entryMatchesScope(key, entry.backendId, backendId, liveWindowHostChecker)) return true;
+  }
+  return false;
+}
+
+/**
+ * The workspace `contents` (a window's own page or a machine view, shown or
+ * not) is viewing, only while it is still on the host it reported from.
+ */
+export function getViewedWorkspaceIdForRenderer(
+  contents: Electron.WebContents,
+): string | undefined {
+  if (contents.isDestroyed()) return undefined;
+  const window = getWindowForWebContents(contents);
+  if (!window) return undefined;
+  const key = rendererKey(window, contents);
+  const entry = windowWorkspaceIds.get(key);
+  if (!entry) return undefined;
+  return entryMatchesScope(key, entry.backendId, ANY_HOST, liveWindowHostChecker)
+    ? entry.workspaceId
+    : undefined;
+}
+
+/** The backend a tracked renderer is connected to, or null once it is gone. */
+export function getBackendIdForRendererKey(key: number): string | null {
+  return liveWindowHostChecker.backendIdOf(key);
+}
+
+/**
+ * Get ALL Electron window IDs that have a workspace open on the hosts allowed
+ * by `scope` — the backend id that owns the workspace, or the explicit
+ * `ANY_HOST` opt-out. Workspace ids are only unique per host (the Assistant's
+ * id is the same on every daemon), so the scope is required.
+ * Multiple windows can view the same workspace simultaneously.
+ * Includes windows where the workspace is in background tabs, or open in a
+ * machine the window does not show, not just actively viewed.
+ * Returns an empty array if no windows have the workspace open.
+ */
+export function getWindowIdsForWorkspace(workspaceId: string, scope: WindowHostScope): number[] {
+  const windowIds = new Set<number>();
+  for (const key of getRendererKeysForWorkspace(workspaceId, scope)) {
+    const renderer = resolveRendererKey(key);
+    if (renderer) windowIds.add(renderer.window.id);
+  }
+  return [...windowIds];
+}
+
+/**
+ * Make sure some renderer on `backendId` (the host that owns the workspace)
  * hosts `workspaceId`, so agent browser ops can reach its layout and mount
  * its tabs offscreen even when no window has the workspace open — its tab
  * was closed, or it was not reopened since a restart. Nothing visible
- * changes: the chosen window gets no workspace tab, no navigation and no
+ * changes: the chosen renderer gets no workspace tab, no navigation and no
  * focus; it only hydrates the workspace's saved layout in the background.
  *
- * When a window on that host already has the workspace open (or hosts it
- * in the background) this only reports it. Otherwise the focused window is
- * preferred, then any app window that runs the workspace shell (it reports
- * its tab strip). The adoption is recorded as pending before the request is
- * sent, so messages sent right after it route to that window; the window
- * confirms it with its next background-hosting report, and an unconfirmed
- * adoption lapses after {@link BACKGROUND_ADOPTION_CONFIRM_MS}.
+ * When a renderer on that host already has the workspace open (or hosts it
+ * in the background) this only reports it. Otherwise the focused window's
+ * renderers are preferred (the shown one first), then any renderer that runs
+ * the workspace shell (it reports its tab strip) — a machine the window does
+ * not show included. The adoption is recorded as pending before the request
+ * is sent, so messages sent right after it route to that renderer; the
+ * renderer confirms it with its next background-hosting report, and an
+ * unconfirmed adoption lapses after {@link BACKGROUND_ADOPTION_CONFIRM_MS}.
  *
- * @returns the hosting window id (undefined when no window is connected to
+ * @returns the hosting window id (undefined when no renderer is connected to
  *          `backendId`, so nothing can host the workspace) and whether this
  *          call adopted it
  */
@@ -388,48 +563,59 @@ export function adoptWorkspaceForBackgroundHosting(
   const hosting = getWindowIdsForWorkspace(workspaceId, backendId);
   if (hosting.length > 0) return { windowId: hosting[0], adopted: false };
 
-  const focusedId = BrowserWindow.getFocusedWindow()?.id;
-  const candidates = new Set<number>(
-    focusedId !== undefined && windowOpenWorkspaceTabs.has(focusedId) ? [focusedId] : [],
-  );
-  for (const windowId of windowOpenWorkspaceTabs.keys()) candidates.add(windowId);
-  const windowId = pickBackgroundHostWindow(backendId, candidates, liveWindowHostChecker);
-  if (windowId === undefined) return { windowId: undefined, adopted: false };
-  const window = BrowserWindow.fromId(windowId);
-  if (!window || window.isDestroyed() || window.webContents.isDestroyed()) {
+  const preferred: number[] = [];
+  const focused = BrowserWindow.getFocusedWindow();
+  if (focused && !focused.isDestroyed()) {
+    preferred.push(shownRendererKey(focused));
+    for (const contents of getRendererWebContents(focused)) {
+      preferred.push(rendererKey(focused, contents));
+    }
+  }
+  const candidates = new Set<number>(preferred.filter((key) => windowOpenWorkspaceTabs.has(key)));
+  for (const key of windowOpenWorkspaceTabs.keys()) candidates.add(key);
+  const key = pickBackgroundHostWindow(backendId, candidates, liveWindowHostChecker);
+  const renderer = key === undefined ? null : resolveRendererKey(key);
+  if (key === undefined || !renderer || renderer.contents.isDestroyed()) {
     return { windowId: undefined, adopted: false };
   }
 
-  const existing = windowBackgroundAdoptions.get(windowId);
+  const existing = windowBackgroundAdoptions.get(key);
   const adoptions =
     existing && existing.backendId === backendId
       ? existing
       : { backendId, confirmed: new Set<string>(), pending: new Map<string, number>() };
   adoptions.pending.set(workspaceId, Date.now() + BACKGROUND_ADOPTION_CONFIRM_MS);
-  windowBackgroundAdoptions.set(windowId, adoptions);
-  window.webContents.send(IPC_CHANNELS.BROWSER.HOST_WORKSPACE, { workspaceId, backendId });
-  logger.info('Background-hosting workspace for browser ops', { workspaceId, windowId });
+  windowBackgroundAdoptions.set(key, adoptions);
+  renderer.contents.send(IPC_CHANNELS.BROWSER.HOST_WORKSPACE, { workspaceId, backendId });
+  logger.info('Background-hosting workspace for browser ops', {
+    workspaceId,
+    windowId: renderer.window.id,
+    machineView: key < 0,
+  });
   app.emit('window-workspace-state-changed');
-  return { windowId, adopted: true };
+  return { windowId: renderer.window.id, adopted: true };
 }
 
 /**
- * Apply a window's report of the workspaces it hosts in the background:
+ * Apply a renderer's report of the workspaces it hosts in the background:
  * reported ones become confirmed, confirmed ones it no longer reports (the
  * workspace was deleted) are dropped, and pending adoptions it has not
  * reported yet keep waiting for their own confirmation or expiry (the
  * report may predate the request).
  */
-function applyBackgroundHostingReport(window: BrowserWindow, workspaceIds: string[]): void {
-  const backendId = getBackendIdForWindow(window);
-  const existing = windowBackgroundAdoptions.get(window.id);
+function applyBackgroundHostingReport(
+  key: number,
+  backendId: string,
+  workspaceIds: string[],
+): void {
+  const existing = windowBackgroundAdoptions.get(key);
   const pending = existing && existing.backendId === backendId ? existing.pending : new Map();
   for (const workspaceId of workspaceIds) pending.delete(workspaceId);
   if (workspaceIds.length === 0 && pending.size === 0) {
-    if (windowBackgroundAdoptions.delete(window.id)) app.emit('window-workspace-state-changed');
+    if (windowBackgroundAdoptions.delete(key)) app.emit('window-workspace-state-changed');
     return;
   }
-  windowBackgroundAdoptions.set(window.id, {
+  windowBackgroundAdoptions.set(key, {
     backendId,
     confirmed: new Set(workspaceIds),
     pending,
@@ -444,7 +630,7 @@ function applyBackgroundHostingReport(window: BrowserWindow, workspaceIds: strin
  * reporting phantom success.
  */
 export interface WorkspaceWindowDelivery {
-  /** Number of Electron windows the message was sent to. */
+  /** Number of renderers (window or machine view) the message was sent to. */
   windowCount: number;
   /**
    * Whether the browser-mode WebSocket bridge hook explicitly acknowledged
@@ -478,33 +664,30 @@ export function sendToWorkspaceWindows(
   data: unknown,
   scope: WindowHostScope,
 ): WorkspaceWindowDelivery {
-  let targetWindows: BrowserWindow[];
+  let targets: Electron.WebContents[];
   const isContentBearing = isContentBearingWorkspaceChannel(channel, data);
   const effectiveWorkspaceId =
     workspaceId ?? (isContentBearing ? getPayloadWorkspaceId(data) : undefined);
 
   if (effectiveWorkspaceId) {
-    const windowIds = getWindowIdsForWorkspace(effectiveWorkspaceId, scope);
-    if (windowIds.length > 0) {
-      targetWindows = windowIds
-        .map((id) => BrowserWindow.fromId(id))
-        .filter((w): w is BrowserWindow => !!w && !w.isDestroyed());
-    } else {
-      // Workspace-scoped events must never fall back to unrelated windows.
-      targetWindows = [];
-    }
+    // Workspace-scoped events go to the renderers hosting the workspace (a
+    // machine the window does not show included) and never fall back to
+    // unrelated windows.
+    targets = getRendererWebContentsForWorkspace(effectiveWorkspaceId, scope);
   } else if (isContentBearing) {
     // Without a workspace context there is no safe target for workspace content.
-    targetWindows = [];
+    targets = [];
   } else {
     // No workspace context — broadcast to all windows
-    targetWindows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
+    targets = BrowserWindow.getAllWindows()
+      .filter((w) => !w.isDestroyed())
+      .map((w) => w.webContents);
   }
 
   let windowCount = 0;
-  for (const window of targetWindows) {
-    if (window.webContents && !window.webContents.isDestroyed()) {
-      window.webContents.send(channel, data);
+  for (const contents of targets) {
+    if (contents && !contents.isDestroyed()) {
+      contents.send(channel, data);
       windowCount++;
     }
   }
@@ -533,7 +716,7 @@ export function sendToWorkspaceWindows(
 export function isFocusedWindowBrowserActive(): boolean {
   const focusedWindow = BrowserWindow.getFocusedWindow();
   if (!focusedWindow) return false;
-  return hasWindowBrowserFocusOwner(focusedWindow.id);
+  return hasWindowBrowserFocusOwner(shownRendererKey(focusedWindow));
 }
 
 // Clean up state when windows are closed
@@ -555,25 +738,34 @@ app.on('browser-window-created', (_event, window) => {
   // browser op re-adopts on demand.
   const windowId = window.id;
   const forgetBackgroundWorkspaces = () => {
+    clearWindowBrowserFocusOwner(windowId);
     if (windowBackgroundAdoptions.delete(windowId)) app.emit('window-workspace-state-changed');
   };
   window.webContents.on('did-navigate', forgetBackgroundWorkspaces);
   window.webContents.on('render-process-gone', forgetBackgroundWorkspaces);
-  // Keep each window's renderer in sync with its native full-screen state,
-  // including OS-gesture transitions (green traffic-light, Cmd+Ctrl+F).
+  // Every app renderer (a frame's machine views, or a HUD's own page; never a
+  // frame page) tracks native full-screen and focus, including OS-gesture
+  // full-screen transitions (green traffic-light, Cmd+Ctrl+F).
+  const sendToRenderers = (channel: string, value: boolean) => {
+    for (const renderer of getRendererWebContents(window)) {
+      if (!renderer.isDestroyed()) renderer.send(channel, value);
+    }
+  };
   window.on('enter-full-screen', () => {
-    if (!window.isDestroyed()) window.webContents.send('window:fullscreen', true);
+    sendToRenderers('window:fullscreen', true);
   });
   window.on('leave-full-screen', () => {
-    if (!window.isDestroyed()) window.webContents.send('window:fullscreen', false);
+    sendToRenderers('window:fullscreen', false);
   });
   // Renderer DOM blur also fires when focus enters an embedded webview. Use
   // BrowserWindow focus instead so the renderer tracks the native app window.
+  // A frame's machine views each mount RootAppProviders, which pauses
+  // animations while the window is unfocused.
   window.on('focus', () => {
-    if (!window.isDestroyed()) window.webContents.send('window:focus', true);
+    sendToRenderers('window:focus', true);
   });
   window.on('blur', () => {
-    if (!window.isDestroyed()) window.webContents.send('window:focus', false);
+    sendToRenderers('window:focus', false);
   });
 });
 
@@ -790,6 +982,48 @@ export function setupSystemIPC() {
   installNativeThemeBackgroundSync();
   const handledWindowOpenRequests = new Map<string, WindowOpenRequestEntry>();
 
+  type DockNavigationTarget = {
+    workspaceId: string;
+    agentId?: string;
+    workspaceTarget?: import('$shared/workspace-window-target').WorkspaceWindowTarget;
+  };
+  const pendingDockCreations = new Map<
+    string,
+    { result: Promise<BrowserWindow>; target: DockNavigationTarget }
+  >();
+  const pendingDockLaunches = new Map<
+    string,
+    { window: BrowserWindow; target: DockNavigationTarget }
+  >();
+
+  async function waitForWorkspaceSurface(
+    contents: Electron.WebContents,
+    workspaceId: string,
+  ): Promise<void> {
+    const serializedWorkspaceId = JSON.stringify(workspaceId);
+    await contents.executeJavaScript(`
+      new Promise((resolve) => {
+        const workspaceId = ${serializedWorkspaceId};
+        const findSurface = () => workspaceId === ${JSON.stringify(CHIEF_WORKSPACE_ID)}
+          ? document.querySelector('[data-home-page]')
+          : Array.from(document.querySelectorAll('[data-workspace-surface]'))
+            .find((node) => node.getAttribute('data-workspace-surface') === workspaceId);
+        if (findSurface()) return resolve(true);
+        const observer = new MutationObserver(() => {
+          if (!findSurface()) return;
+          observer.disconnect();
+          clearTimeout(timer);
+          resolve(true);
+        });
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+        const timer = setTimeout(() => {
+          observer.disconnect();
+          resolve(false);
+        }, 30000);
+      })
+    `);
+  }
+
   // App info
   ipcMain.handle(
     APP_CHANNELS.VERSION,
@@ -956,13 +1190,16 @@ export function setupSystemIPC() {
         if (!window || window.isDestroyed()) {
           return { success: true };
         }
-        const { ensureLocalWindowBeforeClosingBackend, getBackendIdForWindow } =
-          await import('../../../main/window');
         const survivors = BrowserWindow.getAllWindows().filter(
           (other) => other !== window && !other.isDestroyed(),
         );
-        if (survivors.length === 0) {
-          await ensureLocalWindowBeforeClosingBackend(getBackendIdForWindow(window));
+        // Closing the last window of a remote machine leaves a local one open.
+        const machines = isFrame(window)
+          ? frameMachines(window)
+          : [getBackendIdForWebContents(window.webContents)];
+        if (survivors.length === 0 && !machines.includes(LOCAL_CONNECTION_ID)) {
+          const { openLocalFrameBeforeClosingLast } = await import('../../../main/window');
+          await openLocalFrameBeforeClosingLast();
         }
         if (!window.isDestroyed()) {
           window.close();
@@ -979,11 +1216,7 @@ export function setupSystemIPC() {
     createSafeValidatedHandler(
       EmptySchema,
       async (event) => {
-        const window = BrowserWindow.fromWebContents(event.sender);
-        if (window) {
-          return { success: true, data: window.webContents.getZoomFactor() };
-        }
-        return { success: true, data: 1.0 };
+        return { success: true, data: event.sender.getZoomFactor() };
       },
       WINDOW_CHANNELS.GET_ZOOM_FACTOR,
     ),
@@ -996,11 +1229,13 @@ export function setupSystemIPC() {
       WindowSetThemeSchema,
       async (event, validated) => {
         try {
-          const window = BrowserWindow.fromWebContents(event.sender);
+          const window = getWindowForWebContents(event.sender);
           if (window) {
             nativeTheme.themeSource = validated.theme;
             const isDark = nativeTheme.shouldUseDarkColors;
-            window.setBackgroundColor(getWindowBackgroundColor(isDark));
+            if (!isDockWindow(window) && !isDockAnnotationWindow(window)) {
+              window.setBackgroundColor(getWindowBackgroundColor(isDark));
+            }
 
             logger.info('Window theme updated', { theme: validated.theme, isDark });
           }
@@ -1018,6 +1253,57 @@ export function setupSystemIPC() {
     ),
   );
 
+  // Mirror the "Translucent window" preference onto every app window's native
+  // blur. The preference is app-wide (shared renderer storage), so a change in
+  // one window applies to all of them and to windows opened later.
+  ipcMain.handle(
+    WINDOW_CHANNELS.SET_TRANSLUCENCY,
+    createSafeValidatedHandler(
+      WindowSetTranslucencySchema,
+      async (_event, validated) => {
+        setWindowTranslucencyEnabled(validated.enabled);
+        const isDark = nativeTheme.shouldUseDarkColors;
+        for (const window of BrowserWindow.getAllWindows()) {
+          if (
+            window.isDestroyed() ||
+            isDockWindow(window) ||
+            isDockAnnotationWindow(window) ||
+            isDesktopOverlayWindow(window)
+          )
+            continue;
+          applyWindowTranslucency(window, isDark, validated.enabled);
+        }
+        return { success: true };
+      },
+      WINDOW_CHANNELS.SET_TRANSLUCENCY,
+    ),
+  );
+
+  // Mirror the "Auto-hide menu bar" preference onto every Linux/Windows app
+  // window; Alt still reveals the bar and menu shortcuts keep working.
+  ipcMain.handle(
+    WINDOW_CHANNELS.SET_MENU_BAR_AUTO_HIDE,
+    createSafeValidatedHandler(
+      WindowSetMenuBarAutoHideSchema,
+      async (_event, validated) => {
+        if (process.platform === 'darwin') return { success: true };
+        await saveMenuBarAutoHidePref(validated.enabled);
+        for (const window of BrowserWindow.getAllWindows()) {
+          if (
+            window.isDestroyed() ||
+            isDockWindow(window) ||
+            isDockAnnotationWindow(window) ||
+            isDesktopOverlayWindow(window)
+          )
+            continue;
+          applyMenuBarAutoHide(window, validated.enabled);
+        }
+        return { success: true };
+      },
+      WINDOW_CHANNELS.SET_MENU_BAR_AUTO_HIDE,
+    ),
+  );
+
   // Set window title
   ipcMain.handle(
     WINDOW_CHANNELS.SET_TITLE,
@@ -1025,8 +1311,8 @@ export function setupSystemIPC() {
       WindowSetTitleSchema,
       async (event, validated) => {
         try {
-          const window = BrowserWindow.fromWebContents(event.sender);
-          if (window) {
+          const window = getWindowForWebContents(event.sender);
+          if (window && isShownRenderer(window, event.sender)) {
             window.setTitle(decorateWindowTitle(validated.title));
           }
           return { success: true };
@@ -1050,21 +1336,24 @@ export function setupSystemIPC() {
       WindowSetInWorkspaceSchema,
       async (event, validated) => {
         try {
-          const window = BrowserWindow.fromWebContents(event.sender);
-          if (window) {
-            const windowId = window.id;
-            windowWorkspaceState.set(windowId, validated.inWorkspace);
+          // A window with a machine rail hosts one renderer per machine; each
+          // reports for itself, shown or not.
+          const renderer = reportingRenderer(event.sender);
+          if (renderer) {
+            const { key } = renderer;
+            windowWorkspaceState.set(key, validated.inWorkspace);
             if (validated.workspaceId) {
-              windowWorkspaceIds.set(windowId, {
+              windowWorkspaceIds.set(key, {
                 workspaceId: validated.workspaceId,
-                backendId: getBackendIdForWindow(window),
+                backendId: getBackendIdForWebContents(event.sender),
               });
-              lastKnownWindowWorkspaceIds.set(windowId, validated.workspaceId);
+              lastKnownWindowWorkspaceIds.set(key, validated.workspaceId);
             } else if (!validated.inWorkspace) {
-              windowWorkspaceIds.delete(windowId);
+              windowWorkspaceIds.delete(key);
             }
             logger.debug('Window workspace state updated', {
-              windowId,
+              windowId: renderer.window.id,
+              machineView: key < 0,
               inWorkspace: validated.inWorkspace,
               workspaceId: validated.workspaceId,
             });
@@ -1093,11 +1382,11 @@ export function setupSystemIPC() {
     createSafeValidatedHandler(
       WindowSetOpenWorkspaceTabsSchema,
       async (event, validated) => {
-        const window = BrowserWindow.fromWebContents(event.sender);
-        if (window) {
-          windowOpenWorkspaceTabs.set(window.id, {
+        const renderer = reportingRenderer(event.sender);
+        if (renderer) {
+          windowOpenWorkspaceTabs.set(renderer.key, {
             workspaceIds: validated.workspaceIds,
-            backendId: getBackendIdForWindow(window),
+            backendId: getBackendIdForWebContents(event.sender),
           });
           app.emit('window-workspace-state-changed');
         }
@@ -1114,8 +1403,14 @@ export function setupSystemIPC() {
     createSafeValidatedHandler(
       BrowserBackgroundHostedWorkspacesSchema,
       async (event, validated) => {
-        const window = BrowserWindow.fromWebContents(event.sender);
-        if (window) applyBackgroundHostingReport(window, validated.workspaceIds);
+        const renderer = reportingRenderer(event.sender);
+        if (renderer) {
+          applyBackgroundHostingReport(
+            renderer.key,
+            getBackendIdForWebContents(event.sender),
+            validated.workspaceIds,
+          );
+        }
         return { success: true };
       },
       IPC_CHANNELS.BROWSER.BACKGROUND_HOSTED_WORKSPACES,
@@ -1128,10 +1423,10 @@ export function setupSystemIPC() {
     createSafeValidatedHandler(
       WindowSetBrowserFocusedSchema,
       async (event, validated) => {
-        const window = BrowserWindow.fromWebContents(event.sender);
-        if (window) {
+        const renderer = reportingRenderer(event.sender);
+        if (renderer) {
           updateWindowBrowserFocusOwner(
-            window.id,
+            renderer.key,
             validated.browserFocused,
             validated.focusOwnerId,
           );
@@ -1155,6 +1450,7 @@ export function setupSystemIPC() {
   async function createAppWindow(
     route: string | undefined,
     openerBackendId: string,
+    suppressStartupSplash = false,
   ): Promise<BrowserWindow> {
     const { BrowserWindow } = await import('electron');
     const path = await import('path');
@@ -1164,7 +1460,8 @@ export function setupSystemIPC() {
       await import('../../../main/hud-window');
 
     const isHudRoute = typeof route === 'string' && route.startsWith(HUD_ROUTE_PREFIX);
-    const isChiefRoute = route === `/workspace/${CHIEF_WORKSPACE_ID}`;
+    const isChiefRoute =
+      route === `/workspace/${CHIEF_WORKSPACE_ID}` || (suppressStartupSplash && route === '/');
     if (isHudRoute) {
       const existing = findExistingHudWindow(openerBackendId);
       if (existing) {
@@ -1175,6 +1472,83 @@ export function setupSystemIPC() {
         });
         return existing;
       }
+    }
+
+    if (!isHudRoute) {
+      // Every machine is a view inside a frame. The local-only chief route
+      // stays on the local machine; any other route opens the opener's.
+      const { openMachineFrame } = await import('../../../main/window');
+      const target = new URL(route ?? '/', 'app://workspaces');
+      if (suppressStartupSplash) target.searchParams.set('dockLaunch', '1');
+      const { window: newWindow, contents } = await openMachineFrame({
+        machineId: isChiefRoute ? LOCAL_CONNECTION_ID : openerBackendId,
+        route: `${target.pathname}${target.search}`,
+        show: !suppressStartupSplash,
+      });
+      if (!contents) {
+        newWindow.destroy();
+        throw new Error('The new window could not open its machine');
+      }
+
+      const directWorkspaceMatch = route?.match(/^\/workspace\/([^/]+)$/);
+      const directWorkspaceId = suppressStartupSplash
+        ? route === '/'
+          ? CHIEF_WORKSPACE_ID
+          : directWorkspaceMatch && decodeURIComponent(directWorkspaceMatch[1])
+        : undefined;
+      if (directWorkspaceId) {
+        pendingDockLaunches.set(openerBackendId, {
+          window: newWindow,
+          target: pendingDockCreations.get(openerBackendId)?.target ?? {
+            workspaceId: directWorkspaceId,
+          },
+        });
+        newWindow.on('closed', () => {
+          if (pendingDockLaunches.get(openerBackendId)?.window === newWindow) {
+            pendingDockLaunches.delete(openerBackendId);
+          }
+        });
+        contents.once('did-finish-load', () => {
+          void (async () => {
+            let renderedWorkspaceId = directWorkspaceId;
+            try {
+              await waitForWorkspaceSurface(contents, renderedWorkspaceId);
+              let pending = pendingDockLaunches.get(openerBackendId);
+              while (pending?.window === newWindow && !newWindow.isDestroyed()) {
+                const target = pending.target;
+                if (target.workspaceId !== renderedWorkspaceId) {
+                  renderedWorkspaceId = target.workspaceId;
+                  contents.send('notification:navigate', {
+                    workspaceId: renderedWorkspaceId,
+                  });
+                  await waitForWorkspaceSurface(contents, renderedWorkspaceId);
+                }
+                pending = pendingDockLaunches.get(openerBackendId);
+                // A newer agent in the same workspace also supersedes the old target.
+                if (pending?.window !== newWindow) break;
+                if (pending.target !== target) continue;
+                contents.send('notification:navigate', {
+                  ...target,
+                  ...(target.workspaceId === CHIEF_WORKSPACE_ID ? { chief: true } : {}),
+                });
+                break;
+              }
+            } catch (error) {
+              logger.warn('Dock workspace launch did not finish rendering', { error });
+            } finally {
+              if (!newWindow.isDestroyed()) {
+                newWindow.show();
+                newWindow.focus();
+              }
+              if (pendingDockLaunches.get(openerBackendId)?.window === newWindow) {
+                pendingDockLaunches.delete(openerBackendId);
+              }
+            }
+          })();
+        });
+      }
+
+      return newWindow;
     }
 
     const isDarkMode = nativeTheme.shouldUseDarkColors;
@@ -1190,8 +1564,7 @@ export function setupSystemIPC() {
       minHeight: 600,
       show: false, // Don't show until ready to prevent white flash
       webPreferences: {
-        // Path from dist/features/system/main/ to dist/preload/
-        preload: path.join(__dirname, '../../../preload/index.js'),
+        preload: path.join(__dirname, '../../../preload-build/preload/index.js'),
         contextIsolation: true,
         nodeIntegration: false,
         webviewTag: true,
@@ -1202,21 +1575,20 @@ export function setupSystemIPC() {
       ...(iconPath && { icon: iconPath }),
     });
     registerWindowTitleListener(newWindow);
-    // The HUD inherits the opener's backend (its data reflects that backend);
-    // only the local-only chief route stays pinned to the local backend.
-    stampWindowWithBackend(newWindow, isChiefRoute ? LOCAL_CONNECTION_ID : openerBackendId);
+    // The HUD is not a frame: its own page renders the opener's backend.
+    stampWindowWithBackend(newWindow, openerBackendId);
     forwardRendererConsoleToMainLog(newWindow);
 
     // Register AFTER stamping (the registry keys off the backend stamp) and
     // BEFORE loadURL so a concurrent HUD-open request reuses this window even
     // while its URL is still about:blank (mid-navigation race).
-    if (isHudRoute) {
-      registerHudWindow(newWindow);
-    }
+    registerHudWindow(newWindow);
 
-    newWindow.once('ready-to-show', () => {
-      newWindow.show();
-    });
+    if (!suppressStartupSplash) {
+      newWindow.once('ready-to-show', () => {
+        newWindow.show();
+      });
+    }
 
     // Load the app with the specified route
     const isDev = process.env.NODE_ENV === 'development';
@@ -1224,17 +1596,105 @@ export function setupSystemIPC() {
     if (isDev) {
       const devPort = process.env.DEV_PORT || '5190';
       const baseUrl = `http://127.0.0.1:${devPort}`;
-      const url = route ? `${baseUrl}${route}` : baseUrl;
-      await newWindow.loadURL(url);
+      const url = new URL(route ? `${baseUrl}${route}` : baseUrl);
+      if (suppressStartupSplash) url.searchParams.set('dockLaunch', '1');
+      await newWindow.loadURL(url.toString()).catch((error: unknown) => {
+        newWindow.destroy();
+        throw error;
+      });
     } else {
       // In production, use the custom app:// protocol (same as main window)
       // The protocol handler in main/index.ts serves files from dist/renderer
       // and handles client-side routing for SvelteKit
-      const url = route ? `app://workspaces${route}` : 'app://workspaces/';
-      await newWindow.loadURL(url);
+      const url = new URL(route ? `app://workspaces${route}` : 'app://workspaces/');
+      if (suppressStartupSplash) url.searchParams.set('dockLaunch', '1');
+      await newWindow.loadURL(url.toString()).catch((error: unknown) => {
+        newWindow.destroy();
+        throw error;
+      });
     }
 
     return newWindow;
+  }
+
+  /** `backendId`'s view in a frame that shows that machine, or null. */
+  function shownViewForBackend(
+    existing: BrowserWindow,
+    backendId: string,
+  ): Electron.WebContents | null {
+    if (!isFrame(existing) || shownMachine(existing) !== backendId) return null;
+    const contents = rendererFor(existing, backendId);
+    return contents && !contents.isDestroyed() ? contents : null;
+  }
+
+  function isNormalWindowForBackend(existing: BrowserWindow, backendId: string): boolean {
+    return shownViewForBackend(existing, backendId) !== null;
+  }
+
+  function isReadyNormalWindowForBackend(existing: BrowserWindow, backendId: string): boolean {
+    const contents = shownViewForBackend(existing, backendId);
+    return !!contents && contents.getURL() !== '' && !contents.isLoadingMainFrame();
+  }
+
+  /**
+   * Bring up a frame for the dock's "open workspace" and route the workspace
+   * to `backendId`'s own view there. A frame showing the machine with the
+   * workspace open wins, then any ready frame showing the machine (focused
+   * first). Otherwise a frame that holds the machine without showing it is
+   * picked as Settings → Devices "Open" picks it (`frameToShow`: focused, then
+   * most recently focused), the machine is selected there and the workspace
+   * follows once its view is ready. Null when no frame holds the machine.
+   */
+  function focusExistingWorkspaceWindow(
+    workspaceId: string,
+    backendId: string,
+    agentId?: string,
+    workspaceTarget?: DockNavigationTarget['workspaceTarget'],
+  ): BrowserWindow | null {
+    const payload = {
+      workspaceId,
+      ...(agentId ? { agentId } : {}),
+      ...(workspaceTarget ? { workspaceTarget } : {}),
+    };
+    let existing: BrowserWindow | null = null;
+    for (const windowId of getWindowIdsForWorkspace(workspaceId, backendId)) {
+      const candidate = BrowserWindow.fromId(windowId);
+      if (candidate && isNormalWindowForBackend(candidate, backendId)) {
+        existing = candidate;
+        break;
+      }
+    }
+
+    if (!existing) {
+      const focused = BrowserWindow.getFocusedWindow();
+      const candidates = focused
+        ? [focused, ...BrowserWindow.getAllWindows().filter((window) => window !== focused)]
+        : BrowserWindow.getAllWindows();
+      existing =
+        candidates.find((candidate) => isReadyNormalWindowForBackend(candidate, backendId)) ?? null;
+    }
+
+    if (existing) {
+      bringToFront(existing);
+      shownViewForBackend(existing, backendId)?.send('notification:navigate', payload);
+      return existing;
+    }
+
+    const holder = frameToShow(backendId);
+    const selected = holder ? selectFrameMachine(holder, backendId) : null;
+    if (!holder || !selected) return null;
+    bringToFront(holder);
+    const { contents } = selected;
+    void selected.ready.then((ready) => {
+      if (ready && !contents.isDestroyed()) contents.send('notification:navigate', payload);
+    });
+    return holder;
+  }
+
+  function bringToFront(window: BrowserWindow): void {
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
   }
 
   // Create new window
@@ -1269,14 +1729,68 @@ export function setupSystemIPC() {
       WindowOpenNewSchema,
       async (event, validated) => {
         const openWindow = async (): Promise<WindowOpenResult> => {
+          let openerBackendId: string | undefined;
           try {
-            const newWindow = await createAppWindow(
-              validated.route,
-              getBackendIdForIpcSender(event.sender),
-            );
+            openerBackendId =
+              validated.route === `/workspace/${CHIEF_WORKSPACE_ID}` ||
+              (validated.reuseExistingWorkspace && validated.route === '/')
+                ? LOCAL_CONNECTION_ID
+                : getBackendIdForIpcSender(event.sender);
+            const workspaceMatch = validated.route?.match(/^\/workspace\/([^/]+)$/);
+            if (validated.reuseExistingWorkspace && (workspaceMatch || validated.route === '/')) {
+              const workspaceId =
+                validated.route === '/'
+                  ? CHIEF_WORKSPACE_ID
+                  : decodeURIComponent(workspaceMatch![1]);
+              const target = {
+                workspaceId,
+                ...(validated.agentId ? { agentId: validated.agentId } : {}),
+                ...(validated.workspaceTarget
+                  ? { workspaceTarget: validated.workspaceTarget }
+                  : {}),
+              };
+              const pending = pendingDockLaunches.get(openerBackendId);
+              if (pending && !pending.window.isDestroyed()) {
+                pending.target = target;
+                return { success: true, windowId: pending.window.id, reused: true };
+              }
+              pendingDockLaunches.delete(openerBackendId);
+              const creating = pendingDockCreations.get(openerBackendId);
+              if (creating) {
+                creating.target = target;
+                const window = await creating.result;
+                return { success: true, windowId: window.id, reused: true };
+              }
+              const existing = focusExistingWorkspaceWindow(
+                workspaceId,
+                openerBackendId,
+                validated.agentId,
+                validated.workspaceTarget,
+              );
+              if (existing) return { success: true, windowId: existing.id, reused: true };
+              const creation = {
+                result: createAppWindow(validated.route, openerBackendId, true),
+                target,
+              };
+              pendingDockCreations.set(openerBackendId, creation);
+              try {
+                const window = await creation.result;
+                return { success: true, windowId: window.id };
+              } finally {
+                if (pendingDockCreations.get(openerBackendId) === creation)
+                  pendingDockCreations.delete(openerBackendId);
+              }
+            }
+            const newWindow = await createAppWindow(validated.route, openerBackendId);
             return { success: true, windowId: newWindow.id };
           } catch (error) {
-            logger.error('Failed to open new window', error as Error);
+            logger.error('Failed to open new window', error as Error, {
+              reason: error instanceof Error ? error.message : String(error),
+              route: validated.route,
+              workspaceTarget: validated.workspaceTarget?.type ?? null,
+              reuseExistingWorkspace: validated.reuseExistingWorkspace === true,
+              backendId: openerBackendId ?? null,
+            });
             return {
               success: false,
               error:
@@ -1362,6 +1876,8 @@ export function setupSystemIPC() {
     ),
   );
 
+  registerDockPlacementHandlers();
+
   // Focus the next open app window in list order, wrapping around. Destroyed,
   // hidden, and HUD pop-out windows (URL-detected or tracked pre-navigation)
   // are excluded from the cycle. Minimized windows are included — macOS
@@ -1379,13 +1895,15 @@ export function setupSystemIPC() {
           (w) =>
             !w.isDestroyed() &&
             (w.isVisible() || w.isMinimized()) &&
+            !isDockWindow(w) &&
+            !isDockAnnotationWindow(w) &&
             !isHudWindow(w) &&
             !isTrackedHudWindow(w),
         );
         if (windows.length < 2) {
           return { cycled: false, windowCount: windows.length };
         }
-        const senderWindow = BrowserWindow.fromWebContents(event.sender);
+        const senderWindow = getWindowForWebContents(event.sender);
         const senderIndex = senderWindow ? windows.indexOf(senderWindow) : -1;
         const next = windows[(senderIndex + 1) % windows.length];
         if (next.isMinimized()) next.restore();
@@ -1455,7 +1973,7 @@ export function setupSystemIPC() {
       ShellOpenExternalSchema,
       async (_event, validated) => {
         try {
-          await shell.openExternal(validated.url);
+          await openExternal(validated.url);
           return { success: true };
         } catch (error) {
           return {
@@ -1491,25 +2009,6 @@ export function setupSystemIPC() {
     ),
   );
 
-  ipcMain.handle(
-    SHELL_CHANNELS.SHOW_ITEM_IN_FOLDER,
-    createSafeValidatedHandler(
-      ShellShowItemInFolderSchema,
-      async (_event, validated) => {
-        try {
-          shell.showItemInFolder(validated.path);
-          return { success: true };
-        } catch (error) {
-          return {
-            success: false,
-            error: error instanceof Error ? error.message : m.system_ipc_showItemFailed_error(),
-          };
-        }
-      },
-      SHELL_CHANNELS.SHOW_ITEM_IN_FOLDER,
-    ),
-  );
-
   // Shell open path handler
   ipcMain.handle(
     SHELL_CHANNELS.OPEN_PATH,
@@ -1527,200 +2026,6 @@ export function setupSystemIPC() {
         }
       },
       SHELL_CHANNELS.OPEN_PATH,
-    ),
-  );
-
-  // VS Code git diff view - uses VSCode's native git integration
-  ipcMain.handle(
-    VSCODE_CHANNELS.OPEN_GIT_DIFF,
-    createSafeValidatedHandler(
-      VscodeOpenGitDiffSchema,
-      async (_event, validated) => {
-        try {
-          // LOCAL-GUI: launches the user's VSCode on the client host to view a
-          // git diff; not workspace execution.
-          const { spawn } = require('child_process');
-
-          logger.info('Opening git diff in VSCode:', {
-            filePath: validated.filePath,
-            workspacePath: validated.workspacePath,
-          });
-
-          // VSCode has native git integration that will automatically show diffs
-          // We just need to open the workspace/repository and navigate to the file
-          // VSCode will show git decorations and allow viewing diffs through:
-          // - Gutter indicators (click on the changed line numbers)
-          // - Source Control panel (Ctrl+Shift+G)
-          // - Command palette > "Git: Open Changes"
-
-          // Build the arguments for VSCode
-          let args: string[] = [];
-
-          if (validated.workspacePath) {
-            // Open the repository/workspace folder first, then go to the specific file
-            // This ensures VSCode loads the git context
-            // Note: filePath is already the full absolute path from WorkspaceActionsMenu
-            // Using -n and --skip-add-to-recently-opened to prevent GitLens tracking
-            args = [
-              '-n',
-              '--skip-add-to-recently-opened',
-              validated.workspacePath,
-              '-g',
-              validated.filePath,
-            ];
-          } else {
-            // Just open the file (VSCode will try to find the git repo)
-            // Using -n and --skip-add-to-recently-opened to prevent GitLens tracking
-            args = ['-n', '--skip-add-to-recently-opened', '-g', validated.filePath];
-          }
-
-          // PERF: Find VSCode asynchronously to avoid blocking the main thread
-          const codeCommand = (await findVSCodeAsync()) || 'code';
-          if (!codeCommand || codeCommand === 'code') {
-            logger.warn('VSCode not found in common locations, trying PATH');
-          }
-
-          // Only use shell: true if we're using 'code' (from PATH), not for full paths
-          const useShell = codeCommand === 'code';
-          const child = spawn(codeCommand, args, {
-            detached: true,
-            stdio: 'ignore',
-            shell: useShell, // Use shell only when needed for PATH resolution
-            windowsHide: true,
-          });
-
-          child.on('error', async (err: any) => {
-            // If code command fails, try alternative approaches
-            logger.warn('Failed to spawn code command, trying alternatives:', err);
-            logger.info('Platform:', { platform: process.platform });
-
-            // Check if we're on macOS and try using the full path
-            if (process.platform === 'darwin') {
-              try {
-                logger.info('Trying macOS fallback methods...');
-
-                // Common VSCode paths on macOS
-                const commonPaths = [
-                  // i18n-ignore (filesystem paths)
-                  '/Applications/Visual Studio Code.app',
-                  // i18n-ignore (filesystem paths)
-                  '/Applications/Visual Studio Code - Insiders.app',
-                  // i18n-ignore (filesystem paths)
-                  '~/Applications/Visual Studio Code.app',
-                  // i18n-ignore (filesystem paths)
-                  '~/Applications/Visual Studio Code - Insiders.app',
-                ];
-
-                const fs = require('fs');
-
-                // Try each common path
-                for (const codePath of commonPaths) {
-                  try {
-                    const expandedPath = codePath.replace('~', process.env.HOME || '');
-                    logger.info(`Checking VSCode at: ${expandedPath}`);
-
-                    if (fs.existsSync(expandedPath)) {
-                      logger.info(`Found VSCode at: ${expandedPath}`);
-
-                      // Try to use the VSCode binary directly
-                      const vscodeBinary = `${expandedPath}/Contents/Resources/app/bin/code`;
-
-                      if (fs.existsSync(vscodeBinary)) {
-                        try {
-                          logger.info(`Found VSCode binary at: ${vscodeBinary}`);
-
-                          // Pass arguments directly to execFile — no shell, no escaping needed
-                          // Include --skip-add-to-recently-opened to prevent GitLens tracking
-                          const vscodeArgs = ['-n', '--skip-add-to-recently-opened'];
-                          if (validated.workspacePath) {
-                            vscodeArgs.push(validated.workspacePath);
-                          }
-                          vscodeArgs.push('-g', validated.filePath);
-
-                          logger.info('Executing VSCode command:', {
-                            binary: vscodeBinary,
-                            args: vscodeArgs,
-                          });
-
-                          // LOCAL-GUI: launches the user's VSCode binary on the
-                          // client host to open a file; not workspace execution.
-                          const { execFile: execFileCommand } = require('child_process');
-                          execFileCommand(
-                            vscodeBinary,
-                            vscodeArgs,
-                            { windowsHide: true },
-                            (error: any) => {
-                              if (error) {
-                                logger.error('Failed to execute VSCode binary:', error as Error);
-                              } else {
-                                logger.info('Successfully launched VSCode via binary');
-                              }
-                            },
-                          );
-
-                          return;
-                        } catch (binaryErr) {
-                          logger.warn('Failed to use VSCode binary:', binaryErr as Error);
-                        }
-                      } else {
-                        logger.info('VSCode binary not found, trying vscode:// protocol');
-
-                        // Fallback to vscode:// protocol
-                        try {
-                          const fileUrl = `vscode://file/${validated.filePath}`;
-                          logger.info(`Opening via vscode:// protocol: ${fileUrl}`);
-                          await shell.openExternal(fileUrl);
-                          logger.info('Successfully opened via vscode:// protocol');
-                          return;
-                        } catch (urlErr) {
-                          logger.error('Failed to open via vscode:// protocol:', urlErr as Error);
-                        }
-                      }
-                    }
-                  } catch (err) {
-                    logger.warn(`Failed to check/open VSCode at ${codePath}:`, err as Error);
-                    // Continue to next path
-                    continue;
-                  }
-                }
-
-                logger.warn('VSCode not found in common locations');
-              } catch (macOSError) {
-                logger.error('Failed to open with macOS fallback:', macOSError as Error);
-              }
-            } else {
-              // Final fallback: use vscode:// protocol
-              try {
-                logger.info('Trying vscode:// protocol fallback');
-                logger.info(`Opening: vscode://file/${validated.filePath}`);
-                // filePath is already absolute, don't join it
-                await shell.openExternal(`vscode://file/${validated.filePath}`);
-                logger.info('Successfully opened via vscode:// protocol');
-              } catch (fallbackError) {
-                logger.error('All VSCode open methods failed:', fallbackError as Error);
-              }
-            }
-          });
-
-          child.unref();
-          return { success: true };
-        } catch (error) {
-          logger.error('Failed to open git diff in VSCode:', error as Error);
-
-          // Try fallback method - just open the file
-          try {
-            // filePath is already absolute
-            await shell.openExternal(`vscode://file/${validated.filePath}`);
-            return { success: true };
-          } catch {
-            return {
-              success: false,
-              error: m.system_ipc_openGitDiffVscodeFailed_error({ error: String(error) }),
-            };
-          }
-        }
-      },
-      VSCODE_CHANNELS.OPEN_GIT_DIFF,
     ),
   );
 
@@ -1801,753 +2106,6 @@ export function setupSystemIPC() {
         }
       },
       VSCODE_CHANNELS.OPEN_DIFF,
-    ),
-  );
-
-  ipcMain.handle(
-    VSCODE_CHANNELS.OPEN_FILE,
-    createSafeValidatedHandler(
-      VscodeOpenFileSchema,
-      async (_event, validated) => {
-        try {
-          // PERF: Find VSCode asynchronously to avoid blocking the main thread
-          const codeCommand = await findVSCodeAsync();
-
-          if (!codeCommand) {
-            // If we can't find the code command, try using open command on macOS
-            if (process.platform === 'darwin') {
-              // Argv form (no shell) so the file path stays literal.
-              const openArgs = validated.line
-                ? [
-                    '-a',
-                    // i18n-ignore (application name argv for `open -a`)
-                    'Visual Studio Code',
-                    '--args',
-                    '-n',
-                    '--skip-add-to-recently-opened',
-                    '--goto',
-                    `${validated.file}:${validated.line}`,
-                  ]
-                : [
-                    '-a',
-                    // i18n-ignore (application name argv for `open -a`)
-                    'Visual Studio Code',
-                    '--args',
-                    '-n',
-                    '--skip-add-to-recently-opened',
-                    validated.file,
-                  ];
-
-              // LOCAL-GUI: launches the user's VSCode via macOS `open` on the
-              // client host; not workspace execution.
-              await execFileAsync('open', openArgs);
-              return { success: true };
-            } else {
-              throw new Error('VS Code command not found');
-            }
-          }
-
-          // Open file at specific line
-          // Include -n and --skip-add-to-recently-opened to prevent GitLens tracking
-          const codeArgs = validated.line
-            ? [
-                '-n',
-                '--skip-add-to-recently-opened',
-                '--goto',
-                `${validated.file}:${validated.line}`,
-              ]
-            : ['-n', '--skip-add-to-recently-opened', validated.file];
-
-          // LOCAL-GUI: launches the user's VSCode on the client host to open a
-          // file; not workspace execution. Argv form (no shell) so the file
-          // path stays literal.
-          await execFileAsync(codeCommand, codeArgs);
-          return { success: true };
-        } catch (error) {
-          logger.error('Failed to open file in VS Code:', error as Error);
-
-          // Final fallback: try vscode:// protocol
-          try {
-            const fileUrl = validated.line
-              ? `vscode://file/${validated.file}:${validated.line}`
-              : `vscode://file/${validated.file}`;
-            await shell.openExternal(fileUrl);
-            return { success: true };
-          } catch {
-            return {
-              success: false,
-              error: m.system_ipc_openFileVscodeFailed_error(),
-            };
-          }
-        }
-      },
-      VSCODE_CHANNELS.OPEN_FILE,
-    ),
-  );
-
-  // JetBrains integration
-  ipcMain.handle(
-    JETBRAINS_CHANNELS.OPEN,
-    createSafeValidatedHandler(
-      JetbrainsOpenSchema,
-      async (_event, validated) => {
-        try {
-          // LOCAL-GUI: launches the user's JetBrains IDE on the client host to
-          // open a project/file; not workspace execution.
-          let args: string[] = [];
-
-          // Handle both string path and object with folder/file
-          if (typeof validated === 'string') {
-            args = [validated];
-          } else {
-            // Open folder with file: idea folder --line file
-            // JetBrains will open the folder as a project and then open the file
-            args = [validated.folder, validated.file];
-          }
-
-          // Try to spawn the idea command (IntelliJ IDEA)
-          // JetBrains IDEs typically use: idea, pycharm, webstorm, etc.
-          // We'll try 'idea' first as it's the most common
-          const child = spawn('idea', args, {
-            detached: true,
-            stdio: 'ignore',
-            windowsHide: true,
-          });
-
-          // Wait for error or successful spawn
-          const spawnResult = await new Promise<boolean>((resolve) => {
-            // If error occurs, resolve with false
-            child.on('error', () => {
-              resolve(false);
-            });
-
-            // If spawn succeeds, resolve with true after a short delay
-            setTimeout(() => resolve(true), 100);
-          });
-
-          if (spawnResult) {
-            // Unref the child process so it doesn't keep the parent alive
-            child.unref();
-            return { success: true };
-          } else {
-            // Spawn failed, try fallback with jetbrains toolbox
-            throw new Error('idea command not found');
-          }
-        } catch {
-          // Try alternative JetBrains commands
-          try {
-            // Get the path to open
-            const pathToOpen = typeof validated === 'string' ? validated : validated.file;
-
-            // Try common JetBrains IDE commands
-            const ideBinaries = ['idea', 'pycharm', 'webstorm', 'clion', 'goland'];
-
-            for (const ideBinary of ideBinaries) {
-              try {
-                // LOCAL-GUI: launches the user's JetBrains IDE on the client
-                // host as a fallback; not workspace execution. Argv form (no
-                // shell) so the path stays literal.
-                await execFileAsync(ideBinary, [pathToOpen]);
-                return { success: true };
-              } catch {
-                // Continue to next command
-                continue;
-              }
-            }
-
-            return {
-              success: false,
-              error: m.system_ipc_openJetbrainsFailed_error(),
-            };
-          } catch {
-            return {
-              success: false,
-              error: m.system_ipc_openJetbrainsFailed_error(),
-            };
-          }
-        }
-      },
-      JETBRAINS_CHANNELS.OPEN,
-    ),
-  );
-
-  // Xcode integration
-  ipcMain.handle(
-    XCODE_CHANNELS.OPEN,
-    createSafeValidatedHandler(
-      XcodeOpenSchema,
-      async (_event, validated) => {
-        try {
-          // LOCAL-GUI: launches Xcode on the client host via `open -a Xcode`;
-          // not workspace execution.
-          const { spawn } = require('child_process');
-          const fs = require('fs');
-          const path = require('path');
-
-          // Get the folder path and optional changed files for smart project detection
-          const folderPath = typeof validated === 'string' ? validated : validated.folder;
-          const changedFiles: string[] =
-            typeof validated === 'object' && validated.changedFiles ? validated.changedFiles : [];
-
-          logger.info('[Xcode] Handler invoked', {
-            folderPath,
-            changedFilesCount: changedFiles.length,
-          });
-
-          /**
-           * Check if an .xcodeproj bundle is valid (has project.pbxproj).
-           */
-          const isValidXcodeproj = (xcodeprojPath: string): boolean => {
-            try {
-              const pbxprojPath = path.join(xcodeprojPath, 'project.pbxproj');
-              return fs.existsSync(pbxprojPath);
-            } catch {
-              return false;
-            }
-          };
-
-          /**
-           * Check if a directory is a git worktree and return the main repo path.
-           */
-          const getMainRepoFromWorktree = (worktreePath: string): string | null => {
-            try {
-              const gitPath = path.join(worktreePath, '.git');
-              const stat = fs.statSync(gitPath);
-
-              if (stat.isFile()) {
-                const content = fs.readFileSync(gitPath, 'utf-8').trim();
-                const match = content.match(/^gitdir:\s*(.+)$/);
-                if (match) {
-                  const gitDir = match[1];
-                  const mainGitDir = path.resolve(gitDir, '../..');
-                  const mainRepoPath = path.dirname(mainGitDir);
-
-                  if (fs.existsSync(path.join(mainRepoPath, '.git'))) {
-                    return mainRepoPath;
-                  }
-                }
-              }
-            } catch {
-              // Not a worktree
-            }
-            return null;
-          };
-
-          /**
-           * Repair incomplete .xcodeproj bundles by copying project.pbxproj from main repo.
-           * This runs BEFORE project detection to ensure projects are valid.
-           */
-          const repairIncompleteXcodeprojsInWorktree = (
-            worktreePath: string,
-            mainRepoPath: string,
-          ): number => {
-            let repairedCount = 0;
-
-            const repairRecursively = (
-              worktreeDir: string,
-              mainRepoDir: string,
-              depth: number = 0,
-            ): void => {
-              if (depth > 5) return;
-
-              try {
-                const entries = fs.readdirSync(worktreeDir, { withFileTypes: true });
-
-                for (const entry of entries) {
-                  if (entry.name.endsWith('.xcodeproj') && entry.isDirectory()) {
-                    const worktreeXcodeproj = path.join(worktreeDir, entry.name);
-                    const worktreePbxproj = path.join(worktreeXcodeproj, 'project.pbxproj');
-
-                    // Check if this .xcodeproj is incomplete
-                    if (!fs.existsSync(worktreePbxproj)) {
-                      // Find corresponding path in main repo
-                      const relativePath = path.relative(worktreePath, worktreeDir);
-                      const mainRepoXcodeprojDir = relativePath
-                        ? path.join(mainRepoPath, relativePath)
-                        : mainRepoPath;
-                      const mainRepoXcodeproj = path.join(mainRepoXcodeprojDir, entry.name);
-                      const mainRepoPbxproj = path.join(mainRepoXcodeproj, 'project.pbxproj');
-
-                      if (fs.existsSync(mainRepoPbxproj)) {
-                        try {
-                          fs.copyFileSync(mainRepoPbxproj, worktreePbxproj);
-                          repairedCount++;
-                          logger.info('[Xcode] Repaired incomplete .xcodeproj', {
-                            from: mainRepoPbxproj,
-                            to: worktreePbxproj,
-                          });
-                        } catch (copyErr) {
-                          logger.error('[Xcode] Failed to copy project.pbxproj', copyErr as Error);
-                        }
-                      }
-                    }
-                  } else if (entry.isDirectory() && !entry.name.startsWith('.')) {
-                    // Recurse into subdirectories (skip hidden, node_modules, etc.)
-                    if (
-                      entry.name !== 'node_modules' &&
-                      entry.name !== 'Pods' &&
-                      entry.name !== 'build' &&
-                      entry.name !== 'DerivedData' &&
-                      !entry.name.endsWith('.xcworkspace')
-                    ) {
-                      const subWorktree = path.join(worktreeDir, entry.name);
-                      const subMainRepo = path.join(mainRepoDir, entry.name);
-                      if (fs.existsSync(subMainRepo)) {
-                        repairRecursively(subWorktree, subMainRepo, depth + 1);
-                      }
-                    }
-                  }
-                }
-              } catch {
-                // Ignore errors
-              }
-            };
-
-            repairRecursively(worktreePath, mainRepoPath);
-            return repairedCount;
-          };
-
-          // FIRST: Check if this is a worktree and repair any incomplete .xcodeproj bundles
-          const mainRepoPath = getMainRepoFromWorktree(folderPath);
-          if (mainRepoPath) {
-            logger.info('[Xcode] Detected git worktree, checking for incomplete projects', {
-              worktreePath: folderPath,
-              mainRepoPath,
-            });
-            const repairedCount = repairIncompleteXcodeprojsInWorktree(folderPath, mainRepoPath);
-            if (repairedCount > 0) {
-              logger.info('[Xcode] Repaired incomplete .xcodeproj bundles', { repairedCount });
-            }
-          }
-
-          /**
-           * Find Xcode project files in a directory (non-recursive).
-           * Returns the path to open, or null if no project files found.
-           * Priority: .xcworkspace > .xcodeproj > Package.swift (SPM)
-           * Only returns .xcodeproj if it's valid (has project.pbxproj).
-           */
-          const findXcodeProjectInDir = (dir: string): string | null => {
-            try {
-              const entries = fs.readdirSync(dir);
-
-              // First, look for .xcworkspace files (preferred - used by CocoaPods, etc.)
-              const xcworkspace = entries.find((entry: string) => entry.endsWith('.xcworkspace'));
-              if (xcworkspace) {
-                return path.join(dir, xcworkspace);
-              }
-
-              // Second, look for .xcodeproj files (must be valid with project.pbxproj)
-              const xcodeproj = entries.find((entry: string) => entry.endsWith('.xcodeproj'));
-              if (xcodeproj) {
-                const xcodeprojPath = path.join(dir, xcodeproj);
-                if (isValidXcodeproj(xcodeprojPath)) {
-                  return xcodeprojPath;
-                }
-                // Invalid .xcodeproj found - log but don't return it
-                logger.debug('[Xcode] Found .xcodeproj but missing project.pbxproj', {
-                  xcodeprojPath,
-                });
-              }
-
-              // Third, check for Package.swift (SPM package - Xcode opens these natively)
-              const hasPackageSwift = entries.includes('Package.swift');
-              if (hasPackageSwift) {
-                // For SPM packages, we open the folder - Xcode recognizes it as a package
-                return dir;
-              }
-
-              return null;
-            } catch {
-              return null;
-            }
-          };
-
-          /**
-           * Find incomplete .xcodeproj bundles (missing project.pbxproj) in a directory.
-           */
-          const findIncompleteXcodeprojs = (dir: string): string[] => {
-            const incomplete: string[] = [];
-            try {
-              const entries = fs.readdirSync(dir);
-              for (const entry of entries) {
-                if (entry.endsWith('.xcodeproj')) {
-                  const xcodeprojPath = path.join(dir, entry);
-                  if (!isValidXcodeproj(xcodeprojPath)) {
-                    incomplete.push(xcodeprojPath);
-                  }
-                }
-              }
-            } catch {
-              // Ignore errors
-            }
-            return incomplete;
-          };
-
-          interface XcodeProjectInfo {
-            projectPath: string; // Path to .xcworkspace, .xcodeproj, or folder (for SPM)
-            projectDir: string; // Directory containing the project
-            depth: number; // How deep in the folder hierarchy
-            matchedFiles: number; // How many changed files are in this project's subtree
-          }
-
-          /**
-           * Recursively find all Xcode projects in a directory.
-           * Returns array of project info with scoring metadata.
-           */
-          const findAllXcodeProjects = (
-            baseDir: string,
-            currentDir: string = baseDir,
-            depth: number = 0,
-            maxDepth: number = 5,
-          ): XcodeProjectInfo[] => {
-            const projects: XcodeProjectInfo[] = [];
-
-            if (depth > maxDepth) return projects;
-
-            try {
-              const entries = fs.readdirSync(currentDir, { withFileTypes: true });
-
-              // Check for Xcode project in this directory
-              const projectPath = findXcodeProjectInDir(currentDir);
-              if (projectPath) {
-                projects.push({
-                  projectPath,
-                  projectDir: currentDir,
-                  depth,
-                  matchedFiles: 0, // Will be calculated later
-                });
-              }
-
-              // Recurse into subdirectories (skip hidden dirs, node_modules, etc.)
-              for (const entry of entries) {
-                if (!entry.isDirectory()) continue;
-                if (entry.name.startsWith('.')) continue;
-                if (entry.name === 'node_modules') continue;
-                if (entry.name === 'Pods') continue; // CocoaPods folder
-                if (entry.name === 'build') continue;
-                if (entry.name === 'DerivedData') continue;
-                if (entry.name.endsWith('.xcodeproj')) continue; // .xcodeproj is a directory
-                if (entry.name.endsWith('.xcworkspace')) continue; // .xcworkspace is a directory
-
-                const subPath = path.join(currentDir, entry.name);
-                projects.push(...findAllXcodeProjects(baseDir, subPath, depth + 1, maxDepth));
-              }
-            } catch {
-              // Ignore permission errors, etc.
-            }
-
-            return projects;
-          };
-
-          /**
-           * Score projects based on changed files.
-           * A project gets a point for each changed file that is within its directory subtree.
-           */
-          const scoreProjectsByChangedFiles = (
-            projects: XcodeProjectInfo[],
-            baseDir: string,
-            changedFilePaths: string[],
-          ): XcodeProjectInfo[] => {
-            if (changedFilePaths.length === 0) return projects;
-
-            return projects.map((project) => {
-              const relativeProjectDir = path.relative(baseDir, project.projectDir);
-              let matchedFiles = 0;
-
-              for (const changedFile of changedFilePaths) {
-                // Check if the changed file is within this project's directory
-                // A file is "in" a project if it starts with the project's relative path
-                // For root-level projects (relativeProjectDir === ''), all files match
-                if (
-                  relativeProjectDir === '' ||
-                  changedFile.startsWith(relativeProjectDir + path.sep) ||
-                  changedFile === relativeProjectDir
-                ) {
-                  matchedFiles++;
-                }
-              }
-
-              return { ...project, matchedFiles };
-            });
-          };
-
-          /**
-           * Select the best Xcode project based on:
-           * 1. Most matched changed files (highest priority)
-           * 2. Shallowest depth (prefer projects closer to root)
-           */
-          const selectBestProject = (projects: XcodeProjectInfo[]): XcodeProjectInfo | null => {
-            if (projects.length === 0) return null;
-
-            // Sort by: matchedFiles DESC, then depth ASC
-            const sorted = [...projects].sort((a, b) => {
-              if (b.matchedFiles !== a.matchedFiles) {
-                return b.matchedFiles - a.matchedFiles; // More matches = better
-              }
-              return a.depth - b.depth; // Shallower = better
-            });
-
-            return sorted[0];
-          };
-
-          /**
-           * Check if a directory is a git worktree and return the main repo path.
-           * In worktrees, .git is a file (not directory) containing "gitdir: /path/to/.git/worktrees/..."
-           */
-          const findMainRepoFromWorktree = (worktreePath: string): string | null => {
-            try {
-              const gitPath = path.join(worktreePath, '.git');
-              const stat = fs.statSync(gitPath);
-
-              if (stat.isFile()) {
-                // .git is a file in worktrees
-                const content = fs.readFileSync(gitPath, 'utf-8').trim();
-                const match = content.match(/^gitdir:\s*(.+)$/);
-                if (match) {
-                  // Navigate from .git/worktrees/xxx back to the main repo
-                  // The gitdir points to something like /path/to/main-repo/.git/worktrees/workspace-id
-                  const gitDir = match[1];
-                  // Go up from worktrees/xxx to .git, then up to the repo root
-                  const mainGitDir = path.resolve(gitDir, '../..');
-                  const mainRepoPath = path.dirname(mainGitDir);
-
-                  // Verify this looks like a valid repo
-                  if (fs.existsSync(path.join(mainRepoPath, '.git'))) {
-                    return mainRepoPath;
-                  }
-                }
-              }
-            } catch {
-              // Not a worktree or error reading - that's fine
-            }
-            return null;
-          };
-
-          let pathToOpen: string | null = null;
-
-          // If we have changed files, use smart monorepo detection
-          if (changedFiles.length > 0) {
-            logger.info('[Xcode] Using smart project detection with changed files', {
-              changedFileCount: changedFiles.length,
-              sampleFiles: changedFiles.slice(0, 5),
-            });
-
-            // Find all Xcode projects recursively
-            const allProjects = findAllXcodeProjects(folderPath);
-
-            if (allProjects.length > 0) {
-              // Score projects by how many changed files they contain
-              const scoredProjects = scoreProjectsByChangedFiles(
-                allProjects,
-                folderPath,
-                changedFiles,
-              );
-
-              // Select the best project
-              const bestProject = selectBestProject(scoredProjects);
-
-              if (bestProject) {
-                pathToOpen = bestProject.projectPath;
-                logger.info('[Xcode] Selected best project based on changed files', {
-                  projectPath: bestProject.projectPath,
-                  matchedFiles: bestProject.matchedFiles,
-                  depth: bestProject.depth,
-                  totalProjects: allProjects.length,
-                });
-              }
-            }
-          }
-
-          // Fall back to simple top-level search if no project found yet
-          if (!pathToOpen) {
-            pathToOpen = findXcodeProjectInDir(folderPath);
-          }
-
-          // If still no project found, try recursive search without changed files scoring
-          if (!pathToOpen) {
-            const allProjects = findAllXcodeProjects(folderPath);
-            if (allProjects.length > 0) {
-              // Just pick the shallowest one
-              const sorted = [...allProjects].sort((a, b) => a.depth - b.depth);
-              pathToOpen = sorted[0].projectPath;
-              logger.info('[Xcode] Using first found project (no diffs to score)', {
-                projectPath: pathToOpen,
-                totalProjects: allProjects.length,
-              });
-            }
-          }
-
-          // If no project found, check if this is a worktree and try to repair incomplete .xcodeproj
-          if (!pathToOpen) {
-            const mainRepoPath = findMainRepoFromWorktree(folderPath);
-
-            if (mainRepoPath) {
-              logger.info('[Xcode] No valid project in worktree, checking main repo', {
-                worktreePath: folderPath,
-                mainRepoPath,
-              });
-
-              // First, check for incomplete .xcodeproj bundles that we can repair
-              // by copying project.pbxproj from the main repo
-              const repairIncompleteXcodeproj = (
-                worktreeDir: string,
-                mainRepoDir: string,
-              ): string | null => {
-                const incompleteProjects = findIncompleteXcodeprojs(worktreeDir);
-
-                for (const incompleteProject of incompleteProjects) {
-                  const projectName = path.basename(incompleteProject);
-                  // Calculate relative path from worktree root to find corresponding main repo path
-                  const relativePath = path.relative(folderPath, worktreeDir);
-                  const mainRepoProjectDir = relativePath
-                    ? path.join(mainRepoDir, relativePath)
-                    : mainRepoDir;
-                  const mainRepoProject = path.join(mainRepoProjectDir, projectName);
-                  const mainRepoPbxproj = path.join(mainRepoProject, 'project.pbxproj');
-
-                  if (fs.existsSync(mainRepoPbxproj)) {
-                    try {
-                      const worktreePbxproj = path.join(incompleteProject, 'project.pbxproj');
-                      fs.copyFileSync(mainRepoPbxproj, worktreePbxproj);
-                      logger.info('[Xcode] Copied project.pbxproj from main repo to worktree', {
-                        from: mainRepoPbxproj,
-                        to: worktreePbxproj,
-                      });
-                      return incompleteProject;
-                    } catch (copyError) {
-                      logger.error('[Xcode] Failed to copy project.pbxproj', copyError as Error, {
-                        from: mainRepoPbxproj,
-                        to: incompleteProject,
-                      });
-                    }
-                  }
-                }
-                return null;
-              };
-
-              // Try to repair incomplete projects in the folder and subdirectories
-              const tryRepairRecursively = (
-                worktreeDir: string,
-                mainRepoDir: string,
-                depth: number = 0,
-                maxDepth: number = 5,
-              ): string | null => {
-                if (depth > maxDepth) return null;
-
-                // Try to repair in current directory
-                const repaired = repairIncompleteXcodeproj(worktreeDir, mainRepoDir);
-                if (repaired) return repaired;
-
-                // Recurse into subdirectories
-                try {
-                  const entries = fs.readdirSync(worktreeDir, { withFileTypes: true });
-                  for (const entry of entries) {
-                    if (!entry.isDirectory()) continue;
-                    if (entry.name.startsWith('.')) continue;
-                    if (entry.name === 'node_modules') continue;
-                    if (entry.name === 'Pods') continue;
-                    if (entry.name === 'build') continue;
-                    if (entry.name === 'DerivedData') continue;
-                    if (entry.name.endsWith('.xcodeproj')) continue;
-                    if (entry.name.endsWith('.xcworkspace')) continue;
-
-                    const subWorktree = path.join(worktreeDir, entry.name);
-                    const subMainRepo = path.join(mainRepoDir, entry.name);
-
-                    if (fs.existsSync(subMainRepo)) {
-                      const result = tryRepairRecursively(
-                        subWorktree,
-                        subMainRepo,
-                        depth + 1,
-                        maxDepth,
-                      );
-                      if (result) return result;
-                    }
-                  }
-                } catch {
-                  // Ignore errors
-                }
-                return null;
-              };
-
-              // Try to repair incomplete projects
-              const repairedProject = tryRepairRecursively(folderPath, mainRepoPath);
-              if (repairedProject) {
-                pathToOpen = repairedProject;
-                logger.info('[Xcode] Using repaired .xcodeproj', { pathToOpen });
-              } else {
-                // No incomplete projects to repair, check for valid projects in main repo
-                const mainRepoProject = findXcodeProjectInDir(mainRepoPath);
-
-                if (mainRepoProject) {
-                  // Check if it's an SPM package (main repo has Package.swift)
-                  // For SPM, we can still open the worktree folder - Xcode will work with it
-                  const worktreeHasPackageSwift = fs.existsSync(
-                    path.join(folderPath, 'Package.swift'),
-                  );
-                  if (worktreeHasPackageSwift || mainRepoProject === mainRepoPath) {
-                    // SPM package - open the worktree folder, Xcode handles SPM natively
-                    pathToOpen = folderPath;
-                    logger.info('[Xcode] Opening worktree as SPM package', { pathToOpen });
-                  } else {
-                    // .xcodeproj/.xcworkspace exists in main repo but not worktree
-                    // This likely means it's gitignored and needs to be regenerated
-                    // (e.g., run `pod install` for CocoaPods, `tuist generate` for Tuist)
-                    logger.warn(
-                      // i18n-ignore (developer log message)
-                      '[Xcode] Project file found in main repo but not in worktree. ' +
-                        // i18n-ignore (developer log message)
-                        'You may need to run project generation (pod install, tuist generate, etc.) in the worktree.',
-                      {
-                        mainRepoProject,
-                        worktreePath: folderPath,
-                      },
-                    );
-                    // Still open the worktree folder - Xcode will show what's there
-                    pathToOpen = folderPath;
-                  }
-                }
-              }
-            }
-          }
-
-          // Default to the folder if nothing else found
-          if (!pathToOpen) {
-            pathToOpen = folderPath;
-          }
-
-          logger.info('[Xcode] Opening path', { pathToOpen, originalFolder: folderPath });
-
-          // Use 'open -a Xcode' to open in Xcode
-          const child = spawn('open', ['-a', 'Xcode', pathToOpen], {
-            detached: true,
-            stdio: 'ignore',
-            windowsHide: true,
-          });
-
-          // Wait for error or successful spawn
-          const spawnResult = await new Promise<boolean>((resolve) => {
-            child.on('error', () => {
-              resolve(false);
-            });
-            setTimeout(() => resolve(true), 100);
-          });
-
-          if (spawnResult) {
-            child.unref();
-            return { success: true };
-          } else {
-            throw new Error('Failed to spawn Xcode');
-          }
-        } catch (error) {
-          logger.error('[Xcode] Failed to open', error as Error);
-          return {
-            success: false,
-            error: m.system_ipc_openXcodeFailed_error(),
-          };
-        }
-      },
-      XCODE_CHANNELS.OPEN,
     ),
   );
 
@@ -2850,96 +2408,6 @@ export function setupSystemIPC() {
       SYSTEM_CHANNELS.EXECUTE_COMMAND_STREAMING,
     ),
   );
-
-  // Check git availability — delegated to the daemon host so detection
-  // matches the machine actually running git (and is consistent across
-  // local/remote transports). Mapped back to the existing IPC contract.
-  // Only a daemon-reported probe answer may fold to available:false; a
-  // transport failure (RPC timeout / daemon unreachable) folds to
-  // available:'unknown' so the UI never renders "Git is not installed"
-  // when the check simply couldn't run.
-  ipcMain.handle(SYSTEM_CHANNELS.CHECK_GIT, async () => {
-    try {
-      const result = await getBackendClient().request<{ available: boolean; version?: string }>(
-        'host.checkGit',
-      );
-      const available = result?.available === true;
-      const version = typeof result?.version === 'string' ? result.version : undefined;
-      return {
-        success: true,
-        data: available ? { available: true, version } : { available: false },
-      };
-    } catch (error) {
-      logger.warn('host.checkGit failed', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return { success: true, data: { available: 'unknown' } };
-    }
-  });
-
-  // Check Node.js availability + minimum version — delegated to the daemon
-  // host via the uncached host.checkNode probe (host.checkGit idiom) so a
-  // newly installed node is detected without an app restart. Mirrors
-  // CHECK_GIT: a missing binary or failed probe folds to available:false,
-  // never an error.
-  ipcMain.handle(SYSTEM_CHANNELS.CHECK_NODE, async () => {
-    try {
-      const result = await getBackendClient().request<{ available: boolean; version?: string }>(
-        'host.checkNode',
-      );
-      if (result?.available !== true) {
-        return { success: true, data: { available: false, versionOk: false } };
-      }
-      const version =
-        typeof result.version === 'string' ? result.version.trim().replace(/^v/, '') : undefined;
-      return {
-        success: true,
-        data: {
-          available: true,
-          version,
-          versionOk: version ? meetsMinimumVersion(version, MINIMUM_NODE_VERSION) : false,
-        },
-      };
-    } catch (error) {
-      logger.warn('host.checkNode failed', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return { success: true, data: { available: false, versionOk: false } };
-    }
-  });
-
-  // Check GitHub CLI (gh) availability — delegated to the daemon host via
-  // the uncached host.checkGh probe (host.checkGit idiom) like CHECK_NODE.
-  // Informational only: the onboarding gate never blocks on gh, and a
-  // missing binary or failed probe folds to available:false, never an error.
-  ipcMain.handle(SYSTEM_CHANNELS.CHECK_GH, async () => {
-    try {
-      const result = await getBackendClient().request<{ available: boolean; version?: string }>(
-        'host.checkGh',
-      );
-      const available = result?.available === true;
-      const version = typeof result?.version === 'string' ? result.version : undefined;
-      return {
-        success: true,
-        data: available ? { available: true, version } : { available: false },
-      };
-    } catch (error) {
-      logger.warn('host.checkGh failed', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return { success: true, data: { available: false } };
-    }
-  });
-
-  // Check rtk availability
-  ipcMain.handle(SYSTEM_CHANNELS.CHECK_RTK, async () => {
-    try {
-      const rtkPath = await findBinary('rtk');
-      return { success: true, data: { available: rtkPath !== null } };
-    } catch {
-      return { success: true, data: { available: false } };
-    }
-  });
 
   // List available system fonts using font-list module
   ipcMain.handle(

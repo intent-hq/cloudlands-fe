@@ -10,18 +10,23 @@
       path?: string;
       workspaceName?: string;
       repoLabel?: string;
+      /** Repo rows: where the repo starts from ("GitHub", "GitLab"), in place of a folder path. */
+      sourceLabel?: string;
       isArchivedWorkspace?: boolean;
+      isRetiredWorkspace?: boolean;
       _time?: string;
     };
   }
 
   let { item }: Props = $props();
   const context = $derived(
-    item.type === 'note' && item.breadcrumbs
-      ? item.breadcrumbs
-      : item.type === 'change' || item.type === 'file'
-        ? item.path || item.description
-        : item.description,
+    item.sourceLabel
+      ? item.sourceLabel
+      : item.type === 'note' && item.breadcrumbs
+        ? item.breadcrumbs
+        : item.type === 'change' || item.type === 'file'
+          ? item.path || item.description
+          : item.description,
   );
   const detail = $derived(
     [
@@ -39,6 +44,14 @@
   class="flex min-w-0 items-center gap-2 whitespace-nowrap"
   title={[item.label, detail].filter(Boolean).join(' — ')}
 >
+  {#if item.isRetiredWorkspace}
+    <span
+      class="shrink-0 rounded bg-muted px-1.5 py-0.5 type-caption text-muted-foreground"
+      data-palette-retired-badge
+    >
+      {m.lib_commandPalette_archivedWorkspace_pill()}
+    </span>
+  {/if}
   {#if (item.type === 'message' || item.type === 'note') && item.isArchivedWorkspace}
     <span class="shrink-0 rounded bg-muted px-1.5 py-0.5 type-caption text-muted-foreground">
       {m.lib_commandPalette_archivedWorkspace_pill()}

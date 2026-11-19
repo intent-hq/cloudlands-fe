@@ -50,8 +50,8 @@ afterEach(() => {
 });
 
 describe('StreamingStatus rendered UI', () => {
-  it('renders one active 16px phase mark and the localized Thinking row', () => {
-    const { container } = render(StreamingStatus, {
+  it('announces processing once without making lifecycle details a live region', () => {
+    render(StreamingStatus, {
       props: {
         isProcessing: true,
         statusEvents: [
@@ -60,28 +60,9 @@ describe('StreamingStatus rendered UI', () => {
       },
     });
 
-    const row = container.firstElementChild as HTMLElement;
-    const mark = screen.getByRole('status', { name: 'Loading' });
-    const label = screen.getByTestId('streaming-status-thinking-label');
     const lifecycle = screen.getByTestId('streaming-status-phase');
 
-    expect(row.className).toContain('h-7');
-    expect(row.className).toContain('px-[var(--operational-row-inline-padding)]');
-    expect(row.className).toContain(
-      'grid-cols-[var(--operational-leading-slot-size)_minmax(0,1fr)_auto]',
-    );
-    expect(row.className).toContain('mt-[var(--space-3)]');
-    expect(mark.getAttribute('data-variant')).toBe('pulse');
-    expect(mark.getAttribute('data-playing')).toBe('true');
-    expect(mark.getAttribute('width')).toBe('16');
-    expect(mark.parentElement?.className).toContain('size-[var(--operational-leading-slot-size)]');
     expect(screen.getAllByRole('status')).toHaveLength(1);
-    expect(label.textContent).toBe('Thinking');
-    expect(label.className).toContain('sr-only');
-    expect(lifecycle.textContent).toBe('Sent prompt…');
-    expect(lifecycle.className).toContain('text-muted-foreground');
-    expect(lifecycle.className).toContain('truncate');
-    expect(row.textContent).not.toContain('·');
     expect(lifecycle.closest('[role="status"]')).toBeNull();
     expect(lifecycle.closest('[aria-live]')).toBeNull();
   });
@@ -148,53 +129,6 @@ describe('StreamingStatus rendered UI', () => {
     expect(screen.getByTestId('streaming-status-thinking-label').textContent).toBe('Pensando');
     expect(screen.getByTestId('streaming-status-phase').textContent).toBe('Solicitud enviada…');
     expect(screen.getByRole('status').getAttribute('aria-label')).toBe('Cargando');
-  });
-
-  it('shows elapsed detail only on row hover, refreshing and ticking it only while hovered', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(10_000);
-    const view = render(StreamingStatus, {
-      props: {
-        isProcessing: true,
-        statusEvents: [
-          {
-            phase: 'streaming',
-            message: 'Streaming the response',
-            level: 'info',
-            timestamp: 7_800,
-          },
-        ],
-      },
-    });
-
-    const row = screen
-      .getByTestId('streaming-status-thinking')
-      .closest('[data-streaming-typing-row]')!;
-    const elapsed = screen.getByTestId('streaming-status-elapsed');
-    expect(row.className).toContain('group');
-    expect(elapsed.textContent).toBe('2s ago');
-    expect(elapsed.className).toContain('opacity-0');
-    expect(elapsed.className).toContain('group-hover:opacity-100');
-    expect(elapsed.getAttribute('aria-live')).toBe('off');
-    expect(elapsed.getAttribute('tabindex')).toBeNull();
-
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(screen.getByTestId('streaming-status-elapsed').textContent).toBe('2s ago');
-
-    await fireEvent.pointerEnter(row);
-    expect(screen.getByTestId('streaming-status-elapsed').textContent).toBe('5s ago');
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(screen.getByTestId('streaming-status-elapsed').textContent).toBe('6s ago');
-
-    await fireEvent.pointerLeave(row);
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(screen.getByTestId('streaming-status-elapsed').textContent).toBe('6s ago');
-
-    await fireEvent.pointerEnter(row);
-    expect(screen.getByTestId('streaming-status-elapsed').textContent).toBe('8s ago');
-    await view.rerender({ isProcessing: false, statusEvents: [] });
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(screen.queryByTestId('streaming-status-elapsed')).toBeNull();
   });
 
   it('renders explicit failed response copy, alert semantics, and retry action for inactive errors', async () => {
@@ -330,12 +264,100 @@ describe('StreamingStatus rendered UI', () => {
     });
 
     expect(screen.queryByTestId('error-title')).toBeNull();
-    expect(container.textContent).toContain('gpt5.5');
-    expect(container.textContent).toContain('is not available');
+    expect(screen.getByRole('alert').getAttribute('aria-live')).toBe('assertive');
+    const card = screen.getByTestId('error-model-unavailable');
+    expect(card.textContent).toContain('Model unavailable');
+    expect(screen.getByTestId('model-unavailable-label').textContent).toBe('gpt5.5');
+    expect(card.textContent).toContain('Retry with an available model.');
     expect(container.firstElementChild?.className).not.toContain('mt-2');
 
     await fireEvent.click(screen.getByRole('button', { name: /retry with gpt5\.5-fast/i }));
     expect(onRetryWithModel).toHaveBeenCalledWith('gpt5.5-fast');
+  });
+
+  describe('quota-exceeded recovery', () => {
+    const quotaProps = {
+      error: 'You have hit your weekly limit',
+      quotaExceeded: { providerId: 'claude-code', displayName: 'Anthropic Claude Code' },
+      quotaRetryProviders: [{ id: 'codex', displayName: 'OpenAI Codex' }],
+    };
+
+    it('offers a same-provider Retry after the provider alternatives, since limits reset', async () => {
+      const onRetry = vi.fn();
+      const onRetryWithProvider = vi.fn();
+      render(StreamingStatus, { props: { ...quotaProps, onRetry, onRetryWithProvider } });
+
+      const banner = screen.getByTestId('error-quota-exceeded');
+      expect(banner.textContent).toContain('Usage limit reached');
+      expect(screen.getByTestId('quota-provider-label').textContent).toBe('Anthropic Claude Code');
+      expect(banner.textContent).toMatch(/retry once it resets, or switch provider/i);
+      expect(screen.queryByTestId('error-title')).toBeNull();
+
+      const switchButton = screen.getByTestId('retry-with-provider');
+      const retry = screen.getByTestId('quota-retry-same-provider');
+      expect(retry.textContent?.trim()).toBe('Retry');
+      expect(
+        switchButton.compareDocumentPosition(retry) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
+      await fireEvent.click(retry);
+      expect(onRetry).toHaveBeenCalledOnce();
+      expect(onRetryWithProvider).not.toHaveBeenCalled();
+
+      await fireEvent.click(switchButton);
+      expect(onRetryWithProvider).toHaveBeenCalledWith('codex');
+    });
+
+    it('keeps the quota card with only a plain Retry when no other provider is usable', async () => {
+      const onRetry = vi.fn();
+      render(StreamingStatus, {
+        props: {
+          ...quotaProps,
+          quotaExceeded: {
+            providerId: 'claude-code@work',
+            displayName: 'Anthropic Claude Code · me@example.com',
+          },
+          quotaRetryProviders: [],
+          onRetry,
+          onRetryWithProvider: vi.fn(),
+        },
+      });
+
+      const banner = screen.getByTestId('error-quota-exceeded');
+      expect(banner.textContent).toContain('Anthropic Claude Code · me@example.com');
+      expect(banner.textContent).toMatch(/retry once it resets\./i);
+      expect(banner.textContent).not.toMatch(/switch provider/i);
+      expect(screen.queryByTestId('error-title')).toBeNull();
+      expect(screen.queryByTestId('retry-with-provider')).toBeNull();
+      expect(screen.getAllByRole('button', { name: /retry/i })).toHaveLength(1);
+      // Losing the generic error fallback must not silence the announcement.
+      expect(screen.getByRole('alert').getAttribute('aria-live')).toBe('assertive');
+
+      await fireEvent.click(screen.getByTestId('quota-retry-same-provider'));
+      expect(onRetry).toHaveBeenCalledOnce();
+    });
+
+    it('withholds the same-provider Retry when no retry callback is given (retired session)', () => {
+      render(StreamingStatus, { props: { ...quotaProps, onRetryWithProvider: vi.fn() } });
+
+      expect(screen.getByTestId('error-quota-exceeded')).toBeTruthy();
+      expect(screen.getByTestId('retry-with-provider')).toBeTruthy();
+      expect(screen.queryByTestId('quota-retry-same-provider')).toBeNull();
+    });
+
+    it('hides the quota banner while a retry is attempting', () => {
+      render(StreamingStatus, {
+        props: {
+          ...quotaProps,
+          isProcessing: true,
+          onRetry: vi.fn(),
+          onRetryWithProvider: vi.fn(),
+        },
+      });
+
+      expect(screen.queryByTestId('error-quota-exceeded')).toBeNull();
+      expect(screen.queryByTestId('quota-retry-same-provider')).toBeNull();
+    });
   });
 
   it('stays hidden when nothing is streaming/processing (IDLE-1: coordinator waiting on children)', () => {

@@ -56,10 +56,6 @@ beforeEach(() => {
     },
   );
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
-  Object.defineProperty(Element.prototype, 'getAnimations', {
-    configurable: true,
-    value: () => [],
-  });
 });
 
 afterEach(() => {
@@ -173,6 +169,11 @@ describe('streaming diagram presentation lifecycle', () => {
     await result.rerender({ diagram: null, source: '{', isStreaming: true });
     expect(nodes(result.container)).toEqual([]);
     result.unmount();
+    await tick();
+    const leftover = [...frames.values()];
+    frames.clear();
+    // An empty shared layout flush may remain; it must do no work.
+    leftover.forEach((callback) => callback(performance.now()));
     await tick();
     expect(frames.size).toBe(0);
   });

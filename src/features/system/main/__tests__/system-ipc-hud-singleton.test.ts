@@ -16,7 +16,7 @@ function deferred<T>() {
 
 const electronMocks = vi.hoisted(() => {
   const constructed: any[] = [];
-  const loadURL = vi.fn(async (_url: string) => undefined);
+  const loadURL = vi.fn(async (_url: string): Promise<void> => {});
   class MockBrowserWindow {
     static getAllWindows = vi.fn((): unknown[] => []);
     static fromId = vi.fn();
@@ -42,11 +42,14 @@ const electronMocks = vi.hoisted(() => {
       return loadURL(url);
     });
     isDestroyed = () => this.destroyed;
+    destroy = vi.fn(() => this._close());
     isMinimized = () => this.minimized;
     webContents = {
       isDestroyed: () => false,
       getURL: () => this.loadedUrl ?? '',
       on: vi.fn(),
+      once: vi.fn(),
+      executeJavaScript: vi.fn(async () => true),
       send: vi.fn(),
     };
 
@@ -101,11 +104,25 @@ vi.mock('../../../../main/window', () => ({
   stampWindowWithBackend: vi.fn((window: { backendId?: string }, backendId: string) => {
     window.backendId = backendId;
   }),
+  // A frame on one machine. The mock window's web contents stands in for the
+  // machine's view; creation settles once that view has loaded its page.
+  openMachineFrame: vi.fn(async (opts: { machineId: string; route?: string; show?: boolean }) => {
+    const window = new electronMocks.MockBrowserWindow({ show: opts.show });
+    (window as unknown as { backendId: string }).backendId = opts.machineId;
+    try {
+      await window.loadURL(`app://workspaces${opts.route ?? '/'}`);
+    } catch (error) {
+      window.destroy();
+      throw error;
+    }
+    return { window, contents: window.webContents };
+  }),
 }));
 
 import { WINDOW_CHANNELS } from '../../../../shared/ipc/channels';
 import { _resetHudWindowRefForTests } from '../../../../main/hud-window';
 import { setupSystemIPC } from '../system.ipc';
+import { WindowOpenNewSchema } from '../../../../main/ipc-schemas';
 
 function handlerFor(channel: string): Handler {
   const call = electronMocks.handle.mock.calls.find(([registered]) => registered === channel);
@@ -114,6 +131,21 @@ function handlerFor(channel: string): Handler {
 }
 
 describe('HUD window singleton via WINDOW.OPEN_NEW', () => {
+  it('bounds exact workspace item targets and rejects arbitrary target shapes', () => {
+    expect(
+      WindowOpenNewSchema.safeParse({
+        workspaceTarget: { type: 'file', filePath: 'src/app.ts', line: 42 },
+      }).success,
+    ).toBe(true);
+    for (const workspaceTarget of [
+      { type: 'file', filePath: '' },
+      { type: 'file', filePath: 'src/app.ts', line: -1 },
+      { type: 'file', filePath: 'src/app.ts', workspaceId: 'other' },
+      { type: 'note', noteId: 'n'.repeat(257) },
+      { type: 'unknown', payload: {} },
+    ])
+      expect(WindowOpenNewSchema.safeParse({ workspaceTarget }).success).toBe(false);
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     electronMocks.loadURL.mockResolvedValue(undefined);
@@ -176,15 +208,109 @@ describe('HUD window singleton via WINDOW.OPEN_NEW', () => {
     expect(electronMocks.constructed).toHaveLength(2);
   });
 
-  it('registers the page-title listener on HUD and workspace windows', async () => {
+  it('keeps the latest exact agent while a dock workspace launch is hydrating', async () => {
+    const openNew = handlerFor(WINDOW_CHANNELS.OPEN_NEW);
+    await openNew(
+      { sender: {} },
+      { route: '/workspace/ws-1', reuseExistingWorkspace: true, agentId: 'agent-first' },
+    );
+    const window = electronMocks.constructed[0];
+    const surface = deferred<boolean>();
+    window.webContents.executeJavaScript.mockReturnValueOnce(surface.promise);
+    const loaded = window.webContents.once.mock.calls.find(
+      ([event]: [string]) => event === 'did-finish-load',
+    );
+    expect(loaded).toBeDefined();
+    loaded![1]();
+    await openNew(
+      { sender: {} },
+      { route: '/workspace/ws-1', reuseExistingWorkspace: true, agentId: 'agent-latest' },
+    );
+    surface.resolve(true);
+    await vi.waitFor(() =>
+      expect(window.webContents.send).toHaveBeenCalledWith('notification:navigate', {
+        workspaceId: 'ws-1',
+        agentId: 'agent-latest',
+      }),
+    );
+    expect(electronMocks.constructed).toHaveLength(1);
+    expect(window.webContents.send).not.toHaveBeenCalledWith(
+      'notification:navigate',
+      expect.objectContaining({ agentId: 'agent-first' }),
+    );
+  });
+
+  it('keeps the latest exact workspace item while the normal window is hydrating', async () => {
+    const openNew = handlerFor(WINDOW_CHANNELS.OPEN_NEW);
+    await openNew(
+      { sender: {} },
+      {
+        route: '/workspace/ws-1',
+        reuseExistingWorkspace: true,
+        workspaceTarget: { type: 'file', filePath: 'src/old.ts', line: 12 },
+      },
+    );
+    const window = electronMocks.constructed[0];
+    const surface = deferred<boolean>();
+    window.webContents.executeJavaScript.mockReturnValueOnce(surface.promise);
+    const loaded = window.webContents.once.mock.calls.find(
+      ([event]: [string]) => event === 'did-finish-load',
+    );
+    loaded![1]();
+    await openNew(
+      { sender: {} },
+      {
+        route: '/workspace/ws-1',
+        reuseExistingWorkspace: true,
+        workspaceTarget: { type: 'note', noteId: 'note-latest' },
+      },
+    );
+    surface.resolve(true);
+    await vi.waitFor(() =>
+      expect(window.webContents.send).toHaveBeenCalledWith('notification:navigate', {
+        workspaceId: 'ws-1',
+        workspaceTarget: { type: 'note', noteId: 'note-latest' },
+      }),
+    );
+    expect(electronMocks.constructed).toHaveLength(1);
+    expect(window.webContents.send).not.toHaveBeenCalledWith(
+      'notification:navigate',
+      expect.objectContaining({
+        workspaceTarget: expect.objectContaining({ filePath: 'src/old.ts' }),
+      }),
+    );
+  });
+
+  it('hands an exact Assistant thread to a newly loaded normal window', async () => {
+    const openNew = handlerFor(WINDOW_CHANNELS.OPEN_NEW);
+    await openNew(
+      { sender: {} },
+      { route: '/', reuseExistingWorkspace: true, agentId: 'chief-thread' },
+    );
+    const window = electronMocks.constructed[0];
+    const loaded = window.webContents.once.mock.calls.find(
+      ([event]: [string]) => event === 'did-finish-load',
+    );
+    expect(loaded).toBeDefined();
+    loaded![1]();
+    await vi.waitFor(() =>
+      expect(window.webContents.send).toHaveBeenCalledWith('notification:navigate', {
+        workspaceId: '__chief__',
+        agentId: 'chief-thread',
+        chief: true,
+      }),
+    );
+  });
+
+  it('registers the page-title listener on the HUD window', async () => {
     const openNew = handlerFor(WINDOW_CHANNELS.OPEN_NEW);
     await openNew({ sender: {} }, { route: '/hud' });
-    await openNew({ sender: {} }, { route: '/workspace/ws-1' });
 
-    expect(electronMocks.constructed).toHaveLength(2);
-    for (const window of electronMocks.constructed) {
-      expect(window.on).toHaveBeenCalledWith('page-title-updated', expect.any(Function));
-    }
+    expect(electronMocks.constructed).toHaveLength(1);
+    expect(electronMocks.constructed[0].on).toHaveBeenCalledWith(
+      'page-title-updated',
+      expect.any(Function),
+    );
   });
 
   it('accepts one BrowserWindow creation when two renderers handle the same app event', async () => {
@@ -440,5 +566,53 @@ describe('HUD window singleton via WINDOW.OPEN_NEW', () => {
     )) as { success: boolean; windowId: number };
     expect(viaCreate).toEqual({ success: true, windowId: electronMocks.constructed[0].id });
     expect(electronMocks.constructed).toHaveLength(1);
+  });
+});
+
+describe('dock entries open through WINDOW.OPEN_NEW', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    electronMocks.loadURL.mockResolvedValue(undefined);
+    electronMocks.constructed.length = 0;
+    electronMocks.MockBrowserWindow.getAllWindows.mockReturnValue([]);
+    _resetHudWindowRefForTests();
+    setupSystemIPC();
+  });
+
+  // The dock document is bound to the machine it shows; each entry opens a normal window.
+  const dock = (backendId: string) => ({ sender: { backendId } });
+
+  it.each([
+    ['Assistant', 'remote-a', '/', 'local'],
+    ['local workspace', 'local', '/workspace/ws-local', 'local'],
+    ['workspace on another machine', 'remote-a', '/workspace/ws-remote', 'remote-a'],
+    // Main does not pre-check existence; the opened window shows its own not-found state.
+    ['archived or missing workspace', 'local', '/workspace/missing%20ws', 'local'],
+  ])('%s opens a normal window on the right machine', async (_name, from, route, backend) => {
+    const openNew = handlerFor(WINDOW_CHANNELS.OPEN_NEW);
+    const result = await openNew(dock(from), { route, reuseExistingWorkspace: true });
+    expect(result).toEqual({ success: true, windowId: 1 });
+    expect(electronMocks.constructed).toHaveLength(1);
+    expect(electronMocks.constructed[0].backendId).toBe(backend);
+  });
+
+  it('reports why a dock open failed, with route, target and machine', async () => {
+    const { Logger } = await import('../../../../shared/logger');
+    const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    electronMocks.loadURL.mockRejectedValue(new Error('navigation failed'));
+    const openNew = handlerFor(WINDOW_CHANNELS.OPEN_NEW);
+    const result = await openNew(dock('remote-a'), {
+      route: '/workspace/ws-remote',
+      reuseExistingWorkspace: true,
+      workspaceTarget: { type: 'note', noteId: 'n-1' },
+    });
+    expect(result).toEqual({ success: false, error: 'navigation failed' });
+    expect(error).toHaveBeenCalledWith('Failed to open new window', expect.any(Error), {
+      reason: 'navigation failed',
+      route: '/workspace/ws-remote',
+      workspaceTarget: 'note',
+      reuseExistingWorkspace: true,
+      backendId: 'remote-a',
+    });
   });
 });

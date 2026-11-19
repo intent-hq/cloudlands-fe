@@ -34,6 +34,7 @@ vi.mock('../../../../main/browser-ipc-broadcast-adapter', () => ({
 }));
 
 import { sendToWorkspaceWindows } from '../system.ipc';
+import { ANY_HOST } from '../window-workspace-tracking';
 
 function makeWindow() {
   return {
@@ -57,9 +58,12 @@ describe('sendToWorkspaceWindows routing', () => {
     const winB = makeWindow();
     electronMocks.getAllWindows.mockReturnValue([winA, winB]);
 
-    sendToWorkspaceWindows('ws-missing', 'agent:status-changed', {
-      workspaceId: 'ws-missing',
-    });
+    sendToWorkspaceWindows(
+      'ws-missing',
+      'agent:status-changed',
+      { workspaceId: 'ws-missing' },
+      ANY_HOST,
+    );
 
     expect(electronMocks.getAllWindows).not.toHaveBeenCalled();
     expect(winA.webContents.send).not.toHaveBeenCalled();
@@ -77,7 +81,12 @@ describe('sendToWorkspaceWindows routing', () => {
     electronMocks.getAllWindows.mockReturnValue([winA, winB]);
     electronMocks.broadcastToBrowserIpcClients.mockReturnValue(false);
 
-    const delivery = sendToWorkspaceWindows(undefined, 'websocket-api:discovery-auto-disabled', {});
+    const delivery = sendToWorkspaceWindows(
+      undefined,
+      'websocket-api:discovery-auto-disabled',
+      {},
+      ANY_HOST,
+    );
 
     expect(winA.webContents.send).toHaveBeenCalledWith('websocket-api:discovery-auto-disabled', {});
     expect(winB.webContents.send).toHaveBeenCalledWith('websocket-api:discovery-auto-disabled', {});
@@ -96,9 +105,12 @@ describe('sendToWorkspaceWindows routing', () => {
   it('reports zero delivery when a workspace-scoped message reaches no window or browser client', () => {
     electronMocks.broadcastToBrowserIpcClients.mockReturnValue(false);
 
-    const delivery = sendToWorkspaceWindows('ws-missing', 'agent:status-changed', {
-      workspaceId: 'ws-missing',
-    });
+    const delivery = sendToWorkspaceWindows(
+      'ws-missing',
+      'agent:status-changed',
+      { workspaceId: 'ws-missing' },
+      ANY_HOST,
+    );
 
     expect(delivery).toEqual({ windowCount: 0, browserClientsNotified: false, delivered: false });
   });
@@ -106,9 +118,12 @@ describe('sendToWorkspaceWindows routing', () => {
   it('counts browser-mode WebSocket delivery even when no Electron window matches', () => {
     electronMocks.broadcastToBrowserIpcClients.mockReturnValue(true);
 
-    const delivery = sendToWorkspaceWindows('ws-missing', 'agent:status-changed', {
-      workspaceId: 'ws-missing',
-    });
+    const delivery = sendToWorkspaceWindows(
+      'ws-missing',
+      'agent:status-changed',
+      { workspaceId: 'ws-missing' },
+      ANY_HOST,
+    );
 
     expect(delivery).toEqual({ windowCount: 0, browserClientsNotified: true, delivered: true });
   });
@@ -201,7 +216,7 @@ describe('window close cleanup', () => {
     const window = {
       id: 42,
       isDestroyed: vi.fn(() => false),
-      webContents: { send: vi.fn(), on: vi.fn() },
+      webContents: { send: vi.fn(), on: vi.fn(), isDestroyed: () => false },
       on: vi.fn((event: string, cb: () => void) => {
         handlers[event] = cb;
       }),
@@ -213,5 +228,50 @@ describe('window close cleanup', () => {
 
     expect(window.webContents.send).toHaveBeenNthCalledWith(1, 'window:focus', true);
     expect(window.webContents.send).toHaveBeenNthCalledWith(2, 'window:focus', false);
+  });
+
+  it('forwards native window focus to every machine view of a frame, not the frame page', async () => {
+    const { markFrameWindow, bindMachineViewToBackend } =
+      await import('../../../../main/window-backend');
+    const createdHandler = electronMocks.appOn.mock.calls.find(
+      ([event]) => event === 'browser-window-created',
+    )?.[1] as ((event: unknown, window: unknown) => void) | undefined;
+    const handlers: Record<string, () => void> = {};
+    const window = {
+      id: 43,
+      isDestroyed: vi.fn(() => false),
+      once: vi.fn(),
+      webContents: { send: vi.fn(), on: vi.fn(), isDestroyed: () => false },
+      on: vi.fn((event: string, cb: () => void) => {
+        handlers[event] = cb;
+      }),
+    };
+    const view = (): {
+      send: ReturnType<typeof vi.fn>;
+      on: () => void;
+      once: () => void;
+      isDestroyed: () => boolean;
+    } => ({
+      send: vi.fn(),
+      on: vi.fn(),
+      once: vi.fn(),
+      isDestroyed: () => false,
+    });
+    const shown = view();
+    const hidden = view();
+
+    createdHandler!({}, window);
+    markFrameWindow(window as never);
+    bindMachineViewToBackend(window as never, shown as never, 'local');
+    bindMachineViewToBackend(window as never, hidden as never, 'remote');
+    handlers.focus();
+    handlers.blur();
+
+    // Each view mounts RootAppProviders and drives data-window-blurred from this event.
+    for (const contents of [shown, hidden]) {
+      expect(contents.send).toHaveBeenNthCalledWith(1, 'window:focus', true);
+      expect(contents.send).toHaveBeenNthCalledWith(2, 'window:focus', false);
+    }
+    expect(window.webContents.send).not.toHaveBeenCalledWith('window:focus', expect.anything());
   });
 });

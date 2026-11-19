@@ -487,6 +487,10 @@ function unquoteTitlePath(path: string): string {
   return path.trim().replace(/^([\x60'"])(.*)\1$/, '$2');
 }
 
+function quotedReadTitlePath(title: string): string | null {
+  return title.match(/^read\s+(?:file\s+)?([\x60'"])(.+)\1\s*$/i)?.[2] ?? null;
+}
+
 /**
  * Context Engine tool names - tools that use Augment's proprietary context engine.
  * These get special treatment with Augment branding.
@@ -917,9 +921,8 @@ function classifyToolInner(
     !input.file_content
   ) {
     // Match paired title quotes before shortening the path to its filename.
-    const nameQuotedMatch = cleanedName.match(/^read\s+([\x60'"])(.+)\1\s*$/i);
-    if (nameQuotedMatch) {
-      const extracted = nameQuotedMatch[2];
+    const extracted = quotedReadTitlePath(cleanedName);
+    if (extracted) {
       const extractedIsDir = input.type === 'directory';
       return {
         category: 'file-read',
@@ -948,8 +951,9 @@ function classifyToolInner(
     if (typeof input._acpTitle === 'string') {
       const titleMatch = input._acpTitle.match(/^(?:Read|View|List\s+Contents?)\s+(.+)/i);
       if (titleMatch) {
-        const candidate = unquoteTitlePath(titleMatch[1]);
-        if (candidate.includes('.') || candidate.includes('/')) {
+        const quotedPath = quotedReadTitlePath(input._acpTitle);
+        const candidate = quotedPath ?? unquoteTitlePath(titleMatch[1]);
+        if (quotedPath || candidate.includes('.') || candidate.includes('/')) {
           const titleIsDir =
             input.type === 'directory' || /^List\s+Contents?/i.test(input._acpTitle);
           return {
@@ -2039,6 +2043,29 @@ function browserDisplay(name: string, input: Record<string, any>): ToolDisplay {
       case 'getSummary':
         verb = m.chat_toolClassifier_get_label();
         subject = 'session summary';
+        break;
+      case 'click':
+      case 'hover': {
+        verb =
+          actionType === 'click'
+            ? m.chat_toolClassifier_click_label()
+            : m.chat_toolClassifier_hover_label();
+        subject = primaryAction.selector
+          ? truncate(safeStr(primaryAction.selector), 40)
+          : `${primaryAction.x}, ${primaryAction.y}`;
+        break;
+      }
+      case 'type':
+        verb = m.chat_toolClassifier_type_label();
+        subject = truncate(safeStr(primaryAction.text), 30);
+        break;
+      case 'press':
+        verb = m.chat_toolClassifier_press_label();
+        subject = [...(primaryAction.modifiers ?? []), primaryAction.key].join('+');
+        break;
+      case 'selectOption':
+        verb = m.chat_toolClassifier_select_label();
+        subject = truncate([primaryAction.value].flat().map(safeStr).join(', '), 30);
         break;
       default:
         verb = m.chat_toolClassifier_browser_label();

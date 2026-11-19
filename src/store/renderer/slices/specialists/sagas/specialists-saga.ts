@@ -164,6 +164,7 @@ function bundledFallback(builtin: Specialist): Specialist {
     description: builtin.description,
     defaultBehaviorPrompt: builtin.defaultBehaviorPrompt,
     source: 'bundled',
+    promptUnavailable: true,
   };
   if (builtin.codingAgent !== undefined) mapped.codingAgent = builtin.codingAgent;
   if (builtin.defaultModel !== undefined) mapped.defaultModel = builtin.defaultModel;
@@ -187,9 +188,11 @@ function toFileSpecialist(def: SpecialistDef): FileSpecialist {
     codingAgent: def.codingAgent,
     model: def.model ?? '',
     behaviorPrompt: def.behaviorPrompt ?? def.prompt ?? '',
+    ...(def.behaviorPromptOmitted ? { behaviorPromptOmitted: true } : {}),
     roleReminder: def.roleReminder,
     filePath: def.path ?? '',
     source: def.source as SpecialistFileScope,
+    bundled: def.bundled,
     importedFrom: def.importedFrom,
     unsupportedFields: def.unsupportedFields,
     requiredSkills: def.requiredSkills,
@@ -340,10 +343,21 @@ function* handleSave(
     if (existing?.importedFrom) {
       throw new Error(m.settings_aiBehavior_importedClaude_readOnly());
     }
+    // The prompt was never loaded (too large for a list page and not
+    // re-readable); any write would replace it with an empty body.
+    if (existing?.behaviorPromptOmitted) {
+      throw new Error(m.specialists_mutation_promptUnavailable_error());
+    }
     const bundledSpecialists = yield* selectBundledSpecialists.effect();
     const bundled = (bundledSpecialists.length ? bundledSpecialists : SPECIALISTS).find(
       (specialist) => specialist.id === payload.id,
     );
+    // A placeholder built-in has no daemon prompt yet: the first override
+    // would replace the shipped prompt and role reminder with empty values.
+    if (!existing && bundled?.promptUnavailable) {
+      yield* put(refetchSpecialistsRequested());
+      throw new Error(m.specialists_catalogLoading_error());
+    }
     const scope = payload.scope ?? 'user';
     const spec: SpecialistDef = {
       id: payload.id,

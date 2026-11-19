@@ -1,4 +1,6 @@
 <script lang="ts">
+  import DisclosureIcon from '$lib/components/icons/DisclosureIcon.svelte';
+
   import { Input } from '$lib/components/ui/input';
   import { Button } from '$lib/components/ui/button';
   import type { Note, TaskStatus } from '$shared/types';
@@ -16,7 +18,6 @@
     parseTaskStats,
   } from './utils';
   import {
-    faChevronDown,
     faPlus,
     faArrowUpRightFromSquare,
     faPencil,
@@ -24,6 +25,7 @@
   } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
   import { m } from '$shared/paraglide/messages.js';
+  import { formatInteger } from '$lib/i18n/format';
   import { selectUnreadNoteIds } from '$store/renderer/slices/note-read-tracking/note-read-tracking-selectors';
   import TaskStatusIcon from '$lib/components/tiptap/TaskStatusIcon.svelte';
   import AgentAvatarWithState from '$features/agent/components/agent-avatar/AgentAvatarWithState.svelte';
@@ -37,10 +39,11 @@
   import { writable } from 'svelte/store';
   import {
     setWorkspaceNoteOrder,
-    toggleWorkspaceCollapsedNote,
+    setWorkspaceNoteExpanded,
   } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
   import {
     selectWorkspaceCollapsedNoteIds,
+    selectWorkspaceExpandedNoteIds,
     selectWorkspaceNoteOrder,
   } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
   import { tick } from 'svelte';
@@ -81,6 +84,7 @@
     class?: string;
     indentSize?: number; // Size of each indent level in px (default: 22)
     flush?: boolean;
+    defaultCollapsed?: boolean;
   }
 
   let {
@@ -95,6 +99,7 @@
     class: className,
     indentSize = 22,
     flush = false,
+    defaultCollapsed = true,
   }: Props = $props();
 
   const workspaceIdStore = writable('');
@@ -267,13 +272,23 @@
 
   const noteOrderStore = selectWorkspaceNoteOrder(workspaceIdStore);
   const collapsedNoteIdStore = selectWorkspaceCollapsedNoteIds(workspaceIdStore);
+  const expandedNoteIdStore = selectWorkspaceExpandedNoteIds(workspaceIdStore);
   const customNoteOrder = $derived($noteOrderStore);
-  const collapsedNoteIds = $derived(new Set($collapsedNoteIdStore));
+  const collapsedNoteIds = $derived.by(() => {
+    const collapsed = new Set($collapsedNoteIdStore);
+    const expanded = new Set($expandedNoteIdStore);
+    if (defaultCollapsed) {
+      for (const note of notes) {
+        if (!expanded.has(note.id as string)) collapsed.add(note.id as string);
+      }
+    }
+    return collapsed;
+  });
 
   // Helper to toggle collapse state
   function toggleCollapse(noteId: string, e: MouseEvent) {
     e.stopPropagation();
-    appStore.dispatch(toggleWorkspaceCollapsedNote(workspaceId, noteId));
+    appStore.dispatch(setWorkspaceNoteExpanded(workspaceId, noteId, collapsedNoteIds.has(noteId)));
   }
 
   // Check if a note should be hidden (any ancestor is collapsed)
@@ -448,7 +463,7 @@
     <Button
       variant="ghost"
       onclick={onCreateNote}
-      class="-mt-1 mb-2 text-muted-foreground hover:text-foreground p-1 cursor-pointer transition-colors flex items-center gap-1 text-xs"
+      class="h-8 mb-1 w-full justify-start px-2 text-muted-foreground hover:text-foreground cursor-pointer transition-colors gap-2 type-caption font-normal"
       title={m.workspace_notesPanel_newNote_tooltip()}
     >
       <Fa icon={faPlus} size="xs" />
@@ -458,16 +473,16 @@
 
   {#if loading}
     <!-- Skeleton loader while notes are loading -->
-    <div class="space-y-1 py-1">
+    <div class="py-1 opacity-60">
       {#each [65, 80, 55, 70] as width}
-        <div class="flex items-center gap-2 py-1.5">
+        <div class="flex h-8 items-center gap-2 px-2">
           <Skeleton class="h-3.5 w-3.5 rounded flex-shrink-0" />
           <Skeleton class="h-3" style="width: {width}%;" />
         </div>
       {/each}
     </div>
   {:else}
-    <ListContainer class={cn('w-full', flush && 'px-0')}>
+    <ListContainer class={cn('w-full', flush && 'p-0')}>
       {#each sortedNotes as note (note.id)}
         {@const depth = getNoteDepth(note, notes)}
         {@const childNotes = getChildNotes(note, notes)}
@@ -520,7 +535,7 @@
               <!-- Match the ListItem title and icon columns while editing. -->
               {@const leftIndent = depth * indentSize}
               <div
-                class="relative z-10 flex items-center gap-2 rounded-md px-2 py-0.5 text-foreground"
+                class="relative z-10 flex h-8 min-w-0 items-center gap-2 rounded-md px-2 text-foreground"
                 style="margin-left: {leftIndent}px; width: calc(100% - {leftIndent}px);"
               >
                 <div class="flex w-(--row-icon-box-regular) shrink-0 items-center justify-center">
@@ -566,13 +581,14 @@
                   {/if}
                 </div>
                 <Input
+                  variant="inline"
                   bind:ref={editInputRef}
                   type="text"
                   bind:value={editingValue}
                   onblur={saveEdit}
                   onkeydown={handleEditKeydown}
                   noFocusStyle
-                  class="inline-edit-input relative z-10 min-w-0 flex-1 border-none px-0 bg-transparent hover:bg-transparent type-body font-normal outline-none ring-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0"
+                  class="inline-edit-input relative z-10 h-auto min-h-0 min-w-0 flex-1 border-none px-0 bg-transparent hover:bg-transparent type-caption font-normal outline-none ring-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0"
                   onclick={(e) => e.stopPropagation()}
                 />
               </div>
@@ -581,18 +597,17 @@
               {@const activeAgents = getActiveAgentsForNote(note)}
               <div class="relative flex w-full min-w-0 flex-1 items-center gap-1">
                 <ListItem
+                  size="sm"
                   iconClass="relative w-(--row-icon-box-regular) text-ghost"
                   title={getNoteTitle(note)}
-                  titleClass="cursor-text type-body font-normal leading-(--text-body-line-height)"
+                  titleClass="cursor-text type-caption font-normal"
                   active={selectedNoteId === note.id}
                   indent={depth}
                   {indentSize}
-                  badge={isCollapsed && hasChildren ? childNotes.length : undefined}
-                  badgeClass="type-caption font-normal tabular-nums text-muted-foreground px-1 py-0"
                   onclick={(event) => onOpenNote?.(note.id, event)}
                   onkeydown={(event) =>
                     handleModifiedEnter(event, (keyEvent) => onOpenNote?.(note.id, keyEvent))}
-                  class="cursor-pointer flex-1"
+                  class="h-8 min-h-8 cursor-pointer flex-1"
                 >
                   {#snippet iconSnippet()}
                     <TaskStatusIcon
@@ -601,7 +616,7 @@
                     />
                     {#if isUnread}
                       <span
-                        class="absolute top-0 right-0 w-1.5 h-1.5 bg-background border border-muted-foreground/50 rounded-full"
+                        class="note-unread-dot"
                         title={m.workspace_notesPanel_unreadChanges_tooltip()}
                       ></span>
                     {/if}
@@ -615,7 +630,7 @@
                       <Button
                         variant="ghost"
                         type="button"
-                        class="cursor-pointer hover:opacity-80 transition-opacity"
+                        class="size-6 p-0 cursor-pointer hover:opacity-80 transition-opacity"
                         onclick={onClick}
                         onkeydown={(event) => handleModifiedEnter(event, onClick)}
                         title={m.workspace_notesPanel_openAgent_tooltip()}
@@ -646,18 +661,17 @@
               {@const inProgressOffset = circumference * (1 - inProgressPctNorm)}
               <div class="relative flex w-full min-w-0 flex-1">
                 <ListItem
+                  size="sm"
                   iconClass="relative w-(--row-icon-box-regular) text-ghost"
                   title={getNoteTitle(note)}
-                  titleClass="cursor-text type-body font-normal leading-(--text-body-line-height)"
+                  titleClass="cursor-text type-caption font-normal"
                   active={selectedNoteId === note.id}
                   indent={depth}
                   {indentSize}
-                  badge={isCollapsed && hasChildren ? childNotes.length : undefined}
-                  badgeClass="type-caption font-normal tabular-nums text-muted-foreground px-1 py-0"
                   onclick={(event) => onOpenNote?.(note.id, event)}
                   onkeydown={(event) =>
                     handleModifiedEnter(event, (keyEvent) => onOpenNote?.(note.id, keyEvent))}
-                  class="cursor-pointer"
+                  class="h-8 min-h-8 cursor-pointer"
                 >
                   {#snippet iconSnippet()}
                     <div
@@ -719,7 +733,7 @@
                     </div>
                     {#if isUnread}
                       <span
-                        class="absolute top-0 right-0 w-1.5 h-1.5 bg-background border border-muted-foreground/50 rounded-full"
+                        class="note-unread-dot"
                         title={m.workspace_notesPanel_unreadChanges_tooltip()}
                       ></span>
                     {/if}
@@ -730,24 +744,23 @@
               {@const activeAgents = getActiveAgentsForNote(note)}
               <div class="relative flex w-full min-w-0 flex-1 items-center gap-1">
                 <ListItem
+                  size="sm"
                   iconClass="relative w-(--row-icon-box-regular)"
                   title={getNoteTitle(note)}
-                  titleClass="cursor-text type-body font-normal leading-(--text-body-line-height)"
+                  titleClass="cursor-text type-caption font-normal"
                   active={selectedNoteId === note.id}
                   indent={depth}
                   {indentSize}
-                  badge={isCollapsed && hasChildren ? childNotes.length : undefined}
-                  badgeClass="type-caption font-normal tabular-nums text-muted-foreground px-1 py-0"
                   onclick={(event) => onOpenNote?.(note.id, event)}
                   onkeydown={(event) =>
                     handleModifiedEnter(event, (keyEvent) => onOpenNote?.(note.id, keyEvent))}
-                  class="cursor-pointer flex-1"
+                  class="h-8 min-h-8 cursor-pointer flex-1"
                 >
                   {#snippet iconSnippet()}
                     <ResourceIconTile kind="note" />
                     {#if isUnread}
                       <span
-                        class="absolute top-0 right-0 w-1.5 h-1.5 bg-background border border-muted-foreground/50 rounded-full"
+                        class="note-unread-dot"
                         title={m.workspace_notesPanel_unreadChanges_tooltip()}
                       ></span>
                     {/if}
@@ -761,7 +774,7 @@
                       <Button
                         variant="ghost"
                         type="button"
-                        class="cursor-pointer hover:opacity-80 transition-opacity"
+                        class="size-6 p-0 cursor-pointer hover:opacity-80 transition-opacity"
                         onclick={onClick}
                         onkeydown={(event) => handleModifiedEnter(event, onClick)}
                         title={m.workspace_notesPanel_openAgent_tooltip()}
@@ -783,27 +796,29 @@
             {/if}
             <span
               aria-hidden="true"
-              class="pointer-events-none absolute z-0 rounded-(--radius-small) border transition-[inset,border-color,background-color] duration-(--motion-standard) ease-(--ease-standard) motion-reduce:transition-none {editingNoteId ===
+              class="pointer-events-none absolute z-0 rounded-(--radius-small) transition-[inset,background-color] duration-(--motion-standard) ease-(--ease-standard) motion-reduce:transition-none {editingNoteId ===
               note.id
-                ? '-inset-x-2 -inset-y-1.5 border-ring/60 bg-background'
-                : '-inset-x-1 -inset-y-0.5 border-transparent bg-transparent'}"
+                ? 'inset-0 bg-hover dark:bg-surface-1'
+                : 'inset-0 bg-transparent'}"
             ></span>
             {#if hasChildren}
+              <span
+                class="min-w-4 shrink-0 text-center type-caption font-normal leading-none tabular-nums text-muted-foreground"
+              >
+                {formatInteger(childNotes.length)}
+              </span>
               <Button
                 variant="ghost"
                 type="button"
-                class="shrink-0 p-1 mr-1 text-muted-foreground hover:text-muted-foreground transition-colors cursor-pointer opacity-0 group-hover/note:opacity-100"
+                size="icon-compact"
+                class="size-6 shrink-0 mr-1 text-muted-foreground hover:text-foreground transition-colors"
+                aria-expanded={!isCollapsed}
                 onclick={(e) => toggleCollapse(note.id as string, e)}
                 aria-label={isCollapsed
                   ? m.workspace_notesPanel_expand_ariaLabel()
                   : m.workspace_notesPanel_collapse_ariaLabel()}
               >
-                <div
-                  class="transition-transform duration-spring-moderate ease-spring-moderate motion-reduce:transition-none"
-                  class:rotate-90={isCollapsed}
-                >
-                  <Fa icon={faChevronDown} size="10" />
-                </div>
+                <DisclosureIcon expanded={!isCollapsed} />
               </Button>
             {/if}
           </div>
@@ -825,17 +840,33 @@
 {/if}
 
 <style>
+  .note-unread-dot {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-start: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background-color: hsl(var(--workspace-status-unread));
+  }
+
+  @media (forced-colors: active) {
+    .note-unread-dot {
+      background-color: CanvasText;
+    }
+  }
+
   input.inline-edit-input::selection {
     background: hsl(var(--ring) / 0.3);
   }
 
-  /* Off-screen rows skip style/layout/paint; the intrinsic size matches the 36px
+  /* Off-screen rows skip style/layout/paint; the intrinsic size matches the 32px
      ListItem row so scrollHeight stays stable before a row is first rendered. The
-     clip margin keeps the focus ring and inline-edit outline
-     (-inset-x-2) visible outside the row box under paint containment. */
+     clip margin keeps the focus ring visible outside the row box under
+     paint containment. */
   .note-row {
     content-visibility: auto;
-    contain-intrinsic-block-size: auto 36px;
+    contain-intrinsic-block-size: auto 32px;
     overflow-clip-margin: 8px;
   }
 </style>

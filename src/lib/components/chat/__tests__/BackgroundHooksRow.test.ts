@@ -15,8 +15,9 @@ import {
   runBackgroundHookRequested,
 } from '$store/renderer/slices/background-hooks/background-hooks-slice';
 
-const { dispatchMock, hooksState, snapshotState, openHookTabMock } = vi.hoisted(() => ({
+const { dispatchMock, hooksState, snapshotState, openHookTabMock, authority } = vi.hoisted(() => ({
   dispatchMock: vi.fn(),
+  authority: { managementDenied: false },
   hooksState: { hooks: [] as unknown[] },
   snapshotState: { status: 'ready' as 'loading' | 'ready' | 'failed' },
   openHookTabMock: vi.fn(),
@@ -58,6 +59,15 @@ vi.mock('$store/renderer/slices/background-hooks/background-hooks-selectors', ()
   }),
 }));
 
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+  selectWorkspaceManagementDenied: () => ({
+    subscribe: (run: (value: boolean) => void) => {
+      run(authority.managementDenied);
+      return () => {};
+    },
+  }),
+}));
+
 import BackgroundHooksRow from '../BackgroundHooksRow.svelte';
 
 function makeHook(overrides: Partial<BackgroundHook> = {}): BackgroundHook {
@@ -84,6 +94,7 @@ describe('BackgroundHooksRow', () => {
     vi.setSystemTime(new Date('2026-07-31T10:03:00Z'));
     snapshotState.status = 'ready';
     hooksState.hooks = [];
+    authority.managementDenied = false;
   });
 
   afterEach(() => {
@@ -128,17 +139,23 @@ describe('BackgroundHooksRow', () => {
     expect(screen.queryByTestId('background-hooks-row')).toBeNull();
   });
 
-  it.each([
-    ['loading', 'status'],
-    ['failed', 'alert'],
-  ] as const)('renders its own %s state when the initial list has not settled', (status, role) => {
-    snapshotState.status = status;
+  it('renders nothing while the initial list is still loading', () => {
+    snapshotState.status = 'loading';
     hooksState.hooks = [];
     render(BackgroundHooksRow, { props: { workspaceId: 'ws-1', agentId: 'agent-1' } });
 
-    const row = screen.getByRole(role);
+    expect(screen.queryByTestId('background-hooks-snapshot-status')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('renders its own failed state when the initial list could not be read', () => {
+    snapshotState.status = 'failed';
+    hooksState.hooks = [];
+    render(BackgroundHooksRow, { props: { workspaceId: 'ws-1', agentId: 'agent-1' } });
+
+    const row = screen.getByRole('alert');
     expect(row.getAttribute('data-testid')).toBe('background-hooks-snapshot-status');
-    expect(row.getAttribute('data-snapshot-status')).toBe(status);
+    expect(row.getAttribute('data-snapshot-status')).toBe('failed');
   });
 
   it('inline details show a "View script" link instead of a raw code preview', async () => {
@@ -269,6 +286,26 @@ describe('BackgroundHooksRow', () => {
 
     expect(dispatchMock).toHaveBeenCalledWith(runBackgroundHookRequested('ws-1', 'hook-1'));
     expect(dispatchMock).toHaveBeenCalledWith(cancelBackgroundHookRequested('ws-1', 'hook-1'));
+  });
+
+  it('withholds the manager-only Run now and Cancel actions from a guest', async () => {
+    authority.managementDenied = true;
+    hooksState.hooks = [makeHook()];
+    render(BackgroundHooksRow, { props: { workspaceId: 'ws-1', agentId: 'agent-1' } });
+
+    await fireEvent.click(screen.getByTestId('background-hook-summary'));
+    expect(screen.queryByTestId('background-hook-run-now-action')).toBeNull();
+    expect(screen.queryByTestId('background-hook-cancel-action')).toBeNull();
+
+    await fireEvent.click(screen.getByTestId('background-hook-chip'));
+    const viewScript = await waitFor(() => screen.getByTestId('background-hook-view-script-item'));
+    expect(screen.queryByRole('menuitem', { name: /Run now/ })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /Cancel/ })).toBeNull();
+
+    dispatchMock.mockClear();
+    await fireEvent.click(viewScript);
+    expect(openHookTabMock).toHaveBeenCalledOnce();
+    expect(dispatchMock).not.toHaveBeenCalled();
   });
 
   it('hover card shows the TTL as an expires-in duration when expiresAt is set', async () => {

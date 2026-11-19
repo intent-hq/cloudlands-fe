@@ -160,7 +160,6 @@
     identity = session;
     showToken = false;
     toggleDraft = null;
-    // eslint-disable-next-line intent/no-component-async-data-fetch -- Synchronous mount-only credential receiver, not domain I/O; secrets must remain outside Redux.
     const dispose = registerWebsocketCredentials(session.formId, session.sessionId, (value) => {
       token = value.token;
       qrDataUrl = value.qrDataUrl;
@@ -415,12 +414,7 @@
 {#snippet connectionSettings()}
   <div class="flex min-w-0 flex-col gap-4" data-settings-websocket-api>
     {#if expanded}
-      <SettingsDisclosure
-        label={m.settings_devices_advanced_label()}
-        flush
-        muted
-        class="[&_[data-accordion-trigger]]:flex-none"
-      >
+      <SettingsDisclosure label={m.settings_devices_advanced_label()} flush muted>
         <div class="space-y-4">
           {#if enabled && tunnelSupported}
             <div transition:slide={{ tier: 'moderate' }} class="space-y-4">

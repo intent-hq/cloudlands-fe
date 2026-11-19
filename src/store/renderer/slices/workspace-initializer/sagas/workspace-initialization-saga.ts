@@ -10,6 +10,8 @@ import {
 } from 'typed-redux-saga';
 
 import { appClient } from '$lib/client';
+import { notify } from '$lib/components/patterns/notify';
+import { m } from '$shared/paraglide/messages.js';
 import type { ContextItem } from '$lib/components/chat/input/context-api';
 import {
   redeemStagedAttachments,
@@ -46,6 +48,9 @@ import { hydrateWorkspaceNavigation } from '../../workspace-navigation/workspace
 import { setWorkspaceEntity } from '../../workspace/workspace-slice';
 import { workspaceClient } from '../../workspace/utils/workspace.client';
 import { recordLastUsedSetupScript } from '$features/setup-scripts/last-used';
+import { importSession } from '$features/session-import/importable-sessions.client';
+import { selectProviderDisplayName } from '../../provider-catalog/provider-catalog-selectors';
+import { placementFailure } from '$features/remote-machines/agent-location';
 import {
   selectWorkspaceInitializationOutcome,
   selectWorkspaceInitializationResume,
@@ -74,11 +79,13 @@ import type {
   WorkspaceInitializationResult,
   WorkspaceInitializationStagedItem,
 } from '../workspace-initializer-types';
+import type { BaseRefreshFailure } from '$shared/types/base-refresh-failure';
 import {
   buildWorkspaceInitializationResume,
   buildWorkspaceInitializationRetry,
   prepareCompactWorkspaceInitialization,
   prepareOnboardingWorkspaceInitialization,
+  withContinueFromLastFetched,
   type PreparedWorkspaceInitialization,
 } from './workspace-initialization-submission';
 
@@ -198,6 +205,31 @@ function* registerRecent(
   }
 }
 
+/** Import the picked session as the workspace's first agent (`agent.importSession`). */
+function* importSessionAgent(
+  request: WorkspaceInitializationRequest,
+  workspaceId: string,
+): SagaGenerator<string> {
+  const session = request.importSession;
+  if (!session) throw new Error('missing-import-session');
+  let imported: Awaited<ReturnType<typeof importSession>>;
+  try {
+    imported = yield* call(importSession, { workspaceId, ...session });
+  } catch (error) {
+    throw new Error(m.sessionImport_create_importFailed_error({ detail: errorMessage(error) }));
+  }
+  // Load-only providers resume the original session: it now continues here.
+  if (!imported.forked) {
+    yield* call(
+      notify.info,
+      m.sessionImport_create_notForked_info({
+        provider: selectProviderDisplayName.select(appStore.state, session.provider),
+      }),
+    );
+  }
+  return imported.agent.id;
+}
+
 function* installWorkspace(
   action: InitializationRun,
   workspace: Workspace,
@@ -315,6 +347,8 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
   let agentId = request.resume?.agentId;
   let workspacePath = request.resume?.workspacePath;
   let pullCompleted = false;
+  // Set while a created workspace still has to be read and installed.
+  let installPending = request.resume?.install === true;
   const dispatch = appStore.dispatch;
   if (!current(action, dispatch)) {
     const failure = new Error('initialization-cancelled');
@@ -345,17 +379,81 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
         progressId,
       });
       if (!current(action, dispatch)) throw new Error('initialization-cancelled');
+      const startOnNodeId = startOnPlacementNodeId(request.createRequest);
+      let workspace: Workspace;
       if (!result.ok) {
-        const failure = Object.assign(new Error(result.error), { errorCode: result.errorCode });
-        throw failure;
+        // A remote start failure after the workspace committed (PROTOCOL
+        // nodes.md "Placement subset"): the workspace and its agent exist, so
+        // open it and warn rather than offer a Create that would duplicate it.
+        const launchNodeId = result.errorCode === 'launch-failed' ? startOnNodeId : undefined;
+        const launchMachine = launchNodeId ? startOnMachineName(launchNodeId) : '';
+        const message = launchNodeId
+          ? m.workspace_startOn_launchFailed_error({
+              machine: launchMachine,
+              cause: placementFailure(
+                { detail: result.launchFailure?.cause ?? result.error },
+                launchMachine,
+              ).message,
+            })
+          : result.error;
+        const launch = launchNodeId ? result.launchFailure : undefined;
+        if (!launch)
+          throw Object.assign(new Error(message), {
+            errorCode: result.errorCode,
+            baseRefreshFailure: result.baseRefreshFailure,
+          });
+        // Keep its identity first: if the read below fails, the failure is
+        // resumable and a retry installs this workspace instead of creating.
+        workspaceId = launch.workspaceId;
+        agentId = launch.agentId;
+        installPending = true;
+        stage = 'post-create';
+        const kept = yield* call(fetchCreatedWorkspace, launch.workspaceId);
+        if (!current(action, dispatch)) throw new Error('initialization-cancelled');
+        if (!kept.workspace) {
+          throw Object.assign(new Error(message), { errorCode: result.errorCode });
+        }
+        yield* call(notify.warning, message);
+        workspace = kept.workspace;
+      } else {
+        if (startOnNodeId && !isOnMachine(result.data.initialAgent, startOnNodeId))
+          yield* call(
+            notify.warning,
+            m.workspace_startOn_notOnMachine_warning({
+              machine: startOnMachineName(startOnNodeId),
+            }),
+          );
+        workspace = result.data.workspace;
+        agentId = result.data.initialAgent?.id;
       }
-      const workspace = result.data.workspace;
       workspaceId = workspace.id;
-      agentId = result.data.initialAgent?.id;
       workspacePath = workspace.worktreePath || workspace.repositoryPath || workspace.path;
       stage = 'post-create';
+      if (request.importSession && !agentId) {
+        // A failed import is resumable: a retry reads, imports and installs.
+        installPending = true;
+        agentId = yield* call(importSessionAgent, request, workspace.id);
+        if (!current(action, dispatch)) throw new Error('initialization-cancelled');
+      }
       yield* call(installWorkspace, action, workspace, dispatch, agentId);
       if (!current(action, dispatch)) throw new Error('initialization-cancelled');
+      installPending = false;
+    } else if (installPending && workspaceId) {
+      stage = 'post-create';
+      const kept = yield* call(fetchCreatedWorkspace, workspaceId);
+      if (!current(action, dispatch)) throw new Error('initialization-cancelled');
+      if (!kept.workspace) {
+        throw new Error(m.workspace_loader_openFailed_error({ error: kept.error }));
+      }
+      workspacePath =
+        kept.workspace.worktreePath || kept.workspace.repositoryPath || kept.workspace.path;
+      if (request.importSession && !agentId) {
+        agentId = yield* call(importSessionAgent, request, workspaceId);
+        if (!current(action, dispatch)) throw new Error('initialization-cancelled');
+      }
+      yield* call(installWorkspace, action, kept.workspace, dispatch, agentId);
+      if (!current(action, dispatch)) throw new Error('initialization-cancelled');
+      installPending = false;
     }
     if (!workspaceId) throw new Error('missing-workspace-id');
     stage = request.heldMessage ? 'attachments' : 'post-create';
@@ -407,6 +505,15 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
     if (request.recentGitHubRepository) yield* fork(registerRecent, request.recentGitHubRepository);
     yield* put(clearWorkspaceInitializationResume(action.consumer.id));
     yield* call(complete, request, workspaceId);
+    // Continue from last-fetched: only the creating computer is told the base may be stale.
+    if (request.staleBase)
+      yield* call(
+        notify.warning,
+        m.workspace_create_staleBase_toast({
+          base: request.staleBase.baseRef,
+          remote: request.staleBase.remote,
+        }),
+      );
     yield* finish(action, {
       status: 'success',
       workspaceId,
@@ -421,6 +528,8 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
     const cancelledAttempt =
       !current(action, dispatch) || errorMessage(error) === 'initialization-cancelled';
     const errorCode = (error as { errorCode?: string })?.errorCode;
+    const baseRefreshFailure = (error as { baseRefreshFailure?: BaseRefreshFailure })
+      ?.baseRefreshFailure;
     const resumable =
       !cancelledAttempt && !!workspaceId && (stage === 'post-create' || stage === 'attachments');
     if (resumable && workspaceId) {
@@ -430,6 +539,7 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
             workspaceId,
             agentId,
             workspacePath,
+            ...(installPending ? { install: true } : {}),
           }),
         ),
       );
@@ -445,6 +555,7 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
       ...(pullCompleted ? { pullCompleted: true } : {}),
       error: errorMessage(error),
       ...(errorCode ? { errorCode } : {}),
+      ...(baseRefreshFailure ? { baseRefreshFailure } : {}),
       ...(resumable ? { resumable: true } : {}),
     });
     yield* put(action.failure(error instanceof Error ? error : new Error(errorMessage(error))));
@@ -507,6 +618,7 @@ function* submit(action: SubmittedAction): SagaGenerator<void> {
         ? yield* call(prepareCompactWorkspaceInitialization, preparedSubmission, isCurrent)
         : yield* call(prepareOnboardingWorkspaceInitialization, preparedSubmission, isCurrent);
     if (!prepared || !isCurrent()) throw new Error('initialization-cancelled');
+    prepared = withContinueFromLastFetched(prepared, submission.continueFromLastFetched);
     yield* put(workspaceInitializationPrepared(consumer.id, action.seq, prepared.prepared));
     preparationSettled = true;
   } catch (error) {
@@ -571,6 +683,46 @@ function* resume(action: ResumeAction): SagaGenerator<void> {
     success: (result: WorkspaceInitializationResult) => action.success(result),
     failure: (error: Error) => action.failure(error),
   });
+}
+
+/** Read the workspace a `launch-failed` create committed; `error` says why it can't be read. */
+async function fetchCreatedWorkspace(
+  workspaceId: string,
+): Promise<{ workspace: Workspace; error?: undefined } | { workspace: null; error: string }> {
+  try {
+    const workspace = await appClient.workspaces.get(workspaceId);
+    return workspace ? { workspace } : { workspace: null, error: workspaceId };
+  } catch (error) {
+    logger.warn('Could not read the workspace kept by a failed remote start', {
+      workspaceId,
+      error,
+    });
+    return { workspace: null, error: errorMessage(error) };
+  }
+}
+
+/** Start On: the machine `initialAgent.placement` names, if any. */
+function startOnPlacementNodeId(createRequest: unknown): string | undefined {
+  const placement = (createRequest as { initialAgent?: { placement?: { nodeId?: unknown } } })
+    ?.initialAgent?.placement;
+  return typeof placement?.nodeId === 'string' ? placement.nodeId : undefined;
+}
+
+function startOnMachineName(nodeId: string): string {
+  return (
+    appStore.state.remoteMachines?.machines[nodeId]?.name ?? m.remoteAgent_location_unknownMachine()
+  );
+}
+
+/** The created initial agent runs on `nodeId` (an older backend may ignore the placement). */
+function isOnMachine(initialAgent: unknown, nodeId: string): boolean {
+  const agent = (initialAgent ?? {}) as {
+    nodeId?: unknown;
+    placement?: { target?: unknown; nodeId?: unknown };
+  };
+  return (
+    agent.placement?.target === 'remote' && (agent.nodeId ?? agent.placement?.nodeId) === nodeId
+  );
 }
 
 export function* workspaceInitializationSaga(): SagaGenerator<void> {

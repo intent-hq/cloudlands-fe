@@ -11,8 +11,10 @@
    */
   import { onMount, tick, untrack } from 'svelte';
   import { createLogger } from '$lib/utils/client-logger';
+  import { isTextEntryTarget } from '$lib/utils/text-entry';
   import { Button } from '$lib/components/ui/button';
   import { notify } from '$lib/components/patterns/notify';
+  import { ErrorState } from '$lib/components/patterns/screen';
   import type { BrowserTabViewport } from '$shared/ipc/workspace-command-payloads';
   import { BROWSER_PANEL_PARTITION, BROWSER_PROTOCOLS } from '../../../shared/constants';
   import { writeTextToClipboard } from '$lib/utils/clipboard';
@@ -49,7 +51,7 @@
     faArrowRight,
     faRefresh,
     faLock,
-    faExclamationTriangle,
+    faCircleExclamation,
   } from '@fortawesome/free-solid-svg-icons';
   import Input from '../ui/input/input.svelte';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
@@ -57,6 +59,11 @@
   import { m } from '$shared/paraglide/messages.js';
   import { describeUrlForLog } from '$shared/utils/sanitize-credentials';
   import { matchesShortcut } from '$lib/utils/shortcut-bindings';
+  import {
+    getBrowserHistoryDirection,
+    keyboardInterceptorScript,
+    parseForwardedPanelShortcut,
+  } from './browser-keyboard-interceptor';
   import { effectiveShortcutReadable } from '$lib/utils/effective-shortcuts';
   import { invoke } from '$lib/electron-bridge';
   import {
@@ -67,6 +74,7 @@
   import BrowserViewportMenu from './BrowserViewportMenu.svelte';
   import BrowserDeviceFrame from './BrowserDeviceFrame.svelte';
   import BrowserElementPickerButton from './BrowserElementPickerButton.svelte';
+  import BrowserStatusControl from './BrowserStatusControl.svelte';
   import { toWebviewCaptureRect } from './element-picker-coordinates';
   import { parseElementPickerMessage } from './element-picker-payload';
   import { elementPickerScript } from './element-picker-script';
@@ -202,6 +210,8 @@
   // svelte-ignore state_referenced_locally - intentional initial capture; navigation events keep this current
   let isSecure = $state(url?.startsWith('https://') ?? false);
   let errorMessage = $state('');
+  const loadErrorDescriptionId = $props.id();
+  let refreshButtonRef: HTMLButtonElement | null = $state(null);
   let webviewReady = $state(false);
   let consoleErrorCount = $state(0);
   let isPickingElement = $state(false);
@@ -240,7 +250,7 @@
 
   // Set when the guest webContents was destroyed under a mounted <webview>
   // (e.g. the page called window.close()). The dead element is unmounted and
-  // an error banner is shown until the user explicitly navigates or reloads;
+  // an error status is shown until the user explicitly navigates or reloads;
   // nothing reloads automatically so a self-closing page cannot loop.
   let isGuestDestroyed = $state(false);
 
@@ -354,61 +364,6 @@
   // guest re-registers (registerTab re-applies viewport emulation).
   let lastRegisteredWebContentsId: number | undefined;
 
-  // Keyboard interceptor script to inject into webview
-  // Since webview runs in a separate process, keyboard events don't bubble up.
-  // We inject a script that captures keyboard shortcuts and logs special messages
-  // that we can intercept via the console-message event.
-  // i18n-ignore: This script is an internal webview protocol, not user-facing text.
-  const keyboardInterceptorScript = `
-    (function() {
-      if (window.__augmentKeyboardInterceptorInstalled) return;
-      window.__augmentKeyboardInterceptorInstalled = true;
-      document.addEventListener('keydown', function(e) {
-        const isMod = e.metaKey || e.ctrlKey;
-        // Cmd+W / Ctrl+W - close tab
-        if (isMod && (e.key === 'w' || e.key === 'W')) {
-          e.preventDefault();
-          e.stopPropagation();
-          console.log('__INTENT_CLOSE_TAB__');
-        }
-        // Cmd+R / Ctrl+R / F5 - refresh browser
-        if (e.key === 'F5' || (isMod && (e.key === 'r' || e.key === 'R'))) {
-          e.preventDefault();
-          e.stopPropagation();
-          console.log('__INTENT_REFRESH__');
-        }
-        // Cmd+L / Ctrl+L - edit the current address
-        if (isMod && !e.shiftKey && !e.altKey && (e.key === 'l' || e.key === 'L')) {
-          e.preventDefault();
-          e.stopPropagation();
-          console.log('__INTENT_FOCUS_URL__');
-        }
-        // Forward pane and column bracket shortcuts to the panel system.
-        if (isMod && !e.altKey && ['[', ']', '{', '}'].includes(e.key)) {
-          e.preventDefault();
-          e.stopPropagation();
-          console.log(
-            '__INTENT_PANEL_BRACKET__:' +
-              [e.key, e.shiftKey ? '1' : '0', e.metaKey ? '1' : '0', e.ctrlKey ? '1' : '0'].join(':')
-          );
-        }
-        // Cmd+Shift+C / Ctrl+Shift+C - copy current browser URL
-        if (isMod && e.shiftKey && !e.altKey && (e.key === 'c' || e.key === 'C')) {
-          e.preventDefault();
-          e.stopPropagation();
-          console.log('__INTENT_COPY_URL__');
-        }
-        // Cmd+Option+I / Ctrl+Shift+I - open devtools
-        if ((e.metaKey && e.altKey && (e.key === 'i' || e.key === 'I')) ||
-            (e.ctrlKey && e.shiftKey && (e.key === 'i' || e.key === 'I'))) {
-          e.preventDefault();
-          e.stopPropagation();
-          console.log('__INTENT_DEVTOOLS__');
-        }
-      }, true);
-    })();
-  `;
-
   function injectKeyboardInterceptor() {
     if (!webviewRef) return;
     webviewRef
@@ -461,7 +416,11 @@
               lastRegisteredWebContentsId = webContentsId;
               logger.info('Registering browser tab for CDP', { tabId, webContentsId });
               window.electronAPI
-                ?.invoke('browser:register-tab', { tabId, webContentsId })
+                ?.invoke('browser:register-tab', {
+                  tabId,
+                  webContentsId,
+                  workspaceId: _workspaceId,
+                })
                 .catch((err) => {
                   logger.error('Failed to register browser tab for CDP', {
                     tabId,
@@ -518,9 +477,7 @@
     // Keyboard shortcuts - use capture phase to intercept before panel shortcuts
     const handleKeydown = (e: KeyboardEvent) => {
       // Don't intercept shortcuts when typing in an input field
-      const target = e.target as HTMLElement;
-      const isInInput =
-        target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
+      const isInInput = isTextEntryTarget(e.target);
 
       const isMod = e.metaKey || e.ctrlKey;
       const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
@@ -556,13 +513,15 @@
         return;
       }
 
-      // Alt+Arrow shortcuts work regardless of focus
-      if (e.altKey && e.key === 'ArrowLeft' && !isInInput) {
+      // Plain Alt+Arrow back/forward works regardless of focus. Mod+Alt+Arrow is column focus
+      // and must never navigate a browser panel.
+      const browserHistoryDirection = getBrowserHistoryDirection(e);
+      if (browserHistoryDirection === 'back' && !isInInput) {
         if (webviewReady && webviewRef) {
           e.preventDefault();
           goBack();
         }
-      } else if (e.altKey && e.key === 'ArrowRight' && !isInInput) {
+      } else if (browserHistoryDirection === 'forward' && !isInInput) {
         if (webviewReady && webviewRef) {
           e.preventDefault();
           goForward();
@@ -727,6 +686,7 @@
     addWebviewListener('did-navigate-in-page', (e: { url: string; isMainFrame: boolean }) => {
       // Iframe history changes must not replace the tab URL or webview src (intent#4767).
       if (!e.isMainFrame) return;
+      errorMessage = '';
       currentWebviewUrl = e.url;
       displayUrl = e.url;
       isSecure = e.url?.startsWith('https://');
@@ -756,6 +716,7 @@
 
     // Error handling
     addWebviewListener('did-fail-load', (e: any) => {
+      if (e.isMainFrame === false) return;
       if (e.errorCode !== -3) {
         // Ignore aborted loads (error code -3)
         // Provide friendlier error messages for common scenarios
@@ -821,16 +782,10 @@
       } else if (message === '__INTENT_FOCUS_URL__') {
         void focusUrlInput();
       } else if (message.startsWith('__INTENT_PANEL_BRACKET__:')) {
-        const [, key, shiftKey, metaKey, ctrlKey] = message.split(':');
+        const forwarded = parseForwardedPanelShortcut(message);
+        if (!forwarded) return;
         window.dispatchEvent(
-          new KeyboardEvent('keydown', {
-            key,
-            shiftKey: shiftKey === '1',
-            metaKey: metaKey === '1',
-            ctrlKey: ctrlKey === '1',
-            bubbles: true,
-            cancelable: true,
-          }),
+          new KeyboardEvent('keydown', { ...forwarded, bubbles: true, cancelable: true }),
         );
       } else if (message === '__INTENT_COPY_URL__') {
         // Cmd+Shift+C / Ctrl+Shift+C was pressed - copy current browser URL
@@ -997,11 +952,21 @@
     try {
       beginNavigation();
       webviewRef.reload?.();
-      // Re-focus the webview after reload to maintain focus state
-      webviewRef.focus?.();
+      if (!errorMessage) webviewRef.focus?.();
     } catch {
       // WebView not yet attached to DOM
     }
+  }
+
+  function retryLoadError() {
+    refreshButtonRef?.focus();
+    if (webviewReady || isGuestDestroyed) {
+      refresh();
+      return;
+    }
+    const targetUrl = safeWebviewUrl() || displayUrl || currentWebviewUrl;
+    if (isValidBrowserUrl(targetUrl)) void loadUrl(targetUrl);
+    else void focusUrlInput();
   }
 
   function currentLoadedUrl(): string {
@@ -1263,6 +1228,7 @@
   <webview
     bind:this={webviewRef}
     class="w-full h-full border-none"
+    inert={!!errorMessage}
     src={untrack(() => currentWebviewUrl)}
     partition={BROWSER_PANEL_PARTITION}
     allowpopups
@@ -1309,6 +1275,7 @@
         variant="ghost-light"
         size="icon-xs"
         onclick={refresh}
+        bind:ref={refreshButtonRef}
         disabled={isLoading}
         tooltip={m.browser_embedded_refresh_tooltip()}
         tooltipShortcut="mod+r"
@@ -1321,6 +1288,17 @@
           <Fa icon={faRefresh} size="xs" />
         {/if}
       </Button>
+      {#if errorMessage && !isGuestDestroyed}
+        <BrowserStatusControl
+          label={m.browser_status_error_label()}
+          description={errorMessage}
+          tone="error"
+          actionLabel={m.chat_shared_retry_label()}
+          onAction={retryLoadError}
+          actionFocusTarget={refreshButtonRef}
+          descriptionId={loadErrorDescriptionId}
+        />
+      {/if}
     </div>
 
     <!-- Page identity / editable address -->
@@ -1374,7 +1352,7 @@
             type="button"
             variant="plain"
             size="sm"
-            class="relative z-10 flex h-full min-w-0 flex-1 cursor-text items-center gap-1.5 rounded-md px-5 text-left outline-none hover:bg-hover active:bg-active focus-visible:ring-1 focus-visible:ring-focus-ring"
+            class="relative z-10 flex h-full min-w-0 flex-1 cursor-text items-center gap-1.5 rounded-md px-2 text-left outline-none hover:bg-hover active:bg-active focus-visible:ring-1 focus-visible:ring-focus-ring"
             onclick={() => void focusUrlInput()}
             aria-label={m.browser_embedded_editAddress_ariaLabel()}
           >
@@ -1442,29 +1420,16 @@
     </div>
   </div>
 
-  <!-- Error banner -->
-  {#if errorMessage}
-    <div
-      class="flex items-center gap-2 px-3 py-2 bg-danger-background/10 text-danger text-sm border-b border-danger/20"
-    >
-      <Fa icon={faExclamationTriangle} />
-      <span>{errorMessage}</span>
-    </div>
-  {/if}
-
   <!-- Browser content -->
-  <div class="flex-1 relative overflow-hidden">
-    {#if isGuestDestroyed}
-      <!-- Guest destroyed: the banner above carries the message; the address bar and refresh recover -->
-      <div class="h-full bg-muted/30" data-browser-guest-destroyed></div>
-    {:else if isUrlValid && !isRecreatingWebview}
+  <div class="min-h-0 flex-1 relative overflow-hidden">
+    {#if isUrlValid && !isRecreatingWebview && !isGuestDestroyed}
       <BrowserDeviceFrame
         {viewport}
         onViewportChange={(nextViewport) => onViewportChange?.(nextViewport)}
       >
         {@render browserWebview()}
       </BrowserDeviceFrame>
-    {:else if url && !isRecreatingWebview}
+    {:else if url && !isRecreatingWebview && !isGuestDestroyed}
       <!-- URL is invalid or blocked - show error with details -->
       <div class="flex items-center justify-center h-full text-subtle">
         <div class="text-center">
@@ -1480,13 +1445,32 @@
           <p class="text-xs mt-2 max-w-md break-all text-muted-foreground">{url}</p>
         </div>
       </div>
-    {:else}
+    {:else if !isGuestDestroyed}
       <div class="flex items-center justify-center h-full text-subtle">
         <div class="text-center">
           <div class="text-4xl mb-3 opacity-50">🌐</div>
           <p class="text-lg font-medium mb-1">{m.browser_embedded_noUrl_label()}</p>
           <p class="text-sm">{m.browser_embedded_noUrl_description()}</p>
         </div>
+      </div>
+    {/if}
+    {#if errorMessage}
+      <div
+        class="absolute inset-0 z-30 flex flex-col overflow-y-auto bg-background"
+        data-browser-load-error
+        data-browser-guest-destroyed={isGuestDestroyed || undefined}
+      >
+        <ErrorState
+          class="my-auto min-h-0 w-full shrink-0 py-6 [overflow-wrap:anywhere]"
+          severity="danger"
+          retryLabel={m.chat_shared_retry_label()}
+          onRetry={retryLoadError}
+        >
+          {#snippet icon()}<Fa icon={faCircleExclamation} size="lg" />{/snippet}
+          {#snippet message()}
+            <p id={loadErrorDescriptionId} class="text-foreground">{errorMessage}</p>
+          {/snippet}
+        </ErrorState>
       </div>
     {/if}
   </div>
@@ -1499,6 +1483,7 @@
 
   .browser-toolbar {
     container-type: inline-size;
+    container-name: browser-toolbar;
   }
 
   .browser-toolbar-hostname {

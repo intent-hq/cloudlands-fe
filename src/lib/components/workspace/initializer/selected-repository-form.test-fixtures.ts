@@ -4,12 +4,15 @@ import { setupRecentRepositoriesPreview } from './recent-repositories.preview-fi
 import { hydrateWorkspaceInitializer } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
 import { workspaceInitializerGitSaga } from '$store/renderer/slices/workspace-initializer/sagas/workspace-initializer-git-saga';
 import { repositoryCheckoutSaga } from '$store/renderer/slices/repository-checkout/sagas/repository-checkout-saga';
-import { setLabsGitLabEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { setGitLabAuthStatus } from '$store/renderer/slices/gitlab-auth/gitlab-auth-slice';
 import { setGitHubAuthState } from '$store/renderer/slices/github-auth/github-auth-slice';
 import type { RepositoryCheckoutSession } from '$shared/types/repository-checkout';
 
-export function setupSelectedRepositoryForm(provider: 'github' | 'gitlab', configAvailable = true) {
+export function setupSelectedRepositoryForm(
+  provider: 'github' | 'gitlab',
+  configAvailable = true,
+  { deferHydration = false }: { deferHydration?: boolean } = {},
+) {
   const restore = setupRecentRepositoriesPreview();
   const instanceBaseUrl = 'https://git.example.test/Forge';
   const projectPath = 'fixture-owner/app';
@@ -89,7 +92,6 @@ export function setupSelectedRepositoryForm(provider: 'github' | 'gitlab', confi
     exists: true,
   });
   appClient.integrations.githubBranchesCached = async () => ({ cached: false, branches: [] });
-  appStore.dispatch(setLabsGitLabEnabled(true));
   appStore.dispatch(
     setGitLabAuthStatus({
       host: 'git.example.test',
@@ -109,21 +111,23 @@ export function setupSelectedRepositoryForm(provider: 'github' | 'gitlab', confi
       oauthUrl: null,
     }),
   );
-  appStore.dispatch(
-    hydrateWorkspaceInitializer({
-      compactFormState: {
-        repoType: provider,
-        repoPath: provider === 'github' ? projectPath : '',
-        githubUrl: provider === 'github' ? `https://github.com/${projectPath}` : '',
-        branch: provider === 'github' ? 'trunk' : '',
-        isValidPath: true,
-        isTeamMode: false,
-        ...(provider === 'gitlab'
-          ? { repositoryCheckoutDraft: { instanceBaseUrl, projectPath, mode: 'cached' as const } }
-          : {}),
-      },
-    }),
-  );
+  if (!deferHydration) {
+    appStore.dispatch(
+      hydrateWorkspaceInitializer({
+        compactFormState: {
+          repoType: provider,
+          repoPath: provider === 'github' ? projectPath : '',
+          githubUrl: provider === 'github' ? `https://github.com/${projectPath}` : '',
+          branch: provider === 'github' ? 'trunk' : '',
+          isValidPath: true,
+          isTeamMode: false,
+          ...(provider === 'gitlab'
+            ? { repositoryCheckoutDraft: { instanceBaseUrl, projectPath, mode: 'cached' as const } }
+            : {}),
+        },
+      }),
+    );
+  }
   const stopGit = appStore.runSaga(workspaceInitializerGitSaga);
   const stopCheckout = appStore.runSaga(repositoryCheckoutSaga);
   return () => {

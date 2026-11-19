@@ -9,7 +9,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { PROVIDERS_CHANNELS } from '$shared/ipc/channels';
 import { warmImport } from '../../../test/warm-import';
 
@@ -17,8 +17,6 @@ const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
   invoke: vi.fn(),
   shellOpen: vi.fn(),
-  checkPiMcpAdapterInstalled: vi.fn(),
-  installPiMcpAdapter: vi.fn(),
   state: { current: {} as any },
 }));
 
@@ -29,11 +27,6 @@ vi.mock('$lib/electron-bridge', () => ({
 
 vi.mock('$lib/client', () => ({
   appClient: { settings: { get: vi.fn().mockResolvedValue({ value: {} }) } },
-}));
-
-vi.mock('$features/pi/pi-models.client', () => ({
-  checkPiMcpAdapterInstalled: mocks.checkPiMcpAdapterInstalled,
-  installPiMcpAdapter: mocks.installPiMcpAdapter,
 }));
 
 vi.mock('$lib/components/patterns/notify', () => ({
@@ -63,8 +56,6 @@ async function buildState(
   npxStatus: { resolvedPath: string | null; versionOk: boolean | null } | null = null,
   enabledProviders: Record<string, boolean> = { auggie: true },
 ) {
-  const { initialState: setupInitialState } =
-    await import('$store/renderer/slices/antigravity-setup/antigravity-setup-slice');
   const { initialState: specialistsInitialState } =
     await import('$store/renderer/slices/specialists/specialists-slice');
   const { initialState: modelInitialState } =
@@ -84,7 +75,6 @@ async function buildState(
     providerLoadingMap[entry.id] = providerStatusMap[entry.id] === undefined;
   }
   return {
-    antigravitySetup: { ...setupInitialState },
     providerCatalog: providerCatalogReducer(
       providerCatalogInitialState,
       providerCatalogLoaded(MOCK_PROVIDER_CATALOG),
@@ -116,181 +106,8 @@ warmImport(() => import('../workspace/sidebar/__tests__/mocks/MockSimple.svelte'
 warmImport(() => import('./ProviderSelector.svelte'));
 
 describe('ProviderSelector progressive rendering', () => {
-  async function failedSetup() {
-    const {
-      antigravitySetupReducer,
-      antigravitySetupRequested,
-      antigravitySetupReceived,
-      initialState,
-    } = await import('$store/renderer/slices/antigravity-setup/antigravity-setup-slice');
-    const started = antigravitySetupReducer(initialState, antigravitySetupRequested('start'));
-    return antigravitySetupReducer(
-      started,
-      antigravitySetupReceived(started.generation, {
-        ok: true,
-        status: {
-          operationId: 'attempt-1',
-          supported: true,
-          cliDetected: true,
-          runtimeInstalled: true,
-          phase: 'failed',
-          code: 'modelsUnavailable',
-        },
-      }),
-    );
-  }
-
-  async function openAntigravityDialog(result: ReturnType<typeof render>) {
-    await fireEvent.click(
-      result.getByRole('button', { name: 'Provider actions for Google Antigravity' }),
-    );
-    await fireEvent.click(result.getByRole('menuitem', { name: 'Connect Antigravity' }));
-    return within(await result.findByRole('dialog', { name: 'Connect Antigravity' }));
-  }
-
-  it('requires confirmation in the dialog before starting Antigravity setup', async () => {
-    mocks.state.current = await buildState({ antigravity: { available: false } });
-    const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
-    const result = render(ProviderSelector);
-    expect(result.queryByRole('dialog')).toBeNull();
-    let dialog = await openAntigravityDialog(result);
-    expect(dialog.getByRole('status')).toBeTruthy();
-    expect(mocks.dispatch).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'antigravitySetup/requested', payload: ['start'] }),
-    );
-    await fireEvent.click(dialog.getByRole('button', { name: 'Cancel setup' }));
-    await waitFor(() => expect(result.queryByRole('dialog')).toBeNull());
-    expect(mocks.dispatch).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'antigravitySetup/requested', payload: ['start'] }),
-    );
-    dialog = await openAntigravityDialog(result);
-    await fireEvent.click(dialog.getByRole('button', { name: 'Connect Antigravity' }));
-    expect(mocks.dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'antigravitySetup/requested', payload: ['start'] }),
-    );
-  });
-
-  it.each(['downloading', 'signInRequired'] as const)(
-    'cancels setup when dismissing the dialog during %s',
-    async (phase) => {
-      mocks.state.current = await buildState({ antigravity: { available: false } });
-      mocks.state.current.antigravitySetup = {
-        ...mocks.state.current.antigravitySetup,
-        busy: phase === 'downloading',
-        attempted: true,
-        result: {
-          ok: true,
-          status: { phase, supported: true, cliDetected: true, runtimeInstalled: true },
-        },
-      };
-      const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
-      const result = render(ProviderSelector);
-      const dialog = await openAntigravityDialog(result);
-      await fireEvent.click(dialog.getByRole('button', { name: 'Cancel setup' }));
-      expect(mocks.dispatch).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'antigravitySetup/requested', payload: ['cancel'] }),
-      );
-      await waitFor(() => expect(result.queryByRole('dialog')).toBeNull());
-    },
-  );
-
-  it('offers model failure retry in the dialog instead of allowing a ready provider to enable', async () => {
-    mocks.state.current = await buildState({
-      antigravity: { available: true, authenticated: true },
-    });
-    mocks.state.current.antigravitySetup = await failedSetup();
-    const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
-    const result = render(ProviderSelector);
-    const row = within(result.getByText('Google Antigravity').closest('.px-6') as HTMLElement);
-    expect(row.queryByRole('button', { name: 'Enable' })).toBeNull();
-    const dialog = await openAntigravityDialog(result);
-    await fireEvent.click(dialog.getByRole('button', { name: 'Try Again' }));
-    expect(mocks.dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'antigravitySetup/requested', payload: ['start'] }),
-    );
-    expect(mocks.dispatch).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'providerSettings/setProviderEnabled' }),
-    );
-  });
-
-  it('guards an existing Enable handler when a setup failure arrives before render', async () => {
-    mocks.state.current = await buildState({
-      antigravity: { available: true, authenticated: true },
-    });
-    const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
-    const result = render(ProviderSelector);
-    const row = within(result.getByText('Google Antigravity').closest('.px-6') as HTMLElement);
-    const enable = row.getByRole('button', { name: 'Enable' });
-    mocks.state.current.antigravitySetup = await failedSetup();
-    await fireEvent.click(enable);
-    expect(mocks.dispatch).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'providerSettings/setProviderEnabled' }),
-    );
-  });
-
-  it('allows enabling after a retry verifies models without switching defaults', async () => {
-    const {
-      antigravitySetupReducer,
-      antigravitySetupRequested,
-      antigravitySetupReceived,
-      antigravitySetupVerified,
-    } = await import('$store/renderer/slices/antigravity-setup/antigravity-setup-slice');
-    let setup = antigravitySetupReducer(await failedSetup(), antigravitySetupRequested('start'));
-    setup = antigravitySetupReducer(setup, antigravitySetupVerified());
-    setup = antigravitySetupReducer(
-      setup,
-      antigravitySetupReceived(setup.generation, {
-        ok: true,
-        status: {
-          operationId: 'attempt-2',
-          supported: true,
-          cliDetected: true,
-          runtimeInstalled: true,
-          phase: 'connected',
-          modelCount: 1,
-        },
-      }),
-    );
-    mocks.state.current = await buildState({
-      antigravity: { available: true, authenticated: true },
-    });
-    mocks.state.current.antigravitySetup = setup;
-    const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
-    const result = render(ProviderSelector);
-    const row = within(result.getByText('Google Antigravity').closest('.px-6') as HTMLElement);
-    await fireEvent.click(row.getByRole('button', { name: 'Enable' }));
-    expect(mocks.dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'providerSettings/setProviderEnabled',
-        payload: [
-          { providerId: 'antigravity', enabled: true },
-          { id: expect.any(String), sessionId: expect.any(String) },
-        ],
-      }),
-    );
-    expect(
-      mocks.dispatch.mock.calls.some(([action]) =>
-        /setActiveProvider|setAtomicDefaultModel|setModel/.test(action.type),
-      ),
-    ).toBe(false);
-  });
-
-  it.each([undefined, false, true])(
-    'keeps Antigravity opt-in with auth=%s',
-    async (authenticated) => {
-      mocks.state.current = await buildState({ antigravity: { available: true, authenticated } });
-      const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
-      const result = render(ProviderSelector);
-      const row = result.getByText('Google Antigravity').closest('.px-6')!;
-      expect(row.textContent?.includes('Enable')).toBe(authenticated === true);
-      expect(mocks.state.current.providerSettings.enabledProviders.antigravity).toBeUndefined();
-      expect(mocks.state.current.providerSettings.activeProviderId).toBe('auggie');
-    },
-  );
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.checkPiMcpAdapterInstalled.mockResolvedValue(true);
-    mocks.installPiMcpAdapter.mockResolvedValue({ success: true });
     // The aggregated GET_AVAILABILITY never settles: rows must not wait on it.
     mocks.invoke.mockImplementation(async (channel: string) => {
       if (channel === PROVIDERS_CHANNELS.GET_AVAILABILITY) return new Promise(() => {});
@@ -418,9 +235,7 @@ describe('ProviderSelector progressive rendering', () => {
     expect(result.getByText('npm/npx too old — npm 7+ required')).toBeTruthy();
   });
 
-  it('shows the catalog login command with copy when a provider needs login', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.assign(navigator, { clipboard: { writeText } });
+  it('runs the catalog login command in a terminal from Log in', async () => {
     // auggie carries loginCommandHint ('auggie login') in the catalog fixture.
     mocks.state.current = await buildState({
       auggie: { available: true, authenticated: false },
@@ -431,10 +246,14 @@ describe('ProviderSelector progressive rendering', () => {
     await fireEvent.click(
       result.getByRole('button', { name: 'Provider actions for Augment Auggie' }),
     );
-    const hint = result.getByTestId('provider-login-hint');
-    expect(hint.textContent).toContain('auggie login');
-    await fireEvent.click(hint.querySelector('button')!);
-    expect(writeText).toHaveBeenCalledWith('auggie login');
+    await fireEvent.click(result.getByRole('menuitem', { name: 'Log in' }));
+    expect(mocks.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'agentAvailability/providerLoginRequested',
+        payload: ['auggie'],
+      }),
+    );
+    expect(mocks.shellOpen).not.toHaveBeenCalled();
   });
 
   it('falls back to the docs-link Log in action when the catalog has no hint', async () => {
@@ -446,7 +265,6 @@ describe('ProviderSelector progressive rendering', () => {
     const result = render(ProviderSelector);
 
     await fireEvent.click(result.getByRole('button', { name: 'Provider actions for OpenCode' }));
-    expect(result.queryByText('Run in a terminal to log in:')).toBeNull();
     await fireEvent.click(result.getByRole('menuitem', { name: 'Log in' }));
     expect(mocks.shellOpen).toHaveBeenCalledWith('https://opencode.ai/docs#configure');
   });
@@ -469,70 +287,11 @@ describe('ProviderSelector progressive rendering', () => {
       }),
     );
   });
-
-  it('shows the claude-code desktop-app sign-in note when it needs login', async () => {
-    mocks.state.current = await buildState({
-      'claude-code': { available: true, authenticated: false },
-    });
-    const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
-    const result = render(ProviderSelector);
-
-    await fireEvent.click(
-      result.getByRole('button', { name: 'Provider actions for Anthropic Claude Code' }),
-    );
-    expect(
-      result.getByText(
-        "Signing in to the Claude desktop app doesn't carry over to the CLI — run the CLI login.",
-      ),
-    ).toBeTruthy();
-  });
-
-  it('does not show the desktop-app note for other providers needing login', async () => {
-    mocks.state.current = await buildState({
-      opencode: { available: true, authenticated: false },
-    });
-    const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
-    const result = render(ProviderSelector);
-
-    await fireEvent.click(result.getByRole('button', { name: 'Provider actions for OpenCode' }));
-    expect(
-      result.queryByText(
-        "Signing in to the Claude desktop app doesn't carry over to the CLI — run the CLI login.",
-      ),
-    ).toBeNull();
-  });
-
-  it('moves the Pi adapter warning and install action into the overflow menu', async () => {
-    mocks.checkPiMcpAdapterInstalled.mockResolvedValue(false);
-    mocks.state.current = await buildState({ pi: { available: true } });
-    mocks.state.current.providerSettings.piAdapter = { installed: false, status: 'success' };
-    const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
-    const result = render(ProviderSelector);
-    const warning = 'Pi needs the pi-mcp-adapter package to use workspace tools';
-
-    await waitFor(() => {
-      expect(result.getByRole('img', { name: warning })).toBeTruthy();
-    });
-    expect(result.queryByText(warning)).toBeNull();
-
-    await fireEvent.click(result.getByRole('button', { name: 'Provider actions for Pi' }));
-    expect(result.getByText(warning)).toBeTruthy();
-    await fireEvent.click(result.getByRole('menuitem', { name: 'Install' }));
-    expect(mocks.dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'providerSettings/piAdapterInstallRequested',
-        payload: [{ id: expect.any(String), sessionId: expect.any(String) }],
-      }),
-    );
-    expect(mocks.installPiMcpAdapter).not.toHaveBeenCalled();
-  });
 });
 
 describe('ProviderSelector model refresh rewire (intent-hq/intent#3966)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.checkPiMcpAdapterInstalled.mockResolvedValue(true);
-    mocks.installPiMcpAdapter.mockResolvedValue({ success: true });
   });
 
   afterEach(() => {
@@ -576,7 +335,7 @@ describe('ProviderSelector model refresh rewire (intent-hq/intent#3966)', () => 
     });
   });
 
-  it('correlates a default-provider save without prematurely refreshing models', async () => {
+  it('offers no Set as default in the provider actions menu', async () => {
     mocks.invoke.mockImplementation(async (channel: string) => {
       if (channel === PROVIDERS_CHANNELS.GET_AVAILABILITY) return new Promise(() => {});
       if (channel === PROVIDERS_CHANNELS.GET_PATHS) {
@@ -593,18 +352,7 @@ describe('ProviderSelector model refresh rewire (intent-hq/intent#3966)', () => 
     await fireEvent.click(
       result.getByRole('button', { name: 'Provider actions for OpenAI Codex' }),
     );
-    await fireEvent.click(result.getByRole('menuitem', { name: 'Set as default' }));
-
-    await waitFor(() => {
-      expect(mocks.dispatch).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'providerSettings/setActiveProvider',
-          payload: ['codex', { id: expect.any(String), sessionId: expect.any(String) }],
-        }),
-      );
-    });
-    expect(mocks.dispatch).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'model/reloadModelsForProvider' }),
-    );
+    expect(await result.findAllByRole('menuitem')).not.toHaveLength(0);
+    expect(result.queryByRole('menuitem', { name: /default/i })).toBeNull();
   });
 });

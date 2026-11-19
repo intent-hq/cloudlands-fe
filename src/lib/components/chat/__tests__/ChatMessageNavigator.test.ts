@@ -88,11 +88,9 @@ describe('ChatMessageNavigator', () => {
     expect(listbox.className).toContain('overflow-x-hidden');
 
     const longResult = results.at(-1)!;
-    expect(longResult.getAttribute('title')).toBeNull();
     expect(longResult.className).toContain('bg-accent');
     expect(longResult.className).toContain('text-accent-foreground');
     expect(longResult.className).toContain('type-caption');
-    expect(longResult.className).toContain('font-normal');
     expect(longResult.className).toContain('h-(--control-height-large)');
     expect(results.every((result) => result.className.includes('text-left'))).toBe(true);
     expect(longResult.className).toContain('focus-visible:ring-inset');
@@ -154,27 +152,6 @@ describe('ChatMessageNavigator', () => {
     expect(screen.queryByTestId('chat-message-navigator-panel')).toBeNull();
   });
 
-  it('closes and disables its trigger tooltip while open, then restores it after close', async () => {
-    renderNavigator();
-    const trigger = screen.getByTestId('chat-message-navigator-trigger');
-
-    trigger.focus();
-    await fireEvent.focus(trigger);
-    await screen.findByRole('tooltip', { name: 'Browse user messages', hidden: true });
-    await fireEvent.click(trigger);
-    await screen.findByTestId('chat-message-navigator-panel');
-    await waitFor(() => expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull());
-
-    await fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
-    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull();
-    await fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByTestId('chat-message-navigator-panel')).toBeNull());
-    trigger.blur();
-    trigger.focus();
-    await fireEvent.focus(trigger);
-    await screen.findByRole('tooltip', { name: 'Browse user messages', hidden: true });
-  });
-
   it('toggles with Space and Enter only from the trigger', async () => {
     renderNavigator();
     const trigger = screen.getByTestId('chat-message-navigator-trigger');
@@ -213,7 +190,8 @@ describe('ChatMessageNavigator', () => {
     input = await screen.findByRole('combobox', { name: 'Filter user messages' });
     await waitFor(() => expect(document.activeElement).toBe(input));
     onSelectMessage.mockImplementation(async () => {
-      expect(screen.queryByTestId('chat-message-navigator-panel')).toBeNull();
+      // Closed before the selection runs; the panel may still be playing its exit.
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
       downButton.focus();
       return true;
     });

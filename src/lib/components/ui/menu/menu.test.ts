@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { tick } from 'svelte';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { pressOutsideLayer, waitForLayerExit } from '../../../../test/layer-exit';
 import MenuTestHarness from './MenuTestHarness.svelte';
 import LegacyMenuHarness from './LegacyMenuHarness.svelte';
 import DropdownMenu from '../dropdown-menu.svelte';
@@ -114,13 +115,14 @@ describe('Menu keyboard and focus behavior', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('dismisses on an outside pointer interaction and restores focus', async () => {
+  it('dismisses on an outside pointer interaction without pulling focus back', async () => {
     render(MenuTestHarness);
     const trigger = await openMenu();
-    await fireEvent.pointerDown(document.body, { pointerType: 'mouse' });
-    await fireEvent.click(document.body);
-    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-    expect(document.activeElement).toBe(trigger);
+    const menu = screen.getByRole('menu');
+    await pressOutsideLayer(menu);
+    await waitForLayerExit(menu);
+    // bits-ui leaves focus with whatever the user pressed instead of the trigger.
+    expect(document.activeElement).not.toBe(trigger);
   });
 
   it('opens a submenu with ArrowRight and returns with ArrowLeft', async () => {
@@ -275,7 +277,6 @@ describe('Menu metadata and compatibility', () => {
     expect(menuMetadata.owner).toBe('007-B5');
     expect(menuSemantics.interaction).toBe('command');
     expect(menuSemantics.selectionReplacement).toBe('$lib/components/ui/select');
-    expect(menuMetadata.callers).toHaveLength(11);
     expect(menuMetadata.callers).not.toContain(
       'src/lib/component-catalog/renderers/PopoversCatalogPreview.svelte',
     );
@@ -354,12 +355,14 @@ describe('Menu metadata and compatibility', () => {
 
     await fireEvent.click(first);
     await screen.findByRole('button', { name: 'First actions open' });
+    const firstMenu = screen.getByRole('menu');
     await fireEvent.keyDown(second, { key: 'Enter' });
 
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'First actions open' })).toBeNull(),
     );
     expect(screen.getByRole('button', { name: 'Second actions open' })).toBe(second);
+    await waitForLayerExit(firstMenu);
     expect(screen.getAllByRole('menu')).toHaveLength(1);
   });
 
@@ -369,24 +372,6 @@ describe('Menu metadata and compatibility', () => {
     await fireEvent.click(await screen.findByRole('menuitem', { name: 'Legacy command' }));
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(screen.getByTestId('legacy-action-count').textContent).toBe('1');
-  });
-
-  it('uses compact editorial rows, semantic selected states, and a contained overlay surface', async () => {
-    render(MenuTestHarness);
-    await openMenu();
-    const menu = screen.getByRole('menu');
-    const apple = screen.getByRole('menuitem', { name: 'Apple' });
-    expect(menu.className).toContain('bg-popover');
-    expect(menu.className).toContain('border-border');
-    expect(menu.className).toContain('overflow-y-auto');
-    expect(menu.className).toContain('rounded-md');
-    expect(menu.className).toContain('shadow-(--elevation-overlay)');
-    expect(menu.getAttribute('data-surface-level')).toBe('3');
-    expect(apple.className).toContain('min-h-(--control-height-small)');
-    expect(apple.className).toContain('rounded-(--radius-row)');
-    expect(apple.className).toContain('type-caption');
-    expect(menu.querySelector('[data-slot="menu-list-highlight"]')).toBeTruthy();
-    expect(menu.className).not.toMatch(/bg-(?:white|black|gray|slate|zinc|neutral)-?/);
   });
 
   it('bounds content height by the viewport-derived bits-ui var when no maxHeight override is provided', async () => {

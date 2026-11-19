@@ -9,7 +9,6 @@
   import Fa from 'svelte-fa';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import { m } from '$shared/paraglide/messages.js';
-  import { v4 as uuidv4 } from 'uuid';
   import ChatPanel from '$lib/components/chat/ChatPanel.svelte';
   import AssistantThreadTitle from '$lib/components/chat/AssistantThreadTitle.svelte';
   import { createAssistantThreadRename } from '$lib/components/chat/assistant-thread-rename.svelte';
@@ -17,10 +16,10 @@
   import { store as appStore } from '$store/renderer/store';
   import { setChiefActiveAgentId } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
   import {
+    selectAllChiefThreads,
     selectChiefActiveAgentId,
     selectCurrentChiefThread,
     selectChiefThreads,
-    selectReusableChiefThread,
   } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
   import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
   import {
@@ -28,8 +27,6 @@
     workspaceUnmounted,
   } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
   import {
-    clearAgentCreationOutcome,
-    createAgentFromConfigRequested,
     deleteAgentWithUndoRequested,
     setActiveAgentId,
   } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
@@ -37,37 +34,36 @@
     selectAgentCreationOutcome,
     selectAgentsLoaded,
   } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
-  import { selectContextSelectedModel } from '$store/renderer/slices/provider-catalog/workspace-catalog-selectors';
-  import { selectEffectiveDefaultProviderId } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
   import { selectHasResolvableProvider } from '$store/renderer/slices/model/model-selectors';
   import { selectHidesAgentLifecycleActions } from '$store/renderer/slices/workspace/workspace-selectors';
   import { selectAgentMutationUi } from '$store/renderer/slices/agent-mutation-ui/agent-mutation-ui-selectors';
-  import { createAgentTypeId } from '$shared/types/agent.types';
   import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
-  import {
-    buildChiefBehaviorPrompt,
-    CHIEF_PROMPT_VERSION,
-    CHIEF_SPECIALIST_ID,
-  } from '$shared/chief-agent-config';
+  import { CHIEF_SPECIALIST_ID } from '$shared/chief-agent-config';
+  import { selectSpecialists } from '$store/renderer/slices/specialists/specialists-selectors';
   import { WorkspaceStatus, type Workspace } from '$shared/types';
-  import { formatChiefThreadName } from './chief-thread-name';
-  import { resolveChiefThreadOnExpansion } from './chief-thread-selection';
   import {
-    selectEffectiveBehaviorPrompt,
-    selectSpecialists,
-  } from '$store/renderer/slices/specialists/specialists-selectors';
+    CHIEF_THREAD_RESOURCE_ID,
+    createChiefThreadStarter,
+  } from './chief-thread-starter.svelte';
+  import { resolveChiefThreadOnExpansion } from './chief-thread-selection';
 
   const chiefThreads$ = selectChiefThreads();
+  // Archived chats stay openable read-only, so selection resolves against them too.
+  const allChiefThreads$ = selectAllChiefThreads();
   const currentChiefThread$ = selectCurrentChiefThread();
   const chiefActiveAgentId$ = selectChiefActiveAgentId();
   const chiefAgentsLoaded$ = selectAgentsLoaded(CHIEF_WORKSPACE_ID);
-  const creationConsumer = { id: uuidv4(), resourceId: 'chief-thread' };
-  const creationOutcome$ = selectAgentCreationOutcome(
-    creationConsumer.id,
-    CHIEF_WORKSPACE_ID,
-    creationConsumer.resourceId,
+  const threadConsumerId = crypto.randomUUID();
+  const threadStarter = createChiefThreadStarter(
+    threadConsumerId,
+    selectAgentCreationOutcome(threadConsumerId, CHIEF_WORKSPACE_ID, CHIEF_THREAD_RESOURCE_ID),
   );
   const hasResolvableProvider$ = selectHasResolvableProvider();
+  const specialists$ = selectSpecialists();
+  // True while the Chief entry is a placeholder from before the daemon catalog loads.
+  const chiefPromptPending = $derived(
+    !!$specialists$.find((specialist) => specialist.id === CHIEF_SPECIALIST_ID)?.promptUnavailable,
+  );
   // Chief threads are agents: creating / deleting one is refused (-32003) for
   // a collaborator connection, so the affordances (and the auto-start) are
   // withheld in a guest window.
@@ -98,7 +94,7 @@
     renameOutcome$,
     hidesAgentLifecycleActions$,
   );
-  const isCreatingThread = $derived($creationOutcome$?.status === 'pending');
+  const isCreatingThread = $derived(threadStarter.pending);
   let hasAutoStartedRef = $state(false);
   let isWorkspaceRegistered = $state(false);
   let hasActivatedChat = $state(false);
@@ -106,15 +102,16 @@
 
   $effect(() => {
     const hasThreads = $chiefThreads$.length > 0;
-    // Removing the last thread should return Assistant to its first-start flow.
-    // Reset only on that transition so a failed creation cannot retry forever.
+    // Removing the last live thread (deleting or archiving it) returns Assistant to
+    // its first-start flow, so a blank chat is ready again. Reset only on that
+    // transition so a failed creation cannot retry forever.
     if (hadThreads && !hasThreads) hasAutoStartedRef = false;
     hadThreads = hasThreads;
   });
 
   const activeChiefThread = $derived(
     $chiefActiveAgentId$
-      ? $chiefThreads$.find((thread) => thread.agentId === $chiefActiveAgentId$)
+      ? $allChiefThreads$.find((thread) => thread.agentId === $chiefActiveAgentId$)
       : null,
   );
   const defaultThread = $derived(
@@ -126,12 +123,15 @@
   );
   const activeThread = $derived(
     activeChiefThread ??
-      $chiefThreads$.find((thread) => thread.agentId === selectedAgentId) ??
+      $allChiefThreads$.find((thread) => thread.agentId === selectedAgentId) ??
       defaultThread,
   );
   // ChatPanel prop/key expressions re-evaluate lazily, so they must never
   // dereference a possibly-null activeThread (it can empty while mounted).
   const activeAgentId = $derived(activeThread?.agentId ?? null);
+  const canRename = $derived(
+    !!activeThread && !activeThread.retired && !$hidesAgentLifecycleActions$,
+  );
   function ensureChiefWorkspaceRegistered() {
     if (isWorkspaceRegistered) return;
     appStore.dispatch(setWorkspaceEntity(chiefWorkspace));
@@ -157,7 +157,7 @@
       selectedAgentId = activeChiefThread.agentId;
       return;
     }
-    if (selectedAgentId && $chiefThreads$.some((thread) => thread.agentId === selectedAgentId))
+    if (selectedAgentId && $allChiefThreads$.some((thread) => thread.agentId === selectedAgentId))
       return;
     selectedAgentId = defaultThread?.agentId ?? null;
     if ($chiefActiveAgentId$ && selectedAgentId !== $chiefActiveAgentId$) {
@@ -194,14 +194,14 @@
     // No resolvable provider/model (fresh backend, providers.active unset):
     // agent.create would be rejected by the daemon, so skip silently and let
     // this effect retry once a provider is configured. Likewise for a
-    // collaborator connection, whose agent.create is refused (-32003).
-    if (!$hasResolvableProvider$ || $hidesAgentLifecycleActions$) return;
+    // collaborator connection, whose agent.create is refused (-32003), and
+    // until the daemon catalog supplies the Chief prompt.
+    if (!$hasResolvableProvider$ || $hidesAgentLifecycleActions$ || chiefPromptPending) return;
     hasAutoStartedRef = true;
     void createNewThread();
   });
 
   onDestroy(() => {
-    appStore.dispatch(clearAgentCreationOutcome(creationConsumer.id));
     if (!isWorkspaceRegistered) return;
     chiefMountCount = Math.max(0, chiefMountCount - 1);
     if (chiefMountCount === 0) {
@@ -232,52 +232,8 @@
   function createNewThread() {
     if (isCreatingThread) return;
     ensureChiefWorkspaceRegistered();
-
-    const reduxState = appStore.state;
-
-    // Reuse only blank threads created with the current Chief identity contract.
-    // A system prompt is fixed at agent creation, so selecting an older blank
-    // thread would silently preserve its stale generic-agent identity.
-    const emptyThread = selectReusableChiefThread.select(reduxState);
-    if (emptyThread) {
-      selectedAgentId = emptyThread.agentId;
-      appStore.dispatch(setChiefActiveAgentId(emptyThread.agentId));
-      appStore.dispatch(setActiveAgentId(CHIEF_WORKSPACE_ID, emptyThread.agentId));
-      return;
-    }
-
-    const chiefSpecialist = selectSpecialists
-      .select(reduxState)
-      .find((s) => s.id === CHIEF_SPECIALIST_ID);
-    const chiefBehaviorPrompt = buildChiefBehaviorPrompt(
-      selectEffectiveBehaviorPrompt.select(reduxState, CHIEF_SPECIALIST_ID),
-    );
-    appStore.dispatch(
-      createAgentFromConfigRequested(
-        CHIEF_WORKSPACE_ID,
-        {
-          workspaceId: CHIEF_WORKSPACE_ID,
-          name: formatChiefThreadName(new Date()),
-          // Generated timestamp name — keep the session self-renameable.
-          nameExplicitlySet: false,
-          model: selectContextSelectedModel.select(reduxState, CHIEF_WORKSPACE_ID),
-          provider: selectEffectiveDefaultProviderId.select(reduxState, CHIEF_WORKSPACE_ID),
-          agentType: createAgentTypeId('workspace'),
-          source: 'chief-card',
-          behaviorPrompt: chiefBehaviorPrompt,
-          metadata: {
-            source: 'chief-card',
-            chiefWorkspace: true,
-            chiefPromptVersion: CHIEF_PROMPT_VERSION,
-            specialist: CHIEF_SPECIALIST_ID,
-            specialistName: chiefSpecialist?.name ?? m.layout_chiefCard_title(),
-            roleReminder: chiefSpecialist?.roleReminder,
-            behaviorPrompt: chiefBehaviorPrompt,
-          },
-        },
-        { openAgent: false, consumer: creationConsumer },
-      ),
-    );
+    const reusedAgentId = threadStarter.start();
+    if (reusedAgentId) selectedAgentId = reusedAgentId;
   }
 </script>
 
@@ -293,7 +249,7 @@
     data-chief-header-row
   >
     <div class="flex min-w-0 flex-1 items-center gap-1.5">
-      {#if activeThread && !$hidesAgentLifecycleActions$}
+      {#if activeThread && canRename}
         <h2
           class="min-w-0 truncate type-body font-medium"
           class:flex-1={rename.agentId === activeThread.agentId}
@@ -309,7 +265,7 @@
             aria-label={m.layout_chiefCard_threadPicker_ariaLabel()}
             class="h-7! max-w-full min-w-0 justify-start gap-1.5 px-1.5! text-foreground hover:bg-muted/50"
           >
-            {#if !activeThread || $hidesAgentLifecycleActions$}
+            {#if !canRename}
               <span class="type-body min-w-0 flex-1 truncate text-left font-medium">
                 {activeThread?.title ?? m.layout_chiefCard_startThread_label()}
               </span>
@@ -336,7 +292,7 @@
             {/each}
           </Select.Content>
         </Select.Root>
-      {:else if !activeThread || $hidesAgentLifecycleActions$}
+      {:else if !canRename}
         <h2 class="min-w-0 truncate type-body font-medium" title={activeThread?.title}>
           {activeThread?.title ?? m.layout_chiefCard_startThread_label()}
         </h2>
@@ -355,7 +311,7 @@
         <Fa icon={faTrash} size="xs" />
       </Button>
     {/if}
-    {#if !$hidesAgentLifecycleActions$}
+    {#if threadPicker && !$hidesAgentLifecycleActions$}
       <div class="flex w-6 shrink-0 items-center">
         <Button
           variant="ghost"

@@ -1,7 +1,18 @@
 import { runSaga, stdChannel } from 'redux-saga';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ getMessageBlock: vi.fn(), toastError: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  getMessageBlock: vi.fn(),
+  toastError: vi.fn(),
+  messageBlockPages: false,
+}));
+vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+  selectMessageBlockPagesSupported: {
+    *effect() {
+      return mocks.messageBlockPages;
+    },
+  },
+}));
 vi.mock('$lib/client', () => ({
   appClient: { agents: { getMessageBlock: mocks.getMessageBlock } },
 }));
@@ -87,7 +98,7 @@ interface StartOptions {
   /** Hydrated scrollback history segment (rows older than the tail). */
   history?: AgentMessage[];
   /** The history→tail hole is open. */
-  gapToTail?: boolean;
+  detachedFromTail?: boolean;
 }
 
 function start(sessionMessages: AgentMessage[] = messages, options: StartOptions = {}) {
@@ -108,7 +119,7 @@ function start(sessionMessages: AgentMessage[] = messages, options: StartOptions
     ? {
         [AGENT]: {
           messages: options.history,
-          gapToTail: options.gapToTail === true,
+          detachedFromTail: options.detachedFromTail === true,
           oldestReached: false,
         },
       }
@@ -242,7 +253,10 @@ describe('regenerateFromMessageSaga', () => {
     ];
 
     it('sources a hydrated history row from the history user message when the tail is contiguous', async () => {
-      const { channel, edits, task } = start(messages, { history: historyRows, gapToTail: false });
+      const { channel, edits, task } = start(messages, {
+        history: historyRows,
+        detachedFromTail: false,
+      });
       const action = agentSessionRegenerateFromMessageRequested(AGENT, WS, 'h-a0');
       channel.put(action);
       await settle();
@@ -259,7 +273,7 @@ describe('regenerateFromMessageSaga', () => {
     it('sources the first tail row from the history user message across a closed junction', async () => {
       const { channel, edits, task } = start(tailAssistantFirst, {
         history: historyRows,
-        gapToTail: false,
+        detachedFromTail: false,
       });
       const action = agentSessionRegenerateFromMessageRequested(AGENT, WS, 'a1');
       channel.put(action);
@@ -285,7 +299,7 @@ describe('regenerateFromMessageSaga', () => {
       ];
       const { channel, edits, task } = start(messages, {
         history: staleHistoryCopy,
-        gapToTail: false,
+        detachedFromTail: false,
       });
       const action = agentSessionRegenerateFromMessageRequested(AGENT, WS, 'a1');
       channel.put(action);
@@ -302,7 +316,7 @@ describe('regenerateFromMessageSaga', () => {
     it('fails closed with one toast when the walk back would cross an open history→tail gap', async () => {
       const { channel, edits, dispatched, task } = start(tailAssistantFirst, {
         history: historyRows,
-        gapToTail: true,
+        detachedFromTail: true,
       });
       const action = agentSessionRegenerateFromMessageRequested(AGENT, WS, 'a1');
       channel.put(action);
@@ -317,7 +331,10 @@ describe('regenerateFromMessageSaga', () => {
     });
 
     it('still sources a history row within the hydrated segment while the gap is open', async () => {
-      const { channel, edits, task } = start(messages, { history: historyRows, gapToTail: true });
+      const { channel, edits, task } = start(messages, {
+        history: historyRows,
+        detachedFromTail: true,
+      });
       const action = agentSessionRegenerateFromMessageRequested(AGENT, WS, 'h-a0');
       channel.put(action);
       await settle();
@@ -531,6 +548,67 @@ describe('regenerateFromMessageSaga', () => {
       expect(mocks.toastError).not.toHaveBeenCalled();
       edits[0].success(undefined as never);
       await action.promise;
+      task.cancel();
+      await task.toPromise();
+    });
+  });
+
+  describe('stored-block image references (PROTOCOL §5.5, messageBlockPages: 1)', () => {
+    afterEach(() => {
+      mocks.messageBlockPages = false;
+    });
+
+    it('sends slim images as block references and never fetches them', async () => {
+      mocks.messageBlockPages = true;
+      const { channel, edits, task } = start(
+        userMessageWith([
+          {
+            id: 'blk-thumb',
+            type: 'image',
+            data: 'dGh1bWI=',
+            mimeType: 'image/png',
+            dataTruncated: true,
+            dataIsThumbnail: true,
+          },
+          { type: 'image', attachmentId: 'img-ref', mimeType: 'image/png' },
+          { id: 'blk-omitted', type: 'image', mimeType: 'image/webp' },
+          { id: 'blk-full', type: 'image', data: 'AAAA', mimeType: 'image/jpeg' },
+        ]),
+      );
+      const action = agentSessionRegenerateFromMessageRequested(AGENT, WS, 'a9');
+      channel.put(action);
+      await settle();
+
+      expect(mocks.getMessageBlock).not.toHaveBeenCalled();
+      expect(edits).toHaveLength(1);
+      expect(edits[0].payload[4]).toEqual({
+        imageBlocks: [
+          { type: 'image', messageId: 'u9', blockId: 'blk-thumb' },
+          { type: 'image', attachmentId: 'img-ref', mimeType: 'image/png' },
+          { type: 'image', messageId: 'u9', blockId: 'blk-omitted' },
+          { type: 'image', data: 'AAAA', mimeType: 'image/jpeg' },
+        ],
+      });
+      expect(JSON.stringify(edits[0].payload)).not.toContain('dGh1bWI=');
+      edits[0].success(undefined as never);
+      await expect(action.promise).resolves.toBeUndefined();
+      task.cancel();
+      await task.toPromise();
+    });
+
+    it('fails closed when a slim image has no block id to reference', async () => {
+      mocks.messageBlockPages = true;
+      const { channel, edits, task } = start(
+        userMessageWith([{ type: 'image', mimeType: 'image/png', dataTruncated: true }]),
+      );
+      const action = agentSessionRegenerateFromMessageRequested(AGENT, WS, 'a9');
+      channel.put(action);
+      await settle();
+
+      expect(mocks.getMessageBlock).not.toHaveBeenCalled();
+      expect(edits).toHaveLength(0);
+      await expect(action.promise).rejects.toBeInstanceOf(Error);
+      expect(mocks.toastError).toHaveBeenCalledTimes(1);
       task.cancel();
       await task.toPromise();
     });

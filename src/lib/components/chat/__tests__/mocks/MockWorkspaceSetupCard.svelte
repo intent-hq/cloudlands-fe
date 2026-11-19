@@ -4,7 +4,8 @@
      mirrored onto data attributes so tests can assert what the card is
      handed to render. -->
 <script lang="ts">
-  let { setupScriptContent, setupScriptStatus }: Record<string, unknown> = $props();
+  let { setupScriptContent, setupScriptStatus, plainFolder, hasPrompt }: Record<string, unknown> =
+    $props();
 </script>
 
 <div
@@ -15,4 +16,6 @@
       ? undefined
       : `non-string:${typeof setupScriptContent}`}
   data-setup-script-status={setupScriptStatus}
+  data-plain-folder={plainFolder === undefined ? undefined : String(plainFolder)}
+  data-has-prompt={String(hasPrompt)}
 ></div>

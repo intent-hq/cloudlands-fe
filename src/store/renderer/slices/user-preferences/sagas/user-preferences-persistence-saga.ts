@@ -1,3 +1,5 @@
+import { dockShortcutSettingsSaga } from './dock-shortcut-settings-saga';
+import { isDockShortcutId } from '$shared/dock-shortcut-settings';
 import { buffers, channel } from 'redux-saga';
 import { call, fork, put, take, takeEvery } from 'typed-redux-saga';
 import { agentRulesSaga } from './agent-rules-saga';
@@ -6,6 +8,7 @@ import { isElectron } from '$lib/electron-bridge';
 import { applyLanguagePreference } from '$lib/i18n/locale';
 import { SYSTEM_CHANNELS } from '$shared/ipc/channels';
 import { isGithubLinkDefaultAction } from '$shared/utils/link-helpers';
+import { isChatContentWidth } from '$shared/chat-content-width';
 import {
   namespaceBackendKey,
   selectActiveBackendId,
@@ -19,17 +22,22 @@ import {
   selectActivityLogPresets,
   selectAgentFontStyle,
   selectChatAuroraEnabled,
+  selectChatContentWidth,
   selectCollapseToolRuns,
   selectCodeFontFamily,
   selectGroupByRepo,
   selectGithubLinkDefaultAction,
   selectHasCompletedProviderSetup,
   selectLabsSettingsVisible,
-  selectLabsMultiplayerEnabled,
-  selectLabsGitLabEnabled,
   selectLabsRemoteAgentsEnabled,
+  selectLabsPlainFolderWorkspacesEnabled,
+  selectLabsTabGroupsEnabled,
+  selectLabsCloudMachinesEnabled,
+  selectLabsSshMachineSetupEnabled,
   selectLanguagePreference,
   selectNoteFontStyle,
+  selectMenuBarAutoHide,
+  selectPauseAnimationsWhenUnfocused,
   selectReduceMotionOnBattery,
   selectShowArchived,
   selectShowReasoningBlocks,
@@ -43,11 +51,13 @@ import {
   FONT_STYLES,
   hydrateActivityLogPresets,
   hydrateShortcutOverrides,
+  userPreferencesHydrated,
   resetAllShortcutOverrides,
   resetShortcutOverride,
   saveActivityLogPreset,
   setAgentFontStyle,
   setChatAuroraEnabled,
+  setChatContentWidth,
   setCollapseToolRuns,
   setCodeFontFamily,
   setGroupByRepo,
@@ -55,11 +65,15 @@ import {
   setHasCompletedProviderSetup,
   providerSetupHydrated,
   setLabsSettingsVisible,
-  setLabsMultiplayerEnabled,
-  setLabsGitLabEnabled,
   setLabsRemoteAgentsEnabled,
+  setLabsPlainFolderWorkspacesEnabled,
+  setLabsTabGroupsEnabled,
+  setLabsCloudMachinesEnabled,
+  setLabsSshMachineSetupEnabled,
   setLanguagePreference,
   setNoteFontStyle,
+  setMenuBarAutoHide,
+  setPauseAnimationsWhenUnfocused,
   setReduceMotionOnBattery,
   setShowArchived,
   setShowReasoningBlocks,
@@ -72,13 +86,17 @@ import {
   toggleChatAurora,
   toggleCollapseToolRuns,
   toggleLabsSettingsVisibility,
-  toggleLabsMultiplayer,
-  toggleLabsGitLab,
   toggleLabsRemoteAgents,
+  toggleLabsPlainFolderWorkspaces,
+  toggleLabsTabGroups,
+  toggleLabsCloudMachines,
+  toggleLabsSshMachineSetup,
+  togglePauseAnimationsWhenUnfocused,
   toggleReduceMotionOnBattery,
   toggleShowArchived,
   toggleShowReasoningBlocks,
   toggleShellTransparency,
+  toggleMenuBarAutoHide,
   toggleSpellcheck,
   type ActivityLogPresetPreference,
   type FontStyle,
@@ -91,13 +109,18 @@ const GROUP_BY_REPO_STORAGE_KEY = 'workspace-list:groupByRepo';
 const COMPLETED_PROVIDER_SETUP_STORAGE_KEY = 'workspace-list:completedProviderSetup';
 const SHOW_REASONING_BLOCKS_STORAGE_KEY = 'chat:showReasoningBlocks';
 const CHAT_AURORA_STORAGE_KEY = 'chat:auroraEnabled';
+const CHAT_CONTENT_WIDTH_STORAGE_KEY = 'chat:contentWidth';
 const COLLAPSE_TOOL_RUNS_STORAGE_KEY = 'chat:collapseToolRuns';
 const SHELL_TRANSPARENCY_STORAGE_KEY = 'appearance:shellTransparencyEnabled';
+const MENU_BAR_AUTO_HIDE_STORAGE_KEY = 'appearance:menuBarAutoHide';
 const REDUCE_MOTION_ON_BATTERY_STORAGE_KEY = 'appearance:reduceMotionOnBattery';
+const PAUSE_ANIMATIONS_WHEN_UNFOCUSED_STORAGE_KEY = 'appearance:pauseAnimationsWhenUnfocused';
 const LABS_SETTINGS_VISIBLE_STORAGE_KEY = 'labs:settingsVisible';
-const LABS_MULTIPLAYER_STORAGE_KEY = 'labs:multiplayerEnabled';
-const LABS_GITLAB_STORAGE_KEY = 'labs:gitlabEnabled';
 const LABS_REMOTE_AGENTS_STORAGE_KEY = 'labs:remoteAgentsEnabled';
+const LABS_PLAIN_FOLDER_WORKSPACES_STORAGE_KEY = 'labs:plainFolderWorkspacesEnabled';
+const LABS_TAB_GROUPS_STORAGE_KEY = 'labs:tabGroupsEnabled';
+const LABS_CLOUD_MACHINES_STORAGE_KEY = 'labs:cloudMachinesEnabled';
+const LABS_SSH_MACHINE_SETUP_STORAGE_KEY = 'labs:sshMachineSetupEnabled';
 const AGENT_STORAGE_KEY = 'agent-font-settings';
 const NOTE_STORAGE_KEY = 'note-font-settings';
 const CODE_STORAGE_KEY = 'code-font-settings';
@@ -194,6 +217,11 @@ export function* hydrateUserPreferencesWorker() {
     yield* put(setChatAuroraEnabled(chatAuroraEnabled));
   }
 
+  const chatContentWidth = yield* getLocalStorageJSON<unknown>(CHAT_CONTENT_WIDTH_STORAGE_KEY);
+  if (isChatContentWidth(chatContentWidth)) {
+    yield* put(setChatContentWidth(chatContentWidth));
+  }
+
   const collapseToolRuns = yield* getLocalStorageJSON<boolean>(COLLAPSE_TOOL_RUNS_STORAGE_KEY);
   if (typeof collapseToolRuns === 'boolean') {
     yield* put(setCollapseToolRuns(collapseToolRuns));
@@ -206,11 +234,23 @@ export function* hydrateUserPreferencesWorker() {
     yield* put(setShellTransparencyEnabled(shellTransparencyEnabled));
   }
 
+  const menuBarAutoHide = yield* getLocalStorageJSON<boolean>(MENU_BAR_AUTO_HIDE_STORAGE_KEY);
+  if (typeof menuBarAutoHide === 'boolean') {
+    yield* put(setMenuBarAutoHide(menuBarAutoHide));
+  }
+
   const reduceMotionOnBattery = yield* getLocalStorageJSON<boolean>(
     REDUCE_MOTION_ON_BATTERY_STORAGE_KEY,
   );
   if (typeof reduceMotionOnBattery === 'boolean') {
     yield* put(setReduceMotionOnBattery(reduceMotionOnBattery));
+  }
+
+  const pauseAnimationsWhenUnfocused = yield* getLocalStorageJSON<boolean>(
+    PAUSE_ANIMATIONS_WHEN_UNFOCUSED_STORAGE_KEY,
+  );
+  if (typeof pauseAnimationsWhenUnfocused === 'boolean') {
+    yield* put(setPauseAnimationsWhenUnfocused(pauseAnimationsWhenUnfocused));
   }
 
   const labsSettingsVisible = yield* getLocalStorageJSON<boolean>(
@@ -220,21 +260,41 @@ export function* hydrateUserPreferencesWorker() {
     yield* put(setLabsSettingsVisible(labsSettingsVisible));
   }
 
-  const labsMultiplayerEnabled = yield* getLocalStorageJSON<boolean>(LABS_MULTIPLAYER_STORAGE_KEY);
-  if (typeof labsMultiplayerEnabled === 'boolean') {
-    yield* put(setLabsMultiplayerEnabled(labsMultiplayerEnabled));
-  }
-
-  const labsGitLabEnabled = yield* getLocalStorageJSON<boolean>(LABS_GITLAB_STORAGE_KEY);
-  if (typeof labsGitLabEnabled === 'boolean') {
-    yield* put(setLabsGitLabEnabled(labsGitLabEnabled));
-  }
+  // Multiplayer is always on: a saved `labs:multiplayerEnabled` is neither read nor written.
+  // It is left in place so an older build sharing this storage keeps its own choice.
+  // GitLab is always on too: a saved `labs:gitlabEnabled` is likewise ignored and left in place.
 
   const labsRemoteAgentsEnabled = yield* getLocalStorageJSON<boolean>(
     LABS_REMOTE_AGENTS_STORAGE_KEY,
   );
   if (typeof labsRemoteAgentsEnabled === 'boolean') {
     yield* put(setLabsRemoteAgentsEnabled(labsRemoteAgentsEnabled));
+  }
+
+  const labsPlainFolderWorkspacesEnabled = yield* getLocalStorageJSON<boolean>(
+    LABS_PLAIN_FOLDER_WORKSPACES_STORAGE_KEY,
+  );
+  if (typeof labsPlainFolderWorkspacesEnabled === 'boolean') {
+    yield* put(setLabsPlainFolderWorkspacesEnabled(labsPlainFolderWorkspacesEnabled));
+  }
+
+  const labsTabGroupsEnabled = yield* getLocalStorageJSON<boolean>(LABS_TAB_GROUPS_STORAGE_KEY);
+  if (typeof labsTabGroupsEnabled === 'boolean') {
+    yield* put(setLabsTabGroupsEnabled(labsTabGroupsEnabled));
+  }
+
+  const labsCloudMachinesEnabled = yield* getLocalStorageJSON<boolean>(
+    LABS_CLOUD_MACHINES_STORAGE_KEY,
+  );
+  if (typeof labsCloudMachinesEnabled === 'boolean') {
+    yield* put(setLabsCloudMachinesEnabled(labsCloudMachinesEnabled));
+  }
+
+  const labsSshMachineSetupEnabled = yield* getLocalStorageJSON<boolean>(
+    LABS_SSH_MACHINE_SETUP_STORAGE_KEY,
+  );
+  if (typeof labsSshMachineSetupEnabled === 'boolean') {
+    yield* put(setLabsSshMachineSetupEnabled(labsSshMachineSetupEnabled));
   }
 
   const agentFont = yield* getLocalStorageJSON<unknown>(AGENT_STORAGE_KEY);
@@ -276,6 +336,7 @@ export function* hydrateUserPreferencesWorker() {
 
   const shortcutOverrides = yield* getLocalStorageJSON<unknown>(SHORTCUT_OVERRIDES_STORAGE_KEY);
   if (shortcutOverrides !== undefined) yield* put(hydrateShortcutOverrides(shortcutOverrides));
+  yield* put(userPreferencesHydrated());
 }
 
 function* persistSpellcheckWorker() {
@@ -332,6 +393,13 @@ function* persistChatAuroraWorker() {
   yield* setLocalStorageJSON(CHAT_AURORA_STORAGE_KEY, yield* selectChatAuroraEnabled.effect());
 }
 
+function* persistChatContentWidthWorker() {
+  yield* setLocalStorageJSON(
+    CHAT_CONTENT_WIDTH_STORAGE_KEY,
+    yield* selectChatContentWidth.effect(),
+  );
+}
+
 function* persistCollapseToolRunsWorker() {
   yield* setLocalStorageJSON(
     COLLAPSE_TOOL_RUNS_STORAGE_KEY,
@@ -346,10 +414,21 @@ function* persistShellTransparencyWorker() {
   );
 }
 
+function* persistMenuBarAutoHideWorker() {
+  yield* setLocalStorageJSON(MENU_BAR_AUTO_HIDE_STORAGE_KEY, yield* selectMenuBarAutoHide.effect());
+}
+
 function* persistReduceMotionOnBatteryWorker() {
   yield* setLocalStorageJSON(
     REDUCE_MOTION_ON_BATTERY_STORAGE_KEY,
     yield* selectReduceMotionOnBattery.effect(),
+  );
+}
+
+function* persistPauseAnimationsWhenUnfocusedWorker() {
+  yield* setLocalStorageJSON(
+    PAUSE_ANIMATIONS_WHEN_UNFOCUSED_STORAGE_KEY,
+    yield* selectPauseAnimationsWhenUnfocused.effect(),
   );
 }
 
@@ -360,21 +439,38 @@ function* persistLabsSettingsVisibilityWorker() {
   );
 }
 
-function* persistLabsMultiplayerWorker() {
-  yield* setLocalStorageJSON(
-    LABS_MULTIPLAYER_STORAGE_KEY,
-    yield* selectLabsMultiplayerEnabled.effect(),
-  );
-}
-
-function* persistLabsGitLabWorker() {
-  yield* setLocalStorageJSON(LABS_GITLAB_STORAGE_KEY, yield* selectLabsGitLabEnabled.effect());
-}
-
 function* persistLabsRemoteAgentsWorker() {
   yield* setLocalStorageJSON(
     LABS_REMOTE_AGENTS_STORAGE_KEY,
     yield* selectLabsRemoteAgentsEnabled.effect(),
+  );
+}
+
+function* persistLabsCloudMachinesWorker() {
+  yield* setLocalStorageJSON(
+    LABS_CLOUD_MACHINES_STORAGE_KEY,
+    yield* selectLabsCloudMachinesEnabled.effect(),
+  );
+}
+
+function* persistLabsSshMachineSetupWorker() {
+  yield* setLocalStorageJSON(
+    LABS_SSH_MACHINE_SETUP_STORAGE_KEY,
+    yield* selectLabsSshMachineSetupEnabled.effect(),
+  );
+}
+
+function* persistLabsTabGroupsWorker() {
+  yield* setLocalStorageJSON(
+    LABS_TAB_GROUPS_STORAGE_KEY,
+    yield* selectLabsTabGroupsEnabled.effect(),
+  );
+}
+
+function* persistLabsPlainFolderWorkspacesWorker() {
+  yield* setLocalStorageJSON(
+    LABS_PLAIN_FOLDER_WORKSPACES_STORAGE_KEY,
+    yield* selectLabsPlainFolderWorkspacesEnabled.effect(),
   );
 }
 
@@ -449,7 +545,11 @@ function* persistGithubLinkDefaultActionWorker() {
 function* persistShortcutOverridesWorker() {
   yield* setLocalStorageJSON(
     SHORTCUT_OVERRIDES_STORAGE_KEY,
-    yield* selectShortcutOverrides.effect(),
+    Object.fromEntries(
+      Object.entries(yield* selectShortcutOverrides.effect()).filter(
+        ([id]) => !isDockShortcutId(id),
+      ),
+    ),
   );
 }
 
@@ -466,27 +566,41 @@ function* watchUserPreferenceWrites() {
     persistShowReasoningBlocksWorker,
   );
   yield* takeEvery([setChatAuroraEnabled, toggleChatAurora], persistChatAuroraWorker);
+  yield* takeEvery(setChatContentWidth, persistChatContentWidthWorker);
   yield* takeEvery([setCollapseToolRuns, toggleCollapseToolRuns], persistCollapseToolRunsWorker);
   yield* takeEvery(
     [setShellTransparencyEnabled, toggleShellTransparency],
     persistShellTransparencyWorker,
   );
+  yield* takeEvery([setMenuBarAutoHide, toggleMenuBarAutoHide], persistMenuBarAutoHideWorker);
   yield* takeEvery(
     [setReduceMotionOnBattery, toggleReduceMotionOnBattery],
     persistReduceMotionOnBatteryWorker,
+  );
+  yield* takeEvery(
+    [setPauseAnimationsWhenUnfocused, togglePauseAnimationsWhenUnfocused],
+    persistPauseAnimationsWhenUnfocusedWorker,
   );
   yield* takeEvery(
     [setLabsSettingsVisible, toggleLabsSettingsVisibility],
     persistLabsSettingsVisibilityWorker,
   );
   yield* takeEvery(
-    [setLabsMultiplayerEnabled, toggleLabsMultiplayer],
-    persistLabsMultiplayerWorker,
-  );
-  yield* takeEvery([setLabsGitLabEnabled, toggleLabsGitLab], persistLabsGitLabWorker);
-  yield* takeEvery(
     [setLabsRemoteAgentsEnabled, toggleLabsRemoteAgents],
     persistLabsRemoteAgentsWorker,
+  );
+  yield* takeEvery(
+    [setLabsPlainFolderWorkspacesEnabled, toggleLabsPlainFolderWorkspaces],
+    persistLabsPlainFolderWorkspacesWorker,
+  );
+  yield* takeEvery([setLabsTabGroupsEnabled, toggleLabsTabGroups], persistLabsTabGroupsWorker);
+  yield* takeEvery(
+    [setLabsCloudMachinesEnabled, toggleLabsCloudMachines],
+    persistLabsCloudMachinesWorker,
+  );
+  yield* takeEvery(
+    [setLabsSshMachineSetupEnabled, toggleLabsSshMachineSetup],
+    persistLabsSshMachineSetupWorker,
   );
   yield* takeEvery([setAgentFontStyle], persistAgentFontWorker);
   yield* takeEvery([setNoteFontStyle, cycleNoteFontStyle], persistNoteFontWorker);
@@ -505,6 +619,7 @@ function* watchUserPreferenceWrites() {
 
 /** Canonical root-owned preference persistence and rules-editor orchestration. */
 export function* userPreferencesPersistenceSaga() {
+  yield* fork(dockShortcutSettingsSaga);
   yield* fork(agentRulesSaga);
   yield* fork(watchUserPreferenceWrites);
   yield* fork(hydrateUserPreferencesWorker);

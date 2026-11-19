@@ -10,6 +10,9 @@
  * `settings` electron-store; consolidating them here lets the legacy
  * electron-store dependency retire (P3-4).
  *
+ * Every key is listed in `local-pref-keys.ts`; the API accepts no other key.
+ * A removed feature's keys move to its retired list, which startup deletes.
+ *
  * Fresh-start posture: this helper never reads the legacy electron-store
  * file. Existing users start from defaults on first launch.
  *
@@ -23,6 +26,13 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import { app } from 'electron';
 import { Logger } from '../shared/logger';
+import {
+  RETIRED_LOCAL_PREF_KEYS,
+  type LocalPrefKey,
+  type RetiredLocalPrefKey,
+} from './local-pref-keys';
+
+export type { LocalPrefKey } from './local-pref-keys';
 
 const logger = new Logger('LocalPrefs');
 
@@ -32,16 +42,22 @@ const FILE_NAME = 'local-prefs.json';
 /** In-flight write chain so concurrent writers serialize. */
 let writeChain: Promise<void> = Promise.resolve();
 
+/**
+ * The parsed file. Code may name only registered keys; any other key on disk
+ * (from a newer or older build) is kept as-is when the document is rewritten.
+ */
+type LocalPrefsDocument = Partial<Record<LocalPrefKey | RetiredLocalPrefKey, unknown>>;
+
 function filePath(): string {
   return path.join(app.getPath('userData'), FILE_NAME);
 }
 
-async function readAll(): Promise<Record<string, unknown>> {
+async function readAll(): Promise<LocalPrefsDocument> {
   try {
     const raw = await fs.readFile(filePath(), 'utf8');
     const parsed = JSON.parse(raw) as unknown;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
+      return parsed as LocalPrefsDocument;
     }
     return {};
   } catch (error) {
@@ -55,7 +71,7 @@ async function readAll(): Promise<Record<string, unknown>> {
   }
 }
 
-async function writeAll(next: Record<string, unknown>): Promise<void> {
+async function writeAll(next: LocalPrefsDocument): Promise<void> {
   const target = filePath();
   const dir = path.dirname(target);
   await fs.mkdir(dir, { recursive: true });
@@ -76,19 +92,19 @@ async function writeAll(next: Record<string, unknown>): Promise<void> {
 }
 
 /** Read a single FE-local preference; `undefined` when absent. */
-export async function getLocalPref<T = unknown>(key: string): Promise<T | undefined> {
+export async function getLocalPref<T = unknown>(key: LocalPrefKey): Promise<T | undefined> {
   const all = await readAll();
   return all[key] as T | undefined;
 }
 
 /** Return true iff `key` has been persisted (used for the download-attribution "already claimed" marker). */
-export async function hasLocalPref(key: string): Promise<boolean> {
+export async function hasLocalPref(key: LocalPrefKey): Promise<boolean> {
   const all = await readAll();
   return Object.prototype.hasOwnProperty.call(all, key);
 }
 
 /** Write a single FE-local preference (serialized). */
-export async function setLocalPref(key: string, value: unknown): Promise<void> {
+export async function setLocalPref(key: LocalPrefKey, value: unknown): Promise<void> {
   writeChain = writeChain
     .then(async () => {
       const all = await readAll();
@@ -102,7 +118,7 @@ export async function setLocalPref(key: string, value: unknown): Promise<void> {
 }
 
 /** Delete a single FE-local preference (serialized). */
-export async function deleteLocalPref(key: string): Promise<void> {
+export async function deleteLocalPref(key: LocalPrefKey): Promise<void> {
   writeChain = writeChain
     .then(async () => {
       const all = await readAll();
@@ -112,6 +128,27 @@ export async function deleteLocalPref(key: string): Promise<void> {
     })
     .catch((error) => {
       logger.error('Failed to delete local-prefs key', error as Error);
+    });
+  return writeChain;
+}
+
+/**
+ * Drop `RETIRED_LOCAL_PREF_KEYS` (preferences of removed features) in one
+ * write; no write when none is present.
+ */
+export async function deleteRetiredLocalPrefs(): Promise<void> {
+  writeChain = writeChain
+    .then(async () => {
+      const all = await readAll();
+      const present = RETIRED_LOCAL_PREF_KEYS.filter((key) =>
+        Object.prototype.hasOwnProperty.call(all, key),
+      );
+      if (present.length === 0) return;
+      for (const key of present) delete all[key];
+      await writeAll(all);
+    })
+    .catch((error) => {
+      logger.error('Failed to delete retired local-prefs keys', error as Error);
     });
   return writeChain;
 }
@@ -133,4 +170,114 @@ export function __resetLocalPrefsWriteChainForTesting(): void {
 export async function __drainLocalPrefsWriteChainForTesting(): Promise<void> {
   await writeChain;
   writeChain = Promise.resolve();
+}
+
+/**
+ * The dock is on by default; only an explicit opt-out turns it off. A missing file
+ * or key is "never chose" (on). An unreadable or malformed file is an error; the
+ * startup caller keeps the dock off when this rejects.
+ */
+export async function getDockLabEnabledLocalPref(): Promise<boolean> {
+  return (await getStrictLocalPref('dockLabEnabled')) !== false;
+}
+
+/**
+ * Like `getLocalPref`, but rejects an unreadable or malformed file instead of
+ * reading it as unset, so a caller can tell "never chose" from "cannot know".
+ */
+export async function getStrictLocalPref(key: LocalPrefKey): Promise<unknown> {
+  return (await readStrictPrefsDocument())[key];
+}
+
+export async function setDockLabEnabledLocalPref(enabled: boolean): Promise<void> {
+  const write = writeChain.then(async () => {
+    const all = await readAll();
+    all.dockLabEnabled = enabled;
+    await writeAll(all);
+  });
+  writeChain = write.catch((error) =>
+    logger.error('Failed to persist dock Labs setting', error as Error),
+  );
+  return write;
+}
+
+/** While the dock lab is on, the dock is visible by default; Window menu changes persist locally. */
+export async function getDockEnabledLocalPref(): Promise<boolean> {
+  return (await getLocalPref('dockEnabled')) !== false;
+}
+
+export async function setDockEnabledLocalPref(enabled: boolean): Promise<void> {
+  await setLocalPref('dockEnabled', enabled);
+}
+
+/** Placement writes report failure to the caller while keeping the shared queue usable. */
+export async function setDockPlacementLocalPref(
+  placement: import('../shared/dock-placement').DockPlacement,
+): Promise<void> {
+  const write = writeChain.then(async () => {
+    const all = await readAll();
+    all.dockPlacement = { version: 1, placement };
+    await writeAll(all);
+  });
+  writeChain = write.catch((error) =>
+    logger.error('Failed to persist dock placement', error as Error),
+  );
+  return write;
+}
+
+/** Native shortcut changes must surface read/write failures, rather than invent defaults. */
+export async function getDockShortcutOverridesLocalPref(): Promise<unknown> {
+  const all = await readStrictPrefsDocument();
+  return all.dockShortcutOverrides;
+}
+async function readStrictPrefsDocument(): Promise<LocalPrefsDocument> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(filePath(), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw error;
+  }
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+    throw new Error('local-prefs is not a JSON object');
+  return parsed as LocalPrefsDocument;
+}
+export async function setDockShortcutOverridesLocalPref(
+  overrides: import('../shared/dock-shortcut-settings').DockShortcutOverrides,
+): Promise<void> {
+  const write = writeChain.then(async () => {
+    const all = await readStrictPrefsDocument();
+    all.dockShortcutOverrides = overrides;
+    await writeAll(all);
+  });
+  writeChain = write.catch((error) =>
+    logger.error('Failed to persist dock shortcuts', error as Error),
+  );
+  return write;
+}
+
+/** This preference changes only after a successful capture-editor Save transaction. */
+export async function getDockMediaChoiceLocalPref(): Promise<
+  import('../shared/dock-media-edit').DockMediaChoice | null
+> {
+  const { DockMediaChoiceSchema } = await import('../shared/dock-media-edit');
+  const document = await readStrictPrefsDocument();
+  const result = DockMediaChoiceSchema.safeParse(document.dockMediaLastSavedChoice);
+  return result.success ? result.data : null;
+}
+export async function setDockMediaChoiceLocalPref(
+  choice: import('../shared/dock-media-edit').DockMediaChoice,
+): Promise<void> {
+  const { DockMediaChoiceSchema } = await import('../shared/dock-media-edit');
+  const accepted = DockMediaChoiceSchema.parse(choice);
+  const write = writeChain.then(async () => {
+    const document = await readStrictPrefsDocument();
+    document.dockMediaLastSavedChoice = accepted;
+    await writeAll(document);
+  });
+  writeChain = write.catch((error) =>
+    logger.error('Failed to persist capture send options', error as Error),
+  );
+  return write;
 }

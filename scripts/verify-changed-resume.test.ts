@@ -2,18 +2,20 @@
 // @verify-changed-triggers: scripts/verify-changed.mjs, scripts/verify-unit-selection.mjs
 // @verify-changed-triggers: scripts/verify-changed-receipts.mjs, scripts/verify-changed-coverage.mjs
 // @verify-changed-triggers: scripts/verify-changed-receipt-reporter.mjs, scripts/verify-changed-run-files.mjs
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { stripVTControlCharacters } from 'node:util';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createVerificationPlan, runVerificationPlan } from './verify-changed.mjs';
@@ -42,8 +44,8 @@ type Coverage = {
 // disk-reading suite and a UI-invariant suite. Every test body appends its
 // file name to an ignored journal, which is the execution oracle.
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'verify-resume-'));
-  const outside = mkdtempSync(join(tmpdir(), 'verify-resume-flags-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'verify-resume-')));
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'verify-resume-flags-')));
   roots.push(root, outside);
   const write = (file: string, content: string) => {
     mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -308,6 +310,112 @@ describe('verify:changed continuation with real fixture graphs', { timeout: 180_
     expect(statuses(again.coverage)['vitest-related src/b.test.ts']).toBe('executed-passed');
   });
 
+  it('with keepGoing records a failure, runs and records every later check, then resumes only the failure', async () => {
+    const { root, bodies, failFlag } = fixture();
+    const changed = ['src/a.ts', 'src/b.ts'];
+    writeFileSync(failFlag, '');
+    const failed = await verify(root, changed, { keepGoing: true });
+    expect(failed.error).toMatch(
+      /1 of \d+ check\(s\) failed:\n {2}- Vitest \(tests related to changed sources\) failed/,
+    );
+    expect(failed.error).toMatch(/--resume/);
+    // The summary names the failed check's own log and quotes its last lines.
+    const logs = join(root, '.dev/verify-changed/attempts', failed.attempt!, 'logs');
+    expect(failed.error).toContain(
+      `log: .dev/verify-changed/attempts/${failed.attempt}/logs/vitest-related.log`,
+    );
+    expect(failed.error).toMatch(/\| .*Test Files .*1 failed/);
+    expect(readFileSync(join(logs, 'vitest-related.log'), 'utf8')).toMatch(
+      /FAIL[\s\S]*src\/b\.test\.ts[\s\S]*AssertionError/,
+    );
+    // Every executed check keeps its output, passed or failed.
+    expect(readdirSync(logs).sort()).toEqual([
+      'fixture-check.log',
+      'vitest-declared.log',
+      'vitest-related.log',
+      'vitest-ui-invariants.log',
+    ]);
+    // The lanes after the failed one still ran, and so did the marker check.
+    expect(bodies()).toEqual([
+      'fixture-check',
+      'src/a.test.ts',
+      'src/b.test.ts',
+      'src/contract.test.ts',
+      'src/ui.test.ts',
+    ]);
+    expect(failed.coverage?.complete).toBe(false);
+    expect(statuses(failed.coverage)).toMatchObject({
+      'vitest-related src/a.test.ts': 'executed-passed',
+      'vitest-related src/b.test.ts': 'failed',
+      'vitest-declared src/contract.test.ts': 'executed-passed',
+      'vitest-ui-invariants src/ui.test.ts': 'executed-passed',
+    });
+    const checkStatus = (id: string) =>
+      failed.coverage?.checks.find((check) => check.id === id)?.status;
+    expect(checkStatus('vitest-related')).toBe('failed');
+    expect(checkStatus('vitest-ui-invariants')).toBe('executed-passed');
+    expect(checkStatus('fixture-check')).toBe('executed-passed');
+    rmSync(failFlag);
+
+    const resumed = await verify(root, changed, { resume: true });
+    expect(resumed.error).toBeUndefined();
+    expect(resumed.coverage?.complete).toBe(true);
+    expect(bodies()).toEqual(['src/b.test.ts']);
+    expect(statuses(resumed.coverage)).toMatchObject({
+      'vitest-related src/a.test.ts': 'resumed-passed',
+      'vitest-related src/b.test.ts': 'executed-passed',
+      'vitest-declared src/contract.test.ts': 'resumed-passed',
+      'vitest-ui-invariants src/ui.test.ts': 'resumed-passed',
+    });
+    expect(resumed.coverage?.checks.find((check) => check.id === 'fixture-check')).toMatchObject({
+      status: 'resumed-passed',
+      source_attempt: failed.attempt,
+    });
+  });
+
+  // Outside Vitest a check streams to the terminal; the log must not take that away.
+  it('streams a real run to the terminal and saves the same output as plain text in its log', () => {
+    const { root, failFlag } = fixture();
+    writeFileSync(failFlag, '');
+    const driver = join(root, 'real-run.mjs');
+    writeFileSync(
+      driver,
+      `import { writeFileSync } from 'node:fs';
+import { runVerificationPlan } from ${JSON.stringify(plannerUrl)};
+let error = null;
+try { await runVerificationPlan(${JSON.stringify(plan(root, ['src/b.ts']))}, process.cwd(), { record: true, log() {} }); }
+catch (cause) { error = cause.message; }
+writeFileSync('real-result.json', JSON.stringify(error));`,
+    );
+    const env = { ...process.env, FORCE_COLOR: '1' };
+    delete env.VITEST;
+    delete env.TEST;
+    delete env.NODE_ENV;
+    const child = spawnSync(process.execPath, [driver], {
+      cwd: root,
+      env,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    expect(child.error, child.stdout + child.stderr).toBeUndefined();
+    // Vitest prints failure details on stderr.
+    expect(stripVTControlCharacters(child.stdout + child.stderr)).toMatch(
+      /FAIL[\s\S]*src\/b\.test\.ts/,
+    );
+    const error = JSON.parse(readFileSync(join(root, 'real-result.json'), 'utf8')) as string;
+    const [attempt] = attempts(root);
+    expect(error).toMatch(/^Vitest \(tests related to changed sources\) failed with exit code 1\n/);
+    expect(error).toContain(`log: .dev/verify-changed/attempts/${attempt}/logs/vitest-related.log`);
+    expect(error).toMatch(/\| .*Test Files .*1 failed/);
+    const log = readFileSync(
+      join(root, '.dev/verify-changed/attempts', attempt, 'logs/vitest-related.log'),
+      'utf8',
+    );
+    expect(log).toMatch(/^\$ pnpm exec vitest related/);
+    expect(log).toMatch(/FAIL[\s\S]*src\/b\.test\.ts[\s\S]*AssertionError/);
+    expect(log).not.toContain('\u001b[');
+  });
+
   it('reruns everything when earlier evidence is missing, corrupt or from another schema', async () => {
     const { root, bodies } = fixture();
     const changed = ['src/a.ts', 'src/b.ts'];
@@ -407,7 +515,8 @@ const { onAttempt } = installTerminationHandlers();
 // Like the CLI, a failed run sets the exit code; the signal handler owns the exit.
 try {
   await runVerificationPlan(${JSON.stringify(plan(root, changed))}, process.cwd(), { record: true, onAttempt, log() {} });
-} catch {
+} catch (cause) {
+  console.error(cause);
   process.exitCode = 1;
 }`,
     );
@@ -416,33 +525,61 @@ try {
     mkdirSync(scratch);
     const child = spawn(process.execPath, [driver], {
       cwd: root,
-      stdio: 'ignore',
-      env: { ...process.env, TMPDIR: scratch, TMP: scratch, TEMP: scratch },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // Own the worker process group so an interrupted runner cannot leak children.
+      detached: process.platform !== 'win32',
+      env: {
+        ...process.env,
+        TMPDIR: scratch,
+        TMP: scratch,
+        TEMP: scratch,
+        // One held test must not prevent another file from finishing. Vitest's
+        // inherited environment override takes precedence over fixture config.
+        VITEST_MAX_WORKERS: '2',
+      },
     });
-    const exited = new Promise<number | null>((done) => child.on('exit', (code) => done(code)));
+    let childOutput = '';
+    const captureOutput = (chunk: Buffer) => {
+      childOutput = (childOutput + chunk.toString()).slice(-32_768);
+    };
+    child.stdout.on('data', captureOutput);
+    child.stderr.on('data', captureOutput);
+    const exited = new Promise<number | null>((done) => {
+      child.once('exit', (code) => done(code));
+      child.once('error', () => done(null));
+    });
     const resultsFile = () => {
       const [attempt] = attempts(root);
       return attempt ? join(root, '.dev/verify-changed/attempts', attempt, 'results.jsonl') : '';
     };
-    const deadline = Date.now() + 90_000;
-    while (!(
-      resultsFile() &&
-      existsSync(resultsFile()) &&
-      readFileSync(resultsFile(), 'utf8').includes('"file":"src/b.test.ts"')
-    )) {
-      if (Date.now() > deadline) throw new Error('fixture lane never reported a finished file');
-      await new Promise((done) => setTimeout(done, 100));
+    try {
+      const deadline = Date.now() + 90_000;
+      while (!(
+        resultsFile() &&
+        existsSync(resultsFile()) &&
+        readFileSync(resultsFile(), 'utf8').includes('"file":"src/b.test.ts"')
+      )) {
+        if (Date.now() > deadline)
+          throw new Error(`fixture lane never reported a finished file\n${childOutput}`);
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      child.kill('SIGTERM');
+      expect(await exited, childOutput).toBe(143);
+    } finally {
+      rmSync(hold, { force: true });
+      try {
+        if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL');
+        else if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+      }
+      await exited;
     }
-    child.kill('SIGTERM');
-    expect(await exited).toBe(143);
-    rmSync(hold);
     const [interrupted] = attempts(root);
     const partial = coverageOf(root, interrupted);
     expect(partial.complete).toBe(false);
     expect(statuses(partial)['vitest-related src/b.test.ts']).toBe('executed-passed');
     expect(statuses(partial)['vitest-related src/slow.test.ts']).toBe('unfinished');
-    // Allow an orphaned worker that observed the released hold to settle.
-    await new Promise((done) => setTimeout(done, 500));
     bodies();
 
     const resumed = await verify(root, changed, { resume: true });

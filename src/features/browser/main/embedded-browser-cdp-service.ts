@@ -1,3 +1,4 @@
+import { isDockLoopbackHostname } from '../../../shared/dock-shortcuts';
 /**
  * Embedded Browser CDP Service
  *
@@ -9,9 +10,13 @@
  */
 
 import { webContents, ipcMain, type WebContents } from 'electron';
+import { getStrictBackendBindingForWebContents } from '../../../main/window-backend';
 import { Logger } from '../../../shared/logger';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
 import {
+  BROWSER_VIEWPORT_MAX_PX,
+  BROWSER_VIEWPORT_MIN_PX,
+  clampBrowserViewportDimension,
   isBrowserEmulatedSize,
   isBrowserTabViewport,
   type BrowserTabViewport,
@@ -19,10 +24,13 @@ import {
 // Browser commands reach windows with ANY_HOST: this service has no host for
 // a tab's workspace yet (tabs are keyed by workspace id alone). Threading the
 // owning backend id through would let these sends target one host.
-import { sendToWorkspaceWindows } from '../../system/main/system.ipc';
+import { getWindowIdsForWorkspace, sendToWorkspaceWindows } from '../../system/main/system.ipc';
 import { ANY_HOST } from '../../system/main/window-workspace-tracking';
+import { runInputAction, type InputAction } from './browser-input';
 
 const logger = new Logger('EmbeddedBrowserCdp');
+/** Packaged-build breadcrumbs for agent background hosting (intent-hq/intent#7855). */
+const hostingLogger = new Logger('BrowserHosting');
 
 /**
  * Default emulated viewport for agent-owned tabs whose size is unknown
@@ -39,12 +47,10 @@ export const DEFAULT_AGENT_VIEWPORT = { width: 1280, height: 800 } as const;
  * into the same range so a hand-edited/corrupt layout file cannot replay
  * extreme sizes into CDP emulation (monorepo#2857).
  */
-export const AGENT_VIEWPORT_MIN_PX = 320;
-export const AGENT_VIEWPORT_MAX_PX = 3840;
+export const AGENT_VIEWPORT_MIN_PX = BROWSER_VIEWPORT_MIN_PX;
+export const AGENT_VIEWPORT_MAX_PX = BROWSER_VIEWPORT_MAX_PX;
 
-function clampViewportDimension(px: number): number {
-  return Math.min(AGENT_VIEWPORT_MAX_PX, Math.max(AGENT_VIEWPORT_MIN_PX, Math.round(px)));
-}
+const clampViewportDimension = clampBrowserViewportDimension;
 
 /**
  * How long (ms) to wait for a tab's webview to mount and register after an
@@ -61,6 +67,9 @@ const TAB_REGISTRATION_TIMEOUT_MS = 15_000;
  * until the caller's budget kills it (intent-hq/monorepo#3154).
  */
 const SCREENSHOT_CDP_TIMEOUT_MS = 5_000;
+
+/** Cap for the mouse-release cleanup of an input action (intent#9266). */
+const INPUT_RELEASE_TIMEOUT_MS = 2_000;
 
 /**
  * How long (ms) to wait for the webContents.capturePage() fallback. On a
@@ -121,6 +130,14 @@ function stageBudget(
 
 /** How long a tab-list request waits for the renderer's reply. */
 const LIST_TABS_TIMEOUT_MS = 500;
+
+/**
+ * How long an agent-owned tab keeps drawing at full frame rate after its
+ * owner's last action (see EmbeddedBrowserCdpService.beginAgentDrawing):
+ * long enough to span an agent's gap between tool calls, short enough that
+ * an idle background tab goes back to being throttled.
+ */
+export const AGENT_DRAWING_IDLE_MS = 30_000;
 
 /**
  * Reply window for tab-list requests right after a window was asked to host
@@ -210,6 +227,14 @@ type ClaimTabResult =
 class EmbeddedBrowserCdpService {
   /** Map of tabId -> webContentsId */
   private tabRegistry = new Map<string, number>();
+  private registeredWorkspaceOwners = new Map<
+    number,
+    {
+      workspaceId: string;
+      host: WebContents;
+      binding: NonNullable<ReturnType<typeof getStrictBackendBindingForWebContents>>;
+    }
+  >();
 
   /** Set of webContentsIds that have debugger attached */
   private attachedDebuggers = new Set<number>();
@@ -273,6 +298,29 @@ class EmbeddedBrowserCdpService {
   private captureDrawingHolds = new Map<
     number,
     { wc: Electron.WebContents; previous: boolean; count: number }
+  >();
+
+  /**
+   * Agent-activity drawing, keyed by tabId: an agent-owned tab keeps drawing
+   * at full frame rate while its owner acts on it and for
+   * {@link AGENT_DRAWING_IDLE_MS} after the last action ends (see
+   * {@link beginAgentDrawing}). `guest` is the hold on the tab's current
+   * webContents; it is absent while the tab is not mounted, and taken as
+   * soon as it mounts.
+   */
+  private agentDrawing = new Map<
+    string,
+    {
+      agentId: string;
+      inFlight: number;
+      timer: ReturnType<typeof setTimeout> | undefined;
+      guest?: {
+        webContentsId: number;
+        host: Electron.WebContents | undefined;
+        release: () => void;
+        detach: () => void;
+      };
+    }
   >();
 
   /** WebContents whose debugger 'detach' event is already observed. */
@@ -504,7 +552,7 @@ class EmbeddedBrowserCdpService {
   /**
    * Register a browser tab for CDP access
    */
-  registerTab(tabId: string, webContentsId: number): void {
+  registerTab(tabId: string, webContentsId: number, workspaceId?: string): void {
     // A dom-ready registration can arrive after its guest has already died.
     // Never replace a live mapping or settle mount waiters with that stale id.
     const wc = webContents.fromId(webContentsId);
@@ -512,8 +560,19 @@ class EmbeddedBrowserCdpService {
     logger.info('Registering browser tab', { tabId, webContentsId });
     if (this.tabRegistry.get(tabId) !== webContentsId) {
       this.tabsWithDeviceMetricsOverride.delete(tabId);
+      hostingLogger.info('tab registered', { tabId, webContentsId });
     }
     this.tabRegistry.set(tabId, webContentsId);
+    const host = wc.hostWebContents;
+    const binding = host && getStrictBackendBindingForWebContents(host);
+    if (workspaceId && host && binding) {
+      this.registeredWorkspaceOwners.set(webContentsId, { workspaceId, host, binding });
+    } else {
+      this.registeredWorkspaceOwners.delete(webContentsId);
+    }
+    // An agent acting on this tab (possibly the action that mounted it on
+    // demand) keeps the new guest drawing too.
+    if (this.agentDrawing.has(tabId)) this.attachAgentDrawing(tabId);
 
     // Owned tabs are always emulated (docs/protocol §5.9): (re)apply the
     // recorded viewport on every registration so emulation survives
@@ -545,6 +604,7 @@ class EmbeddedBrowserCdpService {
           // re-reports them.
           this.tabViewBounds.delete(tabId);
         }
+        this.registeredWorkspaceOwners.delete(webContentsId);
         this.attachedDebuggers.delete(webContentsId);
         this.debuggerDetachListeners.delete(webContentsId);
       });
@@ -638,12 +698,14 @@ class EmbeddedBrowserCdpService {
    * use {@link clearTabOwnership} on a genuine close (monorepo#2857).
    */
   unregisterTab(tabId: string): void {
+    this.detachAgentDrawing(tabId);
     this.tabsWithDeviceMetricsOverride.delete(tabId);
     const webContentsId = this.tabRegistry.get(tabId);
     if (webContentsId !== undefined) {
       logger.info('Unregistering browser tab', { tabId, webContentsId });
       this.detachDebugger(webContentsId);
       this.tabRegistry.delete(tabId);
+      this.registeredWorkspaceOwners.delete(webContentsId);
     }
   }
 
@@ -696,6 +758,54 @@ class EmbeddedBrowserCdpService {
    * which is more robust than relying on registration since tabs may be
    * unmounted/remounted by the panel caching system.
    */
+  liveUrlOwners(url: string, backendId: string): string[] {
+    // A listening process may have changed while an old preview is still open.
+    // Only direct focused-tab ownership is authoritative for dev-server URLs.
+    try {
+      const parsed = new URL(url);
+      if (parsed.port || isDockLoopbackHostname(parsed.hostname)) return [];
+    } catch {
+      return [];
+    }
+    const owners = new Set<string>();
+    for (const tab of this.listTabs()) {
+      // Match the live effective URL only. A stale requested URL is not evidence.
+      if (tab.url !== url) continue;
+      const owner = this.focusedTabOwner(tab.webContentsId);
+      if (owner?.backendId === backendId) owners.add(owner.workspaceId);
+    }
+    return [...owners];
+  }
+
+  focusedTabOwner(
+    webContentsId: number,
+  ): { workspaceId: string; backendId: string; url: string; tabId: string } | null {
+    const tab = this.listTabs().find((row) => row.webContentsId === webContentsId);
+    const contents = webContents.fromId(webContentsId);
+    if (!tab || !contents || contents.isDestroyed()) return null;
+    const owner = this.registeredWorkspaceOwners.get(webContentsId);
+    const host = contents.hostWebContents;
+    if (
+      !owner ||
+      !host ||
+      owner.host !== host ||
+      getStrictBackendBindingForWebContents(host) !== owner.binding
+    )
+      return null;
+    if (
+      !getWindowIdsForWorkspace(owner.workspaceId, owner.binding.backendId).includes(
+        owner.binding.window.id,
+      )
+    )
+      return null;
+    return {
+      tabId: tab.tabId,
+      workspaceId: owner.workspaceId,
+      backendId: owner.binding.backendId,
+      url: contents.getURL(),
+    };
+  }
+
   listTabs(): TabInfo[] {
     const tabs: TabInfo[] = [];
     const allWebContents = webContents.getAllWebContents();
@@ -948,7 +1058,18 @@ class EmbeddedBrowserCdpService {
     // Success means "the tab is now addressable": already-mounted tabs
     // resolve immediately, unmounted-but-listed tabs resolve when the
     // remounted webview registers, and nonexistent tabs time out to false.
-    return this.waitForTabRegistration(tabId);
+    const registered = await this.waitForTabRegistration(tabId);
+    if (!registered) {
+      // Ask the hosting windows to log their view of the stuck tab
+      // (intent-hq/intent#7855). Diagnostics only.
+      sendToWorkspaceWindows(
+        workspaceId,
+        IPC_CHANNELS.BROWSER.DIAGNOSE_TAB,
+        { workspaceId, tabId, stage: 'focus' },
+        ANY_HOST,
+      );
+    }
+    return registered;
   }
 
   /**
@@ -1538,6 +1659,7 @@ class EmbeddedBrowserCdpService {
    * path (monorepo#2857).
    */
   clearTabOwnership(tabId: string): void {
+    this.releaseAgentDrawing(tabId);
     this.tabOwnership.delete(tabId);
     this.tabViewports.delete(tabId);
   }
@@ -2226,6 +2348,139 @@ class EmbeddedBrowserCdpService {
     };
   }
 
+  /**
+   * Keep an agent-owned tab drawing at full frame rate while its owner acts
+   * on it, so an agent can measure animation, flicker and timing in its own
+   * tab. Call when an action starts and call the returned `end` when it
+   * finishes: the hold lasts while any action is in flight and
+   * {@link AGENT_DRAWING_IDLE_MS} after the last one ends, then the tab
+   * returns to normal throttling, so idle background tabs cost nothing.
+   *
+   * Two things slow a hidden tab, and the hold lifts both:
+   * - The offscreen host parks hidden guests under an opacity-0 layer, and
+   *   Chromium slows such a guest hard (measured: mostly 1 frame per
+   *   second, uneven). The host window is told
+   *   (`AGENT_DRAWING { tabId, active }`) to lift that layer and draw the
+   *   guest's 1x1 box at a near-zero, still invisible opacity for the
+   *   duration. While the layer is lifted, every other guest it hosts runs
+   *   at about half rate (~30 fps measured) instead of ~1, so a longer
+   *   idle window or more held actions costs battery for all of them.
+   * - A minimized or covered app window stops drawing altogether. The
+   *   capture hold ({@link holdCaptureDrawing}) keeps the guest and its
+   *   window drawing, with the same presence handshake.
+   *
+   * Only a tab `agentId` owns is held; user tabs and other agents' tabs are
+   * never touched. Never throws.
+   */
+  beginAgentDrawing(tabId: string, agentId: string): () => void {
+    if (this.tabOwnership.get(tabId)?.ownerAgentId !== agentId) return () => {};
+    let entry = this.agentDrawing.get(tabId);
+    if (entry && entry.agentId !== agentId) {
+      this.releaseAgentDrawing(tabId);
+      entry = undefined;
+    }
+    if (!entry) {
+      entry = { agentId, inFlight: 0, timer: undefined };
+      this.agentDrawing.set(tabId, entry);
+    }
+    entry.inFlight++;
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = undefined;
+    }
+    this.attachAgentDrawing(tabId);
+
+    const current = entry;
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      if (this.agentDrawing.get(tabId) !== current || --current.inFlight > 0) return;
+      current.timer = setTimeout(() => this.releaseAgentDrawing(tabId), AGENT_DRAWING_IDLE_MS);
+      current.timer.unref?.();
+    };
+  }
+
+  /** Whether a tab's current guest is held drawing for an agent (diagnostics/tests). */
+  hasAgentDrawingHold(tabId: string): boolean {
+    return this.agentDrawing.get(tabId)?.guest !== undefined;
+  }
+
+  /**
+   * Hold the tab's current guest for its agent drawing entry, moving the
+   * hold when the tab was handed to a new guest (offscreen <-> panel), and
+   * (re)announce the box to the host window, which is idempotent there and
+   * restores a box whose renderer state was lost. Never throws.
+   */
+  private attachAgentDrawing(tabId: string): void {
+    const entry = this.agentDrawing.get(tabId);
+    if (!entry) return;
+    if (this.tabOwnership.get(tabId)?.ownerAgentId !== entry.agentId) {
+      this.releaseAgentDrawing(tabId);
+      return;
+    }
+    const webContentsId = this.resolveTabId(tabId);
+    if (entry.guest && entry.guest.webContentsId !== webContentsId) this.detachAgentDrawing(tabId);
+    if (webContentsId === undefined) return;
+    try {
+      if (!entry.guest) {
+        const guest = webContents.fromId(webContentsId);
+        if (!guest || guest.isDestroyed()) return;
+        const onDestroyed = () => {
+          if (this.agentDrawing.get(tabId)?.guest?.webContentsId === webContentsId) {
+            this.detachAgentDrawing(tabId);
+          }
+        };
+        guest.once('destroyed', onDestroyed);
+        entry.guest = {
+          webContentsId,
+          host:
+            guest.hostWebContents && !guest.hostWebContents.isDestroyed()
+              ? guest.hostWebContents
+              : undefined,
+          release: this.holdCaptureDrawing(webContentsId),
+          detach: () => guest.removeListener('destroyed', onDestroyed),
+        };
+      }
+      entry.guest.host?.send(IPC_CHANNELS.BROWSER.AGENT_DRAWING, { tabId, active: true });
+    } catch (error) {
+      logger.debug('Could not keep agent tab drawing', {
+        tabId,
+        webContentsId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * Drop the hold on a tab's guest (unmount, guest destroyed, handoff) while
+   * keeping the agent activity, so a remount is held again. Never throws.
+   */
+  private detachAgentDrawing(tabId: string): void {
+    const entry = this.agentDrawing.get(tabId);
+    const held = entry?.guest;
+    if (!entry || !held) return;
+    entry.guest = undefined;
+    held.release();
+    try {
+      held.detach();
+      if (held.host && !held.host.isDestroyed()) {
+        held.host.send(IPC_CHANNELS.BROWSER.AGENT_DRAWING, { tabId, active: false });
+      }
+    } catch {
+      // A window torn down mid-hold has no box left to shrink.
+    }
+  }
+
+  /** End a tab's agent drawing entirely (idle window lapsed, tab closed). */
+  private releaseAgentDrawing(tabId: string): void {
+    const entry = this.agentDrawing.get(tabId);
+    if (!entry) return;
+    this.detachAgentDrawing(tabId);
+    this.agentDrawing.delete(tabId);
+    if (entry.timer) clearTimeout(entry.timer);
+  }
+
   /** CDP capture, degrading to capturePage() (see screenshot()). */
   private async screenshotWithFallback(
     webContentsId: number,
@@ -2369,16 +2624,7 @@ class EmbeddedBrowserCdpService {
     expression: string,
     options: CaptureOptions = {},
   ): Promise<unknown> {
-    const webContentsId = tabId ? this.resolveTabId(tabId) : this.getFirstTab()?.webContentsId;
-
-    if (webContentsId === undefined) {
-      throw new Error(
-        tabId
-          ? `Tab ${tabId} is not mounted. If it exists (check { action: "listTabs" }), { action: "focusTab", tabId: "${tabId}" } will remount it; if focusTab also fails, no tab with this id exists.` // i18n-ignore (agent-facing protocol error, not user-facing)
-          : 'No browser tabs available. Open a browser tab in the app first.', // i18n-ignore (agent-facing protocol error, not user-facing)
-      );
-    }
-
+    const webContentsId = this.resolveActionTarget(tabId);
     const result = (await this.withDeadline(
       this.sendCommand(webContentsId, 'Runtime.evaluate', {
         expression,
@@ -2389,6 +2635,65 @@ class EmbeddedBrowserCdpService {
     )) as { result: { value: unknown } };
 
     return result.result.value;
+  }
+
+  /**
+   * Trusted click / hover / type / press / selectOption through the CDP
+   * Input domain (intent#9266). Each command is bounded by the remaining
+   * request budget.
+   */
+  async input(
+    tabId: string | undefined,
+    action: InputAction,
+    options: CaptureOptions = {},
+  ): Promise<unknown> {
+    const webContentsId = this.resolveActionTarget(tabId);
+    // Same rule as the screenshot clip: only an applied override draws scaled.
+    const scale =
+      tabId !== undefined && this.tabsWithDeviceMetricsOverride.has(tabId)
+        ? this.resolveEmulationGeometry(tabId).scale
+        : 1;
+    const { deadline } = options;
+    return runInputAction(
+      async (method, params) => {
+        // Releasing a pressed button is cleanup, never new input: it ignores
+        // the deadline so an expired request cannot leave the button held,
+        // but has its own cap so an unresponsive guest cannot hang the action.
+        if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') {
+          return this.withStageTimeout(
+            this.sendCommand(webContentsId, method, params),
+            // i18n-ignore (CDP method label in an agent-facing diagnostic)
+            'Input.dispatchMouseEvent mouseReleased',
+            { timeoutMs: INPUT_RELEASE_TIMEOUT_MS, deadlineBound: false },
+          );
+        }
+        await this.withDeadline(this.attachDebugger(webContentsId), method, deadline);
+        // Checked after attaching, so an expired request injects nothing new.
+        if (deadline !== undefined && Date.now() >= deadline) {
+          throw new CaptureStageError(
+            `Request deadline exhausted before ${method}`, // i18n-ignore (agent-facing protocol error, not user-facing)
+            'deadline-exhausted',
+            method,
+          );
+        }
+        return this.withDeadline(this.sendCommand(webContentsId, method, params), method, deadline);
+      },
+      action,
+      process.platform,
+      scale,
+    );
+  }
+
+  private resolveActionTarget(tabId: string | undefined): number {
+    const webContentsId = tabId ? this.resolveTabId(tabId) : this.getFirstTab()?.webContentsId;
+    if (webContentsId === undefined) {
+      throw new Error(
+        tabId
+          ? `Tab ${tabId} is not mounted. If it exists (check { action: "listTabs" }), { action: "focusTab", tabId: "${tabId}" } will remount it; if focusTab also fails, no tab with this id exists.` // i18n-ignore (agent-facing protocol error, not user-facing)
+          : 'No browser tabs available. Open a browser tab in the app first.', // i18n-ignore (agent-facing protocol error, not user-facing)
+      );
+    }
+    return webContentsId;
   }
 }
 

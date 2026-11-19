@@ -39,6 +39,8 @@ export const LOGGING_CONFIG: LoggingConfig = {
   // Per-category log levels
   // These override the default level for specific components
   categories: {
+    // Bounded, content-free send timings must survive packaged main-process logging.
+    DockSendTiming: LogLevel.INFO,
     // File system operations - reduce noise
     FileExplorerStore: isDevelopment && !isDebugMode ? LogLevel.WARN : LogLevel.DEBUG,
     FileTrackingStore: isDevelopment && !isDebugMode ? LogLevel.WARN : LogLevel.DEBUG,
@@ -127,6 +129,12 @@ export const LOGGING_CONFIG: LoggingConfig = {
     // production defaultLevel of WARN — their whole purpose is identifying
     // which builds produced a packaged-app log file.
     BuildInfo: LogLevel.INFO,
+
+    // Agent browser background hosting (intent-hq/intent#7855): which window
+    // hosts a workspace, where open-tab goes, the offscreen mount decision per
+    // tab and registration. Pinned to INFO so packaged builds keep these —
+    // a tab that never registers is otherwise undiagnosable from the logs.
+    BrowserHosting: LogLevel.INFO,
 
     // UI components - reduce noise during normal operation
     TipTapEditor: LogLevel.WARN,

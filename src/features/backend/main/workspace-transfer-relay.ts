@@ -67,6 +67,13 @@ export interface TransferRelayDeps {
   /** True when the session-owning window no longer exists (closed/destroyed),
    * releasing its session for takeover/cleanup by other windows. */
   isOwnerGone(ownerId: number): boolean;
+  /**
+   * Open (or focus) a window for the target backend and show the transferred
+   * workspace there. Called after a successful finalize that asked for it; a
+   * rejection is logged and reported as `targetOpenFailed`, never as a
+   * finalize failure.
+   */
+  openTargetWorkspace?(connectionId: string, workspaceId: string): Promise<void>;
   logger: {
     info(msg: string, meta?: Record<string, unknown>): void;
     warn(msg: string, meta?: Record<string, unknown>): void;
@@ -100,6 +107,8 @@ const COMMIT_TIMEOUT_MS = 600_000;
 /** Waiting for the source's archive build (`:ready`/`:failed`) is unbounded
  * by RPC — bound it so a wedged daemon cannot hang the wizard forever. */
 const BUILD_TIMEOUT_MS = 600_000;
+/** How long finalize waits for the target window to open before replying. */
+const OPEN_TARGET_WAIT_MS = 15_000;
 
 /** One in-flight/settled transfer awaiting finalize. */
 interface RelaySession {
@@ -119,6 +128,8 @@ interface RelaySession {
   /** Set while chunks are staging on the target (cleared after commit). */
   importId?: string;
   targetConnectionId?: string;
+  /** The imported workspace's id on the target (from `workspace.import.commit`). */
+  targetWorkspaceId?: string;
   interruptedAgents: string[];
   committed: boolean;
   cancelled: boolean;
@@ -187,7 +198,7 @@ export function createWorkspaceTransferRelay(deps: TransferRelayDeps): Workspace
           fn();
         };
         const timer = setTimeout(() => {
-          settle(() => reject(new Error('Timed out connecting to the transfer destination')));
+          settle(() => reject(new Error(m.workspace_transfer_destinationTimeout_error())));
         }, TARGET_PREFLIGHT_TIMEOUT_MS);
         signalCancel = () => settle(() => reject(new Error('cancelled')));
         current.signalCancel = signalCancel;
@@ -242,7 +253,7 @@ export function createWorkspaceTransferRelay(deps: TransferRelayDeps): Workspace
     try {
       const ready = await new Promise<TransferReadyData>((resolve, reject) => {
         const timer = setTimeout(() => {
-          reject(new Error('Timed out waiting for the source to build the archive'));
+          reject(new Error(m.workspace_transfer_buildTimeout_error()));
         }, BUILD_TIMEOUT_MS);
         const settle = (fn: () => void): void => {
           clearTimeout(timer);
@@ -420,7 +431,7 @@ export function createWorkspaceTransferRelay(deps: TransferRelayDeps): Workspace
       if (!deps.isOwnerGone(session.ownerId)) {
         return {
           success: false,
-          error: 'a transfer is already in progress',
+          error: m.workspace_transfer_busy_error(),
           failurePhase: session.sourceExportStarted ? 'post-export' : 'preflight',
         };
       }
@@ -457,6 +468,7 @@ export function createWorkspaceTransferRelay(deps: TransferRelayDeps): Workspace
     };
     session = current;
     const isCancelled = (): boolean => current.cancelled;
+    let importedOnTarget = false;
 
     // Download destination: pick the file BEFORE stopping agents/building, so
     // a dismissed dialog costs nothing.
@@ -504,7 +516,7 @@ export function createWorkspaceTransferRelay(deps: TransferRelayDeps): Workspace
       }
 
       // Server destination: reuse the preflighted target client for staged import.
-      if (!target) throw new Error('transfer destination client unavailable');
+      if (!target) throw new Error(m.workspace_transfer_destinationUnavailable_error());
       const begin = await target.request<{ importId: string }>('workspace.import.begin', {
         manifest: ready.manifest,
         archiveSizeBytes: ready.archiveSizeBytes,
@@ -523,7 +535,10 @@ export function createWorkspaceTransferRelay(deps: TransferRelayDeps): Workspace
           chunksTotal: ready.totalChunks,
           chunksDone: ready.totalChunks,
         });
-        const commit = await target.request<{ interruptedAgents?: string[] }>(
+        const commit = await target.request<{
+          workspace?: { id?: unknown };
+          interruptedAgents?: string[];
+        }>(
           'workspace.import.commit',
           { importId: begin.importId },
           { timeoutMs: COMMIT_TIMEOUT_MS },
@@ -537,9 +552,12 @@ export function createWorkspaceTransferRelay(deps: TransferRelayDeps): Workspace
             'transfer cancelled during target commit; imported workspace remains on the target',
             { workspaceId },
           );
+          importedOnTarget = true;
           throw new Error('cancelled');
         }
         current.committed = true;
+        current.targetWorkspaceId =
+          typeof commit.workspace?.id === 'string' ? commit.workspace.id : workspaceId;
         current.interruptedAgents = Array.isArray(commit.interruptedAgents)
           ? commit.interruptedAgents
           : [];
@@ -567,7 +585,7 @@ export function createWorkspaceTransferRelay(deps: TransferRelayDeps): Workspace
       // An orphaned run released by a takeover must not clear its successor.
       if (session === current) session = null;
       return cancelled
-        ? { success: false, canceled: true }
+        ? { success: false, canceled: true, ...(importedOnTarget ? { importedOnTarget } : {}) }
         : {
             success: false,
             error: message,
@@ -630,6 +648,38 @@ export function createWorkspaceTransferRelay(deps: TransferRelayDeps): Workspace
     }
   }
 
+  /**
+   * Open the transferred workspace on the target once the source is settled.
+   * Never fails the finalize: resolves true only when the open failed, so the
+   * renderer can warn. A slow open is not awaited past
+   * {@link OPEN_TARGET_WAIT_MS}; it keeps running and is treated as opened.
+   */
+  async function openTargetWorkspace(current: RelaySession): Promise<boolean> {
+    const connectionId = current.targetConnectionId;
+    const workspaceId = current.targetWorkspaceId;
+    if (!connectionId || !workspaceId || !deps.openTargetWorkspace) return false;
+    const open = deps.openTargetWorkspace(connectionId, workspaceId).then(
+      () => false,
+      (error: unknown) => {
+        deps.logger.warn('Could not open the transferred workspace on the target', {
+          connectionId,
+          workspaceId,
+          error: errText(error),
+        });
+        return true;
+      },
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const slow = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), OPEN_TARGET_WAIT_MS);
+    });
+    try {
+      return await Promise.race([open, slow]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function finalize(
     params: TransferFinalizeParams,
     ownerId: number,
@@ -643,7 +693,7 @@ export function createWorkspaceTransferRelay(deps: TransferRelayDeps): Workspace
         success: false,
         error: params.proposalId
           ? m.chat_transfer_sessionLost_error()
-          : 'no committed transfer to finalize',
+          : m.workspace_transfer_noSession_error(),
       };
     }
     if (current.proposalId !== params.proposalId) {
@@ -709,7 +759,12 @@ export function createWorkspaceTransferRelay(deps: TransferRelayDeps): Workspace
       }
     }
     if (session === current) session = null;
-    return { success: true, ...(resumeFailed.length > 0 ? { resumeFailed } : {}) };
+    const targetOpenFailed = params.openTarget ? await openTargetWorkspace(current) : false;
+    return {
+      success: true,
+      ...(resumeFailed.length > 0 ? { resumeFailed } : {}),
+      ...(targetOpenFailed ? { targetOpenFailed: true } : {}),
+    };
   }
 
   async function cancel(ownerId: number): Promise<TransferCancelResult> {

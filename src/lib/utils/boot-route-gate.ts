@@ -77,6 +77,13 @@ export interface BootRouteDecisionInput {
    * 'hold' degrades to a best-effort resolve instead of a blank surface.
    */
   holdTimedOut: boolean;
+  /**
+   * This window's backend has had workspaces before (`hasOnboardingSkipMark`).
+   * The first-run gate no longer applies and every fallback lands on Home
+   * ('/') instead of the full-page onboarding. Null while the window is not
+   * yet bound to its backend: hold (bounded) until the mark is readable.
+   */
+  onboardingSkipped: boolean | null;
 }
 
 /**
@@ -84,6 +91,35 @@ export interface BootRouteDecisionInput {
  * second; this only fires in degenerate cases (see `holdTimedOut`).
  */
 export const BOOT_ROUTE_HOLD_TIMEOUT_MS = 15_000;
+
+/**
+ * Call `onTimeout` once the page has been on screen for `ms`. Time while the
+ * page is hidden does not count, and each return to the screen restarts the
+ * budget: a renderer started off screen (a machine rail view loading in the
+ * background) gets no animation frames, so its store readables stay frozen at
+ * their mount values and the hold would otherwise run out on that stale view
+ * and fall back to onboarding. Fires at most once. Returns a disposer.
+ */
+export function startVisibleHoldTimer(onTimeout: () => void, ms: number): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', arm);
+  };
+  function arm() {
+    clearTimeout(timer);
+    timer =
+      document.visibilityState === 'hidden'
+        ? undefined
+        : setTimeout(() => {
+            stop();
+            onTimeout();
+          }, ms);
+  }
+  arm();
+  document.addEventListener('visibilitychange', arm);
+  return stop;
+}
 
 export type BootRouteDecision =
   /** Not a boot-route load, or already decided — nothing to do. */
@@ -106,6 +142,8 @@ export type BootRouteDecision =
  * - Active backend (local or remote) genuinely needs first-run setup: stay on
  *   /workspace/new (which renders onboarding / provider setup).
  * - No workspaces but setup not needed: stay on /workspace/new (creation).
+ * - A backend that had workspaces before skips the first-run gate and falls
+ *   back to Home whenever no workspace can be landed on (late, empty, failed).
  */
 export function decideBootRoute(input: BootRouteDecisionInput): BootRouteDecision {
   const {
@@ -127,10 +165,14 @@ export function decideBootRoute(input: BootRouteDecisionInput): BootRouteDecisio
   if (currentPathname !== bootPathname) {
     return { kind: 'resolve', target: null, openTabWorkspaceId: null };
   }
-  if (setupGate === 'pending' && !holdTimedOut) {
+  if (input.onboardingSkipped === null && !holdTimedOut) {
     return { kind: 'hold' };
   }
-  if (setupGate === 'redirect') {
+  const onboardingSkipped = input.onboardingSkipped === true;
+  if (setupGate === 'pending' && !holdTimedOut && !onboardingSkipped) {
+    return { kind: 'hold' };
+  }
+  if (setupGate === 'redirect' && !onboardingSkipped) {
     // Active backend with no workspaces and no ready providers: first-run
     // setup. /workspace/new renders it; boot windows are already there.
     return {
@@ -157,7 +199,8 @@ export function decideBootRoute(input: BootRouteDecisionInput): BootRouteDecisio
     (workspace) => workspace.status !== 'Archived' && workspace.status !== 'Deleted',
   );
   const targetWorkspace = available.find((w) => w.id === currentTabId) ?? available[0];
-  const target = targetWorkspace ? `/workspace/${targetWorkspace.id}` : '/workspace/new';
+  const fallback = onboardingSkipped ? '/' : '/workspace/new';
+  const target = targetWorkspace ? `/workspace/${targetWorkspace.id}` : fallback;
   return {
     kind: 'resolve',
     target: currentPathname === target ? null : target,

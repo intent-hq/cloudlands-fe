@@ -118,32 +118,201 @@ describe('browserIpcSaga', () => {
     await duplicate.toPromise();
     expect(on.mock.calls).toEqual([
       ['browser:host-workspace', handlers['browser:host-workspace']],
+      ['browser:diagnose-tab', handlers['browser:diagnose-tab']],
       ['browser:open-tab', handlers['browser:open-tab']],
+      ['browser:open-link', handlers['browser:open-link']],
       ['browser:close-tab', handlers['browser:close-tab']],
       ['browser:focus-tab', handlers['browser:focus-tab']],
       ['browser:show-tab', handlers['browser:show-tab']],
       ['browser:list-tabs-request', handlers['browser:list-tabs-request']],
       ['browser:tab-navigated', handlers['browser:tab-navigated']],
       ['browser:tab-owner-changed', handlers['browser:tab-owner-changed']],
+      ['browser:agent-drawing', handlers['browser:agent-drawing']],
     ]);
 
     first.cancel();
     await first.toPromise();
     expect(offById.mock.calls).toEqual([
       ['browser:host-workspace', 'browser:host-workspace-listener'],
+      ['browser:diagnose-tab', 'browser:diagnose-tab-listener'],
       ['browser:open-tab', 'browser:open-tab-listener'],
+      ['browser:open-link', 'browser:open-link-listener'],
       ['browser:close-tab', 'browser:close-tab-listener'],
       ['browser:focus-tab', 'browser:focus-tab-listener'],
       ['browser:show-tab', 'browser:show-tab-listener'],
       ['browser:list-tabs-request', 'browser:list-tabs-request-listener'],
       ['browser:tab-navigated', 'browser:tab-navigated-listener'],
       ['browser:tab-owner-changed', 'browser:tab-owner-changed-listener'],
+      ['browser:agent-drawing', 'browser:agent-drawing-listener'],
     ]);
 
     const restarted = start();
-    expect(on).toHaveBeenCalledTimes(16);
+    expect(on).toHaveBeenCalledTimes(22);
     restarted.cancel();
     await restarted.toPromise();
+  });
+
+  // Main's agent drawing hold names the tab an agent is acting on, so the
+  // offscreen host can draw it at full frame rate; malformed payloads drop.
+  it('records agent drawing start and end for a tab', async () => {
+    const actions: unknown[] = [];
+    const task = start((action) => actions.push(action));
+
+    await emit({ tabId: 'tab-a', active: true }, 'browser:agent-drawing');
+    await emit({ tabId: 'tab-a', active: false }, 'browser:agent-drawing');
+    await emit({ active: true }, 'browser:agent-drawing');
+    await emit({ tabId: '', active: true }, 'browser:agent-drawing');
+
+    expect(actions).toEqual([
+      { type: 'tabState/browserTabAgentDrawingChanged', payload: ['tab-a', true] },
+      { type: 'tabState/browserTabAgentDrawingChanged', payload: ['tab-a', false] },
+    ]);
+    task.cancel();
+    await task.toPromise();
+  });
+
+  // intent-hq/intent#7855: main's registration wait timed out; the window
+  // logs its whole view of the tab so a packaged build names the cause.
+  it('logs a URL-less hidden shell as skipped for no-url when main asks for a diagnosis', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    state = {
+      ...state,
+      browserClients: { ownClientId: 'client-own' },
+      panelLayout: {
+        byWorkspaceId: {
+          'ws-1': {
+            ...persistedLayout([]),
+            restoreStatus: 'restored',
+            hiddenTabs: createCollection('id', [
+              {
+                id: 'tab-shell',
+                type: 'browser',
+                title: 'Browser',
+                closable: true,
+                hostClientId: 'client-own',
+                ownerAgentId: 'agent-1',
+              },
+            ]),
+          },
+        },
+      },
+    };
+    const task = start();
+
+    await emit({ workspaceId: 'ws-1', tabId: 'tab-shell', stage: 'open' }, 'browser:diagnose-tab');
+
+    const diagnoses = info.mock.calls.filter(([line]) =>
+      String(line).includes('[BrowserHosting] tab diagnosis'),
+    );
+    expect(diagnoses).toHaveLength(1);
+    expect(diagnoses[0][1]).toMatchObject({
+      workspaceId: 'ws-1',
+      tabId: 'tab-shell',
+      stage: 'open',
+      location: 'hidden',
+      decision: 'no-url',
+      hasUrl: false,
+      hostClientId: 'client-own',
+      ownClientId: 'client-own',
+    });
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it("diagnoses with the offscreen host's own displayed workspace, not a re-derivation", async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const host = document.createElement('div');
+    host.setAttribute('data-offscreen-webview-host', '');
+    host.setAttribute('data-offscreen-excluded-workspaces', 'ws-1');
+    document.body.appendChild(host);
+    state = {
+      ...state,
+      browserClients: { ownClientId: 'client-own' },
+      panelLayout: {
+        byWorkspaceId: {
+          'ws-1': {
+            ...persistedLayout([{ ...TAB('http://127.0.0.1:5173/'), id: 'tab-panel' }]),
+            restoreStatus: 'restored',
+            hiddenTabs: createCollection('id', []),
+          },
+        },
+      },
+    };
+    const task = start();
+    try {
+      await emit(
+        { workspaceId: 'ws-1', tabId: 'tab-panel', stage: 'mount' },
+        'browser:diagnose-tab',
+      );
+
+      const diagnosis = info.mock.calls.find(([line]) => String(line).includes('tab diagnosis'));
+      expect(diagnosis?.[1]).toMatchObject({
+        location: 'panel',
+        decision: 'workspace-displayed',
+        workspaceDisplayed: true,
+        offscreenElement: false,
+        openInFlight: false,
+      });
+    } finally {
+      host.remove();
+      task.cancel();
+      await task.toPromise();
+    }
+  });
+
+  it('logs no open-tab breadcrumb for a payload openBrowser rejects', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const task = start();
+
+    await emit({ workspaceId: 'ws-1', tabId: 'tab-bad' });
+
+    expect(info.mock.calls.some(([line]) => String(line).includes('open-tab handled'))).toBe(false);
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('ignores a diagnosis request without a tab id', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const task = start();
+
+    await emit({ workspaceId: 'ws-1' }, 'browser:diagnose-tab');
+
+    expect(info.mock.calls.some(([line]) => String(line).includes('tab diagnosis'))).toBe(false);
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('opens a web link from main as a user browser tab on the resolved URL', async () => {
+    const actions: unknown[] = [];
+    const invoke = vi.fn(async () => ({
+      url: 'http://daemon.localhost:3000/',
+      rewritten: true,
+      requestedUrl: 'http://localhost:3000/',
+    }));
+    window.electronAPI = { ...window.electronAPI, invoke } as typeof window.electronAPI;
+    const task = start((action) => actions.push(action));
+
+    await emit({ url: 'http://localhost:3000/', workspaceId: 'ws-1' }, 'browser:open-link');
+    await settle();
+    await emit({ url: 'http://localhost:3000/' }, 'browser:open-link');
+
+    expect(invoke).toHaveBeenCalledWith('browser:resolve-url', { url: 'http://localhost:3000/' });
+    expect(actions).toMatchObject([
+      {
+        type: 'panelLayout/openTabInRightmostColumnRequested',
+        payload: {
+          wsId: 'ws-1',
+          tab: {
+            type: 'browser',
+            browserUrl: 'http://daemon.localhost:3000/',
+            browserRequestedUrl: 'http://localhost:3000/',
+          },
+        },
+      },
+    ]);
+    expect(actions).toHaveLength(1);
+    task.cancel();
+    await task.toPromise();
   });
 
   it('maps every position and replacement branch exactly without leaking wire-only fields', async () => {
@@ -1445,6 +1614,7 @@ describe('browserIpcSaga', () => {
           tabId: 'browser-hidden',
           timestamp: NOW,
           focus: false,
+          newPanelId: expect.any(String),
         },
       },
       { type: 'panelLayout/consumePanelReveal', payload: ['ws-1', 'browser-hidden'] },
@@ -1483,6 +1653,7 @@ describe('browserIpcSaga', () => {
           tabId: 'browser-hidden',
           timestamp: NOW,
           focus: true,
+          newPanelId: expect.any(String),
         },
       },
       { type: 'panelLayout/consumePanelReveal', payload: ['ws-1', 'browser-hidden'] },

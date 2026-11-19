@@ -25,11 +25,12 @@
    * visible-panel guests) is left to a follow-up slice.
    */
   import { untrack } from 'svelte';
-  import { BROWSER_PANEL_PARTITION, BROWSER_PROTOCOLS } from '../../../shared/constants';
+  import { BROWSER_PANEL_PARTITION } from '../../../shared/constants';
   import { selectOwnClientId } from '$store/renderer/slices/browser-clients/browser-clients-selectors';
   import {
     selectBrowserTabRecoveryRequests,
     selectBrowserTabNavigations,
+    selectBrowserTabsAgentDrawing,
     selectMountedBrowserTabLeases,
   } from '$store/renderer/slices/tab-state/tab-state-selectors';
   import {
@@ -38,8 +39,15 @@
   } from '$store/renderer/slices/tab-state/tab-state-slice';
   import { store as appStore } from '$store/renderer/store';
   import { selectPanelLayoutWorkspaces } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
-  import type { PanelTab } from '$store/renderer/slices/panel-layout/panel-layout-types';
   import { offscreenWebview } from './offscreen-webview-action';
+  import {
+    collectOffscreenTabDecisions,
+    diffOffscreenDecisions,
+    isDiagnosticDecisionChange,
+    OFFSCREEN_GUEST_DEFAULT_SIZE,
+    type OffscreenDecisionLabel,
+  } from '$store/renderer/slices/panel-layout/offscreen-webview-eligibility';
+  import { createLogger } from '$lib/utils/client-logger';
   import {
     areOffscreenWebviewCachesEqual,
     MAX_OFFSCREEN_WEBVIEWS,
@@ -66,72 +74,58 @@
     recoveryKeys = { ...recoveryKeys, [tabId]: requestId };
   }
 
-  function isKeepAliveUrl(url: string): boolean {
-    // Navigation needs a mounted guest before it can leave the neutral document.
-    if (url === 'about:blank') return true;
-    try {
-      return BROWSER_PROTOCOLS.NAVIGATION_ALLOWED.includes(new URL(url).protocol);
-    } catch {
-      return false;
-    }
-  }
+  const decisions = $derived(
+    collectOffscreenTabDecisions($layouts$, {
+      ownClientId: $ownClientId$,
+      leasedTabIds: $mountedBrowserTabLeases$,
+      displayedWorkspaceIds: excludedWorkspaceIds,
+    }),
+  );
 
-  // Only the tab's host mounts a guest (REV-2 §5.45); a tab the registry
-  // homes on another client is a mirror here and never gets a webview.
-  function isHostedHere(tab: PanelTab, ownClientId: string | null): boolean {
-    return tab.hostClientId === undefined || tab.hostClientId === ownClientId;
-  }
-
-  const candidates = $derived.by(() => {
-    const out: OffscreenWebviewCandidate[] = [];
-    const ownClientId = $ownClientId$;
-    const mountedTabs = $mountedBrowserTabLeases$;
-    for (const [workspaceId, layout] of Object.entries($layouts$)) {
-      if (!excludedWorkspaceIds.has(workspaceId)) {
-        for (const panel of Object.values(layout.panels)) {
-          for (const tab of panel.tabs) {
-            if (
-              tab.type !== 'browser' ||
-              mountedTabs[tab.id] ||
-              !tab.browserUrl ||
-              !isKeepAliveUrl(tab.browserUrl) ||
-              !isHostedHere(tab, ownClientId)
-            ) {
-              continue;
-            }
-            // Agent-owned tabs stay mounted for the agent's lifetime:
-            // pinned entries are exempt from the cap (monorepo#2857).
-            const pinned =
-              typeof tab.ownerAgentId === 'string' && tab.ownerAgentId.length > 0
-                ? { pinned: true }
-                : {};
-            out.push({ tabId: tab.id, workspaceId, url: tab.browserUrl, ...pinned });
-          }
-        }
-      }
-      // Hidden (user-closed) owned tabs have no visible EmbeddedBrowser even
-      // in the displayed workspace, so they mount here after any outgoing panel
-      // mount releases its lease — pinned, kept
-      // alive until agent deletion or workspace archive/delete
-      // (monorepo#2857). hiddenTabs is a Collection; read its ids/map here
-      // since components must not import collection-utils.
-      for (const id of layout.hiddenTabs?.ids ?? []) {
-        const tab = layout.hiddenTabs.map[id];
-        if (
-          !tab ||
-          tab.type !== 'browser' ||
-          mountedTabs[tab.id] ||
-          !tab.browserUrl ||
-          !isKeepAliveUrl(tab.browserUrl) ||
-          !isHostedHere(tab, ownClientId)
-        ) {
-          continue;
-        }
-        out.push({ tabId: tab.id, workspaceId, url: tab.browserUrl, pinned: true });
-      }
+  // Packaged-build breadcrumb (intent-hq/intent#7855): log a tab's mount
+  // decision when it enters or leaves a reason that blocks the mount, so a
+  // guest that never mounts names its reason.
+  const hostingLogger = createLogger('BrowserHosting');
+  let loggedDecisions = new Map<string, { label: OffscreenDecisionLabel; workspaceId: string }>();
+  $effect(() => {
+    const { changes, next } = diffOffscreenDecisions(loggedDecisions, decisions);
+    loggedDecisions = next;
+    for (const change of changes) {
+      if (isDiagnosticDecisionChange(change)) hostingLogger.info('offscreen decision', change);
     }
-    return out;
   });
+
+  const candidates = $derived(
+    decisions.flatMap((decision): OffscreenWebviewCandidate[] =>
+      decision.eligibility.eligible && decision.url
+        ? [
+            {
+              tabId: decision.tabId,
+              workspaceId: decision.workspaceId,
+              url: decision.url,
+              // Agent-owned and hidden tabs stay mounted for the agent's
+              // lifetime: pinned entries are exempt from the cap (monorepo#2857).
+              ...(decision.pinned ? { pinned: true } : {}),
+            },
+          ]
+        : [],
+    ),
+  );
+
+  // Tabs an agent is acting on right now (main's agent drawing hold, via
+  // `browser:agent-drawing`) must draw at full frame rate. Measured on a
+  // 60 Hz display, a parked guest draws at:
+  // - under an opacity-0 ancestor: mostly 1 frame per second, uneven bursts;
+  // - in its own opacity-0 box (no transparent ancestor): a steady ~30;
+  // - in its own box at opacity 0.01: a steady 60.
+  // Box size made no difference. So the layer stays at opacity 0 (the
+  // battery-saving throttle for every idle tab) and drops it only while at
+  // least one tab is held; then the held boxes go to 0.01 and the rest stay
+  // at 0 (~30 for at most the hold's 30 s idle window). One pixel at 1%
+  // opacity is invisible, and only opacity changes, so no guest reloads.
+  const agentDrawing$ = selectBrowserTabsAgentDrawing();
+  const PARKED_OPACITY = '0';
+  const AGENT_DRAWING_OPACITY = '0.01';
 
   let cache = $state<Map<string, number>>(new Map());
   // URL/workspace frozen when a tab enters the keep-alive set, so later
@@ -169,6 +163,15 @@
     }
   });
 
+  // Live guest size per tab: resizing the element never reloads the guest.
+  const sizeByTabId = $derived(
+    new Map(
+      decisions.flatMap((decision) =>
+        decision.eligibility.eligible && decision.size ? [[decision.tabId, decision.size]] : [],
+      ),
+    ),
+  );
+
   const entries = $derived.by(() => {
     // Live persisted URL per tab: the frozen mount URL never changes, but an
     // external browserUrl update (agent openTab replacing a hidden tab,
@@ -186,11 +189,14 @@
               recoverGuest,
               desiredUrl: liveUrlByTabId.get(tabId),
               navigation: $navigations$[tabId],
+              size: sizeByTabId.get(tabId) ?? OFFSCREEN_GUEST_DEFAULT_SIZE,
             },
           ]
         : [];
     });
   });
+
+  const anyAgentDrawing = $derived(entries.some((entry) => $agentDrawing$[entry.tabId] === true));
 
   $effect(() => {
     const eligible = new Set(candidates.map((candidate) => candidate.tabId));
@@ -220,23 +226,50 @@
   and out-of-viewport guests (the old left:-10000px parking) get
   viewport-culled by the compositor — no BeginFrames, so CDP
   Page.captureScreenshot and webContents.capturePage() hang until the
-  caller's budget kills them (monorepo#3366). A 1x1 overflow-hidden
-  container at the viewport origin (opacity 0, no pointer events) keeps
-  the full-size guests genuinely painting while staying invisible and
-  non-interactive. `inert` removes the (focusable) webviews from the tab
-  order; harness-verified to not suppress BeginFrames.
+  caller's budget kills them (monorepo#3366). Each full-size guest sits in
+  its own 1x1 overflow-hidden wrapper at the viewport origin, inside a
+  non-interactive layer. The layer is invisible (opacity 0), which keeps
+  every guest painting at a heavily throttled rate. While a tab an agent is
+  acting on is mounted here, the layer drops its opacity and each wrapper
+  carries its own instead: 0.01 for the held tab, so it draws at full frame
+  rate (still invisible to the eye and non-interactive), and 0 for the
+  rest. An opacity-0 ancestor would throttle the held guest too. `inert` removes
+  the (focusable) webviews from the tab order; harness-verified to not
+  suppress BeginFrames.
 -->
 <div
-  class="pointer-events-none fixed left-0 top-0 h-px w-px overflow-hidden opacity-0"
+  class="pointer-events-none fixed left-0 top-0 h-0 w-0"
   aria-hidden="true"
   inert
+  style:opacity={anyAgentDrawing ? undefined : PARKED_OPACITY}
   data-offscreen-webview-host
+  data-offscreen-excluded-workspaces={[...excludedWorkspaceIds].join(' ')}
 >
-  <div class="relative h-[800px] w-[1280px]">
-    {#each entries as entry (entry.tabId)}
+  {#each entries as entry (entry.tabId)}
+    {@const agentDrawing = $agentDrawing$[entry.tabId] === true}
+    <!--
+      Opacity is behavioural (Chromium frame scheduling). The 1x1 clip keeps a
+      guest drawn at opacity 0.01 to a single pixel; its size has no effect on
+      the frame rate. Both are inline styles so tests can pin them.
+    -->
+    <div
+      class="absolute left-0 top-0 overflow-hidden"
+      style:width="1px"
+      style:height="1px"
+      style:opacity={agentDrawing ? AGENT_DRAWING_OPACITY : PARKED_OPACITY}
+      data-offscreen-webview-box={entry.tabId}
+      data-agent-drawing={agentDrawing ? '' : undefined}
+    >
       {#key entry.recoveryKey}
+        <!--
+          The element is the guest's capture surface: it is sized to the
+          emulated viewport so a CDP screenshot gets one full-size image
+          instead of a tiled one (intent-hq/intent#8359).
+        -->
         <webview
-          class="absolute inset-0 h-full w-full border-none"
+          class="absolute left-0 top-0 border-none"
+          style:width="{entry.size.width}px"
+          style:height="{entry.size.height}px"
           src={entry.recoveryKey ? 'about:blank' : entry.url}
           partition={BROWSER_PANEL_PARTITION}
           allowpopups
@@ -245,6 +278,6 @@
           use:offscreenWebview={entry}
         ></webview>
       {/key}
-    {/each}
-  </div>
+    </div>
+  {/each}
 </div>

@@ -6,13 +6,15 @@
     type PendingQueueDisplayRow,
   } from '$store/renderer/slices/pending-submissions/pending-submissions-projection';
   import { queuePresentationMessages, queuePresentationLabel } from './queued-message-presentation';
+  import { queuedCaptureDisplay, queuedCaptureGroup } from './queued-capture-presentation';
   import { USER_MESSAGE_TEXT_CLASS } from './user-message-surface';
   import {
     findQueuedMessageForEdit,
     isQueuedMessageReadyForBatch,
     queuedMessagePermissions,
   } from '$lib/utils/queued-message-permissions';
-  import { memberMentionsToText } from '$lib/utils/member-mention-token';
+  import { hasParsedMention, mentionTokensToText } from '$lib/services/mentions/registry';
+  import { presentQueuedMessageText } from '$lib/utils/collaborator-sender-attribution';
   import Fa from 'svelte-fa';
   import { faCheck, faArrowUp } from '@fortawesome/free-solid-svg-icons';
   import ArrowClockwiseIcon from 'phosphor-svelte/lib/ArrowClockwiseIcon';
@@ -124,7 +126,10 @@
     isHostOwner = false,
   }: Props = $props();
 
-  const workspaceId = getWorkspaceRouteContext()?.workspaceId ?? undefined;
+  const routeWorkspaceId = getWorkspaceRouteContext()?.workspaceId ?? undefined;
+  // The Dock has no workspace-route context; its queue already supplies the
+  // authoritative workspace used by the existing attachment resolver/viewer.
+  const workspaceId = $derived(queueWorkspaceId ?? routeWorkspaceId);
 
   const rows = $derived(displayRows ?? projectPendingSubmissions(undefined, messages).queue);
   const displayMessages = $derived(queuePresentationMessages(rows));
@@ -242,14 +247,24 @@
     Array<{ id: string; content: string; pendingOperationId?: number }>
   >([]);
   let editContent = $state('');
+  // Raw stored content: hold release on cancel sends it back byte-identical.
   let editOriginalContent = $state('');
+  // What the editor starts from: the stored content minus the daemon's
+  // collaborator sender preamble, which the daemon re-applies on save.
+  let editPresentedContent = $state('');
   let editStartedProgrammatically = $state(false);
   let editTextarea = $state<HTMLTextAreaElement>();
   let editRichEditor = $state<TipTapEditor>();
   let editRichContainer = $state<HTMLDivElement>();
-  const editHasMembers = $derived(
-    memberMentionsToText(editOriginalContent) !== editOriginalContent,
-  );
+  const editHasMembers = $derived(hasParsedMention(editPresentedContent, 'preview', 'member'));
+
+  /** Display/edit copy of queued text; the queued entry itself is never changed. */
+  function presentedQueuedText(
+    message: Pick<QueuedMessage, 'messageMetadata' | 'author'>,
+    text: string,
+  ): string {
+    return presentQueuedMessageText(message, text, ownerPrincipalId);
+  }
   type EditOperation = { messageId: string; token: number; releasing: boolean };
   let editOperationSequence = 0;
   let activeEditOperation: EditOperation | null = null;
@@ -496,6 +511,7 @@
     editingId = null;
     editContent = '';
     editOriginalContent = '';
+    editPresentedContent = '';
     editStartedProgrammatically = false;
     activeEditOperation = null;
     pendingFocusRestore = null;
@@ -602,8 +618,15 @@
   let lightboxOpenerElement: HTMLButtonElement | null = $state(null);
 
   let referenceImageUrls = $state<Record<string, string | null>>({});
+  let referenceImageFailures = $state<Record<string, true>>({});
+  let imageWorkspaceId: string | undefined;
   const referenceImageObservers = new Map<string, ReturnType<typeof observeAttachmentImageUrl>>();
   $effect(() => {
+    if (imageWorkspaceId !== workspaceId) {
+      referenceImageUrls = {};
+      referenceImageFailures = {};
+      imageWorkspaceId = workspaceId;
+    }
     if (!workspaceId) return;
     for (const message of displayMessages) {
       for (const block of [
@@ -621,6 +644,8 @@
           attachmentId,
           observeAttachmentImageUrl(workspaceId, attachmentId, (url) => {
             referenceImageUrls[attachmentId] = url;
+            if (url) delete referenceImageFailures[attachmentId];
+            else referenceImageFailures[attachmentId] = true;
           }),
         );
       }
@@ -646,7 +671,8 @@
     src: string,
   ) {
     const attachmentId = block.attachmentId;
-    if (!attachmentId) return;
+    if (!attachmentId || referenceImageUrls[attachmentId] !== src) return;
+    referenceImageFailures[attachmentId] = true;
     console.warn('Attachment thumbnail failed to load', { attachmentId, url: src });
     referenceImageObservers.get(attachmentId)?.imageFailed();
   }
@@ -688,12 +714,10 @@
 
   // Action to autofocus textarea when it appears
   function autofocusAction(node: HTMLTextAreaElement) {
-    // Use requestAnimationFrame to ensure the element is fully rendered
     const frame = requestAnimationFrame(() => {
       // Preserve selection if the user reached the editor before this frame.
       if (document.activeElement === node) return;
       node.focus({ preventScroll: true });
-      // Move cursor to end
       node.selectionStart = node.selectionEnd = node.value.length;
     });
     return { destroy: () => cancelAnimationFrame(frame) };
@@ -741,7 +765,8 @@
     await animateRowMutation(message.id, () => {
       editStartedProgrammatically = programmatic;
       editingId = message.id;
-      editContent = message.content;
+      editPresentedContent = presentedQueuedText(message, message.content);
+      editContent = editPresentedContent;
       editOriginalContent = message.content;
     });
     if (!ownsEditOperation(operation)) return;
@@ -824,7 +849,12 @@
     if (editingId && editContent.trim()) {
       const wasProgrammatic = editStartedProgrammatically;
       const operation = beginEditOperation(editingId, true);
-      const newContent = editContent.trim();
+      // An unchanged body saves the stored content, so the entry keeps its
+      // daemon-applied sender preamble without relying on re-annotation.
+      const newContent =
+        editContent.trim() === editPresentedContent.trim()
+          ? editOriginalContent
+          : editContent.trim();
 
       // STAB-27: Save with edited content and release hold (editing:false triggers self-drain)
       // Do this BEFORE clearing edit state so if it fails, we stay in edit mode
@@ -1165,6 +1195,7 @@
                           {queuedImageSrc}
                           {openImageLightbox}
                           {handleReferenceImageError}
+                          imageFailures={referenceImageFailures}
                           {openQueuedFileAttachment}
                         />
                       </div>
@@ -1207,6 +1238,11 @@
                       {/if}
                       <div class="queued-message-body min-w-0 flex-1">
                         {#each message.deliveryGroups?.length ? message.deliveryGroups : [message] as group, index (index)}
+                          {@const captureDisplay = queuedCaptureDisplay({
+                            ...queuedCaptureGroup(message, group),
+                            content: presentedQueuedText(message, group.content),
+                          })}
+                          {@const groupText = captureDisplay.text}
                           <div
                             class={message.deliveryGroups?.length
                               ? 'mb-2 border-b border-border pb-2 last:mb-0 last:border-b-0 last:pb-0'
@@ -1217,12 +1253,15 @@
                           >
                             <QueuedMessageAttachments
                               message={group}
+                              captures={captureDisplay.captures}
+                              {workspaceId}
                               {queuedImageSrc}
                               {openImageLightbox}
                               {handleReferenceImageError}
+                              imageFailures={referenceImageFailures}
                               {openQueuedFileAttachment}
                             />
-                            {#if group.content.trim()}
+                            {#if groupText.trim()}
                               <Button
                                 variant="plain"
                                 size="compact"
@@ -1231,7 +1270,7 @@
                                 labelClass="block!"
                                 data-testid="queued-message-content"
                                 data-mode="display"
-                                aria-label={memberMentionsToText(group.content)}
+                                aria-label={mentionTokensToText(groupText)}
                                 ondblclick={() => startEdit(message)}
                                 onkeydown={(event) => handleDisplayKeydown(event, message)}
                               >
@@ -1239,7 +1278,7 @@
                                   class="block whitespace-pre-wrap wrap-anywhere {USER_MESSAGE_TEXT_CLASS}"
                                   data-testid="queued-message-text"
                                 >
-                                  {memberMentionsToText(group.content)}
+                                  {mentionTokensToText(groupText)}
                                 </span>
                               </Button>
                             {/if}

@@ -4,6 +4,7 @@
   import { useSize } from '$lib/components/ui/size-context';
   import { cn } from '$lib/utils.js';
   import {
+    activeButtonRootVariants,
     activeButtonSurfaceVariants,
     buttonSurfaceVariants,
     buttonVariants,
@@ -34,6 +35,9 @@
     tooltipSide = 'top',
     tooltipAlign = 'center',
     tooltipDelayDuration = 200,
+    tooltipOnOpenChange = undefined,
+    tooltipClass = undefined,
+    tooltipContentClass = undefined,
     'aria-label': ariaLabel,
     'aria-labelledby': ariaLabelledby,
     title,
@@ -54,6 +58,7 @@
         (resolvedSize === 'xs' || resolvedSize === 'sm' || resolvedSize === 'compact') &&
         'has-[>svg]:pl-2 has-[>svg]:pr-2.5',
       className,
+      active && activeButtonRootVariants[variant],
     ),
   );
   const surfaceClass = $derived(
@@ -209,6 +214,9 @@
     align={tooltipAlign}
     delayDuration={tooltipDelayDuration}
     disabled={tooltipDisabled}
+    onOpenChange={tooltipOnOpenChange}
+    class={tooltipClass}
+    contentClass={tooltipContentClass}
   >
     {@render content()}
   </TooltipShortcut>

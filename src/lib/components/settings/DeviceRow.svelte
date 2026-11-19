@@ -17,13 +17,16 @@
   import DeviceIcon from '$lib/components/DeviceIcon.svelte';
   import DeviceIconPicker from '$lib/components/DeviceIconPicker.svelte';
   import RemoteTunnelSettings from '$features/devices/RemoteTunnelSettings.svelte';
+  import type { MachineOrderControls } from '$features/remote-machines/machine-order-controls';
+  import PreferredMachineBadge from '$features/remote-machines/PreferredMachineBadge.svelte';
+  import TailcatUnavailableNote from '$features/devices/TailcatUnavailableNote.svelte';
   import { cn } from '$lib/utils';
   import {
     CONNECTION_ACCENT_CLASSES,
     CONNECTION_ACCENT_COLORS,
     connectionAccentOptions,
   } from '$lib/utils/connection-accents';
-  import { formatConnectionLabel } from '$lib/utils/connection-label';
+  import { formatMachineRowLabel } from '$lib/utils/connection-label';
   import { canRequestDeviceUpdate, isDaemonBehindPin } from '$lib/utils/device-update-eligibility';
   import { m } from '$shared/paraglide/messages.js';
   import {
@@ -39,6 +42,7 @@
   import {
     selectConnectedIds,
     selectCurrentConnectionId,
+    selectHostManagesConnections,
     selectKeychainSyncState,
     selectPinnedDaemonVersion,
     selectConnectionWorkflow,
@@ -50,11 +54,42 @@
   import {
     faArrowsRotate,
     faCopy,
+    faLinkSlash,
     faPen,
     faPlug,
+    faServer,
     faTrash,
   } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
+  import RemoteMachineBadge from '$features/remote-machines/RemoteMachineBadge.svelte';
+  import NodeStatusBadge from '$features/nodes/NodeStatusBadge.svelte';
+  import RemoteMachineNotice from '$features/remote-machines/RemoteMachineNotice.svelte';
+  import {
+    selectCurrentBackendLabel,
+    selectLocalMachineFingerprint,
+    selectRemoteMachineFailures,
+    selectRemoteMachineOperations,
+    selectRemoteMachines,
+    selectRemoteMachinesVisible,
+  } from '$features/remote-machines/remote-machines-selectors';
+  import {
+    remoteMachineExposeRequested,
+    remoteMachineUnexposeRequested,
+  } from '$features/remote-machines/remote-machines-slice';
+  import {
+    canOfferExpose,
+    machineForConnection,
+  } from '$features/remote-machines/remote-machines-utils';
+  import MachinePlatformIcon from '$features/remote-machines/MachinePlatformIcon.svelte';
+  import MachineProviderIcons from '$features/remote-machines/MachineProviderIcons.svelte';
+  import {
+    machineRowNeedsNode,
+    machineRowPlatform,
+    machineRowProviders,
+    machineRowReport,
+  } from '$features/remote-machines/machine-facts';
+  import { selectProviderCatalogEntries } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
+  import { selectBackendDaemonMode } from '$store/renderer/slices/principal/principal-selectors';
 
   export type DevicePanelMode = 'edit' | null;
 
@@ -64,13 +99,46 @@
     onOpenPanel: (panel: Exclude<DevicePanelMode, null>) => void;
     onClosePanel: () => void;
     onRequestRemove: (device: ConnectionRecord) => void;
+    /** Briefly highlighted after it was added. */
+    highlighted?: boolean;
+    /** First row of a list without the local row on top (no divider above). */
+    first?: boolean;
+    /** Last row of its list: the highlight follows the card's rounded corners. */
+    last?: boolean;
+    /** In the ordered machine list: the preferred mark and Move up / Move down. */
+    order?: MachineOrderControls;
   }
 
-  let { device, panelMode, onOpenPanel, onClosePanel, onRequestRemove }: Props = $props();
+  let {
+    device,
+    panelMode,
+    onOpenPanel,
+    onClosePanel,
+    onRequestRemove,
+    highlighted = false,
+    first = false,
+    last = false,
+    order,
+  }: Props = $props();
+  // A node only runs agents for other backends: it is never connected to as a backend.
+  const isNode = $derived(device.daemonMode === 'node');
+  // The current backend's mode comes from its hello; other rows keep the mode
+  // captured on their last connection.
+  const backendMode$ = selectBackendDaemonMode();
   const pinnedVersion$ = selectPinnedDaemonVersion();
   const connectedIds$ = selectConnectedIds();
+  // intent-web dials the remote itself for tunnel settings, so they do not
+  // depend on this tab holding a live connection to it.
+  const hostManagesConnections$ = selectHostManagesConnections();
   const currentConnectionId$ = selectCurrentConnectionId();
   const syncState$ = selectKeychainSyncState();
+  const remoteSupported$ = selectRemoteMachinesVisible();
+  const remoteMachines$ = selectRemoteMachines();
+  const localFingerprint$ = selectLocalMachineFingerprint();
+  const remoteOperations$ = selectRemoteMachineOperations();
+  const remoteFailures$ = selectRemoteMachineFailures();
+  const backendLabel$ = selectCurrentBackendLabel();
+  const catalogEntries$ = selectProviderCatalogEntries();
   let name = $state('');
   let host = $state('');
   let port = $state('');
@@ -182,12 +250,11 @@
   );
   const savedDeviceIcon = $derived(device.deviceIcon ?? 'auto');
   const accentOptions = $derived(connectionAccentOptions(savedAccent));
-  const displayName = $derived(
-    device.isLocal
-      ? $currentConnectionId$ === device.id
-        ? m.layout_daemonStatus_localConnection_label()
-        : m.settings_devices_hostMachine_label()
-      : formatConnectionLabel(device),
+  const displayName = $derived(formatMachineRowLabel(device, $currentConnectionId$));
+  // An orchestrator never runs agents itself: say where they run instead.
+  const isOrchestrator = $derived(
+    ((device.id === $currentConnectionId$ && $backendMode$) || device.daemonMode) ===
+      'orchestrator',
   );
   const openStatus = $derived(device.status ?? 'not-open');
   const trimmedName = $derived(name.trim());
@@ -233,8 +300,49 @@
     });
   });
   const canUpdateDaemon = $derived(canRequestDeviceUpdate(device, $connectedIds$, $pinnedVersion$));
+  // Daemon-to-daemon: owner machines (never guest sessions, which this list
+  // never holds) that are connected and are not the current backend can be
+  // made available to it, only while it advertises `remoteMachines: 1`.
+  const exposedMachine = $derived(
+    $remoteSupported$ ? machineForConnection($remoteMachines$, device, $localFingerprint$) : null,
+  );
+  // A node has no window keeping it connected; main connects it on demand.
+  const canExpose = $derived(
+    $remoteSupported$ &&
+      device.id !== $currentConnectionId$ &&
+      (isNode || openStatus === 'connected') &&
+      canOfferExpose(exposedMachine),
+  );
+  // The exposed-machine report fills in platform/providers only while the
+  // daemon is not reporting them itself (see machine-facts).
+  const platform = $derived(machineRowPlatform(device, exposedMachine));
+  const providers = $derived.by(() => {
+    const entries = $catalogEntries$;
+    return machineRowProviders(
+      device,
+      exposedMachine,
+      (id) => entries.find((entry) => entry.id === id)?.displayName,
+    );
+  });
+  const needsNode = $derived.by(() => {
+    if (device.providers) return [];
+    const entries = $catalogEntries$;
+    return machineRowNeedsNode(
+      exposedMachine,
+      (id) => entries.find((entry) => entry.id === id)?.displayName,
+      isOrchestrator ? 'orchestrator' : null,
+    );
+  });
+  const exposing = $derived($remoteOperations$[device.id] === 'exposing');
+  const unexposing = $derived(
+    !!exposedMachine && $remoteOperations$[exposedMachine.id] === 'removing',
+  );
+  const remoteFailureKey = $derived(
+    $remoteFailures$[device.id] || !exposedMachine ? device.id : exposedMachine.id,
+  );
+  const remoteFailure = $derived($remoteFailures$[remoteFailureKey] ?? null);
   const rowActions = $derived.by((): ActionDefinition[] => [
-    ...(!device.isLocal
+    ...(!device.isLocal && !isNode
       ? [{ id: 'connect', label: m.settings_devices_connect_label(), icon: faPlug }]
       : []),
     ...(canUpdateDaemon
@@ -249,6 +357,28 @@
           },
         ]
       : []),
+    ...(canExpose
+      ? [
+          {
+            id: 'expose',
+            label: exposing
+              ? m.remoteMachines_exposing_label()
+              : m.remoteMachines_exposeAction_label({ backend: $backendLabel$ }),
+            icon: faServer,
+            disabled: exposing,
+          },
+        ]
+      : []),
+    ...(exposedMachine
+      ? [
+          {
+            id: 'unexpose',
+            label: m.remoteMachines_unexposeAction_label({ backend: $backendLabel$ }),
+            icon: faLinkSlash,
+            disabled: unexposing,
+          },
+        ]
+      : []),
     { id: 'edit', label: m.settings_devices_edit_label(), icon: faPen },
     ...(!device.isLocal
       ? [
@@ -260,6 +390,7 @@
           },
         ]
       : []),
+    ...(order?.actions ?? []),
   ]);
 
   function resetPanel() {
@@ -324,12 +455,20 @@
   }
 
   function handleRowAction(id: string) {
+    if (order?.onAction(id)) return;
     switch (id) {
       case 'connect':
         void connectDevice();
         break;
       case 'update':
         void requestDaemonUpdate();
+        break;
+      case 'expose':
+        appStore.dispatch(remoteMachineExposeRequested(device.id));
+        break;
+      case 'unexpose':
+        if (exposedMachine)
+          appStore.dispatch(remoteMachineUnexposeRequested(exposedMachine.id, device.id));
         break;
       case 'edit':
         if (panelMode === 'edit') closePanel();
@@ -507,11 +646,22 @@
 </script>
 
 <article
-  class={cn('group/collection-row', !device.isLocal && 'border-t border-border')}
+  class={cn(
+    'group/collection-row transition-colors duration-spring-slow',
+    !device.isLocal && !first && 'border-t border-border',
+    highlighted && 'bg-accent/60',
+    highlighted && first && 'rounded-t-xl',
+    highlighted && last && 'rounded-b-xl',
+  )}
+  data-device-row={device.id}
+  data-highlighted={highlighted || undefined}
   aria-labelledby={`device-${device.id}-name`}
   aria-busy={busy !== null}
 >
-  <ListRow class="items-center px-4 sm:px-5 [&>[data-slot]]:self-center">
+  <ListRow
+    class="items-center px-4 sm:px-5 [&>[data-slot]]:self-center"
+    description={isOrchestrator ? orchestratorDescription : undefined}
+  >
     {#snippet leading()}
       <span class="flex items-center gap-3">
         <span
@@ -527,15 +677,31 @@
     {/snippet}
     {#snippet title()}<span id={`device-${device.id}-name`}>{displayName}</span>{/snippet}
     {#snippet meta()}
-      {#if openStatus === 'connected' && device.intentdVersion}
-        {#if daemonBehindTooltip}
+      <!-- One title-line-high flex row centres every part (platform icon,
+           badge, outdated version, provider icons) on the name; inline icons with
+           vertical-align: middle sat ~1.5px below cap-height text. -->
+      <span data-slot="machine-row-meta" class="inline-flex h-[1lh] items-center gap-1 align-top">
+        {#if order?.preferred}<PreferredMachineBadge />{/if}
+        {#if platform}
+          <MachinePlatformIcon {platform} />
+        {/if}
+        {#if exposedMachine}
+          <RemoteMachineBadge machine={exposedMachine} backendLabel={$backendLabel$} />
+        {:else if isNode && exposing}
+          <NodeStatusBadge label={m.remoteMachines_exposing_label()} />
+        {/if}
+        <!-- The version shows only when it is behind this app's pin. -->
+        {#if openStatus === 'connected' && device.intentdVersion && daemonBehindTooltip}
           <Tooltip content={daemonBehindTooltip} class="rounded-sm text-warning-ink">
             <span>{device.intentdVersion}</span>
           </Tooltip>
-        {:else}
-          <span>{device.intentdVersion}</span>
         {/if}
-      {/if}
+        <MachineProviderIcons
+          {providers}
+          reported={!device.providers && !!machineRowReport(exposedMachine)}
+          {needsNode}
+        />
+      </span>
     {/snippet}
     {#snippet trailing()}
       <RowActions
@@ -553,6 +719,19 @@
     <p class="px-4 pb-3 type-body text-danger sm:px-5" role="alert">
       {m.settings_devices_connectFailed_error()}
     </p>
+  {/if}
+
+  {#if $remoteSupported$}
+    <RemoteMachineNotice
+      failure={remoteFailure}
+      failureKey={remoteFailureKey}
+      machine={exposedMachine}
+      connectionId={device.id}
+      machineLabel={displayName}
+      backendLabel={$backendLabel$}
+      busy={exposing || unexposing}
+      onUpdateMachine={canUpdateDaemon ? requestDaemonUpdate : undefined}
+    />
   {/if}
 
   {#if device.isLocal && panelMode === 'edit'}
@@ -742,10 +921,11 @@
         <div class="space-y-3">
           <RemoteTunnelSettings
             deviceId={device.id}
-            connected={$connectedIds$.includes(device.id)}
+            connected={$hostManagesConnections$ || $connectedIds$.includes(device.id)}
             disabled={busy !== null || $openWorkflow$?.phase === 'running'}
             onConnect={connectDevice}
           />
+          <TailcatUnavailableNote />
           <SettingsFieldRow
             id={`device-${device.id}-detect-hosts-field`}
             compact
@@ -760,22 +940,24 @@
               ariaLabelledby={`device-${device.id}-detect-hosts-field-label`}
             />
           </SettingsFieldRow>
-          <SettingsFieldRow
-            id={`device-${device.id}-push-to-cloud-field`}
-            compact
-            label={m.settings_devices_pushToCloud_label()}
-            description={syncSupported
-              ? m.settings_devices_pushToCloud_description()
-              : m.settings_backendSync_unsupported_description()}
-          >
-            <Switch
-              id={`device-${device.id}-push-to-cloud`}
-              size="sm"
-              bind:checked={() => pushToCloud, setPushToCloud}
-              disabled={busy !== null || !syncSupported}
-              ariaLabelledby={`device-${device.id}-push-to-cloud-field-label`}
-            />
-          </SettingsFieldRow>
+          {#if !$hostManagesConnections$}
+            <SettingsFieldRow
+              id={`device-${device.id}-push-to-cloud-field`}
+              compact
+              label={m.settings_devices_pushToCloud_label()}
+              description={syncSupported
+                ? m.settings_devices_pushToCloud_description()
+                : m.settings_backendSync_unsupported_description()}
+            >
+              <Switch
+                id={`device-${device.id}-push-to-cloud`}
+                size="sm"
+                bind:checked={() => pushToCloud, setPushToCloud}
+                disabled={busy !== null || !syncSupported}
+                ariaLabelledby={`device-${device.id}-push-to-cloud-field-label`}
+              />
+            </SettingsFieldRow>
+          {/if}
         </div>
       </div>
 
@@ -884,3 +1066,8 @@
     </form>
   {/if}
 </article>
+
+{#snippet orchestratorDescription()}
+  <span data-testid="device-orchestrator-mode">{m.settings_devices_orchestrator_description()}</span
+  >
+{/snippet}

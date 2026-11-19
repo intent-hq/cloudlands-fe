@@ -1,4 +1,4 @@
-import { expect, test } from '../../../../test/ct-test';
+import { expect, test, wheelUntilScrolled } from '../../../../test/ct-test';
 import type { Locator } from '@playwright/experimental-ct-svelte';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -89,6 +89,7 @@ for (const chief of [false, true]) {
         }),
       ),
     );
+
     const alignment = {
       proseLeft: (await prose.boundingBox())!.x,
       noticeLabelLeft: (await label.boundingBox())!.x,
@@ -104,19 +105,25 @@ for (const chief of [false, true]) {
       await component.screenshot({ path: join(captureDir, `${name}.png`) });
       await writeFile(join(captureDir, `${name}.json`), JSON.stringify(alignment, null, 2));
     }
-    expect(alignment.noticeLabelLeft).toBeCloseTo(alignment.proseLeft, 1);
-    expect(alignment.noticeReasonLeft).toBeCloseTo(alignment.proseLeft, 1);
-    expect(labelTypography).toEqual(proseTypography);
-    expect(reasonTypography).toEqual(proseTypography);
 
     // Focus and capture above are setup, not part of the wheel gesture. Restore
     // the bottom after focus, then take both baselines in the same settled frame.
     await scroll.evaluate((node) => {
       node.scrollTop = node.scrollHeight;
     });
-    await scroll.hover();
+    await expect
+      .poll(async () => {
+        const viewport = (await scroll.boundingBox())!;
+        const prompt = (await component.locator('.rich-input-container').boundingBox())!;
+        return Math.abs(viewport.y + viewport.height - prompt.y);
+      }, 'the transcript reaches the prompt box without an inert gap')
+      .toBeLessThanOrEqual(1);
+    const scrollBounds = (await scroll.boundingBox())!;
+    await scroll.hover({
+      position: { x: scrollBounds.width / 2, y: scrollBounds.height - 4 },
+    });
     const baseline = await settledScrollBaseline(component);
-    await page.mouse.wheel(0, -180);
+    await wheelUntilScrolled(scroll, { deltaY: -180, pointer: 'current' });
     await expect
       .poll(() => scroll.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
       .toBeGreaterThan(150);
@@ -168,13 +175,20 @@ for (const { platform, modifier, chief } of [
     await page.evaluate(() => document.fonts.ready);
     const hints = prompts.locator('[data-suggested-prompt-hint]');
     await expect(hints).toHaveCount(2);
+    // A selected prompt sends bare and keeps the composer draft, so the draft
+    // proves nothing about sending; observe the transcript's user rows instead.
+    const userMessages = component.getByTestId('user-message-surface');
+    const sentFirst = userMessages.filter({ hasText: 'Walk me through the manual checks.' });
+    const sentSecond = userMessages.filter({ hasText: 'Hold off on opening the PR.' });
+    const userMessageCount = await userMessages.count();
 
-    await scroll.hover();
-    await page.mouse.wheel(0, -250);
+    await wheelUntilScrolled(scroll, { deltaY: -250 });
     await expect(prompts).not.toBeInViewport();
     await page.keyboard.press(`${modifier}+1`);
     await expect(editor).toHaveText(draft);
     await expect(prompts).not.toBeInViewport();
+    await expect(sentFirst).toHaveCount(0);
+    await expect(userMessages).toHaveCount(userMessageCount);
 
     await scroll.evaluate((node) => {
       node.scrollTop = node.scrollHeight;
@@ -191,13 +205,17 @@ for (const { platform, modifier, chief } of [
     await expect(hints.last()).not.toBeInViewport();
     await page.keyboard.press(`${modifier}+2`);
     await expect(editor).toHaveText(draft);
+    await expect(sentSecond).toHaveCount(0);
+    await expect(userMessages).toHaveCount(userMessageCount);
 
     await scroll.evaluate((node) => {
       node.scrollTop = node.scrollHeight;
     });
     await expect(hints.last()).toBeInViewport({ ratio: 1 });
     await page.keyboard.press(`${modifier}+2`);
-    // The production send path clears the draft only when a prompt was selected.
-    await expect(editor).toHaveText('');
+    await expect(sentSecond).toHaveCount(1);
+    await expect(sentFirst).toHaveCount(0);
+    // Selecting a prompt sends it bare and leaves the unsent draft in place.
+    await expect(editor).toHaveText(draft);
   });
 }

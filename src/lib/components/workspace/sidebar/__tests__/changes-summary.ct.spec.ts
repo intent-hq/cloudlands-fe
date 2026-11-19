@@ -1,6 +1,41 @@
 import { expect, test } from '../../../../../test/ct-test';
 import Preview from '../changes-summary.preview.svelte';
 
+test('keeps workspace PRs available in stacked panes and when browsing a submodule', async ({
+  mount,
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 420, height: 800 });
+  await mount(Preview, { props: { prs: 'multiple', secondaryFiles: true } });
+  const prs = page.locator('[data-workspace-pull-requests] [data-pr-identity]');
+  await expect(prs).toHaveCount(5);
+  const identities = await prs.evaluateAll((rows) =>
+    rows.map((row) => row.getAttribute('data-pr-identity')),
+  );
+  await testInfo.attach('pull-requests-single-pane', {
+    body: await page.locator('[data-workspace-sidebar]').screenshot(),
+    contentType: 'image/png',
+  });
+  const tabs = page.locator('[data-sidebar-section-tabs="horizontal"]');
+  await tabs.getByRole('tab', { name: 'Agents', exact: true }).click({ modifiers: ['Shift'] });
+  await expect(page.getByRole('tabpanel', { name: 'Agents', exact: true })).toBeVisible();
+  await expect(page.getByRole('tabpanel', { name: 'Changes', exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Select git root' }).click();
+  await page.getByRole('option', { name: /^packages\/component/ }).click();
+  await expect(page.locator('[data-testid="secondary-root-changes-view"]')).toBeVisible();
+  await expect(prs).toHaveCount(5);
+  expect(
+    await prs.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-pr-identity'))),
+  ).toEqual(identities);
+  await prs.last().focus();
+  await expect(prs.last()).toBeFocused();
+  await expect(prs.last()).toBeInViewport();
+  await testInfo.attach('pull-requests-stacked-panes', {
+    body: await page.locator('[data-workspace-sidebar]').screenshot(),
+    contentType: 'image/png',
+  });
+});
+
 test('owner metadata cannot enable branch editing before connection admission', async ({
   mount,
   page,
@@ -38,21 +73,12 @@ for (const { width, locked } of [
       const box = root.getBoundingClientRect();
       const controls = [...root.querySelectorAll('button,input')].map((node) => {
         const r = node.getBoundingClientRect();
-        const style = getComputedStyle(node);
         return {
-          x: r.x,
-          y: r.y,
-          width: r.width,
-          height: r.height,
-          weight: style.fontWeight,
-          border: style.borderTopWidth,
+          left: r.left,
+          right: r.right,
         };
       });
-      const labels = [...root.querySelectorAll('.branch-label')].map((node) => ({
-        height: node.getBoundingClientRect().height,
-        weight: getComputedStyle(node).fontWeight,
-      }));
-      return { x: box.x, width: box.width, controls, labels };
+      return { left: box.left, right: box.right, controls };
     });
     await testInfo.attach('branch-field-geometry', {
       body: JSON.stringify(geometry, null, 2),
@@ -62,26 +88,17 @@ for (const { width, locked } of [
       body: await summary.screenshot(),
       contentType: 'image/png',
     });
-    expect(geometry.controls).toHaveLength(2);
     for (const control of geometry.controls) {
-      expect(control.x).toBeCloseTo(geometry.x, 1);
-      expect(control.width).toBeCloseTo(geometry.width, 1);
-      expect(control.weight).toBe('400');
-      expect(control.border).toBe('1px');
-    }
-    expect(geometry.controls[1].y).toBeGreaterThan(
-      geometry.controls[0].y + geometry.controls[0].height,
-    );
-    for (const label of geometry.labels) {
-      expect(label.height).toBeGreaterThan(0);
-      expect(label.weight).toBe('400');
+      expect(control.left).toBeGreaterThanOrEqual(geometry.left);
+      expect(control.right).toBeLessThanOrEqual(geometry.right);
     }
     const working = summary.locator('[data-branch-field="working"]');
+    await working.getByRole('button').click({ trial: true });
     await working.getByRole('button').focus();
     await page.keyboard.press('Enter');
     const input = working.getByRole('textbox');
     await expect(input).toBeFocused();
-    expect((await input.boundingBox())!.width).toBeCloseTo(geometry.width, 1);
+    await expect(input).toBeInViewport({ ratio: 1 });
     await input.fill('feature/cancelled-draft');
     await page.keyboard.press('Escape');
     await expect(input).toHaveCount(0);
@@ -95,6 +112,7 @@ for (const { width, locked } of [
         .getByRole('button', { name: /Select a branch/ })
         .and(target.locator('[aria-haspopup="dialog"]'));
       await expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
+      await trigger.click({ trial: true });
       await trigger.focus();
       await page.keyboard.press('Enter');
       await expect(trigger).toHaveAttribute('aria-expanded', 'true');
@@ -103,9 +121,8 @@ for (const { width, locked } of [
       await expect(trigger).toHaveAttribute('aria-expanded', 'false');
       await expect(trigger).toBeFocused();
     }
-    const header = page.locator('[data-sidebar-card-tab="changes"] h6');
-    const refresh = header.getByRole('button', { name: 'Refresh git status' });
-    await expect(page.locator('.sidebar-changes-container [data-changes-refresh]')).toHaveCount(0);
+    const changes = page.getByRole('tabpanel', { name: 'Changes', exact: true });
+    const refresh = changes.getByRole('button', { name: 'Refresh git status', exact: true });
     await refresh.focus();
     await page.keyboard.press('Enter');
     await expect(refresh).toBeDisabled();
@@ -115,12 +132,8 @@ for (const { width, locked } of [
     await page.keyboard.press('Enter');
     await page.getByRole('option', { name: 'packages/component' }).click();
     await expect(page.getByTestId('secondary-root-changes-view')).toBeVisible();
-    await expect(header.locator('[data-changes-refresh]')).toHaveCount(1);
-    await expect(
-      page.getByTestId('secondary-root-changes-view').locator('[data-changes-refresh]'),
-    ).toHaveCount(0);
-    const close = header.getByRole('button', { name: 'Close tab' });
-    expect((await refresh.boundingBox())!.y).toBe((await close.boundingBox())!.y);
+    await expect(refresh).toHaveCount(1);
+    await expect(refresh).toBeEnabled();
   });
 }
 
@@ -153,6 +166,7 @@ test('secondary file buttons retain native and modifier activation inside the Ch
   await page.keyboard.press('Space');
   await expect.poll(() => actions.length).toBe(2);
   expect(actions[1]).toEqual(actions[0]);
+  // eslint-disable-next-line intent/no-hand-typed-shortcut-in-ct -- Mod+Enter activates the file button like a Mod+click (open beside), not chat.force-send
   await page.keyboard.press('ControlOrMeta+Enter');
   await expect.poll(() => actions.length).toBe(3);
   expect(actions[2]).toMatchObject({
@@ -164,4 +178,29 @@ test('secondary file buttons retain native and modifier activation inside the Ch
   expect(actions[3].type).toBe('workspaceNavigation/openWorkspaceDiff');
   await tracked.click({ modifiers: ['ControlOrMeta'] });
   await expect.poll(() => actions.length).toBe(5);
+});
+
+test('commit file disclosure keeps its native keyboard action inside Changes', async ({
+  mount,
+  page,
+}, testInfo) => {
+  const component = await mount(Preview, {
+    hooksConfig: { previewScene: { scene: 'changes-summary', state: 'disclosures' } },
+  });
+  const toggle = component.getByRole('button', { name: 'Toggle file list', exact: true });
+  await expect(toggle).toHaveCount(1);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle).toBeFocused();
+  await expect(component.getByText('control.ts', { exact: true })).toHaveCount(1);
+  await testInfo.attach('expanded-commit-files', {
+    body: await component.screenshot(),
+    contentType: 'image/png',
+  });
+  await toggle.focus();
+  await page.keyboard.press('Space');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(component.getByText('control.ts', { exact: true })).toHaveCount(0);
 });

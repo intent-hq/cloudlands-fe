@@ -1,4 +1,5 @@
 import { CHAT_PAGE_SIZE } from '$shared/constants';
+import { m } from '$shared/paraglide/messages.js';
 /**
  * Live agents domain backed by the intentd daemon.
  *
@@ -20,7 +21,8 @@ import type {
   AgentSession,
   ContentBlock,
 } from '$shared/types';
-import type { QueuedMessage } from '$shared/types/agent-session';
+import type { AgentPermissionPolicy, QueuedMessage } from '$shared/types/agent-session';
+import type { MessageBlockImageReference } from '$shared/types/wire-image-block';
 import type {
   AgentCancelDeleteResult,
   AgentCreateRequest,
@@ -31,15 +33,23 @@ import type {
   AgentsClient,
   FileBlock,
   ImageBlock,
+  MessageBlockPage,
   MutationResult,
   PermissionOutcome,
   RespondPermissionResult,
   SubscriptionHandler,
   Unsubscribe,
   UserMessageIndexItem,
+  UserMessageIndexPageOptions,
   UserMessageIndexResult,
 } from '../app-client';
+import { collectListPages } from '$shared/paged-list';
 import { backendRequest } from './backend-transport';
+import {
+  parseSecretListing,
+  type SecretAnswerResult,
+  type SecretListing,
+} from '$shared/types/secret-request-resource';
 import { isForbiddenErrorResponse } from './backend-transport-types';
 import { createDeltaSubscription } from './delta-subscription';
 import {
@@ -113,6 +123,14 @@ export function normalizeAgent(raw: Record<string, unknown>): AgentSession {
   session.providerReplacementRequired = readProviderReplacementRequired(
     raw.providerReplacementRequired,
   );
+  // Permission policy (§5.5) is presence-detected and must clear when omitted
+  // (older daemon / remote agent), so a merge of this row drops stale values.
+  session.permissionPolicy =
+    typeof raw.permissionPolicy === 'string' || raw.permissionPolicy === null
+      ? (raw.permissionPolicy as AgentSession['permissionPolicy'])
+      : undefined;
+  session.effectivePermissionPolicy =
+    typeof raw.effectivePermissionPolicy === 'string' ? raw.effectivePermissionPolicy : undefined;
   // Canonical booleans override stale metadata, including a persisted false.
   if (typeof raw.isBackground === 'boolean') {
     session.metadata = { ...session.metadata, isBackground: raw.isBackground };
@@ -192,6 +210,29 @@ function readParentCounts(entry: unknown): AgentDelegatedParentCounts | undefine
   return { total, running };
 }
 
+/**
+ * Send a `secret.provide` / `secret.dismiss` request and fold the outcome.
+ * `secret-request-unknown` means the request was already answered or lost on
+ * restart. The error text never echoes request params.
+ */
+async function answerSecretRequest(
+  method: 'secret.provide' | 'secret.dismiss',
+  params: Record<string, string>,
+): Promise<SecretAnswerResult> {
+  try {
+    await backendRequest(method, params);
+    return { ok: true };
+  } catch (error) {
+    const data = (error as { data?: unknown } | null)?.data;
+    const expired =
+      !!data &&
+      typeof data === 'object' &&
+      (data as { code?: unknown }).code === 'secret-request-unknown';
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, expired, error: message };
+  }
+}
+
 export class LiveAgentsClient implements AgentsClient {
   private retirementCapabilityRequest: { generation: number; promise: Promise<boolean> } | null =
     null;
@@ -237,12 +278,14 @@ export class LiveAgentsClient implements AgentsClient {
     // only when true (the daemon rejects it on any other scope or with
     // `parentAgentId`; older daemons ignore it).
     if (options?.orphanedOnly) params.orphanedOnly = true;
-    const result = await backendRequest<{
+    // Follows `nextToken` on a paging daemon (§5.5 Paged agent lists); the
+    // counts come from the first page and cover the whole workspace.
+    const result = await collectListPages<{
       agents?: unknown[];
       retiredCount?: number;
       scopeCounts?: unknown;
       delegatedCounts?: unknown;
-    }>('agent.list', params);
+    }>((pageParams) => backendRequest('agent.list', pageParams), params, 'agents');
     const agents = Array.isArray(result?.agents) ? result.agents : [];
     const scopeCounts = readScopeCounts(result?.scopeCounts);
     const delegatedCounts = readDelegatedCounts(result?.delegatedCounts);
@@ -372,10 +415,56 @@ export class LiveAgentsClient implements AgentsClient {
     return block;
   }
 
-  // Full user-message index (`agent.listUserMessages`, §5.5): every
-  // user-role row as a lightweight `{ id, preview, createdAt, metadata? }`
-  // item, oldest→newest, deliberately unpaged. `previewChars` only rides
-  // along when supplied so the daemon default (300) applies otherwise.
+  // Capped block read (`agent.getMessageBlock` with `messageBlockPages: 1`,
+  // §5.5 "Capped and paged block reads"): the same request, plus the page
+  // fields describing whether the served block was cut. Fields a daemon
+  // omits or sends malformed read as "not cut" / null, never a guess.
+  async getMessageBlockPage(
+    agentId: string,
+    messageId: string,
+    blockId: string,
+    workspaceId?: string,
+    offset?: number,
+  ): Promise<MessageBlockPage> {
+    const result = await backendRequest<{
+      block?: unknown;
+      truncated?: unknown;
+      field?: unknown;
+      encoding?: unknown;
+      totalBytes?: unknown;
+      nextOffset?: unknown;
+    }>('agent.getMessageBlock', {
+      agentId,
+      messageId,
+      blockId,
+      ...(workspaceId !== undefined ? { workspaceId } : {}),
+      ...(offset !== undefined ? { offset } : {}),
+    });
+    const block = result?.block;
+    if (!isContentBlock(block)) {
+      throw new Error(
+        `agent.getMessageBlock returned no block for message ${messageId} block ${blockId}`,
+      );
+    }
+    const byteCount = (value: unknown): number | null =>
+      typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+    return {
+      block,
+      truncated: result.truncated === true,
+      field: typeof result.field === 'string' ? result.field : null,
+      encoding: result.encoding === 'text' || result.encoding === 'json' ? result.encoding : null,
+      totalBytes: byteCount(result.totalBytes),
+      nextOffset: byteCount(result.nextOffset),
+    };
+  }
+
+  // User-message index (`agent.listUserMessages`, §5.5): user-role rows as
+  // lightweight `{ id, preview, createdAt, metadata? }` items,
+  // oldest→newest — one newest-first page (daemon default 100 rows, max
+  // 500, byte-bounded); follow `nextToken` for older rows. Daemons that
+  // predate paging return the whole index without `nextToken`.
+  // `previewChars` and the page params only ride along when supplied so the
+  // daemon defaults apply otherwise.
   // Failures fold into a typed result instead of throwing so the navigator
   // can silently degrade to its tail-derived items: -32601 (older daemon
   // lacking the method) is marked `unsupported: true`; any other failure
@@ -384,17 +473,19 @@ export class LiveAgentsClient implements AgentsClient {
     agentId: string,
     previewChars?: number,
     workspaceId?: string,
+    page?: UserMessageIndexPageOptions,
   ): Promise<UserMessageIndexResult> {
     const params: Record<string, unknown> = {
       agentId,
       ...(workspaceId !== undefined ? { workspaceId } : {}),
     };
     if (previewChars !== undefined) params.previewChars = previewChars;
+    if (page?.limit !== undefined) params.limit = page.limit;
+    if (page?.nextToken !== undefined) params.nextToken = page.nextToken;
     try {
-      const result = await backendRequest<{ items?: unknown[]; total?: unknown } | undefined>(
-        'agent.listUserMessages',
-        params,
-      );
+      const result = await backendRequest<
+        { items?: unknown[]; total?: unknown; nextToken?: unknown } | undefined
+      >('agent.listUserMessages', params);
       const rawItems = Array.isArray(result?.items) ? result.items : [];
       const items = rawItems
         .filter((raw): raw is Record<string, unknown> => !!raw && typeof raw === 'object')
@@ -412,6 +503,9 @@ export class LiveAgentsClient implements AgentsClient {
           return item;
         });
       const total = typeof result?.total === 'number' ? result.total : items.length;
+      const nextToken = result?.nextToken;
+      if (typeof nextToken === 'string' || nextToken === null)
+        return { ok: true, items, total, nextToken };
       return { ok: true, items, total };
     } catch (error) {
       const unsupported =
@@ -509,7 +603,7 @@ export class LiveAgentsClient implements AgentsClient {
     messageId: string;
     content: string;
     model?: string;
-    imageBlocks?: ImageBlock[];
+    imageBlocks?: Array<ImageBlock | MessageBlockImageReference>;
     fileBlocks?: FileBlock[];
   }): Promise<MutationResult> {
     // `agent.editAndRegenerate` (§5.5 catalog-parity extension) edits a past
@@ -667,6 +761,16 @@ export class LiveAgentsClient implements AgentsClient {
     messageIds: string[];
   }): Promise<MutationResult> {
     try {
+      const hello = await backendRequest<{ server?: { protocolVersion?: unknown } }>(
+        'client.hello',
+        {},
+      );
+      const version = hello?.server?.protocolVersion;
+      const match = typeof version === 'string' ? /^(\d+)\.(\d+)(?:\.\d+)?$/.exec(version) : null;
+      // protocol-version-ok: 13.1 adds atomic selected-queue batch delivery.
+      // Individual sends are not equivalent: they can interrupt one another.
+      if (!match || Number(match[1]) < 13 || (Number(match[1]) === 13 && Number(match[2]) < 1))
+        return { success: false, error: m.chat_queuedMessages_sendAllUnsupported_error() };
       const result = await backendRequest<{
         success: boolean;
         queued: boolean;
@@ -695,10 +799,13 @@ export class LiveAgentsClient implements AgentsClient {
     // `agent.getQueue` (§5.5/§6.6) returns `{ success, queue }`; hand the
     // daemon's queue array through verbatim (incl. optional `messageMetadata`).
     // Errors propagate as rejections, like the other reads.
-    const result = await backendRequest<{ queue?: QueuedMessage[] }>('agent.getQueue', {
-      agentId,
-      ...(workspaceId !== undefined ? { workspaceId } : {}),
-    });
+    // Follows `nextToken` on a paging daemon (§5.5 Paged agent lists and
+    // queues), so the whole queue is still returned.
+    const result = await collectListPages<{ queue?: QueuedMessage[] }>(
+      (pageParams) => backendRequest('agent.getQueue', pageParams),
+      { agentId, ...(workspaceId !== undefined ? { workspaceId } : {}) },
+      'queue',
+    );
     return Array.isArray(result?.queue) ? result.queue : [];
   }
   async removeQueued(
@@ -764,6 +871,42 @@ export class LiveAgentsClient implements AgentsClient {
       agentId: params.agentId,
       workspaceId: params.workspaceId,
       messageId: params.messageId,
+    });
+  }
+  async secretList(params: {
+    workspaceId: string;
+    agentId: string;
+  }): Promise<SecretListing | null> {
+    try {
+      return parseSecretListing(
+        await backendRequest('secret.list', {
+          workspaceId: params.workspaceId,
+          agentId: params.agentId,
+        }),
+      );
+    } catch {
+      return null;
+    }
+  }
+  async secretProvide(params: {
+    workspaceId: string;
+    requestId: string;
+    value: string;
+  }): Promise<SecretAnswerResult> {
+    // `secret.provide` (§5.56): the value is sent once and never kept here.
+    return answerSecretRequest('secret.provide', {
+      workspaceId: params.workspaceId,
+      requestId: params.requestId,
+      value: params.value,
+    });
+  }
+  async secretDismiss(params: {
+    workspaceId: string;
+    requestId: string;
+  }): Promise<SecretAnswerResult> {
+    return answerSecretRequest('secret.dismiss', {
+      workspaceId: params.workspaceId,
+      requestId: params.requestId,
     });
   }
   async resolveProposal(params: {
@@ -839,6 +982,33 @@ export class LiveAgentsClient implements AgentsClient {
       agentId: params.agentId,
       workspaceId: params.workspaceId,
       changes: { notificationsMuted: params.notificationsMuted },
+    });
+  }
+  async setPinned(params: {
+    agentId: string;
+    workspaceId: string;
+    pinned: boolean;
+  }): Promise<MutationResult> {
+    // `agent.update` (§5.5) partial writer; `pinned` must be a boolean (the
+    // daemon rejects anything else with -32602) and never counts as activity.
+    return runMutation('agent.update', {
+      agentId: params.agentId,
+      workspaceId: params.workspaceId,
+      changes: { pinned: params.pinned },
+    });
+  }
+  async setPermissionPolicy(params: {
+    agentId: string;
+    workspaceId: string;
+    permissionPolicy: AgentPermissionPolicy | null;
+  }): Promise<MutationResult> {
+    // `agent.update` (§5.5) partial writer; `null` is forwarded verbatim (it
+    // means "use the daemon default", not "omit"). The daemon rejects unknown
+    // values and remote agents with -32602 and emits `agent:updated`.
+    return runMutation('agent.update', {
+      agentId: params.agentId,
+      workspaceId: params.workspaceId,
+      changes: { permissionPolicy: params.permissionPolicy },
     });
   }
   async setBackground(params: {
@@ -1145,6 +1315,12 @@ export class LiveAgentsClient implements AgentsClient {
         dynamic: {
           subscribeIds: subscribeWorkspaceIds,
           paramsForId: (id) => ({ workspaceId: id }),
+        },
+        // Paged snapshot (§6.9): the rest comes from `agent.list`.
+        continuation: {
+          method: 'agent.list',
+          key: 'agents',
+          params: (scope) => ({ workspaceId: scope.workspaceId }),
         },
       },
       getId: (raw) => String(raw.id ?? ''),

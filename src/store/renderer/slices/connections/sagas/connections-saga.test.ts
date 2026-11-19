@@ -209,6 +209,49 @@ describe('connectionsSaga', () => {
     await run.task.toPromise();
   });
 
+  it.each([
+    ['labs-off', 'To add GPU rig, turn on Remote agents in Settings → Labs.'],
+    ['backend-unsupported', "can't run agents on other machines, so GPU rig wasn't added"],
+  ] as const)(
+    'shows the %s refusal when main refuses a node before saving',
+    async (reason, text) => {
+      const original = invoke.getMockImplementation()!;
+      invoke.mockImplementation((channel: string, params?: unknown) =>
+        channel === CONNECTION_CHANNELS.ADD
+          ? Promise.reject(
+              new Error(
+                `Error invoking remote method 'connections:add': Error: node-refused:${reason}`,
+              ),
+            )
+          : original(channel, params),
+      );
+      const run = start();
+      run.dispatch(
+        connectionWorkflowRequested('modal', {
+          kind: 'connect',
+          enableSync: false,
+          params: {
+            label: 'GPU rig',
+            host: 'h',
+            port: 7443,
+            fingerprint: 'AA',
+            token: 'fixture-only',
+          },
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(getItems(run.getState().connections.workflows)[0]?.outcome?.kind).toBe('error'),
+      );
+      const outcome = getItems(run.getState().connections.workflows)[0].outcome as {
+        message: string;
+      };
+      expect(outcome.message).toContain(text);
+      expect(invoke).not.toHaveBeenCalledWith(CONNECTION_CHANNELS.OPEN, expect.anything());
+      run.task.cancel();
+      await run.task.toPromise();
+    },
+  );
+
   it('preserves shared add and open busy state throughout the connect workflow', async () => {
     let releaseAdd!: (value: { connection: ConnectionRecord; switched: boolean }) => void;
     let releaseOpen!: (value: { status: 'opened'; id: string }) => void;
@@ -236,7 +279,11 @@ describe('connectionsSaga', () => {
       connectionWorkflowRequested('modal', { kind: 'connect', enableSync: false, params }),
     );
     expect(run.getState().connections.status).toBe('connecting');
-    expect(invoke).toHaveBeenCalledWith(CONNECTION_CHANNELS.ADD, params);
+    // Labs Remote agents is off in this harness: a node would be refused before saving.
+    expect(invoke).toHaveBeenCalledWith(CONNECTION_CHANNELS.ADD, {
+      ...params,
+      refuseNode: 'labs-off',
+    });
     releaseAdd({ connection: REMOTE, switched: false });
     await vi.waitFor(() => expect(run.getState().connections.openingIds).toEqual([REMOTE.id]));
     expect(run.getState().connections.status).toBe('connecting');
@@ -1091,6 +1138,56 @@ describe('connectionsSaga', () => {
     await run.task.toPromise();
   });
 
+  it.each([
+    { label: 'missing', message: undefined },
+    { label: 'empty', message: '' },
+    { label: 'whitespace-only', message: '   \n\t ' },
+  ])(
+    'toasts the generic failure copy when a failed update has a $label message (#5756)',
+    async ({ message }) => {
+      const result = { ok: false, reason: 'failed', ...(message === undefined ? {} : { message }) };
+      invoke.mockImplementation(async (channel: string) => {
+        if (channel === CONNECTION_CHANNELS.LIST)
+          return { connections: [LOCAL, REMOTE], activeId: LOCAL.id, windowBackendId: LOCAL.id };
+        if (channel === CONNECTION_CHANNELS.UPDATE_BACKEND) return result;
+        return {};
+      });
+      const run = start();
+      await settle();
+
+      const action = updateBackendRequested('remote-1');
+      run.channel.put(action);
+      await expect(action.promise).resolves.toEqual(result);
+      expect(notify.error).toHaveBeenCalledTimes(1);
+      expect(notify.error).toHaveBeenCalledWith('The backend could not start the update.');
+
+      run.task.cancel();
+      await run.task.toPromise();
+    },
+  );
+
+  it('embeds a present failure message in the toast exactly as before', async () => {
+    const result = { ok: false, reason: 'failed', message: 'daemon is not sitter-supervised' };
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === CONNECTION_CHANNELS.LIST)
+        return { connections: [LOCAL, REMOTE], activeId: LOCAL.id, windowBackendId: LOCAL.id };
+      if (channel === CONNECTION_CHANNELS.UPDATE_BACKEND) return result;
+      return {};
+    });
+    const run = start();
+    await settle();
+
+    const action = updateBackendRequested('remote-1');
+    run.channel.put(action);
+    await expect(action.promise).resolves.toEqual(result);
+    expect(notify.error).toHaveBeenCalledWith(
+      'The backend could not start the update: daemon is not sitter-supervised',
+    );
+
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
   it('rejects the update action and toasts on an IPC-level failure', async () => {
     invoke.mockImplementation(async (channel: string) => {
       if (channel === CONNECTION_CHANNELS.LIST)
@@ -1150,6 +1247,8 @@ describe('connectionsSaga', () => {
       // Sticky: never auto-dismisses — dismissal is programmatic.
       expect(options.duration).toBe(Number.POSITIVE_INFINITY);
       expect(options.action.label).toEqual(expect.any(String));
+      // Machine rail: it waits on its own machine, not on the one on screen.
+      expect(options.stayOnMachine).toBe(true);
 
       // Same connected pool re-broadcast: no second toast, and the sticky
       // toast still applies — no dismissal either.

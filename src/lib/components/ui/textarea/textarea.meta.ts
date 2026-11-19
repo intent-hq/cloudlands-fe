@@ -12,6 +12,10 @@ export const textareaMetadata = parseUiComponentMetadata({
   callers: [
     'src/features/accept-changes/components/NativeReviewAttempt.svelte',
     'src/features/accept-changes/components/NativeSidebarReview.svelte',
+    'src/features/discussions/components/DiscussionThread.svelte',
+    'src/features/hud/components/dock-composer-media.preview.svelte',
+    'src/features/hud/media-editor/screenshot/ScreenshotCanvas.svelte',
+    'src/features/machine-rail/machine-rail.preview.svelte',
     'src/lib/component-catalog/renderers/ContentFieldCatalogPreview.svelte',
     'src/lib/component-catalog/renderers/FieldPreviewCell.svelte',
     'src/lib/component-catalog/renderers/ModalCatalogPreview.svelte',
@@ -29,6 +33,7 @@ export const textareaMetadata = parseUiComponentMetadata({
     'src/lib/components/ui/tooltip/tooltip-audit.preview.svelte',
     'src/lib/components/workspace/PullRequestCreator.svelte',
     'src/lib/components/workspace/WorkspaceSidebarHeader.svelte',
+    'src/lib/components/workspace/sidebar-tabs.preview.svelte',
     'src/lib/components/workspace/sidebar/CommitDrawer.svelte',
     'src/lib/components/workspace/sidebar/MergePanel.svelte',
     'src/lib/components/workspace/sidebar/PRSection.svelte',

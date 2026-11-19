@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { catalogNow } from '$lib/component-catalog/catalog-clock';
   /**
    * ForgeIdentityChoice states: the row reads the daemon's own identity
    * (`principal.me`) and the connected forges from the store, so each state
@@ -10,7 +11,6 @@
   import { systemStatusSuccess } from '$store/renderer/slices/daemon-health/daemon-health-slice';
   import { setGitHubAuthState } from '$store/renderer/slices/github-auth/github-auth-slice';
   import { setGitLabAuthStatus } from '$store/renderer/slices/gitlab-auth/gitlab-auth-slice';
-  import { setLabsGitLabEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { identityLoaded, principalLoaded } from '$store/renderer/slices/identity/identity-slice';
   import type { IdentityProvider, PrincipalIdentity } from '$features/workspace-sharing/types';
 
@@ -18,7 +18,6 @@
 
   interface IdentityScenario {
     github: boolean;
-    gitlabEnabled?: boolean;
     gitlab: boolean;
     /** The `identity.provider` setting; `null` when unset. */
     setting: IdentityProvider | null;
@@ -29,7 +28,6 @@
 
   function setup(scenario: IdentityScenario) {
     const before = appStore.state;
-    appStore.dispatch(setLabsGitLabEnabled(scenario.gitlabEnabled === true));
     const githubBefore = before.githubAuth;
     const gitlabBefore = before.gitlabAuth;
     const identityBefore = before.identity;
@@ -41,7 +39,7 @@
           protocolVersion: '10.8',
           host: { os: 'linux', arch: 'x86_64', locality: 'local' },
         },
-        new Date().toISOString(),
+        new Date(catalogNow()).toISOString(),
         before.daemonHealth.connectionGeneration,
       ),
     );
@@ -68,7 +66,6 @@
     appStore.dispatch(identityLoaded(scenario.setting));
     appStore.dispatch(principalLoaded(scenario.current, scenario.login));
     return () => {
-      appStore.dispatch(setLabsGitLabEnabled(before.userPreferences.labsGitLabEnabled));
       appStore.dispatch(
         setGitHubAuthState({
           isAuthenticated: githubBefore.isAuthenticated,
@@ -111,18 +108,6 @@
     defaultState: 'both-connected-gitlab',
     states: {
       'both-connected-gitlab': {
-        props: {},
-        setup: () =>
-          setup({
-            github: true,
-            gitlab: true,
-            gitlabEnabled: true,
-            setting: 'gitlab',
-            current: gitlabIdentity,
-            login: 'mara.dev',
-          }),
-      },
-      'gitlab-lab-off': {
         props: {},
         setup: () =>
           setup({

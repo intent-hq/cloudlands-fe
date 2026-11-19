@@ -1,6 +1,49 @@
+import { getItems } from '@themislib/themis/utils/collections/collection-utils';
+import {
+  selectCanReadScriptDefinition,
+  selectUsesGuestScriptScope,
+} from '$store/renderer/slices/scripts/scripts-selectors';
+import { parseMachineOrder, parseRemoteMachine } from '$shared/types/remote-machines';
+import {
+  machineOrderLoaded,
+  remoteMachineChanged,
+  remoteMachineRemoved,
+} from '$features/remote-machines/remote-machines-slice';
+import { parseCloudMachineProvider } from '$shared/types/cloud-machines';
+import { parseWorkspaceHome } from '$shared/types/workspace-home';
+import {
+  cloudMachineChanged,
+  cloudMachineRemoved,
+  cloudProviderChanged,
+  cloudProviderRemoved,
+} from '$features/cloud-machines/cloud-machines-slice';
 import type { Note, WorkspaceTask, WorkspaceTaskStats } from '$shared/types';
 import { workspaceTasksPushed } from '$store/renderer/slices/workspace-tasks/workspace-tasks-slice';
 import { workspaceTaskStatsPushed } from '$store/renderer/slices/workspace/workspace-slice';
+import {
+  isDiscussionConversationEvent,
+  isDiscussionDeletedEvent,
+  isDiscussionMessageEvent,
+  isDiscussionAgentActivityEvent,
+  hasDiscussionAgentActivity,
+  hasDiscussionAgentMentions,
+  hasDiscussionPrincipalMentions,
+  isDiscussionReactionEvent,
+  hasDiscussionMessageActions,
+  DEFAULT_DISCUSSION_ID,
+} from '$shared/types/workspace-discussion';
+import {
+  discussionConversationDeleted,
+  discussionMessageReceived,
+  discussionAgentActivityReceived,
+  discussionReactionReceived,
+  discussionConversationReceived,
+  discussionMembershipInvalidated,
+} from '$store/renderer/slices/workspace-discussion/workspace-discussion-slice';
+import {
+  selectDiscussionTarget,
+  selectDiscussionContext,
+} from '$store/renderer/slices/workspace-discussion/workspace-discussion-selectors';
 import { applyAgentMetadataPatch } from '$store/renderer/slices/agent-session/agent-metadata-patch';
 import type {
   AgentSessionUpdate,
@@ -16,6 +59,8 @@ import {
   announceSubmissionDelivery,
 } from '$features/agent/submission-evidence';
 import { scriptChangeSnapshot, scriptRuntimeSnapshot } from '$features/scripts/utils/script-change';
+import { desktopEventReceived } from '$store/renderer/slices/desktop-control/desktop-control-slice';
+import { parseDesktopEvent } from '$features/desktop/renderer/desktop-client';
 import { captureDeletionExpiry } from '$store/renderer/slices/workspace/utils/workspace-deletion';
 import { hostExecutionAuthorizationMessage } from '$features/providers/host-execution-errors';
 import { hostExecutionInvalidated } from '$store/renderer/slices/host-execution/host-execution-slice';
@@ -169,6 +214,7 @@ import {
   principalIdentityChanged,
 } from '$store/renderer/slices/principal/principal-slice';
 import { m } from '$shared/paraglide/messages.js';
+import { AgentStatus } from '$shared/types/agent.types';
 import type {
   ContentBlock,
   MessageMetadata,
@@ -196,6 +242,7 @@ import {
   chatModelUnavailableCleared,
   chatQueueProcessingReceived,
   chatSendFailed,
+  chatTurnEnded,
   chatSendStarted,
   streamActivityReceived,
 } from '$store/renderer/slices/chat-state/chat-state-slice';
@@ -228,7 +275,12 @@ import {
   pruneRecentlyClosed,
 } from '$store/renderer/slices/panel-layout/panel-layout-slice';
 import { selectHiddenTabs } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
-import { selectWindowGuestSession } from '$store/renderer/slices/guest-sessions/guest-sessions-selectors';
+import { recentAgentsWorkspaceArchived } from '$store/renderer/slices/recent-agents/recent-agents-slice';
+import {
+  selectIsSelfLeftWorkspace,
+  selectWindowGuestSession,
+} from '$store/renderer/slices/guest-sessions/guest-sessions-selectors';
+import { guestWorkspaceLeaveAnnounced } from '$store/renderer/slices/guest-sessions/guest-sessions-slice';
 import { applyTaskStatusChanged } from '$store/renderer/slices/workspace-tasks/workspace-tasks-slice';
 import { applyTaskStatusChanged as applyNoteTaskStatusChanged } from '$store/renderer/slices/workspace-notes/workspace-notes-slice';
 import { changesEventReceived } from '$store/renderer/slices/changes/changes-slice';
@@ -301,6 +353,7 @@ import {
   workspaceCreateProgressDone,
   workspaceCreateProgressReceived,
 } from '$store/renderer/slices/workspace-create-progress/workspace-create-progress-slice';
+import { parseCreateProgressTransfer } from '$lib/components/workspace/initializer/create-progress-transfer';
 import { safeParseTokenUsage } from '$features/token-usage/token-usage-schema';
 import { hydrateContextItems } from '$store/renderer/slices/context/context-slice';
 import type { ContextItem } from '$features/context/types';
@@ -331,6 +384,7 @@ import { identityChanged } from '$store/renderer/slices/identity/identity-slice'
 import type { PrincipalIdentity } from '$features/workspace-sharing/types';
 import { shareMembershipChanged } from '$store/renderer/slices/workspace-share/workspace-share-slice';
 import {
+  browserRouteInputChanged,
   browserTabClosed,
   browserTabUpserted,
   workspaceBrowserClientPinReceived,
@@ -1095,10 +1149,16 @@ function handleStreamEndEvent(event: WorkspaceEvent, workspaceId: string): void 
   // terminal `agent:stream:end` with `stopReason: "interrupted"` (+ the turn's
   // `messageId`); absence means a normal turn end.
   const stopReason = typeof data?.stopReason === 'string' ? data.stopReason : undefined;
+  // Record the turn's interruption before any busy flag clears, and whether
+  // or not a row was persisted: the queue-drain prediction must not treat a
+  // stopped turn (which leaves the queue untouched) as a drain.
+  appStore.dispatch(chatTurnEnded(agentId, stopReason === 'interrupted'));
   // Optional abnormal finish reason (PROTOCOL §7.3): the turn-worker terminal
   // emit carries `finishReason` when the turn completed with a non-`end_turn`
-  // ACP stop reason (`refusal` | `max_tokens` | `max_turn_requests`); absent
-  // on normal completions. The same value is persisted on the assistant row
+  // ACP stop reason (`refusal` | `max_tokens` | `max_turn_requests`, or
+  // `cancelled` when the provider cancelled a turn the daemon never asked to
+  // cancel and its one silent redrive did not recover it); absent on normal
+  // completions. The same value is persisted on the assistant row
   // as `metadata.finishReason`, so stamping it here just makes the notice
   // render live without waiting for a reconcile.
   const finishReason = typeof data?.finishReason === 'string' ? data.finishReason : undefined;
@@ -1457,10 +1517,12 @@ function claimRetireTransition(agentId: string, transition: 'retired' | 'restore
 }
 
 /**
- * `agent:renamed` (§5.5 / §6.5) carries `{ agentId, name }` — the daemon's
- * `agent.rename` emits it after persisting the new name. Dispatching
- * `renameSession` mutates only the session's `name` field so the sidebar entry
- * updates without touching the transcript.
+ * `agent:renamed` (§5.5 / §6.5) carries `{ agentId, name, nameExplicitlySet }` —
+ * the daemon's `agent.rename` (and a name-only `agent.update`) emits it after
+ * persisting the new name. Dispatching `renameSession` updates the session's
+ * `name` and mirrors the daemon's flag (Assistant thread titles switch from the
+ * first-message preview only once it is explicit) without touching the
+ * transcript. Older daemons omit the flag; absent means `true`.
  */
 function handleAgentRenamedEvent(event: WorkspaceEvent): void {
   const data = (event as { data?: Record<string, unknown> }).data;
@@ -1469,7 +1531,10 @@ function handleAgentRenamedEvent(event: WorkspaceEvent): void {
   const name = data.name;
   if (typeof agentId !== 'string' || agentId.length === 0) return;
   if (typeof name !== 'string') return;
-  appStore.dispatch(renameSession(agentId, name));
+  // An absent flag defaults inside `renameSession` (older daemons).
+  const nameExplicitlySet =
+    typeof data.nameExplicitlySet === 'boolean' ? data.nameExplicitlySet : undefined;
+  appStore.dispatch(renameSession(agentId, name, nameExplicitlySet));
 }
 
 /** Apply self-sufficient metadata mutations; keep scoped reads for partial invalidations. */
@@ -1519,6 +1584,19 @@ function projectAgentMetadata(
       value: resolutions as Record<string, 'applied' | 'dismissed'>,
     };
     consumed.add('proposalResolutions');
+  }
+  const createdWorkspaces = data.proposalCreatedWorkspaces;
+  if (
+    createdWorkspaces &&
+    typeof createdWorkspaces === 'object' &&
+    !Array.isArray(createdWorkspaces) &&
+    Object.values(createdWorkspaces).every((value) => typeof value === 'string')
+  ) {
+    metadataPatch.proposalCreatedWorkspaces = {
+      op: 'set',
+      value: createdWorkspaces as Record<string, string>,
+    };
+    consumed.add('proposalCreatedWorkspaces');
   }
   if (data.completionReportCleared === true) {
     metadataPatch.completionReport = { op: 'clear' };
@@ -1731,6 +1809,21 @@ function handleQueueUpdatedEvent(event: WorkspaceEvent): void {
  * Queue snapshots and enqueue acknowledgements cannot override that authority.
  * Legacy events without the array retain turn-based best-effort promotion.
  */
+/**
+ * A processing/terminal edge can outlive a dropped queue snapshot. Re-read the
+ * daemon rather than inferring membership from persisted transcript IDs: a
+ * partially persisted batch may be restored under those same IDs. The shared
+ * reader coalesces bursts and fences late reads against newer snapshots/owners.
+ */
+function reconcileQueueAfterLifecycle(event: WorkspaceEvent, agentId: string): void {
+  const ownerWorkspace = appStore.state.agentSessions?.byAgentId[agentId]?.workspaceId;
+  if (event.workspaceId && ownerWorkspace && event.workspaceId !== ownerWorkspace) return;
+  if (!isAgentReadWorkspaceCurrent(agentId, event.workspaceId)) return;
+  const entry = appStore.state.agentQueue?.byAgentId[agentId];
+  if (!entry || getItems(entry.messages).length === 0) return;
+  void hydrateAgentQueue(agentId, event.workspaceId ?? ownerWorkspace);
+}
+
 function handleQueueProcessingEvent(event: WorkspaceEvent): void {
   const data = (event as { data?: Record<string, unknown> }).data;
   if (!data) return;
@@ -1761,6 +1854,45 @@ function handleQueueProcessingEvent(event: WorkspaceEvent): void {
     observeSubmissionEvidence(agentId, event.workspaceId, 'processing', rows as QueuedMessage[]);
     appStore.dispatch(chatQueueProcessingReceived(agentId, turnId, rows as QueuedMessage[]));
   } else appStore.dispatch(chatQueueProcessingReceived(agentId, turnId));
+  openDrainedTurn(event, agentId);
+  reconcileQueueAfterLifecycle(event, agentId);
+}
+
+/**
+ * Mark a queue-drained prompt turn live as soon as it starts. Such a turn emits
+ * no `agent:stream:start` (PROTOCOL §6.6), and an end-of-turn drain arrives
+ * right after the previous turn's `agent:stream:end` cleared the busy flags,
+ * with no `agent:status-changed` running edge in between. Without this the
+ * drained user row renders with no Thinking indicator until the turn's first
+ * `agent:stream:activity` ping opens liveness, which happens only on the model's
+ * first output.
+ *
+ * Open the same sticky `liveTurnOpen` bit that the running status fold and
+ * that first ping set, stamped with this frame's daemon timestamp. The
+ * chat-subscribe snapshot guard reads that timestamp: an old-turn terminal
+ * snapshot that lands after the drain predates it and cannot close the new
+ * turn. This is daemon-owned evidence, not a local send, so nothing here
+ * touches the send-path bookkeeping (`chatSendStarted`, the Thinking timer).
+ * `agent:idle`, `agent:failed` and the turn's own terminal close it as usual.
+ * Idempotent, so replayed or re-admitted frames are harmless.
+ */
+function openDrainedTurn(event: WorkspaceEvent, agentId: string): void {
+  const eventTimestamp = (event as { timestamp?: unknown }).timestamp;
+  withHydratedSession(agentId, event.workspaceId, () => {
+    // The previous turn's completion may already have settled the session to
+    // idle. The daemon reports the drained turn as active but emits no running
+    // status edge, so promote it here; otherwise any later re-store of this
+    // session reads the stale idle status and closes the live turn again.
+    const status = appStore.state.agentSessions?.byAgentId[agentId]?.status;
+    const settledIdle = status === AgentStatus.RuntimeIdle || status === 'Idle';
+    appStore.dispatch(
+      updateSession(agentId, {
+        liveTurnOpen: true,
+        ...(typeof eventTimestamp === 'string' ? { liveTurnOpenedAt: eventTimestamp } : {}),
+        ...(settledIdle ? { status: AgentStatus.Active, isActive: true } : {}),
+      }),
+    );
+  });
 }
 
 /**
@@ -1837,12 +1969,14 @@ function handleTokenUsageChangedEvent(event: WorkspaceEvent): void {
 /**
  * `presence:changed` (§5.46) carries the workspace's whole online roster —
  * a full replacement, never a diff — so it is mirrored straight into the
- * presence slice; a payload off the documented shape is dropped.
+ * presence slice; a payload off the documented shape is dropped. A focus
+ * change can also move the workspace's unpinned browser route.
  */
 function handlePresenceChangedEvent(event: WorkspaceEvent): void {
   const data = (event as { data?: unknown }).data;
   if (!isPresenceRoster(data)) return;
   appStore.dispatch(presenceRosterReceived(data));
+  appStore.dispatch(browserRouteInputChanged(data.workspaceId, { kind: 'presence' }));
 }
 
 /**
@@ -1900,6 +2034,7 @@ function handleCloneProgressEvent(event: WorkspaceEvent, type: string): boolean 
         phase,
         percent,
         message: typeof data?.message === 'string' ? data.message : undefined,
+        transfer: phase === 'receiving' ? parseCreateProgressTransfer(data?.transfer) : undefined,
       }),
     );
     return true;
@@ -1981,6 +2116,19 @@ function handleTaskAgentUnlinkedEvent(event: WorkspaceEvent, workspaceId: string
  * prompt renders. The BE is the source of truth for `requestId` (used by
  * `agent.respondPermission` to route the answer back).
  */
+const PERMISSION_OPTION_KINDS = ['allow_once', 'allow_always', 'reject_once', 'reject_always'];
+const PERMISSION_OPTION_SCOPES = ['chat', 'workspace', 'allWorkspaces'];
+function isPermissionOptionKind(
+  value: unknown,
+): value is NonNullable<PermissionRequest['options'][number]['kind']> {
+  return typeof value === 'string' && PERMISSION_OPTION_KINDS.includes(value);
+}
+function isPermissionOptionScope(
+  value: unknown,
+): value is NonNullable<PermissionRequest['options'][number]['scope']> {
+  return typeof value === 'string' && PERMISSION_OPTION_SCOPES.includes(value);
+}
+
 function handlePermissionRequestEvent(event: WorkspaceEvent): void {
   const data = (event as { data?: Record<string, unknown> }).data;
   if (!data) return;
@@ -2005,11 +2153,15 @@ function handlePermissionRequestEvent(event: WorkspaceEvent): void {
     if (typeof id !== 'string' || typeof label !== 'string') continue;
     const description = (raw as { description?: unknown }).description;
     const destructive = (raw as { destructive?: unknown }).destructive;
+    const kind = (raw as { kind?: unknown }).kind;
+    const scope = (raw as { scope?: unknown }).scope;
     options.push({
       id,
       label,
       ...(typeof description === 'string' ? { description } : {}),
       ...(typeof destructive === 'boolean' ? { destructive } : {}),
+      ...(isPermissionOptionKind(kind) ? { kind } : {}),
+      ...(isPermissionOptionScope(scope) ? { scope } : {}),
     });
   }
   const description = data.description;
@@ -2154,9 +2306,9 @@ function handleTaskStatusChangedEvent(event: WorkspaceEvent, workspaceId: string
 /**
  * `comment:added` (§6.5, `{ noteId, commentId }`) and `comment:resolved`
  * (`{ noteId, threadId, resolved }`) are wire pings — the payload only carries
- * identifiers, so the actual comment/thread is refetched via
- * `applyCommentFromEvent`. That helper diffs the affected note's fresh comment
- * list against the global slice and dispatches per-comment
+ * identifiers, so the actual comment/thread is refetched by the
+ * workspace-notes saga on `commentEventReceived`. It diffs the affected note's
+ * fresh comment list against the global slice and dispatches per-comment
  * add/update/remove actions so other notes' comments stay untouched.
  */
 function handleCommentEvent(
@@ -2427,6 +2579,43 @@ function handleWaitingChangedEvent(
 }
 
 /**
+ * `workspace:scriptsRunning-changed` and
+ * `workspace:backgroundTasksRunning-changed` (PROTOCOL §5.1 / §6.5) carry the
+ * self-sufficient `{ workspaceId, <flag> }` payload for an orthogonal running
+ * flag (command scripts / agent background tasks); merge it like
+ * `workspace:waiting-changed`.
+ */
+const RUNNING_FLAG_EVENTS = {
+  'workspace:scriptsRunning-changed': 'scriptsRunning',
+  'workspace:backgroundTasksRunning-changed': 'backgroundTasksRunning',
+} as const satisfies Record<string, keyof Workspace>;
+
+function isRunningFlagEventType(type: string): type is keyof typeof RUNNING_FLAG_EVENTS {
+  return Object.hasOwn(RUNNING_FLAG_EVENTS, type);
+}
+
+function handleRunningFlagChangedEvent(
+  type: keyof typeof RUNNING_FLAG_EVENTS,
+  event: WorkspaceEvent,
+  envelopeWorkspaceId: string | null,
+): void {
+  const data = (event as { data?: Record<string, unknown> }).data;
+  if (!data) return;
+  const dataWorkspaceId = data.workspaceId;
+  const workspaceId =
+    typeof dataWorkspaceId === 'string' && dataWorkspaceId.length > 0
+      ? dataWorkspaceId
+      : envelopeWorkspaceId;
+  const flag = RUNNING_FLAG_EVENTS[type];
+  const value = data[flag];
+  if (!workspaceId || typeof value !== 'boolean') return;
+  appStore.dispatch(
+    bulkUpdateWorkspaceEntities([updateWorkspaceEntity(workspaceId, { [flag]: value })]),
+  );
+  void hydrateWorkspaceEntityIfMissing(workspaceId);
+}
+
+/**
  * Recover a dropped partial merge when the target workspace entity is not in
  * this window's store. The `bulkUpdateWorkspaceEntities` reducer is a no-op
  * for unknown ids, so a self-sufficient transition payload
@@ -2455,7 +2644,11 @@ async function runHydrateMissingWorkspaceEntityFetch(workspaceId: string): Promi
     if (workspace) {
       const { setWorkspaceEntity } =
         await import('$store/renderer/slices/workspace/workspace-slice');
-      appStore.dispatch(setWorkspaceEntity(workspace));
+      // `workspace.get` is authoritative: apply it as a detail read so a
+      // presence-detected flag it omits (`scriptsRunning`, `waiting` — false
+      // on the wire, PROTOCOL §5.1) clears a value an earlier read stored
+      // instead of surviving a shallow upsert.
+      appStore.dispatch(setWorkspaceEntity(workspace, { detailRead: true }));
     }
   } catch (_error) {
     // Workspace might have been deleted or transport error; no-op is safe.
@@ -2693,6 +2886,26 @@ function handleWorkspaceUpdatedEvent(event: WorkspaceEvent, workspaceId: string)
   } else if (raw.statusImageAssetId === null) {
     changes.statusImageAssetId = undefined;
   }
+  // `label` is clearable the same way (PROTOCOL §5.1 "Workspace labels"):
+  // a string sets it, an explicit JSON null clears it, missing is untouched.
+  if (typeof raw.label === 'string') {
+    changes.label = raw.label;
+  } else if (raw.label === null) {
+    changes.label = undefined;
+  }
+  // Auto-archive opt-out (PROTOCOL §5.1): a boolean sets it; the entity keeps
+  // the wire shape, so `false` is stored as absent.
+  if (typeof raw.autoArchiveDisabled === 'boolean') {
+    changes.autoArchiveDisabled = raw.autoArchiveDisabled || undefined;
+  }
+  // Workspace homes (PROTOCOL nodes.md): `home` arrives whole on every
+  // change. A value outside the contract is not applied (the stored home
+  // stays) and is logged as a wire mismatch, never patched.
+  if ('home' in raw) {
+    const home = parseWorkspaceHome(raw.home);
+    if (home) changes.home = home;
+    else logger.warn('workspace:updated carried a home outside the contract', { workspaceId });
+  }
   if (typeof raw.branch === 'string') changes.branch = raw.branch;
   if (typeof raw.baseRef === 'string') changes.baseRef = raw.baseRef;
   if (typeof raw.baseCommitSha === 'string') changes.baseCommitSha = raw.baseCommitSha;
@@ -2729,7 +2942,10 @@ function handleWorkspaceUpdatedEvent(event: WorkspaceEvent, workspaceId: string)
   // Membership-changing deltas (invite redeem, member remove/leave — PROTOCOL
   // §5.1, multiplayer w4) carry the post-change `memberCount` so the roster
   // summary on the entity stays current without a refetch.
-  if (raw.members === true) appStore.dispatch(presenceMembershipChanged(workspaceId));
+  if (raw.members === true) {
+    appStore.dispatch(presenceMembershipChanged(workspaceId));
+    appStore.dispatch(discussionMembershipInvalidated(workspaceId));
+  }
   if (typeof raw.memberCount === 'number' && Number.isFinite(raw.memberCount)) {
     changes.memberCount = raw.memberCount;
   }
@@ -2755,6 +2971,13 @@ function handleWorkspaceUpdatedEvent(event: WorkspaceEvent, workspaceId: string)
     changes.archivedAt = raw.archivedAt;
   } else if (raw.archivedAt === null) {
     changes.archivedAt = undefined;
+  }
+  // `retiredAt` (PROTOCOL §5.1 Retired workspaces) uses the same nullable
+  // merge: retire sends the timestamp, revive an explicit JSON null.
+  if (typeof raw.retiredAt === 'string') {
+    changes.retiredAt = raw.retiredAt;
+  } else if (raw.retiredAt === null) {
+    changes.retiredAt = undefined;
   }
   // `browserClientId` (REV-2 pin, §5.17) is nullable on the wire the same way:
   // `workspace.setBrowserClient { clientId }` sends the pinned id, clearing
@@ -2782,6 +3005,7 @@ function handleWorkspaceUpdatedEvent(event: WorkspaceEvent, workspaceId: string)
     closeWorkspaceTabAndNavigateAway(workspaceId).catch((error) => {
       logger.warn('closeWorkspaceTabAndNavigateAway failed after workspace:updated archive', error);
     });
+    appStore.dispatch(recentAgentsWorkspaceArchived(workspaceId));
     // Workspace archive discards all tabs (protocol §5.9, monorepo#2857):
     // destroy the agent-owned browser tabs — visible and hidden — whose
     // pinned webviews would otherwise stay mounted offscreen indefinitely,
@@ -2849,6 +3073,10 @@ function handleWorkspaceMembershipRemoved(
   };
   // Resolved BEFORE the purge drops the entity.
   const title = state.workspace?.workspaces.map[workspaceId]?.title;
+  // A leave started in this window reads as "you left", not a removal. A leave
+  // started from another window (e.g. Settings in the main window) is not tracked here.
+  const selfInitiated = selectIsSelfLeftWorkspace.select(appStore.state, workspaceId);
+  if (selfInitiated) appStore.dispatch(guestWorkspaceLeaveAnnounced(session.id, workspaceId));
   const agentIds = state.agentSessions?.agentIdsByWorkspace[workspaceId] ?? [];
   const ownerAgentIds = collectOwnedTabAgentIds(workspaceId);
   appStore.dispatch(destroyOwnedTabsForWorkspace(workspaceId));
@@ -2869,6 +3097,7 @@ function handleWorkspaceMembershipRemoved(
     workspaceId,
     title,
     hostLabel: formatGuestSessionLabel(session),
+    selfInitiated,
   });
   return true;
 }
@@ -3219,6 +3448,28 @@ function handleSettingsChangedEvent(
   const revision = typeof data.revision === 'number' ? data.revision : undefined;
   if (onSettingsChanges) onSettingsChanges(changes, revision);
   else applySettingsChanges(changes);
+  if (changes.some((change) => change.path === PERMISSION_POLICY_SETTING_PATH)) {
+    refreshSessionsFollowingPermissionPolicyDefault();
+  }
+}
+
+const PERMISSION_POLICY_SETTING_PATH = 'agents.permissionPolicy';
+
+/**
+ * A daemon-wide `agents.permissionPolicy` change emits only `settings:changed`
+ * (no `agent:updated`), yet it moves `effectivePermissionPolicy` for every chat
+ * without a per-chat override (`permissionPolicy === null`). Refetch those
+ * loaded sessions so the chat menu's "Ask before using tools" switch matches
+ * the policy the next turn runs under. The value is never derived client-side:
+ * `INTENTD_PERMISSION_POLICY` on the daemon can override the setting.
+ */
+function refreshSessionsFollowingPermissionPolicyDefault(): void {
+  const byAgentId = appStore.state.agentSessions?.byAgentId;
+  if (!byAgentId) return;
+  for (const [agentId, session] of Object.entries(byAgentId)) {
+    if (session?.permissionPolicy !== null) continue;
+    void refreshAgentSessionAfterEvent(agentId, session.workspaceId);
+  }
 }
 
 /**
@@ -3230,6 +3481,7 @@ function handleSettingsChangedEvent(
  * most 3 buffered bytes, so the map stays negligible either way.
  */
 const scriptOutputDecoders = new Map<string, TextDecoder>();
+const savedScriptPurpose = { purpose: 'saved' } as const;
 
 /**
  * Decode a base64 `chunk` (PROTOCOL §6.5 `script:output` payload) into a
@@ -3320,10 +3572,6 @@ function handleTerminalExitEvent(event: WorkspaceEvent, workspaceId: string): vo
  * - `task:ready-tasks-changed` → WorkspaceProgressCard reads
  *   `payload.workspaceId` + `payload.data.readyTaskIds`; the daemon event
  *   envelope (§5.4 TS-parity payload) already has exactly that shape.
- * - `line-attribution:updated` (§5.2.1 / §6.5) → forwarded as
- *   `{ workspaceId, noteId, attributions }` so the tiptap
- *   the workspace-notes read saga's `takeEveryFromListenSync` listener
- *   reload path fires without touching the daemon transport directly.
  * - `workspace:updated` → forwarded as `{ workspaceId, changes: data }`.
  *
  * `pr:linked`/`pr:updated`/`pr:unlinked` (§7.6) are no longer relayed here —
@@ -3338,13 +3586,6 @@ function relayLegacyIpcEvent(type: string, event: WorkspaceEvent, workspaceId: s
   switch (type) {
     case 'task:ready-tasks-changed':
       emitMockIpcEvent('task:ready-tasks-changed', event);
-      return;
-    case 'line-attribution:updated':
-      emitMockIpcEvent('line-attribution:updated', {
-        workspaceId,
-        noteId: data.noteId,
-        attributions: data.attributions,
-      });
       return;
     case 'workspace:updated':
       emitMockIpcEvent('workspace:updated', { workspaceId, changes: data });
@@ -3416,6 +3657,43 @@ function handleSourceControlAuthChangedEvent(event: WorkspaceEvent): void {
  * explicit `identity.provider` change) or unlinked. Global; the identity slice
  * follows the new triple's provider.
  */
+function handleRemoteMachineChangedEvent(event: WorkspaceEvent): void {
+  const data = (event as { data?: Record<string, unknown> }).data;
+  // `machineOrder: 1`: `{ order }` after each change of the ordered machine list.
+  const order = parseMachineOrder(data?.order);
+  if (order) appStore.dispatch(machineOrderLoaded(order));
+  if (data?.removed === true && typeof data.machineId === 'string' && data.machineId) {
+    appStore.dispatch(remoteMachineRemoved(data.machineId));
+    return;
+  }
+  const machine = parseRemoteMachine(data?.machine);
+  if (machine) appStore.dispatch(remoteMachineChanged(machine));
+}
+
+/**
+ * `cloudMachine:changed` carries one of `{ provider }`, `{ providerId, removed }`,
+ * `{ machine }` or `{ machineId, removed }` (PROTOCOL `methods/nodes.md` →
+ * "Cloud machine rows"). Global; owner and member connections only.
+ */
+function handleCloudMachineChangedEvent(event: WorkspaceEvent): void {
+  const data = (event as { data?: Record<string, unknown> }).data;
+  if (!data) return;
+  if (data.removed === true) {
+    if (typeof data.machineId === 'string' && data.machineId)
+      appStore.dispatch(cloudMachineRemoved(data.machineId));
+    else if (typeof data.providerId === 'string' && data.providerId)
+      appStore.dispatch(cloudProviderRemoved(data.providerId));
+    return;
+  }
+  const provider = parseCloudMachineProvider(data.provider);
+  if (provider) {
+    appStore.dispatch(cloudProviderChanged(provider));
+    return;
+  }
+  const machine = parseRemoteMachine(data.machine);
+  if (machine?.cloud) appStore.dispatch(cloudMachineChanged(machine, Date.now()));
+}
+
 function handlePrincipalIdentityChangedEvent(event: WorkspaceEvent): void {
   const data = (event as { data?: Record<string, unknown> }).data;
   if (typeof data?.principalId !== 'string' || !data.principalId.trim()) return;
@@ -3482,11 +3760,24 @@ function handleBrowserTabEvent(
     logger.warn(`${type} with malformed payload`, { workspaceId, data });
     return;
   }
-  if (type === 'browser:tab-closed') {
-    appStore.dispatch(browserTabClosed(workspaceId, tab.tabId));
-    return;
-  }
-  appStore.dispatch(browserTabUpserted(workspaceId, tab));
+  if (type === 'browser:tab-closed') appStore.dispatch(browserTabClosed(workspaceId, tab.tabId));
+  else appStore.dispatch(browserTabUpserted(workspaceId, tab));
+  // Only claim, release, re-home, and claimed-tab open/close can move the routed client.
+  const changes = (data as { changes?: unknown }).changes;
+  const rehomed =
+    type === 'browser:tab-updated' &&
+    typeof changes === 'object' &&
+    changes !== null &&
+    ('hostClientId' in changes || 'ownerAgentId' in changes);
+  const change = rehomed
+    ? 'rehomed'
+    : type !== 'browser:tab-updated' && tab.ownerAgentId
+      ? type === 'browser:tab-opened'
+        ? 'opened'
+        : 'closed'
+      : null;
+  if (change)
+    appStore.dispatch(browserRouteInputChanged(workspaceId, { kind: 'tab', tab, change }));
 }
 
 function handleMcpServerStatusChangedEvent(event: WorkspaceEvent): void {
@@ -3691,6 +3982,15 @@ export function routeDaemonEventsNotification(
   if (!event || typeof event !== 'object') return;
   const type = (event as { type?: unknown }).type;
   if (typeof type !== 'string') return;
+  if (type.startsWith('desktop:')) {
+    const desktop = parseDesktopEvent(event);
+    if (desktop) appStore.dispatch(desktopEventReceived(desktop));
+    if (desktop?.type === 'desktop:session-changed')
+      appStore.dispatch(
+        browserRouteInputChanged(desktop.data.workspaceId, { kind: 'desktop-session' }),
+      );
+    return;
+  }
 
   if (
     [
@@ -3760,6 +4060,10 @@ export function routeDaemonEventsNotification(
     handleWaitingChangedEvent(event, null);
     return;
   }
+  if (isRunningFlagEventType(type) && !workspaceIdOf(event)) {
+    handleRunningFlagChangedEvent(type, event, null);
+    return;
+  }
 
   // `mcp.servers:status-changed` (§6.5) is global — no `workspaceId` envelope
   // — so it must also run before the workspace-id gate below.
@@ -3780,6 +4084,16 @@ export function routeDaemonEventsNotification(
   }
   if (type === 'principal:identity-changed') {
     handlePrincipalIdentityChangedEvent(event);
+    return;
+  }
+  // `remoteMachine:changed` is global and owner-only: an exposed machine was
+  // added, removed, changed state or reported new capabilities.
+  if (type === 'remoteMachine:changed') {
+    handleRemoteMachineChangedEvent(event);
+    return;
+  }
+  if (type === 'cloudMachine:changed') {
+    handleCloudMachineChangedEvent(event);
     return;
   }
 
@@ -3812,6 +4126,105 @@ export function routeDaemonEventsNotification(
     if (isHostMembershipChange(data)) {
       appStore.dispatch(hostMembershipChanged(data));
       appStore.dispatch(hostMembershipListsChanged());
+    }
+    return;
+  }
+
+  if (
+    type === 'discussion:created' ||
+    type === 'discussion:updated' ||
+    type === 'discussion:deleted'
+  ) {
+    const data = (event as { data?: unknown }).data;
+    const context = selectDiscussionContext.select(appStore.state);
+    if (
+      !context ||
+      appStore.state.workspaceDiscussion.managementSupported !== true ||
+      !isDiscussionDeletedEvent(data)
+    )
+      return;
+    const envelopeWorkspaceId = workspaceIdOf(event);
+    if (envelopeWorkspaceId && envelopeWorkspaceId !== data.workspaceId) return;
+    if (type === 'discussion:deleted') {
+      appStore.dispatch(
+        discussionConversationDeleted(context, data.workspaceId, data.conversationId),
+      );
+    } else if (isDiscussionConversationEvent(data) && data.conversation.kind === 'workspace') {
+      appStore.dispatch(discussionConversationReceived(context, data.conversation));
+    }
+    return;
+  }
+
+  if (type === 'discussion:activity') {
+    const data = (event as { data?: unknown }).data;
+    if (
+      !isDiscussionAgentActivityEvent(data) ||
+      appStore.state.workspaceDiscussion.agentActivitySupported !== true
+    )
+      return;
+    const envelopeWorkspaceId = workspaceIdOf(event);
+    if (envelopeWorkspaceId && envelopeWorkspaceId !== data.workspaceId) return;
+    const target = selectDiscussionTarget.select(
+      appStore.state,
+      data.workspaceId,
+      data.conversationId,
+    );
+    if (target)
+      appStore.dispatch(discussionAgentActivityReceived(target, data.messageId, data.activity));
+    return;
+  }
+  if (type === 'discussion:reaction') {
+    const data = (event as { data?: unknown }).data;
+    if (
+      !isDiscussionReactionEvent(data) ||
+      appStore.state.workspaceDiscussion.messageActionsSupported !== true
+    )
+      return;
+    const envelopeWorkspaceId = workspaceIdOf(event);
+    if (envelopeWorkspaceId && envelopeWorkspaceId !== data.workspaceId) return;
+    const target = selectDiscussionTarget.select(
+      appStore.state,
+      data.workspaceId,
+      data.conversationId,
+    );
+    if (target) appStore.dispatch(discussionReactionReceived(target, data));
+    return;
+  }
+
+  // Discussion history belongs to its own slice, never the activity timeline.
+  if (type === 'discussion:message') {
+    const data = (event as { data?: unknown }).data;
+    if (
+      isDiscussionMessageEvent(data) &&
+      (appStore.state.workspaceDiscussion.principalMentionsSupported !== true ||
+        hasDiscussionPrincipalMentions(data.message)) &&
+      (appStore.state.workspaceDiscussion.agentActivitySupported !== true ||
+        (hasDiscussionAgentActivity(data.message) && hasDiscussionAgentMentions(data.message))) &&
+      (appStore.state.workspaceDiscussion.messageActionsSupported !== true ||
+        hasDiscussionMessageActions(data.message))
+    ) {
+      const envelopeWorkspaceId = workspaceIdOf(event);
+      if (envelopeWorkspaceId && envelopeWorkspaceId !== data.workspaceId) return;
+      const conversationId = data.conversationId ?? DEFAULT_DISCUSSION_ID;
+      const context = selectDiscussionContext.select(appStore.state);
+      if (!context) return;
+      if (
+        conversationId !== DEFAULT_DISCUSSION_ID &&
+        (appStore.state.workspaceDiscussion.conversationsSupported === false ||
+          (data.conversation?.kind !== 'workspace' &&
+            !data.conversation?.participants.some(
+              (p) => p.principalId === appStore.state.principal.snapshot?.principal.id,
+            )))
+      )
+        return;
+      if (data.conversation)
+        appStore.dispatch(discussionConversationReceived(context, data.conversation));
+      const target = selectDiscussionTarget.select(
+        appStore.state,
+        data.workspaceId,
+        conversationId,
+      );
+      if (target) appStore.dispatch(discussionMessageReceived(target, data.message));
     }
     return;
   }
@@ -3953,6 +4366,12 @@ export function routeDaemonEventsNotification(
   // without a refetch. Side effect, never an early return.
   if (type === 'workspace:waiting-changed') {
     handleWaitingChangedEvent(event, workspaceId);
+  }
+  // `workspace:scriptsRunning-changed` / `workspace:backgroundTasksRunning-changed`
+  // (§5.1 / §6.5) — same merge for the orthogonal running flags. Side effect,
+  // never an early return.
+  if (isRunningFlagEventType(type)) {
+    handleRunningFlagChangedEvent(type, event, workspaceId);
   }
   // `browser:tab-*` (REV-2) — patch the daemon tab-registry mirror for this
   // workspace from the self-sufficient `{ tab, changes? }` payload. Side
@@ -4280,6 +4699,8 @@ export function routeDaemonEventsNotification(
       observeSubmissionLifecycle(submissionAgentId, workspaceId, false);
     if (type === 'agent:stream:start')
       observeSubmissionLifecycle(submissionAgentId, workspaceId, true);
+    if (type === 'agent:idle' || type === 'agent:failed' || type === 'agent:stream:end')
+      reconcileQueueAfterLifecycle(event, submissionAgentId);
   }
   if (type === 'agent:stream:start') {
     handleStreamStartEvent(event, workspaceId);
@@ -4327,6 +4748,45 @@ export function routeDaemonEventsNotification(
     handleAttentionRequestedEvent(event, workspaceId);
     // fall through to the storage dispatch below so the activity timeline
     // records the attention request alongside the sticky toast.
+  }
+  if (type === 'script:changed' || type === 'script:state' || type === 'script:output') {
+    const data = (event as { data?: Record<string, unknown> }).data;
+    const scriptId = typeof data?.scriptId === 'string' ? data.scriptId : '';
+    if (type === 'script:changed' && data?.action === 'guest-access-revoked') {
+      // This event withdraws only guest access; host readers keep their output
+      // and in-flight hydration across the definition's purpose change.
+      if (
+        scriptId &&
+        selectUsesGuestScriptScope.select(appStore.state, workspaceId) &&
+        selectCanReadScriptDefinition.select(appStore.state, workspaceId, savedScriptPurpose)
+      ) {
+        if (typeof event.id === 'string') {
+          if (seenScriptEventIds.has(event.id)) return;
+          seenScriptEventIds.add(event.id);
+        }
+        appStore.dispatch(removeScript(workspaceId, scriptId));
+      }
+      return;
+    }
+    const definition =
+      type === 'script:changed'
+        ? scriptChangeSnapshot(data?.script, workspaceId, scriptId)
+        : undefined;
+    const cached = appStore.state.scripts?.byWorkspaceId[workspaceId]?.scripts[scriptId];
+    // A removal may precede the initial list response; keep it in the read
+    // journal even when the retired definition is not cached yet.
+    const removedSaved =
+      type === 'script:changed' && data?.action === 'removed' && data.purpose === 'saved'
+        ? savedScriptPurpose
+        : undefined;
+    if (
+      !selectCanReadScriptDefinition.select(
+        appStore.state,
+        workspaceId,
+        removedSaved ?? definition ?? cached,
+      )
+    )
+      return;
   }
   if ((type === 'script:changed' || type === 'script:state') && typeof event.id === 'string') {
     if (seenScriptEventIds.has(event.id)) return;
@@ -4469,6 +4929,7 @@ export function routeDaemonEventsNotification(
  * daemon restart.
  */
 export const DAEMON_EVENTS_SUBSCRIBE_TYPES = [
+  'desktop:*',
   'agent:*',
   'hub:checkpoint',
   // `file:*` is deliberately ABSENT: system-actor watcher bursts from every
@@ -4477,7 +4938,11 @@ export const DAEMON_EVENTS_SUBSCRIBE_TYPES = [
   // workspace (`workspaceId` + `replaceGroup`, §6.1 — monorepo#1853).
   'note:*',
   'comment:*',
-  'script:*',
+  // `script:output` is deliberately ABSENT: one event per PTY read from every
+  // running script would reach every window. The daemon-events-saga carries it
+  // on per-workspace leases opened only while an output viewer is mounted.
+  'script:changed',
+  'script:state',
   // Narrowed to `terminal:exit` only (not the full `terminal:*` firehose):
   // `terminal:data` fires on every byte of terminal output and would flood
   // the 100-entry activity-timeline buffer (workspace-events-slice.ts),
@@ -4506,6 +4971,12 @@ export const DAEMON_EVENTS_SUBSCRIBE_TYPES = [
   // `workspace:waiting-changed` (§5.1 / §6.5) — self-sufficient orthogonal
   // waiting flag transitions so waiting indicators update without a refetch.
   'workspace:waiting-changed',
+  // `workspace:scriptsRunning-changed` (§5.1 / §6.5) — self-sufficient
+  // command-script flag transitions so Home's Running group updates live.
+  'workspace:scriptsRunning-changed',
+  // `workspace:backgroundTasksRunning-changed` (§5.1 / §6.5) — self-sufficient
+  // agent background-task flag transitions, same Home Running group.
+  'workspace:backgroundTasksRunning-changed',
   'workspace:updated',
   'workspace:task-stats-changed',
   'workspace:created',
@@ -4532,7 +5003,6 @@ export const DAEMON_EVENTS_SUBSCRIBE_TYPES = [
   // agent-lock snapshot folded into the agent-lock slice; without the
   // subscribe filter the gating in FileChangesSection never engages live.
   'changes:agent-locks',
-  'line-attribution:updated',
   'pr:*',
   // `gitRoot:*` (§6.5) — a submodule PR's status / merge-queue change only
   // arrives as `gitRoot:updated`; without it Home badges for root-tracked PRs
@@ -4548,6 +5018,11 @@ export const DAEMON_EVENTS_SUBSCRIBE_TYPES = [
   // `principal:identity-changed` — the host's identity forge was re-keyed
   // (`{ principalId, identity | null }`); global, folded into the identity slice.
   'principal:identity-changed',
+  // `remoteMachine:changed` — the current backend's exposed machines
+  // (`{ machine }` or `{ machineId, removed: true }`); owner connections only.
+  'remoteMachine:changed',
+  // `cloudMachine:changed` — the E2B provider and live sandboxes; owner and members.
+  'cloudMachine:changed',
   // REV-2 browser-client routing (§5.17): global logical-client transitions
   // (re-read `client.list`) and the workspace-scoped daemon tab-registry
   // change events (`{ tab, changes? }`, patched into the browser-clients
@@ -4571,6 +5046,12 @@ export const DAEMON_EVENTS_SUBSCRIBE_TYPES = [
   // presence slice. Workspace-scoped on the daemon side, so the membership
   // gate narrows it like any other row.
   'presence:changed',
+  'discussion:message',
+  'discussion:reaction',
+  'discussion:activity',
+  'discussion:created',
+  'discussion:updated',
+  'discussion:deleted',
   'host:members-changed',
   'host:invites-changed',
   'host:execution-context-changed',
@@ -4694,6 +5175,18 @@ async function reconcileAgentFailureRegistry(): Promise<void> {
 const seenNoteTaskEventIds = new Set<string>();
 const seenScriptEventIds = new Set<string>();
 const seenChangesEventIds = new Set<string>();
+
+/**
+ * Forget the streaming UTF-8 decoders of one workspace's scripts after its
+ * live `script:output` stream stopped, so a later chunk never joins a
+ * partial character from before the gap.
+ */
+export function resetScriptOutputDecoders(workspaceId: string): void {
+  const prefix = `${workspaceId}:`;
+  for (const key of [...scriptOutputDecoders.keys()]) {
+    if (key.startsWith(prefix)) scriptOutputDecoders.delete(key);
+  }
+}
 
 export function disposeDaemonEventsRoutingState(): void {
   seenNoteTaskEventIds.clear();

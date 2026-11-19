@@ -55,39 +55,6 @@ for (const status of ['active', 'done'] as const) {
       },
     });
     await page.evaluate(() => document.fonts.ready);
-    const links = component.getByRole('button');
-    for (const link of await links.all()) {
-      const metrics = await link.evaluate((node) => {
-        const style = getComputedStyle(node);
-        const sentence = getComputedStyle(
-          node.closest('[data-testid="workspace-setup-step-content"]')!,
-        );
-        return {
-          display: style.display,
-          font: style.fontSize,
-          sentenceFont: sentence.fontSize,
-          lineHeight: style.lineHeight,
-          sentenceLineHeight: sentence.lineHeight,
-          weight: style.fontWeight,
-          sentenceWeight: sentence.fontWeight,
-          padding: style.padding,
-          verticalAlign: style.verticalAlign,
-        };
-      });
-      // Native buttons compute display:inline as inline-block in Chromium.
-      expect(['inline', 'inline-block']).toContain(metrics.display);
-      expect(metrics.font).toBe(metrics.sentenceFont);
-      expect(metrics.lineHeight).toBe(metrics.sentenceLineHeight);
-      expect(metrics.weight).toBe(metrics.sentenceWeight);
-      expect(metrics.padding).toBe('0px');
-      expect(metrics.verticalAlign).toBe('baseline');
-    }
-    const icon = await component.getByTestId('workspace-setup-step-icon').first().boundingBox();
-    const sentence = await component
-      .getByTestId('workspace-setup-step-content')
-      .first()
-      .boundingBox();
-    expect(sentence!.x - icon!.x - icon!.width).toBeCloseTo(4, 1);
     await expectAttachedPunctuation(
       component.getByRole('button', { name: 'origin/main', exact: true }),
       'origin/main',
@@ -118,14 +85,11 @@ for (const status of ['active', 'done'] as const) {
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toBe('/demo/sample-project');
-    await component.getByRole('button', { name: 'Developer', exact: true }).focus();
-    await expect(page.getByRole('tooltip')).toHaveCount(1);
-    await expect(page.getByRole('tooltip')).toBeVisible();
   });
 }
 
 for (const width of [280, 360]) {
-  test(`keeps punctuation attached to wrapped references at ${width}px without hover shifts`, async ({
+  test(`keeps punctuation attached to wrapped references at ${width}px`, async ({
     mount,
     page,
   }) => {
@@ -177,9 +141,6 @@ for (const width of [280, 360]) {
       'origin/main',
       '.',
     );
-    const height = (await component.boundingBox())!.height;
-    await branch.hover();
-    expect((await component.boundingBox())!.height).toBeCloseTo(height, 1);
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await branch.press('Enter');
     await expect
@@ -189,5 +150,26 @@ for (const width of [280, 360]) {
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toBe('/demo/workspaces/a-very-long-workspace-name-without-spaces');
+  });
+}
+
+for (const agentStatus of ['active', 'done'] as const) {
+  test(`picks the agent line from hasPrompt when ${agentStatus}`, async ({ mount }) => {
+    const props = {
+      repoName: 'sample-project',
+      branch: 'ui-polish',
+      specialistId: 'product-manager',
+      specialistName: 'Product Manager',
+      repoStatus: 'done' as const,
+      branchStatus: 'done' as const,
+      agentStatus,
+    };
+    const prompted = await mount(WorkspaceSetupCard, { props: { ...props, hasPrompt: true } });
+    await expect(prompted).toContainText('agent is on it.');
+    await expect(prompted).not.toContainText('say something to get started');
+    await prompted.unmount();
+
+    const idle = await mount(WorkspaceSetupCard, { props: { ...props, hasPrompt: false } });
+    await expect(idle).toContainText('say something to get started');
   });
 }

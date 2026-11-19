@@ -3,10 +3,10 @@
   import BubbleMenu from '$lib/components/tiptap/BubbleMenu.svelte';
   import CommentDialog from '$lib/components/tiptap/CommentDialog.svelte';
   import CommentsSidebar from '$lib/components/tiptap/CommentsSidebar.svelte';
-  import LineAttributionGutter from '$lib/components/tiptap/LineAttributionGutter.svelte';
   import NoteVersionHistory from '$lib/components/workspace/NoteVersionHistory.svelte';
   import RawNoteCodeEditor from '$lib/components/workspace/RawNoteCodeEditor.svelte';
   import SuggestionTooltip from '$lib/components/tiptap/SuggestionTooltip.svelte';
+  import type { SuggestionDetails } from '$lib/components/tiptap/Suggestion';
   import { Skeleton } from '$lib/components/ui/skeleton';
   import { PanelFindBar } from '$lib/components/ui/panel-find-bar';
   import { getSelectedTextWithinSurface } from '$lib/utils/selected-text';
@@ -59,7 +59,6 @@
   } from './note-with-comments/comment-manager-content-change-handlers';
   import { setupCommentMarkClickHandlerV2 } from './note-with-comments/comment-mark-click-handler';
   import { Editor } from '@tiptap/core';
-  import { NoteId } from '$shared/types/branded-ids';
 
   import { selectCommentsForNote } from '$store/renderer/slices/comments/comments-selectors';
   import {
@@ -314,6 +313,7 @@
     while ((node = walker.nextNode() as Text | null)) {
       const parent = node.parentElement;
       // Skip script, style, and other non-content elements
+      // eslint-disable-next-line intent/no-hand-written-typing-check -- text-search walk skips form-control text; not a typing check.
       if (parent && !['SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT'].includes(parent.tagName)) {
         const text = node.textContent || '';
         const lowerText = text.toLowerCase();
@@ -492,8 +492,8 @@
 
   let editor: Editor = $state(null!);
   let editorInitializationPromise: Promise<void> | null = null;
-  let selectedSuggestion: any = $state(null);
-  let tooltipPosition = $state({ x: 0, y: 0 });
+  let selectedSuggestion = $state<SuggestionDetails | null>(null);
+  let suggestionAnchor = $state<HTMLElement | null>(null);
   // Task menu state - track discovered task buttons
   let taskMenuData = $state<TaskMenuPopoverData[]>([]);
   let cleanupFn: (() => void) | null = null;
@@ -777,7 +777,7 @@
 
     wasRawNoteViewEnabled = true;
     showCommentDialog = false;
-    selectedSuggestion = null;
+    closeSuggestion();
     taskMenuData = [];
     cleanupCommentClickHandler?.();
     cleanupCommentClickHandler = null;
@@ -927,23 +927,34 @@
     }
   }
 
-  // Handle suggestion click
-  function handleSuggestionClick(suggestion: any) {
+  function handleSuggestionClick(suggestion: SuggestionDetails, suggestionElement: HTMLElement) {
+    suggestionAnchor = suggestionElement;
     selectedSuggestion = suggestion;
-    if (editor && editor.view) {
-      const { from } = editor.state.selection;
-      const rect = editor.view.coordsAtPos(from);
-      tooltipPosition = { x: rect.left, y: rect.top };
-    }
+  }
+
+  function closeSuggestion() {
+    selectedSuggestion = null;
+    suggestionAnchor = null;
+  }
+
+  function closeDetachedSuggestion() {
+    if (suggestionAnchor && !suggestionAnchor.isConnected) closeSuggestion();
   }
 
   async function handleSuggestionDecision(decision: SuggestionDecision) {
     const suggestionId = selectedSuggestion?.id;
     if (!editor || !suggestionId) return;
-    const applied = await applySuggestionDecision(editor, suggestionId, decision, () =>
-      saveEditorContent(true),
-    );
-    if (applied) selectedSuggestion = null;
+    try {
+      const applied = await applySuggestionDecision(editor, suggestionId, decision, () =>
+        saveEditorContent(true),
+      );
+      if (!applied)
+        logger.warn('[NoteWithComments] Suggestion no longer in note', { suggestionId });
+    } catch (error) {
+      logger.error('[NoteWithComments] Failed to apply suggestion decision', error);
+    } finally {
+      closeSuggestion();
+    }
   }
 
   function syncTaskAgentAssociations() {
@@ -1300,6 +1311,7 @@
     });
 
     editor = new Editor(config);
+    editor.on('transaction', closeDetachedSuggestion);
 
     logger.debug('[NoteWithComments] Editor created successfully', {
       noteId,
@@ -1461,6 +1473,7 @@
 
   // Cleanup
   function cleanup() {
+    closeSuggestion();
     // Flush any pending save BEFORE destroying the editor
     // This prevents data loss when switching to version view or navigating away
     // Must happen before cleanupFn() which destroys the editor
@@ -2221,16 +2234,6 @@
         class:with-comments={hasActiveComments}
         class:raw-code-editor-container={shouldShowRawNoteView}
       >
-        <!-- Line Attribution Gutter (PoC) -->
-        {#if editor && noteId && !shouldShowRawNoteView}
-          <LineAttributionGutter
-            {editor}
-            workspaceId={workspace.id}
-            noteId={NoteId(noteId)}
-            markdown={currentNoteContent}
-          />
-        {/if}
-
         <!-- Loading skeleton shown while editor content is being processed -->
         {#if isNoteLoading}
           <div class="absolute inset-x-0 top-0 p-4 space-y-4" aria-hidden="true">
@@ -2291,16 +2294,13 @@
           ondragover={handleDragOver}
         ></div>
 
-        <!-- Suggestion Tooltip -->
-        {#if selectedSuggestion && !shouldShowRawNoteView}
-          <SuggestionTooltip
-            suggestion={selectedSuggestion}
-            x={tooltipPosition.x}
-            y={tooltipPosition.y}
-            onAccept={() => void handleSuggestionDecision('accept')}
-            onReject={() => void handleSuggestionDecision('reject')}
-          />
-        {/if}
+        <SuggestionTooltip
+          suggestion={shouldShowRawNoteView ? null : selectedSuggestion}
+          anchor={suggestionAnchor}
+          onAccept={() => void handleSuggestionDecision('accept')}
+          onReject={() => void handleSuggestionDecision('reject')}
+          onClose={closeSuggestion}
+        />
 
         <!-- Bubble Menu for formatting and comments -->
         {#if editor && !shouldShowRawNoteView}

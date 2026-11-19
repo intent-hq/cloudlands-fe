@@ -54,10 +54,6 @@ beforeEach(() => {
     },
   );
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(960);
-  Object.defineProperty(Element.prototype, 'getAnimations', {
-    configurable: true,
-    value: () => [],
-  });
   document.documentElement.classList.add('catalog-reduced-motion');
 });
 
@@ -149,6 +145,11 @@ it('does not remeasure or queue settlement after disposal while fonts are pendin
   result.unmount();
   const calls = vi.mocked(computeLayout).mock.calls.length;
   resolveFonts();
+  await settle();
+  const leftover = [...frames.values()];
+  frames.clear();
+  // An empty shared layout flush may remain; it must do no work.
+  leftover.forEach((callback) => callback(performance.now()));
   await settle();
   expect(computeLayout).toHaveBeenCalledTimes(calls);
   expect(frames.size).toBe(0);

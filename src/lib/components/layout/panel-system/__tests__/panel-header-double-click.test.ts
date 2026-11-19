@@ -31,6 +31,12 @@ vi.mock('$store/renderer/store', () => ({
 vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
   selectIsDragging: () => readable(false),
 }));
+vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
+  selectLabsMultiplayerEnabled: () => readable(false),
+}));
+vi.mock('$store/renderer/slices/workspace-discussion/workspace-discussion-selectors', () => ({
+  selectDiscussionUnread: () => readable({ count: 0, firstSequence: null }),
+}));
 vi.mock('$store/renderer/slices/tab-state/tab-state-slice', () => ({
   startDrag: () => ({ type: 'tabState/startDrag' }),
   endDrag: () => ({ type: 'tabState/endDrag' }),
@@ -59,6 +65,9 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
 }));
 vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
   selectAllWorkspaceAgents: () => readable([]),
+}));
+vi.mock('$features/remote-machines/remote-machines-selectors', () => ({
+  selectRemoteMachine: () => readable(null),
 }));
 vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
   selectAgentProvider: () => readable(undefined),

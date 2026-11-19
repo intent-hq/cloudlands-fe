@@ -12,6 +12,7 @@ vi.mock('../../../utils/safe-local-storage-saga', () => ({
 }));
 
 import {
+  cancelSidebarSectionNavigation,
   CHIEF_ACTIVE_AGENT_ID_KEY,
   hydrateSidebarNav,
   hydrateWorkspaceSidebarUi,
@@ -24,6 +25,7 @@ import {
   setWorkspaceNoteOrder,
   toggleWorkspaceCollapsedNote,
   WORKSPACE_COLLAPSED_NOTES_PREFIX,
+  WORKSPACE_EXPANDED_NOTES_PREFIX,
   WORKSPACE_NOTE_ORDER_PREFIX,
 } from '../sidebar-nav-slice';
 import { initialState } from '../sidebar-nav-slice';
@@ -163,6 +165,7 @@ describe('sidebarNavSaga', () => {
     const SELECTED_TABS_KEY = `${MULTISELECT_SIDEBAR_SELECTED_TABS_PREFIX}ws-1`;
     const NOTE_ORDER_KEY = `${WORKSPACE_NOTE_ORDER_PREFIX}ws-1`;
     const COLLAPSED_NOTES_KEY = `${WORKSPACE_COLLAPSED_NOTES_PREFIX}ws-1`;
+    const EXPANDED_NOTES_KEY = `${WORKSPACE_EXPANDED_NOTES_PREFIX}ws-1`;
 
     it('hydrates stored selected tabs, note order, and collapsed notes on workspaceMounted', async () => {
       storage.getJSON.mockImplementation((key: string) => {
@@ -207,7 +210,7 @@ describe('sidebarNavSaga', () => {
       await task.toPromise();
     });
 
-    it('persists selected tabs, note order, and collapsed notes under workspace-scoped keys', async () => {
+    it('cancels pending content navigation on selection and persists workspace-scoped preferences', async () => {
       storage.getJSON.mockReturnValue(undefined);
       const state = {
         ...current,
@@ -219,7 +222,8 @@ describe('sidebarNavSaga', () => {
         },
       };
       const channel = stdChannel();
-      const task = runSaga({ channel, dispatch: vi.fn(), getState: () => state }, sidebarNavSaga);
+      const dispatch = vi.fn();
+      const task = runSaga({ channel, dispatch, getState: () => state }, sidebarNavSaga);
       await settle();
 
       channel.put(setMultiSelectSidebarSelectedTabs('ws-1', ['context', 'overview']));
@@ -231,7 +235,9 @@ describe('sidebarNavSaga', () => {
         [SELECTED_TABS_KEY, ['context', 'overview']],
         [NOTE_ORDER_KEY, ['note-2', 'note-1']],
         [COLLAPSED_NOTES_KEY, ['note-1']],
+        [EXPANDED_NOTES_KEY, []],
       ]);
+      expect(dispatch).toHaveBeenCalledWith(cancelSidebarSectionNavigation('ws-1'));
       task.cancel();
       await task.toPromise();
     });

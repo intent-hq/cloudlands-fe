@@ -1,6 +1,7 @@
 /**
  * Window workspace-state invoke bridge — forwards `window:set-in-workspace`,
  * `window:set-open-workspace-tabs`, `window:set-theme`, `window:set-title`,
+ * `window:set-translucency`, `window:set-menu-bar-auto-hide`,
  * `window:set-browser-focused`, `window:set-full-screen`,
  * `window:get-full-screen`, `window:cycle-focus`, and `window:close` to the
  * real Electron preload bridge (`window.electronAPI.invoke`) when present.
@@ -30,9 +31,10 @@
  *
  * Same pattern as auto-update-bridge-seeder: forward verbatim when the
  * preload bridge exists; resolve undefined when it does not (browser dev /
- * bridge-less build) — every caller is fire-and-forget or try/catch-guarded,
- * matching the former allowlist disposition.
+ * bridge-less build). The dock machine selector treats that absent response
+ * as a failed switch; the remaining callers are fire-and-forget or guarded.
  */
+import { expectsElectronPreloadBridge } from '$lib/utils/platform-capabilities';
 import { emitMockIpcEvent, registerMockIpcHandler } from '$shared/ipc-mock-router';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 
@@ -42,6 +44,11 @@ const WINDOW_STATE_INVOKE_CHANNELS = [
   IPC_CHANNELS.WINDOW.SET_THEME,
   IPC_CHANNELS.WINDOW.SET_TITLE,
   IPC_CHANNELS.WINDOW.SET_BROWSER_FOCUSED,
+  IPC_CHANNELS.WINDOW.SET_DOCK_POINTER_REGION,
+  IPC_CHANNELS.WINDOW.DOCK_RENDERER_READY,
+  IPC_CHANNELS.WINDOW.SWITCH_DOCK_BACKEND,
+  IPC_CHANNELS.WINDOW.SET_TRANSLUCENCY,
+  IPC_CHANNELS.WINDOW.SET_MENU_BAR_AUTO_HIDE,
 ] as const;
 
 /** Forward the selected app theme to Electron's registered main-process handler. */
@@ -65,6 +72,10 @@ export function registerWindowStateBridge(): void {
       if (bridge && typeof bridge.invoke === 'function') {
         return bridge.invoke(channel, payload);
       }
+      if (channel === IPC_CHANNELS.WINDOW.SET_DOCK_POINTER_REGION) {
+        return { success: false, supported: false };
+      }
+      if (channel === IPC_CHANNELS.WINDOW.DOCK_RENDERER_READY) return { shown: false };
       return undefined;
     });
   }
@@ -116,7 +127,9 @@ export function registerWindowFullScreenBridge(): void {
  */
 export function registerWindowFullScreenEventRelay(): void {
   if (typeof window === 'undefined') return;
-  const bridge = window.electronAPI;
+  // A non-preload bridge (browser dev mock, CT fixture bridge) already listens
+  // on the mock router, so relaying through it would re-emit forever.
+  const bridge = expectsElectronPreloadBridge() ? window.electronAPI : undefined;
   if (bridge && typeof bridge.on === 'function') {
     bridge.on('window:fullscreen', (fullScreen: boolean) => {
       emitMockIpcEvent('window:fullscreen', fullScreen);

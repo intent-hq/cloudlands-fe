@@ -1,11 +1,19 @@
+import { dockConversationSaga } from './slices/dock-conversation/sagas/dock-conversation-saga';
+import { desktopControlSaga } from './slices/desktop-control/sagas/desktop-control-saga';
+import { workspaceDiscussionSaga } from './slices/workspace-discussion/sagas/workspace-discussion-saga';
 import { homeWorkspacesSaga } from '$features/home/home-workspaces-saga';
 import { homeIntegrationsSaga } from '$features/home/home-integrations-saga';
+import { workspaceHomeSaga } from '$features/workspace-home/workspace-home-saga';
 import { modelNameCacheSaga } from './slices/provider-models/sagas/model-name-cache-saga';
 import { providerAdapterPreparationSaga } from './slices/agent-availability/sagas/provider-adapter-preparation-saga';
 import { pendingRetentionSaga } from './slices/pending-submissions/sagas/pending-retention-saga';
 import { invitationAccountSearchSaga } from './slices/invitation-account-search/sagas/invitation-account-search-saga';
 import { hostUserPresenceSaga } from './slices/host-membership/sagas/host-user-presence-saga';
 import { personalDevicesSaga } from '$features/devices/personal-devices-saga';
+import { remoteMachinesSaga } from '$features/remote-machines/remote-machines-saga';
+import { nodesSaga } from '$features/nodes/nodes-saga';
+import { cloudMachinesSaga } from '$features/cloud-machines/cloud-machines-saga';
+import { machineSetupSaga } from '$features/machine-setup/machine-setup-saga';
 import { hostMembershipSaga } from './slices/host-membership/sagas/host-membership-saga';
 import { repositoryContextSaga } from './slices/repository-context/sagas/repository-context-saga';
 import { repositoryCheckoutSaga } from './slices/repository-checkout/sagas/repository-checkout-saga';
@@ -42,6 +50,7 @@ import { browserPersistenceSaga } from './slices/browser/sagas/browser-persisten
 import { browserClientsSaga } from './slices/browser-clients/sagas/browser-clients-saga';
 import { chatReadSaga } from './slices/chat-state/sagas/chat-read-saga';
 import { chatScrollbackSaga } from './slices/chat-state/sagas/chat-scrollback-saga';
+import { inlineVisualsSaga } from './slices/inline-visuals/sagas/inline-visuals-saga';
 import { chatDraftsSaga } from './slices/chat-drafts/sagas/chat-drafts-saga';
 import { chatPanelUiSaga } from './slices/chat-panel-ui/sagas/chat-panel-ui-saga';
 import { chatSendSaga } from './slices/chat-state/sagas/chat-send-saga';
@@ -73,6 +82,7 @@ import { chatChangesSaga } from './slices/chat-changes/sagas/chat-changes-saga';
 import { acceptChangesStatusSaga } from './slices/git/sagas/accept-changes-status-saga';
 import { gitRootsSaga } from './slices/git-roots/sagas/git-roots-saga';
 import { githubRepoSearchSaga } from './slices/github-repo-search/sagas/github-repo-search-saga';
+import { importableSessionsSaga } from './slices/importable-sessions/sagas/importable-sessions-saga';
 import { githubUserSearchSaga } from './slices/github-user-search/sagas/github-user-search-saga';
 import { linearAuthSaga } from './slices/linear-auth/sagas/linear-auth-saga';
 import { collaborationAuthSaga } from '$features/collaboration-auth/renderer/collaboration-auth-saga';
@@ -90,10 +100,12 @@ import { browserTabRegistrySaga } from './slices/panel-layout/sagas/browser-tab-
 import { panelLayoutSaga } from './slices/panel-layout/sagas/panel-layout-saga';
 import { permissionResponseSaga } from './slices/permission/sagas/permission-response-saga';
 import { powerSaga } from './slices/power/sagas/power-saga';
+import { machineRailSaga } from './slices/machine-rail/sagas/machine-rail-saga';
+import { recentAgentsSaga } from './slices/recent-agents/sagas/recent-agents-saga';
 import { proposalLifecycleSaga } from './slices/proposal-lifecycle/sagas/proposal-lifecycle-saga';
 import { questionUiPersistenceSaga } from './slices/question-ui/sagas/question-ui-persistence-saga';
+import { secretRequestsSaga } from './slices/secret-requests/sagas/secret-requests-saga';
 import { providerSettingsSaga } from './slices/provider-settings/sagas/provider-settings-saga';
-import { antigravitySetupSaga } from './slices/antigravity-setup/sagas/antigravity-setup-saga';
 import { scriptMonitorSaga } from './slices/script-monitor/sagas/script-monitor-saga';
 import { agentWorkersSaga } from './slices/agent-workers/sagas/agent-workers-saga';
 import { prMonitorSaga } from './slices/pr-monitor/sagas/pr-monitor-saga';
@@ -106,9 +118,12 @@ import { setupPromptSaga } from './slices/setup-prompt/sagas/setup-prompt-saga';
 import { sidebarNavSaga } from './slices/sidebar-nav/sagas/sidebar-nav-saga';
 import { specialistProposalHistorySaga } from './slices/specialist-proposal-history/sagas/specialist-proposal-history-saga';
 import { workspaceCatalogSaga } from './slices/provider-catalog/workspace-catalog-saga';
+import { agentSkillsSaga } from './slices/skills/agent-skills-saga';
 import { specialistsSaga } from './slices/specialists/sagas/specialists-saga';
 import { statsReadSaga } from './slices/stats/sagas/stats-read-saga';
+import { pluginsSettingsSaga } from './slices/plugins-settings/sagas/plugins-settings-saga';
 import { tabStateSaga } from './slices/tab-state/sagas/tab-state-saga';
+import { paletteMemorySaga } from './slices/palette/sagas/palette-memory-saga';
 import { proposalWorkspaceTabSaga } from './slices/tab-state/sagas/proposal-workspace-tab-saga';
 import { workspaceTabReconciliationSaga } from './slices/tab-state/sagas/workspace-tab-reconciliation-saga';
 import { workspaceTabCleanupSaga } from './slices/workspace-lifecycle/sagas/workspace-tab-cleanup-saga';
@@ -124,6 +139,7 @@ import { unreadTrackingSaga } from './slices/unread-tracking/sagas/unread-tracki
 import { updateChannelSaga } from './slices/user-preferences/sagas/update-channel-saga';
 import { userPreferencesPersistenceSaga } from './slices/user-preferences/sagas/user-preferences-persistence-saga';
 import { zoomIpcSaga } from './slices/user-preferences/sagas/zoom-ipc-saga';
+import { windowTranslucencySaga } from './slices/user-preferences/sagas/window-translucency-saga';
 import { activeStreamsSaga } from './slices/workspace-agents/sagas/active-streams-saga';
 import { agentCreationSaga } from './slices/workspace-agents/sagas/agent-creation-saga';
 import { agentReadSaga } from './slices/workspace-agents/sagas/agent-read-saga';
@@ -137,6 +153,7 @@ import { workspaceNotesSaga } from './slices/workspace-notes/sagas/workspace-not
 import { workspaceOperationsSaga } from './slices/workspace-operations/sagas/workspace-operations-saga';
 import { workspaceSettingsSaga } from './slices/workspace-settings/sagas/workspace-settings-saga';
 import { workspaceTransferSaga } from './slices/workspace-transfer/sagas/workspace-transfer-saga';
+import { workspaceBulkTransferSaga } from './slices/workspace-bulk-transfer/sagas/workspace-bulk-transfer-saga';
 import { workspaceShareSaga } from './slices/workspace-share/sagas/workspace-share-saga';
 import { workspaceImportSaga } from './slices/workspace-import/sagas/workspace-import-saga';
 
@@ -145,16 +162,19 @@ export type AppSagaCancel = ReturnType<Store<any, any>['runSaga']>;
 
 /** App-owned sagas in audited startup order. Each production owner appears once. */
 export const sagas = [
+  desktopControlSaga,
   modelNameCacheSaga,
   pendingRetentionSaga,
   homeIntegrationsSaga,
   homeWorkspacesSaga,
+  workspaceHomeSaga,
   daemonEventsSaga,
   daemonHealthSaga,
   connectionsSaga,
   hudSaga,
   guestSessionsSaga,
   presenceSaga,
+  workspaceDiscussionSaga,
   presenceFollowSaga,
   principalSaga,
   hostExecutionSaga,
@@ -169,6 +189,7 @@ export const sagas = [
   chatSendSaga,
   chatScrollbackSaga,
   chatDraftsSaga,
+  inlineVisualsSaga,
   chatPanelUiSaga,
   switchTimingSaga,
   permissionResponseSaga,
@@ -201,6 +222,7 @@ export const sagas = [
   workspaceNavigationLayoutSaga,
   workspaceOperationsSaga,
   workspaceTransferSaga,
+  workspaceBulkTransferSaga,
   workspaceShareSaga,
   invitationAccountSearchSaga,
   hostMembershipSaga,
@@ -214,7 +236,6 @@ export const sagas = [
   modelSelectionSaga,
   backgroundAgentSettingsSaga,
   providerSettingsSaga,
-  antigravitySetupSaga,
   modelBootSaga,
   modelReloadSaga,
   providerAvailabilitySaga,
@@ -222,16 +243,22 @@ export const sagas = [
   setupPromptSaga,
   backgroundHooksSaga,
   hostOwnerServicesSaga,
+  dockConversationSaga,
   themeSaga,
   powerSaga,
+  machineRailSaga,
+  recentAgentsSaga,
   autoUpdateSaga,
   specialistsSaga,
   workspaceCatalogSaga,
+  agentSkillsSaga,
   proposalLifecycleSaga,
   questionUiPersistenceSaga,
+  secretRequestsSaga,
   settingsProposalHistorySaga,
   specialistProposalHistorySaga,
   githubRepoSearchSaga,
+  importableSessionsSaga,
   githubUserSearchSaga,
   sentryAuthSaga,
   linearAuthSaga,
@@ -240,12 +267,14 @@ export const sagas = [
   mcpSettingsSaga,
   directoryPickerSaga,
   statsReadSaga,
+  pluginsSettingsSaga,
   prMonitorSaga,
   scriptMonitorSaga,
   agentWorkersSaga,
   gitRootsSaga,
   uiLayoutPersistenceSaga,
   tabStateSaga,
+  paletteMemorySaga,
   workspaceTabReconciliationSaga,
   proposalWorkspaceTabSaga,
   workspaceTabCleanupSaga,
@@ -257,6 +286,10 @@ export const sagas = [
   browserPersistenceSaga,
   browserClientsSaga,
   personalDevicesSaga,
+  remoteMachinesSaga,
+  nodesSaga,
+  cloudMachinesSaga,
+  machineSetupSaga,
   fileContentPruneSaga,
   terminalCreationSaga,
   terminalPersistenceSaga,
@@ -267,6 +300,7 @@ export const sagas = [
   userPreferencesPersistenceSaga,
   workspaceInitializerSaga,
   zoomIpcSaga,
+  windowTranslucencySaga,
   menuIpcSaga,
   deepLinksSaga,
   browserIpcSaga,

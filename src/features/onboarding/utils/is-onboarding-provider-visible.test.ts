@@ -5,6 +5,24 @@ const featureEnabled = () => true;
 const featureDisabled = () => false;
 
 describe('isOnboardingProviderVisible', () => {
+  it.each([
+    [undefined, false, false],
+    [false, false, false],
+    [true, false, true],
+    [undefined, true, true],
+    [false, true, true],
+    [true, true, true],
+  ])('Auggie installed=%s enabled=%s is listed=%s', (installed, enabled, listed) => {
+    expect(
+      isOnboardingProviderVisible({
+        provider: { id: 'auggie' },
+        isFeatureEnabled: featureEnabled,
+        status: installed === undefined ? undefined : { available: installed },
+        enabled,
+      }),
+    ).toBe(listed);
+  });
+
   it('shows ungated providers regardless of availability status', () => {
     expect(
       isOnboardingProviderVisible({
@@ -112,5 +130,20 @@ describe('isOnboardingProviderVisible', () => {
         status: { available: true },
       }),
     ).toBe(false);
+  });
+
+  it('offers only providers with profiles on an orchestrator', () => {
+    const visible = (provider: { id?: string; supportsProfiles?: boolean }) =>
+      isOnboardingProviderVisible({
+        provider,
+        isFeatureEnabled: featureEnabled,
+        status: { available: true },
+        orchestrator: true,
+      });
+    expect(visible({ id: 'claude-code', supportsProfiles: true })).toBe(true);
+    expect(visible({ id: 'codex', supportsProfiles: true })).toBe(true);
+    expect(visible({ id: 'codex' })).toBe(false);
+    expect(visible({ id: 'opencode', supportsProfiles: true })).toBe(false);
+    expect(visible({ id: 'cursor' })).toBe(false);
   });
 });

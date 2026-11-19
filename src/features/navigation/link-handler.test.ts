@@ -1,10 +1,8 @@
-import { showLinkTooltip } from '$lib/components/ui/tooltip/link-tooltip-state.svelte';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   handleLink,
   createGlobalLinkClickHandler,
   createLinkClickHandler,
-  createLinkTooltipHandler,
   openLinkInApp,
 } from './link-handler';
 import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
@@ -12,6 +10,7 @@ import { CHIEF_WORKSPACE_ID, type WorkspaceId } from '$shared/types/branded-ids'
 import type { GithubLinkDefaultAction, LinkHandlerOptions } from '$shared/utils/link-helpers';
 import type { Workspace } from '$shared/types';
 import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
+import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
 import { setWorkspaceInitializerPendingGitHubPrefill } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
 
 const TEST_WORKSPACE_ID = 'ws-1' as WorkspaceId;
@@ -68,7 +67,11 @@ vi.mock('$lib/utils/clipboard', () => ({
 }));
 
 const gotoMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock('$app/navigation', () => ({ goto: gotoMock }));
+vi.mock('$app/navigation', async () => {
+  const { landingNavigation } =
+    await import('$store/renderer/utils/test-helpers/landing-navigation');
+  return { goto: landingNavigation(gotoMock) };
+});
 
 // Workspace entity lookup used to relativize absolute paths
 const workspaceRoots = vi.hoisted(() => ({
@@ -104,6 +107,13 @@ vi.mock('$store/renderer/store', async () => {
     }),
     dispatch: reduxDispatchMock,
   });
+});
+
+// The navigation fakes land on their route (see landingNavigation); start
+// every test from the same URL, since file links resolve against it.
+const initialHref = window.location.href;
+beforeEach(() => {
+  window.history.replaceState({}, '', initialHref);
 });
 
 describe.each(['Assistant', 'workspace preview'] as const)('Home GitHub links in %s', (surface) => {
@@ -1300,51 +1310,6 @@ describe('handleLink – flipped http(s) routing and link action menu', () => {
   });
 });
 
-it('captures the hovered workspace before its tooltip module resolves', async () => {
-  const { container, anchor } = buildContainerWithLink('https://github.com/org/repo/pull/1');
-  container.dataset.workspaceId = 'a';
-  const cleanup = createLinkTooltipHandler(container);
-  anchor.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-  container.dataset.workspaceId = 'b';
-  await vi.waitFor(() => expect(showLinkTooltip).toHaveBeenCalledWith(anchor, anchor.href, 'a'));
-  cleanup();
-  container.remove();
-});
-
-describe('chat and note resource hover context', () => {
-  it('uses each actual workspace ancestor without normalizing the original URL', async () => {
-    vi.mocked(showLinkTooltip).mockClear();
-    const container = document.createElement('div');
-    document.body.append(container);
-    const stop = createLinkTooltipHandler(container);
-    const original =
-      'https://gitlab.example.test:8443/forge/Team/Platform/api/-/merge_requests/42/diffs?view=parallel#note_42';
-    try {
-      for (const workspaceId of ['chat-workspace', 'note-workspace']) {
-        const surface = document.createElement('section');
-        surface.dataset.workspaceSurface = workspaceId;
-        const anchor = document.createElement('a');
-        anchor.href = original;
-        surface.append(anchor);
-        container.append(surface);
-        anchor.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-        await vi.dynamicImportSettled();
-        expect(showLinkTooltip).toHaveBeenLastCalledWith(anchor, original, workspaceId);
-        anchor.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
-      }
-      const anchor = document.createElement('a');
-      anchor.href = original;
-      container.append(anchor);
-      anchor.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-      await vi.dynamicImportSettled();
-      expect(showLinkTooltip).toHaveBeenLastCalledWith(anchor, original, undefined);
-    } finally {
-      stop();
-      container.remove();
-    }
-  });
-});
-
 describe('openLinkInApp', () => {
   const url = 'https://github.com/acme/widgets/pull/7';
 
@@ -1366,6 +1331,13 @@ describe('openLinkInApp', () => {
     expect(openBrowserPanelMock).toHaveBeenCalledWith(url, undefined, undefined, undefined);
     expect(order).toEqual(['goto', 'panel']);
     expect(invokeIpcMock).not.toHaveBeenCalled();
+  });
+
+  it('opens the owning workspace tab once entering the workspace succeeds', async () => {
+    expect(await openLinkInApp(url, TEST_WORKSPACE_ID, { openInWorkspace: true })).toBe(true);
+
+    expect(gotoMock).toHaveBeenCalledWith('/workspace/ws-1');
+    expect(reduxDispatchMock).toHaveBeenCalledWith(openWorkspaceTab(TEST_WORKSPACE_ID));
   });
 
   it('stays in the current workspace and opens beside the source panel', async () => {

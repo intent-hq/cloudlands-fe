@@ -52,6 +52,7 @@ describe('daemonHealthReducer', () => {
       reconnectAttempts: 0,
       connectionLimited: false,
       connectionLimitRetryAfterMs: null,
+      daemonStartup: null,
       hostLocality: null,
       sidecarGaveUp: false,
       sidecarGaveUpReason: null,
@@ -699,6 +700,23 @@ describe('daemonHealthReducer', () => {
       });
       expect(next.lastUpdated).toBe(receivedAt);
       expect(next.hostLocality).toBe('local');
+    });
+
+    it('copies remoteLinks when present and leaves it absent for an older daemon', () => {
+      const poll = (extra: Partial<SystemStatusWirePayload>) =>
+        daemonHealthReducer(
+          { ...initialState, polling: true },
+          systemStatusSuccess(
+            { ...collaboratorSystemStatusProjection, ...extra } as SystemStatusWirePayload,
+            '2026-11-03T07:00:00.000Z',
+            0,
+          ),
+        ).stats;
+      expect(poll({ remoteLinks: { backends: 1, machines: 2 } })?.remoteLinks).toEqual({
+        backends: 1,
+        machines: 2,
+      });
+      expect(poll({})?.remoteLinks).toBeUndefined();
     });
 
     it('parses protocolVersion once, keeping only the wire text of a malformed one', () => {
@@ -1373,6 +1391,30 @@ describe('daemonHealthReducer', () => {
       expect(next.agentMemoryUsage).toEqual(usage);
     });
 
+    it('agentMemoryUsageSucceeded stores rows run for another backend with their owner tag', () => {
+      const remote: AgentMemoryUsageWirePayload = {
+        sampledAt: '2026-11-03T07:00:00.000Z',
+        totalBytes: 10,
+        agents: [
+          {
+            agentId: 'remote-1',
+            workspaceId: 'backend-ws-1',
+            provider: 'claude-code',
+            remoteOwner: { backendId: 'backend-1', backendName: 'Studio' },
+            rootPid: 1,
+            processCount: 1,
+            memoryBytes: 10,
+            processes: [],
+          },
+        ],
+      };
+      const next = daemonHealthReducer(
+        { ...initialState, agentMemoryUsageFetching: true },
+        agentMemoryUsageSucceeded(remote),
+      );
+      expect(next.agentMemoryUsage).toEqual(remote);
+    });
+
     it('agentMemoryUsageSucceeded is ignored when no fetch is in flight (late resolve after close)', () => {
       const next = daemonHealthReducer(initialState, agentMemoryUsageSucceeded(usage));
       expect(next).toBe(initialState);
@@ -1407,5 +1449,72 @@ describe('daemonHealthReducer', () => {
       const late = daemonHealthReducer(closed, agentMemoryUsageSucceeded(usage));
       expect(late.agentMemoryUsage).toBeNull();
     });
+  });
+});
+
+describe('daemon startup state', () => {
+  const snapshot = {
+    startupStatus: 1 as const,
+    attemptId: 'boot-a',
+    phase: 'preparing' as const,
+    elapsedMs: 1000,
+    phaseElapsedMs: 1000,
+    progressAgeMs: 0,
+    retryAfterMs: 1000,
+  };
+
+  it('tracks starting and failed while down, and clears it on connect', () => {
+    let state = daemonHealthReducer(
+      initialState,
+      connectionStatusChanged('connecting', undefined, {
+        daemonStartup: { state: 'starting', snapshot, available: true },
+      }),
+    );
+    expect(state.health).toBe('down');
+    expect(state.daemonStartup).toEqual({ state: 'starting', snapshot, available: true });
+
+    state = daemonHealthReducer(
+      state,
+      connectionStatusChanged('disconnected', undefined, {
+        daemonStartup: { state: 'failed', snapshot: null, available: false, message: 'boom' },
+      }),
+    );
+    expect(state.daemonStartup?.state).toBe('failed');
+    expect(state.daemonStartup?.message).toBe('boom');
+
+    state = daemonHealthReducer(state, connectionStatusChanged('connected'));
+    expect(state.health).toBe('healthy');
+    expect(state.daemonStartup).toBeNull();
+  });
+
+  it('drops a startup state the next broadcast no longer reports', () => {
+    let state = daemonHealthReducer(
+      initialState,
+      connectionStatusChanged('connecting', undefined, {
+        daemonStartup: { state: 'starting', snapshot, available: true },
+      }),
+    );
+    state = daemonHealthReducer(
+      state,
+      connectionStatusChanged('disconnected', undefined, { daemonStartup: null }),
+    );
+    expect(state.daemonStartup).toBeNull();
+  });
+
+  it('keeps the posture when an unscoped push omits it, and drops it on a daemon switch', () => {
+    const transport = { mode: 'external-uds' as const, target: '/tmp/a.sock' };
+    let state = daemonHealthReducer(
+      initialState,
+      connectionStatusChanged('connecting', transport, {
+        daemonStartup: { state: 'starting', snapshot, available: true },
+      }),
+    );
+    state = daemonHealthReducer(state, connectionStatusChanged('connecting', transport));
+    expect(state.daemonStartup?.state).toBe('starting');
+    state = daemonHealthReducer(
+      state,
+      connectionStatusChanged('connecting', { mode: 'external-ws', target: 'wss:other:1' }),
+    );
+    expect(state.daemonStartup).toBeNull();
   });
 });

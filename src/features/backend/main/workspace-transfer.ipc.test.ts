@@ -8,25 +8,48 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ipcMain, webContents } from 'electron';
+import { BrowserWindow, ipcMain, webContents } from 'electron';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 
 const start = vi.fn();
 const finalize = vi.fn();
 const cancel = vi.fn();
-const createWorkspaceTransferRelay = vi.fn(() => ({ start, finalize, cancel }));
+const createWorkspaceTransferRelay = vi.fn(
+  (
+    _deps: Parameters<typeof import('./workspace-transfer-relay').createWorkspaceTransferRelay>[0],
+  ) => ({ start, finalize, cancel }),
+);
 vi.mock('./workspace-transfer-relay', () => ({
-  createWorkspaceTransferRelay: (deps: unknown) => createWorkspaceTransferRelay(deps),
+  createWorkspaceTransferRelay: (deps: Parameters<typeof createWorkspaceTransferRelay>[0]) =>
+    createWorkspaceTransferRelay(deps),
 }));
 
 const getBackendClientForIpcEvent = vi.fn();
+const openBackendWindow = vi.fn();
 vi.mock('./backend.ipc', () => ({
   buildConfigForConnection: vi.fn(),
   getBackendClientForIpcEvent: (event: unknown) => getBackendClientForIpcEvent(event),
+  openBackendWindow: (id: string) => openBackendWindow(id),
+}));
+
+const showWorkspaceInBackendWindow = vi.fn();
+vi.mock('../../../main/window', () => ({
+  showWorkspaceInBackendWindow: (backendId: string, workspaceId: string) =>
+    showWorkspaceInBackendWindow(backendId, workspaceId),
 }));
 
 vi.mock('./json-rpc-client', () => ({ JsonRpcClient: vi.fn() }));
 vi.mock('./client-identity', () => ({ getOrCreateClientId: vi.fn(async () => 'client-1') }));
+const { requestRouted } = vi.hoisted(() => ({ requestRouted: vi.fn(async () => ({ data: '' })) }));
+vi.mock('./transfer-connections', () => ({ requestRouted }));
+
+/** The relay sees the source through a wrapper that routes transfer methods. */
+const routedSource = () =>
+  expect.objectContaining({
+    request: expect.any(Function),
+    on: expect.any(Function),
+    off: expect.any(Function),
+  });
 
 vi.mock('electron', () => ({
   ipcMain: { handle: vi.fn() },
@@ -69,7 +92,31 @@ describe('workspace-transfer IPC — per-window affinity wiring', () => {
     await handler(invoking, PARAMS);
 
     expect(getBackendClientForIpcEvent).toHaveBeenCalledWith(invoking);
-    expect(start).toHaveBeenCalledWith(PARAMS, client, 7);
+    expect(start).toHaveBeenCalledWith(PARAMS, routedSource(), 7);
+  });
+
+  it('START hands the relay a source that sends export chunks through requestRouted', async () => {
+    const handler = await getHandler(TRANSFER.START);
+    const client = { request: vi.fn(), on: vi.fn(), off: vi.fn() };
+    getBackendClientForIpcEvent.mockReturnValue({ client, backendId: 'remote-1' });
+
+    await handler(event(7), PARAMS);
+    const source = start.mock.calls[0][1] as {
+      request: (m: string, p?: unknown, o?: { timeoutMs?: number }) => Promise<unknown>;
+      on: (e: 'notification', l: () => void) => unknown;
+    };
+    const params = { exportId: 'exp-1', seq: 3, workspaceId: 'ws-1' };
+    await source.request('workspace.export.read', params, { timeoutMs: 1000 });
+    expect(requestRouted).toHaveBeenCalledWith(
+      client,
+      'workspace.export.read',
+      params,
+      { timeoutMs: 1000 },
+      'remote-1',
+    );
+    const listener = () => {};
+    source.on('notification', listener);
+    expect(client.on).toHaveBeenCalledWith('notification', listener);
   });
 
   it('START from a second window carries that window sender id', async () => {
@@ -78,7 +125,7 @@ describe('workspace-transfer IPC — per-window affinity wiring', () => {
     getBackendClientForIpcEvent.mockReturnValue({ client });
 
     await handler(event(42), PARAMS);
-    expect(start).toHaveBeenCalledWith(PARAMS, client, 42);
+    expect(start).toHaveBeenCalledWith(PARAMS, routedSource(), 42);
   });
 
   it('START surfaces a client-resolution failure without touching the relay', async () => {
@@ -105,12 +152,42 @@ describe('workspace-transfer IPC — per-window affinity wiring', () => {
     expect(cancel).toHaveBeenCalledWith(11);
   });
 
+  it('wires openTargetWorkspace to open the backend window, then show the workspace', async () => {
+    const order: string[] = [];
+    openBackendWindow.mockReset().mockImplementation(async (id: string) => {
+      order.push(`open:${id}`);
+      return { id };
+    });
+    showWorkspaceInBackendWindow.mockReset().mockImplementation((backendId, workspaceId) => {
+      order.push(`show:${backendId}:${workspaceId}`);
+      return true;
+    });
+    const handler = await getHandler(TRANSFER.CANCEL);
+    await handler(event(1)); // force lazy relay creation
+    const deps = createWorkspaceTransferRelay.mock.calls[0][0];
+    if (!deps.openTargetWorkspace) throw new Error('IPC wiring must supply openTargetWorkspace');
+
+    await deps.openTargetWorkspace('conn-1', 'ws-1');
+
+    expect(order).toEqual(['open:conn-1', 'show:conn-1:ws-1']);
+  });
+
+  it('openTargetWorkspace rejects without showing when the backend window cannot open', async () => {
+    openBackendWindow.mockReset().mockRejectedValue(new Error('secret unavailable'));
+    showWorkspaceInBackendWindow.mockReset();
+    const handler = await getHandler(TRANSFER.CANCEL);
+    await handler(event(1));
+    const deps = createWorkspaceTransferRelay.mock.calls[0][0];
+    if (!deps.openTargetWorkspace) throw new Error('IPC wiring must supply openTargetWorkspace');
+
+    await expect(deps.openTargetWorkspace('conn-1', 'ws-1')).rejects.toThrow('secret unavailable');
+    expect(showWorkspaceInBackendWindow).not.toHaveBeenCalled();
+  });
+
   it('wires isOwnerGone to webContents liveness (missing or destroyed ⇒ gone)', async () => {
     const handler = await getHandler(TRANSFER.CANCEL);
     await handler(event(1)); // force lazy relay creation
-    const deps = createWorkspaceTransferRelay.mock.calls[0][0] as {
-      isOwnerGone(ownerId: number): boolean;
-    };
+    const deps = createWorkspaceTransferRelay.mock.calls[0][0];
 
     (webContents.fromId as any).mockReturnValue(undefined);
     expect(deps.isOwnerGone(5)).toBe(true);
@@ -122,12 +199,29 @@ describe('workspace-transfer IPC — per-window affinity wiring', () => {
     expect(deps.isOwnerGone(5)).toBe(false);
   });
 
+  it('sends transfer progress to every machine shown in a window', async () => {
+    const handler = await getHandler(TRANSFER.CANCEL);
+    await handler(event(1)); // force lazy relay creation
+    const deps = (createWorkspaceTransferRelay.mock.calls as unknown[][]).at(-1)![0] as {
+      broadcastProgress(progress: unknown): void;
+    };
+    const { bindMachineViewToBackend } = await import('../../../main/window-backend');
+    const win = { id: 1, isDestroyed: () => false, once: vi.fn(), webContents: { send: vi.fn() } };
+    const view = { send: vi.fn(), on: vi.fn(), once: vi.fn(), isDestroyed: () => false };
+    bindMachineViewToBackend(win as never, view as never, 'machine-b');
+    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([win as never]);
+
+    const progress = { phase: 'uploading' };
+    deps.broadcastProgress(progress);
+
+    expect(win.webContents.send).toHaveBeenCalledWith(TRANSFER.PROGRESS, progress);
+    expect(view.send).toHaveBeenCalledWith(TRANSFER.PROGRESS, progress);
+  });
+
   it('builds the transfer target client with a clientId-only hello (never browserExec)', async () => {
     const handler = await getHandler(TRANSFER.CANCEL);
     await handler(event(1)); // force lazy relay creation
-    const deps = createWorkspaceTransferRelay.mock.calls[0][0] as {
-      createTargetClient(connectionId: string): Promise<unknown>;
-    };
+    const deps = createWorkspaceTransferRelay.mock.calls[0][0];
     const { buildConfigForConnection } = await import('./backend.ipc');
     (buildConfigForConnection as any).mockResolvedValue({ config: { kind: 'remote' } });
     const { JsonRpcClient } = await import('./json-rpc-client');
@@ -172,7 +266,7 @@ describe('inline transfer source validation', () => {
     getBackendClientForIpcEvent.mockReturnValue({ client, backendId: 'source' });
     await handler(event(7), params);
     expect(client.request).toHaveBeenCalledWith('workspace.get', { workspaceId: 'ws-1' });
-    expect(start).toHaveBeenCalledWith(params, client, 7);
+    expect(start).toHaveBeenCalledWith(params, routedSource(), 7);
   });
   it.each([
     { id: 'ws-1', worktreePath: '/other' },

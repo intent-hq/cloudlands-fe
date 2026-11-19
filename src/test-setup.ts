@@ -3,13 +3,29 @@
  * Mocks Electron and other dependencies for testing
  */
 
-import { vi, afterEach } from 'vitest';
+import { vi, afterEach, beforeEach } from 'vitest';
 import * as path from 'path';
 import { tmpdir } from 'os';
-import { scrubHostNodeInjection } from './scrub-host-node-injection';
-import { scrubHostPythonInjection } from './scrub-host-python-injection';
+import { scrubHostNodeInjection } from './test/scrub-host-node-injection';
+import { scrubHostPythonInjection } from './test/scrub-host-python-injection';
 import { stripForkExecArgv } from '../scripts/vitest-fork-exec-argv.mjs';
-import { installShiftedTestClock } from './shifted-test-clock';
+import { installShiftedTestClock } from './test/shifted-test-clock';
+import { createLocalStorageMock } from './store/renderer/utils/test-helpers/local-storage-mock';
+// Configure @testing-library/dom (the instance @testing-library/svelte re-exports) directly:
+// importing the Svelte binding here would load Svelte into every test file, UI or not.
+import { configure as configureTestingLibrary } from '@testing-library/dom';
+import { defaultAsyncUtilTimeoutMs } from '../scripts/vitest-timeouts.mjs';
+import { installViWaitDefaultTimeout } from './test/vi-wait-default-timeout';
+
+// Testing Library's async utilities (`waitFor`, `findBy*`, `waitForElementToBeRemoved`)
+// and vitest's `vi.waitFor` / `vi.waitUntil` give up after 1s by default, while a test may
+// run for 30s locally and 60s on CI. A slow but correct first render on a loaded runner
+// outlasted that 1s and ejected a green PR from the merge queue (cloudlands-fe#3915).
+// Waits now use half the CI-scaled test budget; a test that expects a wait to fail must
+// pass its own short `timeout`. @testing-library/svelte restores its config after every
+// test, so the Testing Library limit holds suite-wide.
+configureTestingLibrary({ asyncUtilTimeout: defaultAsyncUtilTimeoutMs() });
+installViWaitDefaultTimeout(vi, defaultAsyncUtilTimeoutMs());
 
 // Nightly shifted-clock run (VITEST_SHIFTED_NOW, intent-hq/cloudlands-fe#3574): move the
 // real clock to an odd time of day before any test or vitest's fake timers read it.
@@ -108,6 +124,64 @@ if (typeof window !== 'undefined') {
     };
   }
 
+  // jsdom also lacks Element.prototype.getAnimations. Svelte calls it when a keyed
+  // `{#each}` with `animate:` drops an item; without it the flush throws partway and
+  // later effects silently stop re-running (cloudlands-fe#3856). Report no running
+  // animations by default. Writable and configurable so a test can still override it
+  // (assignment, defineProperty, or vi.spyOn); a plain function so resetting mocks
+  // cannot strip its return value.
+  if (typeof Element.prototype.getAnimations !== 'function') {
+    Object.defineProperty(Element.prototype, 'getAnimations', {
+      configurable: true,
+      writable: true,
+      value: function getAnimations(): Animation[] {
+        return [];
+      },
+    });
+  }
+
+  // jsdom performs no layout, so its Element.prototype.getClientRects always returns an
+  // empty list. bits-ui's floating layer (use-floating.svelte.js `isReferenceHidden`)
+  // treats an empty list as "the anchor is not rendered" and sets visibility: hidden on
+  // every positioned menu, popover, select and tooltip. Role queries then skip them and
+  // their accessible names come out empty (cloudlands-fe#3889 worked around it with
+  // `hidden: true` and textContent checks). Report one box, as a browser does, for a
+  // connected element outside a `hidden` or display: none subtree. The box comes from
+  // getBoundingClientRect, so a test that stubs that one stays consistent; a test can
+  // still override this (vi.spyOn or defineProperty). See src/test/layer-exit.test.ts.
+  const jsdomGetClientRects = Element.prototype.getClientRects;
+  const isRenderedInJsdom = (element: Element) => {
+    if (!element.isConnected) return false;
+    let node: Element | null = element;
+    while (node) {
+      if (node instanceof HTMLElement && node.hidden) return false;
+      if (window.getComputedStyle(node).display === 'none') return false;
+      node = node.parentElement ?? ((node.getRootNode() as ShadowRoot).host || null);
+    }
+    return true;
+  };
+  Object.defineProperty(Element.prototype, 'getClientRects', {
+    configurable: true,
+    writable: true,
+    value: function getClientRects(this: Element): DOMRectList {
+      if (!isRenderedInJsdom(this)) return jsdomGetClientRects.call(this);
+      const rects = [this.getBoundingClientRect()];
+      return Object.assign(rects, { item: (index: number) => rects[index] ?? null }) as never;
+    },
+  });
+
+  // jsdom has no Element.prototype.scrollIntoView. With the getClientRects shim above,
+  // bits-ui select content counts as positioned and scrolls its highlighted item into view,
+  // which threw "node.scrollIntoView is not a function". A no-op, like the jsdom layout it
+  // stands in for; writable and configurable so a test can still spy on or replace it.
+  if (typeof Element.prototype.scrollIntoView !== 'function') {
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: function scrollIntoView(): void {},
+    });
+  }
+
   // Mock window.matchMedia
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
@@ -123,15 +197,15 @@ if (typeof window !== 'undefined') {
     })),
   });
 
-  // Mock localStorage (getItem must return null for missing keys per Web Storage API spec)
-  const localStorageMock = {
-    getItem: vi.fn(() => null),
-    setItem: vi.fn(),
-    removeItem: vi.fn(),
-    clear: vi.fn(),
-  };
+  // In-memory localStorage: values round-trip within a test; values and spy overrides are
+  // reset before each test; every method is a vi.fn spy. A no-op stub hid save-and-reload bugs (cloudlands-fe#4332).
+  const localStorageMock = createLocalStorageMock();
   Object.defineProperty(window, 'localStorage', {
     value: localStorageMock,
+  });
+  beforeEach(() => {
+    localStorageMock.restoreImplementations();
+    localStorageMock.clearValues();
   });
 
   // Persistent handler tracking (survives across beforeEach calls) so tests can
@@ -151,6 +225,10 @@ if (typeof window !== 'undefined') {
     invoke: vi.fn(async (channel: string, data?: any) => {
       // Return mock responses based on channel
       switch (channel) {
+        // An acknowledged daemon hello with no node capabilities: no node
+        // authority and no truncated note reads (suites opt in explicitly).
+        case 'backend:node-capabilities':
+          return { ok: true, result: { server: { capabilities: {} } } };
         case 'user-rules:get-formatted':
           return {
             success: true,
@@ -413,46 +491,6 @@ vi.mock('$lib/electron-bridge', () => ({
   listen: vi.fn(async () => () => {}),
   listenSync: vi.fn(() => () => {}),
   emit: vi.fn(async () => {}),
-}));
-
-// Mock typed-invoke to avoid IPC errors in tests
-vi.mock('$shared/ipc/typed-invoke', () => ({
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  typedInvoke: vi.fn(async (channel: string, data?: any) => {
-    // Return mock responses based on channel
-    switch (channel) {
-      case 'agent:create':
-        return {
-          success: true,
-          data: {
-            id: 'test-agent-id',
-            backendSessionId: 'test-session-id',
-            status: 'Active',
-          },
-        };
-      case 'agent:send-message':
-        return {
-          success: true,
-          data: {
-            messageId: 'test-message-id',
-          },
-        };
-      default:
-        return { success: true, data: null };
-    }
-  }),
-  isSuccessResponse: vi.fn(
-    (response: any) => response.success === true && response.data !== undefined,
-  ),
-  isErrorResponse: vi.fn(
-    (response: any) => response.success === false && response.error !== undefined,
-  ),
-  throwOnError: vi.fn((response: any) => {
-    if (response.success !== true || response.data === undefined) {
-      throw new Error(`IPC Error: ${response.error?.code} - ${response.error?.message}`);
-    }
-    return response;
-  }),
 }));
 
 // Note: Provenance modules are not mocked here to allow tests to use actual implementations

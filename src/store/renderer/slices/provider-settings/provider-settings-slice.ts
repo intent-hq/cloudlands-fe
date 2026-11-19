@@ -15,14 +15,16 @@ import {
   initialProfilesState,
   profileHandlers,
   stageProfileEnv,
+  type DefaultMutationResult,
   type ProfileMutationResult,
 } from './provider-profiles-state';
 import type {
   EnvEntryWrite,
+  ProviderDefaultConfig,
   ProviderProfile,
   ProviderProfileFailure,
 } from '$shared/provider-profiles';
-import type { ProviderProfileStatus } from './provider-settings-types';
+import type { ProviderProfileSetup, ProviderProfileStatus } from './provider-settings-types';
 import type {
   ProviderFastModeState,
   ProviderPaths,
@@ -67,7 +69,6 @@ export const initialState: ProviderSettingsState = {
   paths: { configured: {}, resolved: {}, secondary: {}, npxPackages: {} },
   pathsRevision: 0,
   pathsStatus: 'idle',
-  piAdapter: { installed: null, status: 'idle' },
 };
 
 export const providerSettingsSessionOpened = createAction<[sessionId: string]>(
@@ -97,13 +98,6 @@ export const providerSettingsRequestSettled = createAction<
   [id: string, status: Exclude<ProviderSettingsRequest['status'], 'pending'>]
 >('providerSettings/requestSettled');
 export const providerSettingsStopped = createAction('providerSettings/stopped');
-export const piAdapterCheckRequested = createAction('providerSettings/piAdapterCheckRequested');
-export const piAdapterCheckSettled = createAction<[installed: boolean | null]>(
-  'providerSettings/piAdapterCheckSettled',
-);
-export const piAdapterInstallRequested = createAction<[request: ProviderSettingsRequestContext]>(
-  'providerSettings/piAdapterInstallRequested',
-);
 
 function beginWrite(
   state: ProviderSettingsState,
@@ -241,17 +235,6 @@ providerSettingsReducer.with(providerSettingsRequestSettled, (state, { payload: 
   if (!request || request.status !== 'pending') return state;
   return { ...state, requests: updateItem(state.requests, { id, status }) };
 });
-providerSettingsReducer.with(piAdapterCheckRequested, (state) => ({
-  ...state,
-  piAdapter: { ...state.piAdapter, status: 'pending' },
-}));
-providerSettingsReducer.with(piAdapterCheckSettled, (state, { payload: [installed] }) => ({
-  ...state,
-  piAdapter: { installed, status: installed === null ? 'failure' : 'success' },
-}));
-providerSettingsReducer.with(piAdapterInstallRequested, (state, { payload: [request] }) =>
-  beginWrite(state, 'pi-adapter', request),
-);
 providerSettingsReducer.with(providerSettingsStopped, (state) => {
   let requests = state.requests;
   for (const id of requests.ids) {
@@ -263,10 +246,6 @@ providerSettingsReducer.with(providerSettingsStopped, (state) => {
     requests,
     pathsRevision: state.pathsRevision + 1,
     pathsStatus: state.pathsStatus === 'pending' ? 'idle' : state.pathsStatus,
-    piAdapter: {
-      ...state.piAdapter,
-      status: state.piAdapter.status === 'pending' ? 'idle' : state.piAdapter.status,
-    },
   };
 });
 providerSettingsReducer.with(providerCatalogLoaded, (state, { payload: [catalog] }) => ({
@@ -389,7 +368,9 @@ providerSettingsReducer.with(fastModeWriteSettled, (state, { payload: [providerI
 /** Read (or re-read) the profile list; ignored when the catalog advertises no profile support. */
 export const providerProfilesRequested = createAction('providerProfiles/requested');
 export const providerProfilesLoaded =
-  createAction<[profiles: ProviderProfile[], revision: number]>('providerProfiles/loaded');
+  createAction<[profiles: ProviderProfile[], revision: number, defaults?: ProviderDefaultConfig[]]>(
+    'providerProfiles/loaded',
+  );
 export const providerProfilesLoadFailed = createAction('providerProfiles/loadFailed');
 /** A `providers:profiles-changed` event (§5.54) — payload carries no env keys or values. */
 export const providerProfilesChanged = createAction<[revision: number]>('providerProfiles/changed');
@@ -402,12 +383,14 @@ export const providerProfileCreateRequested = createAction(
     name: string;
     env?: EnvEntryWrite[];
     backup?: boolean;
+    remoteCompatible?: boolean;
   }) => ({
     requestId: input.requestId,
     baseProviderId: input.baseProviderId,
     name: input.name,
     envRef: stageProfileEnv(input.env),
     ...(input.backup !== undefined ? { backup: input.backup } : {}),
+    ...(input.remoteCompatible !== undefined ? { remoteCompatible: input.remoteCompatible } : {}),
   }),
 );
 export const providerProfileUpdateRequested = createAction(
@@ -418,14 +401,40 @@ export const providerProfileUpdateRequested = createAction(
     name?: string;
     env?: EnvEntryWrite[];
     backup?: boolean;
+    remoteCompatible?: boolean;
   }) => ({
     requestId: input.requestId,
     profileId: input.profileId,
     name: input.name,
     envRef: stageProfileEnv(input.env),
     ...(input.backup !== undefined ? { backup: input.backup } : {}),
+    ...(input.remoteCompatible !== undefined ? { remoteCompatible: input.remoteCompatible } : {}),
   }),
 );
+/**
+ * Save the Default configuration's name, env and/or remote mark (`providers.profiles.updateDefault`).
+ * A blank name restores "Default"; omitted fields keep the saved value.
+ */
+export const providerDefaultUpdateRequested = createAction(
+  'providerProfiles/defaultUpdateRequested',
+  (input: {
+    requestId: string;
+    baseProviderId: string;
+    name?: string;
+    env?: EnvEntryWrite[];
+    remoteCompatible?: boolean;
+  }) => ({
+    requestId: input.requestId,
+    baseProviderId: input.baseProviderId,
+    name: input.name,
+    envRef: stageProfileEnv(input.env),
+    ...(input.remoteCompatible !== undefined ? { remoteCompatible: input.remoteCompatible } : {}),
+  }),
+);
+export const providerDefaultUpdateSucceeded = createAction<
+  [requestId: string, result: DefaultMutationResult]
+>('providerProfiles/defaultUpdateSucceeded');
+
 export const providerProfileDeleteRequested = createAction<
   [payload: { requestId: string; profileId: string }]
 >('providerProfiles/deleteRequested');
@@ -476,6 +485,105 @@ export const providerProfileActivationDismissed = createAction<[profileId: strin
   'providerProfiles/activationDismissed',
 );
 
+/** A profile's signed-in account email (Claude `identity`); `undefined` clears it. */
+export const providerProfileIdentityChanged = createAction<
+  [profileId: string, email: string | undefined]
+>('providerProfiles/identityChanged');
+
+// ---------------------------------------------------------------------------
+// Add-dialog setups for the Different login, API key and Token kinds. A setup
+// id doubles as its create request id. Typed secrets are staged like any
+// other env write and never ride on an action.
+// ---------------------------------------------------------------------------
+
+/**
+ * Different login: list `~/intent/profiles/<provider>/`, pick an unused
+ * folder (`<slug>-<suffix>` when free), save the profile with it, create the
+ * folder and open the terminal sign-in, then wait for it.
+ */
+export const providerProfileFolderSetupRequested = createAction<
+  [
+    payload: {
+      setupId: string;
+      provider: 'claude' | 'codex';
+      name: string;
+      backup: boolean;
+      /** The suffix the dialog previewed; used when that folder is free. */
+      suffix: string;
+    },
+  ]
+>('providerProfiles/folderSetupRequested');
+
+/** API key / Token: save the profile, then run the key check. */
+export const providerProfileSecretSetupRequested = createAction(
+  'providerProfiles/secretSetupRequested',
+  (input: {
+    setupId: string;
+    baseProviderId: string;
+    name: string;
+    backup: boolean;
+    env: EnvEntryWrite[];
+  }) => ({
+    setupId: input.setupId,
+    baseProviderId: input.baseProviderId,
+    name: input.name,
+    backup: input.backup,
+    envRef: stageProfileEnv(input.env),
+  }),
+);
+
+/**
+ * Edit an API key / Token profile whose key was replaced: save the update,
+ * then run the key check. The setup id doubles as the update request id.
+ */
+export const providerProfileSecretEditRequested = createAction(
+  'providerProfiles/secretEditRequested',
+  (input: {
+    setupId: string;
+    profileId: string;
+    name?: string;
+    backup?: boolean;
+    env: EnvEntryWrite[];
+  }) => ({
+    setupId: input.setupId,
+    profileId: input.profileId,
+    ...(input.name !== undefined ? { name: input.name } : {}),
+    ...(input.backup !== undefined ? { backup: input.backup } : {}),
+    envRef: stageProfileEnv(input.env),
+  }),
+);
+
+/**
+ * Sign in to the folder saved on an existing Different-login profile (edit
+ * screen, row ⋯ → Log In): create the folder, open the terminal sign-in, wait.
+ */
+export const providerProfileSavedFolderSignInRequested = createAction<
+  [payload: { setupId: string; profileId: string }]
+>('providerProfiles/savedFolderSignInRequested');
+
+/** After "Key was rejected": save the pasted replacement and check again. */
+export const providerProfileSecretRetryRequested = createAction(
+  'providerProfiles/secretRetryRequested',
+  (input: { setupId: string; env: EnvEntryWrite[] }) => ({
+    setupId: input.setupId,
+    envRef: stageProfileEnv(input.env),
+  }),
+);
+
+/** "Still waiting? Try again" (or a folder/terminal failure): sign in to the saved folder again. */
+export const providerProfileSignInRetryRequested = createAction<[setupId: string]>(
+  'providerProfiles/signInRetryRequested',
+);
+
+export const providerProfileSetupChanged = createAction<
+  [setupId: string, patch: Partial<Omit<ProviderProfileSetup, 'id'>>]
+>('providerProfiles/setupChanged');
+
+/** The dialog is done with a setup: stops its sign-in wait and forgets it. */
+export const providerProfileSetupDismissed = createAction<[setupId: string]>(
+  'providerProfiles/setupDismissed',
+);
+
 // Registration: state slice `profiles`, handlers in provider-profiles-state.
 const withProfiles = (
   state: ProviderSettingsState,
@@ -492,6 +600,12 @@ providerSettingsReducer.with(providerProfileCreateRequested, (state, { payload }
 );
 providerSettingsReducer.with(providerProfileUpdateRequested, (state, { payload }) =>
   withProfiles(state, profileHandlers.update(state.profiles, [payload])),
+);
+providerSettingsReducer.with(providerDefaultUpdateRequested, (state, { payload }) =>
+  withProfiles(state, profileHandlers.updateDefault(state.profiles, [payload])),
+);
+providerSettingsReducer.with(providerDefaultUpdateSucceeded, (state, { payload }) =>
+  withProfiles(state, profileHandlers.defaultSucceeded(state.profiles, payload)),
 );
 providerSettingsReducer.with(providerProfileDeleteRequested, (state, { payload }) =>
   withProfiles(state, profileHandlers.delete(state.profiles, payload)),
@@ -519,4 +633,13 @@ providerSettingsReducer.with(providerProfileSummaryStatusChanged, (state, { payl
 );
 providerSettingsReducer.with(providerProfileActivationDismissed, (state, { payload }) =>
   withProfiles(state, profileHandlers.activationDismissed(state.profiles, payload)),
+);
+providerSettingsReducer.with(providerProfileSetupChanged, (state, { payload }) =>
+  withProfiles(state, profileHandlers.setupChanged(state.profiles, payload)),
+);
+providerSettingsReducer.with(providerProfileSetupDismissed, (state, { payload }) =>
+  withProfiles(state, profileHandlers.setupDismissed(state.profiles, payload)),
+);
+providerSettingsReducer.with(providerProfileIdentityChanged, (state, { payload }) =>
+  withProfiles(state, profileHandlers.identityChanged(state.profiles, payload)),
 );
