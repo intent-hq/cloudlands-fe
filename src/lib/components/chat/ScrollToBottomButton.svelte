@@ -12,12 +12,19 @@
 
   let { onclick, disabled = false, floating = false }: Props = $props();
   const label = $derived(m.chat_chatPanel_scrollToBottom_tooltip());
+
+  // Hover/active tokens are translucent; layer them over the opaque fill so text never shows through.
+  const FLOATING_CLASSES = [
+    'rounded-full bg-background shadow-(--elevation-raised)',
+    'hover:bg-background hover:bg-[image:linear-gradient(var(--color-hover),var(--color-hover))]',
+    'active:bg-background active:bg-[image:linear-gradient(var(--color-active),var(--color-active))]',
+  ].join(' ');
 </script>
 
 <Button
   variant={floating ? 'outline' : 'ghost-light'}
   size={floating ? 'icon' : 'icon-sm'}
-  class={floating ? 'rounded-full bg-background shadow-(--elevation-raised)' : undefined}
+  class={floating ? FLOATING_CLASSES : undefined}
   data-testid={floating ? 'chat-floating-scroll-to-bottom-button' : 'chat-scroll-to-bottom-button'}
   {onclick}
   {disabled}

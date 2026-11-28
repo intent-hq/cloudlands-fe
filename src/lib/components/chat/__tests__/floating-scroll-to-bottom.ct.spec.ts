@@ -1,6 +1,12 @@
 import { expect, test, wheelUntilScrolled } from '../../../../test/ct-test';
 import ChatMessageNavigatorIntegrationHost from './ChatMessageNavigatorIntegrationHost.svelte';
 
+function alphaOf(color: string): number {
+  const match = color.match(/\/\s*([\d.]+)(%?)\s*\)$/) ?? color.match(/^rgba\([^)]*,\s*([\d.]+)()\)$/);
+  if (!match) return 1;
+  return match[2] === '%' ? Number(match[1]) / 100 : Number(match[1]);
+}
+
 for (const scenario of [
   { theme: 'light', width: 900, reducedMotion: 'no-preference' },
   { theme: 'dark', width: 360, reducedMotion: 'no-preference' },
@@ -31,6 +37,16 @@ for (const scenario of [
     expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(composerBox.y);
     await testInfo.attach('scrolled-up', {
       body: await page.screenshot(),
+      contentType: 'image/png',
+    });
+
+    await button.hover();
+    await expect
+      .poll(() => button.evaluate((el) => getComputedStyle(el).backgroundImage))
+      .not.toBe('none');
+    expect(alphaOf(await button.evaluate((el) => getComputedStyle(el).backgroundColor))).toBe(1);
+    await testInfo.attach('hovered', {
+      body: await button.screenshot(),
       contentType: 'image/png',
     });
 
