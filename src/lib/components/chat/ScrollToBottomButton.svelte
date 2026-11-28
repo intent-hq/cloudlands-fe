@@ -17,8 +17,8 @@
   // hover:/active:bg-background are required: they make tailwind-merge drop the variant's translucent fills.
   const FLOATING_CLASSES = [
     'rounded-full bg-background shadow-(--elevation-raised)',
-    'hover:bg-background hover:bg-[image:linear-gradient(var(--color-hover),var(--color-hover))]',
-    'active:bg-background active:bg-[image:linear-gradient(var(--color-active),var(--color-active))]',
+    'hover:bg-background hover:bg-linear-to-b hover:from-hover hover:to-hover',
+    'active:bg-background active:bg-linear-to-b active:from-active active:to-active',
   ].join(' ');
 </script>
 
