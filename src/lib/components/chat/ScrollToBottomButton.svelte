@@ -14,6 +14,7 @@
   const label = $derived(m.chat_chatPanel_scrollToBottom_tooltip());
 
   // Hover/active tokens are translucent; layer them over the opaque fill so text never shows through.
+  // hover:/active:bg-background are required: they make tailwind-merge drop the variant's translucent fills.
   const FLOATING_CLASSES = [
     'rounded-full bg-background shadow-(--elevation-raised)',
     'hover:bg-background hover:bg-[image:linear-gradient(var(--color-hover),var(--color-hover))]',

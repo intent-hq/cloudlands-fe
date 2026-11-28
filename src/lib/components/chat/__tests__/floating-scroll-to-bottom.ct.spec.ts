@@ -3,8 +3,9 @@ import ChatMessageNavigatorIntegrationHost from './ChatMessageNavigatorIntegrati
 
 function alphaOf(color: string): number {
   const match = color.match(/\/\s*([\d.]+)(%?)\s*\)$/) ?? color.match(/^rgba\([^)]*,\s*([\d.]+)()\)$/);
-  if (!match) return 1;
-  return match[2] === '%' ? Number(match[1]) / 100 : Number(match[1]);
+  if (match) return match[2] === '%' ? Number(match[1]) / 100 : Number(match[1]);
+  if (/^[a-z]+\([^/]*\)$/.test(color)) return 1;
+  throw new Error(`Cannot read alpha from color: ${color}`);
 }
 
 for (const scenario of [
