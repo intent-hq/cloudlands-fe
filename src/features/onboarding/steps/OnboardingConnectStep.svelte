@@ -300,7 +300,7 @@
       {#each cards as card (card.kind)}
         {@const selected = card.kind === kind}
         <Button
-          variant="outline"
+          variant="solid"
           role="radio"
           aria-checked={selected}
           disabled={saving}
@@ -308,7 +308,7 @@
           labelClass="flex items-start gap-3"
           class="h-auto justify-start gap-3 whitespace-normal p-4 text-left {selected
             ? 'border-foreground bg-muted'
-            : ''}"
+            : 'bg-transparent'}"
           data-testid={`onboarding-connect-kind-${card.kind}`}
           onclick={() => choose(card.kind)}
         >

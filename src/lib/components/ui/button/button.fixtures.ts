@@ -12,6 +12,8 @@ export const buttonFixtures = [
       'secondary',
       'ghost',
       'outline',
+      'solid',
+      'floating',
       'destructive',
       'active',
       'keyboard-focus',

@@ -757,9 +757,8 @@
         >{m.workspace_discussion_sharingOff_label()}</span
       >
       {#if canEnableSharing}<Button
-          variant="outline"
+          variant="solid"
           size="compact"
-          class="bg-background"
           onclick={onEnableSharing}>{m.workspace_discussion_turnOn_label()}</Button
         >{/if}
     </div>

@@ -8683,9 +8683,9 @@
               >
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="floating"
                   size="sm"
-                  class="h-7 rounded-full bg-background px-3 type-caption shadow-sm"
+                  class="h-7 rounded-full px-3 type-caption"
                   data-testid="pending-proposal-chip"
                   onclick={scrollToPendingProposal}
                 >

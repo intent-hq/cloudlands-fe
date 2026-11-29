@@ -606,9 +606,9 @@
       </div>
       {#if !$hidesAgentLifecycleActions$}
         <Button
-          variant="outline"
+          variant="solid"
           size="sm"
-          class="h-7 text-xs bg-background border border-border text-danger"
+          class="h-7 text-xs text-danger"
           onclick={handleAskAgent}
         >
           <Fa icon={faWandMagicSparkles} size="sm" class="mr-1.5" />
