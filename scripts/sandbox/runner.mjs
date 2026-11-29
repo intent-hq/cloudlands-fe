@@ -351,7 +351,7 @@ async function waitForSceneMarker(page, marker, options, pageErrors, readiness) 
       )
     );
   }
-  const sceneError = await readSceneError(page);
+  const sceneError = await readiness.race(readSceneError(page));
   if (sceneError) {
     throw new Error(
       withPageErrors(
@@ -431,11 +431,13 @@ export async function runSandbox(options, action) {
     page.on('console', (message) => {
       if (message.type() === 'error') consoleErrors.push(`console: ${message.text()}`);
     });
+    let pageReady = false;
     page.on('pageerror', (error) => {
       consoleErrors.push(`page: ${error.message}`);
       // A render throw can freeze the scene before it shows an error, and the run
-      // fails on this error anyway, so stop waiting now.
-      if (!options.allowConsoleErrors) readiness.record({ kind: 'page-error' });
+      // fails on this error anyway, so stop waiting now. After readiness the final
+      // console-error check reports it.
+      if (!pageReady && !options.allowConsoleErrors) readiness.record({ kind: 'page-error' });
     });
     page.on('response', (response) => {
       readiness.record(
@@ -447,6 +449,7 @@ export async function runSandbox(options, action) {
       );
     });
     await waitForSandboxPage(page, options, url, consoleErrors, readiness);
+    pageReady = true;
     debug('preview ready');
     const result = await action({
       page,

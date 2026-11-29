@@ -413,6 +413,19 @@ describe('runSandbox scene and page errors', () => {
     expect(browser.close).toHaveBeenCalled();
   });
 
+  it('leaves a page error after readiness to the final console-error check', async () => {
+    const { page, listeners } = mockPage();
+    playwright.launch.mockResolvedValue(mockBrowser(page));
+
+    await expect(
+      runSandbox(parseSandboxArgs(args), async ({ waitForStability }) => {
+        emitPageError(listeners, 'late failure');
+        await waitForStability();
+        return 'captured';
+      }),
+    ).rejects.toThrow(/^Page reported console errors:\npage: late failure$/);
+  });
+
   it('stops at the scene error marker and prints the scene text with collected errors', async () => {
     const { page, listeners } = mockPage({
       locator: vi.fn(() => ({
