@@ -24,6 +24,8 @@
     providerProfileMutationDismissed,
   } from '$store/renderer/slices/provider-settings/provider-settings-slice';
   import { selectProviderProfileMutations } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+  import { selectIsDaemonAppOwned } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
+  import { restartGuidance } from '$features/settings/profile-env-form';
 
   interface Props {
     open?: boolean;
@@ -79,11 +81,22 @@
     if (!settled || settled.status === 'pending') return;
     appStore.dispatch(providerProfileMutationDismissed(id));
     activeRequestId = null;
+    const saved = m.settings_providers_apiKeySaved_label({ provider: providerName });
     if (settled.status === 'success') {
       open = false;
-      notify.success(m.settings_providers_apiKeySaved_label({ provider: providerName }));
-    } else {
+      // Running agents keep the environment they started with.
+      if (settled.activation?.envChanged) {
+        notify.warning(saved, {
+          description: restartGuidance(selectIsDaemonAppOwned.select(appStore.state)),
+        });
+      } else {
+        notify.success(saved);
+      }
+    } else if (open) {
       generalError = m.settings_providerDefault_saveFailed_error();
+    } else {
+      // Closed while saving: the error would otherwise never be seen.
+      notify.error(m.settings_providerDefault_saveFailed_error());
     }
   });
 
