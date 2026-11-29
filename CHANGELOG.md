@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.399.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.399.1...v2.399.2) (2026-11-29)
+
+
+### 🐛 Bug Fixes
+
+* render Markdown in user chat messages ([#5152](https://github.com/intent-hq/cloudlands-fe/issues/5152)) ([27838af](https://github.com/intent-hq/cloudlands-fe/commit/27838afa3f36354be261e3e4f39cf6da5e76c576))
+
 ## [2.399.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.399.0...v2.399.1) (2026-11-29)
 
 
