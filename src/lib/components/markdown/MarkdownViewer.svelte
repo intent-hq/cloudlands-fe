@@ -62,6 +62,7 @@
     renderDiagrams?: boolean;
     /** GitHub-style embedded HTML, still sanitized before rendering. */
     allowSanitizedHtml?: boolean;
+    autoDetectMentions?: boolean;
     /** PROTOCOL §7.1 dimensions keyed by Markdown src; reserve image space while loading. */
     media?: TextBlockMedia;
   }
@@ -81,6 +82,7 @@
     renderRichFencesAsCode = false,
     renderDiagrams = false,
     allowSanitizedHtml = false,
+    autoDetectMentions = true,
     media,
   }: Props = $props();
 
@@ -95,7 +97,7 @@
       : content,
   );
 
-  const contentComplexity = $derived(classifyMarkdownContent(markdownContent));
+  const contentComplexity = $derived(classifyMarkdownContent(markdownContent, autoDetectMentions));
 
   let staticContentElement: HTMLElement | null = $state(null);
   let processedContent = $state('');
@@ -188,6 +190,7 @@
       renderRichFencesAsCode: renderRichFencesAsCode || renderDiagrams,
       processPrimitives: !renderDiagrams,
       allowSanitizedHtml,
+      autoDetectMentions,
       renderMath: !isStreaming,
       workspaceFileVersion,
     };
@@ -454,6 +457,7 @@
           {renderRichFencesAsCode}
           {renderDiagrams}
           {allowSanitizedHtml}
+          {autoDetectMentions}
           {media}
         />
       {/if}

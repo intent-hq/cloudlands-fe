@@ -2198,7 +2198,7 @@
                   <!-- Render text with inline @mentions as chips -->
                   {#each parsedMessage.segments as segment, i (i)}
                     {#if segment.type === 'text'}
-                      {#if classifyMarkdownContent(segment.content) === 'static'}
+                      {#if classifyMarkdownContent(segment.content, false) === 'static'}
                         <MarkdownViewer
                           content={segment.content}
                           className={parsedMessage.segments.length > 1
@@ -2206,6 +2206,8 @@
                             : ''}
                           workspaceId={getOwningWorkspaceId()}
                           allowFileMedia={false}
+                          autoDetectMentions={false}
+                          renderRichFencesAsCode
                           chatImageThumbnails
                         />
                       {:else}
