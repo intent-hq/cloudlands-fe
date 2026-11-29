@@ -94,6 +94,26 @@ export function checkOpenExternal(
   return url;
 }
 
+/**
+ * A link the app window tries to open itself (`window.open`, a target link, a
+ * navigation away from `intent-app://<appId>/`): the same `openExternal`
+ * feature, scheme, URL and rate rules as `intent.os.openExternal`, so a declined
+ * or narrowed grant also holds for links. Returns the URL to open, or null.
+ */
+export function authorizeAppLink(
+  grant: Grant,
+  granted: IntentAppScopes | null | undefined,
+  url: string,
+  limit: RollingLimit,
+): string | null {
+  try {
+    const checked = checkOpenExternal(grant, granted, url);
+    return limit.take() === null ? checked : null;
+  } catch {
+    return null;
+  }
+}
+
 /** `intent.clipboard.writeText` takes at most 1 MiB of text. */
 const MAX_CLIPBOARD_TEXT_BYTES = 1024 * 1024;
 

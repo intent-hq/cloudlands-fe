@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  authorizeAppLink,
   checkOpenExternal,
   isBundlePath,
   isHttpsUrl,
@@ -108,5 +109,22 @@ describe('app window chrome page', () => {
     expect(
       chromeShowsSheet({ prompt: null, secret: { requestId: 'r', name: 'A', reason: null } }),
     ).toBe(true);
+  });
+});
+
+describe('app links (window.open, target links, navigation)', () => {
+  it('open only with the openExternal grant, its schemes and the shared rate limit', () => {
+    const limit = new RollingLimit(10, 60_000, () => 0);
+    const without = { level: 2, features: [] };
+    expect(authorizeAppLink(without, null, 'https://a.com', limit)).toBeNull();
+    const grant = { level: 2, features: ['openExternal'] };
+    expect(authorizeAppLink(grant, null, 'https://a.com', limit)).toBe('https://a.com');
+    expect(authorizeAppLink(grant, null, 'http://a.com', limit)).toBeNull();
+    expect(
+      authorizeAppLink(grant, { openExternal: { schemes: ['mailto'] } }, 'https://a.com', limit),
+    ).toBeNull();
+    for (let index = 0; index < 9; index += 1)
+      authorizeAppLink(grant, null, 'https://a.com', limit);
+    expect(authorizeAppLink(grant, null, 'https://a.com', limit)).toBeNull();
   });
 });

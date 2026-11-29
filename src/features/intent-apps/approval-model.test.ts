@@ -195,4 +195,14 @@ describe('approval model', () => {
       features: ['models', 'notifications'],
     });
   });
+
+  it('sends the default https scope when openExternal has no requested scope', () => {
+    const level2 = app({
+      permissions: { level: 2, features: ['openExternal'], scopes: {} },
+      risk: { tier: 'standard', flags: [] },
+    });
+    const params = approveParams(level2, initialSelection(level2, env), env, true);
+    expect(params.features).toEqual(['openExternal']);
+    expect(params.grantedScopes).toEqual({ openExternal: { schemes: ['https'] } });
+  });
 });

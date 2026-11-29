@@ -73,6 +73,7 @@ import {
   type AppChromeState,
 } from './app-chrome-page';
 import {
+  authorizeAppLink,
   BridgeCallError,
   openExternalLimit,
   permissionClasses,
@@ -844,16 +845,15 @@ export class IntentAppHost {
     if (process.platform !== 'darwin') window.setMenu(null);
     // The title is the window's identity (Intent OS finds the window by it).
     window.on('page-title-updated', (event) => event.preventDefault());
+    // Links leave the app only through the openExternal grant (feature, schemes, rate).
     contents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:/i.test(url)) {
-        openExternal(url).catch(() => {});
-      }
+      this.openAppLink(app.id, url);
       return { action: 'deny' };
     });
     const onNavigate = (event: Electron.Event, url: string) => {
       if (this.isOwnUrl(app.id, url)) return;
       event.preventDefault();
-      if (/^https?:/i.test(url)) openExternal(url).catch(() => {});
+      this.openAppLink(app.id, url);
     };
     contents.on('will-navigate', onNavigate);
     contents.on('will-redirect', onNavigate);
@@ -873,6 +873,23 @@ export class IntentAppHost {
     ses.setPermissionCheckHandler(() => false);
     ses.setDevicePermissionHandler(() => false);
     this.securedPartitions.add(CHROME_PARTITION);
+  }
+
+  /** Open a link of the app in the browser when its openExternal grant allows it; else drop it. */
+  private openAppLink(appId: string, url: string): void {
+    const entry = this.open.get(appId);
+    if (!entry || entry.ending) return;
+    const allowed = authorizeAppLink(
+      entry.session,
+      entry.session.grantedScopes,
+      url,
+      entry.openExternalLimit,
+    );
+    if (!allowed) {
+      logger.debug('Dropped an app link without an openExternal grant for it', { appId });
+      return;
+    }
+    openExternal(allowed).catch(() => {});
   }
 
   private isOwnUrl(appId: string, url: string): boolean {

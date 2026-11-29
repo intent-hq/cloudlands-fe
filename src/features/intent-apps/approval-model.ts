@@ -35,6 +35,7 @@ export const MAX_USER_PICKS = 8;
 
 const CWD_ORDER: readonly IntentAppCwdMode[] = ['temp', 'approved-dirs', 'any'];
 const DEFAULT_METHODS = ['GET', 'HEAD'];
+const DEFAULT_SCHEMES = ['https'];
 /** The features a daemon without `intentAppsPrivileged` knows. */
 const M1_FEATURES = new Set(['notifications', 'models', 'globalShortcuts', 'alwaysOnTop']);
 
@@ -222,9 +223,16 @@ export function initialSelection(app: IntentApp, env: ApprovalEnvironment): Appr
       write: fsListSelection(scopes.fs?.write, reviewing ? (grant?.fs?.write ?? []) : null, env),
     },
     secrets: scopes.secrets ? { names: subset(scopes.secrets.names, grant?.secrets?.names) } : null,
-    openExternal: scopes.openExternal
-      ? { schemes: subset(scopes.openExternal.schemes, grant?.openExternal?.schemes) }
-      : null,
+    // Without a requested scope the default is ["https"]; the approval sends it explicitly.
+    openExternal:
+      scopes.openExternal || app.permissions.features.includes('openExternal')
+        ? {
+            schemes: subset(
+              scopes.openExternal?.schemes ?? DEFAULT_SCHEMES,
+              grant?.openExternal?.schemes,
+            ),
+          }
+        : null,
     askBeforeEachCommand:
       reviewing && app.approval.executionPolicy
         ? app.approval.executionPolicy.exec === 'prompt-each-time'
