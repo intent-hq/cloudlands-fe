@@ -63,6 +63,7 @@
     /** GitHub-style embedded HTML, still sanitized before rendering. */
     allowSanitizedHtml?: boolean;
     autoDetectMentions?: boolean;
+    showSourceWhileLoading?: boolean;
     /** PROTOCOL §7.1 dimensions keyed by Markdown src; reserve image space while loading. */
     media?: TextBlockMedia;
   }
@@ -83,6 +84,7 @@
     renderDiagrams = false,
     allowSanitizedHtml = false,
     autoDetectMentions = true,
+    showSourceWhileLoading = false,
     media,
   }: Props = $props();
 
@@ -482,7 +484,7 @@
     {@html contentHtml}
     {@render imageActionsOverlay()}
   </div>
-{:else if contentComplexity === 'simple' && !allowSanitizedHtml}
+{:else if (contentComplexity === 'simple' && !allowSanitizedHtml) || (showSourceWhileLoading && !processedContent)}
   <div class="markdown-viewer simple-content {className}">
     <p class="whitespace-pre-wrap">{markdownContent}</p>
   </div>
