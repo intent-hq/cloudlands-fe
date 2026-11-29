@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.399.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.398.3...v2.399.0) (2026-11-29)
+
+
+### 🚀 Features
+
+* **hud:** add a named preview for the HUD left column ([#5149](https://github.com/intent-hq/cloudlands-fe/issues/5149)) ([2a30d5c](https://github.com/intent-hq/cloudlands-fe/commit/2a30d5c3c3cfb26729f62aab705a3a8f9510bdb4))
+
+
+### 🐛 Bug Fixes
+
+* **chat:** keep floating scroll-to-bottom button opaque on hover ([#5151](https://github.com/intent-hq/cloudlands-fe/issues/5151)) ([0cc7d7c](https://github.com/intent-hq/cloudlands-fe/commit/0cc7d7cc4e098ad96c8dd5d7b5476763e771b419))
+
 ## [2.398.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.398.2...v2.398.3) (2026-11-29)
 
 
