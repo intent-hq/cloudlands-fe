@@ -90,3 +90,32 @@ describe('session recovery after a lost app connection', () => {
     expect(isSameGrant(session, { ...session, features: ['models'] })).toBe(false);
   });
 });
+
+describe('session recovery with M3 scope grants', () => {
+  const base = {
+    bundleHash: 'sha256:a',
+    level: 3 as const,
+    features: ['network'],
+    grantedScopes: { network: { origins: ['https://a.com'], methods: ['GET'] } },
+    executionPolicy: null,
+  };
+
+  it('keeps the window for the same scopes in another key order', () => {
+    expect(
+      isSameGrant(base, {
+        ...base,
+        grantedScopes: { network: { methods: ['GET'], origins: ['https://a.com'] } },
+      }),
+    ).toBe(true);
+  });
+
+  it('ends the window when a scope or the execution policy changed', () => {
+    expect(
+      isSameGrant(base, {
+        ...base,
+        grantedScopes: { network: { origins: ['https://b.com'], methods: ['GET'] } },
+      }),
+    ).toBe(false);
+    expect(isSameGrant(base, { ...base, executionPolicy: { exec: 'auto' } })).toBe(false);
+  });
+});

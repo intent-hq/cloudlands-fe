@@ -17,11 +17,19 @@
  * The open entry (`intent --open-app <id>`, `intent://app/<id>`) names no
  * machine: `open-app-target.ts` picks one. The Intent OS state file lists this
  * computer's apps only.
+ *
+ * M3 (`intentAppsPrivileged: 1`): main also follows `app:permission-request`,
+ * `app:permission-resolved`, `app:secret-requested` and `app:secrets-changed`,
+ * hands them to the machine's app host (prompts and secret inputs show in
+ * host-owned chrome on the app window), and reads `app.pendingPermissions`
+ * again after each reconnect. The install review sends the granted scopes,
+ * the execution policy and the risk acknowledgement with `app.approve`.
  */
 import { spawn } from 'child_process';
 import { createHash } from 'crypto';
-import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { app as electronApp, BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { existsSync } from 'fs';
+import os from 'os';
 import path from 'path';
 import { z } from 'zod';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
@@ -31,6 +39,8 @@ import {
   INTENT_APPS_OFF_STATE,
   isIntentAppId,
   type IntentApp,
+  type IntentAppAuditPage,
+  type IntentAppPermissionRequest,
   type IntentAppsActionError,
   type IntentAppsActionResult,
   type IntentAppsState,
@@ -68,7 +78,15 @@ import {
 
 const logger = new Logger('IntentApps');
 const CHANNELS = IPC_CHANNELS.INTENT_APPS;
-const APP_EVENTS = ['app:installed', 'app:removed', 'app:approval-changed'] as const;
+const LIBRARY_EVENTS = ['app:installed', 'app:removed', 'app:approval-changed'] as const;
+/** M3 events: only on a daemon with `intentAppsPrivileged: 1`. */
+const PRIVILEGED_EVENTS = [
+  'app:permission-request',
+  'app:permission-resolved',
+  'app:secret-requested',
+  'app:secrets-changed',
+] as const;
+const APP_EVENTS: readonly string[] = [...LIBRARY_EVENTS, ...PRIVILEGED_EVENTS];
 
 /** The Intent OS helper (intent-hq/intent-os): focuses an open app's window, else opens it. */
 const INTENT_OS_APPS_HELPER = '/usr/lib/intent-os/apps';
@@ -88,6 +106,8 @@ interface Machine {
   iconCache: Map<string, string | null>;
   /** Package uploads this desktop app began on the machine and has not ended. */
   uploads: Set<string>;
+  /** The machine reconnected: read the open app prompts again (M3). */
+  promptSnapshotDue: boolean;
 }
 
 let labEnabled = false;
@@ -115,11 +135,60 @@ const InstallSchema = z
   })
   .refine((params) => (params.path === undefined) !== (params.uploadId === undefined));
 const UploadSchema = z.object({ uploadId: z.string().min(1) });
-const ApproveSchema = z.object({
+const StringList = z.array(z.string().min(1)).max(64);
+/** `grantedScopes` in the manifest shape (the daemon checks each value against the request). */
+const GrantedScopesSchema = z
+  .object({
+    network: z
+      .object({
+        origins: StringList,
+        methods: StringList.optional(),
+        allowPrivateNet: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    exec: z
+      .object({
+        commands: StringList,
+        allowShell: z.boolean().optional(),
+        cwdMode: z.enum(['temp', 'approved-dirs', 'any']).optional(),
+      })
+      .strict()
+      .optional(),
+    fs: z.object({ read: StringList.optional(), write: StringList.optional() }).strict().optional(),
+    secrets: z
+      .object({
+        names: StringList,
+        bindings: z
+          .record(z.string(), z.object({ origins: StringList, commands: StringList }).strict())
+          .optional(),
+      })
+      .strict()
+      .optional(),
+    openExternal: z.object({ schemes: StringList }).strict().optional(),
+  })
+  .strict();
+const ApproveSchema = z
+  .object({
+    appId: z.string().refine(isIntentAppId),
+    bundleHash: z.string().min(1),
+    level: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+    features: z.array(z.enum(INTENT_APP_FEATURES as [string, ...string[]])),
+    grantedScopes: GrantedScopesSchema.optional(),
+    executionPolicy: z
+      .object({ exec: z.enum(['auto', 'prompt-each-time']) })
+      .strict()
+      .optional(),
+    riskAcknowledged: z.boolean().optional(),
+    // A dry run: the daemon checks the proposed grant and answers its risk; nothing is stored.
+    dryRun: z.boolean().optional(),
+  })
+  .strict();
+const PickFolderSchema = z.object({ title: z.string().max(128).optional() }).optional();
+const AuditListSchema = z.object({
   appId: z.string().refine(isIntentAppId),
-  bundleHash: z.string().min(1),
-  level: z.union([z.literal(1), z.literal(2), z.literal(3)]),
-  features: z.array(z.enum(INTENT_APP_FEATURES as [string, ...string[]])),
+  cursor: z.string().min(1).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
 });
 
 /** Partition key of a remote machine: short, stable and free of the connection id's characters. */
@@ -147,7 +216,28 @@ function admin(backendId: string): AppHostAdmin {
     },
     // The same transport and credentials as the machine's administrator connection.
     createSocket: () => createBackendSocket(getBackendClientForId(backendId).getConfig()),
+    hostBlockedPaths: async () => {
+      // Only this computer's daemon shares our file system.
+      if (backendId !== LOCAL_CONNECTION_ID) return null;
+      const hello = await getBackendClientForId(backendId).readHelloSnapshot();
+      if (capabilities(hello)?.intentAppsPrivileged !== 1) return null;
+      return hostStatePaths();
+    },
   };
+}
+
+/** This desktop app's state folders that hold tokens (at most 8, absolute). */
+function hostStatePaths(): string[] {
+  const paths = new Set<string>();
+  for (const name of ['userData', 'sessionData'] as const) {
+    try {
+      const value = electronApp.getPath(name);
+      if (value && path.isAbsolute(value)) paths.add(value);
+    } catch {
+      // Not set on this platform.
+    }
+  }
+  return [...paths].slice(0, 8);
 }
 
 function machineFor(backendId: string): Machine {
@@ -165,6 +255,7 @@ function machineFor(backendId: string): Machine {
     label: null,
     iconCache: new Map(),
     uploads: new Set(),
+    promptSnapshotDue: false,
   };
   machine.host = new IntentAppHost(
     admin(backendId),
@@ -173,6 +264,10 @@ function machineFor(backendId: string): Machine {
     local
       ? LOCAL_APP_HOST_MACHINE
       : { key: machineKey(backendId), label: () => machine.label ?? backendId },
+    (appId, message) => {
+      setState(machine, { ...machine.state, revokeFailure: { appId, message } });
+      void refresh(machine);
+    },
   );
   machine.host.registerIpc();
   machines.set(backendId, machine);
@@ -273,20 +368,38 @@ async function refreshNow(machine: Machine): Promise<void> {
     }
     await readLabel(machine);
     if (!machine.subscriptionId) {
+      const privileged = capabilities(hello)?.intentAppsPrivileged === 1;
       const result = await client.request<{ subscriptionId?: string }>('events.subscribe', {
-        eventTypes: [...APP_EVENTS],
+        eventTypes: privileged ? [...APP_EVENTS] : [...LIBRARY_EVENTS],
       });
       machine.subscriptionId = result?.subscriptionId ?? null;
     }
     const { apps } = await client.request<{ apps: IntentApp[] }>('app.list', {});
     machine.loaded = true;
+    const privileged = capabilities(hello)?.intentAppsPrivileged === 1;
+    if (privileged) machine.host.reconcileSecretRequests(apps);
+    if (machine.promptSnapshotDue) {
+      machine.promptSnapshotDue = false;
+      if (privileged && machine.host.openAppIds().length > 0) void readPendingPermissions(machine);
+    }
     setState(machine, {
       labEnabled: true,
       supported: true,
       packages: capabilities(hello)?.intentAppPackages === 1,
+      privileged,
+      homeDir: machine.backendId === LOCAL_CONNECTION_ID ? os.homedir() : null,
       apps,
       openAppIds,
       error: null,
+      // A revoke failure stays until that app is no longer approved.
+      revokeFailure:
+        machine.state.revokeFailure &&
+        apps.some(
+          (app) =>
+            app.id === machine.state.revokeFailure?.appId && app.approval.status === 'approved',
+        )
+          ? machine.state.revokeFailure
+          : null,
     });
   } catch (error) {
     if ((error as { rpcCode?: unknown } | null)?.rpcCode === -32003) {
@@ -327,6 +440,48 @@ function refreshAll(): Promise<void> {
   return Promise.all([...machines.values()].map((machine) => refresh(machine))).then(() => {});
 }
 
+/** The open prompts after a reconnect (`app.pendingPermissions`): the snapshot replaces them. */
+async function readPendingPermissions(machine: Machine): Promise<void> {
+  try {
+    const { requests } = await getBackendClientForId(machine.backendId).request<{
+      requests: IntentAppPermissionRequest[];
+    }>('app.pendingPermissions', {});
+    machine.host.setPendingPermissions(Array.isArray(requests) ? requests : []);
+  } catch (error) {
+    logger.debug('Could not read the open app prompts', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/** An M3 event for the machine's app windows (prompts, secret inputs, secrets-changed). */
+function onPrivilegedEvent(machine: Machine, type: string, data: Record<string, unknown>): void {
+  const appId = data.appId;
+  if (!isIntentAppId(appId)) return;
+  if (type === 'app:permission-request') {
+    if (typeof data.requestId !== 'string' || !Array.isArray(data.options)) return;
+    machine.host.onPermissionRequest(data as unknown as IntentAppPermissionRequest);
+  } else if (type === 'app:permission-resolved') {
+    if (typeof data.requestId === 'string')
+      machine.host.onPermissionResolved(appId, data.requestId);
+  } else if (type === 'app:secret-requested') {
+    if (typeof data.requestId !== 'string' || typeof data.name !== 'string') return;
+    machine.host.onSecretRequested({
+      appId,
+      requestId: data.requestId,
+      name: data.name,
+      reason: typeof data.reason === 'string' ? data.reason : null,
+    });
+  } else if (type === 'app:secrets-changed') {
+    const names = Array.isArray(data.names)
+      ? data.names.filter((name): name is string => typeof name === 'string')
+      : [];
+    machine.host.onSecretsChanged(appId, names);
+    // `App.secrets` holds the provided state.
+    void refresh(machine);
+  }
+}
+
 function onNotification(backendId: string, notification: JsonRpcNotification): void {
   if (notification.method !== 'events.event') return;
   const machine = machines.get(backendId);
@@ -336,8 +491,15 @@ function onNotification(backendId: string, notification: JsonRpcNotification): v
     event?: { type?: unknown; data?: { appId?: unknown } };
   } | null;
   const type = params?.event?.type;
-  if (typeof type !== 'string' || !(APP_EVENTS as readonly string[]).includes(type)) return;
+  if (typeof type !== 'string' || !APP_EVENTS.includes(type)) return;
   if (machine.subscriptionId && params?.subscriptionId !== machine.subscriptionId) return;
+  if ((PRIVILEGED_EVENTS as readonly string[]).includes(type)) {
+    const data = params?.event?.data;
+    if (data && typeof data === 'object') {
+      onPrivilegedEvent(machine, type, data as Record<string, unknown>);
+    }
+    return;
+  }
   const appId = params?.event?.data?.appId;
   if (type === 'app:removed' && typeof appId === 'string') {
     void machine.host.clearAppStorage(appId);
@@ -459,6 +621,23 @@ async function pickPackage(owner: BrowserWindow | null): Promise<{ path: string 
   return { path: /(^|[\\/])intent-app\.json$/i.test(picked) ? path.dirname(picked) : picked };
 }
 
+/**
+ * The native folder picker for a `$USER_PICK` entry of the install review. It
+ * picks a folder on this computer, so it is for this computer's library only;
+ * the daemon canonicalizes and checks the path at `app.approve`.
+ */
+async function pickFolder(
+  owner: BrowserWindow | null,
+  title: string | undefined,
+): Promise<{ path: string } | null> {
+  const result = await showOpenDialog(owner, {
+    properties: ['openDirectory', 'createDirectory'],
+    ...(title ? { title } : {}),
+  });
+  const picked = result.canceled ? null : result.filePaths[0];
+  return picked ? { path: picked } : null;
+}
+
 /** Package upload requests: chunks of a remote machine ride its transfer connection. */
 function packageRequest(machine: Machine): PackageRequest {
   return <T>(method: string, params: Record<string, unknown>) =>
@@ -478,12 +657,13 @@ function libraryRequest<T>(
   event: IpcMainInvokeEvent,
   method: string,
   params: Record<string, unknown>,
+  changesLibrary = true,
 ): Promise<IntentAppsActionResult<T>> {
   return action(async () => {
     requireLab();
     const machine = senderMachine(event);
     const result = await getBackendClientForId(machine.backendId).request<T>(method, params);
-    void refresh(machine);
+    if (changesLibrary) void refresh(machine);
     return result;
   });
 }
@@ -610,8 +790,43 @@ export function setupIntentAppsIPC(): void {
     CHANNELS.APPROVE,
     createValidatedHandler(
       ApproveSchema,
-      async (event, params) => libraryRequest<{ app: IntentApp }>(event, 'app.approve', params),
+      async (event, params) =>
+        libraryRequest<{ app: IntentApp }>(event, 'app.approve', params, !params.dryRun),
       CHANNELS.APPROVE,
+    ),
+  );
+  ipcMain.handle(
+    CHANNELS.PICK_FOLDER,
+    createValidatedHandler(
+      PickFolderSchema,
+      async (event, params) =>
+        action(async () => {
+          requireLab();
+          // A folder of this computer means nothing to another machine's daemon.
+          if (senderMachine(event).backendId !== LOCAL_CONNECTION_ID) {
+            throw Object.assign(new Error('Folders can be chosen only for this computer'), {
+              data: { code: 'not-supported' },
+            });
+          }
+          return pickFolder(BrowserWindow.fromWebContents(event.sender), params?.title);
+        }),
+      CHANNELS.PICK_FOLDER,
+    ),
+  );
+  ipcMain.handle(
+    CHANNELS.AUDIT_LIST,
+    createValidatedHandler(
+      AuditListSchema,
+      async (event, params) =>
+        action(async () => {
+          requireLab();
+          const machine = senderMachine(event);
+          return getBackendClientForId(machine.backendId).request<IntentAppAuditPage>(
+            'app.audit.list',
+            params,
+          );
+        }),
+      CHANNELS.AUDIT_LIST,
     ),
   );
   ipcMain.handle(
@@ -660,6 +875,8 @@ export function setupIntentAppsIPC(): void {
     const machine = machines.get(backendId);
     if (!machine) return;
     machine.subscriptionId = null;
+    // The refresh reads `app.pendingPermissions` again for the open windows.
+    machine.promptSnapshotDue = true;
     void refresh(machine);
   });
 

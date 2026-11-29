@@ -14,14 +14,134 @@ export function isIntentAppId(value: unknown): value is string {
   return typeof value === 'string' && INTENT_APP_ID_PATTERN.test(value);
 }
 
-export type IntentAppFeature = 'notifications' | 'models' | 'globalShortcuts' | 'alwaysOnTop';
+export type IntentAppFeature =
+  | 'notifications'
+  | 'models'
+  | 'globalShortcuts'
+  | 'alwaysOnTop'
+  // M3 (`intentAppsPrivileged: 1`), level 2:
+  | 'clipboardWrite'
+  | 'openExternal'
+  | 'tray'
+  // M3, level 3:
+  | 'network'
+  | 'exec'
+  | 'fsRead'
+  | 'fsWrite'
+  | 'clipboardRead'
+  | 'secrets';
 
-export const INTENT_APP_FEATURES: readonly IntentAppFeature[] = [
-  'notifications',
-  'models',
-  'globalShortcuts',
-  'alwaysOnTop',
-];
+/** Every feature and the lowest level that may list it (contract table "Features"). */
+export const INTENT_APP_FEATURE_LEVEL: Readonly<Record<IntentAppFeature, 2 | 3>> = {
+  notifications: 2,
+  models: 2,
+  globalShortcuts: 2,
+  alwaysOnTop: 2,
+  clipboardWrite: 2,
+  openExternal: 2,
+  tray: 2,
+  network: 3,
+  exec: 3,
+  fsRead: 3,
+  fsWrite: 3,
+  clipboardRead: 3,
+  secrets: 3,
+};
+
+export const INTENT_APP_FEATURES: readonly IntentAppFeature[] = Object.keys(
+  INTENT_APP_FEATURE_LEVEL,
+) as IntentAppFeature[];
+
+/** Whether a grant (`level`, `features`) holds `feature` (the level must reach the feature's level). */
+export function grantHasFeature(
+  grant: { level: number | null; features: readonly string[] },
+  feature: string,
+): boolean {
+  const needed = (INTENT_APP_FEATURE_LEVEL as Record<string, number | undefined>)[feature];
+  return needed !== undefined && (grant.level ?? 0) >= needed && grant.features.includes(feature);
+}
+
+/** `"$USER_PICK"`: the user picks the folder in the native picker (fs scope lists). */
+export const INTENT_APP_USER_PICK = '$USER_PICK';
+
+/** `permissions.scopes` (M3, "Permission scopes"); also the shape of `grantedScopes`. */
+export interface IntentAppScopes {
+  network?: { origins: string[]; methods?: string[]; allowPrivateNet?: boolean };
+  exec?: { commands: string[]; allowShell?: boolean; cwdMode?: IntentAppCwdMode };
+  fs?: { read?: string[]; write?: string[] };
+  secrets?: {
+    names: string[];
+    bindings?: Record<string, { origins: string[]; commands: string[] }>;
+  };
+  openExternal?: { schemes: string[] };
+}
+
+export type IntentAppCwdMode = 'temp' | 'approved-dirs' | 'any';
+
+/** `executionPolicy` (M3, "Approving scopes"). */
+export interface IntentAppExecutionPolicy {
+  exec: 'auto' | 'prompt-each-time';
+}
+
+export type IntentAppRiskFlag =
+  | 'network-any-origin'
+  | 'network-private'
+  | 'exec-any-command'
+  | 'exec-shell'
+  | 'exec-cwd-any'
+  | 'fs-write-broad'
+  | 'fs-sensitive';
+
+/** `App.risk` (M3, "Risk tiers"): computed by the daemon from the requested permissions. */
+interface IntentAppRisk {
+  tier: 'standard' | 'scoped' | 'critical';
+  flags: IntentAppRiskFlag[];
+}
+
+/** `AppPermissionRequest` (M3, "App permission prompts"): the §8 request plus `appId`. */
+export interface IntentAppPermissionRequest {
+  requestId: string;
+  appId: string;
+  sessionId: string;
+  title: string;
+  description: string | null;
+  options: Array<{
+    id: string;
+    label: string;
+    description: string | null;
+    destructive: boolean;
+    kind: string;
+  }>;
+  agentName: string | null;
+  riskLevel: string | null;
+  timestamp: number;
+}
+
+/** `app:secret-requested` data (M3, "Secrets"). */
+export interface IntentAppSecretRequest {
+  appId: string;
+  requestId: string;
+  name: string;
+  reason: string | null;
+}
+
+/** `AppAuditEntry` (M3, "Audit log"), newest first. */
+export interface IntentAppAuditEntry {
+  id: string;
+  appId: string;
+  at: string;
+  sessionId: string | null;
+  action: string;
+  outcome: 'ok' | 'denied' | 'error';
+  code: string | null;
+  summary: string;
+  durationMs: number | null;
+}
+
+export interface IntentAppAuditPage {
+  entries: IntentAppAuditEntry[];
+  nextCursor: string | null;
+}
 
 interface IntentAppWindowSpec {
   width: number;
@@ -36,10 +156,13 @@ type IntentAppApprovalStatus = 'pending' | 'approved' | 'revoked';
 
 interface IntentAppApproval {
   status: IntentAppApprovalStatus;
-  level: 1 | 2 | null;
+  level: 1 | 2 | 3 | null;
   features: string[];
   bundleHash: string | null;
   approvedAt: string | null;
+  /** M3: absent from a daemon without `intentAppsPrivileged`. */
+  grantedScopes?: IntentAppScopes | null;
+  executionPolicy?: IntentAppExecutionPolicy | null;
 }
 
 /**
@@ -75,9 +198,23 @@ export interface IntentApp {
   bundleHash: string;
   fileCount: number;
   sizeBytes: number;
-  permissions: { level: 1 | 2 | 3; features: string[] };
+  permissions: { level: 1 | 2 | 3; features: string[]; scopes?: IntentAppScopes };
+  /** M3: `{ "standard", [] }` (or absent) without `intentAppsPrivileged`. */
+  risk?: IntentAppRisk;
   window: IntentAppWindowSpec;
   approval: IntentAppApproval;
+  /**
+   * M3: granted secret names, whether a value is provided and whether it is kept
+   * in the OS credential store of the daemon host (`persisted`, else in memory
+   * until the daemon restarts); never a value.
+   */
+  secrets?: Array<{
+    name: string;
+    provided: boolean;
+    persisted?: boolean;
+    /** A pending `app.secrets.request` of the app, or null. */
+    requestId?: string | null;
+  }>;
   source: { workspaceId: string; path: string } | null;
   publisher: IntentAppPublisher | null;
   updateUrl: string | null;
@@ -95,6 +232,9 @@ export interface IntentAppSession {
   bundleHash: string;
   level: 1 | 2 | 3;
   features: string[];
+  /** M3: as `App.approval.grantedScopes`. */
+  grantedScopes?: IntentAppScopes | null;
+  executionPolicy?: IntentAppExecutionPolicy | null;
   entry: string;
   window: IntentAppWindowSpec;
 }
@@ -123,21 +263,33 @@ export interface IntentAppsState {
   supported: boolean;
   /** It also advertises `intentAppPackages: 1`: it installs uploaded app packages. */
   packages: boolean;
+  /** It also advertises `intentAppsPrivileged: 1`: level 3 apps, scopes and the M3 surfaces. */
+  privileged: boolean;
+  /**
+   * The home directory of the daemon user, for `~` entries of fs scopes: this
+   * computer's only (null for another machine, whose home main does not know).
+   */
+  homeDir: string | null;
   /** Installed apps on the daemon of the renderer's machine, sorted like `app.list`. */
   apps: IntentApp[];
   /** Apps of that machine with a window open in this desktop app. */
   openAppIds: string[];
   /** The last library read failed (display only). */
   error: string | null;
+  /** Revoke & Close closed the window but `app.revoke` failed (M3; display only). */
+  revokeFailure: { appId: string; message: string } | null;
 }
 
 export const INTENT_APPS_OFF_STATE: IntentAppsState = {
   labEnabled: false,
   supported: false,
   packages: false,
+  privileged: false,
+  homeDir: null,
   apps: [],
   openAppIds: [],
   error: null,
+  revokeFailure: null,
 };
 
 /** A renderer request that failed: the daemon `data.code` when it had one. */
@@ -181,4 +333,15 @@ export function intentAppPartition(appId: string, machineKey?: string | null): s
 /** Whether an app can be opened: approved for the installed hash. */
 export function isIntentAppOpenable(app: IntentApp): boolean {
   return app.approval.status === 'approved' && app.approval.bundleHash === app.bundleHash;
+}
+
+/** Where a granted secret's value is ("Secret storage"). */
+export type IntentAppSecretState = 'saved' | 'memory' | 'missing';
+
+export function intentAppSecretState(entry: {
+  provided: boolean;
+  persisted?: boolean;
+}): IntentAppSecretState {
+  if (!entry.provided) return 'missing';
+  return entry.persisted === true ? 'saved' : 'memory';
 }

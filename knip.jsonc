@@ -31,6 +31,8 @@
     "src/preload/passkey-page.ts!",
     // Intent app window preload (window.intent only; BrowserWindow preload in app-host.ts).
     "src/preload/intent-app.ts!",
+    // Host-owned chrome of a level 3 app window (pill, Revoke & Close, prompts; app-host.ts).
+    "src/preload/intent-app-chrome.ts!",
     // MCP server bundled separately by scripts/build-cdp-mcp.js
     "cdp-mcp-server/server.ts!",
     // @intent-hq/web CLI entry, bundled by scripts/build-intent-web-package.mjs

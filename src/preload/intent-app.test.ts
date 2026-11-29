@@ -87,4 +87,48 @@ describe('Intent app window preload (window.intent)', () => {
     expect(thrown('shortcut')).toMatchObject({ code: 'forbidden' });
     expect(thrown('session-ended')).toBeNull();
   });
+
+  it('maps the M3 names to their bridge calls', async () => {
+    const calls: Array<[string, (...args: unknown[]) => Promise<unknown>, unknown[]]> = [
+      ['network.fetch', intent.network.fetch, [{ url: 'https://api.github.com' }]],
+      ['exec.run', intent.exec.run, [{ command: 'git', args: ['status'] }]],
+      ['fs.stat', intent.fs.stat, ['/tmp/a']],
+      ['fs.list', intent.fs.list, ['/tmp', { limit: 5 }]],
+      ['fs.read', intent.fs.read, ['/tmp/a']],
+      ['fs.write', intent.fs.write, ['/tmp/a', 'aGk=', { mode: 'create' }]],
+      ['fs.mkdir', intent.fs.mkdir, ['/tmp/b']],
+      ['fs.delete', intent.fs.delete, ['/tmp/b']],
+      ['fs.pickDirectory', intent.fs.pickDirectory, [{ access: 'write' }]],
+      ['fs.pickFiles', intent.fs.pickFiles, [{ multiple: true }]],
+      ['clipboard.writeText', intent.clipboard.writeText, ['hi']],
+      ['clipboard.readText', intent.clipboard.readText, []],
+      ['secrets.list', intent.secrets.list, []],
+      ['secrets.request', intent.secrets.request, ['GITHUB_TOKEN', { reason: 'sync' }]],
+      ['os.openExternal', intent.os.openExternal, ['https://example.com']],
+      ['tray.set', intent.tray.set, [null]],
+    ];
+    for (const [call, fn, args] of calls) {
+      electron.invoke.mockResolvedValueOnce({ ok: true, result: call });
+      await expect(fn(...args)).resolves.toBe(call);
+      expect(electron.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.INTENT_APP.INVOKE, {
+        call,
+        args,
+      });
+    }
+    for (const group of ['network', 'exec', 'fs', 'clipboard', 'secrets', 'os', 'tray']) {
+      expect(Object.isFrozen(intent[group])).toBe(true);
+    }
+  });
+
+  it('refuses tray-action and secrets-changed synchronously without their feature', () => {
+    for (const type of ['tray-action', 'secrets-changed']) {
+      let error: unknown = null;
+      try {
+        intent.on(type, () => {});
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toMatchObject({ code: 'forbidden' });
+    }
+  });
 });

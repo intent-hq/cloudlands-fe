@@ -2,8 +2,10 @@
   /**
    * Settings → Advanced → Apps (Labs): the app library of the daemon of this
    * window's machine (this computer or a remote machine). Apps that need
-   * approval (an agent installed them) come first, with one Approve action.
-   * Each row opens, reviews, removes the approval of or uninstalls an app.
+   * approval (an agent installed them) come first, with a pending badge and a
+   * Review & Approve action that opens the install approval dialog; the
+   * library never steals focus for them. Each row opens, reviews, removes the
+   * approval of or uninstalls an app, and (M3) shows its audit log.
    * "Install app…" picks a package file or folder, and the library takes the
    * same by drag and drop; the checked package opens the install review. Main
    * owns the library and the app windows; this view only shows the slice and
@@ -16,15 +18,20 @@
     defineSettingsCustomControls,
   } from '$lib/components/patterns/settings';
   import { Button } from '$lib/components/patterns/settings/custom-controls';
+  import { Badge } from '$lib/components/ui/badge';
   import { ActionBar, defineActions } from '$lib/components/patterns/action-menu';
   import { confirm } from '$lib/components/patterns/confirm';
   import { notify } from '$lib/components/patterns/notify';
   import { m } from '$shared/paraglide/messages.js';
-  import { isIntentAppOpenable, type IntentApp } from '$shared/intent-apps/intent-apps-types';
+  import {
+    intentAppSecretState,
+    isIntentAppOpenable,
+    type IntentApp,
+  } from '$shared/intent-apps/intent-apps-types';
   import { store as appStore } from '$store/renderer/store';
   import { selectIntentApps } from '$store/renderer/slices/intent-apps/intent-apps-selectors';
   import {
-    intentAppApproveRequested,
+    intentAppAuditRequested,
     intentAppOpenRequested,
     intentAppPackageChosen,
     intentAppPackageDismissed,
@@ -34,6 +41,7 @@
     intentAppsRefreshRequested,
   } from '$store/renderer/slices/intent-apps/intent-apps-slice';
   import IntentAppApproveDialog from './IntentAppApproveDialog.svelte';
+  import IntentAppAuditDialog from './IntentAppAuditDialog.svelte';
   import { orderIntentApps, needsIntentAppApproval } from './intent-apps-order';
   import { onMount } from 'svelte';
   import { droppedPath } from './utils/dropped-path';
@@ -47,6 +55,12 @@
   const packageInstall = $derived($intentApps$.packageInstall);
   const installBusy = $derived($intentApps$.busy?.kind === 'install');
   const reviewApp = $derived(library.apps.find((app) => app.id === reviewAppId) ?? null);
+  const revokeFailureApp = $derived(
+    library.apps.find((app) => app.id === library.revokeFailure?.appId) ?? null,
+  );
+  const auditApp = $derived(
+    library.apps.find((app) => app.id === $intentApps$.audit?.appId) ?? null,
+  );
 
   onMount(() => {
     appStore.dispatch(intentAppsRefreshRequested());
@@ -61,11 +75,22 @@
     // A failed check (no install review yet) or a row's Approve has no dialog to show it.
     const shownInDialog =
       (failure.kind === 'install' && packageInstall !== null) ||
-      (failure.kind === 'approve' && (reviewAppId !== null || packageInstall !== null));
+      ((failure.kind === 'approve' || failure.kind === 'pick-folder') &&
+        (reviewAppId !== null || packageInstall !== null));
     if (failure.kind !== 'lab' && !shownInDialog) {
       notify.error(m.settings_intentApps_actionFailed_error({ message: failure.error.message }));
     }
   });
+
+  /** Where each granted secret of the app is kept ("Secret storage"); never a value. */
+  function secretLines(app: IntentApp): string[] {
+    return (app.secrets ?? []).map((secret) => {
+      const state = intentAppSecretState(secret);
+      if (state === 'saved') return m.intentApps_secret_saved_status({ name: secret.name });
+      if (state === 'memory') return m.intentApps_secret_memory_status({ name: secret.name });
+      return m.intentApps_secret_missing_status({ name: secret.name });
+    });
+  }
 
   function statusLabel(app: IntentApp): string {
     if (library.openAppIds.includes(app.id)) return m.settings_intentApps_status_open();
@@ -76,25 +101,22 @@
 
   function actionsFor(app: IntentApp) {
     const openable = isIntentAppOpenable(app);
-    const approvable = needsIntentAppApproval(app) && app.permissions.level !== 3;
+    const pending = needsIntentAppApproval(app);
     return defineActions([
       openable
         ? { kind: 'action', id: 'open', label: m.settings_intentApps_open_label() }
-        : approvable
-          ? {
-              kind: 'action',
-              id: 'approve',
-              label: m.settings_intentApps_approveDialog_approve_label(),
-            }
+        : pending
+          ? // Every approval goes through the review: the user sees what they grant.
+            { kind: 'action', id: 'review', label: m.settings_intentApps_reviewApprove_label() }
           : { kind: 'action', id: 'review', label: m.settings_intentApps_review_label() },
-      ...(approvable
-        ? [{ kind: 'action' as const, id: 'review', label: m.settings_intentApps_review_label() }]
-        : []),
       ...(openable
         ? [
             { kind: 'action' as const, id: 'review', label: m.settings_intentApps_review_label() },
             { kind: 'action' as const, id: 'revoke', label: m.settings_intentApps_revoke_label() },
           ]
+        : []),
+      ...(library.privileged
+        ? [{ kind: 'action' as const, id: 'audit', label: m.settings_intentApps_audit_label() }]
         : []),
       {
         kind: 'action',
@@ -107,16 +129,8 @@
 
   async function runAction(app: IntentApp, id: string) {
     if (id === 'open') appStore.dispatch(intentAppOpenRequested(app.id));
-    else if (id === 'approve') {
-      // One action: everything the app asks for, bound to the installed bundle.
-      appStore.dispatch(
-        intentAppApproveRequested({
-          appId: app.id,
-          bundleHash: app.bundleHash,
-          level: app.permissions.level,
-          features: [...app.permissions.features],
-        }),
-      );
+    else if (id === 'audit') {
+      appStore.dispatch(intentAppAuditRequested(app.id, null));
     } else if (id === 'review') reviewAppId = app.id;
     else if (id === 'revoke') appStore.dispatch(intentAppRevokeRequested(app.id));
     else if (id === 'uninstall') {
@@ -197,6 +211,14 @@
           {m.settings_intentApps_loadFailed_error({ message: library.error })}
         </p>
       {/if}
+      {#if revokeFailureApp && library.revokeFailure}
+        <p class="type-body py-2 text-danger" role="alert" data-intent-app-revoke-failed>
+          {m.settings_intentApps_revokeFailed_error({
+            name: revokeFailureApp.name,
+            message: library.revokeFailure.message,
+          })}
+        </p>
+      {/if}
       {#if library.apps.length === 0}
         <p class="type-body py-3 text-muted-foreground">{m.settings_intentApps_empty()}</p>
       {/if}
@@ -204,10 +226,13 @@
         <SettingsFieldRow
           id={`intent-app-${app.id}`}
           label={app.name}
-          description={m.settings_intentApps_row_description({
-            version: app.version,
-            status: statusLabel(app),
-          })}
+          description={[
+            m.settings_intentApps_row_description({
+              version: app.version,
+              status: statusLabel(app),
+            }),
+            ...secretLines(app),
+          ].join(' · ')}
           busy={$intentApps$.busy?.appId === app.id}
           class="py-2.5 first:pt-2.5 last:pb-2.5 [&>div:first-child]:items-center md:grid-cols-[minmax(0,1fr)_auto] md:items-center md:gap-4"
         >
@@ -226,6 +251,11 @@
             </div>
           {/snippet}
           {#snippet control()}
+            {#if needsIntentAppApproval(app)}
+              <Badge variant="dot" color="amber" data-intent-app-pending-badge
+                >{m.settings_intentApps_status_pending()}</Badge
+              >
+            {/if}
             <ActionBar
               actions={actionsFor(app)}
               visibleCount={1}
@@ -268,6 +298,9 @@
         intentAppPackageDismissed(packageInstall.installed ? null : packageInstall.uploadId),
       )}
   />
+{/if}
+{#if auditApp}
+  <IntentAppAuditDialog app={auditApp} />
 {/if}
 {#if reviewApp}
   <IntentAppApproveDialog

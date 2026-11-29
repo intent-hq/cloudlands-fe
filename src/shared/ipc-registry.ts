@@ -56,9 +56,12 @@ const intentAppsOff = () => ({
   labEnabled: false,
   supported: false,
   packages: false,
+  privileged: false,
+  homeDir: null,
   apps: [],
   openAppIds: [],
   error: null,
+  revokeFailure: null,
 });
 const intentAppsUnavailable = () => ({
   ok: false,
@@ -1349,6 +1352,10 @@ export const IPC_CHANNELS = {
     UNINSTALL: forwarded('intent-apps:uninstall', intentAppsUnavailable),
     OPEN: forwarded('intent-apps:open', intentAppsUnavailable),
     ICON: forwarded('intent-apps:icon', () => null),
+    // M3: the native folder picker for a `$USER_PICK` entry of the install review.
+    PICK_FOLDER: forwarded('intent-apps:pick-folder', intentAppsUnavailable),
+    // M3: `app.audit.list` of one app.
+    AUDIT_LIST: forwarded('intent-apps:audit-list', intentAppsUnavailable),
     CHANGED: 'intent-apps:changed',
   },
   // An app window's own channels (`src/preload/intent-app.ts` names them literally).
@@ -1357,6 +1364,11 @@ export const IPC_CHANNELS = {
   INTENT_APP: {
     INVOKE: 'intent-app:invoke',
     EVENT: 'intent-app:event',
+    // The host-owned chrome of a level 3 app window (`src/preload/intent-app-chrome.ts`):
+    // permission pill, Revoke & Close, exec prompts and secret inputs. Main answers
+    // CHROME_INVOKE only for that window's chrome contents; CHROME_STATE is main→chrome.
+    CHROME_INVOKE: 'intent-app-chrome:invoke',
+    CHROME_STATE: 'intent-app-chrome:state',
   },
   MACHINE_RAIL: {
     GET_STATE: forwarded('machine-rail:get-state', machineRailOff),

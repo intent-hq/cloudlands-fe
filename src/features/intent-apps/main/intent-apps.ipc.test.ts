@@ -36,13 +36,18 @@ const mocks = vi.hoisted(() => {
     reconnectListeners: [] as ((backendId: string) => void)[],
     renderers: [] as { backendId: string; sent: { channel: string; payload: unknown }[] }[],
     focusedBackendId: 'local',
+    /** Apps with an open window, as every mocked host reports them. */
+    openAppIds: [] as string[],
     hosts: [] as {
       admin: {
         request(method: string, params?: unknown): Promise<unknown>;
         createSocket(): unknown;
+        hostBlockedPaths?(): Promise<string[] | null>;
       };
       machine: { key: string | null; label(): string | null };
       openApp: ReturnType<typeof import('vitest').vi.fn>;
+      m3: Record<string, ReturnType<typeof import('vitest').vi.fn>>;
+      onRevokeFailed: (appId: string, message: string) => void;
     }[],
     createBackendSocket: null as unknown as ReturnType<typeof import('vitest').vi.fn>,
   };
@@ -54,6 +59,12 @@ const sent = () => mocks.renderers[0].sent;
 const localRequests = () => mocks.local.requests;
 
 vi.mock('electron', () => ({
+  app: {
+    getPath: (name: string) =>
+      name === 'userData'
+        ? '/Users/me/Library/Application Support/Intent'
+        : '/Users/me/Library/Application Support/Intent',
+  },
   ipcMain: {
     handle: (channel: string, handler: (event: unknown, payload: unknown) => Promise<unknown>) =>
       mocks.handlers.set(channel, handler),
@@ -136,9 +147,15 @@ vi.mock('./app-host', async () => {
   return {
     LOCAL_APP_HOST_MACHINE: { key: null, label: () => null },
     IntentAppHost: class {
-      openAppIds = () => [];
+      openAppIds = () => [...mocks.openAppIds];
       registerIpc = () => {};
       openApp = vitest.fn(async () => {});
+      onPermissionRequest = vitest.fn();
+      onPermissionResolved = vitest.fn();
+      setPendingPermissions = vitest.fn();
+      onSecretRequested = vitest.fn();
+      onSecretsChanged = vitest.fn();
+      reconcileSecretRequests = vitest.fn();
       closeAll = () => {};
       clearAppStorage = async () => {};
       readBundle = async () => ({ mimeType: 'image/png', contentBase64: 'iVBO' });
@@ -147,8 +164,21 @@ vi.mock('./app-host', async () => {
         _onOpenChanged: unknown,
         _preload: unknown,
         machine: (typeof mocks.hosts)[number]['machine'],
+        onRevokeFailed: (appId: string, message: string) => void,
       ) {
-        mocks.hosts.push({ admin, machine, openApp: this.openApp });
+        mocks.hosts.push({
+          admin,
+          machine,
+          openApp: this.openApp,
+          onRevokeFailed,
+          m3: {
+            onPermissionRequest: this.onPermissionRequest,
+            onPermissionResolved: this.onPermissionResolved,
+            setPendingPermissions: this.setPendingPermissions,
+            onSecretRequested: this.onSecretRequested,
+            onSecretsChanged: this.onSecretsChanged,
+          },
+        });
       }
     },
   };
@@ -214,6 +244,7 @@ describe('Intent apps library in main', () => {
     mocks.prefs.clear();
     mocks.focusedBackendId = 'local';
     mocks.remoteConnected = true;
+    mocks.openAppIds = [];
     for (const daemon of [mocks.local, mocks.remote]) {
       daemon.hello = { server: { capabilities: { intentApps: 1, intentAppPackages: 1 } } };
       daemon.responses.clear();
@@ -628,9 +659,12 @@ describe('Intent apps library in main', () => {
         labEnabled: true,
         supported: false,
         packages: false,
+        privileged: false,
+        homeDir: null,
         apps: [],
         openAppIds: [],
         error: null,
+        revokeFailure: null,
       });
     });
 
@@ -645,6 +679,217 @@ describe('Intent apps library in main', () => {
       await settle();
       expect(hostOf(true)?.openApp).toHaveBeenCalledWith('pomodoro-timer');
       expect(hostOf(false)?.openApp).not.toHaveBeenCalledWith('pomodoro-timer');
+    });
+  });
+
+  describe('privileged capabilities (intentAppsPrivileged: 1)', () => {
+    async function setupPrivileged() {
+      mocks.local.hello = {
+        server: { capabilities: { intentApps: 1, intentAppPackages: 1, intentAppsPrivileged: 1 } },
+      };
+      mocks.prefs.set('intentAppsLabEnabled', true);
+      const module = await setup();
+      await settle();
+      return module;
+    }
+    const event = (type: string, data: unknown) => ({
+      method: 'events.event',
+      params: { subscriptionId: 'sub-1', event: { type, data } },
+    });
+
+    it('follows the M3 events only when the daemon advertises them', async () => {
+      mocks.prefs.set('intentAppsLabEnabled', true);
+      await setup();
+      await settle();
+      const plain = localRequests().find((r) => r.method === 'events.subscribe');
+      expect(plain?.params).toEqual({
+        eventTypes: ['app:installed', 'app:removed', 'app:approval-changed'],
+      });
+      expect(await invoke('intent-apps:get-state')).toMatchObject({ privileged: false });
+
+      await setupPrivileged();
+      const subscribe = localRequests().find((r) => r.method === 'events.subscribe');
+      expect(subscribe?.params).toEqual({
+        eventTypes: [
+          'app:installed',
+          'app:removed',
+          'app:approval-changed',
+          'app:permission-request',
+          'app:permission-resolved',
+          'app:secret-requested',
+          'app:secrets-changed',
+        ],
+      });
+      expect(await invoke('intent-apps:get-state')).toMatchObject({
+        privileged: true,
+        homeDir: expect.any(String),
+      });
+    });
+
+    it('hands prompts and secret events to the app host of that machine', async () => {
+      await setupPrivileged();
+      mocks.local.responses.set('app.list', () => ({ apps: [APP] }));
+      const host = hostOf(true)!;
+      const prompt = {
+        requestId: 'aperm_1',
+        appId: 'repo-tools',
+        sessionId: 'as_1',
+        title: 'Run command',
+        description: 'git status',
+        options: [
+          {
+            id: 'allow_once',
+            label: 'Allow',
+            description: null,
+            destructive: false,
+            kind: 'allow_once',
+          },
+        ],
+        agentName: null,
+        riskLevel: 'high',
+        timestamp: 1,
+      };
+      for (const listener of mocks.notificationListeners) {
+        listener('local', event('app:permission-request', prompt));
+        listener(
+          'local',
+          event('app:permission-resolved', {
+            appId: 'repo-tools',
+            requestId: 'aperm_1',
+            outcome: 'allowed',
+          }),
+        );
+        listener(
+          'local',
+          event('app:secret-requested', {
+            appId: 'repo-tools',
+            requestId: 'sr_1',
+            name: 'GITHUB_TOKEN',
+            reason: null,
+          }),
+        );
+        listener(
+          'local',
+          event('app:secrets-changed', { appId: 'repo-tools', names: ['GITHUB_TOKEN'] }),
+        );
+        // A bad app id never reaches the host.
+        listener(
+          'local',
+          event('app:secret-requested', { appId: '../x', requestId: 'sr_2', name: 'A' }),
+        );
+      }
+      expect(host.m3.onPermissionRequest).toHaveBeenCalledWith(prompt);
+      expect(host.m3.onPermissionResolved).toHaveBeenCalledWith('repo-tools', 'aperm_1');
+      expect(host.m3.onSecretRequested).toHaveBeenCalledTimes(1);
+      expect(host.m3.onSecretRequested).toHaveBeenCalledWith({
+        appId: 'repo-tools',
+        requestId: 'sr_1',
+        name: 'GITHUB_TOKEN',
+        reason: null,
+      });
+      expect(host.m3.onSecretsChanged).toHaveBeenCalledWith('repo-tools', ['GITHUB_TOKEN']);
+    });
+
+    it('reads the open prompts again after a reconnect, for the open windows', async () => {
+      await setupPrivileged();
+      mocks.openAppIds = ['repo-tools'];
+      const prompt = { requestId: 'aperm_9', appId: 'repo-tools', options: [] };
+      mocks.local.responses.set('app.pendingPermissions', () => ({ requests: [prompt] }));
+      // An ordinary library event does not read the prompts.
+      for (const listener of mocks.notificationListeners) {
+        listener('local', event('app:installed', { appId: 'repo-tools' }));
+      }
+      await settle();
+      expect(localRequests().some((r) => r.method === 'app.pendingPermissions')).toBe(false);
+      for (const listener of mocks.reconnectListeners) listener('local');
+      await settle();
+      await settle();
+      expect(localRequests().find((r) => r.method === 'app.pendingPermissions')?.params).toEqual(
+        {},
+      );
+      expect(hostOf(true)!.m3.setPendingPermissions).toHaveBeenCalledWith([prompt]);
+    });
+
+    it('sends the granted scopes, the policy and the acknowledgement with app.approve', async () => {
+      await setupPrivileged();
+      mocks.local.responses.set('app.approve', () => ({ app: APP }));
+      const params = {
+        appId: 'repo-tools',
+        bundleHash: 'sha256:7c1d',
+        level: 3,
+        features: ['network', 'exec'],
+        grantedScopes: {
+          network: { origins: ['https://api.github.com'], methods: ['GET'] },
+          exec: { commands: ['git'], cwdMode: 'temp' },
+        },
+        executionPolicy: { exec: 'auto' },
+        riskAcknowledged: true,
+      };
+      expect(await invoke('intent-apps:approve', params)).toMatchObject({ ok: true });
+      expect(localRequests().find((r) => r.method === 'app.approve')?.params).toEqual(params);
+    });
+
+    it('refuses an approve with an unknown scope key before the daemon', async () => {
+      await setupPrivileged();
+      await expect(
+        invoke('intent-apps:approve', {
+          appId: 'repo-tools',
+          bundleHash: 'sha256:7c1d',
+          level: 3,
+          features: [],
+          grantedScopes: { root: { all: true } },
+        }),
+      ).rejects.toThrow();
+      expect(localRequests().some((r) => r.method === 'app.approve')).toBe(false);
+    });
+
+    it('shows a failed Revoke & Close in the library until the app is no longer approved', async () => {
+      await setupPrivileged();
+      const approved = {
+        ...APP,
+        approval: { ...APP.approval, status: 'approved', bundleHash: APP.bundleHash },
+      };
+      mocks.local.responses.set('app.list', () => ({ apps: [approved] }));
+      hostOf(true)!.onRevokeFailed('pomodoro-timer', 'daemon busy');
+      await settle();
+      expect(await invoke('intent-apps:get-state')).toMatchObject({
+        revokeFailure: { appId: 'pomodoro-timer', message: 'daemon busy' },
+      });
+      mocks.local.responses.set('app.list', () => ({
+        apps: [{ ...approved, approval: { ...approved.approval, status: 'revoked' } }],
+      }));
+      await invoke('intent-apps:refresh');
+      expect(await invoke('intent-apps:get-state')).toMatchObject({ revokeFailure: null });
+    });
+
+    it("blocks this desktop app's profile for sessions on this computer only", async () => {
+      await setupPrivileged();
+      expect(await hostOf(true)!.admin.hostBlockedPaths!()).toEqual([
+        '/Users/me/Library/Application Support/Intent',
+      ]);
+      await invoke('intent-apps:get-state', {}, 'conn-remote');
+      expect(await hostOf(false)!.admin.hostBlockedPaths!()).toBeNull();
+    });
+
+    it('reads the audit log of an app', async () => {
+      await setupPrivileged();
+      mocks.local.responses.set('app.audit.list', () => ({ entries: [], nextCursor: null }));
+      expect(
+        await invoke('intent-apps:audit-list', { appId: 'repo-tools', cursor: 'c1', limit: 50 }),
+      ).toEqual({ ok: true, result: { entries: [], nextCursor: null } });
+      expect(localRequests().find((r) => r.method === 'app.audit.list')?.params).toEqual({
+        appId: 'repo-tools',
+        cursor: 'c1',
+        limit: 50,
+      });
+    });
+
+    it('refuses the folder picker for another machine', async () => {
+      await setupPrivileged();
+      expect(await invoke('intent-apps:pick-folder', {}, 'conn-remote')).toMatchObject({
+        ok: false,
+        error: { code: 'not-supported' },
+      });
     });
   });
 });

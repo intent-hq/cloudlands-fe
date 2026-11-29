@@ -25,6 +25,8 @@ import {
   createTrustedBrowserBridgeIpcContext,
   IpcAuthorizationError,
   isTrustedRendererUrl,
+  createIntentAppChromeIpcHandler,
+  INTENT_APP_CHROME_IPC_CHANNELS,
 } from '../ipc-authorization';
 import {
   type BrowserPanelPageOwner,
@@ -458,6 +460,50 @@ describe('Intent app window IPC authorization', () => {
       );
     } finally {
       unmarkIntentAppWindow(1, 9001);
+    }
+  });
+});
+
+describe('Intent app window chrome IPC authorization', () => {
+  const chromeSession = {};
+  function chromeEvent(id: number, url = 'data:text/html;charset=utf-8,%3C!doctype') {
+    const mainFrame = { url };
+    const sender = {
+      id,
+      isDestroyed: () => false,
+      getType: () => 'window',
+      mainFrame,
+      session: chromeSession,
+    };
+    return { sender, senderFrame: mainFrame } as any;
+  }
+
+  it('admits only the chrome invoke channel', () => {
+    expect([...INTENT_APP_CHROME_IPC_CHANNELS]).toEqual(['intent-app-chrome:invoke']);
+  });
+
+  it('allows the chrome contents of a level 3 window and refuses its app contents', async () => {
+    // Window 2: chrome is the window's own contents (9100), the app is a child view (9101).
+    markIntentAppWindow({ id: 2, webContents: { id: 9100 } }, { id: 9101 });
+    try {
+      const chrome = createIntentAppChromeIpcHandler(
+        'intent-app-chrome:invoke',
+        vi.fn(async (_context: unknown) => 'ok'),
+      );
+      await expect(chrome(chromeEvent(9100))).resolves.toBe('ok');
+      await expect(chrome(chromeEvent(9101))).rejects.toEqual(
+        expect.objectContaining({ reason: 'sender is not Intent app window chrome' }),
+      );
+      await expect(chrome(chromeEvent(9100, 'intent-app://x/index.html'))).rejects.toEqual(
+        expect.objectContaining({ reason: 'unexpected chrome URL' }),
+      );
+      // The chrome may not use the app bridge channel.
+      const bridge = createIntentAppWindowIpcHandler('intent-app:invoke', vi.fn());
+      await expect(bridge(chromeEvent(9100, 'intent-app://x/index.html'))).rejects.toEqual(
+        expect.objectContaining({ reason: 'sender is not an Intent app window' }),
+      );
+    } finally {
+      unmarkIntentAppWindow(2, 9101, 9100);
     }
   });
 });

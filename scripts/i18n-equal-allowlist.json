@@ -470,5 +470,8 @@
   "nodes_section_title": ["fr", "es"],
   "workspace_initialAgentPicker_startOn_label": ["de", "es", "fr"],
   "settings_section_intentApps": ["de", "es"],
-  "settings_intentApps_row_description": ["de", "fr"]
+  "settings_intentApps_row_description": ["de", "fr"],
+  "settings_intentApps_auditDialog_row_meta": "*",
+  "settings_intentApps_tier_standard_title": ["de", "fr"],
+  "settings_intentApps_auditDialog_code": ["de", "fr"]
 }

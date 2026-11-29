@@ -3,6 +3,11 @@ import { runSaga, stdChannel } from 'redux-saga';
 import type { IntentApp, IntentAppsState } from '$shared/intent-apps/intent-apps-types';
 import {
   intentAppApproveRequested,
+  intentAppAuditClosed,
+  intentAppAuditRequested,
+  intentAppFolderPickRequested,
+  intentAppPackageChecked,
+  intentAppRiskPreviewRequested,
   intentAppOpenRequested,
   intentAppPackageChosen,
   intentAppPackageDismissed,
@@ -59,9 +64,12 @@ const libraryState = (overrides: Partial<IntentAppsState> = {}): IntentAppsState
   labEnabled: true,
   supported: true,
   packages: true,
+  privileged: true,
+  homeDir: '/home/me',
   apps: [APP],
   openAppIds: [],
   error: null,
+  revokeFailure: null,
   ...overrides,
 });
 
@@ -109,6 +117,7 @@ describe('intentAppsSaga', () => {
         apps: [],
         openAppIds: [],
         error: null,
+        revokeFailure: null,
       }),
     });
     const { task, getState } = createHarness();
@@ -207,7 +216,7 @@ describe('intentAppsSaga', () => {
       preview: { app: { id: 'pomodoro-timer' } },
     });
 
-    dispatch(intentAppPackageInstallRequested(['models']));
+    dispatch(intentAppPackageInstallRequested({ level: 2, features: ['models'] }));
     await settle();
     await settle();
     // The install uses the checked upload: the user installs what they reviewed.
@@ -278,7 +287,7 @@ describe('intentAppsSaga', () => {
     await settle();
     dispatch(intentAppPackageChosen('/tmp/pomodoro'));
     await settle();
-    dispatch(intentAppPackageInstallRequested(['models']));
+    dispatch(intentAppPackageInstallRequested({ level: 2, features: ['models'] }));
     await settle();
     expect(main.invoke).not.toHaveBeenCalledWith('intent-apps:approve', expect.anything());
     expect(getState().intentApps.failure?.error.code).toBe('hash-mismatch');
@@ -352,12 +361,12 @@ describe('intentAppsSaga', () => {
     await settle();
     dispatch(intentAppPackageChosen('/tmp/pomodoro'));
     await settle();
-    dispatch(intentAppPackageInstallRequested(['models']));
+    dispatch(intentAppPackageInstallRequested({ level: 2, features: ['models'] }));
     await settle();
     expect(getState().intentApps.packageInstall).toMatchObject({ installed: true });
     expect(getState().intentApps.failure?.kind).toBe('approve');
 
-    dispatch(intentAppPackageInstallRequested(['models']));
+    dispatch(intentAppPackageInstallRequested({ level: 2, features: ['models'] }));
     await settle();
     const installs = main.invoke.mock.calls.filter(
       ([channel, payload]) =>
@@ -389,7 +398,7 @@ describe('intentAppsSaga', () => {
     await settle();
     dispatch(intentAppPackageChosen('/tmp/a.intentapp'));
     await settle();
-    dispatch(intentAppPackageInstallRequested(['models']));
+    dispatch(intentAppPackageInstallRequested({ level: 2, features: ['models'] }));
     await settle();
     dispatch(intentAppPackageDismissed('upload-1'));
     dispatch(intentAppPackageChosen('/tmp/b.intentapp'));
@@ -421,6 +430,152 @@ describe('intentAppsSaga', () => {
       error: { code: 'not-a-package', message: 'not an app package: notes.txt' },
     });
     expect(getState().intentApps.packageInstall).toBeNull();
+    task.cancel();
+  });
+
+  it('approves a checked level 3 package with the granted scopes, policy and acknowledgement', async () => {
+    const level3 = {
+      ...APP,
+      permissions: { level: 3, features: ['exec'] },
+    } as unknown as IntentApp;
+    const main = installMain({
+      'intent-apps:get-state': () => libraryState({ apps: [] }),
+      'intent-apps:install': () => ({
+        ok: true,
+        result: {
+          app: level3,
+          replaced: false,
+          approvalReset: false,
+          dryRun: false,
+          uploadId: 'u',
+        },
+      }),
+      'intent-apps:approve': () => ({ ok: true, result: { app: level3 } }),
+    });
+    const { dispatch, task } = createHarness();
+    await settle();
+    dispatch(
+      intentAppPackageChecked({
+        uploadId: 'u',
+        replace: false,
+        installed: false,
+        preview: { app: level3, replaced: false, approvalReset: false, dryRun: true },
+      }),
+    );
+    dispatch(
+      intentAppPackageInstallRequested({
+        level: 3,
+        features: ['exec'],
+        grantedScopes: { exec: { commands: ['git'], cwdMode: 'temp' } },
+        executionPolicy: { exec: 'prompt-each-time' },
+        riskAcknowledged: true,
+      }),
+    );
+    await settle();
+    await settle();
+    expect(main.invoke).toHaveBeenCalledWith('intent-apps:approve', {
+      appId: 'pomodoro-timer',
+      bundleHash: 'sha256:9f2c',
+      level: 3,
+      features: ['exec'],
+      grantedScopes: { exec: { commands: ['git'], cwdMode: 'temp' } },
+      executionPolicy: { exec: 'prompt-each-time' },
+      riskAcknowledged: true,
+    });
+    task.cancel();
+  });
+
+  it('answers a folder pick with its request id', async () => {
+    const main = installMain({
+      'intent-apps:get-state': () => libraryState(),
+      'intent-apps:pick-folder': () => ({ ok: true, result: { path: '/home/me/src' } }),
+    });
+    const { dispatch, task, getState } = createHarness();
+    await settle();
+    dispatch(intentAppFolderPickRequested(7, 'write'));
+    await settle();
+    expect(main.invoke).toHaveBeenCalledWith('intent-apps:pick-folder', {});
+    expect(getState().intentApps.folderPick).toEqual({
+      requestId: 7,
+      access: 'write',
+      path: '/home/me/src',
+    });
+    task.cancel();
+  });
+
+  it('reads the audit log page by page and closes it', async () => {
+    const entry = (id: string) => ({
+      id,
+      appId: 'pomodoro-timer',
+      at: '2026-11-28T12:00:00.000Z',
+      sessionId: null,
+      action: 'approve',
+      outcome: 'ok',
+      code: null,
+      summary: 'level 2',
+      durationMs: null,
+    });
+    const main = installMain({
+      'intent-apps:get-state': () => libraryState(),
+      'intent-apps:audit-list': (payload: { cursor?: string }) => ({
+        ok: true,
+        result: payload.cursor
+          ? { entries: [entry('a2')], nextCursor: null }
+          : { entries: [entry('a1')], nextCursor: 'c1' },
+      }),
+    });
+    const { dispatch, task, getState } = createHarness();
+    await settle();
+    dispatch(intentAppAuditRequested('pomodoro-timer', null));
+    await settle();
+    expect(main.invoke).toHaveBeenCalledWith('intent-apps:audit-list', { appId: 'pomodoro-timer' });
+    expect(getState().intentApps.audit).toMatchObject({ nextCursor: 'c1', loading: false });
+    dispatch(intentAppAuditRequested('pomodoro-timer', 'c1'));
+    await settle();
+    expect(main.invoke).toHaveBeenCalledWith('intent-apps:audit-list', {
+      appId: 'pomodoro-timer',
+      cursor: 'c1',
+    });
+    expect(getState().intentApps.audit?.entries.map((e) => e.id)).toEqual(['a1', 'a2']);
+    dispatch(intentAppAuditClosed());
+    expect(getState().intentApps.audit).toBeNull();
+    task.cancel();
+  });
+
+  it('reads the flags of the selection with an approve dry run, latest selection only', async () => {
+    const main = installMain({
+      'intent-apps:get-state': () => libraryState(),
+      'intent-apps:approve': (payload: { features: string[] }) => ({
+        ok: true,
+        result: {
+          app: APP,
+          dryRun: true,
+          risk: {
+            tier: 'critical',
+            flags: payload.features.includes('exec') ? ['exec-shell'] : [],
+          },
+        },
+      }),
+    });
+    const { dispatch, task, getState } = createHarness();
+    await settle();
+    const request = { appId: 'pomodoro-timer', bundleHash: 'sha256:9f2c', level: 3 as const };
+    dispatch(intentAppRiskPreviewRequested('a', { ...request, features: [] }));
+    dispatch(intentAppRiskPreviewRequested('b', { ...request, features: ['exec'] }));
+    expect(getState().intentApps.riskPreview).toEqual({ key: 'b', pending: true, flags: [] });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await settle();
+    const approveCalls = main.invoke.mock.calls.filter(
+      ([channel]) => channel === 'intent-apps:approve',
+    );
+    expect(approveCalls).toEqual([
+      ['intent-apps:approve', { ...request, features: ['exec'], dryRun: true }],
+    ]);
+    expect(getState().intentApps.riskPreview).toEqual({
+      key: 'b',
+      pending: false,
+      flags: ['exec-shell'],
+    });
     task.cancel();
   });
 });

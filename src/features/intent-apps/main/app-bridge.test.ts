@@ -8,11 +8,13 @@ import {
   MAX_SHORTCUTS_PER_APP,
   toBridgeError,
   type BridgeContext,
+  type PrivilegedEffects,
 } from './app-bridge';
 
 function context(
   overrides: Partial<IntentAppSession> = {},
   request: BridgeContext['request'] = vi.fn(async () => ({})),
+  privileged: Partial<PrivilegedEffects> = {},
 ) {
   const session: IntentAppSession = {
     sessionId: 'as_1',
@@ -41,6 +43,8 @@ function context(
       bundleHash: session.bundleHash,
       level: session.level,
       features: session.features,
+      grantedScopes: session.grantedScopes ?? null,
+      executionPolicy: session.executionPolicy ?? null,
       platform: 'linux',
       bridgeVersion: 1,
     },
@@ -56,6 +60,21 @@ function context(
     unregisterAllShortcuts: vi.fn(() => shortcuts.clear()),
     shortcutCount: () => shortcuts.size,
     ownsShortcut: (accelerator: string) => shortcuts.has(accelerator),
+    privileged: {
+      requestedScopes: null,
+      canPick: true,
+      pickDirectory: vi.fn(async () => '/Users/me/src'),
+      pickFiles: vi.fn(async () => ['/Users/me/a.txt']),
+      grantPath: vi.fn(async (path: string) => path),
+      clipboardWriteText: vi.fn(async () => {}),
+      clipboardReadText: vi.fn(async () => 'copied'),
+      isFocused: vi.fn(() => true),
+      takeOpenExternal: vi.fn(() => null),
+      openExternal: vi.fn(async () => {}),
+      setTray: vi.fn(async () => {}),
+      showSecretRequest: vi.fn(),
+      ...privileged,
+    },
   };
   return ctx;
 }
@@ -277,6 +296,23 @@ describe('app bridge — names and errors', () => {
         'storage.set',
         'window.close',
         'window.setAlwaysOnTop',
+        // M3
+        'clipboard.readText',
+        'clipboard.writeText',
+        'exec.run',
+        'fs.delete',
+        'fs.list',
+        'fs.mkdir',
+        'fs.pickDirectory',
+        'fs.pickFiles',
+        'fs.read',
+        'fs.stat',
+        'fs.write',
+        'network.fetch',
+        'os.openExternal',
+        'secrets.list',
+        'secrets.request',
+        'tray.set',
       ].sort(),
     );
   });
@@ -300,5 +336,312 @@ describe('app bridge — names and errors', () => {
       message: 'bad',
     });
     expect(toBridgeError(new Error('boom'))).toEqual({ code: 'internal', message: 'boom' });
+  });
+});
+
+/** A level 3 session with the M3 features. */
+function level3(
+  features: string[],
+  extra: Partial<IntentAppSession> = {},
+): Partial<IntentAppSession> {
+  return { level: 3, features, ...extra };
+}
+
+describe('app bridge — M3 daemon calls', () => {
+  it('passes network.fetch and exec.run through with only their keys', async () => {
+    const request = vi.fn(async () => ({ status: 200 }));
+    const ctx = context(level3(['network', 'exec']), request);
+    await handleBridgeCall(ctx, 'network.fetch', [
+      { url: 'https://api.github.com/user', method: 'GET', secretHeaders: { a: 'b' }, evil: 1 },
+    ]);
+    expect(request).toHaveBeenLastCalledWith(
+      'app.network.fetch',
+      { url: 'https://api.github.com/user', method: 'GET', secretHeaders: { a: 'b' } },
+      45_000,
+    );
+    await handleBridgeCall(ctx, 'exec.run', [
+      { command: 'git', args: ['status'], timeoutMs: 5000 },
+    ]);
+    expect(request).toHaveBeenLastCalledWith(
+      'app.exec.run',
+      { command: 'git', args: ['status'], timeoutMs: 5000 },
+      20_000,
+    );
+  });
+
+  it('waits for the exec prompt under prompt-each-time before the transport times out', async () => {
+    const request = vi.fn(async () => ({ exitCode: 0 }));
+    const ctx = context(
+      level3(['exec'], { executionPolicy: { exec: 'prompt-each-time' } }),
+      request,
+    );
+    await handleBridgeCall(ctx, 'exec.run', [{ command: 'git' }]);
+    expect(request).toHaveBeenLastCalledWith('app.exec.run', { command: 'git' }, 345_000);
+  });
+
+  it('does not pre-filter daemon calls: the daemon refuses a missing feature', async () => {
+    const request = vi.fn(async () => {
+      throw new AppRpcError(-32003, 'Forbidden', {
+        code: 'forbidden',
+        detail: 'feature network not approved',
+      });
+    });
+    const ctx = context({}, request);
+    expect(await handleBridgeCall(ctx, 'network.fetch', [{ url: 'https://a.com' }])).toMatchObject({
+      ok: false,
+      error: { code: 'forbidden' },
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps the fs calls to app.fs.* with the path first', async () => {
+    const request = vi.fn(async () => ({}));
+    const ctx = context(level3(['fsRead', 'fsWrite']), request);
+    await handleBridgeCall(ctx, 'fs.list', ['/a', { limit: 5, includeHidden: false, x: 1 }]);
+    expect(request).toHaveBeenLastCalledWith(
+      'app.fs.list',
+      { path: '/a', limit: 5, includeHidden: false },
+      120_000,
+    );
+    await handleBridgeCall(ctx, 'fs.write', [
+      '/a/b',
+      'aGk=',
+      { mode: 'create', createParents: true },
+    ]);
+    expect(request).toHaveBeenLastCalledWith(
+      'app.fs.write',
+      { path: '/a/b', contentBase64: 'aGk=', mode: 'create', createParents: true },
+      120_000,
+    );
+    await handleBridgeCall(ctx, 'fs.delete', ['/a/b', { recursive: true }]);
+    expect(request).toHaveBeenLastCalledWith(
+      'app.fs.delete',
+      { path: '/a/b', recursive: true },
+      120_000,
+    );
+  });
+
+  it('maps M3 daemon errors to their codes with data', () => {
+    expect(
+      toBridgeError(
+        new AppRpcError(-32602, 'outside', {
+          code: 'path-outside-root',
+          reason: 'blocked',
+          path: '/x',
+        }),
+      ),
+    ).toEqual({
+      code: 'path-outside-root',
+      message: 'outside',
+      data: { reason: 'blocked', path: '/x' },
+    });
+  });
+
+  it('shows the host-owned secret input for a pending secret request', async () => {
+    const request = vi.fn(async () => ({ provided: false, requestId: 'sr_1' }));
+    const ctx = context(level3(['secrets']), request);
+    const result = await handleBridgeCall(ctx, 'secrets.request', [
+      'GITHUB_TOKEN',
+      { reason: 'sync' },
+    ]);
+    expect(result).toEqual({ ok: true, result: { provided: false, requestId: 'sr_1' } });
+    expect(request).toHaveBeenLastCalledWith('app.secrets.request', {
+      name: 'GITHUB_TOKEN',
+      reason: 'sync',
+    });
+    expect(ctx.privileged.showSecretRequest).toHaveBeenCalledWith({
+      requestId: 'sr_1',
+      name: 'GITHUB_TOKEN',
+      reason: 'sync',
+    });
+  });
+});
+
+describe('app bridge — M3 host-local calls', () => {
+  const userPick = { fs: { read: ['$USER_PICK'], write: ['~/Notes'] } };
+
+  it('pickDirectory: feature, then $USER_PICK, then the picker and the grant', async () => {
+    const none = context(level3([]));
+    expect(await handleBridgeCall(none, 'fs.pickDirectory', [])).toMatchObject({
+      ok: false,
+      error: { code: 'forbidden' },
+    });
+    const ctx = context(level3(['fsRead', 'fsWrite']), undefined, { requestedScopes: userPick });
+    // The write list has no $USER_PICK: scope-denied without a picker.
+    expect(await handleBridgeCall(ctx, 'fs.pickDirectory', [{ access: 'write' }])).toMatchObject({
+      ok: false,
+      error: { code: 'scope-denied' },
+    });
+    expect(ctx.privileged.pickDirectory).not.toHaveBeenCalled();
+    expect(await handleBridgeCall(ctx, 'fs.pickDirectory', [{ title: 'Pick' }])).toEqual({
+      ok: true,
+      result: { path: '/Users/me/src' },
+    });
+    expect(ctx.privileged.pickDirectory).toHaveBeenCalledWith({ title: 'Pick', access: 'read' });
+    expect(ctx.privileged.grantPath).toHaveBeenCalledWith('/Users/me/src', 'read');
+  });
+
+  it('pickDirectory resolves null on cancel and grants nothing', async () => {
+    const ctx = context(level3(['fsRead']), undefined, {
+      requestedScopes: userPick,
+      pickDirectory: vi.fn(async () => null),
+    });
+    expect(await handleBridgeCall(ctx, 'fs.pickDirectory', [])).toEqual({ ok: true, result: null });
+    expect(ctx.privileged.grantPath).not.toHaveBeenCalled();
+  });
+
+  it('pickFiles grants each file for read, at most 64', async () => {
+    const ctx = context(level3(['fsRead']), undefined, {
+      requestedScopes: userPick,
+      pickFiles: vi.fn(async () => ['/a', '/b']),
+    });
+    expect(await handleBridgeCall(ctx, 'fs.pickFiles', [{ multiple: true }])).toEqual({
+      ok: true,
+      result: { paths: ['/a', '/b'] },
+    });
+    const many = context(level3(['fsRead']), undefined, {
+      requestedScopes: userPick,
+      pickFiles: vi.fn(async () => Array.from({ length: 65 }, (_, i) => `/f${i}`)),
+    });
+    expect(await handleBridgeCall(many, 'fs.pickFiles', [{ multiple: true }])).toMatchObject({
+      ok: false,
+      error: { code: 'invalid-params' },
+    });
+    expect(many.privileged.grantPath).not.toHaveBeenCalled();
+  });
+
+  it('refuses the pickers on another machine', async () => {
+    const ctx = context(level3(['fsRead']), undefined, {
+      requestedScopes: userPick,
+      canPick: false,
+    });
+    expect(await handleBridgeCall(ctx, 'fs.pickDirectory', [])).toMatchObject({
+      ok: false,
+      error: { code: 'not-supported' },
+    });
+  });
+
+  it('clipboard: write needs clipboardWrite, read needs clipboardRead and focus', async () => {
+    expect(await handleBridgeCall(context(), 'clipboard.writeText', ['x'])).toMatchObject({
+      ok: false,
+      error: { code: 'forbidden' },
+    });
+    const writer = context({ level: 2, features: ['clipboardWrite'] });
+    expect(await handleBridgeCall(writer, 'clipboard.writeText', ['x'])).toEqual({
+      ok: true,
+      result: undefined,
+    });
+    expect(
+      await handleBridgeCall(writer, 'clipboard.writeText', ['x'.repeat(1024 * 1024 + 1)]),
+    ).toMatchObject({ ok: false, error: { code: 'invalid-params' } });
+    // clipboardRead is level 3: a level 2 grant never holds it.
+    expect(
+      await handleBridgeCall(
+        context({ level: 2, features: ['clipboardRead'] }),
+        'clipboard.readText',
+        [],
+      ),
+    ).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    const reader = context(level3(['clipboardRead']));
+    expect(await handleBridgeCall(reader, 'clipboard.readText', [])).toEqual({
+      ok: true,
+      result: 'copied',
+    });
+    const blurred = context(level3(['clipboardRead']), undefined, { isFocused: () => false });
+    expect(await handleBridgeCall(blurred, 'clipboard.readText', [])).toMatchObject({
+      ok: false,
+      error: { code: 'forbidden' },
+    });
+    expect(blurred.privileged.clipboardReadText).not.toHaveBeenCalled();
+  });
+
+  it('openExternal: granted schemes, URL rules and the rate limit', async () => {
+    const ctx = context({ level: 2, features: ['openExternal'] });
+    expect(await handleBridgeCall(ctx, 'os.openExternal', ['https://example.com/a'])).toEqual({
+      ok: true,
+      result: undefined,
+    });
+    // The default scheme is https only.
+    expect(await handleBridgeCall(ctx, 'os.openExternal', ['mailto:a@b.c'])).toMatchObject({
+      ok: false,
+      error: { code: 'scope-denied' },
+    });
+    for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'HTTPS://example.com']) {
+      expect(await handleBridgeCall(ctx, 'os.openExternal', [url])).toMatchObject({
+        ok: false,
+        error: { code: 'scope-denied' },
+      });
+    }
+    expect(await handleBridgeCall(ctx, 'os.openExternal', ['https:///path'])).toMatchObject({
+      ok: false,
+      error: { code: 'invalid-params' },
+    });
+    const mail = context({
+      level: 2,
+      features: ['openExternal'],
+      grantedScopes: { openExternal: { schemes: ['https', 'mailto'] } },
+    });
+    expect(await handleBridgeCall(mail, 'os.openExternal', ['mailto:a@b.c'])).toMatchObject({
+      ok: true,
+    });
+    const limited = context({ level: 2, features: ['openExternal'] }, undefined, {
+      takeOpenExternal: () => 1234,
+    });
+    expect(await handleBridgeCall(limited, 'os.openExternal', ['https://a.com'])).toEqual({
+      ok: false,
+      error: { code: 'rate-limited', message: expect.any(String), data: { retryAfterMs: 1234 } },
+    });
+    expect(limited.privileged.openExternal).not.toHaveBeenCalled();
+  });
+
+  it('tray.set validates the spec and needs tray', async () => {
+    expect(await handleBridgeCall(context(), 'tray.set', [null])).toMatchObject({
+      ok: false,
+      error: { code: 'forbidden' },
+    });
+    const ctx = context({ level: 2, features: ['tray'] });
+    expect(await handleBridgeCall(ctx, 'tray.set', [{ tooltip: 'x' }])).toMatchObject({
+      ok: false,
+      error: { code: 'invalid-params' },
+    });
+    expect(
+      await handleBridgeCall(ctx, 'tray.set', [
+        {
+          title: 'Pomo',
+          menu: [
+            { id: 'start', label: 'Start' },
+            { id: 's', label: '', type: 'separator' },
+          ],
+        },
+      ]),
+    ).toEqual({ ok: true, result: undefined });
+    expect(ctx.privileged.setTray).toHaveBeenLastCalledWith({
+      icon: null,
+      title: 'Pomo',
+      tooltip: null,
+      menu: [
+        { id: 'start', label: 'Start', type: 'normal', enabled: true, checked: false },
+        { id: 's', label: '', type: 'separator', enabled: true, checked: false },
+      ],
+    });
+    await handleBridgeCall(ctx, 'tray.set', [null]);
+    expect(ctx.privileged.setTray).toHaveBeenLastCalledWith(null);
+  });
+
+  it('app.info carries the granted scopes and the execution policy', async () => {
+    const ctx = context(
+      level3(['exec'], {
+        grantedScopes: { exec: { commands: ['git'] } },
+        executionPolicy: { exec: 'auto' },
+      }),
+    );
+    expect(await handleBridgeCall(ctx, 'app.info', [])).toMatchObject({
+      ok: true,
+      result: {
+        level: 3,
+        grantedScopes: { exec: { commands: ['git'] } },
+        executionPolicy: { exec: 'auto' },
+      },
+    });
   });
 });
