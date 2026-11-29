@@ -112,6 +112,7 @@ describe('isTransferMethod', () => {
       'note.readAssetChunk',
       'workspace.export.read',
       'app.readBundle',
+      'app.fs.read',
     ]) {
       expect(isTransferMethod(method)).toBe(true);
     }
@@ -139,6 +140,10 @@ describe('shouldUseTransferConnection', () => {
     expect(shouldUseTransferConnection('file.placeAttachment', udsConfig)).toBe(false);
     expect(shouldUseTransferConnection('file.attachmentUpload.chunk', udsConfig)).toBe(false);
     expect(shouldUseTransferConnection('host.status', wssConfig)).toBe(false);
+    // Intent app bulk reads: over WSS they never share the main channel.
+    expect(shouldUseTransferConnection('app.readBundle', wssConfig)).toBe(true);
+    expect(shouldUseTransferConnection('app.fs.read', wssConfig)).toBe(true);
+    expect(shouldUseTransferConnection('app.fs.read', udsConfig)).toBe(false);
   });
 });
 

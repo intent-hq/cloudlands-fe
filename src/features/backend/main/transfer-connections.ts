@@ -233,11 +233,19 @@ export async function withTransferConnection<T>(
  * backends: attachment placement/upload, the chunked downloads
  * (`file.readChunk`, `git.showFileChunk`, `note.readAssetChunk`, up to a
  * ~21 MiB base64 frame per chunk) and the workspace export chunks
- * (`workspace.export.read`) and Intent app bundle files (`app.readBundle`). Everything else stays on the main channel; the
- * whole-object reads (`file.read`, `git.showFile`, `note.readAsset`) are
- * capped under the read budget there (PROTOCOL §5.9 "Bounded object reads").
- * The monorepo `check-transfer-methods` consumer check keeps this set in
- * step with intentd's BulkTransfer methods.
+ * (`workspace.export.read`), Intent app bundle files (`app.readBundle`) and
+ * Intent app file reads (`app.fs.read`). Everything else stays on the main
+ * channel; the whole-object reads (`file.read`, `git.showFile`,
+ * `note.readAsset`) are capped under the read budget there (PROTOCOL §5.9
+ * "Bounded object reads").
+ *
+ * `app.fs.read` is an app-principal method: it can run only on the app's own
+ * attached connection (`intent-apps/main/app-connection.ts`), never on an
+ * administrator transfer connection. That connection is already a dedicated
+ * socket per open app on the same transport, so the bulk read never shares the
+ * main channel or its heartbeat; the app host does not call `requestRouted`
+ * for it. The monorepo `check-transfer-methods` consumer check keeps this set
+ * in step with intentd's BulkTransfer methods.
  */
 const TRANSFER_METHODS = new Set([
   'file.placeAttachment',
@@ -251,6 +259,8 @@ const TRANSFER_METHODS = new Set([
   'workspace.export.read',
   // Intent apps: one whole bundle file (up to 16 MiB before base64) per call.
   'app.readBundle',
+  // Intent apps (M3): up to 16 MiB of a file per call, on the app's own connection.
+  'app.fs.read',
 ]);
 
 /** Whether `method` is a bulk-transfer call that should route here. */
