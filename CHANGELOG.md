@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.398.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.398.2...v2.398.3) (2026-11-29)
+
+
+### 🐛 Bug Fixes
+
+* **home:** load workspace skills in the home side panel composer ([#5041](https://github.com/intent-hq/cloudlands-fe/issues/5041)) ([c9969a1](https://github.com/intent-hq/cloudlands-fe/commit/c9969a13e381dcc165241d326ccef8a0e7a93570))
+
 ## [2.398.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.398.1...v2.398.2) (2026-11-28)
 
 
