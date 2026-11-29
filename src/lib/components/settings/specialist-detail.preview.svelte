@@ -9,6 +9,9 @@
       modified: { props: {} },
       guest: { props: { role: 'guest' } },
       'guest-rules': { props: { role: 'guest', rules: true } },
+      rules: { props: { rules: true } },
+      'rules-empty': { props: { rules: 'empty' } },
+      'rules-long': { props: { rules: 'long' } },
       member: { props: { role: 'member' } },
       'guest-create': { props: { role: 'guest', create: true } },
       create: { props: { create: true } },
@@ -88,7 +91,7 @@
     creationFlow = false,
     modelOptions,
   }: {
-    rules?: boolean;
+    rules?: boolean | 'empty' | 'long';
     role?: 'owner' | 'member' | 'guest';
     create?: boolean;
     imported?: boolean;
@@ -339,7 +342,15 @@
     };
     stopCatalog = startSpecialistCatalogPreview();
   }
-  const stopRules = rules ? startRulesPreview() : undefined;
+  // i18n-ignore (preview-only sample instructions)
+  const longRules = Array.from(
+    { length: 12 },
+    (_, i) =>
+      `Rule ${i + 1}: Keep changes small and focused. Explain the reason for each change in plain language, and verify the result before you report that the work is done.`,
+  ).join('\n\n');
+  const stopRules = rules
+    ? startRulesPreview(rules === 'empty' ? '' : rules === 'long' ? longRules : undefined)
+    : undefined;
   if (creationFlow) stopCatalog = startSpecialistCatalogPreview();
   onDestroy(() => {
     stopRules?.();
