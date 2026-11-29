@@ -603,6 +603,7 @@ export async function processMarkdownToHTML(
     skipIfHTML?: boolean;
     /** Parse embedded HTML through marked, then apply the canonical sanitizer. */
     allowSanitizedHtml?: boolean;
+    autoDetectMentions?: boolean;
     /** Whether to preserve comment anchors */
     preserveAnchors?: boolean;
     /** Whether to process ws-block primitives */
@@ -642,6 +643,7 @@ export async function processMarkdownToHTML(
     allowEmpty = true,
     skipIfHTML = true,
     allowSanitizedHtml = false,
+    autoDetectMentions = true,
     preserveAnchors = true,
     processPrimitives = true,
     taskBlockRenderMode = 'placeholder',
@@ -682,7 +684,7 @@ export async function processMarkdownToHTML(
   // Check cache first — use a fast hash + length instead of the full content string as key.
   // Including content.length virtually eliminates hash collision risk (different-length
   // strings that produce the same 53-bit hash would be needed).
-  const cacheKey = `${fastHash(content)}:${content.length}|${allowEmpty}|${skipIfHTML}|${preserveAnchors}|${processPrimitives}|${taskBlockRenderMode}|${workspaceId ?? ''}|${relativeMediaBase === undefined ? '-' : `base:${relativeMediaBase}`}|${renderRichFencesAsCode}|${renderMath}|${allowSanitizedHtml}|${readOnly}`;
+  const cacheKey = `${fastHash(content)}:${content.length}|${allowEmpty}|${skipIfHTML}|${preserveAnchors}|${processPrimitives}|${taskBlockRenderMode}|${workspaceId ?? ''}|${relativeMediaBase === undefined ? '-' : `base:${relativeMediaBase}`}|${renderRichFencesAsCode}|${renderMath}|${allowSanitizedHtml}|${readOnly}|${autoDetectMentions}`;
   const cached = getCachedMarkdown(cacheKey);
   if (cached !== null) {
     return stampVersions(cached);
@@ -766,7 +768,7 @@ export async function processMarkdownToHTML(
     // --- Main-thread postprocessing (needs DOM) ---
 
     // Convert canonical @-tokens to mention chips so TipTap re-parses them as mentions
-    htmlOut = injectMentionSpans(htmlOut);
+    if (autoDetectMentions) htmlOut = injectMentionSpans(htmlOut);
 
     // Rewrite intent://.../file/... image sources to workspace-file:// URLs so
     // inline markdown images referencing workspace files render in the transcript
