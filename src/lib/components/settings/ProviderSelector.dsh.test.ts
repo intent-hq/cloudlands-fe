@@ -113,7 +113,7 @@ describe('ProviderSelector DeepSeek Harness row', () => {
     cleanup();
   });
 
-  it('offers one Add API key item instead of Log in and Add profile', async () => {
+  it('offers Set API key, Add profile and Environment variables instead of Log in', async () => {
     mocks.state.current = await buildState();
     const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
     const result = render(ProviderSelector);
@@ -122,12 +122,13 @@ describe('ProviderSelector DeepSeek Harness row', () => {
     );
     await fireEvent.click(trigger);
     const menu = await waitFor(() => result.getByRole('menu'));
-    expect(
-      within(menu).getByRole('menuitem', { name: m.settings_providers_addApiKey_label() }),
-    ).toBeTruthy();
+    for (const label of [
+      m.settings_providers_setApiKey_label(),
+      m.settings_providerProfiles_add_label(),
+      m.settings_providerDefault_menu_label(),
+    ]) {
+      expect(within(menu).getByRole('menuitem', { name: label })).toBeTruthy();
+    }
     expect(within(menu).queryByRole('menuitem', { name: m.settings_providers_logIn() })).toBeNull();
-    expect(
-      within(menu).queryByRole('menuitem', { name: m.settings_providerProfiles_add_label() }),
-    ).toBeNull();
   });
 });

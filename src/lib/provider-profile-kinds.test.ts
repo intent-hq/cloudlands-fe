@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { EnvEntryRead } from '$shared/provider-profiles';
 import {
+  defaultEnvWithApiKey,
+  defaultHasApiKey,
   MASKED_ENV_VALUE,
   baseProviderIdFor,
   buildCreatePayload,
@@ -648,5 +650,31 @@ describe('isSecretWellFormed for Grok, Droid and Cursor', () => {
   it('has no token kind for Grok, Droid or Cursor, nor an API key for Auggie', () => {
     expect(isSecretWellFormed('grok', 'token', 'x'.repeat(40))).toBe(false);
     expect(isSecretWellFormed('auggie', 'apiKey', 'x'.repeat(40))).toBe(false);
+  });
+});
+
+describe('Set API key on the Default configuration', () => {
+  it('sets the key and keeps every other saved Default entry as it is', () => {
+    expect(
+      defaultEnvWithApiKey(
+        'dsh',
+        [set('HTTPS_PROXY'), set('deepseek_api_key'), unset('DSH_EXTRA')],
+        ' sk-new ',
+      ),
+    ).toEqual([
+      { key: 'HTTPS_PROXY', kind: 'keep' },
+      { key: 'DSH_EXTRA', kind: 'keep' },
+      { key: 'DEEPSEEK_API_KEY', kind: 'set', value: 'sk-new' },
+    ]);
+    expect(defaultEnvWithApiKey('dsh', [], 'sk-new')).toEqual([
+      { key: 'DEEPSEEK_API_KEY', kind: 'set', value: 'sk-new' },
+    ]);
+  });
+
+  it('reports a saved key only for a non-empty set entry', () => {
+    expect(defaultHasApiKey('dsh', [set('DEEPSEEK_API_KEY')])).toBe(true);
+    expect(defaultHasApiKey('dsh', [set('DEEPSEEK_API_KEY', '')])).toBe(false);
+    expect(defaultHasApiKey('dsh', [unset('DEEPSEEK_API_KEY')])).toBe(false);
+    expect(defaultHasApiKey('dsh', [set('HTTPS_PROXY')])).toBe(false);
   });
 });
