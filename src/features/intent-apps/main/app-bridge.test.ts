@@ -6,6 +6,7 @@ import {
   BRIDGE_CALLS,
   handleBridgeCall,
   MAX_SHORTCUTS_PER_APP,
+  toAppRpcError,
   toBridgeError,
   type BridgeContext,
   type PrivilegedEffects,
@@ -706,5 +707,46 @@ describe('app bridge — M3 host-local calls', () => {
       error: { code: 'path-outside-root' },
     });
     expect(blocked.privileged.confirmRiskyGrant).not.toHaveBeenCalled();
+  });
+
+  it('confirms a risky grant when the administrator connection rejects with its own error class', async () => {
+    // The shape of JsonRpcError (features/backend/main/json-rpc-errors.ts): not an AppRpcError.
+    class AdminError extends Error {
+      readonly rpcCode = -32602;
+      readonly code = 'risk-not-acknowledged';
+      readonly data = { code: 'risk-not-acknowledged', flags: ['fs-write-broad'] };
+    }
+    const grantPath = vi.fn(async (path: string, _access: string, ack?: boolean) => {
+      if (!ack) throw new AdminError('risk');
+      return path;
+    });
+    const ctx = context(level3(['fsWrite']), undefined, {
+      requestedScopes: { fs: { write: ['$USER_PICK'] } },
+      pickDirectory: vi.fn(async () => '/Users/me'),
+      grantPath,
+    });
+    expect(await handleBridgeCall(ctx, 'fs.pickDirectory', [{ access: 'write' }])).toEqual({
+      ok: true,
+      result: { path: '/Users/me' },
+    });
+    expect(ctx.privileged.confirmRiskyGrant).toHaveBeenCalledWith({
+      path: '/Users/me',
+      access: 'write',
+      flags: ['fs-write-broad'],
+    });
+  });
+
+  it('turns an administrator JSON-RPC error into the app error with its data', () => {
+    const admin = Object.assign(new Error('outside'), {
+      rpcCode: -32602,
+      data: { code: 'path-outside-root', reason: 'blocked', path: '/x' },
+    });
+    expect(toBridgeError(toAppRpcError(admin))).toEqual({
+      code: 'path-outside-root',
+      message: 'outside',
+      data: { reason: 'blocked', path: '/x' },
+    });
+    const plain = new Error('boom');
+    expect(toAppRpcError(plain)).toBe(plain);
   });
 });

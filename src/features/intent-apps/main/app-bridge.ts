@@ -55,6 +55,21 @@ export class AppRpcError extends Error {
   }
 }
 
+/**
+ * An error of the administrator connection (its own JSON-RPC error class, with
+ * `rpcCode` and `data`) as an AppRpcError; any other error is returned unchanged.
+ */
+export function toAppRpcError(error: unknown): unknown {
+  if (error instanceof AppRpcError) return error;
+  const shape = error as { rpcCode?: unknown; message?: unknown; data?: unknown } | null;
+  if (typeof shape?.rpcCode !== 'number') return error;
+  return new AppRpcError(
+    shape.rpcCode,
+    typeof shape.message === 'string' ? shape.message : 'Request failed',
+    shape.data,
+  );
+}
+
 /** The app connection closed, or the session ended, before the answer. */
 export class AppDisconnectedError extends Error {
   constructor(message = 'The app session is not connected') {
@@ -199,7 +214,10 @@ async function grantPicked(
   try {
     return await ctx.privileged.grantPath(path, access);
   } catch (error) {
-    const data = error instanceof AppRpcError && isRecord(error.data) ? error.data : null;
+    // Read the structured data of any JSON-RPC error: the administrator connection
+    // rejects with its own error class, not AppRpcError.
+    const raw = (error as { data?: unknown } | null)?.data;
+    const data = isRecord(raw) ? raw : null;
     if (data?.code !== 'risk-not-acknowledged') throw error;
     const flags = Array.isArray(data.flags)
       ? data.flags.filter((flag): flag is string => typeof flag === 'string')

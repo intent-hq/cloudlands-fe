@@ -83,6 +83,7 @@ import {
 } from './app-host-checks';
 import {
   AppDisconnectedError,
+  toAppRpcError,
   BRIDGE_VERSION,
   handleBridgeCall,
   type AppInfo,
@@ -1231,12 +1232,19 @@ export class IntentAppHost {
         grantPath: async (picked, access, riskAcknowledged) => {
           // A picker answer after the window ended grants nothing.
           if (entry.ending) throw new AppDisconnectedError('The app session ended');
-          const granted = await this.admin.request<{ path?: unknown }>('app.session.grantPath', {
-            sessionId: entry.session.sessionId,
-            path: picked,
-            access,
-            ...(riskAcknowledged ? { riskAcknowledged: true } : {}),
-          });
+          let granted: { path?: unknown };
+          try {
+            granted = await this.admin.request<{ path?: unknown }>('app.session.grantPath', {
+              sessionId: entry.session.sessionId,
+              path: picked,
+              access,
+              ...(riskAcknowledged ? { riskAcknowledged: true } : {}),
+            });
+          } catch (error) {
+            // The administrator connection rejects with its own error class: give the
+            // bridge an AppRpcError, so the app sees the daemon's data.code.
+            throw toAppRpcError(error);
+          }
           return typeof granted?.path === 'string' ? granted.path : picked;
         },
         confirmRiskyGrant: ({ path: picked, access, flags }) => {
