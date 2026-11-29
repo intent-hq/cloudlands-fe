@@ -84,7 +84,8 @@ export type ButtonSize = VariantProps<typeof buttonVariants>['size'];
 type ConcreteButtonVariant = Exclude<ButtonVariant, null | undefined>;
 
 const activeOutlineButtonClasses = 'bg-active hover:bg-active active:bg-active';
-const activeSolidButtonClasses = 'bg-linear-to-b from-active to-active';
+const activeSolidButtonClasses =
+  'bg-linear-to-b from-active to-active hover:from-active hover:to-active';
 
 export const activeButtonRootVariants: Partial<Record<ConcreteButtonVariant, string>> = {
   outline: activeOutlineButtonClasses,
