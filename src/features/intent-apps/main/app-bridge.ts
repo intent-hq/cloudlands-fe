@@ -4,17 +4,33 @@
  * app's own attached connection or a host-local action. The host maps only the
  * names below; any other name is `not-supported`.
  *
- * Daemon calls are checked by the daemon (level allowlist and features); the
- * host does not pre-filter them. Host-local calls are checked here against the
- * session's level and features.
+ * Daemon calls are checked by the daemon (level allowlist, features and M3
+ * scopes); the host does not pre-filter them. Host-local calls (clipboard, open
+ * external, tray, file pickers, window, shortcuts) are checked here against the
+ * session's level, features and granted scopes (`app-host-checks.ts`).
  *
- * No Electron imports: the window, notification and shortcut effects are
+ * No Electron imports: the window, notification, shortcut and OS effects are
  * injected, so tests drive the whole table.
  */
 import type {
+  IntentAppExecutionPolicy,
   IntentAppPlatform,
+  IntentAppScopes,
   IntentAppSession,
 } from '../../../shared/intent-apps/intent-apps-types';
+import {
+  BridgeCallError,
+  checkClipboardText,
+  checkOpenExternal,
+  checkPickAccess,
+  MAX_PICKED_FILES,
+  parseTraySpec,
+  pickAccess,
+  pickTitle,
+  rateLimited,
+  requireFeature,
+  type TraySpec,
+} from './app-host-checks';
 
 export const BRIDGE_VERSION = 1;
 
@@ -39,23 +55,26 @@ export class AppRpcError extends Error {
   }
 }
 
+/**
+ * An error of the administrator connection (its own JSON-RPC error class, with
+ * `rpcCode` and `data`) as an AppRpcError; any other error is returned unchanged.
+ */
+export function toAppRpcError(error: unknown): unknown {
+  if (error instanceof AppRpcError) return error;
+  const shape = error as { rpcCode?: unknown; message?: unknown; data?: unknown } | null;
+  if (typeof shape?.rpcCode !== 'number') return error;
+  return new AppRpcError(
+    shape.rpcCode,
+    typeof shape.message === 'string' ? shape.message : 'Request failed',
+    shape.data,
+  );
+}
+
 /** The app connection closed, or the session ended, before the answer. */
 export class AppDisconnectedError extends Error {
   constructor(message = 'The app session is not connected') {
     super(message);
     this.name = 'AppDisconnectedError';
-  }
-}
-
-/** A refusal the host makes itself, with a bridge error code. */
-class BridgeCallError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly data?: unknown,
-  ) {
-    super(message);
-    this.name = 'BridgeCallError';
   }
 }
 
@@ -66,8 +85,47 @@ export interface AppInfo {
   bundleHash: string;
   level: 1 | 2 | 3;
   features: string[];
+  /** M3: as `AppSession.grantedScopes` (session path grants not included). */
+  grantedScopes: IntentAppScopes | null;
+  executionPolicy: IntentAppExecutionPolicy | null;
   platform: IntentAppPlatform;
   bridgeVersion: 1;
+}
+
+/** The host-local effects of the M3 calls (`intentAppsPrivileged: 1`). */
+/** @internal Exported for tests. */
+export interface PrivilegedEffects {
+  /** The manifest's requested scopes (a `$USER_PICK` entry is only here, never granted). */
+  readonly requestedScopes: IntentAppScopes | null;
+  /** False on another machine's host: a local path means nothing to that daemon. */
+  readonly canPick: boolean;
+  /** The native folder picker; null on cancel. */
+  pickDirectory(opts: { title?: string; access: 'read' | 'write' }): Promise<string | null>;
+  /** The native file picker; null on cancel. */
+  pickFiles(opts: { title?: string; multiple: boolean }): Promise<string[] | null>;
+  /** `app.session.grantPath` on the administrator connection; resolves the resolved path. */
+  grantPath(path: string, access: 'read' | 'write', riskAcknowledged?: boolean): Promise<string>;
+  /**
+   * A picked path that needs `riskAcknowledged` (fs-sensitive, fs-write-broad): the
+   * host-owned critical confirmation naming the path. Resolves true when the user
+   * gives the access, false on cancel or when the window ends.
+   */
+  confirmRiskyGrant(request: {
+    path: string;
+    access: 'read' | 'write';
+    flags: string[];
+  }): Promise<boolean>;
+  clipboardWriteText(text: string): Promise<void>;
+  clipboardReadText(): Promise<string>;
+  /** Whether the app window has focus now. */
+  isFocused(): boolean;
+  /** Null when allowed, else ms until the next `openExternal` is allowed (10 per 60 s). */
+  takeOpenExternal(): number | null;
+  openExternal(url: string): Promise<void>;
+  /** Show (spec) or remove (null) the app's tray item. */
+  setTray(spec: TraySpec | null): Promise<void>;
+  /** A pending secret request the host shows a masked input for (host-owned UI). */
+  showSecretRequest(request: { requestId: string; name: string; reason: string | null }): void;
 }
 
 export interface BridgeContext {
@@ -86,6 +144,7 @@ export interface BridgeContext {
   shortcutCount(): number;
   /** Whether this app already holds `accelerator`. */
   ownsShortcut(accelerator: string): boolean;
+  privileged: PrivilegedEffects;
 }
 
 /** At most this many global shortcuts per app (contract). */
@@ -108,14 +167,79 @@ function pick(source: unknown, keys: readonly string[]): Record<string, unknown>
   return out;
 }
 
-function hasFeature(session: IntentAppSession, feature: string): boolean {
-  return session.level >= 2 && session.features.includes(feature);
+/** Transport slack over a daemon `timeoutMs`, so the daemon's typed answer wins. */
+const DAEMON_TIMEOUT_SLACK_MS = 15_000;
+/** An exec prompt waits at most 5 minutes for the user before the call runs. */
+const EXEC_PROMPT_WAIT_MS = 5 * 60_000;
+/** Transport timeout of the fs calls (a read or write moves up to 16 MiB). */
+const FS_TIMEOUT_MS = 120_000;
+
+function clampTimeout(value: unknown, fallback: number, min: number, max: number): number {
+  const ms = typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+  return Math.min(Math.max(ms, min), max);
 }
 
-function requireFeature(session: IntentAppSession, feature: string): void {
-  if (!hasFeature(session, feature)) {
-    throw new BridgeCallError('forbidden', `feature ${feature} not approved`);
+const NETWORK_FETCH_KEYS = [
+  'url',
+  'method',
+  'headers',
+  'bodyText',
+  'bodyBase64',
+  'secretHeaders',
+  'timeoutMs',
+  'maxResponseBytes',
+] as const;
+const EXEC_RUN_KEYS = [
+  'command',
+  'args',
+  'shell',
+  'cwd',
+  'env',
+  'secretEnv',
+  'stdin',
+  'timeoutMs',
+  'maxOutputBytes',
+] as const;
+
+/**
+ * `app.session.grantPath` for a picked path (Session path grants): first without
+ * `riskAcknowledged`; on `risk-not-acknowledged` the user confirms in host-owned
+ * UI and the host asks again with it. Null when the user declines.
+ */
+async function grantPicked(
+  ctx: BridgeContext,
+  path: string,
+  access: 'read' | 'write',
+): Promise<string | null> {
+  try {
+    return await ctx.privileged.grantPath(path, access);
+  } catch (error) {
+    // Read the structured data of any JSON-RPC error: the administrator connection
+    // rejects with its own error class, not AppRpcError.
+    const raw = (error as { data?: unknown } | null)?.data;
+    const data = isRecord(raw) ? raw : null;
+    if (data?.code !== 'risk-not-acknowledged') throw error;
+    const flags = Array.isArray(data.flags)
+      ? data.flags.filter((flag): flag is string => typeof flag === 'string')
+      : [];
+    if (!(await ctx.privileged.confirmRiskyGrant({ path, access, flags }))) return null;
+    return ctx.privileged.grantPath(path, access, true);
   }
+}
+
+function requirePicker(ctx: BridgeContext): void {
+  if (!ctx.privileged.canPick) {
+    throw new BridgeCallError(
+      'not-supported',
+      'The file pickers are available only for apps of this computer',
+    );
+  }
+}
+
+/** One `app.fs.*` call: `path` first, then the options object picked to `keys`. */
+function fsCall(method: string, keys: readonly string[]): Handler {
+  return async (ctx, [path, opts]) =>
+    ctx.request(method, { path, ...pick(opts, keys) }, FS_TIMEOUT_MS);
 }
 
 function requireString(value: unknown, name: string): string {
@@ -158,7 +282,11 @@ export function toBridgeError(error: unknown): BridgeError {
 type Handler = (ctx: BridgeContext, args: readonly unknown[]) => Promise<unknown>;
 
 const HANDLERS: Readonly<Record<string, Handler>> = {
-  'app.info': async (ctx) => ({ ...ctx.info, features: [...ctx.info.features] }),
+  'app.info': async (ctx) => ({
+    ...ctx.info,
+    features: [...ctx.info.features],
+    grantedScopes: ctx.info.grantedScopes ? structuredClone(ctx.info.grantedScopes) : null,
+  }),
 
   'storage.get': async (ctx, [key]) => {
     const result = (await ctx.request('app.storage.get', { key })) as {
@@ -268,6 +396,111 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
   'shortcuts.unregisterAll': async (ctx) => {
     requireFeature(ctx.session, 'globalShortcuts');
     ctx.unregisterAllShortcuts();
+    return undefined;
+  },
+
+  // ---- M3: daemon calls (the daemon checks the feature and the granted scope)
+  'network.fetch': async (ctx, [req]) => {
+    const params = pick(req, NETWORK_FETCH_KEYS);
+    const timeout = clampTimeout(params.timeoutMs, 30_000, 1_000, 60_000);
+    return ctx.request('app.network.fetch', params, timeout + DAEMON_TIMEOUT_SLACK_MS);
+  },
+  'exec.run': async (ctx, [req]) => {
+    const params = pick(req, EXEC_RUN_KEYS);
+    const timeout = clampTimeout(params.timeoutMs, 30_000, 1_000, 120_000);
+    // Under prompt-each-time the timeout counts from the spawn, after the user answers.
+    const prompt = ctx.session.executionPolicy?.exec === 'prompt-each-time';
+    return ctx.request(
+      'app.exec.run',
+      params,
+      timeout + (prompt ? EXEC_PROMPT_WAIT_MS : 0) + DAEMON_TIMEOUT_SLACK_MS,
+    );
+  },
+  'fs.stat': async (ctx, [path]) => ctx.request('app.fs.stat', { path }, FS_TIMEOUT_MS),
+  'fs.list': fsCall('app.fs.list', ['cursor', 'limit', 'includeHidden']),
+  'fs.read': fsCall('app.fs.read', ['offset', 'length']),
+  'fs.write': async (ctx, [path, contentBase64, opts]) =>
+    ctx.request(
+      'app.fs.write',
+      { path, contentBase64, ...pick(opts, ['mode', 'createParents']) },
+      FS_TIMEOUT_MS,
+    ),
+  'fs.mkdir': fsCall('app.fs.mkdir', ['recursive']),
+  'fs.delete': fsCall('app.fs.delete', ['recursive']),
+  'secrets.list': async (ctx) => ctx.request('app.secrets.list', {}),
+  'secrets.request': async (ctx, [name, opts]) => {
+    const params: Record<string, unknown> = { name, ...pick(opts, ['reason']) };
+    const result = (await ctx.request('app.secrets.request', params)) as {
+      provided?: unknown;
+      requestId?: unknown;
+    };
+    // A pending request (new or reused): the user types the value in host-owned UI.
+    if (result?.provided !== true && typeof result?.requestId === 'string') {
+      ctx.privileged.showSecretRequest({
+        requestId: result.requestId,
+        name: String(name),
+        reason: typeof params.reason === 'string' ? params.reason : null,
+      });
+    }
+    return result;
+  },
+
+  // ---- M3: host-local calls (checked here)
+  'fs.pickDirectory': async (ctx, [opts]) => {
+    const access = pickAccess(opts);
+    checkPickAccess(ctx.session, ctx.privileged.requestedScopes, access);
+    requirePicker(ctx);
+    const picked = await ctx.privileged.pickDirectory({ title: pickTitle(opts), access });
+    if (picked === null) return null;
+    const granted = await grantPicked(ctx, picked, access);
+    return granted === null ? null : { path: granted };
+  },
+  'fs.pickFiles': async (ctx, [opts]) => {
+    checkPickAccess(ctx.session, ctx.privileged.requestedScopes, 'read');
+    requirePicker(ctx);
+    const multiple = (opts as { multiple?: unknown } | null | undefined)?.multiple === true;
+    const picked = await ctx.privileged.pickFiles({ title: pickTitle(opts), multiple });
+    if (picked === null || picked.length === 0) return null;
+    if (picked.length > MAX_PICKED_FILES) {
+      throw new BridgeCallError(
+        'invalid-params',
+        `At most ${MAX_PICKED_FILES} files can be picked at once`,
+      );
+    }
+    const paths: string[] = [];
+    for (const file of picked) {
+      const granted = await grantPicked(ctx, file, 'read');
+      // A declined confirmation cancels the pick.
+      if (granted === null) return null;
+      paths.push(granted);
+    }
+    return { paths };
+  },
+  'clipboard.writeText': async (ctx, [text]) => {
+    requireFeature(ctx.session, 'clipboardWrite');
+    await ctx.privileged.clipboardWriteText(checkClipboardText(text));
+    return undefined;
+  },
+  'clipboard.readText': async (ctx) => {
+    requireFeature(ctx.session, 'clipboardRead');
+    if (!ctx.privileged.isFocused()) {
+      throw new BridgeCallError(
+        'forbidden',
+        'The clipboard can be read only while the app window has focus',
+      );
+    }
+    return ctx.privileged.clipboardReadText();
+  },
+  'os.openExternal': async (ctx, [url]) => {
+    const checked = checkOpenExternal(ctx.session, ctx.session.grantedScopes, url);
+    const retryAfterMs = ctx.privileged.takeOpenExternal();
+    if (retryAfterMs !== null) throw rateLimited(retryAfterMs);
+    await ctx.privileged.openExternal(checked);
+    return undefined;
+  },
+  'tray.set': async (ctx, [spec]) => {
+    requireFeature(ctx.session, 'tray');
+    await ctx.privileged.setTray(parseTraySpec(spec));
     return undefined;
   },
 };

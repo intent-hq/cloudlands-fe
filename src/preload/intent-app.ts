@@ -39,6 +39,29 @@ function readGrant(argv: readonly string[]): { level: number; features: string[]
 }
 
 const grant = readGrant(process.argv);
+
+/** The level a feature needs (a copy of the contract table; the preload cannot import it). */
+const FEATURE_LEVEL: Readonly<Record<string, number>> = {
+  globalShortcuts: 2,
+  tray: 2,
+  secrets: 3,
+};
+
+/**
+ * `intent.on` event types and the feature each needs (null: none). A missing
+ * feature throws `forbidden` synchronously, like `on("shortcut")` without
+ * `globalShortcuts` (host-local feature checks).
+ */
+const EVENT_FEATURES: Readonly<Record<string, string | null>> = {
+  shortcut: 'globalShortcuts',
+  'session-ended': null,
+  'tray-action': 'tray',
+  'secrets-changed': 'secrets',
+};
+
+function hasFeature(feature: string): boolean {
+  return grant.level >= (FEATURE_LEVEL[feature] ?? 4) && grant.features.includes(feature);
+}
 const listeners = new Map<string, Set<Listener>>();
 
 ipcRenderer.on(EVENT, (_event, message: { type?: unknown; data?: unknown }) => {
@@ -78,13 +101,14 @@ const raw: RawIntentBridge = {
   },
   on(type, listener) {
     // Synchronous refusals (contract: `on()` is synchronous).
-    if (type !== 'shortcut' && type !== 'session-ended') {
+    const feature = EVENT_FEATURES[type];
+    if (feature === undefined) {
       return {
         error: { code: 'not-supported', message: `intent.on: unknown event type ${String(type)}` },
       };
     }
-    if (type === 'shortcut' && !(grant.level >= 2 && grant.features.includes('globalShortcuts'))) {
-      return { error: { code: 'forbidden', message: 'feature globalShortcuts not approved' } };
+    if (feature !== null && !hasFeature(feature)) {
+      return { error: { code: 'forbidden', message: `feature ${feature} not approved` } };
     }
     if (typeof listener !== 'function') {
       return {
@@ -146,6 +170,26 @@ export function installIntentBridge(bridge: RawIntentBridge): void {
       unregister: call('shortcuts.unregister'),
       unregisterAll: call('shortcuts.unregisterAll'),
     }),
+    // M3 (intentAppsPrivileged: 1)
+    network: Object.freeze({ fetch: call('network.fetch') }),
+    exec: Object.freeze({ run: call('exec.run') }),
+    fs: Object.freeze({
+      stat: call('fs.stat'),
+      list: call('fs.list'),
+      read: call('fs.read'),
+      write: call('fs.write'),
+      mkdir: call('fs.mkdir'),
+      delete: call('fs.delete'),
+      pickDirectory: call('fs.pickDirectory'),
+      pickFiles: call('fs.pickFiles'),
+    }),
+    clipboard: Object.freeze({
+      writeText: call('clipboard.writeText'),
+      readText: call('clipboard.readText'),
+    }),
+    secrets: Object.freeze({ list: call('secrets.list'), request: call('secrets.request') }),
+    os: Object.freeze({ openExternal: call('os.openExternal') }),
+    tray: Object.freeze({ set: call('tray.set') }),
     on(type: string, listener: (data: unknown) => void): () => void {
       const result = bridge.on(type, listener);
       if ('error' in result) throw intentError(result.error);

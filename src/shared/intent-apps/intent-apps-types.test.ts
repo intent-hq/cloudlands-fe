@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { intentAppPartition, isIntentAppId } from './intent-apps-types';
+import { intentAppPartition, intentAppSecretState, isIntentAppId } from './intent-apps-types';
 
 describe('intentAppPartition', () => {
   const key = '0123456789abcdef';
@@ -23,5 +23,15 @@ describe('intentAppPartition', () => {
     expect(intentAppPartition('notes', key)).not.toBe(
       intentAppPartition('notes', 'fedcba9876543210'),
     );
+  });
+});
+
+describe('intentAppSecretState', () => {
+  it('says where a granted secret is kept', () => {
+    expect(intentAppSecretState({ provided: false, persisted: false })).toBe('missing');
+    expect(intentAppSecretState({ provided: true, persisted: true })).toBe('saved');
+    expect(intentAppSecretState({ provided: true, persisted: false })).toBe('memory');
+    // A daemon before secret storage reports no `persisted`: memory only.
+    expect(intentAppSecretState({ provided: true })).toBe('memory');
   });
 });

@@ -11,15 +11,25 @@
       unsupported: { props: { scene: 'unsupported' } },
       approve: { props: { scene: 'approve' } },
       install: { props: { scene: 'install' } },
+      // M3 (intentAppsPrivileged: 1)
+      'approve-critical': { props: { scene: 'approve-critical' } },
+      'approve-scoped': { props: { scene: 'approve-scoped' } },
+      'approve-remote': { props: { scene: 'approve-remote' } },
+      'install-privileged': { props: { scene: 'install-privileged' } },
+      'library-pending': { props: { scene: 'library-pending' } },
+      audit: { props: { scene: 'audit' } },
     },
   });
 </script>
 
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { store as appStore } from '$store/renderer/store';
   import type { IntentApp } from '$shared/intent-apps/intent-apps-types';
   import {
+    intentAppAuditReceived,
+    intentAppAuditRequested,
+    intentAppAuditClosed,
     intentAppIconReceived,
     intentAppPackageChecked,
     intentAppPackageDismissed,
@@ -27,8 +37,29 @@
   } from '$store/renderer/slices/intent-apps/intent-apps-slice';
   import IntentAppsSettings from './IntentAppsSettings.svelte';
   import IntentAppApproveDialog from './IntentAppApproveDialog.svelte';
+  import {
+    auditEntriesFixture,
+    intentAppsFixtureSaga,
+    privilegedAppFixture,
+    scopedAppFixture,
+  } from './intent-apps-fixtures';
 
-  let { scene }: { scene: 'library' | 'empty' | 'unsupported' | 'approve' | 'install' } = $props();
+  type Scene =
+    | 'library'
+    | 'empty'
+    | 'unsupported'
+    | 'approve'
+    | 'install'
+    | 'approve-critical'
+    | 'approve-scoped'
+    | 'approve-remote'
+    | 'install-privileged'
+    | 'library-pending'
+    | 'audit';
+  let { scene }: { scene: Scene } = $props();
+  const m3 = untrack(() => scene.includes('-') || scene === 'audit');
+  const privilegedApp = privilegedAppFixture();
+  const scopedApp = scopedAppFixture();
 
   // A 1×1 PNG tile, so the icon slot shows a real image next to a letter tile.
   const ICON =
@@ -101,20 +132,55 @@
     open: false,
   };
 
-  const apps = scene === 'empty' || scene === 'unsupported' ? [] : [base, pending, revoked];
+  const apps =
+    scene === 'empty' || scene === 'unsupported'
+      ? []
+      : m3
+        ? [privilegedApp, scopedApp, base]
+        : [base, pending, revoked];
   appStore.dispatch(
     intentAppsStateReceived({
       labEnabled: true,
       supported: scene !== 'unsupported',
       packages: true,
+      privileged: m3,
+      homeDir: scene === 'approve-remote' ? null : '/Users/me',
       apps,
       openAppIds: scene === 'library' ? [base.id] : [],
       error: null,
+      revokeFailure: null,
     }),
   );
   appStore.dispatch(intentAppIconReceived(`${base.id}@${base.bundleHash}`, ICON));
   // A checked package: the install review over the library. It replaces the installed copy.
   onMount(() => {
+    if (scene === 'audit') {
+      appStore.dispatch(intentAppAuditRequested(privilegedApp.id, null));
+      appStore.dispatch(
+        intentAppAuditReceived(
+          privilegedApp.id,
+          { entries: auditEntriesFixture(), nextCursor: 'more' },
+          false,
+        ),
+      );
+      return;
+    }
+    if (scene === 'install-privileged') {
+      appStore.dispatch(
+        intentAppPackageChecked({
+          uploadId: 'upload-preview',
+          installed: false,
+          replace: false,
+          preview: {
+            app: { ...privilegedApp, source: null },
+            replaced: false,
+            approvalReset: false,
+            dryRun: true,
+          },
+        }),
+      );
+      return;
+    }
     if (scene !== 'install') return;
     appStore.dispatch(
       intentAppPackageChecked({
@@ -131,16 +197,26 @@
     );
   });
 
+  // Answer folder picks and approval dry runs as the app saga would (no daemon here).
+  const stopFixtureSaga = appStore.runSaga(
+    intentAppsFixtureSaga({ recorded: [], pickedFolder: '/Users/me/Articles', daemonFlags: [] }),
+  );
+
   onDestroy(() => {
+    stopFixtureSaga();
     appStore.dispatch(intentAppPackageDismissed(null));
+    appStore.dispatch(intentAppAuditClosed());
     appStore.dispatch(
       intentAppsStateReceived({
         labEnabled: false,
         supported: false,
         packages: false,
+        privileged: false,
+        homeDir: null,
         apps: [],
         openAppIds: [],
         error: null,
+        revokeFailure: null,
       }),
     );
   });
@@ -149,6 +225,10 @@
 <div class="mx-auto flex w-full max-w-4xl flex-col gap-6 bg-background px-6 py-6">
   {#if scene === 'approve'}
     <IntentAppApproveDialog app={base} open={true} onClose={() => {}} />
+  {:else if scene === 'approve-critical' || scene === 'approve-remote'}
+    <IntentAppApproveDialog app={privilegedApp} open={true} onClose={() => {}} />
+  {:else if scene === 'approve-scoped'}
+    <IntentAppApproveDialog app={scopedApp} open={true} onClose={() => {}} />
   {:else}
     <IntentAppsSettings />
   {/if}

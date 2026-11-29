@@ -3,7 +3,7 @@ import { BROWSER_PANEL_PARTITION } from '../shared/constants';
 import { browserPanelPageOwner } from './browser-panel-pages';
 import { IPC_CHANNELS } from '../shared/ipc-registry';
 import { isMachineViewOf } from './window-backend';
-import { isIntentAppContents } from './intent-app-windows';
+import { isIntentAppChromeContents, isIntentAppContents } from './intent-app-windows';
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron';
 
 const trustedBrowserBridgeBrand = Symbol('trusted-browser-bridge-ipc-context');
@@ -181,6 +181,52 @@ function assertIntentAppWindowIpcContext(context: unknown, channel: string): voi
 }
 
 /**
+ * Channels that the host-owned chrome of a level 3 app window may invoke
+ * (`src/preload/intent-app-chrome.ts`): the permission pill, Revoke & Close,
+ * exec prompts and secret inputs. Closed list: no app contents and no Intent
+ * renderer can invoke them.
+ * @internal Exported for the authorization tests.
+ */
+export const INTENT_APP_CHROME_IPC_CHANNELS: ReadonlySet<string> = new Set([
+  IPC_CHANNELS.INTENT_APP.CHROME_INVOKE,
+]);
+
+function assertIntentAppChromeIpcContext(context: unknown, channel: string): void {
+  if (isTrustedBrowserBridgeIpcContext(context)) {
+    throw new IpcAuthorizationError(channel, 'browser bridge cannot act as app window chrome');
+  }
+  const event = context as IpcMainInvokeEvent;
+  const sender = event?.sender;
+  const senderFrame = event?.senderFrame;
+  if (!sender || sender.isDestroyed() || sender.getType() !== 'window') {
+    throw new IpcAuthorizationError(channel, 'unexpected sender');
+  }
+  if (!isIntentAppChromeContents(sender) || sender.session === session.defaultSession) {
+    throw new IpcAuthorizationError(channel, 'sender is not Intent app window chrome');
+  }
+  if (!senderFrame || senderFrame !== sender.mainFrame) {
+    throw new IpcAuthorizationError(channel, 'subframe invocation');
+  }
+  if (!senderFrame.url.startsWith('data:text/html')) {
+    throw new IpcAuthorizationError(channel, 'unexpected chrome URL');
+  }
+}
+
+/**
+ * A handler for an {@link INTENT_APP_CHROME_IPC_CHANNELS} channel: app window chrome only.
+ * @internal Exported for the authorization tests.
+ */
+export function createIntentAppChromeIpcHandler<T extends (...args: any[]) => any>(
+  channel: string,
+  handler: T,
+): T {
+  return (async (context: IpcMainInvokeEvent, ...args: unknown[]) => {
+    assertIntentAppChromeIpcContext(context, channel);
+    return handler(context, ...args);
+  }) as T;
+}
+
+/**
  * A handler for an {@link INTENT_APP_WINDOW_IPC_CHANNELS} channel: Intent app windows only.
  * @internal Exported for the authorization tests.
  */
@@ -235,12 +281,15 @@ export function installIpcHandleAuthorization(
     value(channel: string, handler: (...args: any[]) => any) {
       const guest = BROWSER_PANEL_GUEST_IPC_CHANNELS.has(channel);
       const appWindow = INTENT_APP_WINDOW_IPC_CHANNELS.has(channel);
+      const appChrome = INTENT_APP_CHROME_IPC_CHANNELS.has(channel);
       const authorized = guest
         ? createBrowserPanelGuestIpcHandler(channel, handler)
         : appWindow
           ? createIntentAppWindowIpcHandler(channel, handler)
-          : createAuthorizedIpcHandler(channel, handler);
-      onRegister(channel, guest || appWindow ? null : authorized);
+          : appChrome
+            ? createIntentAppChromeIpcHandler(channel, handler)
+            : createAuthorizedIpcHandler(channel, handler);
+      onRegister(channel, guest || appWindow || appChrome ? null : authorized);
       return originalHandle(channel, authorized);
     },
     writable: false,

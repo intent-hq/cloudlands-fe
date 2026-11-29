@@ -11,10 +11,12 @@ import { buffers, eventChannel, type EventChannel } from 'redux-saga';
 import {
   all,
   call,
+  delay,
   fork,
   put,
   take,
   takeEvery,
+  takeLatest,
   takeLeading,
   type SagaGenerator,
 } from 'typed-redux-saga';
@@ -22,6 +24,7 @@ import {
 import { createLogger } from '$lib/utils/client-logger';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import type {
+  IntentAppAuditPage,
   IntentAppPackageInstallResult,
   IntentAppsActionResult,
   IntentAppsState,
@@ -29,6 +32,13 @@ import type {
 import { selectIntentAppIcons, selectIntentAppPackageInstall } from '../intent-apps-selectors';
 import {
   intentAppApproveRequested,
+  intentAppAuditFailed,
+  intentAppAuditReceived,
+  intentAppAuditRequested,
+  intentAppFolderPicked,
+  intentAppFolderPickRequested,
+  intentAppRiskPreviewReceived,
+  intentAppRiskPreviewRequested,
   intentAppIconReceived,
   intentAppOpenRequested,
   intentAppPackageChecked,
@@ -53,6 +63,8 @@ import {
 type PackageInstallRequest = ({ path: string } | { uploadId: string }) & {
   replace?: boolean;
   dryRun?: boolean;
+  /** M3: a proposed grant whose risk the dry run reports. */
+  previewGrant?: Omit<IntentAppsApproveRequest, 'appId' | 'bundleHash' | 'riskAcknowledged'>;
 };
 
 const logger = createLogger('IntentAppsSaga');
@@ -86,7 +98,9 @@ const intentAppsRequests = {
       INTENT_APPS.INSTALL,
       request,
     )) as IntentAppsActionResult<IntentAppPackageInstallResult>,
-  approve: async (request: IntentAppsApproveRequest): Promise<IntentAppsActionResult<unknown>> =>
+  approve: async (
+    request: IntentAppsApproveRequest & { dryRun?: boolean },
+  ): Promise<IntentAppsActionResult<unknown>> =>
     (await getApi()?.invoke(INTENT_APPS.APPROVE, request)) as IntentAppsActionResult<unknown>,
   revoke: async (appId: string): Promise<IntentAppsActionResult<unknown>> =>
     (await getApi()?.invoke(INTENT_APPS.REVOKE, { appId })) as IntentAppsActionResult<unknown>,
@@ -96,6 +110,18 @@ const intentAppsRequests = {
     (await getApi()?.invoke(INTENT_APPS.OPEN, { appId })) as IntentAppsActionResult<unknown>,
   icon: async (appId: string): Promise<string | null> =>
     ((await getApi()?.invoke(INTENT_APPS.ICON, { appId })) as string | null | undefined) ?? null,
+  pickFolder: async (): Promise<IntentAppsActionResult<{ path: string } | null>> =>
+    (await getApi()?.invoke(INTENT_APPS.PICK_FOLDER, {})) as IntentAppsActionResult<{
+      path: string;
+    } | null>,
+  auditList: async (
+    appId: string,
+    cursor: string | null,
+  ): Promise<IntentAppsActionResult<IntentAppAuditPage>> =>
+    (await getApi()?.invoke(INTENT_APPS.AUDIT_LIST, {
+      appId,
+      ...(cursor ? { cursor } : {}),
+    })) as IntentAppsActionResult<IntentAppAuditPage>,
 };
 
 function createChangedChannel(): EventChannel<IntentAppsState> {
@@ -259,7 +285,7 @@ function* isCurrentReview(uploadId: string): SagaGenerator<boolean> {
  * the app is installed and waits for approval in the library.
  */
 function* handlePackageInstall({
-  payload: [features],
+  payload: [approval],
 }: ReturnType<typeof intentAppPackageInstallRequested>) {
   const pending = yield* selectIntentAppPackageInstall.effect();
   if (!pending) return;
@@ -271,26 +297,34 @@ function* handlePackageInstall({
     if (!installed || !(yield* call(isCurrentReview, pending.uploadId))) return;
     yield* put(intentAppPackageInstalled(pending.uploadId));
     if (installed.app.bundleHash !== checked.bundleHash) {
+      // The source changed after the check: approve nothing, and show the review
+      // again for the bundle that is installed now (Install approval dialog → When).
+      const { uploadId: _used, ...preview } = installed;
+      yield* put(
+        intentAppPackageChecked({
+          ...pending,
+          installed: true,
+          preview: { ...preview, dryRun: false },
+        }),
+      );
       yield* put(
         intentAppsActionFailed('install', null, {
           code: 'hash-mismatch',
-          message: 'The installed app is not the one that was checked',
+          message: 'The app changed after the check. Review the installed version again.',
         }),
       );
       return;
     }
   }
-  if (checked.permissions.level !== 3) {
-    const approved = yield* runAction<unknown>('approve', checked.id, () =>
-      intentAppsRequests.approve({
-        appId: checked.id,
-        bundleHash: checked.bundleHash,
-        level: checked.permissions.level,
-        features,
-      }),
-    );
-    if (approved === undefined) return;
-  }
+  const approved = yield* runAction<unknown>('approve', checked.id, () =>
+    intentAppsRequests.approve({
+      ...approval,
+      appId: checked.id,
+      bundleHash: checked.bundleHash,
+      level: checked.permissions.level,
+    }),
+  );
+  if (approved === undefined) return;
   if (yield* call(isCurrentReview, pending.uploadId)) yield* put(intentAppPackageDismissed(null));
 }
 
@@ -319,6 +353,73 @@ function* handleOpen({ payload: [appId] }: ReturnType<typeof intentAppOpenReques
   yield* runAction<unknown>('open', appId, () => intentAppsRequests.open(appId));
 }
 
+/** The native folder picker of the install review (a `$USER_PICK` entry). */
+function* handleFolderPick({
+  payload: [requestId, access],
+}: ReturnType<typeof intentAppFolderPickRequested>) {
+  const picked = yield* runAction<{ path: string } | null>('pick-folder', null, () =>
+    intentAppsRequests.pickFolder(),
+  );
+  yield* put(intentAppFolderPicked({ requestId, access, path: picked?.path ?? null }));
+}
+
+function* handleAudit({ payload: [appId, cursor] }: ReturnType<typeof intentAppAuditRequested>) {
+  try {
+    const result = yield* call(intentAppsRequests.auditList, appId, cursor);
+    if (!result || !result.ok) {
+      yield* put(
+        intentAppAuditFailed(
+          appId,
+          result?.ok === false ? result.error : { code: 'internal', message: '' },
+        ),
+      );
+      return;
+    }
+    yield* put(intentAppAuditReceived(appId, result.result, cursor !== null));
+  } catch (error) {
+    yield* put(
+      intentAppAuditFailed(appId, {
+        code: 'internal',
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  }
+}
+
+/** How long the review waits for the selection to settle before a dry run. */
+const RISK_PREVIEW_DEBOUNCE_MS = 150;
+
+/** `app.approve { dryRun: true }` for the review's selection; the latest selection wins. */
+function* handleRiskPreview({
+  payload: [key, request, packageUpload],
+}: ReturnType<typeof intentAppRiskPreviewRequested>) {
+  yield* delay(RISK_PREVIEW_DEBOUNCE_MS);
+  let flags: string[] = [];
+  try {
+    const { level, features, grantedScopes, executionPolicy } = request;
+    const result = packageUpload
+      ? yield* call(intentAppsRequests.install, {
+          uploadId: packageUpload.uploadId,
+          replace: packageUpload.replace,
+          dryRun: true,
+          previewGrant: {
+            level,
+            features,
+            ...(grantedScopes ? { grantedScopes } : {}),
+            ...(executionPolicy ? { executionPolicy } : {}),
+          },
+        })
+      : yield* call(intentAppsRequests.approve, { ...request, dryRun: true });
+    const risk = result?.ok ? (result.result as { risk?: { flags?: unknown } } | null)?.risk : null;
+    if (Array.isArray(risk?.flags)) {
+      flags = risk.flags.filter((flag): flag is string => typeof flag === 'string');
+    }
+  } catch (error) {
+    logger.debug('The approval dry run failed', error);
+  }
+  yield* put(intentAppRiskPreviewReceived(key, flags));
+}
+
 export function* intentAppsSaga(): SagaGenerator<void> {
   yield* all([
     fork(watchChanges),
@@ -332,5 +433,8 @@ export function* intentAppsSaga(): SagaGenerator<void> {
     takeEvery(intentAppRevokeRequested, handleRevoke),
     takeEvery(intentAppUninstallRequested, handleUninstall),
     takeEvery(intentAppOpenRequested, handleOpen),
+    takeLeading(intentAppFolderPickRequested, handleFolderPick),
+    takeLatest(intentAppAuditRequested, handleAudit),
+    takeLatest(intentAppRiskPreviewRequested, handleRiskPreview),
   ]);
 }

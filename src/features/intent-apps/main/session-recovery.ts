@@ -8,6 +8,9 @@
  * so it reads the app again and opens a new session:
  *
  * - the same `bundleHash`, `level` and `features` → the window stays open;
+ *   with M3 also the same `grantedScopes` and `executionPolicy` (a changed
+ *   scope grant ends the session like a changed feature grant, so a window
+ *   never keeps a grant it no longer has);
  * - otherwise it emits `session-ended` with the reason and closes the window.
  *   A changed feature grant reopens the app with the new grant.
  *
@@ -33,9 +36,34 @@ function sameFeatures(a: readonly string[], b: readonly string[]): boolean {
   return b.every((feature) => set.has(feature));
 }
 
+/** JSON with sorted object keys, so key order never counts as a change. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value ?? null, (_key, item: unknown) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.entries(item as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)),
+        )
+      : item,
+  );
+}
+
+type GrantFields = Pick<
+  IntentAppSession,
+  'bundleHash' | 'level' | 'features' | 'grantedScopes' | 'executionPolicy'
+>;
+
+type ScopeFields = { grantedScopes?: unknown; executionPolicy?: unknown };
+
+function sameScopes(a: ScopeFields, b: ScopeFields): boolean {
+  return (
+    canonical(a.grantedScopes) === canonical(b.grantedScopes) &&
+    canonical(a.executionPolicy) === canonical(b.executionPolicy)
+  );
+}
+
 /** Decide from the app record read after the loss (`null`: `app-not-found`). */
 export function decideAfterSessionLoss(
-  previous: Pick<IntentAppSession, 'bundleHash' | 'level' | 'features'>,
+  previous: Pick<IntentAppSession, 'bundleHash' | 'level' | 'features'> & Partial<GrantFields>,
   app: IntentApp | null,
 ): RecoveryDecision {
   if (!app) return { kind: 'end', reason: 'uninstalled', reopen: false };
@@ -45,7 +73,8 @@ export function decideAfterSessionLoss(
     return { kind: 'end', reason: 'updated', reopen: false };
   if (
     app.approval.level !== previous.level ||
-    !sameFeatures(app.approval.features, previous.features)
+    !sameFeatures(app.approval.features, previous.features) ||
+    !sameScopes(app.approval, previous)
   ) {
     return { kind: 'end', reason: 'updated', reopen: true };
   }
@@ -54,12 +83,13 @@ export function decideAfterSessionLoss(
 
 /** Whether a new session may take over the open window. */
 export function isSameGrant(
-  previous: Pick<IntentAppSession, 'bundleHash' | 'level' | 'features'>,
-  next: Pick<IntentAppSession, 'bundleHash' | 'level' | 'features'>,
+  previous: Pick<IntentAppSession, 'bundleHash' | 'level' | 'features'> & Partial<GrantFields>,
+  next: Pick<IntentAppSession, 'bundleHash' | 'level' | 'features'> & Partial<GrantFields>,
 ): boolean {
   return (
     previous.bundleHash === next.bundleHash &&
     previous.level === next.level &&
-    sameFeatures(previous.features, next.features)
+    sameFeatures(previous.features, next.features) &&
+    sameScopes(previous, next)
   );
 }
