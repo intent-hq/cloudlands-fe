@@ -157,7 +157,7 @@
       {m.settings_agentRules_loading()}
     </div>
   {:else}
-    <div class="agent-rules-document grow flex flex-col min-h-0">
+    <div class="agent-rules-document grow flex flex-col min-h-0 max-w-4xl">
       {#key $admission$}
         <Textarea
           value={rulesContent}
@@ -170,7 +170,7 @@
           aria-label={m.settings_section_globalInstructions()}
           aria-invalid={isOverLimit || undefined}
           placeholder={m.settings_agentRules_placeholder()}
-          class="type-body text-foreground leading-relaxed grow max-w-[72ch] placeholder:text-muted-foreground/50! aria-invalid:ring-0"
+          class="type-body text-foreground leading-relaxed grow rounded-(--radius-large) bg-card px-6 py-6 hover:bg-card focus-visible:bg-card md:px-12 md:py-10 placeholder:text-muted-foreground/50!"
         />
       {/key}
     </div>
