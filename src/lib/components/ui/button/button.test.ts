@@ -288,6 +288,8 @@ describe('Button', () => {
         'secondary',
         'ghost',
         'outline',
+        'solid',
+        'floating',
         'destructive',
         'active',
         'keyboard-focus',
