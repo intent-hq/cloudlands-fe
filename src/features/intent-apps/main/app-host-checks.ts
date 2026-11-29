@@ -96,16 +96,20 @@ export function checkOpenExternal(
 
 /**
  * A link the app window tries to open itself (`window.open`, a target link, a
- * navigation away from `intent-app://<appId>/`): the same `openExternal`
- * feature, scheme, URL and rate rules as `intent.os.openExternal`, so a declined
- * or narrowed grant also holds for links. Returns the URL to open, or null.
+ * navigation away from `intent-app://<appId>/`; apps.md → "Links"). With
+ * `intentAppsPrivileged: 1` it needs the same `openExternal` feature, scheme,
+ * URL and rate rules as `intent.os.openExternal`, at every level. On a daemon
+ * without it the pre-M3 behavior stays, limited to `https` URLs. Returns the URL
+ * to open, or null.
  */
 export function authorizeAppLink(
   grant: Grant,
   granted: IntentAppScopes | null | undefined,
   url: string,
   limit: RollingLimit,
+  privileged: boolean,
 ): string | null {
+  if (!privileged) return isHttpsUrl(url) ? url : null;
   try {
     const checked = checkOpenExternal(grant, granted, url);
     return limit.take() === null ? checked : null;

@@ -205,4 +205,39 @@ describe('approval model', () => {
     expect(params.features).toEqual(['openExternal']);
     expect(params.grantedScopes).toEqual({ openExternal: { schemes: ['https'] } });
   });
+
+  it('never sends a scope for a feature that is not granted', () => {
+    const level2 = app({
+      permissions: { level: 2, features: ['openExternal'], scopes: {} },
+      risk: { tier: 'standard', flags: [] },
+    });
+    const selection = initialSelection(level2, env);
+    const params = approveParams(
+      level2,
+      { ...selection, features: { openExternal: false } },
+      env,
+      true,
+    );
+    expect(params.features).toEqual([]);
+    expect(params.grantedScopes).toBeUndefined();
+    const critical = initialSelection(app(), env);
+    const narrowed = approveParams(
+      app(),
+      {
+        ...critical,
+        features: {
+          ...critical.features,
+          network: false,
+          exec: false,
+          fsRead: false,
+          fsWrite: false,
+          secrets: false,
+        },
+      },
+      env,
+      true,
+    );
+    expect(narrowed.grantedScopes).toBeUndefined();
+    expect(narrowed.executionPolicy).toBeUndefined();
+  });
 });

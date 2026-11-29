@@ -320,6 +320,17 @@ export function selectedGrant(app: IntentApp, selection: ApprovalSelection): Gra
     const needed = (INTENT_APP_FEATURE_LEVEL as Record<string, number | undefined>)[feature];
     if (needed !== undefined && app.permissions.level < needed) drop(feature);
   }
+  // Never a scope for a feature that is not granted ("Approving scopes").
+  const scopeFeatures: Record<keyof IntentAppScopes, string[]> = {
+    network: ['network'],
+    exec: ['exec'],
+    fs: ['fsRead', 'fsWrite'],
+    secrets: ['secrets'],
+    openExternal: ['openExternal'],
+  };
+  for (const key of Object.keys(scopes) as Array<keyof IntentAppScopes>) {
+    if (!scopeFeatures[key].some((feature) => features.has(feature))) delete scopes[key];
+  }
   return { features: app.permissions.features.filter((f) => features.has(f)), scopes };
 }
 

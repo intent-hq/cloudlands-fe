@@ -116,15 +116,33 @@ describe('app links (window.open, target links, navigation)', () => {
   it('open only with the openExternal grant, its schemes and the shared rate limit', () => {
     const limit = new RollingLimit(10, 60_000, () => 0);
     const without = { level: 2, features: [] };
-    expect(authorizeAppLink(without, null, 'https://a.com', limit)).toBeNull();
+    expect(authorizeAppLink(without, null, 'https://a.com', limit, true)).toBeNull();
     const grant = { level: 2, features: ['openExternal'] };
-    expect(authorizeAppLink(grant, null, 'https://a.com', limit)).toBe('https://a.com');
-    expect(authorizeAppLink(grant, null, 'http://a.com', limit)).toBeNull();
+    expect(authorizeAppLink(grant, null, 'https://a.com', limit, true)).toBe('https://a.com');
+    expect(authorizeAppLink(grant, null, 'http://a.com', limit, true)).toBeNull();
     expect(
-      authorizeAppLink(grant, { openExternal: { schemes: ['mailto'] } }, 'https://a.com', limit),
+      authorizeAppLink(
+        grant,
+        { openExternal: { schemes: ['mailto'] } },
+        'https://a.com',
+        limit,
+        true,
+      ),
     ).toBeNull();
     for (let index = 0; index < 9; index += 1)
-      authorizeAppLink(grant, null, 'https://a.com', limit);
-    expect(authorizeAppLink(grant, null, 'https://a.com', limit)).toBeNull();
+      authorizeAppLink(grant, null, 'https://a.com', limit, true);
+    expect(authorizeAppLink(grant, null, 'https://a.com', limit, true)).toBeNull();
+  });
+
+  it('without intentAppsPrivileged keeps the pre-M3 behavior, https only', () => {
+    const limit = new RollingLimit(1, 60_000, () => 0);
+    const m1 = { level: 2, features: ['models'] };
+    // No openExternal feature exists before M3: an https link still opens, without a rate limit.
+    expect(authorizeAppLink(m1, null, 'https://a.com/x', limit, false)).toBe('https://a.com/x');
+    expect(authorizeAppLink(m1, null, 'https://a.com/y', limit, false)).toBe('https://a.com/y');
+    // The old http case is dropped, and so is every other scheme.
+    for (const url of ['http://a.com', 'mailto:a@b.c', 'file:///etc/passwd', 'HTTPS://a.com']) {
+      expect(authorizeAppLink(m1, null, url, limit, false)).toBeNull();
+    }
   });
 });

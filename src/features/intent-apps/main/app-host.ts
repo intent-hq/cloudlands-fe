@@ -157,6 +157,8 @@ export interface AppHostAdmin {
   ready(): Promise<void>;
   /** A new socket on the same transport as the administrator connection. */
   createSocket(): Duplex;
+  /** Whether the daemon advertises `intentAppsPrivileged: 1`. */
+  privileged?(): Promise<boolean>;
   /**
    * `hostBlockedPaths` of `app.session.open` (M3): this desktop app's own state
    * folders (profile, tokens) that intentd blocks for the session. Null for a
@@ -195,6 +197,8 @@ interface OpenApp {
   /** The manifest scopes (a `$USER_PICK` entry is only here). */
   requestedScopes: IntentAppScopes | null;
   openExternalLimit: RollingLimit;
+  /** The daemon advertised `intentAppsPrivileged: 1` when the window opened. */
+  privileged: boolean;
   tray: Tray | null;
   session: IntentAppSession;
   connection: AppConnection | null;
@@ -683,6 +687,11 @@ export class IntentAppHost {
       await release();
       throw cancelledError();
     }
+    const privileged = (await this.admin.privileged?.().catch(() => false)) ?? false;
+    if (cancelled()) {
+      await release();
+      throw cancelledError();
+    }
     const { window, contents, chrome } = this.createWindow(app, session, icon);
     const entry: OpenApp = {
       appId,
@@ -694,6 +703,7 @@ export class IntentAppHost {
       chrome,
       requestedScopes: app.permissions.scopes ?? null,
       openExternalLimit: openExternalLimit(),
+      privileged,
       tray: null,
       session,
       connection: null,
@@ -884,6 +894,7 @@ export class IntentAppHost {
       entry.session.grantedScopes,
       url,
       entry.openExternalLimit,
+      entry.privileged,
     );
     if (!allowed) {
       logger.debug('Dropped an app link without an openExternal grant for it', { appId });

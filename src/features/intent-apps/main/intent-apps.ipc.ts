@@ -216,6 +216,9 @@ function admin(backendId: string): AppHostAdmin {
     },
     // The same transport and credentials as the machine's administrator connection.
     createSocket: () => createBackendSocket(getBackendClientForId(backendId).getConfig()),
+    privileged: async () =>
+      capabilities(await getBackendClientForId(backendId).readHelloSnapshot())
+        ?.intentAppsPrivileged === 1,
     hostBlockedPaths: async () => {
       // Only this computer's daemon shares our file system.
       if (backendId !== LOCAL_CONNECTION_ID) return null;

@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => {
         request(method: string, params?: unknown): Promise<unknown>;
         createSocket(): unknown;
         hostBlockedPaths?(): Promise<string[] | null>;
+        privileged?(): Promise<boolean>;
       };
       machine: { key: string | null; label(): string | null };
       openApp: ReturnType<typeof import('vitest').vi.fn>;
@@ -869,6 +870,9 @@ describe('Intent apps library in main', () => {
       ]);
       await invoke('intent-apps:get-state', {}, 'conn-remote');
       expect(await hostOf(false)!.admin.hostBlockedPaths!()).toBeNull();
+      // The host learns which link rule applies (apps.md "Links").
+      expect(await hostOf(true)!.admin.privileged!()).toBe(true);
+      expect(await hostOf(false)!.admin.privileged!()).toBe(false);
     });
 
     it('reads the audit log of an app', async () => {
