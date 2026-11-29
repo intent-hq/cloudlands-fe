@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   authorizeAppLink,
+  linkRulesArePrivileged,
   checkOpenExternal,
   isBundlePath,
   isHttpsUrl,
@@ -144,5 +145,18 @@ describe('app links (window.open, target links, navigation)', () => {
     for (const url of ['http://a.com', 'mailto:a@b.c', 'file:///etc/passwd', 'HTTPS://a.com']) {
       expect(authorizeAppLink(m1, null, url, limit, false)).toBeNull();
     }
+  });
+
+  it('picks the pre-M3 link rule only after a probe that succeeds without the capability', async () => {
+    expect(await linkRulesArePrivileged(2, async () => false)).toBe(false);
+    expect(await linkRulesArePrivileged(2, async () => true)).toBe(true);
+    // Fail closed: a failed handshake, no probe, or a level 3 session keep the M3 rule.
+    expect(
+      await linkRulesArePrivileged(2, async () => {
+        throw new Error('Backend client is not connected');
+      }),
+    ).toBe(true);
+    expect(await linkRulesArePrivileged(1, undefined)).toBe(true);
+    expect(await linkRulesArePrivileged(3, async () => false)).toBe(true);
   });
 });

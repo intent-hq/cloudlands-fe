@@ -74,6 +74,7 @@ import {
 } from './app-chrome-page';
 import {
   authorizeAppLink,
+  linkRulesArePrivileged,
   BridgeCallError,
   openExternalLimit,
   permissionClasses,
@@ -687,7 +688,7 @@ export class IntentAppHost {
       await release();
       throw cancelledError();
     }
-    const privileged = (await this.admin.privileged?.().catch(() => false)) ?? false;
+    const privileged = await linkRulesArePrivileged(session.level, this.admin.privileged);
     if (cancelled()) {
       await release();
       throw cancelledError();

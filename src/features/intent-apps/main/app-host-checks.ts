@@ -118,6 +118,23 @@ export function authorizeAppLink(
   }
 }
 
+/**
+ * Which link rule applies to a window (apps.md "Links"). Fails closed: only a
+ * successful probe that shows no `intentAppsPrivileged` gives the pre-M3 rule; a
+ * failed probe, a host without the probe and a level 3 session keep the M3 rule.
+ */
+export async function linkRulesArePrivileged(
+  level: number,
+  probe: (() => Promise<boolean>) | undefined,
+): Promise<boolean> {
+  if (level === 3 || !probe) return true;
+  try {
+    return (await probe()) !== false;
+  } catch {
+    return true;
+  }
+}
+
 /** `intent.clipboard.writeText` takes at most 1 MiB of text. */
 const MAX_CLIPBOARD_TEXT_BYTES = 1024 * 1024;
 
