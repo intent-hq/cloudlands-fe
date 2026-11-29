@@ -2,7 +2,16 @@
  * Intent app records for tests, the sandbox previews and the component tests
  * (`docs/protocol/methods/apps.md` → "Shapes"). Not used by production code.
  */
-import type { IntentApp, IntentAppAuditEntry } from '$shared/intent-apps/intent-apps-types';
+import { put, takeEvery } from 'typed-redux-saga';
+import type {
+  IntentApp,
+  IntentAppAuditEntry,
+  IntentAppRiskFlag,
+} from '$shared/intent-apps/intent-apps-types';
+import {
+  intentAppFolderPicked,
+  intentAppRiskPreviewReceived,
+} from '$store/renderer/slices/intent-apps/intent-apps-slice';
 
 const HASH = 'sha256:7c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d';
 
@@ -134,4 +143,29 @@ export function auditEntriesFixture(): IntentAppAuditEntry[] {
       durationMs: null,
     }),
   ];
+}
+
+/**
+ * The previews' and component tests' stand-in for the intent-apps saga: it records
+ * every action, answers a folder pick with \`pickedFolder\` and an approval dry run
+ * with \`daemonFlags\`.
+ */
+export function intentAppsFixtureSaga(options: {
+  recorded: Array<{ type: string; payload: unknown }>;
+  pickedFolder: string;
+  daemonFlags: IntentAppRiskFlag[];
+}) {
+  return function* intentAppsFixtureSaga() {
+    yield* takeEvery('*', function* record(action: { type: string; payload?: unknown }) {
+      options.recorded.push({ type: action.type, payload: action.payload });
+      if (action.type === 'intentApps/folderPickRequested') {
+        const [requestId, access] = action.payload as [number, 'read' | 'write'];
+        yield* put(intentAppFolderPicked({ requestId, access, path: options.pickedFolder }));
+      }
+      if (action.type === 'intentApps/riskPreviewRequested') {
+        const [key] = action.payload as [string];
+        yield* put(intentAppRiskPreviewReceived(key, options.daemonFlags));
+      }
+    });
+  };
 }

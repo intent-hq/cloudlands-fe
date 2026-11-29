@@ -153,8 +153,17 @@ export const intentAppAuditFailed =
   createAction<[appId: string, error: IntentAppsActionError]>('intentApps/auditFailed');
 export const intentAppAuditClosed = createAction('intentApps/auditClosed');
 /** Ask the daemon for the flags of a proposed grant (a dry run; nothing is stored). */
+/**
+ * Ask the daemon for the flags of a proposed grant (a dry run; nothing is stored).
+ * An installed app uses `app.approve { dryRun }`; a checked package that is not
+ * installed yet uses `app.install { dryRun, previewGrant }` on its upload.
+ */
 export const intentAppRiskPreviewRequested = createAction<
-  [key: string, request: IntentAppsApproveRequest]
+  [
+    key: string,
+    request: IntentAppsApproveRequest,
+    packageUpload: { uploadId: string; replace: boolean } | null,
+  ]
 >('intentApps/riskPreviewRequested');
 /** The dry run answered; `flags` is empty when it failed (the host estimate stands). */
 export const intentAppRiskPreviewReceived = createAction<[key: string, flags: string[]]>(

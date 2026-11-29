@@ -31,6 +31,9 @@ interface AppChromeLabels {
   secretPlaceholder: string;
   secretSubmit: string;
   secretDismiss: string;
+  confirmHeading: string;
+  confirmAllow: string;
+  confirmCancel: string;
 }
 
 /** What main pushes on `intent-app-chrome:state`. */
@@ -40,6 +43,12 @@ export interface AppChromeState {
   labels: AppChromeLabels;
   /** The oldest open exec prompt of the app, or null. */
   prompt: IntentAppPermissionRequest | null;
+  /**
+   * A picked folder that needs the user's confirmation before the grant
+   * (fs-sensitive or fs-write-broad; Session path grants), or null. It shows
+   * before prompts and secret inputs.
+   */
+  confirm: { requestId: string; path: string; detail: string; flags: string[] } | null;
   /** The oldest pending secret request, or null. */
   secret: { requestId: string; name: string; reason: string | null } | null;
   busy: boolean;
@@ -49,8 +58,10 @@ export interface AppChromeState {
 }
 
 /** Whether the chrome shows a sheet over the window (main then hides the app view). */
-export function chromeShowsSheet(state: Pick<AppChromeState, 'prompt' | 'secret'>): boolean {
-  return state.prompt !== null || state.secret !== null;
+export function chromeShowsSheet(
+  state: Pick<AppChromeState, 'prompt' | 'secret' | 'confirm'>,
+): boolean {
+  return state.confirm !== null || state.prompt !== null || state.secret !== null;
 }
 
 // The page script. It runs in the chrome contents only and talks only to the
@@ -82,12 +93,27 @@ const PAGE_SCRIPT = `
   function renderSheet() {
     const sheet = $('sheet');
     sheet.replaceChildren();
-    const prompt = state.prompt;
-    const secret = state.secret;
-    document.body.dataset.sheet = prompt ? 'prompt' : secret ? 'secret' : '';
-    if (!prompt && !secret) return;
+    const confirm = state.confirm;
+    const prompt = confirm ? null : state.prompt;
+    const secret = confirm || prompt ? null : state.secret;
+    document.body.dataset.sheet = confirm ? 'confirm' : prompt ? 'prompt' : secret ? 'secret' : '';
+    if (!confirm && !prompt && !secret) return;
     const panel = el('div', { class: 'panel', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' });
-    if (prompt) {
+    if (confirm) {
+      panel.dataset.confirmId = confirm.requestId;
+      panel.append(el('p', { class: 'eyebrow' }, state.labels.confirmHeading));
+      panel.append(el('h2', { id: 'sheet-title', 'data-confirm-path': '' }, confirm.path));
+      panel.append(el('p', { class: 'detail' }, confirm.detail));
+      for (const flag of confirm.flags) panel.append(el('p', { class: 'error', 'data-confirm-flag': '' }, flag));
+      const row = el('div', { class: 'actions' });
+      const cancel = el('button', { type: 'button', class: 'primary', 'data-confirm-cancel': '' }, state.labels.confirmCancel);
+      cancel.addEventListener('click', () => send('confirm-grant', { requestId: confirm.requestId, accept: false }));
+      const allow = el('button', { type: 'button', class: 'secondary', 'data-confirm-allow': '' }, state.labels.confirmAllow);
+      allow.addEventListener('click', () => send('confirm-grant', { requestId: confirm.requestId, accept: true }));
+      row.append(allow, cancel);
+      panel.append(row);
+      queueMicrotask(() => cancel.focus());
+    } else if (prompt) {
       panel.dataset.requestId = prompt.requestId;
       panel.append(el('p', { class: 'eyebrow' }, state.labels.promptHeading));
       panel.append(el('h2', { id: 'sheet-title' }, prompt.title));
@@ -132,7 +158,7 @@ const PAGE_SCRIPT = `
     state = next;
     renderStrip();
     // Keep a typed secret when only the busy flag or the error changes.
-    const key = next.prompt ? 'p:' + next.prompt.requestId : next.secret ? 's:' + next.secret.requestId : '';
+    const key = next.confirm ? 'c:' + next.confirm.requestId : next.prompt ? 'p:' + next.prompt.requestId : next.secret ? 's:' + next.secret.requestId : '';
     if (key !== shownSheet || !next.secret || next.error) {
       shownSheet = key;
       renderSheet();
@@ -141,7 +167,8 @@ const PAGE_SCRIPT = `
   $('revoke').addEventListener('click', () => send('revoke-and-close'));
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || !state) return;
-    if (state.prompt) send('respond-permission', { requestId: state.prompt.requestId, optionId: null });
+    if (state.confirm) send('confirm-grant', { requestId: state.confirm.requestId, accept: false });
+    else if (state.prompt) send('respond-permission', { requestId: state.prompt.requestId, optionId: null });
     else if (state.secret) send('dismiss-secret', { requestId: state.secret.requestId });
   });
 })();
@@ -166,7 +193,7 @@ button.primary { background: AccentColor; color: AccentColorText; border-color: 
 button:disabled { opacity: .5; }
 #revoke { border-color: color-mix(in srgb, CanvasText 30%, transparent); }
 #sheet { display: none; }
-body[data-sheet="prompt"] #sheet, body[data-sheet="secret"] #sheet { display: flex; position: fixed;
+body[data-sheet="prompt"] #sheet, body[data-sheet="secret"] #sheet, body[data-sheet="confirm"] #sheet { display: flex; position: fixed;
   inset: ${APP_CHROME_STRIP_HEIGHT}px 0 0 0; align-items: center; justify-content: center; padding: 16px;
   background: color-mix(in srgb, CanvasText 8%, Canvas); }
 .panel { width: min(440px, 100%); max-height: 100%; overflow: auto; padding: 16px; border-radius: 10px; background: Canvas;

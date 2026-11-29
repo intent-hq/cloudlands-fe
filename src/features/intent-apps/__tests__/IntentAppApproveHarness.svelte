@@ -10,8 +10,11 @@
   import { intentAppsStateReceived } from '$store/renderer/slices/intent-apps/intent-apps-slice';
   import type { IntentAppRiskFlag } from '$shared/intent-apps/intent-apps-types';
   import IntentAppApproveDialog from '../IntentAppApproveDialog.svelte';
-  import { intentAppsCtFixtureSaga } from './intent-apps-ct-fixture-saga';
-  import { privilegedAppFixture, scopedAppFixture } from '../intent-apps-fixtures';
+  import {
+    intentAppsFixtureSaga,
+    privilegedAppFixture,
+    scopedAppFixture,
+  } from '../intent-apps-fixtures';
 
   let {
     scene,
@@ -29,7 +32,7 @@
     recorded;
 
   // A fixture saga, as the app's saga would run: record every action and answer a folder pick.
-  const stop = appStore.runSaga(intentAppsCtFixtureSaga({ recorded, pickedFolder, daemonFlags }));
+  const stop = appStore.runSaga(intentAppsFixtureSaga({ recorded, pickedFolder, daemonFlags }));
 
   appStore.dispatch(
     intentAppsStateReceived({

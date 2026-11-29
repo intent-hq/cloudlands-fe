@@ -176,6 +176,14 @@ interface AppChrome {
   prompts: IntentAppPermissionRequest[];
   /** Pending secret requests, oldest first. */
   secrets: Array<{ requestId: string; name: string; reason: string | null }>;
+  /** Picked paths waiting for the user's confirmation before the grant, oldest first. */
+  confirms: Array<{
+    requestId: string;
+    path: string;
+    access: 'read' | 'write';
+    flags: string[];
+    resolve(accept: boolean): void;
+  }>;
   busy: boolean;
   error: string | null;
   notice: string | null;
@@ -254,8 +262,20 @@ function chromeLabels(): AppChromeState['labels'] {
     secretPlaceholder: m.intentApps_chrome_secret_placeholder(),
     secretSubmit: m.intentApps_chrome_secret_submit_label(),
     secretDismiss: m.intentApps_chrome_secret_dismiss_label(),
+    confirmHeading: m.intentApps_chrome_confirm_heading(),
+    confirmAllow: m.intentApps_chrome_confirm_allow_label(),
+    confirmCancel: m.intentApps_chrome_confirm_cancel_label(),
   };
 }
+
+/** The user-facing text of a critical flag of a path grant. */
+function grantFlagLabel(flag: string): string {
+  if (flag === 'fs-sensitive') return m.settings_intentApps_flag_fsSensitive();
+  if (flag === 'fs-write-broad') return m.settings_intentApps_flag_fsWriteBroad();
+  return flag;
+}
+
+let nextConfirmId = 1;
 
 export class IntentAppHost {
   private readonly open = new Map<string, OpenApp>();
@@ -409,6 +429,17 @@ export class IntentAppHost {
       appName: entry.name,
       classes: permissionClasses(entry.session),
       labels: chromeLabels(),
+      confirm: chrome.confirms[0]
+        ? {
+            requestId: chrome.confirms[0].requestId,
+            path: chrome.confirms[0].path,
+            detail:
+              chrome.confirms[0].access === 'write'
+                ? m.intentApps_chrome_confirm_write()
+                : m.intentApps_chrome_confirm_read(),
+            flags: chrome.confirms[0].flags.map(grantFlagLabel),
+          }
+        : null,
       prompt: chrome.prompts[0] ?? null,
       secret: chrome.prompts.length === 0 ? (chrome.secrets[0] ?? null) : null,
       busy: chrome.busy,
@@ -437,7 +468,8 @@ export class IntentAppHost {
       width,
       height: Math.max(0, height - APP_CHROME_STRIP_HEIGHT),
     });
-    const sheet = chrome.prompts.length > 0 || chrome.secrets.length > 0;
+    const sheet =
+      chrome.confirms.length > 0 || chrome.prompts.length > 0 || chrome.secrets.length > 0;
     chrome.view.setVisible(!sheet);
   }
 
@@ -458,6 +490,14 @@ export class IntentAppHost {
       }
       if (action === 'provide-secret') {
         return { ok: await this.provideSecret(entry, chrome, body) };
+      }
+      if (action === 'confirm-grant') {
+        const pending = chrome.confirms.find((item) => item.requestId === body.requestId);
+        if (!pending) return { ok: false };
+        chrome.confirms = chrome.confirms.filter((item) => item !== pending);
+        pending.resolve(body.accept === true);
+        this.updateChrome(entry);
+        return { ok: true };
       }
       if (action === 'dismiss-secret') {
         const dismissed = chrome.secrets.find((secret) => secret.requestId === body.requestId);
@@ -839,6 +879,7 @@ export class IntentAppHost {
         view,
         prompts: [],
         secrets: [],
+        confirms: [],
         busy: false,
         error: null,
         notice: null,
@@ -1003,6 +1044,7 @@ export class IntentAppHost {
           if (entry.chrome) {
             entry.chrome.prompts = [];
             entry.chrome.secrets = [];
+            for (const pending of entry.chrome.confirms.splice(0)) pending.resolve(false);
             this.updateChrome(entry);
           }
           this.attachConnection(entry, connection);
@@ -1084,6 +1126,10 @@ export class IntentAppHost {
     entry.notifications.clear();
     entry.tray?.destroy();
     entry.tray = null;
+    // An open confirmation of a picked folder ends as a cancel: nothing is granted.
+    if (entry.chrome) {
+      for (const pending of entry.chrome.confirms.splice(0)) pending.resolve(false);
+    }
     if (!entry.window.isDestroyed() && entry.window.isAlwaysOnTop()) {
       entry.window.setAlwaysOnTop(false);
     }
@@ -1182,15 +1228,30 @@ export class IntentAppHost {
           });
           return result.canceled ? null : result.filePaths;
         },
-        grantPath: async (picked, access) => {
+        grantPath: async (picked, access, riskAcknowledged) => {
           // A picker answer after the window ended grants nothing.
           if (entry.ending) throw new AppDisconnectedError('The app session ended');
           const granted = await this.admin.request<{ path?: unknown }>('app.session.grantPath', {
             sessionId: entry.session.sessionId,
             path: picked,
             access,
+            ...(riskAcknowledged ? { riskAcknowledged: true } : {}),
           });
           return typeof granted?.path === 'string' ? granted.path : picked;
+        },
+        confirmRiskyGrant: ({ path: picked, access, flags }) => {
+          const chrome = entry.chrome;
+          if (!chrome || entry.ending) return Promise.resolve(false);
+          return new Promise<boolean>((resolve) => {
+            chrome.confirms.push({
+              requestId: `grant-${nextConfirmId++}`,
+              path: picked,
+              access,
+              flags,
+              resolve,
+            });
+            this.updateChrome(entry);
+          });
         },
         clipboardWriteText: (text) => clipboard.writeText(text),
         clipboardReadText: () => clipboard.readText(),

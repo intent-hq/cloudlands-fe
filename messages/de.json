@@ -9662,5 +9662,10 @@
   "intentApps_secret_saved_status": "{name}: im Anmeldedatenspeicher des Systems gespeichert",
   "intentApps_secret_memory_status": "{name}: bleibt bis zum Neustart von Intent erhalten",
   "intentApps_secret_missing_status": "{name}: nicht angegeben",
-  "settings_intentApps_revokeFailed_error": "„Widerrufen und schließen“ hat {name} geschlossen, aber die Genehmigung wurde nicht entfernt: {message}"
+  "settings_intentApps_revokeFailed_error": "„Widerrufen und schließen“ hat {name} geschlossen, aber die Genehmigung wurde nicht entfernt: {message}",
+  "intentApps_chrome_confirm_heading": "Dieser App Zugriff auf diesen Ordner geben?",
+  "intentApps_chrome_confirm_read": "Die App kann die Dateien in diesem Ordner lesen.",
+  "intentApps_chrome_confirm_write": "Die App kann die Dateien in diesem Ordner ändern und löschen.",
+  "intentApps_chrome_confirm_allow_label": "Zugriff geben",
+  "intentApps_chrome_confirm_cancel_label": "Abbrechen"
 }

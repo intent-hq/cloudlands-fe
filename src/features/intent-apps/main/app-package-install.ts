@@ -54,12 +54,14 @@ export async function uploadAppPackage(request: PackageRequest, pkg: AppPackage)
 export async function installUploadedPackage(
   request: PackageRequest,
   uploadId: string,
-  options: { replace?: boolean; dryRun?: boolean },
+  options: { replace?: boolean; dryRun?: boolean; previewGrant?: Record<string, unknown> },
 ): Promise<IntentAppInstallResult> {
   const result = await request<IntentAppInstallResult>('app.install', {
     uploadId,
     replace: options.replace === true,
     dryRun: options.dryRun === true,
+    // M3 "Preview before install": the risk of a proposed grant, before anything is installed.
+    ...(options.dryRun && options.previewGrant ? { previewGrant: options.previewGrant } : {}),
   });
   if (!options.dryRun) await discardAppPackage(request, uploadId);
   return result;

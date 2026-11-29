@@ -121,19 +121,6 @@ let started = false;
 const AppIdSchema = z.object({ appId: z.string().refine(isIntentAppId) });
 const SetLabSchema = z.object({ enabled: z.boolean() });
 const EmptySchema = z.object({}).optional();
-/**
- * A package install (spec 12): `path` (a `.intentapp` / `.zip` file or a
- * folder on this computer) uploads it to the sender's machine and checks or
- * installs it; `uploadId` checks again or installs a package uploaded before.
- */
-const InstallSchema = z
-  .object({
-    path: z.string().min(1).optional(),
-    uploadId: z.string().min(1).optional(),
-    replace: z.boolean().optional(),
-    dryRun: z.boolean().optional(),
-  })
-  .refine((params) => (params.path === undefined) !== (params.uploadId === undefined));
 const UploadSchema = z.object({ uploadId: z.string().min(1) });
 const StringList = z.array(z.string().min(1)).max(64);
 /** `grantedScopes` in the manifest shape (the daemon checks each value against the request). */
@@ -184,6 +171,32 @@ const ApproveSchema = z
     dryRun: z.boolean().optional(),
   })
   .strict();
+/** `previewGrant` of a package dry run: a proposed grant with the `app.approve` rules. */
+const PreviewGrantSchema = z
+  .object({
+    level: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+    features: z.array(z.enum(INTENT_APP_FEATURES as [string, ...string[]])),
+    grantedScopes: GrantedScopesSchema.optional(),
+    executionPolicy: z
+      .object({ exec: z.enum(['auto', 'prompt-each-time']) })
+      .strict()
+      .optional(),
+  })
+  .strict();
+/**
+ * A package install (spec 12): `path` (a `.intentapp` / `.zip` file or a
+ * folder on this computer) uploads it to the sender's machine and checks or
+ * installs it; `uploadId` checks again or installs a package uploaded before.
+ */
+const InstallSchema = z
+  .object({
+    path: z.string().min(1).optional(),
+    uploadId: z.string().min(1).optional(),
+    replace: z.boolean().optional(),
+    dryRun: z.boolean().optional(),
+    previewGrant: PreviewGrantSchema.optional(),
+  })
+  .refine((params) => (params.path === undefined) !== (params.uploadId === undefined));
 const PickFolderSchema = z.object({ title: z.string().max(128).optional() }).optional();
 const AuditListSchema = z.object({
   appId: z.string().refine(isIntentAppId),

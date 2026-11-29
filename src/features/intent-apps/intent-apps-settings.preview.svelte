@@ -39,6 +39,7 @@
   import IntentAppApproveDialog from './IntentAppApproveDialog.svelte';
   import {
     auditEntriesFixture,
+    intentAppsFixtureSaga,
     privilegedAppFixture,
     scopedAppFixture,
   } from './intent-apps-fixtures';
@@ -196,7 +197,13 @@
     );
   });
 
+  // Answer folder picks and approval dry runs as the app saga would (no daemon here).
+  const stopFixtureSaga = appStore.runSaga(
+    intentAppsFixtureSaga({ recorded: [], pickedFolder: '/Users/me/Articles', daemonFlags: [] }),
+  );
+
   onDestroy(() => {
+    stopFixtureSaga();
     appStore.dispatch(intentAppPackageDismissed(null));
     appStore.dispatch(intentAppAuditClosed());
     appStore.dispatch(

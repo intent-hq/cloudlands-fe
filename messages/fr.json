@@ -9662,5 +9662,10 @@
   "intentApps_secret_saved_status": "{name} : enregistré dans le magasin d’identifiants du système",
   "intentApps_secret_memory_status": "{name} : conservé jusqu’au redémarrage d’Intent",
   "intentApps_secret_missing_status": "{name} : non fourni",
-  "settings_intentApps_revokeFailed_error": "« Révoquer et fermer » a fermé {name}, mais son approbation n’a pas été retirée : {message}"
+  "settings_intentApps_revokeFailed_error": "« Révoquer et fermer » a fermé {name}, mais son approbation n’a pas été retirée : {message}",
+  "intentApps_chrome_confirm_heading": "Donner à cette app l’accès à ce dossier ?",
+  "intentApps_chrome_confirm_read": "L’app peut lire les fichiers de ce dossier.",
+  "intentApps_chrome_confirm_write": "L’app peut modifier et supprimer les fichiers de ce dossier.",
+  "intentApps_chrome_confirm_allow_label": "Donner l’accès",
+  "intentApps_chrome_confirm_cancel_label": "Annuler"
 }

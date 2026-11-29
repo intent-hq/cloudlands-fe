@@ -560,8 +560,8 @@ describe('intentAppsSaga', () => {
     const { dispatch, task, getState } = createHarness();
     await settle();
     const request = { appId: 'pomodoro-timer', bundleHash: 'sha256:9f2c', level: 3 as const };
-    dispatch(intentAppRiskPreviewRequested('a', { ...request, features: [] }));
-    dispatch(intentAppRiskPreviewRequested('b', { ...request, features: ['exec'] }));
+    dispatch(intentAppRiskPreviewRequested('a', { ...request, features: [] }, null));
+    dispatch(intentAppRiskPreviewRequested('b', { ...request, features: ['exec'] }, null));
     expect(getState().intentApps.riskPreview).toEqual({ key: 'b', pending: true, flags: [] });
     await new Promise((resolve) => setTimeout(resolve, 250));
     await settle();
@@ -575,6 +575,107 @@ describe('intentAppsSaga', () => {
       key: 'b',
       pending: false,
       flags: ['exec-shell'],
+    });
+    task.cancel();
+  });
+
+  it('reads the flags of a package that is not installed yet with an install dry run', async () => {
+    const main = installMain({
+      'intent-apps:get-state': () => libraryState({ apps: [] }),
+      'intent-apps:install': () => ({
+        ok: true,
+        result: {
+          ...checkResult(),
+          uploadId: 'upload-1',
+          risk: { tier: 'critical', flags: ['fs-sensitive'] },
+        },
+      }),
+    });
+    const { dispatch, task, getState } = createHarness();
+    await settle();
+    dispatch(
+      intentAppRiskPreviewRequested(
+        'k',
+        {
+          appId: 'pomodoro-timer',
+          bundleHash: 'sha256:9f2c',
+          level: 3,
+          features: ['fsRead'],
+          grantedScopes: { fs: { read: ['~/.ssh'] } },
+          riskAcknowledged: true,
+        },
+        { uploadId: 'upload-1', replace: false },
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await settle();
+    // No bundleHash and no riskAcknowledged in previewGrant; nothing is approved.
+    expect(main.invoke).toHaveBeenCalledWith('intent-apps:install', {
+      uploadId: 'upload-1',
+      replace: false,
+      dryRun: true,
+      previewGrant: { level: 3, features: ['fsRead'], grantedScopes: { fs: { read: ['~/.ssh'] } } },
+    });
+    expect(main.invoke.mock.calls.some(([channel]) => channel === 'intent-apps:approve')).toBe(
+      false,
+    );
+    expect(getState().intentApps.riskPreview).toEqual({
+      key: 'k',
+      pending: false,
+      flags: ['fs-sensitive'],
+    });
+    task.cancel();
+  });
+
+  it('does not approve when the installed hash differs from the checked one, and shows the review again', async () => {
+    const changed = { ...APP, bundleHash: 'sha256:new0' };
+    const main = installMain({
+      'intent-apps:get-state': () => libraryState({ apps: [] }),
+      'intent-apps:install': () => ({
+        ok: true,
+        result: {
+          app: changed,
+          replaced: false,
+          approvalReset: false,
+          dryRun: false,
+          uploadId: 'u',
+        },
+      }),
+      'intent-apps:approve': () => ({ ok: true, result: { app: changed } }),
+    });
+    const { dispatch, task, getState } = createHarness();
+    await settle();
+    dispatch(
+      intentAppPackageChecked({
+        uploadId: 'u',
+        replace: false,
+        installed: false,
+        preview: checkResult(),
+      }),
+    );
+    dispatch(intentAppPackageInstallRequested({ level: 2, features: ['models'] }));
+    await settle();
+    await settle();
+    expect(main.invoke.mock.calls.some(([channel]) => channel === 'intent-apps:approve')).toBe(
+      false,
+    );
+    expect(getState().intentApps.packageInstall).toMatchObject({
+      installed: true,
+      preview: { app: { bundleHash: 'sha256:new0' } },
+    });
+    expect(getState().intentApps.failure).toMatchObject({
+      kind: 'install',
+      error: { code: 'hash-mismatch' },
+    });
+    // The user reviews the new bundle and approves it: the approval binds to the new hash.
+    dispatch(intentAppPackageInstallRequested({ level: 2, features: ['models'] }));
+    await settle();
+    await settle();
+    expect(main.invoke).toHaveBeenCalledWith('intent-apps:approve', {
+      appId: 'pomodoro-timer',
+      bundleHash: 'sha256:new0',
+      level: 2,
+      features: ['models'],
     });
     task.cancel();
   });

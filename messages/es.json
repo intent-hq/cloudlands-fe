@@ -9662,5 +9662,10 @@
   "intentApps_secret_saved_status": "{name}: guardado en el almacén de credenciales del sistema",
   "intentApps_secret_memory_status": "{name}: se guarda hasta que Intent se reinicie",
   "intentApps_secret_missing_status": "{name}: no proporcionado",
-  "settings_intentApps_revokeFailed_error": "«Revocar y cerrar» cerró {name}, pero no se quitó su aprobación: {message}"
+  "settings_intentApps_revokeFailed_error": "«Revocar y cerrar» cerró {name}, pero no se quitó su aprobación: {message}",
+  "intentApps_chrome_confirm_heading": "¿Dar a esta app acceso a esta carpeta?",
+  "intentApps_chrome_confirm_read": "La app puede leer los archivos de esta carpeta.",
+  "intentApps_chrome_confirm_write": "La app puede cambiar y eliminar los archivos de esta carpeta.",
+  "intentApps_chrome_confirm_allow_label": "Dar acceso",
+  "intentApps_chrome_confirm_cancel_label": "Cancelar"
 }

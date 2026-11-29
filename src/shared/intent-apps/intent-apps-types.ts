@@ -244,6 +244,8 @@ export interface IntentAppInstallResult {
   replaced: boolean;
   approvalReset: boolean;
   dryRun: boolean;
+  /** M3: the risk of `previewGrant` (a dry run with a proposed grant only). */
+  risk?: IntentAppRisk;
 }
 
 /** Main → renderer: a package install result, with the upload it used (kept after a dry run). */

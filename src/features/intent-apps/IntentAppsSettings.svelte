@@ -289,15 +289,18 @@
 />
 
 {#if packageInstall}
-  <IntentAppApproveDialog
-    app={packageInstall.preview.app}
-    install={{ replace: packageInstall.replace, installed: packageInstall.installed }}
-    open={true}
-    onClose={() =>
-      appStore.dispatch(
-        intentAppPackageDismissed(packageInstall.installed ? null : packageInstall.uploadId),
-      )}
-  />
+  <!-- A new bundle (the source changed before the install) is a new review. -->
+  {#key packageInstall.preview.app.bundleHash}
+    <IntentAppApproveDialog
+      app={packageInstall.preview.app}
+      install={{ replace: packageInstall.replace, installed: packageInstall.installed }}
+      open={true}
+      onClose={() =>
+        appStore.dispatch(
+          intentAppPackageDismissed(packageInstall.installed ? null : packageInstall.uploadId),
+        )}
+    />
+  {/key}
 {/if}
 {#if auditApp}
   <IntentAppAuditDialog app={auditApp} />

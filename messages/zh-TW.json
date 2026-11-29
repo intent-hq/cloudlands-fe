@@ -9662,5 +9662,10 @@
   "intentApps_secret_saved_status": "{name}：已儲存在系統認證存放區中",
   "intentApps_secret_memory_status": "{name}：保留到 Intent 重新啟動為止",
   "intentApps_secret_missing_status": "{name}：未提供",
-  "settings_intentApps_revokeFailed_error": "「撤銷並關閉」已關閉 {name}，但未能移除其核准：{message}"
+  "settings_intentApps_revokeFailed_error": "「撤銷並關閉」已關閉 {name}，但未能移除其核准：{message}",
+  "intentApps_chrome_confirm_heading": "允許此應用程式存取此資料夾嗎？",
+  "intentApps_chrome_confirm_read": "應用程式可以讀取此資料夾中的檔案。",
+  "intentApps_chrome_confirm_write": "應用程式可以變更和刪除此資料夾中的檔案。",
+  "intentApps_chrome_confirm_allow_label": "授予存取權",
+  "intentApps_chrome_confirm_cancel_label": "取消"
 }

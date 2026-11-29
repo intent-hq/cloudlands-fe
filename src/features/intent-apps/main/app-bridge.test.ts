@@ -66,6 +66,7 @@ function context(
       pickDirectory: vi.fn(async () => '/Users/me/src'),
       pickFiles: vi.fn(async () => ['/Users/me/a.txt']),
       grantPath: vi.fn(async (path: string) => path),
+      confirmRiskyGrant: vi.fn(async () => true),
       clipboardWriteText: vi.fn(async () => {}),
       clipboardReadText: vi.fn(async () => 'copied'),
       isFocused: vi.fn(() => true),
@@ -643,5 +644,67 @@ describe('app bridge — M3 host-local calls', () => {
         executionPolicy: { exec: 'auto' },
       },
     });
+  });
+
+  it('asks the user before a risky grant, then grants with riskAcknowledged', async () => {
+    const risky = new AppRpcError(-32602, 'risk', {
+      code: 'risk-not-acknowledged',
+      flags: ['fs-sensitive'],
+    });
+    const grantPath = vi.fn(async (path: string, _access: string, ack?: boolean) => {
+      if (!ack) throw risky;
+      return path;
+    });
+    const ctx = context(level3(['fsRead']), undefined, {
+      requestedScopes: userPick,
+      pickDirectory: vi.fn(async () => '/Users/me/.ssh'),
+      grantPath,
+    });
+    expect(await handleBridgeCall(ctx, 'fs.pickDirectory', [])).toEqual({
+      ok: true,
+      result: { path: '/Users/me/.ssh' },
+    });
+    expect(ctx.privileged.confirmRiskyGrant).toHaveBeenCalledWith({
+      path: '/Users/me/.ssh',
+      access: 'read',
+      flags: ['fs-sensitive'],
+    });
+    expect(grantPath.mock.calls).toEqual([
+      ['/Users/me/.ssh', 'read'],
+      ['/Users/me/.ssh', 'read', true],
+    ]);
+  });
+
+  it('a declined confirmation grants nothing and resolves the picker with null', async () => {
+    const grantPath = vi.fn(async () => {
+      throw new AppRpcError(-32602, 'risk', { code: 'risk-not-acknowledged', flags: [] });
+    });
+    const declined = vi.fn(async () => false);
+    const dir = context(level3(['fsRead']), undefined, {
+      requestedScopes: userPick,
+      grantPath,
+      confirmRiskyGrant: declined,
+    });
+    expect(await handleBridgeCall(dir, 'fs.pickDirectory', [])).toEqual({ ok: true, result: null });
+    expect(grantPath).toHaveBeenCalledTimes(1);
+    const files = context(level3(['fsRead']), undefined, {
+      requestedScopes: userPick,
+      pickFiles: vi.fn(async () => ['/Users/me/.aws/credentials']),
+      grantPath,
+      confirmRiskyGrant: declined,
+    });
+    expect(await handleBridgeCall(files, 'fs.pickFiles', [{}])).toEqual({ ok: true, result: null });
+    // Another grant error is not a confirmation: it reaches the app.
+    const blocked = context(level3(['fsRead']), undefined, {
+      requestedScopes: userPick,
+      grantPath: vi.fn(async () => {
+        throw new AppRpcError(-32602, 'blocked', { code: 'path-outside-root', reason: 'blocked' });
+      }),
+    });
+    expect(await handleBridgeCall(blocked, 'fs.pickDirectory', [])).toMatchObject({
+      ok: false,
+      error: { code: 'path-outside-root' },
+    });
+    expect(blocked.privileged.confirmRiskyGrant).not.toHaveBeenCalled();
   });
 });

@@ -63,6 +63,8 @@ import {
 type PackageInstallRequest = ({ path: string } | { uploadId: string }) & {
   replace?: boolean;
   dryRun?: boolean;
+  /** M3: a proposed grant whose risk the dry run reports. */
+  previewGrant?: Omit<IntentAppsApproveRequest, 'appId' | 'bundleHash' | 'riskAcknowledged'>;
 };
 
 const logger = createLogger('IntentAppsSaga');
@@ -295,10 +297,20 @@ function* handlePackageInstall({
     if (!installed || !(yield* call(isCurrentReview, pending.uploadId))) return;
     yield* put(intentAppPackageInstalled(pending.uploadId));
     if (installed.app.bundleHash !== checked.bundleHash) {
+      // The source changed after the check: approve nothing, and show the review
+      // again for the bundle that is installed now (Install approval dialog → When).
+      const { uploadId: _used, ...preview } = installed;
+      yield* put(
+        intentAppPackageChecked({
+          ...pending,
+          installed: true,
+          preview: { ...preview, dryRun: false },
+        }),
+      );
       yield* put(
         intentAppsActionFailed('install', null, {
           code: 'hash-mismatch',
-          message: 'The installed app is not the one that was checked',
+          message: 'The app changed after the check. Review the installed version again.',
         }),
       );
       return;
@@ -379,12 +391,25 @@ const RISK_PREVIEW_DEBOUNCE_MS = 150;
 
 /** `app.approve { dryRun: true }` for the review's selection; the latest selection wins. */
 function* handleRiskPreview({
-  payload: [key, request],
+  payload: [key, request, packageUpload],
 }: ReturnType<typeof intentAppRiskPreviewRequested>) {
   yield* delay(RISK_PREVIEW_DEBOUNCE_MS);
   let flags: string[] = [];
   try {
-    const result = yield* call(intentAppsRequests.approve, { ...request, dryRun: true });
+    const { level, features, grantedScopes, executionPolicy } = request;
+    const result = packageUpload
+      ? yield* call(intentAppsRequests.install, {
+          uploadId: packageUpload.uploadId,
+          replace: packageUpload.replace,
+          dryRun: true,
+          previewGrant: {
+            level,
+            features,
+            ...(grantedScopes ? { grantedScopes } : {}),
+            ...(executionPolicy ? { executionPolicy } : {}),
+          },
+        })
+      : yield* call(intentAppsRequests.approve, { ...request, dryRun: true });
     const risk = result?.ok ? (result.result as { risk?: { flags?: unknown } } | null)?.risk : null;
     if (Array.isArray(risk?.flags)) {
       flags = risk.flags.filter((flag): flag is string => typeof flag === 'string');

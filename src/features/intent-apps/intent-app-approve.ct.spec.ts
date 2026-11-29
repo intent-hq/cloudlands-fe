@@ -195,6 +195,9 @@ const labels: AppChromeState['labels'] = {
   secretPlaceholder: 'Secret value',
   secretSubmit: 'Save secret',
   secretDismiss: 'Not now',
+  confirmHeading: 'Give this app access to this folder?',
+  confirmAllow: 'Give access',
+  confirmCancel: 'Cancel',
 };
 
 function chromeState(overrides: Partial<AppChromeState> = {}): AppChromeState {
@@ -202,6 +205,7 @@ function chromeState(overrides: Partial<AppChromeState> = {}): AppChromeState {
     appName: 'Repo Tools',
     classes: ['NET', 'CLI', 'FS'],
     labels,
+    confirm: null,
     prompt: null,
     secret: null,
     busy: false,
@@ -296,6 +300,30 @@ test.describe('level 3 window chrome (host-owned)', () => {
     expect(await actions(page)).toEqual([
       { action: 'respond-permission', payload: { requestId: 'aperm_1', optionId: 'allow_once' } },
       { action: 'provide-secret', payload: { requestId: 'sr_1', value: 'ghp_example' } },
+    ]);
+  });
+
+  test('asks before a risky folder grant, in host-owned UI', async ({ page }) => {
+    await page.setViewportSize({ width: 720, height: 480 });
+    await page.setContent(chromePageWithStub());
+    const confirm = {
+      requestId: 'grant-1',
+      path: '/Users/me/.ssh',
+      detail: 'The app can read the files in this folder.',
+      flags: ['Can reach keys and credentials, such as ~/.ssh'],
+    };
+    await pushState(page, chromeState({ confirm }));
+    await expect(page.locator('[data-confirm-path]')).toHaveText('/Users/me/.ssh');
+    await expect(page.locator('[data-confirm-flag]')).toHaveText([confirm.flags[0]]);
+    // Cancel has the focus: Enter never gives access by accident.
+    await expect(page.locator('[data-confirm-cancel]')).toBeFocused();
+    await capture(page, 'chrome-grant-confirm');
+    await page.getByRole('button', { name: 'Give access' }).click();
+    await pushState(page, chromeState({ confirm: { ...confirm, requestId: 'grant-2' } }));
+    await page.keyboard.press('Escape');
+    expect(await actions(page)).toEqual([
+      { action: 'confirm-grant', payload: { requestId: 'grant-1', accept: true } },
+      { action: 'confirm-grant', payload: { requestId: 'grant-2', accept: false } },
     ]);
   });
 

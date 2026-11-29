@@ -9662,5 +9662,10 @@
   "intentApps_secret_saved_status": "{name}：已保存在系统凭据存储中",
   "intentApps_secret_memory_status": "{name}：保留到 Intent 重启为止",
   "intentApps_secret_missing_status": "{name}：未提供",
-  "settings_intentApps_revokeFailed_error": "“撤销并关闭”已关闭 {name}，但未能移除其批准：{message}"
+  "settings_intentApps_revokeFailed_error": "“撤销并关闭”已关闭 {name}，但未能移除其批准：{message}",
+  "intentApps_chrome_confirm_heading": "允许此应用访问此文件夹吗？",
+  "intentApps_chrome_confirm_read": "应用可以读取此文件夹中的文件。",
+  "intentApps_chrome_confirm_write": "应用可以更改和删除此文件夹中的文件。",
+  "intentApps_chrome_confirm_allow_label": "授予访问权限",
+  "intentApps_chrome_confirm_cancel_label": "取消"
 }

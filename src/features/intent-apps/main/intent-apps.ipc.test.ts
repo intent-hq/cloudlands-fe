@@ -875,6 +875,34 @@ describe('Intent apps library in main', () => {
       expect(await hostOf(false)!.admin.privileged!()).toBe(false);
     });
 
+    it('forwards previewGrant with a package dry run and keeps the upload', async () => {
+      await setupPrivileged();
+      const checked = (await invoke('intent-apps:install', {
+        path: '/home/me/repo-tools.intentapp',
+        dryRun: true,
+      })) as { ok: boolean; result: { uploadId: string } };
+      const uploadId = checked.result.uploadId;
+      const previewGrant = {
+        level: 3,
+        features: ['fsRead'],
+        grantedScopes: { fs: { read: ['~/'] } },
+      };
+      expect(
+        await invoke('intent-apps:install', { uploadId, dryRun: true, previewGrant }),
+      ).toMatchObject({ ok: true });
+      expect(
+        localRequests()
+          .filter((r) => r.method === 'app.install')
+          .at(-1)?.params,
+      ).toEqual({
+        uploadId,
+        replace: false,
+        dryRun: true,
+        previewGrant,
+      });
+      expect(localRequests().some((r) => r.method === 'file.attachmentUpload.abort')).toBe(false);
+    });
+
     it('reads the audit log of an app', async () => {
       await setupPrivileged();
       mocks.local.responses.set('app.audit.list', () => ({ entries: [], nextCursor: null }));

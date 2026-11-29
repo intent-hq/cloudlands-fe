@@ -89,7 +89,17 @@ export interface PrivilegedEffects {
   /** The native file picker; null on cancel. */
   pickFiles(opts: { title?: string; multiple: boolean }): Promise<string[] | null>;
   /** `app.session.grantPath` on the administrator connection; resolves the resolved path. */
-  grantPath(path: string, access: 'read' | 'write'): Promise<string>;
+  grantPath(path: string, access: 'read' | 'write', riskAcknowledged?: boolean): Promise<string>;
+  /**
+   * A picked path that needs `riskAcknowledged` (fs-sensitive, fs-write-broad): the
+   * host-owned critical confirmation naming the path. Resolves true when the user
+   * gives the access, false on cancel or when the window ends.
+   */
+  confirmRiskyGrant(request: {
+    path: string;
+    access: 'read' | 'write';
+    flags: string[];
+  }): Promise<boolean>;
   clipboardWriteText(text: string): Promise<void>;
   clipboardReadText(): Promise<string>;
   /** Whether the app window has focus now. */
@@ -175,6 +185,29 @@ const EXEC_RUN_KEYS = [
   'timeoutMs',
   'maxOutputBytes',
 ] as const;
+
+/**
+ * `app.session.grantPath` for a picked path (Session path grants): first without
+ * `riskAcknowledged`; on `risk-not-acknowledged` the user confirms in host-owned
+ * UI and the host asks again with it. Null when the user declines.
+ */
+async function grantPicked(
+  ctx: BridgeContext,
+  path: string,
+  access: 'read' | 'write',
+): Promise<string | null> {
+  try {
+    return await ctx.privileged.grantPath(path, access);
+  } catch (error) {
+    const data = error instanceof AppRpcError && isRecord(error.data) ? error.data : null;
+    if (data?.code !== 'risk-not-acknowledged') throw error;
+    const flags = Array.isArray(data.flags)
+      ? data.flags.filter((flag): flag is string => typeof flag === 'string')
+      : [];
+    if (!(await ctx.privileged.confirmRiskyGrant({ path, access, flags }))) return null;
+    return ctx.privileged.grantPath(path, access, true);
+  }
+}
 
 function requirePicker(ctx: BridgeContext): void {
   if (!ctx.privileged.canPick) {
@@ -401,7 +434,8 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
     requirePicker(ctx);
     const picked = await ctx.privileged.pickDirectory({ title: pickTitle(opts), access });
     if (picked === null) return null;
-    return { path: await ctx.privileged.grantPath(picked, access) };
+    const granted = await grantPicked(ctx, picked, access);
+    return granted === null ? null : { path: granted };
   },
   'fs.pickFiles': async (ctx, [opts]) => {
     checkPickAccess(ctx.session, ctx.privileged.requestedScopes, 'read');
@@ -416,7 +450,12 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
       );
     }
     const paths: string[] = [];
-    for (const file of picked) paths.push(await ctx.privileged.grantPath(file, 'read'));
+    for (const file of picked) {
+      const granted = await grantPicked(ctx, file, 'read');
+      // A declined confirmation cancels the pick.
+      if (granted === null) return null;
+      paths.push(granted);
+    }
     return { paths };
   },
   'clipboard.writeText': async (ctx, [text]) => {

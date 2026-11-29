@@ -106,9 +106,20 @@ describe('app window chrome page', () => {
   });
 
   it('shows a sheet for a prompt or a secret request', () => {
-    expect(chromeShowsSheet({ prompt: null, secret: null })).toBe(false);
+    expect(chromeShowsSheet({ confirm: null, prompt: null, secret: null })).toBe(false);
     expect(
-      chromeShowsSheet({ prompt: null, secret: { requestId: 'r', name: 'A', reason: null } }),
+      chromeShowsSheet({
+        confirm: { requestId: 'grant-1', path: '/x', detail: 'd', flags: [] },
+        prompt: null,
+        secret: null,
+      }),
+    ).toBe(true);
+    expect(
+      chromeShowsSheet({
+        confirm: null,
+        prompt: null,
+        secret: { requestId: 'r', name: 'A', reason: null },
+      }),
     ).toBe(true);
   });
 });

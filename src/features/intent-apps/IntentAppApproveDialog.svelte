@@ -141,7 +141,14 @@
    * (it knows the daemon host's home and its sensitive paths). An app that is not
    * installed yet (a package review) has no dry run; the host estimate stands.
    */
-  const previewable = $derived(privileged && !(install !== null && !install.installed));
+  const previewable = $derived(privileged);
+  /** A checked package that is not installed yet: its dry run goes to `app.install`. */
+  const packageUpload = $derived.by(() => {
+    const pending = $intentApps$.packageInstall;
+    return install !== null && !install.installed && pending
+      ? { uploadId: pending.uploadId, replace: install.replace }
+      : null;
+  });
   const previewParams = $derived.by(() => {
     const { riskAcknowledged: _ack, ...params } = approveParams(
       app,
@@ -156,7 +163,8 @@
     if (!previewable) return;
     const key = previewKey;
     const params = untrack(() => previewParams);
-    appStore.dispatch(intentAppRiskPreviewRequested(key, params));
+    const upload = untrack(() => packageUpload);
+    appStore.dispatch(intentAppRiskPreviewRequested(key, params, upload));
   });
   const preview = $derived(
     previewable && $intentApps$.riskPreview?.key === previewKey ? $intentApps$.riskPreview : null,

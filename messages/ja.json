@@ -9662,5 +9662,10 @@
   "intentApps_secret_saved_status": "{name}: システムの資格情報ストアに保存済み",
   "intentApps_secret_memory_status": "{name}: Intent の再起動まで保持",
   "intentApps_secret_missing_status": "{name}: 未入力",
-  "settings_intentApps_revokeFailed_error": "「取り消して閉じる」で {name} を閉じましたが、承認は削除されませんでした: {message}"
+  "settings_intentApps_revokeFailed_error": "「取り消して閉じる」で {name} を閉じましたが、承認は削除されませんでした: {message}",
+  "intentApps_chrome_confirm_heading": "このアプリにこのフォルダへのアクセスを許可しますか?",
+  "intentApps_chrome_confirm_read": "アプリはこのフォルダのファイルを読み取れます。",
+  "intentApps_chrome_confirm_write": "アプリはこのフォルダのファイルを変更および削除できます。",
+  "intentApps_chrome_confirm_allow_label": "アクセスを許可",
+  "intentApps_chrome_confirm_cancel_label": "キャンセル"
 }

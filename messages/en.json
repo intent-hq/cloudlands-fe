@@ -9662,5 +9662,10 @@
   "intentApps_secret_saved_status": "{name}: saved in the system credential store",
   "intentApps_secret_memory_status": "{name}: kept until Intent restarts",
   "intentApps_secret_missing_status": "{name}: not provided",
-  "settings_intentApps_revokeFailed_error": "Revoke & Close closed {name}, but its approval was not removed: {message}"
+  "settings_intentApps_revokeFailed_error": "Revoke & Close closed {name}, but its approval was not removed: {message}",
+  "intentApps_chrome_confirm_heading": "Give this app access to this folder?",
+  "intentApps_chrome_confirm_read": "The app can read the files in this folder.",
+  "intentApps_chrome_confirm_write": "The app can change and delete the files in this folder.",
+  "intentApps_chrome_confirm_allow_label": "Give access",
+  "intentApps_chrome_confirm_cancel_label": "Cancel"
 }
