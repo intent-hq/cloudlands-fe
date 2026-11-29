@@ -11,8 +11,11 @@
     faCircleExclamation,
     faTriangleExclamation,
   } from '@fortawesome/free-solid-svg-icons';
-  import { Button, IntentMarkLoader } from '$lib/components/patterns/settings/custom-controls';
-  import { Textarea } from '$lib/components/ui/textarea';
+  import {
+    Button,
+    IntentMarkLoader,
+    Textarea,
+  } from '$lib/components/patterns/settings/custom-controls';
   import { store as appStore } from '$store/renderer/store';
   import {
     agentRulesEditorOpened,
@@ -74,32 +77,35 @@
 <svelte:window onkeydown={handleKeyDown} />
 
 <div class="h-full flex flex-col gap-4 {className}">
-  <div class="flex min-h-6 min-w-0 shrink-0 items-center justify-between gap-3">
+  <div
+    class="flex min-h-(--control-height-compact) min-w-0 shrink-0 items-center justify-between gap-3"
+  >
     <p class="type-body text-muted-foreground">
       {m.settings_agentRules_description()}
     </p>
-    {#if $canEdit$ && hasChanges}
-      <div data-testid="agent-rules-header" class="shrink-0">
-        <Button
-          variant="ghost-light"
-          size="xs"
-          onclick={() => appStore.dispatch(undoAgentRulesChanges())}
-        >
-          <Fa icon={faRotateLeft} class="w-3 h-3" />
-          {m.settings_agentRules_undoChanges()}
-        </Button>
-      </div>
-    {:else}
+    <div class="flex shrink-0 items-center gap-2">
       <div
         data-testid="agent-rules-saved-indicator"
-        class="shrink-0 transition-opacity duration-spring-moderate ease-spring-moderate motion-reduce:transition-none {saveStatus ===
+        class="transition-opacity duration-spring-moderate ease-spring-moderate motion-reduce:transition-none {saveStatus ===
         'saved'
           ? 'opacity-100'
           : 'opacity-0'}"
       >
         <Fa icon={faCheck} class="w-3.5 h-3.5 text-emerald-500" />
       </div>
-    {/if}
+      {#if $canEdit$ && hasChanges}
+        <div data-testid="agent-rules-header">
+          <Button
+            variant="ghost-light"
+            size="xs"
+            onclick={() => appStore.dispatch(undoAgentRulesChanges())}
+          >
+            <Fa icon={faRotateLeft} class="w-3 h-3" />
+            {m.settings_agentRules_undoChanges()}
+          </Button>
+        </div>
+      {/if}
+    </div>
   </div>
 
   {#if !$canEdit$}
@@ -164,7 +170,7 @@
           aria-label={m.settings_section_globalInstructions()}
           aria-invalid={isOverLimit || undefined}
           placeholder={m.settings_agentRules_placeholder()}
-          class="type-body text-foreground leading-relaxed grow max-w-[72ch] placeholder:text-subtle! aria-invalid:ring-0"
+          class="type-body text-foreground leading-relaxed grow max-w-[72ch] placeholder:text-muted-foreground/50! aria-invalid:ring-0"
         />
       {/key}
     </div>
