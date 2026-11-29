@@ -392,7 +392,7 @@ function* handleRiskPreview({
   } catch (error) {
     logger.debug('The approval dry run failed', error);
   }
-  yield* put(intentAppRiskPreviewReceived(key, flags as never));
+  yield* put(intentAppRiskPreviewReceived(key, flags));
 }
 
 export function* intentAppsSaga(): SagaGenerator<void> {

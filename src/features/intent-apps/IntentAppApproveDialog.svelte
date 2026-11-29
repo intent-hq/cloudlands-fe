@@ -167,7 +167,7 @@
     if (!privileged) return [];
     const all = new Set<IntentAppRiskFlag>([
       ...selectionFlags(app, selection, env),
-      ...(preview?.flags ?? []),
+      ...((preview?.flags ?? []) as IntentAppRiskFlag[]),
     ]);
     return FLAG_ORDER.filter((flag) => all.has(flag));
   });

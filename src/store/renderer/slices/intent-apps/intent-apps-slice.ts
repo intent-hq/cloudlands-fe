@@ -16,7 +16,6 @@ import {
   type IntentAppAuditPage,
   type IntentAppExecutionPolicy,
   type IntentAppInstallResult,
-  type IntentAppRiskFlag,
   type IntentAppScopes,
   type IntentAppsActionError,
   type IntentAppsState,
@@ -93,7 +92,7 @@ export interface IntentAppsSliceState {
    * The daemon's critical flags of the review's current selection
    * (`app.approve { dryRun: true }`), for the request with this `key`.
    */
-  riskPreview: { key: string; pending: boolean; flags: IntentAppRiskFlag[] } | null;
+  riskPreview: { key: string; pending: boolean; flags: string[] } | null;
 }
 
 const initialState: IntentAppsSliceState = {
@@ -158,7 +157,7 @@ export const intentAppRiskPreviewRequested = createAction<
   [key: string, request: IntentAppsApproveRequest]
 >('intentApps/riskPreviewRequested');
 /** The dry run answered; `flags` is empty when it failed (the host estimate stands). */
-export const intentAppRiskPreviewReceived = createAction<[key: string, flags: IntentAppRiskFlag[]]>(
+export const intentAppRiskPreviewReceived = createAction<[key: string, flags: string[]]>(
   'intentApps/riskPreviewReceived',
 );
 
