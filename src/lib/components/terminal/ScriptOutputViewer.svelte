@@ -605,12 +605,7 @@
         >
       </div>
       {#if !$hidesAgentLifecycleActions$}
-        <Button
-          variant="solid"
-          size="sm"
-          class="h-7 text-xs text-danger"
-          onclick={handleAskAgent}
-        >
+        <Button variant="solid" size="sm" class="h-7 text-xs text-danger" onclick={handleAskAgent}>
           <Fa icon={faWandMagicSparkles} size="sm" class="mr-1.5" />
           {m.terminal_scriptOutput_askAiToFix_label()}
         </Button>

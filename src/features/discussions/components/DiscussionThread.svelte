@@ -756,10 +756,8 @@
       <CloudSlashIcon size={16} /><span class="min-w-0 flex-1"
         >{m.workspace_discussion_sharingOff_label()}</span
       >
-      {#if canEnableSharing}<Button
-          variant="solid"
-          size="compact"
-          onclick={onEnableSharing}>{m.workspace_discussion_turnOn_label()}</Button
+      {#if canEnableSharing}<Button variant="solid" size="compact" onclick={onEnableSharing}
+          >{m.workspace_discussion_turnOn_label()}</Button
         >{/if}
     </div>
   {/if}
