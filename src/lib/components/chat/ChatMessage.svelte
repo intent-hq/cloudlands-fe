@@ -66,6 +66,8 @@
   } from './block-hydration';
   import { createLogger } from '$lib/utils/client-logger';
   import { shouldShowStoppedIndicator as resolveShouldShowStoppedIndicator } from './message-display-utils';
+  import MarkdownViewer from '$lib/components/markdown/MarkdownViewer.svelte';
+  import { classifyMarkdownContent } from '$lib/utils/markdown-content-complexity';
   import { splitTextByUrls } from './message-link-utils';
   import { decodeInlineMention, findInlineMentions } from './mention-match-utils';
   import { readPickedMentionTokens } from '$lib/services/mentions/registry';
@@ -2196,21 +2198,33 @@
                   <!-- Render text with inline @mentions as chips -->
                   {#each parsedMessage.segments as segment, i (i)}
                     {#if segment.type === 'text'}
-                      <span class="whitespace-pre-wrap"
-                        >{#each splitTextByUrls(segment.content) as part, j (j)}{#if part.type === 'link'}<a
-                              href={part.url}
-                              class="cursor-pointer break-all underline underline-offset-2 hover:opacity-80"
-                              onclick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                const wsId = getOwningWorkspaceId();
-                                handleLink(part.url, {
-                                  workspaceId: wsId ? WorkspaceId(wsId) : undefined,
-                                  event: e,
-                                });
-                              }}>{part.url}</a
-                            >{:else}{part.content}{/if}{/each}</span
-                      >
+                      {#if classifyMarkdownContent(segment.content) === 'static'}
+                        <MarkdownViewer
+                          content={segment.content}
+                          className={parsedMessage.segments.length > 1
+                            ? 'user-message-inline-markdown'
+                            : ''}
+                          workspaceId={getOwningWorkspaceId()}
+                          allowFileMedia={false}
+                          chatImageThumbnails
+                        />
+                      {:else}
+                        <span class="whitespace-pre-wrap"
+                          >{#each splitTextByUrls(segment.content) as part, j (j)}{#if part.type === 'link'}<a
+                                href={part.url}
+                                class="cursor-pointer break-all underline underline-offset-2 hover:opacity-80"
+                                onclick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  const wsId = getOwningWorkspaceId();
+                                  handleLink(part.url, {
+                                    workspaceId: wsId ? WorkspaceId(wsId) : undefined,
+                                    event: e,
+                                  });
+                                }}>{part.url}</a
+                              >{:else}{part.content}{/if}{/each}</span
+                        >
+                      {/if}
                     {:else if segment.type === 'screen-ref'}
                       <!-- The composer's reference chip: a mark's number disc, or a
                        recording start/end pill. -->
@@ -2417,6 +2431,11 @@
 />
 
 <style>
+  :global(.user-message-inline-markdown),
+  :global(.user-message-inline-markdown > p) {
+    display: inline;
+  }
+
   /* A sent message's screen references: the composer's chip look. */
   .screen-reference-chip {
     display: inline-flex;
