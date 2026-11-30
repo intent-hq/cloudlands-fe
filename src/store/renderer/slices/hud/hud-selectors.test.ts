@@ -16,7 +16,9 @@ import {
   hudFeedEntryReceived,
   hudQuestionCaptured,
   HUD_FEED_LIMIT,
+  hudGridFilterRepoPicked,
   hudGridFilterSetAsideToggled,
+  hudGridFilterStateToggled,
   hudReducer,
   initialState,
   type HudCapturedQuestion,
@@ -47,6 +49,7 @@ import {
 import { eventReceived } from '../workspace-events/workspace-events-slice';
 import { initialState as hardwareConsoleInitialState } from '../hardware-console/hardware-console-slice';
 import { mapEventToFeedEntry } from '$features/hud/hud-feed-mapper';
+import { applyHudGridFilter } from '$features/hud/grid/hud-grid-filter';
 import { toHudAgentStateBucket } from './hud-types';
 import type { WorkspaceEvent } from '$features/events/types';
 import {
@@ -972,6 +975,62 @@ describe('selectHudAttnCount', () => {
 });
 
 describe('selectHudAttentionItems', () => {
+  describe('header grid filter', () => {
+    function filteredState(...actions: Parameters<typeof hudReducer>[1][]): StoreState {
+      const base = mockState(
+        [
+          makeWorkspace('ws-alpha', {
+            repositoryOwner: 'acme',
+            repositoryName: 'alpha',
+            displayStatus: 'needs_attention',
+          }),
+          makeWorkspace('ws-beta', {
+            repositoryOwner: 'acme',
+            repositoryName: 'beta',
+            displayStatus: 'failed',
+          }),
+        ],
+        [
+          ['ws-alpha', 'review_required'],
+          ['ws-beta', 'review_required'],
+        ],
+      );
+      return { ...base, hud: actions.reduce(hudReducer, base.hud) };
+    }
+    const rowWorkspaces = (state: StoreState) =>
+      selectHudAttentionItems.select(state).map((item) => item.workspaceId);
+
+    it('lists every workspace while no filter is set', () => {
+      const state = filteredState();
+      expect(rowWorkspaces(state).sort()).toEqual(['ws-alpha', 'ws-beta']);
+      expect(selectHudAttnCount.select(state)).toBe(2);
+    });
+
+    it('drops rows of workspaces outside the picked repo (regression)', () => {
+      const state = filteredState(hudGridFilterRepoPicked('acme/alpha'));
+      expect(rowWorkspaces(state)).toEqual(['ws-alpha']);
+      expect(selectHudAttnCount.select(state)).toBe(1);
+    });
+
+    it('drops rows of workspaces outside the picked statuses (regression)', () => {
+      const state = filteredState(hudGridFilterStateToggled('failed'));
+      expect(rowWorkspaces(state)).toEqual(['ws-beta']);
+      expect(selectHudAttnCount.select(state)).toBe(1);
+    });
+
+    it('agrees with the grid cards the same filter shows', () => {
+      const state = filteredState(
+        hudGridFilterRepoPicked('acme/beta'),
+        hudGridFilterStateToggled('wait'),
+      );
+      expect(
+        applyHudGridFilter(selectHudWorkspaceCards.select(state), state.hud.gridFilter),
+      ).toEqual([]);
+      expect(rowWorkspaces(state)).toEqual([]);
+      expect(selectHudAttnCount.select(state)).toBe(0);
+    });
+  });
+
   it('surfaces needs-attention/failed agents with names and lastActivity as sinceTs', () => {
     const state = mockState(
       [
