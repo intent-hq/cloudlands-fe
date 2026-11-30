@@ -18,6 +18,9 @@ import type {
   CheckoutProjects,
   CheckoutSelection,
   CheckoutUnavailable,
+  CheckoutNamespaces,
+  CheckoutCreateProjectQuery,
+  CheckoutCreatedProject,
 } from '$shared/types/repository-checkout';
 import {
   connectGitLabWithToken,
@@ -39,6 +42,22 @@ export const checkoutRepoConfigRequested = createAsyncAction<
   [formId: string, scopeKey: string, query: CheckoutRepoConfigQuery],
   CheckoutResult<CheckoutRepoConfig> | { status: 'unsupported' }
 >('repositoryCheckout/repoConfigRequested', 'repositoryCheckout/repoConfig');
+
+/** "Add GitLab repo → Create" reads; `unsupported` without `repoCreate` on the capture. */
+export const checkoutNamespacesRequested = createAsyncAction<
+  [formId: string, scopeKey: string],
+  CheckoutResult<CheckoutNamespaces> | { status: 'unsupported' }
+>('repositoryCheckout/namespacesRequested', 'repositoryCheckout/namespaces');
+
+export const checkoutProjectNameChecked = createAsyncAction<
+  [formId: string, scopeKey: string, projectPath: string],
+  'available' | 'taken' | 'unknown'
+>('repositoryCheckout/projectNameCheckRequested', 'repositoryCheckout/projectNameChecked');
+
+export const checkoutProjectCreateRequested = createAsyncAction<
+  [formId: string, scopeKey: string, query: CheckoutCreateProjectQuery],
+  CheckoutResult<CheckoutCreatedProject> | { status: 'unsupported' }
+>('repositoryCheckout/projectCreateRequested', 'repositoryCheckout/projectCreated');
 
 export const opened = createAction<[formId: string, draft?: RepositoryCheckoutDraft]>(
   'repositoryCheckout/opened',
@@ -76,7 +95,13 @@ export const recoveryRequested = createAction<[formId: string, scopeKey: string]
 );
 
 export const checkoutBound = createAction<
-  [formId: string, scopeKey: string, admission: string, capture: CheckoutCapture]
+  [
+    formId: string,
+    scopeKey: string,
+    admission: string,
+    capture: CheckoutCapture,
+    repoCreateSupported?: boolean,
+  ]
 >('repositoryCheckout/bound');
 export const checkoutUnavailable = createAction<
   [formId: string, scopeKey: string | null, failure: CheckoutUnavailable]
@@ -125,6 +150,7 @@ function emptyForm(formId: string, draft?: RepositoryCheckoutDraft): RepositoryC
     admission: null,
     status: 'capturing',
     capture: null,
+    repoCreateSupported: false,
     unavailable: null,
     draft: draft ?? null,
     mode: draft?.mode ?? 'cached',
@@ -192,12 +218,13 @@ repositoryCheckoutReducer.with(invalidDraftOpened, (state, { payload: [id] }) =>
 }));
 repositoryCheckoutReducer.with(
   checkoutBound,
-  (state, { payload: [id, scope, admission, capture] }) =>
+  (state, { payload: [id, scope, admission, capture, repoCreateSupported] }) =>
     change(state, id, null, (form) => ({
       ...form,
       scopeKey: scope,
       admission,
       capture,
+      repoCreateSupported: repoCreateSupported === true,
       status: 'ready',
     })),
 );

@@ -38,6 +38,15 @@ export const selectIsOrchestratorBackend = store.createSelector(
   (state) => selectBackendDaemonMode.select(state) === 'orchestrator',
 );
 
+/**
+ * The connected daemon creates GitHub repositories and, with `gitlabCheckout`,
+ * GitLab projects (`server.capabilities.repoCreate === 1`). Without it the
+ * New Workspace forge entries offer Clone only.
+ */
+export const selectRepoCreateSupported = store.createSelector(
+  (state) => selectPrincipalSnapshot.select(state)?.capabilities.repoCreate === 1,
+);
+
 /** True when the connected daemon manages app-wide Agent Plugins (PROTOCOL §5.57). */
 export const selectAgentPluginsSupported = store.createSelector(
   (state) => selectPrincipalSnapshot.select(state)?.capabilities.agentPlugins === 1,

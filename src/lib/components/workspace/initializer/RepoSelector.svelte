@@ -3,12 +3,17 @@
   import { selectIsHostMember } from '$store/renderer/slices/host-execution/host-execution-selectors';
   import {
     selectCanAdministerHost,
+    selectIsOrchestratorBackend,
     selectPrincipalActionContext,
+    selectRepoCreateSupported,
   } from '$store/renderer/slices/principal/principal-selectors';
   import HostExecutionNotice from '$features/providers/HostExecutionNotice.svelte';
   const hostMember$ = selectIsHostMember();
   const canAdministerHost$ = selectCanAdministerHost();
   const admission$ = selectPrincipalActionContext();
+  // An orchestrator is a server: no folders on its disk, only GitHub/GitLab sources.
+  const isOrchestrator$ = selectIsOrchestratorBackend();
+  const repoCreateSupported$ = selectRepoCreateSupported();
   import GitRepoIcon from '$lib/components/icons/GitRepoIcon.svelte';
   import Button from '$lib/components/ui/button/button.svelte';
   import Header from '$lib/components/ui/Header.svelte';
@@ -50,6 +55,7 @@
   import { faGithub, faGitlab } from '@fortawesome/free-brands-svg-icons';
   import {
     faFolder,
+    faFolderPlus,
     faXmark,
     faPlus,
     faHistory,
@@ -62,6 +68,9 @@
   import { handleLink } from '$features/navigation/link-handler';
   import ServerIcon from '$lib/components/icons/ServerIcon.svelte';
   import AddRemoteSetupModal from './AddRemoteSetupModal.svelte';
+  import ForgeRepoCreateForm from './ForgeRepoCreateForm.svelte';
+  import { githubRepoCreateClient } from './github-repo-create.client';
+  import type { RepoCreateSource } from './forge-repo-create';
   import GitLabProjectPicker from './GitLabProjectPicker.svelte';
   import RepositoryPickerList from './RepositoryPickerList.svelte';
   import RepositoryPickerRow from './RepositoryPickerRow.svelte';
@@ -287,6 +296,7 @@
 
   /** Open the dropdown on a folder tab (a pick made for the other git choice was dropped). */
   export function openOnLocalTab(tab: 'local' | 'new' = 'local') {
+    if (!folderSourcesVisible) return;
     if (selectedValue && !value) {
       selectedValue = '';
       inputValue = '';
@@ -294,7 +304,10 @@
       confirmedGithubUrl = '';
     }
     openOnTab = tab;
-    if (rowLabel) formStep = 'add';
+    if (rowLabel) {
+      formStep = 'add';
+      addSource = 'folder';
+    }
     isOpen = true;
   }
 
@@ -303,6 +316,7 @@
     if (!sessionsTabVisible) return;
     openOnTab = 'sessions';
     formStep = 'add';
+    addSource = 'folder';
     isOpen = true;
   }
 
@@ -340,7 +354,7 @@
     relativePathFromGitRoot?: string;
     isSubdirectoryOfGitRepo?: boolean;
   } | null>(null);
-  const recentRepos = $derived.by(() => {
+  const knownRepos = $derived.by(() => {
     const saved = $workspaceInitializerRecentRepos$;
     const sourceView = $recentRepoRefresh$;
     if (
@@ -357,6 +371,10 @@
       mode: rowLabel ? 'all' : 'recent',
     });
   });
+  // Local entries name folders on the orchestrator's disk; it offers forge sources only.
+  const recentRepos = $derived(
+    $isOrchestrator$ ? knownRepos.filter((repo) => repo.type !== 'local') : knownRepos,
+  );
 
   async function handleDismissRecentRepo(event: MouseEvent, repo: WorkspaceInitializerRecentRepo) {
     event.preventDefault();
@@ -401,6 +419,7 @@
   });
 
   function openSessionsStep() {
+    addSource = 'folder';
     activeTab = 'sessions';
     formStep = 'add';
   }
@@ -437,7 +456,60 @@
   // host-side GitHub access, always keeps it.
   const cloneSourceVisible$ = selectCloneSourceVisible();
   const cloneTabVisible = $derived(
-    $cloneSourceVisible$ || authenticatedForges.length > 0 || $hostMember$,
+    $cloneSourceVisible$ || authenticatedForges.length > 0 || $hostMember$ || $isOrchestrator$,
+  );
+  const folderSourcesVisible = $derived(!$isOrchestrator$);
+
+  // Form picker Add step: one source per footer entry. GitHub stays offered while
+  // its status is unknown and no GitLab entry would replace it (Clone's fail-safe).
+  type AddSource = 'folder' | 'github' | 'gitlab';
+  let addSource = $state<AddSource>('folder');
+  let forgeMode = $state<'clone' | 'create'>('clone');
+  const gitlabEntryVisible = $derived(
+    !!gitlab && authenticatedForges.some((forge) => forge.id === 'gitlab'),
+  );
+  const githubEntryVisible = $derived(
+    $isGithubAuthenticated$ || $hostMember$ || (cloneTabVisible && !gitlabEntryVisible),
+  );
+  const githubCreateSource: RepoCreateSource = {
+    forge: 'github',
+    prefix: 'github.com/', // i18n-ignore (forge host)
+    loadOwners: () => githubRepoCreateClient.owners(),
+    checkName: (owner, name) => githubRepoCreateClient.checkName(owner, name),
+    create: async (request) => {
+      const repo = await githubRepoCreateClient.create(request);
+      githubUrlInput = `${repo.owner}/${repo.name}`;
+      handleConfirmGitHubPick();
+    },
+  };
+  // Keep one wrapper per owner-supplied source: a new object would reload the owner list.
+  let wrappedGitlabCreate: { create: RepoCreateSource; wrapped: RepoCreateSource } | null = null;
+  const gitlabCreateSource = $derived.by<RepoCreateSource | null>(() => {
+    const create = gitlab?.create;
+    if (!create) return null;
+    if (wrappedGitlabCreate?.create === create) return wrappedGitlabCreate.wrapped;
+    const wrapped: RepoCreateSource = {
+      ...create,
+      create: async (request) => {
+        recentProbeToken++;
+        await create.create(request);
+        isOpen = false;
+      },
+    };
+    wrappedGitlabCreate = { create, wrapped };
+    return wrapped;
+  });
+  // Creation acts with the host owner's forge credential (host Owner only).
+  const forgeCreateSource = $derived(
+    !$repoCreateSupported$ || !$canAdministerHost$
+      ? null
+      : addSource === 'github'
+        ? $isGithubAuthenticated$
+          ? githubCreateSource
+          : null
+        : addSource === 'gitlab'
+          ? gitlabCreateSource
+          : null,
   );
   /** The tab to open in place of `tab` when Clone is hidden. */
   function visibleTab(tab: TabId): TabId {
@@ -478,7 +550,7 @@
   // Authentication may withdraw a choice while the picker is open. Reconcile
   // presentation only; the existing checkout owner still retires its lease.
   $effect(() => {
-    if (repositoryTabActive) activeTab = visibleTab(repositoryTab);
+    if (repositoryTabActive && !rowLabel) activeTab = visibleTab(repositoryTab);
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -748,10 +820,11 @@
     if (!selected) return null;
     return plainFolderSelected || isPlainFolderEntry(selected) ? 'folder' : 'codebase';
   });
+  const plainFoldersOffered = $derived($plainFolderCreationAvailable$ && folderSourcesVisible);
   const formRowLabel = $derived.by(() => {
     if (!rowLabel) return undefined;
     const kind = resolveRepositoryRowLabelKind({
-      plainFoldersOffered: $plainFolderCreationAvailable$,
+      plainFoldersOffered,
       forgeState:
         authenticatedForges.length > 0 || $hostMember$ ? 'connected' : $forgeConnectionState$,
       hasGitRepositoryEntry: formRepositoryChoices.some((repo) => !isPlainFolderEntry(repo)),
@@ -761,17 +834,27 @@
     return kind === 'folder' ? m.workspace_compactInitializer_folder_label() : rowLabel;
   });
   const formSearchLabel = $derived(
-    $plainFolderCreationAvailable$
+    plainFoldersOffered
       ? m.workspace_repoSelector_searchWithFolders_placeholder()
       : m.workspace_repoSelector_search_placeholder(),
   );
   const formAddLabel = $derived(
-    $plainFolderCreationAvailable$
+    plainFoldersOffered
       ? m.workspace_repoSelector_addRepositoryOrFolder_label()
       : m.workspace_repoSelector_addRepository_label(),
   );
+  const addStepTitle = $derived(
+    addSource === 'github'
+      ? m.workspace_repoSelector_addGitHubRepo_label()
+      : addSource === 'gitlab'
+        ? m.workspace_repoSelector_addGitLabRepo_label()
+        : formAddLabel,
+  );
   const triggerEmptyLabel = $derived(
-    emptyLabel ?? (rowLabel ? formAddLabel : m.workspace_repoSelector_selectRepository_label()),
+    emptyLabel ??
+      (rowLabel && folderSourcesVisible
+        ? formAddLabel
+        : m.workspace_repoSelector_selectRepository_label()),
   );
   const formRepos = $derived(
     formQuery.trim() === ''
@@ -845,17 +928,19 @@
     }
   }
 
-  function openAddStep() {
+  function openAddStep(source: AddSource) {
+    addSource = source;
+    forgeMode = 'clone';
+    if (source === 'folder') {
+      if (activeTab === 'github' || activeTab === 'gitlab') activeTab = 'local';
+    } else {
+      preferredForge = source;
+      activeTab = source;
+    }
     const query = formQuery.trim();
-    if (query && cloneTabVisible) {
+    if (source === 'github' && query) {
       const github = parseGitHubUrl(normalizeGitHubInput(query));
-      if (github) {
-        preferredForge = 'github';
-        activeTab = 'github';
-        handleGitHubInputChange(`${github.owner}/${github.repo}`);
-      } else if (activeTab === 'github') {
-        handleGitHubInputChange(query);
-      }
+      handleGitHubInputChange(github ? `${github.owner}/${github.repo}` : query);
     }
     formStep = 'add';
     void tick().then(() => {
@@ -866,6 +951,53 @@
   function closeAddStep() {
     formStep = 'browse';
     void tick().then(() => formSearchElement?.focus());
+  }
+
+  /** The Create field starts from what was typed for Clone. */
+  const createSeedName = $derived(
+    addSource === 'gitlab'
+      ? (gitlab?.query.trim().split('/').at(-1) ?? '')
+      : (githubUrlInput.trim().split('/').at(-1) ?? ''),
+  );
+  const createActive = $derived(!!rowLabel && addSource !== 'folder' && forgeMode === 'create');
+  const tabsValue = $derived(
+    rowLabel && addSource !== 'folder' ? forgeMode : repositoryTabActive ? 'repository' : activeTab,
+  );
+  const tabItems = $derived.by<{ id: string; label: string }[]>(() => {
+    if (rowLabel && addSource !== 'folder')
+      return forgeCreateSource
+        ? [
+            { id: 'clone', label: m.workspace_repoSelector_clone_tab() },
+            { id: 'create', label: m.workspace_repoSelector_create_label() },
+          ]
+        : [];
+    return [
+      ...(!rowLabel && cloneTabVisible
+        ? [{ id: 'repository', label: m.workspace_repoSelector_clone_tab() }]
+        : []),
+      ...(folderSourcesVisible
+        ? [
+            { id: 'local', label: m.workspace_repoSelector_existingFolder_tab() },
+            { id: 'new', label: m.workspace_repoSelector_new_tab() },
+          ]
+        : []),
+      ...(sessionsTabVisible ? [{ id: 'sessions', label: m.sessionImport_tab_label() }] : []),
+      ...(folderSourcesVisible && $remoteWorkspacesEnabled$
+        ? [{ id: 'remote', label: m.workspace_repoSelector_remoteServer_tab() }]
+        : []),
+    ];
+  });
+  const forgePrefixLabel = $derived(
+    rowLabel
+      ? activeTab === 'gitlab'
+        ? (authenticatedForges.find((forge) => forge.id === 'gitlab')?.label ?? '')
+        : 'github.com/' // i18n-ignore (forge host)
+      : (selectedForge?.label ?? 'github.com/'), // i18n-ignore (forge host)
+  );
+
+  function handleTabChange(value: string) {
+    if (rowLabel && addSource !== 'folder') forgeMode = value === 'create' ? 'create' : 'clone';
+    else selectRepositoryTab(value);
   }
 
   function selectRepositoryTab(value: string) {
@@ -2024,7 +2156,7 @@
   {/snippet}
 
   {#snippet forgePrefix()}
-    {#if authenticatedForges.length > 1}
+    {#if authenticatedForges.length > 1 && !rowLabel}
       <Menu.Root>
         <Menu.Trigger>
           {#snippet child({ props })}
@@ -2061,7 +2193,7 @@
       </Menu.Root>
     {:else}
       <!-- i18n-ignore (configured forge URL, or existing GitHub connect field) -->
-      <span class="text-sm pl-3 shrink-0 select-none">{selectedForge?.label ?? 'github.com/'}</span>
+      <span class="text-sm pl-3 shrink-0 select-none">{forgePrefixLabel}</span>
     {/if}
   {/snippet}
 
@@ -2226,17 +2358,45 @@
           {/if}
         </div>
         <div class="shrink-0 border-t border-border p-2">
-          <Button
-            variant="ghost"
-            type="button"
-            wrapContent={false}
-            data-testid="repo-form-add"
-            class="{workspacePickerStyles.row} w-full"
-            onclick={openAddStep}
-          >
-            <Fa icon={faPlus} class="size-4 shrink-0" />
-            <span>{formAddLabel}</span>
-          </Button>
+          {#if folderSourcesVisible}
+            <Button
+              variant="ghost"
+              type="button"
+              wrapContent={false}
+              data-testid="repo-form-add"
+              class="{workspacePickerStyles.row} w-full"
+              onclick={() => openAddStep('folder')}
+            >
+              <Fa icon={faFolderPlus} class="size-4 shrink-0" />
+              <span>{formAddLabel}</span>
+            </Button>
+          {/if}
+          {#if githubEntryVisible}
+            <Button
+              variant="ghost"
+              type="button"
+              wrapContent={false}
+              data-testid="repo-form-add-github"
+              class="{workspacePickerStyles.row} w-full"
+              onclick={() => openAddStep('github')}
+            >
+              <Fa icon={faGithub} class="size-4 shrink-0" />
+              <span>{m.workspace_repoSelector_addGitHubRepo_label()}</span>
+            </Button>
+          {/if}
+          {#if gitlabEntryVisible}
+            <Button
+              variant="ghost"
+              type="button"
+              wrapContent={false}
+              data-testid="repo-form-add-gitlab"
+              class="{workspacePickerStyles.row} w-full"
+              onclick={() => openAddStep('gitlab')}
+            >
+              <Fa icon={faGitlab} class="size-4 shrink-0" />
+              <span>{m.workspace_repoSelector_addGitLabRepo_label()}</span>
+            </Button>
+          {/if}
           {#if sessionsTabVisible}
             <Button
               variant="ghost"
@@ -2267,7 +2427,7 @@
               <Fa icon={faArrowLeft} class="size-3.5!" />
             </Button>
             <h2 class="{workspacePickerStyles.title} min-w-0 truncate">
-              {formAddLabel}
+              {addStepTitle}
             </h2>
           </div>
         {:else}
@@ -2284,36 +2444,28 @@
 
         <!-- Tab bar -->
         <Tabs.Root
-          value={repositoryTabActive ? 'repository' : activeTab}
-          onValueChange={selectRepositoryTab}
+          value={tabsValue}
+          onValueChange={handleTabChange}
           class="flex flex-col {rowLabel ? 'shrink-0' : 'min-h-0'}"
         >
-          <Tabs.List
-            aria-label={m.workspace_repoSelector_whichRepo_label()}
-            class="flex shrink-0 gap-0 mx-3 mb-3 bg-sidebar rounded-lg p-1"
-          >
-            {#if cloneTabVisible}
-              <Tabs.Trigger
-                value="repository"
-                class="flex-auto min-w-0 h-auto min-h-(--control-height-medium) px-2 py-1.5 text-sm whitespace-normal rounded-md cursor-pointer transition-all {repositoryTabActive
-                  ? 'bg-background font-medium text-foreground shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground'}"
-              >
-                {m.workspace_repoSelector_clone_tab()}
-              </Tabs.Trigger>
-            {/if}
-            {#each [{ id: 'local' as TabId, label: m.workspace_repoSelector_existingFolder_tab() }, { id: 'new' as TabId, label: m.workspace_repoSelector_new_tab() }, ...(sessionsTabVisible ? [{ id: 'sessions' as TabId, label: m.sessionImport_tab_label() }] : []), ...($remoteWorkspacesEnabled$ ? [{ id: 'remote' as TabId, label: m.workspace_repoSelector_remoteServer_tab() }] : [])] as tab}
-              <Tabs.Trigger
-                value={tab.id}
-                class="flex-auto min-w-0 h-auto min-h-(--control-height-medium) px-2 py-1.5 text-sm whitespace-normal rounded-md cursor-pointer transition-all {activeTab ===
-                tab.id
-                  ? 'bg-background font-medium text-foreground shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground'}"
-              >
-                {tab.label}
-              </Tabs.Trigger>
-            {/each}
-          </Tabs.List>
+          {#if tabItems.length > 1}
+            <Tabs.List
+              aria-label={rowLabel ? addStepTitle : m.workspace_repoSelector_whichRepo_label()}
+              class="flex shrink-0 gap-0 mx-3 mb-3 bg-sidebar rounded-lg p-1"
+            >
+              {#each tabItems as tab (tab.id)}
+                <Tabs.Trigger
+                  value={tab.id}
+                  class="flex-auto min-w-0 h-auto min-h-(--control-height-medium) px-2 py-1.5 text-sm whitespace-normal rounded-md cursor-pointer transition-all {tabsValue ===
+                  tab.id
+                    ? 'bg-background font-medium text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'}"
+                >
+                  {tab.label}
+                </Tabs.Trigger>
+              {/each}
+            </Tabs.List>
+          {/if}
           {#if !cloneTabVisible && $canAdministerHost$}
             <Button
               type="button"
@@ -2325,373 +2477,378 @@
               {m.workspace_repoSelector_connectForgeToClone_label()}
             </Button>
           {/if}
-          <Tabs.Content
-            value={repositoryTabActive ? 'repository' : activeTab}
-            class="mt-0 min-h-0 flex flex-col"
-          >
-            {#if activeTab === 'sessions' && sessionsTabVisible}
-              <ImportSessionTab
-                class="h-80 max-h-[min(320px,calc(100dvh-14rem))]"
-                knownRepos={knownSessionRepos}
-                selectedKey={selectedSession ? importableSessionKey(selectedSession) : ''}
-                onselect={handleSelectSession}
-                onclose={() => (isOpen = false)}
-              />
-            {/if}
-            <!-- Input section - changes based on tab -->
-            <div class="shrink-0 px-3 mb-3" class:hidden={activeTab === 'sessions'}>
-              {#if gitChoice && (activeTab === 'local' || activeTab === 'new')}
-                {@const tab = activeTab}
-                {@const folder =
-                  tab === 'new'
-                    ? 'new'
-                    : showNonGitFolderPrompt && nonGitFolderPath
-                      ? 'folder'
-                      : (gitChoice.folder ?? null)}
-                <InitializeGitToggle
-                  class="mb-3 px-1"
-                  {folder}
-                  checked={folder === 'git-repo' ? gitChoice.worktree !== false : gitChoice.checked}
-                  disabled={gitChoice.disabled}
-                  onCheckedChange={(value) => handleGitSwitchChange(value, tab)}
+          <Tabs.Content value={tabsValue} class="mt-0 min-h-0 flex flex-col">
+            {#if createActive && forgeCreateSource}
+              <div class="shrink-0 px-3 mb-3">
+                <ForgeRepoCreateForm source={forgeCreateSource} initialName={createSeedName} />
+              </div>
+            {:else}
+              {#if activeTab === 'sessions' && sessionsTabVisible}
+                <ImportSessionTab
+                  class="h-80 max-h-[min(320px,calc(100dvh-14rem))]"
+                  knownRepos={knownSessionRepos}
+                  selectedKey={selectedSession ? importableSessionKey(selectedSession) : ''}
+                  onselect={handleSelectSession}
+                  onclose={() => (isOpen = false)}
                 />
               {/if}
-              {#if activeTab === 'gitlab' && gitlab}
-                <GitLabProjectPicker
-                  {...gitlab}
-                  scrollable={!rowLabel}
-                  formStyle={!!rowLabel}
-                  prefix={forgePrefix}
-                  onSelect={(projectPath, scopeKey) => {
-                    recentProbeToken++;
-                    gitlab?.onSelect(projectPath, scopeKey);
-                    isOpen = false;
-                  }}
-                />
-              {:else if activeTab === 'local'}
-                <!-- Local repo: folder picker button -->
-                <Button
-                  type="button"
-                  class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg border-0 text-left cursor-pointer"
-                  onclick={handleSelectFolder}
-                >
-                  <span
-                    class="text-sm truncate {inputValue
-                      ? 'text-foreground'
-                      : 'text-muted-foreground'}"
-                  >
-                    {inputValue || m.workspace_repoSelector_selectAFolder_placeholder()}
-                  </span>
-                  <Fa icon={faFolder} class="text-ghost opacity-50" />
-                </Button>
-              {:else if activeTab === 'github'}
-                <HostExecutionNotice kind="repository" />
-                <HostExecutionNotice />
-                <!-- GitHub: URL input with prefix (path-less pick — no clone destination) -->
-                <div
-                  class="flex items-center rounded-lg bg-sidebar focus-within:ring-1 focus-within:ring-ring"
-                >
-                  {@render forgePrefix()}
-                  <Input
-                    placeholder={/* i18n-ignore (GitHub path format example placeholder) */ 'owner/repo'}
-                    bind:this={inputElement}
-                    bind:ref={githubInputElement}
-                    type="text"
-                    bind:value={githubUrlInput}
-                    oninput={(e) => handleGitHubInputChange(e.currentTarget.value)}
-                    onpaste={handleGitHubPaste}
-                    onkeydown={handleGitHubInputKeydown}
-                    class="min-w-0 bg-sidebar border-none px-1 py-2.5! h-auto text-sm"
-                    noFocusStyle
-                    role="combobox"
-                    aria-label={m.workspace_repoSelector_githubSuggestions_ariaLabel()}
-                    aria-autocomplete="list"
-                    aria-controls={githubSuggestions.length > 0 ? suggestionsId : undefined}
-                    aria-expanded={githubSuggestions.length > 0}
-                    aria-activedescendant={githubSuggestions[suggestionIndex]
-                      ? `${suggestionsId}-${suggestionIndex}`
-                      : undefined}
+              <!-- Input section - changes based on tab -->
+              <div class="shrink-0 px-3 mb-3" class:hidden={activeTab === 'sessions'}>
+                {#if gitChoice && (activeTab === 'local' || activeTab === 'new')}
+                  {@const tab = activeTab}
+                  {@const folder =
+                    tab === 'new'
+                      ? 'new'
+                      : showNonGitFolderPrompt && nonGitFolderPath
+                        ? 'folder'
+                        : (gitChoice.folder ?? null)}
+                  <InitializeGitToggle
+                    class="mb-3 px-1"
+                    {folder}
+                    checked={folder === 'git-repo'
+                      ? gitChoice.worktree !== false
+                      : gitChoice.checked}
+                    disabled={gitChoice.disabled}
+                    onCheckedChange={(value) => handleGitSwitchChange(value, tab)}
                   />
-                </div>
-                <!--
+                {/if}
+                {#if activeTab === 'gitlab' && gitlab}
+                  <GitLabProjectPicker
+                    {...gitlab}
+                    scrollable={!rowLabel}
+                    formStyle={!!rowLabel}
+                    prefix={forgePrefix}
+                    onSelect={(projectPath, scopeKey) => {
+                      recentProbeToken++;
+                      gitlab?.onSelect(projectPath, scopeKey);
+                      isOpen = false;
+                    }}
+                  />
+                {:else if activeTab === 'local'}
+                  <!-- Local repo: folder picker button -->
+                  <Button
+                    type="button"
+                    class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg border-0 text-left cursor-pointer"
+                    onclick={handleSelectFolder}
+                  >
+                    <span
+                      class="text-sm truncate {inputValue
+                        ? 'text-foreground'
+                        : 'text-muted-foreground'}"
+                    >
+                      {inputValue || m.workspace_repoSelector_selectAFolder_placeholder()}
+                    </span>
+                    <Fa icon={faFolder} class="text-ghost opacity-50" />
+                  </Button>
+                {:else if activeTab === 'github'}
+                  <HostExecutionNotice kind="repository" />
+                  <HostExecutionNotice />
+                  <!-- GitHub: URL input with prefix (path-less pick — no clone destination) -->
+                  <div
+                    class="flex items-center rounded-lg bg-sidebar focus-within:ring-1 focus-within:ring-ring"
+                  >
+                    {@render forgePrefix()}
+                    <Input
+                      placeholder={/* i18n-ignore (GitHub path format example placeholder) */ 'owner/repo'}
+                      bind:this={inputElement}
+                      bind:ref={githubInputElement}
+                      type="text"
+                      bind:value={githubUrlInput}
+                      oninput={(e) => handleGitHubInputChange(e.currentTarget.value)}
+                      onpaste={handleGitHubPaste}
+                      onkeydown={handleGitHubInputKeydown}
+                      class="min-w-0 bg-sidebar border-none px-1 py-2.5! h-auto text-sm"
+                      noFocusStyle
+                      role="combobox"
+                      aria-label={m.workspace_repoSelector_githubSuggestions_ariaLabel()}
+                      aria-autocomplete="list"
+                      aria-controls={githubSuggestions.length > 0 ? suggestionsId : undefined}
+                      aria-expanded={githubSuggestions.length > 0}
+                      aria-activedescendant={githubSuggestions[suggestionIndex]
+                        ? `${suggestionsId}-${suggestionIndex}`
+                        : undefined}
+                    />
+                  </div>
+                  <!--
             Autocomplete suggestions: the user's own repos filtered by the
             typed text, then deduped global search results. Signed-out users
             get a connect hint instead; manual owner/repo entry keeps working.
           -->
-                {#if !canBrowseGithub && $canAdministerHost$}
-                  <GitHubAuthBanner
-                    class="mt-2"
-                    message={m.workspace_repoSelector_githubSignIn_description()}
-                  />
-                {:else if canBrowseGithub}
-                  <RepositoryPickerList
-                    formStyle={!!rowLabel}
-                    id={suggestionsId}
-                    items={githubSuggestions}
-                    getKey={(repo) => repo.id}
-                    getOwner={(repo) => repo.owner}
-                    getName={(repo) => repo.name}
-                    provider="github"
-                    label={m.workspace_repoSelector_githubSuggestions_ariaLabel()}
-                    loading={!githubSuggestions.length &&
-                      ($githubReposLoading$ || Boolean(githubQuery && $githubSearchLoading$))}
-                    loadingLabel={githubQuery
-                      ? m.workspace_repoSelector_searchingGithub_label({ query: githubQuery })
-                      : m.gitlabCheckout_loading_label()}
-                    emptyLabel={m.hud_filter_noRepositories_label()}
-                    error={$githubReposError$
-                      ? $hostMember$
-                        ? $githubReposError$
-                        : m.workspace_repoSelector_suggestionsUnavailable_label()
-                      : undefined}
-                    retryLabel={m.workspace_repoSelector_retrySuggestions_label()}
-                    onRetry={retryGithubRepos}
-                    bind:activeIndex={suggestionIndex}
-                    onSelect={handleSelectGithubSuggestion}
-                  />
-                {/if}
-                <!-- Detected repo + select button (hidden when it would duplicate a
+                  {#if !canBrowseGithub && $canAdministerHost$}
+                    <GitHubAuthBanner
+                      class="mt-2"
+                      message={m.workspace_repoSelector_githubSignIn_description()}
+                    />
+                  {:else if canBrowseGithub}
+                    <RepositoryPickerList
+                      formStyle={!!rowLabel}
+                      id={suggestionsId}
+                      items={githubSuggestions}
+                      getKey={(repo) => repo.id}
+                      getOwner={(repo) => repo.owner}
+                      getName={(repo) => repo.name}
+                      provider="github"
+                      label={m.workspace_repoSelector_githubSuggestions_ariaLabel()}
+                      loading={!githubSuggestions.length &&
+                        ($githubReposLoading$ || Boolean(githubQuery && $githubSearchLoading$))}
+                      loadingLabel={githubQuery
+                        ? m.workspace_repoSelector_searchingGithub_label({ query: githubQuery })
+                        : m.gitlabCheckout_loading_label()}
+                      emptyLabel={m.hud_filter_noRepositories_label()}
+                      error={$githubReposError$
+                        ? $hostMember$
+                          ? $githubReposError$
+                          : m.workspace_repoSelector_suggestionsUnavailable_label()
+                        : undefined}
+                      retryLabel={m.workspace_repoSelector_retrySuggestions_label()}
+                      onRetry={retryGithubRepos}
+                      bind:activeIndex={suggestionIndex}
+                      onSelect={handleSelectGithubSuggestion}
+                    />
+                  {/if}
+                  <!-- Detected repo + select button (hidden when it would duplicate a
                suggestion row; Enter-to-confirm still works via handleConfirmGitHubPick) -->
-                {#if detectedGitHub && !detectedGitHubIsDuplicate}
-                  <div class="flex items-center justify-between gap-2 mt-2 px-1">
-                    <span class="text-sm text-subtle truncate flex-1">
-                      {detectedGitHub.owner}/{detectedGitHub.repo}
-                    </span>
-                    <Button size="sm" onclick={handleConfirmGitHubPick} class="shrink-0"
-                      >{m.workspace_repoSelector_select_label()}</Button
-                    >
-                  </div>
-                {/if}
-              {:else if activeTab === 'new'}
-                <!-- New repo: parent folder + folder name -->
-                <Button
-                  type="button"
-                  variant="plain"
-                  wrapContent={false}
-                  class="w-full flex items-center gap-3 mb-2 text-left cursor-pointer"
-                  onclick={handleSelectNewRepoParent}
-                >
-                  <span class="text-sm text-subtle shrink-0 w-24 pl-1"
-                    >{m.workspace_repoSelector_parentFolder_label()}</span
-                  >
-                  <span
-                    class="flex-1 min-w-0 text-sm h-(--control-height-medium) px-3 bg-sidebar rounded-(--radius-medium) flex items-center justify-between {newRepoParentPath
-                      ? 'text-foreground'
-                      : 'text-subtle'} truncate"
-                  >
-                    <div class="truncate">
-                      {newRepoParentPath || m.workspace_repoSelector_select_placeholder()}
-                    </div>
-                    <Fa icon={faFolder} class="text-ghost shrink-0 opacity-50" />
-                  </span>
-                </Button>
-                <div class="flex items-center gap-3">
-                  <span class="text-sm text-subtle shrink-0 w-24 pl-1"
-                    >{m.workspace_repoSelector_folderName_label()}</span
-                  >
-                  <Input
-                    placeholder={/* i18n-ignore (example folder name placeholder) */ 'new-project'}
-                    type="text"
-                    bind:value={newRepoProjectName}
-                    onkeydown={(e) => {
-                      if (e.key === 'Enter' && !e.isComposing) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleConfirmNewRepo();
-                      }
-                    }}
-                    class="bg-sidebar border-none"
-                    noFocusStyle
-                  />
-                </div>
-                <!-- Validation error for project name -->
-                {#if newRepoNameError}
-                  <div class="mt-2 px-1">
-                    <span class="text-sm text-danger">{newRepoNameError}</span>
-                  </div>
-                {:else if newRepoFullPath}
-                  <!-- Full path preview + status message + action button -->
-                  <div class="mt-2 px-1">
-                    <!-- Path preview -->
-                    <div class="text-sm text-subtle truncate mb-2">
-                      {newRepoFullPath}
-                    </div>
-                    <!-- Status message and action -->
-                    {#if isCheckingNewRepoPath}
-                      <div class="flex items-center gap-2 text-sm text-subtle">
-                        <IntentMarkLoader size={14} />
-                        <span>{m.workspace_repoSelector_checking_label()}</span>
-                      </div>
-                    {:else if newRepoPathStatus?.exists && newRepoPathStatus?.isGitRepo}
-                      <!-- Existing git repo - will create an isolated checkout -->
-                      <div class="flex items-center justify-between gap-2">
-                        <span class="text-sm text-subtle">
-                          {m.workspace_repoSelector_repoExists_label({ isolationLabel })}
-                        </span>
-                        <Button size="sm" onclick={handleConfirmNewRepo} class="shrink-0"
-                          >{m.workspace_repoSelector_select_label()}</Button
-                        >
-                      </div>
-                    {:else if newRepoPlainFolderKind === 'existing'}
-                      <!-- Plain-folder mode: an existing non-git folder is used as-is -->
-                      <div class="flex items-center justify-between gap-2">
-                        <span class="text-sm text-subtle">
-                          {m.onboarding_localRepoTab_plainFolder_description()}
-                        </span>
-                        <Button size="sm" onclick={handleConfirmNewRepo} class="shrink-0"
-                          >{m.workspace_repoSelector_select_label()}</Button
-                        >
-                      </div>
-                    {:else if newRepoPlainFolderKind === 'new'}
-                      <!-- Plain-folder mode: a new folder without git -->
-                      <div class="flex items-center justify-between gap-2">
-                        <span class="text-sm text-subtle"
-                          >{m.workspace_repoSelector_newFolderWillBeCreated_label()}</span
-                        >
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onclick={handleConfirmNewRepo}
-                          class="shrink-0">{m.workspace_repoSelector_create_label()}</Button
-                        >
-                      </div>
-                    {:else if newRepoPathStatus?.exists && !newRepoPathStatus?.isGitRepo}
-                      <!-- Existing folder but not a git repo -->
-                      <div class="flex items-center justify-between gap-2">
-                        <span class="text-sm text-warning-ink">
-                          {m.workspace_repoSelector_folderNotGitRepo_label()}
-                        </span>
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onclick={handleConfirmNewRepo}
-                          class="shrink-0"
-                          disabled>{m.workspace_repoSelector_create_label()}</Button
-                        >
-                      </div>
-                    {:else}
-                      <!-- New folder - will create -->
-                      <div class="flex items-center justify-between gap-2">
-                        <span class="text-sm text-subtle"
-                          >{m.workspace_repoSelector_newRepoWillBeCreated_label()}</span
-                        >
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onclick={handleConfirmNewRepo}
-                          class="shrink-0">{m.workspace_repoSelector_create_label()}</Button
-                        >
-                      </div>
-                    {/if}
-                  </div>
-                {/if}
-              {:else if activeTab === 'remote'}
-                <!-- Remote server: list saved setups -->
-                <div class="space-y-1">
-                  {#each remoteSetups as setup (setup.id)}
-                    <div
-                      role="button"
-                      tabindex="0"
-                      class="w-full flex items-center gap-2 px-3 py-2 rounded-lg bg-sidebar text-left cursor-pointer hover:bg-muted/50 transition-colors"
-                      onclick={() => handleSelectRemoteSetup(setup)}
-                      onkeydown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          handleSelectRemoteSetup(setup);
-                        }
-                      }}
-                    >
-                      <ServerIcon size={14} class="text-ghost shrink-0" />
-                      <div class="flex-1 min-w-0">
-                        <div class="text-sm">{setup.name}</div>
-                        <div class="text-xs text-subtle">
-                          {setup.transport === 'websocket'
-                            ? setup.wsUrl
-                            : `${setup.username}@${setup.host}:${setup.port}`}
-                        </div>
-                      </div>
-                      <Button
-                        variant="ghost"
-                        type="button"
-                        size="icon-compact"
-                        iconOnly
-                        onclick={(e) => {
-                          e.stopPropagation();
-                          e.preventDefault();
-                          handleRemoveRemoteSetup(setup.id);
-                        }}
-                        class="ml-1 rounded text-muted-foreground hover:text-danger hover:bg-danger-background/10"
-                        title={m.workspace_repoSelector_removeSetup_tooltip()}
+                  {#if detectedGitHub && !detectedGitHubIsDuplicate}
+                    <div class="flex items-center justify-between gap-2 mt-2 px-1">
+                      <span class="text-sm text-subtle truncate flex-1">
+                        {detectedGitHub.owner}/{detectedGitHub.repo}
+                      </span>
+                      <Button size="sm" onclick={handleConfirmGitHubPick} class="shrink-0"
+                        >{m.workspace_repoSelector_select_label()}</Button
                       >
-                        <Fa icon={faXmark} size="xs" />
-                      </Button>
-                    </div>
-                  {/each}
-                  {#if remoteSetups.length === 0}
-                    <div class="text-sm text-subtle px-3 py-2">
-                      {m.workspace_repoSelector_noRemoteSetups_label()}
                     </div>
                   {/if}
+                {:else if activeTab === 'new'}
+                  <!-- New repo: parent folder + folder name -->
                   <Button
-                    variant="ghost"
                     type="button"
-                    class="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left cursor-pointer hover:bg-muted/50 transition-colors text-sm text-muted-foreground"
-                    onclick={handleAddRemoteSetup}
+                    variant="plain"
+                    wrapContent={false}
+                    class="w-full flex items-center gap-3 mb-2 text-left cursor-pointer"
+                    onclick={handleSelectNewRepoParent}
                   >
-                    <Fa icon={faPlus} size="sm" />
-                    {m.workspace_repoSelector_addRemoteSetup_label()}
+                    <span class="text-sm text-subtle shrink-0 w-24 pl-1"
+                      >{m.workspace_repoSelector_parentFolder_label()}</span
+                    >
+                    <span
+                      class="flex-1 min-w-0 text-sm h-(--control-height-medium) px-3 bg-sidebar rounded-(--radius-medium) flex items-center justify-between {newRepoParentPath
+                        ? 'text-foreground'
+                        : 'text-subtle'} truncate"
+                    >
+                      <div class="truncate">
+                        {newRepoParentPath || m.workspace_repoSelector_select_placeholder()}
+                      </div>
+                      <Fa icon={faFolder} class="text-ghost shrink-0 opacity-50" />
+                    </span>
                   </Button>
-                </div>
-              {/if}
-            </div>
-
-            <!-- Non-git folder prompt - shows when user selects a folder that isn't a git repo -->
-            {#if activeTab !== 'gitlab' && activeTab !== 'sessions' && showNonGitFolderPrompt && nonGitFolderPath}
-              <div class="mx-3 mb-3 p-3 bg-sidebar rounded-lg">
-                <div class="flex items-start gap-3">
-                  <Fa icon={faFolder} class="text-ghost shrink-0 mt-0.5" />
-                  <div class="flex-1 min-w-0">
-                    <div class="text-sm font-medium truncate mb-1" title={nonGitFolderPath}>
-                      {nonGitFolderPath.split('/').pop() || nonGitFolderPath}
-                    </div>
-                    <div class="text-sm text-subtle mb-2">
-                      {m.workspace_repoSelector_notGitRepository_label()}
-                    </div>
-                    <div class="flex gap-2">
-                      <Button size="sm" variant="secondary" onclick={handleInitializeGitInFolder}
-                        >{m.workspace_repoSelector_initializeGit_label()}</Button
-                      >
-                      <Button size="sm" variant="secondary" onclick={handleChooseDifferentFolder}>
-                        {m.workspace_repoSelector_chooseDifferentFolder_label()}
-                      </Button>
-                    </div>
+                  <div class="flex items-center gap-3">
+                    <span class="text-sm text-subtle shrink-0 w-24 pl-1"
+                      >{m.workspace_repoSelector_folderName_label()}</span
+                    >
+                    <Input
+                      placeholder={/* i18n-ignore (example folder name placeholder) */ 'new-project'}
+                      type="text"
+                      bind:value={newRepoProjectName}
+                      onkeydown={(e) => {
+                        if (e.key === 'Enter' && !e.isComposing) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleConfirmNewRepo();
+                        }
+                      }}
+                      class="bg-sidebar border-none"
+                      noFocusStyle
+                    />
                   </div>
-                </div>
-              </div>
-            {/if}
-
-            <!-- One shared Recent list; local-copy entries remain separate. -->
-            {#if !rowLabel && (activeTab === 'local' || repositoryTabActive) && (isLoading || filteredRepos().length > 0)}
-              <div class="min-h-16 overflow-y-auto flex-1 px-4 pb-3 pt-2">
-                <Header size={5} class="mb-2">{m.workspace_repoSelector_recent_label()}</Header>
-                {#if isLoading && recentRepos.length === 0}
+                  <!-- Validation error for project name -->
+                  {#if newRepoNameError}
+                    <div class="mt-2 px-1">
+                      <span class="text-sm text-danger">{newRepoNameError}</span>
+                    </div>
+                  {:else if newRepoFullPath}
+                    <!-- Full path preview + status message + action button -->
+                    <div class="mt-2 px-1">
+                      <!-- Path preview -->
+                      <div class="text-sm text-subtle truncate mb-2">
+                        {newRepoFullPath}
+                      </div>
+                      <!-- Status message and action -->
+                      {#if isCheckingNewRepoPath}
+                        <div class="flex items-center gap-2 text-sm text-subtle">
+                          <IntentMarkLoader size={14} />
+                          <span>{m.workspace_repoSelector_checking_label()}</span>
+                        </div>
+                      {:else if newRepoPathStatus?.exists && newRepoPathStatus?.isGitRepo}
+                        <!-- Existing git repo - will create an isolated checkout -->
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-sm text-subtle">
+                            {m.workspace_repoSelector_repoExists_label({ isolationLabel })}
+                          </span>
+                          <Button size="sm" onclick={handleConfirmNewRepo} class="shrink-0"
+                            >{m.workspace_repoSelector_select_label()}</Button
+                          >
+                        </div>
+                      {:else if newRepoPlainFolderKind === 'existing'}
+                        <!-- Plain-folder mode: an existing non-git folder is used as-is -->
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-sm text-subtle">
+                            {m.onboarding_localRepoTab_plainFolder_description()}
+                          </span>
+                          <Button size="sm" onclick={handleConfirmNewRepo} class="shrink-0"
+                            >{m.workspace_repoSelector_select_label()}</Button
+                          >
+                        </div>
+                      {:else if newRepoPlainFolderKind === 'new'}
+                        <!-- Plain-folder mode: a new folder without git -->
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-sm text-subtle"
+                            >{m.workspace_repoSelector_newFolderWillBeCreated_label()}</span
+                          >
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onclick={handleConfirmNewRepo}
+                            class="shrink-0">{m.workspace_repoSelector_create_label()}</Button
+                          >
+                        </div>
+                      {:else if newRepoPathStatus?.exists && !newRepoPathStatus?.isGitRepo}
+                        <!-- Existing folder but not a git repo -->
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-sm text-warning-ink">
+                            {m.workspace_repoSelector_folderNotGitRepo_label()}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onclick={handleConfirmNewRepo}
+                            class="shrink-0"
+                            disabled>{m.workspace_repoSelector_create_label()}</Button
+                          >
+                        </div>
+                      {:else}
+                        <!-- New folder - will create -->
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-sm text-subtle"
+                            >{m.workspace_repoSelector_newRepoWillBeCreated_label()}</span
+                          >
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onclick={handleConfirmNewRepo}
+                            class="shrink-0">{m.workspace_repoSelector_create_label()}</Button
+                          >
+                        </div>
+                      {/if}
+                    </div>
+                  {/if}
+                {:else if activeTab === 'remote'}
+                  <!-- Remote server: list saved setups -->
                   <div class="space-y-1">
-                    {#each [1, 2, 3] as { }}
-                      <div class="flex items-center gap-2 py-1.5">
-                        <div class="w-4 h-4 bg-muted rounded animate-pulse"></div>
-                        <div class="h-4 bg-muted rounded flex-1 animate-pulse"></div>
+                    {#each remoteSetups as setup (setup.id)}
+                      <div
+                        role="button"
+                        tabindex="0"
+                        class="w-full flex items-center gap-2 px-3 py-2 rounded-lg bg-sidebar text-left cursor-pointer hover:bg-muted/50 transition-colors"
+                        onclick={() => handleSelectRemoteSetup(setup)}
+                        onkeydown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleSelectRemoteSetup(setup);
+                          }
+                        }}
+                      >
+                        <ServerIcon size={14} class="text-ghost shrink-0" />
+                        <div class="flex-1 min-w-0">
+                          <div class="text-sm">{setup.name}</div>
+                          <div class="text-xs text-subtle">
+                            {setup.transport === 'websocket'
+                              ? setup.wsUrl
+                              : `${setup.username}@${setup.host}:${setup.port}`}
+                          </div>
+                        </div>
+                        <Button
+                          variant="ghost"
+                          type="button"
+                          size="icon-compact"
+                          iconOnly
+                          onclick={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            handleRemoveRemoteSetup(setup.id);
+                          }}
+                          class="ml-1 rounded text-muted-foreground hover:text-danger hover:bg-danger-background/10"
+                          title={m.workspace_repoSelector_removeSetup_tooltip()}
+                        >
+                          <Fa icon={faXmark} size="xs" />
+                        </Button>
                       </div>
                     {/each}
-                  </div>
-                {:else}
-                  <div class="-mx-2" data-testid="recent-repositories">
-                    {@render recentRepoRows(
-                      filteredRepos(),
-                      (_repo, index) => index === highlightedIndex,
-                    )}
+                    {#if remoteSetups.length === 0}
+                      <div class="text-sm text-subtle px-3 py-2">
+                        {m.workspace_repoSelector_noRemoteSetups_label()}
+                      </div>
+                    {/if}
+                    <Button
+                      variant="ghost"
+                      type="button"
+                      class="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left cursor-pointer hover:bg-muted/50 transition-colors text-sm text-muted-foreground"
+                      onclick={handleAddRemoteSetup}
+                    >
+                      <Fa icon={faPlus} size="sm" />
+                      {m.workspace_repoSelector_addRemoteSetup_label()}
+                    </Button>
                   </div>
                 {/if}
               </div>
+
+              <!-- Non-git folder prompt - shows when user selects a folder that isn't a git repo -->
+              {#if activeTab !== 'gitlab' && activeTab !== 'sessions' && showNonGitFolderPrompt && nonGitFolderPath}
+                <div class="mx-3 mb-3 p-3 bg-sidebar rounded-lg">
+                  <div class="flex items-start gap-3">
+                    <Fa icon={faFolder} class="text-ghost shrink-0 mt-0.5" />
+                    <div class="flex-1 min-w-0">
+                      <div class="text-sm font-medium truncate mb-1" title={nonGitFolderPath}>
+                        {nonGitFolderPath.split('/').pop() || nonGitFolderPath}
+                      </div>
+                      <div class="text-sm text-subtle mb-2">
+                        {m.workspace_repoSelector_notGitRepository_label()}
+                      </div>
+                      <div class="flex gap-2">
+                        <Button size="sm" variant="secondary" onclick={handleInitializeGitInFolder}
+                          >{m.workspace_repoSelector_initializeGit_label()}</Button
+                        >
+                        <Button size="sm" variant="secondary" onclick={handleChooseDifferentFolder}>
+                          {m.workspace_repoSelector_chooseDifferentFolder_label()}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              {/if}
+
+              <!-- One shared Recent list; local-copy entries remain separate. -->
+              {#if !rowLabel && (activeTab === 'local' || repositoryTabActive) && (isLoading || filteredRepos().length > 0)}
+                <div class="min-h-16 overflow-y-auto flex-1 px-4 pb-3 pt-2">
+                  <Header size={5} class="mb-2">{m.workspace_repoSelector_recent_label()}</Header>
+                  {#if isLoading && recentRepos.length === 0}
+                    <div class="space-y-1">
+                      {#each [1, 2, 3] as { }}
+                        <div class="flex items-center gap-2 py-1.5">
+                          <div class="w-4 h-4 bg-muted rounded animate-pulse"></div>
+                          <div class="h-4 bg-muted rounded flex-1 animate-pulse"></div>
+                        </div>
+                      {/each}
+                    </div>
+                  {:else}
+                    <div class="-mx-2" data-testid="recent-repositories">
+                      {@render recentRepoRows(
+                        filteredRepos(),
+                        (_repo, index) => index === highlightedIndex,
+                      )}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
             {/if}
           </Tabs.Content>
         </Tabs.Root>

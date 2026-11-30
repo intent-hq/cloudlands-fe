@@ -47,6 +47,8 @@ interface HostCapabilities {
   conversationGoal?: 1;
   /** `agent.retrySetup`: retry a remote agent's failed setup (PROTOCOL `methods/nodes.md`). */
   remoteSetupRetry?: 1;
+  /** `github.repos.owners/create` and, with `gitlabCheckout`, `sourceControl.checkout.namespaces/createProject`. */
+  repoCreate?: 1;
   invitationAccountSearch?: boolean;
   workspaceGuestRoles?: boolean;
   hostMembership: boolean;
@@ -107,6 +109,7 @@ export function parsePrincipalSnapshot(hello: unknown, value: unknown): Principa
     ...(bag.sessionImport === 1 ? { sessionImport: 1 as const } : {}),
     ...(bag.conversationGoal === 1 ? { conversationGoal: 1 as const } : {}),
     ...(bag.remoteSetupRetry === 1 ? { remoteSetupRetry: 1 as const } : {}),
+    ...(bag.repoCreate === 1 ? { repoCreate: 1 as const } : {}),
     invitationAccountSearch: bag.invitationAccountSearch === 1,
     workspaceGuestRoles: bag.workspaceGuestRoles === 1,
     hostMembership: bag.hostMembership === 1,

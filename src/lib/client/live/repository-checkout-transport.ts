@@ -14,9 +14,14 @@ import {
   CheckoutRepoConfigQuerySchema,
   CheckoutRepoConfigSchema,
   type CheckoutRepoConfigQuery,
+  CheckoutNamespacesSchema,
+  CheckoutCreateProjectQuerySchema,
+  CheckoutCreatedProjectSchema,
+  type CheckoutCreateProjectQuery,
   checkoutResultSchema,
   parseCheckoutResult,
   type CheckoutCaptureQuery,
+  type CheckoutPageQuery,
   type CheckoutResult,
   type RepositoryCheckoutSession,
 } from '$shared/types/repository-checkout';
@@ -107,6 +112,7 @@ export function createRepositoryCheckoutTransport(
             id: localId,
             capture: CheckoutCaptureSchema,
             repoConfigSupported: z.boolean().optional(),
+            repoCreateSupported: z.boolean().optional(),
           })
           .strict(),
       ).parse(raw);
@@ -181,6 +187,22 @@ export function createRepositoryCheckoutTransport(
                   }
                   return result;
                 },
+              }
+            : {}),
+          ...(result.value.repoCreateSupported === true
+            ? {
+                namespaces: (params: CheckoutPageQuery) =>
+                  request(
+                    'namespaces',
+                    CheckoutPageQuerySchema.parse(params),
+                    CheckoutNamespacesSchema,
+                  ),
+                createProject: (params: CheckoutCreateProjectQuery) =>
+                  request(
+                    'createProject',
+                    CheckoutCreateProjectQuerySchema.parse(params),
+                    CheckoutCreatedProjectSchema,
+                  ),
               }
             : {}),
           async warm(input) {

@@ -25,6 +25,8 @@ export function checkoutFailureMessage(failure: CheckoutUnavailable): string {
       return m.gitlabCheckout_emptyRepository_description();
     case 'branch-changed':
       return m.gitlabCheckout_branchChanged_description();
+    case 'name-taken':
+      return m.workspace_repoCreate_failed_label();
   }
 }
 

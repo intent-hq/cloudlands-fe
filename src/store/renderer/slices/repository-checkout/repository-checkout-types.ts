@@ -23,6 +23,8 @@ export interface RepositoryCheckoutForm {
   admission: string | null;
   status: 'capturing' | 'ready' | 'unavailable';
   capture: CheckoutCapture | null;
+  /** The capture's daemon advertises `repoCreate` (namespaces/createProject). */
+  repoCreateSupported: boolean;
   unavailable: CheckoutUnavailable | null;
   draft: RepositoryCheckoutDraft | null;
   mode: CheckoutSelection['mode'];
