@@ -15,6 +15,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
 import { escape as escapeGlob, globSync } from 'glob';
+import { IMPORT_ALIASES, IMPORT_EXACT_ALIASES } from '../playwright/ct-import-aliases.mjs';
 import { CT_TEST_DIR, hasCtSpecSuffix, isCtSpec } from '../playwright/ct-spec-pattern.mjs';
 import { isIgnoredRootSpec, isRootSpec, ROOT_TEST_DIR } from '../playwright/root-spec-pattern.mjs';
 import { checkDepsFresh, checkNodeSupport, ensureI18nFresh } from './check-deps-fresh.mjs';
@@ -455,23 +456,10 @@ function listCtTests(root) {
   return files.filter(isCtSpec);
 }
 
-const IMPORT_ALIASES = Object.freeze({
-  '$features/': 'src/features/',
-  '$lib/': 'src/lib/',
-  '$shared/': 'src/shared/',
-  '$store/': 'src/store/',
-});
-// The icon compatibility aliases in playwright-ct.config.ts.
-const IMPORT_EXACT_ALIASES = Object.freeze([
-  [/^svelte-fa$/, 'src/lib/components/shared/icons/fa-proxy.ts'],
-  [
-    /^@fortawesome\/(?:fontawesome-common-types|fontawesome-svg-core|free-brands-svg-icons|free-regular-svg-icons|free-solid-svg-icons)$/,
-    'src/lib/icons/phosphor-icons.ts',
-  ],
-]);
 const IMPORT_SUFFIXES = ['', '.svelte', '.ts', '.tsx', '.js', '.mjs', '/index.ts', '/index.js'];
 
-function importBase(specifier, file, root) {
+// Exported so the parity test can resolve every shared alias through the walk.
+export function importBase(specifier, file, root) {
   const exact = IMPORT_EXACT_ALIASES.find(([pattern]) => pattern.test(specifier));
   if (exact) return resolve(root, exact[1]);
   const alias = Object.entries(IMPORT_ALIASES).find(([prefix]) => specifier.startsWith(prefix));
