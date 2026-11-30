@@ -10,7 +10,8 @@
    * ("<owner>/<repo> #<number>") when the PR's owner differs from the
    * workspace repository's owner or the workspace repository is unknown.
    * The leading icon shows the PR status (queued, conflict, CI failed, open)
-   * with the same icons as the Home PR badge (`getPrStatusAppearance`).
+   * with the Home PR badge's icons (`getPrStatusAppearance`), kept in the
+   * footer's muted color.
    * Expanding the row reveals last-refresh details (readiness,
    * checks/approvals/threads summary, last-change time, pending-emit
    * status). While the daemon reports a forge rate-limit pause
@@ -512,7 +513,7 @@
               <Fa
                 icon={status?.icon ?? (isMergeRequest(monitor) ? faGitlab : faCodePullRequest)}
                 size={16}
-                class="{CHAT_OPERATIONAL_ICON_CLASS} {status?.foregroundClass ?? ''}"
+                class={CHAT_OPERATIONAL_ICON_CLASS}
               />
             </span>
             <span
