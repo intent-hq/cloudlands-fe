@@ -67,6 +67,8 @@
     // Loaded by the module script in test/fixtures/dock-shortcut-settings/index.html;
     // the isolated Electron shortcut-settings fixture serves this HTML entry.
     "test/fixtures/dock-shortcut-settings/Harness.svelte",
+    // Registered as a preview by a Vite transform plugin in test/sandbox-shot-render-error.spec.ts
+    "test/fixtures/sandbox-render-error/sandbox-render-error.preview.svelte",
     // Bundled by Vite's computed SSR entry in repository-route/routing.electron.ts.
     "test/fixtures/repository-route/main.ts",
     "test/fixtures/repository-checkout/main.ts",

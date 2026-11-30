@@ -211,7 +211,9 @@ pnpm sandbox:shot workspace-hover-card --state landscape-wide
 
 Both commands require the scene as the first argument and `--state <name>`. They start
 an in-process Vite server with `INTENT_UI_PREVIEW=1` and `INTENT_BUILD_TARGET=web`, use
-`fit=component`, and wait for both the ready and stable markers. To reuse a running
+`fit=component`, and wait for both the ready and stable markers. They stop early and print
+the cause when the scene shows its error or the page throws (unless
+`--allow-console-errors`); a timeout lists the page errors collected. To reuse a running
 `dev:ui` server, pass its root URL with `--base-url http://127.0.0.1:<DEV_PORT>`.
 Shared options (`--theme`, `--width`, `--motion`, `--scale`, `--timeout`, `--out`,
 `--allow-console-errors`), font stability and the per-harness optimizer cache are in
