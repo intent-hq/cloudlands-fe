@@ -5,7 +5,12 @@
  * then rename) after each library change, listing approved apps sorted like
  * `app.list`:
  *
- *   { "version": 1, "apps": [{ "id", "name", "icon": "<absolute PNG path>" | null, "windowTitle" }] }
+ *   { "version": 1, "launcher": true, "apps": [{ "id", "name", "icon": "<absolute PNG path>" | null, "windowTitle" }] }
+ *
+ * `launcher: true` says this Intent opens the Apps launcher on
+ * `intent --open-app-launcher`, so the top bar shows one Apps button instead of
+ * one button per app; a file without it (older Intent, or the feature off)
+ * keeps the per-app buttons.
  *
  * Icons are copied out of the bundle (through `app.readBundle`) into
  * `$XDG_STATE_HOME/intent/app-icons/<appId>.png`, because the bar has no daemon
@@ -29,6 +34,7 @@ interface AppsStateFileEntry {
 
 interface AppsStateFile {
   version: 1;
+  launcher?: true;
   apps: AppsStateFileEntry[];
 }
 
@@ -48,9 +54,11 @@ export function intentStateDir(env: Env = process.env, home = os.homedir()): str
 export function buildAppsStateFile(
   apps: readonly IntentApp[],
   iconPathFor: (app: IntentApp) => string | null,
+  launcher = true,
 ): AppsStateFile {
   return {
     version: 1,
+    ...(launcher ? { launcher: true as const } : {}),
     apps: apps.filter(isIntentAppOpenable).map((app) => ({
       id: app.id,
       name: app.name,
@@ -110,7 +118,7 @@ export class AppsStateFileWriter {
         .access(this.filePath)
         .then(() => true)
         .catch(() => false);
-      if (exists) await this.writeNow([]);
+      if (exists) await this.writeNow([], false);
     });
     this.chain = run.catch(() => {});
     return run;
@@ -122,7 +130,7 @@ export class AppsStateFileWriter {
     return run;
   }
 
-  private async writeNow(apps: readonly IntentApp[]): Promise<void> {
+  private async writeNow(apps: readonly IntentApp[], launcher = true): Promise<void> {
     const listed = apps.filter(isIntentAppOpenable);
     const icons = new Map<string, string>();
     for (const app of listed) {
@@ -142,7 +150,7 @@ export class AppsStateFileWriter {
         // No icon: the bar shows a letter tile.
       }
     }
-    const document = buildAppsStateFile(listed, (app) => icons.get(app.id) ?? null);
+    const document = buildAppsStateFile(listed, (app) => icons.get(app.id) ?? null, launcher);
     await writeAtomic(this.filePath, `${JSON.stringify(document, null, 2)}\n`);
     for (const appId of [...this.written.keys()]) {
       if (!icons.has(appId)) this.written.delete(appId);

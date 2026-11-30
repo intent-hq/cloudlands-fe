@@ -388,9 +388,14 @@ import {
   setupRecentAgentsIPC,
 } from '../features/recent-agents/main/recent-agents.ipc';
 import { requestOpenApp, setupIntentAppsIPC } from '../features/intent-apps/main/intent-apps.ipc';
+import {
+  requestOpenAppLauncher,
+  setupAppLauncherIPC,
+} from '../features/intent-apps/main/app-launcher-request';
 import { isIntentAppWindow } from './intent-app-windows';
 import {
   findOpenAppRequest,
+  hasOpenAppLauncherRequest,
   isOpenAppLink,
   parseOpenAppLink,
 } from '../shared/intent-apps/open-app-request';
@@ -1743,6 +1748,7 @@ const bootFlow = app.whenReady().then(async () => {
   setupReleaseNotesIPC(); // Needed for the Help ▸ Show Release Notes fetch
   setupRecentAgentsIPC(); // Needed for the recent-agent switcher in every window
   setupIntentAppsIPC(); // Intent apps (Labs): app library, app windows, open entry
+  void setupAppLauncherIPC(); // The Apps launcher asked for by `--open-app-launcher`
 
   // The daemon owns PATH discovery. Seed only after starting/adopting it (at
   // the top of this phase), and retry briefly while a newly spawned sidecar
@@ -1930,6 +1936,7 @@ const bootFlow = app.whenReady().then(async () => {
     // the host is ready; an app link is never a renderer deep link.
     const openAppArg = findOpenAppRequest(process.argv);
     if (openAppArg) requestOpenApp(openAppArg.appId);
+    if (hasOpenAppLauncherRequest(process.argv)) requestOpenAppLauncher();
 
     // Check for intent:// deep link in process.argv (cold start)
     const rawIntentUrlArg = findIntentUrl(process.argv);
@@ -2308,6 +2315,11 @@ if (!gotTheLock) {
       return;
     }
     if (commandLine.some(isOpenAppLink)) return;
+    // The Intent OS top bar's Apps button: the launcher in the most recent window.
+    if (hasOpenAppLauncherRequest(commandLine)) {
+      requestOpenAppLauncher();
+      return;
+    }
 
     // A web page sent from the OS (Intent OS routes xdg-open here).
     const webUrl = findOpenUrlArg(commandLine);

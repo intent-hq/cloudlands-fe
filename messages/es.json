@@ -9686,5 +9686,13 @@
   "intentApps_chrome_confirm_read": "La app puede leer los archivos de esta carpeta.",
   "intentApps_chrome_confirm_write": "La app puede cambiar y eliminar los archivos de esta carpeta.",
   "intentApps_chrome_confirm_allow_label": "Dar acceso",
-  "intentApps_chrome_confirm_cancel_label": "Cancelar"
+  "intentApps_chrome_confirm_cancel_label": "Cancelar",
+  "intentApps_launcher_button_label": "Apps",
+  "intentApps_launcher_search_ariaLabel": "Buscar apps",
+  "intentApps_launcher_search_placeholder": "Buscar apps",
+  "intentApps_launcher_list_ariaLabel": "Apps",
+  "intentApps_launcher_openApp_ariaLabel": "{name}, abierta",
+  "intentApps_launcher_empty": "Aún no hay apps para abrir.",
+  "intentApps_launcher_noMatch": "Ninguna app coincide con la búsqueda.",
+  "intentApps_launcher_settings_link": "Ir a los ajustes de apps"
 }

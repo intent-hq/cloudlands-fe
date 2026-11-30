@@ -9686,5 +9686,13 @@
   "intentApps_chrome_confirm_read": "앱이 이 폴더의 파일을 읽을 수 있습니다.",
   "intentApps_chrome_confirm_write": "앱이 이 폴더의 파일을 변경하고 삭제할 수 있습니다.",
   "intentApps_chrome_confirm_allow_label": "액세스 허용",
-  "intentApps_chrome_confirm_cancel_label": "취소"
+  "intentApps_chrome_confirm_cancel_label": "취소",
+  "intentApps_launcher_button_label": "앱",
+  "intentApps_launcher_search_ariaLabel": "앱 검색",
+  "intentApps_launcher_search_placeholder": "앱 검색",
+  "intentApps_launcher_list_ariaLabel": "앱",
+  "intentApps_launcher_openApp_ariaLabel": "{name}, 열림",
+  "intentApps_launcher_empty": "아직 열 수 있는 앱이 없습니다.",
+  "intentApps_launcher_noMatch": "검색과 일치하는 앱이 없습니다.",
+  "intentApps_launcher_settings_link": "앱 설정으로 이동"
 }

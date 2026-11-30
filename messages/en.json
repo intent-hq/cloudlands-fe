@@ -9686,5 +9686,13 @@
   "intentApps_chrome_confirm_read": "The app can read the files in this folder.",
   "intentApps_chrome_confirm_write": "The app can change and delete the files in this folder.",
   "intentApps_chrome_confirm_allow_label": "Give access",
-  "intentApps_chrome_confirm_cancel_label": "Cancel"
+  "intentApps_chrome_confirm_cancel_label": "Cancel",
+  "intentApps_launcher_button_label": "Apps",
+  "intentApps_launcher_search_ariaLabel": "Search apps",
+  "intentApps_launcher_search_placeholder": "Search apps",
+  "intentApps_launcher_list_ariaLabel": "Apps",
+  "intentApps_launcher_openApp_ariaLabel": "{name}, open",
+  "intentApps_launcher_empty": "No apps to open yet.",
+  "intentApps_launcher_noMatch": "No apps match your search.",
+  "intentApps_launcher_settings_link": "Go to app settings"
 }

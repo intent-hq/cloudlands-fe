@@ -9686,5 +9686,13 @@
   "intentApps_chrome_confirm_read": "应用可以读取此文件夹中的文件。",
   "intentApps_chrome_confirm_write": "应用可以更改和删除此文件夹中的文件。",
   "intentApps_chrome_confirm_allow_label": "授予访问权限",
-  "intentApps_chrome_confirm_cancel_label": "取消"
+  "intentApps_chrome_confirm_cancel_label": "取消",
+  "intentApps_launcher_button_label": "应用",
+  "intentApps_launcher_search_ariaLabel": "搜索应用",
+  "intentApps_launcher_search_placeholder": "搜索应用",
+  "intentApps_launcher_list_ariaLabel": "应用",
+  "intentApps_launcher_openApp_ariaLabel": "{name}，已打开",
+  "intentApps_launcher_empty": "还没有可打开的应用。",
+  "intentApps_launcher_noMatch": "没有与搜索匹配的应用。",
+  "intentApps_launcher_settings_link": "前往应用设置"
 }
