@@ -2001,7 +2001,7 @@
         onclick={() => toggleFile(expandKey)}
         class="flex min-w-0 flex-1 shrink cursor-pointer items-center justify-start gap-2 text-left"
       >
-        <span class="text-sm truncate shrink-0 max-w-full" title={displayPath}>
+        <span class="text-sm truncate min-w-0" title={displayPath}>
           {#each getAllChangesHighlightedTextSegments(getFileName(displayPath)) as segment, i (i)}
             {#if segment.isMatch}
               <mark class="rounded-sm bg-warning/10 px-0.5 text-foreground">{segment.text}</mark>
@@ -2016,7 +2016,7 @@
         />
 
         {#if getDirectoryPath(displayPath)}
-          <span class="text-xs text-subtle truncate hidden sm:inline shrink-6">
+          <span class="text-xs text-subtle truncate hidden sm:inline min-w-0 basis-0 grow max-w-max">
             {#each getAllChangesHighlightedTextSegments(getDirectoryPath(displayPath)) as segment, i (i)}
               {#if segment.isMatch}
                 <mark class="rounded-sm bg-warning/10 px-0.5 text-foreground">{segment.text}</mark>
