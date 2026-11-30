@@ -4,6 +4,21 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.405.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.404.0...v2.405.0) (2026-11-30)
+
+
+### 🚀 Features
+
+* **settings:** Default profile pill and a Default section in the provider menu ([#5185](https://github.com/intent-hq/cloudlands-fe/issues/5185)) ([f94571e](https://github.com/intent-hq/cloudlands-fe/commit/f94571e52bb5b7de25d9225f1b3ec292aa1f8965))
+* show PR status in the chat footer monitor icon ([#5188](https://github.com/intent-hq/cloudlands-fe/issues/5188)) ([09e864c](https://github.com/intent-hq/cloudlands-fe/commit/09e864c2834e5b126ee21e8cd4f95a030abf4b6a))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.327 ([#5189](https://github.com/intent-hq/cloudlands-fe/issues/5189)) ([887618e](https://github.com/intent-hq/cloudlands-fe/commit/887618e7a9a274161d41cd597da77a56bdc67754))
+* **changes:** keep the Viewed toggle from covering file header text ([#5187](https://github.com/intent-hq/cloudlands-fe/issues/5187)) ([d5d7480](https://github.com/intent-hq/cloudlands-fe/commit/d5d7480b012ae801072a364757068f37c22e00d8))
+* **panel:** keep the last panel while a removed panel unmounts ([#5184](https://github.com/intent-hq/cloudlands-fe/issues/5184)) ([6adaa71](https://github.com/intent-hq/cloudlands-fe/commit/6adaa710fa18201f9e4ae4dde24305d8694e8def))
+
 ## [2.404.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.403.1...v2.404.0) (2026-11-30)
 
 
