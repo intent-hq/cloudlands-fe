@@ -4,6 +4,7 @@
   import { Logger } from '../../shared/logger';
   import { m } from '$shared/paraglide/messages.js';
   import { classifyBenignError } from '$lib/utils/benign-error-classification';
+  import { copyErrorReport } from '$lib/utils/error-report';
   import { Button } from '$lib/components/ui/button';
   import Fa from 'svelte-fa';
   import {
@@ -39,8 +40,6 @@
   let hasError = $state(initialError ? true : false);
   // svelte-ignore state_referenced_locally - intentional initial capture; the $effect below syncs later changes
   let errorMessage = $state(initialError?.message || '');
-  // svelte-ignore state_referenced_locally - intentional initial capture; the $effect below syncs later changes
-  let errorDetails = $state<Error | null>(initialError || null);
   // svelte-ignore state_referenced_locally - intentional initial capture; the $effect below syncs later changes
   let errorInfo = $state(initialError?.stack || '');
   let showDetails = $state(false);
@@ -78,7 +77,6 @@
     if (initialError) {
       hasError = true;
       errorMessage = initialError.message || '';
-      errorDetails = initialError instanceof Error ? initialError : null;
       errorInfo = initialError instanceof Error ? initialError.stack || '' : '';
     }
   });
@@ -92,7 +90,6 @@
     queueMicrotask(() => {
       hasError = true;
       errorMessage = error.message || m.lib_errorBoundary_unexpected_error();
-      errorDetails = error;
       errorInfo = error.stack || '';
     });
 
@@ -112,24 +109,8 @@
   function retry() {
     hasError = false;
     errorMessage = '';
-    errorDetails = null;
     errorInfo = '';
     showDetails = false;
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  async function handleCopyDetails() {
-    try {
-      // i18n-ignore (diagnostic text copied to clipboard for bug reports)
-      const textToCopy = `Error: ${errorDetails?.message || 'Unknown error'}\n\nStack Trace:\n${errorInfo}`;
-      await navigator.clipboard.writeText(textToCopy);
-      copyFeedback = true;
-      setTimeout(() => {
-        copyFeedback = false;
-      }, 2000);
-    } catch (err) {
-      logger.error('Failed to copy to clipboard:', err);
-    }
   }
 
   // Catch unhandled errors in child components
@@ -215,16 +196,13 @@
   onDestroy(() => {
     hasError = false;
     errorMessage = '';
-    errorDetails = null;
     errorInfo = '';
   });
 
   // Reusable error display snippet for both boundary and async errors
-  function handleCopyDetailsForSnippet(errMsg: string, errStack: string) {
+  async function handleCopyDetailsForSnippet(errMsg: string, errStack: string) {
     try {
-      // i18n-ignore (diagnostic text copied to clipboard for bug reports)
-      const textToCopy = `Error: ${errMsg}\n\nStack Trace:\n${errStack}`;
-      navigator.clipboard.writeText(textToCopy);
+      await copyErrorReport({ message: errMsg, stack: errStack });
       copyFeedback = true;
       setTimeout(() => {
         copyFeedback = false;

@@ -333,6 +333,9 @@ export const IPC_CHANNELS = {
     SET_LANGUAGE_PREFERENCE: 'app:set-language-preference',
     VERSION: 'app:version',
     GET_VERSION: 'app:get-version',
+    // { version, commit } of this build, for copied error reports; the browser
+    // build has no main process, so reports fall back to the bundled version.
+    GET_BUILD_INFO: forwarded('app:get-build-info', () => undefined),
     NAME: 'app:name',
     PATH: 'app:path',
     ROOT: 'app:root',

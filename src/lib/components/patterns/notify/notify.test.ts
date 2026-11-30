@@ -84,7 +84,10 @@ describe('notify', () => {
     expect(disclosure.classList.contains('type-caption')).toBe(true);
     expect(details.querySelector('pre')?.classList.contains('type-caption')).toBe(true);
     await fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
-    expect(writeText).toHaveBeenCalledWith('RPC -32000\nrequest id: 42');
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+    const copied = writeText.mock.calls[0][0] as string;
+    expect(copied.split('\n')[0]).toMatch(/^Intent v\S+ \(.+\)$/);
+    expect(copied).toContain('RPC -32000\nrequest id: 42');
   });
 
   it('expires at the undo deadline and cancels expiry when undo runs', async () => {

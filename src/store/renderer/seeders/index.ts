@@ -10,6 +10,7 @@ import './agent-ipc-bridge-seeder';
 import './backend-status-bridge-seeder';
 import './connections-bridge-seeder';
 import './forwarded-channels-seeder';
+import './build-info-seeder';
 import './guest-sessions-bridge-seeder';
 import './remote-machines-bridge-seeder';
 import './presence-bridge-seeder';
