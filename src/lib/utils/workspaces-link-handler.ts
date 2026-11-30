@@ -40,6 +40,9 @@ function invalidFormatError(): string {
   });
 }
 
+/** First segments of short-form links: never a workspace ID before `/file`. */
+const NON_WORKSPACE_FIRST_SEGMENTS = new Set(['note', 'task', 'workspace']);
+
 export interface WorkspacesLinkInfo {
   type: 'note' | 'task' | 'file' | 'message' | 'workspace' | 'unknown';
   orgId: string; // Reserved for future, currently "local"
@@ -89,6 +92,30 @@ export function parseIntentLink(url: string): WorkspacesLinkInfo {
     // leading slashes (e.g. file//etc/passwd) fail path validation instead
     // of being silently collapsed.
     const rawSegments = url.replace('intent://', '').split(/[?#]/)[0].split('/').slice(1);
+
+    // A file link with no path (`file/`, `{workspace-id}/file`) gets the
+    // file-path error, not the note-format hint.
+    const fileSegmentIndex =
+      rawSegments[0] === 'file'
+        ? 0
+        : rawSegments[1] === 'file' &&
+            !NON_WORKSPACE_FIRST_SEGMENTS.has(rawSegments[0]) &&
+            isValidRawIdSegment(rawSegments[0])
+          ? 1
+          : -1;
+    if (
+      orgId &&
+      fileSegmentIndex >= 0 &&
+      rawSegments.slice(fileSegmentIndex + 1).every((segment) => segment === '')
+    ) {
+      return {
+        type: 'unknown',
+        orgId,
+        resourceId: '',
+        valid: false,
+        error: m.ui_linkHandler_invalidFilePath_error(),
+      };
+    }
 
     // Need at least 2 segments: note/{note-id} or {workspace-id}/note/{note-id}
     if (!orgId || pathSegments.length < 2) {
