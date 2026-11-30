@@ -3,6 +3,7 @@
   import { Button } from '$lib/components/ui/button';
   import { ToastCloseButton, ToastGlyph } from '$lib/components/ui/toast';
   import { m } from '$shared/paraglide/messages.js';
+  import { copyErrorReport } from '$lib/utils/error-report';
 
   interface Props {
     message: string;
@@ -14,7 +15,7 @@
   const dispatch = createEventDispatcher();
 
   async function copyDetails() {
-    await navigator.clipboard.writeText(details);
+    await copyErrorReport({ message, details });
   }
 </script>
 

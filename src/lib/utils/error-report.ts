@@ -14,6 +14,8 @@ export { currentBuildInfo, type BuildInfo };
 export interface ErrorReportFields {
   message: string;
   stack?: string | null;
+  /** Free-form details (often a stack) when the caller cannot tell which. */
+  details?: string | null;
   title?: string;
   id?: string;
   time?: string;
@@ -35,6 +37,7 @@ function formatErrorReport(fields: ErrorReportFields, build: BuildInfo): string 
   if (fields.id) lines.push(`ID: ${fields.id}`);
   if (fields.time) lines.push(`Time: ${fields.time}`);
   if (fields.stack) lines.push('', 'Stack Trace:', fields.stack); // i18n-ignore
+  if (fields.details) lines.push('', 'Details:', fields.details); // i18n-ignore
   return lines.join('\n');
 }
 

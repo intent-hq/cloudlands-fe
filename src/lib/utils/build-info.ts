@@ -1,9 +1,10 @@
 /**
  * The running app's version and build commit, read once from the main process.
  *
- * The commit comes from main at runtime, not a Vite define: a baked-in commit
- * would change chunk hashes between the shallow CI build and
- * `pnpm resolve-stack`'s local rebuild of the same tag.
+ * The commit comes from main at runtime, not a Vite define: the build config
+ * uses `git rev-parse --short`, whose length depends on clone size, so a
+ * baked-in commit could differ between the shallow CI checkout and
+ * `pnpm resolve-stack`'s full-clone rebuild and change the chunk hashes.
  */
 import { invoke } from '$lib/electron-bridge';
 import { IPC_CHANNELS } from '$shared/ipc-registry';

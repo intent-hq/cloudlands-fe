@@ -1,7 +1,10 @@
+// @verify-changed-triggers: src/**/*.{ts,svelte}
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { ErrorReportFields } from './error-report';
 
 const invoke = vi.fn();
 const writeText = vi.fn();
@@ -16,16 +19,14 @@ const HELPER = 'lib/utils/error-report.ts';
 /** Error copy paths that must build their text with the helper. */
 const ERROR_COPY_PATHS = [
   'lib/components/ErrorBoundary.svelte',
+  'lib/components/patterns/notify/NotifyErrorToast.svelte',
   'lib/components/error/EnhancedErrorBoundary.svelte',
   'lib/utils/error-toast.ts',
   'routes/(app)/+error.svelte',
 ];
 
 /** Copy a report with main answering `build`, and return the copied text. */
-async function copiedReport(
-  fields: { message: string; stack?: string; title?: string; id?: string; time?: string },
-  build: unknown,
-): Promise<string> {
+async function copiedReport(fields: ErrorReportFields, build: unknown): Promise<string> {
   vi.resetModules();
   invoke.mockReset().mockResolvedValue(build);
   writeText.mockReset();
@@ -58,6 +59,15 @@ describe('copyErrorReport', () => {
     const text = await copiedReport({ message: 'boom' }, undefined);
     expect(text.split('\n')[0]).toBe(`Intent v${__APP_VERSION__} (commit unknown)`);
     expect(text).not.toContain('Stack Trace');
+  });
+
+  it('labels free-form details separately from a stack', async () => {
+    const text = await copiedReport(
+      { message: 'boom', details: 'custom context' },
+      { version: '1.0.0', commit: 'abc' },
+    );
+    expect(text.split('\n')[0]).toBe('Intent v1.0.0 (abc)');
+    expect(text).toContain('Details:\ncustom context');
   });
 
   it('includes the optional title, id and time', async () => {
@@ -126,7 +136,9 @@ describe('error copy paths', () => {
       const source = fs.readFileSync(path.join(SRC_ROOT, file), 'utf8');
       const writesClipboard = /\bwriteText(ToClipboard)?\s*\(/.test(source);
       const mentionsStack = /\.stack\b|Stack Trace|\berrStack\b/.test(source);
-      return writesClipboard && mentionsStack;
+      const copiesErrorValue =
+        /\bwriteText(?:ToClipboard)?\s*\(\s*[\w.?]*(?:stack|details|error|report)/i.test(source);
+      return (writesClipboard && mentionsStack) || copiesErrorValue;
     });
     expect(offenders).toEqual([]);
   });
@@ -134,5 +146,6 @@ describe('error copy paths', () => {
   it.each(ERROR_COPY_PATHS)('%s builds its report with the helper', (file) => {
     const source = fs.readFileSync(path.join(SRC_ROOT, file), 'utf8');
     expect(source).toMatch(/from '\$lib\/utils\/error-report'/);
+    expect(source).toMatch(/\b(?:copyErrorReport|formatBuildLine)\(/);
   });
 });

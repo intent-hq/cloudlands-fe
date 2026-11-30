@@ -37,7 +37,6 @@
 import { expectsElectronPreloadBridge } from '$lib/utils/platform-capabilities';
 import { emitMockIpcEvent, registerMockIpcHandler } from '$shared/ipc-mock-router';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
-import { loadBuildInfo } from '$lib/utils/build-info';
 
 const WINDOW_STATE_INVOKE_CHANNELS = [
   IPC_CHANNELS.WINDOW.SET_IN_WORKSPACE,
@@ -198,22 +197,6 @@ export function registerAppVersionBridge(): void {
   });
 }
 
-/**
- * Forward the build-info read (`app:get-build-info`, `{ version, commit }`)
- * that heads every copied error report (src/lib/utils/error-report.ts).
- * Resolves undefined without a bridge (browser dev build); the caller then
- * falls back to the bundled version. Idempotent.
- */
-function registerAppBuildInfoBridge(): void {
-  registerMockIpcHandler(IPC_CHANNELS.APP.GET_BUILD_INFO, async (payload?: unknown) => {
-    const bridge = typeof window !== 'undefined' ? window.electronAPI : undefined;
-    if (bridge && typeof bridge.invoke === 'function') {
-      return bridge.invoke(IPC_CHANNELS.APP.GET_BUILD_INFO, payload);
-    }
-    return undefined;
-  });
-}
-
 registerWindowStateBridge();
 registerWindowThemeBridge();
 registerWindowFullScreenBridge();
@@ -221,6 +204,3 @@ registerWindowFullScreenEventRelay();
 registerWindowCycleFocusBridge();
 registerWindowCloseBridge();
 registerAppVersionBridge();
-registerAppBuildInfoBridge();
-// Read it now so crash UI, which may not get to wait, shows the build commit.
-void loadBuildInfo();
