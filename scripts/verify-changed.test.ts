@@ -26,6 +26,7 @@ import {
   CT_RELATED_CAP,
   expandInputPaths,
   findRelatedCtTests,
+  importBase,
   lockTimeout,
   parseArgs,
   printPlan,
@@ -35,6 +36,7 @@ import {
   verificationLockKey,
   vitestExcludePatterns,
 } from './verify-changed.mjs';
+import { IMPORT_ALIASES, IMPORT_EXACT_ALIASES } from '../playwright/ct-import-aliases.mjs';
 import { SKIP_WORKFLOW_LINT_ENV } from './check-workflows.mjs';
 import { HELD_LOCK_ENV, lockOwner, worktreeCtPort } from './verification-lock.mjs';
 import { createCtGateFixture } from './test-fixtures/ct-gate.mjs';
@@ -2015,6 +2017,22 @@ describe('verification planning', () => {
       'src/lib/icons/phosphor-icons.ts',
     ]) {
       expect(findRelatedCtTests([file], options), file).toEqual([spec]);
+    }
+  });
+
+  // Every alias playwright-ct.config.ts sets must resolve through the same
+  // definitions the selection walk reads, or an edit to a shared source (such
+  // as fa-proxy.ts) silently selects no component tests (cloudlands-fe#5173).
+  it('resolves every component-test alias in the selection walk', () => {
+    const root = fixtureRoot({});
+    for (const [prefix, dir] of Object.entries(IMPORT_ALIASES)) {
+      expect(importBase(`${prefix}example.svelte`, 'src/lib/example.svelte', root)).toBe(
+        join(root, dir, 'example.svelte'),
+      );
+    }
+    for (const [pattern, target, example] of IMPORT_EXACT_ALIASES) {
+      expect(pattern.test(example)).toBe(true);
+      expect(importBase(example, 'src/lib/example.svelte', root)).toBe(join(root, target));
     }
   });
 
