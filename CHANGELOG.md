@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.403.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.402.1...v2.403.0) (2026-11-30)
+
+
+### 🚀 Features
+
+* **settings:** simplify provider profile forms, back up by default ([#5146](https://github.com/intent-hq/cloudlands-fe/issues/5146)) ([45e6d73](https://github.com/intent-hq/cloudlands-fe/commit/45e6d737f2ec5f1f4a71861351ad153f9b95f779))
+
+
+### 🐛 Bug Fixes
+
+* **changes:** restore left padding on file diff headers ([#5174](https://github.com/intent-hq/cloudlands-fe/issues/5174)) ([b6fcd57](https://github.com/intent-hq/cloudlands-fe/commit/b6fcd576a5a55f7bd366ae9874093e20fcbf5cf0))
+
 ## [2.402.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.402.0...v2.402.1) (2026-11-30)
 
 
