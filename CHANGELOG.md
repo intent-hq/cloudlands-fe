@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.403.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.403.0...v2.403.1) (2026-11-30)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.326 ([#5182](https://github.com/intent-hq/cloudlands-fe/issues/5182)) ([d9e3309](https://github.com/intent-hq/cloudlands-fe/commit/d9e330914b66a89fada33a16bddd330eab932162))
+* **hud:** scope attention list to the header grid filter ([#5179](https://github.com/intent-hq/cloudlands-fe/issues/5179)) ([fc63bfb](https://github.com/intent-hq/cloudlands-fe/commit/fc63bfb309bdd1f173de04ac6eeecc2c4e795d4e))
+
 ## [2.403.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.402.1...v2.403.0) (2026-11-30)
 
 
