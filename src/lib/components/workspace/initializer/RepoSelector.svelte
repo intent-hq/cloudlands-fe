@@ -494,8 +494,9 @@
       },
     };
   });
+  // Creation acts with the host owner's forge credential (host Owner only).
   const forgeCreateSource = $derived(
-    !$repoCreateSupported$
+    !$repoCreateSupported$ || !$canAdministerHost$
       ? null
       : addSource === 'github'
         ? githubCreateSource

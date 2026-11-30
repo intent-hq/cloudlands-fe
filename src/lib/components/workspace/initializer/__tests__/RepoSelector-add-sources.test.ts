@@ -194,6 +194,7 @@ import RepoSelector from '../RepoSelector.svelte';
 import { githubRepoCreateClient } from '../github-repo-create.client';
 import {
   withBackendDaemonMode,
+  withHostPrincipal,
   withLegacyPrincipal,
 } from '../../../../../test/fixtures/principal-state';
 import type { StoreState } from '$store/renderer/types';
@@ -308,6 +309,14 @@ describe('RepoSelector add sources', () => {
         githubUrl: 'https://github.com/octo/fresh',
       }),
     );
+  });
+
+  it('offers Clone only to a host member, since creation uses the owner credential', async () => {
+    mocks.appState = withRepoCreate(withHostPrincipal({}, 'member'));
+    mocks.hostMember = true;
+    await openPicker();
+    await fireEvent.click(screen.getByTestId('repo-form-add-github'));
+    expect(tabNames()).toEqual([]);
   });
 
   it('offers no GitLab Create without a create source from the checkout owner', async () => {
