@@ -7,10 +7,12 @@
   import Button from '$lib/components/ui/button/button.svelte';
   import { navigateToFirstWorkspace } from '$lib/utils/workspace-navigation';
   import { m } from '$shared/paraglide/messages.js';
+  import { currentBuildInfo, formatBuildLine } from '$lib/utils/error-report';
 
   let error = $derived(page.error);
   let status = $derived(page.status);
   let showDetails = $state(false);
+  const buildLine = formatBuildLine(currentBuildInfo());
 
   // 404s auto-redirect home instead of stranding the user on an error card;
   // if we're already at '/' render the card to avoid a redirect loop.
@@ -81,9 +83,8 @@
               <div class="relative w-full pt-3" transition:slide={{ axis: 'y', tier: 'moderate' }}>
                 <div class="p-4 border border-border rounded bg-muted/30">
                   <pre
-                    class="text-xs font-mono text-subtle leading-relaxed overflow-x-auto max-h-64 text-left whitespace-pre-wrap break-all">{m.error_page_statusLine_label(
-                      { status },
-                    )}
+                    class="text-xs font-mono text-subtle leading-relaxed overflow-x-auto max-h-64 text-left whitespace-pre-wrap break-all">{buildLine}
+{m.error_page_statusLine_label({ status })}
 {m.error_page_messageLine_label({ message: error?.message ?? '' })}</pre>
                 </div>
               </div>

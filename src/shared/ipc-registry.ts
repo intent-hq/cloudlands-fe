@@ -333,6 +333,8 @@ export const IPC_CHANNELS = {
     SET_LANGUAGE_PREFERENCE: 'app:set-language-preference',
     VERSION: 'app:version',
     GET_VERSION: 'app:get-version',
+    // { version, commit } of this build, for copied error reports.
+    GET_BUILD_INFO: 'app:get-build-info',
     NAME: 'app:name',
     PATH: 'app:path',
     ROOT: 'app:root',

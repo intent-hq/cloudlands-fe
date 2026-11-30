@@ -6,6 +6,8 @@
  */
 
 import type { AppError } from './error-handler.svelte';
+import type { BuildInfo } from './build-info';
+import { formatBuildLine } from './error-report';
 
 interface ErrorReport {
   id: string;
@@ -24,6 +26,7 @@ interface ErrorContext {
   userId?: string;
 
   // Environment
+  build?: BuildInfo;
   browser?: {
     name: string;
     version: string;
@@ -180,6 +183,7 @@ class ErrorReporter {
 
   private generateDetails(error: AppError, context: ErrorContext): string {
     const lines = [
+      ...(context.build ? [formatBuildLine(context.build)] : []),
       `Error ID: ${error.id}`,
       `Type: ${error.type}`,
       `Title: ${error.title}`,
@@ -221,8 +225,13 @@ class ErrorReporter {
       lines.push('');
     }
 
-    if (context.browser) {
+    if (context.build || context.browser) {
       lines.push('## Environment');
+    }
+    if (context.build) {
+      lines.push(`- **App:** ${formatBuildLine(context.build)}`);
+    }
+    if (context.browser) {
       lines.push(`- **Browser:** ${context.browser.name} ${context.browser.version}`);
       lines.push(`- **Platform:** ${context.browser.platform}`);
       lines.push('');
@@ -300,6 +309,7 @@ class ErrorReporter {
       `- This occurred at ${error.timestamp.toISOString()}`,
       `- The error ${error.recoverable ? 'is' : 'is not'} recoverable`,
       `- Current URL: ${context.currentRoute}`,
+      ...(context.build ? [`- App: ${formatBuildLine(context.build)}`] : []),
       '',
     ];
 

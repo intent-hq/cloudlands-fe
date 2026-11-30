@@ -128,6 +128,7 @@ import { CHIEF_WORKSPACE_ID } from '../../../shared/types/branded-ids';
 import { notificationClickTarget } from '../../../shared/notification-click-target';
 import { isDesktopOverlayWindow } from '../../../shared/main/desktop-overlay-window';
 import { openExternal } from '../../../main/open-external';
+import { APP_BUILD_COMMIT } from '../../../main/app-build-commit';
 
 // ESM-compatible __dirname
 const __filename = fileURLToPath(import.meta.url);
@@ -1044,6 +1045,15 @@ export function setupSystemIPC() {
   ipcMain.handle(
     APP_CHANNELS.GET_VERSION,
     createSafeValidatedHandler(EmptySchema, async () => app.getVersion(), APP_CHANNELS.GET_VERSION),
+  );
+
+  ipcMain.handle(
+    APP_CHANNELS.GET_BUILD_INFO,
+    createSafeValidatedHandler(
+      EmptySchema,
+      async () => ({ version: app.getVersion(), commit: APP_BUILD_COMMIT || null }),
+      APP_CHANNELS.GET_BUILD_INFO,
+    ),
   );
 
   ipcMain.handle(
