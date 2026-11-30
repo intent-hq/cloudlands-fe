@@ -84,7 +84,7 @@ function compareMissingLast(a: string | undefined, b: string | undefined): numbe
   return 0;
 }
 
-function getPRStatusPresentation(
+export function getPRStatusPresentation(
   status: PRInfo['status'],
   queued: boolean,
 ): Pick<
