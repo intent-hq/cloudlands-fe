@@ -4906,6 +4906,8 @@
   "scripts_remote_lost_tooltip": "接続切れ: {reason}",
   "scripts_remote_noOutput_label": "まだ出力はありません",
   "scripts_remote_runsOn_label": "{machine} 上",
+  "scripts_tab_backendRun_label": "このバックエンド",
+  "scripts_tab_outputFrom_label": "出力元",
   "sentryAuth_service_connectFailed_error": "Sentry に接続できませんでした",
   "settings_agentBackend_memoryBudget_info": "予算を超えてメモリが不足すると、新しいエージェントはアイドル中のものが終了するまで待ちます。実行中のエージェントは停止しません。0 で上限をオフにします。",
   "settings_agentBackend_acpHeap_info": "長いセッションでメモリ不足になる場合は上げてください。",

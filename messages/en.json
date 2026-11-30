@@ -4906,6 +4906,8 @@
   "scripts_remote_lost_tooltip": "Lost: {reason}",
   "scripts_remote_noOutput_label": "No output yet",
   "scripts_remote_runsOn_label": "On {machine}",
+  "scripts_tab_backendRun_label": "This backend",
+  "scripts_tab_outputFrom_label": "Output from",
   "sentryAuth_service_connectFailed_error": "Failed to connect to Sentry",
   "settings_agentBackend_memoryBudget_info": "When over budget and the machine is low on memory, new agents wait for idle ones to close. Running agents are never stopped. 0 turns the cap off.",
   "settings_agentBackend_acpHeap_info": "Raise it if long sessions run out of memory.",

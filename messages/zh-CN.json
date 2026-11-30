@@ -4906,6 +4906,8 @@
   "scripts_remote_lost_tooltip": "已断开：{reason}",
   "scripts_remote_noOutput_label": "暂无输出",
   "scripts_remote_runsOn_label": "在 {machine} 上",
+  "scripts_tab_backendRun_label": "此后端",
+  "scripts_tab_outputFrom_label": "输出来源",
   "sentryAuth_service_connectFailed_error": "连接 Sentry 失败",
   "settings_agentBackend_memoryBudget_info": "超出预算且内存不足时，新代理会等待空闲代理关闭。正在运行的代理不会被停止。0 表示关闭上限。",
   "settings_agentBackend_acpHeap_info": "长会话内存不足时请调高。",

@@ -6,6 +6,7 @@ import {
   toggleTerminalOverlay,
   selectTerminal,
   selectScript,
+  clearScriptSelection,
   setTerminalPlacement,
   addTerminal,
   removeTerminal,
@@ -225,6 +226,7 @@ describe('terminalsReducer', () => {
             isOpen: true,
             activeTerminalId: null,
             selectedScriptId: null,
+            machineRunSelection: null,
             terminals: col([]),
             terminalsLoaded: false,
             isLoadingTerminals: false,
@@ -1087,6 +1089,21 @@ describe('terminalsReducer', () => {
       state = terminalsReducer(state, selectScript(WS, 'script-1'));
       expect(getWs(state).selectedScriptId).toBe('script-1');
       expect(getWs(state).placements).toEqual({ 'script-1': 'panel' });
+    });
+
+    it('records the remote run picked with a script, and drops it on a plain selection', () => {
+      let state = terminalsReducer(initialState, selectScript(WS, 'script-1', 'agent-remote'));
+      expect(getWs(state).machineRunSelection).toEqual({
+        scriptId: 'script-1',
+        remoteAgentId: 'agent-remote',
+      });
+      state = terminalsReducer(state, selectScript(WS, 'script-1'));
+      expect(getWs(state).selectedScriptId).toBe('script-1');
+      expect(getWs(state).machineRunSelection).toBeNull();
+
+      state = terminalsReducer(state, selectScript(WS, 'script-1', 'agent-remote'));
+      state = terminalsReducer(state, clearScriptSelection(WS));
+      expect(getWs(state).machineRunSelection).toBeNull();
     });
 
     it('keeps placements per workspace and per terminal', () => {

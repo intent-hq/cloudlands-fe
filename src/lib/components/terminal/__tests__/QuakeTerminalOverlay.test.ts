@@ -13,6 +13,8 @@ const {
   workflowOutcomes,
   notify,
   remoteScripts,
+  machineRun,
+  openUserTab,
 } = vi.hoisted(() => ({
   mockDispatch: vi.fn(),
   mockGet: vi.fn(),
@@ -35,6 +37,12 @@ const {
   workflowOutcomes: new Map<string, any>(),
   notify: { error: vi.fn(), info: vi.fn(), success: vi.fn() },
   remoteScripts: { supported: false },
+  machineRun: { selection: null as { scriptId: string; remoteAgentId: string } | null },
+  openUserTab: vi.fn(),
+}));
+
+vi.mock('$features/layout/panel-layout-adapter', () => ({
+  getPanelLayoutManager: () => ({ openUserTab }),
 }));
 
 const homeView = vi.hoisted(() => {
@@ -93,6 +101,11 @@ vi.mock('$store/renderer/store', async () => {
     dispatch: (action: any) => {
       mockDispatch(action);
       scripts = scriptsReducer(scripts, action);
+      if (action.type === 'terminals/selectScript') {
+        const [, scriptId, remoteAgentId] = action.payload;
+        machineRun.selection = remoteAgentId ? { scriptId, remoteAgentId } : null;
+        for (const notifySelector of selectorSubscribers) notifySelector();
+      }
       const finishWorkflow = (
         consumer: any,
         workspaceId: string,
@@ -203,8 +216,16 @@ vi.mock('$store/renderer/slices/terminals/terminals-selectors', () => {
         : scopedReadable(workspaceId, (id) => workspaceState(id).terminals),
     selectWorkspaceTerminalState: Object.assign(
       (workspaceIdStore: any) =>
-        scopedReadable(workspaceIdStore, () => ({ selectedScriptId: selectedScript.id })),
-      { select: () => ({ selectedScriptId: selectedScript.id }) },
+        scopedReadable(workspaceIdStore, () => ({
+          selectedScriptId: selectedScript.id,
+          machineRunSelection: machineRun.selection,
+        })),
+      {
+        select: () => ({
+          selectedScriptId: selectedScript.id,
+          machineRunSelection: machineRun.selection,
+        }),
+      },
     ),
     selectTerminalCreationOutcome: () => readable(() => undefined),
   };
@@ -215,6 +236,7 @@ vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
   closeTerminalOverlay: (...payload: any[]) => ({ type: 'terminals/close', payload }),
   selectTerminal: (...payload: any[]) => ({ type: 'terminals/select', payload }),
   selectScript: (...payload: any[]) => ({ type: 'terminals/selectScript', payload }),
+  setTerminalPlacement: (...payload: any[]) => ({ type: 'terminals/setPlacement', payload }),
   addTerminal: (...payload: any[]) => ({ type: 'terminals/add', payload }),
   createOverlayTerminalRequested: (...payload: any[]) => ({
     type: 'terminals/createOverlayTerminalRequested',
@@ -826,6 +848,7 @@ describe('QuakeTerminalOverlay machine runs', () => {
     terminalState.byWorkspace = {};
     remoteScripts.supported = true;
     selectedScript.id = 'remote-dev';
+    machineRun.selection = null;
   });
 
   afterEach(() => {
@@ -932,6 +955,24 @@ describe('QuakeTerminalOverlay machine runs', () => {
     );
     expect(screen.queryByLabelText('Stop script')).toBeNull();
     expect(screen.getByLabelText('Restart script')).toBeTruthy();
+  });
+
+  it('moves the selected remote run into a script tab', async () => {
+    scriptEntries.value = [script(machineRunning)];
+    const { container } = render(QuakeTerminalOverlay, { props: { workspaceId: 'ws-1' as any } });
+    await fireEvent.click(screen.getByText('Select machine run'));
+    await fireEvent.click(container.querySelector<HTMLElement>('[data-move-to-panel]')!);
+
+    expect(openUserTab).toHaveBeenCalledWith(
+      expect.objectContaining({ scriptId: 'remote-dev', remoteAgentId: 'agent-remote' }),
+    );
+    // A tab already open on the script is focused instead of opened: it shows the run too.
+    expect(mockDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'panelLayout/setScriptTabRun',
+        payload: ['ws-1', 'remote-dev', 'agent-remote'],
+      }),
+    );
   });
 
   it('ignores machine runs on older backends', async () => {

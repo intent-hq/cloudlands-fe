@@ -8,6 +8,17 @@ import type { ScriptRuntimeState, ScriptStatus } from '../types';
 export type ScriptStatusKind =
   'running' | 'restarting' | 'idle' | 'succeeded' | 'failed' | 'stopped' | 'exited';
 
+/** Status label ink per kind, shared by every script run header. */
+export const SCRIPT_STATUS_TEXT_CLASS: Record<ScriptStatusKind, string> = {
+  running: 'text-success',
+  restarting: 'text-warning-ink',
+  idle: 'text-muted-foreground',
+  succeeded: 'text-success',
+  failed: 'text-danger',
+  stopped: 'text-muted-foreground',
+  exited: 'text-muted-foreground',
+};
+
 /**
  * Statuses with no live PTY group daemon-side — the only states where a
  * §5.8 `script.create` scriptId upsert is safe to issue (the upsert tears
