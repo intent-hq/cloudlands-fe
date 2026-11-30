@@ -461,19 +461,32 @@ const IMPORT_ALIASES = Object.freeze({
   '$shared/': 'src/shared/',
   '$store/': 'src/store/',
 });
+// The icon compatibility aliases in playwright-ct.config.ts.
+const IMPORT_EXACT_ALIASES = Object.freeze([
+  [/^svelte-fa$/, 'src/lib/components/shared/icons/fa-proxy.ts'],
+  [
+    /^@fortawesome\/(?:fontawesome-common-types|fontawesome-svg-core|free-brands-svg-icons|free-regular-svg-icons|free-solid-svg-icons)$/,
+    'src/lib/icons/phosphor-icons.ts',
+  ],
+]);
 const IMPORT_SUFFIXES = ['', '.svelte', '.ts', '.tsx', '.js', '.mjs', '/index.ts', '/index.js'];
+
+function importBase(specifier, file, root) {
+  const exact = IMPORT_EXACT_ALIASES.find(([pattern]) => pattern.test(specifier));
+  if (exact) return resolve(root, exact[1]);
+  const alias = Object.entries(IMPORT_ALIASES).find(([prefix]) => specifier.startsWith(prefix));
+  if (alias) return resolve(root, alias[1], specifier.slice(alias[0].length));
+  return specifier.startsWith('.') ? resolve(root, dirname(file), specifier) : null;
+}
 
 // Every repo path a relative or aliased import may resolve to, existing or not:
 // a spec that imported a now-deleted file still matches it.
-function importTargets(source, testPath, root) {
+function importTargets(source, file, root) {
   const targets = new Set();
   const importRe = /(?:from\s*|import\s*(?:\(\s*)?)["']([^"']+)["']/g;
   for (const match of source.matchAll(importRe)) {
-    const alias = Object.entries(IMPORT_ALIASES).find(([prefix]) => match[1].startsWith(prefix));
-    if (!match[1].startsWith('.') && !alias) continue;
-    const base = alias
-      ? resolve(root, alias[1], match[1].slice(alias[0].length))
-      : resolve(root, dirname(testPath), match[1]);
+    const base = importBase(match[1], file, root);
+    if (!base) continue;
     for (const suffix of IMPORT_SUFFIXES) targets.add(slash(relative(root, `${base}${suffix}`)));
     // TypeScript ESM style: `./store.js` names `./store.ts`.
     if (/\.[cm]?js$/.test(base)) targets.add(slash(relative(root, base.replace(/js$/, 'ts'))));
@@ -495,19 +508,18 @@ function isSourceFile(file, root) {
   }
 }
 
-// Maps each module to the files that import it, over every file a spec reaches
-// through static and dynamic imports. The harness every spec imports is not
-// followed: an edit under it would select every spec (see CT_HARNESS_WIDE_FILES).
-function ctImporters(ctTests, root, readText) {
+// Walks static and dynamic imports from `entries`. Returns each reached module
+// mapped to the files that import it. `stopAt` files are reached but not read.
+function importGraph(entries, root, readText, stopAt = new Set()) {
   const importers = new Map();
-  const visited = new Set(ctTests);
-  const queue = [...ctTests];
+  const visited = new Set(entries);
+  const queue = [...entries];
   while (queue.length) {
     const file = queue.pop();
     for (const target of importTargets(readText(file), file, root)) {
       if (!importers.has(target)) importers.set(target, new Set());
       importers.get(target).add(file);
-      if (visited.has(target) || CT_HARNESS_WIDE_FILES.has(target)) continue;
+      if (visited.has(target) || stopAt.has(target)) continue;
       visited.add(target);
       if (isSourceFile(target, root)) queue.push(target);
     }
@@ -515,23 +527,39 @@ function ctImporters(ctTests, root, readText) {
   return importers;
 }
 
-// CT specs a change reaches through the full static import graph: a spec
-// mounts a host, which composes components, which import stores and helpers.
-// One hop through the host missed floating-scroll-to-bottom.ct.spec.ts for a
+const defaultReadText = (root) => (file) => readFileSync(resolve(root, file), 'utf8');
+
+// Changed files the harness every spec imports reaches, such as the src/test
+// helpers ct-test.ts re-exports. Like the harness, they select the full suite:
+// the CT walk does not follow the harness, or every spec would match.
+export function ctHarnessChanges(files, options = {}) {
+  const root = options.root ?? REPO_ROOT;
+  const readText = options.readText ?? defaultReadText(root);
+  if (!files.some((file) => CODE_EXTENSIONS.has(extname(file)))) return [];
+  const harness = [...CT_HARNESS_WIDE_FILES].filter((file) => isSourceFile(file, root));
+  if (!harness.length) return [];
+  const reached = importGraph(harness, root, readText);
+  return files.filter((file) => reached.has(file) && !CT_HARNESS_WIDE_FILES.has(file));
+}
+
+// CT specs a change reaches through the full import graph: a spec mounts a
+// host, which composes components, which import stores and helpers. One hop
+// through the host missed floating-scroll-to-bottom.ct.spec.ts for a
 // ScrollToBottomButton.svelte edit (cloudlands-fe#5160).
 export function findRelatedCtTests(files, options = {}) {
   const root = options.root ?? REPO_ROOT;
-  const ctTests = options.ctTests ?? listCtTests(root);
-  const readText = options.readText ?? ((file) => readFileSync(resolve(root, file), 'utf8'));
-  const specs = new Set(ctTests);
   const selected = new Set(
     files.filter((file) => testRunner(file) === 'ct' && existsSync(resolve(root, file))),
   );
-  const importers = ctImporters(ctTests, root, readText);
-  const seen = new Set();
   const queue = files.filter(
     (file) => CODE_EXTENSIONS.has(extname(file)) && !UNIT_TEST_RE.test(file),
   );
+  if (!queue.length) return [...selected].sort();
+  const ctTests = options.ctTests ?? listCtTests(root);
+  const readText = options.readText ?? defaultReadText(root);
+  const specs = new Set(ctTests);
+  const importers = importGraph(ctTests, root, readText, CT_HARNESS_WIDE_FILES);
+  const seen = new Set();
   while (queue.length) {
     const file = queue.pop();
     if (seen.has(file)) continue;
@@ -1042,8 +1070,13 @@ export function createVerificationPlan(files, options = {}) {
     }
   }
 
+  for (const file of ctHarnessChanges(files, { root, readText: options.readText })) {
+    if (!fullCtReasons.includes(file)) fullCtReasons.push(file);
+  }
   // A skipped full suite still runs the specs that import a changed file, except
   // through the harness every spec imports, which would select them all again.
+  // Past CT_RELATED_CAP the related specs are the full suite in all but name,
+  // so a skipped full suite runs none of them.
   let relatedCt =
     fullCtReasons.length > 0 && !options.skipCtFull
       ? []

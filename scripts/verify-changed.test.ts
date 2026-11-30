@@ -1994,6 +1994,28 @@ describe('verification planning', () => {
       }),
     );
     expect(findRelatedCtTests(['src/test/ct-motion.ts'], options)).toEqual([]);
+    // A helper the harness re-exports could matter to any spec: it is a full-suite input.
+    const helper = createVerificationPlan(['src/test/ct-motion.ts'], options);
+    expect(helper.fullCtReasons).toEqual(['src/test/ct-motion.ts']);
+    expect(helper.checks.map((check) => check.id)).toContain('ct-full');
+  });
+
+  it('follows the icon compatibility aliases of the component test config', () => {
+    const spec = 'src/lib/__tests__/avatar.ct.spec.ts';
+    const root = fixtureRoot({
+      [spec]: "import Avatar from '../Avatar.svelte';",
+      'src/lib/Avatar.svelte':
+        "<script>import Fa from 'svelte-fa';\nimport { faUser } from '@fortawesome/free-solid-svg-icons';</script>",
+      'src/lib/components/shared/icons/fa-proxy.ts': '',
+      'src/lib/icons/phosphor-icons.ts': '',
+    });
+    const options = { root, ctTests: [spec] };
+    for (const file of [
+      'src/lib/components/shared/icons/fa-proxy.ts',
+      'src/lib/icons/phosphor-icons.ts',
+    ]) {
+      expect(findRelatedCtTests([file], options), file).toEqual([spec]);
+    }
   });
 
   it('runs the full component suite, not a subset, when related specs pass the cap', () => {
