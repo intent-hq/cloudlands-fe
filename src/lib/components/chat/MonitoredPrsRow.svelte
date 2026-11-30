@@ -9,6 +9,8 @@
    * shows "<repo> #<number>: <title>", including the owner
    * ("<owner>/<repo> #<number>") when the PR's owner differs from the
    * workspace repository's owner or the workspace repository is unknown.
+   * The leading icon shows the PR status (queued, conflict, CI failed, open)
+   * with the same icons as the Home PR badge (`getPrStatusAppearance`).
    * Expanding the row reveals last-refresh details (readiness,
    * checks/approvals/threads summary, last-change time, pending-emit
    * status). While the daemon reports a forge rate-limit pause
@@ -43,6 +45,11 @@
   import { m } from '$shared/paraglide/messages.js';
   import { formatDateTime, formatInteger, formatRelativeTime, formatTime } from '$lib/i18n/format';
   import { getPrRepoLabel } from '$lib/utils/pr-chip-label';
+  import {
+    getMonitorPrStatusFacts,
+    getPrStatusAppearance,
+    type PrStatusAppearance,
+  } from '$lib/utils/pr-status-appearance';
   import { handleLink, openLinkInApp } from '$features/navigation/link-handler';
   import { readLinkSource } from '$features/navigation/link-source';
   import type { WorkspaceId } from '$shared/types/branded-ids';
@@ -268,6 +275,14 @@
     return deadline.getTime() > now ? deadline : undefined;
   }
 
+  /** Leading-icon status; null keeps the plain icon (MR, paused, unavailable, or no open snapshot). */
+  function monitorStatus(monitor: PrMonitorRow): PrStatusAppearance | null {
+    if (isMergeRequest(monitor) || pauseDeadline(monitor) || monitorAvailabilitySummary(monitor))
+      return null;
+    const facts = getMonitorPrStatusFacts(monitor.lastSnapshot);
+    return facts ? getPrStatusAppearance(facts) : null;
+  }
+
   function pausedSummary(monitor: PrMonitorRow, deadline: Date): string {
     const time = formatTime(deadline);
     return monitor.lastPolledAt
@@ -457,6 +472,8 @@
   >
     {#each activeMonitors as monitor (monitor.monitorId)}
       {@const detailsId = `monitored-pr-details-${monitor.monitorId}`}
+      {@const status = monitorStatus(monitor)}
+      {@const statusId = `monitored-pr-status-${monitor.monitorId}`}
       <div
         class="overflow-hidden {SUBSCRIPTION_INSET_ROW_DIVIDER_CLASS}"
         data-monitor-state={monitor.state}
@@ -482,17 +499,20 @@
             data-subscription-row="pr-monitor"
             aria-expanded={expandedMonitorId === monitor.monitorId}
             aria-controls={detailsId}
+            aria-describedby={status ? statusId : undefined}
             onclick={() => toggleMonitorDetails(monitor.monitorId)}
           >
             <span
               class="{SUBSCRIPTION_LEADING_COLUMN_CLASS} {SUBSCRIPTION_ICON_CLASS}"
               data-testid="monitored-pr-icon"
+              data-pr-status={status?.kind}
+              title={status?.label}
               aria-hidden="true"
             >
               <Fa
-                icon={isMergeRequest(monitor) ? faGitlab : faCodePullRequest}
+                icon={status?.icon ?? (isMergeRequest(monitor) ? faGitlab : faCodePullRequest)}
                 size={16}
-                class={CHAT_OPERATIONAL_ICON_CLASS}
+                class="{CHAT_OPERATIONAL_ICON_CLASS} {status?.foregroundClass ?? ''}"
               />
             </span>
             <span
@@ -500,6 +520,9 @@
               data-testid="monitored-pr-label">{monitorLabel(monitor)}</span
             >
           </Button>
+          {#if status}
+            <span id={statusId} hidden>{status.label}</span>
+          {/if}
           <div
             class={SUBSCRIPTION_TRAILING_CONTROLS_CLASS}
             data-testid="monitored-pr-trailing-controls"
