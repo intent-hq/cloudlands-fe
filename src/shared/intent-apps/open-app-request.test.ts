@@ -13,6 +13,19 @@ describe('Intent apps open entry', () => {
     });
   });
 
+  it('reads the id after switches Chromium inserts into a forwarded command line', () => {
+    expect(
+      findOpenAppRequest([
+        '/tmp/.mount_IntentX/intent',
+        '--open-app',
+        '--allow-file-access-from-files',
+        '--ozone-platform=wayland',
+        '--js-flags=--expose-gc',
+        'pomodoro-timer',
+      ]),
+    ).toEqual({ appId: 'pomodoro-timer', fromLink: false });
+  });
+
   it('reads `intent://app/<id>`', () => {
     expect(findOpenAppRequest(['/opt/Intent', 'intent://app/pomodoro-timer'])).toEqual({
       appId: 'pomodoro-timer',

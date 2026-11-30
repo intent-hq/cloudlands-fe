@@ -42,7 +42,10 @@ export function findOpenAppRequest(argv: readonly string[]): OpenAppRequest | nu
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === OPEN_APP_FLAG) {
-      const next = argv[index + 1];
+      // Chromium inserts the switches it adds (`--js-flags=…`, `--ozone-platform=…`)
+      // before the first positional argument of a forwarded command line, so in
+      // `second-instance` the id can follow them: take the first non-switch.
+      const next = argv.slice(index + 1).find((value) => !value.startsWith('-'));
       return isIntentAppId(next) ? { appId: next, fromLink: false } : null;
     }
     if (arg.startsWith(`${OPEN_APP_FLAG}=`)) {
