@@ -150,10 +150,18 @@ describe('script tab machine runs', () => {
     );
   });
 
-  it('falls back to the backend run when the picked run is gone', async () => {
+  it('falls back to the backend run and forgets the pick when the run is gone', async () => {
     const { container } = await renderTab('agent-removed');
     expect(container.querySelector('[data-testid="mock-terminal"]')).not.toBeNull();
     expect(container.querySelector('[data-machine-run-output]')).toBeNull();
+    // Forgotten, so the agent running the script again later does not take the tab back.
+    expect(dispatch).toHaveBeenCalledWith(setScriptTabRun('layout-1', 'dev', null));
+  });
+
+  it('keeps the pick while remote scripts are not known yet', async () => {
+    mockState.principal.snapshot = null;
+    await renderTab('agent-remote');
+    expect(dispatch).not.toHaveBeenCalledWith(setScriptTabRun('layout-1', 'dev', null));
   });
 
   it('hands the picked run to the bottom bar', async () => {

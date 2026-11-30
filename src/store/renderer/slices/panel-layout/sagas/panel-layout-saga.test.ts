@@ -200,6 +200,7 @@ import {
   updateTabBrowserUrl,
   updateTabFavicon,
   updateTabTitle,
+  setScriptTabRun,
   updateTabViewport,
 } from '../panel-layout-slice';
 import { panelLayoutReducer as rawPanelLayoutReducer } from '../panel-layout-slice';
@@ -544,6 +545,7 @@ const persistActionCreators = [
   setDeferSpecTab,
   reconcileStaleAgentTabs,
   updateTabTitle,
+  setScriptTabRun,
   updateTabBrowserUrl,
   updateTabFavicon,
   updateTabViewport,

@@ -1861,7 +1861,7 @@ export const updateTabTitle = createAction<[wsId: string, tabId: string, newTitl
   'panelLayout/updateTabTitle',
 );
 
-/** Show a remote agent's run (`null`: the backend's own run) in every tab of a script. */
+/** Show a remote agent's run (`null`: the backend's own run) in a script's tabs in this layout. */
 export const setScriptTabRun = createAction<
   [wsId: string, scriptId: string, remoteAgentId: string | null]
 >('panelLayout/setScriptTabRun');

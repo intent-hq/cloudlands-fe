@@ -82,6 +82,13 @@
   );
   const selectedRunStatus = $derived(selectedRun ? machineRunStatus(selectedRun.runtime) : null);
 
+  // Forget a pick whose run is gone, once the script's runs are known, so the
+  // agent running the script again later does not take the tab back.
+  $effect(() => {
+    if (tab.remoteAgentId && $remoteScriptsSupported$ && $script$ && !selectedRun)
+      showRun(BACKEND_RUN);
+  });
+
   function showRun(value: string) {
     if (!scriptId) return;
     appStore.dispatch(
