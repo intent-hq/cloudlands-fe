@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.401.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.400.3...v2.401.0) (2026-11-30)
+
+
+### 🚀 Features
+
+* **providers:** Set API key on DeepSeek Harness's Default configuration ([#5163](https://github.com/intent-hq/cloudlands-fe/issues/5163)) ([16a5e1c](https://github.com/intent-hq/cloudlands-fe/commit/16a5e1cbec2ce1f25141654025f5080b214c3a72))
+* **ui:** add solid and floating Button variants and flag see-through hovers ([#5160](https://github.com/intent-hq/cloudlands-fe/issues/5160)) ([6ce6094](https://github.com/intent-hq/cloudlands-fe/commit/6ce609432f7df50b64c85a6fbd92e64cdbd3a82d))
+
+
+### 🐛 Bug Fixes
+
+* **sandbox:** name the preview error instead of a bare readiness timeout ([#5159](https://github.com/intent-hq/cloudlands-fe/issues/5159)) ([31941bb](https://github.com/intent-hq/cloudlands-fe/commit/31941bba230b824ccd8d299017d465f5b17e931b))
+
 ## [2.400.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.400.2...v2.400.3) (2026-11-30)
 
 
