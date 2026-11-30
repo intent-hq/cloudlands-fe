@@ -5806,6 +5806,8 @@
   "settings_providers_setApiKey_label": "Définir la clé API",
   "settings_providers_setApiKeyTitle_label": "Clé API {provider}",
   "settings_providers_setApiKey_description": "Les agents qui utilisent {provider} sans profil se connectent avec cette clé. Une clé enregistrée avec dsh web est prioritaire.",
+  "settings_providers_setApiKeyGrok_description": "Les agents qui utilisent {provider} sans profil se connectent avec cette clé. Une connexion Grok enregistrée est prioritaire.",
+  "settings_providers_setApiKeyCursor_description": "Les agents qui utilisent {provider} sans profil se connectent avec cette clé. Une connexion Cursor enregistrée est prioritaire.",
   "settings_providers_apiKeySaved_label": "Clé API {provider} enregistrée",
   "settings_providers_actionsFor_ariaLabel": "Actions du fournisseur pour {name}",
   "settings_providers_cannotDisable": "Impossible de désactiver {name}",

@@ -5806,6 +5806,8 @@
   "settings_providers_setApiKey_label": "API キーを設定",
   "settings_providers_setApiKeyTitle_label": "{provider} の API キー",
   "settings_providers_setApiKey_description": "プロファイルなしで {provider} を使うエージェントは、このキーでサインインします。dsh web で保存したキーが優先されます。",
+  "settings_providers_setApiKeyGrok_description": "プロファイルなしで {provider} を使うエージェントは、このキーでサインインします。保存済みの Grok ログインが優先されます。",
+  "settings_providers_setApiKeyCursor_description": "プロファイルなしで {provider} を使うエージェントは、このキーでサインインします。保存済みの Cursor ログインが優先されます。",
   "settings_providers_apiKeySaved_label": "{provider} の API キーを保存しました",
   "settings_providers_actionsFor_ariaLabel": "{name} のプロバイダー操作",
   "settings_providers_cannotDisable": "{name} は無効にできません",

@@ -224,6 +224,8 @@
   // advertises named profiles (§5.54); other providers never show it.
   /** Providers signed in with an API key (Set API key or a key profile) instead of a CLI login. */
   const KEY_SIGN_IN_PROVIDERS = new Set(['dsh']);
+  /** Providers whose Default configuration takes an API key from Set API key. */
+  const DEFAULT_KEY_PROVIDERS = new Set(['dsh', 'grok', 'cursor']);
 
   function supportsProfiles(providerId: string): boolean {
     return $catalogEntries$.find((p) => p.id === providerId)?.supportsProfiles === true;
@@ -593,7 +595,7 @@
                             </Menu.Item>
                           {/if}
 
-                          {#if canAddProfile && signsInWithKey}
+                          {#if canAddProfile && DEFAULT_KEY_PROVIDERS.has(provider.id)}
                             <Menu.Item
                               class="cursor-pointer text-foreground"
                               onSelect={() => openDefaultKey(provider.id, provider.name)}
