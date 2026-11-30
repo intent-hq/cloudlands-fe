@@ -32,6 +32,7 @@ import type { TaskAgentAssociation } from '../task-agent-associations/task-agent
 import type {
   HudAgentStateBucket,
   HudCardStateKey,
+  HudGridFilter,
   WorkspaceTabStatus,
   WorkspaceTabStatusCategory,
 } from './hud-types';
@@ -228,13 +229,48 @@ export const selectHudHiddenSetAsideIds = store.createSelector((state): Readonly
   return Object.keys(records).length === 0 ? NO_HIDDEN_WORKSPACES : new Set(Object.keys(records));
 });
 
-/** HUD workspaces after the set-aside filter: the grid, counters and attention panel. */
+/** HUD workspaces after the set-aside filter: the fleet-wide counters (state bars, agent counts). */
 const selectHudVisibleWorkspaces = store.createSelector((state): Workspace[] => {
   const hidden = selectHudHiddenSetAsideIds.select(state);
   const workspaces = selectHudWorkspaces.select(state);
   return hidden.size === 0
     ? workspaces
     : workspaces.filter((workspace) => !hidden.has(String(workspace.id)));
+});
+
+/** Grid filter predicate (AND; empty selections pass) shared by the grid and attention. */
+export function matchesHudGridFilter(
+  card: { repoRef: string; stateKey: HudCardStateKey },
+  filter: HudGridFilter,
+): boolean {
+  return (
+    (filter.repo === null || card.repoRef === filter.repo) &&
+    (filter.states.length === 0 || filter.states.includes(card.stateKey))
+  );
+}
+
+/** Card `repoRef`: `owner/name`, else the bare name, else the branch. */
+function workspaceRepoRef(workspace: Workspace): string {
+  return workspace.repositoryName
+    ? `${workspace.repositoryOwner ? `${workspace.repositoryOwner}/` : ''}${workspace.repositoryName}`
+    : workspace.branch;
+}
+
+/**
+ * Visible HUD workspaces whose grid card the header repo + status filter
+ * shows: the ATTENTION panel and `selectHudAttnCount`. The footer and left
+ * rail counters stay fleet-wide on purpose.
+ */
+const selectHudFilteredWorkspaces = store.createSelector((state): Workspace[] => {
+  const filter = state.hud.gridFilter;
+  const workspaces = selectHudVisibleWorkspaces.select(state);
+  if (filter.repo === null && filter.states.length === 0) return workspaces;
+  return workspaces.filter((workspace) =>
+    matchesHudGridFilter(
+      { repoRef: workspaceRepoRef(workspace), stateKey: cardStateKey(workspace) },
+      filter,
+    ),
+  );
 });
 
 /** HUD workspaces currently set aside on Home, whether or not the filter shows them. */
@@ -448,13 +484,13 @@ function sinceMs(item: HudAttentionItem): number {
  * covers raises a generic workspace row — the same authoritative-rollup
  * fallback the ATTN counter applies, so a pending question set the FE never
  * captured still gets a panel row. Rows for workspaces no longer in the
- * list are dropped.
+ * list, or hidden by the header grid filter, are dropped.
  */
 export const selectHudAttentionItems = store.createSelector((state): HudAttentionItem[] => {
   const flags = state.hud.attentionByWorkspaceId;
   const questions = state.hud.questionsByAgentId;
   const items: HudAttentionItem[] = [];
-  for (const workspace of selectHudVisibleWorkspaces.select(state)) {
+  for (const workspace of selectHudFilteredWorkspaces.select(state)) {
     const workspaceId = String(workspace.id);
     let covered = false;
     for (const agent of cardAgentsOf(workspace, state)) {
@@ -1193,9 +1229,7 @@ const selectAllHudWorkspaceCards = store.createSelector((state): HudWorkspaceCar
     return {
       workspaceId,
       title: workspace.title,
-      repoRef: workspace.repositoryName
-        ? `${workspace.repositoryOwner ? `${workspace.repositoryOwner}/` : ''}${workspace.repositoryName}`
-        : workspace.branch,
+      repoRef: workspaceRepoRef(workspace),
       stateKey,
       attention,
       isUnread: attention === HUD_UNREAD_ATTENTION_VALUE,
@@ -1337,7 +1371,7 @@ export const selectWorkspaceTabStatuses = store.createSelector(
 export const selectHudAttnCount = store.createSelector((state): number => {
   const flags = state.hud.attentionByWorkspaceId;
   let count = 0;
-  for (const workspace of selectHudVisibleWorkspaces.select(state)) {
+  for (const workspace of selectHudFilteredWorkspaces.select(state)) {
     let agentCounted = false;
     for (const agent of cardAgentsOf(workspace, state)) {
       if (
