@@ -9691,9 +9691,10 @@
   "intentApps_launcher_search_ariaLabel": "搜索应用",
   "intentApps_launcher_search_placeholder": "搜索应用",
   "intentApps_launcher_list_ariaLabel": "应用",
-  "intentApps_launcher_openApp_ariaLabel": "{name}，已打开",
   "intentApps_launcher_empty": "还没有可打开的应用。",
   "intentApps_launcher_noMatch": "没有与搜索匹配的应用。",
   "intentApps_launcher_settings_link": "前往应用设置",
-  "intentApps_launcher_launchingApp_ariaLabel": "{name}，正在打开"
+  "intentApps_launcher_launchingApp_ariaLabel": "{name}，正在打开",
+  "intentApps_launcher_runningApp_ariaLabel": "{name}，正在运行",
+  "intentApps_launcher_stop_ariaLabel": "停止 {name}"
 }

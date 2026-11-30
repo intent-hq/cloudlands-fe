@@ -9691,9 +9691,10 @@
   "intentApps_launcher_search_ariaLabel": "Buscar apps",
   "intentApps_launcher_search_placeholder": "Buscar apps",
   "intentApps_launcher_list_ariaLabel": "Apps",
-  "intentApps_launcher_openApp_ariaLabel": "{name}, abierta",
   "intentApps_launcher_empty": "Aún no hay apps para abrir.",
   "intentApps_launcher_noMatch": "Ninguna app coincide con la búsqueda.",
   "intentApps_launcher_settings_link": "Ir a los ajustes de apps",
-  "intentApps_launcher_launchingApp_ariaLabel": "{name}, abriéndose"
+  "intentApps_launcher_launchingApp_ariaLabel": "{name}, abriéndose",
+  "intentApps_launcher_runningApp_ariaLabel": "{name}, en ejecución",
+  "intentApps_launcher_stop_ariaLabel": "Detener {name}"
 }

@@ -41,6 +41,7 @@ import {
   intentAppRiskPreviewRequested,
   intentAppIconReceived,
   intentAppLauncherRequested,
+  intentAppCloseRequested,
   intentAppOpenRequested,
   intentAppPackageChecked,
   intentAppPackageChosen,
@@ -109,6 +110,8 @@ const intentAppsRequests = {
     (await getApi()?.invoke(INTENT_APPS.UNINSTALL, { appId })) as IntentAppsActionResult<unknown>,
   open: async (appId: string): Promise<IntentAppsActionResult<unknown>> =>
     (await getApi()?.invoke(INTENT_APPS.OPEN, { appId })) as IntentAppsActionResult<unknown>,
+  close: async (appId: string): Promise<IntentAppsActionResult<unknown>> =>
+    (await getApi()?.invoke(INTENT_APPS.CLOSE, { appId })) as IntentAppsActionResult<unknown>,
   icon: async (appId: string): Promise<string | null> =>
     ((await getApi()?.invoke(INTENT_APPS.ICON, { appId })) as string | null | undefined) ?? null,
   pickFolder: async (): Promise<IntentAppsActionResult<{ path: string } | null>> =>
@@ -395,6 +398,10 @@ function* handleOpen({ payload: [appId] }: ReturnType<typeof intentAppOpenReques
   yield* runAction<unknown>('open', appId, () => intentAppsRequests.open(appId));
 }
 
+function* handleClose({ payload: [appId] }: ReturnType<typeof intentAppCloseRequested>) {
+  yield* runAction<unknown>('close', appId, () => intentAppsRequests.close(appId));
+}
+
 /** The native folder picker of the install review (a `$USER_PICK` entry). */
 function* handleFolderPick({
   payload: [requestId, access],
@@ -476,6 +483,7 @@ export function* intentAppsSaga(): SagaGenerator<void> {
     takeEvery(intentAppRevokeRequested, handleRevoke),
     takeEvery(intentAppUninstallRequested, handleUninstall),
     takeEvery(intentAppOpenRequested, handleOpen),
+    takeEvery(intentAppCloseRequested, handleClose),
     takeLeading(intentAppFolderPickRequested, handleFolderPick),
     takeLatest(intentAppAuditRequested, handleAudit),
     takeLatest(intentAppRiskPreviewRequested, handleRiskPreview),

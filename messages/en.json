@@ -9691,9 +9691,10 @@
   "intentApps_launcher_search_ariaLabel": "Search apps",
   "intentApps_launcher_search_placeholder": "Search apps",
   "intentApps_launcher_list_ariaLabel": "Apps",
-  "intentApps_launcher_openApp_ariaLabel": "{name}, open",
   "intentApps_launcher_empty": "No apps to open yet.",
   "intentApps_launcher_noMatch": "No apps match your search.",
   "intentApps_launcher_settings_link": "Go to app settings",
-  "intentApps_launcher_launchingApp_ariaLabel": "{name}, opening"
+  "intentApps_launcher_launchingApp_ariaLabel": "{name}, opening",
+  "intentApps_launcher_runningApp_ariaLabel": "{name}, running",
+  "intentApps_launcher_stop_ariaLabel": "Stop {name}"
 }

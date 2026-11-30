@@ -22,7 +22,7 @@ import {
 } from '$shared/intent-apps/intent-apps-types';
 
 export type IntentAppsActionKind =
-  'install' | 'approve' | 'revoke' | 'uninstall' | 'open' | 'lab' | 'pick-folder';
+  'install' | 'approve' | 'revoke' | 'uninstall' | 'open' | 'close' | 'lab' | 'pick-folder';
 
 /**
  * A package the user picked or dropped, uploaded to the window's machine and
@@ -142,6 +142,8 @@ export const intentAppUninstallRequested = createAction<[appId: string]>(
   'intentApps/uninstallRequested',
 );
 export const intentAppOpenRequested = createAction<[appId: string]>('intentApps/openRequested');
+/** The Apps launcher's Stop: close the app's window. */
+export const intentAppCloseRequested = createAction<[appId: string]>('intentApps/closeRequested');
 /** The native folder picker for a `$USER_PICK` entry of the install review. */
 export const intentAppFolderPickRequested = createAction<
   [requestId: number, access: 'read' | 'write']

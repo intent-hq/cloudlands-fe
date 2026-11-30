@@ -9691,9 +9691,10 @@
   "intentApps_launcher_search_ariaLabel": "앱 검색",
   "intentApps_launcher_search_placeholder": "앱 검색",
   "intentApps_launcher_list_ariaLabel": "앱",
-  "intentApps_launcher_openApp_ariaLabel": "{name}, 열림",
   "intentApps_launcher_empty": "아직 열 수 있는 앱이 없습니다.",
   "intentApps_launcher_noMatch": "검색과 일치하는 앱이 없습니다.",
   "intentApps_launcher_settings_link": "앱 설정으로 이동",
-  "intentApps_launcher_launchingApp_ariaLabel": "{name}, 여는 중"
+  "intentApps_launcher_launchingApp_ariaLabel": "{name}, 여는 중",
+  "intentApps_launcher_runningApp_ariaLabel": "{name}, 실행 중",
+  "intentApps_launcher_stop_ariaLabel": "{name} 중지"
 }

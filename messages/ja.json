@@ -9691,9 +9691,10 @@
   "intentApps_launcher_search_ariaLabel": "アプリを検索",
   "intentApps_launcher_search_placeholder": "アプリを検索",
   "intentApps_launcher_list_ariaLabel": "アプリ",
-  "intentApps_launcher_openApp_ariaLabel": "{name}（開いています）",
   "intentApps_launcher_empty": "開けるアプリはまだありません。",
   "intentApps_launcher_noMatch": "検索に一致するアプリはありません。",
   "intentApps_launcher_settings_link": "アプリの設定を開く",
-  "intentApps_launcher_launchingApp_ariaLabel": "{name}（起動中）"
+  "intentApps_launcher_launchingApp_ariaLabel": "{name}（起動中）",
+  "intentApps_launcher_runningApp_ariaLabel": "{name}（実行中）",
+  "intentApps_launcher_stop_ariaLabel": "{name} を停止"
 }

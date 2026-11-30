@@ -7,12 +7,16 @@
    * An app that is not open yet shows a launching state on its tile, and the
    * launcher stays open (and usable) until the library reports the app's window
    * open, then closes. The state clears when the open request fails or after
-   * LAUNCH_TIMEOUT_MS. An open app only takes focus, so the launcher closes at once.
+   * LAUNCH_TIMEOUT_MS. An open app only takes focus, so the launcher closes at once;
+   * the next time it opens, the app's tile shows it running, with Stop.
    */
   import { navigateToSettings } from '$lib/utils/workspace-navigation';
   import { store as appStore } from '$store/renderer/store';
   import { selectIntentApps } from '$store/renderer/slices/intent-apps/intent-apps-selectors';
-  import { intentAppOpenRequested } from '$store/renderer/slices/intent-apps/intent-apps-slice';
+  import {
+    intentAppCloseRequested,
+    intentAppOpenRequested,
+  } from '$store/renderer/slices/intent-apps/intent-apps-slice';
   import IntentAppLauncherPanel from './IntentAppLauncherPanel.svelte';
 
   let { onDone }: { onDone: () => void } = $props();
@@ -60,6 +64,7 @@
   openAppIds={$intentApps$.library.openAppIds}
   launchingAppId={launching}
   onOpen={open}
+  onStop={(appId) => appStore.dispatch(intentAppCloseRequested(appId))}
   onOpenSettings={() => {
     onDone();
     void navigateToSettings({ tab: 'advanced', hash: 'intent-apps' });

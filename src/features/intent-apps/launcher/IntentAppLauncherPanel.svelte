@@ -5,9 +5,12 @@
    * filters, the arrow keys move the selection, Enter opens the selected
    * (first) match. Focus stays in the search field; the grid follows it with
    * `aria-activedescendant`. Without apps it shows one line and a link to the
-   * Apps settings. The app being launched shows a loader over its icon.
+   * Apps settings. The app being launched shows a loader over its icon; a
+   * running app has a running mark and a Stop button (shown on hover, on the
+   * selected tile and on keyboard focus). Clicking a running app focuses it.
    * Presentational: the caller opens apps and settings.
    */
+  import StopIcon from 'phosphor-svelte/lib/StopIcon';
   import { onMount, tick } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
@@ -30,6 +33,7 @@
     initialQuery = '',
     autofocus = true,
     onOpen,
+    onStop,
     onOpenSettings,
   }: {
     apps: readonly IntentApp[];
@@ -41,6 +45,8 @@
     initialQuery?: string;
     autofocus?: boolean;
     onOpen: (appId: string) => void;
+    /** Close a running app's window. */
+    onStop: (appId: string) => void;
     onOpenSettings: () => void;
   } = $props();
 
@@ -119,64 +125,85 @@
         {@const isOpen = openAppIds.includes(app.id)}
         {@const isActive = active?.id === app.id}
         {@const isLaunching = launchingAppId === app.id}
-        <!-- Options take the pointer; the keyboard stays in the search field (combobox). -->
-        <Button
-          id={tileId(app)}
-          variant="plain"
-          size="sm"
-          wrapContent={false}
-          role="option"
-          tabindex={-1}
-          aria-selected={isActive}
-          aria-label={isLaunching
-            ? m.intentApps_launcher_launchingApp_ariaLabel({ name: app.name })
-            : isOpen
-              ? m.intentApps_launcher_openApp_ariaLabel({ name: app.name })
-              : app.name}
-          aria-busy={isLaunching || undefined}
-          title={app.name}
-          data-menu-item
-          data-highlighted={isActive ? '' : undefined}
-          class={menuItem({
-            class:
-              'h-auto flex-col items-center gap-1 px-1 pt-2 pb-1.5 text-center data-[highlighted]:bg-hover',
-          })}
-          onpointermove={() => (selected = shown.indexOf(app))}
-          onmousedown={(event: MouseEvent) => event.preventDefault()}
-          onclick={() => onOpen(app.id)}
-          data-intent-app-launcher-app={app.id}
-          data-open={isOpen || undefined}
-          data-launching={isLaunching || undefined}
+        <div
+          class="group/tile relative min-w-0"
+          role="presentation"
+          data-active={isActive || undefined}
         >
-          <span class="relative">
-            <span
-              class="flex size-9 items-center justify-center overflow-hidden rounded-(--radius-small) bg-muted/50 text-muted-foreground"
-              aria-hidden="true"
-            >
-              {#if iconUrl(app)}
-                <img src={iconUrl(app)} alt="" class="size-9 object-cover" />
-              {:else}
-                <span class="type-body font-medium">{app.name.slice(0, 1).toUpperCase()}</span>
+          <!-- Options take the pointer; the keyboard stays in the search field (combobox). -->
+          <Button
+            id={tileId(app)}
+            variant="plain"
+            size="sm"
+            wrapContent={false}
+            role="option"
+            tabindex={-1}
+            aria-selected={isActive}
+            aria-label={isLaunching
+              ? m.intentApps_launcher_launchingApp_ariaLabel({ name: app.name })
+              : isOpen
+                ? m.intentApps_launcher_runningApp_ariaLabel({ name: app.name })
+                : app.name}
+            aria-busy={isLaunching || undefined}
+            title={app.name}
+            data-menu-item
+            data-highlighted={isActive ? '' : undefined}
+            class={menuItem({
+              class:
+                'h-auto flex-col items-center gap-1 px-1 pt-2 pb-1.5 text-center data-[highlighted]:bg-hover',
+            })}
+            onpointermove={() => (selected = shown.indexOf(app))}
+            onmousedown={(event: MouseEvent) => event.preventDefault()}
+            onclick={() => onOpen(app.id)}
+            data-intent-app-launcher-app={app.id}
+            data-open={isOpen || undefined}
+            data-launching={isLaunching || undefined}
+          >
+            <span class="relative">
+              <span
+                class="flex size-9 items-center justify-center overflow-hidden rounded-(--radius-small) bg-muted/50 text-muted-foreground"
+                aria-hidden="true"
+              >
+                {#if iconUrl(app)}
+                  <img src={iconUrl(app)} alt="" class="size-9 object-cover" />
+                {:else}
+                  <span class="type-body font-medium">{app.name.slice(0, 1).toUpperCase()}</span>
+                {/if}
+              </span>
+              {#if isLaunching}
+                <span
+                  class="absolute inset-0 flex items-center justify-center rounded-(--radius-small) bg-popover/70"
+                  aria-hidden="true"
+                  data-intent-app-launcher-launching
+                >
+                  <IntentMarkLoader size={16} />
+                </span>
+              {:else if isOpen}
+                <span
+                  class="absolute -right-1 -bottom-1 size-2.5 rounded-full bg-success ring-2 ring-popover"
+                  aria-hidden="true"
+                  data-intent-app-launcher-running
+                ></span>
               {/if}
             </span>
-            {#if isLaunching}
-              <span
-                class="absolute inset-0 flex items-center justify-center rounded-(--radius-small) bg-popover/70"
-                aria-hidden="true"
-                data-intent-app-launcher-launching
-              >
-                <IntentMarkLoader size={16} />
-              </span>
-            {:else if isOpen}
-              <span
-                class="absolute -bottom-1 left-1/2 size-1 -translate-x-1/2 rounded-full bg-foreground/70"
-                aria-hidden="true"
-                data-intent-app-launcher-open-dot
-              ></span>
-            {/if}
-          </span>
-          <span class="type-caption line-clamp-2 w-full text-center break-words">{app.name}</span>
-        </Button>
+            <span class="type-caption line-clamp-2 w-full text-center break-words">{app.name}</span>
+          </Button>
+          {#if isOpen && !isLaunching}
+            <Button
+              variant="solid"
+              size="icon-compact"
+              iconOnly
+              aria-label={m.intentApps_launcher_stop_ariaLabel({ name: app.name })}
+              tooltip={m.intentApps_launcher_stop_ariaLabel({ name: app.name })}
+              class="absolute top-0.5 right-0.5 opacity-0 transition-opacity duration-spring-fast ease-spring-fast group-hover/tile:opacity-100 group-data-[active]/tile:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none"
+              onmousedown={(event: MouseEvent) => event.preventDefault()}
+              onclick={() => onStop(app.id)}
+              data-intent-app-launcher-stop={app.id}
+            >
+              <StopIcon size={12} weight="fill" aria-hidden="true" />
+            </Button>
+          {/if}
+        </div>
       {/each}
     </div>
   {:else}

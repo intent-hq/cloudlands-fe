@@ -105,6 +105,7 @@
           launchingAppId={scene === 'launching' ? 'reading-list' : null}
           {initialQuery}
           onOpen={() => {}}
+          onStop={() => {}}
           onOpenSettings={() => {}}
         />
       </Popover.Content>

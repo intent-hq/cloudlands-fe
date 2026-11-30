@@ -9691,9 +9691,10 @@
   "intentApps_launcher_search_ariaLabel": "搜尋應用程式",
   "intentApps_launcher_search_placeholder": "搜尋應用程式",
   "intentApps_launcher_list_ariaLabel": "應用程式",
-  "intentApps_launcher_openApp_ariaLabel": "{name}，已開啟",
   "intentApps_launcher_empty": "尚無可開啟的應用程式。",
   "intentApps_launcher_noMatch": "沒有符合搜尋的應用程式。",
   "intentApps_launcher_settings_link": "前往應用程式設定",
-  "intentApps_launcher_launchingApp_ariaLabel": "{name}，正在開啟"
+  "intentApps_launcher_launchingApp_ariaLabel": "{name}，正在開啟",
+  "intentApps_launcher_runningApp_ariaLabel": "{name}，執行中",
+  "intentApps_launcher_stop_ariaLabel": "停止 {name}"
 }

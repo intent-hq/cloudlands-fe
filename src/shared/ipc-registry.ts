@@ -1354,6 +1354,8 @@ export const IPC_CHANNELS = {
     REVOKE: forwarded('intent-apps:revoke', intentAppsUnavailable),
     UNINSTALL: forwarded('intent-apps:uninstall', intentAppsUnavailable),
     OPEN: forwarded('intent-apps:open', intentAppsUnavailable),
+    // The Apps launcher's Stop: close the app's window on the sender's machine.
+    CLOSE: forwarded('intent-apps:close', intentAppsUnavailable),
     ICON: forwarded('intent-apps:icon', () => null),
     // M3: the native folder picker for a `$USER_PICK` entry of the install review.
     PICK_FOLDER: forwarded('intent-apps:pick-folder', intentAppsUnavailable),
