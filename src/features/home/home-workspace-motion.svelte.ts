@@ -1,7 +1,7 @@
 import { onDestroy, onMount, tick, untrack } from 'svelte';
 import { spring } from '$lib/motion';
 import { onReducedMotionChange, prefersReducedMotion } from '$lib/utils/reduced-motion';
-import { clipBoxOf, clipInset, type ClipBox } from './home-motion-clip';
+import { clipBoxOf, clipInset, createClipCache } from './home-motion-clip';
 
 /** Capture before keyed lists update so identity survives moves between separate groups. */
 export function homeWorkspaceMotion(
@@ -40,7 +40,7 @@ export function homeWorkspaceMotion(
       const nodes = () => Array.from(host.querySelectorAll<HTMLElement>('[data-home-workspace]'));
       // Read all painted positions before cancelling interrupted motion. Rows scrolled out
       // of their list are recorded without a clone: they must never paint outside it.
-      const beforeClips = new Map<Element, ClipBox>();
+      const beforeClips = createClipCache();
       const before = new Map(
         nodes().map((node) => {
           const rect = node.getBoundingClientRect();
@@ -61,7 +61,7 @@ export function homeWorkspaceMotion(
       void tick().then(() => {
         if (run !== generation || !host.isConnected || prefersReducedMotion(host.ownerDocument))
           return;
-        const afterClips = new Map<Element, ClipBox>();
+        const afterClips = createClipCache();
         const changes = nodes().map((node) => {
           const to = node.getBoundingClientRect();
           return {
