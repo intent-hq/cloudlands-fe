@@ -2316,7 +2316,11 @@ if (!gotTheLock) {
     }
     if (commandLine.some(isOpenAppLink)) return;
     // The Intent OS top bar's Apps button: the launcher in the most recent window.
+    // With no workspace window left (only app windows), restore or create one
+    // first (`true`: an explicit request, never ignored); its renderer takes the
+    // waiting request when it mounts.
     if (hasOpenAppLauncherRequest(commandLine)) {
+      await activateIntent(true);
       requestOpenAppLauncher();
       return;
     }
