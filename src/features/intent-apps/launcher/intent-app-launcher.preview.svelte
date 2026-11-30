@@ -82,7 +82,7 @@
   const initialQuery = untrack(() => (scene === 'no-match' ? 'spreadsheet' : ''));
 </script>
 
-<div class="flex h-[30rem] bg-background p-4" data-intent-app-launcher-preview>
+<div class="flex h-120 bg-background p-4" data-intent-app-launcher-preview>
   <div class="flex w-12 flex-col items-center justify-end rounded-l-xl bg-sidebar pb-3">
     <Button
       variant="ghost"

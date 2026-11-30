@@ -17,7 +17,7 @@ export function registerLauncherAnchor(anchor: LauncherAnchor): () => void {
 }
 
 /** Shown on screen: laid out, visible and not in an inert subtree. */
-export function isShownAnchorElement(element: HTMLElement | null): boolean {
+function isShownAnchorElement(element: HTMLElement | null): boolean {
   if (!element || !element.isConnected) return false;
   if (element.closest('[inert]')) return false;
   if (typeof element.checkVisibility === 'function') {

@@ -8,8 +8,9 @@
    * Apps settings. Presentational: the caller opens apps and settings.
    */
   import { onMount, tick } from 'svelte';
+  import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
-  import { cn } from '$lib/utils';
+  import { menuItem } from '$lib/components/ui/menu';
   import { m } from '$shared/paraglide/messages.js';
   import type { IntentApp } from '$shared/intent-apps/intent-apps-types';
   import {
@@ -78,7 +79,7 @@
     event.preventDefault();
     selected = moveLauncherSelection(selected, shown.length, event.key);
     await tick();
-    grid?.querySelector('[data-selected]')?.scrollIntoView({ block: 'nearest' });
+    grid?.querySelector('[data-highlighted]')?.scrollIntoView({ block: 'nearest' });
   }
 </script>
 
@@ -113,25 +114,28 @@
         {@const isOpen = openAppIds.includes(app.id)}
         {@const isActive = active?.id === app.id}
         <!-- Options take the pointer; the keyboard stays in the search field (combobox). -->
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <div
+        <Button
           id={tileId(app)}
+          variant="plain"
+          size="sm"
+          wrapContent={false}
           role="option"
-          tabindex="-1"
+          tabindex={-1}
           aria-selected={isActive}
           aria-label={isOpen
             ? m.intentApps_launcher_openApp_ariaLabel({ name: app.name })
             : app.name}
           title={app.name}
-          class={cn(
-            'flex min-w-0 cursor-default flex-col items-center gap-1 rounded-(--radius-small) px-1 pt-2 pb-1.5 text-foreground transition-colors duration-spring-fast ease-spring-fast hover:bg-hover motion-reduce:transition-none',
-            isActive && 'bg-selected hover:bg-selected',
-          )}
+          data-menu-item
+          data-highlighted={isActive ? '' : undefined}
+          class={menuItem({
+            class:
+              'h-auto flex-col items-center gap-1 px-1 pt-2 pb-1.5 text-center data-[highlighted]:bg-hover',
+          })}
           onpointermove={() => (selected = shown.indexOf(app))}
-          onmousedown={(event) => event.preventDefault()}
+          onmousedown={(event: MouseEvent) => event.preventDefault()}
           onclick={() => onOpen(app.id)}
           data-intent-app-launcher-app={app.id}
-          data-selected={isActive || undefined}
           data-open={isOpen || undefined}
         >
           <span class="relative">
@@ -154,21 +158,16 @@
             {/if}
           </span>
           <span class="type-caption line-clamp-2 w-full text-center break-words">{app.name}</span>
-        </div>
+        </Button>
       {/each}
     </div>
   {:else}
     <div class="type-caption flex flex-col items-start gap-1 px-2 py-2 text-muted-foreground">
       {#if openable.length === 0}
         <p data-intent-app-launcher-empty>{m.intentApps_launcher_empty()}</p>
-        <button
-          type="button"
-          class="text-foreground underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none"
-          onclick={onOpenSettings}
-          data-intent-app-launcher-settings
-        >
+        <Button variant="link" size="sm" onclick={onOpenSettings} data-intent-app-launcher-settings>
           {m.intentApps_launcher_settings_link()}
-        </button>
+        </Button>
       {:else}
         <p data-intent-app-launcher-no-match>{m.intentApps_launcher_noMatch()}</p>
       {/if}

@@ -70,7 +70,7 @@
       side={popoverSide}
       align={placement === 'footer' ? 'start' : 'end'}
       sideOffset={placement === 'footer' ? 4 : 8}
-      class="w-80 max-w-[calc(100vw-1rem)] p-0"
+      class="w-80 max-w-(--bits-floating-available-width) p-0"
     >
       <IntentAppLauncherContent onDone={() => (open = false)} />
     </Popover.Content>

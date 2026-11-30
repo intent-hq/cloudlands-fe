@@ -22,3 +22,8 @@ export const selectIntentAppIcons = store.createSelector((state) => state.intent
 export const selectIntentAppPackageInstall = store.createSelector(
   (state) => state.intentApps.packageInstall,
 );
+
+/** Apps launcher requests this renderer took; the launcher host opens on each change. */
+export const selectIntentAppLauncherRequests = store.createSelector(
+  (state) => state.intentApps.launcherRequests,
+);

@@ -1,61 +1,44 @@
 <script lang="ts">
   /**
    * Opens the Apps launcher when it is asked for from outside the window
-   * (`intent --open-app-launcher`, the Intent OS top bar's Apps button). Main
-   * keeps the request until the shown renderer of the target window takes it:
-   * on main's `intent-apps:open-launcher` hint, and once on mount so a request
-   * made while this window was starting is not lost. It opens on a shown Apps
-   * button in the sidebar, else at the top of the window.
+   * (`intent --open-app-launcher`, the Intent OS top bar's Apps button). The
+   * intent-apps saga takes the request from main and counts it in the slice;
+   * each new request opens the launcher on a shown Apps button in the sidebar,
+   * else at the top of the window. At startup the library may not be read yet,
+   * so a request waits for it; one still waiting after that (the lab is off, or
+   * the machine has no apps) only brought the window forward.
    */
-  import { onMount } from 'svelte';
   import * as Popover from '$lib/components/ui/popover';
-  import { IPC_CHANNELS } from '$shared/ipc-registry';
-  import { selectIntentAppsLibraryShown } from '$store/renderer/slices/intent-apps/intent-apps-selectors';
+  import {
+    selectIntentAppLauncherRequests,
+    selectIntentAppsLibraryShown,
+  } from '$store/renderer/slices/intent-apps/intent-apps-selectors';
   import { openOnShownAnchor } from './intent-app-launcher-anchors';
   import IntentAppLauncherContent from './IntentAppLauncherContent.svelte';
 
-  const INTENT_APPS = IPC_CHANNELS.INTENT_APPS;
+  const PENDING_MS = 15_000;
 
   const libraryShown$ = selectIntentAppsLibraryShown();
-  const PENDING_MS = 15_000;
+  const launcherRequests$ = selectIntentAppLauncherRequests();
   let open = $state(false);
-  let pending = $state(false);
-  let pendingTimer: ReturnType<typeof setTimeout> | undefined;
   let anchor: HTMLElement | null = $state(null);
+  let pending = $state(false);
+  // From 0: the saga can take a request (a launch during startup) before this mounts.
+  let handled = 0;
 
-  async function takeRequest() {
-    const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
-    if (!api) return;
-    let taken = false;
-    try {
-      taken = (await api.invoke(INTENT_APPS.TAKE_LAUNCHER_REQUEST, {})) === true;
-    } catch {
-      return;
-    }
-    if (!taken) return;
-    // At startup the library may not be read yet; a request still waiting after
-    // that (the lab is off, or the machine has no apps) only brought the window forward.
-    clearTimeout(pendingTimer);
+  $effect(() => {
+    const requests = $launcherRequests$;
+    if (requests === handled) return;
+    handled = requests;
     pending = true;
-    pendingTimer = setTimeout(() => (pending = false), PENDING_MS);
-  }
+    const timer = setTimeout(() => (pending = false), PENDING_MS);
+    return () => clearTimeout(timer);
+  });
 
   $effect(() => {
     if (!pending || !$libraryShown$) return;
     pending = false;
-    clearTimeout(pendingTimer);
     if (!openOnShownAnchor()) open = true;
-  });
-
-  onMount(() => {
-    const api = window.electronAPI;
-    if (!api) return;
-    const listenerId = api.on(INTENT_APPS.OPEN_LAUNCHER, () => void takeRequest());
-    void takeRequest();
-    return () => {
-      api.offById(INTENT_APPS.OPEN_LAUNCHER, listenerId);
-      clearTimeout(pendingTimer);
-    };
   });
 </script>
 
@@ -70,7 +53,7 @@
     customAnchor={anchor}
     side="bottom"
     align="center"
-    class="w-80 max-w-[calc(100vw-1rem)] p-0"
+    class="w-80 max-w-(--bits-floating-available-width) p-0"
   >
     <IntentAppLauncherContent onDone={() => (open = false)} />
   </Popover.Content>
