@@ -394,6 +394,11 @@ import {
   isOpenAppLink,
   parseOpenAppLink,
 } from '../shared/intent-apps/open-app-request';
+import {
+  secondInstanceArgv,
+  secondInstanceData,
+  stopHelperProcessesBeforeExit,
+} from './second-instance';
 import { isInstallingUpdate } from '../features/auto-update/main/auto-update.service';
 import {
   registerBackendHandlers,
@@ -2269,7 +2274,9 @@ app.on('open-url', async (event: Electron.Event, url: string) => {
 // This is called when the user tries to open the app again with an intent:// URL
 let isSecondInstance = false;
 
-const gotTheLock = app.requestSingleInstanceLock();
+// Send this launch's own argv: the forwarded `commandLine` has Chromium's
+// switches inserted before the first positional argument (see ./second-instance.ts).
+const gotTheLock = app.requestSingleInstanceLock(secondInstanceData(process.argv));
 if (!gotTheLock) {
   // Another instance already holds the SingletonLock in this userData directory.
   // Log which path is contended before quitting so this isn't a silent no-op — a
@@ -2284,9 +2291,13 @@ if (!gotTheLock) {
     // logger may not have a transport wired up this early on some platforms
   }
   isSecondInstance = true;
-  app.quit();
+  // An AppImage unmounts when this process exits: stop the helpers first so none
+  // faults on the vanished image, then exit without running the quit flow.
+  if (process.platform === 'linux' && process.env.APPIMAGE) stopHelperProcessesBeforeExit();
+  app.exit(0);
 } else {
-  app.on('second-instance', async (_event: Electron.Event, commandLine: string[]) => {
+  app.on('second-instance', async (_e: unknown, argv: string[], _cwd: string, data: unknown) => {
+    const commandLine = secondInstanceArgv(argv, data);
     logger.info('Received second-instance event:', { commandLine: commandLine.map(scrubToken) });
 
     // Intent apps: `intent --open-app <id>` or `intent://app/<id>` (the Intent OS
