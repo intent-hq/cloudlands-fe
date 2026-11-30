@@ -12,7 +12,9 @@ import Button from './button.svelte';
 import ButtonHarness from './ButtonHarness.svelte';
 import { buttonFixtures } from './button.fixtures';
 import { buttonMetadata } from './button.meta';
+import { cn } from '$lib/utils.js';
 import {
+  activeButtonRootVariants,
   buttonCompatibilityAliases,
   buttonEmphasisLadder,
   buttonSizeLadder,
@@ -78,6 +80,19 @@ describe('Button', () => {
     const outline = buttonVariants({ variant: 'outline' }).split(/\s+/);
     expect(outline).toEqual(expect.arrayContaining(['border', 'border-border']));
     expect(buttonSurfaceVariants.outline).toContain('shadow-none');
+  });
+
+  it('keeps the selected tint while a selected bordered Button is hovered', () => {
+    for (const [variant, activeClasses] of Object.entries(activeButtonRootVariants)) {
+      const merged = cn(
+        buttonVariants({ variant: variant as keyof typeof activeButtonRootVariants }),
+        activeClasses,
+      ).split(/\s+/);
+      expect(
+        merged.filter((token) => /^hover:\S*-hover$/.test(token)),
+        variant,
+      ).toEqual([]);
+    }
   });
 
   it('renders press-collapse, forced-active, icon, loading, and contextual-size states', () => {
@@ -288,6 +303,8 @@ describe('Button', () => {
         'secondary',
         'ghost',
         'outline',
+        'solid',
+        'floating',
         'destructive',
         'active',
         'keyboard-focus',

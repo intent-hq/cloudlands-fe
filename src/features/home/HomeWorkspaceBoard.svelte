@@ -198,11 +198,11 @@
   <div class="home-board-item" class:home-board-card-dragging={drag?.workspaceId === workspace.id}>
     <Button
       data-home-workspace={workspace.id}
-      variant="outline"
+      variant="solid"
       active={selectedIds.includes(workspace.id)}
       aria-pressed={selectedIds.includes(workspace.id)}
       wrapContent={false}
-      class="h-auto min-w-0 w-full shrink-0 flex-col items-stretch whitespace-normal rounded-xl border-border bg-background gap-0 p-3 text-left shadow-xs"
+      class="h-auto min-w-0 w-full shrink-0 flex-col items-stretch whitespace-normal rounded-xl gap-0 p-3 text-left shadow-xs"
       draggable={canDrag(workspace)}
       ondragstart={(event) => startDrag(event, workspace)}
       ondragend={finishDrag}

@@ -154,6 +154,7 @@ ${buttonAliases}
 
 - **Geometry escape hatch:** use \`wrapContent={false}\` only for full-card interactive containers whose flex or grid layout requires slotted regions to remain direct button children.
 - **Bordered surfaces:** paint hover and selected backgrounds on the Button root, not its inset \`button-surface\`. Native background clipping keeps custom radii and joined borders aligned. Review \`/sandbox/button?state=surface-geometry\` in both themes.
+- **Solid surfaces:** use \`variant="solid"\` for a bordered Button that needs an opaque fill, and \`variant="floating"\` (solid plus raised elevation) for one over scrolling content. Both keep \`bg-background\` (or a caller \`bg-*\`) and layer the hover and press tint on top. Do not add \`bg-*\` to \`outline\`: its translucent hover fill replaces the solid colour, and \`pnpm lint:ui-components\` rejects it.
 
 ### Primitive-internal button decisions
 

@@ -8,6 +8,7 @@ import type {
   UiComponentMetadata,
 } from '../src/lib/components/ui/component-metadata';
 import { canonicalComponentManifest } from '../src/lib/components/ui/manifest';
+import { buttonVariants } from '../src/lib/components/ui/button/button.variants';
 import {
   buildUiInternalImportLedger,
   buildUiMigrationLedger,
@@ -193,6 +194,9 @@ interface ButtonBackgroundFinding {
   file: string;
   line: number;
   classes: string[];
+  /** Set when the Button has a variant whose root state fills replace `classes`. */
+  variant?: string;
+  translucentStates?: string[];
 }
 
 export interface ButtonBackgroundAudit {
@@ -212,17 +216,44 @@ const NON_COLOUR_ARBITRARY_BACKGROUND =
 // `bg-x/50`, `bg-[#000]/[0.4]`: translucent tints, not an opaque surface.
 const TRANSLUCENT_BACKGROUND = /\/(?:\d+|\[[^\]]*\])$/;
 
+function isColourBackground(token: string): boolean {
+  return (
+    /^bg-./.test(token) &&
+    !NON_COLOUR_BACKGROUND_UTILITIES.test(token) &&
+    !NON_COLOUR_ARBITRARY_BACKGROUND.test(token)
+  );
+}
+
+function classTokens(classValue: string): string[] {
+  return classValue.split(/\s+/).map((token) => token.replace(/^!/, ''));
+}
+
 function opaqueBackgroundClasses(classValue: string): string[] {
-  return classValue
-    .split(/\s+/)
-    .map((token) => token.replace(/^!/, ''))
-    .filter(
-      (token) =>
-        /^bg-./.test(token) &&
-        !TRANSLUCENT_BACKGROUND.test(token) &&
-        !NON_COLOUR_BACKGROUND_UTILITIES.test(token) &&
-        !NON_COLOUR_ARBITRARY_BACKGROUND.test(token),
-    );
+  return classTokens(classValue).filter(
+    (token) => isColourBackground(token) && !TRANSLUCENT_BACKGROUND.test(token),
+  );
+}
+
+const STATE_BACKGROUND = /^(hover|active):(bg-.+)$/;
+
+// `hover:`/`active:` colour fills each Button variant puts on its root. tailwind-merge lets these
+// replace a caller's base `bg-*` while hovered or pressed; tints painted on the inner surface or as
+// a gradient layer do not.
+const variantStateBackgrounds = new Map(
+  Object.keys(buttonVariants.variants.variant).map((variant) => [
+    variant,
+    classTokens(buttonVariants({ variant: variant as never })).filter((token) => {
+      const match = STATE_BACKGROUND.exec(token);
+      return match !== null && isColourBackground(match[2]);
+    }),
+  ]),
+);
+
+function stateOverridden(state: string, callerTokens: string[]): boolean {
+  const prefix = `${state.split(':')[0]}:`;
+  return callerTokens.some(
+    (token) => token.startsWith(prefix) && isColourBackground(token.slice(prefix.length)),
+  );
 }
 
 interface EstreeNode {
@@ -287,30 +318,34 @@ function literalSpreadProperties(expression: unknown): Array<[string, unknown]> 
   return entries;
 }
 
-// Opaque background classes a `<Button>` receives without also selecting a `variant`. Attributes
-// are read in source order so a later `class` overrides an earlier spread's `class`; a runtime
-// spread may supply `variant`, so such a Button is treated as unknown rather than flagged.
-function buttonOpaqueBackgrounds(component: AST.Component): string[] {
-  let hasVariant = false;
+// Opaque background classes a `<Button>` receives, plus the root state fills that hide them. A
+// Button without `variant` is flagged for any opaque class; with a statically known `variant`
+// (every literal branch of its expression) only when a `hover:`/`active:` fill the caller does not
+// override would replace that class. Attributes are read in source order so a later `class`
+// overrides an earlier spread's `class`; a runtime spread or variant is treated as unknown.
+function buttonBackgroundFinding(
+  component: AST.Component,
+): Omit<ButtonBackgroundFinding, 'file' | 'line'> | null {
+  let variants: string[] | null = null;
   let classStrings: string[] = [];
   const directives: string[] = [];
   for (const attribute of component.attributes) {
     switch (attribute.type) {
       case 'Attribute':
-        if (attribute.name === 'variant') hasVariant = true;
+        if (attribute.name === 'variant') variants = attributeStrings(attribute.value);
         else if (attribute.name === 'class') classStrings = attributeStrings(attribute.value);
         break;
       case 'BindDirective':
-        if (attribute.name === 'variant') hasVariant = true;
+        if (attribute.name === 'variant') variants = [];
         break;
       case 'ClassDirective':
         directives.push(attribute.name);
         break;
       case 'SpreadAttribute': {
         const properties = literalSpreadProperties(attribute.expression);
-        if (!properties) return [];
+        if (!properties) return null;
         for (const [name, value] of properties) {
-          if (name === 'variant') hasVariant = true;
+          if (name === 'variant') variants = stringLiterals(value);
           else if (name === 'class') classStrings = stringLiterals(value);
         }
         break;
@@ -319,9 +354,18 @@ function buttonOpaqueBackgrounds(component: AST.Component): string[] {
         break;
     }
   }
-  if (hasVariant) return [];
-  const classes = new Set([...classStrings, ...directives].flatMap(opaqueBackgroundClasses));
-  return [...classes].sort(sortText);
+  const callerClasses = [...classStrings, ...directives];
+  const classes = [...new Set(callerClasses.flatMap(opaqueBackgroundClasses))].sort(sortText);
+  if (!classes.length) return null;
+  if (variants === null) return { classes };
+  const callerTokens = callerClasses.flatMap(classTokens);
+  for (const variant of variants) {
+    const translucentStates = (variantStateBackgrounds.get(variant) ?? [])
+      .filter((state) => !stateOverridden(state, callerTokens))
+      .sort(sortText);
+    if (translucentStates.length) return { classes, variant, translucentStates };
+  }
+  return null;
 }
 
 // `file:line:column: svelte parse error (code): diagnostic` for a `svelte/compiler` parse failure,
@@ -392,19 +436,20 @@ export function buildButtonBackgroundAudit(root = projectRoot): ButtonBackground
       continue;
     }
     for (const component of components) {
-      const classes = buttonOpaqueBackgrounds(component);
-      if (!classes.length) continue;
+      const finding = buttonBackgroundFinding(component);
+      if (!finding) continue;
       const line = source.slice(0, component.start).split('\n').length;
-      findings.push({ file, line, classes });
+      findings.push({ file, line, ...finding });
     }
   }
   const ceiling = uiComponentGuardrails.buttonBackgroundOverrides;
   const failures = [
     ...parseFailures,
     ...(findings.length > ceiling
-      ? findings.map(
-          (finding) =>
-            `${finding.file}:${finding.line}: <Button> without variant sets ${finding.classes.join(' ')}; Button paints its surface on an inner span that covers class-level backgrounds, so use variant="primary" (or another buttonVariants entry) instead of bg-* on Button`,
+      ? findings.map((finding) =>
+          finding.variant
+            ? `${finding.file}:${finding.line}: <Button variant="${finding.variant}"> sets ${finding.classes.join(' ')}, but the variant's ${finding.translucentStates?.join(' ')} replace it with a translucent fill; use variant="solid" (or "floating" over scrolling content) to layer the hover tint on a solid fill`
+            : `${finding.file}:${finding.line}: <Button> without variant sets ${finding.classes.join(' ')}; Button paints its surface on an inner span that covers class-level backgrounds, so use variant="primary" (or another buttonVariants entry) instead of bg-* on Button`,
         )
       : []),
   ];
