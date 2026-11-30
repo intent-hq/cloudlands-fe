@@ -141,9 +141,9 @@ describe('Home workspace PR status', () => {
         workspace: workspace({ pullRequests: [pull(overrides)] }),
       });
       expect(
-        view.container.querySelector('[data-home-workspace-pr-badge]')?.getAttribute(
-          'data-pr-status',
-        ),
+        view.container
+          .querySelector('[data-home-workspace-pr-badge]')
+          ?.getAttribute('data-pr-status'),
       ).toBe(kind);
       view.unmount();
     }

@@ -58,9 +58,7 @@ describe('getPrStatusKind', () => {
     );
     const noFailures = { ...all, isInMergeQueue: false, hasConflicts: false, failedChecks: 0 };
     expect(getPrStatusKind(noFailures)).toBe('changesRequested');
-    expect(getPrStatusKind({ ...noFailures, reviewDecision: 'REVIEW_REQUIRED' })).toBe(
-      'ciRunning',
-    );
+    expect(getPrStatusKind({ ...noFailures, reviewDecision: 'REVIEW_REQUIRED' })).toBe('ciRunning');
     expect(
       getPrStatusKind({ ...noFailures, pendingChecks: 0, reviewDecision: 'REVIEW_REQUIRED' }),
     ).toBe('reviewRequired');
