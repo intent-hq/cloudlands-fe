@@ -36,6 +36,31 @@ test('keeps workspace PRs available in stacked panes and when browsing a submodu
   });
 });
 
+test('edge controls do not add a horizontal scrollbar to the Changes panel', async ({
+  mount,
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await mount(Preview);
+  await expect(page.getByTestId('auto-commit-toggle').getByRole('switch')).toBeVisible();
+  const container = page.locator('.sidebar-changes-container');
+  await container.hover();
+  const settled = container.evaluate(
+    (el) =>
+      new Promise<number>((resolve) => {
+        const done = () => resolve(el.scrollLeft);
+        el.addEventListener('scrollend', done, { once: true });
+        setTimeout(done, 1000);
+      }),
+  );
+  await page.mouse.wheel(40, 0);
+  expect(await settled).toBe(0);
+  await testInfo.attach('changes-panel', {
+    body: await page.getByRole('tabpanel', { name: 'Changes', exact: true }).screenshot(),
+    contentType: 'image/png',
+  });
+});
+
 test('owner metadata cannot enable branch editing before connection admission', async ({
   mount,
   page,

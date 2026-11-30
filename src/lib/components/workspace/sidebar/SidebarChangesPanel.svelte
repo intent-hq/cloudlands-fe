@@ -912,7 +912,7 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div
         bind:this={changesPanelContainer}
-        class="sidebar-changes-container min-h-full flex flex-col flex-1 overflow-y-auto outline-none"
+        class="sidebar-changes-container min-h-full flex flex-col flex-1 overflow-x-hidden overflow-y-auto outline-none"
         tabindex="0"
         role="listbox"
         aria-label={m.workspace_sidebarChanges_fileChanges_ariaLabel()}
