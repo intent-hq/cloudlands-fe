@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.402.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.402.0...v2.402.1) (2026-11-30)
+
+
+### 🐛 Bug Fixes
+
+* **verify-changed:** select CT specs through the full import graph ([#5173](https://github.com/intent-hq/cloudlands-fe/issues/5173)) ([cc60c99](https://github.com/intent-hq/cloudlands-fe/commit/cc60c99356c500dc00fdc27aaccd848442a74db4))
+
 ## [2.402.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.401.0...v2.402.0) (2026-11-30)
 
 
