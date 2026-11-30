@@ -229,7 +229,7 @@ export const selectHudHiddenSetAsideIds = store.createSelector((state): Readonly
   return Object.keys(records).length === 0 ? NO_HIDDEN_WORKSPACES : new Set(Object.keys(records));
 });
 
-/** HUD workspaces after the set-aside filter: the grid, counters and attention panel. */
+/** HUD workspaces after the set-aside filter: the fleet-wide counters (state bars, agent counts). */
 const selectHudVisibleWorkspaces = store.createSelector((state): Workspace[] => {
   const hidden = selectHudHiddenSetAsideIds.select(state);
   const workspaces = selectHudWorkspaces.select(state);
@@ -256,7 +256,11 @@ function workspaceRepoRef(workspace: Workspace): string {
     : workspace.branch;
 }
 
-/** Visible HUD workspaces whose grid card the header repo + status filter shows. */
+/**
+ * Visible HUD workspaces whose grid card the header repo + status filter
+ * shows: the ATTENTION panel and `selectHudAttnCount`. The footer and left
+ * rail counters stay fleet-wide on purpose.
+ */
 const selectHudFilteredWorkspaces = store.createSelector((state): Workspace[] => {
   const filter = state.hud.gridFilter;
   const workspaces = selectHudVisibleWorkspaces.select(state);

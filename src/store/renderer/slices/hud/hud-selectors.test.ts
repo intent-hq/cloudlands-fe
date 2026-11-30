@@ -976,7 +976,8 @@ describe('selectHudAttnCount', () => {
 
 describe('selectHudAttentionItems', () => {
   describe('header grid filter', () => {
-    function filteredState(...actions: Parameters<typeof hudReducer>[1][]): StoreState {
+    type HudAction = Parameters<typeof hudReducer>[1];
+    function filteredState(...actions: HudAction[]): StoreState {
       const base = mockState(
         [
           makeWorkspace('ws-alpha', {
@@ -989,21 +990,35 @@ describe('selectHudAttentionItems', () => {
             repositoryName: 'beta',
             displayStatus: 'failed',
           }),
+          makeWorkspace('ws-gamma', {
+            repositoryOwner: 'acme',
+            repositoryName: 'beta',
+            displayStatus: 'needs_attention',
+          }),
+          makeWorkspace('ws-branch', { branch: 'feature-x', displayStatus: 'failed' }),
         ],
-        [
-          ['ws-alpha', 'review_required'],
-          ['ws-beta', 'review_required'],
-        ],
+        ['ws-alpha', 'ws-beta', 'ws-gamma', 'ws-branch'].map((id) => [id, 'review_required']),
       );
-      return { ...base, hud: actions.reduce(hudReducer, base.hud) };
+      return withHud(base, ...actions);
     }
+    const withHud = (state: StoreState, ...actions: HudAction[]): StoreState => ({
+      ...state,
+      hud: actions.reduce(hudReducer, state.hud),
+    });
     const rowWorkspaces = (state: StoreState) =>
-      selectHudAttentionItems.select(state).map((item) => item.workspaceId);
+      selectHudAttentionItems
+        .select(state)
+        .map((item) => item.workspaceId)
+        .sort();
+    const gridWorkspaces = (state: StoreState) =>
+      applyHudGridFilter(selectHudWorkspaceCards.select(state), state.hud.gridFilter)
+        .map((card) => card.workspaceId)
+        .sort();
 
     it('lists every workspace while no filter is set', () => {
       const state = filteredState();
-      expect(rowWorkspaces(state).sort()).toEqual(['ws-alpha', 'ws-beta']);
-      expect(selectHudAttnCount.select(state)).toBe(2);
+      expect(rowWorkspaces(state)).toEqual(['ws-alpha', 'ws-beta', 'ws-branch', 'ws-gamma']);
+      expect(selectHudAttnCount.select(state)).toBe(4);
     });
 
     it('drops rows of workspaces outside the picked repo (regression)', () => {
@@ -1014,20 +1029,40 @@ describe('selectHudAttentionItems', () => {
 
     it('drops rows of workspaces outside the picked statuses (regression)', () => {
       const state = filteredState(hudGridFilterStateToggled('failed'));
-      expect(rowWorkspaces(state)).toEqual(['ws-beta']);
-      expect(selectHudAttnCount.select(state)).toBe(1);
+      expect(rowWorkspaces(state)).toEqual(['ws-beta', 'ws-branch']);
+      expect(selectHudAttnCount.select(state)).toBe(2);
     });
 
-    it('agrees with the grid cards the same filter shows', () => {
-      const state = filteredState(
-        hudGridFilterRepoPicked('acme/beta'),
-        hudGridFilterStateToggled('wait'),
-      );
-      expect(
-        applyHudGridFilter(selectHudWorkspaceCards.select(state), state.hud.gridFilter),
-      ).toEqual([]);
-      expect(rowWorkspaces(state)).toEqual([]);
-      expect(selectHudAttnCount.select(state)).toBe(0);
+    it('matches a repo-less workspace by its branch, as its card does', () => {
+      const state = filteredState(hudGridFilterRepoPicked('feature-x'));
+      expect(rowWorkspaces(state)).toEqual(['ws-branch']);
+    });
+
+    it.each<[string, HudAction[]]>([
+      ['repo', [hudGridFilterRepoPicked('acme/beta')]],
+      ['status', [hudGridFilterStateToggled('wait')]],
+      [
+        'repo + status',
+        [hudGridFilterRepoPicked('acme/beta'), hudGridFilterStateToggled('failed')],
+      ],
+      [
+        'repo + status, no match',
+        [hudGridFilterRepoPicked('acme/alpha'), hudGridFilterStateToggled('failed')],
+      ],
+    ])('shows the same workspaces as the grid (%s)', (_label, actions) => {
+      const state = filteredState(...actions);
+      expect(rowWorkspaces(state)).toEqual(gridWorkspaces(state));
+    });
+
+    it('applies the set-aside filter together with the repo filter', () => {
+      const hidden = withSetAside(filteredState(hudGridFilterRepoPicked('acme/beta')), [
+        'ws-gamma',
+      ]);
+      expect(rowWorkspaces(hidden)).toEqual(['ws-beta']);
+      expect(gridWorkspaces(hidden)).toEqual(['ws-beta']);
+      const shown = withHud(hidden, hudGridFilterSetAsideToggled());
+      expect(rowWorkspaces(shown)).toEqual(['ws-beta', 'ws-gamma']);
+      expect(gridWorkspaces(shown)).toEqual(['ws-beta', 'ws-gamma']);
     });
   });
 
