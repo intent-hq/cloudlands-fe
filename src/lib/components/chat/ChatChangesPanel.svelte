@@ -1744,7 +1744,7 @@
                 <!-- Commit group with sticky collapsible header -->
                 <div class="mb-2">
                   <div class="sticky top-[31.5px] z-[11] bg-background rounded-md">
-                    <div class="flex items-center gap-2 w-full px-3 py-2 rounded-md bg-muted/30">
+                    <div class="flex items-center gap-2 w-full px-4 py-2 rounded-md bg-muted/30">
                       <Button
                         type="button"
                         variant="plain"
