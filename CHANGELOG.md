@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.402.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.401.0...v2.402.0) (2026-11-30)
+
+
+### 🚀 Features
+
+* **providers:** Set API key on Grok's and Cursor's Default configuration ([#5171](https://github.com/intent-hq/cloudlands-fe/issues/5171)) ([48f9fd7](https://github.com/intent-hq/cloudlands-fe/commit/48f9fd75cc1720643b6ab9075c449a1e2623f7a2))
+
 ## [2.401.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.400.3...v2.401.0) (2026-11-30)
 
 
