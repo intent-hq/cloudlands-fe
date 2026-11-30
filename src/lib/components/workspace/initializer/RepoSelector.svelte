@@ -482,10 +482,13 @@
       handleConfirmGitHubPick();
     },
   };
+  // Keep one wrapper per owner-supplied source: a new object would reload the owner list.
+  let wrappedGitlabCreate: { create: RepoCreateSource; wrapped: RepoCreateSource } | null = null;
   const gitlabCreateSource = $derived.by<RepoCreateSource | null>(() => {
     const create = gitlab?.create;
     if (!create) return null;
-    return {
+    if (wrappedGitlabCreate?.create === create) return wrappedGitlabCreate.wrapped;
+    const wrapped: RepoCreateSource = {
       ...create,
       create: async (request) => {
         recentProbeToken++;
@@ -493,13 +496,17 @@
         isOpen = false;
       },
     };
+    wrappedGitlabCreate = { create, wrapped };
+    return wrapped;
   });
   // Creation acts with the host owner's forge credential (host Owner only).
   const forgeCreateSource = $derived(
     !$repoCreateSupported$ || !$canAdministerHost$
       ? null
       : addSource === 'github'
-        ? githubCreateSource
+        ? $isGithubAuthenticated$
+          ? githubCreateSource
+          : null
         : addSource === 'gitlab'
           ? gitlabCreateSource
           : null,

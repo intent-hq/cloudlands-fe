@@ -11,11 +11,21 @@ export type RepoNameIssue = 'empty' | 'invalid' | 'too-long';
 const SLUG = /^[A-Za-z0-9._-]+$/;
 const MAX_LENGTH: Record<RepoCreateForge, number> = { github: 100, gitlab: 255 };
 
-export function repoNameIssue(forge: RepoCreateForge, name: string): RepoNameIssue | null {
+/** GitLab's full `namespace/name` path limit (PROTOCOL repository-checkout.md). */
+const GITLAB_PROJECT_PATH_MAX = 1024;
+
+/** Mirrors `CheckoutCreateProjectQuerySchema`, so a rejected name never reaches the capture. */
+export function repoNameIssue(
+  forge: RepoCreateForge,
+  name: string,
+  owner = '',
+): RepoNameIssue | null {
   if (name.length === 0) return 'empty';
   if (!SLUG.test(name) || name === '.' || name === '..') return 'invalid';
-  if (forge === 'gitlab' && (name.startsWith('-') || /\.(git|atom)$/.test(name))) return 'invalid';
-  if (new TextEncoder().encode(name).length > MAX_LENGTH[forge]) return 'too-long';
+  if (forge === 'gitlab' && (name.startsWith('-') || /\.(git|atom)$/i.test(name))) return 'invalid';
+  if (name.length > MAX_LENGTH[forge]) return 'too-long';
+  if (forge === 'gitlab' && owner && owner.length + 1 + name.length > GITLAB_PROJECT_PATH_MAX)
+    return 'too-long';
   return null;
 }
 

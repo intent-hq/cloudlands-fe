@@ -95,7 +95,13 @@ export const recoveryRequested = createAction<[formId: string, scopeKey: string]
 );
 
 export const checkoutBound = createAction<
-  [formId: string, scopeKey: string, admission: string, capture: CheckoutCapture]
+  [
+    formId: string,
+    scopeKey: string,
+    admission: string,
+    capture: CheckoutCapture,
+    repoCreateSupported?: boolean,
+  ]
 >('repositoryCheckout/bound');
 export const checkoutUnavailable = createAction<
   [formId: string, scopeKey: string | null, failure: CheckoutUnavailable]
@@ -144,6 +150,7 @@ function emptyForm(formId: string, draft?: RepositoryCheckoutDraft): RepositoryC
     admission: null,
     status: 'capturing',
     capture: null,
+    repoCreateSupported: false,
     unavailable: null,
     draft: draft ?? null,
     mode: draft?.mode ?? 'cached',
@@ -211,12 +218,13 @@ repositoryCheckoutReducer.with(invalidDraftOpened, (state, { payload: [id] }) =>
 }));
 repositoryCheckoutReducer.with(
   checkoutBound,
-  (state, { payload: [id, scope, admission, capture] }) =>
+  (state, { payload: [id, scope, admission, capture, repoCreateSupported] }) =>
     change(state, id, null, (form) => ({
       ...form,
       scopeKey: scope,
       admission,
       capture,
+      repoCreateSupported: repoCreateSupported === true,
       status: 'ready',
     })),
 );

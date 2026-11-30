@@ -13,6 +13,7 @@ import { takeLatestFromSelector, type SelectorChannelPayload } from '@themislib/
 import { getItem } from '@themislib/themis/utils/collections/collection-utils';
 import { appClient } from '$lib/client';
 import type {
+  CheckoutNamespaces,
   CheckoutResult,
   CheckoutUnavailable,
   RepositoryCheckoutSession,
@@ -59,6 +60,8 @@ type Runtime = {
   session?: RepositoryCheckoutSession;
 };
 const retired: CheckoutUnavailable = { status: 'unavailable', reason: 'retired' };
+/** Owner menu bound: 10 pages of 100 namespaces. */
+const NAMESPACE_PAGE_LIMIT = 10;
 const unreachable: CheckoutUnavailable = { status: 'unavailable', reason: 'unreachable' };
 
 /** Root-owned workers never rebind an in-flight call to a newer session. */
@@ -386,7 +389,15 @@ export function* repositoryCheckoutSaga(): SagaGenerator<void> {
         dispose(runtime);
         return;
       }
-      yield* put(checkoutBound(formId, runtime.scopeKey, admission, response.value.capture));
+      yield* put(
+        checkoutBound(
+          formId,
+          runtime.scopeKey,
+          admission,
+          response.value.capture,
+          !!response.value.createProject,
+        ),
+      );
       yield* fork(observeRetirement, runtime);
       yield* put(projectQueryChanged(formId, runtime.scopeKey, ''));
       if (draft?.contextUrl) yield* put(urlSubmitted(formId, runtime.scopeKey, draft.contextUrl));
@@ -457,9 +468,26 @@ export function* repositoryCheckoutSaga(): SagaGenerator<void> {
           yield* put(action.success({ status: 'unsupported' }));
           return;
         }
-        const value = yield* call([runtime.session, runtime.session.namespaces], { limit: 100 });
-        yield* authorityFailure(runtime, value);
-        yield* put(action.success(value));
+        // The owner menu has no search, so read every page (bounded) on this capture.
+        const items: CheckoutNamespaces['items'] = [];
+        const seen = new Set<string>();
+        let cursor: string | undefined;
+        for (let page = 0; page < NAMESPACE_PAGE_LIMIT; page++) {
+          const value = yield* call([runtime.session, runtime.session.namespaces], {
+            limit: 100,
+            ...(cursor ? { cursor } : {}),
+          });
+          if (value.status !== 'ready') {
+            yield* authorityFailure(runtime, value);
+            yield* put(action.success(value));
+            return;
+          }
+          items.push(...value.value.items);
+          cursor = value.value.nextCursor;
+          if (!cursor || seen.has(cursor)) break;
+          seen.add(cursor);
+        }
+        yield* put(action.success({ status: 'ready', value: { items } }));
       } catch {
         yield* put(action.success(unreachable));
       } finally {

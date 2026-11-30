@@ -37,6 +37,8 @@ describe('repoNameIssue', () => {
     expect(repoNameIssue('gitlab', '-app')).toBe('invalid');
     expect(repoNameIssue('gitlab', 'app.git')).toBe('invalid');
     expect(repoNameIssue('gitlab', 'app.atom')).toBe('invalid');
+    expect(repoNameIssue('gitlab', 'app.GIT')).toBe('invalid');
+    expect(repoNameIssue('gitlab', 'app.Atom')).toBe('invalid');
     expect(repoNameIssue('github', 'app.atom')).toBeNull();
   });
 
@@ -45,6 +47,8 @@ describe('repoNameIssue', () => {
     expect(repoNameIssue('github', 'a'.repeat(101))).toBe('too-long');
     expect(repoNameIssue('gitlab', 'a'.repeat(255))).toBeNull();
     expect(repoNameIssue('gitlab', 'a'.repeat(256))).toBe('too-long');
+    expect(repoNameIssue('gitlab', 'app', 'g'.repeat(1020))).toBeNull();
+    expect(repoNameIssue('gitlab', 'apps', 'g'.repeat(1020))).toBe('too-long');
   });
 });
 

@@ -667,7 +667,13 @@
         }));
       },
       async checkName(owner, name) {
-        const action = checkoutProjectNameChecked(checkoutFormId, scopeKey(), `${owner}/${name}`);
+        const form = selectCheckoutForm.select(appStore.state, checkoutFormId);
+        if (form?.status !== 'ready' || !form.scopeKey) return 'unknown';
+        const action = checkoutProjectNameChecked(
+          checkoutFormId,
+          form.scopeKey,
+          `${owner}/${name}`,
+        );
         appStore.dispatch(action);
         return action.promise;
       },
@@ -793,7 +799,10 @@
     onSelect: pickCheckoutProject,
     onSelectRecent: pickRecentCheckoutProject,
     onRecover: recoverCheckout,
-    ...($repoCreateSupported$ ? { create: gitlabCreate } : {}),
+    // The capture's own daemon must create; the hello alone could name another socket.
+    ...($repoCreateSupported$ && $checkoutForm$?.repoCreateSupported
+      ? { create: gitlabCreate }
+      : {}),
   });
   const gitlabBranchPicker = $derived<GitLabBranchPickerProps>({
     isLoading: $checkoutForm$?.resolvingBranch,

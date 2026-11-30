@@ -47,23 +47,26 @@
   let checkToken = 0;
 
   const owner = $derived(owners.find((candidate) => candidate.id === ownerId));
-  const nameIssue = $derived(repoNameIssue(source.forge, name));
+  const nameIssue = $derived(repoNameIssue(source.forge, name, ownerId));
   const taken = $derived(availability === 'taken' || failure?.kind === 'name-taken');
   const canCreate = $derived(
     !!owner && nameIssue === null && !taken && availability !== 'checking' && !creating,
   );
 
+  let ownersToken = 0;
   async function loadOwners() {
+    const token = ++ownersToken;
     ownersStatus = 'loading';
     try {
       const loaded = await source.loadOwners();
+      if (token !== ownersToken) return;
       owners = loaded;
       ownerId = loaded.some((candidate) => candidate.id === ownerId)
         ? ownerId
         : (loaded[0]?.id ?? '');
       ownersStatus = loaded.length > 0 ? 'ready' : 'failed';
     } catch {
-      ownersStatus = 'failed';
+      if (token === ownersToken) ownersStatus = 'failed';
     }
   }
 
@@ -87,7 +90,12 @@
       }
       availability = 'checking';
       checkTimer = setTimeout(async () => {
-        const result = await source.checkName(currentOwner, currentName);
+        let result: RepoNameAvailability;
+        try {
+          result = await source.checkName(currentOwner, currentName);
+        } catch {
+          result = 'unknown';
+        }
         if (token === checkToken) availability = result;
       }, 300);
     });

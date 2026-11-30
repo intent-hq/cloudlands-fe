@@ -169,10 +169,17 @@ export const CheckoutCreateProjectQuerySchema = z
       .min(1)
       .max(255)
       .regex(/^[A-Za-z0-9_.-]+$/)
-      .refine((value) => value !== '.' && value !== '..'),
+      .refine(
+        (value) =>
+          value !== '.' &&
+          value !== '..' &&
+          !value.startsWith('-') &&
+          !/\.(git|atom)$/i.test(value),
+      ),
     visibility: z.enum(['private', 'public']).optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => value.namespacePath.length + 1 + value.name.length <= 1024);
 
 export const CheckoutCreatedProjectSchema = z.object({ project: CheckoutProjectSchema }).strict();
 
