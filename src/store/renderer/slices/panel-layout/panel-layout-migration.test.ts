@@ -453,11 +453,11 @@ describe('migratePanelLayoutForWorkspace', () => {
     expect(order(result)).toEqual(['left']);
   });
 
-  it('drops foreign tabs without changing non-coordinator lifecycle metadata', () => {
+  it('drops foreign tabs without changing lifecycle metadata', () => {
     const stored: WorkspacePanelLayout = {
       ...layout(horizontal(['p1']), { p1: panel('p1', ['local', 'foreign']) }),
       newWorkspaceLifecycle: {
-        coordinator: false,
+        revealSpecOnFirstWrite: false,
         initialAgentId: 'agent-1',
         initialAgentPending: false,
         spec: { noteId: 'spec', generation: null, state: 'deferred' },
@@ -468,6 +468,6 @@ describe('migratePanelLayoutForWorkspace', () => {
     const result = migratePanelLayoutForWorkspace(WS, stored);
 
     expect(result.panels.p1.tabs.map((tab) => tab.id)).toEqual(['local']);
-    expect(result.newWorkspaceLifecycle?.coordinator).toBe(false);
+    expect(result.newWorkspaceLifecycle?.revealSpecOnFirstWrite).toBe(false);
   });
 });

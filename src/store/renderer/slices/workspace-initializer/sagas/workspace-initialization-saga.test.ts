@@ -111,7 +111,6 @@ function request(overrides: Partial<WorkspaceInitializationRequest> = {}) {
     admission: selectPrincipalActionContext.select(appStore.state) as string,
     createRequest: { title: 'Work', repositoryPath: '/repo', branch: 'main' },
     agentTitle: 'Agent',
-    coordinator: false,
     stagedItems: staged,
     heldMessage: { content: 'hello', imageBlocks: [], contextReferences: [] },
     lastSubmittedAgent: agentSettings,
@@ -1022,7 +1021,6 @@ describe('workspaceInitializerSaga (registered production owner, reducer-backed 
         wsId: 'ws-1',
         initialAgentId: 'agent-1',
         initialAgentTitle: 'Agent',
-        coordinator: false,
       },
     });
     expect(recorded.find((a) => a.type === hydrateWorkspaceNavigation.type)).toMatchObject({

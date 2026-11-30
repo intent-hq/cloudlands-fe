@@ -272,7 +272,7 @@ describe('browserTabRegistrySaga', () => {
         const h = start({ workspaceIds: [WS] });
         await flush();
         expect(mocks.syncTabs).toHaveBeenCalledTimes(1);
-        h.dispatch(bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator', true));
+        h.dispatch(bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator'));
         const tab = browserTab({ browserUrl: 'http://a.test/', ownerAgentId: 'agent-1' });
         h.dispatch(
           hidden

@@ -448,7 +448,8 @@ export function isStoredLayoutValid(value: unknown): value is WorkspacePanelLayo
     if (layout.newWorkspaceLifecycle !== undefined && layout.newWorkspaceLifecycle !== null) {
       const lifecycle = layout.newWorkspaceLifecycle;
       if (
-        (lifecycle.coordinator !== undefined && typeof lifecycle.coordinator !== 'boolean') ||
+        (lifecycle.revealSpecOnFirstWrite !== undefined &&
+          typeof lifecycle.revealSpecOnFirstWrite !== 'boolean') ||
         typeof lifecycle.initialAgentPending !== 'boolean' ||
         (lifecycle.initialAgentId !== null && typeof lifecycle.initialAgentId !== 'string') ||
         lifecycle.spec?.noteId !== 'spec' ||
@@ -1194,7 +1195,7 @@ function specGeneration(note: { id: unknown; createdAt: Date | string }): string
 function* reconcileDeferredSpec(workspaceId: string): SagaGenerator<void> {
   const layout = yield* selectPanelLayoutWorkspace.effect(workspaceId);
   if (
-    !layout.newWorkspaceLifecycle?.coordinator ||
+    !layout.newWorkspaceLifecycle?.revealSpecOnFirstWrite ||
     layout.newWorkspaceLifecycle.spec.state !== 'deferred'
   )
     return;

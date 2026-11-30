@@ -601,7 +601,7 @@ describe('panelLayoutSaga', () => {
         ...layout,
         deferSpecTab: true,
         newWorkspaceLifecycle: {
-          coordinator: true,
+          revealSpecOnFirstWrite: true,
           initialAgentId: 'agent-1',
           initialAgentPending: false,
           spec: { noteId: 'spec', generation: 'spec:created', state: 'deferred' },
@@ -637,7 +637,7 @@ describe('panelLayoutSaga', () => {
   it('reveals first canonical Spec write once and does not activate a background workspace', async () => {
     const { dispatch, getState, send, task } = startLifecycleSaga('', WS_2);
     await settle();
-    send(bootstrapNewWorkspaceLayout(WS_1, 'agent-1', 'Coordinator', true));
+    send(bootstrapNewWorkspaceLayout(WS_1, 'agent-1', 'Coordinator'));
     await settle();
     expect(getState().panelLayout.byWorkspaceId[WS_1].newWorkspaceLifecycle.spec).toEqual({
       noteId: 'spec',
@@ -828,34 +828,31 @@ describe('panelLayoutSaga', () => {
     await cancelSaga(task);
   });
 
-  it.each([true, false])(
-    'preserves the production bootstrap when coordinator=%s mounts before persistence',
-    async (coordinator) => {
-      const seeded = panelLayoutReducer(
-        { byWorkspaceId: {} },
-        bootstrapNewWorkspaceLayout(WS_1, 'agent-1', 'Initial agent', coordinator),
-      ).byWorkspaceId[WS_1];
-      const mounted = startRestoreSaga(null, [], seeded);
-      await settle();
+  it('preserves the production bootstrap mounts before persistence', async () => {
+    const seeded = panelLayoutReducer(
+      { byWorkspaceId: {} },
+      bootstrapNewWorkspaceLayout(WS_1, 'agent-1', 'Initial agent'),
+    ).byWorkspaceId[WS_1];
+    const mounted = startRestoreSaga(null, [], seeded);
+    await settle();
 
-      const workspace = mounted.getState().panelLayout.byWorkspaceId[WS_1];
-      const agentPanels = Object.values(workspace.panels).filter((panel: any) =>
-        panel.tabs.some((candidate: any) => candidate.agentId === 'agent-1'),
-      );
-      expect(agentPanels).toHaveLength(1);
-      expect(agentPanels[0]).not.toHaveProperty('pinned');
-      expect(workspace.focusedPanelId).toBe(agentPanels[0].id);
-      expect(mocks.setJSON.mock.calls.at(-1)?.[1]).toMatchObject({
-        newWorkspaceLifecycle: { initialAgentId: 'agent-1', initialAgentPending: false },
-      });
-      await cancelSaga(mounted.task);
-    },
-  );
+    const workspace = mounted.getState().panelLayout.byWorkspaceId[WS_1];
+    const agentPanels = Object.values(workspace.panels).filter((panel: any) =>
+      panel.tabs.some((candidate: any) => candidate.agentId === 'agent-1'),
+    );
+    expect(agentPanels).toHaveLength(1);
+    expect(agentPanels[0]).not.toHaveProperty('pinned');
+    expect(workspace.focusedPanelId).toBe(agentPanels[0].id);
+    expect(mocks.setJSON.mock.calls.at(-1)?.[1]).toMatchObject({
+      newWorkspaceLifecycle: { initialAgentId: 'agent-1', initialAgentPending: false },
+    });
+    await cancelSaga(mounted.task);
+  });
 
   it('resolves an existing delayed agent snapshot during production mount without duplication', async () => {
     const seeded = panelLayoutReducer(
       { byWorkspaceId: {} },
-      bootstrapNewWorkspaceLayout(WS_1, null, 'Initial agent', false),
+      bootstrapNewWorkspaceLayout(WS_1, null, 'Initial agent'),
     ).byWorkspaceId[WS_1];
     const initial = agent('agent-delayed', 'Delayed agent');
     const mounted = startRestoreSaga(null, [initial], seeded);
@@ -913,13 +910,13 @@ describe('panelLayoutSaga', () => {
   it('persists the canonical bootstrap for exact reload restoration', async () => {
     const lifecycle = startLifecycleSaga();
     await settle();
-    lifecycle.send(bootstrapNewWorkspaceLayout(WS_1, 'agent-1', 'Coordinator', true));
+    lifecycle.send(bootstrapNewWorkspaceLayout(WS_1, 'agent-1', 'Coordinator'));
     await settle();
     const stored = mocks.setJSON.mock.calls.find(([key]) => key === STORAGE_KEY_1)?.[1];
     expect(stored).toMatchObject({
       deferSpecTab: true,
       newWorkspaceLifecycle: {
-        coordinator: true,
+        revealSpecOnFirstWrite: true,
         initialAgentId: 'agent-1',
         spec: { state: 'deferred' },
       },
@@ -1459,7 +1456,7 @@ describe('panelLayoutSaga', () => {
         'panel-1': { id: 'panel-1', tabs: [legacyAgentTab], activeTabId: legacyAgentTab.id },
       },
       newWorkspaceLifecycle: {
-        coordinator: true,
+        revealSpecOnFirstWrite: true,
         initialAgentId: 'agent-1',
         initialAgentPending: false,
         spec: { noteId: 'spec', generation: null, state: 'revealed' },
@@ -1959,7 +1956,7 @@ describe('panelLayoutSaga', () => {
       },
       focusedPanelId: 'panel-1',
       newWorkspaceLifecycle: {
-        coordinator: true,
+        revealSpecOnFirstWrite: true,
         initialAgentId: 'agent-1',
         initialAgentPending: false,
         spec: { noteId: 'spec', generation: null, state: 'revealed' },

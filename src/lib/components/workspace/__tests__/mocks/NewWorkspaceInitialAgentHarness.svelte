@@ -11,29 +11,21 @@
   } from '$store/renderer/slices/panel-layout/panel-layout-slice';
 
   let {
-    coordinator = true,
     delayed = false,
     restore = false,
     scenario = 'default',
   }: {
-    coordinator?: boolean;
     delayed?: boolean;
     restore?: boolean;
     scenario?: string;
   } = $props();
 
   appStore.init();
-  const initialCoordinator = untrack(() => coordinator);
   const initialDelayed = untrack(() => delayed);
   const initialRestore = untrack(() => restore);
   const layoutId = `initial-agent-${untrack(() => scenario)}`;
   appStore.dispatch(
-    bootstrapNewWorkspaceLayout(
-      layoutId,
-      initialDelayed ? null : 'agent-initial',
-      'Initial agent',
-      initialCoordinator,
-    ),
+    bootstrapNewWorkspaceLayout(layoutId, initialDelayed ? null : 'agent-initial', 'Initial agent'),
   );
   if (initialDelayed) {
     appStore.dispatch(

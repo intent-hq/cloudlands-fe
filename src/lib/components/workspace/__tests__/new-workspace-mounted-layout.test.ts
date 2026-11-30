@@ -58,7 +58,7 @@ describe('mounted new workspace layout', () => {
   it('reveals Spec once to the right of the coordinator across repeat and remount', async () => {
     const workspaceId = `mounted-bootstrap-${++sequence}`;
     appStore.dispatch(clearPanelLayout(workspaceId));
-    appStore.dispatch(bootstrapNewWorkspaceLayout(workspaceId, 'agent-1', 'Coordinator', true));
+    appStore.dispatch(bootstrapNewWorkspaceLayout(workspaceId, 'agent-1', 'Coordinator'));
     const result = render(PanelLayout, {
       props: { workspaceId, layoutId: workspaceId },
       context: new Map([[STORE_CONTEXT, storeContext]]),
@@ -97,7 +97,7 @@ describe('mounted new workspace layout', () => {
   it('does not reveal Spec for a non-coordinator workspace', async () => {
     const workspaceId = `mounted-bootstrap-${++sequence}`;
     appStore.dispatch(clearPanelLayout(workspaceId));
-    appStore.dispatch(bootstrapNewWorkspaceLayout(workspaceId, 'agent-1', 'Initial agent', false));
+    appStore.dispatch(bootstrapNewWorkspaceLayout(workspaceId, 'agent-1', 'Initial agent'));
     render(PanelLayout, {
       props: { workspaceId, layoutId: workspaceId },
       context: new Map([[STORE_CONTEXT, storeContext]]),
@@ -112,7 +112,7 @@ describe('mounted new workspace layout', () => {
   it('does not replay Spec reveal from a restored revealed lifecycle', async () => {
     const workspaceId = `mounted-bootstrap-${++sequence}`;
     appStore.dispatch(clearPanelLayout(workspaceId));
-    appStore.dispatch(bootstrapNewWorkspaceLayout(workspaceId, 'agent-1', 'Coordinator', true));
+    appStore.dispatch(bootstrapNewWorkspaceLayout(workspaceId, 'agent-1', 'Coordinator'));
     appStore.dispatch(revealDeferredSpecTab(workspaceId, 'spec:created', 'Spec', 10));
     const current = appStore.state.panelLayout.byWorkspaceId[workspaceId];
     const persisted = {

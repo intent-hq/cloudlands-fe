@@ -1531,10 +1531,10 @@ describe('onboarding model picker (initial Developer agent)', () => {
       expect.objectContaining({ selectedSpecialist: null, isTeamMode: false }),
     );
 
-    // A General agent does not get the spec-first (coordinator) layout.
+    // A General agent also opens Spec beside the chat on its first write.
     expect(appStore.state.panelLayout.byWorkspaceId['ws-1']?.newWorkspaceLifecycle).toMatchObject({
       initialAgentId: 'agent-1',
-      coordinator: false,
+      revealSpecOnFirstWrite: true,
     });
   });
 

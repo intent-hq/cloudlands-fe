@@ -231,14 +231,12 @@ export const bootstrapNewWorkspaceLayout = createAction(
     wsId: string,
     initialAgentId: string | null,
     initialAgentTitle: string,
-    coordinator = false,
     timestamp?: number,
     contextLinks?: ContextLink[],
   ) => ({
     wsId,
     initialAgentId,
     initialAgentTitle,
-    coordinator,
     panelId: generatePanelId(),
     placeholderPanelId: generatePanelId(),
     browserPanelId: generatePanelId(),
@@ -2284,7 +2282,6 @@ panelLayoutReducer.with(bootstrapNewWorkspaceLayout, (state, { payload }) => {
     wsId,
     initialAgentId,
     initialAgentTitle,
-    coordinator,
     placeholderPanelId,
     browserPanelId,
     contextLinkTabs,
@@ -2322,7 +2319,7 @@ panelLayoutReducer.with(bootstrapNewWorkspaceLayout, (state, { payload }) => {
     pendingFocusTabId: null,
     deferSpecTab: true,
     newWorkspaceLifecycle: {
-      coordinator,
+      revealSpecOnFirstWrite: true,
       initialAgentId: null,
       initialAgentPending: true,
       spec: { noteId: 'spec', generation: null, state: 'deferred' },
@@ -4429,7 +4426,7 @@ panelLayoutReducer.with(revealDeferredSpecTab, (state, { payload }) => {
   const { wsId, generation, title, panelId, tabId, timestamp } = payload;
   let ws = getWorkspaceState(state, wsId);
   const lifecycle = ws.newWorkspaceLifecycle;
-  if (!lifecycle?.coordinator || lifecycle.spec.state !== 'deferred') return state;
+  if (!lifecycle?.revealSpecOnFirstWrite || lifecycle.spec.state !== 'deferred') return state;
   ws = reconcileWorkspacePanelColumns(ws, 2, [panelId], timestamp, true);
   const reconciledState = setWorkspaceState(state, wsId, ws);
 
