@@ -2040,10 +2040,8 @@
       </Button>
 
       <!-- Action buttons -->
-      <div class="absolute right-2 flex items-center gap-px">
-        <div
-          class="flex items-center gap-px bg-background opacity-0 group-hover:opacity-100 transition-opacity"
-        >
+      <div class="flex shrink-0 items-center gap-px">
+        <div class="hidden items-center gap-px group-hover:flex group-focus-within:flex">
           {#if showStagingControls}
             <!-- Staging controls for merged changes (both staged and unstaged) -->
             {#if change.isMerged}
