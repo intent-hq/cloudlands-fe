@@ -704,11 +704,11 @@ describe('panelLayoutReducer', () => {
     });
 
     it.each([
-      ['a legacy coordinator', true],
-      ['a legacy non-coordinator', false],
-    ])(
-      'does not reveal Spec for %s layout restored without the reveal opt-in',
-      (_, coordinator) => {
+      ['reveals', 'a legacy coordinator', true, 'revealed'],
+      ['does not reveal', 'a legacy non-coordinator', false, 'deferred'],
+    ] as const)(
+      '%s Spec for %s layout saved before the reveal opt-in',
+      (_, __, coordinator, expectedState) => {
         const created = panelLayoutReducer(
           emptyState(),
           bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent', 1),
@@ -724,10 +724,16 @@ describe('panelLayoutReducer', () => {
             newWorkspaceLifecycle: { ...lifecycle, coordinator } as typeof lifecycle,
           }),
         );
+        const next = panelLayoutReducer(
+          restored,
+          revealDeferredSpecTab(WS, 'spec:created', 'Spec', 10),
+        ).byWorkspaceId[WS];
+        const specTabs = Object.values(next.panels)
+          .flatMap((panel) => panel.tabs)
+          .filter((tab) => tab.type === 'note' && tab.noteId === 'spec');
 
-        expect(
-          panelLayoutReducer(restored, revealDeferredSpecTab(WS, 'spec:created', 'Spec', 10)),
-        ).toBe(restored);
+        expect(next.newWorkspaceLifecycle?.spec.state).toBe(expectedState);
+        expect(specTabs).toHaveLength(expectedState === 'revealed' ? 1 : 0);
       },
     );
   });

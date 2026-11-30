@@ -2239,6 +2239,15 @@ panelLayoutReducer.with = (action, handler) => {
   return registerCase(action, handler);
 };
 // --- Initialization ---
+/** Layouts saved before `revealSpecOnFirstWrite` opted in through `coordinator: true`. */
+function restoredNewWorkspaceLifecycle(
+  lifecycle: WorkspacePanelLayoutState['newWorkspaceLifecycle'] | undefined,
+): WorkspacePanelLayoutState['newWorkspaceLifecycle'] {
+  if (!lifecycle) return null;
+  if (lifecycle.revealSpecOnFirstWrite !== undefined) return lifecycle;
+  const legacyCoordinator = (lifecycle as { coordinator?: unknown }).coordinator === true;
+  return legacyCoordinator ? { ...lifecycle, revealSpecOnFirstWrite: true } : lifecycle;
+}
 panelLayoutReducer.with(initializeLayout, (state, { payload }) => {
   const { wsId, layout } = payload;
   const ws = getWorkspaceState(state, wsId);
@@ -2257,7 +2266,7 @@ panelLayoutReducer.with(initializeLayout, (state, { payload }) => {
         : (Math.min(4, Math.max(1, countHorizontalPanelColumns(layout.root))) as PanelColumnCount),
     columnCountInitialized: true,
     deferSpecTab: layout.deferSpecTab ?? false,
-    newWorkspaceLifecycle: layout.newWorkspaceLifecycle ?? null,
+    newWorkspaceLifecycle: restoredNewWorkspaceLifecycle(layout.newWorkspaceLifecycle),
     pendingFocusTabId: null,
     pendingPanelReveal: null,
     // A remount re-restores the same session's layout: keep the user's close

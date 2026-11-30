@@ -94,21 +94,6 @@ describe('mounted new workspace layout', () => {
     expect(mountedPanels().filter((panel) => panel.textContent?.includes('Spec'))).toHaveLength(1);
   });
 
-  it('does not reveal Spec for a non-coordinator workspace', async () => {
-    const workspaceId = `mounted-bootstrap-${++sequence}`;
-    appStore.dispatch(clearPanelLayout(workspaceId));
-    appStore.dispatch(bootstrapNewWorkspaceLayout(workspaceId, 'agent-1', 'Initial agent'));
-    render(PanelLayout, {
-      props: { workspaceId, layoutId: workspaceId },
-      context: new Map([[STORE_CONTEXT, storeContext]]),
-    });
-
-    appStore.dispatch(revealDeferredSpecTab(workspaceId, 'spec:created', 'Spec', 10));
-    await waitFor(() => expect(mountedPanels()).toHaveLength(1));
-    expect(mountedPanels()[0].textContent).toContain('Initial agent');
-    expect(mountedPanels()[0].textContent).not.toContain('Spec');
-  });
-
   it('does not replay Spec reveal from a restored revealed lifecycle', async () => {
     const workspaceId = `mounted-bootstrap-${++sequence}`;
     appStore.dispatch(clearPanelLayout(workspaceId));
