@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { PROVIDERS_CHANNELS } from '$shared/ipc/channels';
 import { m } from '$shared/paraglide/messages.js';
 import { warmImport } from '../../../test/warm-import';
@@ -402,7 +402,10 @@ describe('ProviderSelector profiles entry point', () => {
     return result;
   }
 
-  async function openProviderMenu(result: ReturnType<typeof render>, providerName: string) {
+  async function openProviderMenu(
+    result: { getByRole: typeof screen.getByRole },
+    providerName: string,
+  ) {
     await fireEvent.click(
       result.getByRole('button', { name: `Provider actions for ${providerName}` }),
     );
@@ -459,19 +462,21 @@ describe('ProviderSelector profiles entry point', () => {
     ).toBeNull();
   });
 
-  it("opens the page's Default configuration dialog from the pinned Default row", async () => {
+  it('keeps Default configuration actions in the provider menu while the Default row has none', async () => {
     const result = await renderWithCatalog({ codex: true }, { loadStatus: 'failure' });
     const row = await waitFor(() => result.getByTestId('provider-default-row'));
-    await fireEvent.click(
-      within(row).getByRole('button', {
+    expect(
+      within(row).queryByRole('button', {
         name: m.settings_providerProfiles_actions_ariaLabel({ name: 'Main account' }),
       }),
-    );
+    ).toBeNull();
+    const menu = await openProviderMenu(result, 'OpenAI Codex');
+    expect(
+      within(menu).getByRole('menuitem', { name: m.settings_providers_recheck_label() }),
+    ).toBeTruthy();
     mocks.dispatch.mockClear();
     await fireEvent.click(
-      await waitFor(() =>
-        result.getByRole('menuitem', { name: m.settings_providerProfiles_edit_label() }),
-      ),
+      within(menu).getByRole('menuitem', { name: m.settings_providerDefault_menu_label() }),
     );
     const dialog = await waitFor(() => result.getByRole('dialog'));
     expect(
@@ -483,6 +488,24 @@ describe('ProviderSelector profiles entry point', () => {
     expect(mocks.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'providerProfiles/requested' }),
     );
+  });
+
+  it('groups only Default configuration actions under the Default heading', async () => {
+    const result = await renderWithCatalog({ codex: true });
+    const menu = await openProviderMenu(result, 'OpenAI Codex');
+    const heading = within(menu).getByTestId('provider-default-menu-heading');
+    const group = within(menu).getByRole('group', { name: heading.textContent?.trim() });
+    const inGroup = (name: string) => within(group).queryByRole('menuitem', { name }) !== null;
+    expect(inGroup(m.settings_providerDefault_menu_label())).toBe(true);
+    expect(inGroup(m.settings_providers_recheck_label())).toBe(true);
+    expect(inGroup(m.settings_providerProfiles_add_label())).toBe(false);
+    expect(inGroup(m.settings_providers_disable())).toBe(false);
+    expect(
+      within(menu).getByRole('menuitem', { name: m.settings_providerProfiles_add_label() }),
+    ).toBeTruthy();
+    expect(
+      within(menu).getByRole('menuitem', { name: m.settings_providers_disable() }),
+    ).toBeTruthy();
   });
 
   it('opens the add-profile dialog from the provider actions menu', async () => {
