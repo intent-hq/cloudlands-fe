@@ -9,7 +9,8 @@
     | 'collapse'
     | 'open'
     | 'pull-request'
-    | 'merge';
+    | 'merge'
+    | 'hourglass';
 </script>
 
 <script lang="ts">
@@ -23,6 +24,7 @@
   import ArrowSquareOutIcon from 'phosphor-svelte/lib/ArrowSquareOutIcon';
   import GitPullRequestIcon from 'phosphor-svelte/lib/GitPullRequestIcon';
   import GitMergeIcon from 'phosphor-svelte/lib/GitMergeIcon';
+  import HourglassIcon from 'phosphor-svelte/lib/HourglassIcon';
   import { cn } from '$lib/utils';
 
   let { icon, class: className }: { icon: SidebarActionIconName; class?: string } = $props();
@@ -38,6 +40,7 @@
     open: ArrowSquareOutIcon,
     'pull-request': GitPullRequestIcon,
     merge: GitMergeIcon,
+    hourglass: HourglassIcon,
   };
   const Glyph = $derived(icons[icon]);
 </script>

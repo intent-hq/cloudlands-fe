@@ -63,6 +63,20 @@ describe('SidebarPrDropdown hydration', () => {
     expect(handleLink).toHaveBeenCalledWith(row.url, { workspaceId: 'ws-pr' });
   });
 
+  it.each([
+    [{ queued: true }, 'hourglass'],
+    [{ status: 'merged' as const }, 'merge'],
+    [{}, 'pull-request'],
+  ])('leads the trigger with the %o glyph', (overrides, glyph) => {
+    render(SidebarPrDropdown, { rows: [{ ...row, ...overrides }], workspaceId: 'ws-pr' });
+    expect(
+      screen
+        .getByRole('button')
+        .querySelector('[data-sidebar-action-icon]')
+        ?.getAttribute('data-sidebar-action-icon'),
+    ).toBe(glyph);
+  });
+
   it('does not create a fake empty menu or fetch until a PR exists', () => {
     render(SidebarPrDropdown, { rows: [], workspaceId: 'ws-pr' });
     expect(screen.queryByRole('button')).toBeNull();
