@@ -357,8 +357,8 @@ describe('buildWorkspacePRPresentationModel', () => {
       expect(rows[0]).toMatchObject({
         queued: true,
         statusIcon: faHourglassHalf,
-        foregroundClass: 'text-info',
-        backgroundClass: 'bg-info/10',
+        foregroundClass: 'text-queued',
+        backgroundClass: 'bg-queued/10',
         accessibleStateLabel: 'Queued',
       });
     });

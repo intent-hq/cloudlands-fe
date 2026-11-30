@@ -40,7 +40,7 @@ export interface WorkspacePRPresentationRow extends ReviewMonitorExtension {
   /** Open PR sitting in the merge queue, per its monitor snapshot or, without
    * one, the daemon pool entry's `isInMergeQueue`. The `status` stays `open`
    * (`data-pr-status` is unchanged); the row sorts ahead of every other PR,
-   * shows the purple hourglass, and `accessibleStateLabel` / `details` say
+   * shows the blue hourglass, and `accessibleStateLabel` / `details` say
    * "Queued". */
   queued: boolean;
   statusIcon: IconDefinition;
@@ -119,8 +119,8 @@ export function getPRStatusPresentation(
   if (queued) {
     return {
       statusIcon: faHourglassHalf,
-      foregroundClass: 'text-info',
-      backgroundClass: 'bg-info/10',
+      foregroundClass: 'text-queued',
+      backgroundClass: 'bg-queued/10',
       accessibleStateLabel: m.workspace_prSection_statusQueued_label(),
     };
   }
