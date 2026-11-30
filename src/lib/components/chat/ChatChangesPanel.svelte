@@ -2046,7 +2046,9 @@
 
       <!-- Action buttons -->
       <div class="flex shrink-0 items-center gap-px">
-        <div class="hidden items-center gap-px group-hover:flex group-focus-within:flex">
+        <div
+          class="sr-only flex items-center gap-px group-hover:not-sr-only group-focus-within:not-sr-only"
+        >
           {#if showStagingControls}
             <!-- Staging controls for merged changes (both staged and unstaged) -->
             {#if change.isMerged}
