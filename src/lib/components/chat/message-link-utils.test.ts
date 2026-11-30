@@ -103,6 +103,24 @@ describe('splitTextByUrls', () => {
     ]);
   });
 
+  it('does not linkify URL templates with placeholders', () => {
+    for (const text of [
+      'Chat links in the form intent://local/file/<workspace-relative-path> fail',
+      'Use intent://local/note/{note-id} for notes',
+      'See https://github.com/<owner>/<repo>',
+    ]) {
+      expect(splitTextByUrls(text)).toEqual([{ type: 'text', content: text }]);
+    }
+  });
+
+  it('still linkifies a file link written as a markdown link', () => {
+    expect(splitTextByUrls('[Open](intent://local/file/.intent/artifacts/report.pdf)')).toEqual([
+      { type: 'text', content: '[Open](' },
+      { type: 'link', url: 'intent://local/file/.intent/artifacts/report.pdf' },
+      { type: 'text', content: ')' },
+    ]);
+  });
+
   it('preserves whitespace and newlines so parts reassemble to the input', () => {
     const input = 'line one\n  https://example.com/a\n\nline two  ';
     const parts = splitTextByUrls(input);

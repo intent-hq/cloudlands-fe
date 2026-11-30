@@ -147,11 +147,40 @@ describe('workspaces-link-handler', () => {
       it('should reject empty file path', () => {
         const result = parseIntentLink('intent://local/file/');
         expect(result.valid).toBe(false);
+        expect(result.error).toContain('Invalid file path');
       });
 
       it('should reject long format file link without a path', () => {
         const result = parseIntentLink('intent://local/workspace-abc-123/file');
         expect(result.valid).toBe(false);
+        expect(result.error).toContain('Invalid file path');
+      });
+
+      it('should report a file-path error, not the note format, for a cut-off file link', () => {
+        // `intent://local/file/<workspace-relative-path>` auto-linked up to the `<`.
+        for (const url of [
+          'intent://local/file',
+          'intent://local/file/',
+          'intent://local/workspace-abc-123/file/',
+        ]) {
+          const result = parseIntentLink(url);
+          expect(result.valid).toBe(false);
+          expect(result.error).toContain('Invalid file path');
+          expect(result.error).not.toContain('note-id');
+        }
+      });
+
+      it('should still parse notes and workspaces named "file"', () => {
+        expect(parseIntentLink('intent://local/note/file')).toMatchObject({
+          type: 'note',
+          resourceId: 'file',
+          valid: true,
+        });
+        expect(parseIntentLink('intent://local/workspace/file')).toMatchObject({
+          type: 'workspace',
+          workspaceId: 'file',
+          valid: true,
+        });
       });
 
       it('should reject traversal path components', () => {
