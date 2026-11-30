@@ -4,6 +4,31 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.407.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.406.0...v2.407.0) (2026-11-30)
+
+
+### 🚀 Features
+
+* **intent-apps:** add an Apps launcher to the sidebar ([#5207](https://github.com/intent-hq/cloudlands-fe/issues/5207)) ([6dd4840](https://github.com/intent-hq/cloudlands-fe/commit/6dd484091281db6b141a8adaa9e12b6e02d55db1))
+* **intent-apps:** pass models.complete tools through to app.complete ([#5210](https://github.com/intent-hq/cloudlands-fe/issues/5210)) ([553ebc8](https://github.com/intent-hq/cloudlands-fe/commit/553ebc81d3f72cb32a7d585142c06a4a7d1a0be4))
+* **pr-status:** show queued PRs with a blue hourglass ([#5203](https://github.com/intent-hq/cloudlands-fe/issues/5203)) ([8d3d4fa](https://github.com/intent-hq/cloudlands-fe/commit/8d3d4faac1112e41406020076d33adf8544b4fc2))
+* **scripts:** show remote agents' runs in script tabs ([#5199](https://github.com/intent-hq/cloudlands-fe/issues/5199)) ([c0d4cde](https://github.com/intent-hq/cloudlands-fe/commit/c0d4cdeee2e6a96ab1038c53b5292696c3c122d4))
+* **workspace:** split the codebase picker and create GitHub/GitLab repositories ([#5191](https://github.com/intent-hq/cloudlands-fe/issues/5191)) ([2685947](https://github.com/intent-hq/cloudlands-fe/commit/2685947d4c52df576ef392ff845a8c24b00c708e))
+
+
+### 🐛 Bug Fixes
+
+* **browser:** Full screen on Intent OS, with main-process pages on by default ([#5204](https://github.com/intent-hq/cloudlands-fe/issues/5204)) ([deffd30](https://github.com/intent-hq/cloudlands-fe/commit/deffd300a1d422fa82bcaa65ad36e8e4ed51e346))
+* **browser:** keep the peeking sidebar above main-owned browser pages ([#5209](https://github.com/intent-hq/cloudlands-fe/issues/5209)) ([218fe4a](https://github.com/intent-hq/cloudlands-fe/commit/218fe4aa01b990ee6a532596a9162284c05e5600))
+* bump intentd sidecar to v0.11.329 ([#5211](https://github.com/intent-hq/cloudlands-fe/issues/5211)) ([6659fa2](https://github.com/intent-hq/cloudlands-fe/commit/6659fa2b5d79d75295fe574da819fa8f25e3a366))
+* **chat:** keep PR monitor status icons in the footer's muted color ([#5196](https://github.com/intent-hq/cloudlands-fe/issues/5196)) ([a5ad424](https://github.com/intent-hq/cloudlands-fe/commit/a5ad424690c67e111fef2d19d3c7119e4b59635a))
+* **chat:** stop linking URL templates and name the file-path error ([#5205](https://github.com/intent-hq/cloudlands-fe/issues/5205)) ([f45cac6](https://github.com/intent-hq/cloudlands-fe/commit/f45cac6c1ecba74b234ad3cd59f2976a9493a9e5))
+* **errors:** put app version and build commit in copied error reports ([#5201](https://github.com/intent-hq/cloudlands-fe/issues/5201)) ([952a134](https://github.com/intent-hq/cloudlands-fe/commit/952a134d184a0bc0ff164e94714af3ca556ee051))
+* **home:** keep row motion inside the list when groups toggle ([#5202](https://github.com/intent-hq/cloudlands-fe/issues/5202)) ([d52075e](https://github.com/intent-hq/cloudlands-fe/commit/d52075e59766ee9285cd6fe6d1de7b94e9b81447))
+* **intent-apps:** open apps from a second launch's --open-app ([#5206](https://github.com/intent-hq/cloudlands-fe/issues/5206)) ([c4334a2](https://github.com/intent-hq/cloudlands-fe/commit/c4334a2304372fad19587ee72684d46dd0b0b286))
+* **panels:** hide the panel menu button when it has no items ([#5208](https://github.com/intent-hq/cloudlands-fe/issues/5208)) ([6e4f8a5](https://github.com/intent-hq/cloudlands-fe/commit/6e4f8a52875f107cc643749d38ac5eab785676f3))
+* **settings:** keep preferences in step across every host view ([#5040](https://github.com/intent-hq/cloudlands-fe/issues/5040)) ([8f3758e](https://github.com/intent-hq/cloudlands-fe/commit/8f3758e593afa1e84f363b36a5761292669cdbe4))
+
 ## [2.406.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.405.0...v2.406.0) (2026-11-30)
 
 
