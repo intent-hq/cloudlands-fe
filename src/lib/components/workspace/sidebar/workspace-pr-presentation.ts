@@ -8,7 +8,7 @@ import { getPRTooltipContent } from '$lib/utils/pr-status';
 import { m } from '$shared/paraglide/messages.js';
 import type { PullRequestInfo } from '$shared/types';
 import type { IconDefinition } from '@fortawesome/fontawesome-common-types';
-import { getPrStatusAppearance } from '$lib/utils/pr-status-appearance';
+import { faCodeMerge, faCodePullRequest } from '@fortawesome/free-solid-svg-icons';
 import {
   getPRStatusTooltip,
   isPRQueued,
@@ -84,20 +84,44 @@ function compareMissingLast(a: string | undefined, b: string | undefined): numbe
   return 0;
 }
 
-function getPRStatusPresentation(
+export function getPRStatusPresentation(
   status: PRInfo['status'],
   queued: boolean,
 ): Pick<
   WorkspacePRPresentationRow,
   'statusIcon' | 'foregroundClass' | 'backgroundClass' | 'accessibleStateLabel'
 > {
-  const lifecycle = getPrStatusAppearance({ lifecycle: status });
+  if (status === 'merged') {
+    return {
+      statusIcon: faCodeMerge,
+      foregroundClass: 'text-purple-500',
+      backgroundClass: 'bg-purple-500/10',
+      accessibleStateLabel: m.workspace_prSection_merged_label(),
+    };
+  }
+  if (status === 'closed') {
+    return {
+      statusIcon: faCodePullRequest,
+      foregroundClass: 'text-danger',
+      backgroundClass: 'bg-danger-background/10',
+      accessibleStateLabel: m.workspace_prSection_closed_label(),
+    };
+  }
+  if (status === 'draft') {
+    return {
+      statusIcon: faCodePullRequest,
+      foregroundClass: 'text-muted-foreground',
+      backgroundClass: 'bg-muted',
+      accessibleStateLabel: m.workspace_prSection_statusDraft_label(),
+    };
+  }
   return {
-    statusIcon: lifecycle.icon,
-    foregroundClass: lifecycle.foregroundClass,
-    backgroundClass: lifecycle.backgroundClass,
-    accessibleStateLabel:
-      status === 'open' && queued ? m.workspace_prSection_statusQueued_label() : lifecycle.label,
+    statusIcon: faCodePullRequest,
+    foregroundClass: 'text-success',
+    backgroundClass: 'bg-success/10',
+    accessibleStateLabel: queued
+      ? m.workspace_prSection_statusQueued_label()
+      : m.workspace_prSection_statusOpen_label(),
   };
 }
 

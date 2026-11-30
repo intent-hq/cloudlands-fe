@@ -4,11 +4,10 @@ import {
   faCircleExclamation,
   faCircleXmark,
   faClock,
-  faCodeMerge,
-  faCodePullRequest,
   faHourglassHalf,
 } from '@fortawesome/free-solid-svg-icons';
 import { m } from '$shared/paraglide/messages.js';
+import { getPRStatusPresentation } from '$lib/components/workspace/sidebar/workspace-pr-presentation';
 import type { ReviewMonitorRow } from '$shared/types/pr-monitor';
 
 export type PrLifecycle = 'open' | 'draft' | 'merged' | 'closed';
@@ -62,28 +61,22 @@ const SUCCESS = { foregroundClass: 'text-success', backgroundClass: 'bg-success/
 const DANGER = { foregroundClass: 'text-danger', backgroundClass: 'bg-danger-background/10' };
 const MUTED = { foregroundClass: 'text-muted-foreground', backgroundClass: 'bg-muted' };
 
+/** Lifecycle states keep the sidebar PR list's presentation. */
+function lifecycleAppearance(lifecycle: PrLifecycle): Omit<PrStatusAppearance, 'kind'> {
+  const presentation = getPRStatusPresentation(lifecycle, false);
+  return {
+    icon: presentation.statusIcon,
+    foregroundClass: presentation.foregroundClass,
+    backgroundClass: presentation.backgroundClass,
+    label: presentation.accessibleStateLabel,
+  };
+}
+
 const APPEARANCE: Record<PrStatusKind, () => Omit<PrStatusAppearance, 'kind'>> = {
-  open: () => ({
-    icon: faCodePullRequest,
-    ...SUCCESS,
-    label: m.workspace_prSection_statusOpen_label(),
-  }),
-  draft: () => ({
-    icon: faCodePullRequest,
-    ...MUTED,
-    label: m.workspace_prSection_statusDraft_label(),
-  }),
-  merged: () => ({
-    icon: faCodeMerge,
-    foregroundClass: 'text-purple-500',
-    backgroundClass: 'bg-purple-500/10',
-    label: m.workspace_prSection_merged_label(),
-  }),
-  closed: () => ({
-    icon: faCodePullRequest,
-    ...DANGER,
-    label: m.workspace_prSection_closed_label(),
-  }),
+  open: () => lifecycleAppearance('open'),
+  draft: () => lifecycleAppearance('draft'),
+  merged: () => lifecycleAppearance('merged'),
+  closed: () => lifecycleAppearance('closed'),
   queued: () => ({
     icon: faHourglassHalf,
     foregroundClass: 'text-info',
