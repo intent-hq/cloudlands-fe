@@ -5801,7 +5801,7 @@
   "settings_providers_cursorUnsupported_warning": "Cursor CLI はサポートされていません: {reason}",
   "settings_providers_dshUnsupported_warning": "DeepSeek Harness はサポートされていません: {reason}",
   "settings_providers_setApiKey_label": "API キーを設定",
-  "settings_providers_defaultSection_label": "デフォルト ({name})",
+  "settings_providers_defaultSection_label": "デフォルト（{name}）",
   "settings_providers_setApiKeyTitle_label": "{provider} の API キー",
   "settings_providers_setApiKey_description": "プロファイルなしで {provider} を使うエージェントは、このキーでサインインします。dsh web で保存したキーが優先されます。",
   "settings_providers_setApiKeyGrok_description": "プロファイルなしで {provider} を使うエージェントは、このキーでサインインします。保存済みの Grok ログインが優先されます。",

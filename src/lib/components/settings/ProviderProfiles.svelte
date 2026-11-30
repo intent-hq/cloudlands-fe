@@ -133,8 +133,7 @@
   let editing = $state<ProviderProfile | undefined>(undefined);
   const DEFAULT_NAME = m.chat_modelPicker_defaultProfile_name();
   // The daemon stores the unrenamed Default as the English literal "Default"
-  // (any case); like the Default dialog, that reads as the localized name with
-  // no pill. A blank or absent saved name (older daemons) reads the same.
+  // (any case); a blank or absent saved name (older daemons) reads the same.
   const savedDefaultName = $derived($defaultConfig$?.name.trim() ?? '');
   // An unrenamed Default is named by the account it signs in with, when the
   // last check reported one, else "Your own setup"; the Default pill says
@@ -142,8 +141,8 @@
   const defaultName = $derived(
     defaultConfigLabel(savedDefaultName, $providerStatusMap$[providerId]?.authDetails),
   );
-  // Background availability sweeps keep the last status (like the provider
-  // rows); only a Recheck from this row shows Checking… until it settles.
+  // Sweeps and a Recheck keep the last status (like the provider rows); the
+  // row shows Checking… only before the first status arrives.
   const providerLoading = $derived($providerLoadingMap$[providerId] === true);
   // The Default configuration is the bare base provider: its status is the
   // provider's own availability check.

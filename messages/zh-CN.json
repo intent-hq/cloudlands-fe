@@ -5801,7 +5801,7 @@
   "settings_providers_cursorUnsupported_warning": "不支持的 Cursor CLI：{reason}",
   "settings_providers_dshUnsupported_warning": "不支持的 DeepSeek Harness：{reason}",
   "settings_providers_setApiKey_label": "设置 API 密钥",
-  "settings_providers_defaultSection_label": "默认 ({name})",
+  "settings_providers_defaultSection_label": "默认（{name}）",
   "settings_providers_setApiKeyTitle_label": "{provider} API 密钥",
   "settings_providers_setApiKey_description": "不使用配置文件的 {provider} 代理会用此密钥登录。用 dsh web 保存的密钥优先。",
   "settings_providers_setApiKeyGrok_description": "不使用配置文件的 {provider} 代理会用此密钥登录。已保存的 Grok 登录优先。",

@@ -40,7 +40,8 @@ test('Service Tier supports keyboard selection and keeps Claude independent', as
   const tier = page.getByRole('menuitem', { name: 'Service Tier', exact: true });
   await page.keyboard.press('Home');
   // Provider-wide items come first; arrow down to the Default section's Service Tier.
-  for (let step = 0; step < 10; step += 1) {
+  const items = await page.getByRole('menu').getByRole('menuitem').count();
+  for (let step = 0; step < items; step += 1) {
     if (await tier.evaluate((el) => el === document.activeElement)) break;
     await page.keyboard.press('ArrowDown');
   }

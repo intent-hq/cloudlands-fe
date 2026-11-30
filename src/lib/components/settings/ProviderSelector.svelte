@@ -384,11 +384,18 @@
             {@const defaultOnlyRemote =
               $remoteReady$ && canAddProfile && !$baseIdsWithProfiles$.includes(provider.id)}
             {@const remoteItems = $remoteReady$ && canAddProfile}
+            {@const showSignedIn = provider.available && provider.authenticated === true}
+            {@const canSetDefaultKey = canAddProfile && DEFAULT_KEY_PROVIDERS.has(provider.id)}
+            {@const canRecheck = provider.available && (!$orchestrator$ || needsLogin)}
+            {@const hasProviderWideItems =
+              !$orchestrator$ || canAddProfile || canInstall || canDisable}
             {@const hasDefaultSection =
+              showSignedIn ||
               $fastModeProviders$.includes(provider.id) ||
               remoteItems ||
+              canLogIn ||
               canAddProfile ||
-              (provider.available && !$orchestrator$)}
+              canRecheck}
             {@const defaultLabel = defaultConfigLabel(
               $defaultConfigs$[provider.id]?.name,
               $providerStatusMap$[provider.id]?.authDetails,
@@ -622,9 +629,10 @@
                               {m.settings_providers_disable()}
                             </Menu.Item>
                           {/if}
-                          <!-- Everything under the heading changes only the Default configuration. -->
+                          <!-- Everything under the heading changes only the Default configuration.
+                               An orchestrator runs no probe: Recheck there only retries a sign-in. -->
                           {#if hasDefaultSection}
-                            {#if !$orchestrator$ || canAddProfile || canInstall || canDisable || hasWarning}
+                            {#if hasProviderWideItems}
                               <Menu.Separator />
                             {/if}
                             <Menu.Group>
@@ -634,7 +642,7 @@
                               >
                                 {m.settings_providers_defaultSection_label({ name: defaultLabel })}
                               </Menu.GroupHeading>
-                              {#if provider.available && provider.authenticated === true}
+                              {#if showSignedIn}
                                 <p
                                   role="status"
                                   class="flex items-center gap-2 px-2 py-1.5 type-caption text-subtle"
@@ -665,7 +673,7 @@
                                   {m.settings_providers_logIn()}
                                 </Menu.Item>
                               {/if}
-                              {#if canAddProfile && DEFAULT_KEY_PROVIDERS.has(provider.id)}
+                              {#if canSetDefaultKey}
                                 <Menu.Item
                                   class="cursor-pointer text-foreground"
                                   onSelect={() => openDefaultKey(provider.id, provider.name)}
@@ -690,7 +698,7 @@
                                   {m.settings_providerDefault_menu_label()}
                                 </Menu.Item>
                               {/if}
-                              {#if provider.available && !$orchestrator$}
+                              {#if canRecheck}
                                 <Menu.Item
                                   class="cursor-pointer text-foreground"
                                   disabled={$providerLoadingMap$[provider.id]}
