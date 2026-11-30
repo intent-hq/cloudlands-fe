@@ -370,6 +370,16 @@ export const selectPresenceOwnPrincipalId = store.createSelector(
  * opening, or the daemon's `workspace:updated` moving a membership count,
  * changes an entry. Sorted so the array is shallow-stable otherwise.
  */
+/** The focused workspace tab when it is shared: only its roster is read on demand. */
+export const selectPresenceRosterTarget = store.createSelector((state): string | null => {
+  const workspaceId = state.tabState.currentTabId;
+  return workspaceId &&
+    state.tabState.openTabs[workspaceId] === true &&
+    sharedWorkspace(state, workspaceId)
+    ? workspaceId
+    : null;
+});
+
 export const selectPresenceMembershipKeys = store.createSelector((state): string[] => {
   const keys: string[] = [];
   for (const workspaceId of Object.keys(state.tabState.openTabs)) {
