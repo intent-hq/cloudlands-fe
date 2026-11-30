@@ -95,7 +95,7 @@
   }
 
   let {
-    panel,
+    panel: panelProp,
     isFocused = false,
     showFocusBorder = false,
     workspaceId,
@@ -136,10 +136,16 @@
     onSplitHorizontal,
   }: Props = $props();
 
+  // The layout entry can disappear before the parent's `{#if panel}` unmounts
+  // this component, and a synchronous reader (store subscriber, event handler)
+  // can still pull derived tab state. Keep the last panel until unmount.
+  let lastPanel = untrack(() => panelProp);
+  const panel = $derived.by(() => (lastPanel = panelProp ?? lastPanel));
+
   // A panel component never changes identity. Keep teardown independent from
   // the reactive layout entry, which can disappear before child cleanup runs.
   // svelte-ignore state_referenced_locally
-  const panelId = panel.id;
+  const panelId = panelProp.id;
 
   // Create header context for content components to register their actions
   const { actions: headerActions } = createPanelHeaderContext();
