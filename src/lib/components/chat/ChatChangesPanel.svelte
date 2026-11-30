@@ -1981,7 +1981,7 @@
   >
     <!-- File Header (sticky within scroll container) -->
     <div
-      class="flex items-center gap-2 px-0 py-1.5 group relative sticky z-10 bg-sidebar {allChangesSearchHeaderMatchKeys.has(
+      class="flex items-center gap-2 px-4 py-1.5 group relative sticky z-10 bg-sidebar {allChangesSearchHeaderMatchKeys.has(
         expandKey,
       )
         ? 'ring-1 ring-warning/30 bg-warning/10'
