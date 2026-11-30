@@ -2026,7 +2026,12 @@
             {/each}
           </span>
         {/if}
-        <LineChangesBadge additions={change.additions} deletions={change.deletions} size="xs" />
+        <LineChangesBadge
+          additions={change.additions}
+          deletions={change.deletions}
+          size="xs"
+          class="shrink-0"
+        />
         <!-- Lock indicator: an agent's auto-commit is pending for this file -->
         {#if locked}
           <span role="img" aria-label={getLockedTooltip()} title={getLockedTooltip()}>
