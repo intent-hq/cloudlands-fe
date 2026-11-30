@@ -116,7 +116,7 @@ export function getPrStatusAppearance(facts: PrStatusFacts): PrStatusAppearance 
 export function getMonitorPrStatusFacts(
   snapshot: ReviewMonitorRow['lastSnapshot'],
 ): PrStatusFacts | null {
-  if (!snapshot || snapshot.state !== 'open') return null;
+  if (!snapshot || snapshot.state.toLowerCase() !== 'open') return null;
   return {
     lifecycle: snapshot.isDraft === true ? 'draft' : 'open',
     isInMergeQueue: snapshot.isInMergeQueue,
