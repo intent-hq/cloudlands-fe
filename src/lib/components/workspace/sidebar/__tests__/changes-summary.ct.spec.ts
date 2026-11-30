@@ -53,6 +53,7 @@ test('edge controls do not add a horizontal scrollbar to the Changes panel', asy
         setTimeout(done, 1000);
       }),
   );
+  // eslint-disable-next-line intent/no-raw-mouse-wheel-in-ct -- asserts the wheel does NOT scroll; a dropped wheel cannot fail this test
   await page.mouse.wheel(40, 0);
   expect(await settled).toBe(0);
   await testInfo.attach('changes-panel', {
