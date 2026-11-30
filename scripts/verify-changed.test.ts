@@ -23,6 +23,7 @@ import {
   classifyPackageJsonChange,
   collectChangedFiles,
   createVerificationPlan,
+  CT_RELATED_CAP,
   expandInputPaths,
   findRelatedCtTests,
   lockTimeout,
@@ -1934,7 +1935,7 @@ describe('verification planning', () => {
     },
   );
 
-  it('selects a component test through the Svelte components its host imports, one hop only', () => {
+  it('selects a component test through every module its host reaches', () => {
     const root = fixtureRoot({
       'src/lib/__tests__/progress.ct.spec.ts': "import Host from './ProgressHost.svelte';",
       'src/lib/__tests__/ProgressHost.svelte':
@@ -1942,14 +1943,90 @@ describe('verification planning', () => {
       'src/lib/__tests__/fixtures.ts': '',
       'src/lib/Progress.svelte': "import Button from './Button.svelte';",
       'src/lib/Button.svelte': '<button />',
+      'src/lib/Unused.svelte': '<span />',
     });
     const ctTests = ['src/lib/__tests__/progress.ct.spec.ts'];
     const options = { root, ctTests };
 
-    expect(findRelatedCtTests(['src/lib/__tests__/ProgressHost.svelte'], options)).toEqual(ctTests);
-    expect(findRelatedCtTests(['src/lib/Progress.svelte'], options)).toEqual(ctTests);
-    expect(findRelatedCtTests(['src/lib/__tests__/fixtures.ts'], options)).toEqual([]);
-    expect(findRelatedCtTests(['src/lib/Button.svelte'], options)).toEqual([]);
+    for (const file of [
+      'src/lib/__tests__/ProgressHost.svelte',
+      'src/lib/Progress.svelte',
+      'src/lib/__tests__/fixtures.ts',
+      'src/lib/Button.svelte',
+    ]) {
+      expect(findRelatedCtTests([file], options), file).toEqual(ctTests);
+    }
+    expect(findRelatedCtTests(['src/lib/Unused.svelte'], options)).toEqual([]);
+  });
+
+  // cloudlands-fe#5160: floating-scroll-to-bottom.ct.spec.ts mounts
+  // ChatMessageNavigatorIntegrationHost.svelte, which reaches
+  // ScrollToBottomButton.svelte several imports deep; one hop missed it.
+  it('selects a component test that reaches a changed component through nested hosts', () => {
+    const spec = 'src/lib/components/chat/__tests__/floating.ct.spec.ts';
+    const unrelatedSpec = 'src/lib/components/chat/__tests__/other.ct.spec.ts';
+    const root = fixtureRoot({
+      'src/test/ct-test.ts': "import { motion } from './ct-motion';",
+      'src/test/ct-motion.ts': '',
+      [spec]:
+        "import { test } from '../../../../test/ct-test';\nimport Host from './IntegrationHost.svelte';",
+      'src/lib/components/chat/__tests__/IntegrationHost.svelte':
+        "<script>import Navigator from '../Navigator.svelte';</script>",
+      'src/lib/components/chat/Navigator.svelte':
+        "<script>import { panel } from '$lib/components/chat/panel';</script>",
+      'src/lib/components/chat/panel/index.ts':
+        "export { default as panel } from './Panel.svelte';",
+      'src/lib/components/chat/panel/Panel.svelte':
+        "<script>import { scroll } from './scroll.js';\nimport Navigator from '../Navigator.svelte';</script>",
+      'src/lib/components/chat/panel/scroll.ts':
+        "export const scroll = () => import('../ScrollToBottomButton.svelte');",
+      'src/lib/components/chat/ScrollToBottomButton.svelte': '<button />',
+      [unrelatedSpec]: "import { test } from '../../../../test/ct-test';",
+    });
+    const options = { root, ctTests: [spec, unrelatedSpec] };
+    const button = 'src/lib/components/chat/ScrollToBottomButton.svelte';
+
+    expect(findRelatedCtTests([button], options)).toEqual([spec]);
+    expect(createVerificationPlan([button], options).checks).toContainEqual(
+      expect.objectContaining({
+        id: 'ct-related',
+        args: ['run', 'test:ct', '--', '--retries=2', spec],
+      }),
+    );
+    expect(findRelatedCtTests(['src/test/ct-motion.ts'], options)).toEqual([]);
+  });
+
+  it('runs the full component suite, not a subset, when related specs pass the cap', () => {
+    const ctTests = Array.from(
+      { length: CT_RELATED_CAP + 1 },
+      (_, index) => `src/lib/__tests__/spec-${index}.ct.spec.ts`,
+    );
+    const root = fixtureRoot({
+      'src/lib/Shared.svelte': '<div />',
+      'src/lib/__tests__/Host.svelte': "<script>import Shared from '../Shared.svelte';</script>",
+      ...Object.fromEntries(ctTests.map((spec) => [spec, "import Host from './Host.svelte';"])),
+    });
+    const options = { root, ctTests };
+    const reason = `${CT_RELATED_CAP + 1} related component test specs (over the ${CT_RELATED_CAP}-spec cap)`;
+
+    const plan = createVerificationPlan(['src/lib/Shared.svelte'], options);
+    const ctChecks = plan.checks.filter((check) => check.id.startsWith('ct-'));
+    expect(ctChecks.map((check) => check.id)).toEqual(['ct-full']);
+    expect(plan.fullCtReasons).toEqual([reason]);
+
+    const skipped = createVerificationPlan(['src/lib/Shared.svelte'], {
+      ...options,
+      skipCtFull: true,
+    });
+    expect(skipped.checks.filter((check) => check.id.startsWith('ct-'))).toEqual([]);
+    expect(skipped.skipped).toMatchObject([{ id: 'ct-full', reasons: [reason] }]);
+
+    expect(
+      createVerificationPlan(['src/lib/Shared.svelte'], {
+        ...options,
+        ctTests: ctTests.slice(1),
+      }).checks.find((check) => check.id === 'ct-related')?.args,
+    ).toHaveLength(4 + CT_RELATED_CAP);
   });
 
   it('selects preview-based behavior tests through imports without inferring sibling files', () => {
