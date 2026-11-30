@@ -101,6 +101,7 @@
       )}
       onpointerenter={() => sidebar.requestPeek('hover')}
       onpointerleave={() => sidebar.props.peek() === 'hover' && sidebar.dismissPeek()}
+      data-browser-view-overlay={sidebar.peekOpen ? '' : undefined}
       {...restProps}
     >
       <div

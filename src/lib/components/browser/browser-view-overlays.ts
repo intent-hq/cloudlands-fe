@@ -147,9 +147,15 @@ class OverlayTracker {
       attributes: true,
       attributeFilter: ['data-state', 'open', 'hidden', 'class', 'style'],
     });
+    // An overlay that slides or grows (the peeking sidebar) reaches its final box
+    // only after its transition, with no further mutation.
+    document.addEventListener('transitionend', this.onTransitionEnd, true);
   }
 
+  private readonly onTransitionEnd = (): void => this.schedule();
+
   private stop(): void {
+    document.removeEventListener('transitionend', this.onTransitionEnd, true);
     this.observer?.disconnect();
     this.observer = null;
     if (this.frame !== null) cancelAnimationFrame(this.frame);
