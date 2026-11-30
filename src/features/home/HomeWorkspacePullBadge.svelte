@@ -1,16 +1,10 @@
 <script lang="ts">
   import * as Tooltip from '$lib/components/ui/tooltip';
   import Fa from 'svelte-fa';
-  import {
-    faCircleCheck,
-    faCircleExclamation,
-    faCircleXmark,
-    faClock,
-  } from '@fortawesome/free-solid-svg-icons';
   import { buildWorkspacePRPresentationModel } from '$lib/components/workspace/sidebar/workspace-pr-presentation';
   import { prRepoFromUrl } from '$lib/components/workspace/sidebar/sidebar-changes-utils';
   import { PullRequestStatus, type Workspace } from '$shared/types';
-  import { m } from '$shared/paraglide/messages.js';
+  import { getPrStatusAppearance } from '$lib/utils/pr-status-appearance';
   import { isPlainFolderWorkspace } from '$lib/utils/plain-folder-workspace';
 
   let { workspace }: { workspace: Workspace } = $props();
@@ -49,62 +43,19 @@
   const pull = $derived(
     candidates.find((pr) => pr.number === lifecycle?.number && pr.url === lifecycle.url),
   );
-  const appearance = $derived.by(() => {
-    if (!pull || !lifecycle) return null;
-    const base = {
-      label: lifecycle.accessibleStateLabel,
-      icon: lifecycle.statusIcon,
-      color: lifecycle.foregroundClass,
-      background: lifecycle.backgroundClass,
-    };
-    // Enrichment is optional. Missing values retain the explicit lifecycle state.
-    if (pull.status !== PullRequestStatus.Open || pull.isDraft) return base;
-    if (pull.isInMergeQueue === true)
-      return { ...base, label: m.workspace_prSection_statusQueued_label(), icon: faClock };
-    if (pull.mergeConflicts === true || pull.mergeableState === 'dirty')
-      return {
-        ...base,
-        label: m.home_pr_badge_conflict(),
-        icon: faCircleExclamation,
-        color: 'text-danger',
-        background: 'bg-danger-background/10',
-      };
-    if ((pull.ciStatus?.failed ?? 0) > 0)
-      return {
-        ...base,
-        label: m.home_pr_badge_ci_failed(),
-        icon: faCircleXmark,
-        color: 'text-danger',
-        background: 'bg-danger-background/10',
-      };
-    if (pull.reviewDecision === 'CHANGES_REQUESTED')
-      return {
-        ...base,
-        label: m.home_integrations_review_changes_requested(),
-        icon: faCircleExclamation,
-        color: 'text-danger',
-        background: 'bg-danger-background/10',
-      };
-    if ((pull.ciStatus?.pending ?? 0) > 0)
-      return {
-        ...base,
-        label: m.home_pr_badge_ci_running(),
-        icon: faClock,
-        color: 'text-muted-foreground',
-        background: 'bg-muted',
-      };
-    if (pull.reviewDecision === 'REVIEW_REQUIRED')
-      return {
-        ...base,
-        label: m.home_pr_badge_review_required(),
-        icon: faClock,
-        color: 'text-muted-foreground',
-        background: 'bg-muted',
-      };
-    if (pull.reviewDecision === 'APPROVED')
-      return { ...base, label: m.home_integrations_review_approved(), icon: faCircleCheck };
-    return base;
-  });
+  // Enrichment is optional. Missing values retain the explicit lifecycle state.
+  const appearance = $derived(
+    pull && lifecycle
+      ? getPrStatusAppearance({
+          lifecycle: lifecycle.status,
+          isInMergeQueue: pull.isInMergeQueue,
+          hasConflicts: pull.mergeConflicts === true || pull.mergeableState === 'dirty',
+          failedChecks: pull.ciStatus?.failed,
+          pendingChecks: pull.ciStatus?.pending,
+          reviewDecision: pull.reviewDecision,
+        })
+      : null,
+  );
 </script>
 
 {#if pull && appearance}
@@ -113,8 +64,9 @@
       ><Tooltip.Trigger
         >{#snippet child({ props: homeTooltipProps })}<span
             {...homeTooltipProps}
-            class="inline-flex min-w-0 max-w-full shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs {appearance.background} {appearance.color}"
+            class="inline-flex min-w-0 max-w-full shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs {appearance.backgroundClass} {appearance.foregroundClass}"
             data-home-workspace-pr-badge
+            data-pr-status={appearance.kind}
           >
             <Fa icon={appearance.icon} class="shrink-0" />
             <span class="truncate">{appearance.label}</span>
