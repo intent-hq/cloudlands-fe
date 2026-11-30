@@ -2026,7 +2026,12 @@
             {/each}
           </span>
         {/if}
-        <LineChangesBadge additions={change.additions} deletions={change.deletions} size="xs" />
+        <LineChangesBadge
+          additions={change.additions}
+          deletions={change.deletions}
+          size="xs"
+          class="shrink-0"
+        />
         <!-- Lock indicator: an agent's auto-commit is pending for this file -->
         {#if locked}
           <span role="img" aria-label={getLockedTooltip()} title={getLockedTooltip()}>
@@ -2040,9 +2045,9 @@
       </Button>
 
       <!-- Action buttons -->
-      <div class="absolute right-2 flex items-center gap-px">
+      <div class="flex shrink-0 items-center gap-px">
         <div
-          class="flex items-center gap-px bg-background opacity-0 group-hover:opacity-100 transition-opacity"
+          class="sr-only flex items-center gap-px group-hover:not-sr-only group-focus-within:not-sr-only"
         >
           {#if showStagingControls}
             <!-- Staging controls for merged changes (both staged and unstaged) -->
