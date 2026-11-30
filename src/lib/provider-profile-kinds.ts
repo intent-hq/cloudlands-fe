@@ -173,6 +173,37 @@ export function hasProfileKinds(entry: { id?: string; supportsProfiles?: boolean
   );
 }
 
+/**
+ * The Default configuration's env with `provider`'s API key set to `key`:
+ * every other saved entry is kept as it is (`keep`), so setting the key never
+ * drops overrides made in the Environment variables editor.
+ */
+export function defaultEnvWithApiKey(
+  provider: ProfileProvider,
+  saved: readonly EnvEntryRead[],
+  key: string,
+): EnvEntryWrite[] {
+  const secretKey = secretKeyFor('apiKey', provider);
+  const same = (entry: EnvEntryRead) => entry.key.toUpperCase() === secretKey.toUpperCase();
+  return [
+    ...saved
+      .filter((entry) => !same(entry))
+      .map((entry) => ({ key: entry.key, kind: 'keep' as const })),
+    { key: secretKey, kind: 'set', value: key.trim() },
+  ];
+}
+
+/** Whether the Default configuration saves a non-empty API key for `provider`. */
+export function defaultHasApiKey(
+  provider: ProfileProvider,
+  saved: readonly EnvEntryRead[],
+): boolean {
+  const secretKey = secretKeyFor('apiKey', provider).toUpperCase();
+  return saved.some(
+    (entry) => entry.key.toUpperCase() === secretKey && entry.kind === 'set' && entry.value !== '',
+  );
+}
+
 /** The variable an API key / Token profile saves its secret in. */
 export function secretKeyFor(kind: 'apiKey' | 'token', provider: ProfileProvider): string {
   return kindKeys(provider, kind).set[0];

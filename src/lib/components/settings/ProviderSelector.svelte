@@ -71,6 +71,7 @@
   import ProviderProfiles from './ProviderProfiles.svelte';
   import ProviderProfileDialog from './ProviderProfileDialog.svelte';
   import ProviderProfileAddDialog from './ProviderProfileAddDialog.svelte';
+  import ProviderDefaultKeyDialog from './ProviderDefaultKeyDialog.svelte';
   import { hasProfileKinds, profileProviderFromBaseId } from '$lib/provider-profile-kinds';
   import ProviderFastModeMenuItems from './ProviderFastModeMenuItems.svelte';
   import ProviderRemoteMenuItems from './ProviderRemoteMenuItems.svelte';
@@ -221,7 +222,7 @@
 
   // Add profile is offered only on installed rows whose catalog entry
   // advertises named profiles (§5.54); other providers never show it.
-  /** Providers signed in with an API key profile instead of a CLI login. */
+  /** Providers signed in with an API key (Set API key or a key profile) instead of a CLI login. */
   const KEY_SIGN_IN_PROVIDERS = new Set(['dsh']);
 
   function supportsProfiles(providerId: string): boolean {
@@ -248,6 +249,16 @@
   const remoteReady$ = selectRemoteReadyProfilesVisible();
   const baseIdsWithProfiles$ = selectBaseIdsWithProfiles();
   const profilesLoadStatus$ = selectProviderProfilesLoadStatus();
+  // Set API key: the key on a key-sign-in provider's Default configuration.
+  let defaultKeyTarget = $state<{ providerId: string; providerName: string } | null>(null);
+  let defaultKeyOpen = $state(false);
+
+  function openDefaultKey(providerId: string, providerName: string) {
+    defaultKeyTarget = { providerId, providerName };
+    defaultKeyOpen = true;
+    if ($profilesLoadStatus$ !== 'success') appStore.dispatch(providerProfilesRequested());
+  }
+
   let defaultTarget = $state<{ providerId: string; providerName: string } | null>(null);
   let defaultOpen = $state(false);
 
@@ -582,6 +593,17 @@
                             </Menu.Item>
                           {/if}
 
+                          {#if canAddProfile && signsInWithKey}
+                            <Menu.Item
+                              class="cursor-pointer text-foreground"
+                              onSelect={() => openDefaultKey(provider.id, provider.name)}
+                            >
+                              <span class="flex size-4 shrink-0 items-center justify-center">
+                                <Fa icon={faKey} class="size-3.5 text-muted-foreground" />
+                              </span>
+                              {m.settings_providers_setApiKey_label()}
+                            </Menu.Item>
+                          {/if}
                           {#if canAddProfile}
                             <Menu.Item
                               class="cursor-pointer text-foreground"
@@ -590,14 +612,9 @@
                               }}
                             >
                               <span class="flex size-4 shrink-0 items-center justify-center">
-                                <Fa
-                                  icon={signsInWithKey ? faKey : faPlus}
-                                  class="size-3.5 text-muted-foreground"
-                                />
+                                <Fa icon={faPlus} class="size-3.5 text-muted-foreground" />
                               </span>
-                              {signsInWithKey
-                                ? m.settings_providers_addApiKey_label()
-                                : m.settings_providerProfiles_add_label()}
+                              {m.settings_providerProfiles_add_label()}
                             </Menu.Item>
                             <Menu.Item
                               class="cursor-pointer text-foreground"
@@ -716,6 +733,20 @@
       bind:open={addProfileOpen}
       providerId={addProfileTarget.providerId}
       providerName={addProfileTarget.providerName}
+    />
+  {/if}
+{/if}
+
+{#if defaultKeyTarget}
+  {@const keyProvider = profileProviderFromBaseId(defaultKeyTarget.providerId)}
+  {#if keyProvider}
+    <ProviderDefaultKeyDialog
+      bind:open={defaultKeyOpen}
+      providerId={defaultKeyTarget.providerId}
+      providerName={defaultKeyTarget.providerName}
+      provider={keyProvider}
+      defaultConfig={$defaultConfigs$[defaultKeyTarget.providerId]}
+      defaultsLoad={$profilesLoadStatus$}
     />
   {/if}
 {/if}
