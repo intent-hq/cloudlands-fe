@@ -2016,7 +2016,9 @@
         />
 
         {#if getDirectoryPath(displayPath)}
-          <span class="text-xs text-subtle truncate hidden sm:inline min-w-0 basis-0 grow max-w-max">
+          <span
+            class="text-xs text-subtle truncate hidden sm:inline min-w-0 basis-0 grow max-w-max"
+          >
             {#each getAllChangesHighlightedTextSegments(getDirectoryPath(displayPath)) as segment, i (i)}
               {#if segment.isMatch}
                 <mark class="rounded-sm bg-warning/10 px-0.5 text-foreground">{segment.text}</mark>
