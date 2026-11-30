@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.404.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.403.1...v2.404.0) (2026-11-30)
+
+
+### 🚀 Features
+
+* **panel-layout:** open Spec beside the chat on first write for every specialist ([#5180](https://github.com/intent-hq/cloudlands-fe/issues/5180)) ([fe80251](https://github.com/intent-hq/cloudlands-fe/commit/fe8025116b2f35acc2f4cafc7758f72bfbe839a2))
+
+
+### 🐛 Bug Fixes
+
+* **changes:** match commit group header padding to file headers ([#5178](https://github.com/intent-hq/cloudlands-fe/issues/5178)) ([686ead7](https://github.com/intent-hq/cloudlands-fe/commit/686ead7827244fbc68857031c5c52125ed5ee749))
+* **sidebar:** stop the Changes panel from scrolling sideways ([#5183](https://github.com/intent-hq/cloudlands-fe/issues/5183)) ([4c60bf8](https://github.com/intent-hq/cloudlands-fe/commit/4c60bf8046b21d257a196c3bf5e1e393fe8c2fb8))
+
 ## [2.403.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.403.0...v2.403.1) (2026-11-30)
 
 
