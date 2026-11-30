@@ -72,6 +72,7 @@
   } from '$lib/utils/browser-url-resolution';
   import BrowserOverflowMenu from './BrowserOverflowMenu.svelte';
   import { isIntentOsRenderer } from '$lib/utils/intent-os-renderer';
+  import { registerPageFullScreen } from './page-full-screen';
   import BrowserViewportMenu from './BrowserViewportMenu.svelte';
   import BrowserDeviceFrame from './BrowserDeviceFrame.svelte';
   import BrowserViewSlot from './BrowserViewSlot.svelte';
@@ -188,6 +189,21 @@
   // <webview>. A tab without a tabId keeps <webview>.
   const pagesMode$ = browserPagesMode;
   const mainOwned = $derived($pagesMode$ === 'main' && !!tabId);
+
+  // Without tab windows (the Labs setting is off), the page fills the screen
+  // itself; Escape gives it back.
+  function enterPageFullScreen() {
+    void webviewRef
+      ?.executeJavaScript('document.documentElement.requestFullscreen()', true)
+      .catch((error: unknown) => logger.warn('Page full screen failed', { error }));
+  }
+  const fullScreenAction = $derived(
+    !intentOs ? undefined : (onFullScreen ?? (mainOwned ? undefined : enterPageFullScreen)),
+  );
+  $effect(() => {
+    if (!tabId || !intentOs || onFullScreen || mainOwned) return;
+    return registerPageFullScreen(tabId, enterPageFullScreen);
+  });
 
   // Reference to the URL input for focusing while the identity is in edit mode.
   // The Input component exports focus, blur, select methods
@@ -1405,13 +1421,13 @@
             {#if isSecure}
               <Fa icon={faLock} class="shrink-0 text-muted-foreground" size="sm" />
             {/if}
-            <span class="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
-              >{identityTitle}</span
-            >
+            <span class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+              {identityTitle}
+            </span>
             {#if pageTitle && pageHostname && pageHostname !== pageTitle}
-              <span class="browser-toolbar-hostname truncate text-xs text-muted-foreground"
-                >{pageHostname}</span
-              >
+              <span class="browser-toolbar-hostname truncate text-xs text-muted-foreground">
+                {pageHostname}
+              </span>
             {/if}
           </Button>
         {/if}
@@ -1456,7 +1472,7 @@
         onToggleElementPicker={() => void toggleElementPicker()}
         onViewportChange={(nextViewport) => onViewportChange?.(nextViewport)}
         onOpenExternal={intentOs ? undefined : openInExternalBrowser}
-        onFullScreen={intentOs ? onFullScreen : undefined}
+        onFullScreen={fullScreenAction}
         onCopyUrl={copyCurrentUrl}
         onScreenshot={captureScreenshot}
         onOpenConsole={() => openDevToolsPanel('console')}

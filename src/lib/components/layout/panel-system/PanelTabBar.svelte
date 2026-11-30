@@ -56,6 +56,7 @@
   import { startDrag, endDrag } from '$store/renderer/slices/tab-state/tab-state-slice';
   import { toggleExpandPanel } from '$store/renderer/slices/panel-layout/panel-layout-slice';
   import { openTabInOwnWindowRequested } from '$store/renderer/slices/tab-window/tab-window-slice';
+  import { pageFullScreenFor } from '$lib/components/browser/page-full-screen';
   import { tabWindowsAvailable } from '$lib/tab-window/tab-window-availability';
   import { isIntentOsRenderer } from '$lib/utils/intent-os-renderer';
   import { browserPagesMode } from '$lib/components/browser/main-owned-browser-page';
@@ -490,16 +491,21 @@
           icon: faArrowUpRightFromSquare,
           onClick: () => void openInExternalBrowser(tab),
         });
-      } else if (canOpenTabWindows) {
-        items.push({
-          id: 'full-screen',
-          label: m.browser_overflow_fullScreen_label(),
-          icon: faExpand,
-          onClick: () =>
-            appStore.dispatch(
-              openTabInOwnWindowRequested(layoutId ?? workspaceId, workspaceId, tab.id),
-            ),
-        });
+      } else {
+        const enterPageFullScreen = pageFullScreenFor(tab.id);
+        if (canOpenTabWindows || enterPageFullScreen) {
+          items.push({
+            id: 'full-screen',
+            label: m.browser_overflow_fullScreen_label(),
+            icon: faExpand,
+            onClick: () =>
+              canOpenTabWindows
+                ? appStore.dispatch(
+                    openTabInOwnWindowRequested(layoutId ?? workspaceId, workspaceId, tab.id),
+                  )
+                : enterPageFullScreen?.(),
+          });
+        }
       }
     } else if (tab.type === 'terminal') {
       items.push({
@@ -1411,9 +1417,9 @@
         {/if}
         {#if (activeTab && isTabRenameable(activeTab) && onTabRename) || contentActions?.primary || contentActions?.actions || contentActions?.destructive}
           <Menu.Group data-panel-actions-section="actions">
-            <Menu.Label alignIconColumn={false}
-              >{m.layout_panelTabBar_actionsSection_label()}</Menu.Label
-            >
+            <Menu.Label alignIconColumn={false}>
+              {m.layout_panelTabBar_actionsSection_label()}
+            </Menu.Label>
             {@render renameAction()}
             {@render contentActions?.primary?.()}
             {@render contentActions?.actions?.()}
@@ -1888,8 +1894,9 @@
                 <span
                   class="tab-title font-medium truncate max-w-24"
                   use:observeOverflow={(overflow) => (tabTitleOverflow[tab.id] = overflow)}
-                  >{tabTitle}</span
                 >
+                  {tabTitle}
+                </span>
               {/if}
 
               {#if tab.type === 'discussion' && !isActive}
@@ -1901,9 +1908,11 @@
                 />
               {/if}
               {#if isBackgroundAgent(tab)}
-                <span class="text-ui font-medium text-muted-foreground bg-muted px-1 py-0.5 rounded"
-                  >{m.layout_panelTabBar_bgBadge_label()}</span
+                <span
+                  class="text-ui font-medium text-muted-foreground bg-muted px-1 py-0.5 rounded"
                 >
+                  {m.layout_panelTabBar_bgBadge_label()}
+                </span>
               {/if}
 
               {#if tab.hasUnsavedChanges}
