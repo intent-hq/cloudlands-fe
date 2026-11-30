@@ -60,6 +60,11 @@ export interface PanelTab {
   agentId?: string;
   terminalId?: string;
   scriptId?: string;
+  /**
+   * A script tab showing a remote agent's run of the script on its machine
+   * (`remoteScripts: 1`) instead of the backend's own run.
+   */
+  remoteAgentId?: string;
   hookId?: string;
   diffPath?: string;
   browserUrl?: string;

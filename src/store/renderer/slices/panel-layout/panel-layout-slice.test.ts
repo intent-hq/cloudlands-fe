@@ -52,6 +52,7 @@ import {
   setDeferSpecTab,
   toggleExpandPanel,
   updateTabTitle,
+  setScriptTabRun,
   updateTabBrowserUrl,
   updateTabViewport,
   updateFileTabPath,
@@ -105,7 +106,13 @@ function emptyState(): PanelLayoutSliceState {
 /** Create state with a single panel containing some tabs */
 function stateWithPanel(
   panelId = 'p1',
-  tabs: Array<{ id: string; type: string; title: string; filePath?: string }> = [],
+  tabs: Array<{
+    id: string;
+    type: string;
+    title: string;
+    filePath?: string;
+    scriptId?: string;
+  }> = [],
 ) {
   const state = emptyState();
   state.byWorkspaceId[WS] = {
@@ -3775,6 +3782,24 @@ describe('panelLayoutReducer', () => {
       const state = stateWithPanel('p1', [{ id: 't1', type: 'note', title: 'Old Title' }]);
       const result = panelLayoutReducer(state, updateTabTitle(WS, 't1', 'New Title'));
       expect(result.byWorkspaceId[WS].panels.p1.tabs[0].title).toBe('New Title');
+    });
+  });
+
+  describe('setScriptTabRun', () => {
+    it("sets and clears the remote run on that script's tabs only", () => {
+      const state = stateWithPanel('p1', [
+        { id: 's1', type: 'terminal', title: 'dev', scriptId: 'dev' },
+        { id: 's2', type: 'terminal', title: 'build', scriptId: 'build' },
+      ]);
+      let result = panelLayoutReducer(state, setScriptTabRun(WS, 'dev', 'agent-remote'));
+      const run = (id: string) =>
+        result.byWorkspaceId[WS].panels.p1.tabs.find((tab) => tab.id === id)?.remoteAgentId;
+      expect(run('s1')).toBe('agent-remote');
+      expect(run('s2')).toBeUndefined();
+
+      result = panelLayoutReducer(result, setScriptTabRun(WS, 'dev', null));
+      expect(run('s1')).toBeUndefined();
+      expect(panelLayoutReducer(result, setScriptTabRun(WS, 'dev', null))).toBe(result);
     });
   });
 

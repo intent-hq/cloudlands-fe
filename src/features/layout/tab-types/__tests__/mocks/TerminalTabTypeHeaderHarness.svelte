@@ -7,12 +7,14 @@
   let {
     activeTabId,
     scriptId,
+    remoteAgentId,
     workspaceId = 'workspace-1',
     firstMounted = true,
     secondMounted = true,
   }: {
     activeTabId: string;
     scriptId?: string;
+    remoteAgentId?: string;
     workspaceId?: string;
     firstMounted?: boolean;
     secondMounted?: boolean;
@@ -25,6 +27,7 @@
     closable: true,
     terminalId: scriptId ? undefined : 'terminal-session-1',
     scriptId,
+    remoteAgentId,
   });
   const secondTab: PanelTab = {
     id: 'terminal-tab-2',
@@ -60,6 +63,7 @@
 <Menu.Root>
   <Menu.Trigger aria-label="Panel actions">Panel actions</Menu.Trigger>
   <Menu.Content portal={false}>
+    {@render header.actions.current?.display?.()}
     {@render header.actions.current?.actions?.()}
   </Menu.Content>
 </Menu.Root>

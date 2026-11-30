@@ -34,6 +34,7 @@ function terminalState(
         recentlyCreatedTerminals: [],
         daemonBootId: null,
         selectedScriptId,
+        machineRunSelection: null,
         placements,
       },
     },

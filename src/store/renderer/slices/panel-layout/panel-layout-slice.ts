@@ -1861,6 +1861,11 @@ export const updateTabTitle = createAction<[wsId: string, tabId: string, newTitl
   'panelLayout/updateTabTitle',
 );
 
+/** Show a remote agent's run (`null`: the backend's own run) in a script's tabs in this layout. */
+export const setScriptTabRun = createAction<
+  [wsId: string, scriptId: string, remoteAgentId: string | null]
+>('panelLayout/setScriptTabRun');
+
 /**
  * `requestedUrl` maintains the tab's persisted pre-rewrite URL
  * (intent-hq/monorepo#2789): a string records it (rewritten/tunneled opens),
@@ -3494,6 +3499,27 @@ panelLayoutReducer.with(updateTabTitle, (state, { payload: [wsId, tabId, newTitl
     });
   }
   return state;
+});
+panelLayoutReducer.with(setScriptTabRun, (state, { payload: [wsId, scriptId, remoteAgentId] }) => {
+  const ws = getWorkspaceState(state, wsId);
+  const target = remoteAgentId ?? undefined;
+  const retarget = (tab: PanelTab): PanelTab => {
+    if (tab.type !== 'terminal' || tab.scriptId !== scriptId || tab.remoteAgentId === target) {
+      return tab;
+    }
+    const { remoteAgentId: _previous, ...rest } = tab;
+    return target ? { ...rest, remoteAgentId: target } : rest;
+  };
+  let changed = false;
+  const panels = Object.fromEntries(
+    Object.entries(ws.panels).map(([panelId, panel]) => {
+      const tabs = panel.tabs.map(retarget);
+      if (tabs.every((tab, index) => tab === panel.tabs[index])) return [panelId, panel];
+      changed = true;
+      return [panelId, { ...panel, tabs }];
+    }),
+  );
+  return changed ? setWorkspaceState(state, wsId, { ...ws, panels }) : state;
 });
 // --- Update Tab Browser URL ---
 panelLayoutReducer.with(

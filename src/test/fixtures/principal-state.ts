@@ -40,6 +40,7 @@ export function admitLegacyPrincipal(
     conversationGoal?: 1;
     remoteSetupRetry?: 1;
     repoCreate?: 1;
+    remoteScripts?: 1;
   } = {},
   daemonMode?: DaemonMode,
 ): void {

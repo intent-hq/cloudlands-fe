@@ -77,9 +77,14 @@
   import {
     getScriptStatusKind,
     isLiveScriptStatus,
+    SCRIPT_STATUS_TEXT_CLASS,
     type ScriptStatusKind,
   } from '$features/scripts/utils/script-status';
-  import { machineRunStatus, scriptMachineRuns } from '$features/scripts/utils/script-location';
+  import {
+    machineRunStatus,
+    machineRunStatusTextClass,
+    scriptMachineRuns,
+  } from '$features/scripts/utils/script-location';
   import ScriptMachineLabel from '$features/scripts/components/ScriptMachineLabel.svelte';
   import MachineRunOutput from '$features/scripts/components/MachineRunOutput.svelte';
   import { notify } from '$lib/components/patterns/notify';
@@ -123,6 +128,7 @@
   import { store as appStore } from '$store/renderer/store';
   import { createTerminalOverlayResize } from './terminal-overlay-resize';
   import { getPanelLayoutManager } from '$features/layout/panel-layout-adapter';
+  import { setScriptTabRun } from '$store/renderer/slices/panel-layout/panel-layout-slice';
 
   // ============================================================================
   // Props & State
@@ -445,28 +451,28 @@
     running: {
       label: () => m.terminal_quakeOverlay_status_running(),
       dotClass: 'bg-green-500',
-      textClass: 'text-green-500',
+      textClass: SCRIPT_STATUS_TEXT_CLASS.running,
     },
     restarting: {
       label: () => m.workspace_devScripts_restarting_label(),
       dotClass: 'bg-warning',
-      textClass: 'text-warning-ink',
+      textClass: SCRIPT_STATUS_TEXT_CLASS.restarting,
     },
     idle: {
       label: () => m.terminal_quakeOverlay_status_idle(),
       dotClass: 'bg-muted-foreground/40',
-      textClass: 'text-zinc-400',
+      textClass: SCRIPT_STATUS_TEXT_CLASS.idle,
     },
     succeeded: {
       label: () => m.terminal_quakeOverlay_status_exitedZero(),
       dotClass: 'bg-green-500',
-      textClass: 'text-green-500',
+      textClass: SCRIPT_STATUS_TEXT_CLASS.succeeded,
     },
     failed: {
       label: (script) =>
         m.terminal_quakeOverlay_status_errorCode({ code: script.runtime.exitCode ?? 1 }),
       dotClass: 'bg-red-500',
-      textClass: 'text-red-400',
+      textClass: SCRIPT_STATUS_TEXT_CLASS.failed,
     },
     stopped: {
       label: (script) =>
@@ -474,12 +480,12 @@
           signal: (script.runtime.exitCode ?? 128) - 128,
         }),
       dotClass: 'bg-muted-foreground/60',
-      textClass: 'text-zinc-400',
+      textClass: SCRIPT_STATUS_TEXT_CLASS.stopped,
     },
     exited: {
       label: () => m.terminal_quakeOverlay_status_exited(),
       dotClass: 'bg-muted-foreground/40',
-      textClass: 'text-zinc-400',
+      textClass: SCRIPT_STATUS_TEXT_CLASS.exited,
     },
   };
 
@@ -620,7 +626,7 @@
   // A remote agent's run of the selected script on its machine (`remoteScripts: 1`):
   // the header and output then show that run instead of the backend's own.
   const remoteScriptsSupported$ = selectRemoteScriptsSupported();
-  let machineRunSelection = $state<{ scriptId: string; remoteAgentId: string } | null>(null);
+  const machineRunSelection = $derived($workspaceTerminalState$.machineRunSelection ?? null);
   const selectedMachineRun = $derived(
     $remoteScriptsSupported$ &&
       selectedScript &&
@@ -635,8 +641,8 @@
   );
 
   function selectMachineRun(scriptId: string, remoteAgentId: string): void {
-    machineRunSelection = { scriptId, remoteAgentId };
-    setSelectedScript(scriptId);
+    if (!workspaceId) return;
+    appStore.dispatch(selectScript(workspaceId, scriptId, remoteAgentId));
   }
 
   function handleMachineRunAction(operation: 'stop' | 'restart'): void {
@@ -796,13 +802,17 @@
     if (!workspaceId) return;
     const activeTerminal = $terminals.find((terminal) => terminal.id === $activeTerminalId);
     if (selectedScript) {
+      const remoteAgentId = selectedMachineRun?.remoteAgentId;
       getPanelLayoutManager(workspaceId).openUserTab({
         type: 'terminal',
         title: selectedScript.name,
         scriptId: selectedScript.id,
+        ...(remoteAgentId ? { remoteAgentId } : {}),
         workspaceId,
         closable: true,
       });
+      // A tab already open on the script is focused, not reopened: it takes the run too.
+      appStore.dispatch(setScriptTabRun(workspaceId, selectedScript.id, remoteAgentId ?? null));
       appStore.dispatch(setTerminalPlacement(workspaceId, selectedScript.id, 'panel'));
     } else if (activeTerminal) {
       getPanelLayoutManager(workspaceId).openUserTab({
@@ -1311,10 +1321,9 @@
               {#if selectedMachineRun && selectedMachineRunStatus}
                 <!-- A machine run: its status and machine; its ports are not tunnelled, so no Open link -->
                 <span
-                  class="{selectedMachineRunStatus.kind === 'lost'
-                    ? 'text-warning-ink'
-                    : STATUS_CONFIG[selectedMachineRunStatus.kind]
-                        .textClass} flex items-center gap-1 text-xs whitespace-nowrap flex-shrink-0"
+                  class="{machineRunStatusTextClass(
+                    selectedMachineRunStatus.kind,
+                  )} flex items-center gap-1 text-xs whitespace-nowrap flex-shrink-0"
                   data-machine-run-header-status={selectedMachineRunStatus.kind}
                 >
                   <Fa icon={faCircle} size="0.45em" />
@@ -1607,10 +1616,7 @@
               <TerminalSidebar
                 {workspaceId}
                 {selectedScriptId}
-                onSelectScript={(id) => {
-                  machineRunSelection = null;
-                  setSelectedScript(id);
-                }}
+                onSelectScript={setSelectedScript}
                 selectedRemoteAgentId={selectedMachineRun?.remoteAgentId ?? null}
                 onSelectMachineRun={selectMachineRun}
               />
