@@ -40,6 +40,8 @@ import {
   intentAppRiskPreviewReceived,
   intentAppRiskPreviewRequested,
   intentAppIconReceived,
+  intentAppLauncherRequested,
+  intentAppCloseRequested,
   intentAppOpenRequested,
   intentAppPackageChecked,
   intentAppPackageChosen,
@@ -108,6 +110,8 @@ const intentAppsRequests = {
     (await getApi()?.invoke(INTENT_APPS.UNINSTALL, { appId })) as IntentAppsActionResult<unknown>,
   open: async (appId: string): Promise<IntentAppsActionResult<unknown>> =>
     (await getApi()?.invoke(INTENT_APPS.OPEN, { appId })) as IntentAppsActionResult<unknown>,
+  close: async (appId: string): Promise<IntentAppsActionResult<unknown>> =>
+    (await getApi()?.invoke(INTENT_APPS.CLOSE, { appId })) as IntentAppsActionResult<unknown>,
   icon: async (appId: string): Promise<string | null> =>
     ((await getApi()?.invoke(INTENT_APPS.ICON, { appId })) as string | null | undefined) ?? null,
   pickFolder: async (): Promise<IntentAppsActionResult<{ path: string } | null>> =>
@@ -122,6 +126,8 @@ const intentAppsRequests = {
       appId,
       ...(cursor ? { cursor } : {}),
     })) as IntentAppsActionResult<IntentAppAuditPage>,
+  takeLauncherRequest: async (): Promise<boolean> =>
+    (await getApi()?.invoke(INTENT_APPS.TAKE_LAUNCHER_REQUEST, {})) === true,
 };
 
 function createChangedChannel(): EventChannel<IntentAppsState> {
@@ -131,6 +137,45 @@ function createChangedChannel(): EventChannel<IntentAppsState> {
     const listenerId = api.on(INTENT_APPS.CHANGED, (state: IntentAppsState) => emit(state));
     return () => api.offById(INTENT_APPS.CHANGED, listenerId);
   }, buffers.sliding<IntentAppsState>(1));
+}
+
+/** Main's hint that an Apps launcher request waits (`intent --open-app-launcher`). */
+function createLauncherChannel(): EventChannel<true> {
+  return eventChannel<true>((emit) => {
+    const api = getApi();
+    if (!api?.on) return () => {};
+    const listenerId = api.on(INTENT_APPS.OPEN_LAUNCHER, () => emit(true));
+    return () => api.offById(INTENT_APPS.OPEN_LAUNCHER, listenerId);
+  }, buffers.sliding<true>(1));
+}
+
+function* takeLauncherRequest(): SagaGenerator<void> {
+  try {
+    if (yield* call(intentAppsRequests.takeLauncherRequest)) {
+      yield* put(intentAppLauncherRequested());
+    }
+  } catch (error) {
+    logger.debug('Could not take the Apps launcher request', error);
+  }
+}
+
+/**
+ * Take a waiting Apps launcher request once at start (a launch while this
+ * window was starting) and on each hint from main. Main gives it only to the
+ * shown renderer of the target window.
+ */
+function* watchLauncherRequests(): SagaGenerator<void> {
+  if (!getApi()) return;
+  const channel = yield* call(createLauncherChannel);
+  try {
+    yield* call(takeLauncherRequest);
+    while (true) {
+      yield* take(channel);
+      yield* call(takeLauncherRequest);
+    }
+  } finally {
+    channel.close();
+  }
 }
 
 /** Load icons of listed apps that the slice does not hold yet. */
@@ -353,6 +398,10 @@ function* handleOpen({ payload: [appId] }: ReturnType<typeof intentAppOpenReques
   yield* runAction<unknown>('open', appId, () => intentAppsRequests.open(appId));
 }
 
+function* handleClose({ payload: [appId] }: ReturnType<typeof intentAppCloseRequested>) {
+  yield* runAction<unknown>('close', appId, () => intentAppsRequests.close(appId));
+}
+
 /** The native folder picker of the install review (a `$USER_PICK` entry). */
 function* handleFolderPick({
   payload: [requestId, access],
@@ -423,6 +472,7 @@ function* handleRiskPreview({
 export function* intentAppsSaga(): SagaGenerator<void> {
   yield* all([
     fork(watchChanges),
+    fork(watchLauncherRequests),
     takeEvery(intentAppsLabRequested, handleLab),
     takeEvery(intentAppsRefreshRequested, handleRefresh),
     takeEvery(intentAppPackagePickRequested, handlePick),
@@ -433,6 +483,7 @@ export function* intentAppsSaga(): SagaGenerator<void> {
     takeEvery(intentAppRevokeRequested, handleRevoke),
     takeEvery(intentAppUninstallRequested, handleUninstall),
     takeEvery(intentAppOpenRequested, handleOpen),
+    takeEvery(intentAppCloseRequested, handleClose),
     takeLeading(intentAppFolderPickRequested, handleFolderPick),
     takeLatest(intentAppAuditRequested, handleAudit),
     takeLatest(intentAppRiskPreviewRequested, handleRiskPreview),

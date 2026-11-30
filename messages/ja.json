@@ -9686,5 +9686,15 @@
   "intentApps_chrome_confirm_read": "アプリはこのフォルダのファイルを読み取れます。",
   "intentApps_chrome_confirm_write": "アプリはこのフォルダのファイルを変更および削除できます。",
   "intentApps_chrome_confirm_allow_label": "アクセスを許可",
-  "intentApps_chrome_confirm_cancel_label": "キャンセル"
+  "intentApps_chrome_confirm_cancel_label": "キャンセル",
+  "intentApps_launcher_button_label": "アプリ",
+  "intentApps_launcher_search_ariaLabel": "アプリを検索",
+  "intentApps_launcher_search_placeholder": "アプリを検索",
+  "intentApps_launcher_list_ariaLabel": "アプリ",
+  "intentApps_launcher_empty": "開けるアプリはまだありません。",
+  "intentApps_launcher_noMatch": "検索に一致するアプリはありません。",
+  "intentApps_launcher_settings_link": "アプリの設定を開く",
+  "intentApps_launcher_launchingApp_ariaLabel": "{name}（起動中）",
+  "intentApps_launcher_runningApp_ariaLabel": "{name}（実行中）",
+  "intentApps_launcher_stop_ariaLabel": "{name} を停止"
 }

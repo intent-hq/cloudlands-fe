@@ -24,6 +24,7 @@ export const inputMetadata = parseUiComponentMetadata({
     'src/features/hud/components/DockOverview.svelte',
     'src/features/hud/media-editor/recording/DockRecordingFrameMarks.svelte',
     'src/features/inline-html/InlineHtmlPreview.svelte',
+    'src/features/intent-apps/launcher/IntentAppLauncherPanel.svelte',
     'src/features/layout/components/content-header/ContentHeader.svelte',
     'src/features/onboarding/messages/DirectoryPickerView.svelte',
     'src/features/onboarding/messages/GitHubRepoTab.svelte',

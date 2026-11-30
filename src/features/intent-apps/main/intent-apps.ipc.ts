@@ -876,6 +876,20 @@ export function setupIntentAppsIPC(): void {
     ),
   );
   ipcMain.handle(
+    CHANNELS.CLOSE,
+    createValidatedHandler(
+      AppIdSchema,
+      async (event, { appId }) =>
+        action(async () => {
+          await labLoaded;
+          requireLab();
+          senderMachine(event).host.closeApp(appId);
+          return undefined;
+        }),
+      CHANNELS.CLOSE,
+    ),
+  );
+  ipcMain.handle(
     CHANNELS.ICON,
     createValidatedHandler(
       AppIdSchema,

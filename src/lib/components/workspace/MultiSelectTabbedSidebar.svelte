@@ -114,6 +114,7 @@
     type TabId,
   } from './multi-select-sidebar-tabs';
   import { m } from '$shared/paraglide/messages.js';
+  import IntentAppLauncherButton from '$features/intent-apps/launcher/IntentAppLauncherButton.svelte';
   import { isPlainFolderWorkspace } from '$lib/utils/plain-folder-workspace';
 
   interface Props {
@@ -1055,4 +1056,9 @@
       </section>
     {/each}
   </div>
+  {#if !panelOnly}
+    <div class="-mt-2 flex shrink-0 px-2 pb-2 empty:hidden" data-sidebar-footer>
+      <IntentAppLauncherButton />
+    </div>
+  {/if}
 </div>

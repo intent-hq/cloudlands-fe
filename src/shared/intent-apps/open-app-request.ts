@@ -8,6 +8,7 @@
 import { isIntentAppId } from './intent-apps-types';
 
 const OPEN_APP_FLAG = '--open-app';
+const OPEN_APP_LAUNCHER_FLAG = '--open-app-launcher';
 
 export interface OpenAppRequest {
   appId: string;
@@ -58,4 +59,13 @@ export function findOpenAppRequest(argv: readonly string[]): OpenAppRequest | nu
     }
   }
   return null;
+}
+
+/**
+ * `--open-app-launcher` (the Intent OS top bar's Apps button): open the Apps
+ * launcher. One token, so Chromium's reordering of a forwarded command line
+ * cannot split it; older builds ignore it and only bring a window forward.
+ */
+export function hasOpenAppLauncherRequest(argv: readonly string[]): boolean {
+  return argv.some((arg) => arg === OPEN_APP_LAUNCHER_FLAG);
 }

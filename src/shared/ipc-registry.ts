@@ -1354,12 +1354,19 @@ export const IPC_CHANNELS = {
     REVOKE: forwarded('intent-apps:revoke', intentAppsUnavailable),
     UNINSTALL: forwarded('intent-apps:uninstall', intentAppsUnavailable),
     OPEN: forwarded('intent-apps:open', intentAppsUnavailable),
+    // The Apps launcher's Stop: close the app's window on the sender's machine.
+    CLOSE: forwarded('intent-apps:close', intentAppsUnavailable),
     ICON: forwarded('intent-apps:icon', () => null),
     // M3: the native folder picker for a `$USER_PICK` entry of the install review.
     PICK_FOLDER: forwarded('intent-apps:pick-folder', intentAppsUnavailable),
     // M3: `app.audit.list` of one app.
     AUDIT_LIST: forwarded('intent-apps:audit-list', intentAppsUnavailable),
+    // The Apps launcher asked for from outside (`--open-app-launcher`): the shown
+    // renderer of the target window takes the request (true once) on OPEN_LAUNCHER
+    // (main→renderer) and on mount.
+    TAKE_LAUNCHER_REQUEST: forwarded('intent-apps:take-launcher-request', () => false),
     CHANGED: 'intent-apps:changed',
+    OPEN_LAUNCHER: 'intent-apps:open-launcher',
   },
   // An app window's own channels (`src/preload/intent-app.ts` names them literally).
   // Main answers them only for the app window's webContents and its
@@ -1519,6 +1526,7 @@ export const EVENT_CHANNELS = [
   'machine-rail:changed',
   'recent-agents:changed',
   'intent-apps:changed',
+  'intent-apps:open-launcher',
   'recent-agents:page-key',
   'machine-rail:toast',
   'machine-rail:backdrop-changed',

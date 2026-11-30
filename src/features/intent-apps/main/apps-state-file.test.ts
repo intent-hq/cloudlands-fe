@@ -68,6 +68,7 @@ describe('Intent OS apps state file', () => {
     );
     expect(doc).toEqual({
       version: 1,
+      launcher: true,
       apps: [
         { id: 'notes', name: 'Notes', icon: null, windowTitle: 'Intent App: Notes' },
         {
@@ -113,6 +114,7 @@ describe('Intent OS apps state file', () => {
     await writer.write([app('notes', 'Notes', true)]);
     await writer.clear();
     const doc = JSON.parse(await fs.readFile(path.join(dir, 'apps.json'), 'utf8'));
+    // No `launcher`: with the feature off the top bar shows no Apps button.
     expect(doc).toEqual({ version: 1, apps: [] });
   });
 });

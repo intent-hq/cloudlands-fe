@@ -9686,5 +9686,15 @@
   "intentApps_chrome_confirm_read": "應用程式可以讀取此資料夾中的檔案。",
   "intentApps_chrome_confirm_write": "應用程式可以變更和刪除此資料夾中的檔案。",
   "intentApps_chrome_confirm_allow_label": "授予存取權",
-  "intentApps_chrome_confirm_cancel_label": "取消"
+  "intentApps_chrome_confirm_cancel_label": "取消",
+  "intentApps_launcher_button_label": "應用程式",
+  "intentApps_launcher_search_ariaLabel": "搜尋應用程式",
+  "intentApps_launcher_search_placeholder": "搜尋應用程式",
+  "intentApps_launcher_list_ariaLabel": "應用程式",
+  "intentApps_launcher_empty": "尚無可開啟的應用程式。",
+  "intentApps_launcher_noMatch": "沒有符合搜尋的應用程式。",
+  "intentApps_launcher_settings_link": "前往應用程式設定",
+  "intentApps_launcher_launchingApp_ariaLabel": "{name}，正在開啟",
+  "intentApps_launcher_runningApp_ariaLabel": "{name}，執行中",
+  "intentApps_launcher_stop_ariaLabel": "停止 {name}"
 }

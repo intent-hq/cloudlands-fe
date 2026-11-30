@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { findOpenAppRequest, isOpenAppLink, parseOpenAppLink } from './open-app-request';
+import {
+  findOpenAppRequest,
+  hasOpenAppLauncherRequest,
+  isOpenAppLink,
+  parseOpenAppLink,
+} from './open-app-request';
 
 describe('Intent apps open entry', () => {
   it('reads `--open-app <id>` and `--open-app=<id>`', () => {
@@ -54,5 +59,12 @@ describe('Intent apps open entry', () => {
 
   it('ignores command lines without a request', () => {
     expect(findOpenAppRequest(['/opt/Intent', 'intent://open?path=/tmp'])).toBeNull();
+  });
+
+  it('reads `--open-app-launcher` as the launcher, never as an app id', () => {
+    const argv = ['/opt/Intent', '--ozone-platform=wayland', '--open-app-launcher'];
+    expect(hasOpenAppLauncherRequest(argv)).toBe(true);
+    expect(findOpenAppRequest(argv)).toBeNull();
+    expect(hasOpenAppLauncherRequest(['/opt/Intent', '--open-app', 'pomodoro-timer'])).toBe(false);
   });
 });

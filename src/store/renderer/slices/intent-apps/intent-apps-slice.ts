@@ -22,7 +22,7 @@ import {
 } from '$shared/intent-apps/intent-apps-types';
 
 export type IntentAppsActionKind =
-  'install' | 'approve' | 'revoke' | 'uninstall' | 'open' | 'lab' | 'pick-folder';
+  'install' | 'approve' | 'revoke' | 'uninstall' | 'open' | 'close' | 'lab' | 'pick-folder';
 
 /**
  * A package the user picked or dropped, uploaded to the window's machine and
@@ -93,6 +93,11 @@ export interface IntentAppsSliceState {
    * (`app.approve { dryRun: true }`), for the request with this `key`.
    */
   riskPreview: { key: string; pending: boolean; flags: string[] } | null;
+  /**
+   * Counts the Apps launcher requests from outside the window
+   * (`intent --open-app-launcher`) that this renderer took; a change opens it.
+   */
+  launcherRequests: number;
 }
 
 const initialState: IntentAppsSliceState = {
@@ -105,6 +110,7 @@ const initialState: IntentAppsSliceState = {
   audit: null,
   folderPick: null,
   riskPreview: null,
+  launcherRequests: 0,
 };
 
 export const intentAppsStateReceived = createAction<[state: IntentAppsState]>(
@@ -136,6 +142,8 @@ export const intentAppUninstallRequested = createAction<[appId: string]>(
   'intentApps/uninstallRequested',
 );
 export const intentAppOpenRequested = createAction<[appId: string]>('intentApps/openRequested');
+/** The Apps launcher's Stop: close the app's window. */
+export const intentAppCloseRequested = createAction<[appId: string]>('intentApps/closeRequested');
 /** The native folder picker for a `$USER_PICK` entry of the install review. */
 export const intentAppFolderPickRequested = createAction<
   [requestId: number, access: 'read' | 'write']
@@ -182,6 +190,9 @@ export const intentAppsActionFailed =
 export const intentAppPackageChecked = createAction<[packageInstall: IntentAppsPackageInstall]>(
   'intentApps/packageChecked',
 );
+/** Main gave this renderer an Apps launcher request (`intent --open-app-launcher`). */
+export const intentAppLauncherRequested = createAction('intentApps/launcherRequested');
+
 export const intentAppIconReceived =
   createAction<[key: string, url: string | null]>('intentApps/iconReceived');
 
@@ -261,3 +272,7 @@ intentAppsReducer.with(intentAppRiskPreviewReceived, (state, { payload: [key, fl
     ? { ...state, riskPreview: { key, pending: false, flags } }
     : state,
 );
+intentAppsReducer.with(intentAppLauncherRequested, (state) => ({
+  ...state,
+  launcherRequests: state.launcherRequests + 1,
+}));

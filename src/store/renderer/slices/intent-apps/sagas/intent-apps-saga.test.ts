@@ -88,6 +88,7 @@ function installMain(answers: Record<string, (payload: any) => unknown>) {
   return {
     invoke,
     push: (state: IntentAppsState) => listeners.get('intent-apps:changed')?.(state),
+    hintLauncher: () => listeners.get('intent-apps:open-launcher')?.(undefined),
   };
 }
 
@@ -122,8 +123,36 @@ describe('intentAppsSaga', () => {
     });
     const { task, getState } = createHarness();
     await settle();
-    expect(main.invoke.mock.calls).toEqual([['intent-apps:get-state', {}]]);
+    // Only the state read and the check for a waiting Apps launcher request.
+    expect(main.invoke.mock.calls).toEqual([
+      ['intent-apps:get-state', {}],
+      ['intent-apps:take-launcher-request', {}],
+    ]);
     expect(getState().intentApps.library.labEnabled).toBe(false);
+    task.cancel();
+  });
+
+  it('takes Apps launcher requests at start and on each hint from main', async () => {
+    let waiting = true;
+    const main = installMain({
+      'intent-apps:get-state': () => libraryState(),
+      'intent-apps:take-launcher-request': () => {
+        const taken = waiting;
+        waiting = false;
+        return taken;
+      },
+    });
+    const { task, getState } = createHarness();
+    await settle();
+    expect(getState().intentApps.launcherRequests).toBe(1);
+    main.hintLauncher();
+    await settle();
+    // The hint found no request waiting for this renderer.
+    expect(getState().intentApps.launcherRequests).toBe(1);
+    waiting = true;
+    main.hintLauncher();
+    await settle();
+    expect(getState().intentApps.launcherRequests).toBe(2);
     task.cancel();
   });
 

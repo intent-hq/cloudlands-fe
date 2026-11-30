@@ -639,6 +639,12 @@ export class IntentAppHost {
     return run;
   }
 
+  /** Close `appId`'s window as a user close would (the launcher's Stop); no-op when it is not open. */
+  closeApp(appId: string): void {
+    const entry = this.open.get(appId);
+    if (entry && !entry.window.isDestroyed()) this.endWindow(entry, 'closed', false);
+  }
+
   /** Close every app window and cancel every open in progress (Labs switch off, quit). */
   closeAll(reason: SessionEndReason = 'closed'): void {
     this.generation += 1;

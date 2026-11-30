@@ -2,6 +2,7 @@
   import { Button } from '$lib/components/ui/button';
   import SidebarIcon from '$lib/components/icons/SidebarIcon.svelte';
   import SidebarSectionTabs from './SidebarSectionTabs.svelte';
+  import IntentAppLauncherButton from '$features/intent-apps/launcher/IntentAppLauncherButton.svelte';
   import { m } from '$shared/paraglide/messages.js';
 
   let {
@@ -40,4 +41,10 @@
       <SidebarSectionTabs {workspaceId} orientation="vertical" />
     </div>
   {/if}
+  <div class="mt-auto shrink-0 pb-3 empty:hidden" data-sidebar-rail-footer>
+    <IntentAppLauncherButton
+      placement={side === 'left' ? 'rail-left' : 'rail-right'}
+      {tooltipDisabled}
+    />
+  </div>
 </div>
