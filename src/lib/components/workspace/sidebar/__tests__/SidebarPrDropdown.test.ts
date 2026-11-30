@@ -5,7 +5,10 @@ import { ensureWorkspacePullRequestPool } from '$features/workspace/workspace-de
 import { handleLink } from '$features/navigation/link-handler';
 import { m } from '$shared/paraglide/messages.js';
 import SidebarPrDropdown from '../SidebarPrDropdown.svelte';
-import type { WorkspacePRPresentationRow } from '../workspace-pr-presentation';
+import {
+  getPRStatusPresentation,
+  type WorkspacePRPresentationRow,
+} from '../workspace-pr-presentation';
 
 vi.mock('$features/workspace/workspace-detail-hydration', () => ({
   ensureWorkspacePullRequestPool: vi.fn(),
@@ -64,7 +67,7 @@ describe('SidebarPrDropdown hydration', () => {
   });
 
   it.each([
-    [{ queued: true }, 'hourglass'],
+    [{ queued: true, ...getPRStatusPresentation('open', true) }, 'hourglass'],
     [{ status: 'merged' as const }, 'merge'],
     [{}, 'pull-request'],
   ])('leads the trigger with the %o glyph', (overrides, glyph) => {
