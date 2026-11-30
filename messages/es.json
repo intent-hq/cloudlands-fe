@@ -9694,5 +9694,6 @@
   "intentApps_launcher_openApp_ariaLabel": "{name}, abierta",
   "intentApps_launcher_empty": "Aún no hay apps para abrir.",
   "intentApps_launcher_noMatch": "Ninguna app coincide con la búsqueda.",
-  "intentApps_launcher_settings_link": "Ir a los ajustes de apps"
+  "intentApps_launcher_settings_link": "Ir a los ajustes de apps",
+  "intentApps_launcher_launchingApp_ariaLabel": "{name}, abriéndose"
 }

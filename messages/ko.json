@@ -9694,5 +9694,6 @@
   "intentApps_launcher_openApp_ariaLabel": "{name}, 열림",
   "intentApps_launcher_empty": "아직 열 수 있는 앱이 없습니다.",
   "intentApps_launcher_noMatch": "검색과 일치하는 앱이 없습니다.",
-  "intentApps_launcher_settings_link": "앱 설정으로 이동"
+  "intentApps_launcher_settings_link": "앱 설정으로 이동",
+  "intentApps_launcher_launchingApp_ariaLabel": "{name}, 여는 중"
 }

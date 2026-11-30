@@ -5,10 +5,12 @@
    * filters, the arrow keys move the selection, Enter opens the selected
    * (first) match. Focus stays in the search field; the grid follows it with
    * `aria-activedescendant`. Without apps it shows one line and a link to the
-   * Apps settings. Presentational: the caller opens apps and settings.
+   * Apps settings. The app being launched shows a loader over its icon.
+   * Presentational: the caller opens apps and settings.
    */
   import { onMount, tick } from 'svelte';
   import { Button } from '$lib/components/ui/button';
+  import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import { Input } from '$lib/components/ui/input';
   import { menuItem } from '$lib/components/ui/menu';
   import { m } from '$shared/paraglide/messages.js';
@@ -24,6 +26,7 @@
     apps,
     icons,
     openAppIds,
+    launchingAppId = null,
     initialQuery = '',
     autofocus = true,
     onOpen,
@@ -33,6 +36,8 @@
     /** Loaded icon data URLs by `<appId>@<bundleHash>`. */
     icons: Record<string, string | null>;
     openAppIds: readonly string[];
+    /** The app whose window is starting (its tile shows a loader). */
+    launchingAppId?: string | null;
     initialQuery?: string;
     autofocus?: boolean;
     onOpen: (appId: string) => void;
@@ -113,6 +118,7 @@
       {#each shown as app (app.id)}
         {@const isOpen = openAppIds.includes(app.id)}
         {@const isActive = active?.id === app.id}
+        {@const isLaunching = launchingAppId === app.id}
         <!-- Options take the pointer; the keyboard stays in the search field (combobox). -->
         <Button
           id={tileId(app)}
@@ -122,9 +128,12 @@
           role="option"
           tabindex={-1}
           aria-selected={isActive}
-          aria-label={isOpen
-            ? m.intentApps_launcher_openApp_ariaLabel({ name: app.name })
-            : app.name}
+          aria-label={isLaunching
+            ? m.intentApps_launcher_launchingApp_ariaLabel({ name: app.name })
+            : isOpen
+              ? m.intentApps_launcher_openApp_ariaLabel({ name: app.name })
+              : app.name}
+          aria-busy={isLaunching || undefined}
           title={app.name}
           data-menu-item
           data-highlighted={isActive ? '' : undefined}
@@ -137,6 +146,7 @@
           onclick={() => onOpen(app.id)}
           data-intent-app-launcher-app={app.id}
           data-open={isOpen || undefined}
+          data-launching={isLaunching || undefined}
         >
           <span class="relative">
             <span
@@ -149,7 +159,15 @@
                 <span class="type-body font-medium">{app.name.slice(0, 1).toUpperCase()}</span>
               {/if}
             </span>
-            {#if isOpen}
+            {#if isLaunching}
+              <span
+                class="absolute inset-0 flex items-center justify-center rounded-(--radius-small) bg-popover/70"
+                aria-hidden="true"
+                data-intent-app-launcher-launching
+              >
+                <IntentMarkLoader size={16} />
+              </span>
+            {:else if isOpen}
               <span
                 class="absolute -bottom-1 left-1/2 size-1 -translate-x-1/2 rounded-full bg-foreground/70"
                 aria-hidden="true"

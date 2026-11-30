@@ -9694,5 +9694,6 @@
   "intentApps_launcher_openApp_ariaLabel": "{name}, open",
   "intentApps_launcher_empty": "No apps to open yet.",
   "intentApps_launcher_noMatch": "No apps match your search.",
-  "intentApps_launcher_settings_link": "Go to app settings"
+  "intentApps_launcher_settings_link": "Go to app settings",
+  "intentApps_launcher_launchingApp_ariaLabel": "{name}, opening"
 }

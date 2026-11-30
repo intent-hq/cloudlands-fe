@@ -11,6 +11,7 @@
       many: { props: { scene: 'many' } },
       'no-match': { props: { scene: 'no-match' } },
       'open-app': { props: { scene: 'open-app' } },
+      launching: { props: { scene: 'launching' } },
     },
   });
 </script>
@@ -26,7 +27,7 @@
   import { privilegedAppFixture } from '../intent-apps-fixtures';
   import IntentAppLauncherPanel from './IntentAppLauncherPanel.svelte';
 
-  type Scene = 'empty' | 'few' | 'many' | 'no-match' | 'open-app';
+  type Scene = 'empty' | 'few' | 'many' | 'no-match' | 'open-app' | 'launching';
   let { scene }: { scene: Scene } = $props();
 
   // i18n-ignore-start (preview fixture app names)
@@ -101,6 +102,7 @@
           {apps}
           {icons}
           {openAppIds}
+          launchingAppId={scene === 'launching' ? 'reading-list' : null}
           {initialQuery}
           onOpen={() => {}}
           onOpenSettings={() => {}}
