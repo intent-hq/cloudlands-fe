@@ -4,7 +4,6 @@ import {
   faCircleExclamation,
   faCircleXmark,
   faClock,
-  faHourglassHalf,
 } from '@fortawesome/free-solid-svg-icons';
 import { m } from '$shared/paraglide/messages.js';
 import { getPRStatusPresentation } from '$lib/components/workspace/sidebar/workspace-pr-presentation';
@@ -61,9 +60,12 @@ const SUCCESS = { foregroundClass: 'text-success', backgroundClass: 'bg-success/
 const DANGER = { foregroundClass: 'text-danger', backgroundClass: 'bg-danger-background/10' };
 const MUTED = { foregroundClass: 'text-muted-foreground', backgroundClass: 'bg-muted' };
 
-/** Lifecycle states keep the sidebar PR list's presentation. */
-function lifecycleAppearance(lifecycle: PrLifecycle): Omit<PrStatusAppearance, 'kind'> {
-  const presentation = getPRStatusPresentation(lifecycle, false);
+/** Lifecycle and queued states keep the sidebar PR list's presentation. */
+function lifecycleAppearance(
+  lifecycle: PrLifecycle,
+  queued = false,
+): Omit<PrStatusAppearance, 'kind'> {
+  const presentation = getPRStatusPresentation(lifecycle, queued);
   return {
     icon: presentation.statusIcon,
     foregroundClass: presentation.foregroundClass,
@@ -77,12 +79,7 @@ const APPEARANCE: Record<PrStatusKind, () => Omit<PrStatusAppearance, 'kind'>> =
   draft: () => lifecycleAppearance('draft'),
   merged: () => lifecycleAppearance('merged'),
   closed: () => lifecycleAppearance('closed'),
-  queued: () => ({
-    icon: faHourglassHalf,
-    foregroundClass: 'text-info',
-    backgroundClass: 'bg-info/10',
-    label: m.workspace_prSection_statusQueued_label(),
-  }),
+  queued: () => lifecycleAppearance('open', true),
   conflict: () => ({
     icon: faCircleExclamation,
     ...DANGER,

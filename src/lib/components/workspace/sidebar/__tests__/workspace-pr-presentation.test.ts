@@ -2,6 +2,7 @@ import type { PrMonitorRow, PrMonitorSnapshot } from '$features/pr-monitor/pr-mo
 import type { PullRequestInfo } from '$shared/types';
 import { PullRequestStatus } from '$shared/types';
 import { describe, expect, it } from 'vitest';
+import { faHourglassHalf } from '@fortawesome/free-solid-svg-icons';
 import { buildWorkspacePRPresentationModel } from '../workspace-pr-presentation';
 
 const workspaceRepo = 'acme/widgets';
@@ -334,7 +335,7 @@ describe('buildWorkspacePRPresentationModel', () => {
       expect(row).toMatchObject({ status: 'draft', queued: false, accessibleStateLabel: 'Draft' });
     });
 
-    it('ranks a queued row ahead of a draft, keeping its open status and colour treatment', () => {
+    it('ranks a queued row ahead of a draft, keeping its open status with the hourglass', () => {
       const rows = build(
         [
           makePR({
@@ -355,8 +356,10 @@ describe('buildWorkspacePRPresentationModel', () => {
       ]);
       expect(rows[0]).toMatchObject({
         queued: true,
-        foregroundClass: 'text-success',
-        backgroundClass: 'bg-success/10',
+        statusIcon: faHourglassHalf,
+        foregroundClass: 'text-info',
+        backgroundClass: 'bg-info/10',
+        accessibleStateLabel: 'Queued',
       });
     });
 
