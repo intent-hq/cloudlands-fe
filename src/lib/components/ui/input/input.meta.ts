@@ -87,6 +87,7 @@ export const inputMetadata = parseUiComponentMetadata({
     'src/lib/components/workspace/PullRequestCreator.svelte',
     'src/lib/components/workspace/WorkspaceSidebarHeader.svelte',
     'src/lib/components/workspace/initializer/AddRemoteSetupModal.svelte',
+    'src/lib/components/workspace/initializer/ForgeRepoCreateForm.svelte',
     'src/lib/components/workspace/initializer/GitLabPickerList.svelte',
     'src/lib/components/workspace/initializer/GitLabProjectPicker.svelte',
     'src/lib/components/workspace/initializer/IssueSuggestions.svelte',

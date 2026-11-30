@@ -18,6 +18,9 @@ import type {
   CheckoutProjects,
   CheckoutSelection,
   CheckoutUnavailable,
+  CheckoutNamespaces,
+  CheckoutCreateProjectQuery,
+  CheckoutCreatedProject,
 } from '$shared/types/repository-checkout';
 import {
   connectGitLabWithToken,
@@ -39,6 +42,22 @@ export const checkoutRepoConfigRequested = createAsyncAction<
   [formId: string, scopeKey: string, query: CheckoutRepoConfigQuery],
   CheckoutResult<CheckoutRepoConfig> | { status: 'unsupported' }
 >('repositoryCheckout/repoConfigRequested', 'repositoryCheckout/repoConfig');
+
+/** "Add GitLab repo → Create" reads; `unsupported` without `repoCreate` on the capture. */
+export const checkoutNamespacesRequested = createAsyncAction<
+  [formId: string, scopeKey: string],
+  CheckoutResult<CheckoutNamespaces> | { status: 'unsupported' }
+>('repositoryCheckout/namespacesRequested', 'repositoryCheckout/namespaces');
+
+export const checkoutProjectNameChecked = createAsyncAction<
+  [formId: string, scopeKey: string, projectPath: string],
+  'available' | 'taken' | 'unknown'
+>('repositoryCheckout/projectNameCheckRequested', 'repositoryCheckout/projectNameChecked');
+
+export const checkoutProjectCreateRequested = createAsyncAction<
+  [formId: string, scopeKey: string, query: CheckoutCreateProjectQuery],
+  CheckoutResult<CheckoutCreatedProject> | { status: 'unsupported' }
+>('repositoryCheckout/projectCreateRequested', 'repositoryCheckout/projectCreated');
 
 export const opened = createAction<[formId: string, draft?: RepositoryCheckoutDraft]>(
   'repositoryCheckout/opened',

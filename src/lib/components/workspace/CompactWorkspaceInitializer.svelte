@@ -4,6 +4,7 @@
     selectPrincipalActionContext,
     selectPrincipalDraftProvenance,
     selectHostRole,
+    selectRepoCreateSupported,
   } from '$store/renderer/slices/principal/principal-selectors';
   const canCreateWorkspace$ = selectWorkspaceCreationVisible();
   const currentHostRole$ = selectHostRole();
@@ -158,6 +159,8 @@
     GitLabProjectPickerProps,
     GitLabBranchPickerProps,
   } from './initializer/gitlab-picker-types';
+  import type { RepoCreateSource } from './initializer/forge-repo-create';
+  import type { CheckoutUnavailable } from '$shared/types/repository-checkout';
   import {
     checkoutPickerCopy,
     checkoutPickerPage,
@@ -168,6 +171,9 @@
   import {
     opened as checkoutOpened,
     checkoutRepoConfigRequested,
+    checkoutNamespacesRequested,
+    checkoutProjectNameChecked,
+    checkoutProjectCreateRequested,
     closed as checkoutClosed,
     invalidDraftOpened,
     projectQueryChanged,
@@ -626,6 +632,70 @@
   const checkoutBranches$ = selectCheckoutBranches(checkoutFormId);
   const checkoutCanCreate$ = selectCheckoutCanCreate(checkoutFormId);
   const checkoutScope = $derived($checkoutForm$?.scopeKey ?? '');
+  const repoCreateSupported$ = selectRepoCreateSupported();
+  /** "Add GitLab repo → Create": every call uses the current capture; a new one rejects. */
+  function gitlabCreateSource(): RepoCreateSource {
+    const scopeKey = () => {
+      const form = selectCheckoutForm.select(appStore.state, checkoutFormId);
+      if (form?.status !== 'ready' || !form.scopeKey)
+        throw new Error(m.gitlabCheckout_retired_description());
+      return form.scopeKey;
+    };
+    return {
+      forge: 'gitlab',
+      get prefix() {
+        return `${($gitlabInstance$ ?? '').replace(/^https:\/\//, '').replace(/\/$/, '')}/`;
+      },
+      async loadOwners() {
+        ensureCheckout();
+        // The capture may still be pending when Create opens first.
+        for (let waited = 0; waited < 15_000; waited += 100) {
+          const form = selectCheckoutForm.select(appStore.state, checkoutFormId);
+          if (form?.status === 'ready' && form.scopeKey) break;
+          if (form?.status === 'unavailable') break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        const action = checkoutNamespacesRequested(checkoutFormId, scopeKey());
+        appStore.dispatch(action);
+        const result = await action.promise;
+        if (result.status !== 'ready') throw new Error(checkoutCreateFailure(result));
+        return result.value.items.map((namespace) => ({
+          id: namespace.fullPath,
+          label: namespace.fullPath,
+          kind: namespace.kind,
+          ...(namespace.avatarUrl ? { avatarUrl: namespace.avatarUrl } : {}),
+        }));
+      },
+      async checkName(owner, name) {
+        const action = checkoutProjectNameChecked(checkoutFormId, scopeKey(), `${owner}/${name}`);
+        appStore.dispatch(action);
+        return action.promise;
+      },
+      async create(request) {
+        const scope = scopeKey();
+        const action = checkoutProjectCreateRequested(checkoutFormId, scope, {
+          namespacePath: request.owner,
+          name: request.name,
+          visibility: request.private ? 'private' : 'public',
+        });
+        appStore.dispatch(action);
+        const result = await action.promise;
+        if (result.status === 'ready') {
+          pickCheckoutProject(result.value.project.projectPath, scope);
+          return;
+        }
+        throw Object.assign(new Error(checkoutCreateFailure(result)), {
+          reason: result.status === 'unavailable' ? result.reason : undefined,
+        });
+      },
+    };
+  }
+  const gitlabCreate = gitlabCreateSource();
+  function checkoutCreateFailure(result: CheckoutUnavailable | { status: 'unsupported' }): string {
+    return result.status === 'unavailable'
+      ? checkoutFailureMessage(result)
+      : m.workspace_repoCreate_failed_label();
+  }
   function restoreCheckout(draft: RepositoryCheckoutDraft | undefined, invalid = false) {
     repoType = 'gitlab';
     repoPath = '';
@@ -723,6 +793,7 @@
     onSelect: pickCheckoutProject,
     onSelectRecent: pickRecentCheckoutProject,
     onRecover: recoverCheckout,
+    ...($repoCreateSupported$ ? { create: gitlabCreate } : {}),
   });
   const gitlabBranchPicker = $derived<GitLabBranchPickerProps>({
     isLoading: $checkoutForm$?.resolvingBranch,

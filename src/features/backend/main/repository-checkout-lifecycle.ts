@@ -9,6 +9,7 @@ import {
   CheckoutBranchesQuerySchema,
   CheckoutSelectionSchema,
   CheckoutRepoConfigQuerySchema,
+  CheckoutCreateProjectQuerySchema,
   type CheckoutCaptureQuery,
   type CheckoutResult,
 } from '$shared/types/repository-checkout';
@@ -27,6 +28,10 @@ const requestSchema = z.discriminatedUnion('kind', [
   bound.extend({ kind: z.literal('branches'), params: CheckoutBranchesQuerySchema }).strict(),
   bound.extend({ kind: z.literal('repoConfig'), params: CheckoutRepoConfigQuerySchema }).strict(),
   bound.extend({ kind: z.literal('warm'), params: CheckoutSelectionSchema }).strict(),
+  bound.extend({ kind: z.literal('namespaces'), params: CheckoutPageQuerySchema }).strict(),
+  bound
+    .extend({ kind: z.literal('createProject'), params: CheckoutCreateProjectQuerySchema })
+    .strict(),
 ]);
 const unavailable = () => ({
   ok: false as const,
@@ -166,6 +171,7 @@ export function registerRepositoryCheckoutHandlers(
             id,
             capture: lifetime.capture,
             ...(lifetime.repoConfigSupported ? { repoConfigSupported: true } : {}),
+            ...(lifetime.repoCreateSupported ? { repoCreateSupported: true } : {}),
           },
         },
       };
@@ -200,6 +206,13 @@ export function registerRepositoryCheckoutHandlers(
           break;
         case 'warm':
           result = await entry.lifetime.warm(input.params);
+          break;
+        case 'namespaces':
+          result = await entry.lifetime.namespaces(input.params);
+          break;
+        case 'createProject':
+          // Creation is not repeated on a timeout: the project may already exist.
+          result = await entry.lifetime.createProject(input.params);
           break;
       }
       if (!current(entry) || entry.lifetime.isCurrent() === false) {

@@ -26,6 +26,9 @@ import {
 import {
   opened,
   checkoutRepoConfigRequested,
+  checkoutNamespacesRequested,
+  checkoutProjectNameChecked,
+  checkoutProjectCreateRequested,
   closed,
   invalidDraftOpened,
   projectQueryChanged,
@@ -439,6 +442,77 @@ export function* repositoryCheckoutSaga(): SagaGenerator<void> {
         yield* put(action.success(unreachable));
       } finally {
         // A cancelled root must also settle the initializer's bounded probe.
+        if (yield* cancelled()) yield* put(action.success(retired));
+      }
+    });
+    yield* takeEvery(checkoutNamespacesRequested, function* (action) {
+      const [id, scope] = action.payload;
+      const runtime = runtimeFor(id, scope);
+      try {
+        if (!runtime || !(yield* current(runtime))) {
+          yield* put(action.success(retired));
+          return;
+        }
+        if (!runtime.session?.namespaces) {
+          yield* put(action.success({ status: 'unsupported' }));
+          return;
+        }
+        const value = yield* call([runtime.session, runtime.session.namespaces], { limit: 100 });
+        yield* authorityFailure(runtime, value);
+        yield* put(action.success(value));
+      } catch {
+        yield* put(action.success(unreachable));
+      } finally {
+        if (yield* cancelled()) yield* put(action.success(retired));
+      }
+    });
+    // `not-found` reads as available; a hidden project reads the same, so creation stays authoritative.
+    yield* takeEvery(checkoutProjectNameChecked, function* (action) {
+      const [id, scope, projectPath] = action.payload;
+      const runtime = runtimeFor(id, scope);
+      try {
+        if (!runtime?.session || !(yield* current(runtime))) {
+          yield* put(action.success('unknown'));
+          return;
+        }
+        const value = yield* call([runtime.session, runtime.session.project], { projectPath });
+        if (yield* authorityFailure(runtime, value)) {
+          yield* put(action.success('unknown'));
+          return;
+        }
+        yield* put(
+          action.success(
+            value.status === 'ready'
+              ? 'taken'
+              : value.reason === 'not-found'
+                ? 'available'
+                : 'unknown',
+          ),
+        );
+      } catch {
+        yield* put(action.success('unknown'));
+      } finally {
+        if (yield* cancelled()) yield* put(action.success('unknown'));
+      }
+    });
+    yield* takeEvery(checkoutProjectCreateRequested, function* (action) {
+      const [id, scope, query] = action.payload;
+      const runtime = runtimeFor(id, scope);
+      try {
+        if (!runtime || !(yield* current(runtime))) {
+          yield* put(action.success(retired));
+          return;
+        }
+        if (!runtime.session?.createProject) {
+          yield* put(action.success({ status: 'unsupported' }));
+          return;
+        }
+        const value = yield* call([runtime.session, runtime.session.createProject], query);
+        yield* authorityFailure(runtime, value);
+        yield* put(action.success(value));
+      } catch {
+        yield* put(action.success(unreachable));
+      } finally {
         if (yield* cancelled()) yield* put(action.success(retired));
       }
     });

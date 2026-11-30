@@ -1,4 +1,5 @@
 import type { Snippet } from 'svelte';
+import type { RepoCreateSource } from './forge-repo-create';
 
 /**
  * Presentation-only props. Shared checkout state owns admitted responses,
@@ -58,6 +59,8 @@ export interface GitLabProjectPickerProps extends GitLabPickerProps<GitLabProjec
   /** Explicit recent selection may begin a capture for this verified configured root. */
   onSelectRecent?: (projectPath: string, instanceBaseUrl: string) => void;
   onOpenChange?: (open: boolean, scopeKey: string) => void;
+  /** "Add GitLab repo → Create" (`repoCreate: 1`); `create` selects the new project. */
+  create?: RepoCreateSource;
 }
 
 interface GitLabBranchRow {
