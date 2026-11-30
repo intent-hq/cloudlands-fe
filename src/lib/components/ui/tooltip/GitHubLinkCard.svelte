@@ -86,7 +86,7 @@
         case 'queued':
           return {
             icon: faHourglassHalf,
-            iconClass: 'text-info',
+            iconClass: 'text-queued',
             badge: 'info',
             label: m.ui_linkTooltip_gitHubStateQueued_label(),
           };
@@ -179,7 +179,7 @@
     {/if}
     {#if mergeQueueSummary}
       <div class="github-link-card-queue" data-testid="github-link-card-merge-queue">
-        <Fa icon={faHourglassHalf} class="h-3 w-3 shrink-0 text-info" />
+        <Fa icon={faHourglassHalf} class="h-3 w-3 shrink-0 text-queued" />
         <span class="truncate">{mergeQueueSummary}</span>
       </div>
     {/if}

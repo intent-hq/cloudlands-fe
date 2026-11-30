@@ -95,7 +95,7 @@ describe('getPrStatusKind', () => {
 describe('getPrStatusAppearance', () => {
   it.each([
     [open, faCodePullRequest, 'text-success', 'Open'],
-    [{ ...open, isInMergeQueue: true }, faHourglassHalf, 'text-info', 'Queued'],
+    [{ ...open, isInMergeQueue: true }, faHourglassHalf, 'text-queued', 'Queued'],
     [{ ...open, hasConflicts: true }, faCircleExclamation, 'text-danger', 'Conflict'],
     [{ ...open, failedChecks: 1 }, faCircleXmark, 'text-danger', 'CI failed'],
     [{ lifecycle: 'draft' }, faCodePullRequest, 'text-muted-foreground', 'Draft'],

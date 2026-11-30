@@ -127,7 +127,7 @@
     scenario(
       'queued-first',
       'Queued and open PRs',
-      'Purple hourglass leads; the queued row sorts ahead of the open one.',
+      'Blue hourglass leads; the queued row sorts ahead of the open one.',
       rows({
         pullRequests: [pr(106), pr(105, { isInMergeQueue: true })],
       }),

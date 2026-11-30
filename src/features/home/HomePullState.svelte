@@ -26,7 +26,7 @@
           : state === 'queued'
             ? {
                 icon: faHourglassHalf,
-                color: 'text-info',
+                color: 'text-queued',
                 label: m.ui_linkTooltip_gitHubStateQueued_label(),
               }
             : {
