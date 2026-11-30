@@ -126,10 +126,14 @@
     ),
     scenario(
       'queued-first',
-      'Queued and open PRs',
-      'Blue hourglass leads; the queued row sorts ahead of the open one.',
+      'Queued, open and merged PRs',
+      'Blue hourglass leads and stays distinct from the purple merged row.',
       rows({
-        pullRequests: [pr(106), pr(105, { isInMergeQueue: true })],
+        pullRequests: [
+          pr(106),
+          pr(105, { isInMergeQueue: true }),
+          pr(107, { status: PullRequestStatus.Merged }),
+        ],
       }),
     ),
     scenario(
