@@ -2017,7 +2017,7 @@
 
         {#if getDirectoryPath(displayPath)}
           <span
-            class="text-xs text-subtle truncate hidden sm:inline min-w-0 basis-0 grow max-w-max"
+            class="text-xs text-subtle truncate hidden sm:inline min-w-0 basis-0 grow max-w-max -ml-2 indent-2"
           >
             {#each getAllChangesHighlightedTextSegments(getDirectoryPath(displayPath)) as segment, i (i)}
               {#if segment.isMatch}
