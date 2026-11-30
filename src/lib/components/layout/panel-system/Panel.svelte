@@ -199,8 +199,7 @@
   // svelte-ignore state_referenced_locally
   setPanelContext(panelId);
 
-  // Get the active tab - use optional chaining to handle workspace transitions
-  let activeTab = $derived(panel?.tabs?.find((t) => t.id === panel.activeTabId) ?? null);
+  let activeTab = $derived(panel.tabs.find((t) => t.id === panel.activeTabId) ?? null);
   let panelRef = $state.raw<HTMLDivElement | null>(null);
 
   // Keep recently-visited tabs mounted for faster switching
@@ -467,86 +466,83 @@
   }
 </script>
 
-{#if panel}
+<div
+  bind:this={panelRef}
+  class={cn(
+    'panel group/panel relative flex flex-col h-full overflow-hidden rounded-(--panel-shell-radius) text-foreground',
+  )}
+  class:bg-sidebar={panel.tabs.length === 0}
+  class:bg-background={panel.tabs.length > 0}
+  class:contained
+  data-panel-id={panelId}
+  data-layout-id={layoutId}
+  data-focused={isFocused}
+  data-focus-border-visible={isFocused && showFocusBorder}
+  data-empty-panel-shell={panel.tabs.length === 0 ? 'true' : undefined}
+  data-zoomed={isZoomed}
+  data-pristine={panel.pristine === true}
+  data-empty-panel-surface={panel.pristine === true && panel.tabs.length === 0 ? 'true' : undefined}
+  onfocusin={handlePanelFocus}
+  onpointerdowncapture={handlePanelPointerDown}
+  onkeydowncapture={handlePanelKeyDown}
+  ondragover={handleDragOver}
+  ondragleave={handleDragLeave}
+  ondrop={handleDrop}
+  role="region"
+  aria-label={m.layout_panel_ariaLabel()}
+>
+  <!-- Tab Bar (shows group label and actions when focused) -->
   <div
-    bind:this={panelRef}
-    class={cn(
-      'panel group/panel relative flex flex-col h-full overflow-hidden rounded-(--panel-shell-radius) text-foreground',
-    )}
-    class:bg-sidebar={panel.tabs.length === 0}
-    class:bg-background={panel.tabs.length > 0}
-    class:contained
-    data-panel-id={panelId}
-    data-layout-id={layoutId}
-    data-focused={isFocused}
-    data-focus-border-visible={isFocused && showFocusBorder}
-    data-empty-panel-shell={panel.tabs.length === 0 ? 'true' : undefined}
-    data-zoomed={isZoomed}
-    data-pristine={panel.pristine === true}
-    data-empty-panel-surface={panel.pristine === true && panel.tabs.length === 0
-      ? 'true'
-      : undefined}
-    onfocusin={handlePanelFocus}
-    onpointerdowncapture={handlePanelPointerDown}
-    onkeydowncapture={handlePanelKeyDown}
-    ondragover={handleDragOver}
-    ondragleave={handleDragLeave}
-    ondrop={handleDrop}
-    role="region"
-    aria-label={m.layout_panel_ariaLabel()}
+    data-panel-header
+    style={animateTabBar
+      ? 'animation: slideDownTabBar 350ms cubic-bezier(0.33, 1, 0.68, 1) 300ms forwards; opacity: 0; transform: translateY(-100%);'
+      : ''}
+    ondragenter={handleHeaderFileDragEnter}
+    ondragleave={handleHeaderFileDragLeave}
+    ondragover={handleHeaderFileDragOver}
+    ondrop={handleHeaderFileDrop}
   >
-    <!-- Tab Bar (shows group label and actions when focused) -->
-    <div
-      data-panel-header
-      style={animateTabBar
-        ? 'animation: slideDownTabBar 350ms cubic-bezier(0.33, 1, 0.68, 1) 300ms forwards; opacity: 0; transform: translateY(-100%);'
-        : ''}
-      ondragenter={handleHeaderFileDragEnter}
-      ondragleave={handleHeaderFileDragLeave}
-      ondragover={handleHeaderFileDragOver}
-      ondrop={handleHeaderFileDrop}
-    >
-      <PanelTabBar
-        tabs={panel?.tabs}
-        activeTabId={panel?.activeTabId}
-        attentionTabIds={panel?.attentionTabIds}
-        {panelId}
-        {workspaceId}
-        {layoutId}
-        {availableCanvasWidth}
-        {isRightmostPanel}
-        {isFocused}
-        contentActions={headerActions.current}
-        {onTabClick}
-        {onTabClose}
-        {onTabReorder}
-        {onTabMoveToPanel}
-        {onPaneDragFinish}
-        {onMovePaneUp}
-        {onMovePaneDown}
-        {onMovePaneLeft}
-        {onMovePaneRight}
-        {onMoveLeft}
-        {onMoveRight}
-        {onCloseOtherTabs}
-        {onCloseTabsToRight}
-        {onCloseAllTabs}
-        {onCloseAllOthersEverywhere}
-        {onClosePanel}
-        {onZoomToggle}
-        {isZoomed}
-        {onTabRename}
-        {onCreateAgent}
-        {onCreateAgentWithSpecialist}
-        {onCreateNote}
-        {onCreateTerminal}
-        {onOpenBrowser}
-        {onSplitHorizontal}
-      />
-    </div>
+    <PanelTabBar
+      tabs={panel.tabs}
+      activeTabId={panel.activeTabId}
+      attentionTabIds={panel.attentionTabIds}
+      {panelId}
+      {workspaceId}
+      {layoutId}
+      {availableCanvasWidth}
+      {isRightmostPanel}
+      {isFocused}
+      contentActions={headerActions.current}
+      {onTabClick}
+      {onTabClose}
+      {onTabReorder}
+      {onTabMoveToPanel}
+      {onPaneDragFinish}
+      {onMovePaneUp}
+      {onMovePaneDown}
+      {onMovePaneLeft}
+      {onMovePaneRight}
+      {onMoveLeft}
+      {onMoveRight}
+      {onCloseOtherTabs}
+      {onCloseTabsToRight}
+      {onCloseAllTabs}
+      {onCloseAllOthersEverywhere}
+      {onClosePanel}
+      {onZoomToggle}
+      {isZoomed}
+      {onTabRename}
+      {onCreateAgent}
+      {onCreateAgentWithSpecialist}
+      {onCreateNote}
+      {onCreateTerminal}
+      {onOpenBrowser}
+      {onSplitHorizontal}
+    />
+  </div>
 
-    <!-- Content Area -->
-    <!--
+  <!-- Content Area -->
+  <!--
     Tab content rendering strategy:
     - Render active tab + recently visited tabs (cached for 30s)
     - Inactive tabs are hidden with CSS but remain mounted
@@ -558,61 +554,60 @@
     - Editors from showing paste cursors
     - Content from interfering with drop zones
   -->
-    <div class={cn('panel-content flex-1 overflow-hidden', $isDragging && 'pointer-events-none')}>
-      {#if panel.tabs.length > 0 && activeTab}
-        <!-- Render all cached tabs, showing only the active one -->
-        {#each tabsToRender as tab (tab.id)}
-          {@const isActive = active && tab.id === panel.activeTabId}
-          <div
-            class="tab-content-wrapper h-full w-full"
-            class:hidden={!isActive && tab.type !== 'browser'}
-            class:browser-background={!isActive && tab.type === 'browser'}
-            data-tab-id={tab.id}
-            aria-hidden={!isActive}
-            inert={!isActive}
-          >
-            <PanelContentRenderer
-              {tab}
-              workspaceId={tab.workspaceId ?? workspaceId}
-              {layoutId}
-              {isActive}
-              isPanelFocused={isFocused && isActive}
-              onFocus={() => onFocus?.()}
-            />
-          </div>
-        {/each}
-      {:else if emptyState}
-        {@render emptyState()}
-      {:else}
-        <PanelEmptyState
-          {workspaceId}
-          {panelId}
-          {onCreateAgent}
-          {onCreateAgentWithSpecialist}
-          {onCreateNote}
-          {onCreateTerminal}
-          {onOpenBrowser}
-        />
-      {/if}
-    </div>
-
-    {#if isLegacyTabDragOver && activeDropZone}
-      <div
-        class={cn('legacy-tab-drop-destination', activeDropZone)}
-        data-panel-drop-destination
-        data-panel-legacy-tab-drop-zone={activeDropZone}
-        aria-hidden="true"
-      ></div>
+  <div class={cn('panel-content flex-1 overflow-hidden', $isDragging && 'pointer-events-none')}>
+    {#if panel.tabs.length > 0 && activeTab}
+      <!-- Render all cached tabs, showing only the active one -->
+      {#each tabsToRender as tab (tab.id)}
+        {@const isActive = active && tab.id === panel.activeTabId}
+        <div
+          class="tab-content-wrapper h-full w-full"
+          class:hidden={!isActive && tab.type !== 'browser'}
+          class:browser-background={!isActive && tab.type === 'browser'}
+          data-tab-id={tab.id}
+          aria-hidden={!isActive}
+          inert={!isActive}
+        >
+          <PanelContentRenderer
+            {tab}
+            workspaceId={tab.workspaceId ?? workspaceId}
+            {layoutId}
+            {isActive}
+            isPanelFocused={isFocused && isActive}
+            onFocus={() => onFocus?.()}
+          />
+        </div>
+      {/each}
+    {:else if emptyState}
+      {@render emptyState()}
+    {:else}
+      <PanelEmptyState
+        {workspaceId}
+        {panelId}
+        {onCreateAgent}
+        {onCreateAgentWithSpecialist}
+        {onCreateNote}
+        {onCreateTerminal}
+        {onOpenBrowser}
+      />
     {/if}
+  </div>
 
-    <!-- {#if !isFocused}
+  {#if isLegacyTabDragOver && activeDropZone}
+    <div
+      class={cn('legacy-tab-drop-destination', activeDropZone)}
+      data-panel-drop-destination
+      data-panel-legacy-tab-drop-zone={activeDropZone}
+      aria-hidden="true"
+    ></div>
+  {/if}
+
+  <!-- {#if !isFocused}
     <div
       class="absolute inset-0 bg-sidebar/50 mix-blend-darken dark:bg-[#1b1b1b] dark:mix-blend-difference pointer-events-none"
       transition:fade={{ duration: 60 }}
     ></div>
   {/if} -->
-  </div>
-{/if}
+</div>
 
 <style>
   .panel {
