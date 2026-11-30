@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  descendantPids,
   secondInstanceArgv,
   secondInstanceData,
   stopHelperProcessesBeforeExit,
@@ -51,7 +50,16 @@ describe('stopping helper processes', () => {
       104: [100, 'Z'],
       200: [1, 'S'],
     });
-    expect(descendantPids(100, proc).sort()).toEqual([101, 102, 103]);
+    const killed: number[] = [];
+    stopHelperProcessesBeforeExit({
+      pid: 100,
+      procFs: proc,
+      kill: (pid) => {
+        killed.push(pid);
+        delete proc.table[pid];
+      },
+    });
+    expect(killed.sort()).toEqual([101, 102, 103]);
   });
 
   it('kills each helper and waits until they are gone', () => {

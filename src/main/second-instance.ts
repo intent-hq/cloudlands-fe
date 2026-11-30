@@ -62,7 +62,7 @@ function parseStat(stat: string): { ppid: number; state: string } | null {
 }
 
 /** Every live descendant of `rootPid`, at any depth. */
-export function descendantPids(rootPid: number, procFs: ProcFs = realProcFs): number[] {
+function descendantPids(rootPid: number, procFs: ProcFs = realProcFs): number[] {
   const childrenOf = new Map<number, number[]>();
   for (const pid of procFs.listPids()) {
     const stat = procFs.readStat(pid);
