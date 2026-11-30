@@ -7,6 +7,7 @@
  */
 import type { BrowserWindow, WebContents } from 'electron';
 
+/** @internal Exported for tests. */
 export interface LauncherWindows {
   /** The focused frame, else the most recently focused one; null with no frame. */
   target(): BrowserWindow | null;
@@ -14,6 +15,7 @@ export interface LauncherWindows {
   isShownRenderer(window: BrowserWindow, sender: WebContents): boolean;
 }
 
+/** @internal Exported for tests. */
 export class AppLauncherRequests {
   private pending = false;
 
