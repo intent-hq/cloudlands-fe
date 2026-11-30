@@ -42,7 +42,7 @@ vi.mock('$store/renderer/store', async () => {
 
 const dshSignedOut = { available: true, authenticated: false, version: '0.2.2-rc.5' };
 
-async function buildState() {
+async function buildState(extra?: { entry: object; status: object; id: string }) {
   const { initialState: specialistsInitialState } =
     await import('$store/renderer/slices/specialists/specialists-slice');
   const { initialState: modelInitialState } =
@@ -56,7 +56,7 @@ async function buildState() {
     providerCatalogLoaded,
     providerCatalogReducer,
   } = await import('$store/renderer/slices/provider-catalog/provider-catalog-slice');
-  const { MOCK_DSH_PROVIDER, MOCK_PROVIDER_CATALOG } =
+  const { MOCK_CURSOR_PROVIDER, MOCK_DSH_PROVIDER, MOCK_PROVIDER_CATALOG } =
     await import('../../../test/fixtures/provider-catalog.fixture');
   const { initialState: daemonHealthInitialState } =
     await import('$store/renderer/slices/daemon-health/daemon-health-slice');
@@ -68,6 +68,7 @@ async function buildState() {
         providers: [
           ...MOCK_PROVIDER_CATALOG.providers,
           { ...MOCK_DSH_PROVIDER, supportsProfiles: true },
+          ...(extra ? [{ ...MOCK_CURSOR_PROVIDER, ...extra.entry }] : []),
         ],
       }),
     ),
@@ -85,8 +86,9 @@ async function buildState() {
       providerStatusMap: {
         codex: { available: true, authenticated: true },
         dsh: dshSignedOut,
+        ...(extra ? { [extra.id]: extra.status } : {}),
       },
-      providerLoadingMap: { codex: false, dsh: false },
+      providerLoadingMap: { codex: false, dsh: false, ...(extra ? { [extra.id]: false } : {}) },
       providerUserInfoLoadingMap: {},
       hasCheckedOnce: true,
       watchedTerminalIds: [],
@@ -130,5 +132,27 @@ describe('ProviderSelector DeepSeek Harness row', () => {
       expect(within(menu).getByRole('menuitem', { name: label })).toBeTruthy();
     }
     expect(within(menu).queryByRole('menuitem', { name: m.settings_providers_logIn() })).toBeNull();
+  });
+
+  it('offers Set API key next to Log in for a signed-out Cursor', async () => {
+    mocks.state.current = await buildState({
+      id: 'cursor',
+      entry: { supportsProfiles: true },
+      status: { available: true, authenticated: false },
+    });
+    const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
+    const result = render(ProviderSelector);
+    const trigger = await waitFor(() =>
+      result.getByRole('button', { name: 'Provider actions for Cursor' }),
+    );
+    await fireEvent.click(trigger);
+    const menu = await waitFor(() => result.getByRole('menu'));
+    for (const label of [
+      m.settings_providers_setApiKey_label(),
+      m.settings_providerProfiles_add_label(),
+      m.settings_providers_logIn(),
+    ]) {
+      expect(within(menu).getByRole('menuitem', { name: label })).toBeTruthy();
+    }
   });
 });

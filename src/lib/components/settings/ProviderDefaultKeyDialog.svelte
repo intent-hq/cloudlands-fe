@@ -3,8 +3,8 @@
    * Set API key: saves a provider's API key on its Default configuration
    * (§5.54 "Default configuration overrides"), so agents that pick the bare
    * provider sign in with it. Every other saved Default override is kept.
-   * Only for providers whose sign-in is an API key (DeepSeek Harness); a named
-   * key profile stays "Add profile".
+   * Offered for DeepSeek Harness, Grok and Cursor; a named key profile stays
+   * "Add profile". A login saved in the provider's own CLI still takes priority.
    */
   import { m } from '$shared/paraglide/messages.js';
   import { FormDialog } from '$lib/components/patterns/confirm';
@@ -16,7 +16,7 @@
     isSecretWellFormed,
     type ProfileProvider,
   } from '$lib/provider-profile-kinds';
-  import { secretShapeError } from './profile-kinds/profile-kind-copy';
+  import { defaultKeyDescription, secretShapeError } from './profile-kinds/profile-kind-copy';
   import ProfileSecretFields from './profile-kinds/ProfileSecretFields.svelte';
   import { store as appStore } from '$store/renderer/store';
   import {
@@ -128,7 +128,7 @@
   bind:open
   static={staticPosition}
   title={m.settings_providers_setApiKeyTitle_label({ provider: providerName })}
-  description={m.settings_providers_setApiKey_description({ provider: providerName })}
+  description={defaultKeyDescription(provider, providerName)}
   submitLabel={m.settings_providerProfiles_save_label()}
   submitBusy={pending}
   canSubmit={ready}

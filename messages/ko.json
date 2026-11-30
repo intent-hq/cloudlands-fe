@@ -5806,6 +5806,8 @@
   "settings_providers_setApiKey_label": "API 키 설정",
   "settings_providers_setApiKeyTitle_label": "{provider} API 키",
   "settings_providers_setApiKey_description": "프로필 없이 {provider}를 사용하는 에이전트는 이 키로 로그인합니다. dsh web으로 저장한 키가 우선합니다.",
+  "settings_providers_setApiKeyGrok_description": "프로필 없이 {provider}를 사용하는 에이전트는 이 키로 로그인합니다. 저장된 Grok 로그인이 우선합니다.",
+  "settings_providers_setApiKeyCursor_description": "프로필 없이 {provider}를 사용하는 에이전트는 이 키로 로그인합니다. 저장된 Cursor 로그인이 우선합니다.",
   "settings_providers_apiKeySaved_label": "{provider} API 키를 저장했습니다",
   "settings_providers_actionsFor_ariaLabel": "{name} 공급자 작업",
   "settings_providers_cannotDisable": "{name}을(를) 비활성화할 수 없습니다",

@@ -5806,6 +5806,8 @@
   "settings_providers_setApiKey_label": "API-Schlüssel festlegen",
   "settings_providers_setApiKeyTitle_label": "{provider}-API-Schlüssel",
   "settings_providers_setApiKey_description": "Agenten, die {provider} ohne Profil verwenden, melden sich mit diesem Schlüssel an. Ein mit dsh web gespeicherter Schlüssel hat Vorrang.",
+  "settings_providers_setApiKeyGrok_description": "Agenten, die {provider} ohne Profil verwenden, melden sich mit diesem Schlüssel an. Eine gespeicherte Grok-Anmeldung hat Vorrang.",
+  "settings_providers_setApiKeyCursor_description": "Agenten, die {provider} ohne Profil verwenden, melden sich mit diesem Schlüssel an. Eine gespeicherte Cursor-Anmeldung hat Vorrang.",
   "settings_providers_apiKeySaved_label": "{provider}-API-Schlüssel gespeichert",
   "settings_providers_actionsFor_ariaLabel": "Anbieteraktionen für {name}",
   "settings_providers_cannotDisable": "{name} kann nicht deaktiviert werden",

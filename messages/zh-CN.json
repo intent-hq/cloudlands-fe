@@ -5806,6 +5806,8 @@
   "settings_providers_setApiKey_label": "设置 API 密钥",
   "settings_providers_setApiKeyTitle_label": "{provider} API 密钥",
   "settings_providers_setApiKey_description": "不使用配置文件的 {provider} 代理会用此密钥登录。用 dsh web 保存的密钥优先。",
+  "settings_providers_setApiKeyGrok_description": "不使用配置文件的 {provider} 代理会用此密钥登录。已保存的 Grok 登录优先。",
+  "settings_providers_setApiKeyCursor_description": "不使用配置文件的 {provider} 代理会用此密钥登录。已保存的 Cursor 登录优先。",
   "settings_providers_apiKeySaved_label": "已保存 {provider} API 密钥",
   "settings_providers_actionsFor_ariaLabel": "{name} 的提供商操作",
   "settings_providers_cannotDisable": "无法禁用 {name}",

@@ -5806,6 +5806,8 @@
   "settings_providers_setApiKey_label": "Configurar clave de API",
   "settings_providers_setApiKeyTitle_label": "Clave de API de {provider}",
   "settings_providers_setApiKey_description": "Los agentes que usan {provider} sin perfil inician sesión con esta clave. Una clave que guardaste con dsh web tiene prioridad.",
+  "settings_providers_setApiKeyGrok_description": "Los agentes que usan {provider} sin perfil inician sesión con esta clave. Un inicio de sesión de Grok guardado tiene prioridad.",
+  "settings_providers_setApiKeyCursor_description": "Los agentes que usan {provider} sin perfil inician sesión con esta clave. Un inicio de sesión de Cursor guardado tiene prioridad.",
   "settings_providers_apiKeySaved_label": "Clave de API de {provider} guardada",
   "settings_providers_actionsFor_ariaLabel": "Acciones del proveedor para {name}",
   "settings_providers_cannotDisable": "No se puede deshabilitar {name}",

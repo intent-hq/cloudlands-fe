@@ -60,6 +60,18 @@ export function kindCardDescription(
   }
 }
 
+/** Set API key's description: who uses the Default key and what takes priority over it. */
+export function defaultKeyDescription(provider: ProfileProvider, providerName: string): string {
+  switch (provider) {
+    case 'grok':
+      return m.settings_providers_setApiKeyGrok_description({ provider: providerName });
+    case 'cursor':
+      return m.settings_providers_setApiKeyCursor_description({ provider: providerName });
+    default:
+      return m.settings_providers_setApiKey_description({ provider: providerName });
+  }
+}
+
 /** The kind's title: "API key", "Token", or Auggie's "Access token". */
 export function secretKindLabel(provider: ProfileProvider, kind: SecretKind): string {
   if (kind === 'apiKey') return m.settings_providerProfileKinds_apiKey_label();
