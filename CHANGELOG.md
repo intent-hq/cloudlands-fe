@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.406.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.405.0...v2.406.0) (2026-11-30)
+
+
+### 🚀 Features
+
+* **sidebar:** show queued PRs with the purple hourglass ([#5195](https://github.com/intent-hq/cloudlands-fe/issues/5195)) ([2697db6](https://github.com/intent-hq/cloudlands-fe/commit/2697db6dc1450963b95f39125925079108cf07aa))
+
+
+### 🐛 Bug Fixes
+
+* **changes:** drop the extra gap when the folder path collapses ([#5193](https://github.com/intent-hq/cloudlands-fe/issues/5193)) ([356f182](https://github.com/intent-hq/cloudlands-fe/commit/356f18256cff340b841f0b60e024009421ff6f37))
+* **changes:** truncate long file names instead of overflowing file headers ([#5192](https://github.com/intent-hq/cloudlands-fe/issues/5192)) ([0869164](https://github.com/intent-hq/cloudlands-fe/commit/08691649972a1a97c40c38bb6c46fbaf955c659e))
+
 ## [2.405.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.404.0...v2.405.0) (2026-11-30)
 
 
