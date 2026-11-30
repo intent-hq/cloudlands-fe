@@ -173,6 +173,37 @@ describe('app bridge — daemon calls on the app connection', () => {
     });
   });
 
+  it('passes tools through, returns tools and toolUses, and waits for the web default timeout', async () => {
+    const toolUses = [{ name: 'WebSearch', title: 'intent apps' }];
+    const request = vi.fn(async () => ({
+      available: true,
+      text: 'found',
+      provider: 'claude-code',
+      model: 'claude-opus-5-5',
+      tools: ['web'],
+      toolUses,
+    }));
+    const ctx = context({}, request);
+    const response = await handleBridgeCall(ctx, 'models.complete', [
+      { prompt: 'News?', tools: ['web'] },
+    ]);
+    expect(request).toHaveBeenCalledWith(
+      'app.complete',
+      { prompt: 'News?', tools: ['web'] },
+      255_000,
+    );
+    expect(response).toEqual({
+      ok: true,
+      result: {
+        text: 'found',
+        provider: 'claude-code',
+        model: 'claude-opus-5-5',
+        tools: ['web'],
+        toolUses,
+      },
+    });
+  });
+
   it('rejects { available: false } with unavailable and the reason as message', async () => {
     const ctx = context(
       {},

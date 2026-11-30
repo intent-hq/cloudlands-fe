@@ -152,6 +152,8 @@ export interface BridgeContext {
 export const MAX_SHORTCUTS_PER_APP = 10;
 
 const DEFAULT_COMPLETE_TIMEOUT_MS = 120_000;
+/** The daemon's default `app.complete` timeout when web tools may run. */
+const WEB_COMPLETE_TIMEOUT_MS = 240_000;
 /** Transport slack over the daemon's own `timeoutMs`, so its typed `timeout` error wins. */
 const COMPLETE_TIMEOUT_SLACK_MS = 15_000;
 
@@ -327,11 +329,16 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
       'model',
       'reasoningEffort',
       'timeoutMs',
+      'tools',
     ]);
+    // With web tools the daemon may default to a longer timeout; the
+    // transport bound must not cut it short.
+    const mayUseWeb = Array.isArray(params.tools) && params.tools.includes('web');
+    const defaultTimeout = mayUseWeb ? WEB_COMPLETE_TIMEOUT_MS : DEFAULT_COMPLETE_TIMEOUT_MS;
     const daemonTimeout =
       typeof params.timeoutMs === 'number' && Number.isFinite(params.timeoutMs)
         ? params.timeoutMs
-        : DEFAULT_COMPLETE_TIMEOUT_MS;
+        : defaultTimeout;
     const result = (await ctx.request(
       'app.complete',
       params,
@@ -342,6 +349,8 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
       text?: unknown;
       provider?: unknown;
       model?: unknown;
+      tools?: unknown;
+      toolUses?: unknown;
     };
     if (result?.available === false) {
       throw new BridgeCallError(
@@ -349,7 +358,14 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
         typeof result.reason === 'string' ? result.reason : 'Model calls are unavailable',
       );
     }
-    return { text: result?.text, provider: result?.provider, model: result?.model };
+    // `tools` and `toolUses` come back only when the app sent `tools`.
+    return {
+      text: result?.text,
+      provider: result?.provider,
+      model: result?.model,
+      ...(result?.tools !== undefined ? { tools: result.tools } : {}),
+      ...(result?.toolUses !== undefined ? { toolUses: result.toolUses } : {}),
+    };
   },
 
   'window.setAlwaysOnTop': async (ctx, [on]) => {
