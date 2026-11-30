@@ -53,9 +53,11 @@ const __dirname = path.dirname(__filename);
  * - storage-access: third-party cookie access (OAuth providers set cookies across domains)
  * - top-level-storage-access: allows top-level sites to request third-party cookie access
  *   on behalf of embedded content (used by federated login flows)
+ * - fullscreen: video players and Full screen on Intent OS
  */
 const BROWSER_PANEL_ALLOWED_PERMISSIONS = new Set([
   'clipboard-sanitized-write',
+  'fullscreen',
   'storage-access',
   'top-level-storage-access',
 ]);

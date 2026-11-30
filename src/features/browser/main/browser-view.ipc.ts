@@ -9,8 +9,8 @@
 import { app, ipcMain, View, WebContentsView, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
 import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
-import { getLocalPref, setLocalPref } from '../../../main/local-prefs';
-import { intentOsBooleanDefault } from '../../../shared/intent-os';
+import { deleteLocalPref, getLocalPref, setLocalPref } from '../../../main/local-prefs';
+import { intentOsBooleanDefault, isIntentOs } from '../../../shared/intent-os';
 import { MACHINE_RAIL_SHOWN_CHANGED_EVENT } from '../../../main/machine-rail-state';
 import {
   notifyMainOwnedBrowserPageMoved,
@@ -116,17 +116,28 @@ function requireService(): BrowserViewService {
 }
 
 /**
+ * The saved Labs value. On Intent OS an off saved before it became the
+ * default there is dropped once, so the default applies; a later off sticks.
+ */
+async function loadSavedBrowserViewLab(): Promise<unknown> {
+  const saved = await getLocalPref<unknown>('browserViewsInMainEnabled');
+  if (!isIntentOs() || (await getLocalPref<unknown>('browserViewsInMainIntentOsReset')) === true) {
+    return saved;
+  }
+  await setLocalPref('browserViewsInMainIntentOsReset', true);
+  if (saved !== false) return saved;
+  await deleteLocalPref('browserViewsInMainEnabled');
+  return undefined;
+}
+
+/**
  * Read the saved Labs setting. Unsaved, it is off, except on Intent OS (tab
  * windows need it); a saved value wins, so turning it off in Labs sticks. A
  * read failure keeps it off.
  */
 async function loadBrowserViewLab(): Promise<void> {
   try {
-    labEnabled = intentOsBooleanDefault(
-      await getLocalPref<unknown>('browserViewsInMainEnabled'),
-      false,
-      true,
-    );
+    labEnabled = intentOsBooleanDefault(await loadSavedBrowserViewLab(), false, true);
   } catch {
     labEnabled = false;
   }

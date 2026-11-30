@@ -46,6 +46,7 @@ export const LOCAL_PREF_KEYS = [
   'recentAgents',
   // Main-owned browser views (Labs)
   'browserViewsInMainEnabled',
+  'browserViewsInMainIntentOsReset',
   // Workspace browser
   'browserWebsiteDarkMode',
   // Intent apps (Labs)

@@ -20,4 +20,8 @@ describe('webview permission boundaries', () => {
     expect(isBrowserPanelPermissionAllowed('clipboard-sanitized-write')).toBe(true);
     expect(isBrowserPanelPermissionAllowed('storage-access')).toBe(true);
   });
+
+  it('lets browser pages go full screen', () => {
+    expect(isBrowserPanelPermissionAllowed('fullscreen')).toBe(true);
+  });
 });
