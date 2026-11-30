@@ -44,7 +44,7 @@ test('edge controls do not add a horizontal scrollbar to the Changes panel', asy
   await mount(Preview);
   await expect(page.getByTestId('auto-commit-toggle').getByRole('switch')).toBeVisible();
   const container = page.locator('.sidebar-changes-container');
-  await container.hover();
+  await container.hover({ position: { x: 16, y: 8 } });
   const settled = container.evaluate(
     (el) =>
       new Promise<number>((resolve) => {
