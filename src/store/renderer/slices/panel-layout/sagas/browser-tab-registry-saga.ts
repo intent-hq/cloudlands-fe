@@ -27,7 +27,10 @@
  *   `browser.syncTabs` snapshot of everything this client hosts (across all
  *   known workspaces — the daemon deletes any absent row of this host) is
  *   sent and its `drop` list applied per workspace, under the generation
- *   that workspace contributed from (a stale drop is a no-op there).
+ *   that workspace contributed from (a stale drop is a no-op there). The
+ *   unsettled workspaces are read with one `browser.listTabs { hosted: true }`
+ *   (only their own rows are echoed back); one this host has no row in is
+ *   skipped. A daemon without it is read one workspace at a time.
  * - **Events**: `browser:tab-*` echoes for own tabs are ignored (the local
  *   state is the truth for a tab this client hosts, so a canonical-URL echo
  *   never triggers a second `upsertTab`); a `hostClientId` change re-homes the
@@ -224,7 +227,7 @@ let registryForbidden = false;
 
 /** What a refused `browser.*` call reads as: no rows to apply, no reply to act on. */
 function forbiddenReply(method: WireMethod): BrowserTab[] | null {
-  return method === 'listTabs' ? [] : null;
+  return method === 'listTabs' || method === 'listHostedTabs' ? [] : null;
 }
 /** Removals being sent, so two workspaces' reporters do not send the same one. */
 const removalsInFlight = new Set<string>();
@@ -285,7 +288,7 @@ function* fenced<T>(step: SagaGenerator<T>): SagaGenerator<T | null> {
 }
 
 type BrowserWire = typeof appClient.browser;
-type WireMethod = 'listTabs' | 'upsertTab' | 'removeTab' | 'syncTabs';
+type WireMethod = 'listTabs' | 'listHostedTabs' | 'upsertTab' | 'removeTab' | 'syncTabs';
 
 /**
  * The one door to the daemon: fenced before the call and after the reply. A
@@ -698,18 +701,32 @@ function* listRows(fence: WorkspaceFence): SagaGenerator<Listing | null> {
  * held, for the connect-time snapshot to echo back. Rows that changed while
  * being applied (an event landed) are re-read and re-applied. Returns null
  * when the load failed or its generation moved — nothing was recorded then.
+ * `held` is this host's rows from the hosted listing: used as the unsettled
+ * workspace's rows when no event moved them since, re-read otherwise.
  */
-function* loadWorkspace(wsId: string, ownClientId: string): SagaGenerator<WorkspaceLoad | null> {
+function* loadWorkspace(
+  wsId: string,
+  ownClientId: string,
+  held?: Listing,
+): SagaGenerator<WorkspaceLoad | null> {
   yield* put(registryLoading(wsId));
   const { generation } = yield* selectBrowserTabRegistryWorkspace.effect(wsId);
-  return yield* fenced(loadUnder(workspaceFence(wsId, generation), ownClientId));
+  return yield* fenced(loadUnder(workspaceFence(wsId, generation), ownClientId, held));
 }
 
 function* loadUnder(
   fence: WorkspaceFence,
   ownClientId: string,
+  held?: Listing,
 ): SagaGenerator<WorkspaceLoad | null> {
   const { wsId, generation } = fence;
+  if (
+    held &&
+    !isSettled(yield* selectPanelLayoutWorkspace.effect(wsId)) &&
+    (yield* selectWorkspaceBrowserTabsRevision.effect(wsId)) === held.revision
+  ) {
+    return { rows: held.rows, generation, applied: false };
+  }
   for (let attempt = 0; attempt < MAX_LIST_ATTEMPTS; attempt++) {
     const listing = yield* call(listRows, fence);
     if (listing === null) return null;
@@ -1075,10 +1092,58 @@ function* syncTabsOnce(
   }
 }
 
+/**
+ * This host's rows per workspace from one hosted listing, each stamped with
+ * the workspace's event revision from before the read; null when the daemon
+ * has no hosted listing or the read failed.
+ */
+function* listHostedRows(
+  connection: Fence,
+  wsIds: string[],
+): SagaGenerator<Map<string, Listing> | null> {
+  const listings = new Map<string, Listing>();
+  for (const wsId of wsIds) {
+    listings.set(wsId, {
+      rows: [],
+      revision: yield* selectWorkspaceBrowserTabsRevision.effect(wsId),
+    });
+  }
+  const rows = yield* wire(connection, 'listHostedTabs');
+  if (rows === null) return null;
+  for (const row of rows) listings.get(row.workspaceId)?.rows.push(row);
+  return listings;
+}
+
+/**
+ * One workspace's part of the connect sync. A settled layout, or no hosted
+ * listing, loads it as before; an unsettled workspace this host has no row in,
+ * and whose rows no event moved, has nothing to echo and is skipped.
+ */
+function* loadForSync(
+  wsId: string,
+  ownClientId: string,
+  hosted: Map<string, Listing> | null,
+): SagaGenerator<WorkspaceLoad | null | 'skipped'> {
+  const listing = hosted?.get(wsId);
+  if (!listing || isSettled(yield* selectPanelLayoutWorkspace.effect(wsId)))
+    return yield* call(loadWorkspace, wsId, ownClientId);
+  if (
+    listing.rows.length === 0 &&
+    (yield* selectWorkspaceBrowserTabsRevision.effect(wsId)) === listing.revision
+  )
+    return 'skipped';
+  return yield* call(loadWorkspace, wsId, ownClientId, listing);
+}
+
 function* syncUnder(connection: Fence, ownClientId: string): SagaGenerator<boolean> {
   yield* check(connection);
   const workspaces = yield* selectWorkspaceItems.effect();
-  const loads = yield* all(workspaces.map((ws) => call(loadWorkspace, ws.id, ownClientId)));
+  const hosted = yield* call(
+    listHostedRows,
+    connection,
+    workspaces.map((ws) => ws.id),
+  );
+  const loads = yield* all(workspaces.map((ws) => call(loadForSync, ws.id, ownClientId, hosted)));
   if (loads.some((load) => load === null)) {
     logger.warn('a workspace could not be loaded; skipping browser.syncTabs');
     return false;
@@ -1091,7 +1156,8 @@ function* syncUnder(connection: Fence, ownClientId: string): SagaGenerator<boole
   const snapshot: BrowserTabInput[] = [];
   const entries: Array<{ fence: WorkspaceFence; applied: boolean; unacknowledged: string[] }> = [];
   for (const [index, ws] of workspaces.entries()) {
-    const load = loads[index] as WorkspaceLoad;
+    const load = loads[index] as WorkspaceLoad | 'skipped';
+    if (load === 'skipped') continue;
     const fence = workspaceFence(ws.id, load.generation);
     const contribution = yield* call(snapshotEntries, fence, load, ownClientId, closing);
     if (contribution === null) {

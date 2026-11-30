@@ -2573,6 +2573,11 @@ export interface BrowserClient {
    */
   /** `browser.listTabs { workspaceId }` → the workspace's rows with host presence. */
   listTabs(workspaceId: string): Promise<BrowserTabListing[]>;
+  /**
+   * `browser.listTabs { hosted: true }` → every open row this connection's
+   * hello'd client hosts, across workspaces; `null` on a daemon without it.
+   */
+  listHostedTabs(): Promise<BrowserTabListing[] | null>;
   /** `browser.upsertTab { workspaceId, tab }` (host only) → the stored row. */
   upsertTab(workspaceId: string, tab: Omit<BrowserTabInput, 'workspaceId'>): Promise<BrowserTab>;
   /** `browser.removeTab { tabId }` (host only): host-reported close. */

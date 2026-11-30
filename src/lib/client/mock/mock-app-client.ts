@@ -197,6 +197,7 @@ export class MockAppClient implements Omit<AppClient, MigratedDomain> {
     subscribe: (handler) => emitOnce(handler, fx.mockRecentUrls),
     // REV-2 tab registry: no fixture era — an empty registry and accepted no-ops.
     listTabs: async () => [],
+    listHostedTabs: async () => [],
     upsertTab: async (workspaceId, tab) => ({
       tabId: tab.tabId,
       workspaceId,
