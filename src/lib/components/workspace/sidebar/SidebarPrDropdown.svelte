@@ -112,7 +112,11 @@
         {#snippet child({ props })}
           <SidebarHeaderAction
             {...props}
-            icon={leadRow.status === 'merged' ? 'merge' : 'pull-request'}
+            icon={leadRow.queued
+              ? 'hourglass'
+              : leadRow.status === 'merged'
+                ? 'merge'
+                : 'pull-request'}
             iconClass={leadRow.foregroundClass}
             label={triggerLabel}
             data-sidebar-pr-trigger

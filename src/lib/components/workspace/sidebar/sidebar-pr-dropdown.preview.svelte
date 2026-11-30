@@ -125,6 +125,14 @@
       }),
     ),
     scenario(
+      'queued-first',
+      'Queued and open PRs',
+      'Purple hourglass leads; the queued row sorts ahead of the open one.',
+      rows({
+        pullRequests: [pr(106), pr(105, { isInMergeQueue: true })],
+      }),
+    ),
+    scenario(
       'mixed-order',
       'Mixed statuses (ordering)',
       'Badge shows 4; rows sort draft → open → merged → closed and the lead glyph follows the draft row.',
@@ -314,6 +322,9 @@
       },
       'live-many': {
         props: { scenarios: scenarios.filter((item) => item.key === 'many'), live: true },
+      },
+      'live-queued': {
+        props: { scenarios: scenarios.filter((item) => item.key === 'queued-first'), live: true },
       },
       'live-long': {
         props: { scenarios: scenarios.filter((item) => item.key === 'long-title'), live: true },
