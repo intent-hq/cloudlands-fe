@@ -387,122 +387,116 @@ describe('panelLayoutReducer', () => {
     const preferredCanvasWidth =
       DEFAULT_MEDIUM_PANEL_WIDTH + DEFAULT_CHAT_PANEL_WIDTH + PANEL_SPLIT_GUTTER_WIDTH;
 
-    it.each([true, false])(
-      'seeds and reveals the immediate initial agent with coordinator=%s',
-      (coordinator) => {
-        const seeded = panelLayoutReducer(
-          emptyState(),
-          bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent', coordinator),
-        );
-        const initialWorkspace = seeded.byWorkspaceId[WS];
-        const initialOrder =
-          initialWorkspace.root.type === 'split'
-            ? initialWorkspace.root.children.map((child) =>
-                child.type === 'panel' ? child.panelId : 'nested',
-              )
-            : [initialWorkspace.root.panelId];
+    it('seeds and reveals the immediate initial agent', () => {
+      const seeded = panelLayoutReducer(
+        emptyState(),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent'),
+      );
+      const initialWorkspace = seeded.byWorkspaceId[WS];
+      const initialOrder =
+        initialWorkspace.root.type === 'split'
+          ? initialWorkspace.root.children.map((child) =>
+              child.type === 'panel' ? child.panelId : 'nested',
+            )
+          : [initialWorkspace.root.panelId];
 
-        expect(initialWorkspace.root).toMatchObject({ type: 'panel' });
-        expect(initialOrder).toHaveLength(1);
-        expect(initialWorkspace.panels[initialOrder[0]]).toMatchObject({
-          pinned: true,
-          tabs: [expect.objectContaining({ type: 'agent', agentId: 'agent-1' })],
-        });
-        expect(initialWorkspace).toMatchObject({
-          canvasWidth: null,
-          canvasWidthSource: null,
-          newWorkspaceLifecycle: { coordinator, initialAgentPending: false },
-        });
+      expect(initialWorkspace.root).toMatchObject({ type: 'panel' });
+      expect(initialOrder).toHaveLength(1);
+      expect(initialWorkspace.panels[initialOrder[0]]).toMatchObject({
+        pinned: true,
+        tabs: [expect.objectContaining({ type: 'agent', agentId: 'agent-1' })],
+      });
+      expect(initialWorkspace).toMatchObject({
+        canvasWidth: null,
+        canvasWidthSource: null,
+        newWorkspaceLifecycle: { revealSpecOnFirstWrite: true, initialAgentPending: false },
+      });
 
-        const observed = panelLayoutReducer(
-          seeded,
-          observeDeferredSpecGeneration(WS, 'spec:created'),
-        );
-        const revealed = panelLayoutReducer(
-          observed,
-          revealDeferredSpecTab(WS, 'spec:created', 'Spec', 10),
-        );
-        const duplicate = panelLayoutReducer(
-          revealed,
-          revealDeferredSpecTab(WS, 'spec:created', 'Spec', 20),
-        );
-        const workspace = revealed.byWorkspaceId[WS];
-        const order =
-          workspace.root.type === 'split'
-            ? workspace.root.children.map((child) =>
-                child.type === 'panel' ? child.panelId : 'nested',
-              )
-            : [workspace.root.panelId];
+      const observed = panelLayoutReducer(
+        seeded,
+        observeDeferredSpecGeneration(WS, 'spec:created'),
+      );
+      const revealed = panelLayoutReducer(
+        observed,
+        revealDeferredSpecTab(WS, 'spec:created', 'Spec', 10),
+      );
+      const duplicate = panelLayoutReducer(
+        revealed,
+        revealDeferredSpecTab(WS, 'spec:created', 'Spec', 20),
+      );
+      const workspace = revealed.byWorkspaceId[WS];
+      const order =
+        workspace.root.type === 'split'
+          ? workspace.root.children.map((child) =>
+              child.type === 'panel' ? child.panelId : 'nested',
+            )
+          : [workspace.root.panelId];
 
-        expect(workspace.panels[order[0]]).toMatchObject({
-          pinned: false,
-          tabs: [expect.objectContaining({ type: 'note', noteId: 'spec' })],
-        });
-        expect(workspace.panels[order[1]]).toMatchObject({
-          pinned: true,
-          tabs: [expect.objectContaining({ type: 'agent', agentId: 'agent-1' })],
-        });
-        expect(Object.values(workspace.panels).flatMap((panel) => panel.tabs)).toHaveLength(2);
-        expect(workspace.canvasWidth).toBe(preferredCanvasWidth);
-        expect(workspace.canvasWidthSource).toBe('intrinsic');
-        expect(duplicate).toBe(revealed);
-      },
-    );
+      expect(workspace.panels[order[0]]).toMatchObject({
+        pinned: false,
+        tabs: [expect.objectContaining({ type: 'note', noteId: 'spec' })],
+      });
+      expect(workspace.panels[order[1]]).toMatchObject({
+        pinned: true,
+        tabs: [expect.objectContaining({ type: 'agent', agentId: 'agent-1' })],
+      });
+      expect(Object.values(workspace.panels).flatMap((panel) => panel.tabs)).toHaveLength(2);
+      expect(workspace.canvasWidth).toBe(preferredCanvasWidth);
+      expect(workspace.canvasWidthSource).toBe('intrinsic');
+      expect(duplicate).toBe(revealed);
+    });
 
-    it.each([true, false])(
-      'resolves the delayed initial agent and reveals the same order with coordinator=%s',
-      (coordinator) => {
-        const pending = panelLayoutReducer(
-          emptyState(),
-          bootstrapNewWorkspaceLayout(WS, null, 'Specialist', coordinator),
-        );
-        const resolved = panelLayoutReducer(
-          pending,
-          resolveNewWorkspaceInitialAgent(WS, 'agent-1', 'Specialist', 10),
-        );
-        const duplicateAgent = panelLayoutReducer(
-          resolved,
-          resolveNewWorkspaceInitialAgent(WS, 'agent-2', 'Duplicate', 20),
-        );
-        const observed = panelLayoutReducer(
-          duplicateAgent,
-          observeDeferredSpecGeneration(WS, 'spec:created'),
-        );
-        const revealed = panelLayoutReducer(
-          observed,
-          revealDeferredSpecTab(WS, 'spec:created', 'Spec', 30),
-        );
-        const workspace = revealed.byWorkspaceId[WS];
-        const order =
-          workspace.root.type === 'split'
-            ? workspace.root.children.map((child) =>
-                child.type === 'panel' ? child.panelId : 'nested',
-              )
-            : [workspace.root.panelId];
+    it('resolves the delayed initial agent and reveals the same order', () => {
+      const pending = panelLayoutReducer(
+        emptyState(),
+        bootstrapNewWorkspaceLayout(WS, null, 'Specialist'),
+      );
+      const resolved = panelLayoutReducer(
+        pending,
+        resolveNewWorkspaceInitialAgent(WS, 'agent-1', 'Specialist', 10),
+      );
+      const duplicateAgent = panelLayoutReducer(
+        resolved,
+        resolveNewWorkspaceInitialAgent(WS, 'agent-2', 'Duplicate', 20),
+      );
+      const observed = panelLayoutReducer(
+        duplicateAgent,
+        observeDeferredSpecGeneration(WS, 'spec:created'),
+      );
+      const revealed = panelLayoutReducer(
+        observed,
+        revealDeferredSpecTab(WS, 'spec:created', 'Spec', 30),
+      );
+      const workspace = revealed.byWorkspaceId[WS];
+      const order =
+        workspace.root.type === 'split'
+          ? workspace.root.children.map((child) =>
+              child.type === 'panel' ? child.panelId : 'nested',
+            )
+          : [workspace.root.panelId];
 
-        expect(workspace.panels[order[0]]).toMatchObject({
-          pinned: false,
-          tabs: [expect.objectContaining({ noteId: 'spec' })],
-        });
-        expect(workspace.panels[order[1]]).toMatchObject({
-          pinned: true,
-          tabs: [expect.objectContaining({ agentId: 'agent-1' })],
-        });
-        expect(workspace.canvasWidth).toBe(preferredCanvasWidth);
-        expect(workspace.canvasWidthSource).toBe('intrinsic');
-        expect(workspace.newWorkspaceLifecycle).toMatchObject({
-          coordinator,
-          initialAgentId: 'agent-1',
-          initialAgentPending: false,
-          spec: { state: 'revealed' },
-        });
-      },
-    );
+      expect(workspace.panels[order[0]]).toMatchObject({
+        pinned: false,
+        tabs: [expect.objectContaining({ noteId: 'spec' })],
+      });
+      expect(workspace.panels[order[1]]).toMatchObject({
+        pinned: true,
+        tabs: [expect.objectContaining({ agentId: 'agent-1' })],
+      });
+      expect(workspace.canvasWidth).toBe(preferredCanvasWidth);
+      expect(workspace.canvasWidthSource).toBe('intrinsic');
+      expect(workspace.newWorkspaceLifecycle).toMatchObject({
+        revealSpecOnFirstWrite: true,
+        initialAgentId: 'agent-1',
+        initialAgentPending: false,
+        spec: { state: 'revealed' },
+      });
+    });
 
     it('preserves an explicit saved canvas width while revealing Spec', () => {
       const seeded = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator', true),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator'),
       );
       const initial = seeded.byWorkspaceId[WS];
       const explicit = panelLayoutReducer(
@@ -535,7 +529,7 @@ describe('panelLayoutReducer', () => {
     it('returns to normal automatic sizing when the user opens a non-default panel', () => {
       const seeded = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator', true),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator'),
       );
       const observed = panelLayoutReducer(
         seeded,
@@ -602,7 +596,7 @@ describe('panelLayoutReducer', () => {
     it('reveals canonical Spec once and preserves a user tab in the initial agent panel', () => {
       const seeded = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator', true),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator'),
       );
       const agentPanel = Object.values(seeded.byWorkspaceId[WS].panels)[0];
       const touched = panelLayoutReducer(seeded, markPanelTouched(WS, agentPanel.id));
@@ -653,7 +647,7 @@ describe('panelLayoutReducer', () => {
     it('clears the one-shot lifecycle on reset', () => {
       const seeded = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator', true),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator'),
       );
       const result = panelLayoutReducer(seeded, resetLayout(WS));
       expect(result.byWorkspaceId[WS]).toMatchObject({
@@ -667,7 +661,7 @@ describe('panelLayoutReducer', () => {
     it('switches a coordinator once to agent-left and Spec-right', () => {
       const seeded = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator', true, 1),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator', 1),
       );
       const revealed = panelLayoutReducer(
         seeded,
@@ -691,16 +685,57 @@ describe('panelLayoutReducer', () => {
       expect(repeated).toBe(revealed);
     });
 
-    it('does not auto-reveal Spec for a non-coordinator workspace', () => {
+    it('reveals Spec on first write for a non-coordinator specialist workspace', () => {
       const seeded = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent', false, 1),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Voice agent builder', 1),
       );
+      const workspace = panelLayoutReducer(
+        seeded,
+        revealDeferredSpecTab(WS, 'spec:created', 'Spec', 10),
+      ).byWorkspaceId[WS];
+      const order = workspace.root.type === 'split' ? workspace.root.children : [];
 
-      expect(
-        panelLayoutReducer(seeded, revealDeferredSpecTab(WS, 'spec:created', 'Spec', 10)),
-      ).toBe(seeded);
+      expect(order).toHaveLength(2);
+      expect(workspace.panels[order[1].type === 'panel' ? order[1].panelId : '']).toMatchObject({
+        tabs: [expect.objectContaining({ type: 'note', noteId: 'spec' })],
+      });
+      expect(workspace.newWorkspaceLifecycle?.spec.state).toBe('revealed');
     });
+
+    it.each([
+      ['reveals', 'a legacy coordinator', true, 'revealed'],
+      ['does not reveal', 'a legacy non-coordinator', false, 'deferred'],
+    ] as const)(
+      '%s Spec for %s layout saved before the reveal opt-in',
+      (_, __, coordinator, expectedState) => {
+        const created = panelLayoutReducer(
+          emptyState(),
+          bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent', 1),
+        ).byWorkspaceId[WS];
+        const { revealSpecOnFirstWrite: _optIn, ...lifecycle } = created.newWorkspaceLifecycle!;
+        const restored = panelLayoutReducer(
+          emptyState(),
+          initializeLayout(WS, {
+            root: created.root,
+            panels: created.panels,
+            focusedPanelId: created.focusedPanelId,
+            deferSpecTab: created.deferSpecTab,
+            newWorkspaceLifecycle: { ...lifecycle, coordinator } as typeof lifecycle,
+          }),
+        );
+        const next = panelLayoutReducer(
+          restored,
+          revealDeferredSpecTab(WS, 'spec:created', 'Spec', 10),
+        ).byWorkspaceId[WS];
+        const specTabs = Object.values(next.panels)
+          .flatMap((panel) => panel.tabs)
+          .filter((tab) => tab.type === 'note' && tab.noteId === 'spec');
+
+        expect(next.newWorkspaceLifecycle?.spec.state).toBe(expectedState);
+        expect(specTabs).toHaveLength(expectedState === 'revealed' ? 1 : 0);
+      },
+    );
   });
 
   describe('context-link split bootstrap', () => {
@@ -722,10 +757,7 @@ describe('panelLayoutReducer', () => {
       };
       const seeded = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent', false, 1, [
-          issueLink(7),
-          prLink,
-        ]),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent', 1, [issueLink(7), prLink]),
       ).byWorkspaceId[WS];
 
       expect(seeded.root.type).toBe('split');
@@ -759,7 +791,7 @@ describe('panelLayoutReducer', () => {
       );
       const seeded = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent', false, 1, links),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent', 1, links),
       ).byWorkspaceId[WS];
       const order = seeded.root.type === 'split' ? seeded.root.children : [];
       const browserPanelId = order[1]?.type === 'panel' ? order[1].panelId : '';
@@ -770,11 +802,11 @@ describe('panelLayoutReducer', () => {
     it('keeps the single-panel bootstrap when there are no context links', () => {
       const withEmpty = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent', false, 1, []),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent', 1, []),
       ).byWorkspaceId[WS];
       const withOmitted = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent', false, 1),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent', 1),
       ).byWorkspaceId[WS];
 
       for (const seeded of [withEmpty, withOmitted]) {
@@ -788,7 +820,7 @@ describe('panelLayoutReducer', () => {
     it('resolves a delayed initial agent into the left panel', () => {
       const pending = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, null, 'Specialist', false, 1, [issueLink(7)]),
+        bootstrapNewWorkspaceLayout(WS, null, 'Specialist', 1, [issueLink(7)]),
       );
       const resolved = panelLayoutReducer(
         pending,
@@ -809,7 +841,7 @@ describe('panelLayoutReducer', () => {
     it('reveals the deferred Spec tab in the right browser panel for a coordinator', () => {
       const seeded = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator', true, 1, [issueLink(7)]),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator', 1, [issueLink(7)]),
       );
       const revealed = panelLayoutReducer(
         seeded,
@@ -841,10 +873,7 @@ describe('panelLayoutReducer', () => {
       };
       const seeded = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent', false, 1, [
-          issueLink(7),
-          forkLink,
-        ]),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Initial agent', 1, [issueLink(7), forkLink]),
       ).byWorkspaceId[WS];
       const order = seeded.root.type === 'split' ? seeded.root.children : [];
       const browserPanelId = order[1]?.type === 'panel' ? order[1].panelId : '';
@@ -925,7 +954,7 @@ describe('panelLayoutReducer', () => {
     it('leaves a fresh-create bootstrap lifecycle untouched', () => {
       const bootstrapped = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, null, 'Specialist', false, 1),
+        bootstrapNewWorkspaceLayout(WS, null, 'Specialist', 1),
       );
       const next = panelLayoutReducer(bootstrapped, seedContextLinkEmptyLayout(WS, [issueLink(7)]));
       expect(next.byWorkspaceId[WS]).toBe(bootstrapped.byWorkspaceId[WS]);
@@ -2536,7 +2565,7 @@ describe('panelLayoutReducer', () => {
     it('removes an empty reusable placeholder instead of leaving a shell', () => {
       const bootstrapped = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator', true),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator'),
       );
       const result = panelLayoutReducer(bootstrapped, collapseToReusablePanel(WS, 1)).byWorkspaceId[
         WS
@@ -2556,7 +2585,7 @@ describe('panelLayoutReducer', () => {
     it('starts a new workspace with one visible agent column', () => {
       const result = panelLayoutReducer(
         emptyState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator', true),
+        bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator'),
       ).byWorkspaceId[WS];
 
       expect(result.root.type).toBe('panel');

@@ -231,14 +231,12 @@ export const bootstrapNewWorkspaceLayout = createAction(
     wsId: string,
     initialAgentId: string | null,
     initialAgentTitle: string,
-    coordinator = false,
     timestamp?: number,
     contextLinks?: ContextLink[],
   ) => ({
     wsId,
     initialAgentId,
     initialAgentTitle,
-    coordinator,
     panelId: generatePanelId(),
     placeholderPanelId: generatePanelId(),
     browserPanelId: generatePanelId(),
@@ -2241,6 +2239,15 @@ panelLayoutReducer.with = (action, handler) => {
   return registerCase(action, handler);
 };
 // --- Initialization ---
+/** Layouts saved before `revealSpecOnFirstWrite` opted in through `coordinator: true`. */
+function restoredNewWorkspaceLifecycle(
+  lifecycle: WorkspacePanelLayoutState['newWorkspaceLifecycle'] | undefined,
+): WorkspacePanelLayoutState['newWorkspaceLifecycle'] {
+  if (!lifecycle) return null;
+  if (lifecycle.revealSpecOnFirstWrite !== undefined) return lifecycle;
+  const legacyCoordinator = (lifecycle as { coordinator?: unknown }).coordinator === true;
+  return legacyCoordinator ? { ...lifecycle, revealSpecOnFirstWrite: true } : lifecycle;
+}
 panelLayoutReducer.with(initializeLayout, (state, { payload }) => {
   const { wsId, layout } = payload;
   const ws = getWorkspaceState(state, wsId);
@@ -2259,7 +2266,7 @@ panelLayoutReducer.with(initializeLayout, (state, { payload }) => {
         : (Math.min(4, Math.max(1, countHorizontalPanelColumns(layout.root))) as PanelColumnCount),
     columnCountInitialized: true,
     deferSpecTab: layout.deferSpecTab ?? false,
-    newWorkspaceLifecycle: layout.newWorkspaceLifecycle ?? null,
+    newWorkspaceLifecycle: restoredNewWorkspaceLifecycle(layout.newWorkspaceLifecycle),
     pendingFocusTabId: null,
     pendingPanelReveal: null,
     // A remount re-restores the same session's layout: keep the user's close
@@ -2284,7 +2291,6 @@ panelLayoutReducer.with(bootstrapNewWorkspaceLayout, (state, { payload }) => {
     wsId,
     initialAgentId,
     initialAgentTitle,
-    coordinator,
     placeholderPanelId,
     browserPanelId,
     contextLinkTabs,
@@ -2322,7 +2328,7 @@ panelLayoutReducer.with(bootstrapNewWorkspaceLayout, (state, { payload }) => {
     pendingFocusTabId: null,
     deferSpecTab: true,
     newWorkspaceLifecycle: {
-      coordinator,
+      revealSpecOnFirstWrite: true,
       initialAgentId: null,
       initialAgentPending: true,
       spec: { noteId: 'spec', generation: null, state: 'deferred' },
@@ -4429,7 +4435,7 @@ panelLayoutReducer.with(revealDeferredSpecTab, (state, { payload }) => {
   const { wsId, generation, title, panelId, tabId, timestamp } = payload;
   let ws = getWorkspaceState(state, wsId);
   const lifecycle = ws.newWorkspaceLifecycle;
-  if (!lifecycle?.coordinator || lifecycle.spec.state !== 'deferred') return state;
+  if (!lifecycle?.revealSpecOnFirstWrite || lifecycle.spec.state !== 'deferred') return state;
   ws = reconcileWorkspacePanelColumns(ws, 2, [panelId], timestamp, true);
   const reconciledState = setWorkspaceState(state, wsId, ws);
 

@@ -184,8 +184,11 @@ export interface WorkspacePanelLayout {
 }
 
 interface NewWorkspacePanelLifecycle {
-  /** Coordinator creation fills the seeded reusable panel when Spec is first written. */
-  coordinator?: boolean;
+  /**
+   * Open Spec beside the initial agent when it is first written. Layouts saved
+   * before this key (Coordinator-only reveal) lack it and never auto-reveal.
+   */
+  revealSpecOnFirstWrite?: boolean;
   initialAgentId: string | null;
   initialAgentPending: boolean;
   spec: {

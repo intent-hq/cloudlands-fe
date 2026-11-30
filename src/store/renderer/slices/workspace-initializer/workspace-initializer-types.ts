@@ -276,7 +276,6 @@ export interface WorkspaceInitializationRequest {
   };
   pull?: { repositoryPath: string; branch: string };
   agentTitle: string;
-  coordinator: boolean;
   stagedItems: WorkspaceInitializationStagedItem[];
   heldMessage?: WorkspaceInitializationHeldMessage;
   lastSubmittedAgent: WorkspaceInitializerAgentSettings;

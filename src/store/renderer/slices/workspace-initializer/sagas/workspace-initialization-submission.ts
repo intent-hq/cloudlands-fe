@@ -35,7 +35,6 @@ import { store as appStore } from '../../../store';
 import { selectActiveProviderId } from '../../provider-settings/provider-settings-selectors';
 import {
   selectEffectiveBehaviorPrompt,
-  selectOrchestratorSpecialist,
   selectSpecialists,
 } from '../../specialists/specialists-selectors';
 import type {
@@ -429,8 +428,6 @@ export function* prepareCompactWorkspaceInitialization(
         ? { repositoryPath: s.repoPath, branch: s.branch }
         : undefined,
     agentTitle: importSession?.title.trim() || agentName,
-    coordinator:
-      specialistId !== undefined && specialistId === selectOrchestratorSpecialist.select(state)?.id,
     stagedItems: s.stagedItems,
     heldMessage:
       hasStagedFiles || importHeldMessage
@@ -626,7 +623,6 @@ export function* prepareOnboardingWorkspaceInitialization(
           ...(importSession ? {} : { initialAgent }),
         } as WorkspaceInitializationRequest['createRequest']),
     agentTitle: importTitle || agentName,
-    coordinator: !importSession && specialistId !== null,
     stagedItems: s.stagedItems,
     heldMessage:
       hasStagedFiles || (importSession && (prompt || contextReferences.length > 0))
