@@ -71,7 +71,8 @@ describe('stopping helper processes', () => {
 
   it('gives up after the timeout when a helper does not exit', () => {
     const proc = fakeProc({ 100: [1, 'S'], 101: [100, 'D'] });
-    const start = Date.now();
+    let clock = 0;
+    let ticks = 0;
     stopHelperProcessesBeforeExit({
       pid: 100,
       procFs: proc,
@@ -79,7 +80,13 @@ describe('stopping helper processes', () => {
         throw new Error('EPERM');
       },
       timeoutMs: 50,
+      now: () => {
+        ticks += 1;
+        clock += 20;
+        return clock;
+      },
     });
-    expect(Date.now() - start).toBeLessThan(1000);
+    // One read for the deadline, then one per loop check: 50 ms at 20 ms a tick.
+    expect(ticks).toBe(4);
   });
 });

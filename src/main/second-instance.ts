@@ -93,6 +93,7 @@ export function stopHelperProcessesBeforeExit(
     procFs?: ProcFs;
     kill?: (pid: number) => void;
     timeoutMs?: number;
+    now?: () => number;
   } = {},
 ): void {
   const pid = options.pid ?? process.pid;
@@ -110,9 +111,10 @@ export function stopHelperProcessesBeforeExit(
     const stat = procFs.readStat(helper);
     return stat !== null && parseStat(stat)?.state !== 'Z';
   };
-  const deadline = Date.now() + (options.timeoutMs ?? 2000);
+  const now = options.now ?? Date.now;
+  const deadline = now() + (options.timeoutMs ?? 2000);
   const sleeper = new Int32Array(new SharedArrayBuffer(4));
-  while (helpers.some(isAlive) && Date.now() < deadline) {
+  while (helpers.some(isAlive) && now() < deadline) {
     Atomics.wait(sleeper, 0, 0, 10);
   }
 }
