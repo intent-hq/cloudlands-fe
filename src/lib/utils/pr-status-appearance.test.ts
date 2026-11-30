@@ -10,9 +10,10 @@ import type { ReviewMonitorRow } from '$shared/types/pr-monitor';
 import {
   getMonitorPrStatusFacts,
   getPrStatusAppearance,
-  getPrStatusKind,
   type PrStatusFacts,
 } from './pr-status-appearance';
+
+const getPrStatusKind = (facts: PrStatusFacts) => getPrStatusAppearance(facts).kind;
 
 const open: PrStatusFacts = { lifecycle: 'open' };
 

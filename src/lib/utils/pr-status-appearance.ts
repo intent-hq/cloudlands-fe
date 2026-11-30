@@ -10,9 +10,9 @@ import { m } from '$shared/paraglide/messages.js';
 import { getPRStatusPresentation } from '$lib/components/workspace/sidebar/workspace-pr-presentation';
 import type { ReviewMonitorRow } from '$shared/types/pr-monitor';
 
-export type PrLifecycle = 'open' | 'draft' | 'merged' | 'closed';
+type PrLifecycle = 'open' | 'draft' | 'merged' | 'closed';
 
-export type PrStatusKind =
+type PrStatusKind =
   | PrLifecycle
   | 'queued'
   | 'conflict'
@@ -45,7 +45,7 @@ export interface PrStatusAppearance {
  * wins: queued, conflict, CI failed, changes requested, CI running, review
  * required, approved.
  */
-export function getPrStatusKind(facts: PrStatusFacts): PrStatusKind {
+function getPrStatusKind(facts: PrStatusFacts): PrStatusKind {
   if (facts.lifecycle !== 'open') return facts.lifecycle;
   if (facts.isInMergeQueue === true) return 'queued';
   if (facts.hasConflicts === true) return 'conflict';
