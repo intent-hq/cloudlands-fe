@@ -128,7 +128,7 @@ export function filterLineageRows(rows: readonly LineageRow[], query: string): L
 }
 
 /** One indent column of a row's tree gutter, like a file tree. */
-export type LineageGutterCell = 'blank' | 'pipe' | 'tee' | 'elbow';
+type LineageGutterCell = 'blank' | 'pipe' | 'tee' | 'elbow';
 
 export interface LineageGutter {
   /** Columns left of the row's own status dot; the last one joins the row. */
