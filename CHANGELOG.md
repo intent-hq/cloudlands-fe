@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.407.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.407.1...v2.407.2) (2026-12-01)
+
+
+### 🐛 Bug Fixes
+
+* **browser:** enable pinch zoom in image popups ([#5212](https://github.com/intent-hq/cloudlands-fe/issues/5212)) ([27bad58](https://github.com/intent-hq/cloudlands-fe/commit/27bad58579b603d2c6f31f8b9a67d1b7671c7138))
+
 ## [2.407.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.407.0...v2.407.1) (2026-12-01)
 
 
