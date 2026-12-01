@@ -2533,30 +2533,6 @@ describe('ModelPicker combined reasoning mode', () => {
     await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
   });
 
-  it('lets the host close before opening provider settings', async () => {
-    const { navigateToSettings } = await import('$lib/utils/workspace-navigation');
-    const calls: string[] = [];
-    vi.mocked(navigateToSettings).mockImplementation(async () => {
-      calls.push('navigate');
-    });
-    const onNavigateAway = vi.fn(() => calls.push('close'));
-    enabledProviderIds$.set(['auggie', 'codex']);
-
-    render(ModelPicker, {
-      props: {
-        selectedModel: 'codex:gpt-5.6-sol',
-        showReasoning: true,
-        portal: false,
-        onNavigateAway,
-      },
-    });
-
-    await fireEvent.click(screen.getByRole('button'));
-    await fireEvent.click(screen.getByTestId('model-provider-settings-button'));
-
-    await waitFor(() => expect(calls).toEqual(['close', 'navigate']));
-  });
-
   it('keeps a new workspace refresh pending when the old workspace reply arrives', async () => {
     type Result = { models: { value: string; label: string }[] };
     const releases: Record<string, (result: Result) => void> = {};

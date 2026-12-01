@@ -41,6 +41,24 @@ export function setBootRoutePathnameForTesting(pathname: string | null): void {
   initialPathname = pathname;
 }
 
+let bootRedirectPending = false;
+
+/**
+ * Run the boot redirect, flagged so page-change listeners can tell the window
+ * settling on its first route from the person leaving a page.
+ */
+export function runBootRedirect(navigate: () => Promise<unknown>): void {
+  bootRedirectPending = true;
+  void navigate().finally(() => {
+    bootRedirectPending = false;
+  });
+}
+
+/** True while the boot redirect started by `runBootRedirect` is in flight. */
+export function isBootRedirectPending(): boolean {
+  return bootRedirectPending;
+}
+
 // ---------------------------------------------------------------------------
 // Boot-route decision
 // ---------------------------------------------------------------------------

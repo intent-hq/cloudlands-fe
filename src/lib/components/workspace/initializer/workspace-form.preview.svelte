@@ -112,7 +112,6 @@
     autoFocus={false}
     defaultToSidebarRepository
     oncreate={() => (prefillOpen = false)}
-    onNavigateAway={() => (prefillOpen = false)}
   />
 {/snippet}
 
