@@ -1106,6 +1106,7 @@
       reasoningEffort={displayedReasoningEffort}
       onReasoningChange={handleReasoningChange}
       showManageLink={true}
+      {onNavigateAway}
       defaultModelId={activeDefaultModel}
       defaultModelLabel={m.chat_modelPicker_providerDefault_label()}
       fallbackToCatalogDefault
