@@ -8714,7 +8714,7 @@
   "remoteMachines_strategy_order_label": "Primero disponible en orden",
   "remoteMachines_strategy_leastBusy_label": "Menos ocupado",
   "remoteMachines_strategy_order_description": "Los agentes nuevos se inician en el primer runner de esta lista que pueda aceptarlos.",
-  "remoteMachines_strategy_leastBusy_description": "Los agentes nuevos se inician en el runner con más capacidad libre. Las máquinas en la nube se prueban al final.",
+  "remoteMachines_strategy_leastBusy_description": "Los agentes nuevos se inician en el runner con más capacidad libre. Las máquinas en la nube se prueban antes que los runners ocupados.",
   "remoteMachines_strategy_saveFailed_error": "No se pudo cambiar dónde se inician los agentes nuevos. Inténtalo de nuevo.",
   "remoteMachines_state_available_label": "Ejecuta agentes para {backend}",
   "remoteMachines_state_revoked_description": "{machine} revocó el acceso de este host. Vuelve a permitirlo o quítalo de esta lista.",

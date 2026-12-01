@@ -8714,7 +8714,7 @@
   "remoteMachines_strategy_order_label": "按顺序第一个可用的",
   "remoteMachines_strategy_leastBusy_label": "最空闲的",
   "remoteMachines_strategy_order_description": "新智能体会在此列表中第一个可以接收它们的运行器上启动。",
-  "remoteMachines_strategy_leastBusy_description": "新智能体会在空闲容量最多的运行器上启动。云机器最后尝试。",
+  "remoteMachines_strategy_leastBusy_description": "新智能体会在空闲容量最多的运行器上启动。云机器会先于繁忙的运行器尝试。",
   "remoteMachines_strategy_saveFailed_error": "无法更改新智能体的启动位置。请重试。",
   "remoteMachines_state_available_label": "为 {backend} 运行智能体",
   "remoteMachines_state_revoked_description": "{machine} 撤销了此主机的访问权限。请再次允许，或将其从此列表中移除。",

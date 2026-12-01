@@ -8714,7 +8714,7 @@
   "remoteMachines_strategy_order_label": "First available in order",
   "remoteMachines_strategy_leastBusy_label": "Least busy",
   "remoteMachines_strategy_order_description": "New agents start on the first runner in this list that can take them.",
-  "remoteMachines_strategy_leastBusy_description": "New agents start on the runner with the most free capacity. Cloud machines are tried last.",
+  "remoteMachines_strategy_leastBusy_description": "New agents start on the runner with the most free capacity. Cloud machines are tried before busy runners.",
   "remoteMachines_strategy_saveFailed_error": "Couldn't change where new agents start. Try again.",
   "remoteMachines_state_available_label": "Runs agents for {backend}",
   "remoteMachines_state_revoked_description": "{machine} revoked this host's access. Allow it again, or remove it from this list.",

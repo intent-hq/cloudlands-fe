@@ -8714,7 +8714,7 @@
   "remoteMachines_strategy_order_label": "Erster verfügbarer in Reihenfolge",
   "remoteMachines_strategy_leastBusy_label": "Am wenigsten ausgelastet",
   "remoteMachines_strategy_order_description": "Neue Agenten starten auf dem ersten Runner dieser Liste, der sie aufnehmen kann.",
-  "remoteMachines_strategy_leastBusy_description": "Neue Agenten starten auf dem Runner mit der meisten freien Kapazität. Cloud-Maschinen werden zuletzt versucht.",
+  "remoteMachines_strategy_leastBusy_description": "Neue Agenten starten auf dem Runner mit der meisten freien Kapazität. Cloud-Maschinen werden vor ausgelasteten Runnern versucht.",
   "remoteMachines_strategy_saveFailed_error": "Der Startort neuer Agenten konnte nicht geändert werden. Versuche es erneut.",
   "remoteMachines_state_available_label": "Führt Agenten für {backend} aus",
   "remoteMachines_state_revoked_description": "{machine} hat den Zugriff dieses Hosts widerrufen. Erlaube ihn erneut oder entferne ihn aus dieser Liste.",
