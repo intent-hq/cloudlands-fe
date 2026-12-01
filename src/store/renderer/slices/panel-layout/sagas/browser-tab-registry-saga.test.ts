@@ -2128,6 +2128,43 @@ describe('browserTabRegistrySaga', () => {
       },
     );
 
+    it('fences a workspace the hosted listing skipped, so its settle and report survive the snapshot', async () => {
+      const slow = deferred<BrowserTabListing[]>();
+      let rows: BrowserTabListing[] = [];
+      mocks.listHostedTabs.mockResolvedValue([]);
+      mocks.listTabs.mockImplementation((wsId: string) =>
+        wsId === SLOW ? slow.promise : Promise.resolve(rows),
+      );
+      const h = start({
+        layouts: { [SLOW]: settledLayout([]) },
+        workspaceIds: [WS, SLOW],
+        health: 'down',
+      });
+      h.setHealth('healthy', 1);
+      h.dispatch(connectionStatusChanged('connected'));
+      await flush(0);
+      expect(mocks.listTabs.mock.calls).toEqual([[SLOW]]);
+
+      // The skipped workspace settles and reports a new tab while the other listing is held.
+      remount(h);
+      await flush(0);
+      h.dispatch(
+        openTabInRightmostColumn(WS, browserTab({ browserUrl: 'http://a.test/' }), {
+          newTabId: 'b1',
+        }),
+      );
+      await flush();
+      expect(mocks.upsertTab.mock.calls).toEqual([[WS, expectedInput()]]);
+      rows = [row()];
+
+      slow.resolve([]);
+      await flush();
+      expect(mocks.syncTabs).not.toHaveBeenCalled();
+      await flush(SYNC_RETRY_MS);
+      expect(mocks.syncTabs.mock.calls).toEqual([[[expect.objectContaining({ tabId: 'b1' })]]]);
+      await stop(h);
+    });
+
     it('revalidates a passed-through unsettled listing that settled and reported a tab meanwhile', async () => {
       const slow = deferred<BrowserTabListing[]>();
       let rows: BrowserTabListing[] = [];

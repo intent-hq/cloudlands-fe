@@ -1115,6 +1115,13 @@ function* listHostedRows(
 }
 
 /**
+ * A workspace the snapshot leaves out, fenced on the generation and event
+ * revision it had: a settle (whose load may report tabs) or an event before
+ * the snapshot goes out means it can no longer be left out.
+ */
+type SkippedLoad = { skipped: true; generation: number; revision: number };
+
+/**
  * One workspace's part of the connect sync. A settled layout, or no hosted
  * listing, loads it as before; an unsettled workspace this host has no row in,
  * and whose rows no event moved, has nothing to echo and is skipped.
@@ -1123,16 +1130,22 @@ function* loadForSync(
   wsId: string,
   ownClientId: string,
   hosted: Map<string, Listing> | null,
-): SagaGenerator<WorkspaceLoad | null | 'skipped'> {
+): SagaGenerator<WorkspaceLoad | SkippedLoad | null> {
   const listing = hosted?.get(wsId);
   if (!listing || isSettled(yield* selectPanelLayoutWorkspace.effect(wsId)))
     return yield* call(loadWorkspace, wsId, ownClientId);
   if (
     listing.rows.length === 0 &&
     (yield* selectWorkspaceBrowserTabsRevision.effect(wsId)) === listing.revision
-  )
-    return 'skipped';
+  ) {
+    const { generation } = yield* selectBrowserTabRegistryWorkspace.effect(wsId);
+    return { skipped: true, generation, revision: listing.revision };
+  }
   return yield* call(loadWorkspace, wsId, ownClientId, listing);
+}
+
+function isSkipped(load: WorkspaceLoad | SkippedLoad): load is SkippedLoad {
+  return 'skipped' in load;
 }
 
 function* syncUnder(connection: Fence, ownClientId: string): SagaGenerator<boolean> {
@@ -1155,9 +1168,13 @@ function* syncUnder(connection: Fence, ownClientId: string): SagaGenerator<boole
   const omitted = Object.keys(closing).filter((tabId) => closing[tabId] === 'pending');
   const snapshot: BrowserTabInput[] = [];
   const entries: Array<{ fence: WorkspaceFence; applied: boolean; unacknowledged: string[] }> = [];
+  const skipped: Array<{ fence: WorkspaceFence; revision: number }> = [];
   for (const [index, ws] of workspaces.entries()) {
-    const load = loads[index] as WorkspaceLoad | 'skipped';
-    if (load === 'skipped') continue;
+    const load = loads[index] as WorkspaceLoad | SkippedLoad;
+    if (isSkipped(load)) {
+      skipped.push({ fence: workspaceFence(ws.id, load.generation), revision: load.revision });
+      continue;
+    }
     const fence = workspaceFence(ws.id, load.generation);
     const contribution = yield* call(snapshotEntries, fence, load, ownClientId, closing);
     if (contribution === null) {
@@ -1175,7 +1192,15 @@ function* syncUnder(connection: Fence, ownClientId: string): SagaGenerator<boole
       );
     }
   }
-  yield* check(entries.map((entry) => entry.fence));
+  yield* check([...entries, ...skipped].map((entry) => entry.fence));
+  for (const { fence, revision } of skipped) {
+    if ((yield* selectWorkspaceBrowserTabsRevision.effect(fence.wsId)) !== revision) {
+      logger.warn('a skipped workspace changed before the snapshot; skipping browser.syncTabs', {
+        wsId: fence.wsId,
+      });
+      return false;
+    }
+  }
   const reply = yield* wire(connection, 'syncTabs', snapshot);
   if (reply === null) return false;
   yield* effect(connection, registrySnapshotAcknowledged(omitted, reply.drop));
