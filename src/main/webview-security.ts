@@ -28,6 +28,7 @@ import {
   WEBVIEW_BLINK_FEATURES,
 } from '../shared/constants';
 import { arePasskeysEnabled } from '../features/passkeys/main/passkeys.ipc';
+import { attachPopupImagePreview } from '../features/browser/main/popup-image-preview';
 import {
   HUD_ROUTE_PREFIX,
   findExistingHudWindow,
@@ -239,6 +240,7 @@ function trackWebviewPopup(popupWindow: Electron.BrowserWindow): void {
   const popupId = popupContents.id;
   webviewPopupContentsIds.add(popupId);
   logger.info('Registered webview popup window', { popupId });
+  attachPopupImagePreview(popupContents);
 
   // Track nested popups (e.g., an OAuth popup opens an MFA prompt)
   popupContents.on('did-create-window', (nestedPopupWindow) => {
