@@ -141,21 +141,31 @@
     store.dispatch(hydrateWorkspaceSidebarUi(currentId, { selectedTabIds: ['related'] }));
   });
 
+  /** Resolve the first match of `selector` once the sidebar section has rendered it. */
+  async function rendered<T extends Element>(selector: string): Promise<T | null> {
+    for (let frame = 0; frame < 120; frame++) {
+      const found = root?.querySelector<T>(selector);
+      if (found) return found;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return null;
+  }
+
   onMount(async () => {
-    await tick();
-    if (scenario === 'search-no-match' && root) {
-      root.querySelector<HTMLButtonElement>('[data-sidebar-search="related"] button')?.click();
-      await tick();
-      const input = root.querySelector<HTMLInputElement>(
+    if (scenario === 'search-no-match') {
+      (await rendered<HTMLButtonElement>('[data-sidebar-search="related"] button'))?.click();
+      const input = await rendered<HTMLInputElement>(
         '[data-sidebar-search-expanded="related"] input',
       );
       if (input) {
         input.value = 'billing';
         input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.blur();
       }
-      await tick();
+      await rendered('[data-related-workspaces-empty]');
+    } else {
+      await rendered('[data-related-workspaces]');
     }
+    await tick();
     ready = true;
   });
 

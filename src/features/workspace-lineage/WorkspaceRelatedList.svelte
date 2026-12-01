@@ -39,7 +39,7 @@
   <span class="min-w-0 flex-1 truncate type-caption font-normal">{title(row.workspace)}</span>
   {#if row.workspace.status === WorkspaceStatusEnum.Archived}
     <Badge size="compact" class="shrink-0 text-muted-foreground" data-related-workspace-archived
-      >{m.lib_commandPalette_archivedWorkspace_pill()}</Badge
+      >{m.workspace_lineage_related_archived_label()}</Badge
     >
   {/if}
   <HomeWorkspacePurgedBadge workspace={row.workspace} />

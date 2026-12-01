@@ -9648,5 +9648,6 @@
   "workspace_lineage_related_label": "Verwandt",
   "workspace_lineage_related_new_tooltip": "Neuer Arbeitsbereich von hier",
   "workspace_lineage_related_search_placeholder": "Verwandte Arbeitsbereiche suchen",
-  "workspace_lineage_related_noMatch_label": "Keine passenden Arbeitsbereiche"
+  "workspace_lineage_related_noMatch_label": "Keine passenden Arbeitsbereiche",
+  "workspace_lineage_related_archived_label": "Archiviert"
 }

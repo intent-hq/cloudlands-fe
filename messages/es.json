@@ -9648,5 +9648,6 @@
   "workspace_lineage_related_label": "Relacionados",
   "workspace_lineage_related_new_tooltip": "Nuevo espacio de trabajo a partir de este",
   "workspace_lineage_related_search_placeholder": "Buscar espacios de trabajo relacionados",
-  "workspace_lineage_related_noMatch_label": "No hay espacios de trabajo coincidentes"
+  "workspace_lineage_related_noMatch_label": "No hay espacios de trabajo coincidentes",
+  "workspace_lineage_related_archived_label": "Archivado"
 }
