@@ -25,6 +25,10 @@ const localCopy = {
   worktreePath: '/worktrees/local',
 };
 
+/** `localCopy` with overrides, typed through `ownedCheckout`'s cast. */
+const localCheckout = (overrides: Record<string, unknown>) =>
+  ownedCheckout({ ...localCopy, ...overrides } as Partial<Workspace>);
+
 describe('recentRepositoryOriginPaths', () => {
   it('bounds probes to local, non-daemon-managed repository paths', () => {
     const remote = ownedCheckout({
@@ -39,8 +43,11 @@ describe('recentRepositoryOriginPaths', () => {
       { path: 'octo/known', name: 'known', githubUrl: 'https://github.com/octo/known' },
     ] as KnownRepo[];
 
-    const unknownOrigin = { ...localCopy, id: 'ws-plain', repositoryPath: '/src/plain' };
-    delete unknownOrigin.repositoryOwner;
+    const unknownOrigin = localCheckout({
+      id: 'ws-plain',
+      repositoryPath: '/src/plain',
+      repositoryOwner: undefined,
+    });
 
     expect(recentRepositoryOriginPaths([remote, unknownOrigin], registry)).toEqual([
       '/src/plain',
@@ -49,9 +56,8 @@ describe('recentRepositoryOriginPaths', () => {
   });
 
   it('still probes a path whose rows disagree on, or lack, the owner and repo', () => {
-    const moved = { ...localCopy, id: 'ws-moved', repositoryOwner: 'other' };
-    const unnamed = { ...localCopy, id: 'ws-unnamed' };
-    delete unnamed.repositoryOwner;
+    const moved = localCheckout({ id: 'ws-moved', repositoryOwner: 'other' });
+    const unnamed = localCheckout({ id: 'ws-unnamed', repositoryOwner: undefined });
 
     expect(recentRepositoryOriginPaths([localCopy, moved], [])).toEqual(['/src/local']);
     expect(recentRepositoryOriginPaths([localCopy, unnamed], [])).toEqual(['/src/local']);
