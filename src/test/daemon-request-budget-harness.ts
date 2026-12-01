@@ -66,6 +66,9 @@ export async function bootApp(layout: () => Promise<{ default: Component }>): Pr
   };
 }
 
+/** Timer polls (the 10 s daemon-health read): their count follows wall time, not the flow. */
+const POLLED_METHODS = new Set(['system.status']);
+
 /**
  * Resolves once every request is answered and none has gone out for a quiet
  * period (longer on CI, where a slow async step can pause before its next
@@ -74,8 +77,7 @@ export async function bootApp(layout: () => Promise<{ default: Component }>): Pr
  */
 export async function settle(daemon: FakeDaemon, timeoutMs = 30_000): Promise<void> {
   const quietMs = isCiEnv() ? 3_000 : 1_500;
-  const polls = new Set(['system.status']);
-  const busy = () => daemon.frames.filter((f) => !polls.has(f.method)).length;
+  const busy = () => daemon.frames.filter((f) => !POLLED_METHODS.has(f.method)).length;
   const deadline = performance.now() + timeoutMs;
   const start = daemon.frames.length;
   let seen = busy();
@@ -91,10 +93,14 @@ export async function settle(daemon: FakeDaemon, timeoutMs = 30_000): Promise<vo
   throw new Error(`requests never settled; still sending: ${late.join(', ')}`);
 }
 
-/** Methods sent that have no budget, with their counts. */
+/** Methods sent that have no budget, with their counts. Timer polls need none. */
 export function unbudgeted(
   counts: Record<string, number>,
   budgets: DaemonRequestBudgets,
 ): Record<string, number> {
-  return Object.fromEntries(Object.entries(counts).filter(([method]) => !(method in budgets)));
+  return Object.fromEntries(
+    Object.entries(counts).filter(
+      ([method]) => !(method in budgets) && !POLLED_METHODS.has(method),
+    ),
+  );
 }

@@ -110,7 +110,6 @@ const STARTUP_BUDGETS: DaemonRequestBudgets = {
   'settings.update': 1,
   'specialist.list': 3,
   'system.capabilities': 2,
-  'system.status': 3,
 };
 
 const SETTLED_LAYOUT = new Set(['restored', 'empty', 'invalid']);
