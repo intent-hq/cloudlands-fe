@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.408.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.407.8...v2.408.0) (2026-12-01)
+
+
+### 🚀 Features
+
+* **settings:** make the instructions editor read like a document ([#5236](https://github.com/intent-hq/cloudlands-fe/issues/5236)) ([43a537c](https://github.com/intent-hq/cloudlands-fe/commit/43a537c623ca8f437c97ba9b45080f392694547b))
+
 ## [2.407.8](https://github.com/intent-hq/cloudlands-fe/compare/v2.407.7...v2.407.8) (2026-12-01)
 
 
