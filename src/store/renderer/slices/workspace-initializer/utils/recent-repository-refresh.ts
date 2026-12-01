@@ -10,10 +10,31 @@ import type { KnownRepo } from '$shared/types/known-repo';
 import type { RepositoryTarget } from '$shared/types/repository-context';
 import type { WorkspaceInitializerRecentRepo } from '../workspace-initializer-types';
 
+/**
+ * Origins the workspace rows already name: the daemon sets `repositoryOwner` /
+ * `repositoryName` only from a github.com origin (or a GitHub link), so those
+ * paths need no `git.getRemoteUrl` read.
+ */
+export function knownRepositoryOrigins(workspaces: Workspace[]): Map<string, RepositoryTarget> {
+  const known = new Map<string, RepositoryTarget>();
+  for (const { repositoryPath: path, repositoryOwner: owner, repositoryName: name } of workspaces) {
+    if (!path || !owner || !name || known.has(path)) continue;
+    const identity = getRecentRepoIdentity({
+      path,
+      type: 'local',
+      name,
+      githubUrl: `https://github.com/${owner}/${name}`,
+    });
+    if (identity) known.set(path, identity);
+  }
+  return known;
+}
+
 export function recentRepositoryOriginPaths(
   workspaces: Workspace[],
   registryRepos: KnownRepo[],
 ): string[] {
+  const known = knownRepositoryOrigins(workspaces);
   const remotePaths = new Set(
     workspaces
       .filter((workspace) => workspace.isRemote)
@@ -26,7 +47,8 @@ export function recentRepositoryOriginPaths(
     ]),
   ]
     .filter((path) => path && !remotePaths.has(path) && !isDaemonManagedRepoPath(path))
-    .slice(0, 10);
+    .slice(0, 10)
+    .filter((path) => !known.has(path));
 }
 
 export function aggregateRecentRepositories(

@@ -99,6 +99,37 @@ describe('recent repositories refresh', () => {
     ]);
   });
 
+  it('takes the identity of a row with a GitHub owner and repo without reading its origin', async () => {
+    store.dispatch(
+      replaceWorkspaceList([
+        ...rows,
+        {
+          id: 'c',
+          title: 'c',
+          repositoryPath: '/repos/c',
+          repositoryOwner: 'octo',
+          repositoryName: 'known',
+          updatedAt: '2026-11-03T00:00:00Z',
+        } as Workspace,
+      ]),
+    );
+    store.dispatch(
+      setWorkspaceHasLoaded(true, 'local', selectPrincipalActionContext.select(store.state)),
+    );
+    refresh();
+    await settle();
+    expect(mock.originUrl.mock.calls.map(([path]) => path).sort()).toEqual([
+      '/repos/a',
+      '/repos/b',
+    ]);
+    const repos = selectWorkspaceInitializerRecentRepoRefresh.select(store.state, 'picker')?.repos;
+    expect(repos?.find((repo) => repo.path === '/repos/c')?.repositoryIdentity).toEqual({
+      provider: 'github',
+      instanceBaseUrl: 'https://github.com',
+      projectPath: 'octo/known',
+    });
+  });
+
   it('a later refresh in the same admission sees a changed or removed origin', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {

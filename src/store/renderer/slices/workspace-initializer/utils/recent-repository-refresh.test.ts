@@ -4,6 +4,7 @@ import type { KnownRepo } from '$shared/types/known-repo';
 import type { RepositoryTarget } from '$shared/types/repository-context';
 import {
   aggregateRecentRepositories,
+  knownRepositoryOrigins,
   recentRepositoryOriginPaths,
 } from './recent-repository-refresh';
 
@@ -38,10 +39,22 @@ describe('recentRepositoryOriginPaths', () => {
       { path: 'octo/known', name: 'known', githubUrl: 'https://github.com/octo/known' },
     ] as KnownRepo[];
 
-    expect(recentRepositoryOriginPaths([remote, localCopy], registry)).toEqual([
-      '/src/local',
+    const unknownOrigin = { ...localCopy, id: 'ws-plain', repositoryPath: '/src/plain' };
+    delete unknownOrigin.repositoryOwner;
+
+    expect(recentRepositoryOriginPaths([remote, unknownOrigin], registry)).toEqual([
+      '/src/plain',
       '/registry/local',
     ]);
+  });
+
+  it('does not probe a path whose workspace row already names its GitHub owner and repo', () => {
+    expect(recentRepositoryOriginPaths([localCopy], [])).toEqual([]);
+    expect(knownRepositoryOrigins([localCopy]).get('/src/local')).toEqual({
+      provider: 'github',
+      instanceBaseUrl: 'https://github.com',
+      projectPath: 'octo/local',
+    });
   });
 });
 
