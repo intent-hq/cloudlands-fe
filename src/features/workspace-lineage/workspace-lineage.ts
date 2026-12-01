@@ -131,21 +131,17 @@ export function filterLineageRows(rows: readonly LineageRow[], query: string): L
 type LineageGutterCell = 'blank' | 'pipe' | 'tee' | 'elbow';
 
 export interface LineageGutter {
-  /** Columns left of the row's own status dot; the last one joins the row. */
+  /** Columns left of the row's own status icon; the last one branches to the row. */
   cells: LineageGutterCell[];
-  /** Arrowhead on the row's connector: right, pointing at this child row. */
-  arrow: 'right' | null;
-  /**
-   * Line from the row's own status dot down to the rows nested under it. `arrow` ends it with
-   * an arrowhead under the dot pointing up at this row: the current workspace's link to its
-   * parent.
-   */
-  stem: 'line' | 'arrow' | null;
+  /** The row hangs from a row above: a short line runs into its icon from the left. */
+  fromParent: boolean;
+  /** Rows nested under this one follow: a line runs down from its icon. */
+  toChildren: boolean;
 }
 
 /**
- * Tree connectors for `rows` (in display order, possibly filtered). The current workspace's
- * connector points up at its parent; each child's connector points at the child.
+ * Tree connectors for `rows` (in display order, possibly filtered), on a column grid: each
+ * line runs through a cell centre, so it meets the status icon of the row it belongs to.
  */
 export function lineageGutters(rows: readonly LineageRow[]): LineageGutter[] {
   const levels = rows.map((row) => row.depth);
@@ -158,17 +154,13 @@ export function lineageGutters(rows: readonly LineageRow[]): LineageGutter[] {
     }
     return false;
   };
-  return rows.map((row, index) => {
-    const level = levels[index];
-    const cells = Array.from({ length: level }, (_, column): LineageGutterCell => {
+  return levels.map((level, index) => ({
+    cells: Array.from({ length: level }, (_, column): LineageGutterCell => {
       const more = continues(index, column);
       if (column < level - 1) return more ? 'pipe' : 'blank';
       return more ? 'tee' : 'elbow';
-    });
-    const arrow = level > 0 && row.role === 'child' ? 'right' : null;
-    const next =
-      index + 1 < rows.length && levels[index + 1] === level + 1 ? rows[index + 1] : null;
-    const stem = !next ? null : next.role === 'current' ? 'arrow' : 'line';
-    return { cells, arrow, stem };
-  });
+    }),
+    fromParent: level > 0,
+    toChildren: levels[index + 1] === level + 1,
+  }));
 }

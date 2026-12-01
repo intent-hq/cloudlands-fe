@@ -1,11 +1,13 @@
 <!--
   The sidebar's Related section body (workspace lineage): the parent, the current workspace
   indented, then its children indented again; without a parent the current one is the root.
-  Connector lines point up at the parent and at each child. Rows open their workspace; the
-  current one is bold and does nothing. Archived and purged rows keep Home's pills.
+  Tree lines sit on a fixed column grid: one cell per depth, the status icon centred in its
+  own cell, every line through a cell centre, so lines meet the icons. Rows open their
+  workspace; the current one is bold and shaded and does nothing. Archived and purged rows
+  keep Home's pills.
 -->
 <script lang="ts">
-  import { ListRow, ListView } from '$lib/components/patterns/collection';
+  import { ListView } from '$lib/components/patterns/collection';
   import { Badge } from '$lib/components/ui/badge';
   import WorkspaceStatusIcon from '$lib/components/workspace/WorkspaceStatusIcon.svelte';
   import {
@@ -29,10 +31,6 @@
 
   const visibleRows = $derived(filterLineageRows(rows, searchQuery));
   const gutters = $derived(lineageGutters(visibleRows));
-  /** Indent column width (px); each connector runs under the parent row's status dot. */
-  const COLUMN = 18;
-  const INSET = 8;
-  const DOT_CENTER = 7;
   const currentKeys = $derived(
     rows.filter((row) => row.role === 'current').map((row) => row.workspace.id),
   );
@@ -46,6 +44,7 @@
   getText={(row) => workspaceTitle(row.workspace)}
   selectable="single"
   selectedKeys={currentKeys}
+  selectionAppearance="indicator"
   onActivate={(row) => {
     if (row.role !== 'current') onOpen(row.workspace.id);
   }}
@@ -57,69 +56,41 @@
   {#snippet row({ item, index })}
     {@const statusState = resolveWorkspaceStatusState(item.workspace)}
     {@const gutter = gutters[index]}
-    <ListRow
-      class="relative min-h-8 gap-2 py-1 pr-2"
-      style="padding-left: {INSET + gutter.cells.length * COLUMN}px"
+    <div
+      class="related-row flex h-7 min-w-0 items-center px-1.5 type-caption text-foreground"
       data-related-workspace={item.workspace.id}
       data-related-role={item.role}
       data-related-depth={item.depth}
       data-related-connectors={gutter.cells.join(' ') || undefined}
-      data-related-arrow={gutter.arrow ?? undefined}
-      data-related-stem={gutter.stem ?? undefined}
       aria-current={item.role === 'current' ? 'page' : undefined}
     >
-      {#snippet leading()}
-        {#each gutter.cells as cell, column (column)}
-          {@const x = INSET + column * COLUMN + DOT_CENTER}
-          {@const last = column === gutter.cells.length - 1}
-          {#if cell !== 'blank'}
-            <span
-              class="tree-line tree-vertical"
-              class:tree-half={cell === 'elbow'}
-              style:left="{x}px"
-              aria-hidden="true"
-            ></span>
-          {/if}
-          {#if cell === 'tee' || cell === 'elbow'}
-            <span
-              class="tree-line tree-arm"
-              style:left="{x}px"
-              style:width="{COLUMN - DOT_CENTER - 1}px"
-              aria-hidden="true"
-            ></span>
-            {#if last && gutter.arrow === 'right'}
-              <span
-                class="tree-arrow tree-arrow-right"
-                style:left="{x + COLUMN - DOT_CENTER - 1}px"
-                aria-hidden="true"
-              ></span>
-            {/if}
-          {/if}
-        {/each}
-        {#if gutter.stem}
-          {@const x = INSET + gutter.cells.length * COLUMN + DOT_CENTER}
-          <span class="tree-line tree-stem" style:left="{x}px" aria-hidden="true"></span>
-          {#if gutter.stem === 'arrow'}
-            <span class="tree-arrow tree-arrow-up" style:left="{x}px" aria-hidden="true"></span>
-          {/if}
-        {/if}
+      {#each gutter.cells as cell, column (column)}
+        <span class="tree-cell" data-tree-cell={cell} aria-hidden="true"></span>
+      {/each}
+      <span
+        class="tree-node"
+        class:tree-node-in={gutter.fromParent}
+        class:tree-node-down={gutter.toChildren}
+      >
         <WorkspaceStatusIcon status={statusState} size={14} decorative />
         <span class="sr-only">{getWorkspaceStatusPresentation(statusState).accessibleName}</span>
-      {/snippet}
-      {#snippet title()}<span class:font-semibold={item.role === 'current'}
-          >{workspaceTitle(item.workspace)}</span
-        >{/snippet}
-      {#snippet trailing()}
-        {#if item.workspace.status === WorkspaceStatusEnum.Archived}
-          <Badge
-            size="compact"
-            class="shrink-0 text-muted-foreground"
-            data-related-workspace-archived>{m.workspace_lineage_related_archived_label()}</Badge
-          >
-        {/if}
-        <HomeWorkspacePurgedBadge workspace={item.workspace} />
-      {/snippet}
-    </ListRow>
+      </span>
+      <span class="min-w-0 flex-1 truncate" class:font-semibold={item.role === 'current'}
+        >{workspaceTitle(item.workspace)}</span
+      >
+      {#if item.workspace.status === WorkspaceStatusEnum.Archived}
+        <Badge
+          size="compact"
+          class="ml-2 shrink-0 text-muted-foreground"
+          data-related-workspace-archived>{m.workspace_lineage_related_archived_label()}</Badge
+        >
+      {/if}
+      {#if item.workspace.status === WorkspaceStatusEnum.Retired}
+        <span class="ml-2 flex shrink-0">
+          <HomeWorkspacePurgedBadge workspace={item.workspace} />
+        </span>
+      {/if}
+    </div>
   {/snippet}
   {#snippet empty()}
     <p class="px-2 py-1.5 type-caption text-muted-foreground" data-related-workspaces-empty>
@@ -129,68 +100,90 @@
 </ListView>
 
 <style>
-  .tree-line {
-    position: absolute;
-    pointer-events: none;
-    background-color: hsl(var(--border));
+  /* One grid for cells and icons: every line runs through a cell centre. */
+  .related-row {
+    --tree-cell: 1rem;
+    --tree-line: hsl(var(--muted-foreground) / 0.45);
+    /* Lines stop this far from an icon centre, leaving a small gap around the icon. */
+    --tree-node-gap: 7px;
   }
 
-  .tree-vertical {
+  /* The current workspace: bold, on a subtle shade that reads on the panel in both themes. */
+  .related-row[aria-current='page'] {
+    border-radius: var(--radius-row);
+    background-color: hsl(var(--foreground) / 0.06);
+  }
+
+  .tree-cell,
+  .tree-node {
+    position: relative;
+    flex: none;
+    align-self: stretch;
+    width: var(--tree-cell);
+  }
+
+  .tree-node {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-right: 0.5rem;
+  }
+
+  .tree-cell::before,
+  .tree-cell::after,
+  .tree-node::before,
+  .tree-node::after {
+    position: absolute;
+    background-color: var(--tree-line);
+    pointer-events: none;
+  }
+
+  /* Vertical through the cell centre: full height, or the top half for an elbow. */
+  .tree-cell[data-tree-cell='pipe']::before,
+  .tree-cell[data-tree-cell='tee']::before,
+  .tree-cell[data-tree-cell='elbow']::before {
+    content: '';
     top: 0;
     bottom: 0;
+    left: calc(50% - 0.5px);
     width: 1px;
   }
 
-  .tree-vertical.tree-half {
+  .tree-cell[data-tree-cell='elbow']::before {
     bottom: 50%;
   }
 
-  /* From just under the row's own dot down to its nested rows. */
-  .tree-stem {
-    top: calc(50% + 6px);
-    bottom: 0;
-    width: 1px;
-  }
-
-  .tree-arm {
-    top: 50%;
+  /* Branch from the cell centre to its right edge, towards the row's icon. */
+  .tree-cell[data-tree-cell='tee']::after,
+  .tree-cell[data-tree-cell='elbow']::after {
+    content: '';
+    top: calc(50% - 0.5px);
+    left: 50%;
+    right: 0;
     height: 1px;
   }
 
-  .tree-arrow {
-    position: absolute;
-    width: 0;
-    height: 0;
-    pointer-events: none;
+  /* The branch continues into the icon cell and stops short of the icon. */
+  .tree-node-in::before {
+    content: '';
+    top: calc(50% - 0.5px);
+    left: 0;
+    right: calc(50% + var(--tree-node-gap));
+    height: 1px;
   }
 
-  /* Under the parent's dot, pointing up at it from the current workspace. */
-  .tree-arrow-up {
-    top: calc(50% + 6px);
-    transform: translateX(calc(-50% + 0.5px));
-    border-inline: 3.5px solid transparent;
-    border-bottom: 5px solid hsl(var(--muted-foreground) / 0.6);
-  }
-
-  /* At the end of a child's connector, pointing at the child. */
-  .tree-arrow-right {
-    top: 50%;
-    transform: translate(-100%, calc(-50% + 0.5px));
-    border-block: 3.5px solid transparent;
-    border-left: 5px solid hsl(var(--muted-foreground) / 0.6);
+  /* Down from under the icon to the nested rows. */
+  .tree-node-down::after {
+    content: '';
+    top: calc(50% + var(--tree-node-gap));
+    bottom: 0;
+    left: calc(50% - 0.5px);
+    width: 1px;
   }
 
   @media (forced-colors: active) {
-    .tree-line {
-      background-color: CanvasText;
-    }
-
-    .tree-arrow-up {
-      border-bottom-color: CanvasText;
-    }
-
-    .tree-arrow-right {
-      border-left-color: CanvasText;
+    .related-row {
+      --tree-line: CanvasText;
     }
   }
 </style>

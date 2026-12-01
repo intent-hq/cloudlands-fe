@@ -177,7 +177,11 @@ describe('filterLineageRows', () => {
 
 describe('lineageGutters', () => {
   const gutter = (rows: LineageRow[]) =>
-    lineageGutters(rows).map(({ cells, arrow, stem }) => [cells.join(' '), arrow, stem]);
+    lineageGutters(rows).map(({ cells, fromParent, toChildren }) => [
+      cells.join(' '),
+      fromParent,
+      toChildren,
+    ]);
   const family = [
     ws('parent'),
     ws('current', { parentWorkspaceId: 'parent' }),
@@ -185,21 +189,21 @@ describe('lineageGutters', () => {
     ws('b', { parentWorkspaceId: 'current' }, 3),
   ];
 
-  it('points the current workspace up at its parent and fans out to children', () => {
+  it('joins the current workspace to its parent and branches to each child', () => {
     expect(gutter(buildLineageRows('current', family))).toEqual([
-      ['', null, 'arrow'],
-      ['elbow', null, 'line'],
-      ['blank tee', 'right', null],
-      ['blank elbow', 'right', null],
+      ['', false, true],
+      ['elbow', true, true],
+      ['blank tee', true, false],
+      ['blank elbow', true, false],
     ]);
   });
 
-  it('starts the child connectors from the current workspace when it is the root', () => {
+  it('branches the children from the current workspace when it is the root', () => {
     const rows = buildLineageRows('current', [ws('current'), ...family.slice(2)]);
     expect(gutter(rows)).toEqual([
-      ['', null, 'line'],
-      ['tee', 'right', null],
-      ['elbow', 'right', null],
+      ['', false, true],
+      ['tee', true, false],
+      ['elbow', true, false],
     ]);
   });
 
@@ -207,9 +211,9 @@ describe('lineageGutters', () => {
     const rows = filterLineageRows(buildLineageRows('current', family), 'a');
     expect(rows.map((row) => row.workspace.id)).toEqual(['parent', 'current', 'a']);
     expect(gutter(rows)).toEqual([
-      ['', null, 'arrow'],
-      ['elbow', null, 'line'],
-      ['blank elbow', 'right', null],
+      ['', false, true],
+      ['elbow', true, true],
+      ['blank elbow', true, false],
     ]);
   });
 });
