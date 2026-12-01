@@ -49,12 +49,14 @@ async function mountOpenForm(
   });
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('design-system', { exact: true }).first()).toBeVisible();
+  let requests = 0;
   const request = async (prefill: object) => {
     await page.evaluate(
       (value) => sessionStorage.setItem('workspace-prefill', JSON.stringify(value)),
       prefill,
     );
-    await component.update({ props: props(1) });
+    // Each request is a new number, as `createModalPrefillRequested` bumps it.
+    await component.update({ props: props(++requests) });
   };
   const prefillLeft = () => page.evaluate(() => sessionStorage.getItem('workspace-prefill'));
   return { dialog, request, prefillLeft };
