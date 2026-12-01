@@ -136,6 +136,7 @@
     findModelFallbackOption,
     isProviderDisabledInSettings as isProviderDisabledInSettingsForContext,
     isProviderEnabled as isProviderEnabledForContext,
+    isProviderEnabledInSettings,
     isUserProviderSettled,
     normalizeModelIdForMatch as normalizeModelIdForMatchForContext,
     toDropdownOptions,
@@ -1630,7 +1631,8 @@
     void $providerDefaultNames$;
     if (remoteScoped) {
       // Only the machine's providers and models; the backend's own
-      // availability does not matter there, its settings still do.
+      // availability does not matter there, but only providers turned on in
+      // its settings show, as Settings > Providers reads them.
       const machine = $remoteMachine$;
       if (!machine || remoteFreshness === 'missing') return [];
       return buildMachineModelGroups({
@@ -1641,7 +1643,7 @@
         ).filter(
           (ref) =>
             (allowProviderSwitch || ref === normalizeProviderId(effectiveProviderId)) &&
-            !isProviderDisabledInSettings($enabledProviders$, ref),
+            isProviderEnabledInSettings($enabledProviders$, ref, workspaceId),
         ),
         groupLabel: providerDisplayName,
         catalogModels: { ...remoteCatalogModels, ...allProviderModels },

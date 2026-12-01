@@ -55,6 +55,10 @@ const mockCatalogProfiles = vi.hoisted(() => ({
 const mockDaemonAppOwned = vi.hoisted(() => ({ current: true }));
 // providerSettings slice state (profile sign-in statuses, §5.54).
 const mockProviderSettingsState = vi.hoisted(() => ({ current: undefined as unknown }));
+// The workspace catalog's `providers.enabled` setting; absent unless a test sets it.
+const mockWorkspaceEnabledProviders = vi.hoisted(() => ({
+  current: undefined as Record<string, boolean> | undefined,
+}));
 
 // Caller-role slices read by the real `selectIsWorkspaceCollaborator` gate
 // (guest window / collaborator seat / unsettled identity). Defaults to a
@@ -148,6 +152,9 @@ vi.mock('$store/renderer/store', async () => {
                 catalog: { ...MOCK_PROVIDER_CATALOG, profiles: mockCatalogProfiles.current },
                 settings: [
                   { path: 'model.defaultProvider', value: mockModelState.defaultProviderId },
+                  ...(mockWorkspaceEnabledProviders.current
+                    ? [{ path: 'providers.enabled', value: mockWorkspaceEnabledProviders.current }]
+                    : []),
                 ],
                 specialists: [],
                 readiness: {},
@@ -492,6 +499,7 @@ afterEach(() => {
   Object.assign(mockProviderModelsState, providerModelsInitialState);
   availableProviderOverride$.set(null);
   enabledProvidersMap$.set({});
+  mockWorkspaceEnabledProviders.current = undefined;
   mockModelState.availableModelsProviderId = 'auggie';
   mockModelState.defaultProviderId = 'auggie';
   daemonHealth$.set('healthy');
@@ -875,6 +883,7 @@ describe('ModelPicker guest / collaborator lock', () => {
     beforeEach(() => {
       enabledProviderIds$.set(['auggie', 'codex', 'claude-code']);
       enabledProvidersMap$.set({ auggie: true, codex: true, 'claude-code': true });
+      mockWorkspaceEnabledProviders.current = { auggie: true, codex: true, 'claude-code': true };
       // The backend itself has no Codex or Claude Code: the machine's report decides.
       availableProviderOverride$.set(['auggie']);
       mockAgentSession$.set(REMOTE_SESSION);
@@ -928,6 +937,24 @@ describe('ModelPicker guest / collaborator lock', () => {
           'codex',
         ),
       );
+    });
+
+    it('hides a provider the machine offers but this backend never turned on', async () => {
+      withMachine(
+        machineRow({
+          capabilities: {
+            providers: [
+              { id: 'codex', status: 'ready', models: ['gpt-5'] },
+              { id: 'unsloth', status: 'unknown', models: ['unsloth/Qwen3-8B-GGUF'] },
+            ],
+          },
+        }),
+      );
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByRole('tab', { name: /Codex/ })).toBeTruthy();
+      expect(screen.queryByRole('tab', { name: /Unsloth/ })).toBeNull();
+      expect(screen.queryByRole('option', { name: /Qwen3-8B/ })).toBeNull();
     });
 
     it('hides a profile that cannot be sent to the machine and keeps one that can', async () => {
@@ -1063,6 +1090,44 @@ describe('ModelPicker guest / collaborator lock', () => {
       await fireEvent.click(screen.getByRole('button'));
       expect(await screen.findByRole('option', { name: /opus/ })).toBeTruthy();
       expect(screen.getByRole('option', { name: /sonnet/ })).toBeTruthy();
+    });
+
+    it("lists an orchestrator runner's enabled providers in New Workspace", async () => {
+      // intent-cache → intent1: Claude Code is the only provider turned on;
+      // the runner also reports Unsloth, which the orchestrator never enabled.
+      withMachine(
+        machineRow({
+          capabilities: {
+            providers: [
+              { id: 'claude-code', status: 'signed-in', models: ['opus', 'sonnet'] },
+              { id: 'unsloth', status: 'unknown', models: ['unsloth/Qwen3-8B-GGUF'] },
+            ],
+          },
+        }),
+      );
+      enabledProvidersMap$.set({ 'claude-code': true });
+      const principal = (mockRoleState.current as unknown as { principal: { snapshot: object } })
+        .principal;
+      principal.snapshot = { ...principal.snapshot, daemonMode: 'orchestrator' };
+      availableProviderOverride$.set(['claude-code']);
+      vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async () => ({
+        models: [],
+      }));
+      render(ModelPicker, {
+        props: {
+          selectedModel: undefined,
+          providerId: 'unsloth',
+          machineId: 'node-mac',
+          showDefaultOption: true,
+          updateGlobalStore: false,
+          updateGlobalDefault: false,
+          portal: false,
+        },
+      });
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByTestId('model-picker-remote-header')).toBeTruthy();
+      expect(await screen.findByRole('tab', { name: /Claude Code/ })).toBeTruthy();
+      expect(screen.queryByRole('tab', { name: /Unsloth/ })).toBeNull();
     });
 
     it("never lists another machine's models in a machine's own picker", async () => {
