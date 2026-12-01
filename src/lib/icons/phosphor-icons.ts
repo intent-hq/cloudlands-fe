@@ -96,7 +96,7 @@ import GitCommitIcon from 'phosphor-svelte/lib/GitCommitIcon';
 import GitDiffIcon from 'phosphor-svelte/lib/GitDiffIcon';
 import GitForkIcon from 'phosphor-svelte/lib/GitForkIcon';
 import GitMergeIcon from 'phosphor-svelte/lib/GitMergeIcon';
-import GithubLogoIcon from 'phosphor-svelte/lib/GithubLogoIcon';
+import GithubMarkIcon from './GithubMarkIcon.svelte';
 import GitlabLogoIcon from 'phosphor-svelte/lib/GitlabLogoIcon';
 import GitPullRequestIcon from 'phosphor-svelte/lib/GitPullRequestIcon';
 import GlobeIcon from './GlobeIcon.svelte';
@@ -323,7 +323,7 @@ const iconComponents: Record<string, Component<any>> = {
   'folder-tree': FoldersIcon,
   'gauge-high': GaugeIcon,
   gear: GearIcon,
-  github: GithubLogoIcon,
+  github: GithubMarkIcon,
   gitlab: GitlabLogoIcon,
   globe: GlobeIcon,
   'grip-lines': DotsSixIcon,
@@ -435,9 +435,7 @@ export function getPhosphorIconComponent(iconDefinition: IconDefinition): Compon
 
 /** UI actions follow Phosphor's regular default; existing brand silhouettes stay unchanged. */
 export function getPhosphorIconWeight(iconDefinition: IconDefinition): IconWeight {
-  return iconDefinition.iconName === 'apple' ||
-    iconDefinition.iconName === 'github' ||
-    iconDefinition.iconName === 'gitlab'
+  return iconDefinition.iconName === 'apple' || iconDefinition.iconName === 'gitlab'
     ? 'bold'
     : 'regular';
 }
