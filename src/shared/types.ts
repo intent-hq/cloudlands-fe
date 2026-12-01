@@ -364,6 +364,10 @@ export interface Workspace {
    *  `true` exempts the workspace from the daemon's automatic archive sweep.
    *  Omitted while off. Gated on `workspaceAutoArchiveOptOut: 1`. */
   autoArchiveDisabled?: boolean;
+  /** Declared "work is done" flag (PROTOCOL §5.1 `Workspace.workDone`): stands in
+   *  for the all-tasks-complete `complete` rung of `displayStatus` while the
+   *  workspace has no tasks. Omitted while off. Render `displayStatus`, not this. */
+  workDone?: boolean;
   /** BE-derived in-flight agent state (green dot). Read-only; computed from agent runtime. */
   activity?: 'idle' | 'agent_running';
   /** BE-owned current-cycle display status (intent-hq/intentd#600). Precedence is
