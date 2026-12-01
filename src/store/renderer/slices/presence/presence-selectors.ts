@@ -364,12 +364,6 @@ export const selectPresenceOwnPrincipalId = store.createSelector(
   (state) => state.presence.ownPrincipalId,
 );
 
-/**
- * `${workspaceId}:${memberCount}` for every open workspace tab that is
- * shared — the saga's signal to (re)read `workspace.members.list`: a tab
- * opening, or the daemon's `workspace:updated` moving a membership count,
- * changes an entry. Sorted so the array is shallow-stable otherwise.
- */
 /** The focused workspace tab when it is shared: only its roster is read on demand. */
 export const selectPresenceRosterTarget = store.createSelector((state): string | null => {
   const workspaceId = state.tabState.currentTabId;
@@ -380,6 +374,12 @@ export const selectPresenceRosterTarget = store.createSelector((state): string |
     : null;
 });
 
+/**
+ * `${workspaceId}:${memberCount}` for every open workspace tab that is
+ * shared — the saga's signal to (re)read `workspace.members.list`: a tab
+ * opening, or the daemon's `workspace:updated` moving a membership count,
+ * changes an entry. Sorted so the array is shallow-stable otherwise.
+ */
 export const selectPresenceMembershipKeys = store.createSelector((state): string[] => {
   const keys: string[] = [];
   for (const workspaceId of Object.keys(state.tabState.openTabs)) {
