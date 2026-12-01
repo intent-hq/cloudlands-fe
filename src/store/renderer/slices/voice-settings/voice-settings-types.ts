@@ -1,4 +1,9 @@
-import type { VoiceOpenAiModel, VoiceProvider } from '$features/voice/voice-settings-service';
+import type {
+  VoiceFalModel,
+  VoiceKeyConfiguration,
+  VoiceOpenAiModel,
+  VoiceProvider,
+} from '$features/voice/voice-settings-service';
 import type { VoiceEngine } from '$features/voice/voice-engine-preference';
 
 /** Serializable projection of an audio-input MediaDeviceInfo. */
@@ -20,11 +25,12 @@ export interface VoiceSettingsSliceState {
   /** Selected transcription provider (daemon default when unset). */
   provider: VoiceProvider;
   /** Presence of a stored API key per provider (redacted placeholder ⇒ configured). */
-  keyConfigured: Record<VoiceProvider, boolean>;
+  keyConfigured: VoiceKeyConfiguration;
   /** Vocabulary terms biased into every transcription; `null` when the daemon predates the setting. */
   vocabulary: string[] | null;
   /** OpenAI transcription model; `null` when the daemon's catalog lacks the setting. */
   openaiModel: VoiceOpenAiModel | null;
+  falModel?: VoiceFalModel;
   /** Language hint (ISO-639-1; `""` = auto-detect); `null` when the daemon's catalog lacks the setting. */
   language: string | null;
   /** Cap on the auto-derived workspace vocabulary (0..=100, `0` = off); `null` when the daemon's catalog lacks the setting. */

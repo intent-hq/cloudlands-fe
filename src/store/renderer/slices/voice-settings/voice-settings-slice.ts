@@ -1,4 +1,9 @@
-import type { VoiceOpenAiModel, VoiceProvider } from '$features/voice/voice-settings-service';
+import type {
+  VoiceFalModel,
+  VoiceKeyConfiguration,
+  VoiceOpenAiModel,
+  VoiceProvider,
+} from '$features/voice/voice-settings-service';
 import { VOICE_VOCABULARY_TERM_MAX_LENGTH } from '$features/voice/voice-settings-constants';
 import type { VoiceEngine } from '$features/voice/voice-engine-preference';
 import { createAction } from '@themislib/themis/utils/store/create-action';
@@ -77,17 +82,19 @@ export const setVoiceSettingsSnapshot = createAction(
   (
     available: boolean,
     provider: VoiceProvider,
-    keyConfigured: Record<VoiceProvider, boolean>,
+    keyConfigured: VoiceKeyConfiguration,
     vocabulary: string[] | null,
     openaiModel: VoiceOpenAiModel | null,
     language: string | null,
     workspaceVocabularyMaxTerms: number | null = null,
+    falModel?: VoiceFalModel,
   ) => ({
     available,
     provider,
     keyConfigured,
     vocabulary,
     openaiModel,
+    falModel,
     language,
     workspaceVocabularyMaxTerms,
   }),
@@ -101,6 +108,14 @@ export const changeVoiceOpenAiModel = createAction<[model: VoiceOpenAiModel]>(
 /** Set the OpenAI model value directly (optimistic apply or rollback) */
 export const setVoiceOpenAiModelValue = createAction<[model: VoiceOpenAiModel | null]>(
   'voiceSettings/setOpenAiModelValue',
+);
+export const changeVoiceFalModel = createAction<[model: VoiceFalModel]>(
+  'voiceSettings/changeFalModel',
+);
+
+/** Set the fal.ai model value directly (optimistic apply or rollback) */
+export const setVoiceFalModelValue = createAction<[model: VoiceFalModel | undefined]>(
+  'voiceSettings/setFalModelValue',
 );
 
 /** Trigger: persist the language hint through `settings.update` (`""` = auto-detect) */
@@ -165,12 +180,17 @@ voiceSettingsReducer.with(setVoiceSettingsSnapshot, (state, { payload }) => ({
   keyConfigured: payload.keyConfigured,
   vocabulary: payload.vocabulary,
   openaiModel: payload.openaiModel,
+  falModel: payload.falModel,
   language: payload.language,
   workspaceVocabularyMaxTerms: payload.workspaceVocabularyMaxTerms,
 }));
 voiceSettingsReducer.with(setVoiceOpenAiModelValue, (state, { payload: [model] }) => ({
   ...state,
   openaiModel: model,
+}));
+voiceSettingsReducer.with(setVoiceFalModelValue, (state, { payload: [model] }) => ({
+  ...state,
+  falModel: model,
 }));
 voiceSettingsReducer.with(setVoiceLanguageValue, (state, { payload: [language] }) => ({
   ...state,

@@ -30,7 +30,7 @@
  * Dependency-light utility per src/lib AGENTS.md — no stores or services.
  */
 
-import type { VoiceProvider } from './voice-settings-service';
+import type { VoiceKeyConfiguration, VoiceProvider } from './voice-settings-service';
 import type { VoiceEngine } from './voice-engine-preference';
 
 /** What a dictation trigger will actually use: an engine, or nothing. */
@@ -44,7 +44,7 @@ export interface EffectiveVoiceEngineInputs {
   engine: VoiceEngine;
   osEngineAvailable: boolean;
   provider: VoiceProvider;
-  keyConfigured: Record<VoiceProvider, boolean>;
+  keyConfigured: VoiceKeyConfiguration;
 }
 
 /** Resolve the engine preference against configuration reality. */

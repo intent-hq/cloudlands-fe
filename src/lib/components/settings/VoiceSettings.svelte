@@ -15,6 +15,7 @@
     changeVoiceInputDevice,
     changeVoiceLanguage,
     changeVoiceOpenAiModel,
+    changeVoiceFalModel,
     changeVoiceProvider,
     changeVoiceWorkspaceVocabularyMaxTerms,
     clearVoiceKey,
@@ -31,6 +32,7 @@
     selectVoiceKeyConfigured,
     selectVoiceLanguage,
     selectVoiceOpenAiModel,
+    selectVoiceFalModel,
     selectVoiceOsEngineAvailable,
     selectVoiceProvider,
     selectVoiceSettingsAvailable,
@@ -44,11 +46,13 @@
     VOICE_LANGUAGE_AUTO,
     VOICE_LANGUAGES,
     VOICE_OPENAI_MODELS,
+    VOICE_FAL_MODELS,
     VOICE_PROVIDERS,
     VOICE_VOCABULARY_TERM_MAX_LENGTH,
     VOICE_WORKSPACE_VOCABULARY_MAX_TERMS_MAX,
     VOICE_WORKSPACE_VOCABULARY_MAX_TERMS_MIN,
     type VoiceOpenAiModel,
+    type VoiceFalModel,
     type VoiceProvider,
   } from '$features/voice/voice-settings-service';
   import { getActiveLocale } from '$lib/i18n/locale';
@@ -58,16 +62,19 @@
   const PROVIDER_LABELS: Record<VoiceProvider, string> = {
     elevenlabs: 'ElevenLabs',
     openai: 'OpenAI',
+    fal: 'fal.ai',
   };
   // i18n-ignore (API key formats)
   const KEY_PLACEHOLDERS: Record<VoiceProvider, string> = {
     elevenlabs: 'sk_...',
     openai: 'sk-...',
+    fal: '',
   };
   // Per-provider row descriptions (getters so strings re-evaluate on locale change).
   const PROVIDER_DESCRIPTIONS: Record<VoiceProvider, () => string> = {
     elevenlabs: () => m.settings_voice_elevenlabs_description(),
     openai: () => m.settings_voice_openai_description(),
+    fal: () => m.settings_voice_fal_description(),
   };
 
   // The OS dictation row only exists on macOS (the speech helper is mac-only).
@@ -79,6 +86,7 @@
   const osEngineAvailable$ = selectVoiceOsEngineAvailable();
   const provider$ = selectVoiceProvider();
   const keyConfigured$ = selectVoiceKeyConfigured();
+  const falModel$ = selectVoiceFalModel();
   const openaiModel$ = selectVoiceOpenAiModel();
   const busyProvider$ = selectVoiceBusyProvider();
   const error$ = selectVoiceSettingsError();
@@ -170,6 +178,10 @@
   function handleSetOsDefault() {
     // The flow guards availability and fires the enable-time TCC prompt.
     appStore.dispatch(changeVoiceEngine('os'));
+  }
+
+  function falModelLabel(model: VoiceFalModel) {
+    return model === VOICE_FAL_MODELS[0] ? 'ElevenLabs Scribe v2' : 'Cohere Transcribe';
   }
 
   function handleModelChange(next: string) {
@@ -265,7 +277,7 @@
     <p class="type-body text-subtle">{m.settings_voice_unavailable()}</p>
   {:else}
     <div class="space-y-6">
-      {#each VOICE_PROVIDERS as target (target)}
+      {#each VOICE_PROVIDERS.filter((provider) => provider !== 'fal' || $falModel$ !== undefined) as target (target)}
         {@const isDefault = $engine$ === 'daemon' && $provider$ === target}
         <div class="space-y-3">
           <div class="flex items-start justify-between gap-4">
@@ -273,7 +285,7 @@
               <div class="flex items-center gap-2">
                 {#if target === 'elevenlabs'}
                   <ElevenLabsIcon size={14} class="text-ghost" />
-                {:else}
+                {:else if target === 'openai'}
                   <OpenAIIcon size={14} class="text-ghost" />
                 {/if}
                 <span class="type-body text-foreground">{PROVIDER_LABELS[target]}</span>
@@ -386,6 +398,30 @@
                     <Select.Item value={model}>
                       <!-- i18n-ignore (model identifiers) -->
                       <span class="type-body">{model}</span>
+                    </Select.Item>
+                  {/each}
+                </Select.Content>
+              </Select.Root>
+            </div>
+          {/if}
+          {#if target === 'fal' && $keyConfigured$.fal && $falModel$ !== undefined}
+            <div class="pl-6 flex items-center gap-3">
+              <span class="type-body text-subtle shrink-0">{m.settings_voice_model_label()}</span>
+              <Select.Root
+                value={$falModel$}
+                onchange={(v) => appStore.dispatch(changeVoiceFalModel(v as VoiceFalModel))}
+              >
+                <Select.Trigger
+                  class="h-7 type-body w-[200px]"
+                  aria-label={m.settings_voice_fal_model_ariaLabel()}
+                >
+                  {falModelLabel($falModel$)}
+                </Select.Trigger>
+                <Select.Content>
+                  {#each VOICE_FAL_MODELS as model (model)}
+                    <Select.Item value={model}>
+                      <!-- i18n-ignore (model identifiers) -->
+                      <span class="type-body">{falModelLabel(model)}</span>
                     </Select.Item>
                   {/each}
                 </Select.Content>

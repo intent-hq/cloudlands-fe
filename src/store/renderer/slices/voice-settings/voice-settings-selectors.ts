@@ -30,6 +30,8 @@ export const selectVoiceOpenAiModel = store.createSelector(
   (state) => state.voiceSettings.openaiModel,
 );
 
+export const selectVoiceFalModel = store.createSelector((state) => state.voiceSettings.falModel);
+
 export const selectVoiceLanguage = store.createSelector((state) => state.voiceSettings.language);
 
 export const selectVoiceWorkspaceVocabularyMaxTerms = store.createSelector(
