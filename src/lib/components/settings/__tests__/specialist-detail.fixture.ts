@@ -81,12 +81,13 @@ export function interceptSpecialistEditorLaunches(
 
 export const startSpecialistCatalogPreview = () => store.runSaga(specialistsSaga);
 
-export function startRulesPreview() {
+export function startRulesPreview(
+  content = 'Use the shared project conventions. Explain changes clearly and verify the result before finishing.',
+) {
   const getUserRule = appClient.settings.getUserRule;
   appClient.settings.getUserRule = async () => ({
     enabled: true,
-    content:
-      'Use the shared project conventions. Explain changes clearly and verify the result before finishing.',
+    content,
     updatedAt: 1750000000000,
   });
   const stop = store.runSaga(agentRulesSaga);
