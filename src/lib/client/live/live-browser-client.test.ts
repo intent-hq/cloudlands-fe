@@ -176,6 +176,26 @@ describe('LiveBrowserClient daemon tab registry (REV-2 PROTOCOL §5.17, fake tra
     );
   });
 
+  it('listHostedTabs sends { hosted: true } and unwraps the host-decorated listing', async () => {
+    const listing = { ...TAB, hostConnected: true };
+    mockedRequest.mockResolvedValueOnce({ tabs: [listing] });
+
+    expect(await client.listHostedTabs()).toEqual([listing]);
+    expect(mockedRequest).toHaveBeenCalledWith('browser.listTabs', { hosted: true });
+  });
+
+  it('listHostedTabs reads an older daemon -32602 as unsupported and rethrows other errors', async () => {
+    mockedRequest.mockRejectedValueOnce(
+      Object.assign(new Error('Invalid parameter: workspaceId is required'), { rpcCode: -32602 }),
+    );
+    expect(await client.listHostedTabs()).toBeNull();
+
+    mockedRequest.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { rpcCode: -32003 }));
+    await expect(client.listHostedTabs()).rejects.toThrow('Forbidden');
+    mockedRequest.mockRejectedValueOnce(new Error('socket closed'));
+    await expect(client.listHostedTabs()).rejects.toThrow('socket closed');
+  });
+
   it('upsertTab sends { workspaceId, tab } with the host-reported fields and returns the row', async () => {
     mockedRequest.mockResolvedValueOnce({ tab: TAB });
     const input = {
