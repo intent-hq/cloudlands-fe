@@ -429,12 +429,12 @@ function resolveFromRegistry(registryContent: string, parts: string[]): string |
   const key = parts[1]; // e.g., LIST_FILES
 
   // Find the section in the registry, then find the key's string value
-  // Pattern: KEY: 'value',
+  // Pattern: KEY: 'value', or KEY: forwarded('value', fallback),
   const sectionPattern = new RegExp(`${section}:\\s*\\{([^}]+)\\}`, 's');
   const sectionMatch = sectionPattern.exec(registryContent);
   if (!sectionMatch) return null;
 
-  const keyPattern = new RegExp(`${key}:\\s*['"]([^'"]+)['"]`);
+  const keyPattern = new RegExp(`${key}:\\s*(?:forwarded\\(\\s*)?['"]([^'"]+)['"]`);
   const keyMatch = keyPattern.exec(sectionMatch[1]);
   return keyMatch ? keyMatch[1] : null;
 }

@@ -1717,23 +1717,8 @@
     "src/store/renderer/sagas.ts": [
       "sagas"
     ],
-    "src/store/renderer/seeders/auto-update-bridge-seeder.ts": [
-      "registerAutoUpdateBridge"
-    ],
-    "src/store/renderer/seeders/browser-ipc-bridge-seeder.ts": [
-      "registerBrowserIpcBridge"
-    ],
-    "src/store/renderer/seeders/deep-link-bridge-seeder.ts": [
-      "registerDeepLinkBridge"
-    ],
-    "src/store/renderer/seeders/invite-consent-bridge-seeder.ts": [
-      "registerInviteConsentBridge"
-    ],
-    "src/store/renderer/seeders/invite-notice-bridge-seeder.ts": [
-      "registerInviteNoticeBridge"
-    ],
-    "src/store/renderer/seeders/invite-progress-bridge-seeder.ts": [
-      "registerInviteProgressBridge"
+    "src/store/renderer/seeders/forwarded-channels-seeder.ts": [
+      "registerForwardedChannels"
     ],
     "src/store/renderer/seeders/native-dialog-bridge-seeder.ts": [
       "registerNativeDialogBridge"
@@ -1745,29 +1730,12 @@
       "registerBatteryChangedEventRelay",
       "registerPowerBridge"
     ],
-    "src/store/renderer/seeders/quit-confirmation-bridge-seeder.ts": [
-      "registerQuitConfirmationBridge"
-    ],
-    "src/store/renderer/seeders/release-notes-bridge-seeder.ts": [
-      "registerReleaseNotesBridge"
-    ],
-    "src/store/renderer/seeders/renderer-log-bridge-seeder.ts": [
-      "registerRendererLogBridge"
-    ],
-    "src/store/renderer/seeders/user-activity-bridge-seeder.ts": [
-      "registerUserActivityBridge"
-    ],
     "src/store/renderer/seeders/user-mcp-bridge-seeder.ts": [
       "registerUserMcpBridge"
     ],
     "src/store/renderer/seeders/window-state-bridge-seeder.ts": [
-      "registerAppVersionBridge",
-      "registerWindowCloseBridge",
-      "registerWindowCycleFocusBridge",
       "registerWindowFullScreenBridge",
-      "registerWindowFullScreenEventRelay",
-      "registerWindowStateBridge",
-      "registerWindowThemeBridge"
+      "registerWindowFullScreenEventRelay"
     ],
     "src/store/renderer/slices/accept-workflow/accept-workflow-selectors.ts": [
       "selectAcceptOperation"
