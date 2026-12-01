@@ -65,9 +65,7 @@ describe('canStartFromWorkspace', () => {
     expect(canStartFromWorkspace(ws('a', { status: WorkspaceStatus.Archived }))).toBe(true);
     expect(canStartFromWorkspace(ws(CHIEF_WORKSPACE_ID))).toBe(false);
     expect(canStartFromWorkspace(ws('a', { status: WorkspaceStatus.Deleted }))).toBe(false);
-    expect(canStartFromWorkspace(ws('a', { pendingDeleteAt: '2026-12-01T00:00:00Z' }))).toBe(
-      false,
-    );
+    expect(canStartFromWorkspace(ws('a', { pendingDeleteAt: '2026-12-01T00:00:00Z' }))).toBe(false);
     expect(canStartFromWorkspace(undefined)).toBe(false);
   });
 });
@@ -120,9 +118,9 @@ describe('buildLineageRows', () => {
       parentWorkspaceId: 'current',
       status: WorkspaceStatus.Deleted,
     });
-    expect(buildLineageRows('current', [deletedParent, current, deletingChild, deletedChild])).toEqual(
-      [],
-    );
+    expect(
+      buildLineageRows('current', [deletedParent, current, deletingChild, deletedChild]),
+    ).toEqual([]);
   });
 
   it('keeps archived and retired relatives', () => {
