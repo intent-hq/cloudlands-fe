@@ -374,6 +374,8 @@
      */
     showMachine?: boolean;
     showManageLink?: boolean;
+    /** Lets a host such as the New Workspace modal close before settings opens. */
+    onNavigateAway?: () => void;
     portal?: boolean;
     modalAware?: boolean;
     collisionBoundary?: string | HTMLElement | null;
@@ -443,6 +445,7 @@
     showMachine = true,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     showManageLink = true,
+    onNavigateAway,
     portal = true,
     modalAware = false,
     collisionBoundary = null,
@@ -1572,6 +1575,7 @@
   function openProviderSettings() {
     if (!$canAdministerHost$) return;
     dropdownOpen = false;
+    onNavigateAway?.();
     void navigateToSettings({ tab: 'accounts', hash: 'providers' }).catch((error: unknown) => {
       logger.error('Failed to open provider settings from model picker', error);
     });
