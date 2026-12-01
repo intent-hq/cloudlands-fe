@@ -6,6 +6,7 @@ import {
   buildLineageRows,
   canStartFromWorkspace,
   filterLineageRows,
+  lineageGutters,
   prefillForParent,
   readParentPrefill,
   type LineageRow,
@@ -86,11 +87,12 @@ describe('buildLineageRows', () => {
     ]);
   });
 
-  it('lists only the children when there is no parent', () => {
+  it('makes the current workspace the root when there is no parent', () => {
     const root = ws('current');
     expect(shape(buildLineageRows('current', [root, older, newer]))).toEqual([
-      ['older', 'child', 0],
-      ['newer', 'child', 0],
+      ['current', 'current', 0],
+      ['older', 'child', 1],
+      ['newer', 'child', 1],
     ]);
   });
 
@@ -170,5 +172,44 @@ describe('filterLineageRows', () => {
 
   it('returns nothing when no title matches', () => {
     expect(filterLineageRows(rows, 'zzz')).toEqual([]);
+  });
+});
+
+describe('lineageGutters', () => {
+  const gutter = (rows: LineageRow[]) =>
+    lineageGutters(rows).map(({ cells, arrow, stem }) => [cells.join(' '), arrow, stem]);
+  const family = [
+    ws('parent'),
+    ws('current', { parentWorkspaceId: 'parent' }),
+    ws('a', { parentWorkspaceId: 'current' }, 2),
+    ws('b', { parentWorkspaceId: 'current' }, 3),
+  ];
+
+  it('points the current workspace up at its parent and fans out to children', () => {
+    expect(gutter(buildLineageRows('current', family))).toEqual([
+      ['', null, 'arrow'],
+      ['elbow', null, 'line'],
+      ['blank tee', 'right', null],
+      ['blank elbow', 'right', null],
+    ]);
+  });
+
+  it('starts the child connectors from the current workspace when it is the root', () => {
+    const rows = buildLineageRows('current', [ws('current'), ...family.slice(2)]);
+    expect(gutter(rows)).toEqual([
+      ['', null, 'line'],
+      ['tee', 'right', null],
+      ['elbow', 'right', null],
+    ]);
+  });
+
+  it('closes the branch at the last kept child when search hides siblings', () => {
+    const rows = filterLineageRows(buildLineageRows('current', family), 'a');
+    expect(rows.map((row) => row.workspace.id)).toEqual(['parent', 'current', 'a']);
+    expect(gutter(rows)).toEqual([
+      ['', null, 'arrow'],
+      ['elbow', null, 'line'],
+      ['blank elbow', 'right', null],
+    ]);
   });
 });

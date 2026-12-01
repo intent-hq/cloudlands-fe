@@ -69,7 +69,7 @@ function byCreatedAt(a: Workspace, b: Workspace): number {
 
 /**
  * The Related tree for `currentId`: the parent, then the current workspace indented, then
- * its children indented again. Without a visible parent only the children are listed.
+ * its children indented again. Without a visible parent the current workspace is the root.
  * Deleted relatives are left out (an id naming no visible workspace is no parent); archived
  * and retired ones stay. Empty when the workspace has neither, so the section hides.
  */
@@ -98,7 +98,11 @@ export function buildLineageRows(
       ...children.map((workspace) => ({ workspace, role: 'child' as const, depth: 2 })),
     ];
   }
-  return children.map((workspace) => ({ workspace, role: 'child' as const, depth: 0 }));
+  if (!children.length) return [];
+  return [
+    { workspace: current, role: 'current', depth: 0 },
+    ...children.map((workspace) => ({ workspace, role: 'child' as const, depth: 1 })),
+  ];
 }
 
 /**
@@ -121,4 +125,50 @@ export function filterLineageRows(rows: readonly LineageRow[], query: string): L
     }
   });
   return rows.filter((_, index) => keep.has(index));
+}
+
+/** One indent column of a row's tree gutter, like a file tree. */
+export type LineageGutterCell = 'blank' | 'pipe' | 'tee' | 'elbow';
+
+export interface LineageGutter {
+  /** Columns left of the row's own status dot; the last one joins the row. */
+  cells: LineageGutterCell[];
+  /** Arrowhead on the row's connector: right, pointing at this child row. */
+  arrow: 'right' | null;
+  /**
+   * Line from the row's own status dot down to the rows nested under it. `arrow` ends it with
+   * an arrowhead under the dot pointing up at this row: the current workspace's link to its
+   * parent.
+   */
+  stem: 'line' | 'arrow' | null;
+}
+
+/**
+ * Tree connectors for `rows` (in display order, possibly filtered). The current workspace's
+ * connector points up at its parent; each child's connector points at the child.
+ */
+export function lineageGutters(rows: readonly LineageRow[]): LineageGutter[] {
+  const levels = rows.map((row) => row.depth);
+  // Column `c` continues below row `i` while a later row sits at level `c + 1` before
+  // the branch closes (a row at level `c` or shallower).
+  const continues = (index: number, column: number) => {
+    for (let next = index + 1; next < levels.length; next++) {
+      if (levels[next] <= column) return false;
+      if (levels[next] === column + 1) return true;
+    }
+    return false;
+  };
+  return rows.map((row, index) => {
+    const level = levels[index];
+    const cells = Array.from({ length: level }, (_, column): LineageGutterCell => {
+      const more = continues(index, column);
+      if (column < level - 1) return more ? 'pipe' : 'blank';
+      return more ? 'tee' : 'elbow';
+    });
+    const arrow = level > 0 && row.role === 'child' ? 'right' : null;
+    const next =
+      index + 1 < rows.length && levels[index + 1] === level + 1 ? rows[index + 1] : null;
+    const stem = !next ? null : next.role === 'current' ? 'arrow' : 'line';
+    return { cells, arrow, stem };
+  });
 }
