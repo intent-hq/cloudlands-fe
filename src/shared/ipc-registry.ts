@@ -77,6 +77,10 @@ const connectFailed = () => ({ status: 'failed', reason: 'connect-failed' });
 const pairLinkFailed = () => ({ ok: false, code: 'failed' }) satisfies PairLinkCommitResult;
 // Fire-and-forget or guarded callers: no main process, nothing to do.
 const none = () => undefined;
+// No main process queues intent:// links for a browser window.
+const noDeepLinks = () => ({ actions: [] });
+const dockPointerUnsupported = () => ({ success: false, supported: false });
+const dockNotShown = () => ({ shown: false });
 // The browser build reports the DOM Fullscreen API state instead.
 const fullScreenFromDocument = () => ({
   success: true,
@@ -475,10 +479,7 @@ export const IPC_CHANNELS = {
     SET_BROWSER_FOCUSED: forwarded('window:set-browser-focused', none),
     SET_FULL_SCREEN: 'window:set-full-screen',
     GET_FULL_SCREEN: forwarded('window:get-full-screen', fullScreenFromDocument),
-    SET_DOCK_POINTER_REGION: forwarded('window:set-dock-pointer-region', () => ({
-      success: false,
-      supported: false,
-    })),
+    SET_DOCK_POINTER_REGION: forwarded('window:set-dock-pointer-region', dockPointerUnsupported),
     FOCUS_DOCK: 'window:focus-dock',
     GET_DOCK_PLACEMENT: 'window:get-dock-placement',
     UPDATE_DOCK_PLACEMENT: 'window:update-dock-placement',
@@ -498,7 +499,7 @@ export const IPC_CHANNELS = {
     DOCK_SHOWN: 'window:dock-shown',
     // One-shot from the dock document: hydrated, presence subscribed and first regions
     // published. Main shows the hidden dock (never focused) only after this.
-    DOCK_RENDERER_READY: forwarded('window:dock-renderer-ready', () => ({ shown: false })),
+    DOCK_RENDERER_READY: forwarded('window:dock-renderer-ready', dockNotShown),
     // Experimental dock Labs setting, owned by main: get → { enabled },
     // set({ enabled }) → { enabled }, and a { enabled } push to every window.
     GET_DOCK_LAB: 'window:get-dock-lab',
@@ -960,7 +961,7 @@ export const IPC_CHANNELS = {
   DEEP_LINK: {
     HANDLE: 'deep-link:handle',
     /** Take and clear the deep-link actions main queued for the caller's window. */
-    CONSUME_PENDING: forwarded('deep-link:consume-pending', () => ({ actions: [] })),
+    CONSUME_PENDING: forwarded('deep-link:consume-pending', noDeepLinks),
   },
 
   // Legacy/Compatibility
