@@ -13,17 +13,26 @@ import type { WorkspaceInitializerRecentRepo } from '../workspace-initializer-ty
 /**
  * Origins the workspace rows already name: the daemon sets `repositoryOwner` /
  * `repositoryName` only from a github.com origin (or a GitHub link), so those
- * paths need no `git.getRemoteUrl` read.
+ * paths need no `git.getRemoteUrl` read. A path counts only when every row on
+ * it names the same owner and repo; an older row is never backfilled again, so
+ * any disagreement (or a row without them) keeps the origin read.
  */
 export function knownRepositoryOrigins(workspaces: Workspace[]): Map<string, RepositoryTarget> {
-  const known = new Map<string, RepositoryTarget>();
+  const shorthands = new Map<string, string | null>();
   for (const { repositoryPath: path, repositoryOwner: owner, repositoryName: name } of workspaces) {
-    if (!path || !owner || !name || known.has(path)) continue;
+    if (!path) continue;
+    const shorthand = owner && name ? `${owner}/${name}` : null;
+    const seen = shorthands.get(path);
+    shorthands.set(path, seen === undefined || seen === shorthand ? shorthand : null);
+  }
+  const known = new Map<string, RepositoryTarget>();
+  for (const [path, shorthand] of shorthands) {
+    if (!shorthand) continue;
     const identity = getRecentRepoIdentity({
       path,
       type: 'local',
-      name,
-      githubUrl: `https://github.com/${owner}/${name}`,
+      name: shorthand,
+      githubUrl: `https://github.com/${shorthand}`,
     });
     if (identity) known.set(path, identity);
   }

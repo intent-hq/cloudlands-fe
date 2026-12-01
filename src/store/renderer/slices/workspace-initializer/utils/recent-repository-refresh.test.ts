@@ -48,6 +48,17 @@ describe('recentRepositoryOriginPaths', () => {
     ]);
   });
 
+  it('still probes a path whose rows disagree on, or lack, the owner and repo', () => {
+    const moved = { ...localCopy, id: 'ws-moved', repositoryOwner: 'other' };
+    const unnamed = { ...localCopy, id: 'ws-unnamed' };
+    delete unnamed.repositoryOwner;
+
+    expect(recentRepositoryOriginPaths([localCopy, moved], [])).toEqual(['/src/local']);
+    expect(recentRepositoryOriginPaths([localCopy, unnamed], [])).toEqual(['/src/local']);
+    expect(knownRepositoryOrigins([localCopy, moved]).has('/src/local')).toBe(false);
+    expect(knownRepositoryOrigins([localCopy, unnamed]).has('/src/local')).toBe(false);
+  });
+
   it('does not probe a path whose workspace row already names its GitHub owner and repo', () => {
     expect(recentRepositoryOriginPaths([localCopy], [])).toEqual([]);
     expect(knownRepositoryOrigins([localCopy]).get('/src/local')).toEqual({
