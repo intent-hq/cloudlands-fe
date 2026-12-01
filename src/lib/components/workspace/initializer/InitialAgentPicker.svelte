@@ -47,6 +47,7 @@
   } from '$shared/types/provider-availability';
   import {
     isProviderDisabledInSettings,
+    isProviderEnabledInSettings,
     toDropdownOptions,
   } from '$lib/components/chat/input/model-picker-utils';
   import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
@@ -279,7 +280,11 @@
       providerRefs: expandProviderIdsWithProfiles(
         $catalogEntries$.map((entry) => entry.id),
         $providerProfiles$,
-      ).filter((ref) => !isProviderDisabledInSettings($enabledProviders$, ref)),
+      ).filter((ref) =>
+        isProviderEnabledInSettings($enabledProviders$, ref, {
+          defaultProviderId: $activeProviderId$ || $defaultProviderId$,
+        }),
+      ),
       groupLabel: (ref) => ref,
       // A machine that lists no models for a profile offers the backend's list.
       catalogModels: Object.fromEntries(

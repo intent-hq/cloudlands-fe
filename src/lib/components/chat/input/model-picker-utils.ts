@@ -270,6 +270,30 @@ export function isProviderDisabledInSettings(
 }
 
 /**
+ * Return true when `providerId` (or a profile reference's base provider) is
+ * turned on in Settings > Providers, read as that page reads it: an absent
+ * entry is off, except for the default provider, which only an explicit
+ * `false` turns off. A machine's picker uses this, since a machine's report
+ * can offer providers this backend never turned on.
+ */
+export function isProviderEnabledInSettings(
+  enabledProviders: Record<string, boolean>,
+  providerId: string,
+  { defaultProviderId, workspaceId }: { defaultProviderId?: string; workspaceId?: string } = {},
+): boolean {
+  if (!providerId) return false;
+  const normalize = (id: string) =>
+    selectNormalizedProviderId.select(appStore.state, providerRefBaseId(id), workspaceId);
+  const normalizedId = normalize(providerId);
+  const entry = selectProviderCatalogEntry.select(appStore.state, normalizedId, workspaceId);
+  if (entry?.canBeDisabled === false) return true;
+  const isDefault = !!defaultProviderId && normalize(defaultProviderId) === normalizedId;
+  return isDefault
+    ? enabledProviders[normalizedId] !== false
+    : enabledProviders[normalizedId] === true;
+}
+
+/**
  * Normalize a model ID for equivalence comparison. Explicit compound ids use
  * their canonical provider; bare ids use the picker's effective provider when
  * supplied, then the global default. This keeps a valid bare session model

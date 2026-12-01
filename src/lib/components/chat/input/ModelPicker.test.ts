@@ -930,6 +930,35 @@ describe('ModelPicker guest / collaborator lock', () => {
       );
     });
 
+    it('hides a provider the machine offers but this backend never turned on', async () => {
+      withMachine(
+        machineRow({
+          capabilities: {
+            providers: [
+              { id: 'codex', status: 'ready', models: ['gpt-5'] },
+              { id: 'unsloth', status: 'unknown', models: ['unsloth/Qwen3-8B-GGUF'] },
+            ],
+          },
+        }),
+      );
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByRole('tab', { name: /Codex/ })).toBeTruthy();
+      expect(screen.queryByRole('tab', { name: /Unsloth/ })).toBeNull();
+      expect(screen.queryByRole('option', { name: /Qwen3-8B/ })).toBeNull();
+    });
+
+    it('keeps the default provider when Settings has no entry for it', async () => {
+      // A fresh install saves no providers.enabled entry for the default provider.
+      mockModelState.defaultProviderId = 'codex';
+      enabledProvidersMap$.set({ 'claude-code': true });
+      withMachine();
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByRole('tab', { name: /Codex/ })).toBeTruthy();
+      expect(screen.getByRole('option', { name: /gpt-machine-only/ })).toBeTruthy();
+    });
+
     it('hides a profile that cannot be sent to the machine and keeps one that can', async () => {
       withMachine();
       renderAgentPicker('gpt-5');
@@ -1063,6 +1092,44 @@ describe('ModelPicker guest / collaborator lock', () => {
       await fireEvent.click(screen.getByRole('button'));
       expect(await screen.findByRole('option', { name: /opus/ })).toBeTruthy();
       expect(screen.getByRole('option', { name: /sonnet/ })).toBeTruthy();
+    });
+
+    it("lists an orchestrator runner's enabled providers in New Workspace", async () => {
+      // intent-cache → intent1: Claude Code is the only provider turned on;
+      // the runner also reports Unsloth, which the orchestrator never enabled.
+      withMachine(
+        machineRow({
+          capabilities: {
+            providers: [
+              { id: 'claude-code', status: 'signed-in', models: ['opus', 'sonnet'] },
+              { id: 'unsloth', status: 'unknown', models: ['unsloth/Qwen3-8B-GGUF'] },
+            ],
+          },
+        }),
+      );
+      enabledProvidersMap$.set({ 'claude-code': true });
+      const principal = (mockRoleState.current as unknown as { principal: { snapshot: object } })
+        .principal;
+      principal.snapshot = { ...principal.snapshot, daemonMode: 'orchestrator' };
+      availableProviderOverride$.set(['claude-code']);
+      vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async () => ({
+        models: [],
+      }));
+      render(ModelPicker, {
+        props: {
+          selectedModel: undefined,
+          providerId: 'unsloth',
+          machineId: 'node-mac',
+          showDefaultOption: true,
+          updateGlobalStore: false,
+          updateGlobalDefault: false,
+          portal: false,
+        },
+      });
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByTestId('model-picker-remote-header')).toBeTruthy();
+      expect(await screen.findByRole('tab', { name: /Claude Code/ })).toBeTruthy();
+      expect(screen.queryByRole('tab', { name: /Unsloth/ })).toBeNull();
     });
 
     it("never lists another machine's models in a machine's own picker", async () => {
