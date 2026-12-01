@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.407.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.407.5...v2.407.6) (2026-12-01)
+
+
+### 🐛 Bug Fixes
+
+* **model-picker:** show only providers turned on in Settings in a machine's picker ([#5223](https://github.com/intent-hq/cloudlands-fe/issues/5223)) ([45c6a19](https://github.com/intent-hq/cloudlands-fe/commit/45c6a19b925899152f33fb02d9563fe517bf616b))
+
 ## [2.407.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.407.4...v2.407.5) (2026-12-01)
 
 
