@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.407.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.407.3...v2.407.4) (2026-12-01)
+
+
+### ⚡ Performance
+
+* **presence:** read rosters only for the focused shared tab ([#5218](https://github.com/intent-hq/cloudlands-fe/issues/5218)) ([c825ca7](https://github.com/intent-hq/cloudlands-fe/commit/c825ca7ecf2ffb946213c623e74a18e7e1669d54))
+
 ## [2.407.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.407.2...v2.407.3) (2026-12-01)
 
 
