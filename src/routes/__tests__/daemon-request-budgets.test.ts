@@ -38,20 +38,21 @@ vi.mock('$features/backend/splash-gate', async (importOriginal) => ({
 }));
 
 import { writeFileSync } from 'node:fs';
-import { cleanup, render } from '@testing-library/svelte';
-import { createRawSnippet, type Component } from 'svelte';
-import { installBrowserMock } from '$lib/browser-mock';
-import {
-  disableDaemonRequestCounter,
-  enableDaemonRequestCounter,
-  type DaemonRequestBudgets,
-  type DaemonRequestCounter,
+import { render } from '@testing-library/svelte';
+import type { Component } from 'svelte';
+import type {
+  DaemonRequestBudgets,
+  DaemonRequestCounter,
 } from '$lib/client/live/daemon-request-counter';
-import { resolveBackendTransport } from '$lib/client/live/backend-transport-factory';
+import {
+  bootApp,
+  settle as settleDaemon,
+  stubWebBuild,
+  type BootedApp,
+} from '../../test/daemon-request-budget-harness';
 import { createFakeDaemon } from '../../test/fake-daemon-socket';
 import { setPage } from '../../test/fake-sveltekit-page';
 import { warmImport } from '../../test/warm-import';
-import { isCiEnv } from '../../../scripts/vitest-timeouts.mjs';
 
 /** Pages in one full `workspace.list` read; one admission reads the list once. */
 const LIST_PAGES = 5;
@@ -93,36 +94,13 @@ daemon.handle('git.getRemoteUrl', (params) => ({
     .pop()}.git`,
 }));
 
+let app: BootedApp;
 let counter: DaemonRequestCounter;
-let store: typeof import('$store/renderer/store').store;
-let stopRoot: () => void = () => {};
+let store: BootedApp['store'];
 let unmountPage: () => void = () => {};
 const report: Record<string, Record<string, number>> = {};
 
-/**
- * Resolves once every request is answered and none has gone out for a quiet
- * period (longer on CI, where a slow async step can pause before its next
- * request and leak it into the next flow). Periodic polls are ignored. Throws,
- * naming the methods still being sent, when the flow never goes quiet.
- */
-async function settle(timeoutMs = 30_000) {
-  const quietMs = isCiEnv() ? 3_000 : 1_500;
-  const polls = new Set(['system.status']);
-  const busy = () => daemon.frames.filter((f) => !polls.has(f.method)).length;
-  const deadline = performance.now() + timeoutMs;
-  const start = daemon.frames.length;
-  let seen = busy();
-  let quietSince = performance.now();
-  while (performance.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    if (busy() !== seen || daemon.pending() > 0) {
-      seen = busy();
-      quietSince = performance.now();
-    } else if (performance.now() - quietSince >= quietMs) return;
-  }
-  const late = [...new Set(daemon.frames.slice(start).map((f) => f.method))];
-  throw new Error(`requests never settled; still sending: ${late.join(', ')}`);
-}
+const settle = () => settleDaemon(daemon);
 
 function expectWithinBudget(flow: string, budgets: DaemonRequestBudgets) {
   report[flow] = counter.counts();
@@ -146,15 +124,7 @@ async function navigate(pathname: string, load: () => Promise<{ default: Compone
   for (const [callback] of nav.afterNavigate.mock.calls) callback({ from, to, type: 'goto' });
 }
 
-// The app is a dev web build talking to the scripted daemon through the browser
-// WebSocket transport, with the browser mock answering Electron-only IPC.
-vi.stubEnv('DEV', true);
-vi.stubEnv('INTENT_BUILD_TARGET', 'web');
-vi.stubEnv('VITE_INTENTD_WS_URL', 'ws://127.0.0.1:7376/intentd/ws?token=request-budgets');
-delete (window as Partial<Window>).electronAPI;
-vi.stubGlobal('WebSocket', daemon.Socket);
-setPage('/');
-installBrowserMock();
+stubWebBuild(daemon);
 
 const layout = () => import('../(app)/+layout.svelte') as Promise<{ default: Component }>;
 const home = () => import('../(app)/+page.svelte') as Promise<{ default: Component }>;
@@ -164,14 +134,8 @@ warmImport(() => import('../(app)/+page.svelte'));
 warmImport(() => import('../(app)/settings/+page.svelte'));
 
 beforeAll(async () => {
-  counter = enableDaemonRequestCounter()!;
-  ({ store } = await import('$store/renderer/store'));
-  const { startRootStoreLifecycle } = await import('$store/renderer/root-store-lifecycle');
-  stopRoot = startRootStoreLifecycle(store, { startSagas: () => [] });
-  const Layout = (await layout()).default;
-  render(Layout, {
-    props: { children: createRawSnippet(() => ({ render: () => '<div></div>' })) },
-  });
+  app = await bootApp(layout);
+  ({ counter, store } = app);
   await showPage(home);
 }, 120_000);
 
@@ -179,13 +143,7 @@ afterAll(() => {
   if (process.env.REQUEST_BUDGETS_REPORT)
     writeFileSync(process.env.REQUEST_BUDGETS_REPORT, JSON.stringify(report, null, 2));
   unmountPage();
-  cleanup();
-  stopRoot();
-  // Close the cached transport's socket and polls before the WebSocket stub goes.
-  (resolveBackendTransport() as { dispose?: () => void }).dispose?.();
-  disableDaemonRequestCounter();
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
+  app.dispose();
 });
 
 describe('daemon request budgets', () => {
