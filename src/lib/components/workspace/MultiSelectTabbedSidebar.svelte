@@ -2,6 +2,14 @@
   import { isCmdClickModifier } from '$shared/utils/link-helpers';
   import WorkspaceHomePanelGate from '$features/workspace-home/components/WorkspaceHomePanelGate.svelte';
   import './multi-select-sidebar-transitions.css';
+  import { getItems } from '@themislib/themis/utils/collections/collection-utils';
+  import WorkspaceRelatedList from '$features/workspace-lineage/WorkspaceRelatedList.svelte';
+  import { selectWorkspaceLineageRows } from '$features/workspace-lineage/workspace-lineage-selectors';
+  import { canStartFromWorkspace } from '$features/workspace-lineage/workspace-lineage';
+  import { openNewWorkspaceFrom } from '$features/workspace-lineage/open-new-workspace-from';
+  import { selectWorkspaceCreationVisible } from '$store/renderer/slices/principal/principal-selectors';
+  import { retiredWorkspacesOptIn } from '$lib/utils/retired-workspaces-opt-in.svelte';
+  import { openAndShowWorkspace } from '$lib/utils/show-workspace';
   import {
     selectStagedWorkingChanges,
     selectUnstagedWorkingChanges,
@@ -87,6 +95,7 @@
     selectWorkspaceSavedScriptContext,
     selectWorkspaceActivePullRequest,
     selectWorkspaceById,
+    selectWorkspaceEntities,
   } from '$store/renderer/slices/workspace/workspace-selectors';
   import {
     selectAllNotes,
@@ -291,6 +300,18 @@
   const presencePeople$ = selectWorkspacePeopleTilePeople(workspaceIdStore);
   const peopleInvites$ = selectWorkspacePeopleInvites(workspaceIdStore);
   const showPeople = $derived($presencePeople$.length > 0 || $peopleInvites$.length > 0);
+  // Workspace lineage: the Related section shows only with a parent or children.
+  const lineageRows$ = selectWorkspaceLineageRows(workspaceIdStore);
+  const showRelated = $derived($lineageRows$.length > 0);
+  const creationVisible$ = selectWorkspaceCreationVisible();
+  const allWorkspaces$ = selectWorkspaceEntities();
+  // Purged (retired) relatives are not in the live list; load them while Related shows.
+  retiredWorkspacesOptIn({
+    active: () => showRelated,
+    workspaces: () => getItems($allWorkspaces$),
+    quiet: true,
+  });
+  let relatedSearchQuery = $state('');
   const selectedTabIds = selectMultiSelectSidebarSelectedTabIds(workspaceIdStore);
   const selectedTabs = $derived(
     normalizeSelectedTabs(
@@ -299,6 +320,7 @@
       showPeople,
       !!$scriptContext$,
       plainFolder,
+      showRelated,
     ),
   );
   let agentSearchQuery = $state('');
@@ -312,6 +334,7 @@
             showPeople,
             !!$scriptContext$,
             plainFolder,
+            showRelated,
           ),
         ][0]
       : (orderSelectedTabs(selectedTabs)[0] ?? 'agents'),
@@ -798,7 +821,7 @@
     data-direction={direction}
     data-stacked={visibleTabIds.length > 1 || undefined}
   >
-    {#each TAB_DEFINITIONS.filter(({ id }) => (id !== 'people' || showPeople) && !(plainFolder && GIT_ONLY_TAB_IDS.has(id)) && !(isCollaborator && OWNER_ONLY_TAB_IDS.has(id) && !(id === 'shell' && $scriptContext$))) as tab (tab.id)}
+    {#each TAB_DEFINITIONS.filter(({ id }) => (id !== 'people' || showPeople) && (id !== 'related' || showRelated) && !(plainFolder && GIT_ONLY_TAB_IDS.has(id)) && !(isCollaborator && OWNER_ONLY_TAB_IDS.has(id) && !(id === 'shell' && $scriptContext$))) as tab (tab.id)}
       {@const tabId = tab.id}
       <section
         id={`${panelId}-${tabId}`}
@@ -922,6 +945,20 @@
                     {/if}
                   {:else if tabId === 'changes'}
                     {@render changesRefreshAction?.()}
+                  {:else if tabId === 'related'}
+                    <SidebarExpandableSearch
+                      bind:query={relatedSearchQuery}
+                      active={active && visibleTabIds.includes('related')}
+                      scope="related"
+                      placeholder={m.workspace_lineage_related_search_placeholder()}
+                    />
+                    {#if $creationVisible$ && canStartFromWorkspace($workspace)}
+                      <SidebarHeaderAction
+                        icon="plus"
+                        label={m.workspace_lineage_related_new_tooltip()}
+                        onclick={() => $workspace && openNewWorkspaceFrom($workspace)}
+                      />
+                    {/if}
                   {/if}
                 </span>
               </h6>
@@ -1049,6 +1086,12 @@
                 <SidebarBrowserList {workspaceId} {panelLayoutId} />
               {:else if tabId === 'shell'}
                 <WorkspaceShellList bind:this={shellsListRef} {workspaceId} />
+              {:else if tabId === 'related'}
+                <WorkspaceRelatedList
+                  rows={$lineageRows$}
+                  searchQuery={relatedSearchQuery}
+                  onOpen={(id) => void openAndShowWorkspace(id)}
+                />
               {/if}
             </div>
           {/key}

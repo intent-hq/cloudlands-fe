@@ -1,0 +1,28 @@
+import { getItems } from '@themislib/themis/utils/collections/collection-utils';
+import { store } from '$store/renderer/store';
+import { selectWorkspaceLineageSupported } from '$store/renderer/slices/principal/principal-selectors';
+import { buildLineageRows, type LineageRow } from './workspace-lineage';
+
+const NO_ROWS: LineageRow[] = [];
+
+/**
+ * The Related tree for a workspace (parent, current, children) from the rows the store holds;
+ * empty without the `workspaceLineage` capability or when the workspace has no relatives.
+ * Rows deleted optimistically are left out like deleted ones.
+ */
+export const selectWorkspaceLineageRows = store.createSelector<[wsId: string], LineageRow[]>(
+  (state, wsId) => {
+    if (!wsId || !selectWorkspaceLineageSupported.select(state)) return NO_ROWS;
+    const pending = state.workspace.pendingDeletions;
+    const rows = buildLineageRows(
+      wsId,
+      getItems(state.workspace.workspaces).filter((workspace) => !pending[workspace.id]),
+    );
+    return rows.length ? rows : NO_ROWS;
+  },
+);
+
+/** The Related section shows only for a workspace with a parent or children. */
+export const selectWorkspaceHasLineage = store.createSelector<[wsId: string], boolean>(
+  (state, wsId) => selectWorkspaceLineageRows.select(state, wsId).length > 0,
+);
