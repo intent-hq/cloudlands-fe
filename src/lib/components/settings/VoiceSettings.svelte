@@ -287,6 +287,8 @@
                   <ElevenLabsIcon size={14} class="text-ghost" />
                 {:else if target === 'openai'}
                   <OpenAIIcon size={14} class="text-ghost" />
+                {:else}
+                  <span class="w-3.5" aria-hidden="true"></span>
                 {/if}
                 <span class="type-body text-foreground">{PROVIDER_LABELS[target]}</span>
                 {#if isDefault}
@@ -412,7 +414,7 @@
                 onchange={(v) => appStore.dispatch(changeVoiceFalModel(v as VoiceFalModel))}
               >
                 <Select.Trigger
-                  class="h-7 type-body w-[200px]"
+                  class="h-7 type-body w-[224px]"
                   aria-label={m.settings_voice_fal_model_ariaLabel()}
                 >
                   {falModelLabel($falModel$)}
