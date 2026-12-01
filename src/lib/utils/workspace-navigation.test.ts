@@ -53,6 +53,7 @@ import {
   openWorkspaceNote,
 } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
 import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
+import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
 
 describe('workspace-navigation', () => {
   it.each(['span', 'svg', 'path'])(
@@ -461,6 +462,20 @@ describe('workspace-navigation', () => {
       vi.clearAllMocks();
       await navigateToSettings({ tab: 'general' });
       expect(goto).toHaveBeenCalledWith('/settings?tab=general');
+    });
+
+    it.each([
+      ['a hash on the Settings tab already open', { tab: 'accounts', hash: 'providers' }],
+      ['Settings while Settings is open', undefined],
+    ] as const)('closes New Workspace for %s', async (_case, options) => {
+      const before = window.location.href;
+      window.history.replaceState({}, '', '/settings?tab=accounts');
+      try {
+        await navigateToSettings(options);
+        expect(mockDispatch).toHaveBeenCalledWith(setShowCreateModal(false));
+      } finally {
+        window.history.replaceState({}, '', before);
+      }
     });
   });
 });
