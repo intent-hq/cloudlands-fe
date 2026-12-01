@@ -790,7 +790,6 @@ export const selectWorkspaceProgressActions = store.createSelector<
   WorkspaceProgressAction[]
 >((state, wsId, input) => {
   const stage = selectWorkflowStage.select(state, wsId, input);
-  const { taskStats } = input;
   const existingPR = input.gitStatus?.existingPR;
   const activePR = selectWorkspaceActivePullRequest.select(state, wsId) ?? undefined;
   const activePrSummary = selectWorkspaceActivePrSummary.select(state, wsId);
@@ -839,18 +838,16 @@ export const selectWorkspaceProgressActions = store.createSelector<
 
   switch (stage) {
     case 'changes-unstaged':
-      // Only offer the review action when tasks have actually been worked on.
-      if (taskStats.completed > 0 || taskStats.inProgress > 0) {
-        return [
-          {
-            id: 'review-changes',
-            label: m.workspace_progress_reviewAction_label(),
-            iconKey: 'file-lines',
-            tooltip: m.workspace_progress_reviewAction_tooltip(),
-          },
-        ];
-      }
-      return [];
+      // Open or unstarted tasks stop at an earlier stage, so this stage means
+      // every task is done or the workspace has none.
+      return [
+        {
+          id: 'review-changes',
+          label: m.workspace_progress_reviewAction_label(),
+          iconKey: 'file-lines',
+          tooltip: m.workspace_progress_reviewAction_tooltip(),
+        },
+      ];
 
     case 'changes-staged':
       return [

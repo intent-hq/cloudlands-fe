@@ -552,8 +552,18 @@ describe('selectWorkspaceProgressActions', () => {
     ]);
   });
 
-  it('returns no actions for unstaged changes before any task work', () => {
+  it('offers a review-changes action for unstaged changes in a workspace without tasks', () => {
     const input = makeInput({ gitStatus: makeGitStatus({ uncommittedCount: 2 }) });
+    expect(selectWorkspaceProgressActions.select(mockState(), WS_ID, input)).toMatchObject([
+      { id: 'review-changes' },
+    ]);
+  });
+
+  it('returns no actions for unstaged changes while tasks are not started', () => {
+    const input = makeInput({
+      gitStatus: makeGitStatus({ uncommittedCount: 2 }),
+      taskStats: makeTaskStats({ total: 2 }),
+    });
     expect(selectWorkspaceProgressActions.select(mockState(), WS_ID, input)).toEqual([]);
   });
 
