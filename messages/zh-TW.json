@@ -6605,7 +6605,8 @@
   "ui_linkTooltip_gitHubStateQueued_label": "已排隊",
   "ui_linkTooltip_gitHubUnavailable_description": "無法取得 GitHub 詳情。請再次將滑鼠懸停在連結上重試。",
   "ui_linkTooltip_gitHubUpdated_before": "更新於 ",
-  "ui_linkTooltip_inAppHint_tooltip": "é»é¸éå Â· æä½ {key} å¨æç¨ç¨å¼å§éå",
+  "ui_linkTooltip_inAppHint_tooltip": "點選開啟 · 按住 {key} 在應用程式內開啟",
+  "ui_linkTooltip_openInAppHint_tooltip": "點選在應用程式內開啟",
   "ui_linkTooltip_resourceIssue_label": "議題",
   "ui_linkTooltip_resourceLoading_ariaLabel": "正在載入 {provider} 詳細資料",
   "ui_linkTooltip_resourceLocked_label": "已鎖定",

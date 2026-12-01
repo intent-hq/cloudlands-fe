@@ -6605,7 +6605,8 @@
   "ui_linkTooltip_gitHubStateQueued_label": "待機中",
   "ui_linkTooltip_gitHubUnavailable_description": "GitHub の詳細を取得できません。もう一度リンクにカーソルを合わせて再試行してください。",
   "ui_linkTooltip_gitHubUpdated_before": "更新: ",
-  "ui_linkTooltip_inAppHint_tooltip": "ã¯ãªãã¯ã§éã Â· {key} ãæ¼ããªããã¯ãªãã¯ã§ã¢ããªåã§éã",
+  "ui_linkTooltip_inAppHint_tooltip": "クリックで開く · {key} を押しながらクリックでアプリ内で開く",
+  "ui_linkTooltip_openInAppHint_tooltip": "クリックでアプリ内で開く",
   "ui_linkTooltip_resourceIssue_label": "課題",
   "ui_linkTooltip_resourceLoading_ariaLabel": "{provider} の詳細を読み込み中",
   "ui_linkTooltip_resourceLocked_label": "ロック中",

@@ -6,6 +6,7 @@
  *
  * Default behavior:
  * - Path-like targets (schemeless href/target or self-origin URL) → Workspace file viewer
+ * - `daemon.localhost` / `client.localhost` links → Embedded browser panel
  * - HTTP/HTTPS links → Open in external default browser
  * - Cmd+Click (⌘ on Mac, Ctrl on Windows/Linux) → Open in embedded browser panel
  * - Auth/OAuth URLs → Always open in external browser
@@ -26,6 +27,7 @@ import {
   type LinkHandlerOptions,
   isAuthUrl,
   isCmdClickModifier,
+  isExplicitLoopbackAliasUrl,
   parseFilePathLineSuffix,
   parseGitHubIssueOrPrUrl,
 } from '$shared/utils/link-helpers';
@@ -58,14 +60,16 @@ const logger = new Logger('LinkHandler');
  * 3. `devspace://` → internal resources (terminals)
  * 4. Path-like targets (schemeless href/target, or resolved URL on the app's own
  *    origin) → workspace file viewer
- * 5. Auth/OAuth URLs → external browser (always)
- * 6. `http(s)://` + forceExternal → external browser
- * 7. `http(s)://` + Cmd+Click → embedded browser panel (external fallback without a workspaceId)
- * 8. GitHub issue/PR URLs (plain click) → configured default action, including on Home
- * 9. Other workspace preview links → the owning workspace's browser panel
- * 10. `http(s)://` (plain click) → external browser
- * 11. `file://` → external editor
- * 12. Anything else → external browser (fallback)
+ * 5. `daemon.localhost` / `client.localhost` with a workspaceId (unless
+ *    forceExternal) → embedded browser panel: only the app resolves them
+ * 6. Auth/OAuth URLs → external browser (always)
+ * 7. `http(s)://` + forceExternal → external browser
+ * 8. `http(s)://` + Cmd+Click → embedded browser panel (external fallback without a workspaceId)
+ * 9. GitHub issue/PR URLs (plain click) → configured default action, including on Home
+ * 10. Other workspace preview links → the owning workspace's browser panel
+ * 11. `http(s)://` (plain click) → external browser
+ * 12. `file://` → external editor
+ * 13. Anything else → external browser (fallback)
  *
  * @returns true if handled, false if not
  */
@@ -139,6 +143,11 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
 
     // Handle HTTP/HTTPS links
     if (url.startsWith('http://') || url.startsWith('https://')) {
+      // Only the app resolves Intent's loopback aliases (daemon.localhost → daemon host)
+      if (options.workspaceId && !options.forceExternal && isExplicitLoopbackAliasUrl(url)) {
+        return await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId });
+      }
+
       // Auth URLs always go to external browser
       if (isAuthUrl(url)) {
         logger.debug('Auth URL detected, opening in external browser', { url });

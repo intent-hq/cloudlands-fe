@@ -6606,6 +6606,7 @@
   "ui_linkTooltip_gitHubUnavailable_description": "GitHub details are unavailable. Hover again to retry.",
   "ui_linkTooltip_gitHubUpdated_before": "updated ",
   "ui_linkTooltip_inAppHint_tooltip": "Click to open · Hold {key} to open in app",
+  "ui_linkTooltip_openInAppHint_tooltip": "Click to open in app",
   "ui_linkTooltip_resourceIssue_label": "Issue",
   "ui_linkTooltip_resourceLoading_ariaLabel": "Loading {provider} details",
   "ui_linkTooltip_resourceLocked_label": "Locked",
