@@ -114,7 +114,7 @@
   // Provider metadata for docs URLs and auth requirements
   const PROVIDER_METADATA: Record<string, { docsUrl: string; requiresAuth: boolean }> = {
     antigravity: {
-      docsUrl: 'https://antigravity.google/docs/ide/extensions/zed',
+      docsUrl: 'https://antigravity.google/docs/getting-started?tab=cli',
       requiresAuth: true,
     },
     auggie: { docsUrl: 'https://docs.augmentcode.com/cli/overview', requiresAuth: true },
