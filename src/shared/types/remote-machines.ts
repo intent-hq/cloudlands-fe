@@ -360,6 +360,18 @@ export function parseMachineOrder(value: unknown): MachineOrderRow[] | null {
   return rows;
 }
 
+/**
+ * The order the backend tries the ordered list in (PROTOCOL `methods/nodes.md`
+ * → "Machine strategy", `machineStrategy: 1`): the user's order, or the same
+ * rows ranked by load at create time.
+ */
+export type MachineStrategy = 'order' | 'leastBusy';
+
+/** Narrow a wire `strategy`; null for a missing or unknown value. */
+export function parseMachineStrategy(value: unknown): MachineStrategy | null {
+  return value === 'order' || value === 'leastBusy' ? value : null;
+}
+
 /** The key that names `row` in `remoteMachines.setOrder`. */
 export function machineOrderKey(row: MachineOrderRow): MachineOrderKey {
   if (row.kind === 'local') return { kind: 'local' };

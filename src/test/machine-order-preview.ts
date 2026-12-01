@@ -10,7 +10,16 @@ import type { MachineOrderRow, RemoteMachine } from '$shared/types/remote-machin
 import { setupCloudMachinesFixture, TEAM_ENTRY } from './cloud-machines-preview';
 
 export type MachineOrderPreviewState =
-  'owner' | 'member' | 'saving' | 'unsupported' | 'exceptions' | 'disconnected' | 'orchestrator';
+  | 'owner'
+  | 'member'
+  | 'saving'
+  | 'unsupported'
+  | 'exceptions'
+  | 'disconnected'
+  | 'orchestrator'
+  // `machineStrategy: 1` saved as `leastBusy`: the owner's picker, a member's read-only value.
+  | 'least-busy'
+  | 'least-busy-member';
 
 const STUDIO: RemoteMachine = {
   id: 'd-studio-mac',
@@ -112,6 +121,7 @@ export function setupMachineOrderFixture(state: MachineOrderPreviewState) {
   const disconnected = state === 'disconnected';
   const restoreCloud = setupCloudMachinesFixture(exceptions ? 'entries-key-rejected' : 'entries');
   const ordered = state !== 'unsupported';
+  const leastBusy = state === 'least-busy' || state === 'least-busy-member';
   // An orchestrator's list has no "This computer" row: it never runs agents.
   const order = state === 'orchestrator' ? ORDER.filter((row) => row.kind !== 'local') : ORDER;
   store.dispatch(
@@ -123,6 +133,8 @@ export function setupMachineOrderFixture(state: MachineOrderPreviewState) {
         : disconnected
           ? [...order, { kind: 'machine', nodeId: CACHE_IDLE.id, name: CACHE_IDLE.name }]
           : order,
+      machineStrategy: leastBusy,
+      strategy: leastBusy ? 'leastBusy' : null,
       machines: exceptions
         ? [
             { ...STUDIO, state: 'update-required' },
@@ -140,7 +152,7 @@ export function setupMachineOrderFixture(state: MachineOrderPreviewState) {
   admitLegacyPrincipal('owner', {}, state === 'orchestrator' ? 'orchestrator' : undefined);
   const { context, invalidation, presentationVersion } = store.state.principal;
   const member = withHostPrincipal(store.state, 'member').principal.snapshot;
-  if (state === 'member' && context && member)
+  if ((state === 'member' || state === 'least-busy-member') && context && member)
     store.dispatch(principalReceived({ context, invalidation, presentationVersion }, member));
   return () => {
     store.dispatch(machineOrderSaveSettled('preview-save'));

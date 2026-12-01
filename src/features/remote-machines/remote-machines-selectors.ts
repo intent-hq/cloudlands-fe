@@ -1,7 +1,11 @@
 import { getItem } from '@themislib/themis/utils/collections/collection-utils';
 import { m } from '$shared/paraglide/messages.js';
 import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
-import type { MachineOrderRow, RemoteMachine } from '$shared/types/remote-machines';
+import type {
+  MachineOrderRow,
+  MachineStrategy,
+  RemoteMachine,
+} from '$shared/types/remote-machines';
 import { formatConnectionLabel } from '$lib/utils/connection-label';
 import { store } from '$store/renderer/store';
 import { selectLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
@@ -74,6 +78,27 @@ export const selectMachineOrderVisible = store.createSelector(
 /** The backend's ordered machine list (first = preferred); empty while hidden. */
 export const selectMachineOrder = store.createSelector((state): MachineOrderRow[] =>
   selectMachineOrderVisible.select(state) ? (state.remoteMachines.order ?? []) : [],
+);
+
+/**
+ * The "Start new agents on" picker shows: the ordered list shows, the backend
+ * advertises exactly `machineStrategy: 1`, and its strategy was read.
+ */
+const selectMachineStrategyVisible = store.createSelector(
+  (state) =>
+    selectMachineOrderVisible.select(state) &&
+    state.remoteMachines.machineStrategy === true &&
+    state.remoteMachines.strategy !== null,
+);
+
+/** The saved strategy; null while the picker is hidden. */
+export const selectMachineStrategy = store.createSelector((state): MachineStrategy | null =>
+  selectMachineStrategyVisible.select(state) ? state.remoteMachines.strategy : null,
+);
+
+/** A strategy change is in flight. */
+export const selectMachineStrategySaving = store.createSelector(
+  (state) => state.remoteMachines.strategySaving !== null,
 );
 
 /** A reorder is in flight. */

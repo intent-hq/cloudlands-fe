@@ -5,6 +5,7 @@
   The owner reorders by dragging a row's handle or with the Move up / Move
   down items of its menu; each move sends the whole list. Members read it.
   The caller renders each row's content and merges the controls it gets.
+  With `machineStrategy: 1` the "Start new agents on" picker sits above the rows.
 -->
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
@@ -17,11 +18,13 @@
     machineOrderId,
     type MachineOrderKey,
     type MachineOrderRow,
+    type MachineStrategy,
   } from '$shared/types/remote-machines';
   import { store as appStore } from '$store/renderer/store';
   import type { MachineOrderControls } from './machine-order-controls';
   import { moveMachineOrder, stepMachineOrder } from './machine-order';
   import { machineOrderSetRequested } from './remote-machines-slice';
+  import MachineStrategyPicker from './MachineStrategyPicker.svelte';
 
   const MOVE_UP = 'order:move-up';
   const MOVE_DOWN = 'order:move-down';
@@ -31,6 +34,8 @@
     backendLabel,
     owner,
     saving = false,
+    strategy = null,
+    strategySaving = false,
     machineRow,
     footer,
   }: {
@@ -40,6 +45,10 @@
     owner: boolean;
     /** A reorder is in flight: moves wait for it. */
     saving?: boolean;
+    /** Where new agents start (`machineStrategy: 1`); null hides the picker. */
+    strategy?: MachineStrategy | null;
+    /** A strategy change is in flight. */
+    strategySaving?: boolean;
     machineRow: Snippet<[MachineOrderRow, MachineOrderControls]>;
     /** Extra content after the rows (a new cloud entry's setup form). */
     footer?: Snippet;
@@ -168,6 +177,9 @@
         : m.remoteMachines_order_readOnly_description({ backend: backendLabel })}
     </p>
   </div>
+  {#if strategy}
+    <MachineStrategyPicker {strategy} {owner} saving={strategySaving} />
+  {/if}
   <div class="overflow-visible rounded-xl border border-border bg-card">
     <ListView
       virtualize={false}
