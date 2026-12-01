@@ -9641,5 +9641,12 @@
   "intentApps_launcher_settings_link": "前往应用设置",
   "intentApps_launcher_launchingApp_ariaLabel": "{name}，正在打开",
   "intentApps_launcher_runningApp_ariaLabel": "{name}，正在运行",
-  "intentApps_launcher_stop_ariaLabel": "停止 {name}"
+  "intentApps_launcher_stop_ariaLabel": "停止 {name}",
+  "workspace_lineage_newFromThis_label": "从此新建工作区…",
+  "workspace_lineage_parentChip_tooltip": "从 {title} 开始",
+  "workspace_lineage_parentChip_remove_ariaLabel": "不从 {title} 开始",
+  "workspace_lineage_related_label": "相关",
+  "workspace_lineage_related_new_tooltip": "从此新建工作区",
+  "workspace_lineage_related_search_placeholder": "搜索相关工作区",
+  "workspace_lineage_related_noMatch_label": "没有匹配的工作区"
 }

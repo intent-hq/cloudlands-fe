@@ -9641,5 +9641,12 @@
   "intentApps_launcher_settings_link": "앱 설정으로 이동",
   "intentApps_launcher_launchingApp_ariaLabel": "{name}, 여는 중",
   "intentApps_launcher_runningApp_ariaLabel": "{name}, 실행 중",
-  "intentApps_launcher_stop_ariaLabel": "{name} 중지"
+  "intentApps_launcher_stop_ariaLabel": "{name} 중지",
+  "workspace_lineage_newFromThis_label": "여기에서 새 워크스페이스…",
+  "workspace_lineage_parentChip_tooltip": "{title}에서 시작",
+  "workspace_lineage_parentChip_remove_ariaLabel": "{title}에서 시작하지 않기",
+  "workspace_lineage_related_label": "관련",
+  "workspace_lineage_related_new_tooltip": "여기에서 새 워크스페이스",
+  "workspace_lineage_related_search_placeholder": "관련 워크스페이스 검색",
+  "workspace_lineage_related_noMatch_label": "일치하는 워크스페이스 없음"
 }
