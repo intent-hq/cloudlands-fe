@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.407.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.407.4...v2.407.5) (2026-12-01)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.332 ([#5225](https://github.com/intent-hq/cloudlands-fe/issues/5225)) ([9f1dc4b](https://github.com/intent-hq/cloudlands-fe/commit/9f1dc4b3a4e16777d4999b4951f2b7e23a98c0dd))
+* **model-picker:** close New Workspace modal before opening provider settings ([#5221](https://github.com/intent-hq/cloudlands-fe/issues/5221)) ([d52198d](https://github.com/intent-hq/cloudlands-fe/commit/d52198d4172db6a7570d1043b85bdfa1bf3c5c19))
+
+
+### ⚡ Performance
+
+* **browser:** read this host's tabs with one listTabs call on connect ([#5217](https://github.com/intent-hq/cloudlands-fe/issues/5217)) ([1b6c3ef](https://github.com/intent-hq/cloudlands-fe/commit/1b6c3ef4fe39f9b3b75107811b978b7ab3c8a5a7))
+
 ## [2.407.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.407.3...v2.407.4) (2026-12-01)
 
 
