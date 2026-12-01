@@ -25,6 +25,10 @@ test('the screenshot picker opens markup and attaches the edited image to the or
       platform: 'darwin',
       invoke: (channel: string, request: { action: string; mode?: string }) => {
         if (channel !== 'chat-screenshot:control') return original?.invoke?.(channel, request);
+        Reflect.set(window, '__captureModes', [
+          ...((Reflect.get(window, '__captureModes') as string[] | undefined) ?? []),
+          request.mode,
+        ]);
         return Promise.resolve(
           request.mode === 'region'
             ? { ok: false, error: 'unavailable', detail: 'cancelled' }
@@ -53,18 +57,23 @@ test('the screenshot picker opens markup and attaches the edited image to the or
   await expect(capture).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('screenshot-before.png'), clip });
   await composer.update({ props: { enableScreenshotCapture: true } });
-  await capture.hover();
+  const captureModes = () => page.evaluate(() => Reflect.get(window, '__captureModes') ?? []);
+  await capture.click();
   await expect(menu.getByRole('menuitemradio', { name: 'Full screen' })).toBeVisible();
   await page.screenshot({ path: info.outputPath('screenshot-menu.png'), clip });
+  await capture.click();
+  await expect(menu).toBeHidden();
+  expect(await captureModes()).toEqual([]);
+  await capture.click();
   await menu.getByRole('menuitemradio', { name: 'Region' }).click();
   await expect(menu).toBeHidden();
   await expect(attachment).toHaveCount(0);
   await expect(editor).toHaveText('Can you take a look at this?');
 
-  const regionCapture = page.getByRole('button', { name: 'Region', exact: true });
-  await expect(regionCapture).toBeEnabled();
-  await regionCapture.focus();
-  await regionCapture.press('ArrowUp');
+  expect(await captureModes()).toEqual(['region']);
+  await expect(capture).toBeEnabled();
+  await capture.focus();
+  await capture.press('Enter');
   await expect(menu.getByRole('menuitemradio', { name: 'Region' })).toHaveAttribute(
     'aria-checked',
     'true',
