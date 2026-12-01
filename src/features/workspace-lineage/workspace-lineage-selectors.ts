@@ -1,7 +1,11 @@
 import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { store } from '$store/renderer/store';
-import { selectWorkspaceLineageSupported } from '$store/renderer/slices/principal/principal-selectors';
-import { buildLineageRows, type LineageRow } from './workspace-lineage';
+import {
+  selectWorkspaceCreationVisible,
+  selectWorkspaceLineageSupported,
+} from '$store/renderer/slices/principal/principal-selectors';
+import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
+import { buildLineageRows, canStartFromWorkspace, type LineageRow } from './workspace-lineage';
 
 const NO_ROWS: LineageRow[] = [];
 
@@ -25,4 +29,12 @@ export const selectWorkspaceLineageRows = store.createSelector<[wsId: string], L
 /** The Related section shows only for a workspace with a parent or children. */
 export const selectWorkspaceHasLineage = store.createSelector<[wsId: string], boolean>(
   (state, wsId) => selectWorkspaceLineageRows.select(state, wsId).length > 0,
+);
+
+/** "New workspace from this" is offered for this workspace (lineage, creation allowed). */
+export const selectCanStartWorkspaceFrom = store.createSelector<[wsId: string], boolean>(
+  (state, wsId) =>
+    selectWorkspaceLineageSupported.select(state) &&
+    selectWorkspaceCreationVisible.select(state) &&
+    canStartFromWorkspace(selectWorkspaceById.select(state, wsId)),
 );

@@ -2,12 +2,12 @@
   import { isCmdClickModifier } from '$shared/utils/link-helpers';
   import WorkspaceHomePanelGate from '$features/workspace-home/components/WorkspaceHomePanelGate.svelte';
   import './multi-select-sidebar-transitions.css';
-  import { getItems } from '@themislib/themis/utils/collections/collection-utils';
   import WorkspaceRelatedList from '$features/workspace-lineage/WorkspaceRelatedList.svelte';
-  import { selectWorkspaceLineageRows } from '$features/workspace-lineage/workspace-lineage-selectors';
-  import { canStartFromWorkspace } from '$features/workspace-lineage/workspace-lineage';
+  import {
+    selectCanStartWorkspaceFrom,
+    selectWorkspaceLineageRows,
+  } from '$features/workspace-lineage/workspace-lineage-selectors';
   import { openNewWorkspaceFrom } from '$features/workspace-lineage/open-new-workspace-from';
-  import { selectWorkspaceCreationVisible } from '$store/renderer/slices/principal/principal-selectors';
   import { retiredWorkspacesOptIn } from '$lib/utils/retired-workspaces-opt-in.svelte';
   import { openAndShowWorkspace } from '$lib/utils/show-workspace';
   import {
@@ -95,7 +95,7 @@
     selectWorkspaceSavedScriptContext,
     selectWorkspaceActivePullRequest,
     selectWorkspaceById,
-    selectWorkspaceEntities,
+    selectWorkspaceItems,
   } from '$store/renderer/slices/workspace/workspace-selectors';
   import {
     selectAllNotes,
@@ -303,12 +303,12 @@
   // Workspace lineage: the Related section shows only with a parent or children.
   const lineageRows$ = selectWorkspaceLineageRows(workspaceIdStore);
   const showRelated = $derived($lineageRows$.length > 0);
-  const creationVisible$ = selectWorkspaceCreationVisible();
-  const allWorkspaces$ = selectWorkspaceEntities();
+  const canStartFrom$ = selectCanStartWorkspaceFrom(workspaceIdStore);
+  const allWorkspaces$ = selectWorkspaceItems();
   // Purged (retired) relatives are not in the live list; load them while Related shows.
   retiredWorkspacesOptIn({
     active: () => showRelated,
-    workspaces: () => getItems($allWorkspaces$),
+    workspaces: () => $allWorkspaces$,
     quiet: true,
   });
   let relatedSearchQuery = $state('');
@@ -952,7 +952,7 @@
                       scope="related"
                       placeholder={m.workspace_lineage_related_search_placeholder()}
                     />
-                    {#if $creationVisible$ && canStartFromWorkspace($workspace)}
+                    {#if $canStartFrom$ && $workspace}
                       <SidebarHeaderAction
                         icon="plus"
                         label={m.workspace_lineage_related_new_tooltip()}

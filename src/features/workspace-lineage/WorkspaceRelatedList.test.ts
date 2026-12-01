@@ -20,18 +20,20 @@ const rows = buildLineageRows('current', [
 ]);
 
 describe('WorkspaceRelatedList', () => {
-  it('opens a relative on click and keeps the current workspace as a non-link', async () => {
+  it('opens a relative on click; the current workspace is selected and opens nothing', async () => {
     const onOpen = vi.fn();
     const view = render(WorkspaceRelatedList, { rows, onOpen });
+    const option = (name: RegExp) => view.getByRole('option', { name });
 
-    await fireEvent.click(view.getByRole('button', { name: /Related section/ }));
+    await fireEvent.click(option(/Related section/));
     expect(onOpen).toHaveBeenCalledWith('child');
-    await fireEvent.click(view.getByRole('button', { name: /Plan lineage/ }));
+    await fireEvent.click(option(/Plan lineage/));
     expect(onOpen).toHaveBeenLastCalledWith('parent');
 
-    const current = view.container.querySelector('[data-related-role="current"]');
-    expect(current?.querySelector('[aria-current="page"]')).toBeTruthy();
-    expect(current?.querySelector('button')).toBeNull();
+    const current = option(/Lineage frontend/);
+    expect(current.getAttribute('aria-selected')).toBe('true');
+    await fireEvent.click(current);
+    expect(onOpen).toHaveBeenCalledTimes(2);
   });
 
   it('indents the current workspace under its parent and children under it', () => {

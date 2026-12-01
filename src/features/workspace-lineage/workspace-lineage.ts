@@ -7,7 +7,7 @@ import { WorkspaceStatusEnum, type Workspace } from '$shared/types';
 import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 
 /** `workspace-prefill` keys that put the parent chip on the New Workspace dialog. */
-export interface ParentWorkspacePrefill {
+interface ParentWorkspacePrefill {
   parentWorkspaceId: string;
   parentWorkspaceTitle: string;
 }
@@ -18,7 +18,7 @@ export interface ParentWorkspaceChip {
 }
 
 /** A row the client should show: not deleted and not in a delete grace window. */
-export function isLineageVisible(workspace: Workspace | undefined): workspace is Workspace {
+function isLineageVisible(workspace: Workspace | undefined): workspace is Workspace {
   return (
     !!workspace && workspace.status !== WorkspaceStatusEnum.Deleted && !workspace.pendingDeleteAt
   );
@@ -54,7 +54,7 @@ export function readParentPrefill(data: unknown): ParentWorkspaceChip | null {
   return { id, title: typeof title === 'string' && title.trim() ? title : id };
 }
 
-export type LineageRole = 'parent' | 'current' | 'child';
+type LineageRole = 'parent' | 'current' | 'child';
 
 export interface LineageRow {
   workspace: Workspace;

@@ -23,7 +23,7 @@
   <span class="font-medium truncate max-w-48">{title}</span>
   <Button
     variant="ghost-light"
-    size="icon-xs"
+    size="icon-compact"
     class="shrink-0 -my-1 -mr-1"
     onclick={onRemove}
     aria-label={m.workspace_lineage_parentChip_remove_ariaLabel({ title })}

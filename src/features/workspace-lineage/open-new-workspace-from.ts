@@ -1,26 +1,21 @@
+import { faSitemap } from '@fortawesome/free-solid-svg-icons';
 import type { Workspace } from '$shared/types';
+import { m } from '$shared/paraglide/messages.js';
 import { createLogger } from '$lib/utils/client-logger';
 import { store } from '$store/renderer/store';
 import { WORKSPACE_PREFILL_KEY } from '$store/renderer/slices/deep-links/utils/deep-link-workspace';
 import {
-  selectWorkspaceCreationVisible,
-  selectWorkspaceLineageSupported,
-} from '$store/renderer/slices/principal/principal-selectors';
-import {
   createModalPrefillRequested,
   setShowCreateModal,
 } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
-import { canStartFromWorkspace, prefillForParent } from './workspace-lineage';
+import { prefillForParent } from './workspace-lineage';
+import { selectCanStartWorkspaceFrom } from './workspace-lineage-selectors';
 
 const logger = createLogger('workspace-lineage');
 
 /** "New workspace from this" is offered: lineage capability, creation allowed, a real workspace. */
 export function canOpenNewWorkspaceFrom(workspace: Workspace | undefined): boolean {
-  return (
-    selectWorkspaceLineageSupported.select(store.state) &&
-    selectWorkspaceCreationVisible.select(store.state) &&
-    canStartFromWorkspace(workspace)
-  );
+  return !!workspace && selectCanStartWorkspaceFrom.select(store.state, workspace.id);
 }
 
 /** Open New Workspace with `parent` as the parent chip; nothing is created until submit. */
@@ -34,4 +29,14 @@ export function openNewWorkspaceFrom(parent: Workspace): void {
   store.dispatch(setShowCreateModal(true));
   // An already-open dialog does not re-run its open step; ask it to re-read.
   store.dispatch(createModalPrefillRequested());
+}
+
+/** The workspace menu's "New workspace from this…" item. */
+export function newWorkspaceFromMenuAction(parent: Workspace) {
+  return {
+    id: 'new-workspace-from-this',
+    label: m.workspace_lineage_newFromThis_label(),
+    icon: faSitemap,
+    onClick: () => openNewWorkspaceFrom(parent),
+  };
 }

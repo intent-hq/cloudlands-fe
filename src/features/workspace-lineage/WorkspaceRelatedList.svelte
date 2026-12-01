@@ -1,12 +1,12 @@
 <!--
   The sidebar's Related section body (workspace lineage): the parent, the current workspace
   indented, then its children indented again; without a parent only the children. Rows open
-  their workspace; the current one is highlighted and not a link. Archived and purged rows
+  their workspace; the current one is highlighted and does nothing. Archived and purged rows
   keep Home's pills.
 -->
 <script lang="ts">
+  import { ListRow, ListView } from '$lib/components/patterns/collection';
   import { Badge } from '$lib/components/ui/badge';
-  import { Button } from '$lib/components/ui/button';
   import WorkspaceStatusIcon from '$lib/components/workspace/WorkspaceStatusIcon.svelte';
   import {
     getWorkspaceStatusPresentation,
@@ -28,55 +28,57 @@
   } = $props();
 
   const visibleRows = $derived(filterLineageRows(rows, searchQuery));
-  const title = (workspace: Workspace) =>
+  const currentKeys = $derived(
+    rows.filter((row) => row.role === 'current').map((row) => row.workspace.id),
+  );
+  const workspaceTitle = (workspace: Workspace) =>
     workspace.title?.trim() || m.layout_workspaceTabStrip_untitled_label();
 </script>
 
-{#snippet content(row: LineageRow)}
-  {@const statusState = resolveWorkspaceStatusState(row.workspace)}
-  <WorkspaceStatusIcon status={statusState} size={14} decorative />
-  <span class="sr-only">{getWorkspaceStatusPresentation(statusState).accessibleName}</span>
-  <span class="min-w-0 flex-1 truncate type-caption font-normal">{title(row.workspace)}</span>
-  {#if row.workspace.status === WorkspaceStatusEnum.Archived}
-    <Badge size="compact" class="shrink-0 text-muted-foreground" data-related-workspace-archived
-      >{m.workspace_lineage_related_archived_label()}</Badge
+<ListView
+  items={visibleRows}
+  getKey={(row) => row.workspace.id}
+  getText={(row) => workspaceTitle(row.workspace)}
+  selectable="single"
+  selectedKeys={currentKeys}
+  onActivate={(row) => {
+    if (row.role !== 'current') onOpen(row.workspace.id);
+  }}
+  ariaLabel={m.workspace_lineage_related_label()}
+  virtualize={false}
+  class="overflow-visible"
+  data-related-workspaces
+>
+  {#snippet row({ item })}
+    {@const statusState = resolveWorkspaceStatusState(item.workspace)}
+    <ListRow
+      class="min-h-8 gap-2 py-1 pr-2"
+      style="padding-left: calc(0.5rem + {item.depth * 0.875}rem)"
+      data-related-workspace={item.workspace.id}
+      data-related-role={item.role}
+      data-related-depth={item.depth}
+      aria-current={item.role === 'current' ? 'page' : undefined}
     >
-  {/if}
-  <HomeWorkspacePurgedBadge workspace={row.workspace} />
-{/snippet}
-
-{#if visibleRows.length === 0}
-  <p class="px-2 py-1.5 type-caption text-muted-foreground" data-related-workspaces-empty>
-    {m.workspace_lineage_related_noMatch_label()}
-  </p>
-{:else}
-  <ul class="flex min-w-0 flex-col" data-related-workspaces>
-    {#each visibleRows as row (row.workspace.id)}
-      <li
-        class="min-w-0"
-        style:padding-left="{row.depth * 0.875}rem"
-        data-related-workspace={row.workspace.id}
-        data-related-role={row.role}
-        data-related-depth={row.depth}
-      >
-        {#if row.role === 'current'}
-          <div
-            class="flex h-8 min-w-0 items-center gap-2 rounded-md bg-muted px-2 text-foreground"
-            aria-current="page"
+      {#snippet leading()}
+        <WorkspaceStatusIcon status={statusState} size={14} decorative />
+        <span class="sr-only">{getWorkspaceStatusPresentation(statusState).accessibleName}</span>
+      {/snippet}
+      {#snippet title()}{workspaceTitle(item.workspace)}{/snippet}
+      {#snippet trailing()}
+        {#if item.workspace.status === WorkspaceStatusEnum.Archived}
+          <Badge
+            size="compact"
+            class="shrink-0 text-muted-foreground"
+            data-related-workspace-archived>{m.workspace_lineage_related_archived_label()}</Badge
           >
-            {@render content(row)}
-          </div>
-        {:else}
-          <Button
-            variant="plain"
-            wrapContent={false}
-            class="h-8 w-full min-w-0 justify-start gap-2 rounded-md px-2 text-left text-foreground hover:bg-muted focus-visible:bg-muted"
-            onclick={() => onOpen(row.workspace.id)}
-          >
-            {@render content(row)}
-          </Button>
         {/if}
-      </li>
-    {/each}
-  </ul>
-{/if}
+        <HomeWorkspacePurgedBadge workspace={item.workspace} />
+      {/snippet}
+    </ListRow>
+  {/snippet}
+  {#snippet empty()}
+    <p class="px-2 py-1.5 type-caption text-muted-foreground" data-related-workspaces-empty>
+      {m.workspace_lineage_related_noMatch_label()}
+    </p>
+  {/snippet}
+</ListView>
