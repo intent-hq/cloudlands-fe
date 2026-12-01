@@ -1734,13 +1734,8 @@
       "registerUserMcpBridge"
     ],
     "src/store/renderer/seeders/window-state-bridge-seeder.ts": [
-      "registerAppVersionBridge",
-      "registerWindowCloseBridge",
-      "registerWindowCycleFocusBridge",
       "registerWindowFullScreenBridge",
-      "registerWindowFullScreenEventRelay",
-      "registerWindowStateBridge",
-      "registerWindowThemeBridge"
+      "registerWindowFullScreenEventRelay"
     ],
     "src/store/renderer/slices/accept-workflow/accept-workflow-selectors.ts": [
       "selectAcceptOperation"

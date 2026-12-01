@@ -517,36 +517,6 @@ describe('renderer side-effect boundary guard', () => {
     ).toEqual([]);
   });
 
-  it('pins grandfathered pass-through bridges and asks to lower the baseline after a migration', () => {
-    const seeder = (handler: string) => ({
-      path: 'src/store/renderer/seeders/invite-notice-bridge-seeder.ts',
-      content: [
-        "import { registerMockIpcHandler } from '$shared/ipc-mock-router';",
-        "for (const channel of ['invite-notice:ack', 'invite-notice:response']) {",
-        `  registerMockIpcHandler(channel, ${handler});`,
-        '}',
-      ].join('\n'),
-    });
-    expect(
-      findRendererSideEffectBoundaryViolations([
-        registry,
-        seeder('async (payload) => window.electronAPI?.invoke(channel, payload)'),
-      ]),
-    ).toEqual([]);
-    expect(
-      findRendererSideEffectBoundaryViolations([
-        registry,
-        seeder(
-          'async (payload) => { log(channel); return window.electronAPI?.invoke(channel, payload); }',
-        ),
-      ]),
-    ).toEqual([
-      expect.stringContaining(
-        'invite-notice-bridge-seeder.ts: pass-through IPC bridge handlers fell from 1 to 0; lower its PASS_THROUGH_BRIDGE_BASELINE entry',
-      ),
-    ]);
-  });
-
   it('rejects alternate-named calls in the approved middleware registry', () => {
     const violations = findRendererSideEffectBoundaryViolations([
       { ...registry, content: `${registry.content}\ninstallTaskEffects()` },

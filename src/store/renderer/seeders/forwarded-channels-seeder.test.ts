@@ -96,7 +96,7 @@ describe('channels marked forwarded in the IPC registry', () => {
       success: false,
       error: 'User-activity read tracking is not available in this build',
     };
-    const { AUTO_UPDATE, BROWSER, BROWSER_VIEW, RELEASE_NOTES, TAB_WINDOW, USER_ACTIVITY } =
+    const { AUTO_UPDATE, BROWSER, BROWSER_VIEW, RELEASE_NOTES, TAB_WINDOW, USER_ACTIVITY, WINDOW } =
       IPC_CHANNELS;
     it.each<[string, unknown]>([
       ...[
@@ -115,6 +115,8 @@ describe('channels marked forwarded in the IPC registry', () => {
         (channel): [string, unknown] => [channel, userActivityUnavailable],
       ),
       [IPC_CHANNELS.DEEP_LINK.CONSUME_PENDING, { actions: [] }],
+      [WINDOW.SET_DOCK_POINTER_REGION, { success: false, supported: false }],
+      [WINDOW.DOCK_RENDERER_READY, { shown: false }],
       ...[
         BROWSER.LIST_TABS_RESPONSE,
         BROWSER.REGISTER_TAB,
@@ -149,10 +151,40 @@ describe('channels marked forwarded in the IPC registry', () => {
         IPC_CHANNELS.INVITE_PROGRESS.RESPONSE,
         IPC_CHANNELS.APP.SET_LANGUAGE_PREFERENCE,
         IPC_CHANNELS.LOG.PERSIST_RENDERER_LOGS,
+        WINDOW.SET_IN_WORKSPACE,
+        WINDOW.SET_OPEN_WORKSPACE_TABS,
+        WINDOW.SET_THEME,
+        WINDOW.SET_TITLE,
+        WINDOW.SET_BROWSER_FOCUSED,
+        WINDOW.SWITCH_DOCK_BACKEND,
+        WINDOW.SET_TRANSLUCENCY,
+        WINDOW.SET_MENU_BAR_AUTO_HIDE,
+        WINDOW.CYCLE_FOCUS,
+        WINDOW.CLOSE,
+        IPC_CHANNELS.APP.GET_VERSION,
       ].map((channel): [string, unknown] => [channel, undefined]),
     ])('former bridge channel %s keeps its browser fallback', async (channel, expected) => {
       expect(FORWARDED_IPC_CHANNELS.has(channel)).toBe(true);
       await expect(mockInvoke(channel, { probe: true })).resolves.toEqual(expected);
+    });
+
+    it('reads full-screen state from the document', async () => {
+      await expect(mockInvoke(WINDOW.GET_FULL_SCREEN, {})).resolves.toEqual({
+        success: true,
+        fullScreen: false,
+      });
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => document.documentElement,
+      });
+      try {
+        await expect(mockInvoke(WINDOW.GET_FULL_SCREEN, {})).resolves.toEqual({
+          success: true,
+          fullScreen: true,
+        });
+      } finally {
+        delete (document as { fullscreenElement?: unknown }).fullscreenElement;
+      }
     });
 
     it('returns a fresh fallback each call', async () => {

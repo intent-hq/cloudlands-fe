@@ -77,6 +77,11 @@ const connectFailed = () => ({ status: 'failed', reason: 'connect-failed' });
 const pairLinkFailed = () => ({ ok: false, code: 'failed' }) satisfies PairLinkCommitResult;
 // Fire-and-forget or guarded callers: no main process, nothing to do.
 const none = () => undefined;
+// The browser build reports the DOM Fullscreen API state instead.
+const fullScreenFromDocument = () => ({
+  success: true,
+  fullScreen: typeof document !== 'undefined' && !!document.fullscreenElement,
+});
 const autoUpdateUnavailable = () => ({
   success: false,
   error: { message: 'Auto-update is not available in this build' },
@@ -349,7 +354,7 @@ export const IPC_CHANNELS = {
     // Main localizes its menu, native dialogs and notifications; the browser has none.
     SET_LANGUAGE_PREFERENCE: forwarded('app:set-language-preference', none),
     VERSION: 'app:version',
-    GET_VERSION: 'app:get-version',
+    GET_VERSION: forwarded('app:get-version', none),
     // { version, commit } of this build, for copied error reports; the browser
     // build has no main process, so reports fall back to the bundled version.
     GET_BUILD_INFO: forwarded('app:get-build-info', () => undefined),
@@ -453,24 +458,27 @@ export const IPC_CHANNELS = {
     TOGGLE_DEVTOOLS: 'window:toggle-devtools',
     MINIMIZE: 'window:minimize',
     MAXIMIZE: 'window:maximize',
-    CLOSE: 'window:close',
+    CLOSE: forwarded('window:close', none),
     CREATE: 'window:create',
     OPEN_NEW: 'window:open-new',
-    SET_THEME: 'window:set-theme',
+    SET_THEME: forwarded('window:set-theme', none),
     // Renderer → main invoke: mirror the "Translucent window" preference onto
     // the native macOS window blur ({ enabled: boolean })
-    SET_TRANSLUCENCY: 'window:set-translucency',
+    SET_TRANSLUCENCY: forwarded('window:set-translucency', none),
     // Renderer → main invoke: mirror the "Auto-hide menu bar" preference onto
     // Linux and Windows windows ({ enabled: boolean })
-    SET_MENU_BAR_AUTO_HIDE: 'window:set-menu-bar-auto-hide',
+    SET_MENU_BAR_AUTO_HIDE: forwarded('window:set-menu-bar-auto-hide', none),
     GET_ZOOM_FACTOR: 'window:get-zoom-factor',
-    SET_TITLE: 'window:set-title',
-    SET_IN_WORKSPACE: 'window:set-in-workspace',
-    SET_OPEN_WORKSPACE_TABS: 'window:set-open-workspace-tabs',
-    SET_BROWSER_FOCUSED: 'window:set-browser-focused',
+    SET_TITLE: forwarded('window:set-title', none),
+    SET_IN_WORKSPACE: forwarded('window:set-in-workspace', none),
+    SET_OPEN_WORKSPACE_TABS: forwarded('window:set-open-workspace-tabs', none),
+    SET_BROWSER_FOCUSED: forwarded('window:set-browser-focused', none),
     SET_FULL_SCREEN: 'window:set-full-screen',
-    GET_FULL_SCREEN: 'window:get-full-screen',
-    SET_DOCK_POINTER_REGION: 'window:set-dock-pointer-region',
+    GET_FULL_SCREEN: forwarded('window:get-full-screen', fullScreenFromDocument),
+    SET_DOCK_POINTER_REGION: forwarded('window:set-dock-pointer-region', () => ({
+      success: false,
+      supported: false,
+    })),
     FOCUS_DOCK: 'window:focus-dock',
     GET_DOCK_PLACEMENT: 'window:get-dock-placement',
     UPDATE_DOCK_PLACEMENT: 'window:update-dock-placement',
@@ -479,7 +487,7 @@ export const IPC_CHANNELS = {
     // Dock header double-click: main brings Intent forward as it was, like a click
     // on the app icon (focus the last window, or restore the saved session) → { activated }.
     ACTIVATE_APP: 'window:activate-app',
-    SWITCH_DOCK_BACKEND: 'window:switch-dock-backend',
+    SWITCH_DOCK_BACKEND: forwarded('window:switch-dock-backend', none),
     DOCK_BACKEND_SWITCH_FAILED: 'window:dock-backend-switch-failed',
     DOCK_PLACEMENT_CHANGED: 'window:dock-placement-changed',
     // Main's cursor poll: { inside, x, y, revision } when the pointer enters or leaves
@@ -490,7 +498,7 @@ export const IPC_CHANNELS = {
     DOCK_SHOWN: 'window:dock-shown',
     // One-shot from the dock document: hydrated, presence subscribed and first regions
     // published. Main shows the hidden dock (never focused) only after this.
-    DOCK_RENDERER_READY: 'window:dock-renderer-ready',
+    DOCK_RENDERER_READY: forwarded('window:dock-renderer-ready', () => ({ shown: false })),
     // Experimental dock Labs setting, owned by main: get → { enabled },
     // set({ enabled }) → { enabled }, and a { enabled } push to every window.
     GET_DOCK_LAB: 'window:get-dock-lab',
@@ -499,7 +507,7 @@ export const IPC_CHANNELS = {
     // Renderer → main invoke: focus the next open app window (wraps; skips
     // destroyed, hidden, and HUD pop-out windows; minimized windows are
     // restored) → { cycled: boolean, windowCount: number }
-    CYCLE_FOCUS: 'window:cycle-focus',
+    CYCLE_FOCUS: forwarded('window:cycle-focus', none),
   },
 
   DOCK_CONTEXT: {

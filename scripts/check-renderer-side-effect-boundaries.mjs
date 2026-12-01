@@ -45,7 +45,7 @@ const APPROVED_BRIDGE_REGISTRATIONS = new Map([
   ['src/store/renderer/seeders/terminals-scripts-seeder.ts', { registerMockIpcHandler: 2 }],
   ['src/store/renderer/seeders/user-mcp-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/voice-local-bridge-seeder.ts', { registerMockIpcHandler: 3 }],
-  ['src/store/renderer/seeders/window-state-bridge-seeder.ts', { registerMockIpcHandler: 7 }],
+  ['src/store/renderer/seeders/window-state-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   [
     'src/store/renderer/seeders/workspace-summaries-bridge-seeder.ts',
     { registerMockIpcHandler: 2 },
@@ -56,11 +56,10 @@ const APPROVED_BRIDGE_REGISTRATIONS = new Map([
 const FORWARDED_GUIDANCE =
   'declare a request channel that main owns with forwarded(channel, browserFallback) in src/shared/ipc-registry.ts';
 
-// Handlers that only return invoke(sameChannel, sameArg) predate forwarded(). Lower an entry
-// when a channel moves to forwarded(); never raise one.
-const PASS_THROUGH_BRIDGE_BASELINE = new Map([
-  ['src/store/renderer/seeders/window-state-bridge-seeder.ts', 6],
-]);
+// Handlers that only return invoke(sameChannel, sameArg) all moved to forwarded(); keep this
+// empty and never add an entry.
+/** @type {Map<string, number>} */
+const PASS_THROUGH_BRIDGE_BASELINE = new Map();
 
 const IPC_ROUTER_PATH = 'src/shared/ipc-mock-router.ts';
 const IPC_REGISTRARS = new Set(['registerMockIpcHandler', 'addMockIpcListener']);
