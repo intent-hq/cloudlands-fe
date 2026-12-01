@@ -55,10 +55,6 @@ const mockCatalogProfiles = vi.hoisted(() => ({
 const mockDaemonAppOwned = vi.hoisted(() => ({ current: true }));
 // providerSettings slice state (profile sign-in statuses, §5.54).
 const mockProviderSettingsState = vi.hoisted(() => ({ current: undefined as unknown }));
-// The workspace catalog's `providers.enabled` setting; absent unless a test sets it.
-const mockWorkspaceEnabledProviders = vi.hoisted(() => ({
-  current: undefined as Record<string, boolean> | undefined,
-}));
 
 // Caller-role slices read by the real `selectIsWorkspaceCollaborator` gate
 // (guest window / collaborator seat / unsettled identity). Defaults to a
@@ -152,9 +148,6 @@ vi.mock('$store/renderer/store', async () => {
                 catalog: { ...MOCK_PROVIDER_CATALOG, profiles: mockCatalogProfiles.current },
                 settings: [
                   { path: 'model.defaultProvider', value: mockModelState.defaultProviderId },
-                  ...(mockWorkspaceEnabledProviders.current
-                    ? [{ path: 'providers.enabled', value: mockWorkspaceEnabledProviders.current }]
-                    : []),
                 ],
                 specialists: [],
                 readiness: {},
@@ -499,7 +492,6 @@ afterEach(() => {
   Object.assign(mockProviderModelsState, providerModelsInitialState);
   availableProviderOverride$.set(null);
   enabledProvidersMap$.set({});
-  mockWorkspaceEnabledProviders.current = undefined;
   mockModelState.availableModelsProviderId = 'auggie';
   mockModelState.defaultProviderId = 'auggie';
   daemonHealth$.set('healthy');
@@ -883,7 +875,6 @@ describe('ModelPicker guest / collaborator lock', () => {
     beforeEach(() => {
       enabledProviderIds$.set(['auggie', 'codex', 'claude-code']);
       enabledProvidersMap$.set({ auggie: true, codex: true, 'claude-code': true });
-      mockWorkspaceEnabledProviders.current = { auggie: true, codex: true, 'claude-code': true };
       // The backend itself has no Codex or Claude Code: the machine's report decides.
       availableProviderOverride$.set(['auggie']);
       mockAgentSession$.set(REMOTE_SESSION);
@@ -955,6 +946,17 @@ describe('ModelPicker guest / collaborator lock', () => {
       expect(await screen.findByRole('tab', { name: /Codex/ })).toBeTruthy();
       expect(screen.queryByRole('tab', { name: /Unsloth/ })).toBeNull();
       expect(screen.queryByRole('option', { name: /Qwen3-8B/ })).toBeNull();
+    });
+
+    it('keeps the default provider when Settings has no entry for it', async () => {
+      // A fresh install saves no providers.enabled entry for the default provider.
+      mockModelState.defaultProviderId = 'codex';
+      enabledProvidersMap$.set({ 'claude-code': true });
+      withMachine();
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByRole('tab', { name: /Codex/ })).toBeTruthy();
+      expect(screen.getByRole('option', { name: /gpt-machine-only/ })).toBeTruthy();
     });
 
     it('hides a profile that cannot be sent to the machine and keeps one that can', async () => {

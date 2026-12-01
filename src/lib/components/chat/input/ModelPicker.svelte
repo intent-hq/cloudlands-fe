@@ -1643,7 +1643,10 @@
         ).filter(
           (ref) =>
             (allowProviderSwitch || ref === normalizeProviderId(effectiveProviderId)) &&
-            isProviderEnabledInSettings($enabledProviders$, ref, workspaceId),
+            isProviderEnabledInSettings($enabledProviders$, ref, {
+              defaultProviderId: $defaultProviderId$,
+              workspaceId,
+            }),
         ),
         groupLabel: providerDisplayName,
         catalogModels: { ...remoteCatalogModels, ...allProviderModels },
