@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.408.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.408.0...v2.408.1) (2026-12-01)
+
+
+### 🐛 Bug Fixes
+
+* link Antigravity to CLI installation docs ([#5237](https://github.com/intent-hq/cloudlands-fe/issues/5237)) ([2e1f6cf](https://github.com/intent-hq/cloudlands-fe/commit/2e1f6cf76de0e586b5c821f3bbc1f8aa51fbeac7))
+
 ## [2.408.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.407.8...v2.408.0) (2026-12-01)
 
 
