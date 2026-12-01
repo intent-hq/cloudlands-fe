@@ -10,10 +10,40 @@ import type { KnownRepo } from '$shared/types/known-repo';
 import type { RepositoryTarget } from '$shared/types/repository-context';
 import type { WorkspaceInitializerRecentRepo } from '../workspace-initializer-types';
 
+/**
+ * Origins the workspace rows already name: the daemon sets `repositoryOwner` /
+ * `repositoryName` only from a github.com origin (or a GitHub link), so those
+ * paths need no `git.getRemoteUrl` read. A path counts only when every row on
+ * it names the same owner and repo; an older row is never backfilled again, so
+ * any disagreement (or a row without them) keeps the origin read.
+ */
+export function knownRepositoryOrigins(workspaces: Workspace[]): Map<string, RepositoryTarget> {
+  const shorthands = new Map<string, string | null>();
+  for (const { repositoryPath: path, repositoryOwner: owner, repositoryName: name } of workspaces) {
+    if (!path) continue;
+    const shorthand = owner && name ? `${owner}/${name}` : null;
+    const seen = shorthands.get(path);
+    shorthands.set(path, seen === undefined || seen === shorthand ? shorthand : null);
+  }
+  const known = new Map<string, RepositoryTarget>();
+  for (const [path, shorthand] of shorthands) {
+    if (!shorthand) continue;
+    const identity = getRecentRepoIdentity({
+      path,
+      type: 'local',
+      name: shorthand,
+      githubUrl: `https://github.com/${shorthand}`,
+    });
+    if (identity) known.set(path, identity);
+  }
+  return known;
+}
+
 export function recentRepositoryOriginPaths(
   workspaces: Workspace[],
   registryRepos: KnownRepo[],
 ): string[] {
+  const known = knownRepositoryOrigins(workspaces);
   const remotePaths = new Set(
     workspaces
       .filter((workspace) => workspace.isRemote)
@@ -26,7 +56,8 @@ export function recentRepositoryOriginPaths(
     ]),
   ]
     .filter((path) => path && !remotePaths.has(path) && !isDaemonManagedRepoPath(path))
-    .slice(0, 10);
+    .slice(0, 10)
+    .filter((path) => !known.has(path));
 }
 
 export function aggregateRecentRepositories(
