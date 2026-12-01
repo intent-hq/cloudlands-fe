@@ -12,11 +12,16 @@
 import { registerMockIpcHandler } from '$shared/ipc-mock-router';
 import { FORWARDED_IPC_CHANNELS } from '$shared/ipc-registry';
 
-for (const [channel, browserFallback] of FORWARDED_IPC_CHANNELS) {
-  registerMockIpcHandler(channel, async (arg) => {
-    const bridge = typeof window !== 'undefined' ? window.electronAPI : undefined;
-    const invoke = bridge?.invoke as
-      ((channel: string, payload?: unknown) => Promise<unknown>) | undefined;
-    return invoke ? invoke(channel, arg) : browserFallback(arg);
-  });
+/** Register a stand-in per forwarded channel; tests call it again after `resetMockIpcRouter()`. */
+export function registerForwardedChannels(): void {
+  for (const [channel, browserFallback] of FORWARDED_IPC_CHANNELS) {
+    registerMockIpcHandler(channel, async (arg) => {
+      const bridge = typeof window !== 'undefined' ? window.electronAPI : undefined;
+      const invoke = bridge?.invoke as
+        ((channel: string, payload?: unknown) => Promise<unknown>) | undefined;
+      return invoke ? invoke(channel, arg) : browserFallback(arg);
+    });
+  }
 }
+
+registerForwardedChannels();

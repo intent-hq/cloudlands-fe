@@ -600,7 +600,7 @@ function* listBrowserTabs(data: BrowserListTabsRequestPayload | null): SagaGener
     // Truthful error: distinguish "hydration failed" from "renderer did not
     // respond" so main can reject instead of timing out (monorepo#2789).
     // Guarded: the reply invoke reaches the real ipcMain handler (bridged by
-    // browser-ipc-bridge-seeder, monorepo#2926), so a main-side throw would
+    // forwarded() in ipc-registry.ts, monorepo#2926), so a main-side throw would
     // otherwise cancel the whole browserIpcSaga — main times the request out
     // on a lost reply, which is the correct degraded outcome.
     try {

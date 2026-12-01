@@ -20,26 +20,15 @@ const APPROVED_MIDDLEWARE = new Map([
 const APPROVED_BRIDGE_REGISTRATIONS = new Map([
   ['src/lib/electron-bridge.ts', { addMockIpcListener: 2 }],
   ['src/store/renderer/seeders/agent-ipc-bridge-seeder.ts', { registerMockIpcHandler: 2 }],
-  ['src/store/renderer/seeders/auto-update-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/backend-status-bridge-seeder.ts', { registerMockIpcHandler: 9 }],
-  ['src/store/renderer/seeders/browser-ipc-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/connections-bridge-seeder.ts', { registerMockIpcHandler: 11 }],
   // One loop over every channel marked `forwarded(...)` in src/shared/ipc-registry.ts.
   ['src/store/renderer/seeders/forwarded-channels-seeder.ts', { registerMockIpcHandler: 1 }],
-  // intent:// link delivery: drains the actions main queued for this window.
-  ['src/store/renderer/seeders/deep-link-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/file-bridge-seeder.ts', { registerMockIpcHandler: 12 }],
   ['src/store/renderer/seeders/git-bridge-seeder.ts', { registerMockIpcHandler: 9 }],
   ['src/store/renderer/seeders/guest-sessions-bridge-seeder.ts', { registerMockIpcHandler: 3 }],
   ['src/store/renderer/seeders/host-bridge-seeder.ts', { registerMockIpcHandler: 16 }],
   ['src/store/renderer/seeders/integrations-bridge-seeder.ts', { registerMockIpcHandler: 33 }],
-  ['src/store/renderer/seeders/invite-consent-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
-  ['src/store/renderer/seeders/invite-notice-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
-  ['src/store/renderer/seeders/invite-progress-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
-  [
-    'src/store/renderer/seeders/language-preference-bridge-seeder.ts',
-    { registerMockIpcHandler: 1 },
-  ],
   ['src/store/renderer/seeders/misc-ui-events-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/model-catalog-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/native-dialog-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
@@ -49,15 +38,11 @@ const APPROVED_BRIDGE_REGISTRATIONS = new Map([
   ['src/store/renderer/seeders/power-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/presence-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/provider-status-bridge-seeder.ts', { registerMockIpcHandler: 5 }],
-  ['src/store/renderer/seeders/quit-confirmation-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
-  ['src/store/renderer/seeders/release-notes-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/remote-machines-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
-  ['src/store/renderer/seeders/renderer-log-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/repo-config-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/settings-legacy-bridge-seeder.ts', { registerMockIpcHandler: 7 }],
   ['src/store/renderer/seeders/shell-reveal-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/terminals-scripts-seeder.ts', { registerMockIpcHandler: 2 }],
-  ['src/store/renderer/seeders/user-activity-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/user-mcp-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/voice-local-bridge-seeder.ts', { registerMockIpcHandler: 3 }],
   ['src/store/renderer/seeders/window-state-bridge-seeder.ts', { registerMockIpcHandler: 7 }],
@@ -74,17 +59,6 @@ const FORWARDED_GUIDANCE =
 // Handlers that only return invoke(sameChannel, sameArg) predate forwarded(). Lower an entry
 // when a channel moves to forwarded(); never raise one.
 const PASS_THROUGH_BRIDGE_BASELINE = new Map([
-  ['src/store/renderer/seeders/auto-update-bridge-seeder.ts', 1],
-  ['src/store/renderer/seeders/browser-ipc-bridge-seeder.ts', 1],
-  ['src/store/renderer/seeders/deep-link-bridge-seeder.ts', 1],
-  ['src/store/renderer/seeders/invite-consent-bridge-seeder.ts', 1],
-  ['src/store/renderer/seeders/invite-notice-bridge-seeder.ts', 1],
-  ['src/store/renderer/seeders/invite-progress-bridge-seeder.ts', 1],
-  ['src/store/renderer/seeders/language-preference-bridge-seeder.ts', 1],
-  ['src/store/renderer/seeders/quit-confirmation-bridge-seeder.ts', 1],
-  ['src/store/renderer/seeders/release-notes-bridge-seeder.ts', 1],
-  ['src/store/renderer/seeders/renderer-log-bridge-seeder.ts', 1],
-  ['src/store/renderer/seeders/user-activity-bridge-seeder.ts', 1],
   ['src/store/renderer/seeders/window-state-bridge-seeder.ts', 6],
 ]);
 
