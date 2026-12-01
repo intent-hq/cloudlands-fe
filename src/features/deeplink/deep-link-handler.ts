@@ -2,6 +2,7 @@ import { BrowserWindow } from 'electron';
 import { protocolAdapter } from '$features/protocol/main/protocol-adapter';
 import { isInviteUri } from '$shared/utils/invite-uri';
 import { isMainOnlyLinkUri } from '$shared/utils/node-invite-uri';
+import type { DeepLinkActionType } from '$shared/deep-link-action-types';
 import type { Workspace } from '../../shared/types';
 import { Logger } from '../../shared/logger';
 import { scrubToken } from './utils/scrub-token';
@@ -11,7 +12,7 @@ const mainLogger = new Logger('DeepLinkHandler');
 
 export interface DeepLinkAction {
   /** `node-link`, `node-invite` and `notification` are queued by main only, never parsed from a URL. */
-  type: 'open' | 'create' | 'clone' | 'settings' | 'node-link' | 'node-invite' | 'notification';
+  type: DeepLinkActionType;
   params: Record<string, string>;
 }
 

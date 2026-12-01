@@ -50,7 +50,7 @@ import type { DeepLinkActionPayload } from '../deep-links-types';
 import { deepLinksSaga, drainPendingDeepLinks, handleDeepLinkAction } from './deep-links-saga';
 import { nodeConnectionOpened, nodeLinkReceived } from '$features/nodes/nodes-slice';
 
-function workspace(overrides: Partial<Workspace>): Workspace {
+function workspace(overrides: Omit<Partial<Workspace>, 'id'> & { id?: string }): Workspace {
   return {
     id: 'ws-1',
     title: 'Workspace',
@@ -354,6 +354,27 @@ describe('pending queue draining', () => {
     expect(mocks.invoke).toHaveBeenNthCalledWith(2, 'deep-link:consume-pending', {});
     expect(mocks.notifySuccess).toHaveBeenCalledTimes(1);
     expect(mocks.navigateToRoute).toHaveBeenCalledWith('/workspace/ws-1');
+  });
+
+  it('still drains the rest when main rejects the desktop-only request', async () => {
+    mocks.invoke
+      .mockResolvedValueOnce({ success: false, error: { code: 'VALIDATION_ERROR' } })
+      .mockResolvedValueOnce({ actions: [{ type: 'open', params: { id: 'ws-1' } }], remaining: 0 });
+    mocks.list.mockResolvedValue({ ok: true, data: [workspace({ id: 'ws-1' })] });
+
+    await expect(runDrain()).resolves.toBe(0);
+
+    expect(mocks.invoke).toHaveBeenLastCalledWith('deep-link:consume-pending', {});
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith('/workspace/ws-1');
+  });
+
+  it('keeps retrying when main rejects the request before admission', async () => {
+    mocks.admission = null;
+    mocks.invoke.mockResolvedValueOnce({ success: false, error: { code: 'VALIDATION_ERROR' } });
+
+    await expect(runDrain()).resolves.toBe(1);
+
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
   });
 
   it('handles settings links without daemon admission and leaves the rest queued in main', async () => {

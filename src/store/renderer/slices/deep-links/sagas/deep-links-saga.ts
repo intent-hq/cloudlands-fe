@@ -46,6 +46,7 @@ import { selectUpdateChannel } from '../../user-preferences/user-preferences-sel
 import { setUpdateChannel } from '../../user-preferences/user-preferences-slice';
 import { workspaceClient } from '../../workspace/utils/workspace.client';
 import type { DeepLinkActionPayload } from '../deep-links-types';
+import { DESKTOP_ONLY_DEEP_LINK_TYPES } from '$shared/deep-link-action-types';
 import {
   nodeConnectionOpened,
   nodeInviteReceived,
@@ -225,26 +226,28 @@ function isActionPayload(value: unknown): value is DeepLinkActionPayload {
   );
 }
 
-/** Action types that never need daemon authority (navigation, the desktop updater). */
-const DESKTOP_ONLY_TYPES = ['settings', 'node-link', 'node-invite'];
-
 /**
  * Take this window's queued actions from main and handle them in order.
  * Returns how many are still queued, or -1 when the queue could not be read.
  */
-function* consumeAndHandle(types?: string[]): SagaGenerator<number> {
-  let result: { actions?: unknown; remaining?: unknown } | undefined;
+function* consumeAndHandle(types?: readonly string[]): SagaGenerator<number> {
+  let result: { actions?: unknown; remaining?: unknown; error?: unknown } | undefined;
   try {
     result = yield* call(
-      invoke<{ actions?: unknown; remaining?: unknown }>,
+      invoke<{ actions?: unknown; remaining?: unknown; error?: unknown }>,
       DEEP_LINK_CHANNELS.CONSUME_PENDING,
-      types ? { types } : {},
+      types ? { types: [...types] } : {},
     );
   } catch (error) {
     logger.warn('Failed to consume pending deep links', { error });
     return -1;
   }
-  const actions = Array.isArray(result?.actions) ? result.actions : [];
+  // A rejected request (e.g. a validation error) resolves without `actions`.
+  if (!Array.isArray(result?.actions)) {
+    logger.warn('Main rejected the pending deep links request', { types, error: result?.error });
+    return -1;
+  }
+  const actions = result.actions;
   for (const action of actions) {
     if (!isActionPayload(action)) continue;
     try {
@@ -264,8 +267,9 @@ function* consumeAndHandle(types?: string[]): SagaGenerator<number> {
  * main. Returns how many actions are still waiting there.
  */
 export function* drainPendingDeepLinks(): SagaGenerator<number> {
-  const remaining = yield* call(consumeAndHandle, DESKTOP_ONLY_TYPES);
-  if (remaining <= 0) return 0;
+  // A failed desktop-only read (-1) must not hold back the rest of the queue.
+  const remaining = yield* call(consumeAndHandle, DESKTOP_ONLY_DEEP_LINK_TYPES);
+  if (remaining === 0) return 0;
   if (!(yield* selectPrincipalActionContext.effect())) return Math.max(remaining, 1);
   return Math.max(yield* call(consumeAndHandle), 0);
 }
