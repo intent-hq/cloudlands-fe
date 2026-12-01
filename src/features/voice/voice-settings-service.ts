@@ -131,6 +131,10 @@ export const VOICE_FAL_MODEL_SETTING_PATH = 'voice.fal.model';
 export const VOICE_FAL_MODELS = [
   'fal-ai/elevenlabs/speech-to-text/scribe-v2',
   'fal-ai/cohere-transcribe',
+  'fal-ai/elevenlabs/speech-to-text',
+  'fal-ai/speech-to-text',
+  'fal-ai/speech-to-text/turbo',
+  'fal-ai/wizper',
 ] as const;
 export type VoiceFalModel = (typeof VOICE_FAL_MODELS)[number];
 export type VoiceKeyConfiguration = Record<Exclude<VoiceProvider, 'fal'>, boolean> & {

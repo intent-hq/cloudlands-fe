@@ -180,9 +180,14 @@
     appStore.dispatch(changeVoiceEngine('os'));
   }
 
-  function falModelLabel(model: VoiceFalModel) {
-    return model === VOICE_FAL_MODELS[0] ? 'ElevenLabs Scribe v2' : 'Cohere Transcribe';
-  }
+  const falModelLabels: Record<VoiceFalModel, string> = {
+    'fal-ai/elevenlabs/speech-to-text/scribe-v2': 'ElevenLabs Scribe v2',
+    'fal-ai/cohere-transcribe': 'Cohere Transcribe',
+    'fal-ai/elevenlabs/speech-to-text': 'ElevenLabs Scribe v1',
+    'fal-ai/speech-to-text': 'NVIDIA Canary',
+    'fal-ai/speech-to-text/turbo': 'NVIDIA Canary Turbo',
+    'fal-ai/wizper': 'Wizper (experimental)',
+  };
 
   function handleModelChange(next: string) {
     appStore.dispatch(changeVoiceOpenAiModel(next as VoiceOpenAiModel));
@@ -417,13 +422,13 @@
                   class="h-7 type-body w-[224px]"
                   aria-label={m.settings_voice_fal_model_ariaLabel()}
                 >
-                  {falModelLabel($falModel$)}
+                  {falModelLabels[$falModel$]}
                 </Select.Trigger>
                 <Select.Content>
                   {#each VOICE_FAL_MODELS as model (model)}
                     <Select.Item value={model}>
                       <!-- i18n-ignore (model identifiers) -->
-                      <span class="type-body">{falModelLabel(model)}</span>
+                      <span class="type-body">{falModelLabels[model]}</span>
                     </Select.Item>
                   {/each}
                 </Select.Content>
