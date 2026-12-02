@@ -1,12 +1,12 @@
 <script lang="ts">
   import { Button } from '$lib/components/ui/button';
   import { Combobox, type ComboboxOption } from '$lib/components/ui/combobox';
-  import { faHistory } from '$lib/icons/phosphor-icons';
+  import { faChevronDown, faHistory } from '$lib/icons/phosphor-icons';
   import { formatCompactRelativeTime, formatFullDateTime } from '$lib/i18n/format';
   import Fa from 'svelte-fa';
   import { m } from '$shared/paraglide/messages.js';
   import { workspacePickerStyles } from '$lib/components/workspace/initializer/workspace-picker-styles';
-  import * as ToggleGroup from '$lib/components/ui/toggle-group';
+  import { Select } from '$lib/components/ui/select';
   import AgentProviderIcon, {
     hasProviderIcon,
   } from '$features/agent/components/AgentProviderIcon.svelte';
@@ -85,6 +85,10 @@
   }
 
   const listedProviders = $derived(providers.filter((provider) => provider.status === 'ok'));
+  const providerItems = $derived([
+    { value: 'all', label: m.sessionImport_list_allProviders_label() },
+    ...listedProviders.map((provider) => ({ value: provider.id, label: provider.label })),
+  ]);
   const failedProviders = $derived(providers.filter((provider) => provider.status === 'error'));
   const options = $derived(
     sessions
@@ -115,29 +119,6 @@
   data-testid="import-session-list"
   data-status={status}
 >
-  {#if listedProviders.length > 1 && status !== 'error'}
-    <div class="shrink-0 overflow-x-auto px-2 pt-2" data-testid="import-session-provider-filter">
-      <ToggleGroup.Root
-        type="single"
-        variant="flat"
-        value={providerFilter || 'all'}
-        onValueChange={(next: string) => onproviderchange?.(!next || next === 'all' ? '' : next)}
-        aria-label={m.sessionImport_list_providerFilter_ariaLabel()}
-      >
-        <ToggleGroup.Item value="all" class="type-caption h-7 px-2"
-          >{m.sessionImport_list_allProviders_label()}</ToggleGroup.Item
-        >
-        {#each listedProviders as provider (provider.id)}
-          <ToggleGroup.Item value={provider.id} class="type-caption h-7 gap-1.5 px-2">
-            {#if hasProviderIcon(provider.id)}
-              <AgentProviderIcon providerId={provider.id} size={14} class="size-3.5" monochrome />
-            {/if}
-            <span class="whitespace-nowrap">{provider.label}</span>
-          </ToggleGroup.Item>
-        {/each}
-      </ToggleGroup.Root>
-    </div>
-  {/if}
   {#if status === 'error'}
     <div class="flex flex-col items-start gap-2 px-4 py-3" role="alert">
       <p class="type-caption text-muted-foreground" data-testid="import-session-error">
@@ -161,6 +142,7 @@
         ? m.sessionImport_list_noResults_message()
         : m.sessionImport_list_empty_message()}
       footer={failedProviders.length > 0 ? providerNotes : undefined}
+      inputAction={listedProviders.length > 1 ? providerSelect : undefined}
       staticPosition
       inputVariant="search"
       size="compact"
@@ -220,6 +202,41 @@
     </Combobox>
   {/if}
 </div>
+
+{#snippet providerSelect()}
+  <Select.Root
+    value={providerFilter || 'all'}
+    items={providerItems}
+    onchange={(next) => onproviderchange?.(next === 'all' ? '' : next)}
+  >
+    <Select.Trigger
+      variant="ghost"
+      class="h-(--control-height-small) max-w-40 gap-1.5 px-2 font-normal text-muted-foreground"
+      aria-label={m.sessionImport_list_providerFilter_ariaLabel()}
+      data-testid="import-session-provider-filter"
+    >
+      {#if providerFilter && hasProviderIcon(providerFilter)}
+        <AgentProviderIcon providerId={providerFilter} size={14} class="size-3.5" monochrome />
+      {/if}
+      <span class="min-w-0 truncate"
+        >{providerFilter ? labelFor(providerFilter) : m.sessionImport_list_allProviders_label()}</span
+      >
+      <Fa icon={faChevronDown} class="size-3 shrink-0" />
+    </Select.Trigger>
+    <Select.Content class="w-max min-w-40">
+      {#each providerItems as item (item.value)}
+        <Select.Item value={item.value} label={item.label}>
+          <span class="flex min-w-0 items-center gap-2">
+            {#if item.value !== 'all' && hasProviderIcon(item.value)}
+              <AgentProviderIcon providerId={item.value} size={14} class="size-3.5" monochrome />
+            {/if}
+            <span class="min-w-0 truncate">{item.label}</span>
+          </span>
+        </Select.Item>
+      {/each}
+    </Select.Content>
+  </Select.Root>
+{/snippet}
 
 {#snippet providerNotes()}
   <div class="flex flex-col gap-0.5" data-testid="import-session-provider-notes">

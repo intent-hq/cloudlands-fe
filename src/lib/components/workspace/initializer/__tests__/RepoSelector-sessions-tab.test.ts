@@ -1,8 +1,8 @@
 /**
  * @vitest-environment jsdom
  *
- * New Workspace → codebase picker → Sessions. The tab shows only on hosts with
- * `sessionImport: 1`. The session list request is not sent until the tab opens
+ * New Workspace → codebase picker → Import a session. The step shows only on hosts
+ * with `sessionImport: 1`. The session list request is not sent until the step opens
  * (listing starts every adapter). Picking a session picks its codebase: the
  * daemon's `repoRoot`, else a known repository holding its folder (older daemons
  * omit `repoRoot`); a row with neither is disabled with a short reason. The
@@ -258,7 +258,7 @@ function renderPicker(selected: Record<string, unknown> | null = null) {
   return { ...view, onSelect };
 }
 
-async function openSessionsTab(container: HTMLElement) {
+async function openSessionsStep(container: HTMLElement) {
   await fireEvent.click(container.querySelector('button')!);
   await fireEvent.click(await screen.findByTestId('repo-form-import-session'));
   return screen.findByTestId('import-session-tab');
@@ -278,40 +278,49 @@ beforeEach(() => {
   mocks.dispatch.mockClear();
 });
 
-describe('RepoSelector Sessions tab', () => {
+describe('RepoSelector Import a session step', () => {
   afterEach(() => cleanup());
 
-  it('does not request the session list until the Sessions tab opens', async () => {
+  it('opens Import a session as its own step and lists sessions only there', async () => {
     mocks.sessions = [];
     mocks.sessionStatus = 'idle';
     const { container } = renderPicker();
     expect(requests()).toHaveLength(0);
 
     await fireEvent.click(container.querySelector('button')!);
-    await screen.findByTestId('repo-form-import-session');
-    await fireEvent.click(screen.getByTestId('repo-form-add'));
-    expect(requests()).toHaveLength(0);
+    await fireEvent.click(await screen.findByTestId('repo-form-add'));
+    expect(screen.getByRole('tab', { name: 'Existing folder' })).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: 'Sessions' })).toBeNull();
     expect(screen.queryByTestId('import-session-tab')).toBeNull();
+    expect(requests()).toHaveLength(0);
 
-    await fireEvent.click(screen.getByRole('tab', { name: 'Sessions' }));
+    await fireEvent.click(screen.getByTestId('repo-form-back'));
+    await fireEvent.click(await screen.findByTestId('repo-form-import-session'));
     await screen.findByTestId('import-session-tab');
+    expect(screen.queryByRole('tab')).toBeNull();
     await waitFor(() => expect(requests()).toHaveLength(1));
     expect((requests()[0][0] as { payload: unknown[] }).payload[0]).toBe('');
+
+    await fireEvent.click(screen.getByTestId('repo-form-back'));
+    await fireEvent.click(await screen.findByTestId('repo-form-add'));
+    expect(screen.queryByTestId('import-session-tab')).toBeNull();
+    expect(
+      screen.getByRole('tab', { name: 'Existing folder' }).getAttribute('aria-selected'),
+    ).toBe('true');
   });
 
-  it('hides the Sessions tab on a host without session import', async () => {
+  it('hides Import a session on a host without session import', async () => {
     mocks.sessionImport = false;
     const { container } = renderPicker();
     await fireEvent.click(container.querySelector('button')!);
-    await fireEvent.click(await screen.findByTestId('repo-form-add'));
-    expect(screen.queryByRole('tab', { name: 'Sessions' })).toBeNull();
+    expect(await screen.findByTestId('repo-form-add')).toBeTruthy();
     expect(screen.queryByTestId('repo-form-import-session')).toBeNull();
     expect(requests()).toHaveLength(0);
   });
 
   it('picks the codebase from repoRoot, or a known repository, and disables the rest', async () => {
     const { container, onSelect } = renderPicker();
-    const tab = await openSessionsTab(container);
+    const tab = await openSessionsStep(container);
     const rows = within(tab).getAllByRole('option');
     expect(rows).toHaveLength(3);
     expect(rows[0].getAttribute('aria-disabled')).not.toBe('true');
@@ -333,7 +342,7 @@ describe('RepoSelector Sessions tab', () => {
 
   it('passes the daemon repoRoot and branch with the pick', async () => {
     const { container, onSelect } = renderPicker();
-    const tab = await openSessionsTab(container);
+    const tab = await openSessionsStep(container);
     await choose(within(tab).getAllByRole('option')[0]);
     await waitFor(() => expect(onSelect).toHaveBeenCalledTimes(1));
     expect(onSelect.mock.calls[0][0]).toEqual({
@@ -346,13 +355,13 @@ describe('RepoSelector Sessions tab', () => {
     });
   });
 
-  it('reuses kept rows when the tab reopens', async () => {
+  it('reuses kept rows when the step reopens', async () => {
     mocks.appState = {
       ...withLegacyPrincipal({}),
       importableSessions: { status: 'ready', query: '', provider: '' },
     };
     const { container } = renderPicker();
-    await openSessionsTab(container);
+    await openSessionsStep(container);
     expect(requests()).toHaveLength(0);
   });
 
