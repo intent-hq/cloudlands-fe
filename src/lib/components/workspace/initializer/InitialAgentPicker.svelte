@@ -153,7 +153,6 @@
 
   interface Props {
     presentation?: 'form' | 'footer';
-    onNavigateAway?: () => void;
     /** Selected specialist ID - null means blank agent */
     selectedSpecialist?: string | null;
     /** Selected model - undefined means use specialist default */
@@ -201,7 +200,6 @@
 
   let {
     presentation = 'form',
-    onNavigateAway,
     selectedSpecialist = $bindable<string | null>(defaultSingleAgentSpecialistId),
     selectedModel = $bindable<string | undefined>(undefined),
     modelWasOverridden = $bindable<boolean>(false),
@@ -959,7 +957,6 @@
 
   async function openSpecialistSettings() {
     specialistDropdownOpen = false;
-    onNavigateAway?.();
     await tick();
     await navigateToSettings({ view: 'create-specialist' });
   }
@@ -1111,7 +1108,6 @@
       reasoningEffort={displayedReasoningEffort}
       onReasoningChange={handleReasoningChange}
       showManageLink={true}
-      {onNavigateAway}
       defaultModelId={activeDefaultModel}
       defaultModelLabel={m.chat_modelPicker_providerDefault_label()}
       fallbackToCatalogDefault

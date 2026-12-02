@@ -128,6 +128,7 @@
     BOOT_ROUTE_HOLD_TIMEOUT_MS,
     decideBootRoute,
     getBootRoutePathname,
+    runBootRedirect,
     startVisibleHoldTimer,
   } from '$lib/utils/boot-route-gate';
   import {
@@ -353,9 +354,8 @@
       }
       appStore.dispatch(bootRouteGateResolved());
     });
-    if (decision.target) {
-      void goto(decision.target, { replaceState: true });
-    }
+    const target = decision.target;
+    if (target) runBootRedirect(() => goto(target, { replaceState: true }));
   });
 
   // Send open workspace tabs to main process for Window menu

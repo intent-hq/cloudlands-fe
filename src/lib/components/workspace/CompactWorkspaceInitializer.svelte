@@ -352,7 +352,6 @@
     /** Use the sidebar repository once when mounting the New Workspace dialog. */
     defaultToSidebarRepository?: boolean;
     oncreate?: () => void;
-    onNavigateAway?: () => void;
     /** Let a containing dialog own initial focus instead of focusing the prompt. */
     autoFocus?: boolean;
     /** Show contextual hints for first-time users */
@@ -363,7 +362,6 @@
     initialRepo,
     defaultToSidebarRepository = false,
     oncreate,
-    onNavigateAway,
     autoFocus = true,
     showFirstTimeHints = false,
   }: Props = $props();
@@ -4024,7 +4022,6 @@
           {#if !importSessionPick}
             <InitialAgentPicker
               presentation="form"
-              {onNavigateAway}
               bind:selectedSpecialist
               {selectedModel}
               onModelChange={(model, automatic) => {
