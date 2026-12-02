@@ -63,4 +63,27 @@ describe('createValidatedHandler', () => {
 
     await expect(handler({} as never, { workspaceId: 'ws-1' })).rejects.toBe(failure);
   });
+
+  it('passes a zod error thrown inside the handler through as-is', async () => {
+    const daemonParse = z.object({ ok: z.literal(true) }).safeParse({ ok: false });
+    const failure = daemonParse.success ? new Error('unreachable') : daemonParse.error;
+    const handler = create(
+      schema,
+      async () => {
+        throw failure;
+      },
+      'workspace:get',
+    );
+
+    await expect(handler({} as never, { workspaceId: 'ws-1' })).rejects.toBe(failure);
+    expect(tracker.trackValidationError).not.toHaveBeenCalled();
+  });
+
+  it('names at most five failing paths', async () => {
+    const handler = create(z.array(z.string()), async () => null, 'notes:list');
+
+    const result = handler({} as never, [1, 2, 3, 4, 5, 6, 7]);
+
+    await expect(result).rejects.toThrow(/: 0: .*; 4: [^;]*; \(\+2 more\)$/);
+  });
 });

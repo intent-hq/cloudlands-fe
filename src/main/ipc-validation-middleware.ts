@@ -18,6 +18,7 @@
 import { z } from 'zod';
 import { Logger } from '../shared/logger';
 import { ipcDebugTracker } from '../shared/main/ipc-debug-tracker';
+import { ipcValidationMessage } from '../shared/ipc-validation-error';
 import type { IpcMainInvokeEvent } from 'electron';
 
 const logger = new Logger('IPCValidationMiddleware');
@@ -45,19 +46,18 @@ function summarizeImageBlocks(value: unknown) {
  * A request that failed its channel schema. Handlers throw it so the window's
  * `invoke()` rejects: a resolved `{ success: false }` value reads as data, and
  * once hid broken intent:// links for weeks (intent-hq/intent#10481).
- * Electron sends only the message across, so it names the channel and the
- * failing paths, never the input values.
  */
 class IpcValidationError extends Error {
   constructor(
     public channel: string,
     public errors: z.ZodError['issues'],
   ) {
-    const issues = errors
-      .map((issue) => `${issue.path.map(String).join('.') || '(root)'}: ${issue.message}`)
-      .join('; ');
-    // i18n-ignore (developer diagnostic error; schema messages are not localized)
-    super(`Invalid request for IPC channel '${channel}': ${issues}`);
+    super(
+      ipcValidationMessage(
+        channel,
+        errors.map((issue) => ({ path: issue.path.map(String).join('.'), message: issue.message })),
+      ),
+    );
     this.name = 'IpcValidationError';
   }
 }
@@ -90,42 +90,33 @@ export function createValidatedHandler<T>(
       });
     }
 
-    try {
-      const validated = schema.parse(data);
-
-      // Log validated data for STREAM_MESSAGE channel to debug image blocks issue
-      if (
-        channelName === 'agent-backend:stream-message' &&
-        typeof validated === 'object' &&
-        validated !== null
-      ) {
-        const validatedObj = validated as any;
-        logger.info('IPC Handler: After validation STREAM_MESSAGE request', {
-          channelName,
-          ...summarizeImageBlocks(validatedObj.imageBlocks),
-        });
-      }
-
-      const result = await handler(event, validated);
-
-      // Track success
-      ipcDebugTracker.trackSuccess(channelName, result);
-
-      return result;
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        logger.warn('IPC validation failed', {
-          channel: channelName,
-          errors: error.issues,
-        });
-
-        // Track validation error
-        ipcDebugTracker.trackValidationError(channelName, error, data);
-
-        throw new IpcValidationError(channelName, error.issues);
-      }
-      throw error;
+    const parsed = schema.safeParse(data);
+    if (!parsed.success) {
+      logger.warn('IPC validation failed', {
+        channel: channelName,
+        errors: parsed.error.issues,
+      });
+      ipcDebugTracker.trackValidationError(channelName, parsed.error, data);
+      throw new IpcValidationError(channelName, parsed.error.issues);
     }
+    const validated = parsed.data;
+
+    // Log validated data for STREAM_MESSAGE channel to debug image blocks issue
+    if (
+      channelName === 'agent-backend:stream-message' &&
+      typeof validated === 'object' &&
+      validated !== null
+    ) {
+      const validatedObj = validated as any;
+      logger.info('IPC Handler: After validation STREAM_MESSAGE request', {
+        channelName,
+        ...summarizeImageBlocks(validatedObj.imageBlocks),
+      });
+    }
+
+    const result = await handler(event, validated);
+    ipcDebugTracker.trackSuccess(channelName, result);
+    return result;
   };
 }
 

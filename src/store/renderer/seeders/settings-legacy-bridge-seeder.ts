@@ -10,8 +10,8 @@
  * apply kinds in app-settings-schema.ts) and the analytics download-attribution
  * read/write (`downloadAttribution`, FE-local). Envelope semantics mirror the
  * reference main handlers: get → `{ success, data }`, set/update →
- * `{ success }`; failures fold to `{ success: false, error }` (the reference
- * `createValidatedHandler` never rejects either).
+ * `{ success }`; failures fold to `{ success: false, error }` (unlike the
+ * reference handlers, which reject a malformed request).
  *
  * Daemon-owned keys route through `settings.get` / `settings.update`, so a
  * proposal apply lands in the same store the daemon-backed settings panels

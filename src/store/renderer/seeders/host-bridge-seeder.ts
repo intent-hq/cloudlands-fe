@@ -24,6 +24,7 @@
  */
 import { registerMockIpcHandler } from '$shared/ipc-mock-router';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
+import { ipcValidationMessage } from '$shared/ipc-validation-error';
 import { MINIMUM_NODE_VERSION } from '$shared/constants/auggie';
 import { meetsMinimumVersion } from '$shared/utils/version-compare';
 import { backendRequest } from '$lib/client/live/backend-transport';
@@ -436,9 +437,10 @@ const EXECUTE_COMMAND_TRANSPORT_HEADROOM_MS = 5_000;
  * containment guard (§5.14) is enforced uniformly on both bridges instead of
  * only when the caller supplies `workspaceId` (monorepo#578; retires the
  * legacy `cd`-wrapper fallback). */
-const EXECUTE_COMMAND_CWD_VALIDATION_MESSAGE =
-  "Invalid request for IPC channel 'system:execute-command': " +
-  'workspaceId: cwd requires workspaceId (PROTOCOL §5.14 containment guard)';
+const EXECUTE_COMMAND_CWD_VALIDATION_MESSAGE = ipcValidationMessage(
+  IPC_CHANNELS.SYSTEM.EXECUTE_COMMAND,
+  [{ path: 'workspaceId', message: 'cwd requires workspaceId (PROTOCOL §5.14 containment guard)' }],
+);
 
 /** The Electron handler's catch envelope (system.ipc.ts EXECUTE_COMMAND) —
  * a generic message, never the underlying error or the command string. */
