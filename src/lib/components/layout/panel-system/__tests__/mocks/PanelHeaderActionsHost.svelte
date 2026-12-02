@@ -75,8 +75,8 @@
 
   store.dispatch(clearPanelLayout(primaryWorkspaceId));
   store.dispatch(clearPanelLayout(alternateWorkspaceId));
-  // svelte-ignore state_referenced_locally - this prop seeds the initial test state only
   store.dispatch(ownClientIdReceived(OWN_BROWSER_CLIENT_ID));
+  // svelte-ignore state_referenced_locally - this prop seeds the initial test state only
   store.dispatch(initializeLayout(primaryWorkspaceId, panelLayout(initialCount)));
   store.dispatch(initializeLayout(alternateWorkspaceId, panelLayout(4)));
 
