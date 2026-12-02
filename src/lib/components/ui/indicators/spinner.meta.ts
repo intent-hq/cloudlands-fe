@@ -106,7 +106,7 @@ export const spinnerMetadata = parseUiComponentMetadata({
     'src/lib/components/workspace/sidebar/PRSection.svelte',
     'src/lib/components/workspace/sidebar/PostMergeActions.svelte',
     'src/lib/components/workspace/sidebar/SecondaryRootChangesView.svelte',
-    'src/lib/components/workspace/sidebar/WorkspaceProgressCard.svelte',
+    'src/lib/components/workspace/sidebar/WorkspaceActionsDropdown.svelte',
     'src/lib/components/workspace/sidebar/context-picker/LinearPicker.svelte',
     'src/lib/components/workspace/sidebar/context-picker/SentryPicker.svelte',
     'src/routes/(app)/workspace/creating/+page.svelte',
