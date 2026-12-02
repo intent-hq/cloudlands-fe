@@ -48,7 +48,7 @@ function summarizeImageBlocks(value: unknown) {
  * Electron sends only the message across, so it names the channel and the
  * failing paths, never the input values.
  */
-export class IpcValidationError extends Error {
+class IpcValidationError extends Error {
   constructor(
     public channel: string,
     public errors: z.ZodError['issues'],
