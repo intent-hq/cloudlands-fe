@@ -124,19 +124,16 @@ vi.mock('../client-identity', async (importOriginal) => {
   };
 });
 
-vi.mock('../intentd-sidecar', () => ({
-  onSidecarGaveUp: vi.fn(),
-  isSidecarStarting: () => false,
-  onSidecarStartingChanged: () => () => {},
-  onSidecarStartupFailed: vi.fn((listener: (reason: string) => void) => {
-    startupFailedListeners.push(listener);
-    return () => {};
+vi.mock('../intentd-sidecar', async () =>
+  (await import('./intentd-sidecar-fake')).createIntentdSidecarFake({
+    onSidecarStartupFailed: vi.fn((listener: (reason: string) => void) => {
+      startupFailedListeners.push(listener);
+      return () => {};
+    }),
+    getSidecarRunLog: vi.fn(() => mockRunLog),
+    getSidecarStartupFailure: vi.fn(() => mockStartupFailure.current),
   }),
-  getLocalDaemonProtocolVersion: vi.fn(() => null),
-  getSidecarRunLog: vi.fn(() => mockRunLog),
-  getSidecarStartupFailure: vi.fn(() => mockStartupFailure.current),
-  spawnSidecarOnDemand: vi.fn(),
-}));
+);
 
 vi.mock('../intentd-version-pin', () => ({
   readPinnedVersion: vi.fn(() => '0.1.0'),

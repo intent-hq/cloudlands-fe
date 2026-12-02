@@ -21,9 +21,11 @@ const sidecarMock = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('../../../backend/main/intentd-sidecar', () => ({
-  getSidecarRunLog: () => sidecarMock.runLog,
-}));
+vi.mock('../../../backend/main/intentd-sidecar', async () =>
+  (await import('../../../backend/main/__tests__/intentd-sidecar-fake')).createIntentdSidecarFake({
+    getSidecarRunLog: () => sidecarMock.runLog,
+  }),
+);
 
 const memoryMock = vi.hoisted(() => ({
   /** Snapshot the stubbed capture returns, or `null` to simulate a failed sample. */
