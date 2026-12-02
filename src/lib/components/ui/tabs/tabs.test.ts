@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseUiComponentMetadata } from '../component-metadata';
 import TabsDynamicHarness from './TabsDynamicHarness.svelte';
@@ -27,6 +28,9 @@ describe('Tabs', () => {
   it('restores the selected indicator each time a removed selected trigger returns', async () => {
     const { getByRole, queryByRole, rerender } = render(TabsDynamicHarness);
     const indicator = () => document.querySelector('[data-tabs-indicator]');
+    // Proximity rects are measured one microtask after registration.
+    await Promise.resolve();
+    await tick();
     expect(indicator()).not.toBeNull();
 
     for (let cycle = 0; cycle < 3; cycle += 1) {
