@@ -4,13 +4,13 @@ import { suppressedLines } from './disable-directives.js';
 
 /**
  * Builds a rule that rejects a hand-written `vi.mock` / `vi.doMock` factory for one
- * module. A hand-written factory lists only the exports its test needed on the day it
+ * module, or for every module a pattern matches. A hand-written factory lists only the exports its test needed on the day it
  * was written, so it breaks when the code under test imports the next export.
  *
  * Allowed factories return a complete module:
  *
  * - the real (or aliased shared) module, through the factory's `importOriginal` or
- *   `vi.importActual(<target>)`;
+ *   `vi.importActual(<the mocked module>)`;
  * - a call to one of `completeFactories`, or a value named one of `completeNames`;
  * - an object whose first property spreads one of these, before its own overrides.
  *
@@ -23,9 +23,9 @@ import { suppressedLines } from './disable-directives.js';
  * to its count; the first `count` in source order are tolerated and every further one is
  * reported.
  *
- * `target` is package-relative without extension (`src/lib/...`), or a bare specifier
- * such as `$app/navigation`; `$lib/`, `$store/` and relative
- * paths are resolved before comparison.
+ * `target` is package-relative without extension (`src/lib/...`), a bare specifier
+ * such as `$app/navigation`, or a RegExp over such paths; `$lib/`, `$store/` and
+ * relative paths are resolved before comparison.
  */
 export function createCompleteModuleMockRule({
   ruleName,
@@ -37,6 +37,8 @@ export function createCompleteModuleMockRule({
 }) {
   const factories = new Set(completeFactories);
   const names = new Set(completeNames);
+  const isTarget =
+    typeof target === 'string' ? (module) => module === target : (module) => target.test(module);
 
   return {
     meta: {
@@ -115,20 +117,20 @@ export function createCompleteModuleMockRule({
         );
       }
 
-      // Whether `node` evaluates to a complete module.
-      function isComplete(node, factory, seen = new Set()) {
+      // Whether `node` evaluates to the complete `module`.
+      function isComplete(node, factory, module, seen = new Set()) {
         node = unwrap(node);
         if (!node || seen.has(node)) return false;
         seen = new Set(seen).add(node);
         switch (node.type) {
           case 'AwaitExpression':
-            return isComplete(node.argument, factory, seen);
+            return isComplete(node.argument, factory, module, seen);
           case 'MemberExpression':
             return names.has(propertyName(node));
           case 'Identifier': {
             if (names.has(node.name)) return true;
             const definition = definitionOf(node);
-            return definition !== null && isComplete(definition, factory, seen);
+            return definition !== null && isComplete(definition, factory, module, seen);
           }
           case 'CallExpression': {
             // A helper is complete only when called; the bare function is not a module.
@@ -136,20 +138,22 @@ export function createCompleteModuleMockRule({
             const name = callee.type === 'Identifier' ? callee.name : propertyName(callee);
             if (factories.has(name)) return true;
             if (isImportOriginal(callee, factory)) return true;
-            return isViCall(node, ['importActual']) && modulePath(node.arguments[0]) === target;
+            return isViCall(node, ['importActual']) && modulePath(node.arguments[0]) === module;
           }
           case 'ObjectExpression': {
             // The complete module must come first: spread later, it replaces the test's
             // own overrides.
             const [first] = node.properties;
-            return first?.type === 'SpreadElement' && isComplete(first.argument, factory, seen);
+            return (
+              first?.type === 'SpreadElement' && isComplete(first.argument, factory, module, seen)
+            );
           }
           default:
             return false;
         }
       }
 
-      function returnsCompleteModule(factory) {
+      function returnsCompleteModule(factory, module) {
         if (factory?.type === 'Identifier') factory = definitionOf(factory);
         if (!FUNCTIONS.has(factory?.type)) return false;
         // A block body that can run off its end returns undefined, not a module.
@@ -170,14 +174,14 @@ export function createCompleteModuleMockRule({
                       .findLast((node) => FUNCTIONS.has(node.type)) === factory,
                 )
                 .map((statement) => statement.argument);
-        return values.length > 0 && values.every((value) => isComplete(value, factory));
+        return values.length > 0 && values.every((value) => isComplete(value, factory, module));
       }
 
-      function isAllowed(mock) {
+      function isAllowed(mock, module) {
         const factory = unwrap(mock.arguments[1]);
         // Automock and `{ spy: true }` keep every export of the module.
         if (!factory || factory.type === 'ObjectExpression') return true;
-        return returnsCompleteModule(factory);
+        return returnsCompleteModule(factory, module);
       }
 
       return {
@@ -190,7 +194,8 @@ export function createCompleteModuleMockRule({
         'Program:exit'() {
           let seen = 0;
           for (const mock of mocks) {
-            if (modulePath(mock.arguments[0]) !== target || isAllowed(mock)) continue;
+            const module = modulePath(mock.arguments[0]);
+            if (module === null || !isTarget(module) || isAllowed(mock, module)) continue;
             // A disabled site still gets its report, so ESLint counts the directive as
             // used, but it does not use up the baseline allowance.
             if (!suppressed(mock.loc.start.line)) {
