@@ -147,7 +147,8 @@ export function isSidecarStarting(): boolean {
   return sidecarProcess !== null && !isShuttingDown && !daemonEverResponded;
 }
 
-type SidecarStartingListener = (starting: boolean) => void;
+/** `answered`: the change is the daemon's first probe answer (connect now). */
+type SidecarStartingListener = (starting: boolean, detail: { answered: boolean }) => void;
 const sidecarStartingListeners = new Set<SidecarStartingListener>();
 let lastReportedStarting = false;
 
@@ -159,13 +160,13 @@ export function onSidecarStartingChanged(listener: SidecarStartingListener): () 
   };
 }
 
-function notifySidecarStartingChanged(): void {
+function notifySidecarStartingChanged(answered = false): void {
   const starting = isSidecarStarting();
   if (starting === lastReportedStarting) return;
   lastReportedStarting = starting;
   for (const listener of sidecarStartingListeners) {
     try {
-      listener(starting);
+      listener(starting, { answered });
     } catch (error) {
       logger.warn('sidecar starting listener threw', { error });
     }
@@ -845,7 +846,7 @@ function startHealthWatchdog(socketPath: string, delayMs = 2000): void {
           elapsedMs: Date.now() - readyStartedAt,
         });
       }
-      notifySidecarStartingChanged();
+      notifySidecarStartingChanged(true);
     }
     consecutiveFailures = 0;
 
@@ -1041,6 +1042,15 @@ async function spawnSidecarProcess(
     // 'exit': close out the record and surface it as a startup failure.
     if (proc.pid === undefined) {
       if (!runRecord.endedAt) runRecord.endedAt = new Date().toISOString();
+      if (sidecarProcess === proc) {
+        if (watchdogTimer) {
+          clearTimeout(watchdogTimer);
+          watchdogTimer = null;
+        }
+        resetReadinessState();
+        sidecarProcess = null;
+        notifySidecarStartingChanged();
+      }
       notifySidecarStartupFailed(reason);
     }
   });
@@ -1234,6 +1244,7 @@ export async function stopIntentdSidecar(gracePeriodMs = 3000): Promise<void> {
   logger.info('Stopping sidecar daemon...');
   const proc = sidecarProcess;
   sidecarProcess = null;
+  notifySidecarStartingChanged();
 
   if (proc.killed || proc.exitCode !== null) {
     return;

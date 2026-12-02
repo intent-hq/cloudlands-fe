@@ -602,8 +602,8 @@ describe('Watchdog startup readiness budget', () => {
     vi.useFakeTimers();
     mockProbesFailingUntil(3);
     __setSidecarProcessForTesting(mockAliveProcess());
-    const changes: boolean[] = [];
-    onSidecarStartingChanged((starting) => changes.push(starting));
+    const changes: Array<[boolean, boolean]> = [];
+    onSidecarStartingChanged((starting, { answered }) => changes.push([starting, answered]));
 
     __startWatchdogForTesting('/test.sock', 100);
     expect(isSidecarStarting()).toBe(true);
@@ -614,7 +614,7 @@ describe('Watchdog startup readiness budget', () => {
 
     await vi.advanceTimersByTimeAsync(10_000);
     expect(isSidecarStarting()).toBe(false);
-    expect(changes).toEqual([false]);
+    expect(changes).toEqual([[false, true]]);
   });
 
   it('does not report a starting sidecar once the process is gone', () => {
@@ -687,6 +687,22 @@ describe('no kill path when sidecarProcess is null (external mode)', () => {
     // The watchdog bails out before probing: no socket connection is ever
     // opened, so no kill decision can be reached.
     expect(mockConnect).not.toHaveBeenCalled();
+  });
+
+  it('stopIntentdSidecar stops reporting a launching sidecar at once', async () => {
+    const proc = {
+      kill: vi.fn(() => true),
+      killed: false,
+      exitCode: null,
+      signalCode: null,
+      once: vi.fn(),
+    } as unknown as ChildProcess;
+    __setSidecarProcessForTesting(proc);
+    const changes: boolean[] = [];
+    onSidecarStartingChanged((starting) => changes.push(starting));
+    void stopIntentdSidecar(10);
+    expect(isSidecarStarting()).toBe(false);
+    expect(changes).toEqual([false]);
   });
 
   it('stopIntentdSidecar returns without signalling when sidecarProcess is null', async () => {

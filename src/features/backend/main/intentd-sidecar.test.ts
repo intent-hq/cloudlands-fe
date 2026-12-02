@@ -448,13 +448,28 @@ describe('sidecar run-log capture (backend:get-sidecar-run-log contract)', () =>
   // intent-hq/intent#10525: the window shows "Starting intentd" from spawn
   // until the daemon answers, and drops it when the process exits first.
   it('reports the sidecar as starting from spawn until it exits', async () => {
-    const changes: boolean[] = [];
-    onSidecarStartingChanged((starting) => changes.push(starting));
+    const changes: Array<[boolean, boolean]> = [];
+    onSidecarStartingChanged((starting, { answered }) => changes.push([starting, answered]));
     const proc = await startWithFakeProc();
     expect(isSidecarStarting()).toBe(true);
     proc.emit('exit', 1, null);
     expect(isSidecarStarting()).toBe(false);
-    expect(changes).toEqual([true, false]);
+    expect(changes).toEqual([
+      [true, false],
+      [false, false],
+    ]);
+  });
+
+  // A spawn-time failure emits 'error' (no pid) and never 'exit': the window
+  // must show the startup-failure screen, not "Starting intentd" forever.
+  it('stops reporting starting before a spawn-time failure is announced', async () => {
+    const startingWhenFailed: boolean[] = [];
+    onSidecarStartupFailed(() => startingWhenFailed.push(isSidecarStarting()));
+    const proc = await startWithFakeProc();
+    proc.pid = undefined;
+    proc.emit('error', new Error('spawn /fake/intentd EACCES'));
+    expect(isSidecarStarting()).toBe(false);
+    expect(startingWhenFailed).toEqual([false]);
   });
 
   it('reports available:false with null fields before any run', () => {

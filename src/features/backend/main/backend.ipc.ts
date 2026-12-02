@@ -5201,10 +5201,10 @@ export function registerBackendHandlers(): void {
   // The local sidecar started launching, answered its first probe, or exited
   // before answering (intent-hq/intent#10525). Once it answers, dial it now
   // rather than waiting out the reconnect backoff.
-  onSidecarStartingChanged((starting) => {
+  onSidecarStartingChanged((_starting, { answered }) => {
     poolAuxiliary('sidecar');
     const instance = getBackendClient();
-    if (!starting) instance.retryNow();
+    if (answered) instance.retryNow();
     broadcastBackendStatus(LOCAL_CONNECTION_ID, instance);
   });
 
