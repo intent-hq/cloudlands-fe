@@ -90,7 +90,8 @@ vi.mock('$store/renderer/slices/github-auth/github-auth-slice', () => ({
   initializeGitHubAuth: vi.fn(() => ({ type: 'githubAuth/initialize' })),
 }));
 
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectAcceptChangesState: mocks.selector(() => mocks.state.acceptChanges),
   selectSidebarCreatePRWhenReady: mocks.selector(
     () => mocks.state.sidebarChanges.createPRWhenReady,
@@ -114,7 +115,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   ),
 }));
 
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectPrincipalActionContext: mocks.selector(() => 'owner-context'),
   selectCanAdministerHost: mocks.selector(() => true),
   selectHostRole: mocks.selector(() => 'owner'),
@@ -132,7 +136,10 @@ vi.mock(
 
 vi.mock(
   '$store/renderer/slices/background-agent-executor/background-agent-executor-selectors',
-  () => ({
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-agent-executor/background-agent-executor-selectors')
+    >()),
     selectExecutorState: mocks.selector(() => mocks.state.executor),
   }),
 );
@@ -148,9 +155,15 @@ vi.mock('$store/renderer/slices/background-agent-executor/background-agent-execu
   })),
 }));
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAllWorkspaceAgents: mocks.selector(() => []),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAllWorkspaceAgents: mocks.selector(() => []),
+  }),
+);
 
 vi.mock('$store/renderer/slices/pr-status/pr-status-slice', () => ({
   refreshPRStatusRequested: vi.fn((...args: unknown[]) => ({

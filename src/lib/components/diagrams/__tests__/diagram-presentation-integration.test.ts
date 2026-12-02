@@ -35,10 +35,13 @@ vi.mock('$store/renderer/store', async () => {
   return createAppStoreMockModule({ state: () => ({}), dispatch: vi.fn() });
 });
 
-vi.mock('$store/renderer/slices/theme/theme-selectors', async () => {
+vi.mock('$store/renderer/slices/theme/theme-selectors', async (importOriginal) => {
   const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const store = createAppStoreMock({ state: {} });
-  return { selectIsDarkTheme: store.createSelector(() => false) };
+  return {
+    ...(await importOriginal<typeof import('$store/renderer/slices/theme/theme-selectors')>()),
+    selectIsDarkTheme: store.createSelector(() => false),
+  };
 });
 
 const diagram: DiagramPrimitive = {

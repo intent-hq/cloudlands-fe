@@ -42,18 +42,30 @@ vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (impor
   selectGitHubAuthError: mocks.selector(() => null),
   selectGitHubAuthRequiresDaemonAuth: mocks.selector(() => false),
 }));
-vi.mock('$store/renderer/slices/github-repos/github-repos-selectors', () => ({
+vi.mock('$store/renderer/slices/github-repos/github-repos-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-repos/github-repos-selectors')
+  >()),
   selectGithubRepos: mocks.selector(() => []),
   selectGithubReposError: mocks.selector(() => null),
   selectGithubReposLoaded: mocks.selector(() => true),
   selectGithubReposLoading: mocks.selector(() => false),
 }));
-vi.mock('$store/renderer/slices/github-repo-search/github-repo-search-selectors', () => ({
-  selectGithubRepoSearchLastQuery: mocks.selector(() => ''),
-  selectGithubRepoSearchLoading: mocks.selector(() => false),
-  selectGithubRepoSearchResults: mocks.selector(() => []),
-}));
-vi.mock('$store/renderer/slices/feature-codes/feature-codes-selectors', () => ({
+vi.mock(
+  '$store/renderer/slices/github-repo-search/github-repo-search-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/github-repo-search/github-repo-search-selectors')
+    >()),
+    selectGithubRepoSearchLastQuery: mocks.selector(() => ''),
+    selectGithubRepoSearchLoading: mocks.selector(() => false),
+    selectGithubRepoSearchResults: mocks.selector(() => []),
+  }),
+);
+vi.mock('$store/renderer/slices/feature-codes/feature-codes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/feature-codes/feature-codes-selectors')
+  >()),
   selectIsFeatureEnabled: mocks.selector(() => false),
 }));
 vi.mock('$lib/config/debug', () => ({ debugConfig: { get: () => false } }));

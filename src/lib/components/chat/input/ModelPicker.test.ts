@@ -277,12 +277,20 @@ const mockSvelteDispatch = vi.hoisted(() =>
   }),
 );
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', async () => {
-  const { readable } = await import('svelte/store');
-  const selectAgentSession = vi.fn(() => readable(undefined));
-  selectAgentSession.select = vi.fn(() => undefined);
-  return { selectAgentSession };
-});
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => {
+    const { readable } = await import('svelte/store');
+    const selectAgentSession = vi.fn(() => readable(undefined));
+    selectAgentSession.select = vi.fn(() => undefined);
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+      >()),
+      selectAgentSession,
+    };
+  },
+);
 
 vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
   const selectAgentSession = vi.fn(() => mockAgentSession$);
@@ -315,7 +323,10 @@ vi.mock('$lib/client', () => ({
   appClient: { agents: { setReasoningEffort: setReasoningEffortMock } },
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-slice', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-slice')
+  >()),
   updateSession: (agentId: string, fields: Record<string, unknown>) => ({
     type: 'agentSession/updateSession',
     payload: { agentId, fields },
@@ -356,14 +367,23 @@ const hasCheckedOnce$ = writable(true);
 const workspaceCatalogEpoch$ = writable(0);
 const providerEntriesOverride$ = writable<ProviderCatalogEntry[] | null>(null);
 const listedProviderIdsOverride$ = writable<string[] | null>(null);
-vi.mock('$store/renderer/slices/agent-availability/agent-availability-selectors', () => ({
-  selectHasCheckedOnce: () => hasCheckedOnce$,
-}));
+vi.mock(
+  '$store/renderer/slices/agent-availability/agent-availability-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-availability/agent-availability-selectors')
+    >()),
+    selectHasCheckedOnce: () => hasCheckedOnce$,
+  }),
+);
 
 // Daemon connection health ('healthy' | 'degraded' | 'down'); the D1(B)
 // no-provider surface is suppressed while the daemon is down.
 const daemonHealth$ = writable<'healthy' | 'degraded' | 'down'>('healthy');
-vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', () => ({
+vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/daemon-health/daemon-health-selectors')
+  >()),
   selectDaemonHealth: () => daemonHealth$,
   selectIsDaemonAppOwned: { select: () => mockDaemonAppOwned.current },
 }));
@@ -396,16 +416,22 @@ const mockAgentSession$ = writable<
 // unknown), so existing tests that only manipulate the enabled/available
 // lists keep working unchanged.
 const enabledProvidersMap$ = writable<Record<string, boolean>>({});
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectActiveProviderId: () => activeProviderId$,
-  selectEnabledProviders: () => enabledProvidersMap$,
-  selectModelFetchProviderIds: () =>
-    derived(
-      [hasCheckedOnce$, enabledProviderIds$, availableEnabledProviderIds$],
-      ([checked, enabled, available]) => (checked ? available : enabled),
-    ),
-  selectAvailableEnabledProviderIds: () => availableEnabledProviderIds$,
-}));
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectActiveProviderId: () => activeProviderId$,
+    selectEnabledProviders: () => enabledProvidersMap$,
+    selectModelFetchProviderIds: () =>
+      derived(
+        [hasCheckedOnce$, enabledProviderIds$, availableEnabledProviderIds$],
+        ([checked, enabled, available]) => (checked ? available : enabled),
+      ),
+    selectAvailableEnabledProviderIds: () => availableEnabledProviderIds$,
+  }),
+);
 
 vi.mock('$shared/types/agent-session', () => ({
   getAgentProvider: vi.fn((session?: { provider?: string }) => session?.provider),
@@ -6586,6 +6612,9 @@ vi.mock(
     const { selectProviderCatalogEntries } =
       await import('$store/renderer/slices/provider-catalog/provider-catalog-selectors');
     return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/provider-catalog/workspace-catalog-selectors')
+      >()),
       selectContextProviderEntries: () =>
         derived(
           [selectProviderCatalogEntries(), providerEntriesOverride$],

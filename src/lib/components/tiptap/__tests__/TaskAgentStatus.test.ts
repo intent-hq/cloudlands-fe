@@ -59,7 +59,8 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (i
     { select: () => Boolean(sessionState.get()?.isResponding) },
   ),
 }));
-vi.mock('$store/renderer/slices/hud/hud-selectors', () => ({
+vi.mock('$store/renderer/slices/hud/hud-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/hud/hud-selectors')>()),
   selectHudAgentHasPendingQuestion: () => questionState.readable,
 }));
 vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({

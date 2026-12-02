@@ -20,7 +20,10 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectPanelLayoutRoot: readableSelector(null),
   selectExpandedPanelId: readableSelector(null),
   selectPanels: readableSelector({}),
@@ -36,7 +39,10 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
   selectRestoreStatus: readableSelector('pending'),
   selectRecentlyClosed: readableSelector([]),
 }));
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/ui-layout/ui-layout-selectors')
+  >()),
   selectIsCollapsed: readableSelector(false),
   selectResizablePanelSize: () => readableSelector(null)(),
   selectResizablePanelSizeHydrated: () => readableSelector(true)(),
@@ -50,7 +56,10 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (i
   >()),
   selectAgentSession: readableSelector(null),
 }));
-vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
+vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/tab-state/tab-state-selectors')
+  >()),
   selectIsDragging: readableSelector(false),
 }));
 

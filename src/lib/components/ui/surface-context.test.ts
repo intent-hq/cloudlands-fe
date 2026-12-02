@@ -7,7 +7,8 @@ import SurfaceContextHarness from './SurfaceContextHarness.svelte';
 import SurfaceOverlayHarness from './SurfaceOverlayHarness.svelte';
 import { clampSurface, surfaceClasses, surfaceHoverClasses } from './surface-context';
 
-vi.mock('$store/renderer/slices/theme/theme-selectors', () => ({
+vi.mock('$store/renderer/slices/theme/theme-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/theme/theme-selectors')>()),
   selectIsDarkTheme: () => ({
     subscribe: (run: (value: boolean) => void) => {
       run(false);

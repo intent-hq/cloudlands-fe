@@ -21,7 +21,10 @@ vi.mock('$lib/client', () => ({
   },
 }));
 vi.mock('svelte-sonner', () => ({ toast: { warning: vi.fn(), error: vi.fn() } }));
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/ui-layout/ui-layout-selectors')
+  >()),
   selectLineWrapping: () => ({
     subscribe(run: (value: boolean) => void) {
       run(true);

@@ -171,7 +171,7 @@ vi.mock('$store/renderer/store', async () => {
   return { store };
 });
 
-vi.mock('$store/renderer/slices/terminals/terminals-selectors', () => {
+vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOriginal) => {
   const readable = <T>(read: () => T) => ({
     subscribe: (listener: (value: T) => void) => {
       const emit = () => listener(read());
@@ -201,6 +201,9 @@ vi.mock('$store/renderer/slices/terminals/terminals-selectors', () => {
   const workspaceState = (workspaceId: string) =>
     terminalState.byWorkspace[workspaceId] ?? terminalState;
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/terminals/terminals-selectors')
+    >()),
     selectIsTerminalOverlayOpenForWorkspace: (workspaceId: any) =>
       typeof workspaceId === 'string'
         ? readable(() => workspaceState(workspaceId).isOpen)

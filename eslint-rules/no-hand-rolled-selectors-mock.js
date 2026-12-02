@@ -25,6 +25,8 @@ const SELECTOR_MODULE = /^src\/store\/renderer\/slices\/.+-selectors$/;
  * `withSelectorRuntime` (src/store/renderer/utils/test-helpers/selector-runtime.ts) so
  * the real selector module loads.
  *
+ * `eslint --fix` adds the spread to an arrow factory that returns object literals.
+ *
  * See eslint-rules/lib/complete-module-mock-rule.js for how values are followed and for
  * the `baseline` ratchet. Counts may only shrink
  * (eslint-rules/no-hand-rolled-selectors-mock.test.js).
@@ -40,6 +42,7 @@ export default createCompleteModuleMockRule({
     'real module cannot load against a faked $store/renderer/store, wrap that fake in ' +
     'withSelectorRuntime from src/store/renderer/utils/test-helpers/selector-runtime.ts.',
   target: SELECTOR_MODULE,
+  autofix: true,
   completeFactories: [
     'withReal',
     'withRealSelectors',

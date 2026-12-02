@@ -44,7 +44,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   })),
 }));
 
-vi.mock('$store/renderer/slices/setup-scripts/setup-scripts-selectors', () => ({
+vi.mock('$store/renderer/slices/setup-scripts/setup-scripts-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/setup-scripts/setup-scripts-selectors')
+  >()),
   selectIsSetupScriptBannerDismissed: vi.fn(() => ({
     subscribe: (fn: (value: boolean) => void) => {
       fn(mockDismissed.value);
@@ -55,7 +58,10 @@ vi.mock('$store/renderer/slices/setup-scripts/setup-scripts-selectors', () => ({
 
 // Mock appStore dispatch
 // These terminal tests never read Git status or admit a principal.
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectPrincipalActionContext: { select: () => null },
 }));
 vi.mock('$store/renderer/store', async () => ({

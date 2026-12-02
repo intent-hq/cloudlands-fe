@@ -104,10 +104,14 @@ vi.mock(
     selectCodeFontFamilyCSS: () => writable('monospace'),
   }),
 );
-vi.mock('$store/renderer/slices/agent-follow/agent-follow-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-follow/agent-follow-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-follow/agent-follow-selectors')
+  >()),
   selectIsFollowing: () => writable(mocks.state.isFollowing),
 }));
-vi.mock('$store/renderer/slices/theme/theme-selectors', () => ({
+vi.mock('$store/renderer/slices/theme/theme-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/theme/theme-selectors')>()),
   selectIsDarkTheme: () => writable(false),
 }));
 

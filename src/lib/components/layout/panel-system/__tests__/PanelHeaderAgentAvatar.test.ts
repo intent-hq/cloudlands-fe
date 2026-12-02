@@ -47,10 +47,14 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (i
   }),
   selectAgentMessageById: { select: () => undefined },
 }));
-vi.mock('$store/renderer/slices/permission/permission-selectors', () => ({
+vi.mock('$store/renderer/slices/permission/permission-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/permission/permission-selectors')
+  >()),
   selectPendingCount: () => state.permissionCount.readable,
 }));
-vi.mock('$store/renderer/slices/hud/hud-selectors', () => ({
+vi.mock('$store/renderer/slices/hud/hud-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/hud/hud-selectors')>()),
   selectHudAgentHasPendingQuestion: () => state.hasQuestion.readable,
 }));
 vi.mock('$lib/components/chat/questions/wizard-gate', () => ({

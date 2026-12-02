@@ -14,16 +14,22 @@ vi.mock('$lib/utils/clipboard', () => ({
   writeTextToClipboard: mocks.writeTextToClipboard,
 }));
 
-vi.mock('$store/renderer/slices/browser/browser-selectors', () => ({
+vi.mock('$store/renderer/slices/browser/browser-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/browser/browser-selectors')>()),
   selectPendingBrowserZoom: () => null,
 }));
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectMostRecentAgentTab: { select: mocks.selectMostRecentAgentTab },
 }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: { dispatch: mocks.dispatch },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: mocks.dispatch,
+  }),
 }));
 
 vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
@@ -38,9 +44,14 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (i
   };
 });
 
-vi.mock('$store/renderer/slices/permission/permission-selectors', async () => {
+vi.mock('$store/renderer/slices/permission/permission-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
-  return { selectPendingCount: () => readable(0) };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/permission/permission-selectors')
+    >()),
+    selectPendingCount: () => readable(0),
+  };
 });
 
 vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-slice', () => ({

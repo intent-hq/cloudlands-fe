@@ -7,10 +7,16 @@ const mocks = vi.hoisted(() => ({
   lastPanelClose: null as { kind: 'column' | 'tab'; closedAt: number } | null,
 }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: { dispatch: mocks.dispatch, state: {} },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: mocks.dispatch,
+    state: {},
+  }),
 }));
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectFocusedPanelId: { select: () => mocks.focusedPanelId },
   selectPanels: { select: () => mocks.panels },
   selectAllTabs: { select: vi.fn() },

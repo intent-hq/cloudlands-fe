@@ -118,9 +118,15 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAllWorkspaceAgents: mocks.selector(() => mocks.agents),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAllWorkspaceAgents: mocks.selector(() => mocks.agents),
+  }),
+);
 
 vi.mock('$features/accept-changes/accept-changes.client', () => ({
   AcceptChangesClient: { getStatus: vi.fn().mockResolvedValue({}) },

@@ -83,6 +83,9 @@ vi.mock('$lib/client/live/backend-transport', () => ({
 }));
 
 vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/pr-monitor/pr-monitor-selectors')
+  >()),
   selectReviewMonitors: (
     await importOriginal<typeof import('$store/renderer/slices/pr-monitor/pr-monitor-selectors')>()
   ).selectReviewMonitors,

@@ -53,7 +53,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   selectHidesAgentLifecycleActions: { select: selectHidesAgentLifecycleActionsMock },
 }));
 
-vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
+vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/tab-state/tab-state-selectors')
+  >()),
   selectCurrentWorkspaceTabId: { select: selectCurrentWorkspaceTabIdMock },
 }));
 

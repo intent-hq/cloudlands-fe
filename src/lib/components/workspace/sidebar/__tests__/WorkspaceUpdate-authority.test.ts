@@ -39,7 +39,8 @@ vi.mock('$lib/client', () => ({
     git: { commitDetails: vi.fn(async () => null) },
   },
 }));
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectFileTrackingCommits: mocks.selector([
     {
       hash: 'abc',
@@ -54,7 +55,8 @@ vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
   selectFileTrackingOlderCommits: mocks.selector([]),
   selectFileTrackingLoadingOlderCommits: mocks.selector(false),
 }));
-vi.mock('$store/renderer/slices/git/git-selectors', () => ({
+vi.mock('$store/renderer/slices/git/git-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-selectors')>()),
   selectPostMergeState: mocks.selector({ hasRemote: true }),
   selectGitOperationFlags: mocks.selector({ isPushing: false }),
   selectGitCommitDetailsFiles: mocks.selector({}),

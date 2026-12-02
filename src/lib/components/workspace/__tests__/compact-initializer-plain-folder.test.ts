@@ -133,22 +133,28 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors', () => ({
-  selectWorkspaceInitializerAgentForRepo: { select: () => null },
-  selectWorkspaceInitializerGitAvailability: () => plainFolder.gitAvailable$,
-  selectWorkspaceInitializerHydrated: () => mocks.hydrated$,
-  selectCompactWorkspaceInitializerFormState: () => mocks.compactFormState$,
-  selectWorkspaceInitializerLastSelectedRepo: () => mocks.lastSelectedRepo$,
-  selectWorkspaceInitializerLastSubmittedAgent: () => mocks.lastSubmittedAgent$,
-  selectWorkspaceInitializerRecentRepos: () => mocks.readable(() => []),
-  selectWorkspaceInitializerPendingGitHubPrefill: () => mocks.readable(() => null),
-  selectWorkspaceInitializerBranchByRepo: () => mocks.readable(() => ({})),
-  selectWorkspaceInitializerDefaultParentPath: () => mocks.readable(() => ''),
-  selectWorkspaceInitializerDraftAuthority: () =>
-    mocks.readable(() => ({ restore: undefined, clear: undefined })),
-  selectWorkspaceInitializationOutcomeForConsumer: () => mocks.initializationOutcome$,
-  selectWorkspaceInitializationResume: { select: () => undefined },
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors')
+    >()),
+    selectWorkspaceInitializerAgentForRepo: { select: () => null },
+    selectWorkspaceInitializerGitAvailability: () => plainFolder.gitAvailable$,
+    selectWorkspaceInitializerHydrated: () => mocks.hydrated$,
+    selectCompactWorkspaceInitializerFormState: () => mocks.compactFormState$,
+    selectWorkspaceInitializerLastSelectedRepo: () => mocks.lastSelectedRepo$,
+    selectWorkspaceInitializerLastSubmittedAgent: () => mocks.lastSubmittedAgent$,
+    selectWorkspaceInitializerRecentRepos: () => mocks.readable(() => []),
+    selectWorkspaceInitializerPendingGitHubPrefill: () => mocks.readable(() => null),
+    selectWorkspaceInitializerBranchByRepo: () => mocks.readable(() => ({})),
+    selectWorkspaceInitializerDefaultParentPath: () => mocks.readable(() => ''),
+    selectWorkspaceInitializerDraftAuthority: () =>
+      mocks.readable(() => ({ restore: undefined, clear: undefined })),
+    selectWorkspaceInitializationOutcomeForConsumer: () => mocks.initializationOutcome$,
+    selectWorkspaceInitializationResume: { select: () => undefined },
+  }),
+);
 
 vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
@@ -156,19 +162,37 @@ vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) =
   selectSelectedModel: () => mocks.readable(() => undefined),
 }));
 
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectActiveProviderId: () => mocks.readable(() => 'auggie'),
-  selectEnabledProviders: () => mocks.readable(() => ({})),
-}));
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectActiveProviderId: () => mocks.readable(() => 'auggie'),
+    selectEnabledProviders: () => mocks.readable(() => ({})),
+  }),
+);
 
-vi.mock('$store/renderer/slices/hardware-console/hardware-console-selectors', () => ({
-  selectPttRecording: () => mocks.readable(() => false),
-  selectVoiceTranscribing: () => mocks.readable(() => false),
-}));
+vi.mock(
+  '$store/renderer/slices/hardware-console/hardware-console-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/hardware-console/hardware-console-selectors')
+    >()),
+    selectPttRecording: () => mocks.readable(() => false),
+    selectVoiceTranscribing: () => mocks.readable(() => false),
+  }),
+);
 
-vi.mock('$store/renderer/slices/voice-settings/voice-settings-selectors', () => ({
-  selectEffectiveVoiceEngine: () => mocks.readable(() => 'os'),
-}));
+vi.mock(
+  '$store/renderer/slices/voice-settings/voice-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/voice-settings/voice-settings-selectors')
+    >()),
+    selectEffectiveVoiceEngine: () => mocks.readable(() => 'os'),
+  }),
+);
 
 vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
   ...(await importOriginal<
@@ -294,10 +318,16 @@ vi.mock('$lib/components/workspace/initializer/RepoAndBranchPicker.svelte', asyn
   default: (await import('./mocks/MockRepoAndBranchPicker.svelte')).default,
 }));
 
-vi.mock('$store/renderer/slices/workspace-initializer/plain-folder-selectors', () => ({
-  selectPlainFolderCreationAvailable: () => plainFolder.available$,
-  selectInitializeGitDefaultState: () => plainFolder.defaultState$,
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-initializer/plain-folder-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-initializer/plain-folder-selectors')
+    >()),
+    selectPlainFolderCreationAvailable: () => plainFolder.available$,
+    selectInitializeGitDefaultState: () => plainFolder.defaultState$,
+  }),
+);
 
 vi.mock('$lib/components/workspace/initializer/plain-folder-confirm', () => ({
   confirmPlainFolderInPlace: plainFolder.confirm,

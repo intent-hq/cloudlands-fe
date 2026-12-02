@@ -8,9 +8,15 @@ const mocks = vi.hoisted(() => ({
 vi.mock('$store/renderer/store', () => ({
   store: { state: {}, dispatch: mocks.dispatch, createSelector: () => ({ select: vi.fn() }) },
 }));
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAllWorkspaceAgents: { select: mocks.agents },
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAllWorkspaceAgents: { select: mocks.agents },
+  }),
+);
 vi.mock('$features/navigation/link-handler', () => ({ handleLink: mocks.handleLink }));
 vi.mock('$lib/components/patterns/notify', () => ({ notify: { error: mocks.error } }));
 vi.mock('$shared/paraglide/messages.js', () => ({

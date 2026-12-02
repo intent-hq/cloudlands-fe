@@ -48,7 +48,8 @@ vi.mock('$lib/client', () => ({
     },
   },
 }));
-vi.mock('../../principal/principal-selectors', () => ({
+vi.mock('../../principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../principal/principal-selectors')>()),
   selectPrincipalActionContext: {
     select: (s: { admission: string | null }) => s.admission,
     effect: function* () {

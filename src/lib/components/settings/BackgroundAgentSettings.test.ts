@@ -36,7 +36,10 @@ vi.mock('$store/renderer/store', async () => {
 
 vi.mock(
   '$store/renderer/slices/background-agent-settings/background-agent-settings-selectors',
-  () => ({
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-agent-settings/background-agent-settings-selectors')
+    >()),
     selectBgDefaultModel: () => mocks.readable(mocks.defaultModel.value),
     selectBgDefaultReasoningEffort: () => mocks.readable('medium'),
     selectBgTypeReasoningEffortOverrides: () => mocks.readable({}),
@@ -44,14 +47,26 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/provider-catalog/provider-catalog-selectors', () => ({
-  selectEffectiveDefaultProviderId: () => mocks.readable(mocks.effectiveProviderId.value),
-  selectProviderCatalogLoaded: () => mocks.readable(mocks.catalogLoaded.value),
-}));
+vi.mock(
+  '$store/renderer/slices/provider-catalog/provider-catalog-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-catalog/provider-catalog-selectors')
+    >()),
+    selectEffectiveDefaultProviderId: () => mocks.readable(mocks.effectiveProviderId.value),
+    selectProviderCatalogLoaded: () => mocks.readable(mocks.catalogLoaded.value),
+  }),
+);
 
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectIsActiveProviderAvailable: () => mocks.readable(mocks.providerAvailable.value),
-}));
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectIsActiveProviderAvailable: () => mocks.readable(mocks.providerAvailable.value),
+  }),
+);
 
 vi.mock('$lib/components/chat/input/ModelPicker.svelte', async () => ({
   default: (await import('../workspace/initializer/__tests__/mocks/MockModelPicker.svelte'))

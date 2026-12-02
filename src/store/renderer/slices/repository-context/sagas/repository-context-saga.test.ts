@@ -27,7 +27,8 @@ vi.mock('$lib/client', () => ({
 }));
 // The real Themis watcher and Redux saga runtime own cancellation. Only the
 // principal input is controlled here; it is correlation, not a read grant.
-vi.mock('../../principal/principal-selectors', () => ({
+vi.mock('../../principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../principal/principal-selectors')>()),
   selectPrincipalActionContext: {
     select: (state: { admission: string | null }) => state.admission,
     effect: function* () {

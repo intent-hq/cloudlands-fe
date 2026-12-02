@@ -177,9 +177,15 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   },
 }));
 
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectActiveProviderId: () => mocks.readable('auggie'),
-}));
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectActiveProviderId: () => mocks.readable('auggie'),
+  }),
+);
 
 vi.mock(
   '$store/renderer/slices/provider-settings/provider-settings-slice',

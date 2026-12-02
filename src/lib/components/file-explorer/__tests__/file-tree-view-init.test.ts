@@ -70,7 +70,11 @@ const {
   };
 });
 
-vi.mock('$store/renderer/store', () => ({ store: appStore }));
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime(
+    appStore,
+  ),
+}));
 vi.mock('$lib/utils/client-logger', () => ({
   logger: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
@@ -80,7 +84,10 @@ vi.mock('../VirtualizedFileTree.svelte', async () => ({
   default: (await import('../../chat/__tests__/mocks/SlotOnly.svelte')).default,
 }));
 vi.mock('$store/renderer/slices/git/git-slice', () => ({ loadGitStatus: loadGitStatusMock }));
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   getPanelTabOpenState: () => ({
     count: 0,
     isOpen: false,
@@ -88,10 +95,12 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
     isOpenElsewhere: false,
   }),
 }));
-vi.mock('$store/renderer/slices/git/git-selectors', () => ({
+vi.mock('$store/renderer/slices/git/git-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-selectors')>()),
   selectGitStatus: { select: vi.fn(() => null) },
 }));
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectCurrentStagedWorkingChanges: () => createReadable([]),
   selectCurrentUnstagedWorkingChanges: () => createReadable([]),
 }));
@@ -112,7 +121,10 @@ vi.mock('$store/renderer/slices/file-explorer/file-explorer-slice', () => ({
     payload,
   }),
 }));
-vi.mock('$store/renderer/slices/file-explorer/file-explorer-selectors', () => ({
+vi.mock('$store/renderer/slices/file-explorer/file-explorer-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/file-explorer/file-explorer-selectors')
+  >()),
   selectFileExplorerRootNode: () => createReadable(null),
   selectFileExplorerIsLoading: () => createReadable(false),
   selectFileExplorerIsInitialized: () => createReadable(true),

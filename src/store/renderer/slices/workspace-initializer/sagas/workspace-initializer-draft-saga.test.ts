@@ -15,7 +15,8 @@ vi.mock('$lib/client', () => ({
 vi.mock('$lib/utils/client-logger', () => ({
   createLogger: () => ({ warn: mocks.warn }),
 }));
-vi.mock('../../principal/principal-selectors', () => ({
+vi.mock('../../principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../principal/principal-selectors')>()),
   selectPrincipalActionContext: {
     effect: function* () {
       return mocks.admission;

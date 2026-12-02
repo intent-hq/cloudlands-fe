@@ -107,7 +107,8 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   selectWorkspaceById: mocks.selectWorkspaceById,
 }));
 
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectCurrentStagedWorkingChanges: (workspaceId: string) => {
     expect(workspaceId).toBe('ws-b');
     return mocks.stagedChanges;
@@ -116,7 +117,12 @@ vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
 
 vi.mock(
   '$store/renderer/slices/background-agent-executor/background-agent-executor-selectors',
-  () => ({ selectExecutorState: mocks.selectExecutorState }),
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-agent-executor/background-agent-executor-selectors')
+    >()),
+    selectExecutorState: mocks.selectExecutorState,
+  }),
 );
 
 vi.mock('$store/renderer/slices/background-agent-executor/background-agent-executor-slice', () => ({

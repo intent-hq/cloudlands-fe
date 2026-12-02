@@ -95,7 +95,10 @@ vi.mock('../../../shared/logger', () => ({
   },
 }));
 // These terminal tests never read Git status or admit a principal.
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectPrincipalActionContext: { select: () => null },
 }));
 vi.mock('$store/renderer/store', async () => ({

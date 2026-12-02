@@ -80,7 +80,10 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', () => ({
+vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/pr-monitor/pr-monitor-selectors')
+  >()),
   selectReviewMonitors: vi.fn(mocks.createWorkspaceReadable(() => mocks.prMonitors)),
 }));
 
@@ -91,7 +94,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   selectWorkspaceActivePullRequest: { select: vi.fn(() => null) },
 }));
 
-vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
+vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/tab-state/tab-state-selectors')
+  >()),
   selectCurrentWorkspaceTabId: { select: vi.fn(() => mocks.currentWorkspaceTabId) },
 }));
 
@@ -103,13 +109,19 @@ vi.mock('$lib/utils/navigation.client', async () => {
 
 vi.mock('$features/navigation/link-handler', () => ({ handleLink: mocks.handleLink }));
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAllWorkspaceAgents: vi.fn(
-    mocks.createWorkspaceReadable(
-      (workspaceId: string) => mocks.agentSessionsByWorkspace[workspaceId] ?? [],
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAllWorkspaceAgents: vi.fn(
+      mocks.createWorkspaceReadable(
+        (workspaceId: string) => mocks.agentSessionsByWorkspace[workspaceId] ?? [],
+      ),
     ),
-  ),
-}));
+  }),
+);
 
 vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
   ...(await importOriginal<

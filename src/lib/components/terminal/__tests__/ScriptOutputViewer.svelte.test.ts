@@ -141,7 +141,7 @@ vi.mock('$features/terminal/terminal-theme-manager', () => ({
   },
 }));
 
-vi.mock('$store/renderer/slices/scripts/scripts-selectors', () => {
+vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => {
   const makeSel = <T>(getter: (workspaceId: string, scriptId: string) => T) =>
     Object.assign(
       (workspaceArg: any, scriptArg: any) => {
@@ -187,6 +187,7 @@ vi.mock('$store/renderer/slices/scripts/scripts-selectors', () => {
     );
   }
   return {
+    ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-selectors')>()),
     selectScriptById: makeSel(getScript),
     selectScriptRuntime: makeSel(function getRuntime(workspaceId: string, scriptId: string) {
       return (

@@ -17,7 +17,10 @@ const admission = vi.hoisted(() => ({
   loaded: 'owner-1',
   exists: true,
 }));
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectHostRole: { select: () => admission.role },
   selectPrincipalActionContext: { select: () => admission.context },
 }));

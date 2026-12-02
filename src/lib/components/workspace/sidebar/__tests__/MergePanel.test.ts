@@ -43,13 +43,20 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectSidebarMergeWhenReady: mocks.selector(() => mocks.sidebarChanges.mergeWhenReady),
 }));
-vi.mock('$store/renderer/slices/accept-workflow/accept-workflow-selectors', () => ({
-  selectAcceptOperationPending: mocks.selector(() => false),
-  selectMergeOptions: mocks.selector(() => ({ squash: false, viaPR: false, pushAfter: false })),
-}));
+vi.mock(
+  '$store/renderer/slices/accept-workflow/accept-workflow-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/accept-workflow/accept-workflow-selectors')
+    >()),
+    selectAcceptOperationPending: mocks.selector(() => false),
+    selectMergeOptions: mocks.selector(() => ({ squash: false, viaPR: false, pushAfter: false })),
+  }),
+);
 
 vi.mock('$store/renderer/slices/changes/changes-slice', () => ({
   setSidebarMergeWhenReady: vi.fn((...args: unknown[]) => ({
@@ -95,7 +102,10 @@ vi.mock('$store/renderer/slices/workspace/utils/workspace.client', () => ({
 
 vi.mock(
   '$store/renderer/slices/background-agent-executor/background-agent-executor-selectors',
-  () => ({
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-agent-executor/background-agent-executor-selectors')
+    >()),
     selectExecutorState: mocks.selector(() => mocks.executorState),
   }),
 );

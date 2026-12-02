@@ -21,14 +21,26 @@ vi.mock('$store/renderer/store', async () => {
     }),
   });
 });
-vi.mock('$store/renderer/slices/workspace-discussion/workspace-discussion-selectors', () => ({
-  selectDiscussionTarget: Object.assign(() => target, { select: () => mocks.current }),
-  selectDiscussionCanSend: { select: () => mocks.canCompose },
-  selectDiscussionCanCreate: { select: () => mocks.canCompose },
-}));
-vi.mock('$store/renderer/slices/voice-settings/voice-settings-selectors', () => ({
-  selectEffectiveVoiceEngine: { select: () => 'local' },
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-discussion/workspace-discussion-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-discussion/workspace-discussion-selectors')
+    >()),
+    selectDiscussionTarget: Object.assign(() => target, { select: () => mocks.current }),
+    selectDiscussionCanSend: { select: () => mocks.canCompose },
+    selectDiscussionCanCreate: { select: () => mocks.canCompose },
+  }),
+);
+vi.mock(
+  '$store/renderer/slices/voice-settings/voice-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/voice-settings/voice-settings-selectors')
+    >()),
+    selectEffectiveVoiceEngine: { select: () => 'local' },
+  }),
+);
 vi.mock('$features/hardware-console/voice/voice-setup-toast', () => ({
   showVoiceSetupToast: vi.fn(),
 }));

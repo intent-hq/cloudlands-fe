@@ -29,7 +29,10 @@ vi.mock('$lib/components/editor/CodeEditor.svelte', async () => ({
   default: (await import('$features/layout/tab-types/__tests__/mocks/MockCodeEditor.svelte'))
     .default,
 }));
-vi.mock('$store/renderer/slices/file-explorer/file-explorer-selectors', () => ({
+vi.mock('$store/renderer/slices/file-explorer/file-explorer-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/file-explorer/file-explorer-selectors')
+  >()),
   selectEffectiveFileExplorerWorkspacePath: () => ({
     subscribe: (run: (value: string) => void) => {
       run('/repo');

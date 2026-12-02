@@ -387,7 +387,8 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   selectHidesAgentLifecycleActions: () => constantReadable(false),
 }));
 
-vi.mock('$store/renderer/slices/comments/comments-selectors', () => ({
+vi.mock('$store/renderer/slices/comments/comments-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/comments/comments-selectors')>()),
   selectCommentsForNote: Object.assign(() => constantReadable([]), {
     select: () => [],
   }),
@@ -427,11 +428,17 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/workspace-navigation/workspace-navigation-selectors', () => ({
-  selectWorkspaceNavigationHistory: {
-    select: () => ({ history: [], currentIndex: -1 }),
-  },
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-navigation/workspace-navigation-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-navigation/workspace-navigation-selectors')
+    >()),
+    selectWorkspaceNavigationHistory: {
+      select: () => ({ history: [], currentIndex: -1 }),
+    },
+  }),
+);
 
 // Real action creators (incl. `restoreNoteVersion`) so a test can run the
 // REAL version-restore saga, whose action channel matches on them.
@@ -452,7 +459,10 @@ vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-slice', async ()
   };
 });
 
-vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', () => ({
+vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/transient-ui/transient-ui-selectors')
+  >()),
   selectIsRawNoteViewEnabled: () => constantReadable(false),
 }));
 
