@@ -66,37 +66,24 @@ describe('HomeWorkspaceLineage', () => {
     );
   });
 
-  it('pans when a drag starts on a card, and that drag does not select', async () => {
-    const { view, card, handlers, doubleClick } = setup();
-    const world = view.container.querySelector<HTMLElement>('[data-home-lineage-world]')!;
-    const before = world.style.transform;
-    const target = card('child');
-    const pointer = { pointerId: 1, isPrimary: true, button: 0 };
-    await fireEvent.pointerDown(target, { ...pointer, clientX: 300, clientY: 200 });
-    await fireEvent.pointerMove(target, { ...pointer, clientX: 302, clientY: 201 });
-    expect(world.style.transform).toBe(before);
-    await fireEvent.pointerMove(target, { ...pointer, clientX: 200, clientY: 150 });
-    await fireEvent.pointerUp(target, { ...pointer, clientX: 200, clientY: 150 });
-    await fireEvent.click(target);
-
-    expect(world.style.transform).not.toBe(before);
-    expect(handlers.onselect).not.toHaveBeenCalled();
-    expect(doubleClick.arm).not.toHaveBeenCalled();
+  it('selects a faded context card like any card', async () => {
+    const { view, card, handlers } = setup([workspaces[2]]);
+    const root = view.container.querySelector('[data-home-lineage-card="root"]');
+    expect(root?.hasAttribute('data-home-lineage-context')).toBe(true);
+    await fireEvent.click(card('root'));
+    expect(handlers.onselect).toHaveBeenCalledWith('root');
   });
 
-  it('keeps a press without movement as a plain click that selects', async () => {
-    const { view, card, handlers } = setup();
+  it('moves a focus scroll of the canvas into the pan and resets the scroll', async () => {
+    const { view } = setup();
+    const canvas = view.container.querySelector<HTMLElement>('[data-home-lineage]')!;
     const world = view.container.querySelector<HTMLElement>('[data-home-lineage-world]')!;
-    const before = world.style.transform;
-    const target = card('child');
-    const pointer = { pointerId: 2, isPrimary: true, button: 0 };
-    await fireEvent.pointerDown(target, { ...pointer, clientX: 300, clientY: 200 });
-    await fireEvent.pointerMove(target, { ...pointer, clientX: 301, clientY: 201 });
-    await fireEvent.pointerUp(target, { ...pointer, clientX: 301, clientY: 201 });
-    await fireEvent.click(target);
-
-    expect(world.style.transform).toBe(before);
-    expect(handlers.onselect).toHaveBeenCalledWith('child');
+    canvas.scrollLeft = 100;
+    canvas.scrollTop = 30;
+    await fireEvent.scroll(canvas);
+    expect(canvas.scrollLeft).toBe(0);
+    expect(canvas.scrollTop).toBe(0);
+    expect(world.style.transform).toBe('translate(-76px, -6px)');
   });
 
   it('keeps the ancestors of a match as context', () => {

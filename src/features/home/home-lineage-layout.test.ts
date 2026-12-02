@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { WorkspaceStatus, type Workspace } from '$shared/types';
 import { WorkspaceId } from '$shared/types/branded-ids';
 import { createMockWorkspace } from '../../test/factories/workspace.factory';
-import { homeLineageView, layoutHomeLineage } from './home-lineage-layout';
+import { homeLineageContext, homeLineageView, layoutHomeLineage } from './home-lineage-layout';
 
 const hasHomeLineage = (workspaces: Workspace[]) =>
   homeLineageView('list', workspaces, true).available;
@@ -133,5 +133,23 @@ describe('homeLineageView', () => {
       available: false,
       view: 'list',
     });
+  });
+});
+
+describe('homeLineageContext', () => {
+  const root = ws('root');
+  const child = ws('child', 'root', 2);
+  const leaf = ws('leaf', 'child', 3);
+  const scope = [root, child, leaf, ws('alone')];
+
+  it('returns the faded ancestors of a match, so a click on one resolves its preview', () => {
+    const selectable = [leaf, ...homeLineageContext('lineage', scope, [leaf])];
+    expect(selectable.map((workspace) => workspace.id)).toEqual(['leaf', 'root', 'child']);
+    expect(selectable.find((workspace) => workspace.id === 'root')).toBe(root);
+  });
+
+  it('adds nothing outside the Lineage view or when every drawn card matches', () => {
+    expect(homeLineageContext('board', scope, [leaf])).toEqual([]);
+    expect(homeLineageContext('lineage', scope, scope)).toEqual([]);
   });
 });

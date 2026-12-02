@@ -137,3 +137,19 @@ export function homeLineageView<View extends string>(
   const available = lineageSupported && hasHomeLineage(workspaces);
   return { available, view: view === 'lineage' && !available ? 'board' : view };
 }
+
+/**
+ * The faded context cards the Lineage view draws (ancestors of a match that do not match).
+ * Home selects and previews them like any card, so they join its selectable workspaces.
+ */
+export function homeLineageContext(
+  view: string,
+  workspaces: readonly Workspace[],
+  matches: readonly Workspace[],
+): Workspace[] {
+  if (view !== 'lineage') return [];
+  const matchIds = new Set<string>(matches.map((workspace) => workspace.id));
+  return layoutHomeLineage(workspaces, matchIds)
+    .nodes.filter((node) => node.context)
+    .map((node) => node.workspace);
+}

@@ -93,7 +93,7 @@
   import HomePreviewPane from './HomePreviewPane.svelte';
   import HomeWorkspaceBoard from './HomeWorkspaceBoard.svelte';
   import HomeWorkspaceLineage from './HomeWorkspaceLineage.svelte';
-  import { homeLineageView } from './home-lineage-layout';
+  import { homeLineageContext, homeLineageView } from './home-lineage-layout';
   import HomeWorkspaceList from './HomeWorkspaceList.svelte';
   import HomeHiddenRepositories from './HomeHiddenRepositories.svelte';
   import { groupHomeWorkspacesByStatus } from './home-workspace-status-groups';
@@ -450,15 +450,16 @@
           .filter((workspace) => asideSet.has(workspace.id))
           .sort(compareHomeActivityDesc),
   );
-  // Lineage shows while some workspace in scope has a parent or child; else it falls back to Board.
   const lineageSupported$ = selectWorkspaceLineageSupported();
   const lineage = $derived(homeLineageView($view$.view, scopedWorkspaces, $lineageSupported$));
-  const selectedWorkspace = $derived(
-    filteredWorkspaces.find((workspace) => workspace.id === selectedId) ??
-      asideWorkspaces.find((workspace) => workspace.id === selectedId),
-  );
+  const selectable = $derived([
+    ...filteredWorkspaces,
+    ...asideWorkspaces,
+    ...homeLineageContext(lineage.view, scopedWorkspaces, matchedWorkspaces),
+  ]);
+  const selectedWorkspace = $derived(selectable.find((workspace) => workspace.id === selectedId));
   const selection = createHomeSelection({
-    visible: () => [...filteredWorkspaces, ...asideWorkspaces],
+    visible: () => selectable,
     previewId: () => selectedWorkspace?.id ?? null,
     order: () => screenOrder(),
     select: (id) => updateView({ selectedId: id }),
