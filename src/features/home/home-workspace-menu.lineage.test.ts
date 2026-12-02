@@ -45,12 +45,12 @@ beforeEach(() => {
 describe('Home workspace menu: New workspace from this', () => {
   it('is hidden on a daemon without workspace lineage', () => {
     admitLegacyPrincipal();
-    expect(item(menuFor(), 'new-from-this')).toBeUndefined();
+    expect(item(menuFor(), 'new-workspace-from-this')).toBeUndefined();
   });
 
   it('opens New Workspace with the parent chip, repository and base branch', () => {
     admitLegacyPrincipal('owner', { workspaceLineage: 1 });
-    const action = item(menuFor(), 'new-from-this');
+    const action = item(menuFor(), 'new-workspace-from-this');
     expect(action).toBeDefined();
     action!.onClick();
 
@@ -66,6 +66,8 @@ describe('Home workspace menu: New workspace from this', () => {
 
   it('is offered on archived workspaces too (an archived parent stays a parent)', () => {
     admitLegacyPrincipal('owner', { workspaceLineage: 1 });
-    expect(item(menuFor({ status: WorkspaceStatus.Archived }), 'new-from-this')).toBeDefined();
+    expect(
+      item(menuFor({ status: WorkspaceStatus.Archived }), 'new-workspace-from-this'),
+    ).toBeDefined();
   });
 });

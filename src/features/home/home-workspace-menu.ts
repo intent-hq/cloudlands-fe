@@ -33,6 +33,7 @@ import {
   openBulkRetireConfirm,
 } from '$store/renderer/slices/workspace-operations/workspace-operations-slice';
 import { openBulkTransferModal } from '$store/renderer/slices/workspace-bulk-transfer/workspace-bulk-transfer-slice';
+import { newWorkspaceFromMenuItem } from '$features/workspace-lineage/open-new-workspace-from';
 import {
   faThumbtack,
   faTag,
@@ -173,6 +174,7 @@ export function createHomeWorkspaceMenu(
   organize.push(
     ...createWorkspaceMicroKeyMenu(workspace.id, { connected: microConnected, onClose }),
   );
+  const newFrom = newWorkspaceFromMenuItem(workspace, { onClose });
   return joinWorkspaceMenuSections({
     open: [
       {
@@ -182,6 +184,7 @@ export function createHomeWorkspaceMenu(
         shortcut: m.home_workspace_open_shortcut(),
         onClick: () => onOpen(workspace.id),
       },
+      ...(newFrom ? [newFrom] : []),
     ],
     organize,
     people: createWorkspacePeopleItems(workspace, { onClose }),

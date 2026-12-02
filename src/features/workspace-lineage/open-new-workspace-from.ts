@@ -1,5 +1,6 @@
 import { faSitemap } from '@fortawesome/free-solid-svg-icons';
 import type { Workspace } from '$shared/types';
+import type { SidebarMenuItem } from '$lib/components/ui/sidebar-context-menu/types';
 import { m } from '$shared/paraglide/messages.js';
 import { createLogger } from '$lib/utils/client-logger';
 import { store } from '$store/renderer/store';
@@ -31,12 +32,19 @@ export function openNewWorkspaceFrom(parent: Workspace): void {
   store.dispatch(createModalPrefillRequested());
 }
 
-/** The workspace menu's "New workspace from this…" item. */
-export function newWorkspaceFromMenuAction(parent: Workspace) {
+/** "New workspace from this…" for the workspace menus' open section, or null when not offered. */
+export function newWorkspaceFromMenuItem(
+  parent: Workspace,
+  { onClose }: { onClose: () => void },
+): SidebarMenuItem | null {
+  if (!canOpenNewWorkspaceFrom(parent)) return null;
   return {
     id: 'new-workspace-from-this',
     label: m.workspace_lineage_newFromThis_label(),
     icon: faSitemap,
-    onClick: () => openNewWorkspaceFrom(parent),
+    onClick: () => {
+      onClose();
+      openNewWorkspaceFrom(parent);
+    },
   };
 }
