@@ -267,7 +267,7 @@ export function buildSandboxUrl(baseUrl, options) {
   return url.href;
 }
 
-export async function startSandboxServer({ onReadinessFailure, plugins = [] } = {}) {
+export async function startSandboxServer({ onReadinessFailure, plugins = [], workerIndex } = {}) {
   const environment = {
     INTENT_UI_PREVIEW: '1',
     INTENT_BUILD_TARGET: 'web',
@@ -285,7 +285,7 @@ export async function startSandboxServer({ onReadinessFailure, plugins = [] } = 
       onReadinessFailure?.(classifyServerLog(message));
       logError(message, options);
     };
-    const cacheDir = viteHarnessCacheDir(SANDBOX_HARNESS_NAME);
+    const cacheDir = viteHarnessCacheDir(SANDBOX_HARNESS_NAME, { workerIndex });
     debug(`creating Vite server (cacheDir ${cacheDir})`);
     server = await createServer({
       customLogger: logger,
@@ -402,10 +402,7 @@ async function waitForResponsiveLayout(page, options, pageErrors, readiness) {
 export function watchSandboxPage(
   page,
   options,
-  {
-    consoleErrors = [],
-    readiness = createReadinessWatch({ pageErrors: consoleErrors }),
-  } = {},
+  { consoleErrors = [], readiness = createReadinessWatch({ pageErrors: consoleErrors }) } = {},
 ) {
   let pageReady = false;
   page.on('console', (message) => {

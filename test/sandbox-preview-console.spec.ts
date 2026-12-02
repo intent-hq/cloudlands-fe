@@ -24,12 +24,13 @@ const KNOWN_FAILURES: Record<string, string> = {
   'remote-scripts': 'TerminalAdapter: Backend bridge unavailable',
 };
 
-let server:{ baseUrl: string; close: () => Promise<void> } | undefined;
+let server: { baseUrl: string; close: () => Promise<void> } | undefined;
 let defaultStates: Record<string, string | null> = {};
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(300_000);
-  server = await startSandboxServer();
+  // Concurrent workers must not share optimized dependencies (see vite-harness-cache.mjs).
+  server = await startSandboxServer({ workerIndex: test.info().parallelIndex });
   const page = await browser.newPage();
   try {
     await page.goto(`${server!.baseUrl}sandbox`, { waitUntil: 'domcontentloaded' });
