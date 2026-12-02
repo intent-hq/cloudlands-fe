@@ -219,7 +219,13 @@ describe('WorkspaceCard context menu owner gating', () => {
       await fireEvent.keyDown(row, { key: 'F10', shiftKey: true });
       const expected =
         myRole === 'owner'
-          ? ['Open in New Window', 'Transfer/Download…', 'Archive', 'Delete Workspace…']
+          ? [
+              'Open in New Window',
+              'Share…',
+              'Transfer/Download…',
+              'Archive Workspace',
+              'Delete Workspace…',
+            ]
           : ['Open in New Window'];
       expect(menuItemNames()).toEqual(expected);
       await fireEvent.click(screen.getByRole('menuitem', { name: 'Open in New Window' }));
@@ -255,14 +261,15 @@ describe('WorkspaceCard context menu owner gating', () => {
     },
   );
 
-  it('offers Transfer, Archive and Delete to the workspace owner', async () => {
+  it('offers Share, Transfer, Archive and Delete to the workspace owner', async () => {
     await openContextMenu(makeWorkspace({ myRole: 'owner' }), vi.fn());
 
     expect(screen.getByRole('menu')).toBeTruthy();
     expect(menuItemNames()).toEqual([
       'Open in New Window',
+      'Share…',
       'Transfer/Download…',
-      'Archive',
+      'Archive Workspace',
       'Delete Workspace…',
     ]);
   });
@@ -322,8 +329,9 @@ describe('WorkspaceCard context menu owner gating', () => {
 
     expect(menuItemNames()).toEqual([
       'Open in New Window',
+      'Share…',
       'Transfer/Download…',
-      'Archive',
+      'Archive Workspace',
       'Delete Workspace…',
     ]);
   });
@@ -336,6 +344,11 @@ describe('WorkspaceCard plain-folder workspaces', () => {
       vi.fn(),
     );
 
-    expect(menuItemNames()).toEqual(['Open in New Window', 'Archive', 'Delete Workspace…']);
+    expect(menuItemNames()).toEqual([
+      'Open in New Window',
+      'Share…',
+      'Archive Workspace',
+      'Delete Workspace…',
+    ]);
   });
 });

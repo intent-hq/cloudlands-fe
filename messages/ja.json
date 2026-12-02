@@ -546,8 +546,6 @@
   "chat_chatWorkspaceCard_anotherMachine_label": "別のマシン",
   "chat_chatWorkspaceCard_machineNotAdded_label": "このアプリに追加されていないマシン上にあります",
   "chat_chatWorkspaceCard_machineUnreachable_label": "{machine} に接続できません",
-  "chat_chatWorkspaceCard_menu_archive_label": "アーカイブ",
-  "chat_chatWorkspaceCard_menu_deleteSpace_label": "スペースを削除…",
   "chat_chatWorkspaceCard_menu_openNewWindow_label": "新しいウィンドウで開く",
   "chat_chatWorkspaceCard_menu_open_label": "開く",
   "chat_chatWorkspaceCard_notFound_label": "ワークスペースが見つかりません",

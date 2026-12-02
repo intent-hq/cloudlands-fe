@@ -546,8 +546,6 @@
   "chat_chatWorkspaceCard_anotherMachine_label": "另一台機器",
   "chat_chatWorkspaceCard_machineNotAdded_label": "位於此應用程式尚未加入的機器上",
   "chat_chatWorkspaceCard_machineUnreachable_label": "無法連線至 {machine}",
-  "chat_chatWorkspaceCard_menu_archive_label": "歸檔",
-  "chat_chatWorkspaceCard_menu_deleteSpace_label": "刪除空間…",
   "chat_chatWorkspaceCard_menu_openNewWindow_label": "在新視窗中開啟",
   "chat_chatWorkspaceCard_menu_open_label": "開啟",
   "chat_chatWorkspaceCard_notFound_label": "未找到工作區",

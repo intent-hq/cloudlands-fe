@@ -546,8 +546,6 @@
   "chat_chatWorkspaceCard_anotherMachine_label": "Otra máquina",
   "chat_chatWorkspaceCard_machineNotAdded_label": "En una máquina que esta app no ha añadido",
   "chat_chatWorkspaceCard_machineUnreachable_label": "{machine} no está disponible",
-  "chat_chatWorkspaceCard_menu_archive_label": "Archivar",
-  "chat_chatWorkspaceCard_menu_deleteSpace_label": "Eliminar espacio…",
   "chat_chatWorkspaceCard_menu_openNewWindow_label": "Abrir en una ventana nueva",
   "chat_chatWorkspaceCard_menu_open_label": "Abrir",
   "chat_chatWorkspaceCard_notFound_label": "Espacio de trabajo no encontrado",

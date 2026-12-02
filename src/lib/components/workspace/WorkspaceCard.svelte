@@ -3,11 +3,8 @@
   import { page } from '$app/state';
   import {
     faArrowUpRightFromSquare,
-    faBoxArchive,
     faCheck,
-    faRightLeft,
     faThumbtack,
-    faTrash,
   } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
   import type { Snippet } from 'svelte';
@@ -38,10 +35,10 @@
   import { writable } from 'svelte/store';
   import { store as appStore } from '$store/renderer/store';
   import {
-    requestArchiveWorkspace,
-    requestDeleteWorkspace,
-  } from '$store/renderer/slices/workspace-operations/workspace-operations-slice';
-  import { openTransferModal } from '$store/renderer/slices/workspace-transfer/workspace-transfer-slice';
+    createWorkspaceLifecycleItems,
+    createWorkspacePeopleItems,
+    joinWorkspaceMenuSections,
+  } from '$features/workspace/menu/workspace-menu';
   import { selectWorkspaceResolvedKeySlot } from '$store/renderer/slices/hardware-console/hardware-console-selectors';
   import { createWorkspaceMicroKeyMenu } from '$features/hardware-console/assignment/workspace-key-menu';
   import { microConnectedReadable } from '$features/hardware-console/device/connection-status';
@@ -598,64 +595,29 @@
 
   function getContextMenuItems(): SidebarMenuEntry[] {
     if (!workspace) return [];
-    const items: SidebarMenuEntry[] = [];
-
-    if (onOpenInNewWindow) {
-      items.push({
-        id: 'open-new-window',
-        label: m.workspace_card_openNewWindow_label(),
-        icon: faArrowUpRightFromSquare,
-        onClick: () => {
-          onOpenInNewWindow?.();
-          closeContextMenu();
-        },
-      });
-    }
-
-    items.push(
-      ...createWorkspaceMicroKeyMenu(workspace.id, {
+    // Owner gating is read inside the shared builders; subscribe so the menu follows it.
+    void $hidesOwnerActions$;
+    return joinWorkspaceMenuSections({
+      open: onOpenInNewWindow
+        ? [
+            {
+              id: 'open-new-window',
+              label: m.workspace_card_openNewWindow_label(),
+              icon: faArrowUpRightFromSquare,
+              onClick: () => {
+                onOpenInNewWindow?.();
+                closeContextMenu();
+              },
+            },
+          ]
+        : [],
+      organize: createWorkspaceMicroKeyMenu(workspace.id, {
         connected: $microConnected$,
         onClose: closeContextMenu,
       }),
-    );
-
-    if ($hidesOwnerActions$) return items;
-
-    if (!plainFolder)
-      items.push({
-        id: 'transfer',
-        label: m.workspace_card_transfer_label(),
-        icon: faRightLeft,
-        onClick: () => {
-          appStore.dispatch(
-            openTransferModal({ workspaceId: workspace.id, workspaceTitle: workspace.title }),
-          );
-          closeContextMenu();
-        },
-      });
-
-    items.push({
-      id: 'archive',
-      label: m.workspace_card_archive_label(),
-      icon: faBoxArchive,
-      onClick: () => {
-        appStore.dispatch(requestArchiveWorkspace(workspace.id));
-        closeContextMenu();
-      },
+      people: createWorkspacePeopleItems(workspace, { onClose: closeContextMenu }),
+      lifecycle: createWorkspaceLifecycleItems(workspace, { onClose: closeContextMenu }),
     });
-
-    items.push({
-      id: 'delete',
-      label: m.workspace_card_deleteSpace_label(),
-      icon: faTrash,
-      destructive: true,
-      onClick: () => {
-        appStore.dispatch(requestDeleteWorkspace(workspace.id));
-        closeContextMenu();
-      },
-    });
-
-    return items;
   }
 </script>
 

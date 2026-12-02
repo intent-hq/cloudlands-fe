@@ -32,7 +32,7 @@
   function activate(action: MenuAction) {
     if (action.disabled || action.disabledReason !== undefined) return;
     action.onClick();
-    onClose?.();
+    if (action.closeOnSelect !== false) onClose?.();
   }
 </script>
 
@@ -145,7 +145,7 @@
         value={action.id}
         disabled={unavailable}
         aria-describedby={reasonId}
-        closeOnSelect
+        closeOnSelect={action.closeOnSelect ?? true}
         onSelect={() => activate(action)}
         data-action-id={action.id}
       >
@@ -155,9 +155,10 @@
       <Menu.CheckboxItem
         leading={hasIcon ? leading : undefined}
         checked={action.checked}
+        indicator={action.indicator}
         disabled={unavailable}
         aria-describedby={reasonId}
-        closeOnSelect
+        closeOnSelect={action.closeOnSelect ?? true}
         onSelect={() => activate(action)}
         data-action-id={action.id}
       >

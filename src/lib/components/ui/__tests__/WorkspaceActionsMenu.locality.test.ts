@@ -51,10 +51,22 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   const { derived, readable } = await import('svelte/store');
   return {
     ...original,
-    selectHidesOwnerWorkspaceActions: () => readable(false),
-    selectWorkspaceById: (id: import('svelte/store').Readable<string>) =>
-      derived(id, ($id) => original.selectWorkspaceById.select(mockStoreState as StoreState, $id)),
+    selectHidesOwnerWorkspaceActions: Object.assign(() => readable(false), { select: () => false }),
+    selectCanShareWorkspace: Object.assign(() => readable(false), { select: () => false }),
+    selectWorkspaceById: Object.assign(
+      (id: import('svelte/store').Readable<string>) =>
+        derived(id, ($id) =>
+          original.selectWorkspaceById.select(mockStoreState as StoreState, $id),
+        ),
+      { select: original.selectWorkspaceById.select },
+    ),
   };
+});
+
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', async () => {
+  const { readable } = await import('svelte/store');
+  const off = Object.assign(() => readable(false), { select: () => false });
+  return { selectCanSetWorkspaceAutoArchive: off, selectWorkspaceAutoArchiveDisabled: off };
 });
 
 beforeEach(() => {

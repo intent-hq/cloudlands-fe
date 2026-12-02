@@ -12,41 +12,36 @@ import type { HomeBulkTargets } from './home-multi-select';
 import { m } from '$shared/paraglide/messages.js';
 import { store } from '$store/renderer/store';
 import {
-  setWorkspaceAutoArchiveDisabled,
   setWorkspaceLabel,
   togglePinWorkspace,
 } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
 import {
-  selectCanSetWorkspaceAutoArchive,
+  createWorkspaceLifecycleItems,
+  createWorkspacePeopleItems,
+  joinWorkspaceMenuSections,
+} from '$features/workspace/menu/workspace-menu';
+import {
   selectCanSetWorkspaceLabel,
-  selectWorkspaceAutoArchiveDisabled,
   selectLabelsSupported,
   selectWorkspaceLabel,
   selectWorkspaceLabelsInUse,
 } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
 import { isPinnedWorkspaceLabel } from '$store/renderer/slices/sidebar-nav/workspace-labels';
-import { selectHidesOwnerWorkspaceActions } from '$store/renderer/slices/workspace/workspace-selectors';
 import {
   openBulkArchiveConfirm,
   openBulkDeleteConfirm,
   openBulkRetireConfirm,
-  requestArchiveWorkspace,
-  requestUnarchiveWorkspace,
-  requestDeleteWorkspace,
-  requestRetireWorkspace,
 } from '$store/renderer/slices/workspace-operations/workspace-operations-slice';
 import { openBulkTransferModal } from '$store/renderer/slices/workspace-bulk-transfer/workspace-bulk-transfer-slice';
 import {
   faThumbtack,
   faTag,
   faBoxArchive,
-  faBoxOpen,
   faTrash,
   faArrowRight,
   faArrowDown,
   faArrowUp,
   faHardDrive,
-  faHourglassHalf,
   faRightLeft,
 } from '@fortawesome/free-solid-svg-icons';
 
@@ -143,17 +138,9 @@ export function createHomeWorkspaceMenu(
   // daemons keep pins local, so everyone may still pin there.
   const canSetLabel = selectCanSetWorkspaceLabel.select(store.state, workspace.id);
   const canPin = !selectLabelsSupported.select(store.state) || canSetLabel;
-  const items: SidebarMenuEntry[] = [
-    {
-      id: 'open',
-      label: m.home_open_workspace(),
-      icon: faArrowRight,
-      shortcut: m.home_workspace_open_shortcut(),
-      onClick: () => onOpen(workspace.id),
-    },
-  ];
+  const organize: SidebarMenuEntry[] = [];
   if (canPin) {
-    items.push({
+    organize.push({
       id: 'pin',
       label: pinned ? m.workspace_card_unpin_ariaLabel() : m.workspace_card_pin_ariaLabel(),
       icon: faThumbtack,
@@ -165,7 +152,7 @@ export function createHomeWorkspaceMenu(
       },
     });
   }
-  if (canSetLabel) items.push(createLabelSubmenu(workspace, options));
+  if (canSetLabel) organize.push(createLabelSubmenu(workspace, options));
   // Set aside is personal Home organization, so collaborators may use it too;
   // archived work already lives in its own view.
   const live =
@@ -173,7 +160,7 @@ export function createHomeWorkspaceMenu(
     workspace.status !== WorkspaceStatusEnum.Retired;
   if (options.aside && live) {
     const { setAside, onToggle } = options.aside;
-    items.push({
+    organize.push({
       id: 'set-aside',
       label: setAside ? m.home_setAside_bringBack_label() : m.home_setAside_action_label(),
       icon: setAside ? faArrowUp : faArrowDown,
@@ -183,76 +170,23 @@ export function createHomeWorkspaceMenu(
       },
     });
   }
-  items.push(...createWorkspaceMicroKeyMenu(workspace.id, { connected: microConnected, onClose }));
-  if (!selectHidesOwnerWorkspaceActions.select(store.state, workspace.id)) {
-    // Archive is the only lifecycle action users see. A Retired workspace
-    // (PROTOCOL §5.1; its folder was purged) is presented as archived, and
-    // unarchiving revives it as a fresh checkout. Purging the folder
-    // (`workspace.retire`) is offered only on an archived workspace that
-    // still has its folder.
-    const retired = workspace.status === WorkspaceStatusEnum.Retired;
-    const archived = retired || workspace.status === WorkspaceStatusEnum.Archived;
-    items.push({ type: 'separator' });
-    // Per-workspace opt-out from the daemon's auto-archive sweep (PROTOCOL
-    // §5.1); owner-only, offered on daemons that advertise it, and only while
-    // idle auto-archive is turned on in Settings. The switch is on while the
-    // workspace follows that setting, and stays open so the change is visible.
-    if (selectCanSetWorkspaceAutoArchive.select(store.state, workspace.id)) {
-      items.push({
-        id: 'auto-archive',
-        label: m.home_workspace_autoArchive_label(),
-        icon: faHourglassHalf,
-        checked: !selectWorkspaceAutoArchiveDisabled.select(store.state, workspace.id),
-        indicator: 'switch',
-        onClick: () => {
-          // Read at click time: the flag may have changed while the menu was open.
-          const disabled = selectWorkspaceAutoArchiveDisabled.select(store.state, workspace.id);
-          store.dispatch(setWorkspaceAutoArchiveDisabled(workspace.id, !disabled));
-        },
-      });
-    }
-    items.push(
+  organize.push(
+    ...createWorkspaceMicroKeyMenu(workspace.id, { connected: microConnected, onClose }),
+  );
+  return joinWorkspaceMenuSections({
+    open: [
       {
-        id: 'archive',
-        label: archived
-          ? m.ui_workspaceActions_unarchiveSpace_label()
-          : m.workspace_card_archive_label(),
-        icon: archived ? faBoxOpen : faBoxArchive,
-        onClick: () => {
-          onClose();
-          store.dispatch(
-            archived
-              ? requestUnarchiveWorkspace(workspace.id)
-              : requestArchiveWorkspace(workspace.id),
-          );
-        },
+        id: 'open',
+        label: m.home_open_workspace(),
+        icon: faArrowRight,
+        shortcut: m.home_workspace_open_shortcut(),
+        onClick: () => onOpen(workspace.id),
       },
-      ...(archived && !retired
-        ? [
-            {
-              id: 'purge',
-              label: m.workspace_purge_menu_label(),
-              icon: faHardDrive,
-              onClick: () => {
-                onClose();
-                store.dispatch(requestRetireWorkspace(workspace.id));
-              },
-            },
-          ]
-        : []),
-      {
-        id: 'delete',
-        label: m.workspace_card_deleteSpace_label(),
-        icon: faTrash,
-        destructive: true,
-        onClick: () => {
-          onClose();
-          store.dispatch(requestDeleteWorkspace(workspace.id));
-        },
-      },
-    );
-  }
-  return items;
+    ],
+    organize,
+    people: createWorkspacePeopleItems(workspace, { onClose }),
+    lifecycle: createWorkspaceLifecycleItems(workspace, { onClose }),
+  });
 }
 
 export interface HomeBulkAction {
