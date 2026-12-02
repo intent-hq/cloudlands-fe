@@ -15,7 +15,7 @@ import { selectCanStartWorkspaceFrom } from './workspace-lineage-selectors';
 const logger = createLogger('workspace-lineage');
 
 /** "New workspace from this" is offered: lineage capability, creation allowed, a real workspace. */
-export function canOpenNewWorkspaceFrom(workspace: Workspace | undefined): boolean {
+function canOpenNewWorkspaceFrom(workspace: Workspace | undefined): boolean {
   return !!workspace && selectCanStartWorkspaceFrom.select(store.state, workspace.id);
 }
 
