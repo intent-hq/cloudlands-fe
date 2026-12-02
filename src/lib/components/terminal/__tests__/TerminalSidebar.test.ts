@@ -80,13 +80,12 @@ vi.mock('$store/renderer/store', async () => {
   asyncActionHandlers.reset = () => {
     scripts = scriptsReducer(undefined, { type: '@@init' });
   };
-  let module: ReturnType<typeof createAppStoreMockModule>;
-  const finishWorkflow = (
+  function finishWorkflow(
     action: any,
     status: 'success' | 'failure',
     result?: unknown,
     error?: string,
-  ) => {
+  ) {
     const payload = action.payload as any[];
     const consumer =
       action.type === 'scripts/createScriptDefinitionRequested'
@@ -106,8 +105,8 @@ vi.mock('$store/renderer/store', async () => {
       module.store.dispatch(
         scriptWorkflowFinished(payload[0], consumer, status, result as never, error),
       );
-  };
-  module = createAppStoreMockModule({
+  }
+  const module = createAppStoreMockModule({
     state: () => ({
       principal: {
         snapshot: remoteScripts.supported ? { capabilities: { remoteScripts: 1 } } : null,

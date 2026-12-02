@@ -157,14 +157,6 @@ const {
   });
 
   const mockSelectorStore = {
-    createSelector: (selectorFunc: (...args: any[]) => any) => {
-      const readableSelector = Object.assign(() => constantReadable(undefined), {
-        select: (state: any, ...args: any[]) => selectorFunc(state, ...args),
-        effect: (...args: any[]) => selectorFunc({}, ...args),
-        withStore: () => constantReadable(undefined),
-      });
-      return readableSelector;
-    },
     dispatch: dispatchAction,
     // Shaped like the real workspace-notes slice so the REAL write service
     // (when a test un-mocks it) reads the same notes the component renders.
@@ -344,15 +336,19 @@ vi.mock('$lib/electron-bridge', () => ({
   invoke: mockInvoke,
 }));
 
-vi.mock('$store/renderer/store', async () => {
-  const { createStoreMockModule } = await import('$store/renderer/utils/test-helpers/store-mock');
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mockSelectorStore.state,
+    dispatch: mockSelectorStore.dispatch,
+  }),
+);
 
-  return createStoreMockModule(mockSelectorStore);
-});
-
-vi.mock('$store/renderer/configured-store', () => ({
-  store: mockSelectorStore,
-}));
+vi.mock('$store/renderer/configured-store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mockSelectorStore.state,
+    dispatch: mockSelectorStore.dispatch,
+  }),
+);
 
 vi.mock(
   '$store/renderer/slices/workspace-notes/workspace-notes-selectors',

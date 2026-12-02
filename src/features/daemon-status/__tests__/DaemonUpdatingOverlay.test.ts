@@ -10,6 +10,7 @@ import { render, cleanup, screen } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 
 vi.mock('$store/renderer/store', async () => {
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const { daemonHealthReducer, initialState } =
     await import('$store/renderer/slices/daemon-health/daemon-health-slice');
   const { connectionsReducer, initialState: connectionsInitialState } =
@@ -25,44 +26,29 @@ vi.mock('$store/renderer/store', async () => {
     userPreferences: userPreferencesInitialState,
   });
   let state = freshState();
-  const listeners = new Set<() => void>();
-  const store = {
-    get state() {
-      return state;
-    },
-    init() {
-      state = freshState();
-      listeners.forEach((listener) => listener());
-      return () => {};
-    },
-    dispose() {
-      listeners.clear();
-    },
-    dispatch(action: { type: string }) {
+  const store = createAppStoreMock({
+    state: () => state,
+    dispatch: (action: { type: string }) => {
       state = {
         daemonHealth: daemonHealthReducer(state.daemonHealth, action as never),
         connections: connectionsReducer(state.connections, action as never),
         guestSessions: guestSessionsReducer(state.guestSessions, action as never),
         userPreferences: userPreferencesReducer(state.userPreferences, action as never),
       };
-      listeners.forEach((listener) => listener());
+      store.emitState();
       return action;
     },
-    createSelector<T>(select: (value: typeof state) => T) {
-      return Object.assign(
-        () => ({
-          subscribe(run: (value: T) => void) {
-            const update = () => run(select(state));
-            update();
-            listeners.add(update);
-            return () => listeners.delete(update);
-          },
-        }),
-        { select },
-      );
-    },
+  });
+  return {
+    store: Object.assign(store, {
+      init() {
+        state = freshState();
+        store.emitState();
+        return () => {};
+      },
+      dispose() {},
+    }),
   };
-  return { store };
 });
 
 const route = vi.hoisted(() => ({ pathname: '/' }));

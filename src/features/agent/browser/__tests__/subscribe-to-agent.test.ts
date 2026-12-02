@@ -18,55 +18,44 @@ import {
   renameSession,
 } from '$store/renderer/slices/agent-session/agent-session-slice';
 
-const { storeRef, stateListeners, selectorSubscribeSpy, capturedSelectorFuncs } = vi.hoisted(
-  () => ({
-    storeRef: { current: null as any },
-    stateListeners: new Set<() => void>(),
-    selectorSubscribeSpy: vi.fn(),
-    capturedSelectorFuncs: [] as Array<(state: any, ...args: any[]) => any>,
-  }),
-);
+const { storeRef, stateChanged, selectorSubscribeSpy, capturedSelectorFuncs } = vi.hoisted(() => ({
+  storeRef: { current: null as any },
+  stateChanged: { current: () => {} },
+  selectorSubscribeSpy: vi.fn(),
+  capturedSelectorFuncs: [] as Array<(state: any, ...args: any[]) => any>,
+}));
 
 const synchronousStateMiddleware = (() => (next: any) => (action: any) => {
   const result = next(action);
-  for (const listener of stateListeners) listener();
+  stateChanged.current();
   return result;
 }) as any;
 
 vi.mock('$store/renderer/store', async () => {
-  const { createStoreMockModule } = await import('$store/renderer/utils/test-helpers/store-mock');
-  const readable = <T>(getter: () => T) => ({
-    subscribe: (listener: (value: T) => void) => {
-      selectorSubscribeSpy();
-      listener(getter());
-      const update = () => listener(getter());
-      stateListeners.add(update);
-      return () => stateListeners.delete(update);
-    },
-  });
-  const mockStore = {
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
+  const appStore = createAppStoreMock({
+    state: () => storeRef.current?.state,
     dispatch: (action: unknown) => storeRef.current?.dispatch(action as never),
-    get state() {
-      return storeRef.current?.state;
-    },
-    createSelector: (selectorFunc: (state: any, ...args: any[]) => any) =>
-      Object.assign(
-        (...args: any[]) => {
+  });
+  const { createSelector } = appStore;
+  stateChanged.current = appStore.emitState;
+  return {
+    store: Object.assign(appStore, {
+      createSelector: (selectorFunc: (state: any, ...args: any[]) => any) => {
+        const selector = createSelector(selectorFunc);
+        return Object.assign((...args: any[]) => {
           capturedSelectorFuncs.push(selectorFunc);
-          return readable(() => selectorFunc(mockStore.state, ...args));
-        },
-        {
-          select: selectorFunc,
-          effect: (...args: any[]) => selectorFunc(mockStore.state, ...args),
-          withStore:
-            (storeSource: { state?: unknown }) =>
-            (...args: any[]) =>
-              readable(() => selectorFunc(storeSource.state ?? mockStore.state, ...args)),
-        },
-      ),
+          const readable = selector(...args);
+          return {
+            subscribe: (listener: (value: any) => void) => {
+              selectorSubscribeSpy();
+              return readable.subscribe(listener);
+            },
+          };
+        }, selector);
+      },
+    }),
   };
-
-  return createStoreMockModule(mockStore);
 });
 
 import { subscribeToAgent, notifyAgentSubscribers } from '$features/agent/browser';
@@ -114,7 +103,6 @@ describe('subscribeToAgent (Redux-reactive)', () => {
   });
 
   afterEach(() => {
-    stateListeners.clear();
     selectorSubscribeSpy.mockClear();
     capturedSelectorFuncs.length = 0;
     store.dispose();

@@ -14,6 +14,7 @@ import { render, cleanup, fireEvent, screen } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 
 vi.mock('$store/renderer/store', async () => {
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const { runSaga, stdChannel } = await import('redux-saga');
   const { daemonHealthReducer, initialState } =
     await import('$store/renderer/slices/daemon-health/daemon-health-slice');
@@ -30,21 +31,10 @@ vi.mock('$store/renderer/store', async () => {
     userPreferences: userPreferencesInitialState,
   });
   let state = freshState();
-  const listeners = new Set<() => void>();
   const channel = stdChannel();
-  const store = {
-    get state() {
-      return state;
-    },
-    init() {
-      state = freshState();
-      listeners.forEach((listener) => listener());
-      return () => {};
-    },
-    dispose() {
-      listeners.clear();
-    },
-    dispatch(action: { type: string }) {
+  const store = createAppStoreMock({
+    state: () => state,
+    dispatch: (action: { type: string }) => {
       state = {
         daemonHealth: daemonHealthReducer(state.daemonHealth, action as never),
         connections: connectionsReducer(state.connections, action as never),
@@ -52,33 +42,24 @@ vi.mock('$store/renderer/store', async () => {
         userPreferences: userPreferencesReducer(state.userPreferences, action as never),
       };
       channel.put(action);
-      listeners.forEach((listener) => listener());
+      store.emitState();
       return action;
     },
-    createSelector<T, A extends unknown[]>(select: (value: typeof state, ...args: A) => T) {
-      return Object.assign(
-        (...args: A) => ({
-          subscribe(run: (value: T) => void) {
-            const update = () => run(select(state, ...args));
-            update();
-            listeners.add(update);
-            return () => listeners.delete(update);
-          },
-        }),
-        {
-          select,
-          effect: function* (...args: A) {
-            return select(state, ...args);
-          },
-        },
-      );
-    },
-    runSaga(saga: () => Generator) {
-      const task = runSaga({ channel, dispatch: store.dispatch, getState: () => state }, saga);
-      return () => task.cancel();
-    },
+  });
+  return {
+    store: Object.assign(store, {
+      init() {
+        state = freshState();
+        store.emitState();
+        return () => {};
+      },
+      dispose() {},
+      runSaga(saga: () => Generator) {
+        const task = runSaga({ channel, dispatch: store.dispatch, getState: () => state }, saga);
+        return () => task.cancel();
+      },
+    }),
   };
-  return { store };
 });
 
 import { store as appStore } from '$store/renderer/store';

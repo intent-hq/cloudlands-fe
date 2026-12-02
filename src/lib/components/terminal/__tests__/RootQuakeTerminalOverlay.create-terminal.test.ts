@@ -11,20 +11,18 @@ const sagaMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('$store/renderer/store', async () => {
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const { terminalsReducer } = await import('$store/renderer/slices/terminals/terminals-slice');
   let terminalsState = terminalsReducer(undefined, { type: '@@INIT' });
   const dispatched: Array<{ type: string; payload?: unknown }> = [];
-  const listeners = new Set<() => void>();
-  const store: any = {
-    get state() {
-      return {
-        terminals: terminalsState,
-      };
-    },
+  const store = createAppStoreMock({
+    state: () => ({
+      terminals: terminalsState,
+    }),
     dispatch: (action: any) => {
       dispatched.push(action);
       terminalsState = terminalsReducer(terminalsState, action);
-      listeners.forEach((listener) => listener());
+      store.emitState();
       if (action.type === 'terminals/createOverlayTerminalRequested') {
         void sagaMocks.createTerminal(action.payload[0]).then((terminalId: string) => {
           const [workspaceId, consumer] = action.payload;
@@ -51,32 +49,16 @@ vi.mock('$store/renderer/store', async () => {
       }
       return action;
     },
-    createSelector: (fn: (state: any, ...args: any[]) => any) =>
-      Object.assign(
-        (...args: any[]) => ({
-          subscribe: (listener: (v: any) => void) => {
-            const read = () => listener(fn(store.state, ...args));
-            listeners.add(read);
-            read();
-            return () => listeners.delete(read);
-          },
-        }),
-        { select: fn },
-      ),
-    getReadableState: () => ({
-      subscribe: (listener: (v: any) => void) => {
-        listener(store.state);
-        return () => {};
+  });
+  return {
+    store: Object.assign(store, {
+      __dispatched: dispatched,
+      __reset: () => {
+        terminalsState = terminalsReducer(undefined, { type: '@@INIT' });
+        dispatched.length = 0;
       },
     }),
-    __dispatched: dispatched,
-    __reset: () => {
-      terminalsState = terminalsReducer(undefined, { type: '@@INIT' });
-      dispatched.length = 0;
-      listeners.clear();
-    },
   };
-  return { store };
 });
 
 vi.mock('../Terminal.svelte', async () => ({
