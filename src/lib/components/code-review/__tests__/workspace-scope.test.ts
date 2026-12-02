@@ -125,10 +125,16 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/background-agent-executor/background-agent-executor-slice', () => ({
-  executeBackgroundAgent: mocks.executeBackgroundAgent,
-  cancelExecution: mocks.cancelExecution,
-}));
+vi.mock(
+  '$store/renderer/slices/background-agent-executor/background-agent-executor-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-agent-executor/background-agent-executor-slice')
+    >()),
+    executeBackgroundAgent: mocks.executeBackgroundAgent,
+    cancelExecution: mocks.cancelExecution,
+  }),
+);
 
 vi.mock('$features/file-tracking/components/diff/diff-ipc-batcher', () => ({
   batchedGitDiff: mocks.batchedGitDiff,

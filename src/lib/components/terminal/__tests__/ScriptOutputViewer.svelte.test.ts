@@ -217,7 +217,8 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/scripts/scripts-slice', () => ({
+vi.mock('$store/renderer/slices/scripts/scripts-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-slice')>()),
   startScriptRequested: (...payload: unknown[]) => ({
     type: 'scripts/startScriptRequested',
     payload,

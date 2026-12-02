@@ -86,7 +86,10 @@ vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (impor
   selectGitHubAuthIsAuthenticated: mocks.selector(() => mocks.state.githubAuthed),
 }));
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-slice', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-slice')
+  >()),
   initializeGitHubAuth: vi.fn(() => ({ type: 'githubAuth/initialize' })),
 }));
 
@@ -144,16 +147,22 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/background-agent-executor/background-agent-executor-slice', () => ({
-  executeBackgroundAgent: vi.fn((...args: unknown[]) => ({
-    type: 'backgroundAgentExecutor/execute',
-    payload: args,
-  })),
-  cancelExecution: vi.fn((...args: unknown[]) => ({
-    type: 'backgroundAgentExecutor/cancel',
-    payload: args,
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/background-agent-executor/background-agent-executor-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-agent-executor/background-agent-executor-slice')
+    >()),
+    executeBackgroundAgent: vi.fn((...args: unknown[]) => ({
+      type: 'backgroundAgentExecutor/execute',
+      payload: args,
+    })),
+    cancelExecution: vi.fn((...args: unknown[]) => ({
+      type: 'backgroundAgentExecutor/cancel',
+      payload: args,
+    })),
+  }),
+);
 
 vi.mock(
   '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
@@ -165,14 +174,16 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/pr-status/pr-status-slice', () => ({
+vi.mock('$store/renderer/slices/pr-status/pr-status-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/pr-status/pr-status-slice')>()),
   refreshPRStatusRequested: vi.fn((...args: unknown[]) => ({
     type: 'prStatus/refreshRequested',
     payload: args,
   })),
 }));
 
-vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/terminals/terminals-slice')>()),
   addTerminal: vi.fn((...args: unknown[]) => ({ type: 'terminals/addTerminal', payload: args })),
   openTerminalOverlay: vi.fn((...args: unknown[]) => ({ type: 'terminals/open', payload: args })),
 }));

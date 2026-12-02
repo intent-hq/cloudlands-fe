@@ -66,14 +66,16 @@ vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOrigina
   selectUnstagedWorkingChanges: mocks.selector(() => mocks.unstaged),
 }));
 
-vi.mock('$store/renderer/slices/changes/changes-slice', () => ({
+vi.mock('$store/renderer/slices/changes/changes-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-slice')>()),
   refreshRequested: vi.fn((wsId: string) => ({
     type: 'changes/refreshRequested',
     payload: wsId,
   })),
 }));
 
-vi.mock('$store/renderer/slices/git/git-slice', () => ({
+vi.mock('$store/renderer/slices/git/git-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-slice')>()),
   loadGitStatus: vi.fn((wsId: string, force: boolean) => ({
     type: 'git/loadGitStatus',
     payload: [wsId, force],
@@ -90,12 +92,18 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/workspace-settings/workspace-settings-slice', () => ({
-  setAutoCommitEnabled: vi.fn((wsId: string, enabled: boolean) => ({
-    type: 'workspaceSettings/setAutoCommitEnabled',
-    payload: [wsId, enabled],
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-settings/workspace-settings-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-settings/workspace-settings-slice')
+    >()),
+    setAutoCommitEnabled: vi.fn((wsId: string, enabled: boolean) => ({
+      type: 'workspaceSettings/setAutoCommitEnabled',
+      payload: [wsId, enabled],
+    })),
+  }),
+);
 
 vi.mock('$store/renderer/slices/agent-lock/agent-lock-selectors', async (importOriginal) => ({
   ...(await importOriginal<

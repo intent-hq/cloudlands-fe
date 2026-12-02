@@ -54,9 +54,15 @@ vi.mock('$store/renderer/slices/permission/permission-selectors', async (importO
   };
 });
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-slice', () => ({
-  ensureAgentSessionLoaded: vi.fn(),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-slice')
+    >()),
+    ensureAgentSessionLoaded: vi.fn(),
+  }),
+);
 
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { error: vi.fn(), success: vi.fn() },

@@ -107,7 +107,10 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-slice')
+  >()),
   updateTabBrowserUrl: (...args: unknown[]) => ({
     type: 'panelLayout/updateTabBrowserUrl',
     payload: args,

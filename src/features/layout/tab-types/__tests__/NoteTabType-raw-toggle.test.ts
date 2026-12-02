@@ -170,13 +170,17 @@ vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOri
   selectAllScrollPositions: () => mockState.scrollPositions,
   selectCurrentWorkspaceTabId: () => mockState.currentWorkspace,
 }));
-vi.mock('$store/renderer/slices/tab-state/tab-state-slice', () => ({
+vi.mock('$store/renderer/slices/tab-state/tab-state-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/tab-state/tab-state-slice')>()),
   saveScrollPosition: (tabId: string, scrollTop: number) => ({
     type: 'tabState/saveScrollPosition',
     payload: [tabId, scrollTop],
   }),
 }));
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-slice')
+  >()),
   closeTab: () => ({ type: 'panelLayout/closeTab' }),
 }));
 vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', async (importOriginal) => ({
@@ -185,7 +189,10 @@ vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', async (imp
   >()),
   selectNoteViewMode: () => mockState.noteViewMode,
 }));
-vi.mock('$store/renderer/slices/transient-ui/transient-ui-slice', () => ({
+vi.mock('$store/renderer/slices/transient-ui/transient-ui-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/transient-ui/transient-ui-slice')
+  >()),
   setNoteViewMode: (workspaceId: string, noteId: string, mode: string) => ({
     type: 'transientUi/setNoteViewMode',
     payload: [workspaceId, noteId, mode],

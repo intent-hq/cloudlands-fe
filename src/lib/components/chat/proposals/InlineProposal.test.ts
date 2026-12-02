@@ -98,13 +98,19 @@ vi.mock(
     selectProposalResult: vi.fn(() => readable(() => null)),
   }),
 );
-vi.mock('$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-slice', () => ({
-  agentScopedProposalKey: (agentId: string, proposalId: string) => `${agentId}::${proposalId}`,
-  applyProposalRequested: (request: unknown) => ({
-    type: 'proposalLifecycle/applyProposalRequested',
-    payload: [request],
+vi.mock(
+  '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-slice')
+    >()),
+    agentScopedProposalKey: (agentId: string, proposalId: string) => `${agentId}::${proposalId}`,
+    applyProposalRequested: (request: unknown) => ({
+      type: 'proposalLifecycle/applyProposalRequested',
+      payload: [request],
+    }),
   }),
-}));
+);
 vi.mock('$store/renderer/slices/connections/connections-selectors', async (importOriginal) => ({
   ...(await importOriginal<
     typeof import('$store/renderer/slices/connections/connections-selectors')
@@ -131,9 +137,15 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-slice', async (impor
     return { type: 'agent/resolve', payload: args, promise: Promise.resolve() };
   },
 }));
-vi.mock('$store/renderer/slices/workspace-operations/workspace-operations-slice', () => ({
-  applyWorkspaceProposal: actionMocks.applyWorkspace,
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-operations/workspace-operations-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-operations/workspace-operations-slice')
+    >()),
+    applyWorkspaceProposal: actionMocks.applyWorkspace,
+  }),
+);
 vi.mock('./proposal-draft-storage', () => ({
   loadProposalDraft: actionMocks.loadDraft,
   saveProposalDraft: actionMocks.saveDraft,

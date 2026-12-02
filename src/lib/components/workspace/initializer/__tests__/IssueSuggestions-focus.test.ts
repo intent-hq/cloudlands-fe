@@ -32,7 +32,10 @@ vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (impor
   selectGitHubAuthIsAuthenticated: mocks.selector(false),
   selectGitHubAuthIsAuthenticating: mocks.selector(false),
 }));
-vi.mock('$store/renderer/slices/github-auth/github-auth-slice', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-slice')
+  >()),
   startGitHubAuth: () => ({ type: 'github-auth/start' }),
 }));
 vi.mock('$store/renderer/slices/linear-auth/linear-auth-selectors', async (importOriginal) => ({
@@ -41,7 +44,10 @@ vi.mock('$store/renderer/slices/linear-auth/linear-auth-selectors', async (impor
   >()),
   selectLinearIsAuthenticating: mocks.selector(false),
 }));
-vi.mock('$store/renderer/slices/linear-auth/linear-auth-slice', () => ({
+vi.mock('$store/renderer/slices/linear-auth/linear-auth-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/linear-auth/linear-auth-slice')
+  >()),
   startLinearAuth: () => ({ type: 'linear-auth/start' }),
 }));
 vi.mock('$store/renderer/slices/sentry-auth/sentry-auth-selectors', async (importOriginal) => ({
@@ -51,7 +57,10 @@ vi.mock('$store/renderer/slices/sentry-auth/sentry-auth-selectors', async (impor
   selectSentryIsConnecting: mocks.selector(false),
   selectSentryError: mocks.selector(null),
 }));
-vi.mock('$store/renderer/slices/sentry-auth/sentry-auth-slice', () => ({
+vi.mock('$store/renderer/slices/sentry-auth/sentry-auth-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/sentry-auth/sentry-auth-slice')
+  >()),
   connectSentry: () => ({ type: 'sentry-auth/connect' }),
 }));
 vi.mock('$features/linear-auth/renderer/linear-auth.client', () => ({

@@ -149,13 +149,17 @@ vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', async (importOri
   selectDiffSideBySide: createMockSelector(() => false),
 }));
 
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-slice', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/ui-layout/ui-layout-slice')>()),
   toggleLineWrapping: () => ({ type: 'uiLayout/toggleLineWrapping', payload: [] }),
   toggleFoldUnchanged: () => ({ type: 'uiLayout/toggleFoldUnchanged', payload: [] }),
   toggleDiffSideBySide: () => ({ type: 'uiLayout/toggleDiffSideBySide', payload: [] }),
 }));
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-slice')
+  >()),
   openTab: (...args: unknown[]) => ({ type: 'panelLayout/openTab', payload: args }),
   openTabInAdjacentOrSplit: (...args: unknown[]) => ({
     type: 'panelLayout/openTabInAdjacentOrSplit',
@@ -190,7 +194,8 @@ vi.mock('$store/renderer/slices/theme/theme-selectors', async (importOriginal) =
   selectIsDarkTheme: createMockSelector(() => false),
 }));
 
-vi.mock('$store/renderer/slices/app-layout/app-layout-slice', () => ({
+vi.mock('$store/renderer/slices/app-layout/app-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/app-layout/app-layout-slice')>()),
   requestPanelFocus: (...args: unknown[]) => ({
     type: 'appLayout/requestPanelFocus',
     payload: args,
@@ -201,19 +206,26 @@ vi.mock('$store/renderer/slices/app-layout/app-layout-slice', () => ({
   }),
 }));
 
-vi.mock('$store/renderer/slices/workspace-navigation/workspace-navigation-slice', () => ({
-  openWorkspaceNote: (...args: unknown[]) => ({
-    type: 'workspaceNavigation/openWorkspaceNote',
-    payload: args,
+vi.mock(
+  '$store/renderer/slices/workspace-navigation/workspace-navigation-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-navigation/workspace-navigation-slice')
+    >()),
+    openWorkspaceNote: (...args: unknown[]) => ({
+      type: 'workspaceNavigation/openWorkspaceNote',
+      payload: args,
+    }),
   }),
-}));
+);
 
 vi.mock('$store/renderer/slices/changes/changes-slice', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-slice')>()),
   refreshRequested: (...args: unknown[]) => ({ type: 'changes/refreshRequested', payload: args }),
 }));
 
-vi.mock('$store/renderer/slices/git/git-slice', () => ({
+vi.mock('$store/renderer/slices/git/git-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-slice')>()),
   gitReadRequested: (...args: unknown[]) => ({ type: 'git/readRequested', payload: args }),
   releaseGitRead: (...args: unknown[]) => ({ type: 'git/releaseRead', payload: args }),
   loadGitStatus: (...args: unknown[]) => ({ type: 'git/loadGitStatus', payload: args }),

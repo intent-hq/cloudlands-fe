@@ -27,14 +27,18 @@ vi.mock('$lib/client', () => ({
   appClient: { agents: { getConversation: mockGetConversation } },
 }));
 
-vi.mock('$store/renderer/slices/app-layout/app-layout-slice', () => ({
+vi.mock('$store/renderer/slices/app-layout/app-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/app-layout/app-layout-slice')>()),
   openAgentTabRequested: Object.assign(
     (...args: unknown[]) => ({ type: 'appLayout/openAgentTabRequested', payload: args }),
     { type: 'appLayout/openAgentTabRequested' },
   ),
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-slice', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-slice')
+  >()),
   setHistoryOldestReached: (agentId: string) => ({
     type: 'agentSessions/setHistoryOldestReached',
     payload: [agentId],
@@ -45,7 +49,10 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-slice', () => ({
   ),
 }));
 
-vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-slice', () => ({
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/sidebar-nav/sidebar-nav-slice')
+  >()),
   setChiefActiveAgentId: (agentId: string) => ({
     type: 'sidebarNav/setChiefActiveAgentId',
     payload: [agentId],
@@ -53,12 +60,18 @@ vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-slice', () => ({
   openPanel: (panel: string) => ({ type: 'sidebarNav/openPanel', payload: [panel] }),
 }));
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-slice', () => ({
-  setActiveAgentId: (workspaceId: string, agentId: string) => ({
-    type: 'workspaceAgents/setActiveAgentId',
-    payload: [workspaceId, agentId],
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-slice')
+    >()),
+    setActiveAgentId: (workspaceId: string, agentId: string) => ({
+      type: 'workspaceAgents/setActiveAgentId',
+      payload: [workspaceId, agentId],
+    }),
   }),
-}));
+);
 
 import { goto } from '$app/navigation';
 import {

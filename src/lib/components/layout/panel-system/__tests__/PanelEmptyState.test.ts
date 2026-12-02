@@ -74,13 +74,20 @@ vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOri
   };
 });
 
-vi.mock('$store/renderer/slices/palette/palette-slice', () => ({
+vi.mock('$store/renderer/slices/palette/palette-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/palette/palette-slice')>()),
   openPalette: () => ({ type: 'palette/open' }),
 }));
 
-vi.mock('$store/renderer/slices/shortcuts-cheatsheet/shortcuts-cheatsheet-slice', () => ({
-  openCheatSheet: (category: string) => ({ type: 'shortcuts/open', payload: category }),
-}));
+vi.mock(
+  '$store/renderer/slices/shortcuts-cheatsheet/shortcuts-cheatsheet-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/shortcuts-cheatsheet/shortcuts-cheatsheet-slice')
+    >()),
+    openCheatSheet: (category: string) => ({ type: 'shortcuts/open', payload: category }),
+  }),
+);
 
 function renderEmptyState(props: Record<string, unknown> = {}) {
   const layoutManager = {

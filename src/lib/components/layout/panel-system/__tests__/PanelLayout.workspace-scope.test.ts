@@ -63,7 +63,8 @@ vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOri
   selectIsDragging: readableSelector(false),
 }));
 
-vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/terminals/terminals-slice')>()),
   removeTerminal: vi.fn(),
 }));
 
