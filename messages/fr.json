@@ -9658,5 +9658,7 @@
   "workspace_lineage_related_new_tooltip": "Nouvel espace de travail à partir de celui-ci",
   "workspace_lineage_related_search_placeholder": "Rechercher des espaces de travail associés",
   "workspace_lineage_related_noMatch_label": "Aucun espace de travail correspondant",
-  "workspace_lineage_related_archived_label": "Archivé"
+  "workspace_lineage_related_archived_label": "Archivé",
+  "home_lineage_view": "Vue de filiation",
+  "home_lineage_noMatch_description": "Aucun espace de travail avec un parent ou des enfants ne correspond à ces filtres."
 }

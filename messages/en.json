@@ -9658,5 +9658,7 @@
   "workspace_lineage_related_new_tooltip": "New workspace from this",
   "workspace_lineage_related_search_placeholder": "Search related workspaces",
   "workspace_lineage_related_noMatch_label": "No matching workspaces",
-  "workspace_lineage_related_archived_label": "Archived"
+  "workspace_lineage_related_archived_label": "Archived",
+  "home_lineage_view": "Lineage view",
+  "home_lineage_noMatch_description": "No workspace with a parent or children matches these filters."
 }

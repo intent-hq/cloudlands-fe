@@ -55,6 +55,12 @@
       | 'board-repositories'
       | 'repository-labels'
       | 'board-repository-labels'
+      | 'lineage'
+      | 'lineage-filtered'
+      | 'lineage-search'
+      | 'lineage-none'
+      | 'lineage-narrow'
+      | 'row-menu'
       | 'empty'
       | 'assistant'
       | 'assistant-actions'
@@ -95,6 +101,14 @@
       'board-repositories': { props: { scenario: 'board-repositories' } },
       'repository-labels': { props: { scenario: 'repository-labels' } },
       'board-repository-labels': { props: { scenario: 'board-repository-labels' } },
+      // Workspace lineage: the third view, its filter and search, and no lineage (option hidden).
+      lineage: { props: { scenario: 'lineage' } },
+      'lineage-filtered': { props: { scenario: 'lineage-filtered' } },
+      'lineage-search': { props: { scenario: 'lineage-search' } },
+      'lineage-none': { props: { scenario: 'lineage-none' } },
+      'lineage-narrow': { props: { scenario: 'lineage-narrow' } },
+      // The row's right-click menu with lineage on ("New workspace from this…" in its open section).
+      'row-menu': { props: { scenario: 'row-menu' } },
       empty: { props: { scenario: 'empty' } },
       assistant: { props: { scenario: 'assistant' } },
       'assistant-actions': { props: { scenario: 'assistant-actions' } },
@@ -192,6 +206,18 @@
         id: WorkspaceId(item.id),
       }) as Workspace,
   );
+  /** Lineage scenarios: parent and creation time per workspace (two trees). */
+  const lineageFixtures: Record<string, { parentWorkspaceId?: string; createdAt: string }> = {
+    'home-review': { createdAt: '2026-09-20T09:00:00Z' },
+    'home-running': { parentWorkspaceId: 'home-review', createdAt: '2026-09-21T09:00:00Z' },
+    'home-unread': { parentWorkspaceId: 'home-review', createdAt: '2026-09-22T09:00:00Z' },
+    'home-ready': { parentWorkspaceId: 'home-running', createdAt: '2026-09-23T09:00:00Z' },
+    'home-waiting': { createdAt: '2026-09-24T09:00:00Z' },
+    'home-complete': { parentWorkspaceId: 'home-waiting', createdAt: '2026-09-25T09:00:00Z' },
+    'home-archived': { parentWorkspaceId: 'home-waiting', createdAt: '2026-09-26T09:00:00Z' },
+  };
+  const lineageLinked = (scenario: string) =>
+    scenario.startsWith('lineage') && scenario !== 'lineage-none';
   // i18n-ignore (fixture labels: "pinned" is the wire value, "For Later" user data)
   const labelFixtures: Record<string, string> = {
     'home-complete': 'pinned',
@@ -466,6 +492,29 @@
     },
   };
   onMount(() => {
+    if (scenario !== 'row-menu') return;
+    // Right-click the first row once it renders; the menu opens inside the frame.
+    let frame = 0;
+    const openRowMenu = () => {
+      const row = previewRoot?.querySelector<HTMLElement>('[data-home-workspace]');
+      if (!row) {
+        frame = requestAnimationFrame(openRowMenu);
+        return;
+      }
+      const bounds = row.getBoundingClientRect();
+      row.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: bounds.left + 160,
+          clientY: bounds.top + bounds.height / 2,
+        }),
+      );
+    };
+    frame = requestAnimationFrame(openRowMenu);
+    return () => cancelAnimationFrame(frame);
+  });
+  onMount(() => {
     if (scenario !== 'pr-status-list' && scenario !== 'board-pr-status') return;
     const root = previewRoot;
     if (!root) return;
@@ -557,7 +606,9 @@
         ? { workspaceLabels: 1 }
         : scenario === 'auto-archive'
           ? { workspaceAutoArchiveOptOut: 1 }
-          : {},
+          : scenario.startsWith('lineage') || scenario === 'row-menu'
+            ? { workspaceLineage: 1 }
+            : {},
     );
     store.dispatch(
       scenario === 'auto-archive'
@@ -627,6 +678,7 @@
             ).map((workspace) => ({
               ...workspace,
               myRole: scenario === 'collaborator' ? 'collaborator' : 'owner',
+              ...(lineageLinked(scenario) ? lineageFixtures[workspace.id] : {}),
               ...(scenario === 'labels' ? { label: labelFixtures[workspace.id] } : {}),
               ...(scenario === 'auto-archive' && workspace.id === 'home-running'
                 ? { autoArchiveDisabled: true }
@@ -749,6 +801,15 @@
         updateHomeWorkspaceView({
           view: 'board',
           ...(scenario === 'board-repositories' ? { groupBy: 'repository' } : {}),
+        }),
+      );
+    }
+    if (scenario.startsWith('lineage')) {
+      store.dispatch(
+        updateHomeWorkspaceView({
+          view: 'lineage',
+          ...(scenario === 'lineage-filtered' ? { filter: 'running' } : {}),
+          ...(scenario === 'lineage-search' ? { query: 'settings' } : {}),
         }),
       );
     }
