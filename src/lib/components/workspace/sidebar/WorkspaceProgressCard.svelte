@@ -7,7 +7,7 @@
   import { Textarea } from '$lib/components/ui/textarea';
   import { slide } from '$lib/motion';
   import type { Note } from '$shared/types';
-  import { WORKSPACE_STATUS_MESSAGE_MAX_LENGTH, WorkspaceStatusEnum } from '$shared/types';
+  import { WORKSPACE_STATUS_MESSAGE_MAX_LENGTH } from '$shared/types';
   import {
     selectWorkspaceTaskProgress,
     selectWorkspaceTasksInitialized,
@@ -22,8 +22,6 @@
     faFileLines,
     faGlobe,
     faRightFromBracket,
-    faRightLeft,
-    faUserPlus,
   } from '@fortawesome/free-solid-svg-icons';
   import SidebarIcon from '$lib/components/icons/SidebarIcon.svelte';
   import Tooltip from '$lib/components/ui/tooltip/Tooltip.svelte';
@@ -64,10 +62,7 @@
   import { selectAcceptChangesStatus } from '$store/renderer/slices/git/git-selectors';
   import FlameGraph from './FlameGraph.svelte';
 
-  import {
-    requestArchiveWorkspace,
-    requestDeleteWorkspace,
-  } from '$store/renderer/slices/workspace-operations/workspace-operations-slice';
+  import { requestDeleteWorkspace } from '$store/renderer/slices/workspace-operations/workspace-operations-slice';
   import {
     loadWorkspacesRequested,
     setWorkspaceEntity,
@@ -83,11 +78,22 @@
     WorkspaceProgressInput,
   } from '$store/renderer/slices/workspace/workspace-types';
   import { store as appStore } from '$store/renderer/store';
-  import { openTransferModal } from '$store/renderer/slices/workspace-transfer/workspace-transfer-slice';
+  import {
+    createWorkspaceLifecycleItems,
+    createWorkspaceShareItem,
+    createWorkspaceTransferItem,
+    joinWorkspaceActionSections,
+    toMenuActions,
+  } from '$features/workspace/menu/workspace-menu';
+  import { createWorkspaceMicroKeyMenu } from '$features/hardware-console/assignment/workspace-key-menu';
+  import { microConnectedReadable } from '$features/hardware-console/device/connection-status';
+  import {
+    selectCanSetWorkspaceAutoArchive,
+    selectWorkspaceAutoArchiveDisabled,
+  } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
   import WorkspaceHomeLine from '$features/workspace-home/components/WorkspaceHomeLine.svelte';
   import { moveHomeMenuVisible, workspaceHomeView } from '$features/workspace-home/workspace-home';
   import { moveHomeMenuAction } from '$features/workspace-home/workspace-home-menu';
-  import { openShareDialog } from '$store/renderer/slices/workspace-share/workspace-share-slice';
   import {
     selectWorkspaceDrivingClient,
     selectWorkspaceBrowserSelectionKnown,
@@ -253,9 +259,6 @@
     }
   });
 
-  // Check if workspace is archived
-  let isArchived = $derived($workspace?.status === WorkspaceStatusEnum.Archived);
-
   async function handleDelete() {
     if (isDeleting || !$workspace) return;
 
@@ -267,11 +270,6 @@
     } finally {
       isDeleting = false;
     }
-  }
-
-  function handleArchive() {
-    if (!$workspace) return;
-    appStore.dispatch(requestArchiveWorkspace($workspace.id));
   }
 
   async function handleUnarchive() {
@@ -427,23 +425,6 @@
   // On top of that the Multiplayer lab must be on: with it off (the default)
   // even the owner gets no Share item.
   const canShare$ = selectCanShareWorkspace(workspaceIdStore);
-  const shareAction: MenuAction | null = $derived(
-    $canShare$
-      ? {
-          id: 'share-workspace',
-          label: m.workspace_share_menu_label(),
-          icon: faUserPlus,
-          onClick: () => {
-            if (!$workspace || !selectCanShareWorkspace.select(appStore.state, $workspace.id))
-              return;
-            appStore.dispatch(
-              openShareDialog({ workspaceId: $workspace.id, workspaceTitle: $workspace.title }),
-            );
-          },
-        }
-      : null,
-  );
-
   // Guest-only counterpart of Share (see `leave-workspace.ts`).
   const canLeave$ = selectCanLeaveWorkspace(workspaceIdStore);
   const leaving$ = selectIsLeavingWorkspace(workspaceIdStore);
@@ -463,25 +444,6 @@
           onClick: () => {
             leaveTarget = captureLeaveWorkspaceTarget($workspace);
             leaveDialogOpen = leaveTarget !== null;
-          },
-        }
-      : null,
-  );
-
-  const transferAction: MenuAction | null = $derived(
-    $workspace && !plainFolder && !$hidesOwnerActions$
-      ? {
-          id: 'transfer-workspace',
-          label: m.workspace_card_transfer_label(),
-          icon: faRightLeft,
-          onClick: () => {
-            if (!$workspace) return;
-            appStore.dispatch(
-              openTransferModal({
-                workspaceId: $workspace.id,
-                workspaceTitle: $workspace.title,
-              }),
-            );
           },
         }
       : null,
@@ -608,17 +570,56 @@
     appStore.dispatch(setWorkspaceBrowserClientRequested(pending.workspaceId, pending.clientId));
   }
 
-  const additionalActions: MenuAction[] = $derived([
-    sidebarToggleAction,
-    sidebarSideAction,
-    primaryClientAction,
-    ...(shareAction ? [shareAction] : []),
-    ...(leaveAction ? [leaveAction] : []),
-    ...(transferAction ? [transferAction] : []),
-    ...(workspaceId && moveHomeMenuVisible($workspace, !$hidesOwnerActions$)
-      ? [moveHomeMenuAction(workspaceId)]
-      : []),
-  ]);
+  const microConnected$ = microConnectedReadable();
+  const canSetAutoArchive$ = selectCanSetWorkspaceAutoArchive(workspaceIdStore);
+  const autoArchiveDisabled$ = selectWorkspaceAutoArchiveDisabled(workspaceIdStore);
+
+  // Same section order as the workspace right-click menus (`workspace-menu.ts`);
+  // the file actions sit between `leadingActions` and `additionalActions`.
+  const menuSections = $derived.by(() => {
+    // Rebuilt on open; the stores read here keep an open menu current.
+    void dropdownOpen;
+    void $canShare$;
+    void $hidesOwnerActions$;
+    void $canSetAutoArchive$;
+    void $autoArchiveDisabled$;
+    const current = $workspace;
+    const onClose = handleDropdownClose;
+    const share = current ? createWorkspaceShareItem(current, { onClose }) : null;
+    const transfer = current ? createWorkspaceTransferItem(current, { onClose }) : null;
+    const leading = joinWorkspaceActionSections({
+      organize: current
+        ? toMenuActions(
+            createWorkspaceMicroKeyMenu(current.id, { connected: $microConnected$, onClose }),
+          )
+        : [],
+      people: [
+        ...toMenuActions(share ? [share] : []),
+        primaryClientAction,
+        ...toMenuActions(transfer ? [transfer] : []),
+        ...(workspaceId && moveHomeMenuVisible(current, !$hidesOwnerActions$)
+          ? [moveHomeMenuAction(workspaceId)]
+          : []),
+      ],
+    });
+    const trailing = joinWorkspaceActionSections({
+      window: [sidebarToggleAction, sidebarSideAction],
+      lifecycle: [
+        ...(current
+          ? toMenuActions(
+              createWorkspaceLifecycleItems(current, {
+                onClose,
+                onUnarchive: () => void handleUnarchive(),
+                onDelete: () => void handleDelete(),
+              }),
+            )
+          : []),
+        ...(leaveAction ? [leaveAction] : []),
+      ],
+    });
+    trailing[0] = { ...trailing[0], dividerBefore: true };
+    return { leading, trailing };
+  });
 
   function handleClickOutside(e: MouseEvent) {
     if (isEditingTitle && titleInputRef && !titleInputRef.contains(e.target as Node)) {
@@ -878,16 +879,12 @@
                 workspaceId={$workspace?.id || workspaceId || ''}
                 isDirectory={true}
                 isWorkspaceRoot={true}
-                onDelete={handleDelete}
-                onArchive={handleArchive}
-                onUnarchive={handleUnarchive}
-                {isArchived}
                 onClose={handleDropdownClose}
-                showDeleteOption={!$hidesOwnerActions$}
-                showArchiveOption={!$hidesOwnerActions$}
+                showDeleteOption={false}
                 showFileNameCopy={false}
                 showFileActions={true}
-                {additionalActions}
+                leadingActions={menuSections.leading}
+                additionalActions={menuSections.trailing}
               />
             </div>
           {/snippet}

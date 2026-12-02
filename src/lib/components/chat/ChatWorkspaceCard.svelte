@@ -3,19 +3,16 @@
   import { showAssistantContent } from '$features/home/assistant-panels';
   import { openAndShowWorkspace } from '$lib/utils/show-workspace';
   import { untrack } from 'svelte';
-  import {
-    faArrowUpRightFromSquare,
-    faBoxArchive,
-    faTrash,
-  } from '@fortawesome/free-solid-svg-icons';
+  import { faArrowUpRightFromSquare } from '@fortawesome/free-solid-svg-icons';
   import WorkspaceCard from '$lib/components/workspace/WorkspaceCard.svelte';
   import SidebarOverflowMenu from '$lib/components/ui/sidebar-context-menu/SidebarOverflowMenu.svelte';
   import type { SidebarMenuEntry } from '$lib/components/ui/sidebar-context-menu/types';
   import { store as appStore } from '$store/renderer/store';
   import {
-    requestArchiveWorkspace,
-    requestDeleteWorkspace,
-  } from '$store/renderer/slices/workspace-operations/workspace-operations-slice';
+    createWorkspaceLifecycleItems,
+    createWorkspacePeopleItems,
+    joinWorkspaceMenuSections,
+  } from '$features/workspace/menu/workspace-menu';
   import { openWorkspaceInNewWindow } from '$lib/components/layout/sidebar-nav/utils/openWorkspaceInNewWindow';
   import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
   import {
@@ -156,42 +153,31 @@
     }
   }
 
-  function getOverflowMenuItems(workspaceId: string): SidebarMenuEntry[] {
-    return [
-      {
-        id: 'open',
-        label: m.chat_chatWorkspaceCard_menu_open_label(),
-        onClick: () => {
-          void handleWorkspaceClick(workspaceId);
+  function getOverflowMenuItems(workspace: Workspace): SidebarMenuEntry[] {
+    const workspaceId = workspace.id;
+    // The overflow menu closes itself on selection.
+    const onClose = () => {};
+    return joinWorkspaceMenuSections({
+      open: [
+        {
+          id: 'open',
+          label: m.chat_chatWorkspaceCard_menu_open_label(),
+          onClick: () => {
+            void handleWorkspaceClick(workspaceId);
+          },
         },
-      },
-      {
-        id: 'open-new-window',
-        label: m.chat_chatWorkspaceCard_menu_openNewWindow_label(),
-        icon: faArrowUpRightFromSquare,
-        onClick: () => {
-          void handleWorkspaceOpenInNewWindow(workspaceId);
+        {
+          id: 'open-new-window',
+          label: m.chat_chatWorkspaceCard_menu_openNewWindow_label(),
+          icon: faArrowUpRightFromSquare,
+          onClick: () => {
+            void handleWorkspaceOpenInNewWindow(workspaceId);
+          },
         },
-      },
-      { type: 'separator' },
-      {
-        id: 'archive',
-        label: m.chat_chatWorkspaceCard_menu_archive_label(),
-        icon: faBoxArchive,
-        onClick: () => {
-          appStore.dispatch(requestArchiveWorkspace(workspaceId));
-        },
-      },
-      {
-        id: 'delete',
-        label: m.chat_chatWorkspaceCard_menu_deleteSpace_label(),
-        icon: faTrash,
-        destructive: true,
-        onClick: () => {
-          appStore.dispatch(requestDeleteWorkspace(workspaceId));
-        },
-      },
-    ];
+      ],
+      people: createWorkspacePeopleItems(workspace, { onClose }),
+      lifecycle: createWorkspaceLifecycleItems(workspace, { onClose }),
+    });
   }
 </script>
 
@@ -257,7 +243,7 @@
           >
             {#snippet actions()}
               <SidebarOverflowMenu
-                items={getOverflowMenuItems(workspaceId)}
+                items={getOverflowMenuItems(workspace)}
                 orientation="vertical"
                 class="flex h-5 w-5 -my-1 cursor-pointer items-center justify-center rounded text-ghost transition-all hover:bg-muted/50 hover:text-foreground focus-visible:bg-muted/50 focus-visible:text-foreground focus-visible:outline-none"
                 ariaLabel={m.chat_chatWorkspaceCard_actionsFor_ariaLabel({

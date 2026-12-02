@@ -131,6 +131,15 @@ vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
   selectHostRole: mocks.selector(() => (mocks.role.hidesOwnerActions ? 'guest' : 'owner')),
 }));
 
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', () => ({
+  selectCanSetWorkspaceAutoArchive: mocks.selector(() => false),
+  selectWorkspaceAutoArchiveDisabled: mocks.selector(() => false),
+}));
+
+vi.mock('$features/hardware-console/device/connection-status', () => ({
+  microConnectedReadable: () => mocks.readable(false),
+}));
+
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { success: mocks.toastSuccess, error: mocks.toastError },
 }));

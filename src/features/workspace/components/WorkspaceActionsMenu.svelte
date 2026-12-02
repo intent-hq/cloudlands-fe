@@ -1,37 +1,6 @@
 <script lang="ts" module>
-  import type { IconDefinition } from '@fortawesome/free-solid-svg-icons';
-  import type { Snippet } from 'svelte';
-  import type { InstalledEditor } from '$store/renderer/slices/external-editors/external-editors-slice';
-
-  /**
-   * Additional menu action that can be added to the workspace actions menu
-   */
-  export interface MenuAction {
-    id: string;
-    label: string;
-    icon?: IconDefinition;
-    /** Custom icon snippet (takes priority over `icon` if both are provided) */
-    iconSnippet?: Snippet;
-    editor?: InstalledEditor;
-    onClick: () => void;
-    dividerBefore?: boolean;
-    variant?: 'default' | 'destructive';
-    shortcut?: string;
-    /** Current value shown after the label, such as a submenu's selection. */
-    detail?: string;
-    detailTone?: 'danger';
-    /** Marks the item as active/selected (renders a check indicator). */
-    checked?: boolean;
-    disabled?: boolean;
-    /** Why the item is unavailable; disables it and shows below the label. */
-    disabledReason?: string;
-    /** Child menu items; `onClick` is ignored when set. */
-    submenu?: MenuAction[];
-    /** Passive explanation shown below the submenu's choices. */
-    note?: string;
-    /** Checked submenu children are one exclusive radio selection; commands stay separate. */
-    selection?: 'single';
-  }
+  export type { MenuAction } from './menu-action';
+  import type { MenuAction } from './menu-action';
 </script>
 
 <script lang="ts">
@@ -83,6 +52,8 @@
     isDiff?: boolean;
     isWorkspaceRoot?: boolean;
     additionalActions?: MenuAction[];
+    /** Actions listed before the file actions; `additionalActions` follow them. */
+    leadingActions?: MenuAction[];
     /** Show delete file option for files (not directories) */
     showDeleteFileOption?: boolean;
     /** Callback after file is deleted */
@@ -109,6 +80,7 @@
     isDiff = false,
     isWorkspaceRoot = false,
     additionalActions = [],
+    leadingActions = [],
     showDeleteFileOption = false,
     onFileDeleted = undefined,
   }: Props = $props();
@@ -616,13 +588,23 @@
   }
 
   const menuActions: MenuAction[] = $derived.by(() => {
-    const result: MenuAction[] = [];
+    const additional = (actions: MenuAction[]): MenuAction[] =>
+      actions.map((action) => ({
+        ...action,
+        submenu: action.submenu ? additional(action.submenu) : undefined,
+        onClick: () => {
+          action.onClick();
+          if (action.closeOnSelect !== false) closeMenu();
+        },
+      }));
+    const result: MenuAction[] = additional(leadingActions);
     if (showFileActions) {
       if (canOpenExternalEditors && $isWorkspaceHostLocal$) {
         result.push({
           id: 'open-in',
           label: m.ui_openCombo_openInApp_tooltip(),
           icon: faUpRightFromSquare,
+          dividerBefore: result.length > 0,
           onClick: () => {},
           submenu: [
             ...visibleEditors.map((editor) => ({
@@ -676,15 +658,6 @@
           },
         });
     }
-    const additional = (actions: MenuAction[]): MenuAction[] =>
-      actions.map((action) => ({
-        ...action,
-        submenu: action.submenu ? additional(action.submenu) : undefined,
-        onClick: () => {
-          action.onClick();
-          closeMenu();
-        },
-      }));
     result.push(...additional(additionalActions));
     if (showArchiveOption && (onArchive || onUnarchive))
       result.push({

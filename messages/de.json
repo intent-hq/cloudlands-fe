@@ -546,8 +546,6 @@
   "chat_chatWorkspaceCard_anotherMachine_label": "Ein anderer Rechner",
   "chat_chatWorkspaceCard_machineNotAdded_label": "Auf einem Rechner, den diese App nicht hinzugefügt hat",
   "chat_chatWorkspaceCard_machineUnreachable_label": "{machine} ist nicht erreichbar",
-  "chat_chatWorkspaceCard_menu_archive_label": "Archivieren",
-  "chat_chatWorkspaceCard_menu_deleteSpace_label": "Space löschen…",
   "chat_chatWorkspaceCard_menu_openNewWindow_label": "In neuem Fenster öffnen",
   "chat_chatWorkspaceCard_menu_open_label": "Öffnen",
   "chat_chatWorkspaceCard_notFound_label": "Arbeitsbereich nicht gefunden",

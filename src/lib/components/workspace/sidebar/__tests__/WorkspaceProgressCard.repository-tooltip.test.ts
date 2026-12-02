@@ -130,6 +130,28 @@ vi.mock('$store/renderer/slices/git/git-selectors', () => ({
   selectAcceptChangesStatus: mocks.selector(() => null),
 }));
 
+// The workspace menu is covered by its own tests; keep its store wiring out of this suite.
+vi.mock('$features/workspace/menu/workspace-menu', () => ({
+  createWorkspaceLifecycleItems: () => [],
+  createWorkspaceShareItem: () => null,
+  createWorkspaceTransferItem: () => null,
+  joinWorkspaceActionSections: (sections: Record<string, unknown[]>) =>
+    Object.values(sections).flat(),
+  toMenuActions: (entries: unknown[]) => entries,
+}));
+vi.mock('$features/hardware-console/assignment/workspace-key-menu', () => ({
+  createWorkspaceMicroKeyMenu: () => [],
+}));
+vi.mock('$features/hardware-console/device/connection-status', async () => {
+  const { readable } = await import('svelte/store');
+  return { microConnectedReadable: () => readable(false) };
+});
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', async () => {
+  const { readable } = await import('svelte/store');
+  const off = Object.assign(() => readable(false), { select: () => false });
+  return { selectCanSetWorkspaceAutoArchive: off, selectWorkspaceAutoArchiveDisabled: off };
+});
+
 vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
   loadWorkspacesRequested: vi.fn(() => ({ type: 'workspace/loadWorkspacesRequested' })),
   removeWorkspaceEntity: Object.assign(
