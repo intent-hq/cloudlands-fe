@@ -163,7 +163,7 @@ function resolveMainHandlerChannel(
 // (cloudlands-fe#5229 broke a regex copy with valid registry code).
 
 /** A source file whose identifiers a channel expression is evaluated in. */
-export interface ChannelSourceFile {
+interface ChannelSourceFile {
   /** Absolute path, used to resolve relative imports. */
   filePath: string;
   source: string;
@@ -181,7 +181,7 @@ const moduleCache = new Map<string, Promise<Record<string, unknown>>>();
  * `ALIAS.GROUP.KEY`, …) in `file`'s scope. `index` is the call's offset, so a
  * name declared in several functions takes its nearest preceding declaration.
  */
-export async function resolveChannelReference(
+async function resolveChannelReference(
   argument: string,
   file: ChannelSourceFile,
   index = file.source.length,
@@ -311,7 +311,13 @@ function isShadowedAt(file: ChannelSourceFile, name: string, index: number, afte
   for (const { start, end } of heads) {
     if (start <= after || start >= index) continue;
     const tail = code.slice(end).match(/^\s*(?::\s*[^{};=()]+?)?\s*(=>)?\s*(\{)?/);
-    if (!tail || (!tail[1] && !tail[2])) continue;
+    if (!tail) continue;
+    if (!tail[1] && !tail[2]) {
+      // An unbraced loop body is one statement: `for (const channel of list) ipcMain.handle(…);`.
+      const loopHead = /\bfor\s*(?:await\s*)?$/.test(code.slice(Math.max(0, start - 12), start));
+      if (loopHead && index >= end && expressionContinues(code, end, index)) return true;
+      continue;
+    }
     const bodyStart = end + tail[0].length;
     if (index < bodyStart) continue;
     if (

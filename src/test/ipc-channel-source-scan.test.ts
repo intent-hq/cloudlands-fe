@@ -359,6 +359,16 @@ describe('scanMainInvokeHandlers channel resolution', () => {
       'channel',
     ],
     [
+      'an unbraced for-of body',
+      'for (const channel of list) ipcMain.handle(channel, () => 1);',
+      'channel',
+    ],
+    [
+      'an unbraced for-in body',
+      'for (const channel in map)\n  ipcMain.handle(channel, () => 1);',
+      'channel',
+    ],
+    [
       'a parameter over an import',
       'export function register(WINDOW_CHANNELS: { CLOSE: string }) {\n  ipcMain.handle(WINDOW_CHANNELS.CLOSE, () => 1);\n}',
       'WINDOW_CHANNELS.CLOSE',
