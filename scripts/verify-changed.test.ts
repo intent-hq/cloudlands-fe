@@ -3198,6 +3198,7 @@ describe('skipped full component suite', () => {
         },
         record: true,
         identities,
+        sourceIdentity: () => identities().source,
         log: (line: string) => lines.push(line),
       },
     );

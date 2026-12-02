@@ -62,6 +62,7 @@ import {
   CONFIG_ENV,
   configurationIdentity,
   createAttempt,
+  diffSources,
   INVOCATION_ENV,
   LANE_ENV,
   loadAttempts,
@@ -1496,6 +1497,28 @@ export async function invalidatedUnitFiles(changed, root = REPO_ROOT, options = 
   return { all: false, files };
 }
 
+/**
+ * Package files edited since the attempt hashed its source. Each check reads the
+ * live worktree, so after an edit a check can pass on a tree the attempt never
+ * recorded (cloudlands-fe#5290: knip passed on a fix committed mid-run).
+ */
+function sourceDrift(source, current) {
+  return diffSources(source.files, current.files);
+}
+
+const DRIFT_LIST_LIMIT = 20;
+
+function sourceDriftMessage(check, drift) {
+  const listed = drift.slice(0, DRIFT_LIST_LIMIT).map((path) => `  - ${path}`);
+  if (drift.length > DRIFT_LIST_LIMIT)
+    listed.push(`  … and ${drift.length - DRIFT_LIST_LIMIT} more`);
+  return [
+    `${check.label}: files changed while verify:changed was running, so this check and the rest no longer verify the tree it started on:`,
+    ...listed,
+    'Rerun once edits are finished; --resume reuses only the checks that finished before the change.',
+  ].join('\n');
+}
+
 /** Source, configuration, command and resolved-selection identities of a plan. */
 export function planIdentities(plan, selections, root) {
   return {
@@ -1801,6 +1824,20 @@ export async function runVerificationPlan(plan, root, options = {}) {
           `[verify:changed] ${error instanceof Error ? error.message : error}\n[verify:changed] --keep-going: continuing with the remaining checks`,
         );
         continue;
+      }
+      const drift = attempt
+        ? sourceDrift(identities.source, (options.sourceIdentity ?? sourceIdentity)(root))
+        : [];
+      if (drift.length) {
+        attempt.append({
+          type: 'check-end',
+          id: check.id,
+          invocation,
+          command,
+          status: 'source-changed',
+          changed: drift,
+        });
+        throw new Error(sourceDriftMessage(check, drift));
       }
       attempt?.append({
         type: 'check-end',
