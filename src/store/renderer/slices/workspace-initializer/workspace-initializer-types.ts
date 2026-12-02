@@ -427,6 +427,11 @@ export interface CompactWorkspaceInitializationSubmission extends WorkspaceIniti
     sessionId: string;
     title: string;
   } | null;
+  /**
+   * The parent chip's workspace (workspace lineage); absent or null for no parent. Sent as
+   * `workspace.create { parentWorkspaceId }` only on a daemon with `workspaceLineage: 1`.
+   */
+  parentWorkspaceId?: string | null;
 }
 
 export interface OnboardingWorkspaceInitializationSubmission extends WorkspaceInitializationSubmissionBase {

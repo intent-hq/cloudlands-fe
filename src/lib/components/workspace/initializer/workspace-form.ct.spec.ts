@@ -852,3 +852,69 @@ for (const explicitBranch of [false, true]) {
     });
   });
 }
+
+/** The `workspace.create` params the real create saga sent to the daemon. */
+async function sentCreateParams(page: import('@playwright/test').Page) {
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          window.__workspaceFormDaemonRequests?.filter(
+            ({ method }) => method === 'workspace.create',
+          ).length ?? 0,
+      ),
+    )
+    .toBe(1);
+  return page.evaluate(
+    () =>
+      window.__workspaceFormDaemonRequests?.find(({ method }) => method === 'workspace.create')
+        ?.params as Record<string, unknown>,
+  );
+}
+
+async function startFromParentInAnotherCodebase(page: import('@playwright/test').Page) {
+  const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
+  await expect(dialog.getByTestId('new-workspace-parent-chip')).toContainText(
+    'Plan workspace lineage',
+  );
+  const codebase = dialog.getByRole('button', { name: /^Codebase\b/ });
+  await codebase.click();
+  const picker = page.getByRole('dialog', { name: 'Codebase', exact: true });
+  await picker.getByRole('searchbox').fill('/fixture/tools');
+  await picker.getByRole('button', { name: 'tools (fixture-owner/tools)', exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(codebase).toContainText('tools');
+  const branch = dialog.getByRole('button', { name: /^Select a branch:/ });
+  await branch.click();
+  await page.getByRole('option', { name: /^main\b/ }).click();
+  await expect(branch).toContainText('main');
+  await dialog.locator('[contenteditable=true]').fill('Carry the parent to another codebase.');
+  return dialog;
+}
+
+test('starting from a parent in another codebase and branch still sends the parent', async ({
+  mount,
+  page,
+}) => {
+  await mount(WorkspaceForm, { props: { modal: true, scenario: 'parent-chip-submit' } });
+  const dialog = await startFromParentInAnotherCodebase(page);
+  await dialog.locator('[data-dialog-primary-action]').click();
+
+  expect(await sentCreateParams(page)).toMatchObject({
+    parentWorkspaceId: 'preview-parent-workspace',
+    repositoryPath: '/fixture/tools',
+    baseRef: 'main',
+  });
+});
+
+test('removing the parent chip before creating sends no parent', async ({ mount, page }) => {
+  await mount(WorkspaceForm, { props: { modal: true, scenario: 'parent-chip-submit' } });
+  const dialog = await startFromParentInAnotherCodebase(page);
+  await dialog.getByRole('button', { name: "Don't start from Plan workspace lineage" }).click();
+  await expect(dialog.getByTestId('new-workspace-parent-chip')).toHaveCount(0);
+  await dialog.locator('[data-dialog-primary-action]').click();
+
+  const params = await sentCreateParams(page);
+  expect(params).toMatchObject({ repositoryPath: '/fixture/tools', baseRef: 'main' });
+  expect(params).not.toHaveProperty('parentWorkspaceId');
+});

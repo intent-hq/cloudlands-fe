@@ -129,6 +129,8 @@ const mocks = vi.hoisted(() => {
 vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
   selectPrincipalActionContext: mocks.selector(() => mocks.role.context),
   selectHostRole: mocks.selector(() => (mocks.role.hidesOwnerActions ? 'guest' : 'owner')),
+  selectWorkspaceLineageSupported: mocks.selector(() => false),
+  selectWorkspaceCreationVisible: mocks.selector(() => false),
 }));
 
 vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', () => ({

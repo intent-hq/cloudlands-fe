@@ -54,12 +54,32 @@ import {
 import { createFakeDaemon } from '../../test/fake-daemon-socket';
 import { setPage } from '../../test/fake-sveltekit-page';
 import { warmImport } from '../../test/warm-import';
+import helloCapabilities from '../../../tests/fixtures/hello-capabilities.json';
+import { CURRENT_PROTOCOL_VERSION } from '../../test/current-protocol-version';
+
+function regularCapabilities(): Record<string, unknown> {
+  const profile = helloCapabilities.profiles.find((entry) => entry.id === 'regular');
+  if (!profile) throw new Error('hello-capabilities.json has no regular profile');
+  return { ...profile.capabilities };
+}
 
 /** Pages in one full `workspace.list` read; one admission reads the list once. */
 const LIST_PAGES = 5;
 const ONE_FULL_LIST = { 'workspace.list': LIST_PAGES };
 
 const daemon = createFakeDaemon();
+// Workspace lineage: workspace 2 starts from workspace 1; workspace 3 from a purged workspace
+// that only a `workspace.list { includeRetired }` read returns.
+const PURGED_PARENT = 'purged-parent';
+daemon.handle('client.hello', () => ({
+  clientId: 'request-budget-client',
+  protocolVersion: CURRENT_PROTOCOL_VERSION,
+  server: {
+    protocolVersion: CURRENT_PROTOCOL_VERSION,
+    daemonMode: 'regular',
+    capabilities: { ...regularCapabilities(), workspaceLineage: 1 },
+  },
+}));
 /** Workspaces whose management the caller has been granted since boot. */
 const granted = new Set<string>();
 const workspaceId = (n: number) => `amber-forest-${n}`;
@@ -71,11 +91,22 @@ const workspaceRow = (n: number) => ({
   status: 'active',
   repositoryPath: `/repos/project-${n}`,
   updatedAt: `2026-11-0${n}T00:00:00Z`,
+  ...(n === 2 ? { parentWorkspaceId: workspaceId(1) } : {}),
+  ...(n === 3 ? { parentWorkspaceId: PURGED_PARENT } : {}),
 });
+const purgedParentRow = {
+  id: PURGED_PARENT,
+  title: 'Purged parent',
+  myRole: 'owner',
+  status: 'retired',
+  repositoryPath: '/repos/purged',
+  updatedAt: '2026-10-01T00:00:00Z',
+};
 daemon.handle('workspace.list', (params) => {
   const page = Number(params?.nextToken ?? 0);
+  const retired = params?.includeRetired === true && page === 0 ? [purgedParentRow] : [];
   return {
-    workspaces: [workspaceRow(page + 1)],
+    workspaces: [workspaceRow(page + 1), ...retired],
     nextToken: page + 1 < LIST_PAGES ? String(page + 1) : null,
   };
 });
@@ -133,6 +164,7 @@ const settings = () => import('../(app)/settings/+page.svelte') as Promise<{ def
 warmImport(() => import('../(app)/+layout.svelte'));
 warmImport(() => import('../(app)/+page.svelte'));
 warmImport(() => import('../(app)/settings/+page.svelte'));
+warmImport(() => import('$lib/components/workspace/MultiSelectTabbedSidebar.svelte'));
 
 beforeAll(async () => {
   app = await bootApp(layout);
@@ -265,5 +297,39 @@ describe('daemon request budgets', () => {
       'agent.pendingPermissions': 2,
       'workspace.list': 0,
     });
+
+    // Workspace lineage: purged (retired) relatives are left out of the live list, so a
+    // workspace surface may read them. Retained, inactive surfaces never do, even with a live
+    // relative or a parent that is not loaded.
+    const { default: Sidebar } =
+      await import('$lib/components/workspace/MultiSelectTabbedSidebar.svelte');
+    const { selectWorkspaceLineageRows } =
+      await import('$features/workspace-lineage/workspace-lineage-selectors');
+    counter.reset();
+    const retained = [2, 3].map(
+      (n) => render(Sidebar, { props: { workspaceId: workspaceId(n), active: false } }).unmount,
+    );
+    await settle();
+    expectWithinBudget('inactive workspace surfaces with relatives', { 'workspace.list': 0 });
+
+    // The active surface of a workspace whose only relative is a purged parent reads the
+    // retired rows once, and Related then shows that parent.
+    counter.reset();
+    const shown = render(Sidebar, { props: { workspaceId: workspaceId(3), active: true } });
+    await settle();
+    expectWithinBudget('active surface with a purged parent', ONE_FULL_LIST);
+    expect
+      .soft(
+        selectWorkspaceLineageRows
+          .select(store.state, workspaceId(3))
+          .map((row) => [row.workspace.id, row.role]),
+        'Related shows the purged parent',
+      )
+      .toEqual([
+        [PURGED_PARENT, 'parent'],
+        [workspaceId(3), 'current'],
+      ]);
+    shown.unmount();
+    retained.forEach((unmount) => unmount());
   }, 180_000);
 });

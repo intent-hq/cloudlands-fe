@@ -27,6 +27,16 @@ describe('multi-select sidebar tabs', () => {
     expect([...normalizeSelectedTabs(['people', 'context'], true, false)]).toEqual(['context']);
   });
 
+  it('keeps Related only for a workspace with a parent or children', () => {
+    expect([...normalizeSelectedTabs(['related'], false, true, false, false, true)]).toEqual([
+      'related',
+    ]);
+    expect([...normalizeSelectedTabs(['related'])]).toEqual(['agents']);
+    expect([...normalizeSelectedTabs(['related', 'files'], false, true, false, false)]).toEqual([
+      'files',
+    ]);
+  });
+
   it('opens People above Agents by default only when the workspace has people', () => {
     const fresh = selectMultiSelectSidebarSelectedTabIds.select(
       { sidebarNav: { multiSelectSelectedTabIdsByWorkspaceId: {} } } as unknown as StoreState,

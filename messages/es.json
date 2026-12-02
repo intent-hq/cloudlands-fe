@@ -9641,5 +9641,13 @@
   "intentApps_launcher_settings_link": "Ir a los ajustes de apps",
   "intentApps_launcher_launchingApp_ariaLabel": "{name}, abriéndose",
   "intentApps_launcher_runningApp_ariaLabel": "{name}, en ejecución",
-  "intentApps_launcher_stop_ariaLabel": "Detener {name}"
+  "intentApps_launcher_stop_ariaLabel": "Detener {name}",
+  "workspace_lineage_newFromThis_label": "Nuevo espacio de trabajo a partir de este…",
+  "workspace_lineage_parentChip_tooltip": "Parte de {title}",
+  "workspace_lineage_parentChip_remove_ariaLabel": "No partir de {title}",
+  "workspace_lineage_related_label": "Relacionados",
+  "workspace_lineage_related_new_tooltip": "Nuevo espacio de trabajo a partir de este",
+  "workspace_lineage_related_search_placeholder": "Buscar espacios de trabajo relacionados",
+  "workspace_lineage_related_noMatch_label": "No hay espacios de trabajo coincidentes",
+  "workspace_lineage_related_archived_label": "Archivado"
 }
