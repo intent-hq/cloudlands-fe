@@ -38,6 +38,9 @@
       disconnected: state('disconnected'),
       // The host runs no agents: its row shows the hub marker, and it is not its own runner.
       orchestrator: state('orchestrator'),
+      // `machineStrategy: 1`: the "Start new agents on" picker, owner and member.
+      'least-busy': state('least-busy'),
+      'least-busy-member': state('least-busy-member'),
     },
     captureReadiness: { selector: '[data-machine-order-section], [data-nodes-section]' },
   });

@@ -150,6 +150,29 @@ export function startOnOptions({
 }
 
 /**
+ * With the `leastBusy` machine strategy (PROTOCOL `methods/nodes.md` →
+ * "Machine strategy"), an "Auto" row first: its id is
+ * {@link START_ON_BACKEND}, so it is the default before the user chooses and is
+ * sent as no placement, which lets the backend rank runners by load. An
+ * explicit runner skips that ranking. Without rows to rank, no Auto row.
+ */
+export function withStartOnAuto(
+  options: readonly StartOnOption[],
+  leastBusy: boolean,
+): StartOnOption[] {
+  if (!leastBusy || options.length === 0) return [...options];
+  return [
+    {
+      id: START_ON_BACKEND,
+      label: m.remoteMachines_startOn_auto_label(),
+      platform: null,
+      disabled: false,
+    },
+    ...options,
+  ];
+}
+
+/**
  * The label of the backend's row among Start On rows (not always first with
  * `machineOrder: 1`); `fallback` (the backend's name) on an orchestrator,
  * which has no row.
@@ -185,7 +208,11 @@ export function startOnModelMachineId(
     return startOnCloudMachineId(effective) ? undefined : effective;
   if (!orchestrator) return undefined;
   return options.find(
-    (option) => option.id !== START_ON_HOST && option.kind !== 'cloud' && !option.disabled,
+    (option) =>
+      option.id !== START_ON_HOST &&
+      option.id !== START_ON_BACKEND &&
+      option.kind !== 'cloud' &&
+      !option.disabled,
   )?.id;
 }
 
