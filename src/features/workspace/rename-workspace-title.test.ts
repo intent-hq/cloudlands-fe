@@ -10,14 +10,12 @@ const mocks = vi.hoisted(() => ({
   state: { workspace: undefined as unknown as WorkspaceState },
 }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mocks.state,
     dispatch: mocks.dispatch,
-    get state() {
-      return mocks.state;
-    },
-  },
-}));
+  }),
+);
 
 vi.mock('$store/renderer/slices/workspace/utils/workspace.client', () => ({
   workspaceClient: { update: mocks.update },

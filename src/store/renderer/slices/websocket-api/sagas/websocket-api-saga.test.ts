@@ -17,7 +17,6 @@ import {
 } from '$features/settings/websocket-api-credentials';
 import { websocketApiSaga } from './websocket-api-saga';
 import { selfPublicationRequested } from '../../connections/connections-slice';
-import { select } from 'typed-redux-saga';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -38,17 +37,9 @@ vi.mock('$lib/components/patterns/notify', () => ({
   notify: { success: mocks.notify, error: mocks.notify },
 }));
 vi.mock('qrcode', () => ({ default: { toDataURL: mocks.qr } }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
-    createSelector: (fn: (...args: any[]) => any) =>
-      Object.assign(fn, {
-        select: fn,
-        effect: function* (...args: any[]) {
-          return yield* select(fn, ...args);
-        },
-      }),
-  },
-}));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule(),
+);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

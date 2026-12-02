@@ -12,7 +12,11 @@ vi.mock('$features/navigation/link-handler', () => ({ handleLink }));
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
-vi.mock('$store/renderer/store', () => ({ store: { dispatch } }));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    dispatch,
+  }),
+);
 const liveTitles = vi.hoisted(() => {
   let titles: Record<string, string> = {};
   return {

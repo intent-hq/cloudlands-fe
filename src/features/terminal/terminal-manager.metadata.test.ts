@@ -19,17 +19,12 @@ const mocks = vi.hoisted(() => ({
 // terminals-selectors.ts (same resolved module): `createSelector` runs at that
 // module's init, so the mock must provide it. `.select(state, ...)` mirrors
 // Themis behavior of evaluating against the explicitly passed state.
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mocks.state,
     dispatch: mocks.dispatch,
-    get state() {
-      return mocks.state;
-    },
-    createSelector: (fn: (state: unknown, ...args: unknown[]) => unknown) => ({
-      select: (state: unknown, ...args: unknown[]) => fn(state, ...args),
-    }),
-  },
-}));
+  }),
+);
 
 vi.mock('./TerminalAdapter', () => ({
   TerminalAdapter: vi.fn(function () {

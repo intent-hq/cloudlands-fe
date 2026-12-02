@@ -19,12 +19,11 @@ vi.mock('$app/navigation', async (importOriginal) => {
     goto: landingNavigation(mocks.goto),
   };
 });
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
     dispatch: mocks.dispatch,
-    state: {},
-  },
-}));
+  }),
+);
 vi.mock('$features/navigation/link-handler', () => ({ handleLink: mocks.handleLink }));
 
 beforeEach(() => {
