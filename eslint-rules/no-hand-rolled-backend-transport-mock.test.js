@@ -31,6 +31,9 @@ const tester = new RuleTester({
   languageOptions: { ecmaVersion: 2022, sourceType: 'module', parser: tsParser },
 });
 const error = (line) => ({ messageId: 'handRolled', line });
+// What the fix wraps each returned object in, relative to the linted file.
+const fake = (relative = '../../../test/mocks/backend-transport-fake') =>
+  `(await import('${relative}')).createBackendTransportFake`;
 
 describe('no-hand-rolled-backend-transport-mock guidance', () => {
   it('points at the shared fake, the scripted mock and the incident', () => {
@@ -221,6 +224,11 @@ vi.mock('$lib/client/live/backend-transport', () => ({
   backendRequest: vi.fn(),
   onBackendNotification: vi.fn(),
 }));`,
+      output: `
+vi.mock('$lib/client/live/backend-transport', async () => ${fake()}({
+  backendRequest: vi.fn(),
+  onBackendNotification: vi.fn(),
+}));`,
       errors: [error(2)],
     },
     {
@@ -230,6 +238,11 @@ vi.mock('$lib/client/live/backend-transport', () => ({
 vi.mock('$lib/client/live/backend-transport', () => {
   const fake = { backendRequest: vi.fn() };
   return { ...fake, readBackendHello: () => fake.backendRequest('client.hello', {}) };
+});`,
+      output: `
+vi.mock('$lib/client/live/backend-transport', async () => {
+  const fake = { backendRequest: vi.fn() };
+  return ${fake()}({ ...fake, readBackendHello: () => fake.backendRequest('client.hello', {}) });
 });`,
       errors: [error(2)],
     },
@@ -241,6 +254,11 @@ vi.mock('./backend-transport', () => ({ backendRequest: vi.fn() }));
 vi.mock('../live/backend-transport.ts', () => ({ backendRequest: vi.fn() }));
 vi.doMock(\`$lib/client/live/backend-transport\`, () => ({ backendRequest: vi.fn() }));
 vi.mock(import('$lib/client/live/backend-transport'), () => ({ backendRequest: vi.fn() }));`,
+      output: `
+vi.mock('./backend-transport', async () => ${fake()}({ backendRequest: vi.fn() }));
+vi.mock('../live/backend-transport.ts', async () => ${fake()}({ backendRequest: vi.fn() }));
+vi.doMock(\`$lib/client/live/backend-transport\`, async () => ${fake()}({ backendRequest: vi.fn() }));
+vi.mock(import('$lib/client/live/backend-transport'), async () => ${fake()}({ backendRequest: vi.fn() }));`,
       errors: [error(2), error(3), error(4), error(5)],
     },
     {
@@ -251,6 +269,7 @@ const transport = vi.hoisted(() => ({ backendRequest: vi.fn() }));
 vi.mock('$lib/client/live/backend-transport', () => transport);
 const factory = () => ({ backendRequest: vi.fn() });
 vi.mock('$lib/client/live/backend-transport', factory);`,
+      output: null,
       errors: [error(3), error(5)],
     },
     {
@@ -261,6 +280,7 @@ vi.mock('$lib/client/live/backend-transport', async () => {
   if (process.env.REAL) return (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake();
   return { backendRequest: vi.fn() };
 });`,
+      output: null,
       errors: [error(2)],
     },
     {
@@ -272,6 +292,7 @@ vi.mock('$lib/client/live/backend-transport', async () => {
     return (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake();
   }
 });`,
+      output: null,
       errors: [error(2)],
     },
     {
@@ -285,6 +306,7 @@ vi.mock('$lib/client/live/backend-transport', async () => {
   const { createBackendTransportFake } = await import('../../../test/mocks/backend-transport-fake');
   return createBackendTransportFake;
 });`,
+      output: null,
       errors: [error(2), error(5)],
     },
     {
@@ -295,6 +317,7 @@ vi.mock('$lib/client/live/backend-transport', async () => ({
   backendRequest: vi.fn(),
   ...(await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake(),
 }));`,
+      output: null,
       errors: [error(2)],
     },
     {
@@ -304,6 +327,9 @@ vi.mock('$lib/client/live/backend-transport', async () => ({
       code: `
 vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: vi.fn() }));
 vi.doMock('$lib/client/live/backend-transport', () => ({ backendRequest: vi.fn() }));`,
+      output: `
+vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: vi.fn() }));
+vi.doMock('$lib/client/live/backend-transport', async () => ${fake()}({ backendRequest: vi.fn() }));`,
       errors: [error(3)],
     },
     {
@@ -312,7 +338,77 @@ vi.doMock('$lib/client/live/backend-transport', () => ({ backendRequest: vi.fn()
       options: [{ baseline: { 'src/lib/client/live/other.test.ts': 3 } }],
       code: `
 vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: vi.fn() }));`,
+      output: `
+vi.mock('$lib/client/live/backend-transport', async () => ${fake()}({ backendRequest: vi.fn() }));`,
       errors: [error(2)],
+    },
+    {
+      name: 'fix: the fake path is relative to each test file, in .js files too',
+      filename: path.resolve('tests/unit/probe.test.js'),
+      code: `
+vi.mock('$lib/client/live/backend-transport', () => ({}));`,
+      output: `
+vi.mock('$lib/client/live/backend-transport', async () => ${fake('../../src/test/mocks/backend-transport-fake')}({}));`,
+      errors: [error(2)],
+    },
+    {
+      name: 'fix: a sibling of src/test/mocks gets a ./ path',
+      filename: path.resolve('src/test/probe.test.ts'),
+      code: `
+vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest }));`,
+      output: `
+vi.mock('$lib/client/live/backend-transport', async () => ${fake('./mocks/backend-transport-fake')}({ backendRequest }));`,
+      errors: [error(2)],
+    },
+    {
+      name: 'fix: every own return of an async block body, keeping parameters and comments',
+      filename,
+      code: `
+vi.mock('$lib/client/live/backend-transport', async (importOriginal) => {
+  const { BackendError } = await importOriginal();
+  const make = () => ({ id: 'not a module' });
+  if (mocks.offline) {
+    return { backendRequest: vi.fn(async () => { throw new BackendError(make()); }) };
+  }
+  return {
+    // Drives every request.
+    backendRequest: mocks.request,
+  };
+});`,
+      output: `
+vi.mock('$lib/client/live/backend-transport', async (importOriginal) => {
+  const { BackendError } = await importOriginal();
+  const make = () => ({ id: 'not a module' });
+  if (mocks.offline) {
+    return ${fake()}({ backendRequest: vi.fn(async () => { throw new BackendError(make()); }) });
+  }
+  return ${fake()}({
+    // Drives every request.
+    backendRequest: mocks.request,
+  });
+});`,
+      errors: [error(2)],
+    },
+    {
+      name: 'fix: a TypeScript wrapper keeps its parentheses',
+      filename,
+      code: `
+vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest }) as never);`,
+      output: `
+vi.mock('$lib/client/live/backend-transport', async () => (${fake()}({ backendRequest })) as never);`,
+      errors: [error(2)],
+    },
+    {
+      name: 'no fix: a declared return type, type parameters or a function expression',
+      filename,
+      code: `
+vi.mock('$lib/client/live/backend-transport', (): Transport => ({ backendRequest }));
+vi.mock('$lib/client/live/backend-transport', <T,>() => ({ backendRequest }));
+vi.mock('$lib/client/live/backend-transport', function () {
+  return { backendRequest };
+});`,
+      output: null,
+      errors: [error(2), error(3), error(4)],
     },
   ],
 });
