@@ -8,6 +8,7 @@ import {
 import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
 import { CHIEF_WORKSPACE_ID, type WorkspaceId } from '$shared/types/branded-ids';
 import type { GithubLinkDefaultAction, LinkHandlerOptions } from '$shared/utils/link-helpers';
+import type { ResolvedBrowserLinkTarget } from '$lib/utils/browser-link-open';
 import type { Workspace } from '$shared/types';
 import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
 import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
@@ -45,7 +46,9 @@ vi.mock('../../shared/generated/ipc-client', () => ({
 }));
 
 // Entry-point URL resolution (loopback rewrite/probe/tunnel); echoes by default
-const resolveBrowserLinkForOpenMock = vi.hoisted(() => vi.fn(async (url: string) => ({ url })));
+const resolveBrowserLinkForOpenMock = vi.hoisted(() =>
+  vi.fn(async (url: string): Promise<ResolvedBrowserLinkTarget> => ({ url })),
+);
 vi.mock('$lib/utils/browser-link-open', () => ({
   resolveBrowserLinkForOpen: resolveBrowserLinkForOpenMock,
 }));
