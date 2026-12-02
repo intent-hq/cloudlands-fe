@@ -155,6 +155,16 @@ export const selectConversationGoalSupported = store.createSelector(
 );
 
 /**
+ * The connected daemon supports agent steer
+ * (`client.hello` `server.capabilities.agentSteer: 1`): `priority: "steer"`,
+ * `agent.sendQueuedMessageNow { mode: "steer" }` and `AgentLite.steerable`.
+ * Missing or malformed values show no Steer action.
+ */
+export const selectAgentSteerSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.agentSteer === 1,
+);
+
+/**
  * The connected daemon retries a remote agent's failed setup
  * (`server.capabilities.remoteSetupRetry === 1`, `agent.retrySetup`). False
  * while the principal snapshot is not ready.

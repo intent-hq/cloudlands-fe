@@ -71,6 +71,8 @@ export type UserPreferencesState = {
   collapseToolRuns: boolean;
   /** Whether a finished turn's work folds behind one "Worked for" row above its final reply. */
   collapseIntermediateOutput: boolean;
+  /** ⌘Enter (`chat.force-send`) steers a busy steerable agent instead of interrupting it. */
+  forceSendSteers: boolean;
   shellTransparencyEnabled: boolean;
   /** Linux/Windows: hide the native menu bar until Alt is pressed. */
   menuBarAutoHide: boolean;
@@ -169,6 +171,7 @@ export const initialState: UserPreferencesStoreState = {
   chatContentWidth: 'full',
   collapseToolRuns: true,
   collapseIntermediateOutput: false,
+  forceSendSteers: false,
   shellTransparencyEnabled: true,
   // Unsaved, on for Intent OS (main mirrors the same default).
   menuBarAutoHide: isIntentOsRenderer(),
@@ -421,6 +424,17 @@ export const setCollapseIntermediateOutput = collapseIntermediateOutputPreferenc
 
 export const toggleCollapseIntermediateOutput = collapseIntermediateOutputPreference.toggleAction;
 
+const forceSendSteersPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'forceSendSteers',
+  setActionName: 'setForceSendSteers',
+  toggleActionName: 'toggleForceSendSteers',
+});
+
+export const setForceSendSteers = forceSendSteersPreference.setAction;
+
+export const toggleForceSendSteers = forceSendSteersPreference.toggleAction;
+
 const shellTransparencyPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
   field: 'shellTransparencyEnabled',
@@ -659,6 +673,7 @@ userPreferencesReducer.with(setChatContentWidth, (state, { payload: [width] }) =
 );
 collapseToolRunsPreference.register(userPreferencesReducer);
 collapseIntermediateOutputPreference.register(userPreferencesReducer);
+forceSendSteersPreference.register(userPreferencesReducer);
 shellTransparencyPreference.register(userPreferencesReducer);
 menuBarAutoHidePreference.register(userPreferencesReducer);
 reduceMotionOnBatteryPreference.register(userPreferencesReducer);

@@ -1,3 +1,4 @@
+import { selectForceSendSteersAgent } from '$features/agent-steer/agent-steer-selectors';
 import { selectQueueMutationBlocked } from '../../pending-submissions/pending-submissions-selectors';
 import { remoteAttachmentFailure } from '$features/remote-machines/agent-location';
 import { prepareSubmissionRetry } from '$features/agent/chat-submission-retry';
@@ -160,7 +161,7 @@ type LifecycleSendOptions = {
   messageMetadata?: SendMessagePayload['messageMetadata'];
   userAppMessageId?: string;
   model?: string;
-  priority?: 'interrupt';
+  priority?: 'interrupt' | 'steer';
 };
 
 function hasSendableMessageContent(
@@ -203,15 +204,30 @@ function* sendQueuedNow(
   agentId: string,
   wsId: string,
   messageId: string,
+  mode?: 'steer',
 ): SagaGenerator<QueuedMessageSendOutcome> {
   if (yield* selectQueueMutationBlocked.effect(agentId, wsId, messageId))
     throw new Error(m.agent_chatSend_sendNowRejected_error());
   const ownership = captureAgentMutationOwnership(agentId, wsId);
-  const result = yield* call([appClient.agents, appClient.agents.sendQueuedNow], {
+  let result = yield* call([appClient.agents, appClient.agents.sendQueuedNow], {
     agentId,
     workspaceId: wsId,
     messageId,
+    ...(mode ? { mode } : {}),
   });
+  // The agent lost steer support after the click: the entry is still queued,
+  // so send it once as an interrupt (the default mode).
+  if (mode === 'steer' && result.steerUnsupported) {
+    logger.info('Queued steer refused (steer-unsupported); sending as interrupt', {
+      agentId,
+      messageId,
+    });
+    result = yield* call([appClient.agents, appClient.agents.sendQueuedNow], {
+      agentId,
+      workspaceId: wsId,
+      messageId,
+    });
+  }
   if (!result.success) {
     throw new Error(result.error ?? m.agent_chatSend_sendNowRejected_error());
   }
@@ -320,6 +336,7 @@ function* performQueuedMutation(
     request.agentId,
     request.workspaceId,
     request.messageId,
+    operation.mode,
   );
   return { status: 'succeeded', sendOutcome };
 }
@@ -736,6 +753,10 @@ function* handleSend(action: SendAction): SagaGenerator<void> {
   }
   if (!hasSendableMessageContent(payload.text, payload)) return;
   const forceSubmit = payload.forceSubmit === true;
+  // ⌘Enter steers a busy steerable agent when the user opted in; otherwise it
+  // interrupts as before. Read at send time so a flip of `steerable` since
+  // the keypress picks the right priority.
+  const steer = forceSubmit && (yield* selectForceSendSteersAgent.effect(agentId));
   yield* dispatchToLifecycle(
     agentId,
     payload.wsId,
@@ -749,7 +770,7 @@ function* handleSend(action: SendAction): SagaGenerator<void> {
       noteIds: payload.noteIds,
       messageMetadata: payload.messageMetadata,
       userAppMessageId: payload.userAppMessageId,
-      priority: forceSubmit ? 'interrupt' : undefined,
+      priority: steer ? 'steer' : forceSubmit ? 'interrupt' : undefined,
     },
     forceSubmit,
   );

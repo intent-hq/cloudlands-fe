@@ -315,6 +315,59 @@ describe('agent-send wire contract (pending agent, first message)', () => {
     expect(sendCall[1]).not.toHaveProperty('workspaceContextStr');
   }, 30000);
 
+  describe('steer refused with steer-unsupported', () => {
+    const steerUnsupported = () =>
+      Object.assign(new Error('Invalid params'), {
+        code: -32602,
+        data: { code: 'steer-unsupported', agentId: AGENT },
+      });
+    const sendPriorities = () =>
+      backendRequestMock.mock.calls
+        .filter(([method]) => method === 'agent.sendMessage')
+        .map(([, params]) => (params as { priority?: string }).priority);
+
+    it('retries once as an interrupt with the same message', async () => {
+      let refused = false;
+      backendRequestMock.mockImplementation(async (method: string) => {
+        if (method === 'agent.get') return { agent: daemonPendingAgent };
+        if (method === 'agent.sendMessage') {
+          if (!refused) {
+            refused = true;
+            throw steerUnsupported();
+          }
+          return { success: true, queued: false, messageId: 'm-1' };
+        }
+        return {};
+      });
+      await sendMessage(AGENT, 'also run the tests', workspace(), { priority: 'steer' });
+      expect(sendPriorities()).toEqual(['steer', 'interrupt']);
+      const sends = backendRequestMock.mock.calls.filter(([m]) => m === 'agent.sendMessage');
+      expect(sends[1]![1]).toMatchObject({
+        content: 'also run the tests',
+        userAppMessageId: (sends[0]![1] as { userAppMessageId: string }).userAppMessageId,
+      });
+    });
+
+    it('does not retry other refusals or a refused interrupt', async () => {
+      backendRequestMock.mockImplementation(async (method: string) => {
+        if (method === 'agent.get') return { agent: daemonPendingAgent };
+        if (method === 'agent.sendMessage') throw steerUnsupported();
+        return {};
+      });
+      await sendMessage(AGENT, 'interrupt me', workspace(), { priority: 'interrupt' }).catch(
+        () => undefined,
+      );
+      expect(sendPriorities()).toEqual(['interrupt']);
+
+      backendRequestMock.mockClear();
+      await sendMessage(AGENT, 'steer me', workspace(), { priority: 'steer' }).catch(
+        () => undefined,
+      );
+      // The interrupt retry fails too: exactly one retry, then the send fails.
+      expect(sendPriorities()).toEqual(['steer', 'interrupt']);
+    });
+  });
+
   it('handles queued response (auto-queue race) by clearing streaming and seeding the queue', async () => {
     // When agent.sendMessage returns { success: true, queued: true,
     // queuedMessage } (auto-queue race during interrupt), the FE must NOT

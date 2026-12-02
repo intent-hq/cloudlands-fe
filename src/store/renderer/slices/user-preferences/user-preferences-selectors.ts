@@ -75,6 +75,10 @@ export const selectCollapseIntermediateOutput = store.createSelector((state) => 
   return state.userPreferences?.collapseIntermediateOutput ?? false;
 });
 
+export const selectForceSendSteers = store.createSelector((state) => {
+  return state.userPreferences?.forceSendSteers ?? false;
+});
+
 export const selectShellTransparencyEnabled = store.createSelector((state) => {
   return state.userPreferences?.shellTransparencyEnabled ?? true;
 });

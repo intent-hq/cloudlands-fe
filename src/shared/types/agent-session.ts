@@ -368,6 +368,13 @@ export interface AgentSession extends AgentNodeFields {
   goal?: string;
 
   /**
+   * The live provider session can take a steer (`steerable`, AgentLite /
+   * `agent.getSession`; PROTOCOL `methods/agents.md` "Steering a running
+   * turn"). Omitted by older daemons; `agent:updated { steerable }` converges it.
+   */
+  steerable?: boolean;
+
+  /**
    * Who wrote the current goal (`goalSetBy`, PROTOCOL `methods/agents.md`
    * "Conversation goal" → "Attribution"): the writer's principal plus a
    * profile snapshot taken at write time. Present only with `goal` and a

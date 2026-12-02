@@ -45,6 +45,8 @@ interface HostCapabilities {
   sessionImport?: 1;
   /** Conversation goal: `/goal`, `agent.setGoal`, `goal` on sessions (PROTOCOL `methods/agents.md`). */
   conversationGoal?: 1;
+  /** Agent steer: `priority: "steer"`, `AgentLite.steerable` (PROTOCOL `methods/agents.md` "Steering a running turn"). */
+  agentSteer?: 1;
   /** `agent.retrySetup`: retry a remote agent's failed setup (PROTOCOL `methods/nodes.md`). */
   remoteSetupRetry?: 1;
   /** `github.repos.owners/create` and, with `gitlabCheckout`, `sourceControl.checkout.namespaces/createProject`. */
@@ -110,6 +112,7 @@ export function parsePrincipalSnapshot(hello: unknown, value: unknown): Principa
     ...(bag.remoteAgentSkills === 1 ? { remoteAgentSkills: 1 as const } : {}),
     ...(bag.sessionImport === 1 ? { sessionImport: 1 as const } : {}),
     ...(bag.conversationGoal === 1 ? { conversationGoal: 1 as const } : {}),
+    ...(bag.agentSteer === 1 ? { agentSteer: 1 as const } : {}),
     ...(bag.remoteSetupRetry === 1 ? { remoteSetupRetry: 1 as const } : {}),
     ...(bag.repoCreate === 1 ? { repoCreate: 1 as const } : {}),
     ...(bag.workspaceLineage === 1 ? { workspaceLineage: 1 as const } : {}),
