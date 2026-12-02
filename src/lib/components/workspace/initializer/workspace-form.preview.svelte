@@ -22,7 +22,8 @@
       | 'opening-hydration'
       | 'opening-late-prefill'
       | 'parent-chip'
-      | 'parent-chip-long';
+      | 'parent-chip-long'
+      | 'parent-chip-submit';
     modal?: boolean;
   }
 
@@ -57,6 +58,8 @@
         props: { scenario: 'parent-chip-long' },
         setup: () => setupWorkspaceFormPreview('parent-chip-long'),
       },
+      // The real create saga records its daemon requests (see the fixture).
+      'parent-chip-submit': { props: { modal: true, scenario: 'parent-chip-submit' } },
       // Attachments with the first agent on another machine: Machine stays editable.
       'remote-attachments': {
         props: { scenario: 'remote-attachments' },
