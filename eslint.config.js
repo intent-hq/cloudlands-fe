@@ -54,6 +54,8 @@ import noModuleLevelSvelteStoreRule from './eslint-rules/no-module-level-svelte-
 import noHandRolledBackendTransportMockRule from './eslint-rules/no-hand-rolled-backend-transport-mock.js';
 import noHandRolledNavigationMockRule from './eslint-rules/no-hand-rolled-navigation-mock.js';
 import noHandRolledSelectorsMockRule from './eslint-rules/no-hand-rolled-selectors-mock.js';
+import noHandRolledStoreMockRule from './eslint-rules/no-hand-rolled-store-mock.js';
+import noHandRolledSliceMockRule from './eslint-rules/no-hand-rolled-slice-mock.js';
 import noDirectReducedMotionQueryRule, {
   SOURCE_OF_TRUTH_FILES as reducedMotionSourceOfTruthFiles,
   TEST_FILE_GLOBS as reducedMotionTestFileGlobs,
@@ -75,6 +77,8 @@ const handRolledBackendTransportMockBaseline =
   baselineCounts(lintBaseline['no-hand-rolled-backend-transport-mock']) ?? {};
 const handRolledSelectorsMockBaseline =
   baselineCounts(lintBaseline['no-hand-rolled-selectors-mock']) ?? {};
+const handRolledStoreMockBaseline = baselineCounts(lintBaseline['no-hand-rolled-store-mock']) ?? {};
+const handRolledSliceMockBaseline = baselineCounts(lintBaseline['no-hand-rolled-slice-mock']) ?? {};
 // The component-test rules whose sanctioned escape hatch is a reasoned single-line disable.
 const componentTestReasonedDisableRules = [
   'intent/no-one-shot-animation-count',
@@ -117,6 +121,8 @@ const intentPlugin = {
     'no-hand-rolled-backend-transport-mock': noHandRolledBackendTransportMockRule,
     'no-hand-rolled-navigation-mock': noHandRolledNavigationMockRule,
     'no-hand-rolled-selectors-mock': noHandRolledSelectorsMockRule,
+    'no-hand-rolled-store-mock': noHandRolledStoreMockRule,
+    'no-hand-rolled-slice-mock': noHandRolledSliceMockRule,
   },
 };
 
@@ -923,6 +929,27 @@ export default [
         'error',
         { baseline: handRolledSelectorsMockBaseline },
       ],
+    },
+  },
+  // A hand-written $store/renderer/store fake has only the members its test needed: real
+  // selector modules found 7 of them without createSelector (cloudlands-fe#5292). Build
+  // the store with createAppStoreMock(Module) or wrap the fake in withSelectorRuntime.
+  // Slice fakes broke the same way (17 lacked removeWorkspaceEntity); spread
+  // `await importOriginal()` first. The baselines map today's files to their factory
+  // counts and may only shrink.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{test,spec}.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-hand-rolled-store-mock': ['error', { baseline: handRolledStoreMockBaseline }],
+      'intent/no-hand-rolled-slice-mock': ['error', { baseline: handRolledSliceMockBaseline }],
     },
   },
   // jsdom has no Element.prototype.scrollIntoView; src/test-setup.ts installs the shared

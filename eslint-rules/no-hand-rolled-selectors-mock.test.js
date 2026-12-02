@@ -2,28 +2,20 @@
 // The ratchet lints every file in the rule's eslint.config.js scope.
 // @verify-changed-triggers: src/**/*.{js,ts}, tests/**/*.{js,ts}, eslint.config.js,
 //   eslint-rules/lib/complete-module-mock-rule.js,
+//   eslint-rules/lib/complete-module-mock-ratchet.js,
 //   eslint-rules/baselines/no-hand-rolled-selectors-mock/**
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ESLint, RuleTester } from 'eslint';
 import tsParser from '@typescript-eslint/parser';
 import { describe, expect, it } from 'vitest';
-import {
-  baselineCounts,
-  findBaselineGrowth,
-  lintRuleFromRepoConfig,
-  loadBaseline,
-  readComparisonBaseline,
-} from './lib/baseline-ratchet.js';
+import { describeCompleteModuleMockRatchet } from './lib/complete-module-mock-ratchet.js';
 import rule from './no-hand-rolled-selectors-mock.js';
 
 const root = process.cwd();
-const ruleName = 'no-hand-rolled-selectors-mock';
 // `eslint-rules/baselines/no-hand-rolled-selectors-mock/<test file>.json`, each holding
 // `{ "count": N }`; lower it as factories spread the real module, delete it at zero.
-const baselineTree = loadBaseline({ cwd: root, rules: [ruleName] });
-const baseline = baselineCounts(baselineTree[ruleName]) ?? {};
+const ruleName = 'no-hand-rolled-selectors-mock';
 const ruleId = `intent/${ruleName}`;
 
 const sourceRelative = 'src/features/layout/tab-types/__tests__/probe.test.ts';
@@ -61,18 +53,6 @@ vi.mock('${module}', () => ({ selectX: vi.fn() }));
     return result.messages.filter((message) => message.ruleId === ruleId);
   };
 
-  it('rejects a new full replacement in unit tests and test helpers', async () => {
-    for (const file of [
-      'src/features/layout/tab-types/fixture-selectors.test.ts',
-      'src/features/layout/tab-types/__tests__/fixture-selectors.test.ts',
-      'src/lib/components/chat/__tests__/fixture-selectors.fixture.ts',
-      'src/test/fixture-selectors-helper.ts',
-      'tests/unit/fixture-selectors.test.ts',
-    ]) {
-      expect(await lint(file), file).toHaveLength(1);
-    }
-  });
-
   it('covers every store selector module, not one fixed path', async () => {
     const modules = fs
       .readdirSync(path.join(root, 'src/store/renderer/slices'), { recursive: true })
@@ -87,62 +67,15 @@ vi.mock('${module}', () => ({ selectX: vi.fn() }));
     }
     expect(missed).toEqual([]);
   });
-
-  it('leaves production source alone', async () => {
-    expect(await lint('src/features/layout/tab-types/fixture-selectors.ts')).toEqual([]);
-  });
 });
 
 describe('no-hand-rolled-selectors-mock baseline ratchet', () => {
-  it('maps existing package-relative test files to counted entries only', () => {
-    for (const exception of baselineTree[ruleName] ?? []) {
-      expect(exception.files, 'every entry must carry a count').toBeUndefined();
-    }
-    for (const file of Object.keys(baseline)) {
-      expect(file, `${file} should be a package-relative source file`).toMatch(
-        /^(src|tests)\/[^\\]*\.(js|ts)$/,
-      );
-      expect(fs.existsSync(path.join(root, file)), `${file} no longer exists`).toBe(true);
-    }
+  describeCompleteModuleMockRatchet({
+    ruleName,
+    probeCode: `import { vi } from 'vitest';
+vi.mock('${WORKSPACE}', () => ({ selectX: vi.fn() }));
+`,
   });
-
-  it('never grows a count against the comparison revision', () => {
-    const comparison = readComparisonBaseline({ cwd: root, rules: [ruleName] });
-    // A revision whose eslint.config.js does not enable the rule enforced nothing, so
-    // the initial baseline may be established against it; afterwards counts only shrink.
-    const comparisonConfig = execFileSync('git', ['show', `${comparison.ref}:eslint.config.js`], {
-      cwd: root,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    const newRules = comparisonConfig.includes(`'${ruleId}'`) ? [] : [ruleName];
-    expect(
-      findBaselineGrowth(comparison.baseline, baselineTree, { newRules }),
-      `per-file counts may only shrink relative to ${comparison.ref}`,
-    ).toEqual({});
-  });
-
-  // Lints every file the real `eslint.config.js` lints (same rule entry, same global
-  // ignores), so this ratchet and `pnpm lint` cannot disagree on scope.
-  it('matches today’s hand-written selector factories exactly: no stale count, no new one', async () => {
-    const { [ruleId]: current } = await lintRuleFromRepoConfig({ cwd: root, ruleIds: ruleId });
-
-    const stale = Object.fromEntries(
-      Object.entries(baseline)
-        .filter(([file, count]) => (current[file] ?? 0) < count)
-        .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
-    );
-    expect(stale, 'lower or remove these baseline counts; the factories were migrated').toEqual({});
-    const grown = Object.fromEntries(
-      Object.entries(current)
-        .filter(([file, count]) => count > (baseline[file] ?? 0))
-        .map(([file, count]) => [file, { baseline: baseline[file] ?? 0, current: count }]),
-    );
-    expect(
-      grown,
-      'new hand-written selector factories; spread await importOriginal() instead of raising the baseline',
-    ).toEqual({});
-  }, 240_000);
 });
 
 tester.run('no-hand-rolled-selectors-mock', rule, {
