@@ -23,6 +23,8 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import { m } from '$shared/paraglide/messages.js';
+  import { WorkspaceStatusEnum } from '$shared/types';
+  import { WorkspaceId } from '$shared/types/branded-ids';
   import { store } from '$store/renderer/store';
   import {
     removeWorkspaceEntity,
@@ -39,11 +41,15 @@
     admitLegacyPrincipal(collaborator ? 'guest' : 'owner');
     store.dispatch(
       setWorkspaceEntity({
-        id: workspaceId,
+        id: WorkspaceId(workspaceId),
         title: 'Release runbook',
         path: '/tmp/note-size-banner-preview',
+        branch: 'main',
+        changesets: [],
+        timeline: [],
+        conversationInfo: [],
         myRole: collaborator ? 'collaborator' : 'owner',
-        status: 'active',
+        status: WorkspaceStatusEnum.Active,
         createdAt: timestamp,
         updatedAt: timestamp,
       }),

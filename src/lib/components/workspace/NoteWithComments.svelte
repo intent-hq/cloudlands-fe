@@ -585,14 +585,6 @@
   let shouldShowRawNoteView = $derived(
     isRawNoteViewEnabled && !isInitializing && !isTooLargeForRichEditor,
   );
-  // Early warning between the tidy-up threshold and the plain-text limit.
-  const showSpecLargeBanner = $derived(
-    isSpecNote(noteId) &&
-      !isTooLargeForRichEditor &&
-      !shouldShowRawNoteView &&
-      currentNoteContent.length >= SPEC_TIDY_UP_WARNING_CHARS &&
-      currentNoteContent.length <= MAX_NOTE_CONTENT_SIZE,
-  );
 
   $effect(() => {
     if (!element || isInitializing) {
@@ -706,6 +698,15 @@
     }
     return fallback;
   });
+
+  // Early warning between the tidy-up threshold and the plain-text limit.
+  const showSpecLargeBanner = $derived(
+    isSpecNote(noteId) &&
+      !isTooLargeForRichEditor &&
+      !shouldShowRawNoteView &&
+      currentNoteContent.length >= SPEC_TIDY_UP_WARNING_CHARS &&
+      currentNoteContent.length <= MAX_NOTE_CONTENT_SIZE,
+  );
 
   // Rev of the store content currentNoteContent derives from (undefined
   // while the note is not in the store).
