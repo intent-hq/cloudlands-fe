@@ -3,6 +3,7 @@
 
   type Scenario =
     | 'parent-children'
+    | 'siblings'
     | 'children-only'
     | 'parent-only'
     | 'archived-purged'
@@ -20,6 +21,7 @@
     defaultState: 'parent-children',
     states: {
       'parent-children': { props: { scenario: 'parent-children' } },
+      siblings: { props: { scenario: 'siblings' } },
       'children-only': { props: { scenario: 'children-only' } },
       'parent-only': { props: { scenario: 'parent-only' } },
       'archived-purged': { props: { scenario: 'archived-purged' } },
@@ -131,7 +133,27 @@
       parentWorkspaceId: currentId,
       status: WorkspaceStatus.Deleted,
     });
-    return [...(withParent ? [parent] : []), current, ...children, deleted];
+    // Siblings: the parent's other children, after the current workspace's children.
+    const siblings: Workspace[] =
+      kind === 'siblings'
+        ? [
+            row('related-preview-s1', 'Daemon: lineage capability', 2, {
+              parentWorkspaceId: parentId,
+              displayStatus: 'complete',
+            } as Partial<Workspace>),
+            row('related-preview-s2', 'Lineage design exploration', 3, {
+              parentWorkspaceId: parentId,
+              status: WorkspaceStatus.Archived,
+              archived: true,
+            }),
+            // A deleted sibling is never shown.
+            row('related-preview-s3', 'Deleted sibling', 4, {
+              parentWorkspaceId: parentId,
+              status: WorkspaceStatus.Deleted,
+            }),
+          ]
+        : [];
+    return [...(withParent ? [parent] : []), current, ...children, ...siblings, deleted];
   }
 
   const rows = untrack(() => fixture(scenario));

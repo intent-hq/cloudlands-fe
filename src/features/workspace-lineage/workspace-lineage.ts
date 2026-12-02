@@ -55,7 +55,7 @@ export function readParentPrefill(data: unknown): ParentWorkspaceChip | null {
   return { id, title: typeof title === 'string' && title.trim() ? title : id };
 }
 
-type LineageRole = 'parent' | 'current' | 'child';
+type LineageRole = 'parent' | 'current' | 'child' | 'sibling';
 
 export interface LineageRow {
   workspace: Workspace;
@@ -68,11 +68,30 @@ function byCreatedAt(a: Workspace, b: Workspace): number {
   return a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
 }
 
+/** Visible workspaces other than `selfId` that name `parentId` as parent, oldest first. */
+function visibleChildrenOf(
+  parentId: string,
+  selfId: string,
+  workspaces: readonly Workspace[],
+): Workspace[] {
+  return workspaces
+    .filter(
+      (workspace) =>
+        workspace.parentWorkspaceId === parentId &&
+        workspace.id !== selfId &&
+        workspace.id !== parentId &&
+        isLineageVisible(workspace),
+    )
+    .sort(byCreatedAt);
+}
+
 /**
  * The Related tree for `currentId`: the parent, then the current workspace indented, then
- * its children indented again. Without a visible parent the current workspace is the root.
+ * its children indented again, then its siblings (the parent's other children) at the
+ * current workspace's level. Siblings never list children of their own. Without a visible
+ * parent the current workspace is the root and no siblings show.
  * Deleted relatives are left out (an id naming no visible workspace is no parent); archived
- * and retired ones stay. Empty when the workspace has neither, so the section hides.
+ * and retired ones stay. Empty when the workspace has no relatives, so the section hides.
  */
 export function buildLineageRows(
   currentId: string,
@@ -80,23 +99,19 @@ export function buildLineageRows(
 ): LineageRow[] {
   const current = workspaces.find((workspace) => workspace.id === currentId);
   if (!current) return [];
-  const parentId = current.parentWorkspaceId;
-  const parent = parentId
-    ? workspaces.find((workspace) => workspace.id === parentId && parentId !== currentId)
-    : undefined;
-  const children = workspaces
-    .filter(
-      (workspace) =>
-        workspace.parentWorkspaceId === currentId &&
-        workspace.id !== currentId &&
-        isLineageVisible(workspace),
-    )
-    .sort(byCreatedAt);
-  if (isLineageVisible(parent)) {
+  const parentId = current.parentWorkspaceId !== currentId ? current.parentWorkspaceId : undefined;
+  const parent = parentId ? workspaces.find((workspace) => workspace.id === parentId) : undefined;
+  const children = visibleChildrenOf(currentId, currentId, workspaces);
+  if (parentId && isLineageVisible(parent)) {
     return [
       { workspace: parent, role: 'parent', depth: 0 },
       { workspace: current, role: 'current', depth: 1 },
       ...children.map((workspace) => ({ workspace, role: 'child' as const, depth: 2 })),
+      ...visibleChildrenOf(parentId, currentId, workspaces).map((workspace) => ({
+        workspace,
+        role: 'sibling' as const,
+        depth: 1,
+      })),
     ];
   }
   if (!children.length) return [];
