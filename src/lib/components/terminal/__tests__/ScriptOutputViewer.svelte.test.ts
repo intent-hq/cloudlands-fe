@@ -201,11 +201,17 @@ vi.mock('$store/renderer/slices/scripts/scripts-selectors', () => {
   };
 });
 
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectCodeFontFamilyCSS: Object.assign(() => fontReadableRef.value, {
-    select: () => fontReadableRef.value.value,
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectCodeFontFamilyCSS: Object.assign(() => fontReadableRef.value, {
+      select: () => fontReadableRef.value.value,
+    }),
   }),
-}));
+);
 
 vi.mock('$store/renderer/slices/scripts/scripts-slice', () => ({
   startScriptRequested: (...payload: unknown[]) => ({
@@ -224,8 +230,8 @@ vi.mock('$store/renderer/slices/scripts/scripts-slice', () => ({
   }),
 }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
     state: {},
     dispatch: vi.fn((action: any) => {
       if (action.type !== 'scripts/getScriptDefinitionRequested') return action;
@@ -250,7 +256,7 @@ vi.mock('$store/renderer/store', () => ({
       );
       return action;
     }),
-  },
+  }),
 }));
 
 vi.mock('$lib/components/patterns/notify', () => ({

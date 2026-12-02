@@ -24,7 +24,8 @@ import { suppressedLines } from './disable-directives.js';
  * reported.
  *
  * `target` is package-relative without extension (`src/lib/...`), or a bare specifier
- * such as `$app/navigation`; `$lib/` and relative paths are resolved before comparison.
+ * such as `$app/navigation`; `$lib/`, `$store/` and relative
+ * paths are resolved before comparison.
  */
 export function createCompleteModuleMockRule({
   ruleName,
@@ -72,7 +73,8 @@ export function createCompleteModuleMockRule({
         if (node?.type === 'ImportExpression') node = node.source;
         let value = literal(node);
         if (typeof value !== 'string') return null;
-        if (value.startsWith('$lib/')) value = `src/lib/${value.slice(5)}`;
+        const alias = SOURCE_ALIASES.find((prefix) => value.startsWith(`$${prefix}/`));
+        if (alias) value = `src/${value.slice(1)}`;
         else if (value.startsWith('.')) value = path.posix.join(path.posix.dirname(file), value);
         return value.replace(/\.[cm]?[jt]s$/, '');
       }
@@ -203,6 +205,8 @@ export function createCompleteModuleMockRule({
   };
 }
 
+// svelte.config.js kit.alias entries that map `$name/` to `src/name/`.
+const SOURCE_ALIASES = ['lib', 'store'];
 const FUNCTIONS = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration']);
 const WRAPPERS = new Set([
   'TSAsExpression',

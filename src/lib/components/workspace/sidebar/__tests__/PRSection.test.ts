@@ -114,9 +114,15 @@ vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
   selectHostRole: mocks.selector(() => 'owner'),
 }));
 
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectNativeReviewEnabled: mocks.selector(() => false),
-}));
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectNativeReviewEnabled: mocks.selector(() => false),
+  }),
+);
 
 vi.mock(
   '$store/renderer/slices/background-agent-executor/background-agent-executor-selectors',

@@ -66,14 +66,23 @@ vi.mock('$features/terminal/terminal-manager.svelte', () => ({
   },
 }));
 
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectCodeFontFamilyCSS: Object.assign(() => fontReadableRef.value, {
-    select: () => fontReadableRef.value.value,
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectCodeFontFamilyCSS: Object.assign(() => fontReadableRef.value, {
+      select: () => fontReadableRef.value.value,
+    }),
   }),
-}));
+);
 
-vi.mock('$store/renderer/store', () => ({
-  store: { dispatch: vi.fn(), state: {} },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: vi.fn(),
+    state: {},
+  }),
 }));
 
 vi.mock('../TerminalSearchBar.svelte', async () => ({

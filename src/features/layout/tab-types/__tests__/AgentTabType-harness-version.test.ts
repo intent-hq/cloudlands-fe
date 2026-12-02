@@ -122,32 +122,38 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
 vi.mock('$store/renderer/slices/model/model-selectors', () => ({
   selectSelectedModel: () => mockState.defaultModel,
 }));
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectAgentFontStyle: () => ({
-    subscribe: (run: (value: string) => void) => (run('sans'), () => {}),
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectAgentFontStyle: () => ({
+      subscribe: (run: (value: string) => void) => (run('sans'), () => {}),
+    }),
+    selectChatContentWidth: () => ({
+      subscribe: (run: (value: string) => void) => (run('full'), () => {}),
+    }),
+    selectChatAuroraEnabled: () => ({
+      subscribe: (run: (value: boolean) => void) => (run(true), () => {}),
+    }),
+    selectCollapseToolRuns: () => ({
+      subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
+    }),
+    selectCollapseIntermediateOutput: () => ({
+      subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
+    }),
+    selectAgentFontStyleLabel: () => ({
+      subscribe: (run: (value: string) => void) => (run('Default'), () => {}),
+    }),
+    selectIsAgentMonospace: () => ({
+      subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
+    }),
+    selectShowReasoningBlocks: () => ({
+      subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
+    }),
   }),
-  selectChatContentWidth: () => ({
-    subscribe: (run: (value: string) => void) => (run('full'), () => {}),
-  }),
-  selectChatAuroraEnabled: () => ({
-    subscribe: (run: (value: boolean) => void) => (run(true), () => {}),
-  }),
-  selectCollapseToolRuns: () => ({
-    subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
-  }),
-  selectCollapseIntermediateOutput: () => ({
-    subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
-  }),
-  selectAgentFontStyleLabel: () => ({
-    subscribe: (run: (value: string) => void) => (run('Default'), () => {}),
-  }),
-  selectIsAgentMonospace: () => ({
-    subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
-  }),
-  selectShowReasoningBlocks: () => ({
-    subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
-  }),
-}));
+);
 vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
   selectSpecialists: () => ({
     subscribe: (run: (value: unknown[]) => void) => (run([]), () => {}),

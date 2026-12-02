@@ -160,9 +160,15 @@ vi.mock('$store/renderer/slices/files/files-selectors', () => ({
   selectOriginalFileContent: createMockSelector(() => null),
 }));
 
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectCodeFontFamilyCSS: createMockSelector(() => 'monospace'),
-}));
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectCodeFontFamilyCSS: createMockSelector(() => 'monospace'),
+  }),
+);
 
 vi.mock('$store/renderer/slices/theme/theme-selectors', () => ({
   selectIsDarkTheme: createMockSelector(() => false),

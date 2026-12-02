@@ -46,10 +46,16 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async () => {
       derived(id$, (id) => workspaces.find((workspace) => workspace.id === id)),
   };
 });
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectZoomFactor: () => readable(1),
-  selectCounterScale: () => readable(1),
-}));
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectZoomFactor: () => readable(1),
+    selectCounterScale: () => readable(1),
+  }),
+);
 vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', () => ({
   selectOnboardingActive: () => readable(false),
 }));
