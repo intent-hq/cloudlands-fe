@@ -1791,6 +1791,22 @@ export async function runVerificationPlan(plan, root, options = {}) {
         executed: { executable: execution.check.executable, args: execution.check.args },
       });
       const logPath = attempt ? join(attempt.directory, 'logs', `${check.id}.log`) : null;
+      // Passed or failed, a check that overlapped an edit earns no credit.
+      const stopOnDrift = () => {
+        const drift = attempt
+          ? sourceDrift(identities.source, (options.sourceIdentity ?? sourceIdentity)(root))
+          : [];
+        if (!drift.length) return;
+        attempt.append({
+          type: 'check-end',
+          id: check.id,
+          invocation,
+          command,
+          status: 'source-changed',
+          changed: drift,
+        });
+        throw new Error(sourceDriftMessage(check, drift, failures));
+      };
       try {
         const lockKey = verificationLockKey(check, env);
         if (!lockKey) await run(execution.check, root, { logPath });
@@ -1812,6 +1828,7 @@ export async function runVerificationPlan(plan, root, options = {}) {
         // Ctrl+C reaches the check and this process together, and the check's
         // exit can be handled before our own signal handler sets `terminating`.
         const interrupted = terminating || isInterruption(error);
+        if (!interrupted) stopOnDrift();
         attempt?.append({
           type: 'check-end',
           id: check.id,
@@ -1835,20 +1852,7 @@ export async function runVerificationPlan(plan, root, options = {}) {
         );
         continue;
       }
-      const drift = attempt
-        ? sourceDrift(identities.source, (options.sourceIdentity ?? sourceIdentity)(root))
-        : [];
-      if (drift.length) {
-        attempt.append({
-          type: 'check-end',
-          id: check.id,
-          invocation,
-          command,
-          status: 'source-changed',
-          changed: drift,
-        });
-        throw new Error(sourceDriftMessage(check, drift, failures));
-      }
+      stopOnDrift();
       attempt?.append({
         type: 'check-end',
         id: check.id,

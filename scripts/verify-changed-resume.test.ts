@@ -413,6 +413,41 @@ it('edits a source', () => {
     expect(statuses(resumed.coverage)['vitest-direct src/edit.test.ts']).toBe('executed-passed');
   });
 
+  it('voids the passing files of a failed lane that ran on an edited tree', async () => {
+    const { root, write, bodies, outside } = fixture();
+    const flag = join(outside, 'fail-flagged');
+    writeFileSync(flag, '');
+    write(
+      'src/edit.test.ts',
+      `import { writeFileSync } from 'node:fs';
+import { it } from 'vitest';
+it('edits a source', () => {
+  writeFileSync(${JSON.stringify(join(root, 'src/b.ts'))}, 'export const b = 2; // edited\\n');
+});\n`,
+    );
+    write(
+      'src/flagged.test.ts',
+      `import { existsSync } from 'node:fs';
+import { it } from 'vitest';
+it('fails while flagged', () => {
+  if (existsSync(${JSON.stringify(flag)})) throw new Error('flagged');
+});\n`,
+    );
+    const changed = ['src/a.ts', 'src/b.ts', 'src/edit.test.ts', 'src/flagged.test.ts'];
+    const stopped = await verify(root, changed, { keepGoing: true });
+    expect(stopped.error).toMatch(/changed while verify:changed was running/);
+    expect(statuses(stopped.coverage)['vitest-direct src/edit.test.ts']).toBe('unfinished');
+    expect(stopped.coverage?.checks.find((check) => check.id === 'fixture-check')?.status).toBe(
+      'unfinished',
+    );
+    bodies();
+    rmSync(flag);
+
+    const resumed = await verify(root, changed, { resume: true });
+    expect(resumed.error).toBeUndefined();
+    expect(statuses(resumed.coverage)['vitest-direct src/edit.test.ts']).toBe('executed-passed');
+  });
+
   // Outside Vitest a check streams to the terminal; the log must not take that away.
   it('streams a real run to the terminal and saves the same output as plain text in its log', () => {
     const { root, failFlag } = fixture();
