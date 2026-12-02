@@ -100,7 +100,7 @@ afterEach(() => {
 });
 
 describe('isTransferMethod', () => {
-  it('matches exactly the attachment placement, chunked upload/download, export and app bundle calls', () => {
+  it('matches exactly the attachment placement, chunked upload/download, export/import and app bundle calls', () => {
     for (const method of [
       'file.placeAttachment',
       'file.attachmentUpload.begin',
@@ -111,6 +111,7 @@ describe('isTransferMethod', () => {
       'git.showFileChunk',
       'note.readAssetChunk',
       'workspace.export.read',
+      'workspace.import.chunk',
       'app.readBundle',
       'app.fs.read',
     ]) {
@@ -126,6 +127,8 @@ describe('isTransferMethod', () => {
       'events.subscribe',
       'file.getAttachmentInfo',
       'workspace.export.start',
+      'workspace.import.begin',
+      'workspace.import.commit',
     ]) {
       expect(isTransferMethod(method)).toBe(false);
     }
