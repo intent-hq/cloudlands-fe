@@ -66,9 +66,9 @@
       'empty-collapsed': { props: { collapsed: true, items: 0 } },
       'shell-empty': { props: { initialSection: 'shell', scriptsState: 'empty', terminals: 1 } },
       'shell-loading': {
-        props: { initialSection: 'shell', scriptsState: 'loading', terminals: 1 },
+        props: { initialSection: 'shell', scriptsState: 'loading' },
       },
-      'shell-retry': { props: { initialSection: 'shell', scriptsState: 'retry', terminals: 1 } },
+      'shell-retry': { props: { initialSection: 'shell', scriptsState: 'retry' } },
       'reveal-nested-note': {
         props: {
           nestedNote: true,

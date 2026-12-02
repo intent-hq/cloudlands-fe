@@ -24,7 +24,10 @@
     selectWorkspaceHasBrowserTabs,
   } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
   import { selectTerminalsForWorkspace } from '$store/renderer/slices/terminals/terminals-selectors';
-  import { selectWorkspaceScriptEntries } from '$store/renderer/slices/scripts/scripts-selectors';
+  import {
+    selectWorkspaceScriptEntries,
+    selectWorkspaceScriptsConfirmedEmpty,
+  } from '$store/renderer/slices/scripts/scripts-selectors';
   import { getRunningScriptBrowserTarget } from '$features/scripts/utils/running-script-browser-target';
   import OpenComboButton from '$features/external-editors/components/OpenComboButton.svelte';
   import {
@@ -336,6 +339,7 @@
   const hasBrowserTabs$ = selectWorkspaceHasBrowserTabs(panelLayoutIdStore);
   const terminals$ = selectTerminalsForWorkspace(workspaceIdStore);
   const scripts$ = selectWorkspaceScriptEntries(workspaceIdStore);
+  const scriptsConfirmedEmpty$ = selectWorkspaceScriptsConfirmedEmpty(workspaceIdStore);
   const tabAvailability = $derived({
     collaborator: isCollaborator,
     canOperateScripts: !!$scriptContext$,
@@ -343,7 +347,7 @@
     people: showPeople,
     related: showRelated,
     browsers: $hasBrowserTabs$ || !!getRunningScriptBrowserTarget($scripts$),
-    shells: (!isCollaborator && $terminals$.length > 0) || $scripts$.length > 0,
+    shells: (!isCollaborator && $terminals$.length > 0) || !$scriptsConfirmedEmpty$,
   });
   const selectedTabs = $derived(normalizeSelectedTabs($selectedTabIds, tabAvailability));
   let agentSearchQuery = $state('');

@@ -20,6 +20,7 @@ const live = await vi.hoisted(async () => {
     hasBrowserTabs: writable(false),
     terminals: writable<{ id: string }[]>([]),
     scripts: writable<{ id: string; runtime: { status: string } }[]>([]),
+    scriptsSettled: writable(true),
     dispatch: vi.fn(),
   };
 });
@@ -69,10 +70,17 @@ vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOri
   selectTerminalsForWorkspace: () => live.terminals,
 }));
 
-vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-selectors')>()),
-  selectWorkspaceScriptEntries: () => live.scripts,
-}));
+vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => {
+  const { derived } = await import('svelte/store');
+  return {
+    ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-selectors')>()),
+    selectWorkspaceScriptEntries: () => live.scripts,
+    selectWorkspaceScriptsConfirmedEmpty: () =>
+      derived([live.scripts, live.scriptsSettled], ([scripts, settled]) =>
+        settled ? scripts.length === 0 : false,
+      ),
+  };
+});
 
 vi.mock('$store/renderer/slices/presence/presence-selectors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$store/renderer/slices/presence/presence-selectors')>()),
@@ -114,6 +122,7 @@ beforeEach(() => {
   live.hasBrowserTabs.set(false);
   live.terminals.set([]);
   live.scripts.set([]);
+  live.scriptsSettled.set(true);
   live.dispatch.mockClear();
 });
 
@@ -364,6 +373,15 @@ describe('content-gated sections', () => {
       await waitFor(() => expect(view.getByRole('tab', { name: 'Shells' })).toBeTruthy());
     },
   );
+
+  it('shows Shells until the script list is confirmed empty', async () => {
+    live.scriptsSettled.set(false);
+    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    expect(view.getByRole('tab', { name: 'Shells' })).toBeTruthy();
+
+    live.scriptsSettled.set(true);
+    await waitFor(() => expect(tab(view, 'shell')).toBeNull());
+  });
 
   it('keeps Shells out for a collaborator whose only shells are raw terminals', async () => {
     live.collaborator.set(true);

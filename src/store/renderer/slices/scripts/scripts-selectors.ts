@@ -171,6 +171,19 @@ export const selectWorkspaceScriptEntries = store.createSelector(
   },
 );
 
+/** Only a successful, empty read may claim the workspace has no scripts (intent-hq/intent#7206). */
+export const selectWorkspaceScriptsConfirmedEmpty = store.createSelector(
+  (state, wsId: string): boolean => {
+    const ws = getWs(state, wsId);
+    return (
+      ws.initialized &&
+      !ws.loading &&
+      !ws.loadError &&
+      selectWorkspaceScriptEntries.select(state, wsId).length === 0
+    );
+  },
+);
+
 export const selectWorkspaceScriptOperations = store.createSelector(
   (state, wsId: string): Record<string, ScriptOperationState> => {
     const ws = getWs(state, wsId);

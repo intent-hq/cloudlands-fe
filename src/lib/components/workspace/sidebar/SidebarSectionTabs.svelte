@@ -48,7 +48,10 @@
   } from '../multi-select-sidebar-tabs';
   import { selectWorkspaceHasBrowserTabs } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
   import { selectTerminalsForWorkspace } from '$store/renderer/slices/terminals/terminals-selectors';
-  import { selectWorkspaceScriptEntries } from '$store/renderer/slices/scripts/scripts-selectors';
+  import {
+    selectWorkspaceScriptEntries,
+    selectWorkspaceScriptsConfirmedEmpty,
+  } from '$store/renderer/slices/scripts/scripts-selectors';
   import { isLiveScriptStatus } from '$features/scripts/utils/script-status';
   import { getRunningScriptBrowserTarget } from '$features/scripts/utils/running-script-browser-target';
   import { m } from '$shared/paraglide/messages.js';
@@ -92,6 +95,7 @@
   const hasBrowserTabs$ = selectWorkspaceHasBrowserTabs(panelLayoutId$);
   const terminals$ = selectTerminalsForWorkspace(workspaceId$);
   const scripts$ = selectWorkspaceScriptEntries(workspaceId$);
+  const scriptsConfirmedEmpty$ = selectWorkspaceScriptsConfirmedEmpty(workspaceId$);
   const hasTerminals = $derived(!$collaborator$ && $terminals$.length > 0);
   const shellInUse = $derived(
     hasTerminals || $scripts$.some((script) => isLiveScriptStatus(script.runtime.status)),
@@ -105,7 +109,7 @@
     people: showPeople,
     related: $showRelated$,
     browsers: $hasBrowserTabs$ || !!getRunningScriptBrowserTarget($scripts$),
-    shells: hasTerminals || $scripts$.length > 0,
+    shells: hasTerminals || !$scriptsConfirmedEmpty$,
   });
   const availableTabs = $derived(
     TAB_DEFINITIONS.filter(({ id }) => isSidebarTabAvailable(id, availability)),
