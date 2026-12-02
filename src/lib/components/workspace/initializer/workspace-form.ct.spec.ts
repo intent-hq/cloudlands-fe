@@ -411,7 +411,7 @@ for (const theme of ['light', 'dark'] as const) {
     await mount(WorkspaceForm, { props: { scenario: 'remote-attachments', modal: true } });
     if (theme === 'dark') await page.evaluate(() => document.documentElement.classList.add('dark'));
     const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
-    const machine = dialog.getByRole('button', { name: /^Machine / });
+    const machine = dialog.getByRole('button', { name: /^Runner / });
     await expect(machine).toContainText('Mac mini');
     await dialog.locator('[contenteditable=true]').fill('Fix the layout in the screenshot');
     await dialog
