@@ -147,9 +147,7 @@ vi.mock('${SELECTORS}.ts', () => ({ selectLocale: vi.fn() }));`,
     },
     {
       name: 'a relative path and the import() form',
-      filename: path.resolve(
-        'src/store/renderer/slices/user-preferences/__tests__/probe.test.ts',
-      ),
+      filename: path.resolve('src/store/renderer/slices/user-preferences/__tests__/probe.test.ts'),
       code: `
 vi.mock('../user-preferences-selectors', () => ({ selectLocale: vi.fn() }));
 vi.mock(import('${SELECTORS}'), () => ({ selectLocale: vi.fn() }));`,
