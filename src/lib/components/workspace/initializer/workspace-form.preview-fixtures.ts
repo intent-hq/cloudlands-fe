@@ -75,6 +75,8 @@ function previewParentWorkspace(long: boolean): Workspace {
 
 declare global {
   interface Window {
+    /** Set before mount: parent-chip states hold branch lists from the start. */
+    __workspaceFormHoldParentBranchesAtStart?: boolean;
     /** Parent-chip states: branch lists served so far (a held list counts once released). */
     __workspaceFormParentBranchLists?: number;
     /** `parent-chip-submit`: every daemon request the real create saga sent, in order. */
@@ -135,7 +137,7 @@ function setupParentChipPrefill(long: boolean): () => void {
   // The parent's checkout is on its feature branch and the form saved another branch for the
   // repository: a parent prefill must still pick the default, `main`.
   const repository = parent.repositoryPath ?? '';
-  // `workspace-form:hold-parent-branches` holds branch lists until
+  // `__workspaceFormHoldParentBranchesAtStart` holds branch lists until
   // `workspace-form:release-parent-branches`, so a test can act before one arrives.
   let held: Promise<void> | null = null;
   let releaseHeld = () => {};
@@ -147,6 +149,7 @@ function setupParentChipPrefill(long: boolean): () => void {
     releaseHeld();
   };
   window.__workspaceFormParentBranchLists = 0;
+  if (window.__workspaceFormHoldParentBranchesAtStart) holdBranches();
   appClient.git.getBranches = async () => {
     if (held) await held;
     window.__workspaceFormParentBranchLists = (window.__workspaceFormParentBranchLists ?? 0) + 1;
@@ -180,12 +183,10 @@ function setupParentChipPrefill(long: boolean): () => void {
   };
   window.addEventListener('workspace-form:reopen-from-parent', reopenFromParent);
   window.addEventListener('workspace-form:prefill', laterPrefill);
-  window.addEventListener('workspace-form:hold-parent-branches', holdBranches);
   window.addEventListener('workspace-form:release-parent-branches', releaseBranches);
   return () => {
     window.removeEventListener('workspace-form:reopen-from-parent', reopenFromParent);
     window.removeEventListener('workspace-form:prefill', laterPrefill);
-    window.removeEventListener('workspace-form:hold-parent-branches', holdBranches);
     window.removeEventListener('workspace-form:release-parent-branches', releaseBranches);
     releaseBranches();
     store.dispatch(setWorkspaceInitializerBranchForRepo(repository, ''));

@@ -939,22 +939,12 @@ test('a later prefill with a branch wins over a pending parent default', async (
   mount,
   page,
 }) => {
+  // The parent's branch list is still loading when a deep link names a branch.
+  await page.evaluate(() => (window.__workspaceFormHoldParentBranchesAtStart = true));
   await mount(WorkspaceForm, { props: { modal: true, scenario: 'parent-chip-submit' } });
   const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
   await expect(dialog.getByTestId('new-workspace-parent-chip')).toBeVisible();
-  const codebase = dialog.getByRole('button', { name: /^Codebase\b/ });
-  await codebase.click();
-  const picker = page.getByRole('dialog', { name: 'Codebase', exact: true });
-  await picker.getByRole('searchbox').fill('/fixture/tools');
-  await picker.getByRole('button', { name: 'tools (fixture-owner/tools)', exact: true }).click();
-  await expect(codebase).toContainText('tools');
-
-  // The parent's branch list is still loading when a deep link names a branch.
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event('workspace-form:hold-parent-branches'));
-    window.dispatchEvent(new Event('workspace-form:reopen-from-parent'));
-  });
-  await expect(codebase).toContainText('intent');
+  expect(await page.evaluate(() => window.__workspaceFormParentBranchLists)).toBe(0);
   await page.evaluate(() =>
     window.dispatchEvent(
       new CustomEvent('workspace-form:prefill', {
@@ -962,13 +952,12 @@ test('a later prefill with a branch wins over a pending parent default', async (
       }),
     ),
   );
-  const served = await page.evaluate(() => window.__workspaceFormParentBranchLists ?? 0);
   await page.evaluate(() =>
     window.dispatchEvent(new Event('workspace-form:release-parent-branches')),
   );
   await expect
     .poll(() => page.evaluate(() => window.__workspaceFormParentBranchLists ?? 0))
-    .toBeGreaterThan(served);
+    .toBeGreaterThan(0);
   const branch = dialog.getByRole('button', { name: /^Select a branch:/ });
   await expect(branch).toContainText('saved/topic');
   await dialog.locator('[contenteditable=true]').fill('Keep the branch the link asked for.');
