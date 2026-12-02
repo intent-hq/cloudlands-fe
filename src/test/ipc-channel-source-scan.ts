@@ -587,8 +587,8 @@ export interface RendererInvokeScan {
 /** A function whose parameter at `index` is passed on as an invoke channel. */
 interface InvokeWrapper {
   index: number;
-  /** Exported from its module, so importing files call it too. */
-  exported: boolean;
+  /** The names it is exported under (`default` included), so importing files call it too. */
+  exportedAs: string[];
   /** A method or object property, called as `receiver.name(…)`. */
   member: boolean;
 }
@@ -604,6 +604,12 @@ type InvokeChannelResolution =
   | { channels: string[] }
   | ({ parameter: string; owner: string } & InvokeWrapper)
   | { unreadable: string };
+
+/** Whether `identifier` names a namespace import (`import * as m`). */
+function isNamespaceImport(identifier: ts.Identifier, context: ChannelProgram): boolean {
+  const declaration = context.checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  return !!declaration && ts.isNamespaceImport(declaration);
+}
 
 /** The import an identifier is bound to: its module and exported name. */
 function importOf(
@@ -661,7 +667,12 @@ function invokeChannelArgument(
     index === undefined ? undefined : (call.arguments[index] ?? null);
   if (ts.isPropertyAccessExpression(callee)) {
     const name = callee.name.text;
-    return argumentAt(INVOKE_NAMES.has(name) ? 0 : wrappers.members.get(name)?.index);
+    if (INVOKE_NAMES.has(name)) return argumentAt(0);
+    const receiver = skipWrappers(callee.expression);
+    if (ts.isIdentifier(receiver) && isNamespaceImport(receiver, context)) {
+      return argumentAt(wrappers.exported.get(name)?.index);
+    }
+    return argumentAt(wrappers.members.get(name)?.index);
   }
   if (!ts.isIdentifier(callee)) return undefined;
   const effect = importOf(callee, context);
@@ -700,13 +711,39 @@ function functionName(fn: ts.SignatureDeclaration): { name: string; member: bool
   return { name: '', member: false };
 }
 
-function isExportedFunction(fn: ts.SignatureDeclaration): boolean {
+/**
+ * The names a module-level function is exported under: its declaration's
+ * `export` (or `export default`), `export { name as other }`, `export default name`.
+ */
+function exportNames(fn: ts.SignatureDeclaration, name: string): string[] {
+  const names: string[] = [];
   const statement = ts.isFunctionDeclaration(fn) ? fn : fn.parent?.parent?.parent;
-  return (
-    !!statement &&
-    (ts.isFunctionDeclaration(statement) || ts.isVariableStatement(statement)) &&
-    !!ts.getModifiers(statement)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
-  );
+  if (statement && (ts.isFunctionDeclaration(statement) || ts.isVariableStatement(statement))) {
+    const modifiers = ts.getModifiers(statement) ?? [];
+    if (modifiers.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) {
+      names.push(modifiers.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : name);
+    }
+  }
+  if (!name || statement?.parent !== fn.getSourceFile()) return names;
+  for (const top of fn.getSourceFile().statements) {
+    if (
+      ts.isExportDeclaration(top) &&
+      !top.moduleSpecifier &&
+      top.exportClause &&
+      ts.isNamedExports(top.exportClause)
+    ) {
+      for (const element of top.exportClause.elements) {
+        if ((element.propertyName ?? element.name).text === name) names.push(element.name.text);
+      }
+    } else if (
+      ts.isExportAssignment(top) &&
+      ts.isIdentifier(top.expression) &&
+      top.expression.text === name
+    ) {
+      names.push('default');
+    }
+  }
+  return names;
 }
 
 /**
@@ -727,13 +764,13 @@ function parameterOwner(
     return {
       owner: name,
       index: fn.parameters.indexOf(node),
-      exported: isExportedFunction(fn),
+      exportedAs: exportNames(fn, name),
       member,
     };
   }
   const loop = ts.isVariableDeclaration(node) ? node.parent.parent : undefined;
   if (loop && (ts.isForOfStatement(loop) || ts.isForInStatement(loop))) {
-    return { owner: '', index: -1, exported: false, member: false };
+    return { owner: '', index: -1, exportedAs: [], member: false };
   }
   return undefined;
 }
@@ -751,12 +788,46 @@ function channelsOf(value: unknown): string[] | undefined {
   return [...channels];
 }
 
+/** Template keys whose value is one JavaScript expression (`{expr}`, `onclick={…}`, `{#if test}`, `{@const x = init}`). */
+const SVELTE_EXPRESSION_KEYS: ReadonlySet<string> = new Set(['expression', 'test', 'init']);
+
+/** Offset ranges of every JavaScript expression in a Svelte template fragment. */
+function svelteTemplateExpressions(fragment: unknown): { start: number; end: number }[] {
+  const ranges: { start: number; end: number }[] = [];
+  const visit = (value: unknown) => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+      return;
+    }
+    if (value === null || typeof value !== 'object') return;
+    for (const [key, child] of Object.entries(value)) {
+      const node = child as { start?: unknown; end?: unknown } | null;
+      if (
+        SVELTE_EXPRESSION_KEYS.has(key) &&
+        node &&
+        typeof node.start === 'number' &&
+        typeof node.end === 'number'
+      ) {
+        ranges.push({ start: node.start, end: node.end });
+      } else if (key !== 'metadata') {
+        visit(child);
+      }
+    }
+  };
+  visit(fragment);
+  return ranges;
+}
+
 /**
- * A component's `<script>` contents in place with everything else blanked, so
- * offsets and lines match the component. Each block's closing `<` becomes `;`,
- * so a block cannot run into the next one.
+ * A component as TypeScript: its `<script>` contents in place with everything
+ * else blanked (each block's closing `<` becomes `;`), then every template
+ * expression appended as `(expression);`, so template code shares the script
+ * scope. `originalOffset` maps an offset back into the component.
  */
-function svelteScriptText(text: string, filePath: string): string {
+function svelteAsTypeScript(
+  text: string,
+  filePath: string,
+): { text: string; originalOffset: (offset: number) => number } {
   let root: ReturnType<typeof parseSvelte>;
   try {
     root = parseSvelte(text, { modern: true });
@@ -769,7 +840,17 @@ function svelteScriptText(text: string, filePath: string): string {
     const { start, end } = block.content as unknown as { start: number; end: number };
     script = `${script.slice(0, start)}${text.slice(start, end)};${script.slice(end + 1)}`;
   }
-  return script;
+  const appended: { at: number; start: number; end: number }[] = [];
+  for (const { start, end } of svelteTemplateExpressions(root.fragment)) {
+    script += '\n;(';
+    appended.push({ at: script.length, start, end });
+    script += `${text.slice(start, end)});`;
+  }
+  const originalOffset = (offset: number) => {
+    const range = appended.find(({ at, start, end }) => offset >= at && offset < at + end - start);
+    return range ? range.start + offset - range.at : offset;
+  };
+  return { text: script, originalOffset };
 }
 
 /** Resolve one invoke channel argument: its channels, the wrapper parameter it is, or why it is unreadable. */
@@ -814,10 +895,17 @@ export async function scanRendererInvokes(
   files: readonly RendererSourceFile[],
 ): Promise<RendererInvokeScan> {
   const texts = new Map<string, string>();
+  const lineAt = new Map<string, (offset: number) => number>();
   const roots = files.map((file) => {
     if (!file.filePath.endsWith('.svelte')) return file.filePath;
     const virtual = `${file.filePath}.ts`;
-    texts.set(virtual, svelteScriptText(fs.readFileSync(file.filePath, 'utf8'), file.filePath));
+    const original = fs.readFileSync(file.filePath, 'utf8');
+    const component = svelteAsTypeScript(original, file.filePath);
+    texts.set(virtual, component.text);
+    lineAt.set(
+      file.relative,
+      (offset) => original.slice(0, component.originalOffset(offset)).split('\n').length,
+    );
     return virtual;
   });
   const program = createChannelProgram(roots, texts);
@@ -850,8 +938,10 @@ export async function scanRendererInvokes(
       for (const call of calls) {
         const argument = invokeChannelArgument(call, context, wrappers);
         if (argument === undefined) continue;
-        const { line } = sourceFile.getLineAndCharacterOfPosition(call.getStart());
-        const site = `${relative}:${line + 1}`;
+        const start = call.getStart();
+        const line =
+          lineAt.get(relative)?.(start) ?? sourceFile.getLineAndCharacterOfPosition(start).line + 1;
+        const site = `${relative}:${line}`;
         if (argument === null) {
           scan.unresolved.push(`${site} :: <no channel>`);
           continue;
@@ -864,10 +954,19 @@ export async function scanRendererInvokes(
             scan.invoked.set(channel, [...(scan.invoked.get(channel) ?? []), site]);
           }
         } else if (resolved.owner) {
-          const { owner, index, member } = resolved;
-          const wrapper = { index, exported: resolved.exported, member };
+          const { owner, index, member, exportedAs } = resolved;
+          const wrapper = { index, exportedAs, member };
           if (learn(member ? members : local, owner, wrapper)) grew = true;
-          if (wrapper.exported && learn(exported, owner, wrapper)) grew = true;
+          for (const name of exportedAs) {
+            if (name === 'default') {
+              // A default import can take any local name, so its callers cannot be matched.
+              scan.unresolved.push(
+                `${site} :: ${resolved.parameter} (default-exported wrapper ${owner}: export it by name)`,
+              );
+            } else if (learn(exported, name, wrapper)) {
+              grew = true;
+            }
+          }
         } else {
           const key = `${relative} :: <anonymous>(${resolved.parameter})`;
           scan.dynamic.set(key, [...(scan.dynamic.get(key) ?? []), site]);

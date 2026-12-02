@@ -703,6 +703,49 @@ describe('scanRendererInvokes', () => {
     });
   });
 
+  it('scans invoke calls in svelte template expressions at their component line', async () => {
+    const scan = await scanFiles({
+      'c.svelte': [
+        '<script lang="ts">',
+        ...IMPORTS,
+        '</script>',
+        '{#if open}',
+        "  <button onclick={() => invoke('demo:handler')}>Open</button>",
+        '  {invoke(IPC_CHANNELS.PRESENCE.REPORT)}',
+        '{/if}',
+      ],
+    });
+    expect(scan.unresolved).toEqual([]);
+    expect(Object.fromEntries(scan.invoked)).toEqual({
+      'demo:handler': ['c.svelte:6'],
+      [IPC_CHANNELS.PRESENCE.REPORT]: ['c.svelte:7'],
+    });
+  });
+
+  it('follows renamed exports and namespace imports, and reports default-exported wrappers', async () => {
+    const scan = await scanFiles({
+      'wrap.ts': [
+        ...IMPORTS,
+        'function send(channel: string) { return invoke(channel); }',
+        'export { send as sendRenamed };',
+        'export default function open(channel: string) { return invoke(channel); }',
+      ],
+      'use.ts': [
+        "import * as wrap from './wrap';",
+        "import { sendRenamed } from './wrap';",
+        "wrap.sendRenamed('demo:namespace');",
+        "sendRenamed('demo:named');",
+      ],
+    });
+    expect(Object.fromEntries(scan.invoked)).toEqual({
+      'demo:namespace': ['use.ts:3'],
+      'demo:named': ['use.ts:4'],
+    });
+    expect(scan.unresolved).toEqual([
+      'wrap.ts:5 :: channel (default-exported wrapper open: export it by name)',
+    ]);
+  });
+
   it('reports unread channels and parameters of unnamed functions', async () => {
     const scan = await scanFiles({
       'a.ts': [

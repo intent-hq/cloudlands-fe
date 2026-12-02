@@ -104,6 +104,12 @@ describe('IPC channel reconciliation (renderer invoke surface vs bridged channel
     expect(invoked.has('dialog:message')).toBe(true);
     // Aliased import call site (`import { invoke as invokeIpc }`, link-handler.ts).
     expect(invoked.has('shell:openExternal')).toBe(true);
+    // Svelte template expression (`onclick={() => invoke('shell:openExternal', …)}`).
+    expect(invoked.get('shell:openExternal')).toContainEqual(
+      expect.stringMatching(
+        /^lib\/components\/workspace\/CompactWorkspaceInitializer\.svelte:\d+$/,
+      ),
+    );
     // Nested-generic call site (`invokeIpc<AutoUpdateResponse<UpdateState>>`,
     // auto-update.client.ts). A `<[^>]*>` matcher stops at the first `>` and
     // drops such call sites entirely — settings:getAll escaped to a runtime
