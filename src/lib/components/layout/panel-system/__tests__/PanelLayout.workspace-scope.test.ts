@@ -44,7 +44,10 @@ vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', () => ({
   selectSidebarExpandedWidth: readableSelector(320),
   selectSidebarWidth: readableSelector(320),
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: readableSelector(null),
 }));
 vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({

@@ -15,7 +15,10 @@ vi.mock('$store/renderer/store', async () => {
   return createAppStoreMockModule({ state: () => ({}), dispatch: vi.fn() });
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectActiveWorkspaceId: Object.assign(
     () => ({ subscribe: (run: (value: string) => void) => (run('ws-1'), () => {}) }),
     { select: () => 'ws-1' },
@@ -29,7 +32,10 @@ vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () =
   ),
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentMessageById: Object.assign(
     () => ({ subscribe: (run: (value: undefined) => void) => (run(undefined), () => {}) }),
     { select: () => undefined },

@@ -128,7 +128,7 @@ vi.mock('$store/renderer/slices/agent-availability/agent-availability-selectors'
 vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', () => ({
   selectDaemonHealth: () => mocks.readable('healthy'),
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => {
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
   const selectAgentSession = Object.assign(() => mocks.readable(undefined), {
     select: () => undefined,
     withStore: () => () => mocks.readable(undefined),
@@ -137,7 +137,13 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => {
     select: () => undefined,
     withStore: () => () => mocks.readable(undefined),
   });
-  return { selectAgentSession, selectAgentReasoningEffort };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+    >()),
+    selectAgentSession,
+    selectAgentReasoningEffort,
+  };
 });
 
 vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({

@@ -15,7 +15,8 @@ vi.mock('$lib/components/shared/icons/FaWrapper.svelte', async () => {
   return { default: MockFa };
 });
 
-vi.mock('$lib/icons/phosphor-icons', () => ({
+vi.mock('$lib/icons/phosphor-icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/icons/phosphor-icons')>()),
   faFile: { iconName: 'file' },
   faFileAlt: { iconName: 'file-alt' },
   faFileCode: { iconName: 'file-code' },
@@ -267,7 +268,10 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', ()
     },
   },
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentProvider: (agentId$: import('svelte/store').Readable<string>) =>
     derived(agentId$, (id) => {
       for (const ws of Object.values(mockReduxState.workspaceAgents.byWorkspaceId) as any[]) {

@@ -74,9 +74,14 @@ vi.mock(
     };
   },
 );
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async () => {
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
-  return { selectAgentSessionsById: () => readable({}) };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+    >()),
+    selectAgentSessionsById: () => readable({}),
+  };
 });
 
 import EventSubscriptionsCard from '../EventSubscriptionsCard.svelte';

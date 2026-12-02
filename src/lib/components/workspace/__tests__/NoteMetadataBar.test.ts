@@ -52,7 +52,10 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: Object.assign(
     (_workspaceId: string | { subscribe: unknown }) => mocks.readable(mocks.activeWorkspace),
     { select: () => mocks.activeWorkspace },
@@ -89,7 +92,10 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', ()
   selectAllWorkspaceAgents: () => mocks.readable(mocks.workspaceAgents),
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: {
     select: (_state: unknown, agentId: string) => mocks.agentsById.get(agentId),
   },

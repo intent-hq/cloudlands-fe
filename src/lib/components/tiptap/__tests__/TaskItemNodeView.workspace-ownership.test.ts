@@ -81,7 +81,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectActiveWorkspaceId: () => mocks.activeReadable,
   selectWorkspaceById: { select: () => undefined },
   selectHidesAgentLifecycleActions: () => ({
@@ -91,7 +94,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
     },
   }),
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentPreview: () => ({
     subscribe: (run: (value: undefined) => void) => (run(undefined), () => {}),
   }),

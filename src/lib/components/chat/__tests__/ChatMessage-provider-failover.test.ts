@@ -31,7 +31,10 @@ vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () =
   ),
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentMessageById: Object.assign(
     () => ({
       subscribe: (run: (value: unknown) => void) => {

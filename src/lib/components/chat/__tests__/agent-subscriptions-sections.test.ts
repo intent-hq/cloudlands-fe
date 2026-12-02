@@ -38,7 +38,10 @@ const mockStreamingContent = new Map<string, string>();
 const mockIsResponding = new Map<string, boolean>();
 const mockHasStreamOwnedMessage = new Map<string, boolean>();
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: Object.assign(
     (agentId: { subscribe: (run: (value: string) => void) => () => void }) =>
       makeDerivedReadable(agentId, (id) => sessionState.byId.get(id) ?? null),

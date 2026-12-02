@@ -26,9 +26,12 @@ vi.mock('$store/renderer/store', () => ({
   store: { dispatch: mocks.dispatch },
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async () => {
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+    >()),
     selectAgentSession: () => readable(undefined),
     selectAgentIsResponding: () => readable(false),
     selectAgentIsWaiting: () => readable(false),

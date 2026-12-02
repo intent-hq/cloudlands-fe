@@ -109,7 +109,8 @@ vi.mock('$store/renderer/slices/github-repo-search/github-repo-search-selectors'
   selectGithubRepoSearchResults: mocks.selector(() => []),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/workspace/workspace-slice')>()),
   replaceWorkspaceList: (workspaces: unknown) => ({
     type: 'workspace/replace',
     payload: workspaces,
@@ -118,7 +119,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
 vi.mock('$store/renderer/slices/workspace/utils/workspace.client', () => ({
   workspaceClient: { list: vi.fn(async () => ({ ok: true, data: [] })) },
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceItems: mocks.selector(() => []),
   selectWorkspaceListCurrentForAdmission: Object.assign(
     mocks.selector(() => false),

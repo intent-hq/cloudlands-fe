@@ -13,9 +13,12 @@ vi.mock('$store/renderer/store', async () => {
   return createAppStoreMockModule({ state: () => ({}), dispatch: dispatchMock });
 });
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async () => {
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+    >()),
     selectAgentSession: Object.assign(() => readable(undefined), { select: () => undefined }),
   };
 });

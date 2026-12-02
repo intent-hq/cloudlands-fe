@@ -32,7 +32,10 @@ vi.mock('$lib/client/live/backend-transport', () => ({
 }));
 
 // Mock selectors
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: vi.fn(() => ({
     subscribe: (fn: (value: any) => void) => {
       fn(mockWorkspace.value);
@@ -55,10 +58,10 @@ vi.mock('$store/renderer/slices/setup-scripts/setup-scripts-selectors', () => ({
 vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
   selectPrincipalActionContext: { select: () => null },
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
     dispatch: vi.fn(),
-  },
+  }),
 }));
 
 // Mock logger
@@ -132,7 +135,8 @@ vi.mock('uuid', () => ({
 }));
 
 // Mock FA icons
-vi.mock('@fortawesome/free-solid-svg-icons', () => ({
+vi.mock('@fortawesome/free-solid-svg-icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@fortawesome/free-solid-svg-icons')>()),
   faWandMagicSparkles: {},
   faXmark: {},
   faFloppyDisk: {},

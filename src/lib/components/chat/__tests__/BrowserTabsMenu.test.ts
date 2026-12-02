@@ -16,7 +16,10 @@ const { dispatchMock, focusPanelMock, layoutState, setActiveTabMock, agentState,
     },
   }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentIsRunning: { select: () => agentState.running },
 }));
 

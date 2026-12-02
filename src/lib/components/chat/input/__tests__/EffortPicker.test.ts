@@ -67,7 +67,10 @@ vi.mock('$store/renderer/store', async () => {
   return createAppStoreMockModule({ state: () => ({ sessions }), dispatch: mockDispatch });
 });
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentReasoningEffort: Object.assign(
     (agentIdStore: Parameters<typeof selectorReadable>[0]) =>
       selectorReadable(

@@ -19,9 +19,12 @@ const context = vi.hoisted(() => ({
 // Only session/transport boundaries are isolated. The configured Store,
 // catalog owner, identity, catalog/settings/model selectors, adapters,
 // reducers, and picker remain real.
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async () => {
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+    >()),
     selectAgentSession: Object.assign(() => readable(context.session), {
       select: () => context.session,
     }),

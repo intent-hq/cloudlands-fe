@@ -165,7 +165,10 @@ vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (impor
   selectExplicitReasoningEffort: { select: () => mocks.explicitEffort.value },
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: {
     select: (_state: unknown, id: string) => {
       mocks.workspaceSelectCalls.push(id);

@@ -224,7 +224,10 @@ vi.mock('$store/renderer/slices/palette/palette-selectors', () => ({
     },
   }),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceItems: () => ({
     subscribe: (fn: (value: any[]) => void) => {
       workspaceItemsState.subscribers.add(fn);

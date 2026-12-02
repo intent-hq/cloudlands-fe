@@ -93,7 +93,10 @@ vi.mock('$lib/utils/workspace-navigation', async (importOriginal) => ({
   navigateToNote: mocks.navigateToNote,
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectCanSetWorkspacePrimaryClient: mocks.selector(() => true),
   selectCanShareWorkspace: mocks.selector(
     () =>

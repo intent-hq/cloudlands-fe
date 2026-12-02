@@ -181,7 +181,10 @@ vi.mock('$features/setup-scripts', async (importOriginal) => ({
   REPO_CONFIG_SCRIPT_NAME: 'Repo config',
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceItems: () => mocks.readable(() => []),
 }));
 

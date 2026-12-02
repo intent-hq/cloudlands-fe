@@ -35,13 +35,16 @@ vi.mock('$lib/components/ui/button', () => ({ Button: () => null }));
 vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
   selectActiveTab: () => readable(null),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', async () => {
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => {
   const { derived } = await import('svelte/store');
   const workspaces = [
     { id: 'ws-1', title: 'One' },
     { id: 'ws-2', title: 'Two', attention: 'unread' },
   ];
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace/workspace-selectors')
+    >()),
     selectWorkspaceById: (id$: import('svelte/store').Readable<string>) =>
       derived(id$, (id) => workspaces.find((workspace) => workspace.id === id)),
   };

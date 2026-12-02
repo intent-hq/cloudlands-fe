@@ -14,7 +14,10 @@ vi.mock('$features/workspace/workspace-detail-hydration', () => ({
   ensureWorkspacePullRequestPool: vi.fn(),
 }));
 vi.mock('$features/navigation/link-handler', () => ({ handleLink: vi.fn() }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   isWorkspacePullRequestPoolTruncated: () => false,
 }));
 beforeEach(() => vi.clearAllMocks());

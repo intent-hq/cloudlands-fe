@@ -90,7 +90,10 @@ vi.mock('$store/renderer/slices/guest-sessions/guest-sessions-slice', () => ({
   })),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectCanSetWorkspacePrimaryClient: mocks.selector(() => true),
   selectCanShareWorkspace: mocks.selector(() => false),
   selectWorkspaceById: mocks.selector(() => mocks.workspaceEntity),

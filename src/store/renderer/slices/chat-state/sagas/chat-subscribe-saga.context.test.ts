@@ -16,7 +16,10 @@ vi.mock('$features/agent/utils/pending-agent-deletions', () => ({
   isAgentDeletionPending: mocks.isPending,
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: {
     *effect() {
       return undefined;

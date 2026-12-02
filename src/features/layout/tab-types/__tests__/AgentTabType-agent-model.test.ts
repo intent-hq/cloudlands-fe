@@ -53,7 +53,8 @@ vi.mock('$lib/components/ui/button', async () => ({
 vi.mock('svelte-fa', async () => ({
   default: (await import('$lib/components/ui/__tests__/mocks/Fa.svelte')).default,
 }));
-vi.mock('@fortawesome/free-solid-svg-icons', () => ({
+vi.mock('@fortawesome/free-solid-svg-icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@fortawesome/free-solid-svg-icons')>()),
   faArrowDown: { iconName: 'arrow-down' },
   faCheck: { iconName: 'check' },
   faChevronDown: { iconName: 'chevron-down' },
@@ -91,7 +92,10 @@ vi.mock('$store/renderer/store', async () => {
     dispatch: mockState.dispatch,
   });
 });
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: () => mockState.workspace,
   selectHidesAgentLifecycleActions: () => mockState.hidesAgentLifecycleActions,
 }));
@@ -126,7 +130,10 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', ()
     },
   }),
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: (
     agentIdStore: { subscribe: (run: (value: string) => void) => () => void } | string,
   ) => ({

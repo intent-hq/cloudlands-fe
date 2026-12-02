@@ -30,7 +30,10 @@ vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () =
 
 const mockStoreMessage = vi.hoisted(() => ({ value: undefined as unknown }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentMessageById: Object.assign(
     () => ({
       subscribe: (run: (value: any) => void) => {

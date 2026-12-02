@@ -22,10 +22,16 @@ vi.mock('$lib/utils/show-workspace', () => ({ openAndShowWorkspace: mocks.show }
 vi.mock('$features/workspace/workspace-detail-hydration', () => ({
   ensureWorkspaceDetail: vi.fn(async () => undefined),
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: { dispatch: mocks.dispatch, state: {} },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: mocks.dispatch,
+    state: {},
+  }),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceDetailHydrated: { select: () => true },
 }));
 vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({

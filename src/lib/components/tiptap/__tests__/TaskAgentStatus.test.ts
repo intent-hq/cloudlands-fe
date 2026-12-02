@@ -42,7 +42,10 @@ const questionState = vi.hoisted(() => {
 const dispatchMock = vi.hoisted(() => vi.fn());
 const pollingManagerMock = vi.hoisted(() => ({ register: vi.fn(), unregister: vi.fn() }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: Object.assign(() => sessionState.readable, {
     select: () => sessionState.get(),
   }),
@@ -59,7 +62,10 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
 vi.mock('$store/renderer/slices/hud/hud-selectors', () => ({
   selectHudAgentHasPendingQuestion: () => questionState.readable,
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: { select: () => ({ id: 'workspace-1' }) },
 }));
 vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-slice', () => ({

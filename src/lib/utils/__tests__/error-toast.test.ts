@@ -44,7 +44,10 @@ vi.mock('$store/renderer/slices/model/model-selectors', () => ({
   selectSelectedModel: { select: selectSelectedModelMock },
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: { select: selectWorkspaceByIdMock },
   selectHidesAgentLifecycleActions: { select: selectHidesAgentLifecycleActionsMock },
 }));

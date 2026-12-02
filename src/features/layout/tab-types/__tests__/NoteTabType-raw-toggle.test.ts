@@ -97,7 +97,10 @@ vi.mock('$store/renderer/store', async () => {
     dispatch: mockState.dispatch,
   });
 });
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: () => mockState.workspace,
 }));
 vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
@@ -116,7 +119,10 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', ()
   selectInitialAgentId: { select: () => null },
   selectAgentSession: { select: () => null },
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: { select: () => null },
 }));
 vi.mock(
@@ -129,13 +135,19 @@ vi.mock(
     selectSpellcheckEnabled: () => mockState.spellcheckEnabled,
   }),
 );
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-slice', () => ({
-  setNoteFontStyle: (style: string) => ({
-    type: 'fontSettings/setNoteFontStyle',
-    payload: [style],
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-slice')
+    >()),
+    setNoteFontStyle: (style: string) => ({
+      type: 'fontSettings/setNoteFontStyle',
+      payload: [style],
+    }),
+    toggleSpellcheck: () => ({ type: 'userPreferences/toggleSpellcheck' }),
   }),
-  toggleSpellcheck: () => ({ type: 'userPreferences/toggleSpellcheck' }),
-}));
+);
 vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
   selectAllScrollPositions: () => mockState.scrollPositions,
   selectCurrentWorkspaceTabId: () => mockState.currentWorkspace,

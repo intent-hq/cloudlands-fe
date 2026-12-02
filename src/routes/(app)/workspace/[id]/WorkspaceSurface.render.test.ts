@@ -74,8 +74,11 @@ vi.mock('./composables/create-file-command', () => ({
   dispatchCreateFileRequest: vi.fn(),
   handleCommandPaletteCreateFile: vi.fn(),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => {
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => {
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace/workspace-selectors')
+    >()),
     selectActiveWorkspaceId: { select: () => null },
     selectWorkspaceIsEmpty: { select: () => false },
     selectIsNewWorkspaceSession: () => readable(false),
@@ -112,7 +115,8 @@ vi.mock('$lib/utils/workspace-navigation', () => ({ navigateToFirstWorkspace: vi
 vi.mock('$shared/types/branded-ids', () => ({ WorkspaceId: (id: string) => id }));
 vi.mock('$lib/components/patterns/notify', () => ({ notify: { error: vi.fn() } }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/workspace/workspace-slice')>()),
   loadWorkspacesRequested: action('workspace/loadWorkspacesRequested'),
 }));
 vi.mock('$store/renderer/slices/ui-layout/ui-layout-slice', () => ({

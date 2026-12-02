@@ -282,7 +282,10 @@ vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOri
     select: () => !mockHostRole.guest,
   }),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceActionContext: Object.assign(
     (workspaceId: string) =>
       createSelectorReadable(workspaceId, (id) => {
@@ -437,7 +440,10 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', ()
   ),
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: Object.assign(
     vi.fn().mockReturnValue({
       subscribe: (fn: (v: any) => void) => {

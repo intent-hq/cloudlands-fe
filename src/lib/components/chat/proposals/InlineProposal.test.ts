@@ -67,7 +67,10 @@ vi.mock('./ProposalStartOn.svelte', async () => ({
 vi.mock('$lib/components/chat/input/ModelPicker.svelte', async () => ({
   default: (await import('./__tests__/MockModelPicker.svelte')).default,
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: vi.fn(() =>
     readable(() => ({
       metadata: {

@@ -27,7 +27,10 @@ const mocks = vi.hoisted(() => {
   return { navigate, notes, readStore };
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectActiveWorkspaceId: Object.assign(
     () => ({ subscribe: (run: any) => (run('workspace-a'), () => {}) }),
     { select: () => 'workspace-a' },

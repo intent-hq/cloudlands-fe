@@ -121,7 +121,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOrigina
   })),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectHidesOwnerWorkspaceActions: mocks.liveSelector(() => mocks.role.hidesOwnerActions),
 }));
 

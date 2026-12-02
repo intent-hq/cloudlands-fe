@@ -125,7 +125,10 @@ vi.mock('$features/agent/components/agent-avatar/AgentAvatarWithState.svelte', a
   default: (await import('../../workspace/sidebar/__tests__/mocks/MockSimple.svelte')).default,
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: {
     select: (_state: any, wsId: string) => mocks.workspaces[wsId],
     withStore: (_store: any) => (wsId: string) => mocks.readable(() => mocks.workspaces[wsId]),
@@ -149,7 +152,10 @@ vi.mock('$lib/components/ui/highlight/highlight-target', () => ({
   highlightTarget: () => ({ destroy: vi.fn() }),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: {
     select: (_state: unknown, workspaceId: string) => mocks.workspaces[workspaceId],
     withStore: () => (workspaceId: string) => mocks.workspaceReadable(workspaceId),
@@ -181,7 +187,10 @@ vi.mock('$features/hardware-console/device/connection-status', () => ({
   microConnectedReadable: () => mocks.readable(() => false),
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentIsResponding: { select: vi.fn(() => false) },
   selectAgentIsWaiting: { select: vi.fn(() => false) },
   selectAgentSession: { select: vi.fn(() => null) },
