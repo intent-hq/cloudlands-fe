@@ -12,7 +12,16 @@ import { suppressedLines } from './disable-directives.js';
  * - the real (or aliased shared) module, through the factory's `importOriginal` or
  *   `vi.importActual(<the mocked module>)`;
  * - a call to one of `completeFactories`, or a value named one of `completeNames`;
- * - an object whose first property spreads one of these, before its own overrides.
+ * - an object whose first property spreads one of these, before its own overrides;
+ * - with `completeProperties` (`{ <export>: [<factory>, ...] }`), an object that sets
+ *   every listed export to a complete value, directly or through a getter, or that
+ *   spreads a complete module first and sets no listed export to anything else; a later
+ *   spread that may set a listed export must itself be complete. A complete value is a
+ *   call of one of the export's factories, `Object.assign(<complete value>, ...)`, or
+ *   `<owner>.<export>` where the owner is a complete module or a call of one of
+ *   `propertyOwners`. `moduleBuilders` (`{ <factory>: [<export>, ...] }`) names calls
+ *   that build such an object from their arguments, in order. Conditional values
+ *   (`a ?? b`, `c ? a : b`) are not followed.
  *
  * Automock (`vi.mock(path)`) and `vi.mock(path, { spy: true })` are allowed too. Values
  * are followed through `await`, TypeScript wrappers and never-reassigned `const` aliases
@@ -39,10 +48,17 @@ export function createCompleteModuleMockRule({
   target,
   completeFactories = [],
   completeNames = [],
+  completeProperties = {},
+  moduleBuilders = {},
+  propertyOwners = [],
   autofix = false,
 }) {
   const factories = new Set(completeFactories);
   const names = new Set(completeNames);
+  const propertyFactories = new Map(
+    Object.entries(completeProperties).map(([key, list]) => [key, new Set(list)]),
+  );
+  const owners = new Set(propertyOwners);
   const isTarget =
     typeof target === 'string' ? (module) => module === target : (module) => target.test(module);
 
@@ -144,6 +160,14 @@ export function createCompleteModuleMockRule({
             const callee = unwrap(node.callee);
             const name = callee.type === 'Identifier' ? callee.name : propertyName(callee);
             if (factories.has(name)) return true;
+            if (propertyFactories.size > 0 && Object.hasOwn(moduleBuilders, name)) {
+              return [...propertyFactories.keys()].every((key) => {
+                const index = moduleBuilders[name].indexOf(key);
+                return (
+                  index !== -1 && isCompleteProperty(node.arguments[index], key, factory, module)
+                );
+              });
+            }
             if (isImportOriginal(callee, factory)) return true;
             return isViCall(node, ['importActual']) && modulePath(node.arguments[0]) === module;
           }
@@ -151,13 +175,113 @@ export function createCompleteModuleMockRule({
             // The complete module must come first: spread later, it replaces the test's
             // own overrides.
             const [first] = node.properties;
-            return (
-              first?.type === 'SpreadElement' && isComplete(first.argument, factory, module, seen)
-            );
+            const spreadsComplete =
+              first?.type === 'SpreadElement' && isComplete(first.argument, factory, module, seen);
+            if (propertyFactories.size === 0) return spreadsComplete;
+            return [...propertyFactories.keys()].every((key) => {
+              const index = node.properties.findLastIndex(
+                (candidate) =>
+                  candidate.type === 'Property' &&
+                  candidate.kind !== 'set' &&
+                  keyName(candidate) === key,
+              );
+              // A later spread can replace the export with its own value.
+              const later = node.properties.slice(index === -1 ? 1 : index + 1);
+              if (
+                later.some(
+                  (candidate) =>
+                    candidate.type === 'SpreadElement' &&
+                    mayReplace(candidate.argument, key, factory, module, seen),
+                )
+              ) {
+                return false;
+              }
+              if (index === -1) return spreadsComplete;
+              const property = node.properties[index];
+              if (property.kind !== 'get') {
+                return isCompleteProperty(property.value, key, factory, module);
+              }
+              const values = returnValues(property.value);
+              return (
+                values !== null &&
+                values.length > 0 &&
+                values.every((value) => isCompleteProperty(value, key, factory, module))
+              );
+            });
           }
           default:
             return false;
         }
+      }
+
+      // Whether a spread of `node` may set `key` to something other than a complete value.
+      function mayReplace(node, key, factory, module, seen) {
+        node = unwrap(node);
+        if (node?.type === 'ObjectExpression') {
+          return node.properties.some((property) =>
+            property.type === 'SpreadElement'
+              ? mayReplace(property.argument, key, factory, module, seen)
+              : keyName(property) === key,
+          );
+        }
+        return !isComplete(node, factory, module, seen);
+      }
+
+      // Whether `node` is a complete value for the `completeProperties` export `key`.
+      function isCompleteProperty(node, key, factory, module, seen = new Set()) {
+        node = unwrap(node);
+        if (!node || seen.has(node)) return false;
+        seen = new Set(seen).add(node);
+        switch (node.type) {
+          case 'AwaitExpression':
+            return isCompleteProperty(node.argument, key, factory, module, seen);
+          case 'Identifier': {
+            const definition = definitionOf(node);
+            return (
+              definition !== null && isCompleteProperty(definition, key, factory, module, seen)
+            );
+          }
+          case 'MemberExpression':
+            return propertyName(node) === key && isOwner(node.object, factory, module, seen);
+          case 'CallExpression': {
+            const callee = unwrap(node.callee);
+            // Object.assign returns its (complete) target with extra members.
+            if (
+              callee.type === 'MemberExpression' &&
+              callee.object.type === 'Identifier' &&
+              callee.object.name === 'Object' &&
+              propertyName(callee) === 'assign'
+            ) {
+              return isCompleteProperty(node.arguments[0], key, factory, module, seen);
+            }
+            const name = callee.type === 'Identifier' ? callee.name : propertyName(callee);
+            return propertyFactories.get(key).has(name);
+          }
+          default:
+            return false;
+        }
+      }
+
+      // Whether `node` holds complete values under every `completeProperties` export.
+      function isOwner(node, factory, module, seen) {
+        node = unwrap(node);
+        if (!node || seen.has(node)) return false;
+        if (node.type === 'AwaitExpression') return isOwner(node.argument, factory, module, seen);
+        if (node.type === 'Identifier') {
+          const definition = definitionOf(node);
+          if (
+            definition !== null &&
+            isOwner(definition, factory, module, new Set(seen).add(node))
+          ) {
+            return true;
+          }
+        }
+        if (node.type === 'CallExpression') {
+          const callee = unwrap(node.callee);
+          const name = callee.type === 'Identifier' ? callee.name : propertyName(callee);
+          if (owners.has(name)) return true;
+        }
+        return isComplete(node, factory, module, seen);
       }
 
       function returnsCompleteModule(factory, module) {
@@ -333,6 +457,10 @@ function literal(node) {
     return node.quasis[0].value.cooked;
   }
   return null;
+}
+
+function keyName(property) {
+  return property.computed ? literal(property.key) : (property.key.name ?? property.key.value);
 }
 
 function propertyName(node) {
