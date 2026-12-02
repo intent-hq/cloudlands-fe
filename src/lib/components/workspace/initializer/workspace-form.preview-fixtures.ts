@@ -26,6 +26,7 @@ import { WorkspaceStatus, type Workspace } from '$shared/types';
 import { WorkspaceId } from '$shared/types/branded-ids';
 import { WORKSPACE_PREFILL_KEY } from '$store/renderer/slices/deep-links/utils/deep-link-workspace';
 import { prefillForParent } from '$features/workspace-lineage/workspace-lineage';
+import { createModalPrefillRequested } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
 import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
 import { installMockElectronBridge } from '../../../../test/ct-mock-electron-bridge';
 import { workspaceInitializationSaga } from '$store/renderer/slices/workspace-initializer/sagas/workspace-initialization-saga';
@@ -143,7 +144,15 @@ function setupParentChipPrefill(long: boolean): () => void {
     hasUncommittedChanges: false,
   });
   sessionStorage.setItem(WORKSPACE_PREFILL_KEY, JSON.stringify(prefillForParent(parent)));
+  // "New workspace from this" again while the dialog is open: the menu writes the prefill and
+  // asks the open dialog to re-read it.
+  const reopenFromParent = () => {
+    sessionStorage.setItem(WORKSPACE_PREFILL_KEY, JSON.stringify(prefillForParent(parent)));
+    store.dispatch(createModalPrefillRequested());
+  };
+  window.addEventListener('workspace-form:reopen-from-parent', reopenFromParent);
   return () => {
+    window.removeEventListener('workspace-form:reopen-from-parent', reopenFromParent);
     sessionStorage.removeItem(WORKSPACE_PREFILL_KEY);
     appClient.git.getBranches = originalBranches;
     appClient.git.branchStatus = originalStatus;
