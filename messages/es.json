@@ -9649,5 +9649,7 @@
   "workspace_lineage_related_new_tooltip": "Nuevo espacio de trabajo a partir de este",
   "workspace_lineage_related_search_placeholder": "Buscar espacios de trabajo relacionados",
   "workspace_lineage_related_noMatch_label": "No hay espacios de trabajo coincidentes",
-  "workspace_lineage_related_archived_label": "Archivado"
+  "workspace_lineage_related_archived_label": "Archivado",
+  "home_lineage_view": "Vista de linaje",
+  "home_lineage_noMatch_description": "Ningún espacio de trabajo con padre o hijos coincide con estos filtros."
 }

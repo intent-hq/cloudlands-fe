@@ -1,5 +1,8 @@
 import type { HomeFilter } from './home-model';
 
+/** Home's workspace views; Lineage shows only when some workspace has a parent or child. */
+export type HomeWorkspaceView = 'list' | 'board' | 'lineage';
+
 export interface HomeIntegrationViewConfiguration {
   query: string;
   filter: 'all' | 'assigned' | 'created' | 'review-requested';
@@ -15,7 +18,7 @@ export interface HomeConfiguration {
   tab: 'workspaces' | 'prs' | 'linear';
   query: string;
   updatedWithin: 'all' | 'day' | 'week' | 'month';
-  view: 'list' | 'board';
+  view: HomeWorkspaceView;
   groupBy: 'status' | 'workspace-status' | 'repository' | 'none';
   expandedGroups: Record<string, boolean>;
   moreReposExpanded: boolean;
@@ -118,7 +121,7 @@ export function normalizeHomeConfiguration(value: unknown): HomeConfiguration {
       ['all', 'day', 'week', 'month'],
       defaults.updatedWithin,
     ),
-    view: member(raw.view, ['list', 'board'], defaults.view),
+    view: member(raw.view, ['list', 'board', 'lineage'], defaults.view),
     groupBy: member(
       raw.groupBy,
       ['status', 'workspace-status', 'repository', 'none'],
