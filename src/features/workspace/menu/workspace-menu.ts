@@ -39,7 +39,7 @@ import { openTransferModal } from '$store/renderer/slices/workspace-transfer/wor
  * Every workspace menu (Home row, card, tab, sidebar ellipsis) lists its
  * sections in this order. A menu leaves out the sections it does not offer.
  */
-export const WORKSPACE_MENU_SECTIONS = [
+const WORKSPACE_MENU_SECTIONS = [
   'open',
   'organize',
   'people',
@@ -47,7 +47,7 @@ export const WORKSPACE_MENU_SECTIONS = [
   'window',
   'lifecycle',
 ] as const;
-export type WorkspaceMenuSection = (typeof WORKSPACE_MENU_SECTIONS)[number];
+type WorkspaceMenuSection = (typeof WORKSPACE_MENU_SECTIONS)[number];
 export type WorkspaceMenuSections<T> = Partial<Record<WorkspaceMenuSection, readonly T[]>>;
 
 function orderedSections<T>(sections: WorkspaceMenuSections<T>): (readonly T[])[] {
@@ -102,11 +102,10 @@ export function toMenuActions(entries: readonly SidebarMenuEntry[]): MenuAction[
   const actions: MenuAction[] = [];
   let divider = false;
   for (const entry of entries) {
-    if (isSeparator(entry)) {
-      divider = actions.length > 0;
+    if ('type' in entry) {
+      if (isSeparator(entry)) divider = actions.length > 0;
       continue;
     }
-    if (!('id' in entry)) continue;
     actions.push(divider ? { ...toMenuAction(entry), dividerBefore: true } : toMenuAction(entry));
     divider = false;
   }
