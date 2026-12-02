@@ -151,7 +151,7 @@ export function startOnOptions({
 
 /**
  * With the `leastBusy` machine strategy (PROTOCOL `methods/nodes.md` →
- * "Machine strategy"), an "Auto (least busy)" row first: its id is
+ * "Machine strategy"), an "Auto" row first: its id is
  * {@link START_ON_BACKEND}, so it is the default before the user chooses and is
  * sent as no placement, which lets the backend rank runners by load. An
  * explicit runner skips that ranking. Without rows to rank, no Auto row.

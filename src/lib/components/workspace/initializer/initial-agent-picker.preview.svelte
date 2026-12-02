@@ -146,7 +146,7 @@
       // An orchestrator: its first usable runner in Settings → Machines order is preselected.
       'start-on-orchestrator': { props: { state: 'start-on-orchestrator' } },
       'start-on-orchestrator-open': { props: { state: 'start-on-orchestrator-open' } },
-      // Least busy: an Auto (least busy) row leads and is preselected (no placement).
+      // Least busy: an Auto row leads and is preselected (no placement).
       'start-on-least-busy': { props: { state: 'start-on-least-busy' } },
       'start-on-least-busy-open': { props: { state: 'start-on-least-busy-open' } },
     },

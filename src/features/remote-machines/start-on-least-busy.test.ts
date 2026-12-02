@@ -2,7 +2,7 @@
  * Start On under the `leastBusy` machine strategy (PROTOCOL `methods/nodes.md`
  * → "Machine strategy"): a create with no placement walks runners ranked by
  * load, while an explicit runner skips the ranking. So the pickers lead with an
- * "Auto (least busy)" row that is the default and is sent as no placement; a
+ * "Auto" row that is the default and is sent as no placement; a
  * remembered explicit choice still wins. Under `order` nothing changes.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -110,7 +110,7 @@ beforeEach(() => store.init());
 afterEach(() => store.dispose());
 
 describe('Start On under Least busy', () => {
-  it('leads with an Auto (least busy) row, then the rows in the stored order', () => {
+  it('leads with an Auto row, then the rows in the stored order', () => {
     seed({ strategy: 'leastBusy' });
     const options = selectStartOnOptions.select(store.state);
 
@@ -121,7 +121,7 @@ describe('Start On under Least busy', () => {
       'd-mac',
     ]);
     expect(options[0]).toMatchObject({
-      label: 'Auto (least busy)',
+      label: 'Auto',
       disabled: false,
     });
   });

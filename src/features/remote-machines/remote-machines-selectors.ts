@@ -212,7 +212,7 @@ function backendHostPlatform(state: Parameters<typeof selectCurrentBackendLabel.
 /**
  * The backend first (by its label), then each runner available to it, usable
  * or not; in the stored order with `machineOrder: 1`. An orchestrator has no
- * row of its own. Under the `leastBusy` strategy an "Auto (least busy)" row
+ * row of its own. Under the `leastBusy` strategy an "Auto" row
  * (no placement) comes first.
  */
 export const selectStartOnRows = store.createSelector((state): StartOnOption[] => {

@@ -182,7 +182,7 @@ describe('withStartOnAuto', () => {
   it('prepends a usable Auto row with the backend id under Least busy', () => {
     const options = withStartOnAuto(rows, true);
     expect(options.map((option) => option.id)).toEqual([START_ON_BACKEND, START_ON_HOST, 'mac']);
-    expect(options[0]).toMatchObject({ label: 'Auto (least busy)', disabled: false });
+    expect(options[0]).toMatchObject({ label: 'Auto', disabled: false });
   });
 
   it('leaves the rows alone otherwise, or when there is nothing to rank', () => {
