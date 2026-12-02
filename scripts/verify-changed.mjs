@@ -40,11 +40,15 @@ import {
   lockTimeout,
 } from './verification-lock.mjs';
 import {
+  EXEMPT_MARKER,
+  formatViolations,
+  inspectDeclaredSuites,
   listDeclaredSuites,
   selectDeclaredSuites,
+  TRIGGER_DETECTOR_FILES,
   TRIGGER_MARKER,
 } from './verify-changed-triggers.mjs';
-import { VITEST_INCLUDE_GLOB, vitestExclusions } from './vitest-suite-files.mjs';
+import { collectTestFiles, VITEST_INCLUDE_GLOB, vitestExclusions } from './vitest-suite-files.mjs';
 import {
   buildCoverage,
   laneConfig,
@@ -799,6 +803,23 @@ function formatAndLintChecks(existing) {
   return checks;
 }
 
+// The trigger-header violations this change introduced, which CI's
+// lint:verify-changed-triggers fails on: those in changed or added suites, or
+// all of them when the change edits the detector. The rest predate the change
+// and only warn, so an unrelated regression on main does not block local work.
+function blockingTriggerViolations(violations, files) {
+  if (files.some((file) => TRIGGER_DETECTOR_FILES.has(file))) return violations;
+  const changed = new Set(files);
+  return violations.filter((entry) => changed.has(entry.path));
+}
+
+function changedSuiteViolations(files, root) {
+  const changed = new Set(files);
+  const detector = files.some((file) => TRIGGER_DETECTOR_FILES.has(file));
+  const suites = collectTestFiles(root, (file) => detector || changed.has(file));
+  return blockingTriggerViolations(inspectDeclaredSuites(suites).violations, files);
+}
+
 // Static-only lane: what CI's Type Check & Lint fails on most often, in minutes.
 // Prettier and ESLint follow the change set; knip and every type check are
 // repo-wide, since an edit in one process can break a consumer in another.
@@ -815,6 +836,7 @@ function createStaticVerificationPlan(files, root) {
     ],
     fallbackReasons: [],
     triggerViolations: [],
+    blockingTriggerViolations: changedSuiteViolations(files, root),
   };
 }
 
@@ -1168,6 +1190,7 @@ export function createVerificationPlan(files, options = {}) {
         : [],
     fallbackReasons: [...new Set(fallbackReasons)].sort(),
     triggerViolations: declared.violations.map((entry) => entry.path),
+    blockingTriggerViolations: blockingTriggerViolations(declared.violations, files),
     ...(packageScripts && options.packageJsonChange
       ? { packageJsonChange: options.packageJsonChange }
       : {}),
@@ -1209,9 +1232,11 @@ export function printPlan(plan, dryRun, log = console.log) {
       `verify:changed: --skip-ct-full: skipping the full component suite selected by ${skipped.reasons.join(', ')}; run it separately with: ${skipped.command}`,
     );
   }
-  if (plan.triggerViolations?.length) {
+  const blocking = new Set((plan.blockingTriggerViolations ?? []).map((entry) => entry.path));
+  const outside = (plan.triggerViolations ?? []).filter((file) => !blocking.has(file));
+  if (outside.length) {
     log(
-      `verify:changed: warning: ${plan.triggerViolations.length} vitest suite(s) read the tree from disk without a ${TRIGGER_MARKER} header and are never selected here; see pnpm run lint:verify-changed-triggers`,
+      `verify:changed: warning: ${outside.length} vitest suite(s) outside the verified files read the tree from disk without a ${TRIGGER_MARKER} header and are never selected here; CI fails on them too, see pnpm run lint:verify-changed-triggers`,
     );
   }
   if (plan.prerequisites?.length) {
@@ -1832,7 +1857,7 @@ export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, opt
       'Usage: pnpm run verify:changed -- [--static] [--dry-run | --resolved-plan] [--resume] [--keep-going] [--skip-ct-full] [--max-unit-files N] [--base <ref>] [paths...]',
     );
     log(
-      '  --static: only Prettier and ESLint on the changed files, then knip, svelte-check, the renderer, main and preload type checks and the unit-test type baseline repo-wide; no tests. Runs even with nothing changed.',
+      '  --static: only Prettier and ESLint on the changed files, then knip, svelte-check, the renderer, main and preload type checks and the unit-test type baseline repo-wide; no tests. Runs even with nothing changed. Like a full run, fails first when a changed vitest suite reads the tree without a trigger header.',
     );
     log(
       '  --resume: reuse compatible passing receipts from earlier attempts and run only what remains; completes only when every current check and unit file is covered.',
@@ -1901,6 +1926,12 @@ export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, opt
         : undefined,
   });
   printPlan(plan, args.dryRun, log);
+  const blocking = plan.blockingTriggerViolations ?? [];
+  if (blocking.length) {
+    throw new Error(
+      `${blocking.length} vitest suite(s) in this change need a ${TRIGGER_MARKER} or ${EXEMPT_MARKER} header; CI's pnpm run lint:verify-changed-triggers fails on them:\n${formatViolations(blocking)}`,
+    );
+  }
   if (args.dryRun || plan.checks.length === 0) return 0;
 
   const node = checkNode({ root });
