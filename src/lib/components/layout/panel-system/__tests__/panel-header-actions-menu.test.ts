@@ -31,9 +31,8 @@ const readable = <T>(value: T) => ({
   },
 });
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
-    createSelector: (select: unknown) => ({ select }),
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
     dispatch: mocks.dispatch,
     state: {
       panelLayout: {
@@ -48,7 +47,7 @@ vi.mock('$store/renderer/store', () => ({
         },
       },
     },
-  },
+  }),
 }));
 vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
   selectIsDragging: () => readable(false),

@@ -24,7 +24,7 @@ import { suppressedLines } from './disable-directives.js';
  * reported.
  *
  * `target` is package-relative without extension (`src/lib/...`), or a bare specifier
- * such as `$app/navigation`; `$lib/`, `$store/`, `$features/`, `$shared/` and relative
+ * such as `$app/navigation`; `$lib/`, `$store/` and relative
  * paths are resolved before comparison.
  */
 export function createCompleteModuleMockRule({
@@ -206,7 +206,7 @@ export function createCompleteModuleMockRule({
 }
 
 // svelte.config.js kit.alias entries that map `$name/` to `src/name/`.
-const SOURCE_ALIASES = ['lib', 'store', 'features', 'shared'];
+const SOURCE_ALIASES = ['lib', 'store'];
 const FUNCTIONS = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration']);
 const WRAPPERS = new Set([
   'TSAsExpression',

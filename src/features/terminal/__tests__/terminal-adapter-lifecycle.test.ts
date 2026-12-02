@@ -98,8 +98,11 @@ vi.mock('../../../shared/logger', () => ({
 vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
   selectPrincipalActionContext: { select: () => null },
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: { createSelector: (select: unknown) => ({ select }), dispatch: vi.fn(), state: {} },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: vi.fn(),
+    state: {},
+  }),
 }));
 vi.mock(
   '$store/renderer/slices/user-preferences/user-preferences-selectors',

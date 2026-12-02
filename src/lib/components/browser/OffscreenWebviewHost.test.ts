@@ -102,8 +102,10 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
   }),
 }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: { createSelector: (select: unknown) => ({ select }), dispatch: dispatchMock },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: dispatchMock,
+  }),
 }));
 
 import OffscreenWebviewHost from './OffscreenWebviewHost.svelte';

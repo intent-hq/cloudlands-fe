@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ dispatch: vi.fn(), panel: vi.fn(), enabled: vi.fn(() => true) }));
-vi.mock('$store/renderer/store', () => ({
-  store: { state: {}, dispatch: mocks.dispatch, createSelector: () => ({ select: vi.fn() }) },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    state: {},
+    dispatch: mocks.dispatch,
+  }),
 }));
 vi.mock(
   '$store/renderer/slices/user-preferences/user-preferences-selectors',

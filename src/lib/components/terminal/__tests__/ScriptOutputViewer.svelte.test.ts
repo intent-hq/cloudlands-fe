@@ -230,9 +230,8 @@ vi.mock('$store/renderer/slices/scripts/scripts-slice', () => ({
   }),
 }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
-    createSelector: (select: unknown) => ({ select }),
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
     state: {},
     dispatch: vi.fn((action: any) => {
       if (action.type !== 'scripts/getScriptDefinitionRequested') return action;
@@ -257,7 +256,7 @@ vi.mock('$store/renderer/store', () => ({
       );
       return action;
     }),
-  },
+  }),
 }));
 
 vi.mock('$lib/components/patterns/notify', () => ({

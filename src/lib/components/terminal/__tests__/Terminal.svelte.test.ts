@@ -78,8 +78,11 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/store', () => ({
-  store: { createSelector: (select: unknown) => ({ select }), dispatch: vi.fn(), state: {} },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: vi.fn(),
+    state: {},
+  }),
 }));
 
 vi.mock('../TerminalSearchBar.svelte', async () => ({
