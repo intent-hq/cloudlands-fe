@@ -3762,8 +3762,11 @@ describe('trigger header gate', () => {
     ensureI18n: async () => ({ ok: true, reason: null }),
   };
   const blocking = (files: string[], root: string, isStatic: boolean) =>
-    createVerificationPlan(files, { root, ctTests: [], static: isStatic })
-      .blockingTriggerViolations.map((entry: { path: string }) => entry.path);
+    createVerificationPlan(files, {
+      root,
+      ctTests: [],
+      static: isStatic,
+    }).blockingTriggerViolations.map((entry: { path: string }) => entry.path);
 
   it.each([false, true])('blocks a changed undeclared suite (static: %s)', (isStatic) => {
     const root = fixtureRoot({ [undeclared]: reads });
@@ -3797,11 +3800,14 @@ describe('trigger header gate', () => {
     expect(lines.filter((line) => line.includes('warning'))).toHaveLength(1);
   });
 
-  it.each([false, true])('blocks every violation when the detector changes (static: %s)', (isStatic) => {
-    const detector = 'scripts/verify-changed-triggers.mjs';
-    const root = fixtureRoot({ [undeclared]: reads, [detector]: '' });
-    expect(blocking([detector], root, isStatic)).toEqual([undeclared]);
-  });
+  it.each([false, true])(
+    'blocks every violation when the detector changes (static: %s)',
+    (isStatic) => {
+      const detector = 'scripts/verify-changed-triggers.mjs';
+      const root = fixtureRoot({ [undeclared]: reads, [detector]: '' });
+      expect(blocking([detector], root, isStatic)).toEqual([undeclared]);
+    },
+  );
 
   it.each([[[]], [['--static']], [['--dry-run']], [['--resolved-plan']]])(
     'prints the plan, then fails naming the file and the fix before any check runs (%j)',
