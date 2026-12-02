@@ -1,6 +1,6 @@
 // @verify-changed-triggers: vitest.config.ts, .gitignore, playwright.config.ts, test/actions-status-visual.spec.ts
 // @verify-changed-triggers: scripts/check-i18n-completeness.mjs, scripts/check-i18n-completeness.test.ts
-// @verify-changed-triggers: .github/workflows/intent-pr.yml, package.json
+// @verify-changed-triggers: .github/workflows/intent-pr.yml, package.json, eslint.config.js
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
@@ -17,6 +17,7 @@ import {
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { load } from 'js-yaml';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -36,6 +37,7 @@ import {
   runVerificationPlan as runPlanWithDiscovery,
   STATIC_CI_PARITY,
   testRunner,
+  TYPE_AWARE_LINT_FILES,
   verificationLockKey,
   vitestExcludePatterns,
 } from './verify-changed.mjs';
@@ -3714,8 +3716,37 @@ describe('static-only lane (--static)', () => {
     );
     expect(ids).toEqual(expect.arrayContaining(REPO_WIDE));
     expect(ids.filter((id) => !REPO_WIDE.includes(id))).toEqual(
-      ids.filter((id) => id === 'prettier' || id === 'eslint'),
+      ids.filter((id) => ['prettier', 'eslint', 'eslint-type-aware'].includes(id)),
     );
+  });
+
+  // A type-aware rule (no-floating-promises) can fail an unchanged caller when a
+  // main or shared module changes; CI's eslint lints every file.
+  it.each([
+    ['src/main/index.ts', true],
+    ['src/features/chat/main/handler.ts', true],
+    ['src/shared/types.ts', true],
+    ['src/preload/index.template.ts', true],
+    ['src/lib/Widget.svelte', false],
+    ['docs/guide.md', false],
+  ])('lints every type-aware main and preload file when %s changes: %s', (file, expected) => {
+    const root = fixtureRoot({ [file]: 'x' });
+    const check = createVerificationPlan([file], { root, ctTests: [], static: true }).checks.find(
+      (entry) => entry.id === 'eslint-type-aware',
+    );
+    expect(check?.args.slice(3) ?? null).toEqual(expected ? [...TYPE_AWARE_LINT_FILES] : null);
+  });
+
+  it('lints exactly the files that eslint.config.js lints with type information', () => {
+    // A child process: Vitest's transform rewrites the config's import.meta.url.
+    const source = `const { default: config } = await import(${JSON.stringify(
+      pathToFileURL(join(process.cwd(), 'eslint.config.js')).href,
+    )});
+console.log(JSON.stringify(config.filter((block) => block.languageOptions?.parserOptions?.project).flatMap((block) => block.files ?? [])));`;
+    const files = JSON.parse(
+      execFileSync(process.execPath, ['--input-type=module', '-e', source], { encoding: 'utf8' }),
+    );
+    expect(files.sort()).toEqual([...TYPE_AWARE_LINT_FILES].sort());
   });
 
   it('lints workflows only when a workflow input changes, like the full plan', () => {
@@ -3781,7 +3812,7 @@ describe('static lane parity with CI Type Check & Lint', () => {
   type Mapping = string | { check: string; note: string } | { skip: string };
   type Entry = Mapping | { parts: Record<string, Mapping> };
   type Step = { name?: string; run?: string; uses?: string };
-  type Check = { id: string; args: string[] };
+  type Check = { id: string; executable: string; args: string[] };
 
   const label = (step: Step) => step.name ?? step.run?.trim() ?? step.uses!.replace(/@.*$/, '');
   const PNPM_RUN = /^pnpm run ([\w:.-]+)$/;
@@ -3795,7 +3826,8 @@ describe('static lane parity with CI Type Check & Lint', () => {
   ) {
     const gaps: string[] = [];
     const planned = new Map(checks.map((check) => [check.id, check]));
-    const verify = (where: string, mapping: Mapping, script?: string) => {
+    const words = (command: string[]) => [...command].sort().join(' ');
+    const verify = (where: string, mapping: Mapping, script?: string, run?: string) => {
       if (typeof mapping === 'object' && 'skip' in mapping) {
         if (!mapping.skip.trim()) gaps.push(`${where}: a skip needs a reason`);
         return;
@@ -3807,6 +3839,12 @@ describe('static lane parity with CI Type Check & Lint', () => {
         if (!mapping.note.trim()) gaps.push(`${where}: a note needs a reason`);
       } else if (script && (check.args[0] !== 'run' || check.args[1] !== script))
         gaps.push(`${where}: ${id} does not run ${script}; add a note or map its parts`);
+      else if (
+        !script &&
+        run &&
+        words(run.trim().split(/\s+/)) !== words([check.executable, ...check.args])
+      )
+        gaps.push(`${where}: ${id} does not run \`${run.trim()}\`; add a note`);
     };
     const labels = steps.map(label);
     for (const name of labels)
@@ -3819,7 +3857,7 @@ describe('static lane parity with CI Type Check & Lint', () => {
       if (!entry) continue;
       const script = step.run?.trim().match(PNPM_RUN)?.[1];
       if (typeof entry !== 'object' || !('parts' in entry)) {
-        verify(name, entry, script);
+        verify(name, entry, script, step.run);
         continue;
       }
       const links = (script ? (scripts[script] ?? '').split('&&') : []).map((part) => {
@@ -3879,15 +3917,18 @@ describe('static lane parity with CI Type Check & Lint', () => {
     ]);
   });
 
-  it('rejects a bare check id that does not run the step script, and an empty reason', () => {
+  it('rejects a bare check id that does not run the step command, and an empty reason', () => {
     const steps = [
       { name: 'A', run: 'pnpm run lint:dead-code' },
       { name: 'B', run: 'pnpm run check' },
       { name: 'C', run: 'true' },
+      { name: 'D', run: 'bash scripts/other.sh' },
     ];
-    expect(parityGaps(steps, { A: 'knip', B: 'knip', C: { skip: ' ' } }, scripts, checks)).toEqual([
+    const parity = { A: 'knip', B: 'knip', C: { skip: ' ' }, D: 'accessibility' };
+    expect(parityGaps(steps, parity, scripts, checks)).toEqual([
       'B: knip does not run check; add a note or map its parts',
       'C: a skip needs a reason',
+      'D: accessibility does not run `bash scripts/other.sh`; add a note',
     ]);
   });
 });

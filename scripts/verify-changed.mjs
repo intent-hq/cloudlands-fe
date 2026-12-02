@@ -853,6 +853,31 @@ const uiInvariantsCheck = () =>
     'test:ui-invariants',
   ]);
 
+// The files ESLint lints with type information (eslint.config.js): their
+// rules read types from other files, so an edit in the main or preload program
+// can fail an unchanged file. verify-changed.test.ts pins this to the config.
+export const TYPE_AWARE_LINT_FILES = Object.freeze([
+  'src/main/**/*.ts',
+  'src/features/*/main/**/*.ts',
+  'src/shared/main/**/*.ts',
+  'src/shared/git/**/*.ts',
+  'src/preload/**/*.ts',
+]);
+
+function typeAwareLintCheck(files) {
+  const boundaries = new Set();
+  for (const file of files) if (CODE_EXTENSIONS.has(extname(file))) addBoundary(boundaries, file);
+  if (!boundaries.has('main') && !boundaries.has('preload')) return [];
+  return [
+    command('eslint-type-aware', 'ESLint (type-aware main and preload files)', [
+      'exec',
+      'eslint',
+      '--no-error-on-unmatched-pattern',
+      ...TYPE_AWARE_LINT_FILES,
+    ]),
+  ];
+}
+
 // Static lane: what CI's Type Check & Lint job runs, minus what
 // STATIC_CI_PARITY names as skipped. Prettier and ESLint follow the change set;
 // the rest is repo-wide, since an edit in one process can break a consumer in
@@ -864,6 +889,7 @@ function createStaticVerificationPlan(files, root) {
     prerequisites: [],
     checks: [
       ...formatAndLintChecks(existing),
+      ...typeAwareLintCheck(files),
       i18nStringsCheck(),
       i18nCompletenessCheck(),
       packageScriptsCheck(),
@@ -895,6 +921,8 @@ const INSTALL_CHECKED = Object.freeze({
 });
 const CHANGED_FILES_ONLY =
   'checks only the changed files; main is clean, so only they can add a finding (after a lint config edit, run pnpm run lint)';
+const ESLINT_SCOPE =
+  'lints the changed files, and every type-aware main and preload file (eslint-type-aware) when a main, preload or shared file changes; main is clean, so nothing else can add a finding (after a lint config edit, run pnpm run lint)';
 
 const RENDERER_TSC = Object.freeze({
   check: 'tsc-renderer',
@@ -903,7 +931,7 @@ const RENDERER_TSC = Object.freeze({
 
 // CI's Type Check & Lint job, step by step: the static check that covers each
 // step, or why verify:static does not run it. A bare check id must run the
-// step's own package script; `note` says how a check differs from the step. A
+// step's own command or package script; `note` says how a check differs. A
 // step that runs a chained package script maps each link under `parts`. verify:static
 // passed twice on cloudlands-fe#5283 and then this job failed on a UI invariant
 // suite; verify-changed.test.ts fails when this table and the job drift.
@@ -926,10 +954,7 @@ export const STATIC_CI_PARITY = Object.freeze({
     'Cold-checkout gates': {
       parts: {
         'node scripts/check-deps-fresh.mjs': INSTALL_CHECKED,
-        'eslint --cache --cache-strategy content .': {
-          check: 'eslint',
-          note: CHANGED_FILES_ONLY,
-        },
+        'eslint --cache --cache-strategy content .': { check: 'eslint', note: ESLINT_SCOPE },
         'lint:i18n-strings': 'i18n-strings',
         'lint:i18n-completeness': 'i18n-completeness',
         'lint:package-scripts': 'package-scripts',
