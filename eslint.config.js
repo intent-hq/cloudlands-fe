@@ -52,6 +52,7 @@ import noUnguardedFocusInWindowFocusHandlerRule from './eslint-rules/no-unguarde
 import requireDisableReasonRule from './eslint-rules/require-disable-reason.js';
 import noModuleLevelSvelteStoreRule from './eslint-rules/no-module-level-svelte-store.js';
 import noHandRolledBackendTransportMockRule from './eslint-rules/no-hand-rolled-backend-transport-mock.js';
+import noHandRolledNavigationMockRule from './eslint-rules/no-hand-rolled-navigation-mock.js';
 import noDirectReducedMotionQueryRule, {
   SOURCE_OF_TRUTH_FILES as reducedMotionSourceOfTruthFiles,
   TEST_FILE_GLOBS as reducedMotionTestFileGlobs,
@@ -111,6 +112,7 @@ const intentPlugin = {
     'require-disable-reason': requireDisableReasonRule,
     'no-module-level-svelte-store': noModuleLevelSvelteStoreRule,
     'no-hand-rolled-backend-transport-mock': noHandRolledBackendTransportMockRule,
+    'no-hand-rolled-navigation-mock': noHandRolledNavigationMockRule,
   },
 };
 
@@ -878,6 +880,23 @@ export default [
         'error',
         { baseline: handRolledBackendTransportMockBaseline },
       ],
+    },
+  },
+  // A $app/navigation vi.mock factory that replaces src/__mocks__/$app/navigation.ts
+  // lists only the helpers its test needed; NewSpaceModal adopting beforeNavigate broke
+  // 27 unrelated tests (cloudlands-fe#5234). Spread `await importOriginal()` first.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{test,spec}.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-hand-rolled-navigation-mock': 'error',
     },
   },
   // jsdom has no Element.prototype.scrollIntoView; src/test-setup.ts installs the shared
