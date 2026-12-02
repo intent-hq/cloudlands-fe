@@ -56,6 +56,7 @@ import noHandRolledNavigationMockRule from './eslint-rules/no-hand-rolled-naviga
 import noHandRolledSelectorsMockRule from './eslint-rules/no-hand-rolled-selectors-mock.js';
 import noHandRolledStoreMockRule from './eslint-rules/no-hand-rolled-store-mock.js';
 import noHandRolledSliceMockRule from './eslint-rules/no-hand-rolled-slice-mock.js';
+import noDeadViMockPathRule from './eslint-rules/no-dead-vi-mock-path.js';
 import noDirectReducedMotionQueryRule, {
   SOURCE_OF_TRUTH_FILES as reducedMotionSourceOfTruthFiles,
   TEST_FILE_GLOBS as reducedMotionTestFileGlobs,
@@ -123,6 +124,7 @@ const intentPlugin = {
     'no-hand-rolled-selectors-mock': noHandRolledSelectorsMockRule,
     'no-hand-rolled-store-mock': noHandRolledStoreMockRule,
     'no-hand-rolled-slice-mock': noHandRolledSliceMockRule,
+    'no-dead-vi-mock-path': noDeadViMockPathRule,
   },
 };
 
@@ -950,6 +952,23 @@ export default [
     rules: {
       'intent/no-hand-rolled-store-mock': ['error', { baseline: handRolledStoreMockBaseline }],
       'intent/no-hand-rolled-slice-mock': ['error', { baseline: handRolledSliceMockBaseline }],
+    },
+  },
+  // Vitest never resolves a vi.mock path nothing imports, so a mock of a renamed or
+  // deleted module fakes nothing while its test keeps passing (cloudlands-fe#5298 mocked
+  // three removed store modules). Delete the mock or repoint it. No baseline.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-dead-vi-mock-path': 'error',
     },
   },
   // jsdom has no Element.prototype.scrollIntoView; src/test-setup.ts installs the shared
