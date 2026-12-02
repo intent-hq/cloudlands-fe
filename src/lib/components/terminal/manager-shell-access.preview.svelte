@@ -29,7 +29,11 @@
   import * as Menu from '$lib/components/ui/menu';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
-  import { selectWorkspaceScriptOperations } from '$store/renderer/slices/scripts/scripts-selectors';
+  import {
+    selectScriptOutputViewerWorkspaceIds,
+    selectWorkspaceScriptOperations,
+  } from '$store/renderer/slices/scripts/scripts-selectors';
+  import { scriptOutputSnapshotReceived } from '$store/renderer/slices/scripts/scripts-slice';
   import {
     managerShellWorkspace as workspaceId,
     managerShellScripts,
@@ -51,6 +55,24 @@
   seedManagerShellAccess();
   $effect(() => setManagerShellRole(role));
   const operations = selectWorkspaceScriptOperations(workspaceId);
+  // Answers each snapshot read with the daemon's reply for a run with no retained output,
+  // since the output saga does not run here.
+  const viewerWorkspaces = selectScriptOutputViewerWorkspaceIds();
+  $effect(() => {
+    if (!$viewerWorkspaces.includes(workspaceId)) return;
+    const scripts = store.state.scripts.byWorkspaceId[workspaceId];
+    for (const [viewerId, output] of Object.entries(scripts?.retainedOutputs ?? {})) {
+      if (output.status !== 'loading') continue;
+      const buffer = scripts?.outputBuffers[output.scriptId];
+      const liveOffset = (buffer?.dropped ?? 0) + (buffer?.chunks.length ?? 0);
+      store.dispatch(
+        scriptOutputSnapshotReceived(workspaceId, output.scriptId, viewerId, 'No output yet.', {
+          liveOffset,
+          streamEpoch: 0,
+        }),
+      );
+    }
+  });
   const header = createPanelHeaderContext();
   const title = $derived(
     target === 'command'
