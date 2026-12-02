@@ -18,6 +18,9 @@ const live = await vi.hoisted(async () => {
     plainFolder: writable(false),
     hidden: writable<string[]>([]),
     hasBrowserTabs: writable(false),
+    browserLayoutId: {
+      current: null as null | { subscribe: (run: (id: string) => void) => () => void },
+    },
     terminals: writable<{ id: string }[]>([]),
     scripts: writable<{ id: string; runtime: { status: string } }[]>([]),
     scriptsSettled: writable(true),
@@ -60,7 +63,10 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (imp
   ...(await importOriginal<
     typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
   >()),
-  selectWorkspaceHasBrowserTabs: () => live.hasBrowserTabs,
+  selectWorkspaceHasBrowserTabs: (layoutId: typeof live.browserLayoutId.current) => {
+    live.browserLayoutId.current = layoutId;
+    return live.hasBrowserTabs;
+  },
 }));
 
 vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOriginal) => ({
@@ -337,6 +343,14 @@ describe('content-gated sections', () => {
       await waitFor(() => expect(tab(view, 'browser')).toBeNull());
     },
   );
+
+  it('reads browser tabs from the panel layout the sidebar serves', async () => {
+    const { get } = await import('svelte/store');
+    render(SidebarSectionTabs, {
+      props: { workspaceId: 'workspace', panelLayoutId: 'compact-layout' },
+    });
+    expect(get(live.browserLayoutId.current!)).toBe('compact-layout');
+  });
 
   it('shows Browsers for a running script that serves a page', async () => {
     const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
