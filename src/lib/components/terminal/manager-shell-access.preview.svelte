@@ -29,10 +29,7 @@
   import * as Menu from '$lib/components/ui/menu';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
-  import {
-    selectScriptOutputViewerWorkspaceIds,
-    selectWorkspaceScriptOperations,
-  } from '$store/renderer/slices/scripts/scripts-selectors';
+  import { selectWorkspaceScriptOperations } from '$store/renderer/slices/scripts/scripts-selectors';
   import { scriptOutputSnapshotReceived } from '$store/renderer/slices/scripts/scripts-slice';
   import {
     managerShellWorkspace as workspaceId,
@@ -57,11 +54,13 @@
   const operations = selectWorkspaceScriptOperations(workspaceId);
   // Answers each snapshot read with the daemon's reply for a run with no retained output,
   // since the output saga does not run here.
-  const viewerWorkspaces = selectScriptOutputViewerWorkspaceIds();
+  const selectRetainedOutputs = store.createSelector(
+    (state) => state.scripts.byWorkspaceId[workspaceId]?.retainedOutputs ?? null,
+  );
+  const retainedOutputs = selectRetainedOutputs();
   $effect(() => {
-    if (!$viewerWorkspaces.includes(workspaceId)) return;
     const scripts = store.state.scripts.byWorkspaceId[workspaceId];
-    for (const [viewerId, output] of Object.entries(scripts?.retainedOutputs ?? {})) {
+    for (const [viewerId, output] of Object.entries($retainedOutputs ?? {})) {
       if (output.status !== 'loading') continue;
       const buffer = scripts?.outputBuffers[output.scriptId];
       const liveOffset = (buffer?.dropped ?? 0) + (buffer?.chunks.length ?? 0);
