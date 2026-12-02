@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { Logger } from '$lib/utils/logger';
 import { m } from '$shared/paraglide/messages.js';
 import { DEEP_LINK_CHANNELS } from '$shared/ipc/channels';
+import { DEEP_LINK_ACTION_TYPES } from '$shared/deep-link-action-types';
 import { consumePendingDeepLinks } from './pending-deep-links';
 
 const logger = new Logger({ category: 'DeepLink-IPC' });
@@ -17,7 +18,7 @@ const logger = new Logger({ category: 'DeepLink-IPC' });
 // Validation schemas
 const ConsumePendingSchema = z
   .object({
-    types: z.array(z.enum(['open', 'create', 'clone', 'settings', 'node-link'])).optional(),
+    types: z.array(z.enum(DEEP_LINK_ACTION_TYPES)).optional(),
   })
   .strict();
 const WriteFileSchema = z.object({
