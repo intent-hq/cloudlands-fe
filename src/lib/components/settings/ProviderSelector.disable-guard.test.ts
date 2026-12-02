@@ -59,40 +59,46 @@ async function buildState(fileSpecialists: object[]) {
   const { MOCK_PROVIDER_CATALOG } = await import('../../../test/fixtures/provider-catalog.fixture');
   const { initialState: daemonHealthInitialState } =
     await import('$store/renderer/slices/daemon-health/daemon-health-slice');
-  return {
-    // The add-profile dialog reads the daemon transport; the real store always
-    // registers this slice.
-    daemonHealth: { ...daemonHealthInitialState },
-    providerCatalog: providerCatalogReducer(
-      providerCatalogInitialState,
-      providerCatalogLoaded(MOCK_PROVIDER_CATALOG),
-    ),
-    providerSettings: {
-      ...providerSettingsInitialState,
-      enabledProviders: { 'claude-code': true, codex: true },
-      nonDisableableProviderIds: [],
-    },
-    model: { ...modelInitialState, defaultProviderId: 'auggie', providerModels: {} },
-    specialists: {
-      ...specialistsInitialState,
-      fileSpecialists: createCollection('id', fileSpecialists as never[]),
-    },
-    featureCodes: { activeFeatures: [], initialized: true },
-    githubAuth: { isAuthenticated: false },
-    agentAvailability: {
-      ...availabilityInitialState,
-      providerStatusMap: {
-        auggie: { available: true, authenticated: true },
-        'claude-code': { available: true, authenticated: true },
-        codex: { available: true, authenticated: true },
+  const { withHostEnabledProviders } =
+    await import('../../../test/fixtures/host-enabled-providers');
+  // The host's list is what turns a provider on.
+  return withHostEnabledProviders(
+    {
+      // The add-profile dialog reads the daemon transport; the real store always
+      // registers this slice.
+      daemonHealth: { ...daemonHealthInitialState },
+      providerCatalog: providerCatalogReducer(
+        providerCatalogInitialState,
+        providerCatalogLoaded(MOCK_PROVIDER_CATALOG),
+      ),
+      providerSettings: {
+        ...providerSettingsInitialState,
+        enabledProviders: { 'claude-code': true, codex: true },
+        nonDisableableProviderIds: [],
       },
-      providerLoadingMap: { auggie: false, 'claude-code': false, codex: false },
-      providerUserInfoLoadingMap: {},
-      hasCheckedOnce: true,
-      watchedTerminalIds: [],
-      npxStatus: null,
+      model: { ...modelInitialState, defaultProviderId: 'auggie', providerModels: {} },
+      specialists: {
+        ...specialistsInitialState,
+        fileSpecialists: createCollection('id', fileSpecialists as never[]),
+      },
+      featureCodes: { activeFeatures: [], initialized: true },
+      githubAuth: { isAuthenticated: false },
+      agentAvailability: {
+        ...availabilityInitialState,
+        providerStatusMap: {
+          auggie: { available: true, authenticated: true },
+          'claude-code': { available: true, authenticated: true },
+          codex: { available: true, authenticated: true },
+        },
+        providerLoadingMap: { auggie: false, 'claude-code': false, codex: false },
+        providerUserInfoLoadingMap: {},
+        hasCheckedOnce: true,
+        watchedTerminalIds: [],
+        npxStatus: null,
+      },
     },
-  };
+    ['claude-code', 'codex'],
+  );
 }
 
 const providerStatus = { available: true, authenticated: true };

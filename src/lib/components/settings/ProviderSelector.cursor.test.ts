@@ -66,37 +66,43 @@ async function buildState({
     await import('../../../test/fixtures/provider-catalog.fixture');
   const { initialState: daemonHealthInitialState } =
     await import('$store/renderer/slices/daemon-health/daemon-health-slice');
-  return {
-    daemonHealth: { ...daemonHealthInitialState },
-    providerCatalog: providerCatalogReducer(
-      providerCatalogInitialState,
-      providerCatalogLoaded({
-        providers: [...MOCK_PROVIDER_CATALOG.providers, MOCK_CURSOR_PROVIDER],
-      }),
-    ),
-    providerSettings: {
-      ...providerSettingsInitialState,
-      // Absent, not false, when not enabled: an installed Cursor must not count as enabled.
-      enabledProviders: cursorEnabled ? { codex: true, cursor: true } : { codex: true },
-      nonDisableableProviderIds: [],
-    },
-    model: { ...modelInitialState, defaultProviderId: 'codex', providerModels: {} },
-    specialists: { ...specialistsInitialState },
-    featureCodes: { activeFeatures: [], initialized: true },
-    githubAuth: { isAuthenticated: false },
-    agentAvailability: {
-      ...availabilityInitialState,
-      providerStatusMap: {
-        codex: { available: true, authenticated: true },
-        cursor,
+  const { withHostEnabledProviders } =
+    await import('../../../test/fixtures/host-enabled-providers');
+  // The host's list decides: Cursor is off until the host lists it.
+  return withHostEnabledProviders(
+    {
+      daemonHealth: { ...daemonHealthInitialState },
+      providerCatalog: providerCatalogReducer(
+        providerCatalogInitialState,
+        providerCatalogLoaded({
+          providers: [...MOCK_PROVIDER_CATALOG.providers, MOCK_CURSOR_PROVIDER],
+        }),
+      ),
+      providerSettings: {
+        ...providerSettingsInitialState,
+        // Absent, not false, when not enabled: an installed Cursor must not count as enabled.
+        enabledProviders: cursorEnabled ? { codex: true, cursor: true } : { codex: true },
+        nonDisableableProviderIds: [],
       },
-      providerLoadingMap: { codex: false, cursor: false },
-      providerUserInfoLoadingMap: {},
-      hasCheckedOnce: true,
-      watchedTerminalIds: [],
-      npxStatus: null,
+      model: { ...modelInitialState, defaultProviderId: 'codex', providerModels: {} },
+      specialists: { ...specialistsInitialState },
+      featureCodes: { activeFeatures: [], initialized: true },
+      githubAuth: { isAuthenticated: false },
+      agentAvailability: {
+        ...availabilityInitialState,
+        providerStatusMap: {
+          codex: { available: true, authenticated: true },
+          cursor,
+        },
+        providerLoadingMap: { codex: false, cursor: false },
+        providerUserInfoLoadingMap: {},
+        hasCheckedOnce: true,
+        watchedTerminalIds: [],
+        npxStatus: null,
+      },
     },
-  };
+    cursorEnabled ? ['codex', 'cursor'] : ['codex'],
+  );
 }
 
 const unavailable = { available: false };

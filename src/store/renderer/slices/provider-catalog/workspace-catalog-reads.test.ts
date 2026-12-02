@@ -27,6 +27,7 @@ import {
   type MockBackendHandle,
 } from '../../../../test/mocks/backend-transport.mock';
 import { store } from '../../store';
+import { HOST_EXECUTION_FIXTURE } from '../../../../test/fixtures/host-execution-state';
 import { onBackendNotification } from '$lib/client/live/backend-transport';
 import { workspaceCatalogEventReceived } from './provider-catalog-slice';
 import type { WorkspaceEvent } from '$features/events/types';
@@ -58,6 +59,11 @@ describe('workspace catalog host probes through live clients', () => {
     backend = installMockBackend();
     backend.onRequest('providers.catalog', () => ({ providers: [] }));
     backend.onRequest('settings.list', () => ({ settings: [] }));
+    // The workspace host's effective enabled providers (PROTOCOL §5.12).
+    backend.onRequest('host.executionContext', () => ({
+      ...HOST_EXECUTION_FIXTURE,
+      enabledProviderIds: ['claude-code'],
+    }));
     backend.onRequest('specialist.list', () => ({ specialists: [] }));
     backend.onRequest('host.providerDiscovery', () => ({
       providers: [{ id: 'claude-code', installed: true }],
@@ -492,6 +498,56 @@ describe('workspace catalog host probes through live clients', () => {
       ).toEqual(authenticated === false ? [] : ['claude-code']);
     },
   );
+
+  it("reads the workspace host's enabled providers and applies its pushed changes", async () => {
+    backend.onRequest('providers.catalog', () => ({
+      providers: [
+        {
+          id: 'claude-code',
+          displayName: 'Claude',
+          shortName: 'Claude',
+          command: 'claude',
+          canBeDisabled: true,
+          visible: true,
+        },
+      ],
+    }));
+    // A saved providers.enabled entry is not read: only the host's list counts.
+    backend.onRequest('settings.list', () => ({
+      settings: [{ path: 'providers.enabled', value: { 'claude-code': false } }],
+    }));
+    store.dispatch(workspaceMounted(WS));
+    await settle();
+    expect(backend.requests).toContainEqual({
+      method: 'host.executionContext',
+      params: { workspaceId: WS },
+    });
+    expect(store.state.providerCatalog.byWorkspaceId?.[WS].enabledProviderIds).toEqual([
+      'claude-code',
+    ]);
+    expect(selectContextModelProviderIds.select(store.state, WS)).toEqual(['claude-code']);
+
+    store.dispatch(
+      workspaceCatalogEventReceived({
+        type: 'host:execution-context-changed',
+        workspaceId: WS,
+        data: { ...HOST_EXECUTION_FIXTURE, enabledProviderIds: [] },
+      } as unknown as WorkspaceEvent),
+    );
+    await settle();
+    expect(store.state.providerCatalog.byWorkspaceId?.[WS].enabledProviderIds).toEqual([]);
+    expect(selectContextModelProviderIds.select(store.state, WS)).toEqual([]);
+  });
+
+  it('treats a workspace host without an enabled-provider list as unknown', async () => {
+    backend.onRequest('host.executionContext', () => {
+      throw new Error('older host');
+    });
+    store.dispatch(workspaceMounted(WS));
+    await settle();
+    expect(store.state.providerCatalog.byWorkspaceId?.[WS].enabledProviderIds).toBeNull();
+    expect(selectContextModelProviderIds.select(store.state, WS)).toEqual([]);
+  });
 
   it('keeps workspace identities separate and preserves invalidation queued during mount demand', async () => {
     let release!: (value: { providers: [] }) => void;

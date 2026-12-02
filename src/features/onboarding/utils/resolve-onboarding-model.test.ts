@@ -126,6 +126,7 @@ import {
 import { MOCK_PROVIDER_CATALOG } from '../../../test/fixtures/provider-catalog.fixture';
 import { getProviderAvailability } from '$features/providers/provider-availability.client';
 import { withBackendDaemonMode, withLegacyPrincipal } from '../../../test/fixtures/principal-state';
+import { withHostEnabledProviders } from '../../../test/fixtures/host-enabled-providers';
 
 // The resolver reads the default provider + tier tables straight off
 // state.providerCatalog (real selectors, not mocked) — hydrate it. The
@@ -583,14 +584,21 @@ describe('resolveOnboardingModel', () => {
   // can be used — its machines run it. Onboarding must not read the raw probe.
   describe('on an orchestrator', () => {
     function orchestratorState(enabledProviders: Record<string, boolean>): StoreState {
-      return withBackendDaemonMode(
-        withLegacyPrincipal({
-          providerCatalog: fakeState.providerCatalog,
-          providerSettings: { enabledProviders },
-          model: { defaultProviderId: '' },
-          agentAvailability: { providerStatusMap: {}, hiddenProviders: [] },
-        }),
-        'orchestrator',
+      // The host's list mirrors what it derives from the saved providers.enabled.
+      const hostEnabled = Object.entries(enabledProviders)
+        .filter(([, on]) => on)
+        .map(([id]) => id);
+      return withHostEnabledProviders(
+        withBackendDaemonMode(
+          withLegacyPrincipal({
+            providerCatalog: fakeState.providerCatalog,
+            providerSettings: { enabledProviders },
+            model: { defaultProviderId: '' },
+            agentAvailability: { providerStatusMap: {}, hiddenProviders: [] },
+          }),
+          'orchestrator',
+        ),
+        hostEnabled,
       );
     }
 

@@ -15,6 +15,7 @@ import type { AuggieModel } from '$features/auggie/auggie-models.client';
 import type { ModelState } from './model-types';
 import type { ProviderSettingsState } from '../provider-settings/provider-settings-slice';
 import type { StoreState } from '../../types';
+import { withHostEnabledProviders } from '../../../../test/fixtures/host-enabled-providers';
 import type { ProviderStatus } from '../agent-availability/agent-availability-types';
 
 const defaultProviderId = 'auggie';
@@ -25,9 +26,11 @@ function mockState(
   // lives in the model slice now that `providers.active` is retired.
   providerSettings: Partial<ProviderSettingsState> & { activeProviderId?: string } = {},
   providerStatusMap: Record<string, ProviderStatus> = {},
+  // The connected host's `enabledProviderIds`: the only source of "turned on".
+  hostEnabledProviderIds?: string[],
 ): StoreState {
   const { activeProviderId, ...settings } = providerSettings;
-  return {
+  const state = {
     model: {
       ...modelInitialState,
       ...(activeProviderId !== undefined ? { defaultProviderId: activeProviderId } : {}),
@@ -72,7 +75,10 @@ function mockState(
       watchedTerminalIds: [],
       npxStatus: null,
     },
-  } as unknown as StoreState;
+  };
+  return (hostEnabledProviderIds
+    ? withHostEnabledProviders(state, hostEnabledProviderIds)
+    : state) as unknown as StoreState;
 }
 
 describe('selectSelectedModel', () => {
@@ -189,6 +195,7 @@ describe('selectSelectedModel', () => {
       { availableModels, availableModelsProviderId: defaultProviderId, defaultProviderId },
       { activeProviderId: defaultProviderId, enabledProviders: {} },
       { [defaultProviderId]: { available: true } },
+      [defaultProviderId],
     );
 
     // The CLI-marked default row wins over the first row.
@@ -205,10 +212,29 @@ describe('selectSelectedModel', () => {
       },
       { activeProviderId: defaultProviderId, enabledProviders: {} },
       { [defaultProviderId]: { available: true } },
+      [defaultProviderId],
     );
 
     // No marked default → the first available row.
     expect(selectSelectedModel.select(noDefaultMarked)).toBe('opus4.7');
+  });
+
+  it('does not fabricate a default for an active provider the host has not turned on', () => {
+    // The default provider is no longer turned on locally: only the host's list counts.
+    const state = mockState(
+      {
+        availableModels: createCollection<AuggieModel, 'value'>('value', [
+          { value: 'sonnet4.5', label: 'Claude Sonnet 4.5', isDefault: true },
+        ]),
+        availableModelsProviderId: defaultProviderId,
+        defaultProviderId,
+      },
+      { activeProviderId: defaultProviderId, enabledProviders: { [defaultProviderId]: true } },
+      { [defaultProviderId]: { available: true } },
+      ['codex'],
+    );
+
+    expect(selectSelectedModel.select(state)).toBe('');
   });
 
   it('does not fabricate a default when the active provider is unavailable', () => {
@@ -240,6 +266,7 @@ describe('selectHasResolvableModel', () => {
       },
       { activeProviderId: defaultProviderId, enabledProviders: {} },
       { [defaultProviderId]: { available: true } },
+      [defaultProviderId],
     );
 
     expect(selectHasResolvableModel.select(state)).toBe(true);

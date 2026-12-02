@@ -10,6 +10,7 @@ import {
   withBackendDaemonMode,
   withLegacyPrincipal,
 } from '../../../../test/fixtures/principal-state';
+import { withHostEnabledProviders } from '../../../../test/fixtures/host-enabled-providers';
 import type { StoreState } from '../../types';
 import { initialState as providerSettingsInitialState } from '../provider-settings/provider-settings-slice';
 import { selectAvailableEnabledProviderIds } from '../provider-settings/provider-settings-selectors';
@@ -32,7 +33,9 @@ function state(daemonMode?: 'orchestrator' | 'regular'): StoreState {
     model: { defaultProviderId: '' },
     agentAvailability: { providerStatusMap: discovered, hiddenProviders: [] },
   });
-  return daemonMode ? withBackendDaemonMode(base, daemonMode) : base;
+  return withHostEnabledProviders(daemonMode ? withBackendDaemonMode(base, daemonMode) : base, [
+    'codex',
+  ]);
 }
 
 describe('selectProviderStatusMap', () => {
