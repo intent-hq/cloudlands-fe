@@ -35,6 +35,15 @@ vi.mock('$store/renderer/store', () => ({
       fixture().dispatch(action),
   },
 }));
+// The shared workspace menu reads real selectors this store mock does not provide.
+vi.mock('$features/workspace/menu/workspace-menu', () => ({
+  createWorkspaceLifecycleItems: () => [],
+  createWorkspacePeopleItems: () => [],
+  joinWorkspaceMenuSections: (sections: Record<string, unknown[]>) =>
+    Object.values(sections)
+      .filter((section) => section.length > 0)
+      .flatMap((section, index) => (index === 0 ? section : [{ type: 'separator' }, ...section])),
+}));
 vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
   selectWorkspaceTabGroups: Object.assign(
     () => ({ subscribe: (run: (groups: never[]) => void) => (run([]), () => {}) }),
@@ -50,6 +59,7 @@ vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
   }),
 }));
 vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+  selectWorkspaceById: { select: () => undefined },
   selectWorkspaceItems: Object.assign(() => fixture().items(), {
     select: () => fixture().store.state.shell.items,
   }),

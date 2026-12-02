@@ -7,7 +7,7 @@ import {
   faTrash,
   faUserPlus,
 } from '@fortawesome/free-solid-svg-icons';
-import type { MenuAction } from '$features/workspace/components/WorkspaceActionsMenu.svelte';
+import type { MenuAction } from '$features/workspace/components/menu-action';
 import {
   isSeparator,
   type SidebarMenuEntry,
