@@ -119,6 +119,8 @@ vi.mock('$lib/utils/navigation.client', () => ({ navigateToRoute: vi.fn() }));`,
       filename,
       code: `
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));`,
+      output: `
+vi.mock('$app/navigation', async (importOriginal) => ({ ...(await importOriginal<typeof import('$app/navigation')>()), goto: vi.fn() }));`,
       errors: [error(2)],
     },
     {
@@ -129,6 +131,11 @@ vi.mock('$app/navigation', async () => {
   const { landingNavigation } = await import('$store/renderer/utils/test-helpers/landing-navigation');
   return { goto: landingNavigation(mocks.goto) };
 });`,
+      output: `
+vi.mock('$app/navigation', async (importOriginal) => {
+  const { landingNavigation } = await import('$store/renderer/utils/test-helpers/landing-navigation');
+  return { ...(await importOriginal<typeof import('$app/navigation')>()), goto: landingNavigation(mocks.goto) };
+});`,
       errors: [error(2)],
     },
     {
@@ -137,6 +144,9 @@ vi.mock('$app/navigation', async () => {
       code: `
 vi.doMock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock(\`$app/navigation\`, () => ({ goto: vi.fn() }));`,
+      output: `
+vi.doMock('$app/navigation', async (importOriginal) => ({ ...(await importOriginal<typeof import('$app/navigation')>()), goto: vi.fn() }));
+vi.mock(\`$app/navigation\`, async (importOriginal) => ({ ...(await importOriginal<typeof import('$app/navigation')>()), goto: vi.fn() }));`,
       errors: [error(2), error(3)],
     },
     {
@@ -147,6 +157,11 @@ vi.mock('$app/navigation', async (importOriginal) => {
   const { goto } = await importOriginal();
   return { goto };
 });`,
+      output: `
+vi.mock('$app/navigation', async (importOriginal) => {
+  const { goto } = await importOriginal();
+  return { ...(await importOriginal<typeof import('$app/navigation')>()), goto };
+});`,
       errors: [error(2)],
     },
     {
@@ -154,6 +169,12 @@ vi.mock('$app/navigation', async (importOriginal) => {
       filename,
       code: `
 vi.mock('$app/navigation', async () => ({
+  ...(await vi.importActual('$app/state')),
+  goto: vi.fn(),
+}));`,
+      output: `
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
   ...(await vi.importActual('$app/state')),
   goto: vi.fn(),
 }));`,
@@ -167,6 +188,12 @@ vi.mock('$app/navigation', async (importOriginal) => ({
   goto: mocks.goto,
   ...(await importOriginal()),
 }));`,
+      output: `
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: mocks.goto,
+  ...(await importOriginal()),
+}));`,
       errors: [error(2)],
     },
     {
@@ -175,6 +202,9 @@ vi.mock('$app/navigation', async (importOriginal) => ({
       code: `
 vi.mock('$app/navigation.ts', () => ({ goto: vi.fn() }));
 vi.mock(import('$app/navigation'), () => ({ goto: vi.fn() }));`,
+      output: `
+vi.mock('$app/navigation.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('$app/navigation')>()), goto: vi.fn() }));
+vi.mock(import('$app/navigation'), async (importOriginal) => ({ ...(await importOriginal<typeof import('$app/navigation')>()), goto: vi.fn() }));`,
       errors: [error(2), error(3)],
     },
     {
@@ -183,6 +213,7 @@ vi.mock(import('$app/navigation'), () => ({ goto: vi.fn() }));`,
       code: `
 const navigation = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$app/navigation', () => navigation);`,
+      output: null,
       errors: [error(3)],
     },
   ],
