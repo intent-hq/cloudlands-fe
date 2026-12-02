@@ -5,13 +5,14 @@
  * helpers; do not add a private resolver to a test.
  *
  * `scanMainInvokeHandlers` evaluates each `ipcMain.handle` channel argument
- * through local declarations and real imports, and reports any argument it
- * cannot read. `resolveChannelArgument` maps renderer call-site expressions
+ * through the TypeScript checker's bindings and real imports, and reports any
+ * argument it cannot read. `resolveChannelArgument` maps renderer call-site expressions
  * (string literals, `X_CHANNELS.KEY`, `IPC_CHANNELS.GROUP.KEY`, group-alias
  * locals like `const BACKEND = IPC_CHANNELS.BACKEND`) to channel names.
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 
 /**
@@ -116,8 +117,6 @@ export function resolveChannelArgument(
   return { unresolvedConstant: false };
 }
 
-/** `ipcMain.handle(` call heads (member-call form only; the monkeypatch in main/index.ts is not one). */
-const MAIN_HANDLE_HEAD_RE = /\bipcMain\.handle\s*\(/g;
 /** A bare identifier argument, e.g. `GET_BATTERY_STATE_CHANNEL`. */
 const IDENTIFIER_ARGUMENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 /** `GROUP.KEY` with an upper-case group, e.g. a re-exported `COLLABORATION_AUTH.POLICY`. */
@@ -155,40 +154,63 @@ function resolveMainHandlerChannel(
 
 // ── Main-process registrations ─────────────────────────────────────────────
 //
-// `ipcMain.handle(CHANNEL, …)` arguments are evaluated, not pattern-matched:
-// identifiers resolve through local `const` declarations and named or
-// namespace imports, and imported modules are loaded for real. Any argument
-// that does not evaluate to a string is reported, never skipped, so a new way
-// of writing a channel fails the scanners instead of escaping them
-// (cloudlands-fe#5229 broke a regex copy with valid registry code).
-
-/** A source file whose identifiers a channel expression is evaluated in. */
-interface ChannelSourceFile {
-  /** Absolute path, used to resolve relative imports. */
-  filePath: string;
-  source: string;
-}
+// `ipcMain.handle(CHANNEL, …)` calls are read from the TypeScript AST and their
+// channel arguments are evaluated, not pattern-matched. The type checker binds
+// each identifier to its declaration, so scope, shadowing and destructuring
+// follow the language; imported modules are loaded for real. Any argument that
+// does not evaluate to a string is reported, never skipped, so a new way of
+// writing a channel fails the scanners instead of escaping them
+// (cloudlands-fe#5229 broke a regex copy; hand-written regex scope rules missed
+// a new form in five review rounds of cloudlands-fe#5263).
 
 const MAX_RESOLVE_DEPTH = 8;
-const DOTTED_PATH_RE = /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$/;
-const NAMED_IMPORT_RE = /\bimport\s+\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g;
-const NAMESPACE_IMPORT_RE =
-  /\bimport\s+\*\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s*['"]([^'"]+)['"]/g;
 const moduleCache = new Map<string, Promise<Record<string, unknown>>>();
 
-/**
- * Evaluate a channel argument (`'a:b'`, `channel`, `X_CHANNELS.KEY`,
- * `ALIAS.GROUP.KEY`, …) in `file`'s scope. `index` is the call's offset, so a
- * name declared in several functions takes its nearest preceding declaration.
- */
+/** A binding that cannot be read soundly (failed import, shadowed name); reported at the call site. */
+class UnreadableChannelError extends Error {}
+
+/** One program over the scanned files: the checker resolves names, nothing is type-checked. */
+interface ChannelProgram {
+  checker: ts.TypeChecker;
+  moduleScopes: Map<ts.SourceFile, Map<string, ts.Symbol>>;
+}
+
+function createChannelProgram(filePaths: string[]): ts.Program {
+  const options: ts.CompilerOptions = {
+    noLib: true,
+    noResolve: true,
+    types: [],
+    target: ts.ScriptTarget.ESNext,
+    module: ts.ModuleKind.ESNext,
+    moduleDetection: ts.ModuleDetectionKind.Force,
+  };
+  return ts.createProgram({
+    rootNames: filePaths,
+    options,
+    host: ts.createCompilerHost(options, /* setParentNodes */ true),
+  });
+}
+
+/** `ipcMain.handle(…)` or `electron.ipcMain.handle(…)`. */
+function isMainHandleCall(node: ts.Node): node is ts.CallExpression {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
+  const { expression: receiver, name } = node.expression;
+  if (name.text !== 'handle') return false;
+  return (
+    (ts.isIdentifier(receiver) && receiver.text === 'ipcMain') ||
+    (ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'ipcMain')
+  );
+}
+
+/** Evaluate a channel argument to a string, or report it with the reason it cannot be read. */
 async function resolveChannelReference(
-  argument: string,
-  file: ChannelSourceFile,
-  index = file.source.length,
+  argument: ts.Expression | undefined,
+  context: ChannelProgram,
 ): Promise<{ channel: string } | { unreadable: string }> {
-  const expression = argument.trim();
+  const expression = argument?.getText().trim() ?? '';
+  if (!argument) return { unreadable: expression };
   try {
-    const value = await evaluateExpression(expression, file, index, 0);
+    const value = await evaluate(argument, context, 0);
     return typeof value === 'string' ? { channel: value } : { unreadable: expression };
   } catch (error) {
     if (!(error instanceof UnreadableChannelError)) throw error;
@@ -196,69 +218,193 @@ async function resolveChannelReference(
   }
 }
 
-/** A binding that cannot be read soundly (failed import, shadowed name); reported at the call site. */
-class UnreadableChannelError extends Error {}
+/** Strip parentheses, type assertions, `!` and `await`, which do not change the value read. */
+function skipWrappers(node: ts.Expression): ts.Expression {
+  while (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isAwaitExpression(node)
+  ) {
+    node = node.expression;
+  }
+  return node;
+}
 
-async function evaluateExpression(
-  expression: string,
-  file: ChannelSourceFile,
-  index: number,
+function readKey(value: unknown, key: string | number): unknown {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function'))
+    return undefined;
+  return (value as Record<string | number, unknown>)[key];
+}
+
+/** A literal property key or element-access argument. */
+function staticKey(node: ts.Node | undefined): string | undefined {
+  return node &&
+    (ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node))
+    ? node.text
+    : undefined;
+}
+
+async function evaluate(
+  expression: ts.Expression,
+  context: ChannelProgram,
   depth: number,
 ): Promise<unknown> {
   if (depth > MAX_RESOLVE_DEPTH) return undefined;
-  const literal = expression.match(LITERAL_RE);
-  if (literal) return literal[1];
-  if (!DOTTED_PATH_RE.test(expression)) return undefined;
-  const [root, ...keys] = expression.split('.');
-  let value = await resolveIdentifier(root, file, index, depth);
-  for (const key of keys) {
-    if (value === null || typeof value !== 'object') return undefined;
-    value = (value as Record<string, unknown>)[key];
+  const node = skipWrappers(expression);
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isIdentifier(node)) return resolveIdentifier(node, context, depth);
+  if (ts.isPropertyAccessExpression(node)) {
+    return readKey(await evaluate(node.expression, context, depth), node.name.text);
   }
-  return value;
+  if (ts.isElementAccessExpression(node)) {
+    const key = staticKey(node.argumentExpression);
+    return key === undefined
+      ? undefined
+      : readKey(await evaluate(node.expression, context, depth), key);
+  }
+  const specifier = dynamicImportSpecifier(node);
+  if (specifier !== undefined) {
+    return loadImportedBinding({ specifier }, node.getSourceFile().fileName);
+  }
+  return undefined;
+}
+
+/** The specifier of `import('x')`. */
+function dynamicImportSpecifier(node: ts.Expression): string | undefined {
+  if (!ts.isCallExpression(node) || node.expression.kind !== ts.SyntaxKind.ImportKeyword) {
+    return undefined;
+  }
+  const [argument] = node.arguments;
+  return argument && ts.isStringLiteralLike(argument) ? argument.text : undefined;
+}
+
+/** The elements of `[a, b]` or `Promise.all([a, b])`, read positionally by an array pattern. */
+function positionalElements(node: ts.Expression): readonly ts.Expression[] | undefined {
+  if (ts.isArrayLiteralExpression(node)) return node.elements;
+  if (
+    ts.isCallExpression(node) &&
+    node.expression.getText() === 'Promise.all' &&
+    node.arguments.length === 1
+  ) {
+    const list = skipWrappers(node.arguments[0]);
+    if (ts.isArrayLiteralExpression(list)) return list.elements;
+  }
+  return undefined;
 }
 
 /**
- * The value of an identifier in `file` (the registry included): the nearest
- * in-scope local `const NAME = <literal | dotted path>` or binding destructured
- * from an awaited dynamic import, else a module-level `const`, else a named or
- * namespace import. A same-named parameter or local visible at the call makes
- * it unreadable.
+ * Evaluate `expression` and follow a destructuring path into it. Array steps
+ * pick one element of a literal or `Promise.all` list, so only the import a
+ * binding names is loaded.
  */
-async function resolveIdentifier(
-  name: string,
-  file: ChannelSourceFile,
-  index: number,
+async function evaluatePath(
+  expression: ts.Expression,
+  steps: readonly (string | number)[],
+  context: ChannelProgram,
   depth: number,
 ): Promise<unknown> {
-  const escaped = name.replace(/\$/g, '\\$');
-  const declRe = new RegExp(
-    `\\bconst\\s+${escaped}\\s*(?::[^=\\n]+)?=\\s*([^;\\n]+?)\\s*(?:as\\s+const\\s*)?(?:;|\\n)`,
-    'g',
-  );
-  const decls = [...file.source.matchAll(declRe)].filter(
-    (match) => !isOnCommentLine(file.source, match.index),
-  );
-  const declBefore = decls
-    .filter((match) => match.index < index && isInScopeAt(file, match.index, index))
-    .at(-1);
-  const dynamic = findDynamicImportBinding(name, file, index);
-  if (dynamic && (!declBefore || dynamic.index > declBefore.index)) {
-    assertNotShadowed(file, name, index, dynamic.index);
-    return loadImportedBinding(dynamic, file);
+  const node = skipWrappers(expression);
+  const [step, ...rest] = steps;
+  const elements = typeof step === 'number' ? positionalElements(node) : undefined;
+  if (elements) {
+    const element = elements[step as number];
+    if (!element || ts.isOmittedExpression(element) || ts.isSpreadElement(element))
+      return undefined;
+    return evaluatePath(element, rest, context, depth);
   }
-  const decl = declBefore ?? decls.find((match) => isTopLevel(file, match.index));
-  const imported = decl ? undefined : findImport(name, file.source);
-  if (!decl && !imported) return undefined;
-  assertNotShadowed(file, name, index, decl && decl.index < index ? decl.index : -1);
-  if (decl) return evaluateExpression(decl[1], file, decl.index, depth + 1);
-  return imported && loadImportedBinding(imported, file);
+  let value = await evaluate(node, context, depth);
+  for (const key of steps) value = readKey(value, key);
+  return value;
 }
 
-function assertNotShadowed(file: ChannelSourceFile, name: string, index: number, after: number) {
-  if (isShadowedAt(file, name, index, after)) {
-    throw new UnreadableChannelError(`${name} is shadowed by a parameter or local binding`);
+/** The `const` declaration a binding comes from, with the destructuring path from its initializer. */
+function constBindingSource(
+  declaration: ts.VariableDeclaration | ts.BindingElement,
+): { initializer: ts.Expression; steps: (string | number)[] } | undefined {
+  const steps: (string | number)[] = [];
+  let node: ts.Node = declaration;
+  while (ts.isBindingElement(node)) {
+    if (node.dotDotDotToken || node.initializer) return undefined;
+    const pattern: ts.BindingPattern = node.parent;
+    if (ts.isArrayBindingPattern(pattern)) {
+      steps.unshift(pattern.elements.indexOf(node));
+    } else {
+      const key = staticKey(node.propertyName ?? node.name);
+      if (key === undefined) return undefined;
+      steps.unshift(key);
+    }
+    node = pattern.parent;
   }
+  if (
+    !ts.isVariableDeclaration(node) ||
+    !node.initializer ||
+    !ts.isVariableStatement(node.parent.parent) ||
+    !(node.parent.flags & ts.NodeFlags.Const)
+  ) {
+    return undefined;
+  }
+  return { initializer: node.initializer, steps };
+}
+
+/**
+ * The value of an identifier at its use: the checker finds the binding in
+ * scope there. A `const` (destructured or not) is evaluated, an import is
+ * loaded; any other binding (parameter, loop variable, `let`) is unreadable,
+ * and reported as shadowing when it hides a module binding of the same name.
+ */
+async function resolveIdentifier(
+  identifier: ts.Identifier,
+  context: ChannelProgram,
+  depth: number,
+): Promise<unknown> {
+  const symbol = context.checker.getSymbolAtLocation(identifier);
+  const declaration = symbol?.declarations?.[0];
+  if (!symbol || !declaration) return undefined;
+  const filePath = declaration.getSourceFile().fileName;
+  if (ts.isImportSpecifier(declaration)) {
+    const specifier = declaration.parent.parent.parent.moduleSpecifier;
+    if (!ts.isStringLiteral(specifier)) return undefined;
+    const exportedName = (declaration.propertyName ?? declaration.name).text;
+    return loadImportedBinding({ exportedName, specifier: specifier.text }, filePath);
+  }
+  if (ts.isNamespaceImport(declaration) || ts.isImportClause(declaration)) {
+    const importDeclaration = ts.isNamespaceImport(declaration)
+      ? declaration.parent.parent
+      : declaration.parent;
+    const specifier = importDeclaration.moduleSpecifier;
+    if (!ts.isStringLiteral(specifier)) return undefined;
+    const exportedName = ts.isImportClause(declaration) ? 'default' : undefined;
+    return loadImportedBinding({ exportedName, specifier: specifier.text }, filePath);
+  }
+  const source =
+    ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration)
+      ? constBindingSource(declaration)
+      : undefined;
+  if (source) return evaluatePath(source.initializer, source.steps, context, depth + 1);
+  const moduleBinding = moduleScope(identifier.getSourceFile(), context).get(identifier.text);
+  if (moduleBinding && moduleBinding !== symbol) {
+    throw new UnreadableChannelError(
+      `${identifier.text} is shadowed by a parameter or local binding`,
+    );
+  }
+  return undefined;
+}
+
+/** Module-level bindings of `file` by name. */
+function moduleScope(file: ts.SourceFile, context: ChannelProgram): Map<string, ts.Symbol> {
+  let scope = context.moduleScopes.get(file);
+  if (!scope) {
+    const symbols = context.checker.getSymbolsInScope(
+      file,
+      ts.SymbolFlags.Value | ts.SymbolFlags.Alias,
+    );
+    scope = new Map(symbols.map((symbol) => [symbol.name, symbol]));
+    context.moduleScopes.set(file, scope);
+  }
+  return scope;
 }
 
 interface ImportedBinding {
@@ -268,9 +414,9 @@ interface ImportedBinding {
 }
 
 /** Load an imported binding from a relative or `$`-aliased module; packages never hold channels. */
-async function loadImportedBinding(imported: ImportedBinding, file: ChannelSourceFile) {
+async function loadImportedBinding(imported: ImportedBinding, filePath: string) {
   const modulePath = imported.specifier.startsWith('.')
-    ? path.resolve(path.dirname(file.filePath), imported.specifier)
+    ? path.resolve(path.dirname(filePath), imported.specifier)
     : imported.specifier.startsWith('$')
       ? imported.specifier
       : undefined;
@@ -282,168 +428,6 @@ async function loadImportedBinding(imported: ImportedBinding, file: ChannelSourc
     throw new UnreadableChannelError(`import of ${imported.specifier} failed: ${String(error)}`);
   }
   return imported.exportedName === undefined ? mod : mod[imported.exportedName];
-}
-
-/** `const { A } = await import('x')` or `const [m, { A }] = await Promise.all([import('y'), import('x')])`. */
-const DESTRUCTURED_IMPORT_RE =
-  /\bconst\s*(\{[^}]*\}|\[[^\]]*\])\s*=\s*await\s+(?:Promise\.all\(\s*\[([^\]]*)\]\s*\)|(import\(\s*['"][^'"]+['"]\s*\)))/g;
-const DYNAMIC_IMPORT_RE = /^import\(\s*['"]([^'"]+)['"]\s*\)$/;
-
-/** The nearest in-scope binding of `name` destructured from an awaited dynamic import before `index`. */
-function findDynamicImportBinding(
-  name: string,
-  file: ChannelSourceFile,
-  index: number,
-): (ImportedBinding & { index: number }) | undefined {
-  let found: (ImportedBinding & { index: number }) | undefined;
-  const code = commentFreeCode(file);
-  for (const match of code.matchAll(DESTRUCTURED_IMPORT_RE)) {
-    if (match.index >= index || !isInScopeAt(file, match.index, index)) continue;
-    const pattern = match[1];
-    // Array slots are positional: keep elisions (`[, { A }]`) so bindings pair with their import.
-    const patterns = pattern.startsWith('{')
-      ? [pattern]
-      : splitTopLevel(pattern.slice(1, -1), { keepEmpty: true });
-    const sources =
-      match[2] !== undefined ? splitTopLevel(match[2], { keepEmpty: true }) : [match[3]];
-    patterns.forEach((element, position) => {
-      const specifier = sources[position]?.match(DYNAMIC_IMPORT_RE)?.[1];
-      if (!specifier) return;
-      if (element === name) found = { index: match.index, specifier };
-      if (!element.startsWith('{')) return;
-      for (const entry of splitTopLevel(element.slice(1, -1))) {
-        const [exportedName, local = exportedName] = entry.split(':').map((part) => part.trim());
-        if (local === name) found = { index: match.index, exportedName, specifier };
-      }
-    });
-  }
-  return found;
-}
-
-/** Split a list on depth-0 commas, trimming entries; empty entries are dropped unless `keepEmpty`. */
-function splitTopLevel(list: string, { keepEmpty = false } = {}): string[] {
-  const parts: string[] = [];
-  let depth = 0;
-  let start = 0;
-  for (let i = 0; i <= list.length; i += 1) {
-    const char = list[i];
-    if (char !== undefined && '([{'.includes(char)) depth += 1;
-    else if (char !== undefined && ')]}'.includes(char)) depth -= 1;
-    else if (char === undefined || (char === ',' && depth === 0)) {
-      const part = list.slice(start, i).trim();
-      if (part || keepEmpty) parts.push(part);
-      start = i + 1;
-    }
-  }
-  return parts;
-}
-
-const codeCache = new Map<string, string>();
-
-/** `file`'s source with comments blanked (offsets preserved). */
-function commentFreeCode(file: ChannelSourceFile): string {
-  let code = codeCache.get(file.source);
-  if (code === undefined) {
-    code = stripComments(file.source);
-    codeCache.set(file.source, code);
-  }
-  return code;
-}
-
-/** Brace balance of `file`'s code (comments blanked) over `[from, to)`: final and lowest. */
-function braceBalance(file: ChannelSourceFile, from: number, to: number) {
-  const code = commentFreeCode(file);
-  let balance = 0;
-  let lowest = 0;
-  for (let i = from; i < to; i += 1) {
-    if (code[i] === '{') balance += 1;
-    else if (code[i] === '}') lowest = Math.min(lowest, (balance -= 1));
-  }
-  return { balance, lowest };
-}
-
-/**
- * Whether a parameter, loop, catch, `let`/`var` or destructured binding of
- * `name` that starts after `after` is visible at `index`, hiding the module
- * declaration or import the resolver would otherwise read.
- */
-function isShadowedAt(file: ChannelSourceFile, name: string, index: number, after: number) {
-  const code = commentFreeCode(file);
-  const n = name.replace(/\$/g, '\\$');
-  const bindsName = new RegExp(
-    `(?:^|[,{[]|\\b(?:const|let|var)\\s)\\s*(?:\\.\\.\\.)?${n}\\s*(?:[?:,=)}\\]]|\\b(?:of|in)\\b|$)`,
-  );
-  const heads: { start: number; end: number }[] = [];
-  for (const m of code.matchAll(/\(([^()]*)\)/g)) {
-    if (/\b(?:if|while|switch)\s*$/.test(code.slice(Math.max(0, m.index - 10), m.index))) continue;
-    if (bindsName.test(m[1])) heads.push({ start: m.index, end: m.index + m[0].length });
-  }
-  for (const m of code.matchAll(new RegExp(`(?<![\\w$.])${n}(?=\\s*=>)`, 'g'))) {
-    heads.push({ start: m.index, end: m.index + m[0].length });
-  }
-  for (const { start, end } of heads) {
-    if (start <= after || start >= index) continue;
-    const tail = code.slice(end).match(/^\s*(?::\s*[^{};=()]+?)?\s*(=>)?\s*(\{)?/);
-    if (!tail) continue;
-    if (!tail[1] && !tail[2]) {
-      // An unbraced loop body is one statement: `for (const channel of list) ipcMain.handle(…);`.
-      const loopHead = /\bfor\s*(?:await\s*)?$/.test(code.slice(Math.max(0, start - 12), start));
-      if (loopHead && index >= end && expressionContinues(code, end, index)) return true;
-      continue;
-    }
-    const bodyStart = end + tail[0].length;
-    if (index < bodyStart) continue;
-    if (
-      tail[2] ? isInScopeAt(file, bodyStart, index) : expressionContinues(code, bodyStart, index)
-    ) {
-      return true;
-    }
-  }
-  const locals = new RegExp(
-    `\\b(?:let|var)\\s+${n}\\b|\\b(?:const|let|var)\\s*[{[][^=;]*?\\b${n}\\b[^=;]*?[}\\]]\\s*=`,
-    'g',
-  );
-  for (const m of code.matchAll(locals)) {
-    if (m.index > after && m.index < index && isInScopeAt(file, m.index, index)) return true;
-  }
-  return false;
-}
-
-/** Whether an arrow's expression body starting at `from` still runs at `to` (no closing bracket or `;`). */
-function expressionContinues(code: string, from: number, to: number): boolean {
-  let depth = 0;
-  for (let i = from; i < to; i += 1) {
-    if ('([{'.includes(code[i])) depth += 1;
-    else if (')]}'.includes(code[i]) && (depth -= 1) < 0) return false;
-    else if (code[i] === ';' && depth === 0) return false;
-  }
-  return true;
-}
-
-/** Whether a declaration at `declIndex` is still in scope at `index` (its block never closes between). */
-function isInScopeAt(file: ChannelSourceFile, declIndex: number, index: number): boolean {
-  return braceBalance(file, declIndex, index).lowest >= 0;
-}
-
-/** Whether `index` sits at module level (outside every block). */
-function isTopLevel(file: ChannelSourceFile, index: number): boolean {
-  return braceBalance(file, 0, index).balance === 0;
-}
-
-/** The import binding `localName`; `exportedName` is undefined for `import * as`. */
-function findImport(localName: string, source: string): ImportedBinding | undefined {
-  for (const match of source.matchAll(NAMESPACE_IMPORT_RE)) {
-    if (match[1] === localName) return { specifier: match[2] };
-  }
-  for (const match of source.matchAll(NAMED_IMPORT_RE)) {
-    for (const raw of match[1].split(',')) {
-      const binding = raw.trim();
-      if (!binding || binding.startsWith('type ')) continue;
-      const [exportedName, alias] = binding.split(/\s+as\s+/);
-      if ((alias ?? exportedName) === localName) return { exportedName, specifier: match[2] };
-    }
-  }
-  return undefined;
 }
 
 function importModule(modulePath: string): Promise<Record<string, unknown>> {
@@ -473,7 +457,7 @@ export async function scanMainInvokeHandlers(srcRoot: string): Promise<MainHandl
   const handled = new Map<string, string[]>();
   const byFile = new Map<string, string[]>();
   const unresolved: string[] = [];
-  const files: { relative: string; file: ChannelSourceFile }[] = [];
+  const files: { relative: string; filePath: string }[] = [];
   const walk = (dir: string, relativeDir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
@@ -485,17 +469,27 @@ export async function scanMainInvokeHandlers(srcRoot: string): Promise<MainHandl
       }
       if (!/\.ts$/.test(entry.name) || /\.(test|spec)\.ts$|\.d\.ts$/.test(entry.name)) continue;
       const filePath = path.join(dir, entry.name);
-      const source = fs.readFileSync(filePath, 'utf8');
-      if (source.includes('ipcMain.handle')) files.push({ relative, file: { filePath, source } });
+      if (fs.readFileSync(filePath, 'utf8').includes('ipcMain.handle')) {
+        files.push({ relative, filePath });
+      }
     }
   };
   walk(srcRoot, '');
-  for (const { relative, file } of files) {
-    for (const match of file.source.matchAll(MAIN_HANDLE_HEAD_RE)) {
-      if (isOnCommentLine(file.source, match.index)) continue;
-      const site = `${relative}:${lineOf(file.source, match.index)}`;
-      const [argument = ''] = readCallArguments(file.source, match.index + match[0].length);
-      const resolved = await resolveChannelReference(argument, file, match.index);
+  const program = createChannelProgram(files.map((file) => file.filePath));
+  const context: ChannelProgram = { checker: program.getTypeChecker(), moduleScopes: new Map() };
+  for (const { relative, filePath } of files) {
+    const sourceFile = program.getSourceFile(filePath);
+    if (!sourceFile) throw new Error(`TypeScript did not load ${filePath}`);
+    const calls: ts.CallExpression[] = [];
+    const visit = (node: ts.Node) => {
+      if (isMainHandleCall(node)) calls.push(node);
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+    for (const call of calls) {
+      const { line } = sourceFile.getLineAndCharacterOfPosition(call.getStart());
+      const site = `${relative}:${line + 1}`;
+      const resolved = await resolveChannelReference(call.arguments[0], context);
       if (!('channel' in resolved)) {
         unresolved.push(`${site} :: ${resolved.unreadable}`);
         continue;
