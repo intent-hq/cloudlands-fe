@@ -155,6 +155,11 @@ export interface MutationResult extends SubmissionCorrelation {
   success: boolean;
   error?: string;
   /**
+   * `agent.sendQueuedMessageNow { mode: "steer" }` was refused with
+   * `steer-unsupported`: the entry is still queued and may be sent as an interrupt.
+   */
+  steerUnsupported?: true;
+  /**
    * Canonical id of the entity the mutation created/affected, surfaced when the
    * daemon returns one (e.g. `task.createPrerequisite` returns a WorkspaceTask
    * per Rev 2 §7.9). Additive and optional: call sites that ignore it are

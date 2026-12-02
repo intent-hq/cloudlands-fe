@@ -209,12 +209,25 @@ function* sendQueuedNow(
   if (yield* selectQueueMutationBlocked.effect(agentId, wsId, messageId))
     throw new Error(m.agent_chatSend_sendNowRejected_error());
   const ownership = captureAgentMutationOwnership(agentId, wsId);
-  const result = yield* call([appClient.agents, appClient.agents.sendQueuedNow], {
+  let result = yield* call([appClient.agents, appClient.agents.sendQueuedNow], {
     agentId,
     workspaceId: wsId,
     messageId,
     ...(mode ? { mode } : {}),
   });
+  // The agent lost steer support after the click: the entry is still queued,
+  // so send it once as an interrupt (the default mode).
+  if (mode === 'steer' && result.steerUnsupported) {
+    logger.info('Queued steer refused (steer-unsupported); sending as interrupt', {
+      agentId,
+      messageId,
+    });
+    result = yield* call([appClient.agents, appClient.agents.sendQueuedNow], {
+      agentId,
+      workspaceId: wsId,
+      messageId,
+    });
+  }
   if (!result.success) {
     throw new Error(result.error ?? m.agent_chatSend_sendNowRejected_error());
   }

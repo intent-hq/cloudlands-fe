@@ -698,6 +698,30 @@ describe('LiveAgentsClient mutations (fake transport)', () => {
     expect(result.error).toContain('not found: queued message');
   });
 
+  it('sendQueuedNow flags a steer-unsupported refusal of mode "steer" only', async () => {
+    const requests: unknown[] = [];
+    backend.onRequest('agent.sendQueuedMessageNow', (params) => {
+      requests.push(params);
+      throw new BackendError(
+        buildErrorPayload('INVALID_PARAMS', 'agent cannot take a steer', {
+          rpcCode: -32602,
+          data: { code: 'steer-unsupported', agentId: 'agent-1' },
+        }),
+      );
+    });
+    const client = new LiveAgentsClient();
+    const base = { agentId: 'agent-1', workspaceId: 'ws-1', messageId: 'qm-1' };
+
+    const steer = await client.sendQueuedNow({ ...base, mode: 'steer' });
+    expect(steer).toMatchObject({ success: false, steerUnsupported: true });
+    expect(requests[0]).toMatchObject({ ...base, mode: 'steer' });
+
+    const plain = await client.sendQueuedNow(base);
+    expect(plain.success).toBe(false);
+    expect(plain).not.toHaveProperty('steerUnsupported');
+    expect(requests[1]).not.toHaveProperty('mode');
+  });
+
   it('sendQueuedNow does NOT surface a turnId on the slot-race restore arm (no queuedMessage fallback)', async () => {
     // §5.5 slot-race arm: `{ success: true, queued: true, queuedMessage }` —
     // the entry was RESTORED at the queue front, not delivered. Unlike

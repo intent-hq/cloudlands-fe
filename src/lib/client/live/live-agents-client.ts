@@ -1,3 +1,4 @@
+import { isSteerUnsupportedError } from '$features/agent-steer/steer-unsupported';
 import { CHAT_PAGE_SIZE } from '$shared/constants';
 import { m } from '$shared/paraglide/messages.js';
 /**
@@ -771,7 +772,13 @@ export class LiveAgentsClient implements AgentsClient {
       // Same error shaping as `runMutation` (which this method bypassed to
       // extract `turnId`): fold JSON-RPC "Internal error" + `data.detail`
       // into an actionable message.
-      return { success: false, error: mutationErrorMessage(error) };
+      return {
+        success: false,
+        error: mutationErrorMessage(error),
+        ...(params.mode === 'steer' && isSteerUnsupportedError(error)
+          ? { steerUnsupported: true as const }
+          : {}),
+      };
     }
   }
   async sendQueuedMessagesNow(params: {

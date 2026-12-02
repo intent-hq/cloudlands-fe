@@ -557,6 +557,41 @@ describe('chatSendSaga', () => {
       await run.task.toPromise();
     });
 
+    it('sends a refused queued steer once as an interrupt', async () => {
+      mocks.sendQueuedNow
+        .mockResolvedValueOnce({
+          success: false,
+          error: 'steer-unsupported',
+          steerUnsupported: true,
+        })
+        .mockResolvedValueOnce({ success: true, queued: false, turnId: 'turn-9' });
+      const run = harness(busy(true), undefined, undefined, {}, { capability: true });
+      const action = run.request(queuedMutation('queued-1', { kind: 'sendNow', mode: 'steer' }));
+      await expect(run.outcome(action)).resolves.toMatchObject({ status: 'succeeded' });
+      expect(mocks.sendQueuedNow.mock.calls).toEqual([
+        [{ agentId: AGENT, workspaceId: WS, messageId: 'queued-1', mode: 'steer' }],
+        [{ agentId: AGENT, workspaceId: WS, messageId: 'queued-1' }],
+      ]);
+      run.task.cancel();
+      await run.task.toPromise();
+    });
+
+    it('fails the queued steer when the interrupt retry also fails', async () => {
+      mocks.sendQueuedNow
+        .mockResolvedValueOnce({
+          success: false,
+          error: 'steer-unsupported',
+          steerUnsupported: true,
+        })
+        .mockResolvedValueOnce({ success: false, error: 'offline' });
+      const run = harness(busy(true), undefined, undefined, {}, { capability: true });
+      const action = run.request(queuedMutation('queued-1', { kind: 'sendNow', mode: 'steer' }));
+      await expect(run.outcome(action)).resolves.toMatchObject({ status: 'failed' });
+      expect(mocks.sendQueuedNow).toHaveBeenCalledTimes(2);
+      run.task.cancel();
+      await run.task.toPromise();
+    });
+
     it('sends a queued entry with mode "steer"', async () => {
       mocks.sendQueuedNow.mockResolvedValue({ success: true, queued: false, turnId: 'turn-9' });
       const run = harness(busy(true), undefined, undefined, {}, { capability: true });

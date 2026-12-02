@@ -1,3 +1,4 @@
+import { isSteerUnsupportedError } from '$features/agent-steer/steer-unsupported';
 import { loadChatTranscript } from './chat-read-service';
 import {
   selectSubmissionIsCurrent,
@@ -430,9 +431,8 @@ export async function sendMessage(
                 // persistence); legacy-only fields (messages, resetHistory,
                 // behaviorPrompt, specialist, personality) are no longer sent —
                 // edit/regenerate flows go through `agent.editAndRegenerate`.
-                const response = await backendRequest<Record<string, unknown>>(
-                  'agent.sendMessage',
-                  {
+                const sendWithPriority = (priority: typeof options.priority) =>
+                  backendRequest<Record<string, unknown>>('agent.sendMessage', {
                     agentId,
                     ...(supported && submission ? { messageId: submission.id } : {}),
                     workspaceId: workspace.id,
@@ -448,19 +448,34 @@ export async function sendMessage(
                     userAppMessageId,
                     assistantAppMessageId,
                     // Message priority for force-send interrupt or steer (PROTOCOL.md §5.5)
-                    priority: options.priority,
+                    priority,
                     // Opaque per-message tag persisted on the user row
                     // (PROTOCOL.md §5.5) — omitted entirely when absent so
                     // ordinary sends keep their exact request shape.
                     ...(options.messageMetadata
                       ? { messageMetadata: options.messageMetadata }
                       : {}),
-                  },
-                ).catch((error: unknown) => {
-                  if (!isCurrent()) return undefined;
-                  if (unslothModelSwitchFromError(error)) switchRefusal = error;
-                  throw error;
-                });
+                  });
+                const response = await sendWithPriority(options.priority)
+                  .catch((error: unknown) => {
+                    // The agent lost steer support after the keypress: the
+                    // daemon stored nothing, so deliver once as an interrupt.
+                    if (
+                      options.priority !== 'steer' ||
+                      !isCurrent() ||
+                      !isSteerUnsupportedError(error)
+                    )
+                      throw error;
+                    logger.info('Steer refused (steer-unsupported); sending as interrupt', {
+                      agentId,
+                    });
+                    return sendWithPriority('interrupt');
+                  })
+                  .catch((error: unknown) => {
+                    if (!isCurrent()) return undefined;
+                    if (unslothModelSwitchFromError(error)) switchRefusal = error;
+                    throw error;
+                  });
                 if (!isCurrent()) return;
 
                 if (isInFlightPromptDedupResponse(response)) {
