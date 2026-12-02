@@ -1,5 +1,5 @@
 import '../../../../app.css';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import AttachmentPreview from '../AttachmentPreview.svelte';
 import StreamingStatus from '../StreamingStatus.svelte';
