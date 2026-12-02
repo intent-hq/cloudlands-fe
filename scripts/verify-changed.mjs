@@ -857,7 +857,8 @@ const uiInvariantsCheck = () =>
 
 // The files ESLint lints with type information (eslint.config.js): their
 // rules read types from other files, so an edit anywhere in the main or preload
-// program can fail an unchanged file. verify-changed.test.ts pins this to the config.
+// program can fail an unchanged file. Both the full and static plans lint them;
+// verify-changed.test.ts pins this list to the config.
 export const TYPE_AWARE_LINT_FILES = Object.freeze([
   'src/main/**/*.ts',
   'src/features/*/main/**/*.ts',
@@ -1116,7 +1117,7 @@ export function createVerificationPlan(files, options = {}) {
   )
     ? [i18nCompletenessCheck()]
     : [];
-  checks.push(...formatAndLintChecks(existing));
+  checks.push(...formatAndLintChecks(existing), ...typeAwareLintCheck(files));
   // actionlint can hang on a loaded host (rhysd/actionlint#702; cloudlands-fe#4332),
   // so the architecture lane skips it and it runs only for its own inputs.
   if (architecture) checks.push(architectureCheck());

@@ -324,6 +324,7 @@ describe('verification planning', () => {
       expect(plan.checks.map((check) => check.id)).toEqual([
         'prettier',
         'eslint',
+        'eslint-type-aware',
         'architecture',
         'knip',
         'tsc-renderer',
@@ -353,6 +354,7 @@ describe('verification planning', () => {
       expect(plan.checks.map((check) => check.id)).toEqual([
         'prettier',
         'eslint',
+        'eslint-type-aware',
         'architecture',
         'knip',
         'svelte-check',
@@ -613,6 +615,7 @@ describe('verification planning', () => {
     expect(plan.checks.map((check) => check.id)).toEqual([
       'prettier',
       'eslint',
+      'eslint-type-aware',
       'architecture',
       'knip',
       'tsc-renderer',
@@ -3727,27 +3730,41 @@ describe('static-only lane (--static)', () => {
   });
 
   // A type-aware rule (no-floating-promises) can fail an unchanged caller when
-  // any module its program imports changes; CI's eslint lints every file.
-  it.each([
-    ['src/main/index.ts', true],
-    ['src/features/chat/main/handler.ts', true],
-    ['src/shared/types.ts', true],
-    ['src/preload/index.template.ts', true],
-    // In tsconfig.main.json's program, outside the /main/ folders (review of #5296).
-    ['src/features/agent/agent-context.ipc.ts', true],
-    ['src/store/main/state.ts', true],
-    ['src/lib/Widget.svelte', true],
-    ['tsconfig.main.json', true],
-    ['tsconfig.preload.lint.json', true],
-    ['docs/guide.md', false],
-    ['scripts/tool.mjs', false],
-  ])('lints every type-aware main and preload file when %s changes: %s', (file, expected) => {
-    const root = fixtureRoot({ [file]: 'x' });
-    const check = createVerificationPlan([file], { root, ctTests: [], static: true }).checks.find(
-      (entry) => entry.id === 'eslint-type-aware',
-    );
-    expect(check?.args.slice(3) ?? null).toEqual(expected ? [...TYPE_AWARE_LINT_FILES] : null);
-  });
+  // any module its program imports changes; CI's eslint lints every file. The
+  // full plan runs the same lane, so a passing verify:changed predicts CI lint.
+  it.each(
+    (
+      [
+        ['src/main/index.ts', true],
+        ['src/features/chat/main/handler.ts', true],
+        ['src/shared/types.ts', true],
+        ['src/preload/index.template.ts', true],
+        // In tsconfig.main.json's program, outside the /main/ folders (review of #5296).
+        ['src/features/agent/agent-context.ipc.ts', true],
+        ['src/store/main/state.ts', true],
+        ['src/lib/Widget.svelte', true],
+        ['tsconfig.main.json', true],
+        ['tsconfig.preload.lint.json', true],
+        ['docs/guide.md', false],
+        ['scripts/tool.mjs', false],
+      ] as const
+    ).flatMap(([file, expected]) => [
+      ['static', file, expected] as const,
+      ['full', file, expected] as const,
+    ]),
+  )(
+    'the %s plan lints every type-aware main and preload file when %s changes: %s',
+    (mode, file, expected) => {
+      const root = fixtureRoot({ [file]: 'x' });
+      const check = createVerificationPlan([file], {
+        root,
+        ctTests: [],
+        declaredSuites: [],
+        static: mode === 'static',
+      }).checks.find((entry) => entry.id === 'eslint-type-aware');
+      expect(check?.args.slice(3) ?? null).toEqual(expected ? [...TYPE_AWARE_LINT_FILES] : null);
+    },
+  );
 
   it('lints exactly the files that eslint.config.js lints with type information', () => {
     // A child process: Vitest's transform rewrites the config's import.meta.url.
