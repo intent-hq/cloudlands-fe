@@ -219,7 +219,9 @@
         <AgentProviderIcon providerId={providerFilter} size={14} class="size-3.5" monochrome />
       {/if}
       <span class="min-w-0 truncate"
-        >{providerFilter ? labelFor(providerFilter) : m.sessionImport_list_allProviders_label()}</span
+        >{providerFilter
+          ? labelFor(providerFilter)
+          : m.sessionImport_list_allProviders_label()}</span
       >
       <Fa icon={faChevronDown} class="size-3 shrink-0" />
     </Select.Trigger>

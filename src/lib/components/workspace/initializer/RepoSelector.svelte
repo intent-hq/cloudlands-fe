@@ -931,7 +931,7 @@
     }
   }
 
-  function openAddStep(source: AddSource) {
+  function openAddStep(source: Exclude<AddSource, 'sessions'>) {
     addSource = source;
     forgeMode = 'clone';
     if (source === 'folder') {

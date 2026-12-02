@@ -304,9 +304,9 @@ describe('RepoSelector Import a session step', () => {
     await fireEvent.click(screen.getByTestId('repo-form-back'));
     await fireEvent.click(await screen.findByTestId('repo-form-add'));
     expect(screen.queryByTestId('import-session-tab')).toBeNull();
-    expect(
-      screen.getByRole('tab', { name: 'Existing folder' }).getAttribute('aria-selected'),
-    ).toBe('true');
+    expect(screen.getByRole('tab', { name: 'Existing folder' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
   });
 
   it('hides Import a session on a host without session import', async () => {
