@@ -303,6 +303,43 @@ describe('chat search with collapsed tool runs', () => {
   });
 });
 
+describe('chat search with collapsed intermediate output', () => {
+  const message = assistant('assistant-fold', [
+    { type: 'text', text: 'early needle note' },
+    { type: 'tool_use', id: 'tool-a', name: 'view', input: {} },
+    { type: 'tool_result', tool_use_id: 'tool-a', output: 'ok' },
+    { type: 'text', text: 'final needle reply' },
+  ] as AgentMessage['contentBlocks']);
+  const fold = { collapseIntermediateOutput: true };
+
+  it('opens the fold before revealing a match in the folded work', () => {
+    const [early, final] = findChatSearchMatches([message], 'needle', new Map(), null, fold);
+    expect(early.blockPath).toBe('b:0');
+    expect(early.disclosurePath).toEqual(['turn-fold']);
+    expect(final.blockPath).toBe('b:3');
+    expect(final.disclosurePath).toEqual([]);
+  });
+
+  it('puts the fold ahead of an inner group disclosure', () => {
+    const grouped = assistant('assistant-fold-group', [
+      { type: 'text', text: '<group:Working>grouped needle' },
+      { type: 'tool_use', id: 'tool-a', name: 'view', input: {} },
+      { type: 'text', text: '</group>' },
+      { type: 'text', text: 'Done.' },
+    ] as AgentMessage['contentBlocks']);
+    const [match] = findChatSearchMatches([grouped], 'grouped needle', new Map(), null, fold);
+    expect(match.disclosurePath).toEqual(['turn-fold', 'group:b:0']);
+  });
+
+  it('adds no fold while streaming or when the setting is off', () => {
+    const streaming = { ...message, isStreaming: true };
+    expect(
+      findChatSearchMatches([streaming], 'early', new Map(), null, fold)[0].disclosurePath,
+    ).toEqual([]);
+    expect(findChatSearchMatches([message], 'early', new Map())[0].disclosurePath).toEqual([]);
+  });
+});
+
 describe('chat search block paths follow the shared renderer preparation', () => {
   const view = { type: 'tool_use', id: 'tool-a', name: 'view', input: {} };
   const inlineVideo = { type: 'file', data: 'bXA0', mimeType: 'video/mp4', fileName: 'demo.mp4' };

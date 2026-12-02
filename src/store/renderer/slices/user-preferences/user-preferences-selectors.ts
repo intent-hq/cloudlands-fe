@@ -71,6 +71,10 @@ export const selectCollapseToolRuns = store.createSelector((state) => {
   return state.userPreferences?.collapseToolRuns ?? true;
 });
 
+export const selectCollapseIntermediateOutput = store.createSelector((state) => {
+  return state.userPreferences?.collapseIntermediateOutput ?? false;
+});
+
 export const selectShellTransparencyEnabled = store.createSelector((state) => {
   return state.userPreferences?.shellTransparencyEnabled ?? true;
 });

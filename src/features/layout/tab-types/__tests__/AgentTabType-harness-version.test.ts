@@ -135,6 +135,9 @@ vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', ()
   selectCollapseToolRuns: () => ({
     subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
   }),
+  selectCollapseIntermediateOutput: () => ({
+    subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
+  }),
   selectAgentFontStyleLabel: () => ({
     subscribe: (run: (value: string) => void) => (run('Default'), () => {}),
   }),

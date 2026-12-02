@@ -70,6 +70,7 @@ const hashToTab: Record<string, SettingsTab> = {
   appearance: 'display',
   'chat-aurora': 'performance',
   'collapse-tool-runs': 'display',
+  'collapse-intermediate-output': 'display',
   'translucent-window': 'performance',
   'pause-animations-when-unfocused': 'performance',
   'font-style': 'display',

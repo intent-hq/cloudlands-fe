@@ -453,6 +453,7 @@
   import {
     selectChatAuroraEnabled,
     selectCollapseToolRuns,
+    selectCollapseIntermediateOutput,
     selectIsAgentMonospace,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
@@ -515,6 +516,7 @@
     type ChatSearchMatch,
     type ChatSearchOptions,
   } from './chat-search';
+  import { TURN_FOLD_DISCLOSURE_ID } from './turn-fold';
   import { requestSearchDisclosure } from './chat-search-disclosure';
   import { resolveHydratedInputModel } from './input-hydration';
   import {
@@ -542,6 +544,7 @@
 
   const chatAuroraEnabled$ = selectChatAuroraEnabled();
   const collapseToolRuns$ = selectCollapseToolRuns();
+  const collapseIntermediateOutput$ = selectCollapseIntermediateOutput();
   const isAgentMonospace = selectIsAgentMonospace();
 
   // Constants
@@ -1731,6 +1734,7 @@
   // Everything search needs to prepare blocks exactly like the rendered rows.
   const chatSearchOptions: ChatSearchOptions = $derived({
     collapseToolRuns: $collapseToolRuns$,
+    collapseIntermediateOutput: $collapseIntermediateOutput$,
     workspaceId: workspace?.id ? String(workspace.id) : undefined,
     reasoningAsText,
   });
@@ -1900,11 +1904,15 @@
     await restoreSearchDisclosures(container, match?.messageId, required, current);
     if (!current() || !match || !container) return;
     for (const id of match.disclosurePath) {
-      const row = await materializeSearchRow(
-        match.messageId,
-        id.replace(/^(?:group|thinking):/, ''),
-        current,
-      );
+      // The fold row sits outside the windowed rows and is always mounted.
+      const row =
+        id === TURN_FOLD_DISCLOSURE_ID
+          ? undefined
+          : await materializeSearchRow(
+              match.messageId,
+              id.replace(/^(?:group|thinking):/, ''),
+              current,
+            );
       if (!current()) return;
       const message = container.querySelector(`[data-message-id="${CSS.escape(match.messageId)}"]`);
       const disclosure = (row ?? message)?.querySelector(

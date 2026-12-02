@@ -47,6 +47,9 @@ vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', ()
   selectCollapseToolRuns: () => ({
     subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
   }),
+  selectCollapseIntermediateOutput: () => ({
+    subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
+  }),
 }));
 vi.mock(
   '$store/renderer/slices/user-preferences/user-preferences-slice',
