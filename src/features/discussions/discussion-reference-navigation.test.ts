@@ -30,22 +30,21 @@ beforeEach(() => {
   mocks.agents.mockReturnValue([{ id: 'agent-1' }]);
 });
 describe('discussion reference navigation', () => {
-  it('opens the actual workspace agent next to the discussion', async () => {
-    await openDiscussionReference(
-      { kind: 'agent', label: 'Astra', url: 'intent://local/ws/agent/agent-1' },
-      'ws',
-      'panel-1',
-    );
-    expect(mocks.dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'appLayout/openAgentTabRequested',
-        payload: [
-          'ws',
-          { agentId: 'agent-1', sourcePanelId: 'panel-1', openInAdjacentPanel: true },
-        ],
-      }),
-    );
-  });
+  it.each(['intent://local/ws/agent/agent-1', 'intent://local/agent/agent-1'])(
+    'opens the actual workspace agent next to the discussion (%s)',
+    async (url) => {
+      await openDiscussionReference({ kind: 'agent', label: 'Astra', url }, 'ws', 'panel-1');
+      expect(mocks.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'appLayout/openAgentTabRequested',
+          payload: [
+            'ws',
+            { agentId: 'agent-1', sourcePanelId: 'panel-1', openInAdjacentPanel: true },
+          ],
+        }),
+      );
+    },
+  );
   it.each([
     { state: 'missing', agents: [] },
     { state: 'retired', agents: [{ id: 'agent-1', retiredAt: '2026-01-01' }] },

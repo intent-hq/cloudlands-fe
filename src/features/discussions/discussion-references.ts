@@ -1,4 +1,5 @@
 import { parseIntentLink } from '$lib/utils/workspaces-link-handler';
+import { agentUrl } from '$shared/constants/intent-links';
 import type { MentionCandidate } from '$lib/services/mentions/types';
 
 export interface DiscussionReference {
@@ -20,17 +21,19 @@ export function parseDiscussionReference(
   } catch {
     return null;
   }
-  const agent = /^intent:\/\/local\/([A-Za-z0-9_-]+)\/agent\/([A-Za-z0-9_-]+)$/.exec(url);
-  if (agent && agent[1] === workspaceId) return { kind: 'agent', label, url, agentId: agent[2] };
   if (url.startsWith('intent://local/')) {
     const parsed = parseIntentLink(url);
     if (
       parsed.valid &&
       parsed.orgId === 'local' &&
-      parsed.type === 'file' &&
       (!parsed.workspaceId || parsed.workspaceId === workspaceId)
     ) {
-      return { kind: 'file', label, url };
+      if (parsed.type === 'agent') {
+        return { kind: 'agent', label, url, agentId: parsed.resourceId };
+      }
+      if (parsed.type === 'file') {
+        return { kind: 'file', label, url };
+      }
     }
     return null;
   }
@@ -71,7 +74,7 @@ export function discussionCandidateReference(
 ): DiscussionReference | null {
   let url: string;
   if (candidate.type === 'agent') {
-    url = `intent://local/${workspaceId}/agent/${candidate.id}`;
+    url = agentUrl(candidate.id, workspaceId);
   } else if (candidate.type === 'file' && candidate.meta?.path) {
     const path = candidate.meta.path
       .split('/')

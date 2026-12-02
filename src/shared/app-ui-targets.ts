@@ -1,3 +1,5 @@
+import { parseIntentLink } from './utils/intent-link-parser';
+
 type AppUiTargetCategory = 'navigation' | 'settings' | 'workspace' | 'specialist';
 
 export interface AppUiTarget {
@@ -334,7 +336,7 @@ export function isResolvableNavTarget(target: unknown): boolean {
   const trimmed = target.trim();
   if (!trimmed) return false;
 
-  if (trimmed.startsWith('intent://')) return true;
+  if (trimmed.startsWith('intent://')) return parseIntentLink(trimmed).valid;
 
   let pathname: string;
   let hash: string;

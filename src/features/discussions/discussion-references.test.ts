@@ -25,12 +25,29 @@ describe('discussion references', () => {
     const plain = '<img src=x onerror=alert(1)> [click](javascript:alert(1))';
     expect(discussionBodyParts(plain, 'ws')).toEqual([plain]);
   });
+  it('accepts same-workspace short-form and trailing-slash agent links', () => {
+    expect(parseDiscussionReference('intent://local/agent/agent-1', 'Astra', 'ws')).toEqual({
+      kind: 'agent',
+      label: 'Astra',
+      url: 'intent://local/agent/agent-1',
+      agentId: 'agent-1',
+    });
+    expect(parseDiscussionReference('intent://local/ws/agent/agent-1/', 'Astra', 'ws')).toEqual({
+      kind: 'agent',
+      label: 'Astra',
+      url: 'intent://local/ws/agent/agent-1/',
+      agentId: 'agent-1',
+    });
+  });
   it.each([
     'javascript:alert(1)',
     'data:text/html,test',
     'file:///etc/passwd',
     'intent://evil/ws/file/src/a.ts',
     'intent://local/other/agent/agent-1',
+    'intent://local/new/agent/agent-1',
+    'intent://local/ws/agent/..',
+    'intent://local/ws/agent/a%2fb',
     'intent://local/other/file/src/a.ts',
     'intent://local/file/../secret',
     'intent://local/file/%2e%2e/secret',

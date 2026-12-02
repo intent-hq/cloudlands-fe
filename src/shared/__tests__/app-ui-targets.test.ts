@@ -218,8 +218,31 @@ describe('isResolvableNavTarget', () => {
     expect(isResolvableNavTarget('file:///etc/passwd')).toBe(false);
   });
 
-  it('accepts intent:// links (handled by the link handler)', () => {
-    expect(isResolvableNavTarget('intent://local/note/spec')).toBe(true);
+  it.each([
+    'intent://local/note/spec',
+    'intent://local/ws-1/note/spec',
+    'intent://local/task/task-1',
+    'intent://local/file/src/app.ts',
+    'intent://local/workspace/cold-heron',
+    'intent://local/agent/agent-1',
+    'intent://local/ws-1/agent/agent-1',
+    'intent://local/__chief__/agent/agent-1',
+    'intent://local/agent/agent-1/message/msg-1',
+    'intent://local/ws-1/agent/agent-1/message/msg-1',
+  ])('accepts valid intent:// link: %s', (target) => {
+    expect(isResolvableNavTarget(target)).toBe(true);
+  });
+
+  it.each([
+    'intent://',
+    'intent://local/bogus/foo',
+    'intent://local/workspace/new',
+    'intent://local/workspace/__chief__',
+    'intent://local/new/agent/agent-1',
+    'intent://local/agent/',
+    'intent://local/file/../secret',
+  ])('rejects invalid intent:// link: %s', (target) => {
+    expect(isResolvableNavTarget(target)).toBe(false);
   });
 
   it('rejects empty, whitespace, and non-string targets', () => {
