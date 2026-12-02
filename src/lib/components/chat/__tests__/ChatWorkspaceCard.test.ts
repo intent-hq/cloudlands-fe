@@ -81,14 +81,6 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$lib/store/redux-dispatch-bridge', () => ({
-  getReduxStore: () => ({
-    dispatch: mocks.dispatch,
-    getState: () => ({ uiHighlight: { activeById: {}, durationMsById: {} } }),
-    subscribe: () => () => {},
-  }),
-}));
-
 vi.mock('$lib/components/layout/sidebar-nav/utils/openWorkspaceInNewWindow', () => ({
   openWorkspaceInNewWindow: mocks.openWorkspaceInNewWindow,
 }));

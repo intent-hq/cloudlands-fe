@@ -91,19 +91,6 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderers/additional-agents.store.svelte', () => ({
-  additionalAgentsStore: {
-    getEnabledProviderIds: () => ['auggie', 'codex'],
-  },
-}));
-
-vi.mock('$store/renderers/specialists.store.svelte', () => ({
-  specialistsStore: {
-    getSpecialistName: (specialistId: string) =>
-      specialistId === 'implementor' ? 'Implementor' : null,
-  },
-}));
-
 const setModelMock = vi.hoisted(() => vi.fn());
 const reconcileAgentReasoningEffortMock = vi.hoisted(() => vi.fn(async () => true));
 const modelEffortLevels = vi.hoisted(() => ({}) as Record<string, string[] | undefined>);

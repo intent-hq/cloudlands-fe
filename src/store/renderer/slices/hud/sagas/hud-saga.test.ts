@@ -9,18 +9,6 @@ vi.mock('$lib/client/live/backend-transport', async () => {
   return mod.mockBackendTransportModule;
 });
 
-// Neutralize the daemon-health middleware: its own 10s system.status poll
-// would otherwise hit the SAME mocked transport at nondeterministic times,
-// breaking the "the HUD subscription issues NO system.status request"
-// assertions below. Its slice stays real — tests dispatch the poll/connection
-// actions directly to drive the selectHudSystem view.
-vi.mock('$store/renderer/middlewares/daemon-health-service', () => ({
-  createDaemonHealthMiddleware:
-    () => () => (next: (action: unknown) => unknown) => (action: unknown) =>
-      next(action),
-  disposeDaemonHealthService: () => {},
-}));
-
 import {
   installMockBackend,
   resetMockBackend,

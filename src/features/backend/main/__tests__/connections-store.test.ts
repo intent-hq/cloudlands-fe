@@ -31,7 +31,8 @@ function mockElectron() {
       decryptString: (b: Buffer) => b.toString('utf8').replace(/^enc:/, ''),
     },
   }));
-  vi.doMock('../../../shared/logger', () => ({
+  vi.doMock('../../../../shared/logger', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../../../shared/logger')>()),
     Logger: class {
       debug() {}
       info() {}

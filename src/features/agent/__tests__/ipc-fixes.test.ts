@@ -17,10 +17,6 @@ const mockLogger = {
   error: vi.fn(),
 };
 
-vi.mock('$lib/utils/backend-logger', () => ({
-  createLogger: () => mockLogger,
-}));
-
 vi.mock('$lib/utils/client-logger', () => ({
   createLogger: () => mockLogger,
 }));

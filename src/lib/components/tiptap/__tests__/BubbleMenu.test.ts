@@ -47,11 +47,6 @@ vi.mock('$features/agent/agent-context', () => ({
   convertContextReferences: vi.fn().mockReturnValue([]),
 }));
 
-// Mock instruction registry
-vi.mock('$features/agent/instruction-registry', () => ({
-  getAgentTypes: vi.fn().mockReturnValue([]),
-}));
-
 // Mock model selectors
 vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),

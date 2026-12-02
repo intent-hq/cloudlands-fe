@@ -41,7 +41,8 @@ function mockElectron() {
       },
     },
   }));
-  vi.doMock('../../../shared/logger', () => ({
+  vi.doMock('../../../../shared/logger', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../../../shared/logger')>()),
     Logger: class {
       debug() {}
       info() {}

@@ -7,15 +7,6 @@ vi.mock('$lib/client/live/backend-transport', async () => {
   return mod.mockBackendTransportModule;
 });
 
-// Neutralize the daemon-health middleware's own 10s system.status poll (same
-// rationale as hud-subscription.test.ts — deterministic wire traffic).
-vi.mock('$store/renderer/middlewares/daemon-health-service', () => ({
-  createDaemonHealthMiddleware:
-    () => () => (next: (action: unknown) => unknown) => (action: unknown) =>
-      next(action),
-  disposeDaemonHealthService: () => {},
-}));
-
 import { store as appStore } from '$store/renderer/store';
 import {
   hudActivated,

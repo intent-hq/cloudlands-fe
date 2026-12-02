@@ -360,10 +360,6 @@ vi.mock('$lib/components/chat/AttachmentPreview.svelte', async () => ({
   default: (await import('../initializer/__tests__/mocks/MockComponent.svelte')).default,
 }));
 
-vi.mock('$features/agent/components/auggie-avatar/AuggieAvatar.svelte', async () => ({
-  default: (await import('../initializer/__tests__/mocks/MockComponent.svelte')).default,
-}));
-
 // The REAL InitialAgentPicker is rendered; only its inner ModelPicker and
 // dropdown are mocked (same boundaries as InitialAgentPicker.test.ts).
 vi.mock('$lib/components/chat/input/ModelPicker.svelte', async () => ({

@@ -44,12 +44,6 @@ const mockState = vi.hoisted(() => {
 vi.mock('$lib/components/chat/ChatPanel.svelte', async () => ({
   default: (await import('./mocks/ChatPanelAgentModel.svelte')).default,
 }));
-vi.mock('$lib/components/AgentBrowserPanel.svelte', async () => ({
-  default: (await import('$lib/components/chat/__tests__/mocks/SlotOnly.svelte')).default,
-}));
-vi.mock('$features/agent/browser/components/AgentBrowserPanel.svelte', async () => ({
-  default: (await import('$lib/components/chat/__tests__/mocks/SlotOnly.svelte')).default,
-}));
 vi.mock('$lib/components/ui/button', async () => ({
   Button: (await import('$lib/components/ui/__tests__/mocks/button.svelte')).default,
 }));
