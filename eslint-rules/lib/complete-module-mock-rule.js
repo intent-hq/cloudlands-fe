@@ -186,7 +186,7 @@ export function createCompleteModuleMockRule({
       }
 
       // Spreads the real module first into every object an arrow factory returns.
-      function fixer(mock) {
+      function fixer(mock, module) {
         const factory = unwrap(mock.arguments[1]);
         // `async` would break a declared return type, and a typed parameter may not be generic.
         if (
@@ -205,6 +205,18 @@ export function createCompleteModuleMockRule({
         }
         const objects = returnValues(factory)?.map(unwrap);
         if (!objects?.length || objects.some((node) => node?.type !== 'ObjectExpression')) {
+          return null;
+        }
+        // A complete spread after the overrides still replaces them; moving it changes what
+        // the test sees, so leave that to a person.
+        if (
+          objects.some((object) =>
+            object.properties.some(
+              (property) =>
+                property.type === 'SpreadElement' && isComplete(property.argument, factory, module),
+            ),
+          )
+        ) {
           return null;
         }
         const name = param?.name ?? 'importOriginal';
@@ -282,7 +294,7 @@ export function createCompleteModuleMockRule({
             context.report({
               node: mock,
               messageId: 'handRolled',
-              fix: autofix ? fixer(mock) : null,
+              fix: autofix ? fixer(mock, module) : null,
             });
           }
         },

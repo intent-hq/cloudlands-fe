@@ -188,12 +188,7 @@ vi.mock('$app/navigation', async (importOriginal) => ({
   goto: mocks.goto,
   ...(await importOriginal()),
 }));`,
-      output: `
-vi.mock('$app/navigation', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$app/navigation')>()),
-  goto: mocks.goto,
-  ...(await importOriginal()),
-}));`,
+      output: null,
       errors: [error(2)],
     },
     {

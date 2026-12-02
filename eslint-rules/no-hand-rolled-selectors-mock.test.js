@@ -328,12 +328,7 @@ vi.mock('${WORKSPACE}', async (importOriginal) => ({
   selectActiveWorkspace: mocks.workspace,
   ...(await importOriginal()),
 }));`,
-      output: `
-vi.mock('${WORKSPACE}', async (importOriginal) => ({
-  ${real(WORKSPACE)},
-  selectActiveWorkspace: mocks.workspace,
-  ...(await importOriginal()),
-}));`,
+      output: null,
       errors: [error(2)],
     },
     {
