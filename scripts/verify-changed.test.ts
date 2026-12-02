@@ -3698,7 +3698,12 @@ describe('static-only lane (--static)', () => {
       ctTests: ['src/lib/Widget.ct.spec.ts'],
       static: true,
     });
-    expect(plan.checks.map((check) => check.id)).toEqual(['prettier', 'eslint', ...REPO_WIDE]);
+    expect(plan.checks.map((check) => check.id)).toEqual([
+      'prettier',
+      'eslint',
+      'eslint-type-aware',
+      ...REPO_WIDE,
+    ]);
     expect(plan.checks[0].args).toEqual(['exec', 'prettier', '--check', ...files.slice(0, 4)]);
     expect(plan.checks[1].args).toEqual(['exec', 'eslint', ...files.slice(1, 4)]);
     expect(plan.prerequisites).toEqual([]);
@@ -3720,15 +3725,21 @@ describe('static-only lane (--static)', () => {
     );
   });
 
-  // A type-aware rule (no-floating-promises) can fail an unchanged caller when a
-  // main or shared module changes; CI's eslint lints every file.
+  // A type-aware rule (no-floating-promises) can fail an unchanged caller when
+  // any module its program imports changes; CI's eslint lints every file.
   it.each([
     ['src/main/index.ts', true],
     ['src/features/chat/main/handler.ts', true],
     ['src/shared/types.ts', true],
     ['src/preload/index.template.ts', true],
-    ['src/lib/Widget.svelte', false],
+    // In tsconfig.main.json's program, outside the /main/ folders (review of #5296).
+    ['src/features/agent/agent-context.ipc.ts', true],
+    ['src/store/main/state.ts', true],
+    ['src/lib/Widget.svelte', true],
+    ['tsconfig.main.json', true],
+    ['tsconfig.preload.lint.json', true],
     ['docs/guide.md', false],
+    ['scripts/tool.mjs', false],
   ])('lints every type-aware main and preload file when %s changes: %s', (file, expected) => {
     const root = fixtureRoot({ [file]: 'x' });
     const check = createVerificationPlan([file], { root, ctTests: [], static: true }).checks.find(
@@ -3788,7 +3799,8 @@ console.log(JSON.stringify(config.filter((block) => block.languageOptions?.parse
     expect(
       await runCli(['--static', 'src/missing.ts'], root, { log: () => {}, ...gates, runPlan }),
     ).toBe(0);
-    expect(planned).toEqual([REPO_WIDE]);
+    // A deleted source file can still change the type-aware programs.
+    expect(planned).toEqual([['eslint-type-aware', ...REPO_WIDE]]);
   });
 
   it('names the static mode on the first line of a run with changes', async () => {

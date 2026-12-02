@@ -854,8 +854,8 @@ const uiInvariantsCheck = () =>
   ]);
 
 // The files ESLint lints with type information (eslint.config.js): their
-// rules read types from other files, so an edit in the main or preload program
-// can fail an unchanged file. verify-changed.test.ts pins this to the config.
+// rules read types from other files, so an edit anywhere in the main or preload
+// program can fail an unchanged file. verify-changed.test.ts pins this to the config.
 export const TYPE_AWARE_LINT_FILES = Object.freeze([
   'src/main/**/*.ts',
   'src/features/*/main/**/*.ts',
@@ -864,10 +864,17 @@ export const TYPE_AWARE_LINT_FILES = Object.freeze([
   'src/preload/**/*.ts',
 ]);
 
+// Those programs follow imports out of the /main/ folders (src/store/main,
+// src/types, feature IPC modules), so any source or program config edit runs it.
+const TYPE_AWARE_LINT_INPUT_RE = /^tsconfig\.(?:main|preload(?:\.lint)?)\.json$/;
+
 function typeAwareLintCheck(files) {
-  const boundaries = new Set();
-  for (const file of files) if (CODE_EXTENSIONS.has(extname(file))) addBoundary(boundaries, file);
-  if (!boundaries.has('main') && !boundaries.has('preload')) return [];
+  const input = files.some(
+    (file) =>
+      (file.startsWith('src/') && CODE_EXTENSIONS.has(extname(file))) ||
+      TYPE_AWARE_LINT_INPUT_RE.test(file),
+  );
+  if (!input) return [];
   return [
     command('eslint-type-aware', 'ESLint (type-aware main and preload files)', [
       'exec',
@@ -922,7 +929,7 @@ const INSTALL_CHECKED = Object.freeze({
 const CHANGED_FILES_ONLY =
   'checks only the changed files; main is clean, so only they can add a finding (after a lint config edit, run pnpm run lint)';
 const ESLINT_SCOPE =
-  'lints the changed files, and every type-aware main and preload file (eslint-type-aware) when a main, preload or shared file changes; main is clean, so nothing else can add a finding (after a lint config edit, run pnpm run lint)';
+  'lints the changed files, and every type-aware main and preload file (eslint-type-aware) when a source file or their tsconfig changes; main is clean, so nothing else can add a finding (after a lint config edit, run pnpm run lint)';
 
 const RENDERER_TSC = Object.freeze({
   check: 'tsc-renderer',
