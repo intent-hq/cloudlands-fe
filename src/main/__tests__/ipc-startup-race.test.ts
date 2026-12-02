@@ -15,8 +15,9 @@
  * HOW THIS TEST WORKS:
  * 1. Reads `src/main/index.ts` and identifies which setup functions are in
  *    the critical section vs the secondary (setImmediate) section.
- * 2. For each secondary setup function, finds the corresponding `.ipc.ts`
- *    file and extracts the IPC channel names it registers.
+ * 2. For each secondary setup function, finds the source file that exports
+ *    it and takes the channels it registers from the shared scanner
+ *    (`scanMainInvokeHandlers` in `src/test/ipc-channel-source-scan.ts`).
  * 3. Compares those channels against a known list of channels the renderer
  *    calls on startup.
  * 4. Asserts that NONE of the renderer-startup channels are in the secondary
@@ -36,12 +37,12 @@
  * and `./app-activate.test.ts`.
  */
 // @verify-changed-triggers: src/main/index.ts, src/main/**/*.ipc.ts, src/features/**/*.ipc.ts,
-//   src/shared/ipc-registry.ts, src/shared/ipc/channels.ts
+//   src/shared/ipc-registry.ts, src/shared/ipc/channels.ts, src/test/ipc-channel-source-scan.ts
 
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { IPC_CHANNELS } from '../../shared/ipc-registry';
+import { scanMainInvokeHandlers } from '../../test/ipc-channel-source-scan';
 
 const SRC_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -218,37 +219,19 @@ describe('IPC Startup Race Condition', () => {
   });
 
   it('should find IPC channels registered by secondary setup functions', async () => {
-    // Map of secondary setup function -> file that contains it -> channels registered
-    const secondaryChannelMap: Record<string, string[]> = {};
-    const unresolved: string[] = [];
-
-    // Find .ipc.ts files and extract channels for known secondary functions
-    const ipcFiles = findIPCFiles(SRC_ROOT);
-
-    for (const filePath of ipcFiles) {
-      const content = fs.readFileSync(filePath, 'utf-8');
-      const registered = await extractRegisteredChannels(filePath, content);
-      unresolved.push(...registered.unresolved);
-      if (registered.channels.length > 0) {
-        const relativePath = path.relative(SRC_ROOT, filePath);
-        secondaryChannelMap[relativePath] = registered.channels;
-      }
-    }
+    const { byFile, unresolved } = await scanMainInvokeHandlers(SRC_ROOT);
 
     // An unreadable reference would silently drop its channel from the race check.
     expect(
       unresolved,
-      'ipcMain.handle channel references that do not resolve to a string. Declare the ' +
-        'constant locally as `const X = IPC_CHANNELS.SECTION`, import it from a relative or ' +
-        '`$`-aliased module, or teach resolveIdentifier the new form.',
+      'ipcMain.handle channel arguments that do not resolve to a string. Declare the ' +
+        'constant locally, import it from a relative or `$`-aliased module, or teach ' +
+        'resolveChannelReference() in src/test/ipc-channel-source-scan.ts the new form.',
     ).toEqual([]);
 
-    // We should find channels in the auto-update IPC file
-    const autoUpdateFile = Object.keys(secondaryChannelMap).find((f) =>
-      f.includes('auto-update.ipc.ts'),
-    );
+    const autoUpdateFile = [...byFile.keys()].find((f) => f.endsWith('auto-update.ipc.ts'));
     expect(autoUpdateFile).toBeDefined();
-    expect(secondaryChannelMap[autoUpdateFile!]).toContain('auto-update:get-state');
+    expect(byFile.get(autoUpdateFile!)).toContain('auto-update:get-state');
   });
 
   it('no renderer-startup channels should be in the secondary IPC group', async () => {
@@ -277,14 +260,13 @@ describe('IPC Startup Race Condition', () => {
       secondaryFunctions.add(match[1]);
     }
 
-    // For each secondary function, find its IPC file and extract channels
+    // For each file that exports a secondary function, collect its channels.
     const secondaryChannels = new Set<string>();
-    const ipcFiles = findIPCFiles(SRC_ROOT);
+    const { byFile } = await scanMainInvokeHandlers(SRC_ROOT);
 
-    for (const filePath of ipcFiles) {
-      const content = fs.readFileSync(filePath, 'utf-8');
+    for (const [relativePath, channels] of byFile) {
+      const content = fs.readFileSync(path.join(SRC_ROOT, relativePath), 'utf-8');
 
-      // Check if this file exports any of the secondary functions
       // Use regex with word boundary to avoid matching prefixes of longer identifiers
       const exportsSecondaryFn = [...secondaryFunctions].some((fn) => {
         const pattern = new RegExp(
@@ -294,10 +276,7 @@ describe('IPC Startup Race Condition', () => {
       });
 
       if (exportsSecondaryFn) {
-        const { channels } = await extractRegisteredChannels(filePath, content);
-        for (const ch of channels) {
-          secondaryChannels.add(ch);
-        }
+        for (const ch of channels) secondaryChannels.add(ch);
       }
     }
 
@@ -317,171 +296,3 @@ describe('IPC Startup Race Condition', () => {
     ).toHaveLength(0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Recursively find all `.ipc.ts` files under the given root.
- */
-function findIPCFiles(root: string): string[] {
-  const results: string[] = [];
-  const dirsToSearch = ['main', 'features'];
-
-  for (const dir of dirsToSearch) {
-    const dirPath = path.join(root, dir);
-    if (fs.existsSync(dirPath)) {
-      walkDir(dirPath, results);
-    }
-  }
-  return results;
-}
-
-function walkDir(dir: string, results: string[]): void {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      // Skip node_modules and __tests__
-      if (entry.name === 'node_modules' || entry.name === '__tests__') continue;
-      walkDir(fullPath, results);
-    } else if (entry.name.endsWith('.ipc.ts')) {
-      results.push(fullPath);
-    }
-  }
-}
-
-interface RegisteredChannels {
-  channels: string[];
-  /** `ipcMain.handle(...)` first arguments whose value could not be read. */
-  unresolved: string[];
-}
-
-/**
- * Collect the channels a `.ipc.ts` file registers with `ipcMain.handle(...)`.
- *
- * String literals are taken as written. References such as
- * `IPC_CHANNELS.APP.GET_VERSION`, `AUTO_UPDATE_CHANNELS.GET_STATE`, `CHANNELS.LIST`
- * (with a local `const CHANNELS = IPC_CHANNELS.PASSKEYS`) or a plain `channel`
- * variable are evaluated against the real,
- * imported modules, so any valid way of declaring a registry entry
- * (`KEY: 'value'`, `KEY: forwarded('value', () => { ... })`, ...) resolves.
- */
-async function extractRegisteredChannels(
-  filePath: string,
-  fileContent: string,
-): Promise<RegisteredChannels> {
-  const channels: string[] = [];
-  const unresolved: string[] = [];
-
-  const relativePath = path.relative(SRC_ROOT, filePath);
-  const callPattern = /ipcMain\.handle\(\s*/g;
-  while (callPattern.exec(fileContent) !== null) {
-    const firstArgument = fileContent.slice(callPattern.lastIndex);
-
-    const literal = /^['"]([^'"]+)['"]/.exec(firstArgument);
-    if (literal) {
-      channels.push(literal[1]);
-      continue;
-    }
-
-    const reference = /^([A-Za-z_$][\w$]*(?:\.\w+)*)\s*[,)]/.exec(firstArgument);
-    const value = reference
-      ? await resolveExpression(reference[1], filePath, fileContent, 0)
-      : undefined;
-    if (typeof value === 'string') {
-      channels.push(value);
-    } else {
-      // Unknown forms (template literals, calls, ...) are reported, never skipped.
-      unresolved.push(`${relativePath}: ${reference?.[1] ?? firstArgument.split('\n')[0]}`);
-    }
-  }
-
-  return { channels, unresolved };
-}
-
-/** Evaluate a dotted identifier path (e.g. `CHANNELS.LIST`) in a file's scope. */
-async function resolveExpression(
-  expression: string,
-  filePath: string,
-  fileContent: string,
-  depth: number,
-): Promise<unknown> {
-  if (depth > 5) return undefined;
-  const [root, ...keys] = expression.split('.');
-  let value = await resolveIdentifier(root, filePath, fileContent, depth);
-  for (const key of keys) {
-    if (value === null || typeof value !== 'object') return undefined;
-    value = (value as Record<string, unknown>)[key];
-  }
-  return value;
-}
-
-/**
- * Find the runtime value of a top-level identifier in an IPC file: the
- * registry itself, a local `const X = <dotted path>` alias, or a named
- * import from a relative or `$`-aliased module (imported for real).
- */
-async function resolveIdentifier(
-  name: string,
-  filePath: string,
-  fileContent: string,
-  depth: number,
-): Promise<unknown> {
-  if (name === 'IPC_CHANNELS') return IPC_CHANNELS;
-
-  const localAlias = new RegExp(`\\bconst\\s+${name}\\s*=\\s*(\\w+(?:\\.\\w+)*)\\s*;`).exec(
-    fileContent,
-  );
-  if (localAlias) {
-    return resolveExpression(localAlias[1], filePath, fileContent, depth + 1);
-  }
-
-  const imported = findNamedImport(name, fileContent);
-  if (imported) {
-    const { specifier } = imported;
-    // Relative paths are anchored to the IPC file; `$shared/...`-style aliases
-    // go through Vitest's resolver. Packages (electron, zod, ...) never hold channels.
-    const modulePath = specifier.startsWith('.')
-      ? path.resolve(path.dirname(filePath), specifier)
-      : specifier.startsWith('$')
-        ? specifier
-        : null;
-    if (modulePath) {
-      const mod = (await importModule(modulePath)) as Record<string, unknown>;
-      return mod[imported.exportedName];
-    }
-  }
-
-  return undefined;
-}
-
-function findNamedImport(
-  localName: string,
-  fileContent: string,
-): { exportedName: string; specifier: string } | null {
-  const importPattern = /import\s+\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g;
-  let match: RegExpExecArray | null;
-  while ((match = importPattern.exec(fileContent)) !== null) {
-    for (const rawSpecifier of match[1].split(',')) {
-      const specifier = rawSpecifier.trim();
-      if (!specifier || specifier.startsWith('type ')) continue;
-      const [exportedName, alias] = specifier.split(/\s+as\s+/);
-      if ((alias ?? exportedName) === localName) {
-        return { exportedName, specifier: match[2] };
-      }
-    }
-  }
-  return null;
-}
-
-const moduleCache = new Map<string, Promise<unknown>>();
-
-function importModule(modulePath: string): Promise<unknown> {
-  let mod = moduleCache.get(modulePath);
-  if (!mod) {
-    mod = import(/* @vite-ignore */ modulePath);
-    moduleCache.set(modulePath, mod);
-  }
-  return mod;
-}

@@ -1,11 +1,14 @@
 /**
- * Static channel-name resolution shared by the IPC source scanners — the
- * renderer invoke reconciliation (`ipc-channel-reconciliation.test.ts`) and
- * the main/renderer path-parity ledger (`ipc-path-parity-ledger.test.ts`).
+ * Static channel-name resolution shared by every IPC source scanner: the
+ * renderer invoke reconciliation, the path-parity ledger, main-handler
+ * reachability, and the startup race guard. Scan IPC channels with these
+ * helpers; do not add a private resolver to a test.
  *
- * Resolves a call's channel-argument expression (string literals,
- * `X_CHANNELS.KEY`, `IPC_CHANNELS.GROUP.KEY`, and per-file group-alias locals
- * like `const BACKEND = IPC_CHANNELS.BACKEND`) to the concrete channel name.
+ * `scanMainInvokeHandlers` evaluates each `ipcMain.handle` channel argument
+ * through local declarations and real imports, and reports any argument it
+ * cannot read. `resolveChannelArgument` maps renderer call-site expressions
+ * (string literals, `X_CHANNELS.KEY`, `IPC_CHANNELS.GROUP.KEY`, group-alias
+ * locals like `const BACKEND = IPC_CHANNELS.BACKEND`) to channel names.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -128,13 +131,11 @@ function isOnCommentLine(source: string, index: number): boolean {
 }
 
 /**
- * Resolve the channel argument of one `ipcMain.handle(...)` call. Beyond
- * {@link resolveChannelArgument} this accepts the two main-process idioms the
- * renderer scan never meets: a module constant aliasing a full registry path
- * (`const GET_BATTERY_STATE_CHANNEL = IPC_CHANNELS.POWER.GET_BATTERY_STATE`)
- * and a group re-exported under its registry name
- * (`COLLABORATION_AUTH_CHANNELS as COLLABORATION_AUTH`, i.e.
- * `IPC_CHANNELS.COLLABORATION_AUTH`).
+ * Resolve a channel token for the bridge-caller scan. Beyond
+ * {@link resolveChannelArgument} this accepts a module constant aliasing a
+ * full registry path (`const GET_BATTERY_STATE_CHANNEL = IPC_CHANNELS.POWER.GET_BATTERY_STATE`)
+ * and a group re-exported under its registry name (`COLLABORATION_AUTH.POLICY`).
+ * Main-process registrations use {@link resolveChannelReference} instead.
  */
 function resolveMainHandlerChannel(
   argument: string,
@@ -152,10 +153,131 @@ function resolveMainHandlerChannel(
   return undefined;
 }
 
+// ── Main-process registrations ─────────────────────────────────────────────
+//
+// `ipcMain.handle(CHANNEL, …)` arguments are evaluated, not pattern-matched:
+// identifiers resolve through local `const` declarations and named or
+// namespace imports, and imported modules are loaded for real. Any argument
+// that does not evaluate to a string is reported, never skipped, so a new way
+// of writing a channel fails the scanners instead of escaping them
+// (cloudlands-fe#5229 broke a regex copy with valid registry code).
+
+/** A source file whose identifiers a channel expression is evaluated in. */
+export interface ChannelSourceFile {
+  /** Absolute path, used to resolve relative imports. */
+  filePath: string;
+  source: string;
+}
+
+const MAX_RESOLVE_DEPTH = 8;
+const DOTTED_PATH_RE = /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$/;
+const NAMED_IMPORT_RE = /\bimport\s+\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g;
+const NAMESPACE_IMPORT_RE =
+  /\bimport\s+\*\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s*['"]([^'"]+)['"]/g;
+const moduleCache = new Map<string, Promise<Record<string, unknown>>>();
+
+/**
+ * Evaluate a channel argument (`'a:b'`, `channel`, `X_CHANNELS.KEY`,
+ * `ALIAS.GROUP.KEY`, …) in `file`'s scope. `index` is the call's offset, so a
+ * name declared in several functions takes its nearest preceding declaration.
+ */
+export async function resolveChannelReference(
+  argument: string,
+  file: ChannelSourceFile,
+  index = file.source.length,
+): Promise<{ channel: string } | { unreadable: string }> {
+  const value = await evaluateExpression(argument.trim(), file, index, 0);
+  return typeof value === 'string' ? { channel: value } : { unreadable: argument.trim() };
+}
+
+async function evaluateExpression(
+  expression: string,
+  file: ChannelSourceFile,
+  index: number,
+  depth: number,
+): Promise<unknown> {
+  if (depth > MAX_RESOLVE_DEPTH) return undefined;
+  const literal = expression.match(LITERAL_RE);
+  if (literal) return literal[1];
+  if (!DOTTED_PATH_RE.test(expression)) return undefined;
+  const [root, ...keys] = expression.split('.');
+  let value = await resolveIdentifier(root, file, index, depth);
+  for (const key of keys) {
+    if (value === null || typeof value !== 'object') return undefined;
+    value = (value as Record<string, unknown>)[key];
+  }
+  return value;
+}
+
+/**
+ * The value of an identifier in `file`: the registry, the nearest preceding
+ * local `const NAME = <literal | dotted path>` (else the first one, for a
+ * module constant declared below its use), or a named or namespace import of
+ * a relative or `$`-aliased module. Packages never hold channels.
+ */
+async function resolveIdentifier(
+  name: string,
+  file: ChannelSourceFile,
+  index: number,
+  depth: number,
+): Promise<unknown> {
+  if (name === 'IPC_CHANNELS') return IPC_CHANNELS;
+
+  const escaped = name.replace(/\$/g, '\\$');
+  const declRe = new RegExp(
+    `\\bconst\\s+${escaped}\\s*(?::[^=\\n]+)?=\\s*([^;\\n]+?)\\s*(?:as\\s+const\\s*)?(?:;|\\n)`,
+    'g',
+  );
+  const decls = [...file.source.matchAll(declRe)];
+  const decl = decls.filter((match) => match.index < index).at(-1) ?? decls[0];
+  if (decl) return evaluateExpression(decl[1], file, decl.index, depth + 1);
+
+  const imported = findImport(name, file.source);
+  if (!imported) return undefined;
+  const modulePath = imported.specifier.startsWith('.')
+    ? path.resolve(path.dirname(file.filePath), imported.specifier)
+    : imported.specifier.startsWith('$')
+      ? imported.specifier
+      : undefined;
+  if (!modulePath) return undefined;
+  const mod = await importModule(modulePath);
+  return imported.exportedName === undefined ? mod : mod[imported.exportedName];
+}
+
+/** The import binding `localName`; `exportedName` is undefined for `import * as`. */
+function findImport(
+  localName: string,
+  source: string,
+): { exportedName?: string; specifier: string } | undefined {
+  for (const match of source.matchAll(NAMESPACE_IMPORT_RE)) {
+    if (match[1] === localName) return { specifier: match[2] };
+  }
+  for (const match of source.matchAll(NAMED_IMPORT_RE)) {
+    for (const raw of match[1].split(',')) {
+      const binding = raw.trim();
+      if (!binding || binding.startsWith('type ')) continue;
+      const [exportedName, alias] = binding.split(/\s+as\s+/);
+      if ((alias ?? exportedName) === localName) return { exportedName, specifier: match[2] };
+    }
+  }
+  return undefined;
+}
+
+function importModule(modulePath: string): Promise<Record<string, unknown>> {
+  let mod = moduleCache.get(modulePath);
+  if (!mod) {
+    mod = import(/* @vite-ignore */ modulePath) as Promise<Record<string, unknown>>;
+    moduleCache.set(modulePath, mod);
+  }
+  return mod;
+}
+
 interface MainHandlerScan {
   /** Channel → `file:line` registration sites (paths relative to `srcRoot`). */
   handled: Map<string, string[]>;
-  /** `file:line :: expression` registrations the resolver could not name. */
+  /** File (relative to `srcRoot`) → channels it registers, in source order. */
+  byFile: Map<string, string[]>;
+  /** `file:line :: expression` registrations whose channel argument could not be read. */
   unresolved: string[];
 }
 
@@ -163,9 +285,11 @@ interface MainHandlerScan {
  * Statically scan every non-test source under `srcRoot` for main-process
  * `ipcMain.handle(CHANNEL, …)` registrations and resolve their channels.
  */
-export function scanMainInvokeHandlers(srcRoot: string): MainHandlerScan {
+export async function scanMainInvokeHandlers(srcRoot: string): Promise<MainHandlerScan> {
   const handled = new Map<string, string[]>();
+  const byFile = new Map<string, string[]>();
   const unresolved: string[] = [];
+  const files: { relative: string; file: ChannelSourceFile }[] = [];
   const walk = (dir: string, relativeDir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
@@ -176,27 +300,30 @@ export function scanMainInvokeHandlers(srcRoot: string): MainHandlerScan {
         continue;
       }
       if (!/\.ts$/.test(entry.name) || /\.(test|spec)\.ts$|\.d\.ts$/.test(entry.name)) continue;
-      const source = fs.readFileSync(path.join(dir, entry.name), 'utf8');
-      if (!source.includes('ipcMain.handle')) continue;
-      const groupAliases = collectGroupAliases(source);
-      for (const match of source.matchAll(MAIN_HANDLE_HEAD_RE)) {
-        if (isOnCommentLine(source, match.index)) continue;
-        let i = match.index + match[0].length;
-        while (i < source.length && /\s/.test(source[i])) i += 1;
-        const argument = readArgumentExpression(source, i);
-        if (!argument) continue;
-        const site = `${relative}:${source.slice(0, match.index).split('\n').length}`;
-        const channel = resolveMainHandlerChannel(argument, groupAliases);
-        if (!channel) {
-          unresolved.push(`${site} :: ${argument}`);
-          continue;
-        }
-        handled.set(channel, [...(handled.get(channel) ?? []), site]);
-      }
+      const filePath = path.join(dir, entry.name);
+      const source = fs.readFileSync(filePath, 'utf8');
+      if (source.includes('ipcMain.handle')) files.push({ relative, file: { filePath, source } });
     }
   };
   walk(srcRoot, '');
-  return { handled, unresolved };
+  for (const { relative, file } of files) {
+    for (const match of file.source.matchAll(MAIN_HANDLE_HEAD_RE)) {
+      if (isOnCommentLine(file.source, match.index)) continue;
+      const site = `${relative}:${lineOf(file.source, match.index)}`;
+      const [argument = ''] = readCallArguments(file.source, match.index + match[0].length);
+      const resolved = await resolveChannelReference(argument, file, match.index);
+      if (!('channel' in resolved)) {
+        unresolved.push(`${site} :: ${resolved.unreadable}`);
+        continue;
+      }
+      handled.set(resolved.channel, [...(handled.get(resolved.channel) ?? []), site]);
+      const fileChannels = byFile.get(relative) ?? [];
+      if (!fileChannels.includes(resolved.channel)) {
+        byFile.set(relative, [...fileChannels, resolved.channel]);
+      }
+    }
+  }
+  return { handled, byFile, unresolved };
 }
 
 // ── Direct preload-bridge callers ──────────────────────────────────────────

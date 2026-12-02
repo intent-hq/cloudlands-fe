@@ -329,7 +329,7 @@ const UNREACHABLE_LEGACY: ReadonlySet<string> = new Set([
 /** Ceiling for UNREACHABLE_LEGACY — lower it as entries leave; never raise it. */
 const UNREACHABLE_LEGACY_CEILING = 131;
 
-const mainScan = scanMainInvokeHandlers(path.join(PACKAGE_ROOT, 'src'));
+const mainScan = await scanMainInvokeHandlers(path.join(PACKAGE_ROOT, 'src'));
 const bridgeSources = readBridgeCallerSources(PACKAGE_ROOT);
 const bridgeScan = scanDirectBridgeCallers(bridgeSources, KNOWN_BRIDGE_WRAPPERS);
 const seederChannels = new Set(getRegisteredMockIpcChannels());
