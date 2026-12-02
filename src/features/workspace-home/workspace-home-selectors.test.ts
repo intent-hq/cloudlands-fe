@@ -12,6 +12,7 @@ const home = (extra: Partial<WorkspaceHome> = {}): WorkspaceHome => ({
   nodeId: 'node-mac',
   name: 'Mac mini',
   state: 'attached',
+  since: '2026-12-01T00:00:00Z',
   ...extra,
 });
 const openingNode = () => selectHomeOpeningNodeId.select(store.state, WS);
