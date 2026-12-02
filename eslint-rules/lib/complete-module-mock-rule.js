@@ -1,0 +1,239 @@
+import path from 'node:path';
+import { relativeFilename } from '../design-system/common.js';
+import { suppressedLines } from './disable-directives.js';
+
+/**
+ * Builds a rule that rejects a hand-written `vi.mock` / `vi.doMock` factory for one
+ * module. A hand-written factory lists only the exports its test needed on the day it
+ * was written, so it breaks when the code under test imports the next export.
+ *
+ * Allowed factories return a complete module:
+ *
+ * - the real (or aliased shared) module, through the factory's `importOriginal` or
+ *   `vi.importActual(<target>)`;
+ * - a call to one of `completeFactories`, or a value named one of `completeNames`;
+ * - an object whose first property spreads one of these, before its own overrides.
+ *
+ * Automock (`vi.mock(path)`) and `vi.mock(path, { spy: true })` are allowed too. Values
+ * are followed through `await`, TypeScript wrappers and never-reassigned `const` aliases
+ * only; a factory the rule cannot read is reported, and so is a block-bodied factory
+ * whose last statement is not a `return`.
+ *
+ * Ratchet: the `baseline` option maps each file that already had hand-written factories
+ * to its count; the first `count` in source order are tolerated and every further one is
+ * reported.
+ *
+ * `target` is package-relative without extension (`src/lib/...`), or a bare specifier
+ * such as `$app/navigation`; `$lib/` and relative paths are resolved before comparison.
+ */
+export function createCompleteModuleMockRule({
+  ruleName,
+  description,
+  message,
+  target,
+  completeFactories = [],
+  completeNames = [],
+}) {
+  const factories = new Set(completeFactories);
+  const names = new Set(completeNames);
+
+  return {
+    meta: {
+      type: 'problem',
+      docs: { description },
+      schema: [
+        {
+          type: 'object',
+          properties: {
+            // Package-relative test file → number of hand-written factories it may keep.
+            baseline: {
+              type: 'object',
+              additionalProperties: { type: 'integer', minimum: 1 },
+            },
+          },
+          additionalProperties: false,
+        },
+      ],
+      messages: {
+        handRolled: message,
+      },
+    },
+
+    create(context) {
+      const { sourceCode } = context;
+      const file = relativeFilename(context);
+      const allowed = context.options[0]?.baseline?.[file] ?? 0;
+      const suppressed = suppressedLines(sourceCode, ruleName);
+      const mocks = [];
+      const returns = [];
+
+      function modulePath(node) {
+        node = unwrap(node);
+        if (node?.type === 'ImportExpression') node = node.source;
+        let value = literal(node);
+        if (typeof value !== 'string') return null;
+        if (value.startsWith('$lib/')) value = `src/lib/${value.slice(5)}`;
+        else if (value.startsWith('.')) value = path.posix.join(path.posix.dirname(file), value);
+        return value.replace(/\.[cm]?[jt]s$/, '');
+      }
+
+      function variable(identifier) {
+        for (let scope = sourceCode.getScope(identifier); scope; scope = scope.upper) {
+          const found = scope.set.get(identifier.name);
+          if (found) return found;
+        }
+        return null;
+      }
+
+      // The function or never-reassigned const initializer `identifier` names in this file.
+      function definitionOf(identifier) {
+        const binding = variable(identifier);
+        const definition = binding?.defs[0];
+        if (!definition || binding.references.some((ref) => ref.isWrite() && !ref.init)) {
+          return null;
+        }
+        if (definition.type === 'FunctionName') return definition.node;
+        if (
+          definition.type === 'Variable' &&
+          definition.parent.kind === 'const' &&
+          definition.node.id.type === 'Identifier'
+        ) {
+          return unwrap(definition.node.init);
+        }
+        return null;
+      }
+
+      function isImportOriginal(node, factory) {
+        const param = factory.params[0];
+        return (
+          node?.type === 'Identifier' &&
+          param?.type === 'Identifier' &&
+          variable(node) !== null &&
+          variable(node) === variable(param)
+        );
+      }
+
+      // Whether `node` evaluates to a complete module.
+      function isComplete(node, factory, seen = new Set()) {
+        node = unwrap(node);
+        if (!node || seen.has(node)) return false;
+        seen = new Set(seen).add(node);
+        switch (node.type) {
+          case 'AwaitExpression':
+            return isComplete(node.argument, factory, seen);
+          case 'MemberExpression':
+            return names.has(propertyName(node));
+          case 'Identifier': {
+            if (names.has(node.name)) return true;
+            const definition = definitionOf(node);
+            return definition !== null && isComplete(definition, factory, seen);
+          }
+          case 'CallExpression': {
+            // A helper is complete only when called; the bare function is not a module.
+            const callee = unwrap(node.callee);
+            const name = callee.type === 'Identifier' ? callee.name : propertyName(callee);
+            if (factories.has(name)) return true;
+            if (isImportOriginal(callee, factory)) return true;
+            return isViCall(node, ['importActual']) && modulePath(node.arguments[0]) === target;
+          }
+          case 'ObjectExpression': {
+            // The complete module must come first: spread later, it replaces the test's
+            // own overrides.
+            const [first] = node.properties;
+            return first?.type === 'SpreadElement' && isComplete(first.argument, factory, seen);
+          }
+          default:
+            return false;
+        }
+      }
+
+      function returnsCompleteModule(factory) {
+        if (factory?.type === 'Identifier') factory = definitionOf(factory);
+        if (!FUNCTIONS.has(factory?.type)) return false;
+        // A block body that can run off its end returns undefined, not a module.
+        if (
+          factory.body.type === 'BlockStatement' &&
+          factory.body.body.at(-1)?.type !== 'ReturnStatement'
+        ) {
+          return false;
+        }
+        const values =
+          factory.body.type !== 'BlockStatement'
+            ? [factory.body]
+            : returns
+                .filter(
+                  (statement) =>
+                    sourceCode
+                      .getAncestors(statement)
+                      .findLast((node) => FUNCTIONS.has(node.type)) === factory,
+                )
+                .map((statement) => statement.argument);
+        return values.length > 0 && values.every((value) => isComplete(value, factory));
+      }
+
+      function isAllowed(mock) {
+        const factory = unwrap(mock.arguments[1]);
+        // Automock and `{ spy: true }` keep every export of the module.
+        if (!factory || factory.type === 'ObjectExpression') return true;
+        return returnsCompleteModule(factory);
+      }
+
+      return {
+        CallExpression(node) {
+          if (isViCall(node, ['mock', 'doMock'])) mocks.push(node);
+        },
+        ReturnStatement(node) {
+          returns.push(node);
+        },
+        'Program:exit'() {
+          let seen = 0;
+          for (const mock of mocks) {
+            if (modulePath(mock.arguments[0]) !== target || isAllowed(mock)) continue;
+            // A disabled site still gets its report, so ESLint counts the directive as
+            // used, but it does not use up the baseline allowance.
+            if (!suppressed(mock.loc.start.line)) {
+              seen += 1;
+              if (seen <= allowed) continue;
+            }
+            context.report({ node: mock, messageId: 'handRolled' });
+          }
+        },
+      };
+    },
+  };
+}
+
+const FUNCTIONS = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration']);
+const WRAPPERS = new Set([
+  'TSAsExpression',
+  'TSSatisfiesExpression',
+  'TSTypeAssertion',
+  'TSNonNullExpression',
+  'ChainExpression',
+]);
+
+function unwrap(node) {
+  while (node && WRAPPERS.has(node.type)) node = node.expression;
+  return node;
+}
+
+function literal(node) {
+  if (node?.type === 'Literal') return node.value;
+  if (node?.type === 'TemplateLiteral' && node.expressions.length === 0) {
+    return node.quasis[0].value.cooked;
+  }
+  return null;
+}
+
+function propertyName(node) {
+  return node.computed ? literal(node.property) : node.property?.name;
+}
+
+function isViCall(node, methods) {
+  const callee = node?.type === 'CallExpression' ? unwrap(node.callee) : null;
+  return (
+    callee?.type === 'MemberExpression' &&
+    ['vi', 'vitest'].includes(callee.object.name) &&
+    methods.includes(propertyName(callee))
+  );
+}

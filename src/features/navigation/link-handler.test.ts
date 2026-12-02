@@ -70,10 +70,13 @@ vi.mock('$lib/utils/clipboard', () => ({
 }));
 
 const gotoMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock('$app/navigation', async () => {
+vi.mock('$app/navigation', async (importOriginal) => {
   const { landingNavigation } =
     await import('$store/renderer/utils/test-helpers/landing-navigation');
-  return { goto: landingNavigation(gotoMock) };
+  return {
+    ...(await importOriginal<typeof import('$app/navigation')>()),
+    goto: landingNavigation(gotoMock),
+  };
 });
 
 // Workspace entity lookup used to relativize absolute paths

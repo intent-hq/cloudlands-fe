@@ -21,7 +21,8 @@ vi.mock('$store/renderer/slices/hardware-console/hardware-console-selectors', ()
   selectWorkspaceResolvedKeySlot: () => readable(null),
 }));
 
-vi.mock('$app/navigation', () => ({
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
   goto: async (url: string) =>
     fixture().route.set(url.startsWith('/workspace/') ? url.split('/').at(-1)! : null),
 }));

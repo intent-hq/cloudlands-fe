@@ -288,6 +288,16 @@ vi.mock('$lib/client/live/backend-transport', async () => {
       errors: [error(2), error(5)],
     },
     {
+      name: 'the shared fake spread after an override, which it then replaces',
+      filename,
+      code: `
+vi.mock('$lib/client/live/backend-transport', async () => ({
+  backendRequest: vi.fn(),
+  ...(await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake(),
+}));`,
+      errors: [error(2)],
+    },
+    {
       name: 'factories beyond the baselined count, in source order',
       filename,
       options: [{ baseline: { [sourceRelative]: 1 } }],

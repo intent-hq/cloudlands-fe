@@ -6,7 +6,10 @@ import { store as appStore } from '$store/renderer/store';
 import { setOnboardingActive } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
 import SidebarNavHarness from './__tests__/mocks/SidebarNavHarness.svelte';
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: vi.fn(),
+}));
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/workspace/example') } }));
 
 describe('Home navigation', () => {

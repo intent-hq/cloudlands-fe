@@ -14,7 +14,10 @@ vi.mock('./HomeWorkspaceChat.svelte', async () => ({
 vi.mock('$features/agent/components/agent-avatar/AgentAvatar.svelte', async () => ({
   default: (await import('$lib/components/chat/__tests__/mocks/AgentAvatar.svelte')).default,
 }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: vi.fn(),
+}));
 vi.mock('$lib/utils/show-workspace', () => ({ openAndShowWorkspace: mocks.show }));
 vi.mock('$features/workspace/workspace-detail-hydration', () => ({
   ensureWorkspaceDetail: vi.fn(async () => undefined),

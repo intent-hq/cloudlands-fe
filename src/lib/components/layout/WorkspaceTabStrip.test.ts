@@ -46,7 +46,10 @@ const readable = <T>(value: T) => ({
   },
 });
 
-vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: mocks.goto,
+}));
 vi.mock('$store/renderer/store', () => ({
   store: {
     dispatch: mocks.dispatch,

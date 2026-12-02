@@ -11,7 +11,8 @@ import { installConsoleTeardownGuard } from './helpers/console-teardown-guard';
 installConsoleTeardownGuard();
 
 const mockPage = vi.hoisted(() => ({ pathname: '/workspace/deep-linked', id: 'deep-linked' }));
-vi.mock('$app/navigation', () => ({
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
   goto: vi.fn(() => Promise.resolve()),
   beforeNavigate: vi.fn(),
   afterNavigate: vi.fn(),

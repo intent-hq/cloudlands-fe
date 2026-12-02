@@ -52,7 +52,11 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn(), beforeNavigate: vi.fn() }));
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: vi.fn(),
+  beforeNavigate: vi.fn(),
+}));
 
 vi.mock(
   '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',
