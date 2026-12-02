@@ -585,6 +585,14 @@
   let shouldShowRawNoteView = $derived(
     isRawNoteViewEnabled && !isInitializing && !isTooLargeForRichEditor,
   );
+  // Early warning between the tidy-up threshold and the plain-text limit.
+  const showSpecLargeBanner = $derived(
+    isSpecNote(noteId) &&
+      !isTooLargeForRichEditor &&
+      !shouldShowRawNoteView &&
+      currentNoteContent.length >= SPEC_TIDY_UP_WARNING_CHARS &&
+      currentNoteContent.length <= MAX_NOTE_CONTENT_SIZE,
+  );
 
   $effect(() => {
     if (!element || isInitializing) {
@@ -2234,11 +2242,9 @@
         <NoteCodeChangesCard workspaceId={workspace.id} note={currentNote} />
       {/if}
 
-      {#if isSpecNote(noteId) && !isTooLargeForRichEditor && !shouldShowRawNoteView && currentNoteContent.length >= SPEC_TIDY_UP_WARNING_CHARS && currentNoteContent.length <= MAX_NOTE_CONTENT_SIZE}
+      {#if showSpecLargeBanner}
         <div class="flex w-full justify-center">
-          <div
-            class="w-full max-w-[var(--content-max-width,60rem)] px-[var(--content-gutter-left)] pb-4"
-          >
+          <div class="w-full max-w-(--content-max-width) px-(--content-gutter-left) pb-4">
             <NoteSizeBanner
               workspaceId={workspace.id}
               tidyUp={isSpecNote(noteId)}
