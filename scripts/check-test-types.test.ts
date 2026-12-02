@@ -422,6 +422,16 @@ describe('repository wiring', () => {
     expect(files.filter((file) => file.endsWith('.spec.ts'))).toEqual([]);
   });
 
+  // The check only hints at these, so a file recreated at the path cannot inherit the allowance.
+  it('keeps no baseline entry for a deleted file', () => {
+    for (const project of Object.keys(PROJECTS)) {
+      const stale = [...loadBaseline(process.cwd(), project).keys()]
+        .filter((file) => !fs.existsSync(file))
+        .map((file) => `${BASELINES_DIR}/${project}/${file}.json`);
+      expect(stale, 'delete these baseline files').toEqual([]);
+    }
+  });
+
   it('lists every config a project tsconfig extends as a gate input', () => {
     for (const { tsconfig } of Object.values(PROJECTS)) {
       let config: string | undefined = tsconfig;

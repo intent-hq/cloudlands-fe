@@ -13,8 +13,8 @@
 // one file per source file under `scripts/test-type-baselines/<project>/<source>.json`
 // (`{ "count": N }`), so parallel fix PRs touch different files. The run fails when a
 // file has more errors than its entry allows, and also when it has fewer, so every fix
-// is locked in; an entry for a deleted file only prints a removal hint. CI also rejects
-// baseline growth against the PR base
+// is locked in; an entry for a deleted file only prints a removal hint here, and the unit
+// test rejects it. CI also rejects baseline growth against the PR base
 // (scripts/check-test-types.test.ts, `LINT_BASELINE_BASE_REF`).
 //
 // Usage: node scripts/check-test-types.mjs [--update-baseline] [--project <name>]...
