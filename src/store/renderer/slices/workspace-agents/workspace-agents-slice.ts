@@ -477,6 +477,10 @@ export const delegateExistingTaskRequested = createAction<
 export const runAgentForNoteRequested = createAction<
   [wsId: string, noteId: string, noteTitle?: string]
 >('workspaceAgents/runAgentForNoteRequested');
+/** Start a general agent that tidies up the workspace notes and the top-level note. */
+export const tidyUpNotesRequested = createAction<[wsId: string]>(
+  'workspaceAgents/tidyUpNotesRequested',
+);
 export const agentsLoaded = createAction<[wsId: string]>('workspaceAgents/agentsLoaded');
 export const setWaitingForFirstMessage = createAction<
   [wsId: string, agentId: string, waiting: boolean]

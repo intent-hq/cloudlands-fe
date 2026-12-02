@@ -70,6 +70,12 @@
 
   import { writable } from 'svelte/store';
   import { isSpecNote } from '$shared/constants/notes';
+  import NoteSizeBanner from '$features/notes/components/NoteSizeBanner.svelte';
+  import {
+    RICH_EDITOR_MAX_NOTE_CHARS,
+    SPEC_TIDY_UP_WARNING_CHARS,
+    toKb,
+  } from '$features/notes/utils/notes-tidy-up';
   import { createLogger } from '$lib/utils/client-logger';
 
   import {
@@ -510,7 +516,7 @@
 
   // Content size limit — notes above this threshold are shown as plain text
   // to prevent the markdown processing pipeline from freezing the UI.
-  const MAX_NOTE_CONTENT_SIZE = 200 * 1024; // 200KB
+  const MAX_NOTE_CONTENT_SIZE = RICH_EDITOR_MAX_NOTE_CHARS;
   let isTooLargeForRichEditor = $state(false);
   let plainTextFallbackContent = $state('');
 
@@ -2228,6 +2234,23 @@
         <NoteCodeChangesCard workspaceId={workspace.id} note={currentNote} />
       {/if}
 
+      {#if isSpecNote(noteId) && !isTooLargeForRichEditor && !shouldShowRawNoteView && currentNoteContent.length >= SPEC_TIDY_UP_WARNING_CHARS}
+        <div class="flex w-full justify-center">
+          <div
+            class="w-full max-w-[var(--content-max-width,60rem)] px-[var(--content-gutter-left)] pb-4"
+          >
+            <NoteSizeBanner
+              workspaceId={workspace.id}
+              tidyUp={isSpecNote(noteId)}
+              message={m.workspace_noteWithComments_large_label({
+                sizeKb: formatInteger(toKb(currentNoteContent.length)),
+                limitKb: formatInteger(toKb(RICH_EDITOR_MAX_NOTE_CHARS)),
+              })}
+            />
+          </div>
+        </div>
+      {/if}
+
       <!-- Wrapper for editor and comments that scrolls together -->
       <div
         class="positioning-relative-container relative min-h-full"
@@ -2251,12 +2274,14 @@
         <!-- Plain text fallback for notes that exceed the rich editor size limit -->
         {#if isTooLargeForRichEditor}
           <div class="w-full p-4">
-            <div
-              class="mb-3 rounded-md bg-warning/10 border border-warning/30 px-4 py-2 text-sm text-warning-ink"
-            >
-              {m.workspace_noteWithComments_tooLarge_label({
-                sizeKb: formatInteger(Math.round(plainTextFallbackContent.length / 1024)),
-              })}
+            <div class="mb-3">
+              <NoteSizeBanner
+                workspaceId={workspace.id}
+                tidyUp={isSpecNote(noteId)}
+                message={m.workspace_noteWithComments_tooLarge_label({
+                  sizeKb: formatInteger(toKb(plainTextFallbackContent.length)),
+                })}
+              />
             </div>
             <pre
               class="whitespace-pre-wrap break-words font-mono text-sm leading-relaxed text-foreground">{plainTextFallbackContent}</pre>
