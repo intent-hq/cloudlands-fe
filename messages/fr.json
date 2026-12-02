@@ -8716,7 +8716,7 @@
   "remoteMachines_strategy_order_description": "Les nouveaux agents démarrent sur le premier runner de cette liste qui peut les accepter.",
   "remoteMachines_strategy_leastBusy_description": "Les nouveaux agents démarrent sur le runner qui a le plus de capacité libre. Les machines cloud sont essayées avant les runners occupés.",
   "remoteMachines_strategy_saveFailed_error": "Impossible de modifier l’emplacement de démarrage des nouveaux agents. Réessayez.",
-  "remoteMachines_startOn_auto_label": "Auto",
+  "remoteMachines_startOn_auto_label": "Automatique",
   "remoteMachines_state_available_label": "Exécute des agents pour {backend}",
   "remoteMachines_state_revoked_description": "{machine} a révoqué l’accès de cet hôte. Autorisez-le à nouveau ou retirez-le de cette liste.",
   "remoteMachines_state_revoked_label": "Accès révoqué",
