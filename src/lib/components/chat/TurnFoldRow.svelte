@@ -19,9 +19,10 @@
     expanded?: boolean;
     /** Retained across row remounts (virtualized transcript). */
     saved: { expanded?: boolean; searchOwnsExpansion?: boolean };
+    class?: string;
   }
 
-  let { durationMs, expanded = $bindable(false), saved }: Props = $props();
+  let { durationMs, expanded = $bindable(false), saved, class: className = '' }: Props = $props();
 
   // svelte-ignore state_referenced_locally -- search ownership survives remounts.
   let searchOwnsExpansion = saved.searchOwnsExpansion ?? false;
@@ -82,6 +83,7 @@
   title={label}
   onclick={toggle}
   testId="turn-fold"
+  class={className}
   disclosureTestId="turn-fold-disclosure"
   searchDisclosureId={TURN_FOLD_DISCLOSURE_ID}
   onSearchExpand={expandForSearch}

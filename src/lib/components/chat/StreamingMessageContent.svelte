@@ -561,6 +561,12 @@
     if (!fold || turnFoldExpanded) return windowItems;
     return windowItems.filter((item) => !fold.hidden.has(item.blockIndex));
   });
+  // The first block of an open fold has no row above it to space from.
+  const turnFoldRowClass = $derived.by(() => {
+    if (!turnFold || !turnFoldExpanded) return '';
+    const first = groupedBlocks.find(isVisibleTopLevelBlock);
+    return first && !isOperationalClusterBlock(first) ? 'pb-4' : '';
+  });
 </script>
 
 {#snippet renderParsedContentBlock(
@@ -1118,6 +1124,7 @@
       durationMs={turnFold.durationMs}
       saved={turnFoldSaved}
       bind:expanded={turnFoldExpanded}
+      class={turnFoldRowClass}
     />
   {/if}
   <OperationalWindow items={shownWindowItems} scope={rowScope} row={renderWindowItem} />
