@@ -469,7 +469,8 @@ export const openTabInNewRootColumn = createAction(
  * Close a tab. A user close of an agent-owned browser tab is a UI-level hide
  * (monorepo#2857): the tab moves to `hiddenTabs` with its webview kept alive
  * offscreen. `destroy: true` (agent/main-driven closes, agent deletion)
- * genuinely removes the tab — including from `hiddenTabs`.
+ * genuinely removes the tab — including from `hiddenTabs`. `registry: true`
+ * is a hide that follows the tab's registry row, not the user.
  */
 export const closeTab = createAction(
   'panelLayout/closeTab',
@@ -478,7 +479,7 @@ export const closeTab = createAction(
     tabId: string,
     panelId?: string,
     timestamp?: number,
-    options?: { preservePanel?: boolean; destroy?: boolean } | boolean,
+    options?: { preservePanel?: boolean; destroy?: boolean; registry?: boolean } | boolean,
   ) => ({
     wsId,
     tabId,
@@ -486,6 +487,7 @@ export const closeTab = createAction(
     timestamp: timestamp ?? Date.now(),
     destroy: typeof options === 'boolean' ? options : options?.destroy === true,
     preservePanel: typeof options === 'object' ? (options.preservePanel ?? false) : false,
+    registry: typeof options === 'object' && options.registry === true,
   }),
 );
 
@@ -1737,9 +1739,21 @@ function partitionRemovedTabs(removed: PanelTab[]): { hidden: PanelTab[]; closed
   const hidden: PanelTab[] = [];
   const closed: PanelTab[] = [];
   for (const tab of removed) {
-    (isHideOnCloseTab(tab) ? hidden : closed).push(tab);
+    if (isHideOnCloseTab(tab)) hidden.push(userHidden(tab));
+    else closed.push(tab);
   }
   return { hidden, closed };
+}
+
+function userHidden(tab: PanelTab): PanelTab {
+  return { ...tab, hiddenByUser: true };
+}
+
+/** A hidden tab on its way back into a panel no longer carries the user's hide. */
+function revealed(tab: PanelTab): PanelTab {
+  if (!tab.hiddenByUser) return tab;
+  const { hiddenByUser: _hidden, ...rest } = tab;
+  return rest;
 }
 
 /** Drop hidden tabs that a restored snapshot re-added to a visible panel. */
@@ -2682,7 +2696,7 @@ panelLayoutReducer.with(openTabInNewRootColumn, (state, { payload }) => {
 });
 // --- Close Tab ---
 panelLayoutReducer.with(closeTab, (state, { payload }) => {
-  const { wsId, tabId, panelId, timestamp, destroy, preservePanel } = payload;
+  const { wsId, tabId, panelId, timestamp, destroy, preservePanel, registry } = payload;
   let ws = getWorkspaceState(state, wsId);
 
   // Find the panel containing this tab
@@ -2760,7 +2774,9 @@ panelLayoutReducer.with(closeTab, (state, { payload }) => {
       [targetPanelId]: { ...nextPanel, tabs: newTabs, activeTabId: newActiveTabId },
     },
     recentlyClosed,
-    hiddenTabs: hideInsteadOfClose ? addItem(ws.hiddenTabs, { ...closedTab }) : ws.hiddenTabs,
+    hiddenTabs: hideInsteadOfClose
+      ? addItem(ws.hiddenTabs, registry ? { ...closedTab } : userHidden(closedTab))
+      : ws.hiddenTabs,
   };
 
   // A destroyed tab's main-process registrations are gone — strip it from
@@ -3069,10 +3085,11 @@ panelLayoutReducer.with(openHiddenTab, (state, { payload }) => {
 panelLayoutReducer.with(restoreHiddenTab, (state, { payload }) => {
   const { wsId, tabId, timestamp, focus, newPanelId } = payload;
   let ws = getWorkspaceState(state, wsId);
-  const hiddenTab = getItem(ws.hiddenTabs, tabId);
-  if (!hiddenTab) return state;
+  const stored = getItem(ws.hiddenTabs, tabId);
+  if (!stored) return state;
   // A tab in its own window stays there; the tab window saga brings that window up.
-  if (hiddenTab.tabWindowId) return requestTabWindowFocus(state, wsId, hiddenTab.tabWindowId);
+  if (stored.tabWindowId) return requestTabWindowFocus(state, wsId, stored.tabWindowId);
+  const hiddenTab = revealed(stored);
 
   if (focus) {
     const targetPanelId =
@@ -4805,9 +4822,10 @@ panelLayoutReducer.with(applyPreset, (state, { payload }) => {
 panelLayoutReducer.with(revealHiddenTabAvoidingPanel, (state, { payload }) => {
   const { wsId, tabId, avoidPanelId, timestamp } = payload;
   let ws = getWorkspaceState(state, wsId);
-  const hiddenTab = getItem(ws.hiddenTabs, tabId);
-  if (!hiddenTab) return state;
-  if (hiddenTab.tabWindowId) return requestTabWindowFocus(state, wsId, hiddenTab.tabWindowId);
+  const stored = getItem(ws.hiddenTabs, tabId);
+  if (!stored) return state;
+  if (stored.tabWindowId) return requestTabWindowFocus(state, wsId, stored.tabWindowId);
+  const hiddenTab = revealed(stored);
 
   const previousFocusedPanelId = ws.focusedPanelId;
   const order = getPanelOrder(ws.root);

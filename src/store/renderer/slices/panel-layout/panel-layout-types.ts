@@ -100,6 +100,13 @@ export interface PanelTab {
    * size live in the registry.
    */
   hostClientId?: string;
+  /**
+   * The user hid this agent-owned browser tab here (monorepo#2857). A
+   * registry row that says `visible` does not reveal it: a mirror's row
+   * visibility belongs to its host (intent-hq/intent#10555). Cleared when
+   * the tab is shown again.
+   */
+  hiddenByUser?: true;
   /** Persisted browser viewport mode. Absent legacy values default to fit. */
   viewport?: BrowserTabViewport;
   /**

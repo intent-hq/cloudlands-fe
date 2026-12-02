@@ -67,6 +67,7 @@ import {
   openTabInRightmostColumnRequested,
   panelLayoutReducer as rawPanelLayoutReducer,
   reopenClosedTab,
+  restoreHiddenTab,
   setActiveTab,
   setRestoreStatus,
   setTabOwnerAgent,
@@ -1371,6 +1372,57 @@ describe('browserTabRegistrySaga', () => {
       await flush();
       expect(h.ofType(closeBrowserTabRequested.type)).toHaveLength(2);
       expect(mocks.removeTab).not.toHaveBeenCalled();
+      await stop(h);
+    });
+
+    // intent-hq/intent#10555: × on an agent-owned mirror hides it here, but
+    // its row stays visible on the host, so a load or an event revealed it.
+    it('keeps an agent-owned mirror the user hid hidden across row updates until the user shows it', async () => {
+      const mirrorRow = row({ hostClientId: OTHER, ownerAgentId: 'agent-1' });
+      mocks.listTabs.mockResolvedValue([mirrorRow]);
+      const h = start({
+        layouts: {
+          [WS]: settledLayout([
+            browserTab({ hostClientId: OTHER, ownerAgentId: 'agent-1', browserUrl: 'http://a.test/' }),
+          ]),
+        },
+        applied: true,
+      });
+      await flush();
+
+      h.dispatch(closeTab(WS, 'b1'));
+      await flush();
+      expect(h.tabs()).toEqual([]);
+      expect(h.hidden()).toEqual([expect.objectContaining({ id: 'b1', hiddenByUser: true })]);
+      expect(h.ofType(closeBrowserTabRequested.type)).toEqual([]);
+
+      h.dispatch(browserTabUpserted(WS, { ...mirrorRow, title: 'Renamed on the host' }));
+      await flush();
+      expect(h.tabs()).toEqual([]);
+
+      h.dispatch(restoreHiddenTab(WS, 'b1', undefined, true));
+      await flush();
+      expect(h.hidden()).toEqual([]);
+      expect(h.tabs()[0]).not.toHaveProperty('hiddenByUser');
+      await stop(h);
+    });
+
+    it('keeps a restored user-hidden mirror hidden when the listing says visible (restart)', async () => {
+      mocks.listTabs.mockResolvedValue([row({ hostClientId: OTHER, ownerAgentId: 'agent-1' })]);
+      const h = start({
+        layouts: {
+          [WS]: settledLayout(
+            [],
+            'restored',
+            [browserTab({ hostClientId: OTHER, hiddenByUser: true })],
+          ),
+        },
+      });
+      await flush();
+      expect(h.tabs()).toEqual([]);
+      expect(h.hidden()).toEqual([
+        expect.objectContaining({ id: 'b1', ownerAgentId: 'agent-1', hiddenByUser: true }),
+      ]);
       await stop(h);
     });
 

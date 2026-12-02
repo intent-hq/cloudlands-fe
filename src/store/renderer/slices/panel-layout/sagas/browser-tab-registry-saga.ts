@@ -524,7 +524,9 @@ function* unplaceRow(wsId: string, tabId: string): SagaGenerator<void> {
 /**
  * Move an existing tab between its panel and the hidden set to match the
  * row. Only owned tabs are ever hidden (the FE hides owned tabs only, and
- * `closeTab` destroys anything else), and a reveal never steals focus.
+ * `closeTab` destroys anything else), and a reveal never steals focus. A
+ * tab the user hid here stays hidden: a mirror's row keeps the visibility
+ * its host reported (intent-hq/intent#10555).
  */
 function* reconcileVisibility(
   fence: WorkspaceFence,
@@ -535,9 +537,10 @@ function* reconcileVisibility(
   if (existing.visibility === target) return;
   const { wsId } = fence;
   if (target === 'visible') {
+    if (existing.tab.hiddenByUser) return;
     yield* effect(fence, restoreHiddenTab(wsId, row.tabId, undefined, false));
   } else {
-    yield* effect(fence, closeTab(wsId, row.tabId));
+    yield* effect(fence, closeTab(wsId, row.tabId, undefined, undefined, { registry: true }));
   }
 }
 
@@ -859,10 +862,9 @@ const USER_CLOSE_ACTION_TYPES: ReadonlySet<string> = new Set([
 
 function isUserClose(action: { type: string; payload?: unknown }): boolean {
   if (!USER_CLOSE_ACTION_TYPES.has(action.type)) return false;
-  return (
-    action.type !== closeTab.type ||
-    (action.payload as ReturnType<typeof closeTab>['payload']).destroy !== true
-  );
+  if (action.type !== closeTab.type) return true;
+  const { destroy, registry } = action.payload as ReturnType<typeof closeTab>['payload'];
+  return !destroy && !registry;
 }
 
 /**
