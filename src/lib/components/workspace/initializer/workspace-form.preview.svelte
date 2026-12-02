@@ -77,6 +77,7 @@
     selectWorkspaceInitializerGitAvailability,
     selectWorkspaceInitializerHydrated,
   } from '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors';
+  import { selectCreateModalPrefillRequest } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
 
   let { scenario = 'default', modal = false }: Props = $props();
   let submissions = $state<Array<{ repoPath: string; branch: string; prompt: string }>>([]);
@@ -88,6 +89,8 @@
   let prefillApplications = $state(0);
   const gitAvailable$ = selectWorkspaceInitializerGitAvailability();
   const hydrated$ = selectWorkspaceInitializerHydrated();
+  // As in the app layout: an open dialog re-reads the prefill when asked.
+  const prefillRequest$ = selectCreateModalPrefillRequest();
   if (untrack(() => modal)) {
     onDestroy(
       setupWorkspaceFormPreview(
@@ -133,7 +136,7 @@
   {#if scenario === 'opening-late-prefill'}
     <NewSpaceModal bind:open={prefillOpen} initializer={localPrefillInitializer} />
   {:else}
-    <NewSpaceModal open static={!modal} />
+    <NewSpaceModal open static={!modal} prefillRequest={$prefillRequest$} />
   {/if}
   <output class="sr-only" data-testid="workspace-external-links"
     >{JSON.stringify(openedLinks)}</output

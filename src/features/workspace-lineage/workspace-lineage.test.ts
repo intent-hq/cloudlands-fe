@@ -24,13 +24,12 @@ function ws(id: string, overrides: Partial<Workspace> = {}, day = 1): Workspace 
 const shape = (rows: LineageRow[]) => rows.map((row) => [row.workspace.id, row.role, row.depth]);
 
 describe('prefillForParent', () => {
-  it("preselects the parent's repository and branch with the parent chip", () => {
+  it("preselects the parent's repository with the parent chip, not the parent's branch", () => {
     const parent = ws('p', { title: 'Parent', repositoryPath: '/repo', branch: 'feat/x' });
     expect(prefillForParent(parent)).toEqual({
       parentWorkspaceId: 'p',
       parentWorkspaceTitle: 'Parent',
       repoPath: '/repo',
-      branch: 'feat/x',
     });
   });
 

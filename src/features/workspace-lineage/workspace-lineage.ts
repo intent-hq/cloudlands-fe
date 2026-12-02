@@ -30,9 +30,10 @@ export function canStartFromWorkspace(workspace: Workspace | undefined): workspa
 }
 
 /**
- * The `workspace-prefill` entry for "New workspace from this": the parent chip, the parent's
- * repository, and the parent's branch as the base branch. A plain-folder parent preselects
- * its folder; a parent without a local repository path only sets the chip.
+ * The `workspace-prefill` entry for "New workspace from this": the parent chip and the parent's
+ * repository. The base branch stays the repository's default: most children start new work
+ * rather than extend the parent's branch. A plain-folder parent preselects its folder; a parent
+ * without a local repository path only sets the chip.
  */
 export function prefillForParent(parent: Workspace): Record<string, unknown> {
   const chip: ParentWorkspacePrefill = {
@@ -41,9 +42,9 @@ export function prefillForParent(parent: Workspace): Record<string, unknown> {
   };
   const repoPath = parent.repositoryPath?.trim();
   if (!repoPath) return { ...chip };
-  if (parent.plainFolder === true) return { ...chip, repoPath, plainFolder: true };
-  const branch = parent.branch?.trim();
-  return { ...chip, repoPath, ...(branch ? { branch } : {}) };
+  return parent.plainFolder === true
+    ? { ...chip, repoPath, plainFolder: true }
+    : { ...chip, repoPath };
 }
 
 /** The parent chip a `workspace-prefill` entry asks for, or null. */
