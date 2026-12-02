@@ -78,8 +78,8 @@ export const selectIsLegacyOwnerHost = store.createSelector((state): boolean => 
  */
 export const selectEnabledProviders = store.createSelector((state): Record<string, boolean> => {
   const entries = state.providerCatalog ? getItems(state.providerCatalog.providers) : [];
-  const saved = state.providerSettings.enabledProviders;
   const hostIds = selectHostEnabledProviderIds.select(state);
+  const saved = state.providerSettings?.enabledProviders ?? {};
   const projected =
     hostIds === null && selectIsLegacyOwnerHost.select(state)
       ? Object.fromEntries(
@@ -90,7 +90,7 @@ export const selectEnabledProviders = store.createSelector((state): Record<strin
           entries.map((p) => p.id),
         );
   if (selectIsHostMember.select(state)) return projected;
-  const pending = state.providerSettings.pendingEnablementOverrides ?? {};
+  const pending = state.providerSettings?.pendingEnablementOverrides ?? {};
   return Object.keys(pending).length ? { ...projected, ...pending } : projected;
 });
 
