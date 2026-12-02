@@ -37,6 +37,8 @@
   } = $props();
 
   const workspaceId = 'intent-os-browser-workspace';
+  // Its own id, so a swapped workspace/layout argument shows in the tab-window request.
+  const layoutId = 'intent-os-browser-layout';
   const panelId = 'intent-os-browser-panel';
   // svelte-ignore state_referenced_locally - the props seed the fixture once
   const tab: PanelTab = {
@@ -70,15 +72,15 @@
     overrideMockIpcHandler(IPC_CHANNELS.TAB_WINDOW.IS_OPEN, () => false),
     overrideMockIpcHandler(IPC_CHANNELS.TAB_WINDOW.OPEN, (payload) => {
       const open = payload as { sourceLayoutId: string; workspaceId: string; tab: PanelTab };
-      openedTabWindow = `${open.sourceLayoutId}/${open.tab.id}`;
+      openedTabWindow = `${open.workspaceId} ${open.sourceLayoutId} ${open.tab.id}`;
       return { ok: true };
     }),
   );
 
-  store.dispatch(clearPanelLayout(workspaceId));
+  store.dispatch(clearPanelLayout(layoutId));
   store.dispatch(ownClientIdReceived('intent-os-own-client'));
   store.dispatch(
-    initializeLayout(workspaceId, {
+    initializeLayout(layoutId, {
       root: { type: 'panel', panelId },
       panels: { [panelId]: { id: panelId, tabs: [tab], activeTabId: tab.id } },
       focusedPanelId: panelId,
@@ -92,7 +94,7 @@
 
   onDestroy(() => {
     disposeStore();
-    store.dispatch(clearPanelLayout(workspaceId));
+    store.dispatch(clearPanelLayout(layoutId));
     for (const cleanup of cleanups.reverse()) cleanup();
   });
 </script>
@@ -113,6 +115,7 @@
     tabs={[tab]}
     activeTabId={tab.id}
     {panelId}
+    {layoutId}
     {workspaceId}
     isRightmostPanel
     showTabStrip
