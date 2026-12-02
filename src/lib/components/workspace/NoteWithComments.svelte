@@ -2234,7 +2234,7 @@
         <NoteCodeChangesCard workspaceId={workspace.id} note={currentNote} />
       {/if}
 
-      {#if isSpecNote(noteId) && !isTooLargeForRichEditor && !shouldShowRawNoteView && currentNoteContent.length >= SPEC_TIDY_UP_WARNING_CHARS}
+      {#if isSpecNote(noteId) && !isTooLargeForRichEditor && !shouldShowRawNoteView && currentNoteContent.length >= SPEC_TIDY_UP_WARNING_CHARS && currentNoteContent.length <= MAX_NOTE_CONTENT_SIZE}
         <div class="flex w-full justify-center">
           <div
             class="w-full max-w-[var(--content-max-width,60rem)] px-[var(--content-gutter-left)] pb-4"

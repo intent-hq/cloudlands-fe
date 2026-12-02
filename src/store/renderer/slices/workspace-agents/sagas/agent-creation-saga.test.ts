@@ -1294,6 +1294,21 @@ describe('agentCreationSaga', () => {
       await task.toPromise();
     });
 
+    it('ignores repeat clicks while a tidy-up agent is still starting', async () => {
+      let finish: (value: unknown) => void = () => {};
+      mocks.createAgent.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+      const { channel, task } = start(specState({ contentLength: 1024 }));
+      channel.put(tidyUpNotesRequested(WS));
+      channel.put(tidyUpNotesRequested(WS));
+      await settle();
+      finish({ success: true, agent: session(), agentId: AGENT });
+      await settle();
+
+      expect(mocks.createAgent).toHaveBeenCalledOnce();
+      task.cancel();
+      await task.toPromise();
+    });
+
     it('measures a fully loaded spec from its content', async () => {
       mocks.createAgent.mockResolvedValue({ success: true, agent: session(), agentId: AGENT });
       const { channel, task } = start(specState({ content: 'x'.repeat(3 * 1024) }));

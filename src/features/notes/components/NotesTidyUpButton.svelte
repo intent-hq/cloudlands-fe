@@ -3,17 +3,25 @@
   import BroomIcon from 'phosphor-svelte/lib/BroomIcon';
   import { Button } from '$lib/components/ui/button';
   import { m } from '$shared/paraglide/messages.js';
+  import { WorkspaceStatusEnum } from '$shared/types';
   import { tidyUpNotesRequested } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
-  import { selectHidesAgentLifecycleActions } from '$store/renderer/slices/workspace/workspace-selectors';
+  import {
+    selectHidesAgentCreationActions,
+    selectWorkspaceById,
+  } from '$store/renderer/slices/workspace/workspace-selectors';
   import { store as appStore } from '$store/renderer/store';
 
   let { workspaceId }: { workspaceId: string } = $props();
 
-  // Withheld (never disabled) where the daemon would refuse agent.create.
-  const hidden$ = selectHidesAgentLifecycleActions(toStore(() => workspaceId));
+  // Same gate as the sidebar's create actions: withheld (never disabled)
+  // where the daemon would refuse agent.create.
+  const workspaceId$ = toStore(() => workspaceId);
+  const hidesCreation$ = selectHidesAgentCreationActions(workspaceId$);
+  const workspace$ = selectWorkspaceById(workspaceId$);
+  const hidden = $derived($hidesCreation$ || $workspace$?.status === WorkspaceStatusEnum.Retired);
 </script>
 
-{#if !$hidden$}
+{#if !hidden}
   <Button
     variant="outline"
     size="sm"

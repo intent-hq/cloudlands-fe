@@ -65,6 +65,7 @@ ${sizeLine}
    2. Rewrite the top-level note: summarize what you will remove, merge, or move.
       If the note is no longer a spec (for example, it is now a report, a runbook,
       or a research log), propose a new title.
+   If ws.app.question.ask is unavailable, ask the same questions in chat.
    Then end your turn and wait for my answers.
 4. Do only what I approve.
    - Never delete a note that has a running agent, a task note that is not
@@ -81,5 +82,5 @@ ${sizeLine}
 6. When you are done, retire yourself: ws.agent.retire("Notes tidy-up complete").
    This is your last action. Nothing runs after it, so report first.
    If I decline every change, retire after you confirm that.
-   If the retire call is refused, end your turn.`;
+   If the retire call is unavailable or refused, end your turn.`;
 }

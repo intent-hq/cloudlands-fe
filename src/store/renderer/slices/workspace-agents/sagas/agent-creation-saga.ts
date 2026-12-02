@@ -1,5 +1,14 @@
 import { nodeExecutionSaga } from './node-execution-saga';
-import { all, call, cancelled, fork, put, takeEvery, type SagaGenerator } from 'typed-redux-saga';
+import {
+  all,
+  call,
+  cancelled,
+  fork,
+  put,
+  takeEvery,
+  takeLeading,
+  type SagaGenerator,
+} from 'typed-redux-saga';
 
 import { agentFactory } from '$features/agent/services/agent-factory';
 import { buildTaskAgentInitialMessage } from '$features/notes/utils/task-agent-message-builder';
@@ -674,7 +683,7 @@ export function* agentCreationSaga(): SagaGenerator<void> {
     takeEvery(createAgentRequested, createBasicAgent),
     takeEvery(createAgentWithSpecialistRequested, createSpecialistAgent),
     takeEvery(runAgentForNoteRequested, runAgentForNote),
-    takeEvery(tidyUpNotesRequested, tidyUpNotes),
+    takeLeading(tidyUpNotesRequested, tidyUpNotes),
     takeEvery(delegateExistingTaskRequested, delegateExistingTask),
     takeEvery(createAgentFromConfigRequested, createFromConfig, pending),
     takeEvery(agentSessionLaunchAgentRequested, launchAgent),
