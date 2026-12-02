@@ -418,6 +418,8 @@
       pullContinuation = null;
       try {
         const data = JSON.parse(prefillData);
+        // A later prefill supersedes a pending parent default branch.
+        parentDefaultBranchRepo = null;
         logger.debug('Applying prefill data from sessionStorage', { data });
 
         // Apply repo and branch settings. An explicit prefill wins over form
@@ -449,7 +451,7 @@
           // A parent prefill ("New workspace from this") starts from the default branch.
           const fromParent = readParentPrefill(data) !== null;
           if (repositoryChanged || fromParent) branch = '';
-          if (fromParent) startFromDefaultBranch(data.repoPath);
+          if (fromParent && !data.branch) startFromDefaultBranch(data.repoPath);
         } else if (data.githubUrl) {
           // A GitHub repo from a deep link (clone, "Fix in Intent"): select it
           // the same way the Home GitHub prefill does — a local checkout of
@@ -1458,6 +1460,8 @@
     if (prefillData) {
       try {
         const data = JSON.parse(prefillData);
+        // A later prefill supersedes a pending parent default branch.
+        parentDefaultBranchRepo = null;
         logger.debug('Applying prefill data from sessionStorage', { data });
 
         // Apply repo and branch settings — a repoPath prefill is always a
@@ -1489,7 +1493,7 @@
           // A parent prefill ("New workspace from this") starts from the default branch.
           const fromParent = readParentPrefill(data) !== null;
           if (repositoryChanged || fromParent) branch = '';
-          if (fromParent) startFromDefaultBranch(data.repoPath);
+          if (fromParent && !data.branch) startFromDefaultBranch(data.repoPath);
         }
         if (!hasCheckoutDraft && data.branch) branch = data.branch;
         // A link for a folder with no workspace (the `intent` CLI) asks for
@@ -2490,7 +2494,9 @@
     applyParentDefaultBranch(info);
   }
 
-  function handleBranchChange(event: CustomEvent<{ branch: string }>) {
+  function handleBranchChange(event: CustomEvent<{ branch: string; explicit?: boolean }>) {
+    // A branch the user picks wins over a pending parent default.
+    if (event.detail.explicit) parentDefaultBranchRepo = null;
     logger.debug('handleBranchChange called', { branch: event.detail.branch });
     if (!applyingImportSessionMatch) cancelImportSessionMatch();
     branch = event.detail.branch;

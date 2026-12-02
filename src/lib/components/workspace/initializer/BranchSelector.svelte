@@ -98,7 +98,8 @@
     onBranchStatusChange?: (status: BranchStatus) => void;
     /** Callback when the branch list has been fetched successfully */
     onBranchesLoaded?: (info: BranchListInfo) => void;
-    onchange?: (event: CustomEvent<{ branch: string }>) => void;
+    /** `explicit` marks a branch the user picked, not one the picker chose. */
+    onchange?: (event: CustomEvent<{ branch: string; explicit?: boolean }>) => void;
     /** Whether to show the uncommitted changes indicator (default: false) */
     showUncommittedIndicator?: boolean;
     showTriggerChevron?: boolean;
@@ -1093,7 +1094,7 @@
     clearSearch();
     try {
       if (typeof onchange === 'function') {
-        onchange(new CustomEvent('change', { detail: { branch } }));
+        onchange(new CustomEvent('change', { detail: { branch, explicit: true } }));
       }
     } catch (e) {
       logger.error('Error in onchange callback', e);
