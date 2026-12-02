@@ -4,6 +4,15 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.410.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.410.0...v2.410.1) (2026-12-02)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.337 ([#5282](https://github.com/intent-hq/cloudlands-fe/issues/5282)) ([1a6ac62](https://github.com/intent-hq/cloudlands-fe/commit/1a6ac6270eb3133673638e5be44c488d598e23f0))
+* **ipc:** reject malformed renderer requests instead of resolving an envelope ([#5268](https://github.com/intent-hq/cloudlands-fe/issues/5268)) ([e6c950c](https://github.com/intent-hq/cloudlands-fe/commit/e6c950ca683153f717a407302905eb06cfb9fba1))
+* send workspace import chunks over transfer connections ([#5271](https://github.com/intent-hq/cloudlands-fe/issues/5271)) ([2f680d0](https://github.com/intent-hq/cloudlands-fe/commit/2f680d00a54f863a7b85afbc8a35e146291e45e7))
+
 ## [2.410.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.409.2...v2.410.0) (2026-12-02)
 
 
