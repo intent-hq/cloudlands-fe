@@ -415,7 +415,9 @@
       .map((repo) => ({ path: repo.path, type: 'local' as const })),
   );
   $effect(() => {
-    if (activeTab === 'sessions' && !sessionsTabVisible) activeTab = 'local';
+    if (sessionsTabVisible) return;
+    if (activeTab === 'sessions') activeTab = 'local';
+    if (addSource === 'sessions') addSource = 'folder';
   });
 
   function openSessionsStep() {

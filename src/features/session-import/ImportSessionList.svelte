@@ -5,6 +5,7 @@
   import { formatCompactRelativeTime, formatFullDateTime } from '$lib/i18n/format';
   import Fa from 'svelte-fa';
   import { m } from '$shared/paraglide/messages.js';
+  import { pushEscapeLayer } from '$lib/utils/escapeLayers';
   import { workspacePickerStyles } from '$lib/components/workspace/initializer/workspace-picker-styles';
   import { Select } from '$lib/components/ui/select';
   import AgentProviderIcon, {
@@ -65,6 +66,17 @@
   }: Props = $props();
 
   let root = $state<HTMLElement | null>(null);
+  let providerMenuOpen = $state(false);
+  let providerTrigger = $state<HTMLElement | null>(null);
+
+  // A host picker's window-level Escape layer would otherwise close the whole picker.
+  $effect(() => {
+    if (!providerMenuOpen) return;
+    return pushEscapeLayer(() => {
+      providerMenuOpen = false;
+      providerTrigger?.focus({ preventScroll: true });
+    });
+  });
 
   function keepOpenForOwnControls(event: PointerEvent) {
     const area = interactionRoot ?? root;
@@ -205,11 +217,13 @@
 
 {#snippet providerSelect()}
   <Select.Root
+    bind:open={providerMenuOpen}
     value={providerFilter || 'all'}
     items={providerItems}
     onchange={(next) => onproviderchange?.(next === 'all' ? '' : next)}
   >
     <Select.Trigger
+      bind:ref={providerTrigger}
       variant="ghost"
       class="h-(--control-height-small) max-w-40 gap-1.5 px-2 font-normal text-muted-foreground"
       aria-label={m.sessionImport_list_providerFilter_ariaLabel()}

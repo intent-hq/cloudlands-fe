@@ -30,9 +30,18 @@ test('the Import a session controls keep the codebase picker open; an outside cl
   await expect(codexRow).toBeVisible();
   await expect(claudeRow).toHaveCount(0);
 
+  // Escape closes only the provider menu, not the picker.
   await expectDismissibleLayerArmed(codexRow);
   await filter.click();
-  await page.getByRole('option', { name: 'All', exact: true }).click();
+  const allOption = page.getByRole('option', { name: 'All', exact: true });
+  await expect(allOption).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(allOption).toHaveCount(0);
+  await expect(picker).toBeVisible();
+  await expect(filter).toBeFocused();
+
+  await filter.click();
+  await allOption.click();
   await expect(picker).toBeVisible();
   await expect(claudeRow).toBeVisible();
 

@@ -318,6 +318,17 @@ describe('RepoSelector Import a session step', () => {
     expect(requests()).toHaveLength(0);
   });
 
+  it('falls back to Add codebase when session import becomes unavailable on the open step', async () => {
+    const { container } = renderPicker();
+    await openSessionsStep(container);
+    mocks.sessionImport = false;
+    for (const notify of mocks.listeners) notify();
+    await waitFor(() => expect(screen.queryByTestId('import-session-tab')).toBeNull());
+    expect(screen.getByRole('tab', { name: 'Existing folder' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+  });
+
   it('picks the codebase from repoRoot, or a known repository, and disables the rest', async () => {
     const { container, onSelect } = renderPicker();
     const tab = await openSessionsStep(container);
