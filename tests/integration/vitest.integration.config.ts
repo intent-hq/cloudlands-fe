@@ -23,6 +23,8 @@ export default defineConfig({
     name: 'integration',
     globals: true,
     environment: 'node',
+    // As in vitest.config.ts: a missing snapshot fails, as on CI; `-u` writes.
+    update: 'none',
     setupFiles: [path.resolve(__dirname, './setup-integration-tests.ts')],
     include: ['tests/integration/**/*.test.ts'],
     exclude: ['**/node_modules/**', '**/dist/**', '**/build/**'],
