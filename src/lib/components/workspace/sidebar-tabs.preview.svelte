@@ -64,9 +64,11 @@
       'long-files': { props: { collapsed: true, extraFiles: 200 } },
       'short-collapsed': { props: { collapsed: true, height: 360, items: 200 } },
       'empty-collapsed': { props: { collapsed: true, items: 0 } },
-      'shell-empty': { props: { initialSection: 'shell', scriptsState: 'empty' } },
-      'shell-loading': { props: { initialSection: 'shell', scriptsState: 'loading' } },
-      'shell-retry': { props: { initialSection: 'shell', scriptsState: 'retry' } },
+      'shell-empty': { props: { initialSection: 'shell', scriptsState: 'empty', terminals: 1 } },
+      'shell-loading': {
+        props: { initialSection: 'shell', scriptsState: 'loading', terminals: 1 },
+      },
+      'shell-retry': { props: { initialSection: 'shell', scriptsState: 'retry', terminals: 1 } },
       'reveal-nested-note': {
         props: {
           nestedNote: true,

@@ -21,7 +21,11 @@
     selectActiveTab,
     selectAllTabs,
     selectFocusedPanelId,
+    selectWorkspaceHasBrowserTabs,
   } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
+  import { selectTerminalsForWorkspace } from '$store/renderer/slices/terminals/terminals-selectors';
+  import { selectWorkspaceScriptEntries } from '$store/renderer/slices/scripts/scripts-selectors';
+  import { getRunningScriptBrowserTarget } from '$features/scripts/utils/running-script-browser-target';
   import OpenComboButton from '$features/external-editors/components/OpenComboButton.svelte';
   import {
     markNoteRead,
@@ -118,9 +122,9 @@
   import { store as appStore } from '$store/renderer/store';
   import { selectIsCollapsed } from '$store/renderer/slices/ui-layout/ui-layout-selectors';
   import {
+    isSidebarTabAvailable,
     normalizeSelectedTabs,
     orderSelectedTabs,
-    GIT_ONLY_TAB_IDS,
     OWNER_ONLY_TAB_IDS,
     TAB_DEFINITIONS,
     type TabId,
@@ -326,30 +330,27 @@
   });
   let relatedSearchQuery = $state('');
   const selectedTabIds = selectMultiSelectSidebarSelectedTabIds(workspaceIdStore);
-  const selectedTabs = $derived(
-    normalizeSelectedTabs(
-      $selectedTabIds,
-      isCollaborator,
-      showPeople,
-      !!$scriptContext$,
-      plainFolder,
-      showRelated,
-    ),
-  );
+  const panelLayoutIdStore = writable(panelLayoutId);
+  $effect(() => panelLayoutIdStore.set(panelLayoutId));
+  // Browsers and Shells, like Related, show only while they have something to list.
+  const hasBrowserTabs$ = selectWorkspaceHasBrowserTabs(panelLayoutIdStore);
+  const terminals$ = selectTerminalsForWorkspace(workspaceIdStore);
+  const scripts$ = selectWorkspaceScriptEntries(workspaceIdStore);
+  const tabAvailability = $derived({
+    collaborator: isCollaborator,
+    canOperateScripts: !!$scriptContext$,
+    plainFolder,
+    people: showPeople,
+    related: showRelated,
+    browsers: $hasBrowserTabs$ || !!getRunningScriptBrowserTarget($scripts$),
+    shells: (!isCollaborator && $terminals$.length > 0) || $scripts$.length > 0,
+  });
+  const selectedTabs = $derived(normalizeSelectedTabs($selectedTabIds, tabAvailability));
   let agentSearchQuery = $state('');
   let contextSearchQuery = $state('');
   const activeTabId = $derived(
     panelOnly && flyout?.open && flyout.tabId
-      ? [
-          ...normalizeSelectedTabs(
-            [flyout.tabId],
-            isCollaborator,
-            showPeople,
-            !!$scriptContext$,
-            plainFolder,
-            showRelated,
-          ),
-        ][0]
+      ? [...normalizeSelectedTabs([flyout.tabId], tabAvailability)][0]
       : (orderSelectedTabs(selectedTabs)[0] ?? 'agents'),
   );
   // Expanded sidebars stack every selected pane in sidebar order; collapsed previews show one.
@@ -393,8 +394,6 @@
   const stagedChanges$ = selectStagedWorkingChanges(workspaceIdStore);
   const unstagedChanges$ = selectUnstagedWorkingChanges(workspaceIdStore);
   const panelLayoutManager = $derived(getPanelLayoutManager(panelLayoutId));
-  const panelLayoutIdStore = writable(panelLayoutId);
-  $effect(() => panelLayoutIdStore.set(panelLayoutId));
   const activeTab$ = selectActiveTab(panelLayoutIdStore);
   const allPanelTabs$ = selectAllTabs(panelLayoutIdStore);
   const focusedContentType = $derived($activeTab$?.type ?? null);
@@ -834,7 +833,7 @@
     data-direction={direction}
     data-stacked={visibleTabIds.length > 1 || undefined}
   >
-    {#each TAB_DEFINITIONS.filter(({ id }) => (id !== 'people' || showPeople) && (id !== 'related' || showRelated) && !(plainFolder && GIT_ONLY_TAB_IDS.has(id)) && !(isCollaborator && OWNER_ONLY_TAB_IDS.has(id) && !(id === 'shell' && $scriptContext$))) as tab (tab.id)}
+    {#each TAB_DEFINITIONS.filter( ({ id }) => isSidebarTabAvailable(id, tabAvailability) ) as tab (tab.id)}
       {@const tabId = tab.id}
       <section
         id={`${panelId}-${tabId}`}

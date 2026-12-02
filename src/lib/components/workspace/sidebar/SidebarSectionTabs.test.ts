@@ -302,43 +302,96 @@ describe('build-smoke Agents tab selector contract', () => {
   });
 });
 
+describe('content-gated sections', () => {
+  const tab = (view: { container: HTMLElement }, tabId: string) =>
+    view.container.querySelector(`[data-sidebar-section-tab="${tabId}"]`);
+
+  it.each(['horizontal', 'vertical'] as const)(
+    'shows Browsers only while the workspace has a browser tab (%s)',
+    async (orientation) => {
+      live.selected.set(['browser']);
+      const view = render(SidebarSectionTabs, {
+        props: { workspaceId: 'workspace', orientation },
+      });
+      expect(tab(view, 'browser')).toBeNull();
+      expect(tab(view, 'agents')?.getAttribute('aria-selected')).toBe('true');
+
+      live.hasBrowserTabs.set(true);
+      await waitFor(() =>
+        expect(view.getByRole('tab', { name: 'Browsers' }).getAttribute('aria-selected')).toBe(
+          'true',
+        ),
+      );
+      expect(view.container.querySelector('[data-sidebar-tab-in-use-dot]')).toBeNull();
+
+      live.hasBrowserTabs.set(false);
+      await waitFor(() => expect(tab(view, 'browser')).toBeNull());
+    },
+  );
+
+  it('shows Browsers for a running script that serves a page', async () => {
+    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    expect(tab(view, 'browser')).toBeNull();
+    live.scripts.set([
+      {
+        id: 'dev',
+        name: 'dev',
+        runtime: { status: 'running', detectedUrl: 'http://localhost:5173' },
+      } as never,
+    ]);
+    await waitFor(() => expect(tab(view, 'browser')).not.toBeNull());
+  });
+
+  it.each(['horizontal', 'vertical'] as const)(
+    'shows Shells only while the workspace has a terminal or saved script (%s)',
+    async (orientation) => {
+      live.selected.set(['shell']);
+      const view = render(SidebarSectionTabs, {
+        props: { workspaceId: 'workspace', orientation },
+      });
+      expect(tab(view, 'shell')).toBeNull();
+
+      live.terminals.set([{ id: 'terminal-1' }]);
+      await waitFor(() =>
+        expect(
+          view.getByRole('tab', { name: 'Shells (in use)' }).getAttribute('aria-selected'),
+        ).toBe('true'),
+      );
+      live.terminals.set([]);
+      await waitFor(() => expect(tab(view, 'shell')).toBeNull());
+
+      live.scripts.set([{ id: 'build', runtime: { status: 'exited' } }]);
+      await waitFor(() => expect(view.getByRole('tab', { name: 'Shells' })).toBeTruthy());
+    },
+  );
+
+  it('keeps Shells out for a collaborator whose only shells are raw terminals', async () => {
+    live.collaborator.set(true);
+    live.terminals.set([{ id: 'terminal-1' }]);
+    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    expect(tab(view, 'shell')).toBeNull();
+
+    live.scripts.set([{ id: 'build', runtime: { status: 'exited' } }]);
+    await waitFor(() => expect(tab(view, 'shell')).not.toBeNull());
+    expect(view.container.querySelector('[data-sidebar-tab-in-use-dot]')).toBeNull();
+  });
+});
+
 describe('sidebar in-use dots', () => {
   const dot = (view: { container: HTMLElement }, tabId: string) =>
     view.container.querySelector(
       `[data-sidebar-section-tab="${tabId}"] [data-sidebar-tab-in-use-dot]`,
     );
 
-  it('marks Browser while the workspace has browser tabs', async () => {
-    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
-    expect(dot(view, 'browser')).toBeNull();
-    expect(view.getByRole('tab', { name: 'Browsers' })).toBeTruthy();
-    live.hasBrowserTabs.set(true);
-    await waitFor(() => expect(dot(view, 'browser')).not.toBeNull());
-    expect(view.getByRole('tab', { name: 'Browsers (in use)' })).toBeTruthy();
-    expect(dot(view, 'shell')).toBeNull();
-    expect(view.getByRole('tab', { name: 'Shells' })).toBeTruthy();
-  });
-
   it('marks Shell for an open terminal or a live script, not an idle one', async () => {
     const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
     live.scripts.set([{ id: 'build', runtime: { status: 'exited' } }]);
-    await waitFor(() => expect(dot(view, 'shell')).toBeNull());
+    await waitFor(() => expect(view.getByRole('tab', { name: 'Shells' })).toBeTruthy());
+    expect(dot(view, 'shell')).toBeNull();
     live.scripts.set([{ id: 'dev', runtime: { status: 'running' } }]);
     await waitFor(() => expect(dot(view, 'shell')).not.toBeNull());
     live.scripts.set([]);
-    await waitFor(() => expect(dot(view, 'shell')).toBeNull());
     live.terminals.set([{ id: 'terminal-1' }]);
-    await waitFor(() => expect(dot(view, 'shell')).not.toBeNull());
-    expect(view.getByRole('tab', { name: 'Shells (in use)' })).toBeTruthy();
-  });
-
-  it('ignores raw terminals a collaborator cannot open', async () => {
-    live.collaborator.set(true);
-    live.terminals.set([{ id: 'terminal-1' }]);
-    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
-    await waitFor(() =>
-      expect(view.container.querySelector('[data-sidebar-section-tab="shell"]')).not.toBeNull(),
-    );
-    expect(dot(view, 'shell')).toBeNull();
+    await waitFor(() => expect(view.getByRole('tab', { name: 'Shells (in use)' })).toBeTruthy());
   });
 });
