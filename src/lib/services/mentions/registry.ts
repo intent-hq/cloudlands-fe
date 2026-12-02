@@ -900,9 +900,7 @@ function mentionPreviewText(parsed: ParsedMention): string | null {
     case 'runtime':
       return `@${parsed.mention.name}`;
     case 'context':
-      return (
-        parsed.context.title || parsed.context.identifier || m.chat_shared_context_fallback()
-      );
+      return parsed.context.title || parsed.context.identifier || m.chat_shared_context_fallback();
     default:
       return null;
   }
