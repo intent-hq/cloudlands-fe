@@ -706,8 +706,6 @@
     return unsubscribe;
   });
 
-  // Get spec note
-
   // BE-owned task progress rollup (PROTOCOL §5.4): rendered verbatim from the
   // workspace-tasks slice — no client classification of task status.
   const taskStats = $derived($taskStats$);
