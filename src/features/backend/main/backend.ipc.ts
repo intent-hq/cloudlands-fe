@@ -104,6 +104,7 @@ import {
   getSidecarRunLog,
   getSidecarStartupFailure,
   isSidecarStarting,
+  markSidecarConnected,
   onSidecarGaveUp,
   onSidecarStartingChanged,
   onSidecarStartupFailed,
@@ -5201,6 +5202,9 @@ export function registerBackendHandlers(): void {
   // The local sidecar started launching, answered its first probe, or exited
   // before answering (intent-hq/intent#10525). Once it answers, dial it now
   // rather than waiting out the reconnect backoff.
+  backendStatusForwarder.on('status', (backendId: string, status: ConnectionStatus) => {
+    if (backendId === LOCAL_CONNECTION_ID && status === 'connected') markSidecarConnected();
+  });
   onSidecarStartingChanged((_starting, { answered }) => {
     poolAuxiliary('sidecar');
     const instance = getBackendClient();

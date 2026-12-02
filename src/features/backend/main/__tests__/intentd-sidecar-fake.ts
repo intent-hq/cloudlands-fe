@@ -34,6 +34,7 @@ export function createIntentdSidecarFake(
     shouldSpawnSidecar: vi.fn(() => ({ shouldSpawn: false, reason: 'intentd-sidecar fake' })),
     getLocalDaemonProtocolVersion: vi.fn(() => null),
     isSidecarStarting: vi.fn(() => false),
+    markSidecarConnected: vi.fn(),
     onSidecarStartingChanged: vi.fn(() => () => {}),
     onSidecarGaveUp: vi.fn(() => () => {}),
     onSidecarStartupFailed: vi.fn(() => () => {}),

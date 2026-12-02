@@ -103,6 +103,12 @@ const SIDECAR_READY_PROBE_INTERVAL_MS = 1000;
 const SIDECAR_PROBE_TIMEOUT_MS = 3000;
 /** Probe interval once the daemon has answered at least once. */
 const SIDECAR_STEADY_PROBE_INTERVAL_MS = 10_000;
+/**
+ * How long the window keeps saying intentd is starting after the daemon first
+ * answers but before the app's client connects; past it, the real connection
+ * failure (for example a rejected handshake) shows instead.
+ */
+const SIDECAR_CONNECT_GRACE_MS = 15_000;
 
 /**
  * Per-spawn identity token, bumped whenever the process we supervise changes
@@ -125,6 +131,11 @@ let readyDeadlineAt: number | null = null;
 let readyProbeAttempts = 0;
 /** Start of the readiness wait, for elapsed-time logging. */
 let readyStartedAt = 0;
+/** The app's local client has connected to the current sidecar process. */
+let sidecarClientConnected = false;
+/** The current process answered, but the client did not connect in time. */
+let connectGraceExpired = false;
+let connectGraceTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * Arm a fresh startup readiness window and invalidate in-flight probes from the
@@ -136,18 +147,52 @@ function resetReadinessState(): void {
   readyDeadlineAt = null;
   readyProbeAttempts = 0;
   readyStartedAt = 0;
+  sidecarClientConnected = false;
+  connectGraceExpired = false;
+  if (connectGraceTimer) {
+    clearTimeout(connectGraceTimer);
+    connectGraceTimer = null;
+  }
 }
 
 /**
- * True while the app-managed sidecar runs but has not answered a probe yet
- * (intent-hq/intent#10525). The window then says intentd is starting instead
- * of "Cannot connect", since a failed dial before the socket binds is expected.
+ * True while the app-managed sidecar runs and the app's client has not
+ * connected to it yet (intent-hq/intent#10525). The window then says intentd
+ * is starting instead of "Cannot connect", since failed dials before the
+ * socket binds, and the dial right after the first answer, are expected.
  */
 export function isSidecarStarting(): boolean {
-  return sidecarProcess !== null && !isShuttingDown && !daemonEverResponded;
+  return (
+    sidecarProcess !== null && !isShuttingDown && !sidecarClientConnected && !connectGraceExpired
+  );
 }
 
-/** `answered`: the change is the daemon's first probe answer (connect now). */
+/** The app's local client connected; the current sidecar is no longer starting. */
+export function markSidecarConnected(): void {
+  if (!sidecarProcess || sidecarClientConnected) return;
+  sidecarClientConnected = true;
+  if (connectGraceTimer) {
+    clearTimeout(connectGraceTimer);
+    connectGraceTimer = null;
+  }
+  notifySidecarStartingChanged();
+}
+
+function armConnectGrace(): void {
+  if (connectGraceTimer || sidecarClientConnected) return;
+  const armedGeneration = sidecarGeneration;
+  connectGraceTimer = setTimeout(() => {
+    connectGraceTimer = null;
+    if (sidecarGeneration !== armedGeneration || sidecarClientConnected) return;
+    logger.warn('intentd answered but the app did not connect within the grace period', {
+      graceMs: SIDECAR_CONNECT_GRACE_MS,
+    });
+    connectGraceExpired = true;
+    notifySidecarStartingChanged();
+  }, SIDECAR_CONNECT_GRACE_MS);
+}
+
+/** `answered`: the daemon's first probe answer (connect now); fired even without a change. */
 type SidecarStartingListener = (starting: boolean, detail: { answered: boolean }) => void;
 const sidecarStartingListeners = new Set<SidecarStartingListener>();
 let lastReportedStarting = false;
@@ -162,7 +207,7 @@ export function onSidecarStartingChanged(listener: SidecarStartingListener): () 
 
 function notifySidecarStartingChanged(answered = false): void {
   const starting = isSidecarStarting();
-  if (starting === lastReportedStarting) return;
+  if (!answered && starting === lastReportedStarting) return;
   lastReportedStarting = starting;
   for (const listener of sidecarStartingListeners) {
     try {
@@ -448,6 +493,7 @@ export const __SIDECAR_READY_TIMING_FOR_TESTING = {
   budgetMs: SIDECAR_READY_BUDGET_MS,
   probeIntervalMs: SIDECAR_READY_PROBE_INTERVAL_MS,
   probeTimeoutMs: SIDECAR_PROBE_TIMEOUT_MS,
+  connectGraceMs: SIDECAR_CONNECT_GRACE_MS,
 } as const;
 
 /**
@@ -846,6 +892,7 @@ function startHealthWatchdog(socketPath: string, delayMs = 2000): void {
           elapsedMs: Date.now() - readyStartedAt,
         });
       }
+      armConnectGrace();
       notifySidecarStartingChanged(true);
     }
     consecutiveFailures = 0;

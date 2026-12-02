@@ -26,6 +26,7 @@ import {
   __startWatchdogForTesting,
   __SIDECAR_READY_TIMING_FOR_TESTING,
   isSidecarStarting,
+  markSidecarConnected,
   onSidecarStartingChanged,
 } from './intentd-sidecar';
 
@@ -459,7 +460,8 @@ describe('Watchdog N-strikes policy', () => {
  */
 describe('Watchdog startup readiness budget', () => {
   const mockConnect = vi.mocked(net.connect);
-  const { budgetMs, probeIntervalMs, probeTimeoutMs } = __SIDECAR_READY_TIMING_FOR_TESTING;
+  const { budgetMs, probeIntervalMs, probeTimeoutMs, connectGraceMs } =
+    __SIDECAR_READY_TIMING_FOR_TESTING;
 
   /** Socket mock: probes fail until `succeedFrom`, then answer system.status. */
   function mockProbesFailingUntil(succeedFrom: number): { count: () => number } {
@@ -598,7 +600,9 @@ describe('Watchdog startup readiness budget', () => {
 
   // intent-hq/intent#10525: the window says intentd is starting until the
   // first probe answers, then main dials the daemon at once.
-  it('reports the sidecar as starting until its first probe answers', async () => {
+  // intent-hq/intent#10525: the first probe answer asks main to dial now, but
+  // the window keeps saying intentd is starting until the app is connected.
+  it('stays starting after the first answer until the local client connects', async () => {
     vi.useFakeTimers();
     mockProbesFailingUntil(3);
     __setSidecarProcessForTesting(mockAliveProcess());
@@ -609,12 +613,31 @@ describe('Watchdog startup readiness budget', () => {
     expect(isSidecarStarting()).toBe(true);
 
     await vi.advanceTimersByTimeAsync(probeTimeoutMs + probeIntervalMs + 200);
-    expect(isSidecarStarting()).toBe(true);
     expect(changes).toEqual([]);
 
     await vi.advanceTimersByTimeAsync(10_000);
+    expect(isSidecarStarting()).toBe(true);
+    expect(changes).toEqual([[true, true]]);
+
+    markSidecarConnected();
     expect(isSidecarStarting()).toBe(false);
-    expect(changes).toEqual([[false, true]]);
+    expect(changes).toEqual([
+      [true, true],
+      [false, false],
+    ]);
+  });
+
+  it('stops reporting starting when the answered daemon never accepts the client', async () => {
+    vi.useFakeTimers();
+    mockProbesFailingUntil(1);
+    __setSidecarProcessForTesting(mockAliveProcess());
+    __startWatchdogForTesting('/test.sock', 100);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(isSidecarStarting()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(connectGraceMs + 100);
+    expect(isSidecarStarting()).toBe(false);
   });
 
   it('does not report a starting sidecar once the process is gone', () => {
