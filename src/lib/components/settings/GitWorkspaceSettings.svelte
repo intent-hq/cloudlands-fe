@@ -12,7 +12,6 @@
     selectSettingsFormError,
   } from '$store/renderer/slices/settings-events/settings-events-selectors';
   import { store as appStore } from '$store/renderer/store';
-  import { selectLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { onMount } from 'svelte';
   import { m } from '$shared/paraglide/messages.js';
   import { validateBranchPrefix, sanitizeBranchPrefix } from '$lib/utils/workspace-validation';
@@ -37,7 +36,6 @@
   const form$ = selectSettingsForm(identity);
   const entries$ = selectSettingsFormEntries(identity);
   const error$ = selectSettingsFormError(identity);
-  const labsRemoteAgentsEnabled$ = selectLabsRemoteAgentsEnabled();
   const worktreesLocation = $derived(
     String(
       $form$?.drafts['workspace.worktreesLocation'] ??
@@ -331,9 +329,7 @@
               id: 'git-credentials',
               label: m.settings_gitWorkspace_gitCredentials_label(),
               description: m.settings_gitWorkspace_gitCredentials_description(),
-              info: $labsRemoteAgentsEnabled$
-                ? `${m.settings_gitWorkspace_gitCredentials_info()} ${m.settings_gitWorkspace_gitCredentials_remoteDescription()}`
-                : m.settings_gitWorkspace_gitCredentials_info(),
+              info: `${m.settings_gitWorkspace_gitCredentials_info()} ${m.settings_gitWorkspace_gitCredentials_remoteDescription()}`,
               when: () => Boolean(gitCredentialSettingSupported),
               get: () => Boolean(exposeGitCredential),
               set: (value: boolean) => {

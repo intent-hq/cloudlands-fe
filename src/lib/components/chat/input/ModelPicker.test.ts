@@ -858,12 +858,11 @@ describe('ModelPicker guest / collaborator lock', () => {
     });
     const withMachine = (
       machine: Record<string, unknown> | null = machineRow(),
-      { labs = true }: { labs?: boolean } = {},
+      { supported = true }: { supported?: boolean } = {},
     ) => {
       Object.assign(mockRoleState.current, {
-        userPreferences: { labsRemoteAgentsEnabled: labs },
         remoteMachines: {
-          supported: true,
+          supported,
           machines: machine ? { 'node-mac': machine } : {},
           localFingerprint: null,
           executorBackends: null,
@@ -1363,8 +1362,8 @@ describe('ModelPicker guest / collaborator lock', () => {
       expect(screen.getByRole('button').getAttribute('aria-disabled')).toBeNull();
     });
 
-    it('stays locked with the Labs flag off (no machine report to list)', async () => {
-      withMachine(machineRow(), { labs: false });
+    it('stays locked without remote machines (no machine report to list)', async () => {
+      withMachine(machineRow(), { supported: false });
       renderAgentPicker('gpt-5');
       expect(screen.getByRole('button').getAttribute('aria-disabled')).toBe('true');
     });

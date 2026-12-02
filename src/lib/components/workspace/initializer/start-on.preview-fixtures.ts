@@ -4,7 +4,6 @@ import type { RemoteMachine, RemoteMachineState } from '$shared/types/remote-mac
 import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
 import { connectionsListReceived } from '$store/renderer/slices/connections/connections-slice';
 import { selectConnections } from '$store/renderer/slices/connections/connections-selectors';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 import { providerCatalogLoaded } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
 import type { MachineOrderRow, MachineStrategy } from '$shared/types/remote-machines';
@@ -34,7 +33,7 @@ export function startOnPreviewMachine(
 }
 
 /**
- * Labs on, a backend advertising remoteInitialAgent, and the scene's machines.
+ * A backend advertising remoteInitialAgent, and the scene's machines.
  * `remoteBackend` swaps the connection for a named remote backend; scenes that
  * need the preview's own admitted connection keep it.
  */
@@ -59,7 +58,6 @@ export function setupStartOnPreview(
   } = {},
 ) {
   const before = store.state;
-  const previousLabs = before.userPreferences?.labsRemoteAgentsEnabled === true;
   const previousConnections = selectConnections.select(before);
   if (remoteBackend)
     store.dispatch(
@@ -83,7 +81,6 @@ export function setupStartOnPreview(
       }),
     );
   if (orchestrator) admitLegacyPrincipal('owner', {}, 'orchestrator');
-  store.dispatch(setLabsRemoteAgentsEnabled(true));
   // A catalog with remote-compatibility fields: the backend switches remote models.
   store.dispatch(
     providerCatalogLoaded({
@@ -104,7 +101,6 @@ export function setupStartOnPreview(
     }),
   );
   return () => {
-    store.dispatch(setLabsRemoteAgentsEnabled(previousLabs));
     store.dispatch(backendReconnected());
     if (!remoteBackend) return;
     store.dispatch(

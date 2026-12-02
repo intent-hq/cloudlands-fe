@@ -18,7 +18,6 @@ import { installMockBackend, resetMockBackend } from '../../test/mocks/backend-t
 import { JsonRpcClient } from '$features/backend/main/json-rpc-client';
 import { store } from '$store/renderer/store';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { remoteMachinesSaga } from './remote-machines-saga';
 import { remoteMachinesRefreshRequested } from './remote-machines-slice';
 import { selectStartOnVisible } from './remote-machines-selectors';
@@ -88,7 +87,6 @@ function rendererOver(main: JsonRpcClient) {
 beforeEach(() => {
   store.init();
   store.dispatch(backendReconnected());
-  store.dispatch(setLabsRemoteAgentsEnabled(true));
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     invoke: vi.fn(async () => 'local-fp'),
   };

@@ -16,7 +16,6 @@
     | 'remote-failed'
     | 'machine-unreachable'
     | 'machine-revoked'
-    | 'labs-off'
     | 'picker'
     | 'picker-stale'
     | 'picker-missing'
@@ -71,7 +70,6 @@
       'remote-failed': sceneState('remote-failed'),
       'machine-unreachable': sceneState('machine-unreachable'),
       'machine-revoked': sceneState('machine-revoked'),
-      'labs-off': sceneState('labs-off'),
       picker: sceneState('picker'),
       'picker-stale': sceneState('picker-stale'),
       'picker-missing': sceneState('picker-missing'),
@@ -133,7 +131,6 @@
     bulkUpsertSessions,
     removeSession,
   } from '$store/renderer/slices/agent-session/agent-session-slice';
-  import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { AgentStatus, WorkspaceStatus, type AgentSession } from '$shared/types';
   import { AgentId, WorkspaceId } from '$shared/types/branded-ids';
   import type { RemoteMachine, RemoteMachineState } from '$shared/types/remote-machines';
@@ -609,7 +606,6 @@
 
   onMount(() => {
     const dispose = startRootStoreLifecycle(store, { startSagas: () => [] });
-    const previousLabs = store.state.userPreferences?.labsRemoteAgentsEnabled === true;
     const previousProviders = selectProviderCatalogEntries.select(store.state);
     store.dispatch(
       setWorkspaceEntity({
@@ -638,7 +634,6 @@
     ready = true;
     return () => {
       for (const a of agentsFor(scene)) store.dispatch(removeSession(a.id));
-      store.dispatch(setLabsRemoteAgentsEnabled(previousLabs));
       store.dispatch(providerCatalogLoaded({ providers: previousProviders }));
       store.dispatch(clearPanelLayout(WS));
       store.dispatch(removeWorkspaceEntity(WS));
@@ -649,7 +644,6 @@
   $effect(() => {
     const s = scene;
     admitLegacyPrincipal('owner', isSetupRetryScene(s) ? { remoteSetupRetry: 1 } : {});
-    store.dispatch(setLabsRemoteAgentsEnabled(s !== 'labs-off'));
     if (isPickerScene(s)) {
       store.dispatch(providerCatalogLoaded(pickerCatalog(s)));
       for (const providerId of ['claude-code', 'codex', 'droid'])

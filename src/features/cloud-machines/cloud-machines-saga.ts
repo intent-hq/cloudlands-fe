@@ -22,7 +22,6 @@ import { backendRequest, observeBackendNodeCapabilities } from '$lib/client/live
 import { confirm } from '$lib/components/patterns/confirm';
 import { notify } from '$lib/components/patterns/notify';
 import { store } from '$store/renderer/store';
-import { selectLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
 import {
   cloudConfigureKey,
@@ -160,7 +159,6 @@ async function readList(withKinds: boolean): Promise<{
 }
 
 function* refresh(): SagaGenerator<void> {
-  if (!selectLabsRemoteAgentsEnabled.select(store.state)) return;
   if (!store.state.remoteMachines.supported) {
     yield* put(cloudMachinesLoaded({ supported: false, providers: [], machines: [], readAt: 0 }));
     return;

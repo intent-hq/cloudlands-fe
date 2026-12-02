@@ -19,7 +19,6 @@ import {
 } from '../../test/mocks/backend-transport.mock';
 import { store } from '$store/renderer/store';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
 import {
   E2B_PROVIDER,
@@ -102,7 +101,6 @@ const remoteLoaded = remoteMachinesLoaded({
 beforeEach(() => {
   store.init();
   store.dispatch(backendReconnected());
-  store.dispatch(setLabsRemoteAgentsEnabled(true));
   ui.confirm.mockResolvedValue(true);
 });
 

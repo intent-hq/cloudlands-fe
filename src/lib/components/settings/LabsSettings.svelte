@@ -5,13 +5,11 @@
   import { store as appStore } from '$store/renderer/store';
   import {
     setLabsPlainFolderWorkspacesEnabled,
-    setLabsRemoteAgentsEnabled,
     setLabsSshMachineSetupEnabled,
     setLabsTabGroupsEnabled,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import {
     selectLabsPlainFolderWorkspacesEnabled,
-    selectLabsRemoteAgentsEnabled,
     selectLabsSshMachineSetupEnabled,
     selectLabsTabGroupsEnabled,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
@@ -20,7 +18,6 @@
   import { selectIntentAppsLabEnabled } from '$store/renderer/slices/intent-apps/intent-apps-selectors';
   import { intentAppsLabRequested } from '$store/renderer/slices/intent-apps/intent-apps-slice';
 
-  const remoteAgents$ = selectLabsRemoteAgentsEnabled();
   const sshMachineSetup$ = selectLabsSshMachineSetupEnabled();
   const plainFolders$ = selectLabsPlainFolderWorkspacesEnabled();
   const tabGroups$ = selectLabsTabGroupsEnabled();
@@ -36,17 +33,6 @@
           title: m.settings_labs_title_label(),
           description: m.settings_labs_disclaimer_description(),
           entries: [
-            {
-              kind: 'switch',
-              id: 'labs-remote-agents',
-              size: 'sm',
-              label: m.settings_labs_remoteAgents_label(),
-              description: m.settings_labs_remoteAgents_description(),
-              get: () => $remoteAgents$,
-              set: (enabled) => {
-                appStore.dispatch(setLabsRemoteAgentsEnabled(enabled));
-              },
-            },
             {
               kind: 'switch',
               id: 'labs-ssh-machine-setup',

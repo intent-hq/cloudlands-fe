@@ -2104,22 +2104,19 @@ describe('connections:* IPC handlers', () => {
       importedPrincipal.modeReported = false;
     });
 
-    it.each(['labs-off', 'backend-unsupported'] as const)(
-      'refuses a node before saving anything when the backend cannot use it (%s)',
-      async (refuseNode) => {
-        importedPrincipal.daemonMode = 'node';
-        installWindow();
-        const { mod } = await loadModule();
-        mod.registerBackendHandlers();
-        const handler = findHandler('connections:add');
+    it('refuses a node before saving anything when the backend cannot use it', async () => {
+      importedPrincipal.daemonMode = 'node';
+      installWindow();
+      const { mod } = await loadModule();
+      mod.registerBackendHandlers();
+      const handler = findHandler('connections:add');
 
-        await expect(handler!({}, { ...params, refuseNode })).rejects.toThrow(
-          `${NODE_REFUSED_MARKER}:${refuseNode}`,
-        );
-        // Neither a new record nor the credential of an already saved node changes.
-        expect(store.add).not.toHaveBeenCalled();
-      },
-    );
+      await expect(handler!({}, { ...params, refuseNode: 'backend-unsupported' })).rejects.toThrow(
+        `${NODE_REFUSED_MARKER}:backend-unsupported`,
+      );
+      // Neither a new record nor the credential of an already saved node changes.
+      expect(store.add).not.toHaveBeenCalled();
+    });
 
     it('saves nothing when the mode stays unknown while nodes are refused', async () => {
       importedPrincipal.daemonMode = null;
@@ -2128,7 +2125,7 @@ describe('connections:* IPC handlers', () => {
       mod.registerBackendHandlers();
       const handler = findHandler('connections:add');
 
-      await expect(handler!({}, { ...params, refuseNode: 'labs-off' })).rejects.toThrow(
+      await expect(handler!({}, { ...params, refuseNode: 'backend-unsupported' })).rejects.toThrow(
         `${NODE_REFUSED_MARKER}:unknown`,
       );
       expect(store.add).not.toHaveBeenCalled();
@@ -2155,7 +2152,7 @@ describe('connections:* IPC handlers', () => {
       mod.registerBackendHandlers();
       const handler = findHandler('connections:add');
 
-      await handler!({}, { ...params, refuseNode: 'labs-off' });
+      await handler!({}, { ...params, refuseNode: 'backend-unsupported' });
       expect(store.add).toHaveBeenCalledWith({ ...params, daemonMode: 'orchestrator' });
     });
 
@@ -2168,7 +2165,7 @@ describe('connections:* IPC handlers', () => {
       mod.registerBackendHandlers();
       const handler = findHandler('connections:add');
 
-      await handler!({}, { ...params, refuseNode: 'labs-off' });
+      await handler!({}, { ...params, refuseNode: 'backend-unsupported' });
       expect(store.add).toHaveBeenCalledWith(params);
     });
 
@@ -2180,7 +2177,7 @@ describe('connections:* IPC handlers', () => {
       mod.registerBackendHandlers();
       const handler = findHandler('connections:add');
 
-      await handler!({}, { ...params, refuseNode: 'labs-off' });
+      await handler!({}, { ...params, refuseNode: 'backend-unsupported' });
       expect(store.add).toHaveBeenCalledWith({ ...params, daemonMode: 'regular' });
     });
   });

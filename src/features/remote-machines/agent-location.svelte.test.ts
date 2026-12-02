@@ -3,8 +3,8 @@
  *
  * Where a remote agent runs: the agent-row machine badge and the conversation
  * notices.
- * Badges describe existing work, so they show with the Labs flag off; the
- * machine list (flag on) adds "access revoked" and the "Check again" action.
+ * Badges describe existing work, so they show without the machine list; the
+ * list (`remoteMachines: 1`) adds "access revoked" and the "Check again" action.
  */
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,7 +13,6 @@ import { AgentStatus, type AgentSession } from '$shared/types';
 import { AgentId, WorkspaceId } from '$shared/types/branded-ids';
 import type { RemoteMachine } from '$shared/types/remote-machines';
 import { bulkUpsertSessions } from '$store/renderer/slices/agent-session/agent-session-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 import AgentLocationBadge from './AgentLocationBadge.svelte';
 import AgentPlacementNotice from './AgentPlacementNotice.svelte';
@@ -55,11 +54,10 @@ const machine = (state: RemoteMachine['state']): RemoteMachine => ({
   addedAt: '2026-11-01T00:00:00Z',
 });
 
-function seed(agent: AgentSession, opts: { labs?: boolean; machine?: RemoteMachine } = {}) {
-  store.dispatch(setLabsRemoteAgentsEnabled(opts.labs ?? false));
+function seed(agent: AgentSession, opts: { machine?: RemoteMachine; supported?: boolean } = {}) {
   store.dispatch(
     remoteMachinesLoaded({
-      supported: true,
+      supported: opts.supported ?? true,
       machines: opts.machine ? [opts.machine] : [],
       localFingerprint: null,
       executorBackends: null,
@@ -80,8 +78,8 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('agent row machine badge', () => {
-  it('names the machine for a remote agent with the Labs flag off', () => {
-    seed(session());
+  it('names the machine for a remote agent without the machine list', () => {
+    seed(session(), { supported: false });
     const { container } = render(AgentLocationBadge, { agentId: AGENT });
     const badge = container.querySelector('[data-agent-machine-badge="icon"]');
     expect(badge?.getAttribute('aria-label')).toBe('Runs on Mac mini · macOS arm64');
@@ -100,7 +98,7 @@ describe('agent row machine badge', () => {
   });
 
   it('marks access revoked from the machine list', () => {
-    seed(session(), { labs: true, machine: machine('revoked') });
+    seed(session(), { machine: machine('revoked') });
     const { container } = render(AgentLocationBadge, { agentId: AGENT });
     const badge = container.querySelector('[data-agent-machine-badge]');
     expect(badge?.getAttribute('data-agent-machine-state')).toBe('revoked');
@@ -260,17 +258,17 @@ describe('agent placement notice', () => {
   });
 
   it('says a message sent while the machine is unreachable fails after a wait', () => {
-    seed(session({ nodeState: 'offline' }));
+    seed(session({ nodeState: 'offline' }), { supported: false });
     const { container, queryByRole } = render(AgentPlacementNotice, { agentId: AGENT });
     const text = notice(container)?.textContent ?? '';
     expect(text).toContain("Mac mini can't be reached");
     expect(text).toContain('waits about a minute for Mac mini, then fails');
-    // "Check again" refreshes the machine list, which needs the Labs flag.
+    // "Check again" refreshes the machine list, which needs `remoteMachines: 1`.
     expect(queryByRole('button', { name: 'Check again' })).toBeNull();
   });
 
-  it('offers Check again with the Labs flag on and refreshes the machine list', async () => {
-    seed(session(), { labs: true, machine: machine('unreachable') });
+  it('offers Check again and refreshes the machine list', async () => {
+    seed(session(), { machine: machine('unreachable') });
     const dispatch = vi.spyOn(store, 'dispatch');
     const { getByRole } = render(AgentPlacementNotice, { agentId: AGENT });
     await fireEvent.click(getByRole('button', { name: 'Check again' }));
@@ -281,7 +279,7 @@ describe('agent placement notice', () => {
   });
 
   it('says the machine revoked access', () => {
-    seed(session(), { labs: true, machine: machine('revoked') });
+    seed(session(), { machine: machine('revoked') });
     const { container } = render(AgentPlacementNotice, { agentId: AGENT });
     expect(notice(container)?.dataset.agentPlacementNotice).toBe('revoked');
     expect(notice(container)?.textContent).toContain('Mac mini revoked access');

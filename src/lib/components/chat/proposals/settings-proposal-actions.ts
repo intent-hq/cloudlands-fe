@@ -42,7 +42,6 @@ import {
   selectGroupByRepo,
   selectGithubLinkDefaultAction,
   selectHasCompletedProviderSetup,
-  selectLabsRemoteAgentsEnabled,
   selectLabsPlainFolderWorkspacesEnabled,
   selectLabsTabGroupsEnabled,
   selectLabsSshMachineSetupEnabled,
@@ -101,7 +100,6 @@ import {
   setGroupByRepo,
   setGithubLinkDefaultAction,
   setHasCompletedProviderSetup,
-  setLabsRemoteAgentsEnabled,
   setLabsPlainFolderWorkspacesEnabled,
   setLabsTabGroupsEnabled,
   setLabsSshMachineSetupEnabled,
@@ -325,8 +323,6 @@ async function readCurrentSettingValue(
       return selectShellTransparencyEnabled.select(state);
     case 'appearance.pauseAnimationsWhenUnfocused':
       return selectPauseAnimationsWhenUnfocused.select(state);
-    case 'labs.remoteAgents':
-      return selectLabsRemoteAgentsEnabled.select(state);
     case 'labs.plainFolderWorkspaces':
       return selectLabsPlainFolderWorkspacesEnabled.select(state);
     case 'labs.tabGroups':
@@ -445,10 +441,6 @@ function dispatchReduxAction(path: string, value: unknown): boolean {
     case 'appearance.pauseAnimationsWhenUnfocused':
       if (typeof value !== 'boolean') return false;
       appStore.dispatch(setPauseAnimationsWhenUnfocused(value));
-      return true;
-    case 'labs.remoteAgents':
-      if (typeof value !== 'boolean') return false;
-      appStore.dispatch(setLabsRemoteAgentsEnabled(value));
       return true;
     case 'labs.plainFolderWorkspaces':
       if (typeof value !== 'boolean') return false;

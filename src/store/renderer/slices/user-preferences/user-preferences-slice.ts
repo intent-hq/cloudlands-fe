@@ -85,8 +85,6 @@ export type UserPreferencesState = {
    * actions remain only as an internal seam until the disabled-mode branches are removed.
    */
   labsMultiplayerEnabled: boolean;
-  /** Offers new remote setup/placement only; never restricts existing sessions or local execution. */
-  labsRemoteAgentsEnabled: boolean;
   /** Offers plain-folder (git-optional) creation only; existing plain-folder workspaces keep working when off. */
   labsPlainFolderWorkspacesEnabled: boolean;
   labsTabGroupsEnabled: boolean;
@@ -176,7 +174,6 @@ export const initialState: UserPreferencesStoreState = {
   pauseAnimationsWhenUnfocused: false,
   labsSettingsVisible: false,
   labsMultiplayerEnabled: true,
-  labsRemoteAgentsEnabled: false,
   labsPlainFolderWorkspacesEnabled: false,
   labsTabGroupsEnabled: false,
   labsSshMachineSetupEnabled: false,
@@ -488,17 +485,6 @@ export const setLabsMultiplayerEnabled = labsMultiplayerPreference.setAction;
 
 export const toggleLabsMultiplayer = labsMultiplayerPreference.toggleAction;
 
-const labsRemoteAgentsPreference = createBooleanPreference<UserPreferencesStoreState>({
-  sliceName: 'userPreferences',
-  field: 'labsRemoteAgentsEnabled',
-  setActionName: 'setLabsRemoteAgentsEnabled',
-  toggleActionName: 'toggleLabsRemoteAgents',
-});
-
-export const setLabsRemoteAgentsEnabled = labsRemoteAgentsPreference.setAction;
-
-export const toggleLabsRemoteAgents = labsRemoteAgentsPreference.toggleAction;
-
 const labsPlainFolderWorkspacesPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
   field: 'labsPlainFolderWorkspacesEnabled',
@@ -665,7 +651,6 @@ reduceMotionOnBatteryPreference.register(userPreferencesReducer);
 pauseAnimationsWhenUnfocusedPreference.register(userPreferencesReducer);
 labsSettingsVisibilityPreference.register(userPreferencesReducer);
 labsMultiplayerPreference.register(userPreferencesReducer);
-labsRemoteAgentsPreference.register(userPreferencesReducer);
 labsPlainFolderWorkspacesPreference.register(userPreferencesReducer);
 labsTabGroupsPreference.register(userPreferencesReducer);
 labsSshMachineSetupPreference.register(userPreferencesReducer);

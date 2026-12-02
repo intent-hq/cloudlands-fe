@@ -16,15 +16,8 @@ describe('app settings schema', () => {
     expect(findAppSettingDefinition('labs.providerProfiles')).toBeUndefined();
   });
 
-  it('exposes remote agents as a local, default-off Labs preference', () => {
-    expect(findAppSettingDefinition('labs.remoteAgents')).toMatchObject({
-      category: 'labs',
-      type: 'boolean',
-      source: 'local-storage',
-      storageKey: 'labs:remoteAgentsEnabled',
-      defaultValue: false,
-      apply: { kind: 'redux-action', action: 'userPreferences/setLabsRemoteAgentsEnabled' },
-    });
+  it('has no remote agents Labs preference: remote agents are always on', () => {
+    expect(findAppSettingDefinition('labs.remoteAgents')).toBeUndefined();
   });
 
   it('exposes plain-folder workspaces as a local, default-off Labs preference', () => {

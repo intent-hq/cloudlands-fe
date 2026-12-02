@@ -57,11 +57,9 @@ import {
   providerSetupHydrated,
   setLabsMultiplayerEnabled,
   userPreferencesHydrated,
-  setLabsRemoteAgentsEnabled,
   setLabsPlainFolderWorkspacesEnabled,
   setLabsTabGroupsEnabled,
   setLabsSshMachineSetupEnabled,
-  toggleLabsRemoteAgents,
   toggleLabsPlainFolderWorkspaces,
   setLabsSettingsVisible,
   setLanguagePreference,
@@ -231,7 +229,6 @@ describe('userPreferencesPersistenceSaga', () => {
       'appearance:reduceMotionOnBattery': false,
       'appearance:pauseAnimationsWhenUnfocused': true,
       'labs:settingsVisible': true,
-      'labs:remoteAgentsEnabled': true,
       'labs:plainFolderWorkspacesEnabled': true,
       'labs:tabGroupsEnabled': true,
       'labs:sshMachineSetupEnabled': true,
@@ -266,7 +263,6 @@ describe('userPreferencesPersistenceSaga', () => {
       [setReduceMotionOnBattery(false)],
       [setPauseAnimationsWhenUnfocused(true)],
       [setLabsSettingsVisible(true)],
-      [setLabsRemoteAgentsEnabled(true)],
       [setLabsPlainFolderWorkspacesEnabled(true)],
       [setLabsTabGroupsEnabled(true)],
       [setLabsSshMachineSetupEnabled(true)],
@@ -360,51 +356,6 @@ describe('userPreferencesPersistenceSaga', () => {
     },
   );
 
-  it.each([undefined, null, 'true', 'false', 1, 0, {}, []])(
-    'keeps the RemoteAgents lab off for missing or invalid storage: %j',
-    async (stored) => {
-      mocks.getJSON.mockImplementation((key: string) =>
-        key === 'labs:remoteAgentsEnabled' ? stored : undefined,
-      );
-      const run = startPreferenceStore();
-      await settle();
-      expect(run.getUserPreferences().labsRemoteAgentsEnabled).toBe(false);
-      expect(
-        mocks.setJSON.mock.calls.filter(([key]) => key === 'labs:remoteAgentsEnabled'),
-      ).toEqual([]);
-      await run.stop();
-    },
-  );
-
-  it.each([true, false])(
-    'persists RemoteAgents %s across onboarding reruns and restart',
-    async (enabled) => {
-      const storage: Record<string, unknown> = {};
-      mocks.getJSON.mockImplementation((key: string) => storage[key]);
-      mocks.setJSON.mockImplementation((key: string, value: unknown) => {
-        storage[key] = value;
-      });
-      const first = startPreferenceStore();
-      await settle();
-      first.dispatch(setLabsRemoteAgentsEnabled(!enabled));
-      first.dispatch(toggleLabsRemoteAgents());
-      first.dispatch(setOnboardingFullFlowRequested(true));
-      first.dispatch(resetOnboarding());
-      first.dispatch(goToStep('forge'));
-      await settle();
-      expect(first.getUserPreferences().labsRemoteAgentsEnabled).toBe(enabled);
-      expect(storage['labs:remoteAgentsEnabled']).toBe(enabled);
-      expect(first.getUserPreferences().labsMultiplayerEnabled).toBe(true);
-      await first.stop();
-      const restarted = startPreferenceStore();
-      await settle();
-      expect(restarted.getUserPreferences().labsRemoteAgentsEnabled).toBe(enabled);
-      restarted.dispatch(resetOnboarding());
-      expect(restarted.getUserPreferences().labsRemoteAgentsEnabled).toBe(enabled);
-      await restarted.stop();
-    },
-  );
-
   it.each([undefined, null, 'true', 1, {}])(
     'keeps the plain-folder lab off for missing or invalid storage: %j',
     async (stored) => {
@@ -455,27 +406,6 @@ describe('userPreferencesPersistenceSaga', () => {
     await run.stop();
   });
 
-  it('keeps RemoteAgents off until delayed preference hydration finishes without resetting it on rerun', async () => {
-    let finish!: (enabled: boolean) => void;
-    mocks.getJSON.mockImplementation((key: string) =>
-      key === 'labs:remoteAgentsEnabled'
-        ? new Promise<boolean>((resolve) => {
-            finish = resolve;
-          })
-        : undefined,
-    );
-    const run = startPreferenceStore();
-    expect(run.getUserPreferences().labsRemoteAgentsEnabled).toBe(false);
-    run.dispatch(resetOnboarding());
-    finish(true);
-    await settle();
-    expect(run.getUserPreferences().labsRemoteAgentsEnabled).toBe(true);
-    run.dispatch(setOnboardingFullFlowRequested(true));
-    run.dispatch(resetOnboarding());
-    expect(run.getUserPreferences().labsRemoteAgentsEnabled).toBe(true);
-    await run.stop();
-  });
-
   it.each([true, false])('hydrates Labs visibility saved as %s', async (visible) => {
     mocks.getJSON.mockImplementation((key: string) =>
       key === 'labs:settingsVisible' ? visible : undefined,
@@ -501,7 +431,7 @@ describe('userPreferencesPersistenceSaga', () => {
 
   it('restores both visibility choices across launches without changing experiments', async () => {
     const stored: Record<string, unknown> = {
-      'labs:remoteAgentsEnabled': true,
+      'labs:tabGroupsEnabled': true,
     };
     mocks.getJSON.mockImplementation((key: string) => stored[key]);
     mocks.setJSON.mockImplementation((key: string, value: unknown) => {
@@ -519,7 +449,7 @@ describe('userPreferencesPersistenceSaga', () => {
     await settle();
     expect(second.getUserPreferences().labsSettingsVisible).toBe(true);
     expect(second.getUserPreferences().labsMultiplayerEnabled).toBe(true);
-    expect(second.getUserPreferences().labsRemoteAgentsEnabled).toBe(true);
+    expect(second.getUserPreferences().labsTabGroupsEnabled).toBe(true);
     second.dispatch(toggleLabsSettingsVisibility());
     await settle();
     expect(stored['labs:settingsVisible']).toBe(false);
@@ -529,8 +459,8 @@ describe('userPreferencesPersistenceSaga', () => {
     await settle();
     expect(third.getUserPreferences().labsSettingsVisible).toBe(false);
     expect(third.getUserPreferences().labsMultiplayerEnabled).toBe(true);
-    expect(third.getUserPreferences().labsRemoteAgentsEnabled).toBe(true);
-    expect(stored['labs:remoteAgentsEnabled']).toBe(true);
+    expect(third.getUserPreferences().labsTabGroupsEnabled).toBe(true);
+    expect(stored['labs:tabGroupsEnabled']).toBe(true);
     await third.stop();
   });
 

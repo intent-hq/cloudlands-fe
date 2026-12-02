@@ -7,8 +7,8 @@
     defaultState: 'default',
     states: {
       default: { props: {} },
-      mixed: { props: { enabled: ['remoteAgents', 'tabGroups'] } },
-      desktop: { props: { desktop: true, enabled: ['remoteAgents', 'plainFolders'] } },
+      mixed: { props: { enabled: ['tabGroups'] } },
+      desktop: { props: { desktop: true, enabled: ['plainFolders'] } },
     },
   });
 </script>
@@ -18,17 +18,15 @@
   import { store as appStore } from '$store/renderer/store';
   import {
     setLabsPlainFolderWorkspacesEnabled,
-    setLabsRemoteAgentsEnabled,
     setLabsTabGroupsEnabled,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import LabsSettings from './LabsSettings.svelte';
 
-  type Lab = 'remoteAgents' | 'plainFolders' | 'tabGroups';
+  type Lab = 'plainFolders' | 'tabGroups';
 
   let { enabled = [], desktop = false }: { enabled?: Lab[]; desktop?: boolean } = $props();
 
   const setters = {
-    remoteAgents: setLabsRemoteAgentsEnabled,
     plainFolders: setLabsPlainFolderWorkspacesEnabled,
     tabGroups: setLabsTabGroupsEnabled,
   } as const;
@@ -50,7 +48,6 @@
   }
 
   onDestroy(() => {
-    appStore.dispatch(setLabsRemoteAgentsEnabled(previousPreferences.labsRemoteAgentsEnabled));
     appStore.dispatch(
       setLabsPlainFolderWorkspacesEnabled(previousPreferences.labsPlainFolderWorkspacesEnabled),
     );

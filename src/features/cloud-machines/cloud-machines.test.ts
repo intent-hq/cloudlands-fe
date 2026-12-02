@@ -53,7 +53,6 @@ import {
   selectRemoteMachine,
   selectStartOnOptions,
 } from '$features/remote-machines/remote-machines-selectors';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import {
   providerProfilesLoaded,
   setProviderEnabled,
@@ -506,22 +505,13 @@ describe('Start On entry names', () => {
   });
 });
 
-describe('Remote agents off', () => {
+describe('an agent already on a cloud machine', () => {
   let restore: () => void = () => {};
   afterEach(() => restore());
 
-  it('offers no cloud machine in Start On', () => {
-    store.init();
-    restore = setupCloudMachinesFixture('providers');
-    store.dispatch(remoteMachinesLoaded({ ...remoteSnapshot(), initialAgentPlacement: true }));
-    store.dispatch(setLabsRemoteAgentsEnabled(false));
-    expect(startOnCloud(store.state)).toBeNull();
-  });
-
-  it('still shows an agent already on E2B, with its sandbox state', () => {
+  it('shows its sandbox state', () => {
     store.init();
     restore = setupCloudMachinesFixture('connected');
-    store.dispatch(setLabsRemoteAgentsEnabled(false));
     const sandbox = E2B_SANDBOXES[2]!;
     const location = agentMachineLocation(
       {

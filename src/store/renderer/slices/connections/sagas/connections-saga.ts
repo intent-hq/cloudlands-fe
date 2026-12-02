@@ -166,11 +166,11 @@ function workflowErrorMessage(
 ): string {
   const message = toError(error).message;
   if (intent.kind !== 'connect' || !message.includes(NODE_REFUSED_MARKER)) return message;
-  const refusal: NodeRefusal | 'unknown' = message.includes(`${NODE_REFUSED_MARKER}:labs-off`)
-    ? 'labs-off'
-    : message.includes(`${NODE_REFUSED_MARKER}:backend-unsupported`)
-      ? 'backend-unsupported'
-      : 'unknown';
+  const refusal: NodeRefusal | 'unknown' = message.includes(
+    `${NODE_REFUSED_MARKER}:backend-unsupported`,
+  )
+    ? 'backend-unsupported'
+    : 'unknown';
   return nodeRefusalMessage(refusal, intent.params.label, backend);
 }
 

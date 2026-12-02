@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { prepareNodeRequest as prepareWithCapabilities } from './node-placement-policy';
 function prepareNodeRequest(
-  ...args: [string, unknown, (method: string, params?: unknown) => Promise<unknown>, () => boolean]
+  ...args: [string, unknown, (method: string, params?: unknown) => Promise<unknown>]
 ) {
   return prepareWithCapabilities(...args, () => args[2]('client.hello', {}));
 }
@@ -21,34 +21,19 @@ describe('launch without a manual placement step', () => {
     ['agent.delegate', { workspaceId: 'ws', taskNoteId: 'task' }],
     ['agent.wakeOrCreate', { workspaceId: 'ws', name: 'Builder' }],
     ['workspace.create', { checkoutMode: 'cow', initialAgent: { prompt: 'Build' } }],
-  ])('leaves omitted placement to the head for %s with Labs off', async (method, input) => {
-    await expect(
-      prepareNodeRequest(method as string, input, request(), () => false),
-    ).resolves.toEqual(input);
+  ])('leaves omitted placement to the head for %s', async (method, input) => {
+    await expect(prepareNodeRequest(method as string, input, request())).resolves.toEqual(input);
   });
 
   it('preserves legacy worktree intent instead of injecting a shared choice', async () => {
     const input = { workspaceId: 'ws', isolation: 'worktree' };
-    await expect(
-      prepareNodeRequest('agent.create', input, request(), () => false),
-    ).resolves.toEqual(input);
-  });
-
-  it('does not replace an inherited remote choice when Labs is off', async () => {
-    await expect(
-      prepareNodeRequest(
-        'agent.create',
-        { workspaceId: 'ws' },
-        request({ target: 'remote', checkout: 'isolated' }),
-        () => false,
-      ),
-    ).rejects.toThrow(/Labs/);
+    await expect(prepareNodeRequest('agent.create', input, request())).resolves.toEqual(input);
   });
 
   it('preserves isolated intent without prompting', async () => {
     const placement = { target: 'local', checkout: 'isolated' };
     await expect(
-      prepareNodeRequest('agent.create', { workspaceId: 'ws' }, request(placement), () => false),
+      prepareNodeRequest('agent.create', { workspaceId: 'ws' }, request(placement)),
     ).resolves.toEqual({ workspaceId: 'ws', placement });
   });
 });

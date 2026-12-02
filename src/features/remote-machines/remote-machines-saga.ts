@@ -28,10 +28,8 @@ import { confirm } from '$lib/components/patterns/confirm';
 import { notify } from '$lib/components/patterns/notify';
 import { store } from '$store/renderer/store';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
 import { principalReceived } from '$store/renderer/slices/principal/principal-slice';
-import { selectRemoteMachinesOn } from './remote-machines-selectors';
 import {
   executorBackendRevoked,
   executorRevokeRequested,
@@ -122,17 +120,8 @@ function unexposeReply(reply: unknown): RemoteMachineUnexposeResult {
 }
 
 /**
- * The Labs "Remote agents" flag is the only switch: off, nothing is read or
- * changed. An orchestrator needs no switch: agents run only on its machines.
- */
-function labsEnabled(): boolean {
-  return selectRemoteMachinesOn.select(store.state);
-}
-
-/**
- * Read the list when the backend first reports it is an orchestrator: the
- * reconnect refresh may run before the hello says so, and with the Labs flag
- * off that refresh read nothing.
+ * Read the list again when the backend first reports it is an orchestrator:
+ * the reconnect refresh may run before the hello says so.
  */
 function* refreshOnOrchestrator(): SagaGenerator<void> {
   if (!selectIsOrchestratorBackend.select(store.state)) return;
@@ -292,7 +281,6 @@ function* readSnapshot(): SagaGenerator<Parameters<typeof remoteMachinesLoaded>[
 const SNAPSHOT_ATTEMPTS = 3;
 
 function* refresh(): SagaGenerator<void> {
-  if (!labsEnabled()) return;
   for (let attempt = 0; attempt < SNAPSHOT_ATTEMPTS; attempt += 1) {
     const started = generation();
     const snapshot = yield* call(readSnapshot);
@@ -304,7 +292,6 @@ function* refresh(): SagaGenerator<void> {
 }
 
 function* expose(action: ReturnType<typeof remoteMachineExposeRequested>): SagaGenerator<void> {
-  if (!labsEnabled()) return;
   const [connectionId, enableListener, confirmed] = action.payload;
   if (store.state.remoteMachines.pending[connectionId]) return;
   const machine = selectConnectionLabel.select(store.state, connectionId);
@@ -341,7 +328,6 @@ function* expose(action: ReturnType<typeof remoteMachineExposeRequested>): SagaG
 }
 
 function* unexpose(action: ReturnType<typeof remoteMachineUnexposeRequested>): SagaGenerator<void> {
-  if (!labsEnabled()) return;
   const [machineId, connectionId, stopAgents] = action.payload;
   if (store.state.remoteMachines.pending[machineId]) return;
   const name = store.state.remoteMachines.machines[machineId]?.name ?? machineId;
@@ -382,7 +368,6 @@ function* unexpose(action: ReturnType<typeof remoteMachineUnexposeRequested>): S
 }
 
 function* revokeExecutor(action: ReturnType<typeof executorRevokeRequested>): SagaGenerator<void> {
-  if (!labsEnabled()) return;
   const [credentialId] = action.payload;
   if (store.state.remoteMachines.pending[credentialId]) return;
   const backend = store.state.remoteMachines.executorBackends?.find(
@@ -416,7 +401,6 @@ function* revokeExecutor(action: ReturnType<typeof executorRevokeRequested>): Sa
 function* refreshMachine(
   action: ReturnType<typeof remoteMachineRefreshRequested>,
 ): SagaGenerator<void> {
-  if (!labsEnabled()) return;
   const [machineId] = action.payload;
   const key = machineRefreshKey(machineId);
   if (store.state.remoteMachines.pending[key]) return;
@@ -452,7 +436,6 @@ function staleOrder(error: unknown): MachineOrderRow[] | null {
  * puts the previous order back.
  */
 function* setOrder(action: ReturnType<typeof machineOrderSetRequested>): SagaGenerator<void> {
-  if (!labsEnabled()) return;
   const state = store.state.remoteMachines;
   if (!state.machineOrder || !state.order || state.orderSaving) return;
   const [keys] = action.payload;
@@ -552,10 +535,7 @@ function* announceRemoval(action: ReturnType<typeof remoteMachineRemoved>): Saga
 }
 
 export function* remoteMachinesSaga(): SagaGenerator<void> {
-  yield* takeLatest(
-    [remoteMachinesRefreshRequested, backendReconnected, setLabsRemoteAgentsEnabled],
-    refresh,
-  );
+  yield* takeLatest([remoteMachinesRefreshRequested, backendReconnected], refresh);
   yield* takeLatest(principalReceived, refreshOnOrchestrator);
   yield* takeEvery(remoteMachineExposeRequested, expose);
   yield* takeEvery(remoteMachineUnexposeRequested, unexpose);

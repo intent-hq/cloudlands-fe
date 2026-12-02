@@ -50,7 +50,6 @@
       unreachable: sceneState('unreachable'),
       'wrong-token': sceneState('wrong-token'),
       'backend-unsupported': sceneState('backend-unsupported'),
-      'labs-off': sceneState('labs-off'),
       // An orchestrator host's row menu: no "Let <backend> run agents here".
       'orchestrator-menu': {
         props: { scene: 'orchestrator-menu' },
@@ -90,7 +89,6 @@
       'invite-update-required': sceneState('invite-update-required'),
       'invite-not-owner': sceneState('invite-not-owner'),
       'invites-unsupported': sceneState('invites-unsupported'),
-      'invite-labs-off': sceneState('invite-labs-off'),
       'link-version': sceneState('link-version'),
     },
     captureReadiness: { selector: '[data-nodes-scene][data-ready]' },

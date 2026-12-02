@@ -18,7 +18,6 @@ vi.mock('$store/renderer/store', () => ({
   store: {
     state: {
       daemonHealth: { connectionGeneration: 0 },
-      userPreferences: { labsRemoteAgentsEnabled: false },
     },
   },
 }));

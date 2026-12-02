@@ -251,7 +251,6 @@ export const mockUserPreferences: UserPreferencesState = {
   reduceMotionOnBattery: false,
   pauseAnimationsWhenUnfocused: false,
   labsMultiplayerEnabled: true,
-  labsRemoteAgentsEnabled: false,
   labsPlainFolderWorkspacesEnabled: false,
   labsTabGroupsEnabled: false,
   labsSshMachineSetupEnabled: false,

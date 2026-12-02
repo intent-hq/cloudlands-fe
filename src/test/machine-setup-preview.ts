@@ -1,5 +1,4 @@
 import { store } from '$store/renderer/store';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
 import { pasteFailed, pasteFieldOpened, pasteTestingStarted } from '$features/nodes/nodes-slice';
 import {
@@ -90,11 +89,9 @@ function fail(step: SshSetupStep, failure: Omit<SshRunFailure, 'step'>, log: str
 
 /** Put the wizard in `state`; returns the restore. */
 export function setupMachineSetupFixture(state: MachineSetupPreviewState): () => void {
-  const previousLabs = store.state.userPreferences?.labsRemoteAgentsEnabled === true;
-  store.dispatch(setLabsRemoteAgentsEnabled(state === 'pick-with-node'));
   store.dispatch(
     remoteMachinesLoaded({
-      supported: true,
+      supported: state === 'pick-with-node',
       machines: [],
       localFingerprint: null,
       executorBackends: [],
@@ -229,6 +226,5 @@ export function setupMachineSetupFixture(state: MachineSetupPreviewState): () =>
 
   return () => {
     store.dispatch(machineSetupClosed());
-    store.dispatch(setLabsRemoteAgentsEnabled(previousLabs));
   };
 }

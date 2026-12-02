@@ -8,7 +8,6 @@ import { warmImport } from '../../../test/warm-import';
 import { m } from '$shared/paraglide/messages.js';
 import { store } from '$store/renderer/store';
 import { settingsFormSaga } from '$store/renderer/slices/settings-events/sagas/settings-form-saga';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 
 let stop: () => void;
 beforeEach(() => {
@@ -224,18 +223,7 @@ describe('GitWorkspaceSettings — git credential toggle (§5.12)', () => {
     return () => document.getElementById(toggle.getAttribute('aria-describedby') ?? '');
   }
 
-  it('describes only local behaviour when remote agents Labs is off', async () => {
-    store.dispatch(setLabsRemoteAgentsEnabled(false));
-    const description = await renderDescription();
-
-    expect(description()?.textContent).toContain(
-      m.settings_gitWorkspace_gitCredentials_description(),
-    );
-    expect(description()?.textContent).not.toContain('GH_TOKEN');
-  });
-
-  it('adds the remote-machine behaviour when remote agents Labs is on, and follows the flag', async () => {
-    store.dispatch(setLabsRemoteAgentsEnabled(true));
+  it('adds the remote-machine behaviour', async () => {
     const description = await renderDescription();
 
     expect(description()?.textContent).toContain(
@@ -244,9 +232,6 @@ describe('GitWorkspaceSettings — git credential toggle (§5.12)', () => {
     const info = () =>
       description()?.querySelector('[data-field-info]')?.getAttribute('aria-label') ?? '';
     expect(info()).toContain(m.settings_gitWorkspace_gitCredentials_remoteDescription());
-
-    store.dispatch(setLabsRemoteAgentsEnabled(false));
-    await waitFor(() => expect(info()).not.toContain('GH_TOKEN'));
   });
 });
 
