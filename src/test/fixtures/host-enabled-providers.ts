@@ -16,6 +16,7 @@ import {
 } from '$store/renderer/slices/workspace/workspace-slice';
 import { selectPrincipalActionContext } from '$store/renderer/slices/principal/principal-selectors';
 import { createMockWorkspace } from '../factories/workspace.factory';
+import { WorkspaceId } from '$shared/types/branded-ids';
 import { HOST_EXECUTION_FIXTURE } from './host-execution-state';
 
 /**
@@ -89,7 +90,8 @@ function admitOwnerWorkspaces(workspaceIds: string[]): void {
   for (const workspace of getItems(store.state.workspace.workspaces)) {
     store.dispatch(updateWorkspaceEntity(workspace.id, { myRole: 'owner', canManage: true }));
   }
-  for (const id of workspaceIds) {
+  for (const raw of workspaceIds) {
+    const id = WorkspaceId(raw);
     if (getItem(store.state.workspace.workspaces, id)) continue;
     store.dispatch(
       setWorkspaceEntity(createMockWorkspace({ id, myRole: 'owner', canManage: true })),
