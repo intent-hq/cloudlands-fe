@@ -4,6 +4,16 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.412.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.412.2...v2.412.3) (2026-12-02)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.340 ([#5312](https://github.com/intent-hq/cloudlands-fe/issues/5312)) ([9349f05](https://github.com/intent-hq/cloudlands-fe/commit/9349f05710b0bb321cad988651eaf07e6763ed29))
+* bump intentd sidecar to v0.11.341 ([#5319](https://github.com/intent-hq/cloudlands-fe/issues/5319)) ([bbd92a4](https://github.com/intent-hq/cloudlands-fe/commit/bbd92a47e667402509a651193a2bac647bd2e570))
+* **capture:** open screenshot modes on click and follow the pointer across displays ([#5235](https://github.com/intent-hq/cloudlands-fe/issues/5235)) ([b7ebddb](https://github.com/intent-hq/cloudlands-fe/commit/b7ebddbabdbdf257d1d5d341930727acd0c92287))
+* **chat:** normalize CRLF and expand paste chips into hardBreaks ([#5313](https://github.com/intent-hq/cloudlands-fe/issues/5313)) ([a186dc4](https://github.com/intent-hq/cloudlands-fe/commit/a186dc4aed693530736d679bcb456e8ef8ff6482))
+
 ## [2.412.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.412.1...v2.412.2) (2026-12-02)
 
 
