@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { faRotate } from '@fortawesome/free-solid-svg-icons';
   import * as Menu from '$lib/components/ui/menu';
   import { formatInteger } from '$lib/i18n/format';
   import { m } from '$shared/paraglide/messages.js';
@@ -79,9 +78,7 @@
 {/if}
 {#if viewport.mode !== 'fit'}
   <Menu.Separator />
-  <Menu.CommandItem
-    icon={faRotate}
-    label={m.browser_viewport_rotate_label()}
-    onSelect={() => onViewportChange(rotateBrowserViewport(viewport))}
-  />
+  <Menu.Item onSelect={() => onViewportChange(rotateBrowserViewport(viewport))}>
+    {m.browser_viewport_rotate_label()}
+  </Menu.Item>
 {/if}
