@@ -19,7 +19,8 @@ const storeControl = vi.hoisted(() => ({
 }));
 
 vi.mock('$store/renderer/store', async () => {
-  const { createStoreMockModule } = await import('$store/renderer/utils/test-helpers/store-mock');
+  const { createAppStoreMockModule } =
+    await import('$store/renderer/utils/test-helpers/store-mock');
   const {
     addCommentAction,
     commentsReducer,
@@ -33,13 +34,8 @@ vi.mock('$store/renderer/store', async () => {
   storeControl.reset = () => {
     state = { comments: initialState };
   };
-  const readable = <T>(getter: () => T) => ({
-    subscribe: (listener: (value: T) => void) => {
-      listener(getter());
-      return () => {};
-    },
-  });
-  const mockStore = {
+  return createAppStoreMockModule({
+    state: () => state,
     dispatch: (action: any) => {
       if (action?.asyncActionType === 'workspaceNotes/loadNoteCommentsRequested') {
         void storeControl.load(...action.payload).then((comments) => {
@@ -66,23 +62,12 @@ vi.mock('$store/renderer/store', async () => {
         }, action.failure);
         return action.promise;
       }
+      // The backend has no comments for the note.
+      if (action?.asyncActionType === 'comments/loadRequested') action.success([]);
       state = { comments: commentsReducer(state.comments, action as never) };
       return action;
     },
-    get state() {
-      return state;
-    },
-    createSelector: (selectorFunc: (state: any, ...args: any[]) => any) =>
-      Object.assign((...args: any[]) => readable(() => selectorFunc(mockStore.state, ...args)), {
-        select: selectorFunc,
-        effect: (...args: any[]) => selectorFunc(mockStore.state, ...args),
-        withStore:
-          (storeSource: { state?: unknown }) =>
-          (...args: any[]) =>
-            readable(() => selectorFunc(storeSource.state ?? mockStore.state, ...args)),
-      }),
-  };
-  return createStoreMockModule(mockStore);
+  });
 });
 
 // FAKE seam: appClient.comments.add is stubbed so no mutation reaches a
