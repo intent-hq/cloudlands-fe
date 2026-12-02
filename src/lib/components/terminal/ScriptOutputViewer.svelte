@@ -25,6 +25,7 @@
     snapshotRemainderAfterLive,
   } from './retained-output-text';
   import { resolveBrowserLinkForOpen } from '$lib/utils/browser-link-open';
+  import { isExplicitLoopbackAliasUrl } from '$shared/utils/link-helpers';
   import {
     bufferedPrefix,
     joinLiveChunk,
@@ -215,12 +216,16 @@
     fitAddon = new FitAddon();
     xterm.loadAddon(fitAddon);
 
-    // Open localhost URLs in browser panel (resolved through browser:resolve-url
+    // Open localhost and daemon.localhost URLs in browser panel (resolved through browser:resolve-url
     // first, so remote-mode loads land on the daemon host or a tunnel port), others externally.
     function openLink(uri: string) {
       try {
         const url = new URL(uri);
-        if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
+        if (
+          url.hostname === 'localhost' ||
+          url.hostname === '127.0.0.1' ||
+          isExplicitLoopbackAliasUrl(uri)
+        ) {
           void resolveBrowserLinkForOpen(uri).then((resolved) => {
             import('$features/layout/panel-layout-adapter')
               .then(({ getPanelLayoutManager }) => {

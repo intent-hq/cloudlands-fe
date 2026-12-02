@@ -66,10 +66,8 @@
   } from './browser-keyboard-interceptor';
   import { effectiveShortcutReadable } from '$lib/utils/effective-shortcuts';
   import { invoke } from '$lib/electron-bridge';
-  import {
-    isExplicitLoopbackAliasUrl,
-    resolveBrowserLinkUrl,
-  } from '$lib/utils/browser-url-resolution';
+  import { resolveBrowserLinkUrl } from '$lib/utils/browser-url-resolution';
+  import { isExplicitLoopbackAliasUrl } from '$shared/utils/link-helpers';
   import BrowserOverflowMenu from './BrowserOverflowMenu.svelte';
   import { isIntentOsRenderer } from '$lib/utils/intent-os-renderer';
   import { registerPageFullScreen } from './page-full-screen';

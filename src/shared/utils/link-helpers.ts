@@ -101,6 +101,24 @@ export function isAuthUrl(url: string): boolean {
   }
 }
 
+/**
+ * True when `url` targets one of the explicit loopback aliases the main-process
+ * resolver rewrites (`daemon.localhost` → daemon host, `client.localhost` →
+ * this machine); mirrors the alias branch of `classifyLoopbackHost` in
+ * `features/browser/main/loopback-rewrite.ts`, which renderer code cannot
+ * import. Bare `127.0.0.1` / `localhost` / `[::1]` are NOT aliases: resolving
+ * them from the address bar re-tunnels an already-tunneled URL
+ * (intent-hq/monorepo#2404).
+ */
+export function isExplicitLoopbackAliasUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === 'daemon.localhost' || host === 'client.localhost';
+  } catch {
+    return false;
+  }
+}
+
 /** Detect whether a URL points to GitHub. */
 export function isGitHubUrl(url: string): boolean {
   try {

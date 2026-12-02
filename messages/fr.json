@@ -6606,6 +6606,7 @@
   "ui_linkTooltip_gitHubUnavailable_description": "Les détails GitHub sont indisponibles. Survolez à nouveau le lien pour réessayer.",
   "ui_linkTooltip_gitHubUpdated_before": "mis à jour ",
   "ui_linkTooltip_inAppHint_tooltip": "Cliquer pour ouvrir · Maintenir {key} pour ouvrir dans l'application",
+  "ui_linkTooltip_openInAppHint_tooltip": "Cliquer pour ouvrir dans l'application",
   "ui_linkTooltip_resourceIssue_label": "Ticket",
   "ui_linkTooltip_resourceLoading_ariaLabel": "Chargement des détails de {provider}",
   "ui_linkTooltip_resourceLocked_label": "Verrouillé",

@@ -8,6 +8,7 @@ import {
 import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
 import { CHIEF_WORKSPACE_ID, type WorkspaceId } from '$shared/types/branded-ids';
 import type { GithubLinkDefaultAction, LinkHandlerOptions } from '$shared/utils/link-helpers';
+import type { ResolvedBrowserLinkTarget } from '$lib/utils/browser-link-open';
 import type { Workspace } from '$shared/types';
 import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
 import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
@@ -45,7 +46,9 @@ vi.mock('../../shared/generated/ipc-client', () => ({
 }));
 
 // Entry-point URL resolution (loopback rewrite/probe/tunnel); echoes by default
-const resolveBrowserLinkForOpenMock = vi.hoisted(() => vi.fn(async (url: string) => ({ url })));
+const resolveBrowserLinkForOpenMock = vi.hoisted(() =>
+  vi.fn(async (url: string): Promise<ResolvedBrowserLinkTarget> => ({ url })),
+);
 vi.mock('$lib/utils/browser-link-open', () => ({
   resolveBrowserLinkForOpen: resolveBrowserLinkForOpenMock,
 }));
@@ -1307,6 +1310,78 @@ describe('handleLink – flipped http(s) routing and link action menu', () => {
     expect(result).toBe(true);
     expect(showLinkActionMenuMock).not.toHaveBeenCalled();
     expect(invokeIpcMock).toHaveBeenCalledWith('shell:openExternal', { url });
+  });
+});
+
+// The system browser cannot resolve Intent's loopback aliases to the daemon host.
+describe('handleLink – loopback alias links open in the app', () => {
+  const tunneledUrl = 'http://127.0.0.1:54321/';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    'http://daemon.localhost:8312/workspace/ws-1?note=spec',
+    'https://daemon.localhost:8443/',
+    'http://client.localhost:5173/',
+    'http://daemon.localhost:3000/auth/callback',
+  ])('plain click resolves %s and opens it in the browser panel', async (url) => {
+    resolveBrowserLinkForOpenMock.mockResolvedValueOnce({ url: tunneledUrl, requestedUrl: url });
+
+    const result = await handleLink(url, {
+      workspaceId: TEST_WORKSPACE_ID,
+      event: new MouseEvent('click'),
+    });
+
+    expect(result).toBe(true);
+    expect(resolveBrowserLinkForOpenMock).toHaveBeenCalledWith(url);
+    expect(openBrowserPanelMock).toHaveBeenCalledWith(tunneledUrl, undefined, undefined, url);
+    expect(invokeIpcMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps Cmd+Click in the browser panel', async () => {
+    const url = 'http://daemon.localhost:8312/';
+    const event = new MouseEvent('click', { metaKey: true, ctrlKey: true });
+
+    expect(await handleLink(url, { workspaceId: TEST_WORKSPACE_ID, event })).toBe(true);
+    expect(openBrowserPanelMock).toHaveBeenCalledWith(url, undefined, undefined, undefined);
+    expect(invokeIpcMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'http://daemon.localhost.example.com/',
+    'http://daemon.localhost@example.com/',
+    'http://notdaemon.localhost:8312/',
+    'http://localhost:8312/',
+    'https://example.com/daemon.localhost',
+  ])('plain click opens look-alike %s in the external browser', async (url) => {
+    const result = await handleLink(url, {
+      workspaceId: TEST_WORKSPACE_ID,
+      event: new MouseEvent('click'),
+    });
+
+    expect(result).toBe(true);
+    expect(invokeIpcMock).toHaveBeenCalledWith('shell:openExternal', { url });
+    expect(openBrowserPanelMock).not.toHaveBeenCalled();
+  });
+
+  it('opens in the external browser without a workspace', async () => {
+    const url = 'http://daemon.localhost:8312/';
+
+    expect(await handleLink(url, { event: new MouseEvent('click') })).toBe(true);
+    expect(invokeIpcMock).toHaveBeenCalledWith('shell:openExternal', { url });
+    expect(openBrowserPanelMock).not.toHaveBeenCalled();
+  });
+
+  it('honors forceExternal', async () => {
+    const url = 'http://daemon.localhost:8312/';
+
+    expect(await handleLink(url, { workspaceId: TEST_WORKSPACE_ID, forceExternal: true })).toBe(
+      true,
+    );
+    expect(invokeIpcMock).toHaveBeenCalledWith('shell:openExternal', { url });
+    expect(openBrowserPanelMock).not.toHaveBeenCalled();
   });
 });
 
