@@ -3,9 +3,15 @@ const mocks = vi.hoisted(() => ({ dispatch: vi.fn(), panel: vi.fn(), enabled: vi
 vi.mock('$store/renderer/store', () => ({
   store: { state: {}, dispatch: mocks.dispatch, createSelector: () => ({ select: vi.fn() }) },
 }));
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectLabsMultiplayerEnabled: { select: mocks.enabled },
-}));
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectLabsMultiplayerEnabled: { select: mocks.enabled },
+  }),
+);
 vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
   selectFocusedPanelId: { select: () => 'another-panel' },
   selectPanelIds: { select: () => ['discussion-panel', 'another-panel'] },

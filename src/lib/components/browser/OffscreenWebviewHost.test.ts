@@ -85,9 +85,15 @@ vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
   }),
 }));
 
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectZoomFactor: () => zoomFactorStore,
-}));
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectZoomFactor: () => zoomFactorStore,
+  }),
+);
 
 vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
   updateTabBrowserUrl: (...args: unknown[]) => ({
@@ -97,7 +103,7 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
 }));
 
 vi.mock('$store/renderer/store', () => ({
-  store: { dispatch: dispatchMock },
+  store: { createSelector: (select: unknown) => ({ select }), dispatch: dispatchMock },
 }));
 
 import OffscreenWebviewHost from './OffscreenWebviewHost.svelte';

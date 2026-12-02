@@ -406,10 +406,16 @@ vi.mock('$store/renderer/slices/comments/comments-slice', async () => {
   };
 });
 
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectNoteFontStyle: () => constantReadable('sans'),
-  selectSpellcheckEnabled: () => constantReadable(true),
-}));
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectNoteFontStyle: () => constantReadable('sans'),
+    selectSpellcheckEnabled: () => constantReadable(true),
+  }),
+);
 
 vi.mock('$store/renderer/slices/workspace-navigation/workspace-navigation-selectors', () => ({
   selectWorkspaceNavigationHistory: {

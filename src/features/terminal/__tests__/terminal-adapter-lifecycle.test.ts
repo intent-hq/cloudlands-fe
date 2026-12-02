@@ -98,18 +98,26 @@ vi.mock('../../../shared/logger', () => ({
 vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
   selectPrincipalActionContext: { select: () => null },
 }));
-vi.mock('$store/renderer/store', () => ({ store: { dispatch: vi.fn(), state: {} } }));
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectCodeFontFamilyCSS: Object.assign(
-    () => ({
-      subscribe: (fn: (v: string) => void) => {
-        fn(fontMock.current);
-        return () => undefined;
-      },
-    }),
-    { select: () => fontMock.current },
-  ),
+vi.mock('$store/renderer/store', () => ({
+  store: { createSelector: (select: unknown) => ({ select }), dispatch: vi.fn(), state: {} },
 }));
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectCodeFontFamilyCSS: Object.assign(
+      () => ({
+        subscribe: (fn: (v: string) => void) => {
+          fn(fontMock.current);
+          return () => undefined;
+        },
+      }),
+      { select: () => fontMock.current },
+    ),
+  }),
+);
 vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
   closeActiveTerminalRequested: vi.fn((workspaceId: string) => ({ payload: [workspaceId] })),
   toggleTerminalOverlay: vi.fn((workspaceId: string) => ({ payload: [workspaceId] })),
