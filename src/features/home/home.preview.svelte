@@ -60,6 +60,7 @@
       | 'lineage-search'
       | 'lineage-none'
       | 'lineage-narrow'
+      | 'row-menu'
       | 'empty'
       | 'assistant'
       | 'assistant-actions'
@@ -106,6 +107,8 @@
       'lineage-search': { props: { scenario: 'lineage-search' } },
       'lineage-none': { props: { scenario: 'lineage-none' } },
       'lineage-narrow': { props: { scenario: 'lineage-narrow' } },
+      // The row's right-click menu with lineage on ("New workspace from this…" in its open section).
+      'row-menu': { props: { scenario: 'row-menu' } },
       empty: { props: { scenario: 'empty' } },
       assistant: { props: { scenario: 'assistant' } },
       'assistant-actions': { props: { scenario: 'assistant-actions' } },
@@ -489,6 +492,29 @@
     },
   };
   onMount(() => {
+    if (scenario !== 'row-menu') return;
+    // Right-click the first row once it renders; the menu opens inside the frame.
+    let frame = 0;
+    const openRowMenu = () => {
+      const row = previewRoot?.querySelector<HTMLElement>('[data-home-workspace]');
+      if (!row) {
+        frame = requestAnimationFrame(openRowMenu);
+        return;
+      }
+      const bounds = row.getBoundingClientRect();
+      row.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: bounds.left + 160,
+          clientY: bounds.top + bounds.height / 2,
+        }),
+      );
+    };
+    frame = requestAnimationFrame(openRowMenu);
+    return () => cancelAnimationFrame(frame);
+  });
+  onMount(() => {
     if (scenario !== 'pr-status-list' && scenario !== 'board-pr-status') return;
     const root = previewRoot;
     if (!root) return;
@@ -580,7 +606,7 @@
         ? { workspaceLabels: 1 }
         : scenario === 'auto-archive'
           ? { workspaceAutoArchiveOptOut: 1 }
-          : scenario.startsWith('lineage')
+          : scenario.startsWith('lineage') || scenario === 'row-menu'
             ? { workspaceLineage: 1 }
             : {},
     );
