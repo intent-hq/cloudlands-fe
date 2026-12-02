@@ -10,11 +10,21 @@ const loaded$ = writable(true);
 vi.mock('$lib/components/chat/ChatPanel.svelte', async () => ({
   default: (await import('$lib/components/chat/__tests__/mocks/SlotOnly.svelte')).default,
 }));
-vi.mock('$store/renderer/store', () => ({ store: { dispatch: mocks.dispatch } }));
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAllWorkspaceAgents: () => agents$,
-  selectAgentsLoaded: () => loaded$,
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: mocks.dispatch,
+  }),
 }));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAllWorkspaceAgents: () => agents$,
+    selectAgentsLoaded: () => loaded$,
+  }),
+);
 
 import HomeWorkspaceChat from './HomeWorkspaceChat.svelte';
 import { setHomePreviewAgent } from './home-workspaces-slice';

@@ -38,7 +38,10 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', as
   selectWorkspaceHasUnreadForegroundAgents: () => live.unread,
 }));
 
-vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', () => ({
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors')
+  >()),
   selectMultiSelectSidebarSelectedTabIds: () => live.selected,
   selectHiddenSidebarTabIds: () => live.hidden,
 }));
@@ -52,25 +55,39 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   selectIsPlainFolderWorkspace: () => live.plainFolder,
 }));
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectWorkspaceHasBrowserTabs: () => live.hasBrowserTabs,
 }));
 
-vi.mock('$store/renderer/slices/terminals/terminals-selectors', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/terminals/terminals-selectors')
+  >()),
   selectTerminalsForWorkspace: () => live.terminals,
 }));
 
-vi.mock('$store/renderer/slices/scripts/scripts-selectors', () => ({
+vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-selectors')>()),
   selectWorkspaceScriptEntries: () => live.scripts,
 }));
 
-vi.mock('$store/renderer/slices/presence/presence-selectors', () => ({
+vi.mock('$store/renderer/slices/presence/presence-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/presence/presence-selectors')>()),
   selectWorkspacePeopleTilePeople: () => live.people,
 }));
 
-vi.mock('$store/renderer/slices/workspace-share/workspace-share-selectors', () => ({
-  selectWorkspacePeopleInvites: () => live.invites,
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-share/workspace-share-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-share/workspace-share-selectors')
+    >()),
+    selectWorkspacePeopleInvites: () => live.invites,
+  }),
+);
 
 function agent(id: string, overrides: Partial<AgentSession> = {}): AgentSession {
   return {

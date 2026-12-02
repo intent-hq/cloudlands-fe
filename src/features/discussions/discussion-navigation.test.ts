@@ -15,7 +15,10 @@ vi.mock(
     selectLabsMultiplayerEnabled: { select: mocks.enabled },
   }),
 );
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectFocusedPanelId: { select: () => 'another-panel' },
   selectPanelIds: { select: () => ['discussion-panel', 'another-panel'] },
   selectPanel: { select: mocks.panel },

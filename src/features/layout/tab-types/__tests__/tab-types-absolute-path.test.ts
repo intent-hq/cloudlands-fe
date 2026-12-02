@@ -109,7 +109,8 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   ),
 }));
 
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectFileTrackingChanges: createMockSelector(() => mockReduxState.ftChanges),
   selectFileTrackingCommits: createMockSelector(() => mockReduxState.ftCommits),
   selectFileTrackingOlderCommits: createMockSelector(() => []),
@@ -117,11 +118,15 @@ vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
   selectFileTrackingBoundarySha: createMockSelector(() => null),
 }));
 
-vi.mock('$store/renderer/slices/git-roots/git-roots-selectors', () => ({
+vi.mock('$store/renderer/slices/git-roots/git-roots-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/git-roots/git-roots-selectors')
+  >()),
   selectGitRoots: createMockSelector(() => mockReduxState.gitRoots),
 }));
 
-vi.mock('$store/renderer/slices/git/git-selectors', () => ({
+vi.mock('$store/renderer/slices/git/git-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-selectors')>()),
   selectGitRead: createMockSelector(() => undefined),
   emptySecondaryRootState: {
     status: null,
@@ -135,7 +140,10 @@ vi.mock('$store/renderer/slices/git/git-selectors', () => ({
   })),
 }));
 
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/ui-layout/ui-layout-selectors')
+  >()),
   selectLineWrapping: createMockSelector(() => false),
   selectFoldUnchanged: createMockSelector(() => false),
   selectDiffSideBySide: createMockSelector(() => false),
@@ -155,11 +163,15 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
   }),
 }));
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectFocusedPanelId: createMockSelector(() => null),
 }));
 
-vi.mock('$store/renderer/slices/files/files-selectors', () => ({
+vi.mock('$store/renderer/slices/files/files-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/files/files-selectors')>()),
   selectOriginalFileContent: createMockSelector(() => null),
 }));
 
@@ -173,7 +185,8 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/theme/theme-selectors', () => ({
+vi.mock('$store/renderer/slices/theme/theme-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/theme/theme-selectors')>()),
   selectIsDarkTheme: createMockSelector(() => false),
 }));
 

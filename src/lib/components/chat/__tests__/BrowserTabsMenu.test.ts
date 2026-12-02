@@ -36,7 +36,7 @@ vi.mock('$store/renderer/store', async () => {
   return createAppStoreMockModule({ state: () => mockState, dispatch: dispatchMock });
 });
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => {
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => {
   const readable = (getter: () => unknown) => ({
     subscribe: (run: (value: unknown) => void) => (run(getter()), () => {}),
   });
@@ -44,7 +44,13 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => {
   selectPanels.select = () => layoutState.panels;
   const selectHiddenTabs = () => readable(() => layoutState.hiddenTabs);
   selectHiddenTabs.select = () => layoutState.hiddenTabs;
-  return { selectPanels, selectHiddenTabs };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+    >()),
+    selectPanels,
+    selectHiddenTabs,
+  };
 });
 
 import BrowserTabsMenu from '../BrowserTabsMenu.svelte';

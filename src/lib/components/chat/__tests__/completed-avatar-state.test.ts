@@ -50,13 +50,19 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (i
   };
 });
 
-vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', () => ({
+vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/chat-state/chat-state-selectors')
+  >()),
   selectChatReceivedFirstChunk: () => makeReadable(false),
   selectChatLastChunkReceivedAt: () => makeReadable(0),
   selectPendingQuestionRecovery: () => makeReadable(undefined),
 }));
 
-vi.mock('$store/renderer/slices/permission/permission-selectors', () => ({
+vi.mock('$store/renderer/slices/permission/permission-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/permission/permission-selectors')
+  >()),
   selectPendingCount: () => makeReadable(0),
 }));
 
@@ -70,7 +76,8 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/hud/hud-selectors', () => ({
+vi.mock('$store/renderer/slices/hud/hud-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/hud/hud-selectors')>()),
   selectHudAgentHasPendingQuestion: () => makeReadable(false),
 }));
 
@@ -79,7 +86,8 @@ vi.mock('$lib/components/chat/questions/wizard-gate', () => ({
   deriveWizardPendingQuestions: () => null,
 }));
 
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectAgentLineStats: () => makeReadable(null),
 }));
 

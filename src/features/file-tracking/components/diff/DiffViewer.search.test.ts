@@ -27,7 +27,8 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/theme/theme-selectors', () => ({
+vi.mock('$store/renderer/slices/theme/theme-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/theme/theme-selectors')>()),
   selectIsDarkTheme: () => testState.readable(false),
 }));
 

@@ -60,7 +60,8 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectStagedWorkingChanges: mocks.selector(() => mocks.staged),
   selectUnstagedWorkingChanges: mocks.selector(() => mocks.unstaged),
 }));
@@ -79,9 +80,15 @@ vi.mock('$store/renderer/slices/git/git-slice', () => ({
   })),
 }));
 
-vi.mock('$store/renderer/slices/workspace-settings/workspace-settings-selectors', () => ({
-  selectAutoCommitEnabled: mocks.selector(() => mocks.getAutoCommit()),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-settings/workspace-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-settings/workspace-settings-selectors')
+    >()),
+    selectAutoCommitEnabled: mocks.selector(() => mocks.getAutoCommit()),
+  }),
+);
 
 vi.mock('$store/renderer/slices/workspace-settings/workspace-settings-slice', () => ({
   setAutoCommitEnabled: vi.fn((wsId: string, enabled: boolean) => ({
@@ -90,21 +97,30 @@ vi.mock('$store/renderer/slices/workspace-settings/workspace-settings-slice', ()
   })),
 }));
 
-vi.mock('$store/renderer/slices/agent-lock/agent-lock-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-lock/agent-lock-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-lock/agent-lock-selectors')
+  >()),
   selectLockedAgentIds: mocks.selector(() => mocks.getLockedAgentIds()),
 }));
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAllWorkspaceAgents: Object.assign(
-    () => ({
-      subscribe: (run: (v: unknown) => void) => {
-        run(mocks.getAgents());
-        return () => {};
-      },
-    }),
-    { select: (_state: unknown, _wsId: string) => mocks.getAgents() },
-  ),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAllWorkspaceAgents: Object.assign(
+      () => ({
+        subscribe: (run: (v: unknown) => void) => {
+          run(mocks.getAgents());
+          return () => {};
+        },
+      }),
+      { select: (_state: unknown, _wsId: string) => mocks.getAgents() },
+    ),
+  }),
+);
 
 vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
   ...(await importOriginal<
@@ -121,7 +137,8 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (i
   ),
 }));
 
-vi.mock('$store/renderer/slices/git/git-write-selectors', () => ({
+vi.mock('$store/renderer/slices/git/git-write-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-write-selectors')>()),
   selectGitWritePending: mocks.selector(() => false),
   selectGitGroupCommits: mocks.selector(() => []),
 }));

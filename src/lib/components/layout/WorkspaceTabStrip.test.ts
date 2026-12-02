@@ -67,7 +67,10 @@ vi.mock('$store/renderer/store', () => ({
       Object.assign(() => readable(undefined), { select }),
   },
 }));
-vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
+vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/tab-state/tab-state-selectors')
+  >()),
   selectWorkspaceTabGroups: Object.assign(() => readable([]), { select: () => [] }),
   selectOpenWorkspaceTabGroupId: Object.assign(() => readable(null), { select: () => null }),
   selectWorkspaceTabGroupsEnabled: Object.assign(() => readable(false), { select: () => false }),
@@ -122,17 +125,24 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
       ].filter((workspace) => mocks.loadedWorkspaceIds.has(workspace.id)),
     ),
 }));
-vi.mock('$store/renderer/slices/hud/hud-selectors', () => ({
+vi.mock('$store/renderer/slices/hud/hud-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/hud/hud-selectors')>()),
   selectWorkspaceTabStatuses: () => readable(mocks.tabStatuses),
 }));
-vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-selectors', () => ({
-  selectWorkspaceTasksByWorkspaceId: () =>
-    readable({
-      'ws-1': {
-        stats: { total: 5, completed: 2, inProgress: 1 },
-      },
-    }),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-tasks/workspace-tasks-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-tasks/workspace-tasks-selectors')
+    >()),
+    selectWorkspaceTasksByWorkspaceId: () =>
+      readable({
+        'ws-1': {
+          stats: { total: 5, completed: 2, inProgress: 1 },
+        },
+      }),
+  }),
+);
 vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-slice', () => ({
   ensureWorkspaceTasksLoaded: (workspaceId: string) => ({
     type: 'workspaceTasks/ensureWorkspaceTasksLoaded',

@@ -85,12 +85,18 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectActiveProviderId: () => mocks.readable('auggie'),
-  selectEnabledProviders: () => mocks.readable({}),
-  selectModelFetchProviderIds: () => mocks.readable(mocks.availableProviderIds),
-  selectAvailableEnabledProviderIds: () => mocks.readable(mocks.availableProviderIds),
-}));
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectActiveProviderId: () => mocks.readable('auggie'),
+    selectEnabledProviders: () => mocks.readable({}),
+    selectModelFetchProviderIds: () => mocks.readable(mocks.availableProviderIds),
+    selectAvailableEnabledProviderIds: () => mocks.readable(mocks.availableProviderIds),
+  }),
+);
 
 vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
@@ -123,10 +129,19 @@ vi.mock('$store/renderer/slices/model/model-utils', () => ({
   })),
 }));
 
-vi.mock('$store/renderer/slices/agent-availability/agent-availability-selectors', () => ({
-  selectHasCheckedOnce: () => mocks.readable(true),
-}));
-vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', () => ({
+vi.mock(
+  '$store/renderer/slices/agent-availability/agent-availability-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-availability/agent-availability-selectors')
+    >()),
+    selectHasCheckedOnce: () => mocks.readable(true),
+  }),
+);
+vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/daemon-health/daemon-health-selectors')
+  >()),
   selectDaemonHealth: () => mocks.readable('healthy'),
 }));
 vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
@@ -1186,32 +1201,38 @@ describe('NewSpaceModal model-picker composition', () => {
   });
 });
 
-vi.mock('$store/renderer/slices/provider-catalog/workspace-catalog-selectors', async () => {
-  const { derived } = await import('svelte/store');
-  const providers =
-    await import('$store/renderer/slices/provider-settings/provider-settings-selectors');
-  const models = await import('$store/renderer/slices/model/model-selectors');
-  const catalog =
-    await import('$store/renderer/slices/provider-catalog/provider-catalog-selectors');
-  const specialists = await import('$store/renderer/slices/specialists/specialists-selectors');
-  const availability =
-    await import('$store/renderer/slices/agent-availability/agent-availability-selectors');
-  return {
-    selectWorkspaceCatalogEpoch: () => mocks.readable(0),
-    selectContextProviderEntries: catalog.selectProviderCatalogEntries,
-    selectContextListedProviderIds: () =>
-      derived(catalog.selectProviderCatalogEntries(), (entries) =>
-        entries.map((entry) => entry.id),
-      ),
-    selectContextDefaultProvider: providers.selectActiveProviderId,
-    selectContextSelectedModel: models.selectSelectedModel,
-    selectContextEnabledProviders: providers.selectEnabledProviders,
-    selectContextAvailableProviderIds: providers.selectAvailableEnabledProviderIds,
-    selectContextModelProviderIds: providers.selectModelFetchProviderIds,
-    selectContextReadinessLoaded: availability.selectHasCheckedOnce,
-    selectContextProviderWarnings: models.selectAllProviderWarnings,
-    selectContextProviderStaleFlags: models.selectAllProviderStaleFlags,
-    selectContextProviderWarningKinds: models.selectAllProviderWarningKinds,
-    selectContextSpecialists: specialists.selectSpecialists,
-  };
-});
+vi.mock(
+  '$store/renderer/slices/provider-catalog/workspace-catalog-selectors',
+  async (importOriginal) => {
+    const { derived } = await import('svelte/store');
+    const providers =
+      await import('$store/renderer/slices/provider-settings/provider-settings-selectors');
+    const models = await import('$store/renderer/slices/model/model-selectors');
+    const catalog =
+      await import('$store/renderer/slices/provider-catalog/provider-catalog-selectors');
+    const specialists = await import('$store/renderer/slices/specialists/specialists-selectors');
+    const availability =
+      await import('$store/renderer/slices/agent-availability/agent-availability-selectors');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/provider-catalog/workspace-catalog-selectors')
+      >()),
+      selectWorkspaceCatalogEpoch: () => mocks.readable(0),
+      selectContextProviderEntries: catalog.selectProviderCatalogEntries,
+      selectContextListedProviderIds: () =>
+        derived(catalog.selectProviderCatalogEntries(), (entries) =>
+          entries.map((entry) => entry.id),
+        ),
+      selectContextDefaultProvider: providers.selectActiveProviderId,
+      selectContextSelectedModel: models.selectSelectedModel,
+      selectContextEnabledProviders: providers.selectEnabledProviders,
+      selectContextAvailableProviderIds: providers.selectAvailableEnabledProviderIds,
+      selectContextModelProviderIds: providers.selectModelFetchProviderIds,
+      selectContextReadinessLoaded: availability.selectHasCheckedOnce,
+      selectContextProviderWarnings: models.selectAllProviderWarnings,
+      selectContextProviderStaleFlags: models.selectAllProviderStaleFlags,
+      selectContextProviderWarningKinds: models.selectAllProviderWarningKinds,
+      selectContextSpecialists: specialists.selectSpecialists,
+    };
+  },
+);

@@ -110,7 +110,10 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (i
     { select: () => false },
   ),
 }));
-vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', () => ({
+vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/chat-state/chat-state-selectors')
+  >()),
   selectChatReceivedFirstChunk: () => ({
     subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
   }),

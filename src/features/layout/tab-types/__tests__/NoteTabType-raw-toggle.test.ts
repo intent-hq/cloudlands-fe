@@ -117,14 +117,23 @@ vi.mock(
     selectNoteWindowVisible: () => mockState.windowVisible,
   }),
 );
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectPrincipalConnectionContext: () => mockState.principalConnectionContext,
 }));
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectIsInitialSpecWriteInProgress: () => mockState.initialSpecWriteInProgress,
-  selectInitialAgentId: { select: () => null },
-  selectAgentSession: { select: () => null },
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectIsInitialSpecWriteInProgress: () => mockState.initialSpecWriteInProgress,
+    selectInitialAgentId: { select: () => null },
+    selectAgentSession: { select: () => null },
+  }),
+);
 vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
   ...(await importOriginal<
     typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
@@ -154,7 +163,10 @@ vi.mock(
     toggleSpellcheck: () => ({ type: 'userPreferences/toggleSpellcheck' }),
   }),
 );
-vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
+vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/tab-state/tab-state-selectors')
+  >()),
   selectAllScrollPositions: () => mockState.scrollPositions,
   selectCurrentWorkspaceTabId: () => mockState.currentWorkspace,
 }));
@@ -167,7 +179,10 @@ vi.mock('$store/renderer/slices/tab-state/tab-state-slice', () => ({
 vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
   closeTab: () => ({ type: 'panelLayout/closeTab' }),
 }));
-vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', () => ({
+vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/transient-ui/transient-ui-selectors')
+  >()),
   selectNoteViewMode: () => mockState.noteViewMode,
 }));
 vi.mock('$store/renderer/slices/transient-ui/transient-ui-slice', () => ({

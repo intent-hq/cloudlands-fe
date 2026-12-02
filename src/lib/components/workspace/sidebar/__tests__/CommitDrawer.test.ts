@@ -33,7 +33,8 @@ vi.mock('$store/renderer/store', async () => {
   return createAppStoreMockModule({ dispatch: mocks.dispatch });
 });
 
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectSidebarCommitWhenReady: mocks.selector(() => mocks.sidebarChanges.commitWhenReady),
 }));
 
@@ -47,7 +48,10 @@ vi.mock('$store/renderer/slices/changes/changes-slice', async (importOriginal) =
 
 vi.mock(
   '$store/renderer/slices/background-agent-executor/background-agent-executor-selectors',
-  () => ({
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-agent-executor/background-agent-executor-selectors')
+    >()),
     selectExecutorState: mocks.selector(() => mocks.executorState),
   }),
 );

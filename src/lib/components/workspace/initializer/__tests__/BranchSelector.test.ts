@@ -79,12 +79,15 @@ vi.mock('$store/renderer/store', async () => {
 
 vi.mock(
   '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',
-  async () => {
+  async (importOriginal) => {
     const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
     const store = createAppStoreMock({ state: {} });
     return {
       // Return the shared mutable map so dispatched saves are visible to the
       // component's `$branchByRepo$` reads without a store re-emit.
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors')
+      >()),
       selectWorkspaceInitializerBranchByRepo: store.createSelector(() => savedBranchByRepo),
     };
   },

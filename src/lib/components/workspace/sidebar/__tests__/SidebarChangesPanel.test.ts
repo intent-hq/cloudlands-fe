@@ -64,7 +64,8 @@ const { mockFileTrackingStore, createMockFtSelector, flushFtSelectors } = vi.hoi
   };
 });
 
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectStagedWorkingChanges: createMockFtSelector(() => mockFileTrackingStore.stagedChanges),
   selectUnstagedWorkingChanges: createMockFtSelector(() => mockFileTrackingStore.unstagedChanges),
   selectFileTrackingCommits: createMockFtSelector(() => mockFileTrackingStore.commits),
@@ -166,7 +167,8 @@ vi.mock('$features/git/git.client', () => ({
   },
 }));
 
-vi.mock('$store/renderer/slices/git/git-selectors', () => ({
+vi.mock('$store/renderer/slices/git/git-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-selectors')>()),
   emptySecondaryRootState: {
     status: null,
     commits: [],
@@ -360,9 +362,16 @@ const mockGitOperationFlags = {
 
 let mockSecondaryRoots: Record<string, any> = {};
 
-vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', () => ({}));
+vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/transient-ui/transient-ui-selectors')
+  >()),
+}));
 
-vi.mock('$store/renderer/slices/agent-lock/agent-lock-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-lock/agent-lock-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-lock/agent-lock-selectors')
+  >()),
   selectLockedAgentIds: vi.fn().mockReturnValue({
     subscribe: (fn: (value: any) => void) => {
       fn({});
@@ -399,7 +408,10 @@ vi.mock('$store/renderer/slices/github-auth/github-auth-slice', async (importOri
 const defaultExecutorState = { status: 'idle', result: null, error: null, agentId: null };
 vi.mock(
   '$store/renderer/slices/background-agent-executor/background-agent-executor-selectors',
-  () => ({
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-agent-executor/background-agent-executor-selectors')
+    >()),
     selectExecutorState: Object.assign(
       vi.fn().mockReturnValue({
         subscribe: (fn: (v: any) => void) => {
@@ -431,17 +443,23 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAllWorkspaceAgents: Object.assign(
-    vi.fn().mockReturnValue({
-      subscribe: (fn: (v: any) => void) => {
-        fn([]);
-        return () => {};
-      },
-    }),
-    { select: vi.fn().mockReturnValue([]) },
-  ),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAllWorkspaceAgents: Object.assign(
+      vi.fn().mockReturnValue({
+        subscribe: (fn: (v: any) => void) => {
+          fn([]);
+          return () => {};
+        },
+      }),
+      { select: vi.fn().mockReturnValue([]) },
+    ),
+  }),
+);
 
 vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
   ...(await importOriginal<
@@ -485,7 +503,10 @@ vi.mock('$store/renderer/slices/pr-status/pr-status-slice', async (importOrigina
   stopPRPolling: vi.fn((...args: any[]) => ({ type: 'prStatus/stopPolling', payload: args })),
 }));
 
-vi.mock('$store/renderer/slices/pr-status/pr-status-selectors', () => ({
+vi.mock('$store/renderer/slices/pr-status/pr-status-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/pr-status/pr-status-selectors')
+  >()),
   selectPRStatusIsRefreshing: Object.assign(vi.fn().mockReturnValue({ subscribe: vi.fn() }), {
     select: vi.fn().mockReturnValue(false),
   }),
@@ -506,12 +527,18 @@ vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOrigina
   toggleTerminalOverlay: vi.fn((...args: any[]) => ({ type: 'terminals/toggle', payload: args })),
 }));
 
-vi.mock('$store/renderer/slices/workspace-settings/workspace-settings-selectors', () => {
-  const { readable } = require('svelte/store');
-  return {
-    selectAutoCommitEnabled: vi.fn(() => readable(true)),
-  };
-});
+vi.mock(
+  '$store/renderer/slices/workspace-settings/workspace-settings-selectors',
+  async (importOriginal) => {
+    const { readable } = require('svelte/store');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/workspace-settings/workspace-settings-selectors')
+      >()),
+      selectAutoCommitEnabled: vi.fn(() => readable(true)),
+    };
+  },
+);
 
 vi.mock(
   '$store/renderer/slices/workspace-settings/workspace-settings-slice',

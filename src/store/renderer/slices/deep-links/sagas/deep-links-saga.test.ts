@@ -30,7 +30,8 @@ vi.mock('$lib/utils/client-logger', () => ({
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { error: mocks.notifyError, success: mocks.notifySuccess, info: mocks.notifyInfo },
 }));
-vi.mock('../../principal/principal-selectors', () => ({
+vi.mock('../../principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../principal/principal-selectors')>()),
   selectPrincipalActionContext: {
     // Mirrors the real selector's saga effect: the current admission context.
     *effect() {

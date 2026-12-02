@@ -74,7 +74,10 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (i
   }),
 }));
 
-vi.mock('$store/renderer/slices/permission/permission-selectors', () => ({
+vi.mock('$store/renderer/slices/permission/permission-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/permission/permission-selectors')
+  >()),
   selectPendingCount: () => ({
     subscribe: (run: (value: number) => void) => {
       run(0);

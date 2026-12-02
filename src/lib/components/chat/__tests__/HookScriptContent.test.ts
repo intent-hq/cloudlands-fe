@@ -29,14 +29,20 @@ vi.mock('$store/renderer/store', async () => {
     await import('$store/renderer/utils/test-helpers/store-mock');
   return createAppStoreMockModule({ state: () => ({}), dispatch: dispatchMock });
 });
-vi.mock('$store/renderer/slices/background-hooks/background-hooks-selectors', () => ({
-  selectBackgroundHooks: () => ({
-    subscribe: (run: (value: typeof hooks) => void) => {
-      run(hooks);
-      return () => undefined;
-    },
+vi.mock(
+  '$store/renderer/slices/background-hooks/background-hooks-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-hooks/background-hooks-selectors')
+    >()),
+    selectBackgroundHooks: () => ({
+      subscribe: (run: (value: typeof hooks) => void) => {
+        run(hooks);
+        return () => undefined;
+      },
+    }),
   }),
-}));
+);
 vi.mock('$lib/components/editor/CodeBlock.svelte', async () => ({
   default: (await import('../../workspace/sidebar/__tests__/mocks/MockSimple.svelte')).default,
 }));

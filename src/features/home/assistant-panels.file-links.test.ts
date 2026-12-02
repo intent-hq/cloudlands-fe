@@ -18,7 +18,10 @@ vi.mock('$store/renderer/store', async () => {
   return createAppStoreMockModule({ state: () => ({}), dispatch: mocks.dispatch });
 });
 vi.mock('$lib/client', () => ({ appClient: { workspaces: { get: mocks.getWorkspace } } }));
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectPanelLayoutWorkspace: {
     select: () => ({
       restoreStatus: 'ready',
@@ -29,7 +32,10 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
   selectHiddenTabs: { select: () => [] },
   selectPanelLayoutWorkspaces: { select: () => ({}) },
 }));
-vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', () => ({
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors')
+  >()),
   selectChiefThreads: { select: () => [] },
   selectAllChiefThreads: { select: () => [] },
   selectChiefActiveAgentId: { select: () => null },

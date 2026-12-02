@@ -47,11 +47,18 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   selectWorkspaceById: mocks.selector(() => mocks.workspaceEntity),
 }));
 
-vi.mock('$store/renderer/slices/accept-workflow/accept-workflow-selectors', () => ({
-  selectAcceptOperationPending: mocks.selector(() => mocks.gitOps.isResettingToTrunk),
-}));
+vi.mock(
+  '$store/renderer/slices/accept-workflow/accept-workflow-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/accept-workflow/accept-workflow-selectors')
+    >()),
+    selectAcceptOperationPending: mocks.selector(() => mocks.gitOps.isResettingToTrunk),
+  }),
+);
 
-vi.mock('$store/renderer/slices/git/git-selectors', () => ({
+vi.mock('$store/renderer/slices/git/git-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-selectors')>()),
   selectGitOperationFlags: mocks.selector(() => mocks.gitOps),
   selectPostMergeState: Object.assign(
     () => ({

@@ -90,7 +90,8 @@ vi.mock('$store/renderer/store', async () => {
   return { store };
 });
 
-vi.mock('$store/renderer/slices/scripts/scripts-selectors', () => ({
+vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-selectors')>()),
   selectRemoteScriptsSupported: () => ({
     subscribe: (listener: (value: boolean) => void) => {
       listener(false);

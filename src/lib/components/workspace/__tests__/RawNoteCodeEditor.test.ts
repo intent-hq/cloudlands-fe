@@ -49,7 +49,10 @@ vi.mock(
     selectNoteById: { select: mockState.noteSelect },
   }),
 );
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/ui-layout/ui-layout-selectors')
+  >()),
   selectLineWrapping: () => mockState.lineWrapping,
 }));
 

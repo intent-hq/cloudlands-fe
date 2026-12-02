@@ -65,7 +65,8 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   selectWorkspaceById: () => testState.activeWorkspaceStore,
 }));
 
-vi.mock('$store/renderer/slices/files/files-selectors', () => ({
+vi.mock('$store/renderer/slices/files/files-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/files/files-selectors')>()),
   selectOriginalFileContent: Object.assign(
     vi.fn(() => testState.originalContentStore),
     {

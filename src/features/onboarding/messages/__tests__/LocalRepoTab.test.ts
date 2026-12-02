@@ -35,7 +35,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   >()),
   selectWorkspaceItems: mocks.selector(() => mocks.state.workspaces),
 }));
-vi.mock('$store/renderer/slices/known-repos/known-repos-selectors', () => ({
+vi.mock('$store/renderer/slices/known-repos/known-repos-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/known-repos/known-repos-selectors')
+  >()),
   selectKnownRepos: mocks.selector(() => mocks.state.knownRepos),
 }));
 

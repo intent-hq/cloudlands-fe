@@ -7,7 +7,10 @@ vi.mock('$lib/client', () => ({
 }));
 
 const capabilities = vi.hoisted(() => ({ value: {} as Record<string, unknown> | null }));
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectPrincipalSnapshot: {
     select: () => (capabilities.value ? { capabilities: capabilities.value } : null),
   },

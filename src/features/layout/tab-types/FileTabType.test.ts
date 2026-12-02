@@ -278,11 +278,15 @@ vi.mock('$lib/client/live/backend-transport', async (importOriginal) => {
   return { ...actual, backendRequest: vi.fn() };
 });
 
-vi.mock('$store/renderer/slices/pdf-preview/pdf-preview-selectors', () => ({
+vi.mock('$store/renderer/slices/pdf-preview/pdf-preview-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/pdf-preview/pdf-preview-selectors')
+  >()),
   selectPdfPreview: createMockSelector(() => mockReduxState.preview),
 }));
 
-vi.mock('$store/renderer/slices/files/files-selectors', () => ({
+vi.mock('$store/renderer/slices/files/files-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/files/files-selectors')>()),
   selectFileContentEntry: createMockSelector(
     (_wsId: string, path: string) => mockReduxState.files[path],
   ),
@@ -331,11 +335,15 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   ),
 }));
 
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectFileTrackingChanges: createMockSelector(() => mockReduxState.fileTrackingChanges),
 }));
 
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/ui-layout/ui-layout-selectors')
+  >()),
   selectLineWrapping: createMockSelector(() => mockReduxState.lineWrapping),
   selectDiffIndicators: createMockSelector(() => mockReduxState.diffIndicators),
 }));

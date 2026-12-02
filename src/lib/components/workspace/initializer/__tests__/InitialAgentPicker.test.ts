@@ -192,15 +192,27 @@ vi.mock('$lib/client/live/backend-transport', () => ({
   onBackendReconnected: vi.fn(),
 }));
 
-vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors', () => ({
-  selectWorkspaceInitializerHydrated: () => mocks.hydrated$,
-  selectWorkspaceInitializerRecentSpecialistIds: () => mocks.recentSpecialistIds$,
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors')
+    >()),
+    selectWorkspaceInitializerHydrated: () => mocks.hydrated$,
+    selectWorkspaceInitializerRecentSpecialistIds: () => mocks.recentSpecialistIds$,
+  }),
+);
 
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectActiveProviderId: () => mocks.activeProviderId$,
-  selectEnabledProviders: () => mocks.enabledProviders$,
-}));
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectActiveProviderId: () => mocks.activeProviderId$,
+    selectEnabledProviders: () => mocks.enabledProviders$,
+  }),
+);
 
 vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
   ...(await importOriginal<

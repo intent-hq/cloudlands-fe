@@ -15,10 +15,15 @@ const mocks = vi.hoisted(() => ({
   shortcutOverrides: {} as Record<string, string>,
 }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: { state: { userPreferences: { shortcutOverrides: mocks.shortcutOverrides } } },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    state: { userPreferences: { shortcutOverrides: mocks.shortcutOverrides } },
+  }),
 }));
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectFocusedPanelId: { select: () => mocks.focusedPanelId },
   selectFocusedPanel: { select: () => mocks.focusedPanel },
   selectPanelLayoutWorkspace: { select: () => null },

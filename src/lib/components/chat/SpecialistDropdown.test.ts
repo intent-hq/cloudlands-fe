@@ -47,9 +47,15 @@ vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (impor
   selectGitHubAuthIsAuthenticated: () => mocks.githubAuth$,
 }));
 
-vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors', () => ({
-  selectWorkspaceInitializerRecentSpecialistIds: () => mocks.recentSpecialistIds$,
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors')
+    >()),
+    selectWorkspaceInitializerRecentSpecialistIds: () => mocks.recentSpecialistIds$,
+  }),
+);
 
 vi.mock('$features/agent/components/agent-avatar/AgentAvatar.svelte', async () => ({
   default: (await import('../workspace/initializer/__tests__/mocks/MockComponent.svelte')).default,

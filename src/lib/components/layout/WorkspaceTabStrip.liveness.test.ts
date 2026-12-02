@@ -17,9 +17,15 @@ const fixture = () => mocks.fixture!;
 vi.mock('$features/hardware-console/device/connection-status', () => ({
   microConnectedReadable: () => readable(false),
 }));
-vi.mock('$store/renderer/slices/hardware-console/hardware-console-selectors', () => ({
-  selectWorkspaceResolvedKeySlot: () => readable(null),
-}));
+vi.mock(
+  '$store/renderer/slices/hardware-console/hardware-console-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/hardware-console/hardware-console-selectors')
+    >()),
+    selectWorkspaceResolvedKeySlot: () => readable(null),
+  }),
+);
 
 vi.mock('$app/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$app/navigation')>()),
@@ -45,7 +51,10 @@ vi.mock('$features/workspace/menu/workspace-menu', () => ({
       .filter((section) => section.length > 0)
       .flatMap((section, index) => (index === 0 ? section : [{ type: 'separator' }, ...section])),
 }));
-vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
+vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/tab-state/tab-state-selectors')
+  >()),
   selectWorkspaceTabGroups: Object.assign(
     () => ({ subscribe: (run: (groups: never[]) => void) => (run([]), () => {}) }),
     { select: () => [] },
@@ -68,7 +77,8 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
     select: () => fixture().store.state.shell.items,
   }),
 }));
-vi.mock('$store/renderer/slices/hud/hud-selectors', () => ({
+vi.mock('$store/renderer/slices/hud/hud-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/hud/hud-selectors')>()),
   selectWorkspaceTabStatuses: () => fixture().statuses(),
 }));
 vi.mock('$features/workspace/utils/empty-window-destination', () => ({

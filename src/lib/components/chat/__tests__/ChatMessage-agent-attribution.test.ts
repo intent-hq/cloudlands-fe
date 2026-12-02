@@ -129,7 +129,10 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (i
   selectAgentProvider: () => agentSelectorHarness.readable((value) => value.provider),
 }));
 
-vi.mock('$store/renderer/slices/permission/permission-selectors', () => ({
+vi.mock('$store/renderer/slices/permission/permission-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/permission/permission-selectors')
+  >()),
   selectPendingCount: () => agentSelectorHarness.readable((value) => value.permissionCount),
 }));
 

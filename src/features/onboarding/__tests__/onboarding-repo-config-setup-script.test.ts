@@ -78,7 +78,10 @@ vi.mock('$app/navigation', async (importOriginal) => ({
   goto: mocks.goto,
 }));
 
-vi.mock('$store/renderer/slices/onboarding/onboarding-selectors', () => ({
+vi.mock('$store/renderer/slices/onboarding/onboarding-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/onboarding/onboarding-selectors')
+  >()),
   selectOnboardingStep: () => mocks.readable(() => 'configuring'),
   selectOnboardingState: () => mocks.readable(() => ({ step: 'configuring' })),
 }));

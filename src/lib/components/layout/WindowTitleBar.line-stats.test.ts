@@ -19,9 +19,15 @@ const readable = <T>(value: T) => ({
 
 const guestSession = writable<{ hostname: string | null; label: string } | null>(null);
 const railShown = writable(true);
-vi.mock('$store/renderer/slices/guest-sessions/guest-sessions-selectors', () => ({
-  selectWindowGuestSession: () => guestSession,
-}));
+vi.mock(
+  '$store/renderer/slices/guest-sessions/guest-sessions-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/guest-sessions/guest-sessions-selectors')
+    >()),
+    selectWindowGuestSession: () => guestSession,
+  }),
+);
 
 vi.mock('$app/state', () => ({
   page: { params: { id: 'ws-1' }, url: { pathname: '/workspace/ws-1' } },
@@ -32,7 +38,10 @@ vi.mock('$lib/client/live/backend-transport', () => ({
 vi.mock('$lib/electron-bridge', () => ({ invoke: mocks.invoke }));
 vi.mock('$lib/components/ui/tooltip', () => ({ Tooltip: () => null }));
 vi.mock('$lib/components/ui/button', () => ({ Button: () => null }));
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectActiveTab: () => readable(null),
 }));
 vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => {
@@ -59,10 +68,16 @@ vi.mock(
     selectCounterScale: () => readable(1),
   }),
 );
-vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', () => ({
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors')
+  >()),
   selectOnboardingActive: () => readable(false),
 }));
-vi.mock('$store/renderer/slices/machine-rail/machine-rail-selectors', () => ({
+vi.mock('$store/renderer/slices/machine-rail/machine-rail-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/machine-rail/machine-rail-selectors')
+  >()),
   selectMachineRailShown: () => readable(false),
   selectIsRailMachineShown: () => railShown,
 }));

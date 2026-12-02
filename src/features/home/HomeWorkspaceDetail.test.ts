@@ -34,10 +34,16 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   >()),
   selectWorkspaceDetailHydrated: { select: () => true },
 }));
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAllWorkspaceAgents: () => agents$,
-  selectAgentsReadRevision: () => readRevision$,
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAllWorkspaceAgents: () => agents$,
+    selectAgentsReadRevision: () => readRevision$,
+  }),
+);
 vi.mock('./home-workspaces-selectors', () => ({
   selectHomePreviewAgentId: () => pickedId$,
 }));
