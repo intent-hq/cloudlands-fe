@@ -640,6 +640,23 @@ describe('Watchdog startup readiness budget', () => {
     expect(isSidecarStarting()).toBe(false);
   });
 
+  it('gives a replacement process a fresh grace window after a restart', async () => {
+    vi.useFakeTimers();
+    mockProbesFailingUntil(1);
+    __setSidecarProcessForTesting(mockAliveProcess());
+    __startWatchdogForTesting('/test.sock', 100);
+    await vi.advanceTimersByTimeAsync(500);
+
+    // Crash + respawn mid-grace: the replacement has not answered yet.
+    __resetIntentdSidecarForTesting();
+    mockProbesFailingUntil(Number.POSITIVE_INFINITY);
+    __setSidecarProcessForTesting(mockAliveProcess());
+    __startWatchdogForTesting('/test.sock', 100);
+
+    await vi.advanceTimersByTimeAsync(connectGraceMs + 100);
+    expect(isSidecarStarting()).toBe(true);
+  });
+
   it('does not report a starting sidecar once the process is gone', () => {
     __setSidecarProcessForTesting(mockAliveProcess());
     expect(isSidecarStarting()).toBe(true);
