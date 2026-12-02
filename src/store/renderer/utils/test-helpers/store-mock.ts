@@ -1,4 +1,5 @@
 import { shallowEqual } from 'fast-equals';
+import { select } from 'typed-redux-saga';
 
 type AppStoreMockOptions = {
   state?: unknown | (() => unknown);
@@ -52,7 +53,8 @@ export const createAppStoreMock = ({
   // all so tests can simulate a store-state change after mutating the state
   // source (e.g. clearing a seeded slice).
   const listeners = new Set<() => void>();
-  const readable = <T>(getter: () => T) => ({
+  // Like the real selector, a readable re-selects when a readable arg changes.
+  const readable = <T>(getter: () => T, args: unknown[] = []) => ({
     subscribe: (listener: (value: T) => void) => {
       let last = getter();
       listener(last);
@@ -63,8 +65,19 @@ export const createAppStoreMock = ({
         listener(next);
       };
       listeners.add(notify);
+      const argUnsubscribes = args.filter(isReadable).map((arg) => {
+        let initial = true;
+        const unsubscribe = arg.subscribe(() => {
+          if (!initial) notify();
+        });
+        initial = false;
+        return unsubscribe;
+      });
       return () => {
         listeners.delete(notify);
+        for (const unsubscribe of argUnsubscribes) {
+          if (typeof unsubscribe === 'function') unsubscribe();
+        }
       };
     },
   });
@@ -85,17 +98,18 @@ export const createAppStoreMock = ({
     createSelector: (selectorFunc: (state: any, ...args: any[]) => any) => {
       const selector = Object.assign(
         (...args: any[]) =>
-          readable(() => selectorFunc(appStore.state, ...args.map(readReadableArg))),
+          readable(() => selectorFunc(appStore.state, ...args.map(readReadableArg)), args),
         {
           select: selectorFunc,
-          effect: function* (..._args: any[]): Generator<any, any, any> {
-            throw new Error('selector.effect is unavailable: the saga runtime has been removed.');
-          },
+          // Like the real selector: a saga `select` over the saga runtime's state.
+          effect: (...args: any[]) => select(selectorFunc, ...args),
           withStore:
             (storeSource: StoreReadableStateSource) =>
             (...args: any[]) =>
-              readable(() =>
-                selectorFunc(storeSource.state ?? appStore.state, ...args.map(readReadableArg)),
+              readable(
+                () =>
+                  selectorFunc(storeSource.state ?? appStore.state, ...args.map(readReadableArg)),
+                args,
               ),
         },
       );
