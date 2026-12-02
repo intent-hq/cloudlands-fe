@@ -35,6 +35,7 @@ export const initialState: DaemonHealthState = {
   connectionLimited: false,
   connectionLimitRetryAfterMs: null,
   daemonStartup: null,
+  sidecarStarting: false,
   hostLocality: null,
   sidecarGaveUp: false,
   sidecarGaveUpReason: null,
@@ -83,6 +84,8 @@ export interface ConnectionStatusExtras {
   connectionLimitRetryAfterMs?: number | null;
   /** The daemon is starting or failed to start; null or absent otherwise. */
   daemonStartup?: DaemonStartupState | null;
+  /** The app-managed intentd is launching and has not answered yet (intent-hq/intent#10525). */
+  sidecarStarting?: boolean;
   /**
    * Epoch ms of the first drop main observed for this window's backend while
    * a user-requested `system.requestUpdate` is outstanding — the disconnect
@@ -313,6 +316,7 @@ daemonHealthReducer.with(
         connectionLimited: false,
         connectionLimitRetryAfterMs: null,
         daemonStartup: null,
+        sidecarStarting: false,
         // A reported locality belongs to the daemon/transport that produced it.
         // Drop it when switching connections so selectors immediately fall back
         // to the new transport until that daemon's next system.status response.
@@ -354,6 +358,8 @@ daemonHealthReducer.with(
             : transportChanged
               ? null
               : state.daemonStartup,
+        sidecarStarting:
+          extras?.sidecarStarting ?? (transportChanged ? false : state.sidecarStarting),
         connectionLimited: extras?.connectionLimited ?? state.connectionLimited,
         connectionLimitRetryAfterMs:
           extras?.connectionLimited === undefined

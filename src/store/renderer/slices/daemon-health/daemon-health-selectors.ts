@@ -267,3 +267,8 @@ export const selectAgentMemoryUsageError = store.createSelector(
 export const selectDaemonStartup = store.createSelector(
   (state) => state.daemonHealth.daemonStartup,
 );
+
+/** The app-managed intentd is launching and has not answered yet (intent-hq/intent#10525). */
+export const selectSidecarStarting = store.createSelector(
+  (state) => state.daemonHealth.sidecarStarting,
+);

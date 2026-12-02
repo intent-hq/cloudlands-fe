@@ -53,6 +53,8 @@ export interface BackendStatusPayload extends BackendStatusExtras, DaemonUpdateM
   transport: TransportInfo;
   reconnectAttempts: number;
   daemonStartup: DaemonStartupState | null;
+  /** The app-managed intentd was spawned and has not answered yet (local backend only). */
+  sidecarStarting: boolean;
   connectionLimited: boolean;
   connectionLimitRetryAfterMs: number | null;
 }
@@ -67,6 +69,8 @@ export interface BuildBackendStatusOptions {
   pinnedVersion: string | null;
   /** The daemon-update marker for THIS backend's id (empty when none). */
   updateMarker: DaemonUpdateMarker;
+  /** Whether this backend is the local sidecar that is still launching. */
+  sidecarStarting?: boolean;
   /** Status to report instead of `client.getStatus()` (the event's own status). */
   status?: ConnectionStatus;
   extras?: BackendStatusExtras;
@@ -87,6 +91,7 @@ export function buildBackendStatusPayload(
     ),
     reconnectAttempts: client.getReconnectAttempts(),
     daemonStartup: client.getStartupState?.() ?? null,
+    sidecarStarting: options.sidecarStarting ?? false,
     connectionLimited: client.isConnectionLimited?.() ?? false,
     connectionLimitRetryAfterMs: client.getConnectionLimitRetryAfterMs?.() ?? null,
     ...options.updateMarker,

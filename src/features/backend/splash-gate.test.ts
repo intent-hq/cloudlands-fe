@@ -129,6 +129,24 @@ describe('startSplashGate', () => {
     expect(dismiss).toHaveBeenCalledTimes(1);
   });
 
+  // intent-hq/intent#10525: a failed dial while the app-managed intentd is
+  // still launching is expected, not a connection failure.
+  it('keeps waiting on a failed attempt while the local sidecar is starting', async () => {
+    const { api, emit } = makeMockApi({
+      status: 'disconnected',
+      reconnectAttempts: 2,
+      sidecarStarting: true,
+    });
+    const dismiss = vi.fn();
+    startSplashGate(dismiss, { api, settleOnConnectFailure: true });
+
+    await vi.waitFor(() => expect(api.invoke).toHaveBeenCalledWith(BACKEND.GET_STATUS));
+    emit(BACKEND.STATUS, { status: 'connecting', reconnectAttempts: 3, sidecarStarting: true });
+    expect(dismiss).not.toHaveBeenCalled();
+    emit(BACKEND.STATUS, { status: 'connected', reconnectAttempts: 0, sidecarStarting: false });
+    expect(dismiss).toHaveBeenCalledTimes(1);
+  });
+
   it('settles at once when the first check finds the connection already retrying', async () => {
     const { api } = makeMockApi({ status: 'connecting', reconnectAttempts: 2 });
     const dismiss = vi.fn();

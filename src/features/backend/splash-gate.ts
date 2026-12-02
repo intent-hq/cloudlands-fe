@@ -13,6 +13,8 @@
  * - `sidecarStartupFailed` (reported by either the initial check or a status
  *   push) dismisses immediately so the daemon-loss / startup-failure UI is
  *   visible instead of stalling behind the splash.
+ * - `settleOnConnectFailure` ignores failed dials while `sidecarStarting`: the
+ *   app-managed intentd has not bound its socket yet (intent-hq/intent#10525).
  * - A bounded fallback timer (`timeoutMs`, default ~10s) dismisses
  *   unconditionally, so a daemon that never connects and never reports a
  *   startup failure can't leave an eternal splash.
@@ -31,6 +33,8 @@ interface SplashGateStatusPayload {
   daemonStartup?: unknown;
   /** Dial retries since the last connect; above zero once an attempt has failed. */
   reconnectAttempts?: number;
+  /** The app-managed intentd is still launching, so failed dials are expected. */
+  sidecarStarting?: boolean;
 }
 
 export interface StartSplashGateOptions {
@@ -55,6 +59,7 @@ function shouldDismiss(
   }
   return (
     settleOnConnectFailure &&
+    !payload.sidecarStarting &&
     (payload.status === 'disconnected' || (payload.reconnectAttempts ?? 0) > 0)
   );
 }

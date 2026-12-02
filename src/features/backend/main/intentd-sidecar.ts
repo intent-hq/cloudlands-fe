@@ -138,6 +138,41 @@ function resetReadinessState(): void {
   readyStartedAt = 0;
 }
 
+/**
+ * True while the app-managed sidecar runs but has not answered a probe yet
+ * (intent-hq/intent#10525). The window then says intentd is starting instead
+ * of "Cannot connect", since a failed dial before the socket binds is expected.
+ */
+export function isSidecarStarting(): boolean {
+  return sidecarProcess !== null && !isShuttingDown && !daemonEverResponded;
+}
+
+/** `answered`: the change is the daemon's first probe answer (connect now). */
+type SidecarStartingListener = (starting: boolean, detail: { answered: boolean }) => void;
+const sidecarStartingListeners = new Set<SidecarStartingListener>();
+let lastReportedStarting = false;
+
+/** Register a listener for {@link isSidecarStarting} changes. Returns a disposer. */
+export function onSidecarStartingChanged(listener: SidecarStartingListener): () => void {
+  sidecarStartingListeners.add(listener);
+  return () => {
+    sidecarStartingListeners.delete(listener);
+  };
+}
+
+function notifySidecarStartingChanged(answered = false): void {
+  const starting = isSidecarStarting();
+  if (starting === lastReportedStarting) return;
+  lastReportedStarting = starting;
+  for (const listener of sidecarStartingListeners) {
+    try {
+      listener(starting, { answered });
+    } catch (error) {
+      logger.warn('sidecar starting listener threw', { error });
+    }
+  }
+}
+
 /** Listener invoked when the restart policy exhausts its attempts (crash loop). */
 type SidecarGaveUpListener = (reason: string) => void;
 const sidecarGaveUpListeners = new Set<SidecarGaveUpListener>();
@@ -353,6 +388,8 @@ export function __resetIntentdSidecarForTesting(): void {
   resetReadinessState();
   sidecarGaveUpListeners.clear();
   sidecarStartupFailedListeners.clear();
+  sidecarStartingListeners.clear();
+  lastReportedStarting = false;
   currentRunRecord = null;
   sidecarStartupFailure = null;
   spawnOnDemandInFlight = null;
@@ -386,6 +423,7 @@ function __setLocalDaemonProtocolVersionForTesting(version: string | null): void
  */
 export function __setSidecarProcessForTesting(proc: ChildProcess | null): void {
   sidecarProcess = proc;
+  notifySidecarStartingChanged();
 }
 
 /**
@@ -808,6 +846,7 @@ function startHealthWatchdog(socketPath: string, delayMs = 2000): void {
           elapsedMs: Date.now() - readyStartedAt,
         });
       }
+      notifySidecarStartingChanged(true);
     }
     consecutiveFailures = 0;
 
@@ -909,6 +948,7 @@ async function spawnSidecarProcess(
 
   // Fresh startup readiness window: this process has not answered yet.
   resetReadinessState();
+  notifySidecarStartingChanged();
 
   // Fresh per-run record for this spawn; the previous record was "the last
   // run" until now. Each handler below closes over its own run's record.
@@ -957,6 +997,7 @@ async function spawnSidecarProcess(
     resetReadinessState();
 
     sidecarProcess = null;
+    notifySidecarStartingChanged();
 
     // Consult restart policy
     if (!restartPolicy) return;
@@ -1001,6 +1042,15 @@ async function spawnSidecarProcess(
     // 'exit': close out the record and surface it as a startup failure.
     if (proc.pid === undefined) {
       if (!runRecord.endedAt) runRecord.endedAt = new Date().toISOString();
+      if (sidecarProcess === proc) {
+        if (watchdogTimer) {
+          clearTimeout(watchdogTimer);
+          watchdogTimer = null;
+        }
+        resetReadinessState();
+        sidecarProcess = null;
+        notifySidecarStartingChanged();
+      }
       notifySidecarStartupFailed(reason);
     }
   });
@@ -1194,6 +1244,7 @@ export async function stopIntentdSidecar(gracePeriodMs = 3000): Promise<void> {
   logger.info('Stopping sidecar daemon...');
   const proc = sidecarProcess;
   sidecarProcess = null;
+  notifySidecarStartingChanged();
 
   if (proc.killed || proc.exitCode !== null) {
     return;

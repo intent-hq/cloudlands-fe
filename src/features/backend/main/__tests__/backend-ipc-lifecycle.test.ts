@@ -107,6 +107,8 @@ vi.mock('../guest-sessions-store', () => ({
 }));
 vi.mock('../intentd-sidecar', () => ({
   onSidecarGaveUp: () => () => {},
+  isSidecarStarting: () => false,
+  onSidecarStartingChanged: () => () => {},
   onSidecarStartupFailed: () => () => {},
   getLocalDaemonProtocolVersion: () => null,
   getSidecarStartupFailure: () => null,

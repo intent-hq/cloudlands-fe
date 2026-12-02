@@ -8452,6 +8452,7 @@
   "daemonStartup_finalizing_description": "データベース処理を完了し、サービスを起動しています。準備ができるとアプリが自動的に開きます。",
   "daemonStartup_failed_description": "詳細はデーモンのログを確認してください。",
   "daemonStartup_unavailable_description": "最新の起動状態を受信できませんでした。再接続中…",
+  "daemonStartup_launching_description": "intentd の準備ができるとアプリが自動的に開きます。",
   "onboarding_setupCard_workingInFolder_before": "フォルダーで直接作業中:",
   "onboarding_setupCard_plainFolderInPlace_label": "Intent はコピーもブランチも作成していません。エージェントはファイルを直接変更し、元に戻すことはできません。",
   "agent_chatSend_historyFailed_error": "会話を読み込めませんでした。メッセージは送信されていません。もう一度お試しください。",
