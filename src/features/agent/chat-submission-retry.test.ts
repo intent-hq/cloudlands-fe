@@ -66,6 +66,8 @@ import {
 import { getItem, getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { routeDaemonEventsNotification } from '$features/events/daemon-events-bridge.client';
 import { setChatDraft } from '$store/renderer/slices/transient-ui/transient-ui-slice';
+import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
+import { principalReceived } from '$store/renderer/slices/principal/principal-slice';
 import { selectChatDraft } from '$store/renderer/slices/transient-ui/transient-ui-selectors';
 const ws = 'independent-workspace';
 let agent: string;
@@ -302,6 +304,15 @@ async function failFirstSend(outcome: 'rejected' | 'uncertain') {
   await vi.waitFor(() => expect(store.state.chatState.byAgentId[agent]?.error).toBeTruthy());
   return store.state.chatState.byAgentId[agent].lastAttemptedMessage!;
 }
+/** Reconnect drops pending records; the app then reloads the principal. */
+function reconnect() {
+  const snapshot = store.state.principal.snapshot!;
+  store.dispatch(backendReconnected());
+  const { context, invalidation, presentationVersion } = store.state.principal;
+  store.dispatch(
+    principalReceived({ context: context!, invalidation, presentationVersion }, snapshot),
+  );
+}
 function warningChoice() {
   expect(wire.warning).toHaveBeenCalledOnce();
   expect(wire.warning.mock.calls[0][0]).toContain('twice');
@@ -446,6 +457,57 @@ describe('explicit retry choices', () => {
     await vi.waitFor(() => expect(store.state.chatState.byAgentId[agent]?.error).toBeTruthy());
     await requestChatMessageRetry(agent, ws);
     expect(sends()).toHaveLength(1);
+    expect(wire.warning).not.toHaveBeenCalled();
+  });
+
+  it('offers the warned resend when a reconnect dropped the uncertain submission record', async () => {
+    const attempt = await failFirstSend('uncertain');
+    reconnect();
+    store.dispatch(setChatDraft(ws, agent, 'draft after reconnect'));
+    await requestChatMessageRetry(agent, ws);
+    const choice = warningChoice();
+    expect(sends()).toHaveLength(1);
+    choice.action.onClick();
+    await vi.waitFor(() => expect(sends()).toHaveLength(2));
+    expect(sends()[1][1].messageId).not.toBe(attempt.submission!.reference.id);
+    expect(sends()[1][1].fileBlocks).toEqual(attempt.options?.fileBlocks);
+    expect(selectChatDraft.select(store.state, ws, agent)).toBe('draft after reconnect');
+  });
+
+  it('does not offer a resend after a reconnect when history shows the original arrived', async () => {
+    const attempt = await failFirstSend('uncertain');
+    const ref = attempt.submission!.reference;
+    reconnect();
+    wire.request.mockImplementation((method, params) =>
+      method === 'agent.getConversation'
+        ? Promise.resolve({
+            messages: [
+              previous,
+              {
+                id: ref.id,
+                role: 'user',
+                timestamp: '2026-10-03T00:00:01Z',
+                contentBlocks: [{ type: 'text', text: attempt.text }],
+                submissionIds: [ref.id],
+                author: { principalId: ref.scope.principalId },
+              },
+            ],
+            totalMessages: 2,
+            truncated: false,
+          })
+        : baseReply(method, params),
+    );
+    await requestChatMessageRetry(agent, ws);
+    expect(wire.warning).not.toHaveBeenCalled();
+    expect(sends()).toHaveLength(1);
+  });
+
+  it('resends a rejected submission with a fresh ID when a reconnect dropped its record', async () => {
+    const attempt = await failFirstSend('rejected');
+    reconnect();
+    await requestChatMessageRetry(agent, ws);
+    await vi.waitFor(() => expect(sends()).toHaveLength(2));
+    expect(sends()[1][1].messageId).not.toBe(attempt.submission!.reference.id);
     expect(wire.warning).not.toHaveBeenCalled();
   });
 
