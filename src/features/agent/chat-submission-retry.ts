@@ -52,11 +52,17 @@ export async function prepareSubmissionRetry(
     if (prior.outcome !== 'uncertain') return admitChatMessage(store, agentId, payload);
     await reconcileDelivery(agentId, workspaceId);
     if (!attemptIsCurrent()) return null;
-    if (deliveryObserved(agentId, workspaceId, reference.id, reference.scope.principalId))
-      return null;
-    await offerWarnedResend(`submission-retry:${workspaceId}:${agentId}:${reference.id}`, () => {
-      if (attemptIsCurrent()) submitChatMessage(store, agentId, payload);
-    });
+    const delivered = () =>
+      deliveryObserved(agentId, workspaceId, reference.id, reference.scope.principalId);
+    if (delivered()) return null;
+    // No record means no live evidence fence: read again before the chosen send.
+    await offerWarnedResend(
+      `submission-retry:${workspaceId}:${agentId}:${reference.id}`,
+      async () => {
+        await reconcileDelivery(agentId, workspaceId);
+        if (attemptIsCurrent() && !delivered()) submitChatMessage(store, agentId, payload);
+      },
+    );
     return null;
   }
   if (!entry.supported) return 'legacy' as const;
@@ -118,7 +124,7 @@ function deliveryObserved(
 /** Delivery is unknown: resend only on an explicit choice, at most once. */
 async function offerWarnedResend(
   key: string,
-  resend: () => void,
+  resend: () => void | Promise<void>,
   stillOpen: () => boolean = () => true,
 ): Promise<void> {
   const { notify } = await import('$lib/components/patterns/notify');
@@ -135,7 +141,7 @@ async function offerWarnedResend(
       onClick: () => {
         if (used) return;
         used = true;
-        resend();
+        void resend();
       },
     },
     cancel: { label: m.chat_richInput_cancel_label(), onClick: cancel },

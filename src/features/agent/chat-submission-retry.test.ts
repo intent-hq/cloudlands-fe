@@ -502,6 +502,57 @@ describe('explicit retry choices', () => {
     expect(sends()).toHaveLength(1);
   });
 
+  it('ignores the reconnect resend choice when the original arrives after it opened', async () => {
+    const attempt = await failFirstSend('uncertain');
+    const ref = attempt.submission!.reference;
+    reconnect();
+    await requestChatMessageRetry(agent, ws);
+    const choice = warningChoice();
+    wire.request.mockImplementation((method, params) =>
+      method === 'agent.getConversation'
+        ? Promise.resolve({
+            messages: [
+              previous,
+              {
+                id: ref.id,
+                role: 'user',
+                timestamp: '2026-10-03T00:00:01Z',
+                contentBlocks: [{ type: 'text', text: attempt.text }],
+                submissionIds: [ref.id],
+                author: { principalId: ref.scope.principalId },
+              },
+            ],
+            totalMessages: 2,
+            truncated: false,
+          })
+        : baseReply(method, params),
+    );
+    const reads = wire.request.mock.calls.length;
+    choice.action.onClick();
+    await vi.waitFor(() =>
+      expect(
+        wire.request.mock.calls.slice(reads).some(([m]) => m === 'agent.getConversation'),
+      ).toBe(true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sends()).toHaveLength(1);
+  });
+
+  it('sends at most once across two open reconnect resend choices', async () => {
+    await failFirstSend('uncertain');
+    reconnect();
+    await requestChatMessageRetry(agent, ws);
+    await requestChatMessageRetry(agent, ws);
+    const choices = wire.warning.mock.calls.map(
+      (call) => call[1] as { action: { onClick(): void } },
+    );
+    expect(choices).toHaveLength(2);
+    for (const choice of choices) choice.action.onClick();
+    await vi.waitFor(() => expect(sends()).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sends()).toHaveLength(2);
+  });
+
   it('resends a rejected submission with a fresh ID when a reconnect dropped its record', async () => {
     const attempt = await failFirstSend('rejected');
     reconnect();
