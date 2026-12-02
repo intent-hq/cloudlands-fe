@@ -226,6 +226,16 @@ function isActionPayload(value: unknown): value is DeepLinkActionPayload {
   );
 }
 
+// The saga re-drains every second while links are held, so a failure that
+// repeats is logged once until a read succeeds again.
+let consumeFailureLogged = false;
+
+function warnConsumeFailure(message: string, context: Record<string, unknown>): void {
+  if (consumeFailureLogged) return;
+  consumeFailureLogged = true;
+  logger.warn(message, context);
+}
+
 /**
  * Take this window's queued actions from main and handle them in order.
  * Returns how many are still queued, or -1 when the queue could not be read.
@@ -239,14 +249,18 @@ function* consumeAndHandle(types?: readonly string[]): SagaGenerator<number> {
       types ? { types: [...types] } : {},
     );
   } catch (error) {
-    logger.warn('Failed to consume pending deep links', { error });
+    warnConsumeFailure('Failed to consume pending deep links', { error });
     return -1;
   }
   // A rejected request (e.g. a validation error) resolves without `actions`.
   if (!Array.isArray(result?.actions)) {
-    logger.warn('Main rejected the pending deep links request', { types, error: result?.error });
+    warnConsumeFailure('Main rejected the pending deep links request', {
+      types,
+      error: result?.error,
+    });
     return -1;
   }
+  consumeFailureLogged = false;
   const actions = result.actions;
   for (const action of actions) {
     if (!isActionPayload(action)) continue;

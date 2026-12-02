@@ -368,6 +368,17 @@ describe('pending queue draining', () => {
     expect(mocks.navigateToRoute).toHaveBeenCalledWith('/workspace/ws-1');
   });
 
+  it('waits for the next nudge when both reads fail', async () => {
+    mocks.invoke
+      .mockResolvedValueOnce({ success: false, error: { code: 'VALIDATION_ERROR' } })
+      .mockRejectedValueOnce(new Error('ipc down'));
+
+    await expect(runDrain()).resolves.toBe(0);
+
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+    expect(mocks.navigateToRoute).not.toHaveBeenCalled();
+  });
+
   it('keeps retrying when main rejects the request before admission', async () => {
     mocks.admission = null;
     mocks.invoke.mockResolvedValueOnce({ success: false, error: { code: 'VALIDATION_ERROR' } });
