@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.409.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.408.3...v2.409.0) (2026-12-02)
+
+
+### 🚀 Features
+
+* **links:** open daemon.localhost links in the workspace browser ([#5250](https://github.com/intent-hq/cloudlands-fe/issues/5250)) ([c27285f](https://github.com/intent-hq/cloudlands-fe/commit/c27285ff61c52285fbb7c16917e09f0a8fa8955d))
+
+
+### 🐛 Bug Fixes
+
+* **ci:** follow cursor links when listing nightly tracker issues ([#5246](https://github.com/intent-hq/cloudlands-fe/issues/5246)) ([4ea31b1](https://github.com/intent-hq/cloudlands-fe/commit/4ea31b1c7097cbc5266601eb620b95a7b7393c1c))
+
 ## [2.408.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.408.2...v2.408.3) (2026-12-02)
 
 
