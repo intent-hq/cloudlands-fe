@@ -7,6 +7,7 @@ import GitWorkspaceSettings from './GitWorkspaceSettings.svelte';
 import { warmImport } from '../../../test/warm-import';
 import { m } from '$shared/paraglide/messages.js';
 import { store } from '$store/renderer/store';
+import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
 import { settingsFormSaga } from '$store/renderer/slices/settings-events/sagas/settings-form-saga';
 
 let stop: () => void;
@@ -223,15 +224,36 @@ describe('GitWorkspaceSettings — git credential toggle (§5.12)', () => {
     return () => document.getElementById(toggle.getAttribute('aria-describedby') ?? '');
   }
 
-  it('adds the remote-machine behaviour', async () => {
+  const infoOf = (description: () => HTMLElement | null) => () =>
+    description()?.querySelector('[data-field-info]')?.getAttribute('aria-label') ?? '';
+
+  it('adds the remote-machine behaviour when the backend runs agents on machines', async () => {
+    store.dispatch(
+      remoteMachinesLoaded({
+        supported: true,
+        machines: [],
+        localFingerprint: null,
+        executorBackends: null,
+      }),
+    );
     const description = await renderDescription();
 
     expect(description()?.textContent).toContain(
       m.settings_gitWorkspace_gitCredentials_description(),
     );
-    const info = () =>
-      description()?.querySelector('[data-field-info]')?.getAttribute('aria-label') ?? '';
-    expect(info()).toContain(m.settings_gitWorkspace_gitCredentials_remoteDescription());
+    await waitFor(() =>
+      expect(infoOf(description)()).toContain(
+        m.settings_gitWorkspace_gitCredentials_remoteDescription(),
+      ),
+    );
+  });
+
+  it('leaves out the remote-machine behaviour when the backend has no remote machines', async () => {
+    const description = await renderDescription();
+    const info = infoOf(description);
+
+    await waitFor(() => expect(info()).toContain(m.settings_gitWorkspace_gitCredentials_info()));
+    expect(info()).not.toContain(m.settings_gitWorkspace_gitCredentials_remoteDescription());
   });
 });
 

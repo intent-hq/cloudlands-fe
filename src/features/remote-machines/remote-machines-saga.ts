@@ -483,7 +483,6 @@ function* setOrder(action: ReturnType<typeof machineOrderSetRequested>): SagaGen
  * the previous one when that can't be read.
  */
 function* setStrategy(action: ReturnType<typeof machineStrategySetRequested>): SagaGenerator<void> {
-  if (!labsEnabled()) return;
   const state = store.state.remoteMachines;
   const [strategy] = action.payload;
   if (!state.machineStrategy || !state.strategy || state.strategySaving) return;
