@@ -104,6 +104,12 @@
   const selectedIndexes = $derived(
     items.flatMap((item, index) => (selectedSet.has(getKey(item, index)) ? [index] : [])),
   );
+  const filledIndexes = $derived.by(() => {
+    const filled = new Set(selectionAppearance === 'surface' ? selectedIndexes : []);
+    const hovered = hover?.activeIndex;
+    if (hovered != null) filled.add(hovered);
+    return filled;
+  });
   const loadingDensity = $derived(
     rowHeight === LIST_STATE_GEOMETRY.compact.rowHeight ? 'compact' : 'default',
   );
@@ -323,10 +329,10 @@
             class:cursor-pointer={!!selectable || !!onActivate}
             data-list-index={index}
             data-highlighted={hover?.activeIndex === index || undefined}
-            data-filled={hover?.activeIndex === index ||
-              (selectionAppearance === 'surface' && selectedSet.has(key)) ||
+            data-divider-hidden={filledIndexes.has(index) ||
+              filledIndexes.has(index + 1) ||
               undefined}
-            class="group/collection-row relative z-10 min-w-0 rounded-(--radius-row) focus-visible:-outline-offset-1 has-[>[data-inset=card]]:mx-2 data-filled:[&>*]:border-b-transparent [&:has(+[data-filled])>*]:border-b-transparent [&>[data-inset=card]]:mx-0"
+            class="group/collection-row relative z-10 min-w-0 rounded-(--radius-row) focus-visible:-outline-offset-1 has-[>[data-inset=card]]:mx-2 data-divider-hidden:[&>*]:border-b-transparent [&>[data-inset=card]]:mx-0"
             role={selectable ? 'option' : 'listitem'}
             aria-selected={selectable ? selectedSet.has(key) : undefined}
             tabindex={index === activeIndex ? 0 : -1}
