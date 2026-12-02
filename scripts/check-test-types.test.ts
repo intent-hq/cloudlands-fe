@@ -218,6 +218,26 @@ describe('checkTestTypes on a fixture project', { timeout: 120_000 }, () => {
     expect(loadBaseline(root, 'main')).toEqual(new Map([[TEST_FILE, 1]]));
   });
 
+  // cloudlands-fe#5229 deleted a test and its leftover entry stopped verify-changed.
+  it('passes with a hint when a baseline entry names a deleted file', async () => {
+    const gone = 'src/__tests__/deleted.test.ts';
+    const root = prefsProject([], {
+      [`${BASELINES_DIR}/main/${gone}.json`]: JSON.stringify({ count: 2 }),
+    });
+    const run = async () => ({ code: 0, output: '' });
+    const { ok, lines } = await checkTestTypes({ root, projects: FIXTURE_PROJECTS, run });
+    expect(ok).toBe(true);
+    const report = lines.join('\n');
+    expect(report).toContain(`${BASELINES_DIR}/main/${gone}.json`);
+    expect(report).not.toContain('fewer type errors');
+
+    writeFiles(root, baselineEntry(1));
+    const shrunk = await checkTestTypes({ root, projects: FIXTURE_PROJECTS, run });
+    expect(shrunk.ok).toBe(false);
+    expect(shrunk.lines.join('\n')).toContain(`${TEST_FILE}: 1 → 0`);
+    expect(shrunk.lines.join('\n')).not.toContain(`${gone}: 2 → 0`);
+  });
+
   it('fails on a configuration error that names no file', async () => {
     const root = prefsProject([]);
     writeFiles(root, {
@@ -400,6 +420,16 @@ describe('repository wiring', () => {
       files.filter((file) => /^src\/(main|preload|features\/[^/]+\/main)\//.test(file)),
     ).toEqual([]);
     expect(files.filter((file) => file.endsWith('.spec.ts'))).toEqual([]);
+  });
+
+  // The check only hints at these, so a file recreated at the path cannot inherit the allowance.
+  it('keeps no baseline entry for a deleted file', () => {
+    for (const project of Object.keys(PROJECTS)) {
+      const stale = [...loadBaseline(process.cwd(), project).keys()]
+        .filter((file) => !fs.existsSync(file))
+        .map((file) => `${BASELINES_DIR}/${project}/${file}.json`);
+      expect(stale, 'delete these baseline files').toEqual([]);
+    }
   });
 
   it('lists every config a project tsconfig extends as a gate input', () => {
