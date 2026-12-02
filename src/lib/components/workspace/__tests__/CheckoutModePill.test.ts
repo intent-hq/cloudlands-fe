@@ -51,7 +51,7 @@ vi.mock('$lib/client', () => ({
   },
 }));
 
-// Use the real selector construction against an admitted fixture snapshot;
+// Run real selector functions against an admitted fixture snapshot;
 // administrative settings reads require the current Owner, not a saved row.
 vi.mock('$store/renderer/store', async () =>
   (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
