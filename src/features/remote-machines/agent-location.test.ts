@@ -1,6 +1,6 @@
 import { m } from '$shared/paraglide/messages.js';
 import { describe, expect, it } from 'vitest';
-import type { AgentSession } from '$shared/types';
+import { AgentStatus, type AgentSession } from '$shared/types';
 import type { RemoteMachine } from '$shared/types/remote-machines';
 import { agentNodeUpdates } from '$shared/utils/agent-node';
 import { getAgentNodeStatusLabel } from '$lib/components/chat/agent-node-status-label';
@@ -137,12 +137,12 @@ describe('agentPlacementNoticeKind', () => {
     ).toBe('revoked');
     const offline = remoteAgent({ nodeState: 'offline', effectiveIsolation: 'pending' });
     expect(agentPlacementNoticeKind(offline, agentMachineLocation(offline))).toBe('unreachable');
-    const starting = remoteAgent({ effectiveIsolation: 'pending', status: 'active' });
+    const starting = remoteAgent({ effectiveIsolation: 'pending', status: AgentStatus.Active });
     expect(agentPlacementNoticeKind(starting, agentMachineLocation(starting))).toBe('starting');
   });
 
   it('is null for a recorded agent that has not launched (a transferred agent before its next turn)', () => {
-    const recorded = remoteAgent({ effectiveIsolation: 'pending', status: 'Completed' });
+    const recorded = remoteAgent({ effectiveIsolation: 'pending', status: AgentStatus.Completed });
     expect(agentPlacementNoticeKind(recorded, agentMachineLocation(recorded))).toBe(null);
     const idle = remoteAgent({ effectiveIsolation: 'pending' });
     expect(agentPlacementNoticeKind(idle, agentMachineLocation(idle))).toBe(null);
@@ -154,7 +154,10 @@ describe('agentPlacementNoticeKind', () => {
     });
     expect(agentPlacementNoticeKind(staleSetup, agentMachineLocation(staleSetup))).toBe(null);
     // `pending` with no queued turn: an agent created without a message is never launched.
-    const neverMessaged = remoteAgent({ effectiveIsolation: 'pending', status: 'pending' });
+    const neverMessaged = remoteAgent({
+      effectiveIsolation: 'pending',
+      status: AgentStatus.Pending,
+    });
     expect(agentPlacementNoticeKind(neverMessaged, agentMachineLocation(neverMessaged))).toBe(null);
     const cloud = remoteAgent({
       effectiveIsolation: 'pending',
@@ -170,7 +173,7 @@ describe('agentPlacementNoticeKind', () => {
     );
     const stillStarting = remoteAgent({
       effectiveIsolation: 'pending',
-      status: 'active',
+      status: AgentStatus.Active,
       setup: { state: 'failed', exitCode: 1 },
     });
     expect(agentPlacementNoticeKind(stillStarting, agentMachineLocation(stillStarting))).toBe(
@@ -242,7 +245,9 @@ describe('placementFailure', () => {
 describe('agent row status label', () => {
   it('uses plain words for a remote agent that is starting or could not start', () => {
     expect(
-      getAgentNodeStatusLabel(remoteAgent({ effectiveIsolation: 'pending', status: 'active' })),
+      getAgentNodeStatusLabel(
+        remoteAgent({ effectiveIsolation: 'pending', status: AgentStatus.Active }),
+      ),
     ).toBe('Starting…');
     expect(
       getAgentNodeStatusLabel(
@@ -254,7 +259,7 @@ describe('agent row status label', () => {
   it('says what a starting remote agent is doing when the machine reports its setup', () => {
     const starting = (setup: AgentSession['setup']) =>
       getAgentNodeStatusLabel(
-        remoteAgent({ effectiveIsolation: 'pending', status: 'active', setup }),
+        remoteAgent({ effectiveIsolation: 'pending', status: AgentStatus.Active, setup }),
       );
     expect(starting({ state: 'pending' })).toBe('Preparing checkout');
     expect(starting({ state: 'running', startedAt: '2026-11-05T10:00:00Z' })).toBe('Running setup');
@@ -265,7 +270,9 @@ describe('agent row status label', () => {
 
   it('shows no start label for a recorded agent that has not launched', () => {
     expect(
-      getAgentNodeStatusLabel(remoteAgent({ effectiveIsolation: 'pending', status: 'Completed' })),
+      getAgentNodeStatusLabel(
+        remoteAgent({ effectiveIsolation: 'pending', status: AgentStatus.Completed }),
+      ),
     ).toBe(undefined);
     expect(getAgentNodeStatusLabel(remoteAgent({ effectiveIsolation: 'pending' }))).toBe(undefined);
   });
