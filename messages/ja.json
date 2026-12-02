@@ -9635,5 +9635,10 @@
   "intentApps_launcher_settings_link": "アプリの設定を開く",
   "intentApps_launcher_launchingApp_ariaLabel": "{name}（起動中）",
   "intentApps_launcher_runningApp_ariaLabel": "{name}（実行中）",
-  "intentApps_launcher_stop_ariaLabel": "{name} を停止"
+  "intentApps_launcher_stop_ariaLabel": "{name} を停止",
+  "chat_queuedMessages_steer_label": "誘導",
+  "chat_queuedMessages_steer_tooltip": "誘導（現在のターンに追加）",
+  "settings_chat_forceSendSteers_label": "⌘Enter で実行中のエージェントを誘導",
+  "settings_chat_forceSendSteers_description": "エージェントを停止せず、現在のターンにメッセージを追加します。",
+  "settings_chat_forceSendSteers_info": "対応していないエージェントは従来どおり中断されます。"
 }
