@@ -92,7 +92,7 @@
 
 <div
   bind:this={root}
-  class="flex h-[460px] w-[320px] justify-start bg-sidebar p-3 text-foreground"
+  class="flex h-115 w-80 justify-start bg-sidebar p-3 text-foreground"
   data-actions-preview-ready={ready}
 >
   <WorkspaceActionsDropdown {workspaceId} />
