@@ -109,6 +109,12 @@ describe('agent row machine badge', () => {
 });
 
 describe('agent placement notice', () => {
+  it('shows nothing for a recorded agent that has not launched (transferred, idle)', () => {
+    seed(session({ effectiveIsolation: 'pending', status: 'Completed' }));
+    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    expect(notice(container)).toBeNull();
+  });
+
   it('shows nothing while a remote agent runs normally', () => {
     seed(session());
     const { container } = render(AgentPlacementNotice, { agentId: AGENT });
@@ -116,7 +122,7 @@ describe('agent placement notice', () => {
   });
 
   it('says the agent is starting on its machine', () => {
-    seed(session({ effectiveIsolation: 'pending' }));
+    seed(session({ effectiveIsolation: 'pending', status: 'active' }));
     const { container } = render(AgentPlacementNotice, { agentId: AGENT });
     expect(notice(container)?.dataset.agentPlacementNotice).toBe('starting');
     expect(notice(container)?.textContent).toContain('Starting on Mac mini…');
