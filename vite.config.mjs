@@ -6,6 +6,7 @@ import { dirname, join, relative } from 'path';
 import { readFileSync } from 'fs';
 import { execSync } from 'child_process';
 import { intentdBridgePlugin } from './scripts/vite-plugin-intentd-bridge.mjs';
+import { devTransferPlugin } from './scripts/vite-plugin-dev-transfer.mjs';
 import { compactParaglideDevPlugin } from './scripts/vite-plugin-paraglide-dev.mjs';
 import {
   PARAGLIDE_IS_SERVER,
@@ -435,6 +436,8 @@ export default defineConfig(({ command, mode, isPreview }, testOverrides = {}) =
       compactParaglideDevPlugin(paraglideOutdir),
       devHealthProbeSilencer(),
       intentdBridgeRequested && intentdBridgePlugin(),
+      // Web dev servers are opened through the client tunnel; see the plugin header.
+      command === 'serve' && !isPreview && isWebBuild && devTransferPlugin(),
       preventSvelteKitRegenHMR(),
       sveltekit(),
       handleUnhandledSvelteKitModules(),
@@ -691,8 +694,9 @@ export default defineConfig(({ command, mode, isPreview }, testOverrides = {}) =
         'tippy.js',
         'isomorphic-dompurify',
         'jsdom',
-        // Large editor packages (handled separately)
-        'monaco-editor',
+        // Large editor packages (handled separately). The web dev server
+        // pre-bundles monaco-editor instead (see `include`).
+        ...(isWebBuild ? [] : ['monaco-editor']),
         'monaco-editor/editor/editor.worker',
         'monaco-editor/language/json/json.worker',
         'monaco-editor/language/css/css.worker',
@@ -729,6 +733,9 @@ export default defineConfig(({ command, mode, isPreview }, testOverrides = {}) =
         // TipTap extensions (not core, but specific extensions used lazily)
         '@tiptap/extension-code',
         'svelte-tiptap',
+        // Web dev servers are opened through the client tunnel, where each of
+        // Monaco's ~1,150 ESM files costs a round trip before the app mounts.
+        ...(isWebBuild ? ['monaco-editor'] : []),
       ],
     },
   };
