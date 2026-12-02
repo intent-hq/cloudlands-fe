@@ -16,7 +16,7 @@ for (const { width, theme } of [
       (dark) => document.documentElement.classList.toggle('dark', dark),
       theme === 'dark',
     );
-    await mount(Preview);
+    await mount(Preview, { props: { menuIcons: true } });
     const fixture = page.getByTestId('agent-header-icons-preview');
     const header = fixture.locator('[data-panel-tabless-header]');
     const actions = header.locator('[data-panel-header-actions]');
@@ -53,6 +53,27 @@ for (const { width, theme } of [
     await actions.getByTestId('panel-close-button').focus();
     await page.keyboard.press('Space');
     await expect(fixture).toHaveAttribute('data-close-count', '1');
+  });
+
+  test(`omits the panel actions trigger without menu items at ${width}px in ${theme}`, async ({
+    mount,
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 650 });
+    await page.evaluate(
+      (dark) => document.documentElement.classList.toggle('dark', dark),
+      theme === 'dark',
+    );
+    await mount(Preview);
+    const actions = page
+      .getByTestId('agent-header-icons-preview')
+      .locator('[data-panel-tabless-header] [data-panel-header-actions]');
+    await expect(actions.getByTestId('panel-close-button')).toBeVisible();
+    expect(
+      await actions
+        .locator('button')
+        .evaluateAll((buttons) => buttons.map((button) => button.dataset.testid)),
+    ).toEqual(['panel-close-button']);
   });
 
   test(`panel menu ink matches header with keyboard actions at ${width}px in ${theme}`, async ({
