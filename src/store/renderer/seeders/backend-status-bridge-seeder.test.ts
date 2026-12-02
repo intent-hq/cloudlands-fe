@@ -6,15 +6,10 @@ import './backend-status-bridge-seeder';
 
 it('refuses node placement when the mock bridge has no acknowledged daemon capabilities', async () => {
   const request = vi.fn();
-  const client = new NodeExecutionClient(
-    request,
-    async () => {
-      const response = await mockInvoke<{ result: unknown }>(
-        IPC_CHANNELS.BACKEND.NODE_CAPABILITIES,
-      );
-      return response.result;
-    },
-  );
+  const client = new NodeExecutionClient(request, async () => {
+    const response = await mockInvoke<{ result: unknown }>(IPC_CHANNELS.BACKEND.NODE_CAPABILITIES);
+    return response.result;
+  });
   await expect(
     client.preparePlacement({ target: 'local', checkout: 'isolated' }),
   ).rejects.toThrow();

@@ -42,12 +42,7 @@ describe('a proposal stamped on the host', () => {
     );
     const transport = backend({ remoteMachines: 1, remoteInitialAgent: 1 });
     await expect(
-      prepareNodeRequest(
-        'workspace.create',
-        request,
-        transport,
-        () => transport('client.hello'),
-      ),
+      prepareNodeRequest('workspace.create', request, transport, () => transport('client.hello')),
     ).resolves.toEqual(request);
   });
 });
