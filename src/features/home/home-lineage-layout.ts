@@ -17,7 +17,7 @@ export interface HomeLineageNode {
   context: boolean;
 }
 
-export interface HomeLineageLink {
+interface HomeLineageLink {
   parentId: string;
   childId: string;
 }

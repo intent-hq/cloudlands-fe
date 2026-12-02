@@ -19,8 +19,9 @@ function ws(id: string, parent?: string, day = 1, overrides: Partial<Workspace> 
   });
 }
 
-const all = (workspaces: Workspace[]) => new Set(workspaces.map((workspace) => workspace.id));
-const cells = (workspaces: Workspace[], matches = all(workspaces)) =>
+const all = (workspaces: Workspace[]) =>
+  new Set<string>(workspaces.map((workspace) => workspace.id));
+const cells = (workspaces: Workspace[], matches: ReadonlySet<string> = all(workspaces)) =>
   layoutHomeLineage(workspaces, matches).nodes.map(({ workspace, column, row, context }) => [
     workspace.id,
     column,

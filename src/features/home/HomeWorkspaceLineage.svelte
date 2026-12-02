@@ -59,7 +59,9 @@
   const layout = $derived(
     layoutHomeLineage(workspaces, new Set(matches.map((workspace) => workspace.id))),
   );
-  const nodesById = $derived(new Map(layout.nodes.map((node) => [node.workspace.id, node])));
+  const nodesById = $derived(
+    new Map<string, HomeLineageNode>(layout.nodes.map((node) => [node.workspace.id, node])),
+  );
   const worldWidth = $derived(
     layout.columns * CARD_WIDTH + Math.max(0, layout.columns - 1) * COLUMN_GAP,
   );
