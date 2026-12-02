@@ -8,11 +8,11 @@ import { createAppStoreMock } from './store-mock';
  * and a selector the test does not override reads the real preference defaults
  * instead of throwing.
  */
-export function withSelectorRuntime<TStore extends { state?: unknown }>(store: TStore) {
+export function withSelectorRuntime<TStore extends object>(store: TStore) {
   const { createSelector } = createAppStoreMock({
     state: () => ({
       userPreferences: userPreferencesInitialState,
-      ...(store.state as Record<string, unknown> | undefined),
+      ...((store as { state?: Record<string, unknown> }).state ?? {}),
     }),
   });
   return Object.assign(store, { createSelector });
