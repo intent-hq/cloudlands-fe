@@ -41,6 +41,13 @@
     lightboxOpen = true;
   }
 
+  function handleImageClick(event: MouseEvent) {
+    const modified = event.shiftKey || event.metaKey || event.ctrlKey || event.altKey;
+    // Modifier clicks extend or change the editor selection instead.
+    if (editor.isEditable && modified) return;
+    openLightbox(event);
+  }
+
   // Leave the image selected in an editable note so Delete or a drag acts on it.
   function reselectImage() {
     if (!editor.isEditable) return;
@@ -67,7 +74,7 @@
       />
     {:else}
       <!-- ProseMirror still selects the image on mousedown; the click opens the preview. -->
-      <span role="button" tabindex="0" onclick={openLightbox} onkeydown={handleImageKeydown}>
+      <span role="button" tabindex="0" onclick={handleImageClick} onkeydown={handleImageKeydown}>
         <img
           src={imageUrl}
           alt={imageName}

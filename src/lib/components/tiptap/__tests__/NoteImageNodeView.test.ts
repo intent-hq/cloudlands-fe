@@ -45,6 +45,19 @@ describe('NoteImageNodeView', () => {
     await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy());
   });
 
+  it.each(['shiftKey', 'metaKey', 'ctrlKey', 'altKey'])(
+    'leaves an editable %s click to the editor selection',
+    async (modifier) => {
+      render(NoteImageNodeView, { props: makeProps(true) });
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Note image' }), {
+        [modifier]: true,
+      });
+
+      expect(screen.queryByRole('dialog')).toBeNull();
+    },
+  );
+
   it.each(['Enter', ' '])('opens the lightbox with %s', async (key) => {
     render(NoteImageNodeView, { props: makeProps(false) });
 

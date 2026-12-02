@@ -18,7 +18,6 @@ for (const alt of ['Paragraph image', 'Table image']) {
     mount,
     page,
   }) => {
-    await page.setViewportSize({ width: 900, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const component = await mount(NoteImageEditorHarness, {
       props: { src: await pngDataUrl(page), editable: true },
@@ -31,7 +30,6 @@ for (const alt of ['Paragraph image', 'Table image']) {
     const dialog = page.getByRole('dialog', { name: /image preview/i });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('img', { name: alt, exact: true })).toBeVisible();
-    await page.screenshot({ path: test.info().outputPath('lightbox-open.png') });
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(component.locator('.note-image-node.selected')).toHaveCount(1);
