@@ -218,6 +218,26 @@ describe('checkTestTypes on a fixture project', { timeout: 120_000 }, () => {
     expect(loadBaseline(root, 'main')).toEqual(new Map([[TEST_FILE, 1]]));
   });
 
+  // cloudlands-fe#5229 deleted a test and its leftover entry stopped verify-changed.
+  it('passes with a hint when a baseline entry names a deleted file', async () => {
+    const gone = 'src/__tests__/deleted.test.ts';
+    const root = prefsProject([], {
+      [`${BASELINES_DIR}/main/${gone}.json`]: JSON.stringify({ count: 2 }),
+    });
+    const run = async () => ({ code: 0, output: '' });
+    const { ok, lines } = await checkTestTypes({ root, projects: FIXTURE_PROJECTS, run });
+    expect(ok).toBe(true);
+    const report = lines.join('\n');
+    expect(report).toContain(`${BASELINES_DIR}/main/${gone}.json`);
+    expect(report).not.toContain('fewer type errors');
+
+    writeFiles(root, baselineEntry(1));
+    const shrunk = await checkTestTypes({ root, projects: FIXTURE_PROJECTS, run });
+    expect(shrunk.ok).toBe(false);
+    expect(shrunk.lines.join('\n')).toContain(`${TEST_FILE}: 1 → 0`);
+    expect(shrunk.lines.join('\n')).not.toContain(`${gone}: 2 → 0`);
+  });
+
   it('fails on a configuration error that names no file', async () => {
     const root = prefsProject([]);
     writeFiles(root, {

@@ -13,7 +13,8 @@
 // one file per source file under `scripts/test-type-baselines/<project>/<source>.json`
 // (`{ "count": N }`), so parallel fix PRs touch different files. The run fails when a
 // file has more errors than its entry allows, and also when it has fewer, so every fix
-// is locked in. CI also rejects baseline growth against the PR base
+// is locked in; an entry for a deleted file only prints a removal hint. CI also rejects
+// baseline growth against the PR base
 // (scripts/check-test-types.test.ts, `LINT_BASELINE_BASE_REF`).
 //
 // Usage: node scripts/check-test-types.mjs [--update-baseline] [--project <name>]...
@@ -309,7 +310,14 @@ export async function checkTestTypes({
       }
       continue;
     }
-    const { grown, shrunk } = compareCounts(loadBaseline(root, name), counts);
+    const compared = compareCounts(loadBaseline(root, name), counts);
+    const { grown } = compared;
+    // A deleted test has no errors to hide, so its leftover entry never blocks
+    // (cloudlands-fe#5229 stopped verify-changed on one).
+    const stale = compared.shrunk.filter(
+      ({ file, current }) => current === 0 && !fs.existsSync(path.join(root, file)),
+    );
+    const shrunk = compared.shrunk.filter((entry) => !stale.includes(entry));
     for (const { file, allowed, current } of grown) {
       ok = false;
       lines.push(`❌ ${file}: ${current} type error(s), baseline allows ${allowed}:`);
@@ -333,6 +341,10 @@ export async function checkTestTypes({
     }
     if (!grown.length && !shrunk.length) {
       lines.push(`✅ ${label}: ${total} known type error(s) in ${counts.size} file(s), none new.`);
+    }
+    if (stale.length) {
+      lines.push(`ℹ️  ${label}: baseline entries for deleted files (not blocking); remove them:`);
+      lines.push(...stale.map(({ file }) => `  ${BASELINES_DIR}/${name}/${file}.json`));
     }
   }
   return { ok, lines };
