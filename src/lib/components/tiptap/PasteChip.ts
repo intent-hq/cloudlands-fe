@@ -71,7 +71,7 @@ export const PasteChip = Node.create({
   },
 
   renderText({ node }) {
-    return node.attrs.content || '';
+    return (node.attrs.content || '').replace(/\r\n?/g, '\n');
   },
 
   addNodeView() {
