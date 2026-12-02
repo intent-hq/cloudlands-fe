@@ -191,11 +191,12 @@ function createChannelProgram(filePaths: string[]): ts.Program {
   });
 }
 
-/** `ipcMain.handle(…)` or `electron.ipcMain.handle(…)`. */
+/** `ipcMain.handle(…)`, `electron.ipcMain.handle(…)`, `(ipcMain as any)?.handle(…)`. */
 function isMainHandleCall(node: ts.Node): node is ts.CallExpression {
-  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
-  const { expression: receiver, name } = node.expression;
-  if (name.text !== 'handle') return false;
+  if (!ts.isCallExpression(node)) return false;
+  const callee = skipWrappers(node.expression);
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'handle') return false;
+  const receiver = skipWrappers(callee.expression);
   return (
     (ts.isIdentifier(receiver) && receiver.text === 'ipcMain') ||
     (ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'ipcMain')
@@ -218,15 +219,14 @@ async function resolveChannelReference(
   }
 }
 
-/** Strip parentheses, type assertions, `!` and `await`, which do not change the value read. */
+/** Strip parentheses, type assertions and `!`, which do not change the value read. */
 function skipWrappers(node: ts.Expression): ts.Expression {
   while (
     ts.isParenthesizedExpression(node) ||
     ts.isAsExpression(node) ||
     ts.isSatisfiesExpression(node) ||
     ts.isTypeAssertionExpression(node) ||
-    ts.isNonNullExpression(node) ||
-    ts.isAwaitExpression(node)
+    ts.isNonNullExpression(node)
   ) {
     node = node.expression;
   }
@@ -239,10 +239,9 @@ function readKey(value: unknown, key: string | number): unknown {
   return (value as Record<string | number, unknown>)[key];
 }
 
-/** A literal property key or element-access argument. */
-function staticKey(node: ts.Node | undefined): string | undefined {
-  return node &&
-    (ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node))
+/** A binding pattern's property name (`{ KEY: local }`, `{ 'KEY': local }`, `{ KEY }`). */
+function propertyNameKey(node: ts.PropertyName | ts.BindingName): string | undefined {
+  return ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node)
     ? node.text
     : undefined;
 }
@@ -255,21 +254,33 @@ async function evaluate(
   if (depth > MAX_RESOLVE_DEPTH) return undefined;
   const node = skipWrappers(expression);
   if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isNumericLiteral(node)) return Number(node.text);
   if (ts.isIdentifier(node)) return resolveIdentifier(node, context, depth);
   if (ts.isPropertyAccessExpression(node)) {
     return readKey(await evaluate(node.expression, context, depth), node.name.text);
   }
   if (ts.isElementAccessExpression(node)) {
-    const key = staticKey(node.argumentExpression);
-    return key === undefined
-      ? undefined
-      : readKey(await evaluate(node.expression, context, depth), key);
+    const key = await evaluate(node.argumentExpression, context, depth);
+    if (typeof key !== 'string' && typeof key !== 'number') return undefined;
+    return readKey(await evaluate(node.expression, context, depth), key);
   }
-  const specifier = dynamicImportSpecifier(node);
-  if (specifier !== undefined) {
-    return loadImportedBinding({ specifier }, node.getSourceFile().fileName);
-  }
+  if (ts.isAwaitExpression(node)) return evaluateAwaited(node.expression, context, depth);
   return undefined;
+}
+
+/**
+ * The value of `await expression`: `import('x')` yields the module. Any other
+ * value is read as is, since an un-awaited `import()` already reads as unknown.
+ */
+function evaluateAwaited(
+  expression: ts.Expression,
+  context: ChannelProgram,
+  depth: number,
+): Promise<unknown> {
+  const node = skipWrappers(expression);
+  const specifier = dynamicImportSpecifier(node);
+  if (specifier === undefined) return evaluate(node, context, depth);
+  return loadImportedBinding({ specifier }, node.getSourceFile().fileName);
 }
 
 /** The specifier of `import('x')`. */
@@ -281,16 +292,23 @@ function dynamicImportSpecifier(node: ts.Expression): string | undefined {
   return argument && ts.isStringLiteralLike(argument) ? argument.text : undefined;
 }
 
-/** The elements of `[a, b]` or `Promise.all([a, b])`, read positionally by an array pattern. */
-function positionalElements(node: ts.Expression): readonly ts.Expression[] | undefined {
-  if (ts.isArrayLiteralExpression(node)) return node.elements;
+/**
+ * The elements an array pattern reads positionally from `node`: those of
+ * `[a, b]`, or of `await Promise.all([a, b])`, whose elements are awaited.
+ */
+function positionalElements(
+  node: ts.Expression,
+): { elements: readonly ts.Expression[]; awaited: boolean } | undefined {
+  if (ts.isArrayLiteralExpression(node)) return { elements: node.elements, awaited: false };
+  if (!ts.isAwaitExpression(node)) return undefined;
+  const call = skipWrappers(node.expression);
   if (
-    ts.isCallExpression(node) &&
-    node.expression.getText() === 'Promise.all' &&
-    node.arguments.length === 1
+    ts.isCallExpression(call) &&
+    call.expression.getText() === 'Promise.all' &&
+    call.arguments.length === 1
   ) {
-    const list = skipWrappers(node.arguments[0]);
-    if (ts.isArrayLiteralExpression(list)) return list.elements;
+    const list = skipWrappers(call.arguments[0]);
+    if (ts.isArrayLiteralExpression(list)) return { elements: list.elements, awaited: true };
   }
   return undefined;
 }
@@ -298,24 +316,28 @@ function positionalElements(node: ts.Expression): readonly ts.Expression[] | und
 /**
  * Evaluate `expression` and follow a destructuring path into it. Array steps
  * pick one element of a literal or `Promise.all` list, so only the import a
- * binding names is loaded.
+ * binding names is loaded. A spread before the slot shifts positions, so the
+ * slot is then unknown.
  */
 async function evaluatePath(
   expression: ts.Expression,
   steps: readonly (string | number)[],
   context: ChannelProgram,
   depth: number,
+  awaited = false,
 ): Promise<unknown> {
   const node = skipWrappers(expression);
   const [step, ...rest] = steps;
-  const elements = typeof step === 'number' ? positionalElements(node) : undefined;
-  if (elements) {
-    const element = elements[step as number];
-    if (!element || ts.isOmittedExpression(element) || ts.isSpreadElement(element))
-      return undefined;
-    return evaluatePath(element, rest, context, depth);
+  const list = typeof step === 'number' && !awaited ? positionalElements(node) : undefined;
+  if (list && typeof step === 'number') {
+    const element = list.elements[step];
+    const shifted = list.elements.slice(0, step + 1).some(ts.isSpreadElement);
+    if (!element || shifted || ts.isOmittedExpression(element)) return undefined;
+    return evaluatePath(element, rest, context, depth, list.awaited);
   }
-  let value = await evaluate(node, context, depth);
+  let value = await (awaited
+    ? evaluateAwaited(node, context, depth)
+    : evaluate(node, context, depth));
   for (const key of steps) value = readKey(value, key);
   return value;
 }
@@ -332,7 +354,7 @@ function constBindingSource(
     if (ts.isArrayBindingPattern(pattern)) {
       steps.unshift(pattern.elements.indexOf(node));
     } else {
-      const key = staticKey(node.propertyName ?? node.name);
+      const key = propertyNameKey(node.propertyName ?? node.name);
       if (key === undefined) return undefined;
       steps.unshift(key);
     }
@@ -342,7 +364,7 @@ function constBindingSource(
     !ts.isVariableDeclaration(node) ||
     !node.initializer ||
     !ts.isVariableStatement(node.parent.parent) ||
-    !(node.parent.flags & ts.NodeFlags.Const)
+    (node.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const
   ) {
     return undefined;
   }
@@ -361,7 +383,7 @@ async function resolveIdentifier(
   depth: number,
 ): Promise<unknown> {
   const symbol = context.checker.getSymbolAtLocation(identifier);
-  const declaration = symbol?.declarations?.[0];
+  const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
   if (!symbol || !declaration) return undefined;
   const filePath = declaration.getSourceFile().fileName;
   if (ts.isImportSpecifier(declaration)) {
@@ -469,7 +491,7 @@ export async function scanMainInvokeHandlers(srcRoot: string): Promise<MainHandl
       }
       if (!/\.ts$/.test(entry.name) || /\.(test|spec)\.ts$|\.d\.ts$/.test(entry.name)) continue;
       const filePath = path.join(dir, entry.name);
-      if (fs.readFileSync(filePath, 'utf8').includes('ipcMain.handle')) {
+      if (/\bipcMain\b/.test(fs.readFileSync(filePath, 'utf8'))) {
         files.push({ relative, filePath });
       }
     }
