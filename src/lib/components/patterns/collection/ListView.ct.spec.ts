@@ -67,6 +67,68 @@ test('selected backgrounds follow virtual rows after scrolling', async ({
   });
 });
 
+/** Indexes of rows whose bottom divider is not drawn. */
+function hiddenDividers(page: Page) {
+  return page
+    .locator('[data-slot="list-row"]')
+    .evaluateAll((rows) =>
+      rows.flatMap((row, index) =>
+        getComputedStyle(row).borderBottomColor === 'rgba(0, 0, 0, 0)' ? [index] : [],
+      ),
+    );
+}
+
+async function clearPointerAndFocus(page: Page) {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const box = await page.getByRole('listbox').boundingBox();
+  await page.mouse.move(box ? box.x + box.width / 2 : 0, box ? box.y + box.height + 40 : 0);
+}
+
+test('dividers hide where they touch the selected or hovered row fill', async ({
+  mount,
+  page,
+}, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mount(CollectionStateHarness, {
+    props: { count: 4, selectable: 'single', divided: true },
+  });
+  const list = page.getByRole('listbox');
+  const options = list.getByRole('option');
+
+  await expect.poll(() => hiddenDividers(page)).toEqual([]);
+
+  await options.nth(2).click();
+  await expect(options.nth(2)).toHaveAttribute('aria-selected', 'true');
+  await clearPointerAndFocus(page);
+  await expect.poll(() => hiddenDividers(page)).toEqual([1, 2]);
+
+  await options.nth(3).hover();
+  await expect.poll(() => hiddenDividers(page)).toEqual([1, 2, 3]);
+  await testInfo.attach('divider-selection-and-hover', {
+    body: await list.screenshot({ path: testInfo.outputPath('divider-selection-and-hover.png') }),
+    contentType: 'image/png',
+  });
+
+  await options.nth(0).hover();
+  await expect.poll(() => hiddenDividers(page)).toEqual([0, 1, 2]);
+});
+
+test('indicator selection keeps its dividers because it draws no fill', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mount(CollectionStateHarness, {
+    props: { count: 4, selectable: 'single', selectionAppearance: 'indicator', divided: true },
+  });
+  const options = page.getByRole('listbox').getByRole('option');
+
+  await options.nth(2).click();
+  await expect(options.nth(2)).toHaveAttribute('aria-selected', 'true');
+  await clearPointerAndFocus(page);
+  await expect.poll(() => hiddenDividers(page)).toEqual([]);
+});
+
 /** Harness rows are labelled with their key capitalised (`alpha` → "Alpha"). */
 async function expectSelectionMatchesOwner(page: Page) {
   const owner = page.getByRole('status', { name: 'Owner selection' });
