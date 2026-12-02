@@ -3,10 +3,11 @@ import { agentUrl } from '$shared/constants/intent-links';
 import type { MentionCandidate } from '$lib/services/mentions/types';
 
 export interface DiscussionReference {
-  kind: 'agent' | 'file' | 'pr';
+  kind: 'agent' | 'message' | 'file' | 'pr';
   label: string;
   url: string;
   agentId?: string;
+  messageId?: string;
 }
 
 /** Accept only known destinations; message text is never interpreted as HTML. */
@@ -30,6 +31,15 @@ export function parseDiscussionReference(
     ) {
       if (parsed.type === 'agent') {
         return { kind: 'agent', label, url, agentId: parsed.resourceId };
+      }
+      if (parsed.type === 'message' && parsed.agentId) {
+        return {
+          kind: 'message',
+          label,
+          url,
+          agentId: parsed.agentId,
+          messageId: parsed.resourceId,
+        };
       }
       if (parsed.type === 'file') {
         return { kind: 'file', label, url };

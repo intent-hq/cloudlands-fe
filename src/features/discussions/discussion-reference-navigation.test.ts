@@ -59,6 +59,52 @@ describe('discussion reference navigation', () => {
     expect(mocks.dispatch).not.toHaveBeenCalled();
     expect(mocks.error).toHaveBeenCalled();
   });
+  it.each([
+    'intent://local/ws/agent/agent-1/message/msg-1',
+    'intent://local/agent/agent-1/message/msg-1',
+  ])('delegates same-workspace message link %s to handleLink for active agents', async (url) => {
+    const event = new MouseEvent('click');
+    await openDiscussionReference(
+      { kind: 'message', label: 'Reply', url, agentId: 'agent-1', messageId: 'msg-1' },
+      'ws',
+      'panel-1',
+      event,
+    );
+    expect(mocks.agents).toHaveBeenCalledWith({}, 'ws');
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+    expect(mocks.error).not.toHaveBeenCalled();
+    expect(mocks.handleLink).toHaveBeenCalledExactlyOnceWith(url, {
+      workspaceId: 'ws',
+      sourcePanelId: 'panel-1',
+      openInAdjacentPanel: true,
+      event,
+    });
+  });
+  it.each([
+    { state: 'missing', agents: [] },
+    { state: 'retired', agents: [{ id: 'agent-1', retiredAt: '2026-01-01' }] },
+    { state: 'deleted', agents: [{ id: 'agent-1', status: AgentStatus.Deleted }] },
+  ])(
+    'reports a $state agent for message links without calling handleLink or opening a tab',
+    async ({ agents }) => {
+      mocks.agents.mockReturnValue(agents);
+      await openDiscussionReference(
+        {
+          kind: 'message',
+          label: 'Reply',
+          url: 'intent://local/ws/agent/agent-1/message/msg-1',
+          agentId: 'agent-1',
+          messageId: 'msg-1',
+        },
+        'ws',
+        'panel-1',
+      );
+      expect(mocks.agents).toHaveBeenCalledWith({}, 'ws');
+      expect(mocks.dispatch).not.toHaveBeenCalled();
+      expect(mocks.handleLink).not.toHaveBeenCalled();
+      expect(mocks.error).toHaveBeenCalled();
+    },
+  );
   it.each(['intent://local/file/src/a.ts', 'https://github.com/intent-hq/intent/pull/84'])(
     'uses the existing navigation handler for %s',
     async (url) => {
@@ -77,9 +123,23 @@ describe('discussion reference navigation', () => {
       });
     },
   );
-  it('revalidates incoming references before navigation', async () => {
-    await openDiscussionReference({ kind: 'pr', label: 'PR', url: 'javascript:alert(1)' }, 'ws');
+  it.each([
+    { kind: 'pr' as const, label: 'PR', url: 'javascript:alert(1)' },
+    {
+      kind: 'message' as const,
+      label: 'Other',
+      url: 'intent://local/other/agent/agent-1/message/msg-1',
+    },
+    {
+      kind: 'message' as const,
+      label: 'Assistant',
+      url: 'intent://local/__chief__/agent/agent-1/message/msg-1',
+    },
+  ])('revalidates incoming references before navigation ($url)', async (reference) => {
+    await openDiscussionReference(reference, 'ws');
+    expect(mocks.agents).not.toHaveBeenCalled();
     expect(mocks.dispatch).not.toHaveBeenCalled();
     expect(mocks.handleLink).not.toHaveBeenCalled();
+    expect(mocks.error).not.toHaveBeenCalled();
   });
 });
