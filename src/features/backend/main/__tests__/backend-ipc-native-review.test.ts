@@ -33,16 +33,9 @@ vi.mock('../desktop-connections-store', async (original) => ({
   setHosts: async () => false,
   getDetectHosts: async () => false,
 }));
-vi.mock('../intentd-sidecar', () => ({
-  onSidecarGaveUp: vi.fn(),
-  isSidecarStarting: () => false,
-  onSidecarStartingChanged: () => () => {},
-  onSidecarStartupFailed: vi.fn(),
-  getLocalDaemonProtocolVersion: () => null,
-  getSidecarStartupFailure: () => null,
-  spawnSidecarOnDemand: vi.fn(),
-  getSidecarRunLog: vi.fn(),
-}));
+vi.mock('../intentd-sidecar', async () =>
+  (await import('./intentd-sidecar-fake')).createIntentdSidecarFake(),
+);
 vi.mock('../../../browser/main/browser-exec-reverse', () => ({
   registerBrowserExecReverseHandler: vi.fn(),
 }));

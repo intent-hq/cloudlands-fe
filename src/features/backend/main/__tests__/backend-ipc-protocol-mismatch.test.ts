@@ -72,16 +72,11 @@ vi.mock('../client-identity', () => ({
 const sidecar = vi.hoisted(() => ({
   getLocalDaemonProtocolVersion: vi.fn<() => string | null>(() => null),
 }));
-vi.mock('../intentd-sidecar', () => ({
-  onSidecarGaveUp: vi.fn(),
-  isSidecarStarting: () => false,
-  onSidecarStartingChanged: () => () => {},
-  onSidecarStartupFailed: vi.fn(() => () => {}),
-  getSidecarRunLog: vi.fn(() => ({ available: false })),
-  getSidecarStartupFailure: vi.fn(() => null),
-  spawnSidecarOnDemand: vi.fn(),
-  getLocalDaemonProtocolVersion: sidecar.getLocalDaemonProtocolVersion,
-}));
+vi.mock('../intentd-sidecar', async () =>
+  (await import('./intentd-sidecar-fake')).createIntentdSidecarFake({
+    getLocalDaemonProtocolVersion: sidecar.getLocalDaemonProtocolVersion,
+  }),
+);
 
 vi.mock('../../../browser/main/browser-exec-reverse', () => ({
   registerBrowserExecReverseHandler: vi.fn(),
