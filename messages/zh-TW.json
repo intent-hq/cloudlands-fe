@@ -9640,7 +9640,7 @@
   "intentApps_launcher_stop_ariaLabel": "停止 {name}",
   "chat_queuedMessages_steer_label": "引導",
   "chat_queuedMessages_steer_tooltip": "引導（加入目前輪次）",
-  "settings_chat_forceSendSteers_label": "⌘Enter 引導執行中的代理",
+  "settings_chat_forceSendSteers_label": "{shortcut} 引導執行中的代理",
   "settings_chat_forceSendSteers_description": "將訊息加入代理的目前輪次，而不是停止它。",
   "settings_chat_forceSendSteers_info": "不支援的代理會像以前一樣被中斷。"
 }

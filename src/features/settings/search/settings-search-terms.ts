@@ -433,7 +433,8 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
   ],
   'keyboard-shortcuts': () => [
     m.settings_keyboardShortcuts_dockOff_description(),
-    m.settings_chat_forceSendSteers_label(),
+    // The shortcut is user-specific; match on the rest of the label.
+    m.settings_chat_forceSendSteers_label({ shortcut: '' }).trim(),
     m.settings_chat_forceSendSteers_description(),
   ],
   hardware: () => [

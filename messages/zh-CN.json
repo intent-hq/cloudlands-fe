@@ -9640,7 +9640,7 @@
   "intentApps_launcher_stop_ariaLabel": "停止 {name}",
   "chat_queuedMessages_steer_label": "引导",
   "chat_queuedMessages_steer_tooltip": "引导（添加到当前轮次）",
-  "settings_chat_forceSendSteers_label": "⌘Enter 引导正在运行的智能体",
+  "settings_chat_forceSendSteers_label": "{shortcut} 引导正在运行的智能体",
   "settings_chat_forceSendSteers_description": "将消息添加到智能体的当前轮次，而不是停止它。",
   "settings_chat_forceSendSteers_info": "不支持的智能体会像以前一样被中断。"
 }

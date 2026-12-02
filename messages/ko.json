@@ -9640,7 +9640,7 @@
   "intentApps_launcher_stop_ariaLabel": "{name} 중지",
   "chat_queuedMessages_steer_label": "방향 지정",
   "chat_queuedMessages_steer_tooltip": "방향 지정 (현재 턴에 추가)",
-  "settings_chat_forceSendSteers_label": "⌘Enter로 실행 중인 에이전트 방향 지정",
+  "settings_chat_forceSendSteers_label": "{shortcut}로 실행 중인 에이전트 방향 지정",
   "settings_chat_forceSendSteers_description": "에이전트를 멈추지 않고 현재 턴에 메시지를 추가합니다.",
   "settings_chat_forceSendSteers_info": "지원하지 않는 에이전트는 이전처럼 중단됩니다."
 }

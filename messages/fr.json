@@ -9640,7 +9640,7 @@
   "intentApps_launcher_stop_ariaLabel": "Arrêter {name}",
   "chat_queuedMessages_steer_label": "Orienter",
   "chat_queuedMessages_steer_tooltip": "Orienter (ajouté au tour en cours)",
-  "settings_chat_forceSendSteers_label": "⌘Entrée oriente un agent en cours",
+  "settings_chat_forceSendSteers_label": "{shortcut} oriente un agent en cours",
   "settings_chat_forceSendSteers_description": "Ajoute votre message au tour en cours de l'agent au lieu de l'arrêter.",
   "settings_chat_forceSendSteers_info": "Les agents qui ne le prennent pas en charge sont interrompus comme avant."
 }
