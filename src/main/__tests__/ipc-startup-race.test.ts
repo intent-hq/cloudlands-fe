@@ -353,16 +353,17 @@ function walkDir(dir: string, results: string[]): void {
 
 interface RegisteredChannels {
   channels: string[];
-  /** `ipcMain.handle(X.Y, ...)` references whose value could not be read. */
+  /** `ipcMain.handle(...)` first arguments whose value could not be read. */
   unresolved: string[];
 }
 
 /**
  * Collect the channels a `.ipc.ts` file registers with `ipcMain.handle(...)`.
  *
- * String literals are taken as written. Constant references such as
- * `IPC_CHANNELS.APP.GET_VERSION`, `AUTO_UPDATE_CHANNELS.GET_STATE` or a local
- * `const CHANNELS = IPC_CHANNELS.PASSKEYS` are evaluated against the real,
+ * String literals are taken as written. References such as
+ * `IPC_CHANNELS.APP.GET_VERSION`, `AUTO_UPDATE_CHANNELS.GET_STATE`, `CHANNELS.LIST`
+ * (with a local `const CHANNELS = IPC_CHANNELS.PASSKEYS`) or a plain `channel`
+ * variable are evaluated against the real,
  * imported modules, so any valid way of declaring a registry entry
  * (`KEY: 'value'`, `KEY: forwarded('value', () => { ... })`, ...) resolves.
  */
@@ -373,19 +374,26 @@ async function extractRegisteredChannels(
   const channels: string[] = [];
   const unresolved: string[] = [];
 
-  const directPattern = /ipcMain\.handle\(\s*['"]([^'"]+)['"]/g;
-  let match: RegExpExecArray | null;
-  while ((match = directPattern.exec(fileContent)) !== null) {
-    channels.push(match[1]);
-  }
+  const relativePath = path.relative(SRC_ROOT, filePath);
+  const callPattern = /ipcMain\.handle\(\s*/g;
+  while (callPattern.exec(fileContent) !== null) {
+    const firstArgument = fileContent.slice(callPattern.lastIndex);
 
-  const constPattern = /ipcMain\.handle\(\s*(\w+(?:\.\w+)+)/g;
-  while ((match = constPattern.exec(fileContent)) !== null) {
-    const value = await resolveExpression(match[1], filePath, fileContent, 0);
+    const literal = /^['"]([^'"]+)['"]/.exec(firstArgument);
+    if (literal) {
+      channels.push(literal[1]);
+      continue;
+    }
+
+    const reference = /^([A-Za-z_$][\w$]*(?:\.\w+)*)\s*[,)]/.exec(firstArgument);
+    const value = reference
+      ? await resolveExpression(reference[1], filePath, fileContent, 0)
+      : undefined;
     if (typeof value === 'string') {
       channels.push(value);
     } else {
-      unresolved.push(`${path.relative(SRC_ROOT, filePath)}: ${match[1]}`);
+      // Unknown forms (template literals, calls, ...) are reported, never skipped.
+      unresolved.push(`${relativePath}: ${reference?.[1] ?? firstArgument.split('\n')[0]}`);
     }
   }
 
