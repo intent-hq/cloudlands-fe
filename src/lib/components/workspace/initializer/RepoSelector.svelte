@@ -316,7 +316,7 @@
     if (!sessionsTabVisible) return;
     openOnTab = 'sessions';
     formStep = 'add';
-    addSource = 'folder';
+    addSource = 'sessions';
     isOpen = true;
   }
 
@@ -415,11 +415,13 @@
       .map((repo) => ({ path: repo.path, type: 'local' as const })),
   );
   $effect(() => {
-    if (activeTab === 'sessions' && !sessionsTabVisible) activeTab = 'local';
+    if (sessionsTabVisible) return;
+    if (activeTab === 'sessions') activeTab = 'local';
+    if (addSource === 'sessions') addSource = 'folder';
   });
 
   function openSessionsStep() {
-    addSource = 'folder';
+    addSource = 'sessions';
     activeTab = 'sessions';
     formStep = 'add';
   }
@@ -462,8 +464,9 @@
 
   // Form picker Add step: one source per footer entry. GitHub stays offered while
   // its status is unknown and no GitLab entry would replace it (Clone's fail-safe).
-  type AddSource = 'folder' | 'github' | 'gitlab';
+  type AddSource = 'folder' | 'github' | 'gitlab' | 'sessions';
   let addSource = $state<AddSource>('folder');
+  const forgeAddStep = $derived(!!rowLabel && (addSource === 'github' || addSource === 'gitlab'));
   let forgeMode = $state<'clone' | 'create'>('clone');
   const gitlabEntryVisible = $derived(
     !!gitlab && authenticatedForges.some((forge) => forge.id === 'gitlab'),
@@ -848,7 +851,9 @@
       ? m.workspace_repoSelector_addGitHubRepo_label()
       : addSource === 'gitlab'
         ? m.workspace_repoSelector_addGitLabRepo_label()
-        : formAddLabel,
+        : addSource === 'sessions'
+          ? m.sessionImport_picker_none_label()
+          : formAddLabel,
   );
   const triggerEmptyLabel = $derived(
     emptyLabel ??
@@ -928,11 +933,12 @@
     }
   }
 
-  function openAddStep(source: AddSource) {
+  function openAddStep(source: Exclude<AddSource, 'sessions'>) {
     addSource = source;
     forgeMode = 'clone';
     if (source === 'folder') {
-      if (activeTab === 'github' || activeTab === 'gitlab') activeTab = 'local';
+      if (activeTab === 'github' || activeTab === 'gitlab' || activeTab === 'sessions')
+        activeTab = 'local';
     } else {
       preferredForge = source;
       activeTab = source;
@@ -959,12 +965,13 @@
       ? (gitlab?.query.trim().split('/').at(-1) ?? '')
       : (githubUrlInput.trim().split('/').at(-1) ?? ''),
   );
-  const createActive = $derived(!!rowLabel && addSource !== 'folder' && forgeMode === 'create');
+  const createActive = $derived(forgeAddStep && forgeMode === 'create');
   const tabsValue = $derived(
-    rowLabel && addSource !== 'folder' ? forgeMode : repositoryTabActive ? 'repository' : activeTab,
+    forgeAddStep ? forgeMode : repositoryTabActive ? 'repository' : activeTab,
   );
   const tabItems = $derived.by<{ id: string; label: string }[]>(() => {
-    if (rowLabel && addSource !== 'folder')
+    if (rowLabel && addSource === 'sessions') return [];
+    if (forgeAddStep)
       return forgeCreateSource
         ? [
             { id: 'clone', label: m.workspace_repoSelector_clone_tab() },
@@ -981,7 +988,6 @@
             { id: 'new', label: m.workspace_repoSelector_new_tab() },
           ]
         : []),
-      ...(sessionsTabVisible ? [{ id: 'sessions', label: m.sessionImport_tab_label() }] : []),
       ...(folderSourcesVisible && $remoteWorkspacesEnabled$
         ? [{ id: 'remote', label: m.workspace_repoSelector_remoteServer_tab() }]
         : []),
@@ -996,7 +1002,7 @@
   );
 
   function handleTabChange(value: string) {
-    if (rowLabel && addSource !== 'folder') forgeMode = value === 'create' ? 'create' : 'clone';
+    if (forgeAddStep) forgeMode = value === 'create' ? 'create' : 'clone';
     else selectRepositoryTab(value);
   }
 
@@ -2466,7 +2472,7 @@
               {/each}
             </Tabs.List>
           {/if}
-          {#if !cloneTabVisible && $canAdministerHost$}
+          {#if !cloneTabVisible && $canAdministerHost$ && activeTab !== 'sessions'}
             <Button
               type="button"
               variant="link"

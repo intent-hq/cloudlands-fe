@@ -30,6 +30,7 @@ export const selectMetadata = parseUiComponentMetadata({
   owner: '007-B6',
   callers: [
     'src/features/host-membership/HostInvitationDialog.svelte',
+    'src/features/session-import/ImportSessionList.svelte',
     'src/features/hud/components/DockConversationPanel.svelte',
     'src/features/settings/sections/UpdatesSettingsSection.svelte',
     'src/lib/component-catalog/renderers/FieldPreviewCell.svelte',
