@@ -736,6 +736,25 @@ function command(id, label, args, lockKind = null) {
 export const PLAYWRIGHT_RETRIES_ARG = '--retries=2';
 export const PLAYWRIGHT_CHECK_ENV = Object.freeze({ PLAYWRIGHT_HTML_OPEN: 'never' });
 
+const PREVIEW_CONSOLE_SPEC = 'test/sandbox-preview-console.spec.ts';
+const PREVIEW_SOURCE_RE =
+  /^src\/(?:.+\/)?([a-z0-9][a-z0-9._-]*)\.preview(?:-fixtures)?\.(?:svelte|ts)$/i;
+
+// Changed previews (or their fixtures) select only their own scenes in the sandbox
+// console spec; CI runs that spec only when test/ changes, so this is the pre-merge net.
+function changedPreviewSlugs(files, root = REPO_ROOT) {
+  const slugs = new Set();
+  for (const file of files) {
+    const slug = file.match(PREVIEW_SOURCE_RE)?.[1];
+    if (!slug) continue;
+    const dir = dirname(file);
+    if (['svelte', 'ts'].some((ext) => isExisting(`${dir}/${slug}.preview.${ext}`, root))) {
+      slugs.add(slug);
+    }
+  }
+  return [...slugs].sort();
+}
+
 function playwrightCommand(id, label, args, lockKind = null) {
   return { ...command(id, label, args, lockKind), env: { ...PLAYWRIGHT_CHECK_ENV } };
 }
@@ -1270,6 +1289,20 @@ export function createVerificationPlan(files, options = {}) {
         'test',
         PLAYWRIGHT_RETRIES_ARG,
         ...directPlaywright,
+      ]),
+    );
+  }
+  const previewSlugs = changedPreviewSlugs(existing, root);
+  if (!fullPlaywright && !directPlaywright.includes(PREVIEW_CONSOLE_SPEC) && previewSlugs.length) {
+    checks.push(
+      playwrightCommand('playwright-previews', 'Sandbox previews (changed previews)', [
+        'exec',
+        'playwright',
+        'test',
+        PLAYWRIGHT_RETRIES_ARG,
+        PREVIEW_CONSOLE_SPEC,
+        '--grep',
+        `preview (${previewSlugs.join('|')}) loads`,
       ]),
     );
   }
