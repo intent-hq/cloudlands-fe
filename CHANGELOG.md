@@ -4,6 +4,15 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.408.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.408.2...v2.408.3) (2026-12-02)
+
+
+### 🐛 Bug Fixes
+
+* close New Workspace whenever the page changes ([#5234](https://github.com/intent-hq/cloudlands-fe/issues/5234)) ([5edfd4c](https://github.com/intent-hq/cloudlands-fe/commit/5edfd4c02d46d6bcfda933711ab7af11305da1fe))
+* **deeplink:** accept every queued action type in consume-pending ([#5242](https://github.com/intent-hq/cloudlands-fe/issues/5242)) ([5cb98cb](https://github.com/intent-hq/cloudlands-fe/commit/5cb98cbf45e33502a821883a2d38c74d9ed3dc3d))
+* **scripts:** don't block test type check on baseline entries for deleted files ([#5243](https://github.com/intent-hq/cloudlands-fe/issues/5243)) ([52d9708](https://github.com/intent-hq/cloudlands-fe/commit/52d970854bd4a8b44ac5eafa67e53d3d9c4fd5b9))
+
 ## [2.408.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.408.1...v2.408.2) (2026-12-01)
 
 
