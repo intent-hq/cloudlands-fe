@@ -219,10 +219,11 @@ async function evaluateExpression(
 }
 
 /**
- * The value of an identifier in `file`: the registry, the nearest preceding
- * local `const NAME = <literal | dotted path>` (else the first one, for a
- * module constant declared below its use), or a named or namespace import of
- * a relative or `$`-aliased module. Packages never hold channels.
+ * The value of an identifier in `file` (the registry included): the nearest
+ * in-scope local `const NAME = <literal | dotted path>` or binding destructured
+ * from an awaited dynamic import, else a module-level `const`, else a named or
+ * namespace import. A same-named parameter or local visible at the call makes
+ * it unreadable.
  */
 async function resolveIdentifier(
   name: string,
@@ -230,8 +231,6 @@ async function resolveIdentifier(
   index: number,
   depth: number,
 ): Promise<unknown> {
-  if (name === 'IPC_CHANNELS') return IPC_CHANNELS;
-
   const escaped = name.replace(/\$/g, '\\$');
   const declRe = new RegExp(
     `\\bconst\\s+${escaped}\\s*(?::[^=\\n]+)?=\\s*([^;\\n]+?)\\s*(?:as\\s+const\\s*)?(?:;|\\n)`,
@@ -240,16 +239,36 @@ async function resolveIdentifier(
   const decls = [...file.source.matchAll(declRe)].filter(
     (match) => !isOnCommentLine(file.source, match.index),
   );
-  const decl =
-    decls.filter((match) => match.index < index && isInScopeAt(file, match.index, index)).at(-1) ??
-    decls.find((match) => isTopLevel(file, match.index));
+  const declBefore = decls
+    .filter((match) => match.index < index && isInScopeAt(file, match.index, index))
+    .at(-1);
+  const dynamic = findDynamicImportBinding(name, file, index);
+  if (dynamic && (!declBefore || dynamic.index > declBefore.index)) {
+    assertNotShadowed(file, name, index, dynamic.index);
+    return loadImportedBinding(dynamic, file);
+  }
+  const decl = declBefore ?? decls.find((match) => isTopLevel(file, match.index));
   const imported = decl ? undefined : findImport(name, file.source);
   if (!decl && !imported) return undefined;
-  if (isShadowedAt(file, name, index, decl && decl.index < index ? decl.index : -1)) {
+  assertNotShadowed(file, name, index, decl && decl.index < index ? decl.index : -1);
+  if (decl) return evaluateExpression(decl[1], file, decl.index, depth + 1);
+  return imported && loadImportedBinding(imported, file);
+}
+
+function assertNotShadowed(file: ChannelSourceFile, name: string, index: number, after: number) {
+  if (isShadowedAt(file, name, index, after)) {
     throw new UnreadableChannelError(`${name} is shadowed by a parameter or local binding`);
   }
-  if (decl) return evaluateExpression(decl[1], file, decl.index, depth + 1);
-  if (!imported) return undefined;
+}
+
+interface ImportedBinding {
+  /** Undefined for a whole-module binding (`import * as`, an undestructured dynamic import). */
+  exportedName?: string;
+  specifier: string;
+}
+
+/** Load an imported binding from a relative or `$`-aliased module; packages never hold channels. */
+async function loadImportedBinding(imported: ImportedBinding, file: ChannelSourceFile) {
   const modulePath = imported.specifier.startsWith('.')
     ? path.resolve(path.dirname(file.filePath), imported.specifier)
     : imported.specifier.startsWith('$')
@@ -263,6 +282,56 @@ async function resolveIdentifier(
     throw new UnreadableChannelError(`import of ${imported.specifier} failed: ${String(error)}`);
   }
   return imported.exportedName === undefined ? mod : mod[imported.exportedName];
+}
+
+/** `const { A } = await import('x')` or `const [m, { A }] = await Promise.all([import('y'), import('x')])`. */
+const DESTRUCTURED_IMPORT_RE =
+  /\bconst\s*(\{[^}]*\}|\[[^\]]*\])\s*=\s*await\s+(?:Promise\.all\(\s*\[([^\]]*)\]\s*\)|(import\(\s*['"][^'"]+['"]\s*\)))/g;
+const DYNAMIC_IMPORT_RE = /^import\(\s*['"]([^'"]+)['"]\s*\)$/;
+
+/** The nearest in-scope binding of `name` destructured from an awaited dynamic import before `index`. */
+function findDynamicImportBinding(
+  name: string,
+  file: ChannelSourceFile,
+  index: number,
+): (ImportedBinding & { index: number }) | undefined {
+  let found: (ImportedBinding & { index: number }) | undefined;
+  const code = commentFreeCode(file);
+  for (const match of code.matchAll(DESTRUCTURED_IMPORT_RE)) {
+    if (match.index >= index || !isInScopeAt(file, match.index, index)) continue;
+    const pattern = match[1];
+    const patterns = pattern.startsWith('{') ? [pattern] : splitTopLevel(pattern.slice(1, -1));
+    const sources = match[2] !== undefined ? splitTopLevel(match[2]) : [match[3]];
+    patterns.forEach((element, position) => {
+      const specifier = sources[position]?.match(DYNAMIC_IMPORT_RE)?.[1];
+      if (!specifier) return;
+      if (element === name) found = { index: match.index, specifier };
+      if (!element.startsWith('{')) return;
+      for (const entry of splitTopLevel(element.slice(1, -1))) {
+        const [exportedName, local = exportedName] = entry.split(':').map((part) => part.trim());
+        if (local === name) found = { index: match.index, exportedName, specifier };
+      }
+    });
+  }
+  return found;
+}
+
+/** Split a list on depth-0 commas, trimming entries and dropping empty ones. */
+function splitTopLevel(list: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i <= list.length; i += 1) {
+    const char = list[i];
+    if (char !== undefined && '([{'.includes(char)) depth += 1;
+    else if (char !== undefined && ')]}'.includes(char)) depth -= 1;
+    else if (char === undefined || (char === ',' && depth === 0)) {
+      const part = list.slice(start, i).trim();
+      if (part) parts.push(part);
+      start = i + 1;
+    }
+  }
+  return parts;
 }
 
 const codeCache = new Map<string, string>();
@@ -358,10 +427,7 @@ function isTopLevel(file: ChannelSourceFile, index: number): boolean {
 }
 
 /** The import binding `localName`; `exportedName` is undefined for `import * as`. */
-function findImport(
-  localName: string,
-  source: string,
-): { exportedName?: string; specifier: string } | undefined {
+function findImport(localName: string, source: string): ImportedBinding | undefined {
   for (const match of source.matchAll(NAMESPACE_IMPORT_RE)) {
     if (match[1] === localName) return { specifier: match[2] };
   }

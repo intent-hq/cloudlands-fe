@@ -373,6 +373,11 @@ describe('scanMainInvokeHandlers channel resolution', () => {
       'export function register(WINDOW_CHANNELS: { CLOSE: string }) {\n  ipcMain.handle(WINDOW_CHANNELS.CLOSE, () => 1);\n}',
       'WINDOW_CHANNELS.CLOSE',
     ],
+    [
+      'a parameter over the registry import',
+      'export function register(IPC_CHANNELS: { WINDOW: { CLOSE: string } }) {\n  ipcMain.handle(IPC_CHANNELS.WINDOW.CLOSE, () => 1);\n}',
+      'IPC_CHANNELS.WINDOW.CLOSE',
+    ],
   ])('reports a module binding shadowed by %s', async (_form, body, expression) => {
     write('features/demo/main/demo.ipc.ts', [
       "import { IPC_CHANNELS, WINDOW_CHANNELS } from '$shared/ipc-registry';",
@@ -384,7 +389,7 @@ describe('scanMainInvokeHandlers channel resolution', () => {
     expect(scan.unresolved).toEqual([
       expect.stringMatching(
         new RegExp(
-          `^features/demo/main/demo\\.ipc\\.ts:\\d+ :: ${expression.replace('.', '\\.')} \\(.*shadowed`,
+          `^features/demo/main/demo\\.ipc\\.ts:\\d+ :: ${expression.replaceAll('.', '\\.')} \\(.*shadowed`,
         ),
       ),
     ]);
@@ -403,6 +408,32 @@ describe('scanMainInvokeHandlers channel resolution', () => {
     const scan = await scanTree();
     expect(scan.unresolved).toEqual([]);
     expect([...scan.handled.keys()]).toEqual([IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL]);
+  });
+
+  it('reads bindings destructured from awaited dynamic imports', async () => {
+    write('features/demo/channels.ts', [
+      "export const DEMO_CHANNELS = { OPEN: 'demo:open' } as const;",
+    ]);
+    write('features/demo/main/demo.ipc.ts', [
+      'export async function register() {',
+      '  const [{ ipcMain }, { IPC_CHANNELS }, demo] = await Promise.all([',
+      "    import('electron'),",
+      "    import('$shared/ipc-registry'),",
+      "    import('../channels'),",
+      '  ]);',
+      "  const { DEMO_CHANNELS: local } = await import('../channels');",
+      '  const channels = IPC_CHANNELS.CHAT_SCREENSHOT;',
+      '  ipcMain.handle(channels.CONTROL, () => 1);',
+      '  ipcMain.handle(local.OPEN, () => 1);',
+      '  ipcMain.handle(demo.DEMO_CHANNELS.OPEN, () => 1);',
+      '}',
+    ]);
+    const scan = await scanTree();
+    expect(scan.unresolved).toEqual([]);
+    expect(Object.fromEntries(scan.handled)).toEqual({
+      [IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL]: ['features/demo/main/demo.ipc.ts:9'],
+      'demo:open': ['features/demo/main/demo.ipc.ts:10', 'features/demo/main/demo.ipc.ts:11'],
+    });
   });
 
   it('reports a channel whose module fails to import at its call site', async () => {
