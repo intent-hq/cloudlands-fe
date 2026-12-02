@@ -1,7 +1,7 @@
 <script lang="ts">
   /** CT harness: production NoteImage node view inside a real TipTap editor. */
   import { onMount } from 'svelte';
-  import { Editor } from '@tiptap/core';
+  import { Editor, type JSONContent } from '@tiptap/core';
   import StarterKit from '@tiptap/starter-kit';
   import { Table } from '@tiptap/extension-table';
   import { TableRow } from '@tiptap/extension-table-row';
@@ -19,8 +19,11 @@
   let editorElement: HTMLDivElement;
 
   onMount(() => {
-    const image = (alt: string) => ({ type: 'image', attrs: { src, alt } });
-    const cell = (type: 'tableHeader' | 'tableCell', content: unknown[]) => ({ type, content });
+    const image = (alt: string): JSONContent => ({ type: 'image', attrs: { src, alt } });
+    const cell = (type: 'tableHeader' | 'tableCell', content: JSONContent[]): JSONContent => ({
+      type,
+      content,
+    });
     const editor = new Editor({
       element: editorElement,
       editable,
