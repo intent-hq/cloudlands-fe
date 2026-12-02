@@ -223,7 +223,7 @@
       >
       <Fa icon={faChevronDown} class="size-3 shrink-0" />
     </Select.Trigger>
-    <Select.Content class="w-max min-w-40">
+    <Select.Content portal class="w-max min-w-40">
       {#each providerItems as item (item.value)}
         <Select.Item value={item.value} label={item.label}>
           <span class="flex min-w-0 items-center gap-2">
