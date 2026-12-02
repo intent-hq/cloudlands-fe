@@ -84,8 +84,22 @@
   let canvas = $state<HTMLDivElement | null>(null);
   let viewport = $state({ width: 0, height: 0 });
   let pan = $state({ x: EDGE, y: EDGE });
-  let drag: { pointerId: number; x: number; y: number } | null = null;
+  /**
+   * A press on the background pans at once; a press on a card pans only after it moves past
+   * PAN_THRESHOLD, so a press without movement keeps Board's click.
+   */
+  let drag: {
+    pointerId: number;
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    panning: boolean;
+  } | null = null;
   let dragging = $state(false);
+  /** Shared with every card: the click that ends a pan from a card is swallowed. */
+  const panClick = { active: false };
+  const PAN_THRESHOLD = 4;
 
   function clamped(next: { x: number; y: number }) {
     const minX = Math.min(EDGE, viewport.width - worldWidth - EDGE);
@@ -115,15 +129,36 @@
     return () => observer.disconnect();
   });
 
-  function onpointerdown(event: PointerEvent) {
-    if (event.button !== 0 || !(event.target instanceof Element)) return;
-    if (event.target.closest('[data-home-lineage-card]')) return;
-    drag = { pointerId: event.pointerId, x: event.clientX - pan.x, y: event.clientY - pan.y };
+  function startPanning(pointerId: number) {
+    if (!drag) return;
+    drag.panning = true;
     dragging = true;
-    canvas?.setPointerCapture(event.pointerId);
+    canvas?.setPointerCapture?.(pointerId);
+    window.getSelection()?.removeAllRanges();
+  }
+  function onpointerdown(event: PointerEvent) {
+    if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Element)) return;
+    const onCard = !!event.target.closest('[data-home-lineage-card]');
+    drag = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      x: event.clientX - pan.x,
+      y: event.clientY - pan.y,
+      panning: false,
+    };
+    if (!onCard) startPanning(event.pointerId);
   }
   function onpointermove(event: PointerEvent) {
     if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!drag.panning) {
+      const moved = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
+      if (moved < PAN_THRESHOLD) return;
+      // A pan that starts on a card: its closing click must not select or count as a double click.
+      panClick.active = true;
+      startPanning(event.pointerId);
+    }
+    event.preventDefault();
     panTo({ x: event.clientX - drag.x, y: event.clientY - drag.y });
   }
   function endDrag(event: PointerEvent) {
@@ -217,6 +252,7 @@
             {onopen}
             {doubleClick}
             {oncontextmenu}
+            suppressClick={panClick}
             class="max-h-full overflow-hidden"
           />
         </div>

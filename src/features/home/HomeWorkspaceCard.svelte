@@ -53,7 +53,7 @@
     draggable?: boolean;
     ondragstart?: (event: DragEvent) => void;
     ondragend?: () => void;
-    /** Board drag: a click that ends a drag is swallowed; pointer down and Enter re-arm it. */
+    /** A click that ends a Board drag or a Lineage pan is swallowed; pointer down and Enter re-arm it. */
     suppressClick?: { active: boolean };
     class?: string;
   } = $props();

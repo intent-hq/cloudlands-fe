@@ -66,6 +66,39 @@ describe('HomeWorkspaceLineage', () => {
     );
   });
 
+  it('pans when a drag starts on a card, and that drag does not select', async () => {
+    const { view, card, handlers, doubleClick } = setup();
+    const world = view.container.querySelector<HTMLElement>('[data-home-lineage-world]')!;
+    const before = world.style.transform;
+    const target = card('child');
+    const pointer = { pointerId: 1, isPrimary: true, button: 0 };
+    await fireEvent.pointerDown(target, { ...pointer, clientX: 300, clientY: 200 });
+    await fireEvent.pointerMove(target, { ...pointer, clientX: 302, clientY: 201 });
+    expect(world.style.transform).toBe(before);
+    await fireEvent.pointerMove(target, { ...pointer, clientX: 200, clientY: 150 });
+    await fireEvent.pointerUp(target, { ...pointer, clientX: 200, clientY: 150 });
+    await fireEvent.click(target);
+
+    expect(world.style.transform).not.toBe(before);
+    expect(handlers.onselect).not.toHaveBeenCalled();
+    expect(doubleClick.arm).not.toHaveBeenCalled();
+  });
+
+  it('keeps a press without movement as a plain click that selects', async () => {
+    const { view, card, handlers } = setup();
+    const world = view.container.querySelector<HTMLElement>('[data-home-lineage-world]')!;
+    const before = world.style.transform;
+    const target = card('child');
+    const pointer = { pointerId: 2, isPrimary: true, button: 0 };
+    await fireEvent.pointerDown(target, { ...pointer, clientX: 300, clientY: 200 });
+    await fireEvent.pointerMove(target, { ...pointer, clientX: 301, clientY: 201 });
+    await fireEvent.pointerUp(target, { ...pointer, clientX: 301, clientY: 201 });
+    await fireEvent.click(target);
+
+    expect(world.style.transform).toBe(before);
+    expect(handlers.onselect).toHaveBeenCalledWith('child');
+  });
+
   it('keeps the ancestors of a match as context', () => {
     const { view } = setup([workspaces[2]]);
     const context = [...view.container.querySelectorAll('[data-home-lineage-context]')].map(
