@@ -857,7 +857,8 @@ const uiInvariantsCheck = () =>
 
 // The files ESLint lints with type information (eslint.config.js): their
 // rules read types from other files, so an edit anywhere in the main or preload
-// program can fail an unchanged file. verify-changed.test.ts pins this to the config.
+// program can fail an unchanged file. Both the full and static plans lint them;
+// verify-changed.test.ts pins this list to the config.
 export const TYPE_AWARE_LINT_FILES = Object.freeze([
   'src/main/**/*.ts',
   'src/features/*/main/**/*.ts',
@@ -1116,7 +1117,7 @@ export function createVerificationPlan(files, options = {}) {
   )
     ? [i18nCompletenessCheck()]
     : [];
-  checks.push(...formatAndLintChecks(existing));
+  checks.push(...formatAndLintChecks(existing), ...typeAwareLintCheck(files));
   // actionlint can hang on a loaded host (rhysd/actionlint#702; cloudlands-fe#4332),
   // so the architecture lane skips it and it runs only for its own inputs.
   if (architecture) checks.push(architectureCheck());
@@ -2039,7 +2040,7 @@ export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, opt
       'Usage: pnpm run verify:changed -- [--static] [--dry-run | --resolved-plan] [--resume] [--keep-going] [--skip-ct-full] [--max-unit-files N] [--base <ref>] [paths...]',
     );
     log(
-      "  --static: what CI's Type Check & Lint job runs: Prettier and ESLint on the changed files, then the lint scans, knip, the accessibility and architecture gates, svelte-check and every type check repo-wide, and the UI invariant suites; STATIC_CI_PARITY names each skipped step. Runs even with nothing changed. Like a full run, fails first when a changed vitest suite reads the tree without a trigger header.",
+      "  --static: what CI's Type Check & Lint job runs: Prettier and ESLint on the changed files (and every type-aware main and preload file, as in a full run, when a source file changes), then the lint scans, knip, the accessibility and architecture gates, svelte-check and every type check repo-wide, and the UI invariant suites; STATIC_CI_PARITY names each skipped step. Runs even with nothing changed. Like a full run, fails first when a changed vitest suite reads the tree without a trigger header.",
     );
     log(
       '  --resume: reuse compatible passing receipts from earlier attempts and run only what remains; completes only when every current check and unit file is covered.',

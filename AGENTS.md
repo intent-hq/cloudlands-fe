@@ -466,6 +466,9 @@ accessibility and architecture gates, `pnpm run check`, every `tsc` check and th
 suites repo-wide (cloudlands-fe#4491, #5283). `STATIC_CI_PARITY` in `scripts/verify-changed.mjs`
 maps each job step to a check or a skip reason, and a test fails when they drift: add a new
 job step there. Update onto `origin/main` first; ESLint `max-lines` counts the merged file.
+Both commands also lint every type-aware main and preload file (`eslint-type-aware`) when a
+`src/` source file or their tsconfig changes: a changed import can fail an unchanged caller
+under `no-floating-promises` (cloudlands-fe#5296).
 
 ## Frontend philosophy & testing
 
