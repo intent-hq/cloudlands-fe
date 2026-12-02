@@ -487,7 +487,7 @@ export const closeTab = createAction(
     timestamp: timestamp ?? Date.now(),
     destroy: typeof options === 'boolean' ? options : options?.destroy === true,
     preservePanel: typeof options === 'object' ? (options.preservePanel ?? false) : false,
-    registry: typeof options === 'object' && options.registry === true,
+    ...(typeof options === 'object' && options.registry === true ? { registry: true } : {}),
   }),
 );
 
