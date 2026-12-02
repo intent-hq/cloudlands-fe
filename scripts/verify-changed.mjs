@@ -17,7 +17,12 @@ import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
 import { escape as escapeGlob, globSync } from 'glob';
 import { IMPORT_ALIASES, IMPORT_EXACT_ALIASES } from '../playwright/ct-import-aliases.mjs';
 import { CT_TEST_DIR, hasCtSpecSuffix, isCtSpec } from '../playwright/ct-spec-pattern.mjs';
-import { isIgnoredRootSpec, isRootSpec, ROOT_TEST_DIR } from '../playwright/root-spec-pattern.mjs';
+import {
+  isIgnoredRootSpec,
+  isRootSpec,
+  ROOT_SPEC_SUFFIX,
+  ROOT_TEST_DIR,
+} from '../playwright/root-spec-pattern.mjs';
 import { CANARY_DIR } from './check-dead-code-lib.mjs';
 import { checkDepsFresh, checkNodeSupport, ensureI18nFresh } from './check-deps-fresh.mjs';
 import { isElectronTestPathInput } from './check-electron-test-paths.mjs';
@@ -736,7 +741,7 @@ function command(id, label, args, lockKind = null) {
 export const PLAYWRIGHT_RETRIES_ARG = '--retries=2';
 export const PLAYWRIGHT_CHECK_ENV = Object.freeze({ PLAYWRIGHT_HTML_OPEN: 'never' });
 
-const PREVIEW_CONSOLE_SPEC = 'test/sandbox-preview-console.spec.ts';
+const PREVIEW_CONSOLE_SPEC = `${ROOT_TEST_DIR}/sandbox-preview-console${ROOT_SPEC_SUFFIX}`;
 const PREVIEW_SOURCE_RE =
   /^src\/(?:.+\/)?([a-z0-9][a-z0-9._-]*)\.preview(?:-fixtures)?\.(?:svelte|ts)$/i;
 
