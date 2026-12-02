@@ -12,6 +12,7 @@ import { evidenceSubmissionIds } from '$store/renderer/slices/pending-submission
 import type { SubmissionEvidence } from '$store/renderer/slices/pending-submissions/pending-submissions-types';
 import { selectAgentQueueMessages } from '$store/renderer/slices/agent-queue/agent-queue-selectors';
 import { selectAgentMessages } from '$store/renderer/slices/agent-session/agent-session-selectors';
+import { submissionHistoryEvidence } from './submission-evidence';
 import { m } from '$shared/paraglide/messages.js';
 import { admitChatMessage, submitChatMessage } from './chat-submission';
 import { hydrateAgentQueue } from './agent-queue-read-service';
@@ -116,7 +117,7 @@ function deliveryObserved(
 ): boolean {
   const rows: SubmissionEvidence[] = [
     ...selectAgentQueueMessages.select(store.state, agentId, workspaceId),
-    ...selectAgentMessages.select(store.state, agentId),
+    ...submissionHistoryEvidence(selectAgentMessages.select(store.state, agentId)),
   ];
   return rows.some((row) => evidenceSubmissionIds(row, principalId).includes(submissionId));
 }
