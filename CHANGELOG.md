@@ -4,6 +4,23 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.412.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.411.0...v2.412.0) (2026-12-02)
+
+
+### 🚀 Features
+
+* add notes tidy-up agent for a growing spec ([#5291](https://github.com/intent-hq/cloudlands-fe/issues/5291)) ([6885402](https://github.com/intent-hq/cloudlands-fe/commit/6885402e254313b253ed6108e736f314cfe9cec4))
+* **chat:** add Steer for running agent turns ([#5278](https://github.com/intent-hq/cloudlands-fe/issues/5278)) ([d4a9700](https://github.com/intent-hq/cloudlands-fe/commit/d4a9700f9dd1a71d3f666e3231dcf6c977f572da))
+* **chat:** animate the Worked-for fold like a tool group ([#5301](https://github.com/intent-hq/cloudlands-fe/issues/5301)) ([b6db1e8](https://github.com/intent-hq/cloudlands-fe/commit/b6db1e84e0d0f465e3d5ff92b0c89701fbaff07b))
+* **home:** add a Lineage view that draws related workspaces as trees ([#5294](https://github.com/intent-hq/cloudlands-fe/issues/5294)) ([d237285](https://github.com/intent-hq/cloudlands-fe/commit/d2372853a7f42d8f7fb4fa7fd14278aa0d51fbc8))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.339 ([#5303](https://github.com/intent-hq/cloudlands-fe/issues/5303)) ([8f4899e](https://github.com/intent-hq/cloudlands-fe/commit/8f4899e847abbeb67bed8b4c35438bda17b7021a))
+* **notes:** open the image lightbox on a click in editable notes ([#5297](https://github.com/intent-hq/cloudlands-fe/issues/5297)) ([01f78db](https://github.com/intent-hq/cloudlands-fe/commit/01f78dbafb634ce0b8850a7d6db3d39b9406546e))
+* **verify-changed:** stop when files change during a run ([#5299](https://github.com/intent-hq/cloudlands-fe/issues/5299)) ([bb0c513](https://github.com/intent-hq/cloudlands-fe/commit/bb0c513e705649dfa964d84d9fa1832a88613b0b))
+
 ## [2.411.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.410.1...v2.411.0) (2026-12-02)
 
 
