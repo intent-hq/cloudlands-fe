@@ -1383,7 +1383,11 @@ describe('browserTabRegistrySaga', () => {
       const h = start({
         layouts: {
           [WS]: settledLayout([
-            browserTab({ hostClientId: OTHER, ownerAgentId: 'agent-1', browserUrl: 'http://a.test/' }),
+            browserTab({
+              hostClientId: OTHER,
+              ownerAgentId: 'agent-1',
+              browserUrl: 'http://a.test/',
+            }),
           ]),
         },
         applied: true,
@@ -1411,11 +1415,9 @@ describe('browserTabRegistrySaga', () => {
       mocks.listTabs.mockResolvedValue([row({ hostClientId: OTHER, ownerAgentId: 'agent-1' })]);
       const h = start({
         layouts: {
-          [WS]: settledLayout(
-            [],
-            'restored',
-            [browserTab({ hostClientId: OTHER, hiddenByUser: true })],
-          ),
+          [WS]: settledLayout([], 'restored', [
+            browserTab({ hostClientId: OTHER, hiddenByUser: true }),
+          ]),
         },
       });
       await flush();

@@ -887,10 +887,7 @@ function* closeMirrors(
     if (hostedHere(tab, ownClientId) || remaining.has(tab.id)) continue;
     const host = yield* selectBrowserTabHost.effect(tab.hostClientId ?? '', wsId);
     yield* fenced(
-      effect(
-        workspaceFence(wsId, generation),
-        closeBrowserTabRequested(tab.id, !host.connected),
-      ),
+      effect(workspaceFence(wsId, generation), closeBrowserTabRequested(tab.id, !host.connected)),
     );
   }
 }
