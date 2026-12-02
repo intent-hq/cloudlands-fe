@@ -175,6 +175,7 @@ function* onTabUpdated(event: TabWindowTabUpdatedEvent | null): SagaGenerator<vo
   }
 }
 
+/** @internal */
 export function* onTabClosedInWindow(event: TabWindowClosedTabEvent | null): SagaGenerator<void> {
   if (!event?.tabId) return;
   yield* call(ensureLayout, event.sourceLayoutId);
