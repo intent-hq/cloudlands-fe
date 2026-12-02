@@ -188,17 +188,30 @@ export function createCompleteModuleMockRule({
       // Spreads the real module first into every object an arrow factory returns.
       function fixer(mock) {
         const factory = unwrap(mock.arguments[1]);
-        if (factory?.type !== 'ArrowFunctionExpression' || factory.typeParameters) return null;
+        // `async` would break a declared return type, and a typed parameter may not be generic.
+        if (
+          factory?.type !== 'ArrowFunctionExpression' ||
+          factory.typeParameters ||
+          factory.returnType
+        ) {
+          return null;
+        }
         const [param] = factory.params;
-        if (factory.params.length > 1 || (param && param.type !== 'Identifier')) return null;
+        if (
+          factory.params.length > 1 ||
+          (param && (param.type !== 'Identifier' || param.typeAnnotation))
+        ) {
+          return null;
+        }
         const objects = returnValues(factory)?.map(unwrap);
         if (!objects?.length || objects.some((node) => node?.type !== 'ObjectExpression')) {
           return null;
         }
         const name = param?.name ?? 'importOriginal';
+        const scope = sourceCode.getScope(factory);
         if (
-          !param &&
-          sourceCode.getScope(factory).through.some((ref) => ref.identifier.name === name)
+          declaresInside(scope, name) ||
+          (!param && scope.through.some((ref) => ref.identifier.name === name))
         ) {
           return null;
         }
@@ -231,8 +244,10 @@ export function createCompleteModuleMockRule({
             } else if (first.loc.start.line === open.loc.end.line) {
               fixes.push(fix.insertTextAfter(open, ` ${spread},`));
             } else {
-              const indent = sourceCode.lines[first.loc.start.line - 1].match(/^\s*/)[0];
-              fixes.push(fix.insertTextBefore(first, `${spread},\n${indent}`));
+              // Above the first property's own leading comment, which stays with it.
+              const start = sourceCode.getCommentsBefore(first)[0] ?? first;
+              const indent = sourceCode.lines[start.loc.start.line - 1].match(/^\s*/)[0];
+              fixes.push(fix.insertTextBefore(start, `${spread},\n${indent}`));
             }
           }
           return fixes;
@@ -286,6 +301,14 @@ const WRAPPERS = new Set([
   'TSNonNullExpression',
   'ChainExpression',
 ]);
+
+// Whether `name` is declared, other than as the factory's own parameter, in `scope` or
+// any scope nested in it: the inserted spread would call that binding instead.
+function declaresInside(scope, name) {
+  const declared = scope.set.get(name);
+  if (declared?.defs.some((definition) => definition.type !== 'Parameter')) return true;
+  return scope.childScopes.some((child) => child.set.has(name) || declaresInside(child, name));
+}
 
 function unwrap(node) {
   while (node && WRAPPERS.has(node.type)) node = node.expression;

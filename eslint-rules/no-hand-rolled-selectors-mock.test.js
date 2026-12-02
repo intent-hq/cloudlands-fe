@@ -409,6 +409,53 @@ vi.mock('${WORKSPACE}', async (importOriginal) => ({ ...(await importOriginal())
       errors: [error(2)],
     },
     {
+      name: 'fix: an async factory without a parameter, a comment-only object, a leading comment',
+      filename,
+      code: `
+vi.mock('${MODEL}', async () => ({ selectModels: vi.fn() }));
+vi.mock('${WORKSPACE}', () => ({ /* nothing yet */ }));
+vi.mock('${PREFERENCES}', () => ({
+  // Why the locale is fixed.
+  selectLocale: vi.fn(),
+}));`,
+      output: `
+vi.mock('${MODEL}', async (importOriginal) => ({ ${real(MODEL)}, selectModels: vi.fn() }));
+vi.mock('${WORKSPACE}', async (importOriginal) => ({ ${real(WORKSPACE)}, /* nothing yet */ }));
+vi.mock('${PREFERENCES}', async (importOriginal) => ({
+  ${real(PREFERENCES)},
+  // Why the locale is fixed.
+  selectLocale: vi.fn(),
+}));`,
+      errors: [error(2), error(3), error(4)],
+    },
+    {
+      name: 'no fix: the factory declares the spread name, or carries TypeScript types',
+      filename,
+      code: `
+vi.mock('${MODEL}', () => {
+  const importOriginal = 1;
+  return { selectModels: importOriginal };
+});
+vi.mock('${WORKSPACE}', () => {
+  if (mocks.x) {
+    const importOriginal = 2;
+    return { selectActiveWorkspace: importOriginal };
+  }
+  return {};
+});
+vi.mock('${PREFERENCES}', (orig) => {
+  if (mocks.x) {
+    const orig = 2;
+    return { selectLocale: orig };
+  }
+  return {};
+});
+vi.doMock('${MODEL}', (): Record<string, unknown> => ({ selectModels: vi.fn() }));
+vi.doMock('${WORKSPACE}', (orig: () => Promise<object>) => ({ selectActiveWorkspace: vi.fn() }));`,
+      output: null,
+      errors: [error(2), error(6), error(13), error(20), error(21)],
+    },
+    {
       name: 'no fix: a non-object return, a function expression, a named factory, a shadowed importOriginal',
       filename,
       code: `

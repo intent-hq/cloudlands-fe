@@ -6,7 +6,8 @@ import { createAppStoreMock } from './store-mock';
  * `createSelector`, reading the fake's own `state` on every call. Real selector
  * modules a test spreads (user-preferences-selectors, cloudlands-fe#5258) then load,
  * and a selector the test does not override reads the real preference defaults
- * instead of throwing.
+ * instead of throwing. The merge is shallow: a fake `state.userPreferences` replaces
+ * the defaults whole.
  */
 export function withSelectorRuntime<TStore extends object>(store: TStore) {
   const { createSelector } = createAppStoreMock({
