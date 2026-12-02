@@ -42,17 +42,23 @@ function summarizeImageBlocks(value: unknown) {
 }
 
 /**
- * Validation error with detailed information
+ * A request that failed its channel schema. Handlers throw it so the window's
+ * `invoke()` rejects: a resolved `{ success: false }` value reads as data, and
+ * once hid broken intent:// links for weeks (intent-hq/intent#10481).
+ * Electron sends only the message across, so it names the channel and the
+ * failing paths, never the input values.
  */
-class ValidationError extends Error {
+export class IpcValidationError extends Error {
   constructor(
     public channel: string,
     public errors: z.ZodError['issues'],
-    public input: unknown,
   ) {
-    // i18n-ignore (developer diagnostic error)
-    super(`Validation failed for channel ${channel}`);
-    this.name = 'ValidationError';
+    const issues = errors
+      .map((issue) => `${issue.path.map(String).join('.') || '(root)'}: ${issue.message}`)
+      .join('; ');
+    // i18n-ignore (developer diagnostic error; schema messages are not localized)
+    super(`Invalid request for IPC channel '${channel}': ${issues}`);
+    this.name = 'IpcValidationError';
   }
 }
 
@@ -91,7 +97,7 @@ export function createValidatedHandler<T>(
         // Track validation error
         ipcDebugTracker.trackValidationError(channelName, error, data);
 
-        throw new ValidationError(channelName, error.issues, data);
+        throw new IpcValidationError(channelName, error.issues);
       }
       throw error;
     }
@@ -99,8 +105,8 @@ export function createValidatedHandler<T>(
 }
 
 /**
- * Create a validated IPC handler with safe error handling
- * Returns error response instead of throwing
+ * Create a validated IPC handler that logs failed validation as a warning.
+ * Like `createValidatedHandler`, it throws `IpcValidationError` on a malformed request.
  */
 export function createSafeValidatedHandler<T>(
   schema: z.ZodSchema<T>,
@@ -158,15 +164,7 @@ export function createSafeValidatedHandler<T>(
         // Track validation error
         ipcDebugTracker.trackValidationError(channelName, error, data);
 
-        return {
-          success: false,
-          error: {
-            code: 'VALIDATION_ERROR',
-            // i18n-ignore (developer diagnostic error; schema messages are not localized)
-            message: 'Invalid request parameters',
-            details: error.issues,
-          },
-        };
+        throw new IpcValidationError(channelName, error.issues);
       }
       throw error;
     }

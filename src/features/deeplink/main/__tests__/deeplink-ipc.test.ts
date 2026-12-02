@@ -76,9 +76,9 @@ describe('deep-link:consume-pending', () => {
   it('rejects an unknown type without draining the queue', async () => {
     queueOneOfEachType();
 
-    const result = await consume({ types: ['open', 'bogus'] });
-
-    expect(result).toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR' } });
+    await expect(consume({ types: ['open', 'bogus'] })).rejects.toThrow(
+      "Invalid request for IPC channel 'deep-link:consume-pending': types.1:",
+    );
     const rest = (await consume({})) as { remaining: number; actions: unknown[] };
     expect(rest.actions).toHaveLength(DEEP_LINK_ACTION_TYPES.length);
   });

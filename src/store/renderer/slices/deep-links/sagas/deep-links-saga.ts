@@ -252,9 +252,8 @@ function* consumeAndHandle(types?: readonly string[]): SagaGenerator<number> {
     warnConsumeFailure('Failed to consume pending deep links', { error });
     return -1;
   }
-  // A rejected request (e.g. a validation error) resolves without `actions`.
   if (!Array.isArray(result?.actions)) {
-    warnConsumeFailure('Main rejected the pending deep links request', {
+    warnConsumeFailure('Main sent a pending deep links reply without actions', {
       types,
       error: result?.error,
     });
