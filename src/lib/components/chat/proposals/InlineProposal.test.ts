@@ -281,24 +281,6 @@ vi.mock(
     selectAgentIdByInitialMessage: vi.fn(() => readable(() => undefined)),
   }),
 );
-vi.mock('$store/renderer/slices/workspaces/workspaces-selectors', async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import('$store/renderer/slices/workspaces/workspaces-selectors')
-  >()),
-  selectWorkspaceById: vi.fn(() => readable(() => undefined)),
-}));
-vi.mock(
-  '$store/renderer/slices/active-context/active-context-selectors',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('$store/renderer/slices/active-context/active-context-selectors')
-    >()),
-    selectActiveWorkspaceId: vi.fn(() => readable(() => 'workspace-inline')),
-  }),
-);
-vi.mock('$store/renderer/slices/active-context/active-context-slice', () => ({
-  setActiveWorkspace: vi.fn(),
-}));
 vi.mock(
   '$store/renderer/slices/settings-proposal-history/settings-proposal-history-selectors',
   async (importOriginal) => ({
