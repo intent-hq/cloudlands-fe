@@ -65,7 +65,7 @@ export const selectIsProviderActive = store.createSelector((state, providerId: s
  * `enabledProviderIds` (no `hostMembership` capability). Such a daemon runs
  * every provider not explicitly turned off, so that is what it shows.
  */
-const selectIsLegacyOwnerHost = store.createSelector((state): boolean => {
+export const selectIsLegacyOwnerHost = store.createSelector((state): boolean => {
   const snapshot = selectPrincipalSnapshot.select(state);
   return !!snapshot && !snapshot.capabilities.hostMembership && snapshot.principal.isAdministrator;
 });

@@ -21,12 +21,14 @@ import {
 } from '../../provider-catalog/provider-catalog-selectors';
 import {
   selectHasSavedEnabledProviders,
+  selectIsLegacyOwnerHost,
   selectSavedEnabledProviders,
   selectProviderSettingsSessionActive,
   selectProviderWriteRevision,
 } from '../provider-settings-selectors';
 import type { ProviderSettingsRequestContext } from '../provider-settings-types';
 import { checkAllProvidersRequested } from '../../agent-availability/agent-availability-slice';
+import { hostEnablementAccepted } from '../../host-execution/host-execution-slice';
 import { setSelectedModel } from '../../model/model-slice';
 import { selectModelSelectionState } from '../../model/model-selectors';
 import { persistSelectedModelsWorker } from '../../model/sagas/model-selection-saga';
@@ -35,6 +37,7 @@ import { providerSettingsReadSaga } from './provider-settings-read-saga';
 import {
   enablementPersistRejected,
   ensureEnabledIfUnset,
+  loadEnabledProvidersFromStorage,
   setActiveProvider,
   activeProviderAccepted,
   setProviderEnabled,
@@ -213,6 +216,20 @@ function* queuePathWorker(
   });
 }
 
+/**
+ * An older owner host sends no enabled list, so its saved map is what it
+ * runs (only explicit `false` is off): confirm toggles from that map, or a
+ * persisted toggle would mask later changes from other windows forever.
+ */
+function* confirmLegacyEnablement(action: ReturnType<typeof loadEnabledProvidersFromStorage>) {
+  if (!(yield* selectIsLegacyOwnerHost.effect())) return;
+  const saved = action.payload[0] ?? {};
+  const ids = (yield* selectProviderCatalogEntries.effect())
+    .map((entry) => entry.id)
+    .filter((id) => saved[id] !== false);
+  yield* put(hostEnablementAccepted(ids));
+}
+
 function* queueSeedWorker(
   updates: Channel<ProviderSettingsUpdate>,
   action: ReturnType<typeof providerEnablementSeedRequested>,
@@ -389,6 +406,7 @@ export function* providerSettingsSaga() {
       takeEvery(setActiveProvider, queueActiveProviderWorker, updates),
       takeEvery(setProviderEnabled, queueSetProviderEnabledWorker, updates),
       takeEvery(providerEnablementSeedRequested, queueSeedWorker, updates),
+      takeEvery(loadEnabledProvidersFromStorage, confirmLegacyEnablement),
       takeEvery(providerPathSaveRequested, queuePathWorker, updates),
       call(providerSettingsReadSaga),
     ]);
