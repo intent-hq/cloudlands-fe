@@ -18,6 +18,7 @@ import { escape as escapeGlob, globSync } from 'glob';
 import { IMPORT_ALIASES, IMPORT_EXACT_ALIASES } from '../playwright/ct-import-aliases.mjs';
 import { CT_TEST_DIR, hasCtSpecSuffix, isCtSpec } from '../playwright/ct-spec-pattern.mjs';
 import { isIgnoredRootSpec, isRootSpec, ROOT_TEST_DIR } from '../playwright/root-spec-pattern.mjs';
+import { CANARY_DIR } from './check-dead-code-lib.mjs';
 import { checkDepsFresh, checkNodeSupport, ensureI18nFresh } from './check-deps-fresh.mjs';
 import { isElectronTestPathInput } from './check-electron-test-paths.mjs';
 import { isTestTypeCheckInput } from './check-test-types.mjs';
@@ -62,6 +63,7 @@ import {
   CONFIG_ENV,
   configurationIdentity,
   createAttempt,
+  diffSources,
   INVOCATION_ENV,
   LANE_ENV,
   loadAttempts,
@@ -1627,6 +1629,37 @@ export async function invalidatedUnitFiles(changed, root = REPO_ROOT, options = 
   return { all: false, files };
 }
 
+/**
+ * Package files edited since the attempt hashed its source. Each check reads the
+ * live worktree, so after an edit a check can pass on a tree the attempt never
+ * recorded (cloudlands-fe#5290: knip passed on a fix committed mid-run).
+ * knip's canaries exist only while a dead-code scan (possibly another run's) is live.
+ */
+function sourceDrift(source, current) {
+  return diffSources(source.files, current.files).filter(
+    (path) => !path.startsWith(`${CANARY_DIR}/`),
+  );
+}
+
+const DRIFT_LIST_LIMIT = 20;
+
+function sourceDriftMessage(check, drift, failures) {
+  const listed = drift.slice(0, DRIFT_LIST_LIMIT).map((path) => `  - ${path}`);
+  if (drift.length > DRIFT_LIST_LIMIT)
+    listed.push(`  … and ${drift.length - DRIFT_LIST_LIMIT} more`);
+  return [
+    `${check.label}: files changed while verify:changed was running (an edit, or a check that wrote files such as a new snapshot), so this check and the rest no longer verify the tree it started on:`,
+    ...listed,
+    'Rerun once edits are finished; --resume reuses only the checks that finished before the change.',
+    ...(failures.length
+      ? [
+          `Earlier failures (${failures.length}):`,
+          ...failures.map(({ check: failed }) => `  - ${failed.label}`),
+        ]
+      : []),
+  ].join('\n');
+}
+
 /** Source, configuration, command and resolved-selection identities of a plan. */
 export function planIdentities(plan, selections, root) {
   return {
@@ -1889,6 +1922,22 @@ export async function runVerificationPlan(plan, root, options = {}) {
         executed: { executable: execution.check.executable, args: execution.check.args },
       });
       const logPath = attempt ? join(attempt.directory, 'logs', `${check.id}.log`) : null;
+      // Passed or failed, a check that overlapped an edit earns no credit.
+      const stopOnDrift = () => {
+        const drift = attempt
+          ? sourceDrift(identities.source, (options.sourceIdentity ?? sourceIdentity)(root))
+          : [];
+        if (!drift.length) return;
+        attempt.append({
+          type: 'check-end',
+          id: check.id,
+          invocation,
+          command,
+          status: 'source-changed',
+          changed: drift,
+        });
+        throw new Error(sourceDriftMessage(check, drift, failures));
+      };
       try {
         const lockKey = verificationLockKey(check, env);
         if (!lockKey) await run(execution.check, root, { logPath });
@@ -1910,6 +1959,7 @@ export async function runVerificationPlan(plan, root, options = {}) {
         // Ctrl+C reaches the check and this process together, and the check's
         // exit can be handled before our own signal handler sets `terminating`.
         const interrupted = terminating || isInterruption(error);
+        if (!interrupted) stopOnDrift();
         attempt?.append({
           type: 'check-end',
           id: check.id,
@@ -1933,6 +1983,7 @@ export async function runVerificationPlan(plan, root, options = {}) {
         );
         continue;
       }
+      stopOnDrift();
       attempt?.append({
         type: 'check-end',
         id: check.id,
