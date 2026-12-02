@@ -64,8 +64,9 @@
  * dispatch (`recordRemovals`) — before any debounce, so a close made right
  * before an unmount or while the daemon is unreachable survives both — and
  * stay excluded from listings, echoes and snapshots until the daemon
- * acknowledges the removal. A mirror the user closes is closed on its host
- * (`browser.closeTab`). Within one generation a listing that raced a
+ * acknowledges the removal. A mirror the user closes is recorded the same
+ * way (`remoteClosing`) and closed on its host (`browser.closeTab`), retried
+ * until the daemon confirms. Within one generation a listing that raced a
  * `browser:tab-*` event (the workspace's `tabsRevision` moved while it was
  * in flight or being applied) is re-read; an `upsertTab` reply or a
  * `syncTabs` acknowledgement is applied against the tab's *current* host,
@@ -106,7 +107,6 @@ import {
 } from '../../browser-clients/browser-clients-selectors';
 import {
   browserTabClosed,
-  closeBrowserTabRequested,
   browserTabUpserted,
   ownClientIdReceived,
   hydrateBrowserClientsRequested,
@@ -114,12 +114,15 @@ import {
 import {
   selectBrowserTabRegistryWorkspace,
   selectBrowserTabsClosing,
+  selectBrowserTabsRemoteClosing,
 } from '../../browser-tab-registry/browser-tab-registry-selectors';
 import {
   registryApplied,
   registryLoading,
   registryRemovalAcknowledged,
   registryRemovalsPending,
+  registryRemoteCloseSettled,
+  registryRemoteClosesPending,
   registryReset,
   registrySnapshotAcknowledged,
   registryTabForgotten,
@@ -200,15 +203,17 @@ type Closing = Record<string, BrowserTabClosingState>;
 /**
  * What a step's result is valid against. A step that finds its fence moved
  * discards the result: the workspace's layout was torn down or reloaded, a
- * newer connect owns the sync, or the removal was settled by a snapshot or
- * a close echo meanwhile.
+ * newer connect owns the sync, or the removal (or a mirror's remote close)
+ * was settled by a snapshot or a close echo meanwhile.
  */
 type Fence =
   | { kind: 'workspace'; wsId: string; generation: number }
   | { kind: 'connection'; backendId: string; connectionGeneration: number }
-  | { kind: 'removal'; tabId: string };
+  | { kind: 'removal'; tabId: string }
+  | { kind: 'remoteClose'; tabId: string };
 type WorkspaceFence = Extract<Fence, { kind: 'workspace' }>;
 type RemovalFence = Extract<Fence, { kind: 'removal' }>;
+type RemoteCloseFence = Extract<Fence, { kind: 'remoteClose' }>;
 type Fences = Fence | Fence[];
 
 class FenceMoved extends Error {
@@ -241,6 +246,8 @@ function forbiddenReply(method: WireMethod): BrowserTab[] | null {
 }
 /** Removals being sent, so two workspaces' reporters do not send the same one. */
 const removalsInFlight = new Set<string>();
+/** Mirror closes being sent, for the same reason. */
+const remoteClosesInFlight = new Set<string>();
 /**
  * Each workspace's layout as the mutation watcher last saw it. The reducer
  * returns the same reference for an untouched workspace, so a moved reference
@@ -275,6 +282,9 @@ function* isCurrent(fences: Fences): SagaGenerator<boolean> {
       case 'removal':
         if ((yield* selectBrowserTabsClosing.effect())[fence.tabId] !== 'pending') return false;
         break;
+      case 'remoteClose':
+        if (!(fence.tabId in (yield* selectBrowserTabsRemoteClosing.effect()))) return false;
+        break;
     }
   }
   return true;
@@ -298,7 +308,8 @@ function* fenced<T>(step: SagaGenerator<T>): SagaGenerator<T | null> {
 }
 
 type BrowserWire = typeof appClient.browser;
-type WireMethod = 'listTabs' | 'listHostedTabs' | 'upsertTab' | 'removeTab' | 'syncTabs';
+type WireMethod =
+  'listTabs' | 'listHostedTabs' | 'upsertTab' | 'removeTab' | 'syncTabs' | 'closeTab';
 
 /**
  * The one door to the daemon: fenced before the call and after the reply. A
@@ -581,6 +592,7 @@ function* applyRows(
   const { wsId } = fence;
   const layout = yield* selectPanelLayoutWorkspace.effect(wsId);
   const closing = yield* selectBrowserTabsClosing.effect();
+  const remoteClosing = yield* selectBrowserTabsRemoteClosing.effect();
   const { unresolved } = yield* selectBrowserTabRegistryWorkspace.effect(wsId);
   // Rebuilt from the listing — what the daemon holds: anything acknowledged
   // earlier but absent now (cleared layout, other host, restart) is no longer ours.
@@ -598,7 +610,7 @@ function* applyRows(
     const existing = local.get(row.tabId);
     const mine = row.hostClientId === ownClientId;
     if (!existing) {
-      if (row.tabId in closing) continue;
+      if (row.tabId in closing || row.tabId in remoteClosing) continue;
       yield* call(materialiseRow, fence, row);
       materialised.push(row.tabId);
       if (mine) applied(row);
@@ -634,6 +646,12 @@ function* applyRows(
     if (tab.hostClientId === ownClientId && hasReportableUrl(tab)) continue;
     yield* effect(fence, registryTabForgotten(wsId, tabId));
     yield* effect(fence, closeTab(wsId, tabId, undefined, undefined, { destroy: true }));
+  }
+  // A mirror close whose row the daemon no longer lists has nothing left to send.
+  for (const [tabId, close] of Object.entries(remoteClosing)) {
+    if (close.wsId === wsId && !known.has(tabId)) {
+      yield* effect(fence, registryRemoteCloseSettled(tabId));
+    }
   }
   // Destroyed, not closed: a per-tab destroy still parks unowned tabs in
   // recentlyClosed, and a collaborator must not be able to reopen one.
@@ -869,10 +887,9 @@ function isUserClose(action: { type: string; payload?: unknown }): boolean {
 
 /**
  * A user close of a mirror only takes it out of this layout; the row lives
- * on its host, so the close is requested there (`browser.closeTab`, forced
- * when the host is offline). Without it every load materialised the mirror
- * again (intent-hq/intent#10555). The local tab stays closed meanwhile; the
- * `browser:tab-closed` echo has nothing left to destroy.
+ * on its host, so the close is recorded and requested there
+ * (`sendPendingRemoteCloses`). Without it every load materialised the mirror
+ * again (intent-hq/intent#10555).
  */
 function* closeMirrors(
   wsId: string,
@@ -882,14 +899,40 @@ function* closeMirrors(
   const ownClientId = yield* selectOwnClientId.effect();
   if (!ownClientId) return;
   const remaining = new Set(after ? collectBrowserTabs(after).map((h) => h.tab.id) : []);
+  const closes = collectBrowserTabs(before)
+    .map(({ tab }) => tab)
+    .filter((tab) => !hostedHere(tab, ownClientId) && !remaining.has(tab.id))
+    .map((tab) => ({ tabId: tab.id, wsId, hostClientId: tab.hostClientId ?? '' }));
+  if (closes.length === 0) return;
   const { generation } = yield* selectBrowserTabRegistryWorkspace.effect(wsId);
-  for (const { tab } of collectBrowserTabs(before)) {
-    if (hostedHere(tab, ownClientId) || remaining.has(tab.id)) continue;
-    const host = yield* selectBrowserTabHost.effect(tab.hostClientId ?? '', wsId);
-    yield* fenced(
-      effect(workspaceFence(wsId, generation), closeBrowserTabRequested(tab.id, !host.connected)),
-    );
+  yield* fenced(effect(workspaceFence(wsId, generation), registryRemoteClosesPending(closes)));
+}
+
+/**
+ * Send the mirror closes the daemon has not confirmed (`browser.closeTab`,
+ * forced when the host is offline so the row is tombstoned). Fenced on the
+ * close itself: one settled meanwhile by its `browser:tab-closed` echo has
+ * nothing left to send. A failed call keeps the close pending for the next
+ * reporter run or connect sync; its rows and echoes stay ignored until then.
+ */
+function* sendPendingRemoteCloses(): SagaGenerator<void> {
+  if ((yield* selectDaemonHealth.effect()) === 'down') return;
+  const pending = yield* selectBrowserTabsRemoteClosing.effect();
+  for (const [tabId, { wsId, hostClientId }] of Object.entries(pending)) {
+    if (remoteClosesInFlight.has(tabId)) continue;
+    remoteClosesInFlight.add(tabId);
+    try {
+      const host = yield* selectBrowserTabHost.effect(hostClientId, wsId);
+      yield* fenced(sendRemoteClose({ kind: 'remoteClose', tabId }, !host.connected));
+    } finally {
+      remoteClosesInFlight.delete(tabId);
+    }
   }
+}
+
+function* sendRemoteClose(fence: RemoteCloseFence, force: boolean): SagaGenerator<void> {
+  const reply = yield* wire(fence, 'closeTab', fence.tabId, force ? { force } : undefined);
+  if (reply !== null) yield* effect(fence, registryRemoteCloseSettled(fence.tabId));
 }
 
 /**
@@ -980,6 +1023,7 @@ function* reportHostedTabs(wsId: string): SagaGenerator<void> {
   if (!ownClientId) return;
   if ((yield* selectDaemonHealth.effect()) === 'down') return;
   yield* call(sendPendingRemovals);
+  yield* call(sendPendingRemoteCloses);
   const registry = yield* selectBrowserTabRegistryWorkspace.effect(wsId);
   if (!isActive(registry)) return;
   const layout = yield* selectPanelLayoutWorkspace.effect(wsId);
@@ -1061,6 +1105,7 @@ function* applyRow(
   if (!existing) {
     // An echo for a tab being closed here: the daemon is being told.
     if (row.tabId in (yield* selectBrowserTabsClosing.effect())) return;
+    if (row.tabId in (yield* selectBrowserTabsRemoteClosing.effect())) return;
     yield* call(materialiseRow, fence, row);
     if (mine) yield* call(applied);
     return;
@@ -1408,6 +1453,7 @@ export function* browserTabRegistrySaga(): SagaGenerator<void> {
   syncedConnectionGeneration = null;
   registryForbidden = false;
   removalsInFlight.clear();
+  remoteClosesInFlight.clear();
   seenLayouts = yield* selectPanelLayoutWorkspaces.effect();
   const reports = createChannel<string>(buffers.expanding());
   yield* takeEvery(isLayoutMutation, onLayoutMutation, reports);
@@ -1417,6 +1463,7 @@ export function* browserTabRegistrySaga(): SagaGenerator<void> {
   yield* takeEvery(browserTabRegistryReconcileRequested, onReconcileRequested);
   yield* takeEvery(browserTabUpserted, onRegistryRow);
   yield* takeEvery(browserTabClosed, onRegistryClose);
+  yield* takeEvery(registryRemoteClosesPending, sendPendingRemoteCloses);
   yield* takeEvery(connectionStatusChanged, onConnectionStatus);
   // Attached, not spawned: a root cancellation (HMR, store teardown) must
   // take the startup sync down with it rather than let a half-built snapshot

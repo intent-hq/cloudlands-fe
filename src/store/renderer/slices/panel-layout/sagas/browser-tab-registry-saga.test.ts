@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   upsertTab: vi.fn(),
   removeTab: vi.fn(),
   syncTabs: vi.fn(),
+  closeTab: vi.fn(),
   resolveBrowserLinkUrl: vi.fn(),
 }));
 vi.mock('$lib/client', () => ({
@@ -23,6 +24,7 @@ vi.mock('$lib/client', () => ({
       upsertTab: mocks.upsertTab,
       removeTab: mocks.removeTab,
       syncTabs: mocks.syncTabs,
+      closeTab: mocks.closeTab,
     },
   },
 }));
@@ -38,7 +40,6 @@ import {
   browserClientsReducer,
   browserTabClosed,
   browserTabUpserted,
-  closeBrowserTabRequested,
   initialState as browserClientsInitialState,
   liveClientsReceived,
   ownClientIdReceived,
@@ -221,6 +222,7 @@ function start(
     hidden: (wsId = WS) => getItems(state.panelLayout.byWorkspaceId[wsId].hiddenTabs) as PanelTab[],
     registry: (wsId = WS) => state.browserTabRegistry.byWorkspaceId[wsId],
     closing: () => state.browserTabRegistry.closing as Record<string, string>,
+    remoteClosing: () => state.browserTabRegistry.remoteClosing as Record<string, unknown>,
     setHealth: (health: 'healthy' | 'down', connectionGeneration: number) => {
       state = { ...state, daemonHealth: { health, connectionGeneration } };
       if (health === 'healthy') state = withLegacyPrincipal(state);
@@ -264,6 +266,7 @@ describe('browserTabRegistrySaga', () => {
     mocks.listHostedTabs.mockResolvedValue(null);
     mocks.syncTabs.mockResolvedValue({ drop: [] });
     mocks.removeTab.mockResolvedValue({ ok: true });
+    mocks.closeTab.mockResolvedValue({ ok: true });
     mocks.upsertTab.mockImplementation(async (workspaceId: string, tab: { tabId: string }) =>
       row({ ...tab, workspaceId }),
     );
@@ -1359,19 +1362,49 @@ describe('browserTabRegistrySaga', () => {
       expect(h.tabs().map((tab) => tab.id)).toEqual(ids);
 
       h.dispatch(closeTab(WS, 'm1'));
+      await flush();
       h.dispatch(liveClientsReceived([], WS));
       h.dispatch(closeActiveTab(WS));
       await flush();
-      expect(h.ofType(closeBrowserTabRequested.type).map((a) => a.payload)).toEqual([
-        ['m1', false],
-        ['m2', true],
+      expect(mocks.closeTab.mock.calls).toEqual([
+        ['m1', undefined],
+        ['m2', { force: true }],
       ]);
+      expect(h.remoteClosing()).toEqual({});
 
       // A registry-driven destroy (tab-closed echo, re-home) is not a user close.
       h.dispatch(closeTab(WS, 'm3', undefined, undefined, { destroy: true }));
       await flush();
-      expect(h.ofType(closeBrowserTabRequested.type)).toHaveLength(2);
+      expect(mocks.closeTab).toHaveBeenCalledTimes(2);
       expect(mocks.removeTab).not.toHaveBeenCalled();
+      await stop(h);
+    });
+
+    it('keeps a failed mirror close pending: the row stays out and the close is retried on reconnect', async () => {
+      const mirrorRow = row({ hostClientId: OTHER });
+      mocks.listTabs.mockResolvedValue([mirrorRow]);
+      const h = start({
+        layouts: {
+          [WS]: settledLayout([browserTab({ hostClientId: OTHER, browserUrl: 'http://a.test/' })]),
+        },
+        applied: true,
+      });
+      await flush();
+
+      mocks.closeTab.mockRejectedValue(new Error('daemon unreachable'));
+      h.dispatch(closeTab(WS, 'b1'));
+      await flush();
+      expect(h.remoteClosing()).toEqual({ b1: { wsId: WS, hostClientId: OTHER } });
+
+      // An echo and a reconnect listing still carry the row: neither restores it.
+      h.dispatch(browserTabUpserted(WS, { ...mirrorRow, title: 'Renamed on the host' }));
+      mocks.closeTab.mockResolvedValue({ ok: true });
+      h.setHealth('healthy', 2);
+      h.dispatch(connectionStatusChanged('connected'));
+      await flush();
+      expect(h.tabs()).toEqual([]);
+      expect(mocks.closeTab).toHaveBeenLastCalledWith('b1', undefined);
+      expect(h.remoteClosing()).toEqual({});
       await stop(h);
     });
 
@@ -1398,7 +1431,7 @@ describe('browserTabRegistrySaga', () => {
       await flush();
       expect(h.tabs()).toEqual([]);
       expect(h.hidden()).toEqual([expect.objectContaining({ id: 'b1', hiddenByUser: true })]);
-      expect(h.ofType(closeBrowserTabRequested.type)).toEqual([]);
+      expect(mocks.closeTab).not.toHaveBeenCalled();
 
       h.dispatch(browserTabUpserted(WS, { ...mirrorRow, title: 'Renamed on the host' }));
       await flush();
@@ -1442,7 +1475,7 @@ describe('browserTabRegistrySaga', () => {
       h.dispatch(closeTab(WS, 'b1'));
       h.dispatch(closeTab(WS, 'b2'));
       await flush();
-      expect(h.ofType(closeBrowserTabRequested.type)).toEqual([]);
+      expect(mocks.closeTab).not.toHaveBeenCalled();
       await stop(h);
     });
 

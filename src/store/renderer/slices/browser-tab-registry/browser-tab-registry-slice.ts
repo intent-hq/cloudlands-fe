@@ -20,6 +20,7 @@ import {
 } from '../workspace-lifecycle/workspace-lifecycle-slice';
 import type {
   BrowserTabRegistryState,
+  BrowserTabRemoteClose,
   WorkspaceBrowserTabRegistryState,
 } from './browser-tab-registry-types';
 import { emptyWorkspaceBrowserTabRegistryState, initialState } from './browser-tab-registry-types';
@@ -27,6 +28,7 @@ import { emptyWorkspaceBrowserTabRegistryState, initialState } from './browser-t
 export type {
   BrowserTabClosingState,
   BrowserTabRegistryState,
+  BrowserTabRemoteClose,
   WorkspaceBrowserTabRegistryState,
 } from './browser-tab-registry-types';
 export { initialState } from './browser-tab-registry-types';
@@ -82,6 +84,16 @@ export const registryRemovalsPending = createAction<[wsId: string, tabIds: strin
 /** `browser.removeTab` succeeded; the `browser:tab-closed` echo is still to land. */
 export const registryRemovalAcknowledged = createAction<[tabId: string]>(
   'browserTabRegistry/removalAcknowledged',
+);
+
+/** Mirrors the user closed here: their close is to be requested on their host. */
+export const registryRemoteClosesPending = createAction<
+  [closes: Array<{ tabId: string } & BrowserTabRemoteClose>]
+>('browserTabRegistry/remoteClosesPending');
+
+/** A mirror's close is settled: `browser.closeTab` succeeded or its row is gone. */
+export const registryRemoteCloseSettled = createAction<[tabId: string]>(
+  'browserTabRegistry/remoteCloseSettled',
 );
 
 /**
@@ -215,9 +227,25 @@ browserTabRegistryReducer.with(
   },
 );
 
+browserTabRegistryReducer.with(registryRemoteClosesPending, (state, { payload: [closes] }) => {
+  if (closes.length === 0) return state;
+  const remoteClosing = { ...state.remoteClosing };
+  for (const { tabId, wsId, hostClientId } of closes) remoteClosing[tabId] = { wsId, hostClientId };
+  return { ...state, remoteClosing };
+});
+
+function settleRemoteClose(state: BrowserTabRegistryState, tabId: string) {
+  if (!(tabId in state.remoteClosing)) return state;
+  return { ...state, remoteClosing: omitKey(state.remoteClosing, tabId) };
+}
+
+browserTabRegistryReducer.with(registryRemoteCloseSettled, (state, { payload: [tabId] }) =>
+  settleRemoteClose(state, tabId),
+);
+
 // `browser:tab-closed`: the daemon confirmed the tab is gone.
 browserTabRegistryReducer.with(browserTabClosed, (state, { payload: [wsId, tabId] }) => {
-  const next = forgetTab(state, wsId, tabId);
+  const next = settleRemoteClose(forgetTab(state, wsId, tabId), tabId);
   if (!(tabId in next.closing)) return next;
   return { ...next, closing: omitKey(next.closing, tabId) };
 });

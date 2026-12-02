@@ -50,9 +50,17 @@ export type WorkspaceBrowserTabRegistryState = {
  */
 export type BrowserTabClosingState = 'pending' | 'acknowledged';
 
+/**
+ * A mirror (a tab hosted by another client) the user closed here whose
+ * `browser.closeTab` the daemon has not confirmed (intent-hq/intent#10555).
+ * Retried until it succeeds; its rows and echoes are ignored meanwhile.
+ */
+export type BrowserTabRemoteClose = { wsId: string; hostClientId: string };
+
 export type BrowserTabRegistryState = {
   byWorkspaceId: Record<string, WorkspaceBrowserTabRegistryState>;
   closing: Record<string, BrowserTabClosingState>;
+  remoteClosing: Record<string, BrowserTabRemoteClose>;
 };
 
 export const emptyWorkspaceBrowserTabRegistryState: WorkspaceBrowserTabRegistryState = {
@@ -65,4 +73,5 @@ export const emptyWorkspaceBrowserTabRegistryState: WorkspaceBrowserTabRegistryS
 export const initialState: BrowserTabRegistryState = {
   byWorkspaceId: {},
   closing: {},
+  remoteClosing: {},
 };

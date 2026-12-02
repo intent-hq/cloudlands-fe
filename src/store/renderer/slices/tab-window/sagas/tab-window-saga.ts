@@ -43,14 +43,9 @@ import {
   type TabWindowTabUpdatedEvent,
 } from '$shared/types/tab-window';
 import { takeEveryFromElectronChannel } from '../../../utils/ipc-channel';
-import {
-  selectBrowserTabHost,
-  selectOwnClientId,
-} from '../../browser-clients/browser-clients-selectors';
-import {
-  closeBrowserTabRequested,
-  hydrateBrowserClientsRequested,
-} from '../../browser-clients/browser-clients-slice';
+import { selectOwnClientId } from '../../browser-clients/browser-clients-selectors';
+import { hydrateBrowserClientsRequested } from '../../browser-clients/browser-clients-slice';
+import { registryRemoteClosesPending } from '../../browser-tab-registry/browser-tab-registry-slice';
 import { routedWorkspaceId } from '../../../utils/routed-workspace-id';
 import type { PanelTab } from '../../panel-layout/panel-layout-types';
 import {
@@ -190,16 +185,17 @@ export function* onTabClosedInWindow(event: TabWindowClosedTabEvent | null): Sag
 /**
  * A mirror's row lives on its host: destroying the copy here only drops it
  * from this layout, and the next load would bring it back
- * (intent-hq/intent#10555). Its close is requested on the host, forced when
- * the host is offline.
+ * (intent-hq/intent#10555). Its close is recorded for the registry saga to
+ * request on the host.
  */
 function* closeMirrorOnHost(layoutId: string, tabId: string): SagaGenerator<void> {
   const tab = (yield* selectHiddenTabs.effect(layoutId)).find((t) => t.id === tabId);
   const ownClientId = yield* selectOwnClientId.effect();
   if (tab?.type !== 'browser' || !ownClientId || !tab.hostClientId) return;
   if (tab.hostClientId === ownClientId) return;
-  const host = yield* selectBrowserTabHost.effect(tab.hostClientId, layoutId);
-  yield* put(closeBrowserTabRequested(tab.id, !host.connected));
+  yield* put(
+    registryRemoteClosesPending([{ tabId, wsId: layoutId, hostClientId: tab.hostClientId }]),
+  );
 }
 
 /**
