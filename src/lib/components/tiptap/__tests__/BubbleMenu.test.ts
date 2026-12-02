@@ -53,7 +53,8 @@ vi.mock('$features/agent/instruction-registry', () => ({
 }));
 
 // Mock model selectors
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: Object.assign(
     () => ({
       subscribe: (fn: (v: string) => void) => {

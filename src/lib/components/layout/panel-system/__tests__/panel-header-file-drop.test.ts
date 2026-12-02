@@ -45,9 +45,15 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
   selectPanelColumnCount: () => readable(1),
   selectPanelLayoutWorkspace: { select: () => null },
 }));
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectNoteById: { select: () => null },
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectNoteById: { select: () => null },
+  }),
+);
 vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
   filterSpecialistsByGitHubAuth: (specialists: unknown[]) => specialists,
   filterPickableSpecialists: (specialists: unknown[]) => specialists,

@@ -17,17 +17,23 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectAllNotes: Object.assign(
-    () => ({
-      subscribe: (run: (value: any[]) => void) => {
-        run([]);
-        return () => {};
-      },
-    }),
-    { select: () => [] },
-  ),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectAllNotes: Object.assign(
+      () => ({
+        subscribe: (run: (value: any[]) => void) => {
+          run([]);
+          return () => {};
+        },
+      }),
+      { select: () => [] },
+    ),
+  }),
+);
 
 vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
   ...(await importOriginal<

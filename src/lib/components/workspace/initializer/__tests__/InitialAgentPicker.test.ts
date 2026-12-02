@@ -158,7 +158,8 @@ vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
     specialists.filter((s) => s.role !== 'internal'),
 }));
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: () => mocks.selectedModel$,
   selectProviderModels: () => mocks.configuredModels$,
   selectDefaultReasoningEffort: () => mocks.defaultReasoningEffort$,

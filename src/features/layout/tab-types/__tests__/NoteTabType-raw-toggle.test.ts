@@ -103,14 +103,20 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   >()),
   selectWorkspaceById: () => mockState.workspace,
 }));
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectNoteById: Object.assign(() => mockState.note, { select: () => mockState.note.get() }),
-  selectNoteContentView: () => mockState.noteContentView,
-  selectNoteWorkspaceRoot: () => mockState.noteWorkspaceRoot,
-  selectNotePresenceView: () => mockState.notePresenceView,
-  selectWorkspaceNotesState: () => mockState.notesState,
-  selectNoteWindowVisible: () => mockState.windowVisible,
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectNoteById: Object.assign(() => mockState.note, { select: () => mockState.note.get() }),
+    selectNoteContentView: () => mockState.noteContentView,
+    selectNoteWorkspaceRoot: () => mockState.noteWorkspaceRoot,
+    selectNotePresenceView: () => mockState.notePresenceView,
+    selectWorkspaceNotesState: () => mockState.notesState,
+    selectNoteWindowVisible: () => mockState.windowVisible,
+  }),
+);
 vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
   selectPrincipalConnectionContext: () => mockState.principalConnectionContext,
 }));

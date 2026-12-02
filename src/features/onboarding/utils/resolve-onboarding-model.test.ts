@@ -79,7 +79,8 @@ vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
   selectUserOverrides: makeSelector(() => mockState.userOverrides),
 }));
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: makeSelector(
     (providerId?: string) =>
       (providerId ? mockState.selectedModelByProvider[providerId] : undefined) ??

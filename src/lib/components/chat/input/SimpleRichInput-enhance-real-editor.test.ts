@@ -113,7 +113,8 @@ vi.mock('$features/agent/reasoning-effort', () => ({
   reconcileAgentReasoningEffort: reconcileAgentReasoningEffortMock,
 }));
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectAgentModelEffortLevels: () => readable(agentModelEffortLevels.value),
   selectModelEffortLevels: {
     select: (_state: unknown, modelId: string) => modelEffortLevels[modelId],

@@ -32,9 +32,15 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   selectWorkspaceById: readable<unknown>(undefined),
 }));
 
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectAllNotes: readable<unknown[]>([]),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectAllNotes: readable<unknown[]>([]),
+  }),
+);
 
 vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
   ...(await importOriginal<

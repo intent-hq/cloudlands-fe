@@ -105,7 +105,8 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectAvailableModels: () => mocks.readable(() => []),
   selectSelectedModel: () => mocks.readable(() => undefined),
 }));

@@ -92,7 +92,8 @@ vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', 
   selectAvailableEnabledProviderIds: () => mocks.readable(mocks.availableProviderIds),
 }));
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: () => mocks.readable(mocks.selectedModel),
   selectDefaultReasoningEffort: () => mocks.readable(mocks.defaultReasoningEffort),
   selectProviderModels: () => mocks.readable(mocks.configuredModels),

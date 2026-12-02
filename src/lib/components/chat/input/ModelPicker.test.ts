@@ -329,7 +329,8 @@ vi.mock('$store/renderer/slices/model/model-utils', () => ({
   getModelsForProviderForLoadingState: vi.fn(),
 }));
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: () => readable(mockModelState.selectedModel),
   selectAvailableModels: () => readable(mockModelState.availableModels),
   selectAvailableModelsProviderId: () => readable(mockModelState.availableModelsProviderId),

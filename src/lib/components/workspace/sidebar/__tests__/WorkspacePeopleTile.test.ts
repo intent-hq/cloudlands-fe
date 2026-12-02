@@ -108,9 +108,15 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   selectWorkspaceProgressActions: mocks.selector(() => []),
   selectHidesOwnerWorkspaceActions: mocks.selector(() => false),
 }));
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectAllNotes: mocks.selector(() => mocks.notes),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectAllNotes: mocks.selector(() => mocks.notes),
+  }),
+);
 
 vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
   selectAllWorkspaceAgents: mocks.selector(() => mocks.agents),

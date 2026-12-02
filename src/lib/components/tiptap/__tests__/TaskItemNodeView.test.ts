@@ -51,19 +51,25 @@ const linkedNoteState = vi.hoisted(() => {
   };
 });
 
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectNoteById: Object.assign(() => linkedNoteState.readable, {
-    select: () => linkedNoteState.get(),
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectNoteById: Object.assign(() => linkedNoteState.readable, {
+      select: () => linkedNoteState.get(),
+    }),
+    selectSelectedNoteId: Object.assign(() => mockReadable(null), {
+      select: () => null,
+    }),
+    selectWorkspaceNotesState: () => ({
+      subscribe(fn: (value: { initialized: boolean }) => void) {
+        return linkedNoteState.initializedReadable.subscribe((initialized) => fn({ initialized }));
+      },
+    }),
   }),
-  selectSelectedNoteId: Object.assign(() => mockReadable(null), {
-    select: () => null,
-  }),
-  selectWorkspaceNotesState: () => ({
-    subscribe(fn: (value: { initialized: boolean }) => void) {
-      return linkedNoteState.initializedReadable.subscribe((initialized) => fn({ initialized }));
-    },
-  }),
-}));
+);
 
 vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
   ...(await importOriginal<

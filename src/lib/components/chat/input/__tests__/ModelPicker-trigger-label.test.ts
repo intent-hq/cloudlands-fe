@@ -222,7 +222,8 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-slice', async (impor
   }),
 }));
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: () => selectedModel$,
   selectAvailableModels: () => availableModels$,
   selectAvailableModelsProviderId: () => writable('auggie'),

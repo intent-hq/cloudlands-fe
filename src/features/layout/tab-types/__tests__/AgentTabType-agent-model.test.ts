@@ -165,7 +165,8 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
     subscribe: (run: (value: null) => void) => (run(null), () => {}),
   }),
 }));
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: () => mockState.defaultModel,
 }));
 vi.mock(

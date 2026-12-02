@@ -43,9 +43,15 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
   selectPanelColumnCount: () => constantReadable(1),
   selectPanelLayoutWorkspace: { select: () => ({ panels: {} }) },
 }));
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectNoteById: { select: () => null },
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectNoteById: { select: () => null },
+  }),
+);
 vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
   filterPickableSpecialists: (value: unknown[]) => value,
   selectSpecialistName: { select: () => null },

@@ -40,17 +40,23 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
 }));
 
 // Mock workspace-notes selectors
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectAllNotes: Object.assign(
-    () => ({
-      subscribe: (run: (value: unknown[]) => void) => {
-        run([]);
-        return () => {};
-      },
-    }),
-    { select: vi.fn(() => []) },
-  ),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectAllNotes: Object.assign(
+      () => ({
+        subscribe: (run: (value: unknown[]) => void) => {
+          run([]);
+          return () => {};
+        },
+      }),
+      { select: vi.fn(() => []) },
+    ),
+  }),
+);
 
 vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
   ...(await importOriginal<

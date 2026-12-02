@@ -118,16 +118,22 @@ vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', () => ({
 vi.mock('$lib/components/tiptap/task-agent-polling-manager', () => ({
   taskAgentPollingManager: { register: vi.fn(), unregister: vi.fn() },
 }));
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectNoteById: Object.assign(mocks.noteReadable, {
-    select: (_: any, ws: string, id: string) => mocks.selectNote(ws, id),
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectNoteById: Object.assign(mocks.noteReadable, {
+      select: (_: any, ws: string, id: string) => mocks.selectNote(ws, id),
+    }),
+    selectWorkspaceNotesState: mocks.stateReadable,
+    selectSelectedNoteId: Object.assign(
+      () => ({ subscribe: (run: any) => (run('spec'), () => {}) }),
+      { select: () => 'spec' },
+    ),
   }),
-  selectWorkspaceNotesState: mocks.stateReadable,
-  selectSelectedNoteId: Object.assign(
-    () => ({ subscribe: (run: any) => (run('spec'), () => {}) }),
-    { select: () => 'spec' },
-  ),
-}));
+);
 vi.mock('$store/renderer/store', async () => {
   const { createAppStoreMockModule } =
     await import('$store/renderer/utils/test-helpers/store-mock');

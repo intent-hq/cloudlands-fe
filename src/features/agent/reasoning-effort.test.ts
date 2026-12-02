@@ -93,7 +93,8 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (i
     },
   },
 }));
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectAgentModelEffortLevels: {
     select: (_state: unknown, agentId: string) => {
       const model = storeState.agentSessions.byAgentId[agentId]?.model;
