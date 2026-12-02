@@ -304,9 +304,10 @@ therefore needs one tunnel for the page, daemon RPC, and HMR.
 During the first page load, the health probe returns 503 quickly while warm-up is pending
 rather than blocking on the import crawl.
 
-A first tunneled open of a fresh, pre-warmed app takes roughly one to three minutes to
-hydrate depending on host load. If the splash remains after health is ok, keep waiting
-rather than restarting; later loads are fast.
+A first tunneled open of a fresh app takes one to three minutes on a slow link;
+`pnpm sandbox:load --url http://127.0.0.1:<DEV_PORT>/` replays it over an emulated
+200 ms link and fails past 180 s. If the splash remains after health is ok, keep waiting
+rather than restarting.
 
 To land on a chosen chat or note, open `/workspace/<workspaceId>?agent=<agentId>` or
 `?note=<noteId>` (both may be combined). Do not use `/agent/<id>`: on a cold load it shows
