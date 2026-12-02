@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.412.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.412.3...v2.412.4) (2026-12-02)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.342 ([#5321](https://github.com/intent-hq/cloudlands-fe/issues/5321)) ([85827e3](https://github.com/intent-hq/cloudlands-fe/commit/85827e3608872ad264546a71b3fb32e54c83f81f))
+* **chat:** keep a steered turn live when its first row closes ([#5318](https://github.com/intent-hq/cloudlands-fe/issues/5318)) ([d41765b](https://github.com/intent-hq/cloudlands-fe/commit/d41765bf53e14f5c0db21fcf7e4cf83e263efbab))
+
 ## [2.412.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.412.2...v2.412.3) (2026-12-02)
 
 
