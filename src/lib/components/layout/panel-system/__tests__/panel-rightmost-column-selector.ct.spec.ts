@@ -22,6 +22,14 @@ async function actionButtonOwners(component: Locator) {
     );
 }
 
+async function closeButtonOwners(component: Locator) {
+  return component
+    .locator('[data-panel-tabless-header] [data-testid="panel-close-button"]')
+    .evaluateAll((buttons) =>
+      buttons.map((button) => button.closest('[data-panel-id]')?.getAttribute('data-panel-id')),
+    );
+}
+
 async function addColumn(component: Locator) {
   await component.getByTestId('add-column-fixture').click();
 }
@@ -52,8 +60,9 @@ test('keeps populated and empty panel focus indicators usable as the column coun
   await expect(layoutState).toHaveAttribute('data-column-count', '2');
   const idsAtTwo = await panelIds(component);
   expect(idsAtTwo).toHaveLength(2);
-  await expect(actionButtons).toHaveCount(2);
-  expect(await actionButtonOwners(component)).toEqual(idsAtTwo);
+  await expect(actionButtons).toHaveCount(1);
+  expect(await actionButtonOwners(component)).toEqual(['initial-panel']);
+  expect(await closeButtonOwners(component)).toEqual(idsAtTwo);
   const emptyAtTwo = component.locator(`[data-panel-id="${idsAtTwo.at(-1)}"]`);
   await expect(emptyAtTwo).toHaveAttribute('data-empty-panel-surface', 'true');
   await expect(emptyAtTwo.locator('[data-empty-panel-header]')).toHaveCount(1);
@@ -62,8 +71,9 @@ test('keeps populated and empty panel focus indicators usable as the column coun
   await expect(layoutState).toHaveAttribute('data-column-count', '3');
   const idsAtThree = await panelIds(component);
   expect(idsAtThree).toHaveLength(3);
-  await expect(actionButtons).toHaveCount(3);
-  expect(await actionButtonOwners(component)).toEqual(idsAtThree);
+  await expect(actionButtons).toHaveCount(1);
+  expect(await actionButtonOwners(component)).toEqual(['initial-panel']);
+  expect(await closeButtonOwners(component)).toEqual(idsAtThree);
   for (const panelId of idsAtThree) {
     const panel = component.locator(`[data-panel-id="${panelId}"]`);
     await panel.click({ position: { x: 12, y: 90 } });
@@ -125,8 +135,9 @@ test('keeps populated and empty panel focus indicators usable as the column coun
   await expect(layoutState).toHaveAttribute('data-column-count', '4');
   const idsAtFour = await panelIds(component);
   expect(idsAtFour).toHaveLength(4);
-  await expect(actionButtons).toHaveCount(4);
-  expect(await actionButtonOwners(component)).toEqual(idsAtFour);
+  await expect(actionButtons).toHaveCount(1);
+  expect(await actionButtonOwners(component)).toEqual(['initial-panel']);
+  expect(await closeButtonOwners(component)).toEqual(idsAtFour);
   const rightmostAtFour = component.locator(`[data-panel-id="${idsAtFour.at(-1)}"]`);
   await expect(rightmostAtFour).toHaveAttribute('data-empty-panel-surface', 'true');
   await expect(rightmostAtFour.locator('[data-empty-panel-header]')).toHaveCount(1);
@@ -138,7 +149,8 @@ test('keeps populated and empty panel focus indicators usable as the column coun
   await expect(rightmostAtFour.locator('[data-empty-panel-header]')).toHaveCount(0);
   await expect(rightmostAtFour.locator('[data-panel-content-header]')).toHaveCount(1);
   await expect(component.locator('[data-panel-column-count-trigger]')).toHaveCount(0);
-  await expect(actionButtons).toHaveCount(4);
+  await expect(actionButtons).toHaveCount(2);
+  expect(await actionButtonOwners(component)).toEqual(['initial-panel', idsAtFour.at(-1)]);
   for (const button of await actionButtons.all()) {
     await expect(button).toBeVisible();
   }
@@ -157,15 +169,16 @@ test('adds and focuses empty rightmost columns until the four-column limit', asy
     const ids = await panelIds(component);
     const rightmostPanelId = ids.at(-1)!;
     await expect(layoutState).toHaveAttribute('data-focused-panel-id', rightmostPanelId);
-    await expect(actionButtons).toHaveCount(count);
-    expect(await actionButtonOwners(component)).toEqual(ids);
+    await expect(actionButtons).toHaveCount(1);
+    expect(await actionButtonOwners(component)).toEqual(['initial-panel']);
+    expect(await closeButtonOwners(component)).toEqual(ids);
     await expect(component.locator(`[data-panel-id="${rightmostPanelId}"]`)).toHaveAttribute(
       'data-empty-panel-surface',
       'true',
     );
   }
 
-  await expect(actionButtons).toHaveCount(4);
+  await expect(actionButtons).toHaveCount(1);
   await expect(component.getByTestId('add-column-fixture')).toBeDisabled();
   await expect(layoutState).toHaveAttribute('data-column-count', '4');
   expect(await panelIds(component)).toHaveLength(4);

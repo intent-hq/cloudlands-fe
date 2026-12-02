@@ -147,8 +147,10 @@ for (const theme of ['light', 'dark'] as const) {
       const before = await bounds();
       await page.keyboard.press('Tab');
       await expect(
-        panels.nth(1).getByTestId('panel-actions-trigger').filter({ visible: true }),
+        panels.nth(1).getByTestId('panel-close-button').filter({ visible: true }),
       ).toBeFocused();
+      // An empty panel has no menu items, so its header offers only Close.
+      await expect(panels.nth(1).getByTestId('panel-actions-trigger')).toHaveCount(0);
       await expect(panels.nth(1)).toHaveAttribute('data-focused', 'true');
       expect(await bounds()).toEqual(before);
       for (const [index, panel] of (await panels.all()).entries()) {

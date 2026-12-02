@@ -7,8 +7,10 @@ test('removing a hovered panel header leaves the remaining controls usable', asy
 }, testInfo) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  // This harness renders no tab content, so a terminal survivor would register no menu items;
+  // a note keeps Rename.
   const component = await mount(PanelWorkspaceColumnClipHarness, {
-    props: { panelTypes: ['terminal', 'terminal'], sidebarWidth: 0, canvasWidth: 720 },
+    props: { panelTypes: ['terminal', 'note'], sidebarWidth: 0, canvasWidth: 720 },
   });
   const first = component.locator('[data-panel-id="p1"]');
   const title = first.getByTestId('pane-stack-selector-trigger');
