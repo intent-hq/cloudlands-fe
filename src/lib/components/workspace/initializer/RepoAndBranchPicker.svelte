@@ -52,6 +52,8 @@
 
   export interface BranchChangeDetail {
     branch: string;
+    /** The user picked this branch (not the picker's own choice). */
+    explicit?: boolean;
   }
 
   interface Props {

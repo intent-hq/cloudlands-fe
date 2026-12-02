@@ -892,6 +892,49 @@ async function startFromParentInAnotherCodebase(page: import('@playwright/test')
   return dialog;
 }
 
+test('starting from a parent creates from the default branch, not a current or saved one', async ({
+  mount,
+  page,
+}) => {
+  await mount(WorkspaceForm, { props: { modal: true, scenario: 'parent-chip-submit' } });
+  const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
+  await expect(dialog.getByTestId('new-workspace-parent-chip')).toContainText(
+    'Plan workspace lineage',
+  );
+  await dialog.locator('[contenteditable=true]').fill('Start new work next to the parent.');
+  await dialog.locator('[data-dialog-primary-action]').click();
+
+  expect(await sentCreateParams(page)).toMatchObject({
+    parentWorkspaceId: 'preview-parent-workspace',
+    repositoryPath: '/fixture/intent',
+    baseRef: 'main',
+  });
+});
+
+test('starting from a parent again clears a branch picked in the same codebase', async ({
+  mount,
+  page,
+}) => {
+  await mount(WorkspaceForm, { props: { modal: true, scenario: 'parent-chip-submit' } });
+  const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
+  await expect(dialog.getByTestId('new-workspace-parent-chip')).toBeVisible();
+  const branch = dialog.getByRole('button', { name: /^Select a branch:/ });
+  await branch.click();
+  await page.getByRole('option', { name: /^feat\/workspace-lineage\b/ }).click();
+  await expect(branch).toContainText('feat/workspace-lineage');
+
+  await page.evaluate(() => window.dispatchEvent(new Event('workspace-form:reopen-from-parent')));
+  await expect(branch).toContainText('main');
+  await dialog.locator('[contenteditable=true]').fill('Start fresh next to the parent.');
+  await dialog.locator('[data-dialog-primary-action]').click();
+
+  expect(await sentCreateParams(page)).toMatchObject({
+    parentWorkspaceId: 'preview-parent-workspace',
+    repositoryPath: '/fixture/intent',
+    baseRef: 'main',
+  });
+});
+
 test('starting from a parent in another codebase and branch still sends the parent', async ({
   mount,
   page,

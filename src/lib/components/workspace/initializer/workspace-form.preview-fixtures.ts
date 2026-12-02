@@ -15,6 +15,7 @@ import {
   setCompactWorkspaceInitializerFormState,
   setWorkspaceInitializerLastSelectedRepo,
   setWorkspaceInitializerRecentRepos,
+  setWorkspaceInitializerBranchForRepo,
 } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
 import {
   selectCompactWorkspaceInitializerFormState,
@@ -26,6 +27,7 @@ import { WorkspaceStatus, type Workspace } from '$shared/types';
 import { WorkspaceId } from '$shared/types/branded-ids';
 import { WORKSPACE_PREFILL_KEY } from '$store/renderer/slices/deep-links/utils/deep-link-workspace';
 import { prefillForParent } from '$features/workspace-lineage/workspace-lineage';
+import { createModalPrefillRequested } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
 import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
 import { installMockElectronBridge } from '../../../../test/ct-mock-electron-bridge';
 import { workspaceInitializationSaga } from '$store/renderer/slices/workspace-initializer/sagas/workspace-initialization-saga';
@@ -120,30 +122,43 @@ function setupRecordedCreate(): () => void {
 
 /**
  * "New workspace from this": a daemon with workspace lineage and the same `workspace-prefill`
- * entry the Home and workspace menus write (parent chip, the parent's repository and its
- * branch as the base branch). The dialog reads it when it opens.
+ * entry the Home and workspace menus write (parent chip and the parent's repository; the base
+ * branch stays the repository's default). The dialog reads it when it opens.
  */
 function setupParentChipPrefill(long: boolean): () => void {
   admitLegacyPrincipal('owner', { workspaceLineage: 1 });
   const parent = previewParentWorkspace(long);
   const originalBranches = appClient.git.getBranches;
   const originalStatus = appClient.git.branchStatus;
+  // The parent's checkout is on its feature branch and the form saved another branch for the
+  // repository: a parent prefill must still pick the default, `main`.
+  const repository = parent.repositoryPath ?? '';
   appClient.git.getBranches = async () => ({
-    branches: ['main', parent.branch],
+    branches: ['main', parent.branch, 'saved/topic'],
     remoteBranches: [],
-    currentBranch: 'main',
+    currentBranch: parent.branch,
     defaultBranch: 'main',
   });
+  store.dispatch(setWorkspaceInitializerBranchForRepo(repository, 'saved/topic'));
   appClient.git.branchStatus = async (_repository, branch) => ({
     branch,
-    currentBranch: 'main',
-    isCurrentBranch: branch === 'main',
+    currentBranch: parent.branch,
+    isCurrentBranch: branch === parent.branch,
     ahead: 0,
     behind: 0,
     hasUncommittedChanges: false,
   });
   sessionStorage.setItem(WORKSPACE_PREFILL_KEY, JSON.stringify(prefillForParent(parent)));
+  // "New workspace from this" again while the dialog is open: the menu writes the prefill and
+  // asks the open dialog to re-read it.
+  const reopenFromParent = () => {
+    sessionStorage.setItem(WORKSPACE_PREFILL_KEY, JSON.stringify(prefillForParent(parent)));
+    store.dispatch(createModalPrefillRequested());
+  };
+  window.addEventListener('workspace-form:reopen-from-parent', reopenFromParent);
   return () => {
+    window.removeEventListener('workspace-form:reopen-from-parent', reopenFromParent);
+    store.dispatch(setWorkspaceInitializerBranchForRepo(repository, ''));
     sessionStorage.removeItem(WORKSPACE_PREFILL_KEY);
     appClient.git.getBranches = originalBranches;
     appClient.git.branchStatus = originalStatus;
