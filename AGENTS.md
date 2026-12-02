@@ -437,7 +437,8 @@ Rules that follow from it:
 - A suite that reads the tree from disk (directly or via the IPC source scanner) is invisible
   to `vitest related`: declare `// @verify-changed-triggers: <paths or globs>` in its leading
   comments or opt out with `// @verify-changed-exempt: <reason>` (`lint:verify-changed-triggers`;
-  cloudlands-fe#2256, #2314, #4017).
+  cloudlands-fe#2256, #2314, #4017). `verify:changed` and `verify:static` fail on a changed suite
+  without one; an unchanged one only warns (cloudlands-fe#5256).
 - Mark any new component-inventory or `*.meta` ledger suite `// @ui-invariant` (or
   `// @ui-invariant-exempt: <reason>`); `node scripts/ui-invariant-suites.mjs --list` / `--check`.
 - New architecture gates go into `lint:architecture` in `package.json`, never a separate
