@@ -12,7 +12,7 @@ import { suppressedLines } from './disable-directives.js';
  * - the real (or aliased shared) module, through the factory's `importOriginal` or
  *   `vi.importActual(<target>)`;
  * - a call to one of `completeFactories`, or a value named one of `completeNames`;
- * - an object that spreads one of these before its own overrides.
+ * - an object whose first property spreads one of these, before its own overrides.
  *
  * Automock (`vi.mock(path)`) and `vi.mock(path, { spy: true })` are allowed too. Values
  * are followed through `await`, TypeScript wrappers and never-reassigned `const` aliases
@@ -136,11 +136,12 @@ export function createCompleteModuleMockRule({
             if (isImportOriginal(callee, factory)) return true;
             return isViCall(node, ['importActual']) && modulePath(node.arguments[0]) === target;
           }
-          case 'ObjectExpression':
-            return node.properties.some(
-              (property) =>
-                property.type === 'SpreadElement' && isComplete(property.argument, factory, seen),
-            );
+          case 'ObjectExpression': {
+            // The complete module must come first: spread later, it replaces the test's
+            // own overrides.
+            const [first] = node.properties;
+            return first?.type === 'SpreadElement' && isComplete(first.argument, factory, seen);
+          }
           default:
             return false;
         }

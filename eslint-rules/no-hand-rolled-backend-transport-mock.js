@@ -16,7 +16,7 @@ import { createCompleteModuleMockRule } from './lib/complete-module-mock-rule.js
  * - `createBackendTransportFake(overrides)` from src/test/mocks/backend-transport-fake.ts;
  * - `mockBackendTransportModule` from src/test/mocks/backend-transport.mock.ts;
  * - the real module, through the factory's `importOriginal` or `vi.importActual`;
- * - an object that spreads one of these before its own overrides.
+ * - an object whose first property spreads one of these, before its own overrides.
  *
  * See eslint-rules/lib/complete-module-mock-rule.js for how values are followed and for
  * the `baseline` ratchet. Counts may only shrink

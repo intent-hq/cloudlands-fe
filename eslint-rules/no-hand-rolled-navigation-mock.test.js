@@ -91,6 +91,20 @@ vi.mock('$app/navigation');
 vi.mock('$app/navigation', { spy: true });`,
     },
     {
+      name: 'a suffixed path and the import() form',
+      filename,
+      code: `
+vi.mock('$app/navigation.js', async (importOriginal) => ({ ...(await importOriginal()), goto: vi.fn() }));
+vi.mock(import('$app/navigation'), async (importOriginal) => ({ ...(await importOriginal()) }));`,
+    },
+    {
+      name: 'a reasoned disable',
+      filename,
+      code: `
+// eslint-disable-next-line rule-to-test/no-hand-rolled-navigation-mock -- checks a missing export
+vi.mock('$app/navigation', () => ({}));`,
+    },
+    {
       name: 'other $app modules',
       filename,
       code: `
@@ -144,6 +158,24 @@ vi.mock('$app/navigation', async () => ({
   goto: vi.fn(),
 }));`,
       errors: [error(2)],
+    },
+    {
+      name: 'the shared mock spread after an override, which it then replaces',
+      filename,
+      code: `
+vi.mock('$app/navigation', async (importOriginal) => ({
+  goto: mocks.goto,
+  ...(await importOriginal()),
+}));`,
+      errors: [error(2)],
+    },
+    {
+      name: 'suffixed and import() paths with a full replacement',
+      filename,
+      code: `
+vi.mock('$app/navigation.ts', () => ({ goto: vi.fn() }));
+vi.mock(import('$app/navigation'), () => ({ goto: vi.fn() }));`,
+      errors: [error(2), error(3)],
     },
     {
       name: 'a named factory the rule cannot read',
