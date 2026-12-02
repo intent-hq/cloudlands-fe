@@ -20,7 +20,9 @@
       | 'opening-empty'
       | 'opening-warm'
       | 'opening-hydration'
-      | 'opening-late-prefill';
+      | 'opening-late-prefill'
+      | 'parent-chip'
+      | 'parent-chip-long';
     modal?: boolean;
   }
 
@@ -46,6 +48,15 @@
       history: { props: { modal: true, scenario: 'many-repos' } },
       'selection-recovery': { props: { modal: true, scenario: 'selection-recovery' } },
       'selection-access-error': { props: { modal: true, scenario: 'selection-access-error' } },
+      // "New workspace from this": the parent chip, the parent's repository and branch.
+      'parent-chip': {
+        props: { scenario: 'parent-chip' },
+        setup: () => setupWorkspaceFormPreview('parent-chip'),
+      },
+      'parent-chip-long': {
+        props: { scenario: 'parent-chip-long' },
+        setup: () => setupWorkspaceFormPreview('parent-chip-long'),
+      },
       // Attachments with the first agent on another machine: Machine stays editable.
       'remote-attachments': {
         props: { scenario: 'remote-attachments' },

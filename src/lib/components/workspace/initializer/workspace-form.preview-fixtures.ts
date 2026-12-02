@@ -22,6 +22,11 @@ import {
 } from '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors';
 
 import { PROVIDERS_CHANNELS, WORKSPACE_CHANNELS } from '$shared/ipc/channels';
+import { WorkspaceStatus, type Workspace } from '$shared/types';
+import { WorkspaceId } from '$shared/types/branded-ids';
+import { WORKSPACE_PREFILL_KEY } from '$store/renderer/slices/deep-links/utils/deep-link-workspace';
+import { prefillForParent } from '$features/workspace-lineage/workspace-lineage';
+import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
 import { modelReloadSaga } from '$store/renderer/slices/model/sagas/model-reload-saga';
 
 type WorkspaceFormScenario =
@@ -41,7 +46,59 @@ type WorkspaceFormScenario =
   | 'opening-empty'
   | 'opening-warm'
   | 'opening-hydration'
-  | 'opening-late-prefill';
+  | 'opening-late-prefill'
+  | 'parent-chip'
+  | 'parent-chip-long';
+
+/** The workspace "New workspace from this" starts from in the parent-chip states. */
+function previewParentWorkspace(long: boolean): Workspace {
+  return {
+    id: WorkspaceId('preview-parent-workspace'),
+    title: long
+      ? 'Plan how workspaces started from one another are recorded, shown and navigated'
+      : 'Plan workspace lineage',
+    branch: long ? 'feat/workspace-lineage-recording-and-navigation' : 'feat/workspace-lineage',
+    repositoryPath: '/fixture/intent',
+    status: WorkspaceStatus.Active,
+    changesets: [],
+    timeline: [],
+    conversationInfo: [],
+    createdAt: '2026-11-30T09:00:00Z',
+    updatedAt: '2026-11-30T09:00:00Z',
+  };
+}
+
+/**
+ * "New workspace from this": a daemon with workspace lineage and the same `workspace-prefill`
+ * entry the Home and workspace menus write (parent chip, the parent's repository and its
+ * branch as the base branch). The dialog reads it when it opens.
+ */
+function setupParentChipPrefill(long: boolean): () => void {
+  admitLegacyPrincipal('owner', { workspaceLineage: 1 });
+  const parent = previewParentWorkspace(long);
+  const originalBranches = appClient.git.getBranches;
+  const originalStatus = appClient.git.branchStatus;
+  appClient.git.getBranches = async () => ({
+    branches: ['main', parent.branch],
+    remoteBranches: [],
+    currentBranch: 'main',
+    defaultBranch: 'main',
+  });
+  appClient.git.branchStatus = async (_repository, branch) => ({
+    branch,
+    currentBranch: 'main',
+    isCurrentBranch: branch === 'main',
+    ahead: 0,
+    behind: 0,
+    hasUncommittedChanges: false,
+  });
+  sessionStorage.setItem(WORKSPACE_PREFILL_KEY, JSON.stringify(prefillForParent(parent)));
+  return () => {
+    sessionStorage.removeItem(WORKSPACE_PREFILL_KEY);
+    appClient.git.getBranches = originalBranches;
+    appClient.git.branchStatus = originalStatus;
+  };
+}
 
 export function setupWorkspaceFormPreview(
   scenario: WorkspaceFormScenario,
@@ -361,6 +418,10 @@ export function setupWorkspaceFormPreview(
         ...(scenario === 'remote-attachments' ? { startOnMachineId: 'd-mac' } : {}),
       }),
     );
+  }
+
+  if (scenario === 'parent-chip' || scenario === 'parent-chip-long') {
+    restores.push(setupParentChipPrefill(scenario === 'parent-chip-long'));
   }
 
   return () => restores.reverse().forEach((restore) => restore());
