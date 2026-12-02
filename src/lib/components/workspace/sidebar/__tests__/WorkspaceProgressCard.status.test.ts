@@ -173,7 +173,10 @@ vi.mock('$store/renderer/slices/guest-sessions/guest-sessions-slice', () => ({
   })),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectCanSetWorkspacePrimaryClient: mocks.selector(() => !mocks.role.hidesOwnerActions),
   selectWorkspaceById: mocks.selector(() => mocks.workspaceEntity),
   selectWorkspaceActivePullRequest: mocks.selector(() => null),
@@ -187,9 +190,15 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
   ),
 }));
 
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectAllNotes: mocks.selector(() => mocks.notes),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectAllNotes: mocks.selector(() => mocks.notes),
+  }),
+);
 
 vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-selectors', () => ({
   selectWorkspaceTaskProgress: mocks.selector(() => mocks.taskState.progress),

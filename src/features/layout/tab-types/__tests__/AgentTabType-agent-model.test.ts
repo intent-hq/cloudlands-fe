@@ -53,7 +53,8 @@ vi.mock('$lib/components/ui/button', async () => ({
 vi.mock('svelte-fa', async () => ({
   default: (await import('$lib/components/ui/__tests__/mocks/Fa.svelte')).default,
 }));
-vi.mock('@fortawesome/free-solid-svg-icons', () => ({
+vi.mock('@fortawesome/free-solid-svg-icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@fortawesome/free-solid-svg-icons')>()),
   faArrowDown: { iconName: 'arrow-down' },
   faCheck: { iconName: 'check' },
   faChevronDown: { iconName: 'chevron-down' },
@@ -91,7 +92,10 @@ vi.mock('$store/renderer/store', async () => {
     dispatch: mockState.dispatch,
   });
 });
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: () => mockState.workspace,
   selectHidesAgentLifecycleActions: () => mockState.hidesAgentLifecycleActions,
 }));
@@ -126,7 +130,10 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', ()
     },
   }),
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: (
     agentIdStore: { subscribe: (run: (value: string) => void) => () => void } | string,
   ) => ({
@@ -158,7 +165,8 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
     subscribe: (run: (value: null) => void) => (run(null), () => {}),
   }),
 }));
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: () => mockState.defaultModel,
 }));
 vi.mock(
@@ -202,7 +210,10 @@ vi.mock(
     }),
   }),
 );
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   selectSpecialists: () => ({
     subscribe: (run: (value: unknown[]) => void) => (run([]), () => {}),
   }),

@@ -84,7 +84,10 @@ const workspaceRoots = vi.hoisted(() => ({
   worktreePath: '/repo/root' as string | undefined,
   path: '/repo/clone',
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: {
     select: (_state: unknown, wsId: string) =>
       wsId === 'ws-1' ? ({ id: 'ws-1', ...workspaceRoots } as unknown as Workspace) : undefined,

@@ -284,12 +284,15 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', as
   return { selectAgentSession };
 });
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => {
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
   const selectAgentSession = vi.fn(() => mockAgentSession$);
   selectAgentSession.select = vi.fn(() => undefined);
   const selectAgentReasoningEffort = vi.fn(() => reasoningEffort$);
   selectAgentReasoningEffort.select = vi.fn(() => get(reasoningEffort$));
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+    >()),
     selectAgentSession,
     selectAgentReasoningEffort,
     selectAgentProvider: {
@@ -326,7 +329,8 @@ vi.mock('$store/renderer/slices/model/model-utils', () => ({
   getModelsForProviderForLoadingState: vi.fn(),
 }));
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: () => readable(mockModelState.selectedModel),
   selectAvailableModels: () => readable(mockModelState.availableModels),
   selectAvailableModelsProviderId: () => readable(mockModelState.availableModelsProviderId),

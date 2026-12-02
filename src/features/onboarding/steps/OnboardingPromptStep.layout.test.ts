@@ -5,9 +5,14 @@ import type { ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { m } from '$shared/paraglide/messages.js';
 
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', async () => {
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
-  return { selectSpecialists: () => readable([]) };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/specialists/specialists-selectors')
+    >()),
+    selectSpecialists: () => readable([]),
+  };
 });
 vi.mock('$store/renderer/slices/provider-catalog/provider-catalog-selectors', async () => {
   const { readable } = await import('svelte/store');

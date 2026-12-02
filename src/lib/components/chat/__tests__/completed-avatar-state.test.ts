@@ -15,7 +15,7 @@ const agentFlags = vi.hoisted(() => ({
   isWaitingOnTool: false,
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => {
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
   const session = () =>
     agentFlags.isResponding || agentFlags.isBlockedWaiting
       ? {
@@ -31,6 +31,9 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => {
         }
       : null;
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+    >()),
     selectAgentSession: Object.assign(() => makeReadable(session()), { select: () => session() }),
     selectAgentIsResponding: () => makeReadable(agentFlags.isResponding),
     selectAgentDetailHydrated: () => makeReadable(false),

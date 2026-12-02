@@ -45,7 +45,10 @@ vi.mock('$lib/components/patterns/notify', () => ({
 
 // Fake the lazily imported workspace selector so the auto-unarchive toast's
 // title resolution is observable without the real workspace slice.
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: { select: workspaceByIdSelectMock },
 }));
 

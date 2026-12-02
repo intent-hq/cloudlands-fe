@@ -46,7 +46,10 @@ vi.mock('$lib/electron-bridge', () => ({
 vi.mock('$store/renderer/slices/github-auth/github-auth-slice', () => ({
   initializeGitHubAuth: () => ({ type: 'githubAuth/initialize' }),
 }));
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: mocks.selector(() => true),
 }));
 vi.mock('$store/renderer/slices/github-repos/github-repos-slice', () => ({

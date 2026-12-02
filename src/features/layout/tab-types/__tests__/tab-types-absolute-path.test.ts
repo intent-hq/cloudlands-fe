@@ -99,7 +99,10 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectActiveWorkspace: createMockSelector(() => mockReduxState.workspace),
   selectWorkspaceById: createMockSelector((wsId: unknown) =>
     wsId === mockReduxState.workspace.id ? mockReduxState.workspace : undefined,

@@ -84,7 +84,10 @@ vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', () => ({
   selectReviewMonitors: vi.fn(mocks.createWorkspaceReadable(() => mocks.prMonitors)),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceActivePullRequest: { select: vi.fn(() => null) },
 }));
 
@@ -108,7 +111,10 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', ()
   ),
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentPreview: {
     select: (_state: unknown, agentId: string) => mocks.agentPreviewsById[agentId] ?? null,
   },

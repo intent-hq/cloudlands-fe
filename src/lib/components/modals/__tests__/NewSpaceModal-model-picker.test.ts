@@ -92,7 +92,8 @@ vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', 
   selectAvailableEnabledProviderIds: () => mocks.readable(mocks.availableProviderIds),
 }));
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: () => mocks.readable(mocks.selectedModel),
   selectDefaultReasoningEffort: () => mocks.readable(mocks.defaultReasoningEffort),
   selectProviderModels: () => mocks.readable(mocks.configuredModels),
@@ -128,7 +129,7 @@ vi.mock('$store/renderer/slices/agent-availability/agent-availability-selectors'
 vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', () => ({
   selectDaemonHealth: () => mocks.readable('healthy'),
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => {
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
   const selectAgentSession = Object.assign(() => mocks.readable(undefined), {
     select: () => undefined,
     withStore: () => () => mocks.readable(undefined),
@@ -137,10 +138,19 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => {
     select: () => undefined,
     withStore: () => () => mocks.readable(undefined),
   });
-  return { selectAgentSession, selectAgentReasoningEffort };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+    >()),
+    selectAgentSession,
+    selectAgentReasoningEffort,
+  };
 });
 
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   selectSpecialists: Object.assign(() => mocks.readable([mocks.specialist]), {
     select: () => [mocks.specialist],
   }),
@@ -170,7 +180,10 @@ vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
     specialists.filter((s) => s.role !== 'internal'),
 }));
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: () => mocks.readable(true),
 }));
 vi.mock('$features/providers/provider-availability.client', () => ({

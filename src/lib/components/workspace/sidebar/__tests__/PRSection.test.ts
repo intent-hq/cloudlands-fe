@@ -79,7 +79,10 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: mocks.selector(() => mocks.state.githubAuthed),
 }));
 
@@ -94,7 +97,10 @@ vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
   ),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceActionContext: mocks.selector(() => 'owner-context'),
   selectWorkspaceListLoadedForBackend: mocks.selector(() => true),
   selectWorkspaceById: Object.assign(

@@ -71,7 +71,8 @@ vi.mock('svelte-fa', async () => {
   return { default: MockFa };
 });
 
-vi.mock('@fortawesome/free-solid-svg-icons', () => ({
+vi.mock('@fortawesome/free-solid-svg-icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@fortawesome/free-solid-svg-icons')>()),
   faCheck: { iconName: 'check' },
   faChevronDown: { iconName: 'chevron-down' },
   faCircleNotch: { iconName: 'circle-notch' },
@@ -193,7 +194,7 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', ()
   return { selectAgentSession };
 });
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => {
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
   const selectAgentSession = Object.assign(
     (agentIdOrStore: Parameters<typeof selectorForSession>[0]) =>
       selectorForSession(agentIdOrStore),
@@ -202,7 +203,13 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => {
   const selectAgentReasoningEffort = Object.assign(() => writable(undefined), {
     select: () => undefined,
   });
-  return { selectAgentSession, selectAgentReasoningEffort };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+    >()),
+    selectAgentSession,
+    selectAgentReasoningEffort,
+  };
 });
 
 vi.mock('$store/renderer/slices/agent-session/agent-session-slice', async (importOriginal) => ({
@@ -215,7 +222,8 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-slice', async (impor
   }),
 }));
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: () => selectedModel$,
   selectAvailableModels: () => availableModels$,
   selectAvailableModelsProviderId: () => writable('auggie'),

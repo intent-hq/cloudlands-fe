@@ -26,9 +26,14 @@ const mockStore = vi.hoisted(() => ({
   specialists: [] as unknown[],
 }));
 
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', async () => {
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
-  return { selectSpecialists: () => readable(mockStore.specialists) };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/specialists/specialists-selectors')
+    >()),
+    selectSpecialists: () => readable(mockStore.specialists),
+  };
 });
 
 vi.mock('$store/renderer/store', async () => {

@@ -3,9 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeTab } from '$store/renderer/slices/panel-layout/panel-layout-slice';
 import { openTerminalOverlay } from '$store/renderer/slices/terminals/terminals-slice';
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', async () => {
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => {
   const { store } = await import('$store/renderer/store');
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace/workspace-selectors')
+    >()),
     selectWorkspaceActionContext: store.createSelector(() => mockState.authority),
     selectWorkspaceParticipationContext: store.createSelector(() => mockState.authority),
     selectWorkspaceSavedScriptContext: store.createSelector(() => mockState.authority),

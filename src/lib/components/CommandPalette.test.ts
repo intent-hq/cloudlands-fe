@@ -224,7 +224,10 @@ vi.mock('$store/renderer/slices/palette/palette-selectors', () => ({
     },
   }),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceItems: () => ({
     subscribe: (fn: (value: any[]) => void) => {
       workspaceItemsState.subscribers.add(fn);
@@ -305,16 +308,22 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', ()
     },
   ),
 }));
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectAllNotes: Object.assign(
-    vi.fn((workspaceIdArg: any) =>
-      createSelectorReadable(workspaceIdArg, (wsId) =>
-        localNotes.value.filter((n) => n.workspaceId === wsId),
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectAllNotes: Object.assign(
+      vi.fn((workspaceIdArg: any) =>
+        createSelectorReadable(workspaceIdArg, (wsId) =>
+          localNotes.value.filter((n) => n.workspaceId === wsId),
+        ),
       ),
+      { select: vi.fn(() => []) },
     ),
-    { select: vi.fn(() => []) },
-  ),
-}));
+  }),
+);
 vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
   createTerminalRequested: vi.fn((...args: any[]) => ({
     type: 'terminals/createTerminalRequested',

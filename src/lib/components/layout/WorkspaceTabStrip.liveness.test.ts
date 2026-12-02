@@ -26,15 +26,15 @@ vi.mock('$app/navigation', async (importOriginal) => ({
   goto: async (url: string) =>
     fixture().route.set(url.startsWith('/workspace/') ? url.split('/').at(-1)! : null),
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
     get state() {
       return fixture().store.state;
     },
     getReadableState: () => fixture().state,
     dispatch: (action: Parameters<ReturnType<typeof createTabLivenessStore>['dispatch']>[0]) =>
       fixture().dispatch(action),
-  },
+  }),
 }));
 // The shared workspace menu reads real selectors this store mock does not provide.
 vi.mock('$features/workspace/menu/workspace-menu', () => ({
@@ -59,7 +59,10 @@ vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
     select: () => fixture().store.state.shell.tabs,
   }),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: { select: () => undefined },
   selectWorkspaceItems: Object.assign(() => fixture().items(), {
     select: () => fixture().store.state.shell.items,

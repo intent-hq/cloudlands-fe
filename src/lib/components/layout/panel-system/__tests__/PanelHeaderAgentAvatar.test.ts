@@ -31,10 +31,15 @@ const state = vi.hoisted(() => {
   };
 });
 
-vi.mock('$store/renderer/store', () => ({
-  store: { state: { agentSessions: { byAgentId: {} } } },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    state: { agentSessions: { byAgentId: {} } },
+  }),
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: Object.assign(() => state.session.readable, { select: () => undefined }),
   selectAgentProvider: () => state.provider.readable,
   selectAgentIsResponding: Object.assign(() => ({ subscribe: () => () => {} }), {

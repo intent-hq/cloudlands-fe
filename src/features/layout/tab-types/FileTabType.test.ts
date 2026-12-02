@@ -322,7 +322,10 @@ vi.mock('$store/renderer/slices/files/files-slice', async (importOriginal) => ({
   ...actionMocks,
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: createMockSelector((wsId: string) =>
     wsId === mockReduxState.workspace.id ? mockReduxState.workspace : undefined,
   ),

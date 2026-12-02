@@ -229,7 +229,8 @@ vi.mock('svelte-fa', async () => {
   return { default: MockFa, Fa: MockFa };
 });
 
-vi.mock('@fortawesome/free-solid-svg-icons', () => ({
+vi.mock('@fortawesome/free-solid-svg-icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@fortawesome/free-solid-svg-icons')>()),
   faSearch: { iconName: 'search' },
   faTimes: { iconName: 'times' },
   faChevronUp: { iconName: 'chevron-up' },
@@ -353,27 +354,36 @@ vi.mock('$store/renderer/configured-store', () => ({
   store: mockSelectorStore,
 }));
 
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectNoteById: Object.assign(() => currentNoteReadable, {
-    select: (_state: any, _workspaceId: string, noteId: string) => getNoteById(noteId),
-    effect: function* (_workspaceId: string, noteId: string) {
-      return getNoteById(noteId);
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectNoteById: Object.assign(() => currentNoteReadable, {
+      select: (_state: any, _workspaceId: string, noteId: string) => getNoteById(noteId),
+      effect: function* (_workspaceId: string, noteId: string) {
+        return getNoteById(noteId);
+      },
+    }),
+    selectNewlyCreatedNoteId: {
+      select: () => null,
+    },
+    selectSelectedNoteId: Object.assign(() => constantReadable('spec'), {
+      select: () => 'spec',
+    }),
+    selectWorkspaceNotesState: () => constantReadable({ initialized: true }),
+    selectHasPendingNoteContent: {
+      select: (_state: unknown, workspaceId: string, noteId: string) =>
+        mockHasPendingNoteContent(workspaceId, noteId),
     },
   }),
-  selectNewlyCreatedNoteId: {
-    select: () => null,
-  },
-  selectSelectedNoteId: Object.assign(() => constantReadable('spec'), {
-    select: () => 'spec',
-  }),
-  selectWorkspaceNotesState: () => constantReadable({ initialized: true }),
-  selectHasPendingNoteContent: {
-    select: (_state: unknown, workspaceId: string, noteId: string) =>
-      mockHasPendingNoteContent(workspaceId, noteId),
-  },
-}));
+);
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectHidesAgentLifecycleActions: () => constantReadable(false),
 }));
 

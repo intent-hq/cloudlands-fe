@@ -43,7 +43,10 @@ vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', () => ({
   selectHiddenSidebarTabIds: () => live.hidden,
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectIsWorkspaceCollaborator: () => live.collaborator,
   selectWorkspaceSavedScriptContext: () => live.scriptContext,
   selectIsPlainFolderWorkspace: () => live.plainFolder,

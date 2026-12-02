@@ -7,9 +7,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', async () => {
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => {
   const { store } = await import('$store/renderer/store');
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace/workspace-selectors')
+    >()),
     selectWorkspaceActionContext: store.createSelector(() => 'admitted'),
     selectWorkspaceParticipationContext: store.createSelector(() => 'admitted'),
     selectWorkspaceSavedScriptContext: store.createSelector(() => 'admitted'),

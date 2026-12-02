@@ -26,7 +26,10 @@ vi.mock('$features/workspace-home/workspace-home-selectors', async () => {
   return { selectWorkspaceHomeView: () => readable(null) };
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceActionContext: { select: () => authority.current },
   selectWorkspaceParticipationContext: { select: () => authority.current },
   selectCanManageWorkspace: { select: () => authority.current !== null },

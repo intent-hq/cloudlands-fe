@@ -78,13 +78,16 @@ vi.mock('$lib/utils/client-logger', () => ({
 vi.mock('./AgentTypingAnimation.svelte', async () => ({
   default: (await import('../workspace/sidebar/__tests__/mocks/MockSimple.svelte')).default,
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => {
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => {
   const byId = (wsId$: Readable<string>) => ({
     subscribe: (run: (value: unknown) => void) =>
       wsId$.subscribe((wsId) => run(mocks.state.workspaces[wsId])),
   });
   mocks.selectWorkspaceById.mockImplementation(byId);
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace/workspace-selectors')
+    >()),
     selectWorkspaceById: mocks.selectWorkspaceById,
     selectIsWorkspaceHostLocal: (wsId$: Readable<string>) => ({
       subscribe: (run: (value: boolean) => void) =>

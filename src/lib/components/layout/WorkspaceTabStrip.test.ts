@@ -85,7 +85,10 @@ vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
     { select: () => mocks.tabOrder },
   ),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: { select: () => undefined },
   selectWorkspaceItems: () =>
     readable(

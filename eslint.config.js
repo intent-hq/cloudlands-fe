@@ -53,7 +53,7 @@ import requireDisableReasonRule from './eslint-rules/require-disable-reason.js';
 import noModuleLevelSvelteStoreRule from './eslint-rules/no-module-level-svelte-store.js';
 import noHandRolledBackendTransportMockRule from './eslint-rules/no-hand-rolled-backend-transport-mock.js';
 import noHandRolledNavigationMockRule from './eslint-rules/no-hand-rolled-navigation-mock.js';
-import noHandRolledUserPreferencesSelectorsMockRule from './eslint-rules/no-hand-rolled-user-preferences-selectors-mock.js';
+import noHandRolledSelectorsMockRule from './eslint-rules/no-hand-rolled-selectors-mock.js';
 import noDirectReducedMotionQueryRule, {
   SOURCE_OF_TRUTH_FILES as reducedMotionSourceOfTruthFiles,
   TEST_FILE_GLOBS as reducedMotionTestFileGlobs,
@@ -73,6 +73,8 @@ const moduleLevelSvelteStoreBaseline =
   baselineCounts(lintBaseline['no-module-level-svelte-store']) ?? {};
 const handRolledBackendTransportMockBaseline =
   baselineCounts(lintBaseline['no-hand-rolled-backend-transport-mock']) ?? {};
+const handRolledSelectorsMockBaseline =
+  baselineCounts(lintBaseline['no-hand-rolled-selectors-mock']) ?? {};
 // The component-test rules whose sanctioned escape hatch is a reasoned single-line disable.
 const componentTestReasonedDisableRules = [
   'intent/no-one-shot-animation-count',
@@ -114,7 +116,7 @@ const intentPlugin = {
     'no-module-level-svelte-store': noModuleLevelSvelteStoreRule,
     'no-hand-rolled-backend-transport-mock': noHandRolledBackendTransportMockRule,
     'no-hand-rolled-navigation-mock': noHandRolledNavigationMockRule,
-    'no-hand-rolled-user-preferences-selectors-mock': noHandRolledUserPreferencesSelectorsMockRule,
+    'no-hand-rolled-selectors-mock': noHandRolledSelectorsMockRule,
   },
 };
 
@@ -901,9 +903,11 @@ export default [
       'intent/no-hand-rolled-navigation-mock': 'error',
     },
   },
-  // A user-preferences-selectors vi.mock factory that replaces the real module lists only
-  // the selectors its test needed; adding selectCollapseIntermediateOutput broke 28
-  // unrelated tests (cloudlands-fe#5258). Spread `await importOriginal()` first.
+  // A store selector vi.mock factory that replaces the real module lists only the
+  // selectors its test needed; adding selectCollapseIntermediateOutput broke 28 unrelated
+  // tests (cloudlands-fe#5258), and four more modules broke the same way. Spread
+  // `await importOriginal()` first. The baseline maps today's files to their factory
+  // counts and may only shrink.
   {
     files: [
       'src/**/*.{test,spec}.{js,ts}',
@@ -915,7 +919,10 @@ export default [
       intent: intentPlugin,
     },
     rules: {
-      'intent/no-hand-rolled-user-preferences-selectors-mock': 'error',
+      'intent/no-hand-rolled-selectors-mock': [
+        'error',
+        { baseline: handRolledSelectorsMockBaseline },
+      ],
     },
   },
   // jsdom has no Element.prototype.scrollIntoView; src/test-setup.ts installs the shared

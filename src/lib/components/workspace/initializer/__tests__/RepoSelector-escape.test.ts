@@ -91,7 +91,8 @@ vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-slic
   }),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/workspace/workspace-slice')>()),
   replaceWorkspaceList: (workspaces: unknown) => ({
     type: 'workspace/replaceWorkspaceList',
     payload: workspaces,
@@ -102,10 +103,13 @@ vi.mock('$store/renderer/slices/workspace/utils/workspace.client', () => ({
   workspaceClient: { list: vi.fn(async () => ({ ok: true, data: mockRepos.workspaces })) },
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', async () => {
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => {
   const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const store = createAppStoreMock({ state: {} });
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace/workspace-selectors')
+    >()),
     selectWorkspaceItems: store.createSelector(() => []),
   };
 });
@@ -124,10 +128,13 @@ vi.mock('$store/renderer/slices/github-auth/github-auth-slice', () => ({
   cancelGitHubAuth: () => ({ type: 'githubAuth/cancel' }),
   clearGitHubAuthError: () => ({ type: 'githubAuth/clearError' }),
 }));
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async () => {
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => {
   const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const store = createAppStoreMock({ state: {} });
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+    >()),
     selectGitHubAuthIsAuthenticated: store.createSelector(() => false),
     selectGitHubAuthIsAuthenticating: store.createSelector(() => false),
     selectGitHubAuthDeviceFlow: store.createSelector(() => null),

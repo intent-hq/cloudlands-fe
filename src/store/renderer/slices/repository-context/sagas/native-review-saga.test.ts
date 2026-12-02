@@ -56,7 +56,8 @@ vi.mock('../../principal/principal-selectors', () => ({
     },
   },
 }));
-vi.mock('../../workspace/workspace-selectors', () => ({
+vi.mock('../../workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../workspace/workspace-selectors')>()),
   selectWorkspaceActionContext: {
     select: (s: { hostContext: string | null }) => s.hostContext,
     effect: function* () {

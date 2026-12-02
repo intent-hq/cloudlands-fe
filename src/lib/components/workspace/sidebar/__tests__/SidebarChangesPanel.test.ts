@@ -282,7 +282,10 @@ vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOri
     select: () => !mockHostRole.guest,
   }),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceActionContext: Object.assign(
     (workspaceId: string) =>
       createSelectorReadable(workspaceId, (id) => {
@@ -376,7 +379,10 @@ vi.mock('$features/file-tracking/file-tracking.client', async (importOriginal) =
 
 const mockGitHubAuthIsAuthenticated = vi.hoisted(() => ({ value: false }));
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: () => ({
     subscribe: (fn: (v: boolean) => void) => {
       fn(mockGitHubAuthIsAuthenticated.value);
@@ -437,7 +443,10 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', ()
   ),
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: Object.assign(
     vi.fn().mockReturnValue({
       subscribe: (fn: (v: any) => void) => {

@@ -34,7 +34,8 @@ vi.mock('$store/renderer/store', async () => {
   return createAppStoreMockModule({ state: () => ({}) });
 });
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectAvailableModels: () => mocks.readable([]),
   // Provider-scoped effort lookup: keyed by `provider:model` when a provider
   // is given, bare model id otherwise (mirrors the provider-aware selector).
