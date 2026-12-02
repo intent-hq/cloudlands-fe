@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.412.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.412.0...v2.412.1) (2026-12-02)
+
+
+### ⚡ Performance
+
+* **interaction:** batch proximity hover measurement to cut workspace switch stall ([#5305](https://github.com/intent-hq/cloudlands-fe/issues/5305)) ([97fef79](https://github.com/intent-hq/cloudlands-fe/commit/97fef7943e83daf5eb12d677e77baad256d4bd34))
+
 ## [2.412.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.411.0...v2.412.0) (2026-12-02)
 
 
