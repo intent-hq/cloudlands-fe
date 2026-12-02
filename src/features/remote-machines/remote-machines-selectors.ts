@@ -26,6 +26,7 @@ import {
   resolveStartOn,
   START_ON_BACKEND,
   startOnOptions,
+  withStartOnAuto,
   startOnRowsWithCloud,
   startOnVisible,
   type StartOnCloud,
@@ -211,7 +212,8 @@ function backendHostPlatform(state: Parameters<typeof selectCurrentBackendLabel.
 /**
  * The backend first (by its label), then each runner available to it, usable
  * or not; in the stored order with `machineOrder: 1`. An orchestrator has no
- * row of its own.
+ * row of its own. Under the `leastBusy` strategy an "Auto (least busy)" row
+ * (no placement) comes first.
  */
 export const selectStartOnRows = store.createSelector((state): StartOnOption[] => {
   const orchestrator = selectIsOrchestratorBackend.select(state);
@@ -224,7 +226,10 @@ export const selectStartOnRows = store.createSelector((state): StartOnOption[] =
   });
   if (!selectMachineOrderVisible.select(state)) return options;
   // With `machineOrder: 1` the rows follow the user's ordered runner list.
-  return sortByMachineOrder(options, selectMachineOrder.select(state));
+  return withStartOnAuto(
+    sortByMachineOrder(options, selectMachineOrder.select(state)),
+    selectMachineStrategy.select(state) === 'leastBusy',
+  );
 });
 
 /** `selectStartOnRows`; empty while hidden. */

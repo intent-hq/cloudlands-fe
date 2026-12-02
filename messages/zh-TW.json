@@ -8716,6 +8716,7 @@
   "remoteMachines_strategy_order_description": "新代理程式會在此清單中第一個可以接收它們的執行器上啟動。",
   "remoteMachines_strategy_leastBusy_description": "新代理程式會在可用容量最多的執行器上啟動。雲端機器會先於忙碌的執行器嘗試。",
   "remoteMachines_strategy_saveFailed_error": "無法變更新代理程式的啟動位置。請再試一次。",
+  "remoteMachines_startOn_auto_label": "自動（最空閒）",
   "remoteMachines_state_available_label": "為 {backend} 執行代理程式",
   "remoteMachines_state_revoked_description": "{machine} 撤銷了此主機的存取權。請再次允許，或將其從此清單中移除。",
   "remoteMachines_state_revoked_label": "存取權限已撤銷",
