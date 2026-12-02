@@ -92,6 +92,8 @@
   });
 
   function handleBackdropClick(event: MouseEvent) {
+    // The second click of the double-click that opened the lightbox.
+    if (event.detail > 1) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest('[data-media-lightbox-content], [role="toolbar"], button, input')) return;
     close();

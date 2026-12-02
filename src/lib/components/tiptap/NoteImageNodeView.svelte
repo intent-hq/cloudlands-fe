@@ -1,7 +1,5 @@
 <script lang="ts">
   import type { NodeViewProps } from '@tiptap/core';
-  import Fa from 'svelte-fa';
-  import { faExpand } from '@fortawesome/free-solid-svg-icons';
   import { NodeViewWrapper } from '$lib/utils/tiptap/svelte-node-view';
   import ImageActionsMenu from '$lib/components/ui/ImageActionsMenu.svelte';
   import ImageLightbox from '$lib/components/ui/ImageLightbox.svelte';
@@ -9,9 +7,8 @@
   import { parseWorkspaceFileImageUrl } from '$lib/utils/image-actions';
   import { parseIntentFileTarget } from '$lib/utils/workspace-file-image';
   import { m } from '$shared/paraglide/messages.js';
-  import { Button } from '$lib/components/ui/button';
 
-  let { node, selected, editor, extension }: NodeViewProps = $props();
+  let { node, selected, editor, extension, getPos }: NodeViewProps = $props();
 
   let imageUrl = $derived<string>(node.attrs.src ?? '');
   let imageName = $derived<string>(
@@ -35,27 +32,25 @@
     workspaceFile?.workspaceId ?? intentFile?.workspaceId ?? configuredWorkspaceId,
   );
 
-  function openLightbox(event: MouseEvent, opener?: HTMLElement) {
+  function openLightbox(event: MouseEvent | KeyboardEvent) {
     event.preventDefault();
     event.stopPropagation();
+    // Editable notes refocus through ProseMirror on close; a DOM focus would drop the selection.
     openerElement =
-      opener ??
-      (event.currentTarget instanceof HTMLElement ? event.currentTarget : editor.view.dom);
+      !editor.isEditable && event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
     lightboxOpen = true;
   }
 
-  function handleImageClick(event: MouseEvent) {
-    if (!editor.isEditable) openLightbox(event);
-  }
-
-  function handleImageDoubleClick(event: MouseEvent) {
+  // Leave the image selected in an editable note so Delete or a drag acts on it.
+  function reselectImage() {
     if (!editor.isEditable) return;
-    openLightbox(event, editor.view.dom);
+    const pos = getPos();
+    if (typeof pos === 'number') editor.chain().setNodeSelection(pos).focus().run();
   }
 
   function handleImageKeydown(event: KeyboardEvent) {
     if (event.key !== 'Enter' && event.key !== ' ') return;
-    openLightbox(event as unknown as MouseEvent);
+    openLightbox(event);
   }
 </script>
 
@@ -71,14 +66,8 @@
         workspaceId={unavailableWorkspaceId}
       />
     {:else}
-      <!-- Editable clicks must bubble to ProseMirror selection; keyboard activation always previews. -->
-      <span
-        role="button"
-        tabindex="0"
-        onclick={handleImageClick}
-        ondblclick={handleImageDoubleClick}
-        onkeydown={handleImageKeydown}
-      >
+      <!-- ProseMirror still selects the image on mousedown; the click opens the preview. -->
+      <span role="button" tabindex="0" onclick={openLightbox} onkeydown={handleImageKeydown}>
         <img
           src={imageUrl}
           alt={imageName}
@@ -92,25 +81,20 @@
         class="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
         contenteditable="false"
       >
-        {#if editor.isEditable}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            class="flex h-7 w-7 items-center justify-center rounded-md bg-black/60 text-white hover:bg-black/75 focus-visible:ring-2 focus-visible:ring-ring"
-            onclick={openLightbox}
-            aria-label={m.chat_imageBlock_viewFullSize_ariaLabel({ alt: imageName })}
-          >
-            <Fa icon={faExpand} size="sm" />
-          </Button>
-        {/if}
         <ImageActionsMenu {imageUrl} {imageName} triggerClass="data-[state=open]:opacity-100" />
       </div>
     {/if}
   </div>
 </NodeViewWrapper>
 
-<ImageLightbox bind:open={lightboxOpen} {imageUrl} {imageName} {openerElement} showActionsMenu />
+<ImageLightbox
+  bind:open={lightboxOpen}
+  {imageUrl}
+  {imageName}
+  {openerElement}
+  onClose={reselectImage}
+  showActionsMenu
+/>
 
 <style>
   :global(.note-image-node) {
@@ -122,7 +106,7 @@
     outline-offset: 2px;
   }
 
-  :global(.note-image-node:not(.editable)) img {
+  :global(.note-image-node) img {
     cursor: zoom-in;
   }
 </style>
