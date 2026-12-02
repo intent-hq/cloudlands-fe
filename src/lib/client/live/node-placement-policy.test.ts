@@ -43,7 +43,11 @@ describe('creation boundary policy', () => {
       workspaceId: 'ws',
       placement: { target: 'remote', checkout: 'isolated' },
     });
-    expect(request.mock.calls.map(([method]) => method)).toEqual(['client.hello', 'workspace.get']);
+    expect(request.mock.calls.map(([method]) => method)).toEqual([
+      'client.hello',
+      'workspace.get',
+      'client.hello',
+    ]);
   });
   it('retains local isolated defaults and applies whole-object specialist precedence', async () => {
     const request = fixture(

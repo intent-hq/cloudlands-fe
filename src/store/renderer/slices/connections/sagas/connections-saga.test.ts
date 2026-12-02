@@ -44,6 +44,7 @@ import { initialState as initialGuestState } from '../../guest-sessions/guest-se
 import { selectIsConnecting, selectIsOpeningConnection } from '../connections-selectors';
 import type { StoreState } from '../../../types';
 import { connectionsSaga } from './connections-saga';
+import { answerRemoteMachinesRefresh } from '../connections.test-helpers';
 import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 
 const LOCAL: ConnectionRecord = {
@@ -82,6 +83,7 @@ function start() {
     dispatched.push(action);
     state = { ...state, connections: connectionsReducer(state.connections, action) };
     channel.put(action);
+    answerRemoteMachinesRefresh(action, dispatch);
     return action;
   };
   const task = runSaga({ channel, dispatch, getState: () => state }, connectionsSaga);
