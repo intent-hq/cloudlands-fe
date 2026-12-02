@@ -69,6 +69,8 @@ export type UserPreferencesState = {
   chatContentWidth: ChatContentWidth;
   /** Whether runs of consecutive tool calls and thinking steps collapse into one chat row. */
   collapseToolRuns: boolean;
+  /** Whether a finished turn's work folds behind one "Worked for" row above its final reply. */
+  collapseIntermediateOutput: boolean;
   shellTransparencyEnabled: boolean;
   /** Linux/Windows: hide the native menu bar until Alt is pressed. */
   menuBarAutoHide: boolean;
@@ -166,6 +168,7 @@ export const initialState: UserPreferencesStoreState = {
   chatAuroraEnabled: true,
   chatContentWidth: 'full',
   collapseToolRuns: true,
+  collapseIntermediateOutput: false,
   shellTransparencyEnabled: true,
   // Unsaved, on for Intent OS (main mirrors the same default).
   menuBarAutoHide: isIntentOsRenderer(),
@@ -407,6 +410,17 @@ export const setCollapseToolRuns = collapseToolRunsPreference.setAction;
 
 export const toggleCollapseToolRuns = collapseToolRunsPreference.toggleAction;
 
+const collapseIntermediateOutputPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'collapseIntermediateOutput',
+  setActionName: 'setCollapseIntermediateOutput',
+  toggleActionName: 'toggleCollapseIntermediateOutput',
+});
+
+export const setCollapseIntermediateOutput = collapseIntermediateOutputPreference.setAction;
+
+export const toggleCollapseIntermediateOutput = collapseIntermediateOutputPreference.toggleAction;
+
 const shellTransparencyPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
   field: 'shellTransparencyEnabled',
@@ -644,6 +658,7 @@ userPreferencesReducer.with(setChatContentWidth, (state, { payload: [width] }) =
     : { ...state, chatContentWidth: width },
 );
 collapseToolRunsPreference.register(userPreferencesReducer);
+collapseIntermediateOutputPreference.register(userPreferencesReducer);
 shellTransparencyPreference.register(userPreferencesReducer);
 menuBarAutoHidePreference.register(userPreferencesReducer);
 reduceMotionOnBatteryPreference.register(userPreferencesReducer);

@@ -2338,6 +2338,7 @@
           {agentId}
           messageId={message?.id ?? messageId}
           {isLastConversationMessage}
+          metadata={message?.metadata}
         />
         {#if cutBlockIds.length > 0}
           {@render fullMessageAction()}

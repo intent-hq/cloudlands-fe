@@ -6,15 +6,18 @@
   import {
     selectChatContentWidth,
     selectCollapseToolRuns,
+    selectCollapseIntermediateOutput,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
     setChatContentWidth,
     setCollapseToolRuns,
+    setCollapseIntermediateOutput,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { store as appStore } from '$store/renderer/store';
 
   const chatContentWidth = selectChatContentWidth();
   const collapseToolRuns = selectCollapseToolRuns();
+  const collapseIntermediateOutput = selectCollapseIntermediateOutput();
 </script>
 
 <section
@@ -59,6 +62,28 @@
       checked={$collapseToolRuns}
       onCheckedChange={(enabled) => appStore.dispatch(setCollapseToolRuns(enabled))}
       ariaLabel={m.settings_appearance_collapseToolRuns_label()}
+    />
+  </SettingsFieldRow>
+</section>
+<section
+  id="collapse-intermediate-output"
+  data-highlight-id="collapse-intermediate-output"
+  use:highlightTarget
+  data-slot="settings-section-body"
+  class="px-6 py-4"
+>
+  <SettingsFieldRow
+    id="settings-appearance-collapseIntermediateOutput-label-field"
+    label={m.settings_appearance_collapseIntermediateOutput_label()}
+    description={m.settings_appearance_collapseIntermediateOutput_description()}
+  >
+    <Switch
+      id="collapse-intermediate-output-switch"
+      size="sm"
+      class="mb-auto"
+      checked={$collapseIntermediateOutput}
+      onCheckedChange={(enabled) => appStore.dispatch(setCollapseIntermediateOutput(enabled))}
+      ariaLabel={m.settings_appearance_collapseIntermediateOutput_label()}
     />
   </SettingsFieldRow>
 </section>
