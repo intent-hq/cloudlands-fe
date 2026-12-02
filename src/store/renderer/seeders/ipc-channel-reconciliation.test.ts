@@ -10,12 +10,12 @@
  * import aliases such as `import { invoke as invokeIpc }`, locally-declared
  * passthrough wrappers that forward their first parameter to an invoke (the
  * per-provider `invokeModelChannel` helpers), and saga-style effect call
- * sites (`yield* call(invoke, CHANNEL, …)`) — resolves the channel names
- * (string literals, `X_CHANNELS.KEY`, `IPC_CHANNELS.GROUP.KEY`, and group-alias
- * locals like `const BACKEND = IPC_CHANNELS.BACKEND`), and reconciles them
- * against the channels the seeders register. Channels only ever invoked
- * through a runtime variable are a scanner limitation and must be recorded in
- * `DYNAMIC_INVOKE_CALL_SITES` below.
+ * sites (`yield* call(invoke, CHANNEL, …)`) — through the shared
+ * `scanRendererInvokes` (src/test/ipc-channel-source-scan.ts), and reconciles
+ * the channels against the ones the seeders register. An argument the resolver
+ * cannot read fails the suite, and so does a channel passed as a parameter of
+ * an unnamed function (whose callers cannot be followed) unless it is recorded
+ * in `DYNAMIC_INVOKE_WRAPPERS` below.
  *
  * A NEW invoke call site referencing an unregistered channel fails this suite.
  * To make it pass, either bridge the channel in a seeder (preferred), add it to
@@ -42,9 +42,8 @@ import {
   collectGroupAliases,
   extractFirstArgument,
   LITERAL_RE,
-  readArgumentExpression,
   resolveChannelArgument,
-  skipGenericArguments,
+  scanRendererInvokes,
 } from '../../../test/ipc-channel-source-scan';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 
@@ -56,115 +55,6 @@ const EXCLUDED_DIR_SEGMENTS = /(^|\/)(main|preload|__tests__|node_modules)(\/|$)
 const EXCLUDED_FILES = /(\.test\.ts|\.spec\.ts|test-setup|\.d\.ts)$/;
 const INCLUDED_FILES = /\.(ts|svelte)$/;
 
-/** Named-import clauses, whose contents may alias invoke/typedInvoke. */
-const IMPORT_CLAUSE_RE = /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*['"][^'"]+['"]/g;
-const INVOKE_ALIAS_RE = /\b(?:typedInvoke|invoke)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)/g;
-/** Saga-effect import clauses, whose contents may alias the `call` effect. */
-const SAGA_EFFECT_IMPORT_CLAUSE_RE =
-  /import\s*\{([^}]*)\}\s*from\s*['"](?:typed-redux-saga|redux-saga\/effects)['"]/g;
-const CALL_EFFECT_NAME_RE = /\bcall\b(?:\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*))?/g;
-
-/** Function declarations whose first parameter is a string (wrapper candidates). */
-const WRAPPER_DECL_RE =
-  /(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^(]*?>)?\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*string/g;
-/** Local typed arrow wrappers (e.g. the capture editor's send(channel, payload)). */
-const WRAPPER_ARROW_DECL_RE =
-  /\b(?:const|let)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*string/g;
-
-/**
- * Collect locally-declared passthrough wrappers: functions whose string-typed
- * first parameter is forwarded verbatim as the first argument of an invoke
- * call (e.g. the per-provider `invokeModelChannel(channel)` helpers, which
- * prefer `window.electronAPI.invoke(channel)`). The wrapper body's own invoke
- * is dynamic (a bare parameter), so the concrete channels only exist at the
- * wrapper's call sites — treating the wrapper name as an invoke head is what
- * lets the audit see them (the per-provider model channels once escaped this way).
- */
-function collectPassthroughWrapperNames(source: string): string[] {
-  const names: string[] = [];
-  for (const pattern of [WRAPPER_DECL_RE, WRAPPER_ARROW_DECL_RE]) {
-    for (const decl of source.matchAll(pattern)) {
-      const [, name, parameter] = decl;
-      if (name === 'invoke' || name === 'typedInvoke') continue;
-      const forwards = new RegExp(`\\binvoke\\s*(?:<[^(]*?>)?\\(\\s*${parameter}\\s*[,)]`);
-      if (forwards.test(source.slice(decl.index))) names.push(name);
-    }
-  }
-  return names;
-}
-
-/** Invoke head names for one source file: typedInvoke/invoke + import aliases. */
-function collectInvokeAliasNames(source: string): Set<string> {
-  const names = new Set(['typedInvoke', 'invoke']);
-  for (const clause of source.matchAll(IMPORT_CLAUSE_RE)) {
-    for (const alias of clause[1].matchAll(INVOKE_ALIAS_RE)) names.add(alias[1]);
-  }
-  for (const wrapper of collectPassthroughWrapperNames(source)) names.add(wrapper);
-  return names;
-}
-
-/**
- * Build the invoke( / typedInvoke( call-head regex for one source file,
- * matching up to (but not consuming) the generic argument list or the opening
- * paren. Import aliases declared in the file (e.g. `import { invoke as
- * invokeIpc }`) and locally-declared passthrough wrappers are matched as call
- * sites too, so aliased and wrapped invokes cannot escape the audit.
- */
-function buildCallHeadRegex(source: string): RegExp {
-  const names = collectInvokeAliasNames(source);
-  const alternation = [...names].sort((a, b) => b.length - a.length).join('|');
-  return new RegExp(`\\b(?:${alternation})\\s*(?=[<(])`, 'g');
-}
-
-/**
- * Build the saga-effect call-head regex for one source file — `call(` plus
- * any `call as` aliases from typed-redux-saga / redux-saga/effects imports —
- * consuming through the opening paren. Saga call sites (`yield* call(invoke,
- * CHANNEL, …)`) pass the invoke head as an ARGUMENT of the `call` effect, so
- * the direct call-head scan above never sees them (window:set-theme escaped
- * to a runtime UnbridgedMockIpcChannelError exactly this way,
- * intent-hq/monorepo#2746). The lookbehind keeps member calls
- * (`fn.call(...)`) out of the scan.
- */
-function buildSagaCallHeadRegex(source: string): RegExp {
-  const names = new Set(['call']);
-  for (const clause of source.matchAll(SAGA_EFFECT_IMPORT_CLAUSE_RE)) {
-    for (const m of clause[1].matchAll(CALL_EFFECT_NAME_RE)) {
-      if (m[1]) names.add(m[1]);
-    }
-  }
-  const alternation = [...names].sort((a, b) => b.length - a.length).join('|');
-  return new RegExp(`(?<![.\\w$])(?:${alternation})\\s*\\(`, 'g');
-}
-
-/** Sticky identifier matcher for the saga-call argument parser. */
-const IDENTIFIER_RE = /[A-Za-z_$][A-Za-z0-9_$]*/y;
-
-/**
- * Extract the channel argument of a saga-style effect call whose opening
- * paren ends at `index` — `call(invoke, CHANNEL, …)` / `call(typedInvoke<T>,
- * CHANNEL, …)`. Returns the channel expression only when the effect's first
- * argument is one of the file's invoke heads (`invokeNames`); any other
- * callee is not an IPC invoke and is skipped.
- */
-function extractSagaCallChannelArgument(
-  source: string,
-  index: number,
-  invokeNames: Set<string>,
-): string | undefined {
-  let i = index;
-  while (i < source.length && /\s/.test(source[i])) i += 1;
-  IDENTIFIER_RE.lastIndex = i;
-  const callee = IDENTIFIER_RE.exec(source);
-  if (!callee || !invokeNames.has(callee[0])) return undefined;
-  i = IDENTIFIER_RE.lastIndex;
-  while (i < source.length && /\s/.test(source[i])) i += 1;
-  i = skipGenericArguments(source, i);
-  if (source[i] !== ',') return undefined;
-  i += 1;
-  while (i < source.length && /\s/.test(source[i])) i += 1;
-  return readArgumentExpression(source, i);
-}
 function* walkRendererSources(dir: string): Generator<string> {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const absolute = path.join(dir, entry.name);
@@ -182,52 +72,16 @@ function* walkRendererSources(dir: string): Generator<string> {
   }
 }
 
-interface ScanResult {
-  /** Statically resolved channel → call sites (`file:line`). */
-  invoked: Map<string, string[]>;
-  /** Constant-style references the resolver could not map to a channel. */
-  unresolved: string[];
-}
-
-/** Scan renderer sources for statically-resolvable IPC invoke call sites. */
-function scanInvokedChannels(): ScanResult {
-  const invoked = new Map<string, string[]>();
-  const unresolved: string[] = [];
-  for (const file of walkRendererSources(SRC_ROOT)) {
-    const source = fs.readFileSync(file, 'utf8');
-    const relative = path.relative(SRC_ROOT, file);
-    const groupAliases = collectGroupAliases(source);
-    const invokeNames = collectInvokeAliasNames(source);
-    const record = (argument: string, matchIndex: number) => {
-      const line = source.slice(0, matchIndex).split('\n').length;
-      const site = `${relative}:${line}`;
-      const { channel, unresolvedConstant } = resolveChannelArgument(argument, groupAliases);
-      if (unresolvedConstant) unresolved.push(`${site} :: ${argument}`);
-      if (channel) {
-        const sites = invoked.get(channel) ?? [];
-        sites.push(site);
-        invoked.set(channel, sites);
-      }
-    };
-    for (const match of source.matchAll(buildCallHeadRegex(source))) {
-      const argument = extractFirstArgument(source, match.index + match[0].length);
-      if (argument) record(argument, match.index);
-    }
-    // Saga-style effect call sites: `yield* call(invoke, CHANNEL, …)`.
-    for (const match of source.matchAll(buildSagaCallHeadRegex(source))) {
-      const argument = extractSagaCallChannelArgument(
-        source,
-        match.index + match[0].length,
-        invokeNames,
-      );
-      if (argument) record(argument, match.index);
-    }
-  }
-  return { invoked, unresolved };
-}
+/** Every renderer invoke call site, resolved through the shared scanner. */
+const rendererInvokeScan = await scanRendererInvokes(
+  [...walkRendererSources(SRC_ROOT)].map((filePath) => ({
+    relative: path.relative(SRC_ROOT, filePath),
+    filePath,
+  })),
+);
 
 describe('IPC channel reconciliation (renderer invoke surface vs bridged channels)', () => {
-  const { invoked, unresolved } = scanInvokedChannels();
+  const { invoked, unresolved, dynamic } = rendererInvokeScan;
   const registered = new Set(getRegisteredMockIpcChannels());
 
   it('scanner sanity: detects the known invoke surface', () => {
@@ -250,6 +104,12 @@ describe('IPC channel reconciliation (renderer invoke surface vs bridged channel
     expect(invoked.has('dialog:message')).toBe(true);
     // Aliased import call site (`import { invoke as invokeIpc }`, link-handler.ts).
     expect(invoked.has('shell:openExternal')).toBe(true);
+    // Svelte template expression (`onclick={() => invoke('shell:openExternal', …)}`).
+    expect(invoked.get('shell:openExternal')).toContainEqual(
+      expect.stringMatching(
+        /^lib\/components\/workspace\/CompactWorkspaceInitializer\.svelte:\d+$/,
+      ),
+    );
     // Nested-generic call site (`invokeIpc<AutoUpdateResponse<UpdateState>>`,
     // auto-update.client.ts). A `<[^>]*>` matcher stops at the first `>` and
     // drops such call sites entirely — settings:getAll escaped to a runtime
@@ -343,12 +203,28 @@ describe('IPC channel reconciliation (renderer invoke surface vs bridged channel
     }
   });
 
-  it('resolves every constant-style channel reference', () => {
+  it('reads every invoke channel argument', () => {
     expect(
       unresolved,
-      'Constant-style channel references the resolver could not map — extend ' +
-        'resolveRegistryChannel() or the regexes in src/test/ipc-channel-source-scan.ts so the audit stays exhaustive.',
+      'Invoke channel arguments the shared resolver could not read. Name the channel with a ' +
+        'literal, a registry reference or a constant, or teach scanRendererInvokes() in ' +
+        'src/test/ipc-channel-source-scan.ts the new form.',
     ).toEqual([]);
+  });
+
+  it('every channel passed through an unnamed function is a recorded dynamic wrapper', () => {
+    const unrecorded = [...dynamic]
+      .filter(([key]) => !DYNAMIC_INVOKE_WRAPPERS.has(key))
+      .map(([key, sites]) => `${key}\n    ${sites.join('\n    ')}`);
+    expect(
+      unrecorded,
+      'These invokes pass a parameter of an unnamed function (or a loop variable) as the ' +
+        'channel, so the scanner cannot follow its callers and the channels escape this audit. ' +
+        'Name the wrapper, call invoke with a static channel, or record it in ' +
+        'DYNAMIC_INVOKE_WRAPPERS with where its channels are audited.',
+    ).toEqual([]);
+    const stale = [...DYNAMIC_INVOKE_WRAPPERS.keys()].filter((key) => !dynamic.has(key));
+    expect(stale, 'Remove DYNAMIC_INVOKE_WRAPPERS entries with no remaining site').toEqual([]);
   });
 
   it('every invoked channel is bridged, allowlisted, exempt transport, or a recorded audit finding', () => {
@@ -448,6 +324,21 @@ describe('IPC channel reconciliation (renderer invoke surface vs bridged channel
  * retired or rewritten as a statically-resolvable invoke.
  */
 const DYNAMIC_INVOKE_CALL_SITES: ReadonlyMap<string, string> = new Map<string, string>();
+
+const SEEDER_FORWARD =
+  'Mock handler forwarding the channels it registers to the real bridge; the router audit covers them.';
+/**
+ * Invokes whose channel is a parameter of an unnamed function or a loop
+ * variable, keyed `file :: <anonymous>(parameter)`, with where their channels
+ * are audited instead.
+ */
+const DYNAMIC_INVOKE_WRAPPERS: ReadonlyMap<string, string> = new Map<string, string>([
+  [
+    'store/renderer/seeders/remote-machines-bridge-seeder.ts :: <anonymous>(channel)',
+    SEEDER_FORWARD,
+  ],
+  ['store/renderer/seeders/voice-local-bridge-seeder.ts :: <anonymous>(channel)', SEEDER_FORWARD],
+]);
 
 /**
  * Live daemon transport — the renderer↔intentd JSON-RPC bridge
@@ -582,6 +473,50 @@ const LIVE_TRANSPORT_CHANNELS: ReadonlySet<string> = new Set([
   'chat-media:begin',
   'chat-media:control',
   'chat-media:close',
+  // Repository, repository-selection and native-review sessions in
+  // electron-ipc-transport.ts bind the original real preload bridge, like the
+  // resource, checkout and monitor sessions above; mock bridging would bypass
+  // capture/currentness and retirement.
+  'backend:repository:capture',
+  'backend:repository:request',
+  'backend:repository:release',
+  'backend:repository-selection:capture',
+  'backend:repository-selection:confirm',
+  'backend:repository-selection:reconcile',
+  'backend:repository-selection:release',
+  'backend:native-review:prepare',
+  'backend:native-review:execute',
+  'backend:native-review:reconcile',
+  'backend:native-review:release',
+  // Collaboration sign-in keeps its PAT out of Redux, logger arguments and
+  // mock-router traces (collaboration-auth.client.ts); without a bridge it is a no-op.
+  'collaboration-auth:action',
+  'collaboration-auth:open',
+  'collaboration-auth:policy',
+  // Main owns the tunnel setting (connection-tunnel-saga.ts); without a bridge
+  // the request fails with a connect error, a mock would fake the tunnel.
+  'connections:get-tunnel',
+  'connections:set-tunnel',
+  // Dev Console sessions live in main (dev-console-client.ts refuses without
+  // Electron); a mock would invent console captures and link feeds.
+  'dev-console:open',
+  'dev-console:connect',
+  'dev-console:read',
+  'dev-console:record',
+  'dev-console:clear',
+  'dev-console:select',
+  'dev-console:links-status',
+  'dev-console:links-start',
+  'dev-console:links-stop',
+  'dev-console:links-read',
+  'dev-console:links-record',
+  // Chat input screenshots use main's native capture (SimpleRichInput.svelte,
+  // macOS only); a mock would invent pixels.
+  'chat-screenshot:control',
+  // Native dock placement stays main-owned (dock-placement-saga.ts returns null
+  // without a bridge); a mock would fake window geometry.
+  'window:get-dock-placement',
+  'window:update-dock-placement',
 ]);
 
 /**
@@ -1002,7 +937,7 @@ const RETIRED_IPC_CHANNELS: ReadonlySet<string> = new Set([
 ]);
 
 describe('Retired file-tracking / line-attribution / file-attribution channels stay retired', () => {
-  const { invoked } = scanInvokedChannels();
+  const { invoked } = rendererInvokeScan;
   const { listened, emitted } = scanEventChannels();
   const registered = new Set(getRegisteredMockIpcChannels());
 
@@ -1084,7 +1019,9 @@ describe('Host HTTP connection paths stay outside the IPC ledgers', () => {
   it.each([...HOST_HTTP_MODULES.keys()])('%s talks HTTP, not IPC', (relative) => {
     const source = fs.readFileSync(path.join(SRC_ROOT, relative), 'utf8');
     expect(source).toMatch(/\bfetchImpl\(/);
-    expect([...source.matchAll(buildCallHeadRegex(source))].map((match) => match[0])).toEqual([]);
+    const { invoked, unresolved, dynamic } = rendererInvokeScan;
+    const sites = [...[...invoked.values(), ...dynamic.values()].flat(), ...unresolved];
+    expect(sites.filter((site) => site.startsWith(`${relative}:`))).toEqual([]);
     expect(source).not.toMatch(/\$lib\/electron-bridge|ipc-mock-router|electronAPI/);
   });
 });

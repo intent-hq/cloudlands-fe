@@ -12,6 +12,7 @@ import {
   readBridgeCallerSources,
   scanDirectBridgeCallers,
   scanMainInvokeHandlers,
+  scanRendererInvokes,
 } from './ipc-channel-source-scan';
 
 function scan(
@@ -591,5 +592,180 @@ describe('scanMainInvokeHandlers channel resolution', () => {
     const scan = await scanTree();
     expect(scan.handled.size).toBe(0);
     expect(scan.unresolved).toEqual([`features/demo/main/demo.ipc.ts:3 :: ${expression}`]);
+  });
+});
+
+describe('scanRendererInvokes', () => {
+  let root: string | undefined;
+  afterEach(() => {
+    if (root) fs.rmSync(root, { recursive: true, force: true });
+    root = undefined;
+  });
+
+  /** Write `files` (relative path → lines) to a scratch tree and scan them all. */
+  function scanFiles(files: Record<string, string[]>) {
+    fs.mkdirSync(SCRATCH_ROOT, { recursive: true });
+    root = fs.mkdtempSync(path.join(SCRATCH_ROOT, 'ipc-renderer-scan-'));
+    return scanRendererInvokes(
+      Object.entries(files).map(([relative, lines]) => {
+        const filePath = path.join(root!, relative);
+        fs.mkdirSync(path.dirname(filePath), { recursive: true });
+        fs.writeFileSync(filePath, lines.join('\n'));
+        return { relative, filePath };
+      }),
+    );
+  }
+
+  const IMPORTS = [
+    "import { invoke } from '$lib/electron-bridge';",
+    "import { IPC_CHANNELS } from '$shared/ipc-registry';",
+  ];
+
+  it('reads destructured groups, ternaries, multi-line arguments and saga effects', async () => {
+    const scan = await scanFiles({
+      'a.ts': [
+        ...IMPORTS,
+        "import { call } from 'typed-redux-saga';",
+        'const { PRESENCE } = IPC_CHANNELS;',
+        'const { WINDOW: W } = IPC_CHANNELS;',
+        'invoke(PRESENCE.REPORT, {});',
+        "invoke(flag ? W.GET_DOCK_PLACEMENT : 'demo:literal', {});",
+        'function run(installed: boolean) {',
+        '  const channel = installed ? IPC_CHANNELS.AUGGIE.AUTHENTICATE : IPC_CHANNELS.AUGGIE.INSTALL;',
+        '  return invoke<{ ok: boolean }>(',
+        '    channel,',
+        '    {},',
+        '  );',
+        '}',
+        'function* saga() {',
+        "  yield* call(invoke<unknown>, 'demo:saga', {});",
+        '}',
+      ],
+    });
+    expect(scan.unresolved).toEqual([]);
+    expect(Object.fromEntries(scan.invoked)).toEqual({
+      [IPC_CHANNELS.PRESENCE.REPORT]: ['a.ts:6'],
+      [IPC_CHANNELS.WINDOW.GET_DOCK_PLACEMENT]: ['a.ts:7'],
+      'demo:literal': ['a.ts:7'],
+      [IPC_CHANNELS.AUGGIE.AUTHENTICATE]: ['a.ts:10'],
+      [IPC_CHANNELS.AUGGIE.INSTALL]: ['a.ts:10'],
+      'demo:saga': ['a.ts:16'],
+    });
+  });
+
+  it('follows wrappers to their callers, across files and through this and member calls', async () => {
+    const scan = await scanFiles({
+      'wrap.ts': [
+        ...IMPORTS,
+        'export async function send<T>(channel: string, data?: unknown): Promise<T> {',
+        '  return invoke(channel, data);',
+        '}',
+        'class Client {',
+        '  private async fresh(id: string, channel: string): Promise<unknown> {',
+        '    return window.electronAPI.invoke(channel, { id });',
+        '  }',
+        "  load() { return this.fresh('id', 'demo:method'); }",
+        '}',
+        'const bridge = { forward: (channel: string) => invoke(channel) };',
+        "bridge.forward('demo:property');",
+      ],
+      'use.ts': ["import { send as sendIt } from './wrap';", "sendIt('demo:imported');"],
+    });
+    expect(scan.unresolved).toEqual([]);
+    expect(scan.dynamic.size).toBe(0);
+    expect(Object.fromEntries(scan.invoked)).toEqual({
+      'demo:method': ['wrap.ts:10'],
+      'demo:property': ['wrap.ts:13'],
+      'demo:imported': ['use.ts:2'],
+    });
+  });
+
+  it('ignores declarations, interface members, comments and an unrelated local invoke', async () => {
+    const scan = await scanFiles({
+      'a.ts': [
+        'interface Bridge { invoke(channel: string): Promise<unknown>; }',
+        'export function invoke(request: { kind: string }) { return request; }',
+        "// invoke(`demo:${'comment'}`)",
+        "invoke({ kind: 'read' });",
+      ],
+      'b.svelte': [
+        '<script lang="ts">',
+        ...IMPORTS,
+        '  const read = () => invoke(IPC_CHANNELS.PRESENCE.REPORT);',
+        '</script>',
+        '<!-- invoke(`demo:${markup}`) -->',
+        '<button onclick={read}>Read</button>',
+      ],
+    });
+    expect(scan.unresolved).toEqual([]);
+    expect(Object.fromEntries(scan.invoked)).toEqual({
+      [IPC_CHANNELS.PRESENCE.REPORT]: ['b.svelte:4'],
+    });
+  });
+
+  it('scans invoke calls in svelte template expressions at their component line', async () => {
+    const scan = await scanFiles({
+      'c.svelte': [
+        '<script lang="ts">',
+        ...IMPORTS,
+        '</script>',
+        '{#if open}',
+        "  <button onclick={() => invoke('demo:handler')}>Open</button>",
+        '  {invoke(IPC_CHANNELS.PRESENCE.REPORT)}',
+        '{/if}',
+      ],
+    });
+    expect(scan.unresolved).toEqual([]);
+    expect(Object.fromEntries(scan.invoked)).toEqual({
+      'demo:handler': ['c.svelte:6'],
+      [IPC_CHANNELS.PRESENCE.REPORT]: ['c.svelte:7'],
+    });
+  });
+
+  it('follows renamed exports and namespace imports, and reports default-exported wrappers', async () => {
+    const scan = await scanFiles({
+      'wrap.ts': [
+        ...IMPORTS,
+        'function send(channel: string) { return invoke(channel); }',
+        'export { send as sendRenamed };',
+        'export default function open(channel: string) { return invoke(channel); }',
+      ],
+      'use.ts': [
+        "import * as wrap from './wrap';",
+        "import { sendRenamed } from './wrap';",
+        "wrap.sendRenamed('demo:namespace');",
+        "sendRenamed('demo:named');",
+      ],
+    });
+    expect(Object.fromEntries(scan.invoked)).toEqual({
+      'demo:namespace': ['use.ts:3'],
+      'demo:named': ['use.ts:4'],
+    });
+    expect(scan.unresolved).toEqual([
+      'wrap.ts:5 :: channel (default-exported wrapper open: export it by name)',
+    ]);
+  });
+
+  it('reports unread channels and parameters of unnamed functions', async () => {
+    const scan = await scanFiles({
+      'a.ts': [
+        ...IMPORTS,
+        'invoke(`demo:${kind}`, {});',
+        'invoke(channel, {});',
+        "function pick(channel: string) { return invoke(ok ? channel : 'demo:a'); }",
+        'invoke();',
+        'for (const channel of CHANNELS) invoke(channel);',
+        'register((channel: string) => window.electronAPI.invoke(channel));',
+      ],
+    });
+    expect(scan.unresolved).toEqual([
+      'a.ts:3 :: `demo:${kind}`',
+      'a.ts:4 :: channel',
+      "a.ts:5 :: ok ? channel : 'demo:a' (channel is a parameter)",
+      'a.ts:6 :: <no channel>',
+    ]);
+    expect(Object.fromEntries(scan.dynamic)).toEqual({
+      'a.ts :: <anonymous>(channel)': ['a.ts:7', 'a.ts:8'],
+    });
   });
 });
