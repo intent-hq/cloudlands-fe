@@ -264,6 +264,17 @@ describe('previews', () => {
     ).toBe('Run @Dev server in @zsh for @Plan @terminal/old');
   });
 
+  it('renders context tokens as their chip title', () => {
+    const encoded = btoa(
+      JSON.stringify({ provider: 'github', identifier: '#10546', title: 'intent-hq/intent#10546' }),
+    );
+    expect(mentionTokensToText(`Fix @context[${encoded}] today`)).toBe(
+      'Fix intent-hq/intent#10546 today',
+    );
+    expect(mentionTokensToText('See @context[linear|AU-1|Login bug]')).toBe('See Login bug');
+    expect(mentionTokensToText(`@context[${btoa('{"identifier":"AU-2"}')}]`)).toBe('AU-2');
+  });
+
   it('strips context tokens, including bracketed titles', () => {
     expect(stripContextMentions('a @context[github|#1|T [x]] b')).toBe('a  b');
   });
