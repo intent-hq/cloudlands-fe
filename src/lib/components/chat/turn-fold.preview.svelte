@@ -38,6 +38,7 @@
   import type { ContentBlock, MessageMetadata } from '$shared/types';
   import StreamingMessageContent from './StreamingMessageContent.svelte';
   import { provideOperationalPanel } from './operational-panel.svelte';
+  import { turnFoldStateKey } from './turn-fold';
 
   let { scenario, expanded = false, timed = true }: Props = $props();
 
@@ -45,7 +46,7 @@
   const messageId = `preview-turn-fold-${scenario}-${expanded}-${timed}`;
   const panel = provideOperationalPanel(() => undefined);
   // svelte-ignore state_referenced_locally -- each preview state mounts fresh.
-  panel.state(`${messageId}:turn-fold`, () => ({ expanded }));
+  panel.state(turnFoldStateKey(messageId), () => ({ expanded }));
 
   const view = (id: string, path: string): ContentBlock[] => [
     { type: 'tool_use', id, name: 'view', input: { path } } as ContentBlock,

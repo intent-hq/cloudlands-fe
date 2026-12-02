@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ContentBlock } from '$shared/types';
 import type { ContentBlockGroup, RenderContentBlock } from '$lib/utils/messageParser';
-import { deriveTurnFold, type TurnFoldInput } from './turn-fold';
+import {
+  deriveTurnFold,
+  searchDisclosureStateKey,
+  TURN_FOLD_DISCLOSURE_ID,
+  turnFoldStateKey,
+  type TurnFoldInput,
+} from './turn-fold';
 
 const tool = (id: string): ContentBlock =>
   ({ type: 'tool_use', id, name: 'view', input: {} }) as ContentBlock;
@@ -105,5 +111,20 @@ describe('deriveTurnFold', () => {
     expect(
       durationOf({ turnStartedAt: timing.turnEndedAt, turnEndedAt: timing.turnStartedAt }),
     ).toBeUndefined();
+  });
+});
+
+describe('searchDisclosureStateKey', () => {
+  const resolveTarget = (messageId: string, path: string) => `${messageId}/${path}`;
+
+  it('keys an opened fold by the state its row retains, so search can close it unmounted', () => {
+    expect(searchDisclosureStateKey('m1', TURN_FOLD_DISCLOSURE_ID, resolveTarget)).toBe(
+      turnFoldStateKey('m1'),
+    );
+  });
+
+  it('resolves group and reasoning disclosures to their windowed row', () => {
+    expect(searchDisclosureStateKey('m1', 'group:b:3', resolveTarget)).toBe('m1/b:3');
+    expect(searchDisclosureStateKey('m1', 'thinking:b:0:c:2', resolveTarget)).toBe('m1/b:0:c:2');
   });
 });

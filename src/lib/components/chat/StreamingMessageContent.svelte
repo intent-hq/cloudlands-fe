@@ -21,7 +21,7 @@
     selectCollapseToolRuns,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { groupMessageBlocks } from './operational-run-collapse';
-  import { deriveTurnFold } from './turn-fold';
+  import { deriveTurnFold, turnFoldStateKey } from './turn-fold';
   import TurnFoldRow from './TurnFoldRow.svelte';
   import {
     prepareMessageBlocks,
@@ -255,7 +255,7 @@
   const turnFoldSaved = operationalPanel.state<{
     expanded?: boolean;
     searchOwnsExpansion?: boolean;
-  }>(`${rowScope}:turn-fold`, () => ({}));
+  }>(turnFoldStateKey(rowScope), () => ({}));
   let turnFoldExpanded = $state(turnFoldSaved.expanded ?? false);
 
   let toolStates = $state<Map<string, 'running' | 'completed' | 'error'>>(new Map());

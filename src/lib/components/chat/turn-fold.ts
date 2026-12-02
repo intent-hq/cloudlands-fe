@@ -7,6 +7,24 @@ import { classifyToolResults, isStandaloneToolResult } from './tool-result-pairi
 /** Chat search disclosure id of the "Worked for" row (one per message). */
 export const TURN_FOLD_DISCLOSURE_ID = 'turn-fold';
 
+/** Operational-panel key of the state a message's fold row retains across remounts. */
+export const turnFoldStateKey = (messageId: string) => `${messageId}:turn-fold`;
+
+/**
+ * The retained-state key chat search records for a disclosure it opened, so it
+ * can restore the disclosure after its row unmounts. The fold row is not a
+ * windowed row, so it is keyed by its own retained state.
+ */
+export function searchDisclosureStateKey(
+  messageId: string,
+  disclosureId: string,
+  resolveTarget: (messageId: string, path: string) => string | undefined,
+): string | undefined {
+  return disclosureId === TURN_FOLD_DISCLOSURE_ID
+    ? turnFoldStateKey(messageId)
+    : resolveTarget(messageId, disclosureId.replace(/^(?:group|thinking):/, ''));
+}
+
 export interface TurnFold {
   /** Top-level block indexes hidden while the fold is closed. */
   hidden: ReadonlySet<number>;

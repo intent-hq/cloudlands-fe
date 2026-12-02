@@ -516,7 +516,7 @@
     type ChatSearchMatch,
     type ChatSearchOptions,
   } from './chat-search';
-  import { TURN_FOLD_DISCLOSURE_ID } from './turn-fold';
+  import { searchDisclosureStateKey, TURN_FOLD_DISCLOSURE_ID } from './turn-fold';
   import { requestSearchDisclosure } from './chat-search-disclosure';
   import { resolveHydratedInputModel } from './input-hydration';
   import {
@@ -1857,10 +1857,8 @@
         (opened.key
           ? [...keep].some(
               (id) =>
-                operationalPanel.resolveTarget(
-                  keepMessageId,
-                  id.replace(/^(?:group|thinking):/, ''),
-                ) === opened.key,
+                searchDisclosureStateKey(keepMessageId, id, operationalPanel.resolveTarget) ===
+                opened.key,
             )
           : keep.has(opened.disclosureId))
       ) {
@@ -1929,10 +1927,7 @@
           searchOpenedDisclosures.push({
             messageId: match.messageId,
             disclosureId: id,
-            key: operationalPanel.resolveTarget(
-              match.messageId,
-              id.replace(/^(?:group|thinking):/, ''),
-            ),
+            key: searchDisclosureStateKey(match.messageId, id, operationalPanel.resolveTarget),
           });
         await tick();
         if (!current()) return;
