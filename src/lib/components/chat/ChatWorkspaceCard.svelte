@@ -210,7 +210,6 @@
         {#if entry?.status === 'found'}
           <WorkspaceCard
             workspace={entry.workspace}
-            variant="compact"
             isolateHoverReveal
             hoverPreview={false}
             trailingLabel={entry.machineName || undefined}
@@ -252,7 +251,6 @@
         {#if workspace}
           <WorkspaceCard
             {workspace}
-            variant="compact"
             isolateHoverReveal
             class="mx-0 rounded-md border border-border bg-background/40"
             onClick={(event) => handleWorkspaceClick(workspaceId, event)}

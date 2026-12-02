@@ -373,7 +373,6 @@
   "workspace_addRemoteSetupModal_port_label": ["de", "fr"],
   "workspace_addRemoteSetupModal_wsUrl_label": ["zh-CN", "zh-TW", "ja", "ko"],
   "workspace_browserUrlPicker_url_placeholder": ["zh-CN", "zh-TW", "ja", "ko"],
-  "workspace_card_commits_label": ["fr", "es"],
   "workspace_card_prBadge_label": ["zh-CN", "zh-TW", "ja", "ko", "de", "fr", "es"],
   "workspace_card_prBadge_repoLine_tooltip": ["zh-CN", "zh-TW", "ja", "ko", "de", "fr", "es"],
   "workspace_checkoutModePill_cow_label": ["zh-CN", "zh-TW", "ja", "ko", "de", "fr", "es"],

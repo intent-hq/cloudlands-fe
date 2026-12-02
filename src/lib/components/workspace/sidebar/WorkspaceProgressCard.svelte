@@ -61,10 +61,7 @@
     acceptChangesConsumerMounted,
     acceptChangesConsumerUnmounted,
   } from '$store/renderer/slices/git/git-slice';
-  import {
-    selectAcceptChangesStatus,
-    selectAcceptChangesStatusLoading,
-  } from '$store/renderer/slices/git/git-selectors';
+  import { selectAcceptChangesStatus } from '$store/renderer/slices/git/git-selectors';
   import FlameGraph from './FlameGraph.svelte';
 
   import {
@@ -155,21 +152,16 @@
   // is read authoritatively inside the selectors, not passed through here.
   const progressInput$ = writable<WorkspaceProgressInput>({
     gitStatus: null,
-    gitStatusLoading: false,
     taskStats: { total: 0, completed: 0, inProgress: 0 },
-    completionRatio: 0,
     isAgentWorking: false,
-    specHasContent: false,
   });
 
   // ✅ Selector readables captured at component init — the workspace slice owns
-  // the workflow-stage, headline, and action logic.
+  // the workflow-stage and action logic.
   const progressActions$ = selectWorkspaceProgressActions(workspaceIdStore, progressInput$);
 
   const gitStatus$ = selectAcceptChangesStatus(workspaceIdStore);
-  const gitStatusLoading$ = selectAcceptChangesStatusLoading(workspaceIdStore);
   const gitStatus = $derived($gitStatus$);
-  const gitStatusLoading = $derived($gitStatusLoading$);
 
   $effect(() => {
     const visibleWorkspaceId = workspaceId;
@@ -714,9 +706,6 @@
     return unsubscribe;
   });
 
-  // Get spec note
-  const specNote = $derived($notes.find((n) => n.id === 'spec' || n.isDefault));
-
   // BE-owned task progress rollup (PROTOCOL §5.4): rendered verbatim from the
   // workspace-tasks slice — no client classification of task status.
   const taskStats = $derived($taskStats$);
@@ -732,24 +721,14 @@
   const workspaceAgentSessions$ = selectAllWorkspaceAgents(workspaceIdStore);
   const isAgentWorking = $derived($workspaceAgentSessions$.some((s) => s.isStreaming));
 
-  // Check if spec has meaningful content
-  const specHasContent = $derived.by(() => {
-    if (!specNote?.content) return false;
-    const trimmedContent = specNote.content.trim();
-    return trimmedContent.length >= 20; // Need some actual content
-  });
-
   // Keep the progress selectors' input in sync with local reactive state. The
-  // workspace slice owns the workflow-stage, headline, and action logic; this
+  // workspace slice owns the workflow-stage and action logic; this
   // component only feeds presentational inputs and renders the results.
   $effect(() => {
     progressInput$.set({
       gitStatus,
-      gitStatusLoading,
       taskStats,
-      completionRatio,
       isAgentWorking,
-      specHasContent,
     });
   });
 

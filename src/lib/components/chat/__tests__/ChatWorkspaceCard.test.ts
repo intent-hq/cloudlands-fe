@@ -136,9 +136,6 @@ vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', () => ({
     select: () => [],
   }),
 }));
-vi.mock('$lib/components/workspace/WorkspacePhaseIndicator.svelte', async () => ({
-  default: (await import('../../workspace/sidebar/__tests__/mocks/MockSimple.svelte')).default,
-}));
 vi.mock('$lib/components/workspace/WorkspaceHoverCard.svelte', async () => ({
   default: (await import('../../workspace/sidebar/__tests__/mocks/MockSimple.svelte')).default,
 }));

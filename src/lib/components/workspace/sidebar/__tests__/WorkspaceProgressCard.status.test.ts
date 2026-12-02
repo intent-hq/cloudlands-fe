@@ -166,7 +166,6 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
   selectCanSetWorkspacePrimaryClient: mocks.selector(() => !mocks.role.hidesOwnerActions),
   selectWorkspaceById: mocks.selector(() => mocks.workspaceEntity),
   selectWorkspaceActivePullRequest: mocks.selector(() => null),
-  selectWorkspaceProgressHeadline: mocks.selector(() => ({ headline: '', subtext: '' })),
   selectWorkspaceProgressActions: mocks.selector(() => mocks.progressActions),
   selectHidesOwnerWorkspaceActions: mocks.selector(() => mocks.role.hidesOwnerActions),
   selectCanShareWorkspace: mocks.selector(
@@ -204,7 +203,6 @@ vi.mock('$store/renderer/slices/presence/presence-selectors', () => ({
 
 vi.mock('$store/renderer/slices/git/git-selectors', () => ({
   selectAcceptChangesStatus: mocks.selector(() => null),
-  selectAcceptChangesStatusLoading: mocks.selector(() => false),
 }));
 
 vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOriginal) => ({

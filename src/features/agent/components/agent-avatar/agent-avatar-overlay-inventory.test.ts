@@ -34,7 +34,6 @@ const consumerFiles = [
   'src/lib/components/tiptap/TaskAgentStatus.svelte',
   'src/lib/components/tiptap/comments/AgentPeekCard.svelte',
   'src/lib/components/workspace/NoteMetadataBar.svelte',
-  'src/lib/components/workspace/TaskProgressBar.svelte',
   'src/lib/components/workspace/WorkspaceHoverCard.svelte',
   'src/lib/components/workspace/initializer/InitialAgentPicker.svelte',
   'src/lib/components/workspace/initializer/SetupScriptAgent.svelte',
@@ -73,7 +72,7 @@ function productionSvelteFiles(directory = 'src'): string[] {
 
 describe('agent avatar overlay inventory', () => {
   it('keeps every audited consumer on the icon-free canonical avatar surface', () => {
-    expect(consumerFiles).toHaveLength(38);
+    expect(consumerFiles).toHaveLength(37);
     for (const path of consumerFiles) {
       const contents = source(path);
       expect(contents, path).not.toContain('/auggie-avatar/');
