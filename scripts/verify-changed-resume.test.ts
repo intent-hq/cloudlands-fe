@@ -378,6 +378,9 @@ describe('verify:changed continuation with real fixture graphs', { timeout: 180_
   it('stops when the source changes mid-run and credits nothing that ran on the edited tree', async () => {
     const { root, write, bodies } = fixture();
     const edited = 'export const b = 2; // edited mid-run\n';
+    // A live knip scan's canary is not an edit.
+    const canary = 'src/lib/components/__knip-canary__/unused.ts';
+    mkdirSync(dirname(join(root, canary)), { recursive: true });
     write(
       'src/edit.test.ts',
       `import { appendFileSync, writeFileSync } from 'node:fs';
@@ -385,12 +388,14 @@ import { it } from 'vitest';
 it('edits a source', () => {
   appendFileSync(${JSON.stringify(join(root, 'bodies.jsonl'))}, 'src/edit.test.ts\\n');
   writeFileSync(${JSON.stringify(join(root, 'src/b.ts'))}, ${JSON.stringify(edited)});
+  writeFileSync(${JSON.stringify(join(root, canary))}, '');
 });\n`,
     );
     const changed = ['src/a.ts', 'src/b.ts', 'src/edit.test.ts'];
     const stopped = await verify(root, changed);
     expect(stopped.error).toMatch(/changed while verify:changed was running/);
     expect(stopped.error).toContain('  - src/b.ts');
+    expect(stopped.error).not.toContain('__knip-canary__');
     // The direct lane ran first; nothing ran after the edit was seen.
     expect(bodies()).toEqual(['src/edit.test.ts']);
     expect(stopped.coverage?.complete).toBe(false);
