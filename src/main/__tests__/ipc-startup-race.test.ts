@@ -41,6 +41,7 @@
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
+import { IPC_CHANNELS } from '../../shared/ipc-registry';
 
 const SRC_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -216,21 +217,31 @@ describe('IPC Startup Race Condition', () => {
     expect(criticalFunctions.has('setupAutoUpdateIPC')).toBe(true);
   });
 
-  it('should find IPC channels registered by secondary setup functions', () => {
+  it('should find IPC channels registered by secondary setup functions', async () => {
     // Map of secondary setup function -> file that contains it -> channels registered
     const secondaryChannelMap: Record<string, string[]> = {};
+    const unresolved: string[] = [];
 
     // Find .ipc.ts files and extract channels for known secondary functions
     const ipcFiles = findIPCFiles(SRC_ROOT);
 
     for (const filePath of ipcFiles) {
       const content = fs.readFileSync(filePath, 'utf-8');
-      const channels = extractRegisteredChannels(content);
-      if (channels.length > 0) {
+      const registered = await extractRegisteredChannels(filePath, content);
+      unresolved.push(...registered.unresolved);
+      if (registered.channels.length > 0) {
         const relativePath = path.relative(SRC_ROOT, filePath);
-        secondaryChannelMap[relativePath] = channels;
+        secondaryChannelMap[relativePath] = registered.channels;
       }
     }
+
+    // An unreadable reference would silently drop its channel from the race check.
+    expect(
+      unresolved,
+      'ipcMain.handle channel references that do not resolve to a string. Declare the ' +
+        'constant locally as `const X = IPC_CHANNELS.SECTION`, import it from a relative or ' +
+        '`$`-aliased module, or teach resolveIdentifier the new form.',
+    ).toEqual([]);
 
     // We should find channels in the auto-update IPC file
     const autoUpdateFile = Object.keys(secondaryChannelMap).find((f) =>
@@ -240,7 +251,7 @@ describe('IPC Startup Race Condition', () => {
     expect(secondaryChannelMap[autoUpdateFile!]).toContain('auto-update:get-state');
   });
 
-  it('no renderer-startup channels should be in the secondary IPC group', () => {
+  it('no renderer-startup channels should be in the secondary IPC group', async () => {
     const indexPath = path.join(SRC_ROOT, 'main', 'index.ts');
     const source = fs.readFileSync(indexPath, 'utf-8');
 
@@ -283,7 +294,7 @@ describe('IPC Startup Race Condition', () => {
       });
 
       if (exportsSecondaryFn) {
-        const channels = extractRegisteredChannels(content);
+        const { channels } = await extractRegisteredChannels(filePath, content);
         for (const ch of channels) {
           secondaryChannels.add(ch);
         }
@@ -340,101 +351,137 @@ function walkDir(dir: string, results: string[]): void {
   }
 }
 
-/**
- * Extract IPC channel names registered via `ipcMain.handle(...)` in a file.
- *
- * Looks for patterns like:
- * - ipcMain.handle('channel-name', ...)
- * - ipcMain.handle(SOME_CHANNELS.CONSTANT, ...)
- * - ipcMain.handle(IPC_CHANNELS.SECTION.KEY, ...)
- *
- * For constant references, resolves them by reading the ipc-registry.
- */
-function extractRegisteredChannels(fileContent: string): string[] {
-  const channels: string[] = [];
-
-  // Pattern 1: Direct string literals
-  const directPattern = /ipcMain\.handle\(\s*['"]([^'"]+)['"]/g;
-  let match: RegExpExecArray | null;
-  while ((match = directPattern.exec(fileContent)) !== null) {
-    channels.push(match[1]);
-  }
-
-  // Pattern 2: Channel constant references like SPECIALISTS_CHANNELS.LIST_FILES
-  // or IPC_CHANNELS.SPECIALISTS.LIST_FILES
-  const constPattern = /ipcMain\.handle\(\s*(\w+(?:\.\w+)+)/g;
-  while ((match = constPattern.exec(fileContent)) !== null) {
-    const resolved = resolveChannelConstant(match[1]);
-    if (resolved) {
-      channels.push(resolved);
-    }
-  }
-
-  return channels;
+interface RegisteredChannels {
+  channels: string[];
+  /** `ipcMain.handle(...)` first arguments whose value could not be read. */
+  unresolved: string[];
 }
 
 /**
- * Resolve a channel constant reference (e.g., SPECIALISTS_CHANNELS.LIST_FILES)
- * to its string value by reading the IPC registry.
+ * Collect the channels a `.ipc.ts` file registers with `ipcMain.handle(...)`.
+ *
+ * String literals are taken as written. References such as
+ * `IPC_CHANNELS.APP.GET_VERSION`, `AUTO_UPDATE_CHANNELS.GET_STATE`, `CHANNELS.LIST`
+ * (with a local `const CHANNELS = IPC_CHANNELS.PASSKEYS`) or a plain `channel`
+ * variable are evaluated against the real,
+ * imported modules, so any valid way of declaring a registry entry
+ * (`KEY: 'value'`, `KEY: forwarded('value', () => { ... })`, ...) resolves.
  */
-function resolveChannelConstant(ref: string): string | null {
-  const registryPath = path.join(SRC_ROOT, 'shared', 'ipc-registry.ts');
-  const registryContent = fs.readFileSync(registryPath, 'utf-8');
+async function extractRegisteredChannels(
+  filePath: string,
+  fileContent: string,
+): Promise<RegisteredChannels> {
+  const channels: string[] = [];
+  const unresolved: string[] = [];
 
-  // Handle IPC_CHANNELS.SECTION.KEY
-  if (ref.startsWith('IPC_CHANNELS.')) {
-    const parts = ref.replace('IPC_CHANNELS.', '').split('.');
-    return resolveFromRegistry(registryContent, parts);
-  }
+  const relativePath = path.relative(SRC_ROOT, filePath);
+  const callPattern = /ipcMain\.handle\(\s*/g;
+  while (callPattern.exec(fileContent) !== null) {
+    const firstArgument = fileContent.slice(callPattern.lastIndex);
 
-  // Handle aliased constants like SPECIALISTS_CHANNELS.LIST_FILES
-  // These are defined in channels.ts as: export const SPECIALISTS_CHANNELS = IPC_CHANNELS.SPECIALISTS;
-  const channelsPath = path.join(SRC_ROOT, 'shared', 'ipc', 'channels.ts');
-  if (fs.existsSync(channelsPath)) {
-    const channelsContent = fs.readFileSync(channelsPath, 'utf-8');
-    const parts = ref.split('.');
-    const aliasName = parts[0]; // e.g., SPECIALISTS_CHANNELS
-    const key = parts.slice(1); // e.g., ['LIST_FILES']
+    const literal = /^['"]([^'"]+)['"]/.exec(firstArgument);
+    if (literal) {
+      channels.push(literal[1]);
+      continue;
+    }
 
-    // Find: export const SPECIALISTS_CHANNELS = IPC_CHANNELS.SPECIALISTS;
-    const aliasPattern = new RegExp(
-      `export\\s+const\\s+${aliasName}\\s*=\\s*IPC_CHANNELS\\.(\\w+)`,
-    );
-    const aliasMatch = aliasPattern.exec(channelsContent);
-    if (aliasMatch) {
-      const section = aliasMatch[1]; // e.g., SPECIALISTS
-      return resolveFromRegistry(registryContent, [section, ...key]);
+    const reference = /^([A-Za-z_$][\w$]*(?:\.\w+)*)\s*[,)]/.exec(firstArgument);
+    const value = reference
+      ? await resolveExpression(reference[1], filePath, fileContent, 0)
+      : undefined;
+    if (typeof value === 'string') {
+      channels.push(value);
+    } else {
+      // Unknown forms (template literals, calls, ...) are reported, never skipped.
+      unresolved.push(`${relativePath}: ${reference?.[1] ?? firstArgument.split('\n')[0]}`);
     }
   }
 
-  // Handle AUTO_UPDATE_CHANNELS.CHECK etc (imported from channels.ts)
-  // Try direct lookup: strip _CHANNELS suffix, use as section
-  const parts = ref.split('.');
-  if (parts[0].endsWith('_CHANNELS')) {
-    const section = parts[0].replace('_CHANNELS', '');
-    return resolveFromRegistry(registryContent, [section, ...parts.slice(1)]);
+  return { channels, unresolved };
+}
+
+/** Evaluate a dotted identifier path (e.g. `CHANNELS.LIST`) in a file's scope. */
+async function resolveExpression(
+  expression: string,
+  filePath: string,
+  fileContent: string,
+  depth: number,
+): Promise<unknown> {
+  if (depth > 5) return undefined;
+  const [root, ...keys] = expression.split('.');
+  let value = await resolveIdentifier(root, filePath, fileContent, depth);
+  for (const key of keys) {
+    if (value === null || typeof value !== 'object') return undefined;
+    value = (value as Record<string, unknown>)[key];
+  }
+  return value;
+}
+
+/**
+ * Find the runtime value of a top-level identifier in an IPC file: the
+ * registry itself, a local `const X = <dotted path>` alias, or a named
+ * import from a relative or `$`-aliased module (imported for real).
+ */
+async function resolveIdentifier(
+  name: string,
+  filePath: string,
+  fileContent: string,
+  depth: number,
+): Promise<unknown> {
+  if (name === 'IPC_CHANNELS') return IPC_CHANNELS;
+
+  const localAlias = new RegExp(`\\bconst\\s+${name}\\s*=\\s*(\\w+(?:\\.\\w+)*)\\s*;`).exec(
+    fileContent,
+  );
+  if (localAlias) {
+    return resolveExpression(localAlias[1], filePath, fileContent, depth + 1);
   }
 
+  const imported = findNamedImport(name, fileContent);
+  if (imported) {
+    const { specifier } = imported;
+    // Relative paths are anchored to the IPC file; `$shared/...`-style aliases
+    // go through Vitest's resolver. Packages (electron, zod, ...) never hold channels.
+    const modulePath = specifier.startsWith('.')
+      ? path.resolve(path.dirname(filePath), specifier)
+      : specifier.startsWith('$')
+        ? specifier
+        : null;
+    if (modulePath) {
+      const mod = (await importModule(modulePath)) as Record<string, unknown>;
+      return mod[imported.exportedName];
+    }
+  }
+
+  return undefined;
+}
+
+function findNamedImport(
+  localName: string,
+  fileContent: string,
+): { exportedName: string; specifier: string } | null {
+  const importPattern = /import\s+\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g;
+  let match: RegExpExecArray | null;
+  while ((match = importPattern.exec(fileContent)) !== null) {
+    for (const rawSpecifier of match[1].split(',')) {
+      const specifier = rawSpecifier.trim();
+      if (!specifier || specifier.startsWith('type ')) continue;
+      const [exportedName, alias] = specifier.split(/\s+as\s+/);
+      if ((alias ?? exportedName) === localName) {
+        return { exportedName, specifier: match[2] };
+      }
+    }
+  }
   return null;
 }
 
-/**
- * Look up a channel value in the IPC registry source by section path.
- * e.g., ['SPECIALISTS', 'LIST_FILES'] -> 'specialists:list-files'
- */
-function resolveFromRegistry(registryContent: string, parts: string[]): string | null {
-  if (parts.length < 2) return null;
+const moduleCache = new Map<string, Promise<unknown>>();
 
-  const section = parts[0]; // e.g., SPECIALISTS
-  const key = parts[1]; // e.g., LIST_FILES
-
-  // Find the section in the registry, then find the key's string value
-  // Pattern: KEY: 'value', or KEY: forwarded('value', fallback),
-  const sectionPattern = new RegExp(`${section}:\\s*\\{([^}]+)\\}`, 's');
-  const sectionMatch = sectionPattern.exec(registryContent);
-  if (!sectionMatch) return null;
-
-  const keyPattern = new RegExp(`${key}:\\s*(?:forwarded\\(\\s*)?['"]([^'"]+)['"]`);
-  const keyMatch = keyPattern.exec(sectionMatch[1]);
-  return keyMatch ? keyMatch[1] : null;
+function importModule(modulePath: string): Promise<unknown> {
+  let mod = moduleCache.get(modulePath);
+  if (!mod) {
+    mod = import(/* @vite-ignore */ modulePath);
+    moduleCache.set(modulePath, mod);
+  }
+  return mod;
 }
