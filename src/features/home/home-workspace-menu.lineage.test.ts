@@ -48,7 +48,7 @@ describe('Home workspace menu: New workspace from this', () => {
     expect(item(menuFor(), 'new-workspace-from-this')).toBeUndefined();
   });
 
-  it('opens New Workspace with the parent chip, repository and base branch', () => {
+  it('opens New Workspace with the parent chip and repository, not the parent branch', () => {
     admitLegacyPrincipal('owner', { workspaceLineage: 1 });
     const action = item(menuFor(), 'new-workspace-from-this');
     expect(action).toBeDefined();
@@ -60,7 +60,6 @@ describe('Home workspace menu: New workspace from this', () => {
       parentWorkspaceId: 'home-parent',
       parentWorkspaceTitle: 'Parent work',
       repoPath: '/repo',
-      branch: 'feat/parent',
     });
   });
 

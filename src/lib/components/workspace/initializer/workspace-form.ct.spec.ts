@@ -892,6 +892,25 @@ async function startFromParentInAnotherCodebase(page: import('@playwright/test')
   return dialog;
 }
 
+test('starting from a parent creates from the default branch, not the parent branch', async ({
+  mount,
+  page,
+}) => {
+  await mount(WorkspaceForm, { props: { modal: true, scenario: 'parent-chip-submit' } });
+  const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
+  await expect(dialog.getByTestId('new-workspace-parent-chip')).toContainText(
+    'Plan workspace lineage',
+  );
+  await dialog.locator('[contenteditable=true]').fill('Start new work next to the parent.');
+  await dialog.locator('[data-dialog-primary-action]').click();
+
+  expect(await sentCreateParams(page)).toMatchObject({
+    parentWorkspaceId: 'preview-parent-workspace',
+    repositoryPath: '/fixture/intent',
+    baseRef: 'main',
+  });
+});
+
 test('starting from a parent in another codebase and branch still sends the parent', async ({
   mount,
   page,

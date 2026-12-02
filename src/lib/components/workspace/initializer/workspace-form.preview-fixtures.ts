@@ -120,8 +120,8 @@ function setupRecordedCreate(): () => void {
 
 /**
  * "New workspace from this": a daemon with workspace lineage and the same `workspace-prefill`
- * entry the Home and workspace menus write (parent chip, the parent's repository and its
- * branch as the base branch). The dialog reads it when it opens.
+ * entry the Home and workspace menus write (parent chip and the parent's repository; the base
+ * branch stays the repository's default). The dialog reads it when it opens.
  */
 function setupParentChipPrefill(long: boolean): () => void {
   admitLegacyPrincipal('owner', { workspaceLineage: 1 });

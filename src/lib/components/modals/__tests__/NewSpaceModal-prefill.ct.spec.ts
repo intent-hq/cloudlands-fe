@@ -108,7 +108,6 @@ test('a Folder prefill opens the folder as a plain folder, not a git repo', asyn
 
 const parentPrefill = {
   repoPath: '/fixture/other-checkout',
-  branch: 'feat/parent',
   parentWorkspaceId: 'parent-ws',
   parentWorkspaceTitle: 'Parent work',
 };

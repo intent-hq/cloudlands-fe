@@ -445,7 +445,8 @@
           // checkout or a branch that doesn't exist in the local repo. An
           // explicit data.branch (applied below) still wins.
           remoteSetup = null;
-          if (repositoryChanged) branch = '';
+          // A parent prefill ("New workspace from this") starts from the default branch.
+          if (repositoryChanged || readParentPrefill(data)) branch = '';
         } else if (data.githubUrl) {
           // A GitHub repo from a deep link (clone, "Fix in Intent"): select it
           // the same way the Home GitHub prefill does — a local checkout of
@@ -1482,7 +1483,8 @@
           // checkout or a branch that doesn't exist in the local repo. An
           // explicit data.branch (applied below) still wins.
           remoteSetup = null;
-          if (repositoryChanged) branch = '';
+          // A parent prefill ("New workspace from this") starts from the default branch.
+          if (repositoryChanged || readParentPrefill(data)) branch = '';
         }
         if (!hasCheckoutDraft && data.branch) branch = data.branch;
         // A link for a folder with no workspace (the `intent` CLI) asks for
