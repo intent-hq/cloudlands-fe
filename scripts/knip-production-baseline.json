@@ -1219,10 +1219,6 @@
       "getDirectChildCounts",
       "getVisibleWorkspaceAgentRows"
     ],
-    "src/lib/components/workspace/workspace-phase.ts": [
-      "deriveWorkspacePhase",
-      "deriveWorkspaceStats"
-    ],
     "src/lib/notes/character-references.ts": [
       "namedCharacterReferences"
     ],
@@ -2534,7 +2530,6 @@
       "selectWorkspaceIsCreating",
       "selectWorkspaceIsWaiting",
       "selectWorkspacePendingDeletions",
-      "selectWorkspaceProgressHeadline",
       "selectWorkspacesSortedByRecency"
     ],
     "src/store/renderer/slices/workspace/workspace-slice.ts": [
@@ -2778,9 +2773,6 @@
     ],
     "src/lib/components/workspace/sidebar/utils.ts": [
       "ActivityChatTarget"
-    ],
-    "src/lib/components/workspace/workspace-phase.ts": [
-      "WorkspaceTaskProgressLike"
     ],
     "src/lib/services/mentions/registry.ts": [
       "MentionChipAttrs",

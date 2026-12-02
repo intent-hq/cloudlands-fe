@@ -12,7 +12,6 @@ import {
   selectWorkspaceActivePrSummary,
   selectWorkspaceIsWaiting,
   selectWorkspaceProgressActions,
-  selectWorkspaceProgressHeadline,
 } from './workspace-selectors';
 import type { WorkspaceProgressInput } from './workspace-types';
 import {
@@ -54,11 +53,8 @@ function makeTaskStats(overrides: Partial<TaskStats> = {}): TaskStats {
 function makeInput(overrides: Partial<WorkspaceProgressInput> = {}): WorkspaceProgressInput {
   return {
     gitStatus: null,
-    gitStatusLoading: false,
     taskStats: makeTaskStats(),
-    completionRatio: 0,
     isAgentWorking: false,
-    specHasContent: false,
     ...overrides,
   };
 }
@@ -167,33 +163,26 @@ describe('selectWorkspaceIsWaiting', () => {
 });
 
 describe('selectWorkflowStage', () => {
-  it("returns 'loading' while git status loads with no cached PR or tasks", () => {
-    const input = makeInput({ gitStatusLoading: true, gitStatus: null });
-    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('loading');
+  it("returns 'none' with no git status, cached PR, tasks or changes", () => {
+    expect(selectWorkflowStage.select(mockState(), WS_ID, makeInput())).toBe('none');
   });
 
-  it("returns 'spec-empty' when there is no content, no tasks, no changes", () => {
-    expect(selectWorkflowStage.select(mockState(), WS_ID, makeInput())).toBe('spec-empty');
+  it("returns 'none' when an agent is working in a workspace without tasks, even with changes", () => {
+    const input = makeInput({
+      isAgentWorking: true,
+      gitStatus: makeGitStatus({ uncommittedCount: 2 }),
+    });
+    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('none');
   });
 
-  it("returns 'spec-creating' when an agent is working and there are no tasks", () => {
-    const input = makeInput({ isAgentWorking: true });
-    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('spec-creating');
-  });
-
-  it("returns 'spec-ready' when the spec has content but no tasks", () => {
-    const input = makeInput({ specHasContent: true });
-    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('spec-ready');
-  });
-
-  it("returns 'tasks-ready' when tasks exist but none are started", () => {
+  it("returns 'none' when tasks exist but none are started", () => {
     const input = makeInput({ taskStats: makeTaskStats({ total: 3 }) });
-    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('tasks-ready');
+    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('none');
   });
 
-  it("returns 'tasks-in-progress' when at least one task is in progress", () => {
+  it("returns 'none' when at least one task is in progress", () => {
     const input = makeInput({ taskStats: makeTaskStats({ total: 3, inProgress: 1 }) });
-    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('tasks-in-progress');
+    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('none');
   });
 
   it("returns 'changes-unstaged' when there are uncommitted changes", () => {
@@ -217,19 +206,17 @@ describe('selectWorkflowStage', () => {
     );
   });
 
-  it("returns 'pr-open' from a cached active PR before git status loads", () => {
+  it("returns 'none' from a cached active PR before git status loads", () => {
     const input = makeInput();
     const state = mockState(makePR({ status: PullRequestStatus.Open }));
-    expect(selectWorkflowStage.select(state, WS_ID, input)).toBe('pr-open');
+    expect(selectWorkflowStage.select(state, WS_ID, input)).toBe('none');
   });
 
-  it("returns 'pr-open' for an open existing PR awaiting review", () => {
+  it("returns 'none' for an open existing PR awaiting review", () => {
     const gitStatus = makeGitStatus({
       existingPR: { number: 42, url: 'u', htmlUrl: 'h', title: 't', state: 'open' },
     });
-    expect(selectWorkflowStage.select(mockState(), WS_ID, makeInput({ gitStatus }))).toBe(
-      'pr-open',
-    );
+    expect(selectWorkflowStage.select(mockState(), WS_ID, makeInput({ gitStatus }))).toBe('none');
   });
 
   it("returns 'pr-approved' when an open PR has an APPROVED review decision", () => {
@@ -240,45 +227,41 @@ describe('selectWorkflowStage', () => {
     expect(selectWorkflowStage.select(state, WS_ID, makeInput({ gitStatus }))).toBe('pr-approved');
   });
 
-  it("returns 'all-done' when the PR is merged and there are no uncommitted changes", () => {
+  it("returns 'none' when the PR is merged and there are no uncommitted changes", () => {
     const gitStatus = makeGitStatus({
       existingPR: { number: 42, url: 'u', htmlUrl: 'h', title: 't', state: 'merged' },
     });
-    expect(selectWorkflowStage.select(mockState(), WS_ID, makeInput({ gitStatus }))).toBe(
-      'all-done',
-    );
+    expect(selectWorkflowStage.select(mockState(), WS_ID, makeInput({ gitStatus }))).toBe('none');
   });
 
-  it("returns 'all-done' when the PR is merged and all tasks are complete", () => {
+  it("returns 'none' when the PR is merged and all tasks are complete", () => {
     const gitStatus = makeGitStatus({
       existingPR: { number: 42, url: 'u', htmlUrl: 'h', title: 't', state: 'merged' },
     });
     const input = makeInput({
       gitStatus,
       taskStats: makeTaskStats({ total: 2, completed: 2 }),
-      completionRatio: 1,
     });
-    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('all-done');
+    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('none');
   });
 
-  it("returns 'tasks-ready' when the PR is merged but unstarted tasks remain", () => {
+  it("returns 'none' when the PR is merged but unstarted tasks remain", () => {
     const gitStatus = makeGitStatus({
       existingPR: { number: 42, url: 'u', htmlUrl: 'h', title: 't', state: 'merged' },
     });
     const input = makeInput({ gitStatus, taskStats: makeTaskStats({ total: 3 }) });
-    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('tasks-ready');
+    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('none');
   });
 
-  it("returns 'tasks-in-progress' when the PR is merged but open tasks remain", () => {
+  it("returns 'none' when the PR is merged but open tasks remain", () => {
     const gitStatus = makeGitStatus({
       existingPR: { number: 42, url: 'u', htmlUrl: 'h', title: 't', state: 'merged' },
     });
     const input = makeInput({
       gitStatus,
       taskStats: makeTaskStats({ total: 4, completed: 2, inProgress: 1 }),
-      completionRatio: 0.5,
     });
-    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('tasks-in-progress');
+    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('none');
   });
 
   it("returns 'changes-unstaged' when the PR is merged with uncommitted changes and no tasks", () => {
@@ -313,7 +296,7 @@ describe('selectWorkflowStage', () => {
     );
   });
 
-  it("returns 'all-done' when the PR is merged and all local commits are pushed", () => {
+  it("returns 'none' when the PR is merged and all local commits are pushed", () => {
     // The just-merged branch's own commits (pushed to open the PR) must not
     // read as new work after the merge.
     const gitStatus = makeGitStatus({
@@ -322,30 +305,25 @@ describe('selectWorkflowStage', () => {
         { hash: 'a', message: 'm', author: 'a', date: 'd', filesChanged: 1, isPushed: true },
       ],
     });
-    expect(selectWorkflowStage.select(mockState(), WS_ID, makeInput({ gitStatus }))).toBe(
-      'all-done',
-    );
+    expect(selectWorkflowStage.select(mockState(), WS_ID, makeInput({ gitStatus }))).toBe('none');
   });
 
-  it("returns 'all-done' when the PR is closed", () => {
+  it("returns 'none' when the PR is closed", () => {
     const gitStatus = makeGitStatus({
       existingPR: { number: 42, url: 'u', htmlUrl: 'h', title: 't', state: 'closed' },
     });
-    expect(selectWorkflowStage.select(mockState(), WS_ID, makeInput({ gitStatus }))).toBe(
-      'all-done',
-    );
+    expect(selectWorkflowStage.select(mockState(), WS_ID, makeInput({ gitStatus }))).toBe('none');
   });
 
-  it('returns a task stage when the PR is closed but open tasks remain', () => {
+  it("returns 'none' when the PR is closed but open tasks remain", () => {
     const gitStatus = makeGitStatus({
       existingPR: { number: 42, url: 'u', htmlUrl: 'h', title: 't', state: 'closed' },
     });
     const input = makeInput({
       gitStatus,
       taskStats: makeTaskStats({ total: 3, completed: 1, inProgress: 1 }),
-      completionRatio: 1 / 3,
     });
-    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('tasks-in-progress');
+    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('none');
   });
 
   it("returns 'changes-unstaged' when the PR is closed but uncommitted changes remain", () => {
@@ -380,143 +358,11 @@ describe('selectWorkflowStage', () => {
     );
   });
 
-  it("returns 'all-done' when all tasks are complete with no changes", () => {
+  it("returns 'none' when all tasks are complete with no changes", () => {
     const input = makeInput({
       taskStats: makeTaskStats({ total: 2, completed: 2 }),
-      completionRatio: 1,
     });
-    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('all-done');
-  });
-});
-
-describe('selectWorkspaceProgressHeadline', () => {
-  it('returns the loading headline', () => {
-    const input = makeInput({ gitStatusLoading: true });
-    expect(selectWorkspaceProgressHeadline.select(mockState(), WS_ID, input)).toEqual({
-      headline: 'Loading...',
-      subtext: '',
-    });
-  });
-
-  it('returns the spec-empty headline', () => {
-    expect(selectWorkspaceProgressHeadline.select(mockState(), WS_ID, makeInput())).toEqual({
-      headline: 'Brainstorm with an agent or write the Spec.',
-      subtext: '',
-    });
-  });
-
-  it("returns an 'almost there' headline when nearly complete", () => {
-    const input = makeInput({
-      taskStats: makeTaskStats({ total: 5, completed: 4, inProgress: 1 }),
-      completionRatio: 0.8,
-    });
-    expect(selectWorkspaceProgressHeadline.select(mockState(), WS_ID, input).headline).toBe(
-      'Almost there! 1 task remaining.',
-    );
-  });
-
-  it('returns a percentage headline mid-progress', () => {
-    const input = makeInput({
-      taskStats: makeTaskStats({ total: 4, completed: 2, inProgress: 1 }),
-      completionRatio: 0.5,
-    });
-    expect(selectWorkspaceProgressHeadline.select(mockState(), WS_ID, input).headline).toBe(
-      "Things are progressing nicely. We're 50% through the work.",
-    );
-  });
-
-  it('summarizes file changes once tasks have been worked', () => {
-    const input = makeInput({
-      gitStatus: makeGitStatus({ uncommittedCount: 2 }),
-      taskStats: makeTaskStats({ total: 2, completed: 2 }),
-      completionRatio: 1,
-    });
-    expect(selectWorkspaceProgressHeadline.select(mockState(), WS_ID, input)).toEqual({
-      headline: 'Review 2 file changes',
-      subtext: 'Time to review the changes and push.',
-    });
-  });
-
-  it('resolves the PR number from the active PR for the pr-open headline', () => {
-    const gitStatus = makeGitStatus({
-      existingPR: { number: 7, url: 'u', htmlUrl: 'h', title: 't', state: 'open' },
-    });
-    const state = mockState(makePR({ number: 99 }));
-    expect(
-      selectWorkspaceProgressHeadline.select(state, WS_ID, makeInput({ gitStatus })).headline,
-    ).toBe('PR #99 open, awaiting review.');
-  });
-
-  it("falls back to existingPR.number when there is no active PR (no 'PR #undefined')", () => {
-    const gitStatus = makeGitStatus({
-      existingPR: { number: 7, url: 'u', htmlUrl: 'h', title: 't', state: 'open' },
-    });
-    const headline = selectWorkspaceProgressHeadline.select(
-      mockState(),
-      WS_ID,
-      makeInput({ gitStatus }),
-    ).headline;
-    expect(headline).toBe('PR #7 open, awaiting review.');
-    expect(headline).not.toContain('undefined');
-  });
-
-  it('suggests creating a PR for unpushed commits with no existing PR', () => {
-    const gitStatus = makeGitStatus({
-      localCommits: [
-        { hash: 'a', message: 'm', author: 'a', date: 'd', filesChanged: 1, isPushed: false },
-      ],
-    });
-    expect(
-      selectWorkspaceProgressHeadline.select(mockState(), WS_ID, makeInput({ gitStatus })),
-    ).toEqual({
-      headline: '1 commit to push',
-      subtext: 'Push to create a PR.',
-    });
-  });
-
-  it('suggests updating the PR for unpushed commits with an updatable PR', () => {
-    // An open PR resolves to the pr-open stage, so a draft PR (also updatable
-    // by a push) is the state that reaches commits-unpushed with a live PR.
-    const gitStatus = makeGitStatus({
-      existingPR: { number: 42, url: 'u', htmlUrl: 'h', title: 't', state: 'draft' },
-      localCommits: [
-        { hash: 'a', message: 'm', author: 'a', date: 'd', filesChanged: 1, isPushed: false },
-      ],
-    });
-    expect(
-      selectWorkspaceProgressHeadline.select(mockState(), WS_ID, makeInput({ gitStatus })).subtext,
-    ).toBe('Push to update PR.');
-  });
-
-  it('suggests creating a new PR for unpushed commits after the PR merged', () => {
-    const gitStatus = makeGitStatus({
-      existingPR: { number: 42, url: 'u', htmlUrl: 'h', title: 't', state: 'merged' },
-      localCommits: [
-        { hash: 'a', message: 'm', author: 'a', date: 'd', filesChanged: 1, isPushed: false },
-      ],
-    });
-    expect(
-      selectWorkspaceProgressHeadline.select(mockState(), WS_ID, makeInput({ gitStatus })),
-    ).toEqual({
-      headline: '1 commit to push',
-      subtext: 'Push to create a PR.',
-    });
-  });
-
-  it('includes approver and CI info in the pr-approved headline', () => {
-    const gitStatus = makeGitStatus({
-      existingPR: { number: 42, url: 'u', htmlUrl: 'h', title: 't', state: 'open' },
-    });
-    const state = mockState(
-      makePR({
-        reviewDecision: 'APPROVED',
-        approvedBy: ['alice'],
-        ciStatus: { total: 3, passed: 3, failed: 0, pending: 0 },
-      }),
-    );
-    expect(
-      selectWorkspaceProgressHeadline.select(state, WS_ID, makeInput({ gitStatus })).headline,
-    ).toBe('PR #42 approved by alice, ready to merge, 3/3 checks passing.');
+    expect(selectWorkflowStage.select(mockState(), WS_ID, input)).toBe('none');
   });
 });
 
@@ -541,7 +387,6 @@ describe('selectWorkspaceProgressActions', () => {
     const input = makeInput({
       gitStatus: makeGitStatus({ uncommittedCount: 2 }),
       taskStats: makeTaskStats({ total: 2, completed: 2 }),
-      completionRatio: 1,
     });
     expect(selectWorkspaceProgressActions.select(mockState(), WS_ID, input)).toMatchObject([
       {
@@ -622,7 +467,6 @@ describe('selectWorkspaceProgressActions', () => {
     const input = makeInput({
       gitStatus: makeGitStatus({ uncommittedCount: 2 }),
       taskStats: makeTaskStats({ total: 2, completed: 2 }),
-      completionRatio: 1,
     });
     expect(selectWorkspaceProgressActions.select(state, WS_ID, input)).toMatchObject([
       {

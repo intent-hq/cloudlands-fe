@@ -149,11 +149,6 @@ export const selectAcceptChangesStatus: AppSelector<WorkspaceGitStatus | null, [
     (state, wsId: string) => getGitWorkspaceState(state.git, wsId).acceptChangesStatus,
   );
 
-export const selectAcceptChangesStatusLoading: AppSelector<boolean, [wsId: string]> =
-  store.createSelector(
-    (state, wsId: string) => getGitWorkspaceState(state.git, wsId).acceptChangesStatusLoading,
-  );
-
 export const selectGitOperationFlags: AppSelector<GitOperationFlags, [wsId: string]> =
   store.createSelector((state, wsId: string) => {
     const ws = getGitWorkspaceState(state.git, wsId);
