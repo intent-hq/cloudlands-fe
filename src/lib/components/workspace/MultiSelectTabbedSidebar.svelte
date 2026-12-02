@@ -6,7 +6,9 @@
   import {
     selectCanStartWorkspaceFrom,
     selectWorkspaceLineageRows,
+    selectWorkspaceParentMissing,
   } from '$features/workspace-lineage/workspace-lineage-selectors';
+  import { shouldLoadRetiredRelatives } from '$features/workspace-lineage/workspace-lineage';
   import { openNewWorkspaceFrom } from '$features/workspace-lineage/open-new-workspace-from';
   import { retiredWorkspacesOptIn } from '$lib/utils/retired-workspaces-opt-in.svelte';
   import { openAndShowWorkspace } from '$lib/utils/show-workspace';
@@ -305,9 +307,19 @@
   const showRelated = $derived($lineageRows$.length > 0);
   const canStartFrom$ = selectCanStartWorkspaceFrom(workspaceIdStore);
   const allWorkspaces$ = selectWorkspaceItems();
-  // Purged (retired) relatives are not in the live list; load them while Related shows.
+  const parentMissing$ = selectWorkspaceParentMissing(workspaceIdStore);
+  // Purged (retired) relatives are not in the live list. Only the active surface loads them,
+  // while Related shows or while its parent is not loaded (a purged-only parent). Derived, so a
+  // parent that loads (missing -> shown) does not count as a new activation and read again.
+  const loadRetiredRelatives = $derived(
+    shouldLoadRetiredRelatives({
+      surfaceActive: active,
+      relatedShown: showRelated,
+      parentMissing: $parentMissing$,
+    }),
+  );
   retiredWorkspacesOptIn({
-    active: () => showRelated,
+    active: () => loadRetiredRelatives,
     workspaces: () => $allWorkspaces$,
     quiet: true,
   });

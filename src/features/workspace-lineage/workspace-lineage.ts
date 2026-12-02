@@ -164,3 +164,16 @@ export function lineageGutters(rows: readonly LineageRow[]): LineageGutter[] {
     toChildren: levels[index + 1] === level + 1,
   }));
 }
+
+/**
+ * Whether a workspace surface asks the daemon for retired (purged) rows, which the live list
+ * leaves out. Only the active surface asks, and only when Related shows or the workspace names
+ * a parent the store does not hold (it may be purged), so a purged-only relative still shows.
+ */
+export function shouldLoadRetiredRelatives(input: {
+  surfaceActive: boolean;
+  relatedShown: boolean;
+  parentMissing: boolean;
+}): boolean {
+  return input.surfaceActive && (input.relatedShown || input.parentMissing);
+}

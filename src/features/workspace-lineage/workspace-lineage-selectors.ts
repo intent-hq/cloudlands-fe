@@ -38,3 +38,15 @@ export const selectCanStartWorkspaceFrom = store.createSelector<[wsId: string], 
     selectWorkspaceCreationVisible.select(state) &&
     canStartFromWorkspace(selectWorkspaceById.select(state, wsId)),
 );
+
+/**
+ * The workspace names a parent the store does not hold. The parent may be purged (retired
+ * rows load only on request) or deleted; loading retired rows tells the two apart.
+ */
+export const selectWorkspaceParentMissing = store.createSelector<[wsId: string], boolean>(
+  (state, wsId) => {
+    if (!wsId || !selectWorkspaceLineageSupported.select(state)) return false;
+    const parentId = selectWorkspaceById.select(state, wsId)?.parentWorkspaceId;
+    return !!parentId && !selectWorkspaceById.select(state, parentId);
+  },
+);
