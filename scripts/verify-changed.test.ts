@@ -1,5 +1,6 @@
 // @verify-changed-triggers: vitest.config.ts, .gitignore, playwright.config.ts, test/actions-status-visual.spec.ts
 // @verify-changed-triggers: scripts/check-i18n-completeness.mjs, scripts/check-i18n-completeness.test.ts
+// @verify-changed-triggers: .github/workflows/intent-pr.yml, package.json
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
@@ -16,6 +17,7 @@ import {
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { load } from 'js-yaml';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   acquireVerificationLock,
@@ -32,6 +34,7 @@ import {
   printPlan,
   runCli,
   runVerificationPlan as runPlanWithDiscovery,
+  STATIC_CI_PARITY,
   testRunner,
   verificationLockKey,
   vitestExcludePatterns,
@@ -3636,14 +3639,21 @@ describe.each(['missing', 'obsolete'])('generated build input plan prerequisite 
 
 describe('static-only lane (--static)', () => {
   const REPO_WIDE = [
+    'i18n-strings',
+    'i18n-completeness',
+    'package-scripts',
     'knip',
+    'ui-components',
+    'design-cheatsheet',
+    'accessibility',
+    'architecture',
     'svelte-check',
     'tsc-renderer',
     'generate-build-config',
     'tsc-main',
     'generate-ipc-channels',
     'tsc-preload',
-    'test-types',
+    'vitest-ui-invariants',
   ];
   const gates = {
     checkNode: () => ({ ok: true, reason: null }),
@@ -3667,7 +3677,7 @@ describe('static-only lane (--static)', () => {
     expect(() => parseArgs(['--static', '--max-unit-files', '3'])).toThrow(/--static/);
   });
 
-  it('scopes Prettier and ESLint to changed files and never plans a test or architecture lane', () => {
+  it('scopes Prettier and ESLint to changed files and selects no test from the change', () => {
     const root = fixtureRoot({
       'src/lib/Widget.svelte': '<button />',
       'src/lib/Widget.test.ts': '',
@@ -3706,6 +3716,19 @@ describe('static-only lane (--static)', () => {
     expect(ids.filter((id) => !REPO_WIDE.includes(id))).toEqual(
       ids.filter((id) => id === 'prettier' || id === 'eslint'),
     );
+  });
+
+  it('lints workflows only when a workflow input changes, like the full plan', () => {
+    const workflow = '.github/workflows/ci.yml';
+    const root = fixtureRoot({ [workflow]: 'on: push', 'src/a.ts': '' });
+    const plan = (file: string) =>
+      createVerificationPlan([file], { root, ctTests: [], static: true }).checks;
+    const architecture = plan(workflow).find((check) => check.id === 'architecture');
+    expect(architecture?.env).toEqual({ [SKIP_WORKFLOW_LINT_ENV]: '1' });
+    expect(plan(workflow).find((check) => check.id === 'workflows')?.env).toEqual({
+      [SKIP_WORKFLOW_LINT_ENV]: '0',
+    });
+    expect(plan('src/a.ts').map((check) => check.id)).not.toContain('workflows');
   });
 
   it('runs the repo-wide checks on a clean worktree instead of exiting 2', async () => {
@@ -3749,6 +3772,123 @@ describe('static-only lane (--static)', () => {
       'verify:changed: static checks; worktree clean; verifying commits since merge-base with origin/main',
     );
     expect(lines).toContain(`  - ${committed}`);
+  });
+});
+
+// verify:static passed twice on cloudlands-fe#5283, then CI's Type Check & Lint
+// failed on a UI invariant suite (validate:architecture) that it never ran.
+describe('static lane parity with CI Type Check & Lint', () => {
+  type Mapping = string | { check: string; note: string } | { skip: string };
+  type Entry = Mapping | { parts: Record<string, Mapping> };
+  type Step = { name?: string; run?: string; uses?: string };
+  type Check = { id: string; args: string[] };
+
+  const label = (step: Step) => step.name ?? step.run?.trim() ?? step.uses!.replace(/@.*$/, '');
+  const PNPM_RUN = /^pnpm run ([\w:.-]+)$/;
+  const PNPM_RUN_LINK = /^node scripts\/pnpm-run\.mjs ([\w:.-]+)$/;
+
+  function parityGaps(
+    steps: Step[],
+    parity: Record<string, Entry>,
+    scripts: Record<string, string>,
+    checks: Check[],
+  ) {
+    const gaps: string[] = [];
+    const planned = new Map(checks.map((check) => [check.id, check]));
+    const verify = (where: string, mapping: Mapping, script?: string) => {
+      if (typeof mapping === 'object' && 'skip' in mapping) {
+        if (!mapping.skip.trim()) gaps.push(`${where}: a skip needs a reason`);
+        return;
+      }
+      const id = typeof mapping === 'string' ? mapping : mapping.check;
+      const check = planned.get(id);
+      if (!check) gaps.push(`${where}: verify:static plans no ${id} check`);
+      else if (typeof mapping === 'object') {
+        if (!mapping.note.trim()) gaps.push(`${where}: a note needs a reason`);
+      } else if (script && (check.args[0] !== 'run' || check.args[1] !== script))
+        gaps.push(`${where}: ${id} does not run ${script}; add a note or map its parts`);
+    };
+    const labels = steps.map(label);
+    for (const name of labels)
+      if (!(name in parity)) gaps.push(`${name}: neither covered nor skipped`);
+    for (const name of Object.keys(parity))
+      if (!labels.includes(name)) gaps.push(`${name}: no longer a step of the job`);
+    for (const step of steps) {
+      const name = label(step);
+      const entry = parity[name];
+      if (!entry) continue;
+      const script = step.run?.trim().match(PNPM_RUN)?.[1];
+      if (typeof entry !== 'object' || !('parts' in entry)) {
+        verify(name, entry, script);
+        continue;
+      }
+      const links = (script ? (scripts[script] ?? '').split('&&') : []).map((part) => {
+        const command = part.trim();
+        return {
+          key: command.match(PNPM_RUN_LINK)?.[1] ?? command,
+          script: command.match(PNPM_RUN_LINK)?.[1],
+        };
+      });
+      const keys = links.map((link) => link.key);
+      for (const link of links)
+        if (link.key in entry.parts)
+          verify(`${name} > ${link.key}`, entry.parts[link.key], link.script);
+        else gaps.push(`${name} > ${link.key}: neither covered nor skipped`);
+      for (const key of Object.keys(entry.parts))
+        if (!keys.includes(key)) gaps.push(`${name} > ${key}: no longer part of the step`);
+    }
+    return gaps;
+  }
+
+  const root = process.cwd();
+  const job = (
+    load(readFileSync(join(root, STATIC_CI_PARITY.workflow), 'utf8')) as {
+      jobs: Record<string, { name: string; steps: Step[] }>;
+    }
+  ).jobs[STATIC_CI_PARITY.job];
+  const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts;
+  // A changed script and workflow plan every conditional static check.
+  const checks: Check[] = createVerificationPlan(
+    ['scripts/verify-changed.mjs', STATIC_CI_PARITY.workflow],
+    { root, ctTests: [], static: true },
+  ).checks;
+
+  it('covers or names a reason for skipping every step of the job', () => {
+    expect(job.name).toBe('Type Check & Lint');
+    expect(parityGaps(job.steps, STATIC_CI_PARITY.steps, scripts, checks)).toEqual([]);
+  });
+
+  it('reports a step that the static lane neither covers nor skips', () => {
+    const withoutArchitecture = checks.filter(
+      (check) => !['architecture', 'vitest-ui-invariants'].includes(check.id),
+    );
+    expect(parityGaps(job.steps, STATIC_CI_PARITY.steps, scripts, withoutArchitecture)).toEqual([
+      'Architecture validation > lint:architecture: verify:static plans no architecture check',
+      'Architecture validation > test:ui-invariants: verify:static plans no vitest-ui-invariants check',
+    ]);
+    const added = [...job.steps, { name: 'New gate', run: 'pnpm run lint:new' }];
+    expect(parityGaps(added, STATIC_CI_PARITY.steps, scripts, checks)).toEqual([
+      'New gate: neither covered nor skipped',
+    ]);
+    const chained = {
+      ...scripts,
+      'validate:architecture': `${scripts['validate:architecture']} && node scripts/pnpm-run.mjs lint:new`,
+    };
+    expect(parityGaps(job.steps, STATIC_CI_PARITY.steps, chained, checks)).toEqual([
+      'Architecture validation > lint:new: neither covered nor skipped',
+    ]);
+  });
+
+  it('rejects a bare check id that does not run the step script, and an empty reason', () => {
+    const steps = [
+      { name: 'A', run: 'pnpm run lint:dead-code' },
+      { name: 'B', run: 'pnpm run check' },
+      { name: 'C', run: 'true' },
+    ];
+    expect(parityGaps(steps, { A: 'knip', B: 'knip', C: { skip: ' ' } }, scripts, checks)).toEqual([
+      'B: knip does not run check; add a note or map its parts',
+      'C: a skip needs a reason',
+    ]);
   });
 });
 
