@@ -76,11 +76,13 @@ vi.mock('$store/renderer/store', async () => {
   return module;
 });
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  capturePrMonitorSession: captureSession,
-  onMonitorReconnected: () => () => {},
-  prMonitorBackendId: () => undefined,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    capturePrMonitorSession: captureSession,
+    onMonitorReconnected: () => () => {},
+    prMonitorBackendId: () => undefined,
+  }),
+);
 
 vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async (importOriginal) => ({
   ...(await importOriginal<

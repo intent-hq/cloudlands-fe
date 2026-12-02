@@ -32,15 +32,17 @@ vi.mock('../../workspace/utils/workspace.client', () => ({
 vi.mock('$lib/client', () => ({
   appClient: { workspaces: { get: mocks.get } },
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  onBackendReconnected: (listener: () => void) => {
-    mocks.listeners.add(listener);
-    return () => {
-      mocks.listeners.delete(listener);
-      mocks.unregister();
-    };
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    onBackendReconnected: (listener: () => void) => {
+      mocks.listeners.add(listener);
+      return () => {
+        mocks.listeners.delete(listener);
+        mocks.unregister();
+      };
+    },
+  }),
+);
 
 const settle = async () => {
   for (let index = 0; index < 8; index += 1) await Promise.resolve();

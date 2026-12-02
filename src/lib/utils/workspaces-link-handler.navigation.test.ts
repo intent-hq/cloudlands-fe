@@ -26,7 +26,11 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   >()),
   selectCurrentWorkspace: { select: () => ({ id: 'globally-active-workspace' }) },
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.backendRequest }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+  }),
+);
 vi.mock('./navigation.client', () => ({ navigateToRoute: mocks.navigateToRoute }));
 vi.mock('./show-workspace', () => ({ openAndShowWorkspace: mocks.show }));
 vi.mock('./open-message', () => ({ openMessage: mocks.openMessage }));

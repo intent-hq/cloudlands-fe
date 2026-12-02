@@ -11,7 +11,11 @@ import { AcceptChangesClient } from '$features/accept-changes/accept-changes.cli
 import { LiveIntegrationsClient } from './live-integrations-client';
 import { backendRequest } from './backend-transport';
 
-vi.mock('./backend-transport', () => ({ backendRequest: vi.fn() }));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 vi.mock('$lib/client', () => ({ appClient: {} }));
 vi.mock('$lib/components/patterns/notify', () => ({ notify: {} }));
 

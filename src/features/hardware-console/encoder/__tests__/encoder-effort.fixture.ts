@@ -42,11 +42,13 @@ vi.mock('$lib/utils/navigation.client', () => ({
   isHudWindowRenderer: () => false,
 }));
 vi.mock('$lib/components/patterns/notify', () => ({ notify: { error: mocks.notify } }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/client', async () => {
   const { LiveAgentsClient } = await import('$lib/client/live/live-agents-client');
   const { LiveSettingsClient } = await import('$lib/client/live/live-settings-client');

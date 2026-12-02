@@ -27,9 +27,11 @@ import {
   pendingSubmissionSettled,
 } from './pending-submissions-slice';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  onBackendReconnected: () => () => undefined,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    onBackendReconnected: () => () => undefined,
+  }),
+);
 import { submissionReadIsCurrent } from './pending-submissions-model';
 
 const disposers: (() => void)[] = [];

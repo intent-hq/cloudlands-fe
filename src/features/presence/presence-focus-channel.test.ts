@@ -3,13 +3,15 @@ const wire = vi.hoisted(() => ({
   request: vi.fn(),
   listeners: new Set<(n: { method: string; params: unknown }) => void>(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: wire.request,
-  onBackendNotification: (fn: (n: { method: string; params: unknown }) => void) => {
-    wire.listeners.add(fn);
-    return () => wire.listeners.delete(fn);
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: wire.request,
+    onBackendNotification: (fn: (n: { method: string; params: unknown }) => void) => {
+      wire.listeners.add(fn);
+      return () => wire.listeners.delete(fn);
+    },
+  }),
+);
 import { createPresenceFocusChannel, type FocusSubscription } from './presence-focus-channel';
 function push(subscriptionId: string, seq: number, target: unknown, closed?: true) {
   for (const fn of wire.listeners)

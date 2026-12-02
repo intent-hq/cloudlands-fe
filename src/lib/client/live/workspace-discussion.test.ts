@@ -7,7 +7,11 @@ import {
   type DiscussionConversation,
 } from '$shared/types/workspace-discussion';
 const wire = vi.hoisted(() => ({ request: vi.fn() }));
-vi.mock('./backend-transport', () => ({ backendRequest: wire.request }));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: wire.request,
+  }),
+);
 const author = (principalId: string) => ({
   principalId,
   login: null,

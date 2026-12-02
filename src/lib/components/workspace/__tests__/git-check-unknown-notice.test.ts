@@ -147,7 +147,11 @@ vi.mock('$store/renderer/slices/workspace/utils/workspace.client', () => ({
 
 // Route the git probe to a per-test mock; everything else on the bridge is a
 // benign success-with-null.
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+  }),
+);
 
 vi.mock('$lib/electron-bridge', () => ({
   isElectron: vi.fn(() => true),

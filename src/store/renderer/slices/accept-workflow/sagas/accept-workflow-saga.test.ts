@@ -43,7 +43,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock('$features/workspace/navigate-away-if-viewing', () => ({
   closeWorkspaceTabAndNavigateAway: mocks.leaveWorkspace,
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+  }),
+);
 vi.mock('$lib/client', () => ({ appClient: { git: { commitDetails: mocks.details } } }));
 vi.mock('../../workspace/utils/workspace.client', () => ({
   workspaceClient: { update: mocks.update, archive: mocks.archive, unarchive: mocks.unarchive },

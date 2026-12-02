@@ -6,24 +6,26 @@ const { updateSpy, catalogSpy, listSpy, commitSpy } = vi.hoisted(() => ({
   listSpy: vi.fn(),
   commitSpy: vi.fn(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: (method: string, params?: unknown) => {
-    if (method === 'settings.list') return listSpy();
-    if (method === 'settings.update')
-      return updateSpy(params).then(
-        (response: { applied: AppliedSettingChange[]; revision?: number }) => {
-          commitSpy(params, response);
-          return response;
-        },
-      );
-    if (method === 'providers.catalog') return catalogSpy(params);
-    return Promise.resolve(undefined);
-  },
-  backendSubscribe: () => Promise.resolve({ subscriptionId: 'sub-set-1' }),
-  backendUnsubscribe: () => Promise.resolve(),
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: (method: string, params?: unknown) => {
+      if (method === 'settings.list') return listSpy();
+      if (method === 'settings.update')
+        return updateSpy(params).then(
+          (response: { applied: AppliedSettingChange[]; revision?: number }) => {
+            commitSpy(params, response);
+            return response;
+          },
+        );
+      if (method === 'providers.catalog') return catalogSpy(params);
+      return Promise.resolve(undefined);
+    },
+    backendSubscribe: () => Promise.resolve({ subscriptionId: 'sub-set-1' }),
+    backendUnsubscribe: () => Promise.resolve(),
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+  }),
+);
 
 import { store as appStore } from '$store/renderer/store';
 import type { AppliedSettingChange } from '$lib/client/app-client';

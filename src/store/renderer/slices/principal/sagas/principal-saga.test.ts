@@ -5,12 +5,14 @@ import type { HostRole } from '$shared/types/principal';
 import { CHIEF_WORKSPACE_ID, WorkspaceId } from '$shared/types/branded-ids';
 
 const wire = vi.hoisted(() => ({ request: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  readBackendPrincipal: wire.request,
-  backendRequest: vi.fn(),
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    readBackendPrincipal: wire.request,
+    backendRequest: vi.fn(),
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+  }),
+);
 
 import { store } from '../../../store';
 import { routeDaemonEventsNotification } from '$features/events/daemon-events-bridge.client';

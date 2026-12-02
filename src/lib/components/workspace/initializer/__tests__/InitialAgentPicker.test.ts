@@ -184,13 +184,15 @@ vi.mock('$lib/client', () => ({
   },
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.backendRequest,
-  backendSubscribe: vi.fn(),
-  backendUnsubscribe: vi.fn(),
-  onBackendNotification: vi.fn(),
-  onBackendReconnected: vi.fn(),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+    backendSubscribe: vi.fn(),
+    backendUnsubscribe: vi.fn(),
+    onBackendNotification: vi.fn(),
+    onBackendReconnected: vi.fn(),
+  }),
+);
 
 vi.mock(
   '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',

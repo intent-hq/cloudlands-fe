@@ -23,9 +23,11 @@ const mockState = vi.hoisted(() => ({
 }));
 
 vi.mock('$lib/electron-bridge', () => ({ invoke: invokeMock }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: backendRequestMock,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: backendRequestMock,
+  }),
+);
 vi.mock('./context-api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./context-api')>();
   return { ...actual, placeAttachment: placeAttachmentMock };

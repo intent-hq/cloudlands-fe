@@ -12,31 +12,33 @@ let listWorkspaceIdsImpl: () => Promise<unknown> = () => Promise.resolve({ works
 const noteListCalls: unknown[] = [];
 let noteListImpl: (params: unknown) => Promise<unknown> = () => Promise.resolve({ notes: [] });
 
-vi.mock('./backend-transport', () => ({
-  backendRequest: vi.fn((method: string, params?: unknown) => {
-    if (method === 'workspace.list') {
-      listWorkspaceIdsCalls.push(method);
-      return listWorkspaceIdsImpl();
-    }
-    if (method === 'note.list') {
-      noteListCalls.push(params);
-      return noteListImpl(params);
-    }
-    return Promise.resolve({});
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn((method: string, params?: unknown) => {
+      if (method === 'workspace.list') {
+        listWorkspaceIdsCalls.push(method);
+        return listWorkspaceIdsImpl();
+      }
+      if (method === 'note.list') {
+        noteListCalls.push(params);
+        return noteListImpl(params);
+      }
+      return Promise.resolve({});
+    }),
+    onBackendNotification: vi.fn((handler: (n: { method: string; params?: unknown }) => void) => {
+      notifyHandler = handler;
+      return () => {
+        notifyHandler = null;
+      };
+    }),
+    onBackendReconnected: vi.fn((handler: () => void) => {
+      reconnectHandler = handler;
+      return () => {
+        reconnectHandler = null;
+      };
+    }),
   }),
-  onBackendNotification: vi.fn((handler: (n: { method: string; params?: unknown }) => void) => {
-    notifyHandler = handler;
-    return () => {
-      notifyHandler = null;
-    };
-  }),
-  onBackendReconnected: vi.fn((handler: () => void) => {
-    reconnectHandler = handler;
-    return () => {
-      reconnectHandler = null;
-    };
-  }),
-}));
+);
 
 import {
   __resetLiveSupportCachesForTests,

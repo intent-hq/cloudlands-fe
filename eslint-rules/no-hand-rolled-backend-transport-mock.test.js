@@ -20,7 +20,8 @@ import rule from './no-hand-rolled-backend-transport-mock.js';
 const root = process.cwd();
 const ruleName = 'no-hand-rolled-backend-transport-mock';
 // `eslint-rules/baselines/no-hand-rolled-backend-transport-mock/<test file>.json`, each
-// holding `{ "count": N }`; lower it as files move to the shared fake, delete it at zero.
+// holding `{ "count": N }`. Empty since `eslint --fix` moved every factory to the shared
+// fake; counts may not grow.
 const baselineTree = loadBaseline({ cwd: root, rules: [ruleName] });
 const baseline = baselineCounts(baselineTree[ruleName]) ?? {};
 const ruleId = `intent/${ruleName}`;

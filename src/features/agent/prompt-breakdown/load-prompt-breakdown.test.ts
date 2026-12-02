@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const backendRequest = vi.fn();
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: (...args: unknown[]) => backendRequest(...args),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: (...args: unknown[]) => backendRequest(...args),
+  }),
+);
 
 const { loadPromptBreakdown } = await import('./load-prompt-breakdown');
 

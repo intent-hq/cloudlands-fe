@@ -13,27 +13,29 @@ const wire = vi.hoisted(() => ({
   reconnect: undefined as (() => void) | undefined,
 }));
 const authority = vi.hoisted(() => ({ actionContextReads: 0 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: wire.request,
-  readBackendPrincipal: async () => ({
-    hello: structuredClone(wire.hello),
-    principal: await wire.request('principal.me', {}),
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: wire.request,
+    readBackendPrincipal: async () => ({
+      hello: structuredClone(wire.hello),
+      principal: await wire.request('principal.me', {}),
+    }),
+    backendSubscribe: wire.subscribe,
+    backendUnsubscribe: wire.unsubscribe,
+    onBackendNotification: (handler: typeof wire.notification) => {
+      wire.notification = handler;
+      return () => {
+        wire.notification = undefined;
+      };
+    },
+    onBackendReconnected: (handler: typeof wire.reconnect) => {
+      wire.reconnect = handler;
+      return () => {
+        wire.reconnect = undefined;
+      };
+    },
   }),
-  backendSubscribe: wire.subscribe,
-  backendUnsubscribe: wire.unsubscribe,
-  onBackendNotification: (handler: typeof wire.notification) => {
-    wire.notification = handler;
-    return () => {
-      wire.notification = undefined;
-    };
-  },
-  onBackendReconnected: (handler: typeof wire.reconnect) => {
-    wire.reconnect = handler;
-    return () => {
-      wire.reconnect = undefined;
-    };
-  },
-}));
+);
 vi.mock('$features/events/daemon-events-bridge.client', async (original) => ({
   ...(await original<typeof import('$features/events/daemon-events-bridge.client')>()),
   refreshDaemonEventsAfterReconnect: vi.fn(),

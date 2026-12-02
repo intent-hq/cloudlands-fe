@@ -216,7 +216,11 @@ vi.mock('$lib/components/chat/input/attachment-placement', async (original) => (
   placeAttachmentViaTransport: mocks.placement,
   mintPlacementIdempotencyKey: vi.fn(() => undefined),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.send }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.send,
+  }),
+);
 vi.mock('$lib/client/live/live-prompt-enhancement', () => ({
   enhancePrompt: vi.fn(async (p: string) => ({ enhanced: p })),
   isEnhancePromptAvailable: vi.fn(() => true),

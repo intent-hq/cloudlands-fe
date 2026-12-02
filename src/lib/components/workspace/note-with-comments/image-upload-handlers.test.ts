@@ -5,9 +5,11 @@ import type { Editor } from '@tiptap/core';
 // the user's real daemon. Tests assert the exact JSON-RPC method + params the
 // upload seam emits (PROTOCOL.md §5.2 note.saveAsset) and how it handles the
 // PROTOCOL-shaped result/error.
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { error: vi.fn() },
 }));

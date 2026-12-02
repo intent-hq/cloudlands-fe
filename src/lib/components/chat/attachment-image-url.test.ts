@@ -6,13 +6,15 @@ const { backendRequest, reconnectHandlers } = vi.hoisted(() => ({
   backendRequest: vi.fn(),
   reconnectHandlers: new Set<() => void>(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest,
-  onBackendReconnected: (handler: () => void) => {
-    reconnectHandlers.add(handler);
-    return () => reconnectHandlers.delete(handler);
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest,
+    onBackendReconnected: (handler: () => void) => {
+      reconnectHandlers.add(handler);
+      return () => reconnectHandlers.delete(handler);
+    },
+  }),
+);
 
 beforeEach(() => backendRequest.mockReset());
 afterEach(() => expect(reconnectHandlers.size).toBe(1));

@@ -4,7 +4,9 @@ const mocks = vi.hoisted(() => ({ electron: false, invoke: vi.fn(), resolve: vi.
 vi.mock('$lib/utils/platform-capabilities', () => ({ isElectronPlatform: () => mocks.electron }));
 vi.mock('$lib/client/live/backend-transport', async () => {
   const { electronAPI } = await import('$lib/client/live/electron-ipc-transport');
-  return { electronAPI };
+  return (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    electronAPI,
+  });
 });
 vi.mock('$lib/client/live/backend-transport-factory', () => ({
   resolveBackendTransport: mocks.resolve,

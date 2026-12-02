@@ -16,13 +16,15 @@ import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { registerMockIpcHandler, unregisterMockIpcHandler } from '$shared/ipc-mock-router';
 
 // Quiet unrelated boot middlewares (settings hydration, daemon events bridge).
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: () => Promise.resolve(undefined),
-  backendSubscribe: () => Promise.resolve({ subscriptionId: 'sub-card-refresh-1' }),
-  backendUnsubscribe: () => Promise.resolve(),
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: () => Promise.resolve(undefined),
+    backendSubscribe: () => Promise.resolve({ subscriptionId: 'sub-card-refresh-1' }),
+    backendUnsubscribe: () => Promise.resolve(),
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+  }),
+);
 
 vi.mock('$lib/client', () => ({
   appClient: {

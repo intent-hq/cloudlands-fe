@@ -12,10 +12,10 @@ vi.mock('$lib/utils/stream-lifecycle-telemetry', async (importOriginal) => ({
 // assert the JSON-RPC method + params `chat.subscribe`/`chat.unsubscribe` emit
 // and that PROTOCOL §7.1-shaped pushes (seq-0 snapshot + block deltas) are
 // ingested verbatim.
-vi.mock('./backend-transport', () => {
+vi.mock('./backend-transport', async () => {
   const listeners: Array<(n: BackendNotification) => void> = [];
   const reconnectListeners: Array<() => void> = [];
-  return {
+  return (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
     backendRequest: vi.fn(),
     onBackendNotification: vi.fn((handler: (n: BackendNotification) => void) => {
       listeners.push(handler);
@@ -42,7 +42,7 @@ vi.mock('./backend-transport', () => {
       listeners.length = 0;
       reconnectListeners.length = 0;
     },
-  };
+  });
 });
 
 import * as transport from './backend-transport';
