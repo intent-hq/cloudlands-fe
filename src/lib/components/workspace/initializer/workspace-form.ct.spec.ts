@@ -892,7 +892,7 @@ async function startFromParentInAnotherCodebase(page: import('@playwright/test')
   return dialog;
 }
 
-test('starting from a parent creates from the default branch, not the parent branch', async ({
+test('starting from a parent creates from the default branch, not a current or saved one', async ({
   mount,
   page,
 }) => {

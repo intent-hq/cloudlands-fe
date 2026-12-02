@@ -15,6 +15,7 @@ import {
   setCompactWorkspaceInitializerFormState,
   setWorkspaceInitializerLastSelectedRepo,
   setWorkspaceInitializerRecentRepos,
+  setWorkspaceInitializerBranchForRepo,
 } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
 import {
   selectCompactWorkspaceInitializerFormState,
@@ -129,16 +130,20 @@ function setupParentChipPrefill(long: boolean): () => void {
   const parent = previewParentWorkspace(long);
   const originalBranches = appClient.git.getBranches;
   const originalStatus = appClient.git.branchStatus;
+  // The parent's checkout is on its feature branch and the form saved another branch for the
+  // repository: a parent prefill must still pick the default, `main`.
+  const repository = parent.repositoryPath ?? '';
   appClient.git.getBranches = async () => ({
-    branches: ['main', parent.branch],
+    branches: ['main', parent.branch, 'saved/topic'],
     remoteBranches: [],
-    currentBranch: 'main',
+    currentBranch: parent.branch,
     defaultBranch: 'main',
   });
+  store.dispatch(setWorkspaceInitializerBranchForRepo(repository, 'saved/topic'));
   appClient.git.branchStatus = async (_repository, branch) => ({
     branch,
-    currentBranch: 'main',
-    isCurrentBranch: branch === 'main',
+    currentBranch: parent.branch,
+    isCurrentBranch: branch === parent.branch,
     ahead: 0,
     behind: 0,
     hasUncommittedChanges: false,
@@ -153,6 +158,7 @@ function setupParentChipPrefill(long: boolean): () => void {
   window.addEventListener('workspace-form:reopen-from-parent', reopenFromParent);
   return () => {
     window.removeEventListener('workspace-form:reopen-from-parent', reopenFromParent);
+    store.dispatch(setWorkspaceInitializerBranchForRepo(repository, ''));
     sessionStorage.removeItem(WORKSPACE_PREFILL_KEY);
     appClient.git.getBranches = originalBranches;
     appClient.git.branchStatus = originalStatus;

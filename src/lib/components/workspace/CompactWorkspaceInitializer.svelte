@@ -152,6 +152,7 @@
     type IssueSelectionData,
   } from './initializer/IssueSuggestions.svelte';
   import RepoAndBranchPicker from './initializer/RepoAndBranchPicker.svelte';
+  import type { BranchListInfo } from './initializer/BranchSelector.svelte';
   import { createInitializeGitChoice } from './initializer/initialize-git-choice.svelte';
   import { confirmPlainFolderInPlace } from './initializer/plain-folder-confirm';
   import { skipIsolationForPick } from './initializer/plain-folder-create';
@@ -446,7 +447,9 @@
           // explicit data.branch (applied below) still wins.
           remoteSetup = null;
           // A parent prefill ("New workspace from this") starts from the default branch.
-          if (repositoryChanged || readParentPrefill(data)) branch = '';
+          const fromParent = readParentPrefill(data) !== null;
+          if (repositoryChanged || fromParent) branch = '';
+          if (fromParent) startFromDefaultBranch(data.repoPath);
         } else if (data.githubUrl) {
           // A GitHub repo from a deep link (clone, "Fix in Intent"): select it
           // the same way the Home GitHub prefill does — a local checkout of
@@ -1484,7 +1487,9 @@
           // explicit data.branch (applied below) still wins.
           remoteSetup = null;
           // A parent prefill ("New workspace from this") starts from the default branch.
-          if (repositoryChanged || readParentPrefill(data)) branch = '';
+          const fromParent = readParentPrefill(data) !== null;
+          if (repositoryChanged || fromParent) branch = '';
+          if (fromParent) startFromDefaultBranch(data.repoPath);
         }
         if (!hasCheckoutDraft && data.branch) branch = data.branch;
         // A link for a folder with no workspace (the `intent` CLI) asks for
@@ -2466,6 +2471,24 @@
     },
     onSelect: (pick: SessionImportSelection) => void selectImportSession(pick),
   };
+
+  // "New workspace from this" starts from the repository's default branch, ahead of the
+  // picker's saved or checked-out branch. It applies once per prefill; a later pick wins.
+  let parentDefaultBranchRepo: string | null = null;
+  let lastBranchList: { repoPath: string; info: BranchListInfo } | null = null;
+  function startFromDefaultBranch(path: string) {
+    parentDefaultBranchRepo = path;
+    if (lastBranchList?.repoPath === path) applyParentDefaultBranch(lastBranchList.info);
+  }
+  function applyParentDefaultBranch(info: BranchListInfo) {
+    if (parentDefaultBranchRepo !== repoPath || !info.defaultBranch) return;
+    parentDefaultBranchRepo = null;
+    branch = info.defaultBranch;
+  }
+  function handleBranchesLoaded(info: BranchListInfo) {
+    lastBranchList = { repoPath, info };
+    applyParentDefaultBranch(info);
+  }
 
   function handleBranchChange(event: CustomEvent<{ branch: string }>) {
     logger.debug('handleBranchChange called', { branch: event.detail.branch });
@@ -3984,6 +4007,7 @@
             suggestedBranch={selectedPRBranch}
             onRepoChange={handleRepoChange}
             onBranchChange={handleBranchChange}
+            onBranchesLoaded={handleBranchesLoaded}
             onSkipIsolationChange={(value) => (skipIsolation = value)}
             onGitHubAuthNeededChange={(value) => (githubAuthNeeded = value)}
             onBranchStatusChange={handleBranchStatusChange}
