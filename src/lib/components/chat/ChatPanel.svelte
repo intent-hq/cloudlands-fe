@@ -383,6 +383,7 @@
   import { Skeleton } from '$lib/components/ui/skeleton';
   import AttentionRequestBanner from './AttentionRequestBanner.svelte';
   import AgentPlacementNotice from '$features/remote-machines/AgentPlacementNotice.svelte';
+  import { selectHomeOpeningNodeId } from '$features/workspace-home/workspace-home-selectors';
   import {
     agentCloudStartFailure,
     agentCloudStarting,
@@ -976,6 +977,7 @@
   // DEBUG: Unique instance ID to detect duplicate ChatPanel mounts
   const instanceId = Math.random().toString(36).substring(2, 8);
   const retryAgentUi$ = selectRetryAgentUi(workspaceIdStore, instanceId);
+  const homeOpeningNodeId$ = selectHomeOpeningNodeId(workspaceIdStore);
   const questionUiConsumer$ = selectQuestionUiConsumer(instanceId);
   const inlineVisualDrafts$ = selectInlineVisualDrafts(instanceId);
   const userMessageIndexUi$ = selectUserMessageIndexUi(workspace?.id ?? '', instanceId);
@@ -8410,6 +8412,7 @@
           <AgentPlacementNotice
             {agentId}
             phaseLineShown={startLineHosts.shown}
+            homeOpeningNodeId={$homeOpeningNodeId$}
             failedAt={effectiveFailedAt}
             queued={visibleQueuedMessages.length > 0}
             onRetry={failureTranscript.current.state === 'attempting' ? undefined : gatedRetry}
