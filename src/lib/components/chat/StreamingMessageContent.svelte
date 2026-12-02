@@ -257,6 +257,12 @@
     searchOwnsExpansion?: boolean;
   }>(turnFoldStateKey(rowScope), () => ({}));
   let turnFoldExpanded = $state(turnFoldSaved.expanded ?? false);
+  // A message seen streaming in this mount folds with motion when it finishes.
+  // svelte-ignore state_referenced_locally -- seeded once, then latched by the effect.
+  let sawStreaming = $state(isStreaming);
+  $effect(() => {
+    if (isStreaming) sawStreaming = true;
+  });
 
   let toolStates = $state<Map<string, 'running' | 'completed' | 'error'>>(new Map());
 
@@ -556,16 +562,19 @@
       grouped ? isVisibleGroupChild(block as ContentBlock) : isVisibleTopLevelBlock(block),
     ),
   );
+  // Folded blocks render inside the fold row's details; the rest stay in the main list.
+  const foldedWindowItems = $derived.by(() => {
+    const fold = turnFold;
+    return fold ? windowItems.filter((item) => fold.hidden.has(item.blockIndex)) : [];
+  });
   const shownWindowItems = $derived.by(() => {
     const fold = turnFold;
-    if (!fold || turnFoldExpanded) return windowItems;
-    return windowItems.filter((item) => !fold.hidden.has(item.blockIndex));
+    return fold ? windowItems.filter((item) => !fold.hidden.has(item.blockIndex)) : windowItems;
   });
-  // The first block of an open fold has no row above it to space from.
-  const turnFoldRowClass = $derived.by(() => {
-    if (!turnFold || !turnFoldExpanded) return '';
+  // The first folded block has no row above it inside the details to space from.
+  const turnFoldDetailsClass = $derived.by(() => {
     const first = groupedBlocks.find(isVisibleTopLevelBlock);
-    return first && !isOperationalClusterBlock(first) ? 'pb-4' : '';
+    return first && !isOperationalClusterBlock(first) ? 'pt-4' : '';
   });
 </script>
 
@@ -1124,8 +1133,17 @@
       durationMs={turnFold.durationMs}
       saved={turnFoldSaved}
       bind:expanded={turnFoldExpanded}
-      class={turnFoldRowClass}
-    />
+      detailsClass={turnFoldDetailsClass}
+      settle={sawStreaming}
+    >
+      {#snippet details()}
+        <OperationalWindow
+          scope={`${rowScope}:turn-fold`}
+          items={foldedWindowItems}
+          row={renderWindowItem}
+        />
+      {/snippet}
+    </TurnFoldRow>
   {/if}
   <OperationalWindow items={shownWindowItems} scope={rowScope} row={renderWindowItem} />
 
