@@ -40,7 +40,7 @@ vi.mock('./local-prefs', () => ({
   },
 }));
 vi.mock('./ipc-validation-middleware', () => ({
-  createSafeValidatedHandler: (_schema: unknown, handler: unknown) => handler,
+  createValidatedHandler: (_schema: unknown, handler: unknown) => handler,
 }));
 
 import type { MenuItemConstructorOptions } from 'electron';

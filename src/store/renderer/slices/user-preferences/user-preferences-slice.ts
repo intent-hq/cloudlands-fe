@@ -69,6 +69,8 @@ export type UserPreferencesState = {
   chatContentWidth: ChatContentWidth;
   /** Whether runs of consecutive tool calls and thinking steps collapse into one chat row. */
   collapseToolRuns: boolean;
+  /** Whether a finished turn's work folds behind one "Worked for" row above its final reply. */
+  collapseIntermediateOutput: boolean;
   /** ⌘Enter (`chat.force-send`) steers a busy steerable agent instead of interrupting it. */
   forceSendSteers: boolean;
   shellTransparencyEnabled: boolean;
@@ -168,6 +170,7 @@ export const initialState: UserPreferencesStoreState = {
   chatAuroraEnabled: true,
   chatContentWidth: 'full',
   collapseToolRuns: true,
+  collapseIntermediateOutput: false,
   forceSendSteers: false,
   shellTransparencyEnabled: true,
   // Unsaved, on for Intent OS (main mirrors the same default).
@@ -409,6 +412,17 @@ const collapseToolRunsPreference = createBooleanPreference<UserPreferencesStoreS
 export const setCollapseToolRuns = collapseToolRunsPreference.setAction;
 
 export const toggleCollapseToolRuns = collapseToolRunsPreference.toggleAction;
+
+const collapseIntermediateOutputPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'collapseIntermediateOutput',
+  setActionName: 'setCollapseIntermediateOutput',
+  toggleActionName: 'toggleCollapseIntermediateOutput',
+});
+
+export const setCollapseIntermediateOutput = collapseIntermediateOutputPreference.setAction;
+
+export const toggleCollapseIntermediateOutput = collapseIntermediateOutputPreference.toggleAction;
 
 const forceSendSteersPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
@@ -658,6 +672,7 @@ userPreferencesReducer.with(setChatContentWidth, (state, { payload: [width] }) =
     : { ...state, chatContentWidth: width },
 );
 collapseToolRunsPreference.register(userPreferencesReducer);
+collapseIntermediateOutputPreference.register(userPreferencesReducer);
 forceSendSteersPreference.register(userPreferencesReducer);
 shellTransparencyPreference.register(userPreferencesReducer);
 menuBarAutoHidePreference.register(userPreferencesReducer);

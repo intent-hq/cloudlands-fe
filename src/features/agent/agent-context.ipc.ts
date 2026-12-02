@@ -9,7 +9,7 @@
 import { ipcMain, IpcMainInvokeEvent } from 'electron';
 import { getAgentContextRegistry } from './agent-context-registry';
 import { Logger } from '../../shared/logger';
-import { createSafeValidatedHandler } from '../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../main/ipc-validation-middleware';
 import {
   AgentContextUpdateSchema,
   AgentContextGetByWorkspaceSchema,
@@ -74,7 +74,7 @@ export function registerAgentContextHandlers(): void {
   // Update agent context from renderer
   ipcMain.handle(
     'agent:context:update',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       AgentContextUpdateSchema,
       async (_event: IpcMainInvokeEvent, validated) => {
         try {
@@ -106,7 +106,7 @@ export function registerAgentContextHandlers(): void {
   // Get agent context by workspace ID
   ipcMain.handle(
     'agent:context:getByWorkspace',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       AgentContextGetByWorkspaceSchema,
       async (_event: IpcMainInvokeEvent, validated) => {
         try {
@@ -133,7 +133,7 @@ export function registerAgentContextHandlers(): void {
   // Get agent context by session ID - more reliable than workspace ID
   ipcMain.handle(
     'agent:context:getBySession',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       AgentContextGetBySessionSchema,
       async (_event: IpcMainInvokeEvent, validated) => {
         try {

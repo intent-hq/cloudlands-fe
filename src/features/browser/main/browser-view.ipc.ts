@@ -8,7 +8,7 @@
 
 import { app, ipcMain, View, WebContentsView, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { deleteLocalPref, getLocalPref, setLocalPref } from '../../../main/local-prefs';
 import { intentOsBooleanDefault, isIntentOs } from '../../../shared/intent-os';
 import { MACHINE_RAIL_SHOWN_CHANGED_EVENT } from '../../../main/machine-rail-state';
@@ -175,7 +175,7 @@ export function registerBrowserViewHandlers(): void {
 
   ipcMain.handle(
     CHANNELS.GET_LAB,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       z.unknown(),
       async () => {
         await labLoaded;
@@ -186,7 +186,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.SET_LAB,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.setLab,
       async (event, request) => {
         senderBinding(event);
@@ -201,7 +201,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.CREATE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.create,
       async (event, request) => {
         await labLoaded;
@@ -226,7 +226,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.STATE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.tab,
       async (event, { tabId }) => {
         const views = requireService();
@@ -239,7 +239,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.DESTROY,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.tab,
       async (event, { tabId }) => {
         const views = requireService();
@@ -253,7 +253,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.DESTROY_WORKSPACE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.workspace,
       async (event, { workspaceId }) => {
         const binding = senderBinding(event);
@@ -265,7 +265,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.SET_PLACEMENT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.placement,
       async (event, { tabId, rect, visible }) => {
         const views = requireService();
@@ -278,7 +278,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.DETACH,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.tab,
       async (event, { tabId }) => {
         const views = requireService();
@@ -292,7 +292,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.COMMAND,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.command,
       async (event, { tabId, command }) => {
         const views = requireService();

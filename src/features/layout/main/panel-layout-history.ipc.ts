@@ -12,7 +12,7 @@ import {
 import { Logger } from '../../../shared/logger';
 import { WorkspaceId as WorkspaceIdFn } from '../../../shared/types/branded-ids';
 import { PANEL_LAYOUT_CHANNELS } from '../../../shared/ipc/channels';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { PanelLayoutLoadSchema, PanelLayoutSaveSchema } from '../../../main/ipc-schemas';
 
 const logger = new Logger('PanelLayoutHistoryIPC');
@@ -27,7 +27,7 @@ export function setupPanelLayoutHistoryIPC() {
    */
   ipcMain.handle(
     PANEL_LAYOUT_CHANNELS.LOAD,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       PanelLayoutLoadSchema,
       async (_event, validated: any): Promise<PanelLayoutHistoryData | null> => {
         try {
@@ -51,7 +51,7 @@ export function setupPanelLayoutHistoryIPC() {
    */
   ipcMain.handle(
     PANEL_LAYOUT_CHANNELS.SAVE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       PanelLayoutSaveSchema,
       async (_event, validated: any): Promise<boolean> => {
         try {

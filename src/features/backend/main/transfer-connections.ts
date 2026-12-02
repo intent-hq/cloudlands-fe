@@ -232,9 +232,10 @@ export async function withTransferConnection<T>(
  * The bulk-payload methods that ride a per-transfer connection on remote
  * backends: attachment placement/upload, the chunked downloads
  * (`file.readChunk`, `git.showFileChunk`, `note.readAssetChunk`, up to a
- * ~21 MiB base64 frame per chunk) and the workspace export chunks
- * (`workspace.export.read`), Intent app bundle files (`app.readBundle`) and
- * Intent app file reads (`app.fs.read`). Everything else stays on the main
+ * ~21 MiB base64 frame per chunk), the workspace export and import chunks
+ * (`workspace.export.read`, `workspace.import.chunk`), Intent app bundle
+ * files (`app.readBundle`) and Intent app file reads (`app.fs.read`).
+ * Everything else stays on the main
  * channel; the whole-object reads (`file.read`, `git.showFile`,
  * `note.readAsset`) are capped under the read budget there (PROTOCOL §5.9
  * "Bounded object reads").
@@ -257,6 +258,8 @@ const TRANSFER_METHODS = new Set([
   'git.showFileChunk',
   'note.readAssetChunk',
   'workspace.export.read',
+  // Large request: up to a ~21 MiB base64 archive slice per call.
+  'workspace.import.chunk',
   // Intent apps: one whole bundle file (up to 16 MiB before base64) per call.
   'app.readBundle',
   // Intent apps (M3): up to 16 MiB of a file per call, on the app's own connection.
@@ -373,7 +376,8 @@ export async function requestOverTransferConnection<T = unknown>(
     );
   }
 
-  // Single-shot transfers (`file.placeAttachment` data arm and file.readChunk).
+  // Single-shot transfers (`file.placeAttachment` data arm, chunked reads and
+  // `workspace.import.chunk`, whose import session is keyed by importId).
   return withTransferConnection(
     config,
     async (connection) => {

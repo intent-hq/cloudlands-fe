@@ -105,16 +105,9 @@ vi.mock('../guest-sessions-store', () => ({
   onGuestSessionRemovedBySync: () => () => {},
   createInvitedSyncAdapter: () => ({}),
 }));
-vi.mock('../intentd-sidecar', () => ({
-  onSidecarGaveUp: () => () => {},
-  isSidecarStarting: () => false,
-  onSidecarStartingChanged: () => () => {},
-  onSidecarStartupFailed: () => () => {},
-  getLocalDaemonProtocolVersion: () => null,
-  getSidecarStartupFailure: () => null,
-  getSidecarRunLog: vi.fn(),
-  spawnSidecarOnDemand: vi.fn(),
-}));
+vi.mock('../intentd-sidecar', async () =>
+  (await import('./intentd-sidecar-fake')).createIntentdSidecarFake(),
+);
 vi.mock('../../../browser/main/browser-exec-reverse', () => ({
   registerBrowserExecReverseHandler: vi.fn(),
 }));

@@ -32,6 +32,7 @@ import {
   selectChatAuroraEnabled,
   selectChatContentWidth,
   selectCollapseToolRuns,
+  selectCollapseIntermediateOutput,
   selectForceSendSteers,
   selectCodeFontFamily,
   selectGroupByRepo,
@@ -67,6 +68,7 @@ import {
   setChatAuroraEnabled,
   setChatContentWidth,
   setCollapseToolRuns,
+  setCollapseIntermediateOutput,
   setForceSendSteers,
   setCodeFontFamily,
   setGroupByRepo,
@@ -93,6 +95,7 @@ import {
   toggleHasCompletedProviderSetup,
   toggleChatAurora,
   toggleCollapseToolRuns,
+  toggleCollapseIntermediateOutput,
   toggleForceSendSteers,
   toggleLabsSettingsVisibility,
   toggleLabsRemoteAgents,
@@ -119,6 +122,7 @@ const SHOW_REASONING_BLOCKS_STORAGE_KEY = 'chat:showReasoningBlocks';
 const CHAT_AURORA_STORAGE_KEY = 'chat:auroraEnabled';
 const CHAT_CONTENT_WIDTH_STORAGE_KEY = 'chat:contentWidth';
 const COLLAPSE_TOOL_RUNS_STORAGE_KEY = 'chat:collapseToolRuns';
+const COLLAPSE_INTERMEDIATE_OUTPUT_STORAGE_KEY = 'chat:collapseIntermediateOutput';
 const FORCE_SEND_STEERS_STORAGE_KEY = 'chat:forceSendSteers';
 const SHELL_TRANSPARENCY_STORAGE_KEY = 'appearance:shellTransparencyEnabled';
 const MENU_BAR_AUTO_HIDE_STORAGE_KEY = 'appearance:menuBarAutoHide';
@@ -308,6 +312,12 @@ const PREFERENCES: readonly PersistedPreference[] = [
     setCollapseToolRuns,
     [setCollapseToolRuns, toggleCollapseToolRuns],
     selectCollapseToolRuns.effect,
+  ),
+  booleanPreference(
+    COLLAPSE_INTERMEDIATE_OUTPUT_STORAGE_KEY,
+    setCollapseIntermediateOutput,
+    [setCollapseIntermediateOutput, toggleCollapseIntermediateOutput],
+    selectCollapseIntermediateOutput.effect,
   ),
   booleanPreference(
     FORCE_SEND_STEERS_STORAGE_KEY,

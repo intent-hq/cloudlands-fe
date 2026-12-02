@@ -47,7 +47,7 @@ import {
 } from '../shared/in-app-file-dialog';
 import { intentOsSwitchOn } from '../shared/intent-os';
 import { Logger } from '../shared/logger';
-import { createSafeValidatedHandler } from './ipc-validation-middleware';
+import { createValidatedHandler } from './ipc-validation-middleware';
 import { getShownRendererWebContents, getWindowForWebContents } from './window-backend';
 import { routeSessionDownloads } from './in-app-downloads';
 import { armPopupFileChooser } from './popup-file-choosers';
@@ -409,7 +409,7 @@ export function registerFileDialogHandlers(): void {
 
   ipcMain.handle(
     channels.HOST_READY,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       z.unknown(),
       async (event) => {
         const sender = event.sender;
@@ -425,7 +425,7 @@ export function registerFileDialogHandlers(): void {
 
   ipcMain.handle(
     channels.RESPOND,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       RespondSchema,
       async (event, { id, paths }) => {
         const entry = pending.get(id);
@@ -441,7 +441,7 @@ export function registerFileDialogHandlers(): void {
   // dialog open, so the renderer cannot browse the host outside a user action.
   ipcMain.handle(
     channels.LIST_DIRECTORY,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       PathSchema,
       async (event, { path: requested }) => {
         requirePendingRequest(event.sender);
@@ -453,7 +453,7 @@ export function registerFileDialogHandlers(): void {
 
   ipcMain.handle(
     channels.CREATE_DIRECTORY,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       RequiredPathSchema,
       async (event, { path: target }) => {
         requirePendingRequest(event.sender);
@@ -468,7 +468,7 @@ export function registerFileDialogHandlers(): void {
   // files the user picked.
   ipcMain.handle(
     channels.PICK_FILES,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       PickFilesSchema,
       async (event, { accept, multiple, title }): Promise<InAppPickedFile[] | null> => {
         if (!inAppFileDialogsEnabled()) return null;

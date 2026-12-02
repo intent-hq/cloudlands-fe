@@ -138,16 +138,9 @@ vi.mock('../client-identity', () => ({
   persistClientId: vi.fn(async () => {}),
 }));
 
-vi.mock('../intentd-sidecar', () => ({
-  onSidecarGaveUp: vi.fn(),
-  isSidecarStarting: () => false,
-  onSidecarStartingChanged: () => () => {},
-  onSidecarStartupFailed: vi.fn(() => () => {}),
-  getSidecarRunLog: vi.fn(() => ({ available: false })),
-  getSidecarStartupFailure: vi.fn(() => null),
-  getLocalDaemonProtocolVersion: vi.fn(() => null),
-  spawnSidecarOnDemand: vi.fn(),
-}));
+vi.mock('../intentd-sidecar', async () =>
+  (await import('./intentd-sidecar-fake')).createIntentdSidecarFake(),
+);
 
 vi.mock('../../../browser/main/browser-exec-reverse', () => ({
   registerBrowserExecReverseHandler: vi.fn(),
@@ -3786,11 +3779,11 @@ describe('remote Tailcat settings IPC', () => {
     const { mod } = await loadModule();
     mod.registerBackendHandlers();
     await expect(findHandler('connections:get-tunnel')!({}, { id: '' })).rejects.toThrow(
-      /Validation failed/,
+      /Invalid request for IPC channel/,
     );
     await expect(
       findHandler('connections:set-tunnel')!({}, { id: REMOTE.id, enabled: 'true' }),
-    ).rejects.toThrow(/Validation failed/);
+    ).rejects.toThrow(/Invalid request for IPC channel/);
     const { createAuthorizedIpcHandler } = await import('../../../../main/ipc-authorization');
     for (const channel of ['connections:get-tunnel', 'connections:set-tunnel']) {
       const handler = createAuthorizedIpcHandler(channel, findHandler(channel)!);

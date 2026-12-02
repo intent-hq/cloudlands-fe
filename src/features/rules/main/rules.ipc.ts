@@ -8,7 +8,7 @@ import { ipcMain } from 'electron';
 import { rulesService } from './rules.service';
 import { Logger } from '$shared/logger';
 import { RULES_CHANNELS } from '$shared/ipc/channels';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import {
   RulesListSchema,
   RulesLoadWorkspaceSchema,
@@ -31,7 +31,7 @@ export function setupRulesIPC() {
   // List rules
   ipcMain.handle(
     RULES_CHANNELS.LIST,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       RulesListSchema,
       async (_, validated) => {
         const result = await rulesService.listRules(validated.workspaceId);
@@ -44,7 +44,7 @@ export function setupRulesIPC() {
   // Load project rules
   ipcMain.handle(
     RULES_CHANNELS.LOAD_WORKSPACE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       RulesLoadWorkspaceSchema,
       async (_, validated) => {
         const result = await rulesService.loadProjectRules(validated.workspacePath);
@@ -57,7 +57,7 @@ export function setupRulesIPC() {
   // Get rules as context
   ipcMain.handle(
     RULES_CHANNELS.GET_CONTEXT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       RulesGetContextSchema,
       async (_, validated) => {
         const result = await rulesService.getRulesAsContext(validated.workspaceId);

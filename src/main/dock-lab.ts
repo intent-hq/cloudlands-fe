@@ -1,7 +1,7 @@
 import { BrowserWindow, ipcMain, type WebContents } from 'electron';
 import { WINDOW_CHANNELS } from '../shared/ipc/channels';
 import { EmptySchema, WindowSetDockLabSchema } from './ipc-schemas';
-import { createSafeValidatedHandler } from './ipc-validation-middleware';
+import { createValidatedHandler } from './ipc-validation-middleware';
 import { getDockLabEnabledLocalPref, setDockLabEnabledLocalPref } from './local-prefs';
 import { getRendererWebContents } from './window-backend';
 import { isIntentOs } from '../shared/intent-os';
@@ -103,15 +103,11 @@ export function registerDockLabHandlers(effects: DockLabEffects): void {
   registeredEffects = effects;
   ipcMain.handle(
     WINDOW_CHANNELS.GET_DOCK_LAB,
-    createSafeValidatedHandler(
-      EmptySchema,
-      async () => ({ enabled }),
-      WINDOW_CHANNELS.GET_DOCK_LAB,
-    ),
+    createValidatedHandler(EmptySchema, async () => ({ enabled }), WINDOW_CHANNELS.GET_DOCK_LAB),
   );
   ipcMain.handle(
     WINDOW_CHANNELS.SET_DOCK_LAB,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WindowSetDockLabSchema,
       async (event, request) => ({
         enabled: await setDockLabEnabled(request.enabled, effects, effects.isDock(event.sender)),

@@ -3,7 +3,7 @@
   import { useOperationalPanel } from './operational-panel.svelte';
   import { createWindowItemProjector, type WindowItem } from './operational-window-items';
   import type { ReasoningHistoryItem } from './reasoning-heading';
-  import type { ContentBlock, ToolUseBlock, MessageRole } from '$shared/types';
+  import type { ContentBlock, ToolUseBlock, MessageRole, MessageMetadata } from '$shared/types';
   import type { TextBlockMedia } from '$shared/types/content-block';
   import {
     classifyToolResults,
@@ -16,8 +16,13 @@
   import { isHydrationPending, mergeHydratedContent } from './block-hydration';
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
-  import { selectCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+  import {
+    selectCollapseIntermediateOutput,
+    selectCollapseToolRuns,
+  } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { groupMessageBlocks } from './operational-run-collapse';
+  import { deriveTurnFold, turnFoldStateKey } from './turn-fold';
+  import TurnFoldRow from './TurnFoldRow.svelte';
   import {
     prepareMessageBlocks,
     renderedBlockText,
@@ -111,6 +116,8 @@
     messageId?: string;
     /** True when this message is the conversation's final assistant message. */
     isLastConversationMessage?: boolean;
+    /** Row metadata: the turn window and stop state drive the "Worked for" fold. */
+    metadata?: MessageMetadata;
     onSetupScriptGenerated?: (script: {
       name: string;
       description: string;
@@ -128,6 +135,7 @@
     agentId,
     messageId,
     isLastConversationMessage = false,
+    metadata,
     onSetupScriptGenerated,
   }: Props = $props();
   const mediaAgent$ = $derived(selectAgentSession(agentId ?? ''));
@@ -234,6 +242,21 @@
   // Group content blocks by <group:Name> tags at the ContentBlock level.
   const collapseToolRuns$ = selectCollapseToolRuns();
   let groupedBlocks = $derived(groupMessageBlocks(blocks, isStreaming, $collapseToolRuns$));
+
+  const collapseIntermediateOutput$ = selectCollapseIntermediateOutput();
+  const turnFold = $derived(
+    deriveTurnFold(groupedBlocks, {
+      enabled: $collapseIntermediateOutput$ && role === 'assistant',
+      isStreaming,
+      metadata,
+    }),
+  );
+  // svelte-ignore state_referenced_locally -- a message renderer keeps one row scope.
+  const turnFoldSaved = operationalPanel.state<{
+    expanded?: boolean;
+    searchOwnsExpansion?: boolean;
+  }>(turnFoldStateKey(rowScope), () => ({}));
+  let turnFoldExpanded = $state(turnFoldSaved.expanded ?? false);
 
   let toolStates = $state<Map<string, 'running' | 'completed' | 'error'>>(new Map());
 
@@ -533,6 +556,17 @@
       grouped ? isVisibleGroupChild(block as ContentBlock) : isVisibleTopLevelBlock(block),
     ),
   );
+  const shownWindowItems = $derived.by(() => {
+    const fold = turnFold;
+    if (!fold || turnFoldExpanded) return windowItems;
+    return windowItems.filter((item) => !fold.hidden.has(item.blockIndex));
+  });
+  // The first block of an open fold has no row above it to space from.
+  const turnFoldRowClass = $derived.by(() => {
+    if (!turnFold || !turnFoldExpanded) return '';
+    const first = groupedBlocks.find(isVisibleTopLevelBlock);
+    return first && !isOperationalClusterBlock(first) ? 'pb-4' : '';
+  });
 </script>
 
 {#snippet renderParsedContentBlock(
@@ -1085,7 +1119,15 @@
   data-operational-stack
   data-operational-stack-empty={windowItems.length || streamingCursor ? undefined : ''}
 >
-  <OperationalWindow items={windowItems} scope={rowScope} row={renderWindowItem} />
+  {#if turnFold}
+    <TurnFoldRow
+      durationMs={turnFold.durationMs}
+      saved={turnFoldSaved}
+      bind:expanded={turnFoldExpanded}
+      class={turnFoldRowClass}
+    />
+  {/if}
+  <OperationalWindow items={shownWindowItems} scope={rowScope} row={renderWindowItem} />
 
   <!-- Show streaming cursor if streaming but no content yet -->
   {#if streamingCursor}

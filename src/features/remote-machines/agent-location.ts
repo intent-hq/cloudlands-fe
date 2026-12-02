@@ -13,6 +13,7 @@
 import { m } from '$shared/paraglide/messages.js';
 import { isCloudTarget } from '$shared/types/agent-node';
 import { AgentStatus, type AgentSession } from '$shared/types';
+import { isAgentRunningState, toAgentRuntimeStateInput } from '$shared/utils/agent-runtime-state';
 import type { RemoteMachine } from '$shared/types/remote-machines';
 import {
   cloudProviderName,
@@ -73,10 +74,10 @@ function agentCloudState(
 ): AgentCloudState | null {
   if (agent.placementError) return null;
   if (agent.cloudStart) return 'starting';
-  if (!agent.nodeId) return agent.effectiveIsolation === 'pending' ? 'starting' : null;
+  if (!agent.nodeId) return remoteAgentLaunching(agent) ? 'starting' : null;
   const state = machine?.cloud?.state;
   if (state && CLOUD_STATES.has(state)) return state as AgentCloudState;
-  return agent.effectiveIsolation === 'pending' ? 'starting' : null;
+  return remoteAgentLaunching(agent) ? 'starting' : null;
 }
 
 /**
@@ -197,6 +198,19 @@ export function agentMachineTooltip(location: AgentMachineLocation): string {
 }
 
 /**
+ * A remote agent whose start is under way. `effectiveIsolation: "pending"`
+ * alone is not enough: a machine records an agent (a transferred one, or one
+ * created without a message) and prepares its checkout only at its next turn.
+ */
+export function remoteAgentLaunching(agent: AgentSession): boolean {
+  if (agent.cloudStart) return true;
+  if (agent.effectiveIsolation !== 'pending') return false;
+  const setupState = agent.setup?.state;
+  if (setupState === 'pending' || setupState === 'running') return true;
+  return isAgentRunningState(toAgentRuntimeStateInput(agent));
+}
+
+/**
  * The conversation notice for a remote agent: it could not start, its machine
  * revoked access or can't be reached, it is still starting, or its setup
  * failed or runs again after it started. Null when it
@@ -210,7 +224,7 @@ export function agentPlacementNoticeKind(
   if (agent.placementError) return 'failed';
   if (location.state === 'revoked') return 'revoked';
   if (location.state === 'unreachable') return 'unreachable';
-  if (agent.effectiveIsolation === 'pending' || agent.cloudStart) return 'starting';
+  if (remoteAgentLaunching(agent)) return 'starting';
   if (agent.setup?.state === 'failed') return 'setup-failed';
   // A retried setup runs in the started agent's kept checkout.
   if (agent.setup?.state === 'running') return 'setup-running';

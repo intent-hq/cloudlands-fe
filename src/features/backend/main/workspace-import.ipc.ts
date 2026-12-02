@@ -6,7 +6,9 @@
  * progress pushed on `transfer:import-progress`. Production deps: the
  * invoking window's backend client as the TARGET (resolved per start from the
  * IPC event sender), Electron's open dialog, and a plain fs file handle for
- * random-access archive reads.
+ * random-access archive reads. On a remote backend the archive chunks ride
+ * per-transfer connections (`requestRouted`); control calls stay on the
+ * window's main client.
  */
 
 import { promises as fs } from 'node:fs';
@@ -21,6 +23,8 @@ import type {
 } from '../../../shared/types/workspace-transfer';
 import { getBackendClientForIpcEvent } from './backend.ipc';
 import type { JsonRpcClient } from './json-rpc-client';
+import { requestRouted } from './transfer-connections';
+import type { RelayRpcClient } from './workspace-transfer-relay';
 import {
   createWorkspaceImportRelay,
   type ImportFileSource,
@@ -87,6 +91,15 @@ function isOwnerGone(ownerId: number): boolean {
   return !contents || contents.isDestroyed();
 }
 
+/** The target as the relay sees it: transfer methods route off the main client. */
+function routeTargetTransfers(target: JsonRpcClient, backendId: string): RelayRpcClient {
+  return {
+    request: (method, params, options) => requestRouted(target, method, params, options, backendId),
+    on: (event, listener) => target.on(event, listener),
+    off: (event, listener) => target.off(event, listener),
+  };
+}
+
 function getRelay(): WorkspaceImportRelay {
   if (!relay) {
     relay = createWorkspaceImportRelay({
@@ -111,9 +124,10 @@ export function registerWorkspaceImportHandlers(): void {
   ipcMain.handle(TRANSFER.IMPORT_START, async (event, params?: ImportStartParams) => {
     // The TARGET is the backend bound to the invoking window — not the global
     // primary client, which may point at a different daemon.
-    let client: JsonRpcClient;
+    let client: RelayRpcClient;
     try {
-      client = getBackendClientForIpcEvent(event).client;
+      const bound = getBackendClientForIpcEvent(event);
+      client = routeTargetTransfers(bound.client, bound.backendId);
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error) };
     }

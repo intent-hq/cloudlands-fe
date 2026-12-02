@@ -86,6 +86,7 @@ vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
   ),
 }));
 vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+  selectWorkspaceById: { select: () => undefined },
   selectWorkspaceItems: () =>
     readable(
       [
@@ -930,19 +931,6 @@ describe('WorkspaceTabStrip', () => {
     await fireEvent.click(closeRight);
     expect(mocks.dispatch).not.toHaveBeenCalled();
     expect(mocks.goto).not.toHaveBeenCalled();
-  });
-
-  it('does not offer Share from the tab context menu, even on an owned tab', async () => {
-    render(WorkspaceTabStrip);
-
-    // Alpha reports `myRole: 'owner'`; Share lives in the workspace ⋯ menu only.
-    await fireEvent.contextMenu(screen.getByRole('tab', { name: /Alpha/ }));
-    await screen.findByRole('menuitem', { name: 'Close' });
-
-    expect(screen.queryByRole('menuitem', { name: 'Share…' })).toBeNull();
-    expect(mocks.dispatch).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'workspaceShare/openDialog' }),
-    );
   });
 
   it('closes other workspace tabs in order and focuses the context target', async () => {

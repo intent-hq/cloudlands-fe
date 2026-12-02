@@ -21,7 +21,7 @@ import type { LogRepository } from './log.repository';
 import { m } from '../../../shared/paraglide/messages.js';
 
 import { LOG_CHANNELS } from '../../../shared/ipc/channels';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { EmptySchema } from '../../../main/ipc-schemas';
 
 // ============================================================================
@@ -149,7 +149,7 @@ export function setupLogIPC() {
   // Track a file change event - delegate to activity log
   ipcMain.handle(
     LOG_CHANNELS.TRACK_FILE_CHANGE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       TrackFileChangeSchema,
       async (_, validated): Promise<CommandResponse<any>> => {
         try {
@@ -176,7 +176,7 @@ export function setupLogIPC() {
   // Track an agent event - emit to the event system
   ipcMain.handle(
     LOG_CHANNELS.TRACK_AGENT_EVENT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       TrackAgentEventSchema,
       async (_, validated): Promise<CommandResponse<WorkspaceEvent>> => {
         try {
@@ -215,7 +215,7 @@ export function setupLogIPC() {
   // Track an MCP tool call - emit to the event system
   ipcMain.handle(
     LOG_CHANNELS.TRACK_MCP_CALL,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       TrackMcpCallSchema,
       async (_, validated): Promise<CommandResponse<WorkspaceEvent>> => {
         try {
@@ -244,7 +244,7 @@ export function setupLogIPC() {
   // Get log file paths
   ipcMain.handle(
     LOG_CHANNELS.PATHS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async (): Promise<CommandResponse<LogPaths>> => {
         try {
@@ -466,7 +466,7 @@ export function setupLogIPC() {
   // Persist renderer logs to disk
   ipcMain.handle(
     LOG_CHANNELS.PERSIST_RENDERER_LOGS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       PersistRendererLogsSchema,
       async (_, validated): Promise<CommandResponse<void>> => {
         try {

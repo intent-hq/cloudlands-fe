@@ -34,7 +34,6 @@ vi.mock('electron', () => ({
   },
 }));
 vi.mock('./ipc-validation-middleware', () => ({
-  createSafeValidatedHandler: (_schema: unknown, handler: unknown) => handler,
   createValidatedHandler: (_schema: unknown, handler: unknown) => handler,
 }));
 vi.mock('../shared/logger', () => ({

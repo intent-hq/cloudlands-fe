@@ -158,6 +158,14 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
   selectHidesOwnerWorkspaceActions: Object.assign(() => mocks.readable(() => false), {
     select: () => false,
   }),
+  selectCanShareWorkspace: Object.assign(() => mocks.readable(() => false), {
+    select: () => false,
+  }),
+}));
+
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', () => ({
+  selectCanSetWorkspaceAutoArchive: { select: () => false },
+  selectWorkspaceAutoArchiveDisabled: { select: () => false },
 }));
 
 vi.mock('$store/renderer/slices/hardware-console/hardware-console-selectors', () => ({
@@ -259,9 +267,9 @@ describe('ChatWorkspaceCard overflow menu', () => {
     expect(mocks.goto).not.toHaveBeenCalled();
     expect(screen.getByRole('menuitem', { name: 'Open' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Open in New Window' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Archive Workspace' })).toBeTruthy();
     expect(
-      screen.getByRole('menuitem', { name: m.chat_chatWorkspaceCard_menu_deleteSpace_label() }),
+      screen.getByRole('menuitem', { name: m.workspace_card_deleteSpace_label() }),
     ).toBeTruthy();
 
     await fireEvent.keyDown(document, { key: 'Escape' });
@@ -434,7 +442,7 @@ describe('ChatWorkspaceCard overflow menu', () => {
 
     await openMenu();
     mocks.dispatch.mockClear();
-    await fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }));
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Archive Workspace' }));
     expect(
       mocks.dispatch.mock.calls.filter(
         ([action]) => action.type === 'workspaceOperations/requestArchiveWorkspace',
@@ -449,7 +457,7 @@ describe('ChatWorkspaceCard overflow menu', () => {
     await openMenu();
     mocks.dispatch.mockClear();
     await fireEvent.click(
-      screen.getByRole('menuitem', { name: m.chat_chatWorkspaceCard_menu_deleteSpace_label() }),
+      screen.getByRole('menuitem', { name: m.workspace_card_deleteSpace_label() }),
     );
     expect(
       mocks.dispatch.mock.calls.filter(
