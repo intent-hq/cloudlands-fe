@@ -387,9 +387,10 @@ const mockAgentSession$ = writable<
     }
   | undefined
 >(undefined);
-// Raw `providers.enabled` map (settings-derived disabled state, intent#5737).
-// Empty by default: an absent entry is "not disabled", so existing tests that
-// only manipulate the enabled/available lists keep working unchanged.
+// The host's projected on/off map (`selectEnabledProviders`, from
+// `host.executionContext.enabledProviderIds`). Empty by default (host list
+// unknown), so existing tests that only manipulate the enabled/available
+// lists keep working unchanged.
 const enabledProvidersMap$ = writable<Record<string, boolean>>({});
 vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
   selectActiveProviderId: () => activeProviderId$,
@@ -948,15 +949,16 @@ describe('ModelPicker guest / collaborator lock', () => {
       expect(screen.queryByRole('option', { name: /Qwen3-8B/ })).toBeNull();
     });
 
-    it('keeps the default provider when Settings has no entry for it', async () => {
-      // A fresh install saves no providers.enabled entry for the default provider.
+    it('hides the default provider when the host has turned it off', async () => {
+      // The host's list decides; the default provider is no longer turned on locally.
       mockModelState.defaultProviderId = 'codex';
-      enabledProvidersMap$.set({ 'claude-code': true });
+      enabledProvidersMap$.set({ auggie: true, codex: false, 'claude-code': true });
       withMachine();
       renderAgentPicker('gpt-5');
       await fireEvent.click(screen.getByRole('button'));
-      expect(await screen.findByRole('tab', { name: /Codex/ })).toBeTruthy();
-      expect(screen.getByRole('option', { name: /gpt-machine-only/ })).toBeTruthy();
+      expect(await screen.findByRole('tab', { name: /Claude Code/ })).toBeTruthy();
+      expect(screen.queryByRole('tab', { name: /Codex/ })).toBeNull();
+      expect(screen.queryByRole('option', { name: /gpt-machine-only/ })).toBeNull();
     });
 
     it('hides a profile that cannot be sent to the machine and keeps one that can', async () => {

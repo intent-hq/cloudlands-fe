@@ -5,7 +5,6 @@ import { providerRefBaseId } from '$shared/provider-profiles';
 import {
   selectEffectiveDefaultProviderId,
   selectNormalizedProviderId,
-  selectProviderCatalogEntry,
 } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
 import { store as appStore } from '$store/renderer/store';
 
@@ -242,55 +241,44 @@ export function isProviderEnabled(
   );
 }
 
+/** The base provider id a picker entry is enabled under (§5.54: profiles follow their base). */
+function enablementKey(providerId: string, workspaceId?: string): string {
+  return selectNormalizedProviderId.select(
+    appStore.state,
+    providerRefBaseId(providerId),
+    workspaceId,
+  );
+}
+
 /**
- * Return true when `providerId` (or a profile reference's base provider) was
- * explicitly disabled in Settings > Agents:
- * `providers.enabled[id] === false` for a provider whose catalog row allows
- * disabling (the daemon's `ensure_provider_enabled` gate). Unlike the
- * available+enabled set this reads settings alone — an absent entry (map not
- * hydrated yet) or an unavailable-but-enabled provider is NOT disabled — so
- * the answer never waits on an availability probe or a daemon event.
+ * Return true when the connected host turns `providerId` (or a profile
+ * reference's base provider) off. `enabledProviders` is the daemon-owned
+ * projection ({@link selectEnabledProviders} or its workspace-scoped
+ * counterpart, PROTOCOL §5.12), never the saved settings map. While that list
+ * is unknown nothing counts as off, so the answer never waits on a read.
  */
-export function isProviderDisabledInSettings(
+export function isProviderTurnedOff(
   enabledProviders: Record<string, boolean>,
   providerId: string,
   workspaceId?: string,
 ): boolean {
   if (!providerId) return false;
-  // Enablement stays keyed by the base provider (§5.54): a profile is disabled
-  // exactly when its base provider is.
-  const normalizedId = selectNormalizedProviderId.select(
-    appStore.state,
-    providerRefBaseId(providerId),
-    workspaceId,
-  );
-  const entry = selectProviderCatalogEntry.select(appStore.state, normalizedId, workspaceId);
-  if (entry?.canBeDisabled === false) return false;
-  return enabledProviders[normalizedId] === false;
+  return enabledProviders[enablementKey(providerId, workspaceId)] === false;
 }
 
 /**
- * Return true when `providerId` (or a profile reference's base provider) is
- * turned on in Settings > Providers, read as that page reads it: an absent
- * entry is off, except for the default provider, which only an explicit
- * `false` turns off. A machine's picker uses this, since a machine's report
- * can offer providers this backend never turned on.
+ * Return true when the connected host turns `providerId` (or a profile
+ * reference's base provider) on, per the same daemon-owned projection. While
+ * that list is unknown nothing counts as on. A machine's picker uses this,
+ * since a machine's report can offer providers this backend turns off.
  */
-export function isProviderEnabledInSettings(
+export function isProviderTurnedOn(
   enabledProviders: Record<string, boolean>,
   providerId: string,
-  { defaultProviderId, workspaceId }: { defaultProviderId?: string; workspaceId?: string } = {},
+  workspaceId?: string,
 ): boolean {
   if (!providerId) return false;
-  const normalize = (id: string) =>
-    selectNormalizedProviderId.select(appStore.state, providerRefBaseId(id), workspaceId);
-  const normalizedId = normalize(providerId);
-  const entry = selectProviderCatalogEntry.select(appStore.state, normalizedId, workspaceId);
-  if (entry?.canBeDisabled === false) return true;
-  const isDefault = !!defaultProviderId && normalize(defaultProviderId) === normalizedId;
-  return isDefault
-    ? enabledProviders[normalizedId] !== false
-    : enabledProviders[normalizedId] === true;
+  return enabledProviders[enablementKey(providerId, workspaceId)] === true;
 }
 
 /**

@@ -25,6 +25,7 @@ import {
 import { createCollection } from '@themislib/themis/utils/collections/collection-utils';
 import { initialState } from './specialists-slice';
 import type { StoreState } from '../../types';
+import { withHostEnabledProviders } from '../../../../test/fixtures/host-enabled-providers';
 import { SPECIALISTS } from '$lib/constants/specialists';
 
 /**
@@ -727,11 +728,15 @@ describe('specialists selectors', () => {
     });
 
     it('selectEffectiveCodingAgent should return a fallback without throwing', () => {
-      const state = {
-        ...legacyState(),
-        providerSettings: { enabledProviders: {} },
-        model: { defaultProviderId: 'auggie' },
-      } as unknown as StoreState;
+      // The host turns the active provider on; it is no longer added locally.
+      const state = withHostEnabledProviders(
+        {
+          ...legacyState(),
+          providerSettings: { enabledProviders: {} },
+          model: { defaultProviderId: 'auggie' },
+        },
+        ['auggie'],
+      );
       expect(() =>
         selectEffectiveCodingAgent.select(state, 'nonexistent-specialist'),
       ).not.toThrow();

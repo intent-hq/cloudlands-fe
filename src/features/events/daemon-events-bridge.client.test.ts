@@ -219,7 +219,11 @@ import {
   selectChatIsInterrupting,
   selectChatLastTurnInterrupted,
 } from '$store/renderer/slices/chat-state/chat-state-selectors';
-import { selectEnabledProviderIds } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+import {
+  selectEnabledProviderIds,
+  selectSavedEnabledProviders,
+} from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+import { setHostEnabledProviders } from '../../test/fixtures/host-enabled-providers';
 import {
   DAEMON_EVENTS_SUBSCRIBE_TYPES,
   __resetDaemonEventsBridgeForTests,
@@ -929,9 +933,10 @@ describe('daemonEventsBridge (wire contract — agent:idle clears the spinner)',
     expect(state.mcpSettings.enabled).toBe(true);
   });
 
-  it('propagates a providers.enabled toggle from settings:changed into the enabled-provider-ids selector', async () => {
+  it('applies a providers.enabled toggle from settings:changed to the saved map, leaving enablement to the host list', async () => {
     await primeBridge();
     const handler = capturedHandlers[0]!;
+    setHostEnabledProviders(['auggie']);
 
     const settingsChanged = (id: string, enabled: Record<string, boolean>) => ({
       method: 'events.event',
@@ -951,14 +956,18 @@ describe('daemonEventsBridge (wire contract — agent:idle clears the spinner)',
     handler(settingsChanged('evt-set-2', { auggie: true, codex: false }));
     expect(selectEnabledProviderIds.select(appStore.state)).not.toContain('codex');
 
-    // Toggling the provider ON in Settings arrives as the same event shape —
-    // the slice and selector must reflect it live, no restart required.
+    // Toggling the provider ON in Settings arrives as the same event shape:
+    // the saved map follows it live, but only the host's list turns it on.
     handler(settingsChanged('evt-set-3', { auggie: true, codex: true }));
 
-    const state = appStore.state as {
-      providerSettings: { enabledProviders: Record<string, boolean> };
-    };
-    expect(state.providerSettings.enabledProviders).toEqual({ auggie: true, codex: true });
+    expect(selectSavedEnabledProviders.select(appStore.state)).toEqual({
+      auggie: true,
+      codex: true,
+    });
+    expect(selectEnabledProviderIds.select(appStore.state)).not.toContain('codex');
+
+    // The host's refreshed execution context carries the new list.
+    setHostEnabledProviders(['auggie', 'codex']);
     expect(selectEnabledProviderIds.select(appStore.state)).toContain('codex');
   });
 
@@ -4697,6 +4706,7 @@ describe('daemonEventsBridge (fan-out scope gate — subscriptionId-aware delive
     'skills:changed',
     'mcp.servers:status-changed',
     'workspace:updated',
+    'host:execution-context-changed',
   ])('forwards only admitted %s events to the catalog owner', async (type) => {
     const { workspaceCatalogEventReceived } =
       await import('$store/renderer/slices/provider-catalog/provider-catalog-slice');

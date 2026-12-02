@@ -1,7 +1,9 @@
-import { hostExecutionConnectionChanged } from '../host-execution/host-execution-slice';
+import {
+  hostEnablementAccepted,
+  hostExecutionConnectionChanged,
+} from '../host-execution/host-execution-slice';
 import { createAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
-import { resolveProviderEnabled } from '$shared/provider-catalog';
 import { isFastModeSettingKey } from '$shared/provider-profiles';
 import type { FolderLoginProvider } from '$lib/provider-profile-kinds';
 import { providerCatalogLoaded } from '../provider-catalog/provider-catalog-slice';
@@ -157,15 +159,13 @@ export const setProviderEnabled = createAction<
   [payload: { providerId: string; enabled: boolean }, request?: ProviderSettingsRequestContext]
 >('providerSettings/setProviderEnabled');
 
-export const toggleProvider = createAction<[providerId: string]>('providerSettings/toggleProvider');
-
 export const ensureEnabledIfUnset = createAction<[providerId: string]>(
   'providerSettings/ensureEnabledIfUnset',
 );
 
-export const loadEnabledProvidersFromStorage = createAction<[providers: Record<string, boolean>]>(
-  'providerSettings/loadEnabledProvidersFromStorage',
-);
+export const loadEnabledProvidersFromStorage = createAction<
+  [providers: Record<string, boolean> | null]
+>('providerSettings/loadEnabledProvidersFromStorage');
 
 /**
  * Dispatched by the persistence saga when the daemon rejects an enablement
@@ -272,18 +272,6 @@ providerSettingsReducer.with(
     };
   },
 );
-providerSettingsReducer.with(toggleProvider, (state, { payload: [providerId] }) => {
-  if (!canBeDisabled(state, providerId)) return state;
-  const enabled = !resolveProviderEnabled(state.enabledProviders, providerId);
-  return {
-    ...beginWrite(state, `enabled:${providerId}`),
-    enabledProviders: { ...state.enabledProviders, [providerId]: enabled },
-    pendingEnablementOverrides: {
-      ...state.pendingEnablementOverrides,
-      [providerId]: enabled,
-    },
-  };
-});
 providerSettingsReducer.with(ensureEnabledIfUnset, (state, { payload: [providerId] }) => {
   if (state.enabledProviders[providerId] !== undefined) {
     return state;
@@ -304,19 +292,28 @@ providerSettingsReducer.with(
     return { ...state, pendingEnablementOverrides: pending };
   },
 );
-providerSettingsReducer.with(loadEnabledProvidersFromStorage, (state, { payload: [providers] }) => {
-  // Hydration (boot snapshot or settings:changed) never clobbers newer
-  // local intent: still-pending overrides win over the incoming map, and a
-  // matching incoming value confirms (retires) the override.
-  const pending: Record<string, boolean> = {};
-  for (const [providerId, enabled] of Object.entries(state.pendingEnablementOverrides)) {
-    if (providers[providerId] !== enabled) pending[providerId] = enabled;
-  }
-  return {
+providerSettingsReducer.with(
+  loadEnabledProvidersFromStorage,
+  (state, { payload: [providers] }) => ({
+    // Hydration (boot snapshot or settings:changed) never clobbers newer
+    // local intent: still-pending overrides win over the incoming saved map.
+    // `null` is no saved map (absent or reset).
     ...state,
-    enabledProviders: { ...providers, ...pending },
-    pendingEnablementOverrides: pending,
-  };
+    enabledProviders: { ...providers, ...state.pendingEnablementOverrides },
+    enabledProvidersSaved: providers !== null,
+  }),
+);
+// The host's enabled list (PROTOCOL §5.12) confirms a toggle: an override
+// retires only once a host reply the host slice accepted matches it, so a
+// toggle never flips back while the refreshed list loads.
+providerSettingsReducer.with(hostEnablementAccepted, (state, { payload: [enabledIds] }) => {
+  const entries = Object.entries(state.pendingEnablementOverrides);
+  const pending = Object.fromEntries(
+    entries.filter(([providerId, enabled]) => enabledIds.includes(providerId) !== enabled),
+  );
+  return Object.keys(pending).length === entries.length
+    ? state
+    : { ...state, pendingEnablementOverrides: pending };
 });
 
 providerSettingsReducer.with(hostExecutionConnectionChanged, () => initialState);

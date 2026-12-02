@@ -136,16 +136,20 @@ export function isProviderAuthenticationErrorForEntry(
 }
 
 /**
- * Resolve a provider's effective enabled state from the persisted enabled
- * map. Providers that cannot be disabled are always enabled; every other
- * provider defaults to disabled when unset. An explicit true/false entry
- * always wins once the user toggles the provider.
+ * The connected host's enabled providers (`host.executionContext`
+ * `enabledProviderIds`, PROTOCOL §5.12 "Effective provider enablement") as a
+ * complete on/off map over `knownProviderIds`. The daemon owns the rule;
+ * clients never re-derive it from `providers.enabled`. An unknown list
+ * (null) maps to `{}`: no provider is known to be on or off.
  */
-export function resolveProviderEnabled(
-  enabledProviders: Record<string, boolean>,
-  providerId: string,
-  opts: { canBeDisabled?: boolean } = {},
-): boolean {
-  if (opts.canBeDisabled === false) return true;
-  return enabledProviders[providerId] ?? false;
+export function projectEnabledProviders(
+  enabledProviderIds: readonly string[] | null | undefined,
+  knownProviderIds: readonly string[],
+): Record<string, boolean> {
+  if (!enabledProviderIds) return {};
+  const enabled = new Set(enabledProviderIds);
+  const projected: Record<string, boolean> = {};
+  for (const id of knownProviderIds) projected[id] = enabled.has(id);
+  for (const id of enabledProviderIds) projected[id] = true;
+  return projected;
 }

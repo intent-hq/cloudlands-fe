@@ -194,10 +194,11 @@ describe('admitted member setup bridge', () => {
     mocks.state.hostExecution = {
       connection: context,
       context: { enabledProviderIds: ['grok', 'droid'] },
+      enabledProviderIds: ['grok', 'droid'],
     };
     mocks.state.agentAvailability = {
       providerStatusMap: { grok: { available: true }, droid: { available: true } },
     };
-    expect(selectAvailableEnabledProviderIds.select(mocks.state)).toEqual(['grok', 'droid']);
+    expect(selectAvailableEnabledProviderIds.select(mocks.state)).toEqual(['droid', 'grok']);
   });
 });

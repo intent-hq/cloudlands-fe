@@ -46,8 +46,8 @@
     isProviderAuthenticationReady,
   } from '$shared/types/provider-availability';
   import {
-    isProviderDisabledInSettings,
-    isProviderEnabledInSettings,
+    isProviderTurnedOff,
+    isProviderTurnedOn,
     toDropdownOptions,
   } from '$lib/components/chat/input/model-picker-utils';
   import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
@@ -278,11 +278,7 @@
       providerRefs: expandProviderIdsWithProfiles(
         $catalogEntries$.map((entry) => entry.id),
         $providerProfiles$,
-      ).filter((ref) =>
-        isProviderEnabledInSettings($enabledProviders$, ref, {
-          defaultProviderId: $activeProviderId$ || $defaultProviderId$,
-        }),
-      ),
+      ).filter((ref) => isProviderTurnedOn($enabledProviders$, ref)),
       groupLabel: (ref) => ref,
       // A machine that lists no models for a profile offers the backend's list.
       catalogModels: Object.fromEntries(
@@ -381,7 +377,7 @@
   // Auto-select first available provider if current selection is unavailable
   // BUT: Don't override if the provider matches the user's explicit choice from the active provider selector
   $effect(() => {
-    const isSelectedDisabled = isProviderDisabledInSettings($enabledProviders$, selectedProvider);
+    const isSelectedDisabled = isProviderTurnedOff($enabledProviders$, selectedProvider);
     if (isSelectedDisabled) {
       const fallback = availableProviders[0]?.id ?? '';
       selectedProvider = fallback;
@@ -685,7 +681,7 @@
     const providerId =
       overrideProvider ?? split.providerId ?? (selectedProvider || $defaultProviderId$);
     const modelId = split.modelId;
-    if (isProviderDisabledInSettings($enabledProviders$, providerId)) return true;
+    if (isProviderTurnedOff($enabledProviders$, providerId)) return true;
     const entry = getProviderStatusFromResult(providerAvailability, providerId);
     if (
       entry !== undefined &&

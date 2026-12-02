@@ -16,7 +16,6 @@ import {
   setAtomicDefaultModel,
   activeProviderAccepted,
   atomicDefaultModelAccepted,
-  toggleProvider,
   providerSettingsSessionOpened,
   providerSettingsSessionClosed,
   providerSettingsRequestSettled,
@@ -31,6 +30,24 @@ import {
 } from './provider-settings-slice';
 import { providerCatalogLoaded } from '../provider-catalog/provider-catalog-slice';
 import { MOCK_PROVIDER_CATALOG } from '../../../../test/fixtures/provider-catalog.fixture';
+import {
+  hostEnablementAccepted,
+  hostExecutionReceived,
+} from '../host-execution/host-execution-slice';
+import type { HostExecutionContext } from '$shared/types/host-execution';
+
+const HOST_CONTEXT: HostExecutionContext = {
+  defaultProviderId: null,
+  defaultModelId: null,
+  repositoryConnections: [],
+  gitCredentialPolicy: {
+    provider: 'github',
+    protocol: 'https',
+    host: 'github.com',
+    managedHelperEnabled: false,
+    setting: 'sourceControl.github.exposeGitCredentialToChildren',
+  },
+};
 
 // Most cases exercise the slice after catalog hydration (boot-time contract:
 // the provider-catalog seeder lands before any user toggles).
@@ -176,29 +193,6 @@ describe('providerSettingsReducer', () => {
       expect(prev.enabledProviders['claude-code']).toBe(true);
     });
 
-    it('should toggle from false to true', () => {
-      const prev: ProviderSettingsState = {
-        ...initialState,
-        enabledProviders: { 'claude-code': false },
-      };
-      const state = providerSettingsReducer(prev, toggleProvider('claude-code'));
-      expect(state.enabledProviders['claude-code']).toBe(true);
-    });
-
-    it('should toggle from true to false', () => {
-      const prev: ProviderSettingsState = {
-        ...initialState,
-        enabledProviders: { 'claude-code': true },
-      };
-      const state = providerSettingsReducer(prev, toggleProvider('claude-code'));
-      expect(state.enabledProviders['claude-code']).toBe(false);
-    });
-
-    it('should toggle an unset provider to true', () => {
-      const state = providerSettingsReducer(initialState, toggleProvider('claude-code'));
-      expect(state.enabledProviders['claude-code']).toBe(true);
-    });
-
     it('should enable provider if unset', () => {
       const state = providerSettingsReducer(initialState, ensureEnabledIfUnset('claude-code'));
       expect(state.enabledProviders['claude-code']).toBe(true);
@@ -229,20 +223,6 @@ describe('providerSettingsReducer', () => {
       );
       expect(state.enabledProviders['auggie']).toBe(false);
     });
-
-    it('should toggle unset auggie on (no default-provider enabled-if-unset exception)', () => {
-      const state = providerSettingsReducer(initialState, toggleProvider('auggie'));
-      expect(state.enabledProviders['auggie']).toBe(true);
-    });
-
-    it('should toggle auggie back on from an explicit false', () => {
-      const prev: ProviderSettingsState = {
-        ...initialState,
-        enabledProviders: { auggie: false },
-      };
-      const state = providerSettingsReducer(prev, toggleProvider('auggie'));
-      expect(state.enabledProviders['auggie']).toBe(true);
-    });
   });
 
   describe('boot settings hydration vs local intent (monorepo#1986)', () => {
@@ -258,13 +238,6 @@ describe('providerSettingsReducer', () => {
       expect(hydrated.enabledProviders).toEqual({ auggie: true, 'claude-code': true });
     });
 
-    it('keeps a just-toggled provider when a stale boot snapshot hydrates afterwards', () => {
-      const toggled = providerSettingsReducer(initialState, toggleProvider('claude-code'));
-      expect(toggled.enabledProviders['claude-code']).toBe(true);
-      const hydrated = providerSettingsReducer(toggled, loadEnabledProvidersFromStorage({}));
-      expect(hydrated.enabledProviders['claude-code']).toBe(true);
-    });
-
     it('keeps newer local intent over a conflicting hydration until the daemon confirms', () => {
       const clicked = providerSettingsReducer(
         initialState,
@@ -277,17 +250,39 @@ describe('providerSettingsReducer', () => {
       expect(conflicting.enabledProviders['claude-code']).toBe(true);
     });
 
-    it('applies a daemon-originated change once a prior hydration confirmed the local intent', () => {
+    it('ignores a host reply the host slice did not accept', () => {
       const clicked = providerSettingsReducer(
         initialState,
         setProviderEnabled({ providerId: 'claude-code', enabled: true }),
       );
-      // The persisted write echoes back — the daemon now agrees.
-      const confirmed = providerSettingsReducer(
+      const stale = providerSettingsReducer(
+        clicked,
+        hostExecutionReceived('old', 0, { ...HOST_CONTEXT, enabledProviderIds: ['claude-code'] }),
+      );
+      expect(stale.pendingEnablementOverrides).toEqual({ 'claude-code': true });
+    });
+
+    it('records when the daemon has no saved map', () => {
+      const absent = providerSettingsReducer(initialState, loadEnabledProvidersFromStorage(null));
+      expect(absent.enabledProvidersSaved).toBe(false);
+      const saved = providerSettingsReducer(absent, loadEnabledProvidersFromStorage({}));
+      expect(saved.enabledProvidersSaved).toBe(true);
+    });
+
+    it("retires a toggle only once the host's enabled list confirms it", () => {
+      const clicked = providerSettingsReducer(
+        initialState,
+        setProviderEnabled({ providerId: 'claude-code', enabled: true }),
+      );
+      const echoed = providerSettingsReducer(
         clicked,
         loadEnabledProvidersFromStorage({ 'claude-code': true }),
       );
-      expect(confirmed.enabledProviders['claude-code']).toBe(true);
+      expect(echoed.pendingEnablementOverrides).toEqual({ 'claude-code': true });
+      const stale = providerSettingsReducer(echoed, hostEnablementAccepted(['codex']));
+      expect(stale.pendingEnablementOverrides).toEqual({ 'claude-code': true });
+      const confirmed = providerSettingsReducer(stale, hostEnablementAccepted(['claude-code']));
+      expect(confirmed.pendingEnablementOverrides).toEqual({});
       // A later daemon-originated disable (another window) applies verbatim.
       const disabled = providerSettingsReducer(
         confirmed,

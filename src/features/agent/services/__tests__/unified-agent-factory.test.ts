@@ -11,6 +11,7 @@ import type { Workspace } from '$shared/types';
 import { AgentStatus } from '$shared/types';
 import { agentCircuitBreaker } from '$shared/services/agent-circuit-breaker';
 import { withLegacyPrincipal } from '../../../../test/fixtures/principal-state';
+import { withHostEnabledProviders } from '../../../../test/fixtures/host-enabled-providers';
 
 const { mockStoreDispatch, backendRequestMock, mockStoreState } = vi.hoisted(() => ({
   mockStoreDispatch: vi.fn(),
@@ -781,15 +782,19 @@ describe('UnifiedAgentFactory', () => {
 
   describe('active-provider availability guard (D1-B)', () => {
     it('refuses to create an agent when the active provider (implicit, no explicit config.provider) is confirmed unavailable', async () => {
-      mockStoreState.current = {
-        ...mockStoreState.current,
-        providerSettings: { enabledProviders: {} },
-        model: { defaultProviderId: 'claude-code' },
-        agentAvailability: {
-          hasCheckedOnce: true,
-          providerStatusMap: { 'claude-code': { available: false } },
+      // The host turns the active provider on; only availability differs.
+      mockStoreState.current = withHostEnabledProviders(
+        {
+          ...mockStoreState.current,
+          providerSettings: { enabledProviders: {} },
+          model: { defaultProviderId: 'claude-code' },
+          agentAvailability: {
+            hasCheckedOnce: true,
+            providerStatusMap: { 'claude-code': { available: false } },
+          },
         },
-      };
+        ['claude-code'],
+      ) as unknown as Record<string, unknown>;
 
       const result = await factory.createAgent(mockWorkspace, {
         name: 'Test Agent',
@@ -802,15 +807,19 @@ describe('UnifiedAgentFactory', () => {
     });
 
     it('creates the agent normally when the active provider is available', async () => {
-      mockStoreState.current = {
-        ...mockStoreState.current,
-        providerSettings: { enabledProviders: {} },
-        model: { defaultProviderId: 'claude-code' },
-        agentAvailability: {
-          hasCheckedOnce: true,
-          providerStatusMap: { 'claude-code': { available: true } },
+      // The host turns the active provider on; only availability differs.
+      mockStoreState.current = withHostEnabledProviders(
+        {
+          ...mockStoreState.current,
+          providerSettings: { enabledProviders: {} },
+          model: { defaultProviderId: 'claude-code' },
+          agentAvailability: {
+            hasCheckedOnce: true,
+            providerStatusMap: { 'claude-code': { available: true } },
+          },
         },
-      };
+        ['claude-code'],
+      ) as unknown as Record<string, unknown>;
 
       const result = await factory.createAgent(mockWorkspace, {
         name: 'Test Agent',
