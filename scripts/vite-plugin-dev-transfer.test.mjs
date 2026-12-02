@@ -266,6 +266,72 @@ describe('external source maps', () => {
     expect(response.body.toString()).toContain('data:application/json');
   });
 
+  /** Like Vite's transform middleware: 304 when the client's ETag matches the code. */
+  function etagServer(options) {
+    const etag = 'W/"same-code"';
+    let downstreamSaw;
+    const portPromise = serveBehindMiddleware((request, response) => {
+      downstreamSaw = request.headers['if-none-match'];
+      if (request.headers['if-none-match'] === etag) {
+        response.statusCode = 304;
+        response.end();
+        return;
+      }
+      response.setHeader('Content-Type', 'text/javascript');
+      response.setHeader('ETag', etag);
+      response.end(moduleWithMap);
+    }, options);
+    return { etag, portPromise, downstreamSaw: () => downstreamSaw };
+  }
+
+  it('answers a revalidation in full when it no longer holds the map, as after a restart', async () => {
+    const { etag, portPromise } = etagServer();
+    const port = await portPromise;
+    const revalidated = await request(port, '/src/a.ts', { headers: { 'if-none-match': etag } });
+    const mapUrl = revalidated.body.toString().match(/\/\/# sourceMappingURL=(\S+)$/)?.[1];
+
+    expect(revalidated.status).toBe(200);
+    expect((await request(port, mapUrl)).status).toBe(200);
+  });
+
+  it('answers a revalidation in full once the store has evicted that map', async () => {
+    const { etag, portPromise } = etagServer({ maxSourcemapBytes: 1 });
+    const port = await portPromise;
+    await request(port, '/src/a.ts');
+    await request(port, '/src/b.ts');
+
+    const revalidated = await request(port, '/src/a.ts', { headers: { 'if-none-match': etag } });
+    expect(revalidated.status).toBe(200);
+  });
+
+  it('keeps revalidation for modules it has already served in this process', async () => {
+    const { etag, portPromise, downstreamSaw } = etagServer();
+    const port = await portPromise;
+    await request(port, '/src/a.ts');
+
+    const revalidated = await request(port, '/src/a.ts', { headers: { 'if-none-match': etag } });
+    expect(revalidated.status).toBe(304);
+    expect(downstreamSaw()).toBe(etag);
+  });
+
+  it('keeps revalidation for served responses that carried no inline map', async () => {
+    const etag = 'W/"css"';
+    const port = await serveBehindMiddleware((request, response) => {
+      if (request.headers['if-none-match'] === etag) {
+        response.statusCode = 304;
+        response.end();
+        return;
+      }
+      response.setHeader('Content-Type', 'text/css');
+      response.end('body{color:red}');
+    });
+    await request(port, '/a.css');
+
+    expect((await request(port, '/a.css', { headers: { 'if-none-match': etag } })).status).toBe(
+      304,
+    );
+  });
+
   it('does not rewrite the maps when disabled', async () => {
     const port = await serveBehindMiddleware(sendJs(moduleWithMap), {
       externalSourcemaps: false,

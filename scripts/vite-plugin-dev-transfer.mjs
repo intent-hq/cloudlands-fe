@@ -11,6 +11,11 @@
 // transform and HTML middlewares answer. Streamed responses (sirv static
 // files, anything that calls `write`) and responses whose headers are already
 // sent pass through unchanged.
+//
+// Vite's ETag ignores the inline map, so after a restart (or once a map is
+// evicted) it would answer a revalidation with 304 and the browser would keep
+// a copy whose map URL this process cannot serve. A conditional request for a
+// URL this process has not answered in full therefore loses If-None-Match.
 import zlib from 'node:zlib';
 
 export const SOURCEMAP_PATH = '/__intent_dev_sourcemap';
@@ -23,6 +28,7 @@ const INLINE_MAP =
 const DEFAULT_THRESHOLD_BYTES = 1024;
 const DEFAULT_LEVEL = 6;
 const DEFAULT_MAP_STORE_BYTES = 256 * 1024 * 1024;
+const MAX_ANSWERED_URLS = 50_000;
 
 function acceptsGzip(header) {
   if (typeof header !== 'string') return false;
@@ -73,6 +79,7 @@ function createMapStore(maxBytes) {
   let bytes = 0;
   return {
     get: (url) => maps.get(url),
+    has: (url) => maps.has(url),
     set(url, base64) {
       const previous = maps.get(url);
       if (previous !== undefined) {
@@ -125,6 +132,16 @@ export function devTransferMiddleware({
   maxSourcemapBytes = DEFAULT_MAP_STORE_BYTES,
 } = {}) {
   const store = createMapStore(maxSourcemapBytes);
+  // URLs answered in full without an inline map, so their cached copies are safe.
+  const answeredWithoutMap = new Set();
+  const recordAnswered = (url, externalized) => {
+    if (externalized) {
+      answeredWithoutMap.delete(url);
+      return;
+    }
+    if (answeredWithoutMap.size >= MAX_ANSWERED_URLS) answeredWithoutMap.clear();
+    answeredWithoutMap.add(url);
+  };
   return (request, response, next) => {
     const method = request.method ?? 'GET';
     if (method !== 'GET' && method !== 'HEAD') return next();
@@ -132,6 +149,9 @@ export function devTransferMiddleware({
     if (externalSourcemaps && moduleUrl.split('?')[0] === SOURCEMAP_PATH) {
       serveSourcemap(request, response, store);
       return;
+    }
+    if (externalSourcemaps && !store.has(moduleUrl) && !answeredWithoutMap.has(moduleUrl)) {
+      delete request.headers['if-none-match'];
     }
     const gzip = acceptsGzip(request.headers['accept-encoding']);
     if (!gzip && !externalSourcemaps) return next();
@@ -145,6 +165,7 @@ export function devTransferMiddleware({
 
     response.write = function write(...args) {
       restore();
+      if (externalSourcemaps && response.statusCode === 200) recordAnswered(moduleUrl, false);
       return originalWrite.apply(this, args);
     };
 
@@ -163,6 +184,7 @@ export function devTransferMiddleware({
         externalSourcemaps && JAVASCRIPT_TYPE.test(contentType(response))
           ? externalizeSourcemap(original, moduleUrl, store)
           : original;
+      if (externalSourcemaps) recordAnswered(moduleUrl, body !== original);
       if (!gzip || !shouldCompress(response, body, threshold)) {
         if (body === original) return originalEnd.call(this, chunk, encoding, callback);
         response.setHeader('Content-Length', body.length);
