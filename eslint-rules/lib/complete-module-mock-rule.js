@@ -26,6 +26,11 @@ import { suppressedLines } from './disable-directives.js';
  * `target` is package-relative without extension (`src/lib/...`), a bare specifier
  * such as `$app/navigation`, or a RegExp over such paths; `$lib/`, `$store/` and
  * relative paths are resolved before comparison.
+ *
+ * `autofix: true` lets `eslint --fix` rewrite an arrow factory whose returns are all
+ * object literals into `async (importOriginal) => ({ ...(await importOriginal()), ... })`
+ * (typed with `typeof import(<path>)` in TypeScript). Turn it on only for modules that
+ * load under test: the fix makes the real module load.
  */
 export function createCompleteModuleMockRule({
   ruleName,
@@ -34,6 +39,7 @@ export function createCompleteModuleMockRule({
   target,
   completeFactories = [],
   completeNames = [],
+  autofix = false,
 }) {
   const factories = new Set(completeFactories);
   const names = new Set(completeNames);
@@ -44,6 +50,7 @@ export function createCompleteModuleMockRule({
     meta: {
       type: 'problem',
       docs: { description },
+      ...(autofix && { fixable: 'code' }),
       schema: [
         {
           type: 'object',
@@ -157,24 +164,79 @@ export function createCompleteModuleMockRule({
         if (factory?.type === 'Identifier') factory = definitionOf(factory);
         if (!FUNCTIONS.has(factory?.type)) return false;
         // A block body that can run off its end returns undefined, not a module.
-        if (
-          factory.body.type === 'BlockStatement' &&
-          factory.body.body.at(-1)?.type !== 'ReturnStatement'
-        ) {
-          return false;
+        const values = returnValues(factory);
+        return (
+          values !== null &&
+          values.length > 0 &&
+          values.every((value) => isComplete(value, factory, module))
+        );
+      }
+
+      // The factory's own return values, or null when a block body can run off its end.
+      function returnValues(factory) {
+        if (factory.body.type !== 'BlockStatement') return [factory.body];
+        if (factory.body.body.at(-1)?.type !== 'ReturnStatement') return null;
+        return returns
+          .filter(
+            (statement) =>
+              sourceCode.getAncestors(statement).findLast((node) => FUNCTIONS.has(node.type)) ===
+              factory,
+          )
+          .map((statement) => statement.argument);
+      }
+
+      // Spreads the real module first into every object an arrow factory returns.
+      function fixer(mock) {
+        const factory = unwrap(mock.arguments[1]);
+        if (factory?.type !== 'ArrowFunctionExpression' || factory.typeParameters) return null;
+        const [param] = factory.params;
+        if (factory.params.length > 1 || (param && param.type !== 'Identifier')) return null;
+        const objects = returnValues(factory)?.map(unwrap);
+        if (!objects?.length || objects.some((node) => node?.type !== 'ObjectExpression')) {
+          return null;
         }
-        const values =
-          factory.body.type !== 'BlockStatement'
-            ? [factory.body]
-            : returns
-                .filter(
-                  (statement) =>
-                    sourceCode
-                      .getAncestors(statement)
-                      .findLast((node) => FUNCTIONS.has(node.type)) === factory,
-                )
-                .map((statement) => statement.argument);
-        return values.length > 0 && values.every((value) => isComplete(value, factory, module));
+        const name = param?.name ?? 'importOriginal';
+        if (
+          !param &&
+          sourceCode.getScope(factory).through.some((ref) => ref.identifier.name === name)
+        ) {
+          return null;
+        }
+        let specifier = unwrap(mock.arguments[0]);
+        if (specifier?.type === 'ImportExpression') specifier = specifier.source;
+        const typed = /\.[cm]?tsx?$/.test(context.filename)
+          ? `<typeof import('${literal(specifier).replace(/\.[cm]?[jt]s$/, '')}')>`
+          : '';
+        const spread = `...(await ${name}${typed}())`;
+
+        return (fix) => {
+          const fixes = [];
+          if (!factory.async) fixes.push(fix.insertTextBefore(factory, 'async '));
+          if (!param)
+            fixes.push(
+              fix.insertTextAfter(
+                sourceCode.getFirstToken(factory, { skip: factory.async ? 1 : 0 }),
+                name,
+              ),
+            );
+          for (const object of objects) {
+            const open = sourceCode.getFirstToken(object);
+            const [first] = object.properties;
+            if (!first) {
+              fixes.push(
+                sourceCode.getCommentsInside(object).length === 0
+                  ? fix.replaceText(object, `{ ${spread} }`)
+                  : fix.insertTextAfter(open, ` ${spread},`),
+              );
+            } else if (first.loc.start.line === open.loc.end.line) {
+              fixes.push(fix.insertTextAfter(open, ` ${spread},`));
+            } else {
+              const indent = sourceCode.lines[first.loc.start.line - 1].match(/^\s*/)[0];
+              fixes.push(fix.insertTextBefore(first, `${spread},\n${indent}`));
+            }
+          }
+          return fixes;
+        };
       }
 
       function isAllowed(mock, module) {
@@ -202,7 +264,11 @@ export function createCompleteModuleMockRule({
               seen += 1;
               if (seen <= allowed) continue;
             }
-            context.report({ node: mock, messageId: 'handRolled' });
+            context.report({
+              node: mock,
+              messageId: 'handRolled',
+              fix: autofix ? fixer(mock) : null,
+            });
           }
         },
       };
