@@ -145,6 +145,7 @@ describe('Import Workspace from File — chunk routing', () => {
       'workspace.import.begin',
       'workspace.import.commit',
     ]);
+    expect(sockets).toHaveLength(3);
     const chunkFrames = sockets.flatMap((socket) => socket.frames);
     expect(chunkFrames.map((frame) => [frame.method, frame.params.seq])).toEqual([
       ['workspace.import.chunk', 0],
