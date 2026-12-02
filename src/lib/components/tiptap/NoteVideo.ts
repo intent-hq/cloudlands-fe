@@ -12,6 +12,7 @@ export const NoteVideo = Node.create<NoteVideoOptions>({
   group: 'block',
   atom: true,
   selectable: true,
+  draggable: true,
   addOptions() {
     return { workspaceId: undefined as string | undefined };
   },

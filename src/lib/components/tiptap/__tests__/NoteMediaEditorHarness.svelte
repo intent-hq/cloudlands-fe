@@ -19,6 +19,7 @@
   let { src, videoSrc, editable = true }: Props = $props();
 
   let editorElement: HTMLDivElement;
+  let docTypes = $state('');
 
   onMount(() => {
     const image = (alt: string): JSONContent => ({ type: 'image', attrs: { src, alt } });
@@ -69,12 +70,19 @@
               },
             ],
           },
+          { type: 'paragraph' },
         ],
       },
     });
+
+    const syncDoc = () =>
+      (docTypes = JSON.stringify(editor.getJSON().content?.map((block) => block.type)));
+    syncDoc();
+    editor.on('update', syncDoc);
 
     return () => editor.destroy();
   });
 </script>
 
 <div bind:this={editorElement} class="tiptap-editor-wrapper" data-testid="editor"></div>
+<output hidden data-testid="note-blocks">{docTypes}</output>

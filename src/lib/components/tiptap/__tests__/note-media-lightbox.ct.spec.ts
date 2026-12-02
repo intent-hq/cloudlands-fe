@@ -92,3 +92,38 @@ test('a click on an editable note video opens the video lightbox and keeps it se
   await expect(component.locator('.note-video-node.selected')).toHaveCount(1);
   await expect(component.locator('.ProseMirror')).toBeFocused();
 });
+
+test('Enter on a focused note video opens the lightbox without editing the note', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(NoteMediaEditorHarness, {
+    props: { src: await pngDataUrl(page), videoSrc: await webmDataUrl(page), editable: true },
+  });
+  const blocks = component.getByTestId('note-blocks');
+  await expect(blocks).toHaveText('["paragraph","image","video","table","paragraph"]');
+
+  await component.getByRole('button', { name: 'Play Demo video' }).focus();
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByRole('dialog', { name: /video preview/i })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(blocks).toHaveText('["paragraph","image","video","table","paragraph"]');
+});
+
+test('a note video can be dragged to a new place in an editable note', async ({ mount, page }) => {
+  const component = await mount(NoteMediaEditorHarness, {
+    props: { src: await pngDataUrl(page), videoSrc: await webmDataUrl(page), editable: true },
+  });
+  const video = component.getByRole('button', { name: 'Play Demo video' });
+  await expect(video).toBeVisible();
+
+  await video.dragTo(component.getByText('Before the image.'), {
+    targetPosition: { x: 4, y: 2 },
+  });
+
+  await expect(component.getByTestId('note-blocks')).toHaveText(
+    '["video","paragraph","image","table","paragraph"]',
+  );
+});

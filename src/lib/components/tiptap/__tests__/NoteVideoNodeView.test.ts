@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { NodeViewProps } from '@tiptap/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import NoteVideoNodeView from '../NoteVideoNodeView.svelte';
@@ -69,6 +69,17 @@ describe('NoteVideoNodeView', () => {
       expect(screen.getByRole('dialog', { name: /video preview/i })).toBeTruthy();
     },
   );
+
+  it('returns focus to the play button when a read-only lightbox closes', async () => {
+    render(NoteVideoNodeView, { props: makeProps(false) });
+    const play = screen.getByRole('button', { name: /play demo/i });
+
+    await fireEvent.click(play);
+    const dialog = screen.getByRole('dialog', { name: /video preview/i });
+    await fireEvent.click(within(dialog).getByRole('button', { name: /close/i }));
+
+    await waitFor(() => expect(document.activeElement).toBe(play));
+  });
 
   it.each(['Enter', ' '])('opens the video lightbox with %s', async (key) => {
     render(NoteVideoNodeView, { props: makeProps() });

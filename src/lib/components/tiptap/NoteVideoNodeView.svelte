@@ -73,6 +73,8 @@
       <span
         role="button"
         tabindex="0"
+        draggable="true"
+        data-drag-handle
         class="relative block cursor-pointer"
         aria-label={m.chat_videoBlock_play_ariaLabel({ name: videoName })}
         onclick={handleVideoClick}
