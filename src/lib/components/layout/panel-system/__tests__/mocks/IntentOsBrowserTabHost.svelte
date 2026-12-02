@@ -12,10 +12,9 @@
   } from '$store/renderer/slices/panel-layout/panel-layout-slice';
   // eslint-disable-next-line themis/forbidden-component-import -- CT runs the real tab-window owner so Full screen is observed at its IPC.
   import { tabWindowSaga } from '$store/renderer/slices/tab-window/sagas/tab-window-saga';
-  import {
-    browserPagesMode,
-    loadBrowserViewsLab,
-  } from '$lib/components/browser/main-owned-browser-page';
+  // eslint-disable-next-line themis/forbidden-component-import -- CT runs the real Labs read that picks the browser pages path.
+  import { browserViewsLabSaga } from '$store/renderer/slices/browser-views-lab/sagas/browser-views-lab-saga';
+  import { browserPagesMode } from '$lib/components/browser/main-owned-browser-page';
   import { registerPageFullScreen } from '$lib/components/browser/page-full-screen';
   import * as Menu from '$lib/components/ui/menu';
   import PanelTabBar from '../../PanelTabBar.svelte';
@@ -75,7 +74,6 @@
       return { ok: true };
     }),
   );
-  void loadBrowserViewsLab();
 
   store.dispatch(clearPanelLayout(workspaceId));
   store.dispatch(ownClientIdReceived('intent-os-own-client'));
@@ -87,7 +85,7 @@
     }),
   );
   const disposeStore = startRootStoreLifecycle(store, {
-    startSagas: (target) => [target.runSaga(tabWindowSaga)],
+    startSagas: (target) => [target.runSaga(browserViewsLabSaga), target.runSaga(tabWindowSaga)],
   });
   // svelte-ignore state_referenced_locally - the props seed the fixture once
   if (pageFullScreen) cleanups.push(registerPageFullScreen(tab.id, () => pageFullScreenCount++));
