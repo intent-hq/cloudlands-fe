@@ -113,10 +113,7 @@ test('dividers hide where they touch the selected or hovered row fill', async ({
   await expect.poll(() => hiddenDividers(page)).toEqual([0, 1, 2]);
 });
 
-test('indicator selection keeps its dividers because it draws no fill', async ({
-  mount,
-  page,
-}) => {
+test('indicator selection keeps its dividers because it draws no fill', async ({ mount, page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await mount(CollectionStateHarness, {
     props: { count: 4, selectable: 'single', selectionAppearance: 'indicator', divided: true },
