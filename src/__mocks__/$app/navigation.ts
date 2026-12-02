@@ -4,6 +4,19 @@ import type { BeforeNavigate } from '@sveltejs/kit';
 
 const beforeNavigateCallbacks = new Set<(navigation: BeforeNavigate) => void>();
 
+// Every SvelteKit navigation helper has a default (src/test/app-navigation-mock.test.ts),
+// so tests that spread this mock keep working when a component adopts one.
+export const afterNavigate = vi.fn();
+export const onNavigate = vi.fn();
+export const disableScrollHandling = vi.fn();
+export const pushState = vi.fn();
+export const replaceState = vi.fn();
+export const invalidate = vi.fn(async () => {});
+export const invalidateAll = vi.fn(async () => {});
+export const refreshAll = vi.fn(async () => {});
+export const preloadCode = vi.fn(async () => {});
+export const preloadData = vi.fn(async () => ({ type: 'loaded', status: 200, data: {} }));
+
 /** Registers for the mounted component's lifetime, like SvelteKit. */
 export const beforeNavigate = vi.fn((callback: (navigation: BeforeNavigate) => void) => {
   onMount(() => {
