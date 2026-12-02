@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
-import { svelteScriptText } from '../../scripts/source-ast-lib.mjs';
+import { parse as parseSvelte } from 'svelte/compiler';
 
 /**
  * Extract the first-argument expression of a call whose name ends at `index`,
@@ -34,7 +34,7 @@ export function extractFirstArgument(source: string, index: number): string | un
 }
 
 /** Skip an optional `<...>` generic argument list (plus trailing whitespace). */
-export function skipGenericArguments(source: string, index: number): number {
+function skipGenericArguments(source: string, index: number): number {
   let i = index;
   if (source[i] !== '<') return i;
   let depth = 0;
@@ -56,7 +56,7 @@ export function skipGenericArguments(source: string, index: number): number {
 }
 
 /** Read one argument expression starting at `index` (up to `,`, `)`, or EOL). */
-export function readArgumentExpression(source: string, index: number): string | undefined {
+function readArgumentExpression(source: string, index: number): string | undefined {
   let i = index;
   while (i < source.length && source[i] !== ',' && source[i] !== ')' && source[i] !== '\n') {
     i += 1;
@@ -751,6 +751,27 @@ function channelsOf(value: unknown): string[] | undefined {
   return [...channels];
 }
 
+/**
+ * A component's `<script>` contents in place with everything else blanked, so
+ * offsets and lines match the component. Each block's closing `<` becomes `;`,
+ * so a block cannot run into the next one.
+ */
+function svelteScriptText(text: string, filePath: string): string {
+  let root: ReturnType<typeof parseSvelte>;
+  try {
+    root = parseSvelte(text, { modern: true });
+  } catch (error) {
+    throw new Error(`Svelte could not parse ${filePath}: ${String(error)}`);
+  }
+  let script = text.replace(/[^\n]/g, ' ');
+  for (const block of [root.module, root.instance]) {
+    if (!block) continue;
+    const { start, end } = block.content as unknown as { start: number; end: number };
+    script = `${script.slice(0, start)}${text.slice(start, end)};${script.slice(end + 1)}`;
+  }
+  return script;
+}
+
 /** Resolve one invoke channel argument: its channels, the wrapper parameter it is, or why it is unreadable. */
 async function resolveInvokeChannel(
   argument: ts.Expression,
@@ -796,7 +817,7 @@ export async function scanRendererInvokes(
   const roots = files.map((file) => {
     if (!file.filePath.endsWith('.svelte')) return file.filePath;
     const virtual = `${file.filePath}.ts`;
-    texts.set(virtual, svelteScriptText(fs.readFileSync(file.filePath, 'utf8')));
+    texts.set(virtual, svelteScriptText(fs.readFileSync(file.filePath, 'utf8'), file.filePath));
     return virtual;
   });
   const program = createChannelProgram(roots, texts);
