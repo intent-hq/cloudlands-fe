@@ -1,11 +1,14 @@
 /**
- * Static channel-name resolution shared by the IPC source scanners — the
- * renderer invoke reconciliation (`ipc-channel-reconciliation.test.ts`) and
- * the main/renderer path-parity ledger (`ipc-path-parity-ledger.test.ts`).
+ * Static channel-name resolution shared by every IPC source scanner: the
+ * renderer invoke reconciliation, the path-parity ledger, main-handler
+ * reachability, and the startup race guard. Scan IPC channels with these
+ * helpers; do not add a private resolver to a test.
  *
- * Resolves a call's channel-argument expression (string literals,
- * `X_CHANNELS.KEY`, `IPC_CHANNELS.GROUP.KEY`, and per-file group-alias locals
- * like `const BACKEND = IPC_CHANNELS.BACKEND`) to the concrete channel name.
+ * `scanMainInvokeHandlers` evaluates each `ipcMain.handle` channel argument
+ * through local declarations and real imports, and reports any argument it
+ * cannot read. `resolveChannelArgument` maps renderer call-site expressions
+ * (string literals, `X_CHANNELS.KEY`, `IPC_CHANNELS.GROUP.KEY`, group-alias
+ * locals like `const BACKEND = IPC_CHANNELS.BACKEND`) to channel names.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -128,13 +131,11 @@ function isOnCommentLine(source: string, index: number): boolean {
 }
 
 /**
- * Resolve the channel argument of one `ipcMain.handle(...)` call. Beyond
- * {@link resolveChannelArgument} this accepts the two main-process idioms the
- * renderer scan never meets: a module constant aliasing a full registry path
- * (`const GET_BATTERY_STATE_CHANNEL = IPC_CHANNELS.POWER.GET_BATTERY_STATE`)
- * and a group re-exported under its registry name
- * (`COLLABORATION_AUTH_CHANNELS as COLLABORATION_AUTH`, i.e.
- * `IPC_CHANNELS.COLLABORATION_AUTH`).
+ * Resolve a channel token for the bridge-caller scan. Beyond
+ * {@link resolveChannelArgument} this accepts a module constant aliasing a
+ * full registry path (`const GET_BATTERY_STATE_CHANNEL = IPC_CHANNELS.POWER.GET_BATTERY_STATE`)
+ * and a group re-exported under its registry name (`COLLABORATION_AUTH.POLICY`).
+ * Main-process registrations use {@link resolveChannelReference} instead.
  */
 function resolveMainHandlerChannel(
   argument: string,
@@ -152,10 +153,315 @@ function resolveMainHandlerChannel(
   return undefined;
 }
 
+// ── Main-process registrations ─────────────────────────────────────────────
+//
+// `ipcMain.handle(CHANNEL, …)` arguments are evaluated, not pattern-matched:
+// identifiers resolve through local `const` declarations and named or
+// namespace imports, and imported modules are loaded for real. Any argument
+// that does not evaluate to a string is reported, never skipped, so a new way
+// of writing a channel fails the scanners instead of escaping them
+// (cloudlands-fe#5229 broke a regex copy with valid registry code).
+
+/** A source file whose identifiers a channel expression is evaluated in. */
+interface ChannelSourceFile {
+  /** Absolute path, used to resolve relative imports. */
+  filePath: string;
+  source: string;
+}
+
+const MAX_RESOLVE_DEPTH = 8;
+const DOTTED_PATH_RE = /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$/;
+const NAMED_IMPORT_RE = /\bimport\s+\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g;
+const NAMESPACE_IMPORT_RE =
+  /\bimport\s+\*\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s*['"]([^'"]+)['"]/g;
+const moduleCache = new Map<string, Promise<Record<string, unknown>>>();
+
+/**
+ * Evaluate a channel argument (`'a:b'`, `channel`, `X_CHANNELS.KEY`,
+ * `ALIAS.GROUP.KEY`, …) in `file`'s scope. `index` is the call's offset, so a
+ * name declared in several functions takes its nearest preceding declaration.
+ */
+async function resolveChannelReference(
+  argument: string,
+  file: ChannelSourceFile,
+  index = file.source.length,
+): Promise<{ channel: string } | { unreadable: string }> {
+  const expression = argument.trim();
+  try {
+    const value = await evaluateExpression(expression, file, index, 0);
+    return typeof value === 'string' ? { channel: value } : { unreadable: expression };
+  } catch (error) {
+    if (!(error instanceof UnreadableChannelError)) throw error;
+    return { unreadable: `${expression} (${error.message})` };
+  }
+}
+
+/** A binding that cannot be read soundly (failed import, shadowed name); reported at the call site. */
+class UnreadableChannelError extends Error {}
+
+async function evaluateExpression(
+  expression: string,
+  file: ChannelSourceFile,
+  index: number,
+  depth: number,
+): Promise<unknown> {
+  if (depth > MAX_RESOLVE_DEPTH) return undefined;
+  const literal = expression.match(LITERAL_RE);
+  if (literal) return literal[1];
+  if (!DOTTED_PATH_RE.test(expression)) return undefined;
+  const [root, ...keys] = expression.split('.');
+  let value = await resolveIdentifier(root, file, index, depth);
+  for (const key of keys) {
+    if (value === null || typeof value !== 'object') return undefined;
+    value = (value as Record<string, unknown>)[key];
+  }
+  return value;
+}
+
+/**
+ * The value of an identifier in `file` (the registry included): the nearest
+ * in-scope local `const NAME = <literal | dotted path>` or binding destructured
+ * from an awaited dynamic import, else a module-level `const`, else a named or
+ * namespace import. A same-named parameter or local visible at the call makes
+ * it unreadable.
+ */
+async function resolveIdentifier(
+  name: string,
+  file: ChannelSourceFile,
+  index: number,
+  depth: number,
+): Promise<unknown> {
+  const escaped = name.replace(/\$/g, '\\$');
+  const declRe = new RegExp(
+    `\\bconst\\s+${escaped}\\s*(?::[^=\\n]+)?=\\s*([^;\\n]+?)\\s*(?:as\\s+const\\s*)?(?:;|\\n)`,
+    'g',
+  );
+  const decls = [...file.source.matchAll(declRe)].filter(
+    (match) => !isOnCommentLine(file.source, match.index),
+  );
+  const declBefore = decls
+    .filter((match) => match.index < index && isInScopeAt(file, match.index, index))
+    .at(-1);
+  const dynamic = findDynamicImportBinding(name, file, index);
+  if (dynamic && (!declBefore || dynamic.index > declBefore.index)) {
+    assertNotShadowed(file, name, index, dynamic.index);
+    return loadImportedBinding(dynamic, file);
+  }
+  const decl = declBefore ?? decls.find((match) => isTopLevel(file, match.index));
+  const imported = decl ? undefined : findImport(name, file.source);
+  if (!decl && !imported) return undefined;
+  assertNotShadowed(file, name, index, decl && decl.index < index ? decl.index : -1);
+  if (decl) return evaluateExpression(decl[1], file, decl.index, depth + 1);
+  return imported && loadImportedBinding(imported, file);
+}
+
+function assertNotShadowed(file: ChannelSourceFile, name: string, index: number, after: number) {
+  if (isShadowedAt(file, name, index, after)) {
+    throw new UnreadableChannelError(`${name} is shadowed by a parameter or local binding`);
+  }
+}
+
+interface ImportedBinding {
+  /** Undefined for a whole-module binding (`import * as`, an undestructured dynamic import). */
+  exportedName?: string;
+  specifier: string;
+}
+
+/** Load an imported binding from a relative or `$`-aliased module; packages never hold channels. */
+async function loadImportedBinding(imported: ImportedBinding, file: ChannelSourceFile) {
+  const modulePath = imported.specifier.startsWith('.')
+    ? path.resolve(path.dirname(file.filePath), imported.specifier)
+    : imported.specifier.startsWith('$')
+      ? imported.specifier
+      : undefined;
+  if (!modulePath) return undefined;
+  let mod: Record<string, unknown>;
+  try {
+    mod = await importModule(modulePath);
+  } catch (error) {
+    throw new UnreadableChannelError(`import of ${imported.specifier} failed: ${String(error)}`);
+  }
+  return imported.exportedName === undefined ? mod : mod[imported.exportedName];
+}
+
+/** `const { A } = await import('x')` or `const [m, { A }] = await Promise.all([import('y'), import('x')])`. */
+const DESTRUCTURED_IMPORT_RE =
+  /\bconst\s*(\{[^}]*\}|\[[^\]]*\])\s*=\s*await\s+(?:Promise\.all\(\s*\[([^\]]*)\]\s*\)|(import\(\s*['"][^'"]+['"]\s*\)))/g;
+const DYNAMIC_IMPORT_RE = /^import\(\s*['"]([^'"]+)['"]\s*\)$/;
+
+/** The nearest in-scope binding of `name` destructured from an awaited dynamic import before `index`. */
+function findDynamicImportBinding(
+  name: string,
+  file: ChannelSourceFile,
+  index: number,
+): (ImportedBinding & { index: number }) | undefined {
+  let found: (ImportedBinding & { index: number }) | undefined;
+  const code = commentFreeCode(file);
+  for (const match of code.matchAll(DESTRUCTURED_IMPORT_RE)) {
+    if (match.index >= index || !isInScopeAt(file, match.index, index)) continue;
+    const pattern = match[1];
+    // Array slots are positional: keep elisions (`[, { A }]`) so bindings pair with their import.
+    const patterns = pattern.startsWith('{')
+      ? [pattern]
+      : splitTopLevel(pattern.slice(1, -1), { keepEmpty: true });
+    const sources =
+      match[2] !== undefined ? splitTopLevel(match[2], { keepEmpty: true }) : [match[3]];
+    patterns.forEach((element, position) => {
+      const specifier = sources[position]?.match(DYNAMIC_IMPORT_RE)?.[1];
+      if (!specifier) return;
+      if (element === name) found = { index: match.index, specifier };
+      if (!element.startsWith('{')) return;
+      for (const entry of splitTopLevel(element.slice(1, -1))) {
+        const [exportedName, local = exportedName] = entry.split(':').map((part) => part.trim());
+        if (local === name) found = { index: match.index, exportedName, specifier };
+      }
+    });
+  }
+  return found;
+}
+
+/** Split a list on depth-0 commas, trimming entries; empty entries are dropped unless `keepEmpty`. */
+function splitTopLevel(list: string, { keepEmpty = false } = {}): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i <= list.length; i += 1) {
+    const char = list[i];
+    if (char !== undefined && '([{'.includes(char)) depth += 1;
+    else if (char !== undefined && ')]}'.includes(char)) depth -= 1;
+    else if (char === undefined || (char === ',' && depth === 0)) {
+      const part = list.slice(start, i).trim();
+      if (part || keepEmpty) parts.push(part);
+      start = i + 1;
+    }
+  }
+  return parts;
+}
+
+const codeCache = new Map<string, string>();
+
+/** `file`'s source with comments blanked (offsets preserved). */
+function commentFreeCode(file: ChannelSourceFile): string {
+  let code = codeCache.get(file.source);
+  if (code === undefined) {
+    code = stripComments(file.source);
+    codeCache.set(file.source, code);
+  }
+  return code;
+}
+
+/** Brace balance of `file`'s code (comments blanked) over `[from, to)`: final and lowest. */
+function braceBalance(file: ChannelSourceFile, from: number, to: number) {
+  const code = commentFreeCode(file);
+  let balance = 0;
+  let lowest = 0;
+  for (let i = from; i < to; i += 1) {
+    if (code[i] === '{') balance += 1;
+    else if (code[i] === '}') lowest = Math.min(lowest, (balance -= 1));
+  }
+  return { balance, lowest };
+}
+
+/**
+ * Whether a parameter, loop, catch, `let`/`var` or destructured binding of
+ * `name` that starts after `after` is visible at `index`, hiding the module
+ * declaration or import the resolver would otherwise read.
+ */
+function isShadowedAt(file: ChannelSourceFile, name: string, index: number, after: number) {
+  const code = commentFreeCode(file);
+  const n = name.replace(/\$/g, '\\$');
+  const bindsName = new RegExp(
+    `(?:^|[,{[]|\\b(?:const|let|var)\\s)\\s*(?:\\.\\.\\.)?${n}\\s*(?:[?:,=)}\\]]|\\b(?:of|in)\\b|$)`,
+  );
+  const heads: { start: number; end: number }[] = [];
+  for (const m of code.matchAll(/\(([^()]*)\)/g)) {
+    if (/\b(?:if|while|switch)\s*$/.test(code.slice(Math.max(0, m.index - 10), m.index))) continue;
+    if (bindsName.test(m[1])) heads.push({ start: m.index, end: m.index + m[0].length });
+  }
+  for (const m of code.matchAll(new RegExp(`(?<![\\w$.])${n}(?=\\s*=>)`, 'g'))) {
+    heads.push({ start: m.index, end: m.index + m[0].length });
+  }
+  for (const { start, end } of heads) {
+    if (start <= after || start >= index) continue;
+    const tail = code.slice(end).match(/^\s*(?::\s*[^{};=()]+?)?\s*(=>)?\s*(\{)?/);
+    if (!tail) continue;
+    if (!tail[1] && !tail[2]) {
+      // An unbraced loop body is one statement: `for (const channel of list) ipcMain.handle(…);`.
+      const loopHead = /\bfor\s*(?:await\s*)?$/.test(code.slice(Math.max(0, start - 12), start));
+      if (loopHead && index >= end && expressionContinues(code, end, index)) return true;
+      continue;
+    }
+    const bodyStart = end + tail[0].length;
+    if (index < bodyStart) continue;
+    if (
+      tail[2] ? isInScopeAt(file, bodyStart, index) : expressionContinues(code, bodyStart, index)
+    ) {
+      return true;
+    }
+  }
+  const locals = new RegExp(
+    `\\b(?:let|var)\\s+${n}\\b|\\b(?:const|let|var)\\s*[{[][^=;]*?\\b${n}\\b[^=;]*?[}\\]]\\s*=`,
+    'g',
+  );
+  for (const m of code.matchAll(locals)) {
+    if (m.index > after && m.index < index && isInScopeAt(file, m.index, index)) return true;
+  }
+  return false;
+}
+
+/** Whether an arrow's expression body starting at `from` still runs at `to` (no closing bracket or `;`). */
+function expressionContinues(code: string, from: number, to: number): boolean {
+  let depth = 0;
+  for (let i = from; i < to; i += 1) {
+    if ('([{'.includes(code[i])) depth += 1;
+    else if (')]}'.includes(code[i]) && (depth -= 1) < 0) return false;
+    else if (code[i] === ';' && depth === 0) return false;
+  }
+  return true;
+}
+
+/** Whether a declaration at `declIndex` is still in scope at `index` (its block never closes between). */
+function isInScopeAt(file: ChannelSourceFile, declIndex: number, index: number): boolean {
+  return braceBalance(file, declIndex, index).lowest >= 0;
+}
+
+/** Whether `index` sits at module level (outside every block). */
+function isTopLevel(file: ChannelSourceFile, index: number): boolean {
+  return braceBalance(file, 0, index).balance === 0;
+}
+
+/** The import binding `localName`; `exportedName` is undefined for `import * as`. */
+function findImport(localName: string, source: string): ImportedBinding | undefined {
+  for (const match of source.matchAll(NAMESPACE_IMPORT_RE)) {
+    if (match[1] === localName) return { specifier: match[2] };
+  }
+  for (const match of source.matchAll(NAMED_IMPORT_RE)) {
+    for (const raw of match[1].split(',')) {
+      const binding = raw.trim();
+      if (!binding || binding.startsWith('type ')) continue;
+      const [exportedName, alias] = binding.split(/\s+as\s+/);
+      if ((alias ?? exportedName) === localName) return { exportedName, specifier: match[2] };
+    }
+  }
+  return undefined;
+}
+
+function importModule(modulePath: string): Promise<Record<string, unknown>> {
+  let mod = moduleCache.get(modulePath);
+  if (!mod) {
+    mod = import(/* @vite-ignore */ modulePath) as Promise<Record<string, unknown>>;
+    moduleCache.set(modulePath, mod);
+    mod.catch(() => moduleCache.delete(modulePath));
+  }
+  return mod;
+}
+
 interface MainHandlerScan {
   /** Channel → `file:line` registration sites (paths relative to `srcRoot`). */
   handled: Map<string, string[]>;
-  /** `file:line :: expression` registrations the resolver could not name. */
+  /** File (relative to `srcRoot`) → channels it registers, in source order. */
+  byFile: Map<string, string[]>;
+  /** `file:line :: expression` registrations whose channel argument could not be read. */
   unresolved: string[];
 }
 
@@ -163,9 +469,11 @@ interface MainHandlerScan {
  * Statically scan every non-test source under `srcRoot` for main-process
  * `ipcMain.handle(CHANNEL, …)` registrations and resolve their channels.
  */
-export function scanMainInvokeHandlers(srcRoot: string): MainHandlerScan {
+export async function scanMainInvokeHandlers(srcRoot: string): Promise<MainHandlerScan> {
   const handled = new Map<string, string[]>();
+  const byFile = new Map<string, string[]>();
   const unresolved: string[] = [];
+  const files: { relative: string; file: ChannelSourceFile }[] = [];
   const walk = (dir: string, relativeDir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
@@ -176,27 +484,30 @@ export function scanMainInvokeHandlers(srcRoot: string): MainHandlerScan {
         continue;
       }
       if (!/\.ts$/.test(entry.name) || /\.(test|spec)\.ts$|\.d\.ts$/.test(entry.name)) continue;
-      const source = fs.readFileSync(path.join(dir, entry.name), 'utf8');
-      if (!source.includes('ipcMain.handle')) continue;
-      const groupAliases = collectGroupAliases(source);
-      for (const match of source.matchAll(MAIN_HANDLE_HEAD_RE)) {
-        if (isOnCommentLine(source, match.index)) continue;
-        let i = match.index + match[0].length;
-        while (i < source.length && /\s/.test(source[i])) i += 1;
-        const argument = readArgumentExpression(source, i);
-        if (!argument) continue;
-        const site = `${relative}:${source.slice(0, match.index).split('\n').length}`;
-        const channel = resolveMainHandlerChannel(argument, groupAliases);
-        if (!channel) {
-          unresolved.push(`${site} :: ${argument}`);
-          continue;
-        }
-        handled.set(channel, [...(handled.get(channel) ?? []), site]);
-      }
+      const filePath = path.join(dir, entry.name);
+      const source = fs.readFileSync(filePath, 'utf8');
+      if (source.includes('ipcMain.handle')) files.push({ relative, file: { filePath, source } });
     }
   };
   walk(srcRoot, '');
-  return { handled, unresolved };
+  for (const { relative, file } of files) {
+    for (const match of file.source.matchAll(MAIN_HANDLE_HEAD_RE)) {
+      if (isOnCommentLine(file.source, match.index)) continue;
+      const site = `${relative}:${lineOf(file.source, match.index)}`;
+      const [argument = ''] = readCallArguments(file.source, match.index + match[0].length);
+      const resolved = await resolveChannelReference(argument, file, match.index);
+      if (!('channel' in resolved)) {
+        unresolved.push(`${site} :: ${resolved.unreadable}`);
+        continue;
+      }
+      handled.set(resolved.channel, [...(handled.get(resolved.channel) ?? []), site]);
+      const fileChannels = byFile.get(relative) ?? [];
+      if (!fileChannels.includes(resolved.channel)) {
+        byFile.set(relative, [...fileChannels, resolved.channel]);
+      }
+    }
+  }
+  return { handled, byFile, unresolved };
 }
 
 // ── Direct preload-bridge callers ──────────────────────────────────────────
