@@ -2040,7 +2040,7 @@ export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, opt
       'Usage: pnpm run verify:changed -- [--static] [--dry-run | --resolved-plan] [--resume] [--keep-going] [--skip-ct-full] [--max-unit-files N] [--base <ref>] [paths...]',
     );
     log(
-      "  --static: what CI's Type Check & Lint job runs: Prettier and ESLint on the changed files, then the lint scans, knip, the accessibility and architecture gates, svelte-check and every type check repo-wide, and the UI invariant suites; STATIC_CI_PARITY names each skipped step. Runs even with nothing changed. Like a full run, fails first when a changed vitest suite reads the tree without a trigger header.",
+      "  --static: what CI's Type Check & Lint job runs: Prettier and ESLint on the changed files (and every type-aware main and preload file, as in a full run, when a source file changes), then the lint scans, knip, the accessibility and architecture gates, svelte-check and every type check repo-wide, and the UI invariant suites; STATIC_CI_PARITY names each skipped step. Runs even with nothing changed. Like a full run, fails first when a changed vitest suite reads the tree without a trigger header.",
     );
     log(
       '  --resume: reuse compatible passing receipts from earlier attempts and run only what remains; completes only when every current check and unit file is covered.',
