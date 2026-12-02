@@ -906,8 +906,8 @@ export default [
   // A store selector vi.mock factory that replaces the real module lists only the
   // selectors its test needed; adding selectCollapseIntermediateOutput broke 28 unrelated
   // tests (cloudlands-fe#5258), and four more modules broke the same way. Spread
-  // `await importOriginal()` first. The baseline maps today's files to their factory
-  // counts and may only shrink.
+  // `await importOriginal()` first (`eslint --fix` adds it). No file is baselined; the
+  // ratchet keeps it that way.
   {
     files: [
       'src/**/*.{test,spec}.{js,ts}',
