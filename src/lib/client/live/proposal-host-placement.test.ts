@@ -46,7 +46,6 @@ describe('a proposal stamped on the host', () => {
         'workspace.create',
         request,
         transport,
-        () => true,
         () => transport('client.hello'),
       ),
     ).resolves.toEqual(request);

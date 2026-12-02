@@ -8,7 +8,6 @@ it('refuses node placement when the mock bridge has no acknowledged daemon capab
   const request = vi.fn();
   const client = new NodeExecutionClient(
     request,
-    () => true,
     async () => {
       const response = await mockInvoke<{ result: unknown }>(
         IPC_CHANNELS.BACKEND.NODE_CAPABILITIES,
