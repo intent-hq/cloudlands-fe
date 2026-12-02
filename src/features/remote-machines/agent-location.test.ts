@@ -148,6 +148,18 @@ describe('agentPlacementNoticeKind', () => {
     expect(agentPlacementNoticeKind(idle, agentMachineLocation(idle))).toBe(null);
     const preparing = remoteAgent({ effectiveIsolation: 'pending', setup: { state: 'pending' } });
     expect(agentPlacementNoticeKind(preparing, agentMachineLocation(preparing))).toBe('starting');
+    const staleSetup = remoteAgent({
+      effectiveIsolation: 'pending',
+      setup: { state: 'completed', exitCode: 0 },
+    });
+    expect(agentPlacementNoticeKind(staleSetup, agentMachineLocation(staleSetup))).toBe(null);
+    // `pending` with no queued turn: an agent created without a message is never launched.
+    const neverMessaged = remoteAgent({ effectiveIsolation: 'pending', status: 'pending' });
+    expect(agentPlacementNoticeKind(neverMessaged, agentMachineLocation(neverMessaged))).toBe(
+      null,
+    );
+    const cloud = remoteAgent({ effectiveIsolation: 'pending', cloudStart: { step: 'connecting' } });
+    expect(agentPlacementNoticeKind(cloud, agentMachineLocation(cloud))).toBe('starting');
   });
 
   it('reports a failed setup once the agent has started, after the machine states', () => {
@@ -157,6 +169,7 @@ describe('agentPlacementNoticeKind', () => {
     );
     const stillStarting = remoteAgent({
       effectiveIsolation: 'pending',
+      status: 'active',
       setup: { state: 'failed', exitCode: 1 },
     });
     expect(agentPlacementNoticeKind(stillStarting, agentMachineLocation(stillStarting))).toBe(
@@ -239,7 +252,9 @@ describe('agent row status label', () => {
 
   it('says what a starting remote agent is doing when the machine reports its setup', () => {
     const starting = (setup: AgentSession['setup']) =>
-      getAgentNodeStatusLabel(remoteAgent({ effectiveIsolation: 'pending', setup }));
+      getAgentNodeStatusLabel(
+        remoteAgent({ effectiveIsolation: 'pending', status: 'active', setup }),
+      );
     expect(starting({ state: 'pending' })).toBe('Preparing checkout');
     expect(starting({ state: 'running', startedAt: '2026-11-05T10:00:00Z' })).toBe('Running setup');
     expect(starting({ state: 'completed', exitCode: 0 })).toBe('Starting…');

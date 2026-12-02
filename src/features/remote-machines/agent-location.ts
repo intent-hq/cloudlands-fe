@@ -205,7 +205,9 @@ export function agentMachineTooltip(location: AgentMachineLocation): string {
 export function remoteAgentLaunching(agent: AgentSession): boolean {
   if (agent.cloudStart) return true;
   if (agent.effectiveIsolation !== 'pending') return false;
-  return !!agent.setup || isAgentRunningState(toAgentRuntimeStateInput(agent));
+  const setupState = agent.setup?.state;
+  if (setupState === 'pending' || setupState === 'running') return true;
+  return isAgentRunningState(toAgentRuntimeStateInput(agent));
 }
 
 /**
