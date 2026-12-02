@@ -11,6 +11,7 @@
   import { faArrowsInLineVertical, faArrowsOutLineVertical } from '$lib/icons/phosphor-icons';
   import ChatOperationalRow from './ChatOperationalRow.svelte';
   import { safeDisclosureTransition } from './disclosure-motion';
+  import { useOperationalPanel } from './operational-panel.svelte';
   import {
     CHAT_OPERATIONAL_ICON_CLASS,
     OPERATIONAL_PRIMARY_CLASS,
@@ -38,6 +39,7 @@
     settle = false,
   }: Props = $props();
 
+  const panel = useOperationalPanel();
   let triggerEl: HTMLButtonElement | null = $state(null);
   let contentEl: HTMLElement | undefined = $state();
   const instanceId = $props.id();
@@ -68,16 +70,20 @@
   // Same pause before folding as a tool group after its stream ends.
   const SETTLE_DELAY_MS = 800;
   let settleTimer: ReturnType<typeof setTimeout> | null = null;
+  let settlePending = $state(false);
   function clearSettleTimer() {
     if (settleTimer) clearTimeout(settleTimer);
     settleTimer = null;
+    settlePending = false;
   }
   // svelte-ignore state_referenced_locally -- decided once, when the fold first mounts.
   const settling = settle && saved.expanded === undefined;
   if (settling) {
     expanded = true;
+    settlePending = true;
     settleTimer = setTimeout(() => {
       settleTimer = null;
+      settlePending = false;
       setExpanded(false);
     }, SETTLE_DELAY_MS);
   }
@@ -99,11 +105,23 @@
     setExpanded(!expanded);
   }
 
+  // While settling, the row reports itself closed to search, so a match inside
+  // takes over the open fold and the settle timer does not close it.
   function expandForSearch() {
+    const wasSettling = settlePending;
     clearSettleTimer();
-    if (expanded) return;
+    if (expanded && !wasSettling) return;
     searchOwnsExpansion = true;
     setExpanded(true);
+  }
+
+  // The folded rows render only once the operational panel sees them on screen.
+  // Their own window does not resize while the details grow, so re-read the
+  // geometry as the details change height, as a tool group's watched row does.
+  function trackGeometry(node: HTMLElement) {
+    const observer = new ResizeObserver(() => panel.refreshGeometry());
+    observer.observe(node);
+    return { destroy: () => observer.disconnect() };
   }
 
   function restoreSearchExpansion() {
@@ -142,6 +160,7 @@
     interactive
     showChevron={false}
     {expanded}
+    searchExpanded={expanded && !settlePending}
     controls={detailsId}
     ariaLabel={label}
     title={label}
@@ -158,6 +177,7 @@
 {#if expanded}
   <div
     bind:this={contentEl}
+    use:trackGeometry
     id={detailsId}
     class={detailsClass}
     data-operational-expanded-content
