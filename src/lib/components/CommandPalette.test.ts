@@ -150,10 +150,13 @@ const {
   };
 });
 
-vi.mock('$app/navigation', async () => {
+vi.mock('$app/navigation', async (importOriginal) => {
   const { landingNavigation } =
     await import('$store/renderer/utils/test-helpers/landing-navigation');
-  return { goto: landingNavigation(gotoMock) };
+  return {
+    ...(await importOriginal<typeof import('$app/navigation')>()),
+    goto: landingNavigation(gotoMock),
+  };
 });
 vi.mock('$lib/utils/workspace-navigation', () => ({ navigateToSettings: navigateToSettingsMock }));
 vi.mock('$lib/electron-bridge', () => ({ invoke: invokeMock }));

@@ -213,7 +213,8 @@ vi.mock('$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-selectors'
     },
   })),
 }));
-vi.mock('$app/navigation', () => ({
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
   goto: navigationMocks.goto,
 }));
 vi.mock('$lib/utils/show-workspace', () => ({

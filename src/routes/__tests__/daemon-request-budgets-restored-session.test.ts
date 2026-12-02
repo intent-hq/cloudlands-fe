@@ -17,7 +17,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-vi.mock('$app/navigation', () => ({
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
   goto: vi.fn(() => Promise.resolve()),
   beforeNavigate: () => {},
   afterNavigate: () => {},

@@ -118,7 +118,10 @@ vi.mock('$features/accept-changes/accept-changes.client', () => ({
   AcceptChangesClient: { getStatus: vi.fn().mockResolvedValue({}) },
 }));
 vi.mock('$lib/electron-bridge', () => ({ listenSync: vi.fn(() => () => {}) }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: vi.fn(),
+}));
 vi.mock('$features/navigation/link-handler', () => ({ handleLink: vi.fn() }));
 vi.mock('$lib/utils/client-logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },

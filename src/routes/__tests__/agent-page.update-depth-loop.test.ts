@@ -17,7 +17,10 @@ vi.mock('$app/state', () => ({
     route: { id: '/(app)/agent/[id]' },
   },
 }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: vi.fn(),
+}));
 vi.mock('$lib/components/chat/input/SimpleRichInput.svelte', async () => ({
   default: (await import('./mocks/Marker.svelte')).default,
 }));

@@ -10,7 +10,8 @@ import { navigateToRoute, isHudWindowRenderer } from '../navigation.client';
 
 const gotoMock = vi.hoisted(() => vi.fn());
 
-vi.mock('$app/navigation', () => ({
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
   goto: gotoMock,
 }));
 

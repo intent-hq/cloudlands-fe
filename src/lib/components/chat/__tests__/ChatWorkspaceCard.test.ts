@@ -61,10 +61,13 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('$app/navigation', async () => {
+vi.mock('$app/navigation', async (importOriginal) => {
   const { landingNavigation } =
     await import('$store/renderer/utils/test-helpers/landing-navigation');
-  return { goto: landingNavigation(mocks.goto) };
+  return {
+    ...(await importOriginal<typeof import('$app/navigation')>()),
+    goto: landingNavigation(mocks.goto),
+  };
 });
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/') } }));
 

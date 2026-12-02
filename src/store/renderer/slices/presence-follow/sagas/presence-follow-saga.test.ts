@@ -52,10 +52,13 @@ vi.mock('$lib/client/live/backend-transport', () => ({
     return () => wire.listeners.delete(fn);
   },
 }));
-vi.mock('$app/navigation', async () => {
+vi.mock('$app/navigation', async (importOriginal) => {
   const { landingNavigation } =
     await import('$store/renderer/utils/test-helpers/landing-navigation');
-  return { goto: landingNavigation(wire.goto) };
+  return {
+    ...(await importOriginal<typeof import('$app/navigation')>()),
+    goto: landingNavigation(wire.goto),
+  };
 });
 vi.mock('../../panel-layout/sagas/panel-layout-saga', () => ({
   hydrateWorkspaceLayout: wire.hydrate,

@@ -286,7 +286,10 @@ vi.mock('$lib/electron-bridge', () => ({
   listenSync: vi.fn(() => () => {}),
 }));
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: vi.fn(),
+}));
 vi.mock('$features/navigation/link-handler', () => ({ handleLink: mocks.handleLink }));
 vi.mock('$lib/utils/client-logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },

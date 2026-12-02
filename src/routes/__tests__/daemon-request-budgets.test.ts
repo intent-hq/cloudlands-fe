@@ -19,7 +19,8 @@ const nav = vi.hoisted(() => ({
   beforeNavigate: vi.fn<(callback: (navigation: unknown) => void) => void>(),
   afterNavigate: vi.fn<(callback: (navigation: unknown) => void) => void>(),
 }));
-vi.mock('$app/navigation', () => ({
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
   goto: vi.fn(() => Promise.resolve()),
   beforeNavigate: nav.beforeNavigate,
   afterNavigate: nav.afterNavigate,

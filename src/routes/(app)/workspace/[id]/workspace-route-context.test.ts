@@ -50,7 +50,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
   selectWorkspaceById: () => readable(null),
   selectWorkspaceItems: () => readable(mocks.workspaceItems),
 }));
-vi.mock('$app/navigation', () => ({ replaceState: mocks.replaceState }));
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  replaceState: mocks.replaceState,
+}));
 vi.mock('$store/renderer/store', () => ({ store: { dispatch: mocks.dispatch } }));
 vi.mock('$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-selectors', () => ({
   selectWorkspaceLoadState: () => mocks.loadStatus,

@@ -140,7 +140,10 @@ vi.mock('$store/renderer/store', () => ({
     })),
   },
 }));
-vi.mock('$app/navigation', () => ({ goto: actionMocks.goto }));
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: actionMocks.goto,
+}));
 vi.mock('$lib/utils/show-workspace', () => ({
   openAndShowWorkspace: actionMocks.showWorkspace,
 }));
