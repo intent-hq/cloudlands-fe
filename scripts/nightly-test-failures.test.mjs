@@ -35,6 +35,8 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 const script = resolve('scripts/nightly-test-failures.mjs');
+const included = (body) =>
+  `HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(body)}`;
 const workflow = readFileSync(resolve('.github/workflows/nightly-browser-report.yml'), 'utf8');
 
 function functional(data = fixture()) {
@@ -219,6 +221,30 @@ describe('gh-only reporter functional workflow', () => {
     expect(state.issues[100].assignees[0].login).toBe('original-owner');
     expect(state.calls.some((c) => c.args[1].includes('page=2'))).toBe(true);
     expect(state.calls.some((c) => c.args[1].includes('search'))).toBe(false);
+  });
+  it('follows cursor links past the page limit GitHub enforces on large issue lists', () => {
+    const data = fixture();
+    data.documents['playwright-ct-report-1-of-4'].report = report('unexpected');
+    const f = functional(data);
+    expect(f.call('collect', ['--run', '1234']).status).toBe(0);
+    const item = analyzeReports(data).items[0];
+    f.update((s) => {
+      s.pageLimit = 1;
+      s.issues = Array.from({ length: 250 }, (_, i) => ({
+        number: i + 1,
+        title: 'Unrelated',
+        body: i === 240 ? marker(item.key) : 'Human body',
+        state: 'open',
+        assignees: [{ login: 'original-owner' }],
+      }));
+    });
+    const published = f.call('publish', ['--write']);
+    expect(published.status, published.stderr).toBe(0);
+    const state = f.readState();
+    expect(state.issues).toHaveLength(250);
+    expect(state.comments.at(-1).issue_url).toMatch(/\/issues\/241$/);
+    const listings = state.calls.filter((c) => /issues\?state=all/.test(c.args[1]));
+    expect(listings.some((c) => c.args[1].includes('after='))).toBe(true);
   });
   it('preserves collected evidence and a failed summary on a permission error, then retries safely', () => {
     const data = fixture();
@@ -412,7 +438,7 @@ describe('GitHub API validation', () => {
     const client = githubClient({
       directory: temporary(),
       run: (args) =>
-        JSON.stringify(
+        included(
           args[1].includes('/issues/comments')
             ? []
             : [{ number: 1, title: 'Human title', state: 'open' }],
@@ -421,19 +447,19 @@ describe('GitHub API validation', () => {
     expect(() => client.inventory()).toThrow('Malformed issue');
     const comments = githubClient({
       directory: temporary(),
-      run: () => JSON.stringify([{ id: 1 }]),
+      run: () => included([{ id: 1 }]),
     });
     expect(() => comments.comments(1)).toThrow('Malformed comment');
   });
   it('fails on truncated or malformed paginated job history instead of accepting partial success', () => {
     const client = githubClient({
       directory: temporary(),
-      run: () => JSON.stringify({ total_count: 2, jobs: [] }),
+      run: () => included({ total_count: 2, jobs: [] }),
     });
     expect(() => client.jobs('1234')).toThrow('Truncated');
     const bad = githubClient({
       directory: temporary(),
-      run: () => JSON.stringify({ total_count: 2 }),
+      run: () => included({ total_count: 2 }),
     });
     expect(() => bad.jobs('1234')).toThrow('Unreadable');
   });
