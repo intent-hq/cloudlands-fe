@@ -63,52 +63,10 @@ class IpcValidationError extends Error {
 }
 
 /**
- * Create a validated IPC handler that automatically validates input
- *
- * @param schema - Zod schema to validate against
- * @param handler - Handler function that receives validated data
- * @returns IPC handler function
+ * Create an IPC handler that validates its request before running `handler`.
+ * A malformed request throws `IpcValidationError`, so the caller's invoke rejects.
  */
 export function createValidatedHandler<T>(
-  schema: z.ZodSchema<T>,
-  handler: (event: IpcMainInvokeEvent, validated: T) => Promise<any>,
-  channel?: string,
-) {
-  return async (event: IpcMainInvokeEvent, data: unknown) => {
-    const channelName = channel || 'unknown';
-
-    // Track the IPC call
-    ipcDebugTracker.trackCall(channelName, data, 'main');
-
-    try {
-      const validated = schema.parse(data);
-      const result = await handler(event, validated);
-
-      // Track success
-      ipcDebugTracker.trackSuccess(channelName, result);
-
-      return result;
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        logger.error('IPC validation failed', {
-          errors: error.issues,
-        });
-
-        // Track validation error
-        ipcDebugTracker.trackValidationError(channelName, error, data);
-
-        throw new IpcValidationError(channelName, error.issues);
-      }
-      throw error;
-    }
-  };
-}
-
-/**
- * Create a validated IPC handler that logs failed validation as a warning.
- * Like `createValidatedHandler`, it throws `IpcValidationError` on a malformed request.
- */
-export function createSafeValidatedHandler<T>(
   schema: z.ZodSchema<T>,
   handler: (event: IpcMainInvokeEvent, validated: T) => Promise<any>,
   channel?: string,

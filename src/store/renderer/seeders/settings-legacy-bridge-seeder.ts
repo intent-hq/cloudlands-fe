@@ -11,7 +11,7 @@
  * read/write (`downloadAttribution`, FE-local). Envelope semantics mirror the
  * reference main handlers: get → `{ success, data }`, set/update →
  * `{ success }`; failures fold to `{ success: false, error }` (the reference
- * `createSafeValidatedHandler` never rejects either).
+ * `createValidatedHandler` never rejects either).
  *
  * Daemon-owned keys route through `settings.get` / `settings.update`, so a
  * proposal apply lands in the same store the daemon-backed settings panels

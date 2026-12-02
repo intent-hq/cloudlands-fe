@@ -15,7 +15,7 @@ import { m } from '$shared/paraglide/messages.js';
 import type { CommandResponse, WorkspaceId } from '../../../shared/types';
 import { WorkspaceGetTasksSchema } from '../../../main/ipc-schemas';
 import {
-  createSafeValidatedHandler,
+  createValidatedHandler,
   registerValidationSchema,
 } from '../../../main/ipc-validation-middleware';
 import { getWorkspaceTasks } from './workspace-summaries';
@@ -36,7 +36,7 @@ export function setupWorkspaceSummaryIPC(): void {
   // On-demand canonical task list (renderer selectors derive counts)
   ipcMain.handle(
     WORKSPACE_CHANNELS.GET_TASKS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceGetTasksSchema,
       async (_, validated) => {
         const workspaceId = validated.workspaceId as WorkspaceId;

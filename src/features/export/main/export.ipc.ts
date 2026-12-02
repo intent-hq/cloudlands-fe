@@ -9,7 +9,7 @@ import { showSaveDialog } from '../../../main/file-dialogs';
 import { promises as fs } from 'fs';
 import { z } from 'zod';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { Logger } from '../../../shared/logger';
 import { exportChatToHtml } from '../chat-html-exporter';
 import { m } from '../../../shared/paraglide/messages.js';
@@ -31,7 +31,7 @@ export function registerChatExportHandlers(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.CHAT_EXPORT.CHAT_TO_HTML,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ExportChatToHtmlSchema,
       async (_event, validated: z.infer<typeof ExportChatToHtmlSchema>) => {
         try {

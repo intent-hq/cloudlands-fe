@@ -16,7 +16,7 @@ const tracker = vi.hoisted(() => ({
 }));
 vi.mock('../../shared/main/ipc-debug-tracker', () => ({ ipcDebugTracker: tracker }));
 
-import { createSafeValidatedHandler, createValidatedHandler } from '../ipc-validation-middleware';
+import { createValidatedHandler } from '../ipc-validation-middleware';
 
 const schema = z.object({ workspaceId: z.string(), types: z.array(z.enum(['open'])).optional() });
 
@@ -26,10 +26,8 @@ beforeEach(() => {
 
 // intent-hq/intent#10481: main answered a malformed request with a
 // `{ success: false }` value, and the window read it as an empty queue.
-describe.each([
-  ['createSafeValidatedHandler', createSafeValidatedHandler],
-  ['createValidatedHandler', createValidatedHandler],
-])('%s', (_name, create) => {
+describe('createValidatedHandler', () => {
+  const create = createValidatedHandler;
   it('rejects a malformed request instead of resolving a value', async () => {
     const run = vi.fn(async () => ({ actions: [] }));
     const handler = create(schema, run, 'deep-link:consume-pending');

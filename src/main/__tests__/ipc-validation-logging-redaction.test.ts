@@ -23,7 +23,7 @@ vi.mock('../../shared/main/ipc-debug-tracker', () => ({
   },
 }));
 
-import { createSafeValidatedHandler } from '../ipc-validation-middleware';
+import { createValidatedHandler } from '../ipc-validation-middleware';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -41,7 +41,7 @@ describe('stream-message IPC logging', () => {
         }),
       ),
     });
-    const handler = createSafeValidatedHandler(
+    const handler = createValidatedHandler(
       schema,
       async () => ({ success: true }),
       'agent-backend:stream-message',

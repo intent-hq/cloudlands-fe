@@ -11,7 +11,7 @@ import { Logger } from '../../../shared/logger';
 import type { FirstVisitState } from '../../../shared/types';
 import { WorkspaceId as WorkspaceIdFn } from '../../../shared/types/branded-ids';
 import { FIRST_VISIT_CHANNELS } from '../../../shared/ipc/channels';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import {
   FirstVisitStateLoadSchema,
   FirstVisitStateSaveSchema,
@@ -32,7 +32,7 @@ export function setupFirstVisitStateIPC() {
    */
   ipcMain.handle(
     FIRST_VISIT_CHANNELS.LOAD,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FirstVisitStateLoadSchema,
       async (_event, validated: any): Promise<FirstVisitState | null> => {
         try {
@@ -56,7 +56,7 @@ export function setupFirstVisitStateIPC() {
    */
   ipcMain.handle(
     FIRST_VISIT_CHANNELS.SAVE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FirstVisitStateSaveSchema,
       async (_event, validated: any): Promise<boolean> => {
         try {
@@ -86,7 +86,7 @@ export function setupFirstVisitStateIPC() {
    */
   ipcMain.handle(
     FIRST_VISIT_CHANNELS.DELETE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FirstVisitStateDeleteSchema,
       async (_event, validated: any): Promise<boolean> => {
         try {
@@ -111,7 +111,7 @@ export function setupFirstVisitStateIPC() {
    */
   ipcMain.handle(
     FIRST_VISIT_CHANNELS.EXISTS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FirstVisitStateExistsSchema,
       async (_event, validated: any): Promise<boolean> => {
         try {
