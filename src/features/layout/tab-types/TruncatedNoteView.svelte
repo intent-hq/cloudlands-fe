@@ -18,6 +18,8 @@
   import { formatNumber } from '$lib/i18n/format';
   import { m } from '$shared/paraglide/messages.js';
   import RenderedNotePreview from './RenderedNotePreview.svelte';
+  import NotesTidyUpButton from '$features/notes/components/NotesTidyUpButton.svelte';
+  import { isSpecNote } from '$shared/constants/notes';
 
   /**
    * Render-only view of a truncated note read (§5.2 "Truncated note reads").
@@ -67,7 +69,10 @@
     data-testid="truncated-note-banner"
   >
     <Fa icon={faTriangleExclamation} class="mt-0.5 shrink-0 text-warning" />
-    <p>{bannerText}</p>
+    <p class="min-w-0 flex-1">{bannerText}</p>
+    {#if isSpecNote(noteId)}
+      <NotesTidyUpButton {workspaceId} />
+    {/if}
   </div>
   <div class="min-h-0 flex-1">
     <RenderedNotePreview

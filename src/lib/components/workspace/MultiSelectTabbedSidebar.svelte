@@ -33,6 +33,7 @@
     fetchOrphanedDelegatedAgentsRequested,
     fetchRetiredAgentsRequested,
     restoreRetiredAgentRequested,
+    tidyUpNotesRequested,
   } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
   import {
     selectAllWorkspaceAgents,
@@ -890,6 +891,14 @@
                       />
                     {/if}
                   {:else if tabId === 'context'}
+                    {#if onCreateAgent}
+                      <SidebarHeaderAction
+                        icon="broom"
+                        label={m.workspace_notesTidyUp_tooltip()}
+                        data-testid="context-tidy-up-notes"
+                        onclick={() => appStore.dispatch(tidyUpNotesRequested(workspaceId))}
+                      />
+                    {/if}
                     <SidebarExpandableSearch
                       bind:query={contextSearchQuery}
                       active={active && visibleTabIds.includes('context')}
