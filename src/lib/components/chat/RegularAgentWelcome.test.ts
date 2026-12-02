@@ -60,13 +60,19 @@ vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-sele
   selectWorkspaceInitializerRecentSpecialistIds: () => mocks.recentSpecialistIds$,
 }));
 
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   selectSpecialists: () => mocks.specialists$,
   selectUserOverrides: () => mocks.writable({ modelOverrides: {} }),
   filterPickableSpecialists: (specialists: unknown[]) => specialists,
 }));
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: () => mocks.writable(true),
 }));
 

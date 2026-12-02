@@ -71,7 +71,10 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   selectSpecialists: makeSelector(() => mockState.specialists),
   selectEffectiveBehaviorPrompt: makeSelector(
     (_specialistId: string) => mockState.specialists[0]?.defaultBehaviorPrompt ?? '',

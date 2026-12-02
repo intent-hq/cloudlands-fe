@@ -210,7 +210,10 @@ vi.mock(
     }),
   }),
 );
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   selectSpecialists: () => ({
     subscribe: (run: (value: unknown[]) => void) => (run([]), () => {}),
   }),

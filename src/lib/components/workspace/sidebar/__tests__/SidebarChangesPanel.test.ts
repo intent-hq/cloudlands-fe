@@ -379,7 +379,10 @@ vi.mock('$features/file-tracking/file-tracking.client', async (importOriginal) =
 
 const mockGitHubAuthIsAuthenticated = vi.hoisted(() => ({ value: false }));
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: () => ({
     subscribe: (fn: (v: boolean) => void) => {
       fn(mockGitHubAuthIsAuthenticated.value);

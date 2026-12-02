@@ -122,10 +122,13 @@ vi.mock('$store/renderer/slices/github-auth/github-auth-slice', () => ({
   cancelGitHubAuth: () => ({ type: 'githubAuth/cancel' }),
   clearGitHubAuthError: () => ({ type: 'githubAuth/clearError' }),
 }));
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async () => {
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => {
   const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const store = createAppStoreMock({ state: {} });
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+    >()),
     selectGitHubAuthIsAuthenticated: store.createSelector(() => false),
     selectGitHubAuthIsAuthenticating: store.createSelector(() => false),
     selectGitHubAuthDeviceFlow: store.createSelector(() => null),

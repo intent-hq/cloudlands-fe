@@ -76,7 +76,10 @@ vi.mock(
     selectNoteById: { select: () => null },
   }),
 );
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   filterSpecialistsByGitHubAuth: (specialists: unknown[]) => specialists,
   filterPickableSpecialists: (specialists: unknown[]) => specialists,
   selectSpecialistName: { select: () => null },
@@ -85,7 +88,10 @@ vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
 vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', () => ({
   selectIsDaemonLocal: () => readable(true),
 }));
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: () => readable(false),
 }));
 vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({

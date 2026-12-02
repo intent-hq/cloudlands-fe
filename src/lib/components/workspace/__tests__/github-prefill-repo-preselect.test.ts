@@ -91,7 +91,10 @@ vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', 
   selectEnabledProviders: () => mocks.readable(() => ({})),
 }));
 
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   selectSpecialists: Object.assign(() => mocks.readable(() => []), {
     select: vi.fn(() => []),
   }),

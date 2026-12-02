@@ -79,7 +79,10 @@ vi.mock('$store/renderer/slices/github-auth/github-auth-slice', () => ({
   cancelGitHubAuth: () => ({ type: 'githubAuth/cancel' }),
   clearGitHubAuthError: () => ({ type: 'githubAuth/clearError' }),
 }));
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: mocks.selector(() => false),
   selectGitHubAuthIsAuthenticating: mocks.selector(() => false),
   selectGitHubAuthDeviceFlow: mocks.selector(() => null),
