@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.410.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.409.2...v2.410.0) (2026-12-02)
+
+
+### 🚀 Features
+
+* **chat:** fold a finished turn's work behind a Worked-for row ([#5258](https://github.com/intent-hq/cloudlands-fe/issues/5258)) ([559977f](https://github.com/intent-hq/cloudlands-fe/commit/559977fd6d2f7af7d934ad703530509c7572f4d1))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.336 ([#5270](https://github.com/intent-hq/cloudlands-fe/issues/5270)) ([c213008](https://github.com/intent-hq/cloudlands-fe/commit/c213008bfe6a1241a3040cbd1b2ed63bda08c98c))
+
 ## [2.409.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.409.1...v2.409.2) (2026-12-02)
 
 
