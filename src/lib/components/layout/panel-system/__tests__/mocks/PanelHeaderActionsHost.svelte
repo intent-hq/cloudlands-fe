@@ -35,6 +35,7 @@
     noteAppearance = false,
     showTabStrip = false,
     titlebarOverlap = false,
+    browserHostClientId,
   }: {
     panelType?: PanelTabType;
     width?: number;
@@ -49,6 +50,7 @@
     noteAppearance?: boolean;
     showTabStrip?: boolean;
     titlebarOverlap?: boolean;
+    browserHostClientId?: string;
   } = $props();
 
   const disposeStore = startRootStoreLifecycle(store, { startSagas: () => [] });
@@ -110,6 +112,7 @@
       title: `${panelType} panel ${index + 1}`,
       closable: true,
       browserUrl: panelType === 'browser' ? 'https://example.com/panel-preview' : undefined,
+      hostClientId: panelType === 'browser' ? browserHostClientId : undefined,
       agentId: panelType === 'agent' ? `panel-menu-agent-${index + 1}` : undefined,
     })),
   );

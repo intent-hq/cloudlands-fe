@@ -262,12 +262,26 @@ test.describe('Panel file commands in the web renderer', () => {
     await expect(menu).toBeHidden();
   });
 
-  test('opens a browser panel externally without native editor capability', async ({
+  test('leaves Open in Browser to the browser page menu for a page hosted here', async ({
     mount,
     page,
   }) => {
     const component = await mount(PanelHeaderActionsHost, {
       props: { panelType: 'browser', width: 560, zoom: 1 },
+    });
+    const { menu } = await openAgentPanelMenu(component, page);
+    await expect(menu.getByRole('menuitem', { name: 'Open in Browser', exact: true })).toHaveCount(
+      0,
+    );
+  });
+
+  test('opens a mirrored browser panel externally without native editor capability', async ({
+    mount,
+    page,
+  }) => {
+    // A page hosted by another client renders a viewer without its own ⋮ menu.
+    const component = await mount(PanelHeaderActionsHost, {
+      props: { panelType: 'browser', width: 560, zoom: 1, browserHostClientId: 'other-client' },
     });
     const { menu, trigger } = await openAgentPanelMenu(component, page);
     const open = menu.getByRole('menuitem', { name: 'Open in Browser', exact: true });
