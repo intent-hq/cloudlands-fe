@@ -1,11 +1,7 @@
 import { runSaga, stdChannel } from 'redux-saga';
 import { withLegacyPrincipal } from '../../../../../test/fixtures/principal-state';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  resetOnboarding,
-  setOnboardingFullFlowRequested,
-  goToStep,
-} from '../../onboarding/onboarding-slice';
+import { resetOnboarding } from '../../onboarding/onboarding-slice';
 import { SYSTEM_CHANNELS } from '$shared/ipc/channels';
 
 const mocks = vi.hoisted(() => ({
