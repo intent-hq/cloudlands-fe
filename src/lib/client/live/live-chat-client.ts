@@ -588,6 +588,7 @@ export class ChatTranscriptReconciler {
     if (seq < this.expectedSeq) return 'stale';
     let sawTerminal = false;
     let sawUpsert = false;
+    let sawSteer = false;
     for (const raw of [...delta.added, ...delta.updated]) {
       const entity = parseDeltaEntity(raw, this.incremental);
       if (!entity) continue;
@@ -597,6 +598,8 @@ export class ChatTranscriptReconciler {
       if (entity.role === undefined || entity.role === 'assistant') {
         sawUpsert = true;
         if (entity.streamingComplete) sawTerminal = true;
+      } else if (entity.role === 'user' && entity.metadata?.delivery === 'steer') {
+        sawSteer = true;
       }
     }
     if (delta.removedIds.length > 0) {
@@ -612,7 +615,12 @@ export class ChatTranscriptReconciler {
     }
     // A terminal settles its own assistant row. A newer assistant may already
     // be streaming when the old terminal arrives; preserve that live work.
-    if (sawTerminal) {
+    // A steer closes the running turn's row in the frame that adds the
+    // steered row, and the turn continues in a new row (PROTOCOL
+    // methods/agents.md "Steered row order"), so that frame keeps it live.
+    if (sawSteer) {
+      this.streaming = true;
+    } else if (sawTerminal) {
       this.streaming = this.messages.some(
         (message) => message.role === 'assistant' && message.isStreaming === true,
       );
