@@ -79,18 +79,19 @@ describe('events IPC handlers', () => {
     setupEventsIPC();
     const emit = electronMocks.handlers.get(EVENTS_CHANNELS.EMIT);
     expect(emit).toBeDefined();
-    const result = await emit?.(
-      { sender: { id: 42 } },
-      {
-        event: {
-          ...makeEvent(),
-          type: 'hub:not-registered',
-          workspaceId: 'test-workspace',
-          actor: { type: 'system', name: 'Checkpoint hub' },
+    await expect(
+      emit?.(
+        { sender: { id: 42 } },
+        {
+          event: {
+            ...makeEvent(),
+            type: 'hub:not-registered',
+            workspaceId: 'test-workspace',
+            actor: { type: 'system', name: 'Checkpoint hub' },
+          },
         },
-      },
-    );
-    expect(result).toMatchObject({ success: false });
+      ),
+    ).rejects.toMatchObject({ name: 'IpcValidationError' });
   });
 
   it('reads agent subscriptions from the same canonical state written by production operations', async () => {

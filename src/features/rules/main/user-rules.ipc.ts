@@ -13,7 +13,7 @@ import { Logger } from '../../../shared/logger';
 import { USER_RULES_CHANNELS } from '../../../shared/ipc/channels';
 import type { ConfigManager } from '../../../shared/services/config-manager';
 import { persistConfig } from '../../config/main/config.ipc';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import {
   UserRulesGetAllSchema,
   UserRulesGetFormattedSchema,
@@ -66,7 +66,7 @@ async function setupEndUserRulesIPC(configManager?: ConfigManager) {
   // Get all rules (new format)
   ipcMain.handle(
     USER_RULES_CHANNELS.GET_ALL,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserRulesGetAllSchema,
       async () => {
         try {
@@ -84,7 +84,7 @@ async function setupEndUserRulesIPC(configManager?: ConfigManager) {
   // Get rules by type
   ipcMain.handle(
     'user-rules:get-by-type',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserRulesGetByTypeSchema,
       async (_, validated) => {
         try {
@@ -102,7 +102,7 @@ async function setupEndUserRulesIPC(configManager?: ConfigManager) {
   // Get formatted rules by type (for CachedRulesService)
   ipcMain.handle(
     'user-rules:get-formatted-by-type',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserRulesGetByTypeSchema,
       async (_, validated) => {
         try {
@@ -120,7 +120,7 @@ async function setupEndUserRulesIPC(configManager?: ConfigManager) {
   // Update rules by type
   ipcMain.handle(
     'user-rules:update-by-type',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserRulesUpdateByTypeSchema,
       async (_, validated) => {
         try {
@@ -143,7 +143,7 @@ async function setupEndUserRulesIPC(configManager?: ConfigManager) {
   // Set enabled by type
   ipcMain.handle(
     'user-rules:set-enabled-by-type',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserRulesSetEnabledByTypeSchema,
       async (_, validated) => {
         try {
@@ -165,7 +165,7 @@ async function setupEndUserRulesIPC(configManager?: ConfigManager) {
   // Delete rules by type
   ipcMain.handle(
     'user-rules:delete-by-type',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserRulesDeleteByTypeSchema,
       async (_, validated) => {
         try {
@@ -187,7 +187,7 @@ async function setupEndUserRulesIPC(configManager?: ConfigManager) {
   // Get available rule types
   ipcMain.handle(
     'user-rules:get-available-types',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       z.object({}),
       async () => {
         try {
@@ -207,7 +207,7 @@ async function setupEndUserRulesIPC(configManager?: ConfigManager) {
   // Get formatted rules for agent (legacy - returns 'system' type)
   ipcMain.handle(
     USER_RULES_CHANNELS.GET_FORMATTED,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserRulesGetFormattedSchema,
       async () => {
         try {
@@ -225,7 +225,7 @@ async function setupEndUserRulesIPC(configManager?: ConfigManager) {
   // Update workspace rules (legacy - updates 'system' type)
   ipcMain.handle(
     USER_RULES_CHANNELS.UPDATE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserRulesUpdateSchema,
       async (_, validated) => {
         try {
@@ -247,7 +247,7 @@ async function setupEndUserRulesIPC(configManager?: ConfigManager) {
   // Enable/disable workspace rules (legacy - affects 'system' type)
   ipcMain.handle(
     USER_RULES_CHANNELS.SET_ENABLED,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserRulesSetEnabledSchema,
       async (_, validated) => {
         try {
@@ -269,7 +269,7 @@ async function setupEndUserRulesIPC(configManager?: ConfigManager) {
   // Export all rules
   ipcMain.handle(
     USER_RULES_CHANNELS.EXPORT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserRulesExportSchema,
       async () => {
         try {
@@ -287,7 +287,7 @@ async function setupEndUserRulesIPC(configManager?: ConfigManager) {
   // Export rules by type
   ipcMain.handle(
     'user-rules:export-by-type',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserRulesExportByTypeSchema,
       async (_, validated) => {
         try {
@@ -305,7 +305,7 @@ async function setupEndUserRulesIPC(configManager?: ConfigManager) {
   // Import rules
   ipcMain.handle(
     USER_RULES_CHANNELS.IMPORT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserRulesImportSchema,
       async (_, validated) => {
         try {
@@ -327,7 +327,7 @@ async function setupEndUserRulesIPC(configManager?: ConfigManager) {
   // Get combined system prompt (deprecated - use CachedRulesService instead)
   ipcMain.handle(
     USER_RULES_CHANNELS.GET_COMBINED_PROMPT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserRulesGetCombinedPromptSchema,
       async (_, validated) => {
         try {

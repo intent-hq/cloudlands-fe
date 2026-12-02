@@ -26,7 +26,7 @@ import { m } from '../../../shared/paraglide/messages.js';
 import { Logger } from '../../../shared/logger';
 import type { WorkspaceId } from '../../../shared/types';
 import { TERMINAL_CHANNELS } from '$shared/ipc/channels';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import {
   TerminalProfessionalCreateSchema,
   TerminalProfessionalListSchema,
@@ -458,7 +458,7 @@ export function registerTerminalHandlers() {
 
   ipcMain.handle(
     TERMINAL_CHANNELS.PROFESSIONAL_CREATE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       TerminalProfessionalCreateSchema,
       async (event, validated) => {
         const backendId = getBackendIdForIpcSender(event.sender);
@@ -546,7 +546,7 @@ export function registerTerminalHandlers() {
 
   ipcMain.handle(
     TERMINAL_CHANNELS.PROFESSIONAL_LIST,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       TerminalProfessionalListSchema,
       async (event, validated) => {
         try {
@@ -574,7 +574,7 @@ export function registerTerminalHandlers() {
 
   ipcMain.handle(
     TERMINAL_CHANNELS.PROFESSIONAL_WRITE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       TerminalProfessionalWriteSchema,
       async (event, validated) => {
         const backendId = getBackendIdForIpcSender(event.sender);
@@ -605,7 +605,7 @@ export function registerTerminalHandlers() {
 
   ipcMain.handle(
     TERMINAL_CHANNELS.PROFESSIONAL_RESIZE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       TerminalProfessionalResizeSchema,
       async (event, validated) => {
         const backendId = getBackendIdForIpcSender(event.sender);
@@ -637,7 +637,7 @@ export function registerTerminalHandlers() {
 
   ipcMain.handle(
     TERMINAL_CHANNELS.PROFESSIONAL_INFO,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       TerminalProfessionalInfoSchema,
       async (event, validated) => {
         const registry = getRegistry(getBackendIdForIpcSender(event.sender));
@@ -653,7 +653,7 @@ export function registerTerminalHandlers() {
 
   ipcMain.handle(
     TERMINAL_CHANNELS.PROFESSIONAL_GET_BUFFER,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       TerminalProfessionalGetBufferSchema,
       async (event, validated) => {
         const registry = getRegistry(getBackendIdForIpcSender(event.sender));
@@ -668,7 +668,7 @@ export function registerTerminalHandlers() {
 
   ipcMain.handle(
     TERMINAL_CHANNELS.PROFESSIONAL_REFRESH,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       TerminalProfessionalRefreshSchema,
       async (event, validated) => {
         const backendId = getBackendIdForIpcSender(event.sender);
@@ -698,7 +698,7 @@ export function registerTerminalHandlers() {
 
   ipcMain.handle(
     TERMINAL_CHANNELS.PROFESSIONAL_DISPOSE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       TerminalProfessionalDisposeSchema,
       async (event, validated) => {
         try {
@@ -719,7 +719,7 @@ export function registerTerminalHandlers() {
 
   ipcMain.handle(
     TERMINAL_CHANNELS.CREATE_WITH_COMMAND,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       TerminalCreateWithCommandSchema,
       async (event, validated) => {
         const backendId = getBackendIdForIpcSender(event.sender);

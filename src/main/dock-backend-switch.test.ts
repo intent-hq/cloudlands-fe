@@ -147,7 +147,7 @@ vi.mock('./ipc-validation-middleware', () => {
     ) =>
     async (event: any, data: unknown) =>
       handler(event, schema.parse(data));
-  return { createValidatedHandler: validated, createSafeValidatedHandler: validated };
+  return { createValidatedHandler: validated };
 });
 
 const flush = async () => {

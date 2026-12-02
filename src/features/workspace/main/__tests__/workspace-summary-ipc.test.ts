@@ -66,9 +66,9 @@ describe('setupWorkspaceSummaryIPC', () => {
     });
 
     it('rejects invalid payloads via schema validation', async () => {
-      const response = await invoke('workspace:get-tasks', { workspaceId: 123 });
-
-      expect(response?.success).not.toBe(true);
+      await expect(invoke('workspace:get-tasks', { workspaceId: 123 })).rejects.toThrow(
+        'workspaceId:',
+      );
       expect(mocks.getWorkspaceTasks).not.toHaveBeenCalled();
     });
   });

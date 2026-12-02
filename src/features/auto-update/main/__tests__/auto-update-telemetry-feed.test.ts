@@ -502,8 +502,7 @@ describe('opt-outs select the GitHub feed', () => {
 
   it('rejects a non-boolean SET_SHARE_STATISTICS payload', async () => {
     const { setShareStatistics, service } = await setup();
-    const result = await setShareStatistics({}, { enabled: 'no' });
-    expect(result.success).toBe(false);
+    await expect(setShareStatistics({}, { enabled: 'no' })).rejects.toThrow('enabled:');
     expect(service.getState().shareStatistics).toBe(true);
   });
 });

@@ -13,7 +13,7 @@ import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { spawn } from 'child_process';
 import { ipcMain } from 'electron';
 import { z } from 'zod';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 
 const logger = new Logger({ category: 'ExternalEditors-IPC' });
 
@@ -34,7 +34,7 @@ export function registerExternalEditorsHandlers(): void {
   // Open with user-selected app (shows file picker dialog)
   ipcMain.handle(
     IPC_CHANNELS.EXTERNAL_EDITORS.OPEN_WITH_OTHER,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       OpenWithOtherSchema,
       async (event, { path }) => {
         try {

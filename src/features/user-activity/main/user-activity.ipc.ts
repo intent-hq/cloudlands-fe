@@ -17,7 +17,7 @@ import * as path from 'path';
 import { z } from 'zod';
 import { Logger } from '../../../shared/logger';
 import { m } from '$shared/paraglide/messages.js';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { USER_ACTIVITY_CHANNELS } from '../../../shared/ipc/channels';
 import { UserActivityService } from './user-activity.service';
 import { FileSystemUserActivityRepository } from './user-activity.repository';
@@ -95,7 +95,7 @@ export function setupUserActivityIPC(): void {
   // Mark a note as read
   ipcMain.handle(
     USER_ACTIVITY_CHANNELS.MARK_NOTE_READ,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       MarkNoteReadSchema,
       async (event, validated) => {
         try {
@@ -119,7 +119,7 @@ export function setupUserActivityIPC(): void {
   // Get read status for a note
   ipcMain.handle(
     USER_ACTIVITY_CHANNELS.GET_NOTE_READ_STATUS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       GetNoteReadStatusSchema,
       async (event, validated) => {
         try {
@@ -143,7 +143,7 @@ export function setupUserActivityIPC(): void {
   // Get unread note IDs
   ipcMain.handle(
     USER_ACTIVITY_CHANNELS.GET_UNREAD_NOTE_IDS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       GetUnreadNoteIdsSchema,
       async (event, validated) => {
         try {

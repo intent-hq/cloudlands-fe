@@ -5,7 +5,7 @@
  */
 
 import { ipcMain } from 'electron';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { z } from 'zod';
 import { Logger } from '$lib/utils/logger';
 import { m } from '$shared/paraglide/messages.js';
@@ -48,7 +48,7 @@ export function registerDeepLinkHandlers(): void {
   // its own queue.
   ipcMain.handle(
     DEEP_LINK_CHANNELS.CONSUME_PENDING,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ConsumePendingSchema,
       async (event, { types }) => consumePendingDeepLinks(event.sender.id, types),
       DEEP_LINK_CHANNELS.CONSUME_PENDING,
@@ -58,7 +58,7 @@ export function registerDeepLinkHandlers(): void {
   // Write file
   ipcMain.handle(
     'write_file',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WriteFileSchema,
       async (_event, { filePath, content, encoding }) => {
         try {

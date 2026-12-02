@@ -812,6 +812,28 @@ describe('mcpSettingsSaga', () => {
     await run.task.toPromise();
   });
 
+  it('shows the localized failure, not the developer message, when main rejects the request', async () => {
+    const figma = {
+      id: 'srv-figma',
+      name: 'figma',
+      type: 'http' as const,
+      url: 'https://mcp.figma.com/mcp',
+    };
+    mocks.invoke.mockRejectedValue(
+      new Error(
+        "Error invoking remote method 'user-mcp:authenticate': IpcValidationError: Invalid request for IPC channel 'user-mcp:authenticate': url: A valid MCP server URL is required",
+      ),
+    );
+    const run = harness({ ...initialState, servers: [figma] });
+    run.channel.put(authenticateServer('srv-figma'));
+    await settle();
+
+    expect(run.state().statusMap['srv-figma']).toBe('auth_required');
+    expect(run.state().errorMessages['srv-figma']).toBe(m.mcp_management_authFailed_error());
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
   it('dispatches exact failures for load, remove, update, import, toggle, and advanced save', async () => {
     mocks.getMcpServers.mockRejectedValueOnce(new Error('load rejected'));
     const loadRun = harness();

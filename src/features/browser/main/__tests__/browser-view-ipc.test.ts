@@ -278,7 +278,7 @@ describe('browser view IPC', () => {
 
     await expect(
       invoke(CH.COMMAND, owner, { tabId: 'tab-1', command: { type: 'exec', code: '1' } }),
-    ).resolves.toMatchObject({ success: false });
+    ).rejects.toThrow('command.type:');
     await expect(
       invoke(CH.COMMAND, owner, {
         tabId: 'tab-1',

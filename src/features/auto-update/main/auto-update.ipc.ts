@@ -7,7 +7,7 @@
 
 import { ipcMain } from 'electron';
 import { z } from 'zod';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { Logger } from '../../../shared/logger';
 import { AUTO_UPDATE_CHANNELS } from '../types';
 import {
@@ -54,7 +54,7 @@ export function setupAutoUpdateIPC(): void {
   // Manual check for updates (triggers "up to date" notification if no updates)
   ipcMain.handle(
     AUTO_UPDATE_CHANNELS.CHECK_MANUAL,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => {
         const state = await autoUpdateService.checkForUpdatesManual();
@@ -67,7 +67,7 @@ export function setupAutoUpdateIPC(): void {
   // Download update
   ipcMain.handle(
     AUTO_UPDATE_CHANNELS.DOWNLOAD,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => {
         await autoUpdateService.downloadUpdate();
@@ -79,7 +79,7 @@ export function setupAutoUpdateIPC(): void {
 
   ipcMain.handle(
     AUTO_UPDATE_CHANNELS.DISMISS_DOWNLOADED_TOAST,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => {
         autoUpdateService.dismissDownloadedToast();
@@ -92,7 +92,7 @@ export function setupAutoUpdateIPC(): void {
   // Install update (quit and install)
   ipcMain.handle(
     AUTO_UPDATE_CHANNELS.INSTALL,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => {
         await autoUpdateService.installUpdate();
@@ -105,7 +105,7 @@ export function setupAutoUpdateIPC(): void {
   // Get current state
   ipcMain.handle(
     AUTO_UPDATE_CHANNELS.GET_STATE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => {
         // Answer after the boot flow settles the gate so the read reflects
@@ -122,7 +122,7 @@ export function setupAutoUpdateIPC(): void {
   // Set update channel
   ipcMain.handle(
     AUTO_UPDATE_CHANNELS.SET_CHANNEL,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       SetChannelRequestSchema,
       async (_event, validated) => {
         await autoUpdateService.setChannel(validated.channel);
@@ -168,7 +168,7 @@ export function setupAutoUpdateIPC(): void {
   // Settings → "Share anonymous update statistics"
   ipcMain.handle(
     AUTO_UPDATE_CHANNELS.SET_SHARE_STATISTICS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       SetShareStatisticsRequestSchema,
       async (_event, validated) => {
         await autoUpdateService.setShareStatistics(validated.enabled);

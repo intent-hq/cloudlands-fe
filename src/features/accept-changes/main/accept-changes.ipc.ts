@@ -10,7 +10,7 @@
 import { ipcMain, IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { Logger } from '../../../shared/logger';
 import { AcceptChangesService } from './accept-changes.service';
 
@@ -36,7 +36,7 @@ export function registerAcceptChangesHandlers(): void {
   // Check if path has uncommitted changes
   ipcMain.handle(
     channels.CHECK_PATH_HAS_CHANGES,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       CheckPathHasChangesSchema,
       async (_: IpcMainInvokeEvent, validated: z.infer<typeof CheckPathHasChangesSchema>) => {
         const service = getService();

@@ -28,7 +28,7 @@ import { validateIPCString } from '../../ipc/ipc-validation';
 import { WORKSPACE_CHANNELS, EDITOR_CHANNELS } from '$shared/ipc/channels';
 import { ROOT_WORKSPACE_ID } from '$shared/types/branded-ids';
 import {
-  createSafeValidatedHandler,
+  createValidatedHandler,
   registerValidationSchema,
 } from '../../../main/ipc-validation-middleware';
 import {
@@ -145,7 +145,7 @@ export function setupWorkspaceIPC(): void {
   // Get the current workspace for the calling window
   ipcMain.handle(
     WORKSPACE_CHANNELS.GET_CURRENT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceGetCurrentSchema,
       async (event) => {
         // Determine workspace ID from the sender window
@@ -176,7 +176,7 @@ export function setupWorkspaceIPC(): void {
   // Get workspace by ID (alias for workspace:get with workspaceId parameter)
   ipcMain.handle(
     WORKSPACE_CHANNELS.GET_BY_ID,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceGetByIdSchema,
       async (_, validated) => {
         // Protocol adapter now returns data directly for MCP compatibility
@@ -201,7 +201,7 @@ export function setupWorkspaceIPC(): void {
   // backends; renderer callers must handle null without fabricating a path.
   ipcMain.handle(
     WORKSPACE_CHANNELS.GET_ROOT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceGetRootSchema,
       async (event, validated) => {
         try {
@@ -223,7 +223,7 @@ export function setupWorkspaceIPC(): void {
   // Close workspace and stop monitoring
   ipcMain.handle(
     WORKSPACE_CHANNELS.CLOSE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceCloseSchema,
       async (_, validated) => {
         const id = validated.id;
@@ -265,7 +265,7 @@ export function setupWorkspaceIPC(): void {
   // Update workspace
   ipcMain.handle(
     WORKSPACE_CHANNELS.UPDATE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceUpdateSchema,
       async (_, validated) => {
         const result = await protocolAdapter.updateWorkspace(validated);
@@ -279,7 +279,7 @@ export function setupWorkspaceIPC(): void {
   // Delete workspace
   ipcMain.handle(
     WORKSPACE_CHANNELS.DELETE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceDeleteSchema,
       async (_, validated) => {
         const validatedId = validated.id;
@@ -331,7 +331,7 @@ export function setupWorkspaceIPC(): void {
   // Archive workspace
   ipcMain.handle(
     WORKSPACE_CHANNELS.ARCHIVE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceArchiveSchema,
       async (_, validated) => {
         const validatedId = validated.id;
@@ -361,7 +361,7 @@ export function setupWorkspaceIPC(): void {
   // Unarchive workspace
   ipcMain.handle(
     WORKSPACE_CHANNELS.UNARCHIVE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceUnarchiveSchema,
       async (_, validated) => {
         const result = await protocolAdapter.unarchiveWorkspace(validated.id);
@@ -374,7 +374,7 @@ export function setupWorkspaceIPC(): void {
   // Cleanup workspace
   ipcMain.handle(
     WORKSPACE_CHANNELS.CLEANUP,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceCleanupSchema,
       async (_, validated) => {
         const id = validated.id;
@@ -399,7 +399,7 @@ export function setupWorkspaceIPC(): void {
   // Save workspace (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.SAVE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceSaveSchema,
       async (_, validated) => {
         logger.warn('workspace:save not yet implemented', { id: validated.id });
@@ -415,7 +415,7 @@ export function setupWorkspaceIPC(): void {
   // Activate workspace (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.ACTIVATE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceActivateSchema,
       async (_, validated) => {
         logger.warn('workspace:activate not yet implemented', { id: validated.id });
@@ -431,7 +431,7 @@ export function setupWorkspaceIPC(): void {
   // Rename workspace (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.RENAME,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceRenameSchema,
       async (_, validated) => {
         logger.warn('workspace:rename not yet implemented', {
@@ -450,7 +450,7 @@ export function setupWorkspaceIPC(): void {
   // Export workspace (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.EXPORT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceExportSchema,
       async (_, validated) => {
         logger.warn('workspace:export not yet implemented', { id: validated.id });
@@ -466,7 +466,7 @@ export function setupWorkspaceIPC(): void {
   // Import workspace (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.IMPORT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceImportSchema,
       async (_, validated) => {
         logger.warn('workspace:import not yet implemented', { data: validated.data });
@@ -482,7 +482,7 @@ export function setupWorkspaceIPC(): void {
   // Get workspace metadata (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.GET_METADATA,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceGetMetadataSchema,
       async (_, validated) => {
         logger.warn('workspace:get-metadata not yet implemented', { id: validated.id });
@@ -498,7 +498,7 @@ export function setupWorkspaceIPC(): void {
   // Update workspace metadata (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.UPDATE_METADATA,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceUpdateMetadataSchema,
       async (_, validated) => {
         logger.warn('workspace:update-metadata not yet implemented', {
@@ -517,7 +517,7 @@ export function setupWorkspaceIPC(): void {
   // Get recent workspaces (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.GET_RECENT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceGetRecentSchema,
       async () => {
         logger.warn('workspace:get-recent not yet implemented');
@@ -533,7 +533,7 @@ export function setupWorkspaceIPC(): void {
   // Clear recent workspaces (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.CLEAR_RECENT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceClearRecentSchema,
       async () => {
         logger.warn('workspace:clear-recent not yet implemented');
@@ -549,7 +549,7 @@ export function setupWorkspaceIPC(): void {
   // Get workspace stats (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.GET_STATS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceGetStatsSchema,
       async (_, validated) => {
         logger.warn('workspace:get-stats not yet implemented', { id: validated.id });
@@ -565,7 +565,7 @@ export function setupWorkspaceIPC(): void {
   // Get workspace hover status for hover cards
   ipcMain.handle(
     WORKSPACE_CHANNELS.GET_HOVER_STATUS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceGetHoverStatusSchema,
       async (_, validated) => {
         try {
@@ -612,7 +612,7 @@ export function setupWorkspaceIPC(): void {
   // Validate workspace (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.VALIDATE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceValidateSchema,
       async (_, validated) => {
         logger.warn('workspace:validate not yet implemented', { id: validated.id });
@@ -628,7 +628,7 @@ export function setupWorkspaceIPC(): void {
   // Repair workspace (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.REPAIR,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceRepairSchema,
       async (_, validated) => {
         logger.warn('workspace:repair not yet implemented', { id: validated.id });
@@ -644,7 +644,7 @@ export function setupWorkspaceIPC(): void {
   // Backup workspace (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.BACKUP,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceBackupSchema,
       async (_, validated) => {
         logger.warn('workspace:backup not yet implemented', { id: validated.id });
@@ -660,7 +660,7 @@ export function setupWorkspaceIPC(): void {
   // Restore workspace (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.RESTORE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceRestoreSchema,
       async (_, validated) => {
         logger.warn('workspace:restore not yet implemented', {
@@ -679,7 +679,7 @@ export function setupWorkspaceIPC(): void {
   // Get workspace settings
   ipcMain.handle(
     WORKSPACE_CHANNELS.GET_SETTINGS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceGetSettingsSchema,
       async (_, validated) => {
         const { getWorkspaceSettings } = await import('./workspace-settings.service');
@@ -693,7 +693,7 @@ export function setupWorkspaceIPC(): void {
   // Update git info (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.UPDATE_GIT_INFO,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceUpdateGitInfoSchema,
       async (_, validated) => {
         logger.warn('workspace:update_git_info not yet implemented', {
@@ -712,7 +712,7 @@ export function setupWorkspaceIPC(): void {
   // Get settings (alternative channel - stub)
   ipcMain.handle(
     WORKSPACE_CHANNELS.GET_SETTINGS_ALT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceGetSettingsAltSchema,
       async (_, validated) => {
         logger.warn('workspace:getSettings not yet implemented', { id: validated.id });
@@ -728,7 +728,7 @@ export function setupWorkspaceIPC(): void {
   // Update settings (alternative channel - stub)
   ipcMain.handle(
     WORKSPACE_CHANNELS.UPDATE_SETTINGS_ALT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceUpdateSettingsAltSchema,
       async (_, validated) => {
         logger.warn('workspace:updateSettings not yet implemented', {
@@ -747,7 +747,7 @@ export function setupWorkspaceIPC(): void {
   // Load rules (stub - not yet implemented)
   ipcMain.handle(
     WORKSPACE_CHANNELS.LOAD_RULES,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceLoadRulesSchema,
       async (_, validated) => {
         logger.warn('workspace:load-rules not yet implemented', { id: validated.id });
@@ -763,7 +763,7 @@ export function setupWorkspaceIPC(): void {
   // Find repositories
   ipcMain.handle(
     WORKSPACE_CHANNELS.FIND_REPOSITORIES,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceFindRepositoriesSchema,
       async (_, validated) => {
         const result = await protocolAdapter.findRepositories(validated.directory || '');
@@ -776,7 +776,7 @@ export function setupWorkspaceIPC(): void {
   // Get editor selection
   ipcMain.handle(
     EDITOR_CHANNELS.GET_SELECTION,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EditorGetSelectionSchema,
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       async (event, validated) => {
@@ -855,7 +855,7 @@ export function setupWorkspaceIPC(): void {
   // List files in workspace
   ipcMain.handle(
     WORKSPACE_CHANNELS.LIST_FILES,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceListFilesSchema,
       async (_, validated) => {
         try {
@@ -1190,7 +1190,7 @@ export function setupWorkspaceIPC(): void {
   // Search text in workspace files
   ipcMain.handle(
     WORKSPACE_CHANNELS.SEARCH_IN_FILES,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceSearchInFilesSchema,
       async (_, validated) => {
         try {
@@ -1327,7 +1327,7 @@ export function setupWorkspaceIPC(): void {
 
   ipcMain.handle(
     WORKSPACE_CHANNELS.UPDATE_SPEC_WATCHER_TIMESTAMP,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceUpdateSpecWatcherTimestampSchema,
       async (_, validated) => {
         try {
@@ -1344,7 +1344,7 @@ export function setupWorkspaceIPC(): void {
   // Update current context
   ipcMain.handle(
     WORKSPACE_CHANNELS.UPDATE_CURRENT_CONTEXT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WorkspaceUpdateCurrentContextSchema,
       async (_, validated) => {
         try {

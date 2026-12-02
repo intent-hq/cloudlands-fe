@@ -25,7 +25,7 @@ import {
   type TabWindowTab,
 } from '../shared/types/tab-window';
 import { frameToShow, rendererFor } from './frames';
-import { createSafeValidatedHandler } from './ipc-validation-middleware';
+import { createValidatedHandler } from './ipc-validation-middleware';
 import { isTabWindow, setTabWindowSessions } from './tab-window-identity';
 import { TabWindowRegistry } from './tab-windows';
 import {
@@ -107,7 +107,7 @@ export function registerTabWindowHandlers(): void {
 
   ipcMain.handle(
     CHANNELS.OPEN,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       Schemas.open,
       async (event, request): Promise<TabWindowOpenResult> => {
         const binding = senderBinding(event);
@@ -127,7 +127,7 @@ export function registerTabWindowHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.GET,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       z.unknown(),
       async (event): Promise<TabWindowGetResult> => {
         const binding = senderBinding(event);
@@ -138,7 +138,7 @@ export function registerTabWindowHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.UPDATE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       Schemas.update,
       async (event, { tab }) => {
         requireRegistry().update(senderTabWindow(event), tab);
@@ -149,7 +149,7 @@ export function registerTabWindowHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.MOVE_BACK,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       z.unknown(),
       async (event) => {
         requireRegistry().moveBack(senderTabWindow(event));
@@ -160,7 +160,7 @@ export function registerTabWindowHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.CLOSE_TAB,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       z.unknown(),
       async (event) => {
         requireRegistry().closeTab(senderTabWindow(event));
@@ -171,7 +171,7 @@ export function registerTabWindowHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.IS_OPEN,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       Schemas.byId,
       async (event, { tabWindowId }): Promise<TabWindowIsOpenResult> => {
         senderBinding(event);
@@ -182,7 +182,7 @@ export function registerTabWindowHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.FOCUS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       Schemas.byId,
       async (event, { tabWindowId }) => {
         senderBinding(event);

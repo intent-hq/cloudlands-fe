@@ -5,7 +5,7 @@
  */
 
 import { ipcMain } from 'electron';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { z } from 'zod';
 import { Logger } from '$lib/utils/logger';
 import { m } from '$shared/paraglide/messages.js';
@@ -59,7 +59,7 @@ export function registerWorkspacePRHandlers(): void {
   // Get workspace changes
   ipcMain.handle(
     'get_workspace_changes',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       GetWorkspaceChangesSchema,
       async (_event, { workspaceId, includeUntracked }) => {
         try {
@@ -106,7 +106,7 @@ export function registerWorkspacePRHandlers(): void {
   // Generate PR content
   ipcMain.handle(
     'generate_pr_content',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       GeneratePRContentSchema,
       async (_event, { workspaceId, changes, title, description }) => {
         try {
@@ -150,7 +150,7 @@ ${changes?.map((c) => `- ${c.file}: +${c.additions} -${c.deletions}`).join('\n')
   // Resolve merge conflicts
   ipcMain.handle(
     'resolve_merge_conflicts',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ResolveMergeConflictsSchema,
       async (_event, { workspaceId, strategy, files }) => {
         try {

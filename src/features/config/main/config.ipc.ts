@@ -33,7 +33,7 @@ import { ConfigManager } from '../../../shared/services/config-manager';
 import { Logger } from '../../../shared/logger';
 import { m } from '$shared/paraglide/messages.js';
 import { CONFIG_CHANNELS } from '../../../shared/ipc/channels';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { ConfigGetSchema, ConfigSetSchema, ConfigGetAllSchema } from '../../../main/ipc-schemas';
 import {
   applyLocalDaemonKeyWrite,
@@ -177,7 +177,7 @@ export async function setupConfigIPC() {
   // Read a namespaced key (e.g., "shortcuts" or "appearance.theme")
   ipcMain.handle(
     CONFIG_CHANNELS.GET,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ConfigGetSchema,
       async (event, validated) => {
         try {
@@ -203,7 +203,7 @@ export async function setupConfigIPC() {
   // Optional: write a namespaced key
   ipcMain.handle(
     CONFIG_CHANNELS.SET,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ConfigSetSchema,
       async (event, validated) => {
         try {
@@ -246,7 +246,7 @@ export async function setupConfigIPC() {
   // Read entire config
   ipcMain.handle(
     CONFIG_CHANNELS.GET_ALL,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ConfigGetAllSchema,
       async (event) => {
         try {

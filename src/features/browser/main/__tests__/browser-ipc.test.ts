@@ -371,21 +371,17 @@ describe('browser:exec IPC workspace routing', () => {
     async (workspaceId) => {
       const handler = registerAndGetExecHandler();
 
-      const result = await handler(
-        {},
-        {
-          actions: [{ action: 'openTab', url: 'https://example.test' }],
-          ...(workspaceId === undefined ? {} : { workspaceId }),
-        },
-      );
+      await expect(
+        handler(
+          {},
+          {
+            actions: [{ action: 'openTab', url: 'https://example.test' }],
+            ...(workspaceId === undefined ? {} : { workspaceId }),
+          },
+        ),
+      ).rejects.toMatchObject({ name: 'IpcValidationError' });
 
       expect(mocks.sendToWorkspaceWindows).not.toHaveBeenCalled();
-      expect(result).toMatchObject({
-        success: false,
-        error: {
-          code: 'VALIDATION_ERROR',
-        },
-      });
     },
   );
 });
@@ -438,9 +434,7 @@ describe('browser:report-tab-bounds IPC', () => {
     const { embeddedBrowserCdp } = await import('../embedded-browser-cdp-service');
     const handler = registerAndGetHandler(IPC_CHANNELS.BROWSER.REPORT_TAB_BOUNDS);
 
-    const result = await handler({}, { tabId: 'tab-1', width: 0, height: 400 });
-
-    expect(result).toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR' } });
+    await expect(handler({}, { tabId: 'tab-1', width: 0, height: 400 })).rejects.toThrow('width:');
     expect(embeddedBrowserCdp.reportTabViewBounds).not.toHaveBeenCalled();
     expect(embeddedBrowserCdp.clearTabViewBounds).not.toHaveBeenCalled();
   });
@@ -466,15 +460,9 @@ describe('browser:set-tab-viewport IPC', () => {
     const { embeddedBrowserCdp } = await import('../embedded-browser-cdp-service');
     const handler = registerAndGetHandler(IPC_CHANNELS.BROWSER.SET_TAB_VIEWPORT);
 
-    const result = await handler(
-      {},
-      {
-        tabId: 'tab-1',
-        viewport: { mode: 'custom', width: 0, height: 800 },
-      },
-    );
-
-    expect(result).toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR' } });
+    await expect(
+      handler({}, { tabId: 'tab-1', viewport: { mode: 'custom', width: 0, height: 800 } }),
+    ).rejects.toMatchObject({ name: 'IpcValidationError' });
     expect(embeddedBrowserCdp.setTabViewport).not.toHaveBeenCalled();
   });
 });

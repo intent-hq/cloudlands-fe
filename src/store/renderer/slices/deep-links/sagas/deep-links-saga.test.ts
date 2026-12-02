@@ -331,6 +331,10 @@ it('shows an error instead of silently dropping a link it cannot handle', async 
 });
 
 describe('pending queue draining', () => {
+  const validationError = new Error(
+    "Error invoking remote method 'deep-link:consume-pending': IpcValidationError: Invalid request for IPC channel 'deep-link:consume-pending': types.0: Invalid option",
+  );
+
   const runDrain = () =>
     runSaga({ dispatch: () => {}, getState: () => appState }, drainPendingDeepLinks).toPromise();
 
@@ -358,7 +362,7 @@ describe('pending queue draining', () => {
 
   it('still drains the rest when main rejects the desktop-only request', async () => {
     mocks.invoke
-      .mockResolvedValueOnce({ success: false, error: { code: 'VALIDATION_ERROR' } })
+      .mockRejectedValueOnce(validationError)
       .mockResolvedValueOnce({ actions: [{ type: 'open', params: { id: 'ws-1' } }], remaining: 0 });
     mocks.list.mockResolvedValue({ ok: true, data: [workspace({ id: 'ws-1' })] });
 
@@ -370,7 +374,7 @@ describe('pending queue draining', () => {
 
   it('waits for the next nudge when both reads fail', async () => {
     mocks.invoke
-      .mockResolvedValueOnce({ success: false, error: { code: 'VALIDATION_ERROR' } })
+      .mockRejectedValueOnce(validationError)
       .mockRejectedValueOnce(new Error('ipc down'));
 
     await expect(runDrain()).resolves.toBe(0);
@@ -381,7 +385,7 @@ describe('pending queue draining', () => {
 
   it('keeps retrying when main rejects the request before admission', async () => {
     mocks.admission = null;
-    mocks.invoke.mockResolvedValueOnce({ success: false, error: { code: 'VALIDATION_ERROR' } });
+    mocks.invoke.mockRejectedValueOnce(validationError);
 
     await expect(runDrain()).resolves.toBe(1);
 
