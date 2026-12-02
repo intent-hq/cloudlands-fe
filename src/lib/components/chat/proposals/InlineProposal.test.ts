@@ -147,16 +147,11 @@ vi.mock('./specialist-proposal-actions', () => ({
   applySpecialistProposal: actionMocks.applySpecialist,
   undoSpecialistProposal: actionMocks.undoSpecialist,
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
     dispatch: actionMocks.dispatch,
-    state: {},
-    createSelector: vi.fn((fn) => ({
-      select: fn,
-      withStore: () => () => ({ subscribe: () => () => {} }),
-    })),
-  },
-}));
+  }),
+);
 vi.mock('$app/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$app/navigation')>()),
   goto: actionMocks.goto,
