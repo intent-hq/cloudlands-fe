@@ -155,10 +155,11 @@ describe('agentPlacementNoticeKind', () => {
     expect(agentPlacementNoticeKind(staleSetup, agentMachineLocation(staleSetup))).toBe(null);
     // `pending` with no queued turn: an agent created without a message is never launched.
     const neverMessaged = remoteAgent({ effectiveIsolation: 'pending', status: 'pending' });
-    expect(agentPlacementNoticeKind(neverMessaged, agentMachineLocation(neverMessaged))).toBe(
-      null,
-    );
-    const cloud = remoteAgent({ effectiveIsolation: 'pending', cloudStart: { step: 'connecting' } });
+    expect(agentPlacementNoticeKind(neverMessaged, agentMachineLocation(neverMessaged))).toBe(null);
+    const cloud = remoteAgent({
+      effectiveIsolation: 'pending',
+      cloudStart: { step: 'connecting' },
+    });
     expect(agentPlacementNoticeKind(cloud, agentMachineLocation(cloud))).toBe('starting');
   });
 
@@ -266,9 +267,7 @@ describe('agent row status label', () => {
     expect(
       getAgentNodeStatusLabel(remoteAgent({ effectiveIsolation: 'pending', status: 'Completed' })),
     ).toBe(undefined);
-    expect(getAgentNodeStatusLabel(remoteAgent({ effectiveIsolation: 'pending' }))).toBe(
-      undefined,
-    );
+    expect(getAgentNodeStatusLabel(remoteAgent({ effectiveIsolation: 'pending' }))).toBe(undefined);
   });
 
   it('keeps Provisioning for a local placement that is pending', () => {
