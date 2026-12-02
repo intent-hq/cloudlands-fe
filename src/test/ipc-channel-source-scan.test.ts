@@ -454,6 +454,89 @@ describe('scanMainInvokeHandlers channel resolution', () => {
     expect([...scan.handled.keys()]).toEqual([IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL]);
   });
 
+  it('keeps scope across braces inside strings and regex literals', async () => {
+    write('features/demo/main/demo.ipc.ts', [
+      "import { IPC_CHANNELS } from '$shared/ipc-registry';",
+      "const channel = 'demo:module';",
+      'export function register() {',
+      '  const channel = IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL;',
+      "  console.log('} closing brace in a string');",
+      '  if (/\\}/.test(String(channel))) console.log(channel);',
+      '  ipcMain.handle(channel, () => 1);',
+      '}',
+    ]);
+    const scan = await scanTree();
+    expect(scan.unresolved).toEqual([]);
+    expect([...scan.handled.keys()]).toEqual([IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL]);
+  });
+
+  it('follows nested destructuring and default imports to the real module', async () => {
+    write('features/demo/channels.ts', [
+      "export const DEMO = { CHANNELS: { OPEN: 'demo:open' } } as const;",
+      "export default { CLOSE: 'demo:close' };",
+    ]);
+    write('features/demo/main/demo.ipc.ts', [
+      "import defaults from '../channels';",
+      'export async function register() {',
+      "  const { DEMO: { CHANNELS: channels } } = await import('../channels');",
+      '  ipcMain.handle(channels.OPEN, () => 1);',
+      '  ipcMain.handle(defaults.CLOSE, () => 1);',
+      '}',
+    ]);
+    const scan = await scanTree();
+    expect(scan.unresolved).toEqual([]);
+    expect([...scan.handled.keys()].sort()).toEqual(['demo:close', 'demo:open']);
+  });
+
+  it('reads element keys and array slots by their runtime value, never by spelling or position', async () => {
+    write('features/demo/channels.ts', [
+      "export const DEMO = { OPEN: 'demo:open', key: 'demo:wrong-key', name: 'demo:wrong-name' } as const;",
+    ]);
+    write('features/demo/main/demo.ipc.ts', [
+      "import { DEMO } from '../channels';",
+      "const key = 'OPEN' as const;",
+      'ipcMain.handle(DEMO[key], () => 1);',
+      "for (const name of ['OPEN'] as const) ipcMain.handle(DEMO[name], () => 1);",
+      "const xs = ['demo:x0', 'demo:x1'] as const;",
+      "const [, second] = [...xs, 'demo:wrong-slot'];",
+      'ipcMain.handle(second, () => 1);',
+      'type TYPED = string;',
+      "const TYPED = 'demo:typed';",
+      'ipcMain.handle(TYPED, () => 1);',
+      'export async function register() {',
+      "  const [m] = await [import('../channels')];",
+      '  ipcMain.handle(m.DEMO.OPEN, () => 1);',
+      '}',
+    ]);
+    const scan = await scanTree();
+    expect(Object.fromEntries(scan.handled)).toEqual({
+      'demo:open': ['features/demo/main/demo.ipc.ts:3'],
+      'demo:typed': ['features/demo/main/demo.ipc.ts:10'],
+    });
+    expect(scan.unresolved).toEqual([
+      'features/demo/main/demo.ipc.ts:4 :: DEMO[name]',
+      'features/demo/main/demo.ipc.ts:7 :: second',
+      'features/demo/main/demo.ipc.ts:13 :: m.DEMO.OPEN',
+    ]);
+  });
+
+  it('finds registrations spelled across lines, through a cast, or with optional chaining', async () => {
+    write('features/demo/main/shapes.ts', [
+      "import { ipcMain } from 'electron';",
+      'ipcMain',
+      "  .handle('demo:multiline', () => 1);",
+      "(ipcMain as any).handle('demo:cast', () => 1);",
+      "ipcMain?.handle('demo:optional', () => 1);",
+    ]);
+    const scan = await scanTree();
+    expect(scan.unresolved).toEqual([]);
+    expect(Object.fromEntries(scan.handled)).toEqual({
+      'demo:multiline': ['features/demo/main/shapes.ts:2'],
+      'demo:cast': ['features/demo/main/shapes.ts:4'],
+      'demo:optional': ['features/demo/main/shapes.ts:5'],
+    });
+  });
+
   it('reports a channel whose module fails to import at its call site', async () => {
     write('features/demo/broken.ts', [
       "throw new Error('needs electron');",
