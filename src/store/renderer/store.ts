@@ -65,13 +65,13 @@ const exposeStoreContextDebug = (storeContext: ReduxStoreContext) => {
     debugWindow.intent.reduxContext = storeContext;
   } else {
     const list: ReduxStoreContext[] = [];
-    debugWindow.intent.reduxContext = list
-      .concat(debugWindow.intent.reduxContext)
-      .concat(storeContext);
-    if (debugWindow.isStorybook) {
-      console.log('Multiple Redux stores initialized:', debugWindow.intent.reduxContext);
-    } else {
-      console.error('Multiple Redux stores initialized:', debugWindow.intent.reduxContext);
+    const contexts = list.concat(debugWindow.intent.reduxContext).concat(storeContext);
+    debugWindow.intent.reduxContext = contexts;
+    // A nested lifecycle (a preview inside the app root) re-enters the same Store, where
+    // Store.init() is a no-op; only a different Store instance is a second store.
+    if (contexts.some((context) => context.store !== storeContext.store)) {
+      const log = debugWindow.isStorybook ? console.log : console.error;
+      log('Multiple Redux stores initialized:', contexts);
     }
   }
 
