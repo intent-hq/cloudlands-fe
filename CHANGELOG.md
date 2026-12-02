@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.409.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.409.1...v2.409.2) (2026-12-02)
+
+
+### 🐛 Bug Fixes
+
+* **backend:** wait for the local intentd to start instead of showing "Cannot connect" ([#5257](https://github.com/intent-hq/cloudlands-fe/issues/5257)) ([f200f91](https://github.com/intent-hq/cloudlands-fe/commit/f200f91b15aef9051d4b64008b1397ff208fb78b))
+* **remote-machines:** show Starting only while a remote agent launches ([#5261](https://github.com/intent-hq/cloudlands-fe/issues/5261)) ([0c4d35b](https://github.com/intent-hq/cloudlands-fe/commit/0c4d35b55ea00034910cbe950b2622a8f020f65d))
+
 ## [2.409.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.409.0...v2.409.1) (2026-12-02)
 
 
