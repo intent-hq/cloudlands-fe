@@ -393,7 +393,7 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
     await fireEvent.input(manualInput, { target: { value: 'manual-recovery' } });
     await fireEvent.keyDown(manualInput, { key: 'Enter' });
     expect(onchange).toHaveBeenCalledOnce();
-    expect(onchange.mock.calls[0][0].detail).toEqual({ branch: 'manual-recovery' });
+    expect(onchange.mock.calls[0][0].detail).toEqual({ branch: 'manual-recovery', explicit: true });
   });
 
   it('local repo: auto-selects the daemon-reported non-main current branch', async () => {
@@ -431,7 +431,7 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
     await fireEvent.pointerUp(await screen.findByRole('option', { name: /^feature/ }), {
       pointerType: 'mouse',
     });
-    expect(onchange.mock.lastCall?.[0].detail).toEqual({ branch: 'feature' });
+    expect(onchange.mock.lastCall?.[0].detail).toEqual({ branch: 'feature', explicit: true });
     // New space saves the branch for the repo only when a workspace is created.
     expect(savedBranchByRepo['/tmp/repo']).toBeUndefined();
   });
@@ -489,7 +489,7 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
 
     await fireEvent.keyDown(searchInput, { key: 'Enter' });
     await waitFor(() => expect(onchange).toHaveBeenCalledTimes(2));
-    expect(onchange.mock.calls[1][0].detail).toEqual({ branch: 'feature/task-29' });
+    expect(onchange.mock.calls[1][0].detail).toEqual({ branch: 'feature/task-29', explicit: true });
   });
 
   it('local repo: enabling isolation keeps the menu open and restores branch selection', async () => {
@@ -591,7 +591,10 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
     // Direct mode takes the folder's checked-out branch as-is; the git client
     // exposes no checkout here, so any branch switch would throw.
     await waitFor(() =>
-      expect(onchange.mock.calls.at(-1)?.[0].detail).toEqual({ branch: 'feature/x' }),
+      expect(onchange.mock.calls.at(-1)?.[0].detail).toEqual({
+        branch: 'feature/x',
+        explicit: true,
+      }),
     );
     await rerender({ skipIsolation: true, value: 'feature/x' });
     expect(screen.queryByRole('combobox')).toBeNull();
@@ -625,7 +628,9 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
     expect(onchange.mock.lastCall?.[0].detail.branch).not.toBe('feature');
 
     await rerender({ skipIsolation: true });
-    await waitFor(() => expect(onchange.mock.lastCall?.[0].detail).toEqual({ branch: 'feature' }));
+    await waitFor(() =>
+      expect(onchange.mock.lastCall?.[0].detail).toEqual({ branch: 'feature', explicit: true }),
+    );
     expect(onSkipIsolationChange).not.toHaveBeenCalled();
   });
 
