@@ -66,14 +66,17 @@ export function plainTextToEditorHTML(text: string, skillNames: readonly string[
 
   // Process line-by-line to escape HTML and preserve whitespace that HTML
   // parsing would otherwise collapse. A single internal space stays breakable.
-  const processedLines = text.split('\n').map((line) => {
-    if (line === '') return '';
+  const processedLines = text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => {
+      if (line === '') return '';
 
-    // Escape HTML entities so user text is safe
-    const escaped = line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      // Escape HTML entities so user text is safe
+      const escaped = line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-    return injectSkillCommandSpans(preserveCollapsibleSpaces(escaped), skillNames);
-  });
+      return injectSkillCommandSpans(preserveCollapsibleSpaces(escaped), skillNames);
+    });
 
   // Build HTML: one paragraph, one <br> per "\n". No paragraph splitting, so
   // consecutive/leading/trailing newlines are preserved exactly.
@@ -101,18 +104,28 @@ export function serializeEditorText(editor: Editor | null | undefined): string {
 }
 
 /**
- * Convert pasted plain text into paragraph nodes following the same
- * convention as plainTextToEditorHTML: every "\n" → one hardBreak inside a
- * single paragraph (blank lines become consecutive hardBreaks).
+ * Convert pasted plain text into inline nodes (text + hardBreak) following the
+ * same convention as plainTextToEditorHTML: normalize CRLF/CR and map every
+ * "\n" to one hardBreak so raw line breaks never enter a ProseMirror text node.
  */
-export function pastedTextToParagraphNodes(schema: Schema, text: string): PMNode[] {
+export function pastedTextToInlineNodes(schema: Schema, text: string): PMNode[] {
+  if (!text) return [];
   const normalized = text.replace(/\r\n?/g, '\n');
   const inline: PMNode[] = [];
   normalized.split('\n').forEach((line, index) => {
     if (index > 0) inline.push(schema.nodes.hardBreak.create());
     if (line !== '') inline.push(schema.text(line));
   });
-  return [schema.nodes.paragraph.create(null, inline)];
+  return inline;
+}
+
+/**
+ * Convert pasted plain text into paragraph nodes following the same
+ * convention as plainTextToEditorHTML: every "\n" → one hardBreak inside a
+ * single paragraph (blank lines become consecutive hardBreaks).
+ */
+export function pastedTextToParagraphNodes(schema: Schema, text: string): PMNode[] {
+  return [schema.nodes.paragraph.create(null, pastedTextToInlineNodes(schema, text))];
 }
 
 /**

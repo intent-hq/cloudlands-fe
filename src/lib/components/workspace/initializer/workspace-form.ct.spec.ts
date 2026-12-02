@@ -961,3 +961,104 @@ test('removing the parent chip before creating sends no parent', async ({ mount,
   expect(params).toMatchObject({ repositoryPath: '/fixture/tools', baseRef: 'main' });
   expect(params).not.toHaveProperty('parentWorkspaceId');
 });
+
+test('deleting in an expanded Windows CRLF pasted prompt keeps the caret in place', async ({
+  mount,
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await mount(WorkspaceForm, { props: { modal: true } });
+  const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
+  const prompt = dialog.locator('[contenteditable=true]');
+  await expect(prompt).toBeFocused();
+
+  const pastedLines = [
+    'Task: Investigate the authentication bug in login flow',
+    'Steps to reproduce the problem with TARGET word here',
+    'Line 3 detail',
+    '',
+    'Line 5 detail',
+    'Line 6 detail',
+    'Line 7 detail',
+    'Line 8 detail',
+    'Line 9 detail',
+    'Line 10 detail',
+  ];
+
+  await prompt.evaluate((element, text) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData('text/plain', text);
+    element.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: dataTransfer, bubbles: true, cancelable: true }),
+    );
+  }, pastedLines.join('\r\n'));
+
+  const expand = dialog.getByRole('button', { name: 'Expand to raw text', exact: true });
+  await expect(expand).toBeVisible();
+  await expand.click();
+  await expect(expand).toHaveCount(0);
+
+  // Place the caret immediately after "TARGET" on line 2 (8 line breaks follow it).
+  await prompt.evaluate((element) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      const index = node.nodeValue?.indexOf('TARGET') ?? -1;
+      if (index !== -1) {
+        const selection = window.getSelection();
+        selection?.collapse(node, index + 'TARGET'.length);
+        return;
+      }
+    }
+    throw new Error('Could not locate TARGET text node');
+  });
+
+  const readCaret = () =>
+    prompt.evaluate((element) => {
+      const selection = window.getSelection();
+      const text =
+        selection?.anchorNode?.nodeType === Node.TEXT_NODE
+          ? (selection.anchorNode.nodeValue ?? '')
+          : '';
+      const offset = selection?.anchorOffset ?? -1;
+      const rawLineBreakInText = (() => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          if (/[\r\n]/.test(walker.currentNode.nodeValue ?? '')) return true;
+        }
+        return false;
+      })();
+      return {
+        caret: `${text.slice(0, offset)}|${text.slice(offset)}`,
+        rawLineBreakInText,
+      };
+    });
+
+  await expect.poll(readCaret).toEqual({
+    caret: 'Steps to reproduce the problem with TARGET| word here',
+    rawLineBreakInText: false,
+  });
+
+  await page.keyboard.press('Backspace');
+  await expect.poll(readCaret).toEqual({
+    caret: 'Steps to reproduce the problem with TARGE| word here',
+    rawLineBreakInText: false,
+  });
+
+  await page.keyboard.press('Backspace');
+  await expect.poll(readCaret).toEqual({
+    caret: 'Steps to reproduce the problem with TARG| word here',
+    rawLineBreakInText: false,
+  });
+
+  await page.keyboard.press('Delete');
+  await expect.poll(readCaret).toEqual({
+    caret: 'Steps to reproduce the problem with TARG|word here',
+    rawLineBreakInText: false,
+  });
+
+  await testInfo.attach('crlf-paste-expand-delete', {
+    body: await page.screenshot({ path: testInfo.outputPath('crlf-paste-expand-delete.png') }),
+    contentType: 'image/png',
+  });
+});
