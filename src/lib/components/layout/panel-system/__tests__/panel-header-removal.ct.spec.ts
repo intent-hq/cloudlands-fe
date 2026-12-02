@@ -7,7 +7,8 @@ test('removing a hovered panel header leaves the remaining controls usable', asy
 }, testInfo) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  // The survivor is a note so its header keeps a menu (Rename) without terminal content.
+  // This harness renders no tab content, so a terminal survivor would register no menu items;
+  // a note keeps Rename.
   const component = await mount(PanelWorkspaceColumnClipHarness, {
     props: { panelTypes: ['terminal', 'note'], sidebarWidth: 0, canvasWidth: 720 },
   });

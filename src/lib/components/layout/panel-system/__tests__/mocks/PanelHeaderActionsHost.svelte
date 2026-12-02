@@ -10,6 +10,7 @@
   } from '$store/renderer/slices/panel-layout/panel-layout-types';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
+  import { ownClientIdReceived } from '$store/renderer/slices/browser-clients/browser-clients-slice';
   import {
     clearPanelLayout,
     initializeLayout,
@@ -53,6 +54,7 @@
     browserHostClientId?: string;
   } = $props();
 
+  const OWN_BROWSER_CLIENT_ID = 'panel-actions-client';
   const disposeStore = startRootStoreLifecycle(store, { startSagas: () => [] });
   const primaryWorkspaceId = 'panel-actions-workspace';
   const alternateWorkspaceId = 'panel-actions-alternate';
@@ -74,6 +76,7 @@
   store.dispatch(clearPanelLayout(primaryWorkspaceId));
   store.dispatch(clearPanelLayout(alternateWorkspaceId));
   // svelte-ignore state_referenced_locally - this prop seeds the initial test state only
+  store.dispatch(ownClientIdReceived(OWN_BROWSER_CLIENT_ID));
   store.dispatch(initializeLayout(primaryWorkspaceId, panelLayout(initialCount)));
   store.dispatch(initializeLayout(alternateWorkspaceId, panelLayout(4)));
 

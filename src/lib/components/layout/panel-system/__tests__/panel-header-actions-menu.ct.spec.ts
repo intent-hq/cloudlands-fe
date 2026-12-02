@@ -267,7 +267,12 @@ test.describe('Panel file commands in the web renderer', () => {
     page,
   }) => {
     const component = await mount(PanelHeaderActionsHost, {
-      props: { panelType: 'browser', width: 560, zoom: 1 },
+      props: {
+        panelType: 'browser',
+        width: 560,
+        zoom: 1,
+        browserHostClientId: 'panel-actions-client',
+      },
     });
     const { menu } = await openAgentPanelMenu(component, page);
     await expect(menu.getByRole('menuitem', { name: 'Open in Browser', exact: true })).toHaveCount(
