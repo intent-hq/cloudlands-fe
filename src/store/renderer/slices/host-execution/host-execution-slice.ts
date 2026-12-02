@@ -22,6 +22,10 @@ export const hostExecutionReceived =
   createAction<[connection: string, generation: number, context: HostExecutionContext]>(
     'hostExecution/received',
   );
+/** The current connection's accepted `enabledProviderIds`, after `hostExecutionReceived` applied them. */
+export const hostEnablementAccepted = createAction<[enabledProviderIds: string[]]>(
+  'hostExecution/enablementAccepted',
+);
 export const hostExecutionReducer = createReducer<HostExecutionState>({
   connection: null,
   generation: 0,

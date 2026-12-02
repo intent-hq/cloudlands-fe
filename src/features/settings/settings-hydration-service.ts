@@ -75,6 +75,8 @@ function applyOne(change: AppliedSettingChange, revision?: number): void {
     case 'providers.enabled': {
       if (value && typeof value === 'object') {
         appStore.dispatch(loadEnabledProvidersFromStorage(value as Record<string, boolean>));
+      } else if (value === null) {
+        appStore.dispatch(loadEnabledProvidersFromStorage(null));
       }
       return;
     }

@@ -1,3 +1,4 @@
+import { selectPrincipalSnapshot } from '../principal/principal-selectors';
 import {
   selectHostEnabledProviderIds,
   selectHostExecutionContext,
@@ -60,20 +61,44 @@ export const selectIsProviderActive = store.createSelector((state, providerId: s
 });
 
 /**
+ * Whether this client is an owner on a host too old to report
+ * `enabledProviderIds` (no `hostMembership` capability). Such a daemon runs
+ * every provider not explicitly turned off, so that is what it shows.
+ */
+const selectIsLegacyOwnerHost = store.createSelector((state): boolean => {
+  const snapshot = selectPrincipalSnapshot.select(state);
+  return !!snapshot && !snapshot.capabilities.hostMembership && snapshot.principal.isAdministrator;
+});
+
+/**
  * Every known provider's on/off state, projected from the connected host's
  * `enabledProviderIds` (PROTOCOL §5.12): the daemon decides, for owners and
  * members alike. The owner's unconfirmed toggles show until a host snapshot
  * confirms them. `{}` while the host's list is unknown.
  */
 export const selectEnabledProviders = store.createSelector((state): Record<string, boolean> => {
-  const known = state.providerCatalog
-    ? getItems(state.providerCatalog.providers).map((p) => p.id)
-    : [];
-  const projected = projectEnabledProviders(selectHostEnabledProviderIds.select(state), known);
+  const entries = state.providerCatalog ? getItems(state.providerCatalog.providers) : [];
+  const saved = state.providerSettings.enabledProviders;
+  const hostIds = selectHostEnabledProviderIds.select(state);
+  const projected =
+    hostIds === null && selectIsLegacyOwnerHost.select(state)
+      ? Object.fromEntries(
+          entries.map((p) => [p.id, p.canBeDisabled === false || saved[p.id] !== false]),
+        )
+      : projectEnabledProviders(
+          hostIds,
+          entries.map((p) => p.id),
+        );
   if (selectIsHostMember.select(state)) return projected;
   const pending = state.providerSettings.pendingEnablementOverrides ?? {};
   return Object.keys(pending).length ? { ...projected, ...pending } : projected;
 });
+
+/** Whether the connected host's on/off state is known (a host list, or an older owner host). */
+export const selectProviderEnablementKnown = store.createSelector(
+  (state): boolean =>
+    selectHostEnabledProviderIds.select(state) !== null || selectIsLegacyOwnerHost.select(state),
+);
 
 /**
  * The saved `providers.enabled` map, for writing it back only. Never read it
@@ -81,6 +106,11 @@ export const selectEnabledProviders = store.createSelector((state): Record<strin
  */
 export const selectSavedEnabledProviders = store.createSelector(
   (state): Record<string, boolean> => state.providerSettings.enabledProviders,
+);
+
+/** False once the daemon reported no saved `providers.enabled` map. */
+export const selectHasSavedEnabledProviders = store.createSelector(
+  (state): boolean => state.providerSettings.enabledProvidersSaved !== false,
 );
 
 export const selectIsProviderEnabled = store.createSelector(

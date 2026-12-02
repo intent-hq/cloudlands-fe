@@ -37,6 +37,7 @@ import {
   selectIsProviderActive,
   selectIsProviderEnabled,
   selectQuotaRetryProviderIds,
+  selectProviderEnablementKnown,
   selectSavedEnabledProviders,
 } from './provider-settings-selectors';
 import { getPrincipalConnectionContext } from '../principal/principal-context';
@@ -175,6 +176,25 @@ describe('provider-settings selectors', () => {
         { role: 'member', pending: { auggie: true } },
       );
       expect(selectEnabledProviderIds.select(state)).toEqual(['codex']);
+    });
+
+    it("an owner on a host without the list follows that host's older rule", () => {
+      const base = mockState(null, 'codex', {}, { saved: { auggie: false } });
+      const state = {
+        ...base,
+        principal: {
+          ...base.principal,
+          snapshot: {
+            principal: { isAdministrator: true },
+            capabilities: {},
+          },
+        },
+      } as unknown as StoreState;
+      const enabled = selectEnabledProviders.select(state);
+      expect(enabled.auggie).toBe(false);
+      expect(enabled['claude-code']).toBe(true);
+      expect(selectProviderEnablementKnown.select(state)).toBe(true);
+      expect(selectProviderEnablementKnown.select(mockState(null))).toBe(false);
     });
 
     it('keeps the saved map for writes only', () => {

@@ -1,6 +1,6 @@
 import {
+  hostEnablementAccepted,
   hostExecutionConnectionChanged,
-  hostExecutionReceived,
 } from '../host-execution/host-execution-slice';
 import { createAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
@@ -163,9 +163,9 @@ export const ensureEnabledIfUnset = createAction<[providerId: string]>(
   'providerSettings/ensureEnabledIfUnset',
 );
 
-export const loadEnabledProvidersFromStorage = createAction<[providers: Record<string, boolean>]>(
-  'providerSettings/loadEnabledProvidersFromStorage',
-);
+export const loadEnabledProvidersFromStorage = createAction<
+  [providers: Record<string, boolean> | null]
+>('providerSettings/loadEnabledProvidersFromStorage');
 
 /**
  * Dispatched by the persistence saga when the daemon rejects an enablement
@@ -297,16 +297,16 @@ providerSettingsReducer.with(
   (state, { payload: [providers] }) => ({
     // Hydration (boot snapshot or settings:changed) never clobbers newer
     // local intent: still-pending overrides win over the incoming saved map.
+    // `null` is no saved map (absent or reset).
     ...state,
     enabledProviders: { ...providers, ...state.pendingEnablementOverrides },
+    enabledProvidersSaved: providers !== null,
   }),
 );
 // The host's enabled list (PROTOCOL §5.12) confirms a toggle: an override
-// retires only once the daemon's own answer matches it, so a toggle never
-// flips back while the refreshed list loads.
-providerSettingsReducer.with(hostExecutionReceived, (state, { payload: [, , context] }) => {
-  const enabledIds = context.enabledProviderIds;
-  if (!enabledIds) return state;
+// retires only once a host reply the host slice accepted matches it, so a
+// toggle never flips back while the refreshed list loads.
+providerSettingsReducer.with(hostEnablementAccepted, (state, { payload: [enabledIds] }) => {
   const entries = Object.entries(state.pendingEnablementOverrides);
   const pending = Object.fromEntries(
     entries.filter(([providerId, enabled]) => enabledIds.includes(providerId) !== enabled),

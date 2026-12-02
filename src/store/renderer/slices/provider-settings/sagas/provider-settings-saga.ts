@@ -15,10 +15,12 @@ import { createLogger } from '$lib/utils/client-logger';
 import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
 import { selectActiveBackendId } from '../../../utils/backend-storage-namespace';
 import {
+  selectProviderCatalogEntries,
   selectProviderCatalogEntry,
   selectProviderDisplayName,
 } from '../../provider-catalog/provider-catalog-selectors';
 import {
+  selectHasSavedEnabledProviders,
   selectSavedEnabledProviders,
   selectProviderSettingsSessionActive,
   selectProviderWriteRevision,
@@ -126,7 +128,19 @@ function* changesFor(update: ProviderSettingsUpdate) {
   }
   if (update.enabledProviderDelta !== undefined) {
     const { providerId, enabled } = update.enabledProviderDelta;
-    const enabledProviders = yield* selectSavedEnabledProviders.effect();
+    const saved = yield* selectSavedEnabledProviders.effect();
+    // No saved map means every provider is on (PROTOCOL §5.12): save that
+    // state with the change, or the first write turns the unset ones off.
+    const enabledProviders = (yield* selectHasSavedEnabledProviders.effect())
+      ? saved
+      : {
+          ...Object.fromEntries(
+            (yield* selectProviderCatalogEntries.effect())
+              .filter((entry) => entry.canBeDisabled !== false)
+              .map((entry) => [entry.id, true]),
+          ),
+          ...saved,
+        };
     changes.push({
       path: 'providers.enabled',
       value: { ...enabledProviders, [providerId]: enabled },

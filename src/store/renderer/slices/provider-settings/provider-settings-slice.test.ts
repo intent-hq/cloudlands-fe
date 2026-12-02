@@ -30,7 +30,10 @@ import {
 } from './provider-settings-slice';
 import { providerCatalogLoaded } from '../provider-catalog/provider-catalog-slice';
 import { MOCK_PROVIDER_CATALOG } from '../../../../test/fixtures/provider-catalog.fixture';
-import { hostExecutionReceived } from '../host-execution/host-execution-slice';
+import {
+  hostEnablementAccepted,
+  hostExecutionReceived,
+} from '../host-execution/host-execution-slice';
 import type { HostExecutionContext } from '$shared/types/host-execution';
 
 const HOST_CONTEXT: HostExecutionContext = {
@@ -247,6 +250,25 @@ describe('providerSettingsReducer', () => {
       expect(conflicting.enabledProviders['claude-code']).toBe(true);
     });
 
+    it('ignores a host reply the host slice did not accept', () => {
+      const clicked = providerSettingsReducer(
+        initialState,
+        setProviderEnabled({ providerId: 'claude-code', enabled: true }),
+      );
+      const stale = providerSettingsReducer(
+        clicked,
+        hostExecutionReceived('old', 0, { ...HOST_CONTEXT, enabledProviderIds: ['claude-code'] }),
+      );
+      expect(stale.pendingEnablementOverrides).toEqual({ 'claude-code': true });
+    });
+
+    it('records when the daemon has no saved map', () => {
+      const absent = providerSettingsReducer(initialState, loadEnabledProvidersFromStorage(null));
+      expect(absent.enabledProvidersSaved).toBe(false);
+      const saved = providerSettingsReducer(absent, loadEnabledProvidersFromStorage({}));
+      expect(saved.enabledProvidersSaved).toBe(true);
+    });
+
     it("retires a toggle only once the host's enabled list confirms it", () => {
       const clicked = providerSettingsReducer(
         initialState,
@@ -257,15 +279,9 @@ describe('providerSettingsReducer', () => {
         loadEnabledProvidersFromStorage({ 'claude-code': true }),
       );
       expect(echoed.pendingEnablementOverrides).toEqual({ 'claude-code': true });
-      const stale = providerSettingsReducer(
-        echoed,
-        hostExecutionReceived('c', 1, { ...HOST_CONTEXT, enabledProviderIds: ['codex'] }),
-      );
+      const stale = providerSettingsReducer(echoed, hostEnablementAccepted(['codex']));
       expect(stale.pendingEnablementOverrides).toEqual({ 'claude-code': true });
-      const confirmed = providerSettingsReducer(
-        stale,
-        hostExecutionReceived('c', 1, { ...HOST_CONTEXT, enabledProviderIds: ['claude-code'] }),
-      );
+      const confirmed = providerSettingsReducer(stale, hostEnablementAccepted(['claude-code']));
       expect(confirmed.pendingEnablementOverrides).toEqual({});
       // A later daemon-originated disable (another window) applies verbatim.
       const disabled = providerSettingsReducer(

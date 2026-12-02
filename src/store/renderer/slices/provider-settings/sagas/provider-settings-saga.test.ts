@@ -134,6 +134,38 @@ describe('providerSettingsSaga', () => {
     await task.toPromise();
   });
 
+  it('saves every provider on with the first change when no map is saved', async () => {
+    mocks.update.mockResolvedValue([]);
+    const current = {
+      ...state(),
+      providerSettings: {
+        ...state().providerSettings,
+        enabledProviders: {},
+        enabledProvidersSaved: false,
+      },
+      providerCatalog: {
+        providers: createCollection('id', [
+          { id: 'codex', canBeDisabled: true },
+          { id: 'cursor', canBeDisabled: true },
+          { id: 'locked', canBeDisabled: false },
+        ]),
+      },
+    };
+    const channel = stdChannel();
+    const task = runSaga(
+      { channel, dispatch: vi.fn(), getState: () => current },
+      providerSettingsSaga,
+    );
+    channel.put(setProviderEnabled({ providerId: 'cursor', enabled: false }));
+    await settle();
+
+    expect(mocks.update.mock.calls).toEqual([
+      [[{ path: 'providers.enabled', value: { codex: true, cursor: false } }]],
+    ]);
+    task.cancel();
+    await task.toPromise();
+  });
+
   it('does not echo provider hydration actions', async () => {
     const channel = stdChannel();
     const task = runSaga({ channel, dispatch: vi.fn(), getState: state }, providerSettingsSaga);
