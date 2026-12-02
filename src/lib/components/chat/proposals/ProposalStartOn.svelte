@@ -71,8 +71,11 @@
 
   // Shown only while there is another place to choose: a remote machine or a saved E2B entry.
   const enabled = $derived($remoteVisible$ && $supported$);
-  // Another place than the host itself to choose (an orchestrator has no row of its own).
-  const active = $derived(enabled && $rows$.some((option) => option.id !== START_ON_HOST));
+  // Another place than the host itself (or Auto) to choose (an orchestrator has no row of its own).
+  const active = $derived(
+    enabled &&
+      $rows$.some((option) => option.id !== START_ON_HOST && option.id !== START_ON_BACKEND),
+  );
   const hostLabel$ = selectCurrentBackendLabel();
   const orchestrator$ = selectIsOrchestratorBackend();
   // Where an omitted placement starts: the host, or on an orchestrator its first runner.

@@ -5,6 +5,7 @@
     selectPrincipalDraftProvenance,
     selectHostRole,
     selectRepoCreateSupported,
+    selectWorkspaceLineageSupported,
   } from '$store/renderer/slices/principal/principal-selectors';
   const canCreateWorkspace$ = selectWorkspaceCreationVisible();
   const currentHostRole$ = selectHostRole();
@@ -216,6 +217,11 @@
     REFERENCE_IMAGE_MAX_BYTES,
   } from '$lib/components/chat/input/image-context-items';
   import AttachmentPreview from '$lib/components/chat/AttachmentPreview.svelte';
+  import ParentWorkspaceChip from '$features/workspace-lineage/ParentWorkspaceChip.svelte';
+  import {
+    readParentPrefill,
+    type ParentWorkspaceChip as ParentWorkspaceChipValue,
+  } from '$features/workspace-lineage/workspace-lineage';
   import {
     buildNewWorkspaceDraftPayload,
     LEGACY_PROMPT_SESSION_KEY,
@@ -524,6 +530,9 @@
           };
         }
 
+        // "New workspace from this": every prefill replaces the parent chip.
+        parentWorkspace = readParentPrefill(data);
+
         // Clear the prefill data so it doesn't get reapplied on next mount
         sessionStorage.removeItem(PREFILL_KEY);
 
@@ -631,6 +640,7 @@
   const checkoutCanCreate$ = selectCheckoutCanCreate(checkoutFormId);
   const checkoutScope = $derived($checkoutForm$?.scopeKey ?? '');
   const repoCreateSupported$ = selectRepoCreateSupported();
+  const workspaceLineageSupported$ = selectWorkspaceLineageSupported();
   /** "Add GitLab repo → Create": every call uses the current capture; a new one rejects. */
   function gitlabCreateSource(): RepoCreateSource {
     const scopeKey = () => {
@@ -896,6 +906,8 @@
   // The effect below adopts a default after Settings hydration when unselected.
   let selectedProvider = $state<string>(currentProviderAtInit);
   let prefillTitle = $state('');
+  /** "New workspace from this": the parent chip; removing it keeps the repo and branch. */
+  let parentWorkspace = $state<ParentWorkspaceChipValue | null>(null);
 
   // Funnel tracking — fires at most once per form session, reset in clearForm()
   let hasFiredClick = $state(false);
@@ -1520,6 +1532,8 @@
             title: data.previousWorkspaceTitle,
           };
         }
+
+        parentWorkspace = readParentPrefill(data);
 
         // Do NOT remove PREFILL_KEY here — applyPrefill() (called by +page.svelte
         // after tick()) still needs to read it for autoCreate and other fields.
@@ -2812,6 +2826,7 @@
               title: importSessionPick.title,
             }
           : null,
+        parentWorkspaceId: $workspaceLineageSupported$ ? (parentWorkspace?.id ?? null) : null,
         ...(continueFromLastFetched ? { continueFromLastFetched } : {}),
       };
       if (!preparationCurrent()) return;
@@ -2988,6 +3003,7 @@
     remoteSetup = null;
     cancelImportSessionMatch();
     importSessionPick = null;
+    parentWorkspace = null;
     // A late drafts.get or its delayed editor update must not refill the form.
     draftRestoreCancelled = true;
     initialPrompt = '';
@@ -3727,11 +3743,17 @@
 
         <!-- Attachment previews: image thumbnails plus staged non-image file
          chips (placed at workspace.create; failed pills show retry) -->
-        {#if contextItems.some(isPreviewableAttachment)}
+        {#if contextItems.some(isPreviewableAttachment) || (parentWorkspace && $workspaceLineageSupported$)}
           <div
             class="px-2.5 pt-2 pb-1 flex flex-wrap gap-2 items-center"
             data-testid="new-workspace-attachments"
           >
+            {#if parentWorkspace && $workspaceLineageSupported$}
+              <ParentWorkspaceChip
+                title={parentWorkspace.title}
+                onRemove={() => (parentWorkspace = null)}
+              />
+            {/if}
             {#each contextItems.filter(isPreviewableAttachment) as item (item.id)}
               <AttachmentPreview
                 id={item.id}

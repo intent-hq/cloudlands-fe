@@ -11,12 +11,13 @@ import { BackendError } from '$lib/client/live/backend-transport-types';
 
 import {
   enablementPersistRejected,
+  loadEnabledProvidersFromStorage,
   setActiveProvider,
   setProviderEnabled,
-  toggleProvider,
   initialState,
 } from '../provider-settings-slice';
 import { hydrateDefaultProvider, initialState as modelInitialState } from '../../model/model-slice';
+import { hostEnablementAccepted } from '../../host-execution/host-execution-slice';
 import { settingsFieldsRefreshRequested } from '../../settings-events/settings-events-slice';
 import { initialState as backgroundInitialState } from '../../background-agent-settings/background-agent-settings-slice';
 import { PROVIDER_SETTINGS_RETRY_DELAYS_MS, providerSettingsSaga } from './provider-settings-saga';
@@ -71,7 +72,7 @@ describe('providerSettingsSaga', () => {
     );
     channel.put(setActiveProvider('codex'));
     await settle();
-    channel.put(toggleProvider('codex'));
+    channel.put(setProviderEnabled({ providerId: 'codex', enabled: true }));
     await settle();
 
     expect(mocks.update.mock.calls).toEqual([
@@ -93,7 +94,7 @@ describe('providerSettingsSaga', () => {
       { channel, dispatch: vi.fn(), getState: () => state(false) },
       providerSettingsSaga,
     );
-    channel.put(toggleProvider('codex'));
+    channel.put(setProviderEnabled({ providerId: 'codex', enabled: true }));
     await settle();
 
     expect(mocks.update.mock.calls).toEqual([]);
@@ -135,6 +136,75 @@ describe('providerSettingsSaga', () => {
     await task.toPromise();
   });
 
+  it('saves every provider on with the first change when no map is saved', async () => {
+    mocks.update.mockResolvedValue([]);
+    const current = {
+      ...state(),
+      providerSettings: {
+        ...state().providerSettings,
+        enabledProviders: {},
+        enabledProvidersSaved: false,
+      },
+      providerCatalog: {
+        providers: createCollection('id', [
+          { id: 'codex', canBeDisabled: true },
+          { id: 'cursor', canBeDisabled: true },
+          { id: 'locked', canBeDisabled: false },
+        ]),
+      },
+    };
+    const channel = stdChannel();
+    const task = runSaga(
+      { channel, dispatch: vi.fn(), getState: () => current },
+      providerSettingsSaga,
+    );
+    channel.put(setProviderEnabled({ providerId: 'cursor', enabled: false }));
+    await settle();
+
+    expect(mocks.update.mock.calls).toEqual([
+      [[{ path: 'providers.enabled', value: { codex: true, cursor: false } }]],
+    ]);
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('confirms toggles from the saved map on an owner host that sends no enabled list', async () => {
+    const dispatch = vi.fn();
+    const legacy = {
+      ...state(),
+      principal: { status: 'ready', context: null, snapshot: null },
+      providerCatalog: {
+        providers: createCollection('id', [
+          { id: 'codex', canBeDisabled: true },
+          { id: 'cursor', canBeDisabled: true },
+        ]),
+      },
+    };
+    const snapshotState = {
+      ...legacy,
+      connections: { hasReceivedList: true, windowBackendId: 'local' },
+      daemonHealth: { health: 'up', connectionGeneration: 1 },
+      workspaceEvents: { subscriptionGeneration: 1, subscriptionPending: false },
+    };
+    const context = JSON.stringify(['local', 1, 1]);
+    const current = {
+      ...snapshotState,
+      principal: {
+        status: 'ready',
+        context,
+        snapshot: { principal: { isAdministrator: true }, capabilities: {} },
+      },
+    };
+    const channel = stdChannel();
+    const task = runSaga({ channel, dispatch, getState: () => current }, providerSettingsSaga);
+    channel.put(loadEnabledProvidersFromStorage({ cursor: false }));
+    await settle();
+
+    expect(dispatch).toHaveBeenCalledWith(hostEnablementAccepted(['codex']));
+    task.cancel();
+    await task.toPromise();
+  });
+
   it('does not echo provider hydration actions', async () => {
     const channel = stdChannel();
     const task = runSaga({ channel, dispatch: vi.fn(), getState: state }, providerSettingsSaga);
@@ -158,7 +228,7 @@ describe('providerSettingsSaga', () => {
 
       channel.put(setProviderEnabled({ providerId: 'codex', enabled: false }));
       await vi.advanceTimersByTimeAsync(0);
-      channel.put(toggleProvider('codex'));
+      channel.put(setProviderEnabled({ providerId: 'codex', enabled: true }));
       await vi.advanceTimersByTimeAsync(0);
       // Enablement retains its existing retry policy; model/provider defaults do not.
       expect(mocks.update.mock.calls).toEqual([

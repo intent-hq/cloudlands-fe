@@ -53,6 +53,7 @@
   import { isLiveScriptStatus } from '$features/scripts/utils/script-status';
   import { m } from '$shared/paraglide/messages.js';
   import { getSidebarFlyout } from './sidebar-flyout-context';
+  import { selectWorkspaceHasLineage } from '$features/workspace-lineage/workspace-lineage-selectors';
 
   let {
     workspaceId,
@@ -82,6 +83,7 @@
   const people$ = selectWorkspacePeopleTilePeople(workspaceId$);
   const invites$ = selectWorkspacePeopleInvites(workspaceId$);
   const showPeople = $derived($people$.length > 0 || $invites$.length > 0);
+  const showRelated$ = selectWorkspaceHasLineage(workspaceId$);
   const unread$ = selectWorkspaceHasUnreadForegroundAgents(workspaceId$);
   const agents$ = selectAllWorkspaceAgents(workspaceId$);
   const mainAgent = $derived(resolveExistingWorkspaceDefaultAgent($agents$, workspaceId));
@@ -98,6 +100,7 @@
     TAB_DEFINITIONS.filter(
       ({ id }) =>
         (id !== 'people' || showPeople) &&
+        (id !== 'related' || $showRelated$) &&
         !($plainFolder$ && GIT_ONLY_TAB_IDS.has(id)) &&
         !($collaborator$ && OWNER_ONLY_TAB_IDS.has(id) && !(id === 'shell' && $scriptContext$)),
     ),
@@ -110,6 +113,7 @@
         showPeople,
         !!$scriptContext$,
         $plainFolder$,
+        $showRelated$,
       ),
     ),
   );

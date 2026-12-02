@@ -6,14 +6,16 @@
  *
  * `scanMainInvokeHandlers` evaluates each `ipcMain.handle` channel argument
  * through the TypeScript checker's bindings and real imports, and reports any
- * argument it cannot read. `resolveChannelArgument` maps renderer call-site expressions
- * (string literals, `X_CHANNELS.KEY`, `IPC_CHANNELS.GROUP.KEY`, group-alias
- * locals like `const BACKEND = IPC_CHANNELS.BACKEND`) to channel names.
+ * argument it cannot read. `scanRendererInvokes` does the same for renderer
+ * invoke calls, reading both arms of a ternary and following wrappers whose
+ * parameter is the channel. `resolveChannelArgument` is the older pattern
+ * matcher the path-parity ledger and bridge-caller scan still use.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
+import { parse as parseSvelte } from 'svelte/compiler';
 
 /**
  * Extract the first-argument expression of a call whose name ends at `index`,
@@ -32,7 +34,7 @@ export function extractFirstArgument(source: string, index: number): string | un
 }
 
 /** Skip an optional `<...>` generic argument list (plus trailing whitespace). */
-export function skipGenericArguments(source: string, index: number): number {
+function skipGenericArguments(source: string, index: number): number {
   let i = index;
   if (source[i] !== '<') return i;
   let depth = 0;
@@ -54,7 +56,7 @@ export function skipGenericArguments(source: string, index: number): number {
 }
 
 /** Read one argument expression starting at `index` (up to `,`, `)`, or EOL). */
-export function readArgumentExpression(source: string, index: number): string | undefined {
+function readArgumentExpression(source: string, index: number): string | undefined {
   let i = index;
   while (i < source.length && source[i] !== ',' && source[i] !== ')' && source[i] !== '\n') {
     i += 1;
@@ -169,13 +171,25 @@ const moduleCache = new Map<string, Promise<Record<string, unknown>>>();
 /** A binding that cannot be read soundly (failed import, shadowed name); reported at the call site. */
 class UnreadableChannelError extends Error {}
 
+/** The arms of a ternary (`cond ? A : B`); one channel argument may name either. */
+class ChannelAlternatives {
+  constructor(readonly values: unknown[]) {}
+}
+
 /** One program over the scanned files: the checker resolves names, nothing is type-checked. */
 interface ChannelProgram {
   checker: ts.TypeChecker;
   moduleScopes: Map<ts.SourceFile, Map<string, ts.Symbol>>;
 }
 
-function createChannelProgram(filePaths: string[]): ts.Program {
+/**
+ * A program over `filePaths`. `texts` replaces a file's contents, e.g. a
+ * `.svelte` component's script blocks under a `.ts` name (offsets kept).
+ */
+function createChannelProgram(
+  filePaths: string[],
+  texts: ReadonlyMap<string, string> = new Map(),
+): ts.Program {
   const options: ts.CompilerOptions = {
     noLib: true,
     noResolve: true,
@@ -184,11 +198,15 @@ function createChannelProgram(filePaths: string[]): ts.Program {
     module: ts.ModuleKind.ESNext,
     moduleDetection: ts.ModuleDetectionKind.Force,
   };
-  return ts.createProgram({
-    rootNames: filePaths,
-    options,
-    host: ts.createCompilerHost(options, /* setParentNodes */ true),
-  });
+  const host = ts.createCompilerHost(options, /* setParentNodes */ true);
+  const readSourceFile = host.getSourceFile.bind(host);
+  host.getSourceFile = (fileName, languageVersion, ...rest) => {
+    const text = texts.get(fileName);
+    return text === undefined
+      ? readSourceFile(fileName, languageVersion, ...rest)
+      : ts.createSourceFile(fileName, text, languageVersion, true, ts.ScriptKind.TS);
+  };
+  return ts.createProgram({ rootNames: filePaths, options, host });
 }
 
 /** `ipcMain.handle(…)`, `electron.ipcMain.handle(…)`, `(ipcMain as any)?.handle(…)`. */
@@ -265,6 +283,12 @@ async function evaluate(
     return readKey(await evaluate(node.expression, context, depth), key);
   }
   if (ts.isAwaitExpression(node)) return evaluateAwaited(node.expression, context, depth);
+  if (ts.isConditionalExpression(node)) {
+    return new ChannelAlternatives([
+      await evaluate(node.whenTrue, context, depth),
+      await evaluate(node.whenFalse, context, depth),
+    ]);
+  }
   return undefined;
 }
 
@@ -524,6 +548,433 @@ export async function scanMainInvokeHandlers(srcRoot: string): Promise<MainHandl
     }
   }
   return { handled, byFile, unresolved };
+}
+
+// ── Renderer invoke calls ──────────────────────────────────────────────────
+//
+// Renderer code reaches IPC through `invoke(…)` / `typedInvoke(…)` imports,
+// member `….invoke(…)` calls (the preload bridge and its stand-ins), saga
+// effects `call(invoke, CHANNEL, …)`, and wrappers that pass one of their
+// parameters on as the channel. Calls are read from the AST, so declarations,
+// interface members and comments are never mistaken for calls, and every
+// channel argument is evaluated by the checker-based resolver above. An
+// argument it cannot read is reported, never skipped.
+
+const INVOKE_NAMES: ReadonlySet<string> = new Set(['invoke', 'typedInvoke']);
+const SAGA_EFFECT_MODULES: ReadonlySet<string> = new Set([
+  'typed-redux-saga',
+  'redux-saga/effects',
+]);
+
+/** One renderer source to scan; `relative` labels its call sites. */
+export interface RendererSourceFile {
+  relative: string;
+  filePath: string;
+}
+
+export interface RendererInvokeScan {
+  /** Channel → `relative:line` call sites. */
+  invoked: Map<string, string[]>;
+  /** `relative:line :: expression (reason)` channel arguments that could not be read. */
+  unresolved: string[];
+  /**
+   * Channels passed as a parameter of a function with no name, so its callers
+   * cannot be followed: `relative :: <anonymous>(parameter)` → call sites.
+   */
+  dynamic: Map<string, string[]>;
+}
+
+/** A function whose parameter at `index` is passed on as an invoke channel. */
+interface InvokeWrapper {
+  index: number;
+  /** The names it is exported under (`default` included), so importing files call it too. */
+  exportedAs: string[];
+  /** A method or object property, called as `receiver.name(…)`. */
+  member: boolean;
+}
+
+/** The wrappers known so far: per file, exported by name, and members by name. */
+interface InvokeWrappers {
+  local: ReadonlyMap<string, InvokeWrapper>;
+  exported: ReadonlyMap<string, InvokeWrapper>;
+  members: ReadonlyMap<string, InvokeWrapper>;
+}
+
+type InvokeChannelResolution =
+  | { channels: string[] }
+  | ({ parameter: string; owner: string } & InvokeWrapper)
+  | { unreadable: string };
+
+/** Whether `identifier` names a namespace import (`import * as m`). */
+function isNamespaceImport(identifier: ts.Identifier, context: ChannelProgram): boolean {
+  const declaration = context.checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  return !!declaration && ts.isNamespaceImport(declaration);
+}
+
+/** The import an identifier is bound to: its module and exported name. */
+function importOf(
+  identifier: ts.Identifier,
+  context: ChannelProgram,
+): { module: string; name: string } | undefined {
+  const declaration = context.checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  if (!declaration || !ts.isImportSpecifier(declaration)) return undefined;
+  const specifier = declaration.parent.parent.parent.moduleSpecifier;
+  if (!ts.isStringLiteral(specifier)) return undefined;
+  return { module: specifier.text, name: (declaration.propertyName ?? declaration.name).text };
+}
+
+/** Whether `declaration` binds a local function or variable (not an import or parameter). */
+function isLocalBinding(declaration: ts.Declaration | undefined): boolean {
+  return (
+    !!declaration &&
+    (ts.isFunctionDeclaration(declaration) ||
+      ts.isVariableDeclaration(declaration) ||
+      ts.isBindingElement(declaration))
+  );
+}
+
+/**
+ * The channel parameter index when calling `identifier` invokes IPC: an
+ * imported `invoke` / `typedInvoke` (or alias), a caller-supplied `invoke`
+ * parameter, an imported exported wrapper, or a wrapper in this file. A
+ * same-file `invoke` that is not a wrapper is an unrelated function.
+ */
+function invokeHeadIndex(
+  identifier: ts.Identifier,
+  context: ChannelProgram,
+  wrappers: InvokeWrappers,
+): number | undefined {
+  const imported = importOf(identifier, context);
+  if (imported) {
+    if (INVOKE_NAMES.has(imported.name)) return 0;
+    return wrappers.exported.get(imported.name)?.index;
+  }
+  const local = wrappers.local.get(identifier.text);
+  if (local) return local.index;
+  if (!INVOKE_NAMES.has(identifier.text)) return undefined;
+  const declaration = context.checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  return isLocalBinding(declaration) ? undefined : 0;
+}
+
+/** The channel argument of `call` when it invokes IPC, else undefined (`null`: a head with no argument). */
+function invokeChannelArgument(
+  call: ts.CallExpression,
+  context: ChannelProgram,
+  wrappers: InvokeWrappers,
+): ts.Expression | null | undefined {
+  const callee = skipWrappers(call.expression);
+  const argumentAt = (index: number | undefined) =>
+    index === undefined ? undefined : (call.arguments[index] ?? null);
+  if (ts.isPropertyAccessExpression(callee)) {
+    const name = callee.name.text;
+    if (INVOKE_NAMES.has(name)) return argumentAt(0);
+    const receiver = skipWrappers(callee.expression);
+    if (ts.isIdentifier(receiver) && isNamespaceImport(receiver, context)) {
+      return argumentAt(wrappers.exported.get(name)?.index);
+    }
+    return argumentAt(wrappers.members.get(name)?.index);
+  }
+  if (!ts.isIdentifier(callee)) return undefined;
+  const effect = importOf(callee, context);
+  if (effect && effect.name === 'call' && SAGA_EFFECT_MODULES.has(effect.module)) {
+    let target = call.arguments[0] && skipWrappers(call.arguments[0]);
+    // `call(invokeTransfer<Result>, CHANNEL)` passes an instantiation expression.
+    if (target && ts.isExpressionWithTypeArguments(target)) target = target.expression;
+    if (!target || !ts.isIdentifier(target)) return undefined;
+    const index = invokeHeadIndex(target, context, wrappers);
+    return argumentAt(index === undefined ? undefined : index + 1);
+  }
+  return argumentAt(invokeHeadIndex(callee, context, wrappers));
+}
+
+/**
+ * A function's name for wrapper lookup — its own, or the binding or property it
+ * is assigned to ('' if none) — and whether it is called as a member.
+ */
+function functionName(fn: ts.SignatureDeclaration): { name: string; member: boolean } {
+  if (ts.isMethodDeclaration(fn) && (ts.isIdentifier(fn.name) || ts.isPrivateIdentifier(fn.name))) {
+    return { name: fn.name.text, member: true };
+  }
+  if ((ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) && fn.name) {
+    return { name: fn.name.text, member: false };
+  }
+  const parent = fn.parent;
+  if (ts.isPropertyAssignment(parent) && ts.isIdentifier(parent.name)) {
+    return { name: parent.name.text, member: true };
+  }
+  if (
+    (ts.isVariableDeclaration(parent) || ts.isParameter(parent)) &&
+    ts.isIdentifier(parent.name)
+  ) {
+    return { name: parent.name.text, member: false };
+  }
+  return { name: '', member: false };
+}
+
+/**
+ * The names a module-level function is exported under: its declaration's
+ * `export` (or `export default`), `export { name as other }`, `export default name`.
+ */
+function exportNames(fn: ts.SignatureDeclaration, name: string): string[] {
+  const names: string[] = [];
+  const statement = ts.isFunctionDeclaration(fn) ? fn : fn.parent?.parent?.parent;
+  if (statement && (ts.isFunctionDeclaration(statement) || ts.isVariableStatement(statement))) {
+    const modifiers = ts.getModifiers(statement) ?? [];
+    if (modifiers.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) {
+      names.push(modifiers.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : name);
+    }
+  }
+  if (!name || statement?.parent !== fn.getSourceFile()) return names;
+  for (const top of fn.getSourceFile().statements) {
+    if (
+      ts.isExportDeclaration(top) &&
+      !top.moduleSpecifier &&
+      top.exportClause &&
+      ts.isNamedExports(top.exportClause)
+    ) {
+      for (const element of top.exportClause.elements) {
+        if ((element.propertyName ?? element.name).text === name) names.push(element.name.text);
+      }
+    } else if (
+      ts.isExportAssignment(top) &&
+      ts.isIdentifier(top.expression) &&
+      top.expression.text === name
+    ) {
+      names.push('default');
+    }
+  }
+  return names;
+}
+
+/**
+ * The function whose parameter `identifier` reads, or a loop variable
+ * (owner ''); undefined for any other binding.
+ */
+function parameterOwner(
+  identifier: ts.Identifier,
+  context: ChannelProgram,
+): ({ owner: string } & InvokeWrapper) | undefined {
+  let node: ts.Node | undefined =
+    context.checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  while (node && ts.isBindingElement(node)) node = node.parent.parent;
+  if (!node) return undefined;
+  if (ts.isParameter(node)) {
+    const fn = node.parent;
+    const { name, member } = functionName(fn);
+    return {
+      owner: name,
+      index: fn.parameters.indexOf(node),
+      exportedAs: exportNames(fn, name),
+      member,
+    };
+  }
+  const loop = ts.isVariableDeclaration(node) ? node.parent.parent : undefined;
+  if (loop && (ts.isForOfStatement(loop) || ts.isForInStatement(loop))) {
+    return { owner: '', index: -1, exportedAs: [], member: false };
+  }
+  return undefined;
+}
+
+/** Every channel a value names, or undefined when any alternative is not a string. */
+function channelsOf(value: unknown): string[] | undefined {
+  if (typeof value === 'string') return [value];
+  if (!(value instanceof ChannelAlternatives)) return undefined;
+  const channels = new Set<string>();
+  for (const alternative of value.values) {
+    const nested = channelsOf(alternative);
+    if (!nested) return undefined;
+    for (const channel of nested) channels.add(channel);
+  }
+  return [...channels];
+}
+
+/** Template keys whose value is one JavaScript expression (`{expr}`, `onclick={…}`, `{#if test}`, `{@const x = init}`). */
+const SVELTE_EXPRESSION_KEYS: ReadonlySet<string> = new Set(['expression', 'test', 'init']);
+
+/** Offset ranges of every JavaScript expression in a Svelte template fragment. */
+function svelteTemplateExpressions(fragment: unknown): { start: number; end: number }[] {
+  const ranges: { start: number; end: number }[] = [];
+  const visit = (value: unknown) => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+      return;
+    }
+    if (value === null || typeof value !== 'object') return;
+    for (const [key, child] of Object.entries(value)) {
+      const node = child as { start?: unknown; end?: unknown } | null;
+      if (
+        SVELTE_EXPRESSION_KEYS.has(key) &&
+        node &&
+        typeof node.start === 'number' &&
+        typeof node.end === 'number'
+      ) {
+        ranges.push({ start: node.start, end: node.end });
+      } else if (key !== 'metadata') {
+        visit(child);
+      }
+    }
+  };
+  visit(fragment);
+  return ranges;
+}
+
+/**
+ * A component as TypeScript: its `<script>` contents in place with everything
+ * else blanked (each block's closing `<` becomes `;`), then every template
+ * expression appended as `(expression);`, so template code shares the script
+ * scope. `originalOffset` maps an offset back into the component.
+ */
+function svelteAsTypeScript(
+  text: string,
+  filePath: string,
+): { text: string; originalOffset: (offset: number) => number } {
+  let root: ReturnType<typeof parseSvelte>;
+  try {
+    root = parseSvelte(text, { modern: true });
+  } catch (error) {
+    throw new Error(`Svelte could not parse ${filePath}: ${String(error)}`);
+  }
+  let script = text.replace(/[^\n]/g, ' ');
+  for (const block of [root.module, root.instance]) {
+    if (!block) continue;
+    const { start, end } = block.content as unknown as { start: number; end: number };
+    script = `${script.slice(0, start)}${text.slice(start, end)};${script.slice(end + 1)}`;
+  }
+  const appended: { at: number; start: number; end: number }[] = [];
+  for (const { start, end } of svelteTemplateExpressions(root.fragment)) {
+    script += '\n;(';
+    appended.push({ at: script.length, start, end });
+    script += `${text.slice(start, end)});`;
+  }
+  const originalOffset = (offset: number) => {
+    const range = appended.find(({ at, start, end }) => offset >= at && offset < at + end - start);
+    return range ? range.start + offset - range.at : offset;
+  };
+  return { text: script, originalOffset };
+}
+
+/** Resolve one invoke channel argument: its channels, the wrapper parameter it is, or why it is unreadable. */
+async function resolveInvokeChannel(
+  argument: ts.Expression,
+  context: ChannelProgram,
+): Promise<InvokeChannelResolution> {
+  const node = skipWrappers(argument);
+  const expression = argument.getText().trim();
+  if (ts.isConditionalExpression(node)) {
+    const channels = new Set<string>();
+    for (const arm of [node.whenTrue, node.whenFalse]) {
+      const resolved = await resolveInvokeChannel(arm, context);
+      if ('unreadable' in resolved) return resolved;
+      if ('parameter' in resolved) {
+        return { unreadable: `${expression} (${resolved.parameter} is a parameter)` };
+      }
+      for (const channel of resolved.channels) channels.add(channel);
+    }
+    return { channels: [...channels] };
+  }
+  if (ts.isIdentifier(node)) {
+    const owner = parameterOwner(node, context);
+    if (owner) return { parameter: node.text, ...owner };
+  }
+  try {
+    const channels = channelsOf(await evaluate(node, context, 0));
+    return channels ? { channels } : { unreadable: expression };
+  } catch (error) {
+    if (!(error instanceof UnreadableChannelError)) throw error;
+    return { unreadable: `${expression} (${error.message})` };
+  }
+}
+
+/**
+ * Find every renderer IPC invoke call in `files` and resolve its channel.
+ * A named function whose parameter is the channel becomes a wrapper: its own
+ * call sites (and, when exported, those of files importing it) are scanned,
+ * repeating until no new wrapper appears.
+ */
+export async function scanRendererInvokes(
+  files: readonly RendererSourceFile[],
+): Promise<RendererInvokeScan> {
+  const texts = new Map<string, string>();
+  const lineAt = new Map<string, (offset: number) => number>();
+  const roots = files.map((file) => {
+    if (!file.filePath.endsWith('.svelte')) return file.filePath;
+    const virtual = `${file.filePath}.ts`;
+    const original = fs.readFileSync(file.filePath, 'utf8');
+    const component = svelteAsTypeScript(original, file.filePath);
+    texts.set(virtual, component.text);
+    lineAt.set(
+      file.relative,
+      (offset) => original.slice(0, component.originalOffset(offset)).split('\n').length,
+    );
+    return virtual;
+  });
+  const program = createChannelProgram(roots, texts);
+  const context: ChannelProgram = { checker: program.getTypeChecker(), moduleScopes: new Map() };
+  const sources = files.map((file, i) => {
+    const sourceFile = program.getSourceFile(roots[i]);
+    if (!sourceFile) throw new Error(`TypeScript did not load ${roots[i]}`);
+    const calls: ts.CallExpression[] = [];
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node)) calls.push(node);
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+    return { ...file, sourceFile, calls };
+  });
+  const localByFile = new Map(
+    sources.map((file) => [file.relative, new Map<string, InvokeWrapper>()]),
+  );
+  const exported = new Map<string, InvokeWrapper>();
+  const members = new Map<string, InvokeWrapper>();
+  /** Record a wrapper; true when it is new. */
+  const learn = (table: Map<string, InvokeWrapper>, name: string, wrapper: InvokeWrapper) =>
+    !table.has(name) && !!table.set(name, wrapper);
+  for (;;) {
+    const scan: RendererInvokeScan = { invoked: new Map(), unresolved: [], dynamic: new Map() };
+    let grew = false;
+    for (const { relative, sourceFile, calls } of sources) {
+      const local = localByFile.get(relative)!;
+      const wrappers: InvokeWrappers = { local, exported, members };
+      for (const call of calls) {
+        const argument = invokeChannelArgument(call, context, wrappers);
+        if (argument === undefined) continue;
+        const start = call.getStart();
+        const line =
+          lineAt.get(relative)?.(start) ?? sourceFile.getLineAndCharacterOfPosition(start).line + 1;
+        const site = `${relative}:${line}`;
+        if (argument === null) {
+          scan.unresolved.push(`${site} :: <no channel>`);
+          continue;
+        }
+        const resolved = await resolveInvokeChannel(argument, context);
+        if ('unreadable' in resolved) {
+          scan.unresolved.push(`${site} :: ${resolved.unreadable}`);
+        } else if ('channels' in resolved) {
+          for (const channel of resolved.channels) {
+            scan.invoked.set(channel, [...(scan.invoked.get(channel) ?? []), site]);
+          }
+        } else if (resolved.owner) {
+          const { owner, index, member, exportedAs } = resolved;
+          const wrapper = { index, exportedAs, member };
+          if (learn(member ? members : local, owner, wrapper)) grew = true;
+          for (const name of exportedAs) {
+            if (name === 'default') {
+              // A default import can take any local name, so its callers cannot be matched.
+              scan.unresolved.push(
+                `${site} :: ${resolved.parameter} (default-exported wrapper ${owner}: export it by name)`,
+              );
+            } else if (learn(exported, name, wrapper)) {
+              grew = true;
+            }
+          }
+        } else {
+          const key = `${relative} :: <anonymous>(${resolved.parameter})`;
+          scan.dynamic.set(key, [...(scan.dynamic.get(key) ?? []), site]);
+        }
+      }
+    }
+    if (!grew) return scan;
+  }
 }
 
 // ── Direct preload-bridge callers ──────────────────────────────────────────

@@ -13,18 +13,24 @@ const constantReadable = <T>(value: T) => ({
   },
 });
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
     dispatch: mocks.dispatch,
     state: { panelLayout: { byWorkspaceId: { 'workspace-1': { panels: {} } } } },
-  },
+  }),
 }));
 vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
   selectIsDragging: () => constantReadable(false),
 }));
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectLabsMultiplayerEnabled: () => constantReadable(false),
-}));
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectLabsMultiplayerEnabled: () => constantReadable(false),
+  }),
+);
 vi.mock('$store/renderer/slices/workspace-discussion/workspace-discussion-selectors', () => ({
   selectDiscussionUnread: () => constantReadable({ count: 0, firstSequence: null }),
 }));

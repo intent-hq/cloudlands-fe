@@ -3,6 +3,7 @@ import {
   faCodeBranch,
   faFolder,
   faRobot,
+  faSitemap,
   faTerminal,
   faUsers,
   faWindowMaximize,
@@ -88,6 +89,15 @@ export const TAB_DEFINITIONS: TabDefinition[] = [
       return m.workspace_multiSelectSidebar_shellTab_description();
     },
   },
+  {
+    // Workspace lineage: shown only for a workspace with a parent or children.
+    id: 'related',
+    get label() {
+      return m.workspace_lineage_related_label();
+    },
+    icon: faSitemap,
+    description: '',
+  },
 ];
 
 export type TabId = (typeof TAB_DEFINITIONS)[number]['id'];
@@ -99,12 +109,14 @@ function isValidTabId(value: string): value is TabId {
 export const OWNER_ONLY_TAB_IDS: ReadonlySet<TabId> = new Set<TabId>(['browser', 'shell']);
 
 // Sections the user can hide from the rail. Agents always stays; People shows only with people.
+// Related shows only for a workspace with a parent or children, and can also be hidden.
 export const HIDEABLE_TAB_IDS: ReadonlySet<TabId> = new Set<TabId>([
   'context',
   'changes',
   'files',
   'browser',
   'shell',
+  'related',
 ]);
 
 // Git-only sections never show in plain-folder workspaces (no git, checkout or forge).
@@ -116,11 +128,13 @@ export function normalizeSelectedTabs(
   showPeople = true,
   canOperateScripts = false,
   plainFolder = false,
+  showRelated = false,
 ): Set<TabId> {
   const normalized = tabIds.filter(
     (tabId) =>
       isValidTabId(tabId) &&
       (tabId !== 'people' || showPeople) &&
+      (tabId !== 'related' || showRelated) &&
       !(plainFolder && GIT_ONLY_TAB_IDS.has(tabId as TabId)) &&
       !(
         isCollaborator &&

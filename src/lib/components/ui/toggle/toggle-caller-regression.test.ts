@@ -132,7 +132,6 @@ describe('B2 caller metadata regression', () => {
       ],
       'toggle-group': [
         'src/features/hud/media-editor/recording/DockRecordingSendOptions.svelte',
-        'src/features/session-import/ImportSessionList.svelte',
         'src/features/settings/sections/AppearanceSettingsSection.svelte',
         'src/features/settings/sections/FontSettingsSection.svelte',
         'src/lib/component-catalog/CatalogControls.svelte',

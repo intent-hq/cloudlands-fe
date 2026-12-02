@@ -3,7 +3,7 @@
  * the agent changes. Shared with the workspace suggestion card so both forms
  * land on the same provider and name the same model.
  */
-import { isProviderDisabledInSettings } from '$lib/components/chat/input/model-picker-utils';
+import { isProviderTurnedOff } from '$lib/components/chat/input/model-picker-utils';
 import type { SpecialistDef } from '$lib/client/app-client';
 import {
   findProfileByRef,
@@ -40,7 +40,7 @@ export function isInitialAgentProviderAvailable(
   if (isProviderProfileRef(providerId) && !findProfileByRef(profiles, providerId)) return false;
   return (
     isProviderReadyInResult(availability, providerRefBaseId(providerId)) &&
-    !isProviderDisabledInSettings({ ...enabledProviders }, providerId)
+    !isProviderTurnedOff({ ...enabledProviders }, providerId)
   );
 }
 
@@ -71,7 +71,7 @@ export function defaultInitialAgentProvider({
   availableProviders: ReadonlyArray<{ id: string }>;
 }): string {
   const preferred = activeProviderId || defaultProviderId;
-  return !isProviderDisabledInSettings({ ...context.enabledProviders }, preferred) &&
+  return !isProviderTurnedOff({ ...context.enabledProviders }, preferred) &&
     (!context.availability || isInitialAgentProviderAvailable(preferred, context))
     ? preferred
     : (availableProviders[0]?.id ?? '');

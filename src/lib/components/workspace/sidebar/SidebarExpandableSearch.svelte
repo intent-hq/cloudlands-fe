@@ -9,7 +9,7 @@
   interface Props {
     query?: string;
     placeholder: string;
-    scope: 'agents' | 'context' | 'files';
+    scope: 'agents' | 'context' | 'files' | 'related';
     placement?: 'header' | 'toolbar';
     onKeydown?: (event: KeyboardEvent) => void;
     active?: boolean;

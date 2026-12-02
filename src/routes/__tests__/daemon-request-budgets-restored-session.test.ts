@@ -99,7 +99,9 @@ const STARTUP_BUDGETS: DaemonRequestBudgets = {
   // Host-wide reads and subscriptions.
   'events.subscribe': 9,
   'hook.list': 4,
-  'host.executionContext': 1,
+  // One host-wide read plus one per workspace catalog read (its enabled
+  // providers are read alongside workspace settings).
+  'host.executionContext': 3,
   'host.providerAuthStatus': 2,
   'host.providerDiscovery': 3,
   'mcp.servers.list': 2,

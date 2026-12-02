@@ -787,7 +787,7 @@ export const IPC_CHANNELS = {
     /** Execute code with access to browser CDP API */
     EXEC: 'browser:exec',
     /** Resolve a URL through the loopback rewrite → probe → tunnel pipeline */
-    RESOLVE_URL: 'browser:resolve-url',
+    RESOLVE_URL: forwarded('browser:resolve-url', none),
     /** Focus a browser tab (bring to front) - main->renderer event */
     FOCUS_TAB: 'browser:focus-tab',
     /** Reveal a hidden agent-owned tab into a panel (monorepo#3045) - main->renderer event */

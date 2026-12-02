@@ -2,7 +2,7 @@ import { expect, test } from '../../test/ct-test';
 import { expectDismissibleLayerArmed } from '../../test/dismissible-layer';
 import SessionImportTabPreview from './session-import-tab.preview.svelte';
 
-test('the Sessions tab controls keep the codebase picker open; an outside click closes it', async ({
+test('the Import a session controls keep the codebase picker open; an outside click closes it', async ({
   mount,
   page,
 }) => {
@@ -20,19 +20,28 @@ test('the Sessions tab controls keep the codebase picker open; an outside click 
   await expect(claudeRow).toBeVisible();
   await expect(codexRow).toBeVisible();
 
-  // Armed, the list's layer sees the filter click as an outside interaction.
+  // Armed, the list's layer sees the filter clicks as outside interactions.
+  const filter = picker.getByRole('combobox', { name: 'Filter sessions by provider' });
   await expectDismissibleLayerArmed(claudeRow);
-  await picker.getByRole('radio', { name: 'Codex' }).click();
+  await filter.click();
+  await page.getByRole('option', { name: 'Codex', exact: true }).click();
   await expect(picker).toBeVisible();
-  await expect(picker.getByRole('radio', { name: 'Codex' })).toHaveAttribute(
-    'aria-checked',
-    'true',
-  );
+  await expect(filter).toHaveText(/Codex/);
   await expect(codexRow).toBeVisible();
   await expect(claudeRow).toHaveCount(0);
 
+  // Escape closes only the provider menu, not the picker.
   await expectDismissibleLayerArmed(codexRow);
-  await picker.getByRole('radio', { name: 'All' }).click();
+  await filter.click();
+  const allOption = page.getByRole('option', { name: 'All', exact: true });
+  await expect(allOption).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(allOption).toHaveCount(0);
+  await expect(picker).toBeVisible();
+  await expect(filter).toBeFocused();
+
+  await filter.click();
+  await allOption.click();
   await expect(picker).toBeVisible();
   await expect(claudeRow).toBeVisible();
 
@@ -41,16 +50,8 @@ test('the Sessions tab controls keep the codebase picker open; an outside click 
   await expect(picker).toBeVisible();
   await expect(picker.getByTestId('import-session-tab')).toBeVisible();
 
-  // The picker's own Back and tab controls act instead of closing it.
-  await expectDismissibleLayerArmed(claudeRow);
-  await picker.getByRole('tab', { name: 'Existing folder' }).click();
-  await expect(picker.getByRole('tab', { name: 'Existing folder' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  await picker.getByRole('tab', { name: 'Sessions' }).click();
-  await expect(claudeRow).toBeVisible();
-
+  // The step has no folder tabs; the picker's own Back acts instead of closing it.
+  await expect(picker.getByRole('tab')).toHaveCount(0);
   await expectDismissibleLayerArmed(claudeRow);
   await picker.getByRole('button', { name: 'Go back' }).click();
   await expect(picker.getByTestId('repo-form-import-session')).toBeVisible();

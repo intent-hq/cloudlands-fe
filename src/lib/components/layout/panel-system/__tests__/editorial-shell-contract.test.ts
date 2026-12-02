@@ -7,6 +7,7 @@
 //   ../../../workspace/multi-select-sidebar-tabs.ts,
 //   ../../../workspace/sidebar/SidebarHeaderAction.svelte,
 //   ../../../workspace/sidebar/WorkspaceProgressCard.svelte,
+//   ../../../workspace/sidebar/WorkspaceActionsDropdown.svelte,
 //   ../../../terminal/QuakeTerminalOverlay.svelte, ../../../../../app.css, ../../../../../app.html,
 //   ../../../../../routes/(app)/+layout.svelte, ../../../../../routes/(app)/app-layout.css,
 //   ../../../../../routes/(app)/workspace/[id]/WorkspaceSurface.svelte,
@@ -119,6 +120,7 @@ describe('editorial workspace shell presentation contract', () => {
     const nav = source('../../sidebar-nav/SidebarNav.svelte');
     const workspaceHeader = source('../../../workspace/WorkspaceSidebarHeader.svelte');
     const progressCard = source('../../../workspace/sidebar/WorkspaceProgressCard.svelte');
+    const workspaceActions = source('../../../workspace/sidebar/WorkspaceActionsDropdown.svelte');
 
     expect(titlebar).toContain('grid-template-columns: minmax(0, 1fr) auto');
     expect(titlebar).toContain('data-titlebar-drag-handle');
@@ -158,10 +160,11 @@ describe('editorial workspace shell presentation contract', () => {
     expect(titlebar).not.toContain('ChiefTrigger');
     expect(workspaceHeader).toContain('label: m.ui_sidebar_toggle_label()');
     expect(workspaceHeader).toContain('appStore.dispatch(toggleSidebar())');
-    expect(progressCard).toContain('label: m.ui_sidebar_toggle_label()');
-    expect(progressCard).toContain('window: [sidebarToggleAction, sidebarSideAction],');
-    expect(progressCard).toContain('createWorkspaceTransferItem(current, { onClose })');
-    expect(progressCard).toContain('additionalActions={menuSections.trailing}');
+    expect(progressCard).toContain('<WorkspaceActionsDropdown {workspaceId} />');
+    expect(workspaceActions).toContain('label: m.ui_sidebar_toggle_label()');
+    expect(workspaceActions).toContain('window: [sidebarToggleAction, sidebarSideAction],');
+    expect(workspaceActions).toContain('createWorkspaceTransferItem(current, { onClose })');
+    expect(workspaceActions).toContain('additionalActions={menuSections.trailing}');
     expect(titlebar).not.toContain('class="search-bar"');
   });
 

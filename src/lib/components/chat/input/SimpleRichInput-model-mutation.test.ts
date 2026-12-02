@@ -133,6 +133,10 @@ function seedWorkspaceCatalog() {
           { path: 'model.providerDefaults', value: fixture.state.model.providerModels },
           { path: 'providers.enabled', value: fixture.state.providerSettings.enabledProviders },
         ] as never,
+        // The workspace host's list, as it derives it from the saved map.
+        enabledProviderIds: Object.entries(fixture.state.providerSettings.enabledProviders)
+          .filter(([, on]) => on)
+          .map(([id]) => id),
         readiness: fixture.state.agentAvailability.providerStatusMap,
         specialists: [],
       },
@@ -215,6 +219,7 @@ beforeEach(() => {
             { path: 'model.defaultProvider', value: 'auggie' },
             { path: 'providers.enabled', value: { auggie: true, codex: true } },
           ] as never,
+          enabledProviderIds: ['auggie', 'codex'],
           readiness: { auggie: { available: true }, codex: { available: true } },
           specialists: [],
         },

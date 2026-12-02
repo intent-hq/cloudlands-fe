@@ -42,6 +42,7 @@ export function admitLegacyPrincipal(
     remoteSetupRetry?: 1;
     repoCreate?: 1;
     remoteScripts?: 1;
+    workspaceLineage?: 1;
   } = {},
   daemonMode?: DaemonMode,
 ): void {

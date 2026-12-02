@@ -4,7 +4,11 @@ import {
   selectCanReadScriptDefinition,
   selectUsesGuestScriptScope,
 } from '$store/renderer/slices/scripts/scripts-selectors';
-import { parseMachineOrder, parseRemoteMachine } from '$shared/types/remote-machines';
+import {
+  parseMachineOrder,
+  parseMachineStrategy,
+  parseRemoteMachine,
+} from '$shared/types/remote-machines';
 import {
   machineOrderLoaded,
   remoteMachineChanged,
@@ -3781,9 +3785,10 @@ function handleSourceControlAuthChangedEvent(event: WorkspaceEvent): void {
  */
 function handleRemoteMachineChangedEvent(event: WorkspaceEvent): void {
   const data = (event as { data?: Record<string, unknown> }).data;
-  // `machineOrder: 1`: `{ order }` after each change of the ordered machine list.
+  // `machineOrder: 1`: `{ order }` after each change of the ordered machine list,
+  // plus `strategy` with `machineStrategy: 1`.
   const order = parseMachineOrder(data?.order);
-  if (order) appStore.dispatch(machineOrderLoaded(order));
+  if (order) appStore.dispatch(machineOrderLoaded(order, parseMachineStrategy(data?.strategy)));
   if (data?.removed === true && typeof data.machineId === 'string' && data.machineId) {
     // `reason: "orchestrator"`: the runner left because it is now an
     // orchestrator. Its name is read before the row goes, for the notice.
@@ -4128,6 +4133,7 @@ export function routeDaemonEventsNotification(
       'skills:changed',
       'mcp.servers:status-changed',
       'workspace:updated',
+      'host:execution-context-changed',
       PROVIDER_PROFILES_CHANGED_EVENT,
     ].includes(type)
   ) {

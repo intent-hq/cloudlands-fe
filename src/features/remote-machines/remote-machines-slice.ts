@@ -4,6 +4,7 @@ import type {
   ExecutorBackend,
   MachineOrderKey,
   MachineOrderRow,
+  MachineStrategy,
   RemoteMachine,
   RemoteMachineFailure,
   RemoteMachineListener,
@@ -18,6 +19,9 @@ export const initialState: RemoteMachinesState = {
   machineOrder: false,
   order: null,
   orderSaving: null,
+  machineStrategy: false,
+  strategy: null,
+  strategySaving: null,
   machines: {},
   localFingerprint: null,
   executorBackends: null,
@@ -50,16 +54,23 @@ export const remoteMachinesLoaded = createAction<
       machineOrder?: boolean;
       /** `remoteMachines.order`; null when unread or unsupported. */
       order?: MachineOrderRow[] | null;
+      /** `machineStrategy: 1`; absent counts as unsupported. */
+      machineStrategy?: boolean;
+      /** The `strategy` of `remoteMachines.order`; null when unread or unsupported. */
+      strategy?: MachineStrategy | null;
       machines: RemoteMachine[];
       localFingerprint: string | null;
       executorBackends: ExecutorBackend[] | null;
     },
   ]
 >('remoteMachines/loaded');
-/** The backend's ordered machine list (`remoteMachines.order`, a reply or `remoteMachine:changed { order }`). */
-export const machineOrderLoaded = createAction<[order: MachineOrderRow[]]>(
-  'remoteMachines/orderLoaded',
-);
+/**
+ * The backend's ordered machine list (`remoteMachines.order`, a reply or
+ * `remoteMachine:changed { order }`), with its `strategy` when it carries one.
+ */
+export const machineOrderLoaded = createAction<
+  [order: MachineOrderRow[], strategy?: MachineStrategy | null]
+>('remoteMachines/orderLoaded');
 /** Owner reorder: send the whole list (`remoteMachines.setOrder`). */
 export const machineOrderSetRequested = createAction<[order: MachineOrderKey[]]>(
   'remoteMachines/orderSetRequested',
@@ -72,6 +83,18 @@ export const machineOrderSaveStarted = createAction<[saveId: string, order: Mach
 export const machineOrderSaveSettled = createAction<[saveId: string, order?: MachineOrderRow[]]>(
   'remoteMachines/orderSaveSettled',
 );
+/** Owner change of where new agents start (`remoteMachines.setStrategy`). */
+export const machineStrategySetRequested = createAction<[strategy: MachineStrategy]>(
+  'remoteMachines/strategySetRequested',
+);
+/** Save `saveId` started: its optimistic `strategy` shows until it settles. */
+export const machineStrategySaveStarted = createAction<[saveId: string, strategy: MachineStrategy]>(
+  'remoteMachines/strategySaveStarted',
+);
+/** Save `saveId` settled, with the strategy to keep (none: leave it as it is). */
+export const machineStrategySaveSettled = createAction<
+  [saveId: string, strategy?: MachineStrategy]
+>('remoteMachines/strategySaveSettled');
 export const remoteMachineChanged = createAction<[machine: RemoteMachine]>(
   'remoteMachines/machineChanged',
 );
@@ -121,19 +144,42 @@ function omit<T>(map: Record<string, T>, key: string): Record<string, T> {
 
 export const remoteMachinesReducer = createReducer<RemoteMachinesState>(initialState);
 remoteMachinesReducer.with(backendReconnected, () => initialState);
-remoteMachinesReducer.with(remoteMachinesLoaded, (state, { payload: [snapshot] }) => ({
-  ...state,
-  supported: snapshot.supported,
-  initialAgentPlacement: snapshot.supported && snapshot.initialAgentPlacement === true,
-  claimInvites: snapshot.supported && snapshot.claimInvites === true,
-  machineOrder: snapshot.supported && snapshot.machineOrder === true,
-  order: snapshot.supported && snapshot.machineOrder === true ? (snapshot.order ?? null) : null,
-  machines: Object.fromEntries(snapshot.machines.map((machine) => [machine.id, machine])),
-  localFingerprint: snapshot.localFingerprint,
-  executorBackends: snapshot.executorBackends,
-}));
-remoteMachinesReducer.with(machineOrderLoaded, (state, { payload: [order] }) =>
-  state.machineOrder ? { ...state, order } : state,
+remoteMachinesReducer.with(remoteMachinesLoaded, (state, { payload: [snapshot] }) => {
+  const machineOrder = snapshot.supported && snapshot.machineOrder === true;
+  const machineStrategy = machineOrder && snapshot.machineStrategy === true;
+  return {
+    ...state,
+    supported: snapshot.supported,
+    initialAgentPlacement: snapshot.supported && snapshot.initialAgentPlacement === true,
+    claimInvites: snapshot.supported && snapshot.claimInvites === true,
+    machineOrder,
+    order: machineOrder ? (snapshot.order ?? null) : null,
+    machines: Object.fromEntries(snapshot.machines.map((machine) => [machine.id, machine])),
+    localFingerprint: snapshot.localFingerprint,
+    executorBackends: snapshot.executorBackends,
+    machineStrategy,
+    strategy: machineStrategy ? (snapshot.strategy ?? null) : null,
+  };
+});
+// An event or reply without a readable `strategy` keeps the one shown.
+remoteMachinesReducer.with(machineOrderLoaded, (state, { payload: [order, strategy] }) =>
+  state.machineOrder
+    ? { ...state, order, ...(state.machineStrategy && strategy ? { strategy } : {}) }
+    : state,
+);
+remoteMachinesReducer.with(
+  machineStrategySaveStarted,
+  (state, { payload: [saveId, strategy] }) => ({
+    ...state,
+    strategySaving: saveId,
+    strategy,
+  }),
+);
+// Only the save in flight settles; a stale one (its connection is gone) changes nothing.
+remoteMachinesReducer.with(machineStrategySaveSettled, (state, { payload: [saveId, strategy] }) =>
+  state.strategySaving === saveId
+    ? { ...state, strategySaving: null, ...(strategy ? { strategy } : {}) }
+    : state,
 );
 remoteMachinesReducer.with(machineOrderSaveStarted, (state, { payload: [saveId, order] }) => ({
   ...state,

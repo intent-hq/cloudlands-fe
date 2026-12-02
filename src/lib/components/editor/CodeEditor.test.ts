@@ -92,9 +92,15 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => {
     }),
   };
 });
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectCodeFontFamilyCSS: () => writable('monospace'),
-}));
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectCodeFontFamilyCSS: () => writable('monospace'),
+  }),
+);
 vi.mock('$store/renderer/slices/agent-follow/agent-follow-selectors', () => ({
   selectIsFollowing: () => writable(mocks.state.isFollowing),
 }));

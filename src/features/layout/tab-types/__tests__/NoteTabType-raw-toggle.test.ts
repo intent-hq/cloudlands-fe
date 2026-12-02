@@ -119,10 +119,16 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', ()
 vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
   selectAgentSession: { select: () => null },
 }));
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectNoteFontStyle: () => mockState.noteFontStyle,
-  selectSpellcheckEnabled: () => mockState.spellcheckEnabled,
-}));
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectNoteFontStyle: () => mockState.noteFontStyle,
+    selectSpellcheckEnabled: () => mockState.spellcheckEnabled,
+  }),
+);
 vi.mock('$store/renderer/slices/user-preferences/user-preferences-slice', () => ({
   setNoteFontStyle: (style: string) => ({
     type: 'fontSettings/setNoteFontStyle',

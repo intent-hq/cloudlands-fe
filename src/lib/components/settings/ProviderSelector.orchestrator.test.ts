@@ -60,6 +60,8 @@ async function buildState(daemonMode: 'orchestrator' | 'regular') {
   const { MOCK_PROVIDER_CATALOG } = await import('../../../test/fixtures/provider-catalog.fixture');
   const { withBackendDaemonMode, withLegacyPrincipal } =
     await import('../../../test/fixtures/principal-state');
+  const { withHostEnabledProviders } =
+    await import('../../../test/fixtures/host-enabled-providers');
   const catalog = {
     ...MOCK_PROVIDER_CATALOG,
     providers: MOCK_PROVIDER_CATALOG.providers.map((entry) =>
@@ -97,7 +99,8 @@ async function buildState(daemonMode: 'orchestrator' | 'regular') {
       npxStatus: null,
     },
   });
-  return withBackendDaemonMode(state, daemonMode);
+  // The host's list is what turns a provider on.
+  return withHostEnabledProviders(withBackendDaemonMode(state, daemonMode), ['codex']);
 }
 
 warmImport(() => import('./ProviderSelector.svelte'));
@@ -137,6 +140,7 @@ describe('ProviderSelector on an orchestrator', () => {
   it('offers only the providers with profiles, plus one that is still enabled', async () => {
     mocks.state.current = await buildState('orchestrator');
     mocks.state.current.providerSettings.enabledProviders = { opencode: true };
+    mocks.state.current.hostExecution.enabledProviderIds = ['opencode'];
     const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
     const result = render(ProviderSelector);
 

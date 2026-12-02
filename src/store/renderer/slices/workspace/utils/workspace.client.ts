@@ -19,7 +19,6 @@ import type {
   Result,
   WorkspaceDiffSummary,
   WorkspaceGitSummary,
-  WorkspaceTask,
 } from '$shared/types';
 import { Logger } from '$shared/logger';
 import { WORKSPACE_CHANNELS } from '$shared/ipc/channels';
@@ -588,11 +587,6 @@ export class WorkspaceClient {
     return this.invokeFresh<WorkspaceGitSummary | null>(WORKSPACE_CHANNELS.GET_GIT_SUMMARY, {
       workspaceId,
     });
-  }
-
-  /** Fetch the on-demand canonical task list for a workspace. */
-  async getTasks(workspaceId: WorkspaceId): Promise<Result<WorkspaceTask[], string>> {
-    return this.invokeFresh<WorkspaceTask[]>(WORKSPACE_CHANNELS.GET_TASKS, { workspaceId });
   }
 }
 

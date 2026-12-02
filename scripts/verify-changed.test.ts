@@ -38,6 +38,7 @@ import {
 } from './verify-changed.mjs';
 import { IMPORT_ALIASES, IMPORT_EXACT_ALIASES } from '../playwright/ct-import-aliases.mjs';
 import { SKIP_WORKFLOW_LINT_ENV } from './check-workflows.mjs';
+import { TRIGGER_DETECTOR_FILES } from './verify-changed-triggers.mjs';
 import { HELD_LOCK_ENV, lockOwner, worktreeCtPort } from './verification-lock.mjs';
 import { createCtGateFixture } from './test-fixtures/ct-gate.mjs';
 import { loadTransferSelectionFixtures } from './transfer-selection-fixtures.mjs';
@@ -1792,7 +1793,7 @@ describe('verification planning', () => {
       expect(checks[0].args.slice(-2)).toEqual(['scripts/alpha.test.ts', 'src/zeta.test.ts']);
     });
 
-    it('scans the tree for markers and warns about undeclared suites without failing', () => {
+    it('scans the tree for markers and warns about unchanged undeclared suites', () => {
       const root = fixtureRoot({
         'src/preload/index.ts': '',
         'scripts/declared.test.ts': `// @verify-changed-triggers: src/preload/index.ts\nimport { it } from 'vitest';`,
@@ -3749,6 +3750,109 @@ describe('static-only lane (--static)', () => {
     );
     expect(lines).toContain(`  - ${committed}`);
   });
+});
+
+// CI's lint:verify-changed-triggers fails on these; a local warning alone let
+// cloudlands-fe#5256 reach review and fail CI (Type Check & Lint run 46810401886).
+describe('trigger header gate', () => {
+  const undeclared = 'scripts/undeclared.test.ts';
+  const reads = `import { readFileSync } from 'node:fs';\nreadFileSync(process.cwd() + '/package.json', 'utf8');`;
+  const gates = {
+    checkNode: () => ({ ok: true, reason: null }),
+    checkDeps: () => ({ ok: true, reason: null }),
+    ensureI18n: async () => ({ ok: true, reason: null }),
+  };
+  const blocking = (files: string[], root: string, isStatic: boolean) =>
+    createVerificationPlan(files, {
+      root,
+      ctTests: [],
+      static: isStatic,
+    }).blockingTriggerViolations.map((entry: { path: string }) => entry.path);
+
+  it.each([false, true])('blocks a changed undeclared suite (static: %s)', (isStatic) => {
+    const root = fixtureRoot({ [undeclared]: reads });
+    const plan = createVerificationPlan([undeclared], { root, ctTests: [], static: isStatic });
+    expect(plan.blockingTriggerViolations).toEqual([
+      {
+        path: undeclared,
+        message: expect.stringContaining('declares no @verify-changed-triggers:'),
+        hint: expect.stringContaining('@verify-changed-exempt: <reason>'),
+      },
+    ]);
+  });
+
+  it.each([false, true])('accepts changed suites with a header (static: %s)', (isStatic) => {
+    const declared = 'scripts/declared.test.ts';
+    const exempt = 'scripts/exempt.test.ts';
+    const root = fixtureRoot({
+      [declared]: `// @verify-changed-triggers: package.json\n${reads}`,
+      [exempt]: `// @verify-changed-exempt: reads only its fixture\n${reads}`,
+    });
+    expect(blocking([declared, exempt], root, isStatic)).toEqual([]);
+  });
+
+  it.each([false, true])('only warns about an unchanged suite (static: %s)', (isStatic) => {
+    const root = fixtureRoot({ [undeclared]: reads, 'src/lib/a.ts': '' });
+    expect(blocking(['src/lib/a.ts'], root, isStatic)).toEqual([]);
+    if (isStatic) return;
+    const plan = createVerificationPlan(['src/lib/a.ts'], { root, ctTests: [] });
+    const lines: string[] = [];
+    printPlan(plan, true, (line: string) => lines.push(line));
+    expect(lines.filter((line) => line.includes('warning'))).toHaveLength(1);
+  });
+
+  it.each([...TRIGGER_DETECTOR_FILES].flatMap((file) => [false, true].map((s) => [file, s])))(
+    'blocks every violation when %s changes (static: %s)',
+    (detector, isStatic) => {
+      const root = fixtureRoot({ [undeclared]: reads, [detector]: '' });
+      expect(blocking([detector], root, isStatic)).toEqual([undeclared]);
+    },
+  );
+
+  it.each(['untracked', 'renamed'])('fails on an undeclared suite that is %s', async (kind) => {
+    const root = gitRepository();
+    const target = kind === 'renamed' ? 'scripts/renamed.test.ts' : undeclared;
+    mkdirSync(join(root, 'scripts'), { recursive: true });
+    writeFileSync(join(root, undeclared), reads);
+    if (kind === 'renamed') {
+      git(root, 'add', undeclared);
+      git(root, 'commit', '-q', '-m', 'an undeclared suite on main');
+      trackOriginMain(root);
+      git(root, 'checkout', '-q', '-b', 'feature');
+      git(root, 'mv', undeclared, target);
+      git(root, 'commit', '-q', '-m', 'rename it');
+    } else {
+      trackOriginMain(root);
+    }
+    await expect(runCli(['--dry-run'], root, { log: () => {}, ...gates })).rejects.toThrow(
+      new RegExp(`\\n  ${target.replaceAll('.', '\\.')}\\n`),
+    );
+  });
+
+  it.each([[[]], [['--static']], [['--dry-run']], [['--resolved-plan']]])(
+    'prints the plan, then fails naming the file and the fix before any check runs (%j)',
+    async (argv: string[]) => {
+      const root = gitRepository();
+      trackOriginMain(root);
+      git(root, 'checkout', '-q', '-b', 'feature');
+      mkdirSync(join(root, 'scripts'), { recursive: true });
+      writeFileSync(join(root, undeclared), reads);
+      git(root, 'add', undeclared);
+      git(root, 'commit', '-q', '-m', 'add an undeclared suite');
+      const lines: string[] = [];
+      const planned: unknown[] = [];
+      const runPlan = async (plan: unknown) => {
+        planned.push(plan);
+      };
+      await expect(
+        runCli(argv, root, { log: (line) => lines.push(line), ...gates, runPlan }),
+      ).rejects.toThrow(
+        /1 vitest suite\(s\) in this change[\s\S]*lint:verify-changed-triggers[\s\S]*scripts\/undeclared\.test\.ts\n[\s\S]*fix: add `\/\/ @verify-changed-triggers:/,
+      );
+      expect(lines).toContain(`  - ${undeclared}`);
+      expect(planned).toEqual([]);
+    },
+  );
 });
 
 describe('package.json lane selection', () => {

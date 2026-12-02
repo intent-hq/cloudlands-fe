@@ -28,7 +28,7 @@ import {
 import { selectSelectedModel } from '$store/renderer/slices/model/model-selectors';
 import {
   selectActiveProviderId,
-  selectEnabledProviders,
+  selectSavedEnabledProviders,
 } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
 import { selectProviderInUseReasons } from '$store/renderer/slices/provider-settings/provider-in-use-selectors';
 import {
@@ -350,7 +350,7 @@ async function readCurrentSettingValue(
     case 'model.defaultProvider':
       return selectActiveProviderId.select(state);
     case 'providers.enabled':
-      return selectEnabledProviders.select(state);
+      return selectSavedEnabledProviders.select(state);
     case 'notifications.enabled':
       return selectNotificationEnabled.select(state);
     case 'notifications.soundEnabled':

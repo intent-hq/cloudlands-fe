@@ -32,6 +32,8 @@
     selectMachineOrder,
     selectMachineOrderSaving,
     selectMachineOrderVisible,
+    selectMachineStrategy,
+    selectMachineStrategySaving,
     selectRemoteMachines,
     selectRemoteMachinesVisible,
   } from '$features/remote-machines/remote-machines-selectors';
@@ -186,6 +188,9 @@
   const orderVisible$ = selectMachineOrderVisible();
   const order$ = selectMachineOrder();
   const orderSaving$ = selectMachineOrderSaving();
+  // `machineStrategy: 1`: the "Start new agents on" picker above the list.
+  const strategy$ = selectMachineStrategy();
+  const strategySaving$ = selectMachineStrategySaving();
   const canAdminister$ = selectCanAdministerHost();
   const backendLabel$ = selectCurrentBackendLabel();
   /**
@@ -357,6 +362,8 @@
       backendLabel={$backendLabel$}
       owner={$canAdminister$}
       saving={$orderSaving$}
+      strategy={$strategy$}
+      strategySaving={$strategySaving$}
     >
       {#snippet machineRow(entry, order)}
         {@render orderedRow(entry, order)}

@@ -81,7 +81,7 @@ export const menuMetadata = {
     'src/lib/components/notes/primitives/DiagramBlock.svelte',
     'src/lib/components/workspace/WorkspaceSidebarHeader.svelte',
     'src/lib/components/workspace/initializer/InitialAgentPicker.svelte',
-    'src/lib/components/workspace/sidebar/WorkspaceProgressCard.svelte',
+    'src/lib/components/workspace/sidebar/WorkspaceActionsDropdown.svelte',
   ],
   replacement: null,
   characterizationTest: 'src/lib/components/ui/menu/menu.test.ts',

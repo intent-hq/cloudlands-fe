@@ -368,6 +368,10 @@ export interface Workspace {
    *  for the all-tasks-complete `complete` rung of `displayStatus` while the
    *  workspace has no tasks. Omitted while off. Render `displayStatus`, not this. */
   workDone?: boolean;
+  /** The workspace this one started from (workspace lineage). Set only at create and never
+   *  changed; may name a deleted workspace, which clients treat as no parent. Omitted when
+   *  the workspace has no parent. Gated on `workspaceLineage: 1`. */
+  parentWorkspaceId?: string;
   /** BE-derived in-flight agent state (green dot). Read-only; computed from agent runtime. */
   activity?: 'idle' | 'agent_running';
   /** BE-owned current-cycle display status (intent-hq/intentd#600). Precedence is
@@ -1779,6 +1783,8 @@ export interface CreateWorkspaceRequest {
    * Older daemons ignore the field.
    */
   origin?: WorkspaceCreateOrigin;
+  /** The parent workspace (workspace lineage); sent only with `workspaceLineage: 1`. */
+  parentWorkspaceId?: string;
   initialAgent?: {
     /** A remote or cloud placement, or `{ target: "local" }` for the host chosen explicitly. */
     placement?: AgentPlacement | AgentPlacementRequest;

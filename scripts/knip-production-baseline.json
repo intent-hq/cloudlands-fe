@@ -2200,8 +2200,7 @@
       "validateProposalLifecycleEntries"
     ],
     "src/store/renderer/slices/provider-catalog/provider-catalog-selectors.ts": [
-      "selectProviderCatalogEntryOrDefault",
-      "selectProviderEnabledFromCatalog"
+      "selectProviderCatalogEntryOrDefault"
     ],
     "src/store/renderer/slices/provider-catalog/provider-catalog-slice.ts": [
       "initialState"
