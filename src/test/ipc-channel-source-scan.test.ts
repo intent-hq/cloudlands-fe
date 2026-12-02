@@ -315,6 +315,52 @@ describe('scanMainInvokeHandlers channel resolution', () => {
     });
   });
 
+  it('reads a local only where it is in scope, and ignores commented-out declarations', async () => {
+    write('features/demo/main/demo.ipc.ts', [
+      "import { IPC_CHANNELS } from '$shared/ipc-registry';",
+      'export function registerScreenshot() {',
+      '  const channel = IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL;',
+      '  ipcMain.handle(channel, () => 1);',
+      '}',
+      'export function registerAll(channels: string[]) {',
+      '  for (const channel of channels) {',
+      '    ipcMain.handle(channel, () => 1);',
+      '  }',
+      '}',
+      'export function registerOne(other: string) {',
+      '  ipcMain.handle(other, () => 1);',
+      '}',
+      "// const other = 'demo:commented';",
+    ]);
+    const scan = await scanTree();
+    expect(Object.fromEntries(scan.handled)).toEqual({
+      [IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL]: ['features/demo/main/demo.ipc.ts:4'],
+    });
+    expect(scan.unresolved).toEqual([
+      'features/demo/main/demo.ipc.ts:8 :: channel',
+      'features/demo/main/demo.ipc.ts:12 :: other',
+    ]);
+  });
+
+  it('reports a channel whose module fails to import at its call site', async () => {
+    write('features/demo/broken.ts', [
+      "throw new Error('needs electron');",
+      "export const BROKEN_CHANNELS = { OPEN: 'demo:open' };",
+    ]);
+    write('features/demo/main/demo.ipc.ts', [
+      "import { BROKEN_CHANNELS } from '../broken';",
+      "ipcMain.handle('demo:ok', () => 1);",
+      'ipcMain.handle(BROKEN_CHANNELS.OPEN, () => 1);',
+    ]);
+    const scan = await scanTree();
+    expect([...scan.handled.keys()]).toEqual(['demo:ok']);
+    expect(scan.unresolved).toEqual([
+      expect.stringMatching(
+        /^features\/demo\/main\/demo\.ipc\.ts:3 :: BROKEN_CHANNELS\.OPEN \(import of \.\.\/broken failed: .*needs electron/,
+      ),
+    ]);
+  });
+
   it.each([
     ['a template literal', 'ipcMain.handle(`demo:${name}`, () => 1);', '`demo:${name}`'],
     ['a call', "ipcMain.handle(channelFor('x'), () => 1);", "channelFor('x')"],

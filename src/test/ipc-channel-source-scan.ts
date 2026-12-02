@@ -186,9 +186,18 @@ export async function resolveChannelReference(
   file: ChannelSourceFile,
   index = file.source.length,
 ): Promise<{ channel: string } | { unreadable: string }> {
-  const value = await evaluateExpression(argument.trim(), file, index, 0);
-  return typeof value === 'string' ? { channel: value } : { unreadable: argument.trim() };
+  const expression = argument.trim();
+  try {
+    const value = await evaluateExpression(expression, file, index, 0);
+    return typeof value === 'string' ? { channel: value } : { unreadable: expression };
+  } catch (error) {
+    if (!(error instanceof ImportFailedError)) throw error;
+    return { unreadable: `${expression} (${error.message})` };
+  }
 }
+
+/** A channel module that could not be loaded; reported at the call site, not thrown. */
+class ImportFailedError extends Error {}
 
 async function evaluateExpression(
   expression: string,
@@ -228,8 +237,12 @@ async function resolveIdentifier(
     `\\bconst\\s+${escaped}\\s*(?::[^=\\n]+)?=\\s*([^;\\n]+?)\\s*(?:as\\s+const\\s*)?(?:;|\\n)`,
     'g',
   );
-  const decls = [...file.source.matchAll(declRe)];
-  const decl = decls.filter((match) => match.index < index).at(-1) ?? decls[0];
+  const decls = [...file.source.matchAll(declRe)].filter(
+    (match) => !isOnCommentLine(file.source, match.index),
+  );
+  const decl =
+    decls.filter((match) => match.index < index && isInScopeAt(file, match.index, index)).at(-1) ??
+    decls.find((match) => isTopLevel(file, match.index));
   if (decl) return evaluateExpression(decl[1], file, decl.index, depth + 1);
 
   const imported = findImport(name, file.source);
@@ -240,8 +253,41 @@ async function resolveIdentifier(
       ? imported.specifier
       : undefined;
   if (!modulePath) return undefined;
-  const mod = await importModule(modulePath);
+  let mod: Record<string, unknown>;
+  try {
+    mod = await importModule(modulePath);
+  } catch (error) {
+    throw new ImportFailedError(`import of ${imported.specifier} failed: ${String(error)}`);
+  }
   return imported.exportedName === undefined ? mod : mod[imported.exportedName];
+}
+
+const codeCache = new Map<string, string>();
+
+/** Brace balance of `file`'s code (comments blanked) over `[from, to)`: final and lowest. */
+function braceBalance(file: ChannelSourceFile, from: number, to: number) {
+  let code = codeCache.get(file.source);
+  if (code === undefined) {
+    code = stripComments(file.source);
+    codeCache.set(file.source, code);
+  }
+  let balance = 0;
+  let lowest = 0;
+  for (let i = from; i < to; i += 1) {
+    if (code[i] === '{') balance += 1;
+    else if (code[i] === '}') lowest = Math.min(lowest, (balance -= 1));
+  }
+  return { balance, lowest };
+}
+
+/** Whether a declaration at `declIndex` is still in scope at `index` (its block never closes between). */
+function isInScopeAt(file: ChannelSourceFile, declIndex: number, index: number): boolean {
+  return braceBalance(file, declIndex, index).lowest >= 0;
+}
+
+/** Whether `index` sits at module level (outside every block). */
+function isTopLevel(file: ChannelSourceFile, index: number): boolean {
+  return braceBalance(file, 0, index).balance === 0;
 }
 
 /** The import binding `localName`; `exportedName` is undefined for `import * as`. */
@@ -268,6 +314,7 @@ function importModule(modulePath: string): Promise<Record<string, unknown>> {
   if (!mod) {
     mod = import(/* @vite-ignore */ modulePath) as Promise<Record<string, unknown>>;
     moduleCache.set(modulePath, mod);
+    mod.catch(() => moduleCache.delete(modulePath));
   }
   return mod;
 }

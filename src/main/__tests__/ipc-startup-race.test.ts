@@ -36,8 +36,9 @@
  * activate-specific sequencing gate is covered by `src/main/app-activate.ts`
  * and `./app-activate.test.ts`.
  */
-// @verify-changed-triggers: src/main/index.ts, src/main/**/*.ipc.ts, src/features/**/*.ipc.ts,
-//   src/shared/ipc-registry.ts, src/shared/ipc/channels.ts, src/test/ipc-channel-source-scan.ts
+// @verify-changed-triggers: src/main/**, src/features/**/main/**, src/**/*.ipc.ts,
+//   src/features/**/types.ts, src/shared/ipc-registry.ts, src/shared/ipc/**,
+//   src/test/ipc-channel-source-scan.ts
 
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
