@@ -44,20 +44,15 @@ const mockState = {
 
 const dispatched: { type: string; payload?: unknown }[] = [];
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
-    get state() {
-      return mockState;
-    },
-    dispatch: vi.fn((action: { type: string }) => {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mockState,
+    dispatch: (action: { type: string }) => {
       dispatched.push(action);
       return action;
-    }),
-    createSelector: (selector: (state: typeof mockState) => unknown) => ({
-      select: (state: typeof mockState) => selector(state),
-    }),
-  },
-}));
+    },
+  }),
+);
 
 vi.mock('$lib/utils/navigation.client', () => ({
   navigateToRoute: vi.fn(() => Promise.resolve()),
