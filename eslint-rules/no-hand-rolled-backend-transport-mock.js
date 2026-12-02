@@ -37,7 +37,10 @@ export default createCompleteModuleMockRule({
     'src/test/mocks/backend-transport-fake.ts, or mockBackendTransportModule from ' +
     'src/test/mocks/backend-transport.mock.ts for a scripted daemon.',
   target: 'src/lib/client/live/backend-transport',
-  autofix: { module: 'src/test/mocks/backend-transport-fake', factory: 'createBackendTransportFake' },
+  autofix: {
+    module: 'src/test/mocks/backend-transport-fake',
+    factory: 'createBackendTransportFake',
+  },
   completeFactories: ['createBackendTransportFake'],
   completeNames: ['mockBackendTransportModule'],
 });
