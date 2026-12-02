@@ -2,7 +2,6 @@
   import { browserClientConsumer } from '$features/browser/browser-client-consumer';
 
   import { truncatedTitle } from '$lib/actions/observe-overflow';
-  import { selectCanShareWorkspace } from '$store/renderer/slices/workspace/workspace-selectors';
   import { Input } from '$lib/components/ui/input';
   import { Textarea } from '$lib/components/ui/textarea';
   import { slide } from '$lib/motion';
@@ -13,15 +12,12 @@
     selectWorkspaceTasksInitialized,
   } from '$store/renderer/slices/workspace-tasks/workspace-tasks-selectors';
   import Fa from 'svelte-fa';
-  import KebabIcon from '$lib/components/icons/KebabIcon.svelte';
   import {
     faArrowRight,
     faCodeBranch,
     faCodePullRequest,
     faCheck,
     faFileLines,
-    faGlobe,
-    faRightFromBracket,
   } from '@fortawesome/free-solid-svg-icons';
   import SidebarIcon from '$lib/components/icons/SidebarIcon.svelte';
   import Tooltip from '$lib/components/ui/tooltip/Tooltip.svelte';
@@ -29,16 +25,9 @@
   import CheckoutModePill from '$lib/components/workspace/CheckoutModePill.svelte';
   import { isPlainFolderWorkspace } from '$lib/utils/plain-folder-workspace';
   import Button from '$lib/components/ui/button/button.svelte';
-  import { IntentMarkLoader } from '$lib/components/ui/indicators';
-  import DropdownMenu from '$lib/components/ui/dropdown-menu.svelte';
-  import WorkspaceActionsMenu, {
-    type MenuAction,
-  } from '$features/workspace/components/WorkspaceActionsMenu.svelte';
+  import WorkspaceActionsDropdown from './WorkspaceActionsDropdown.svelte';
   import { selectSidebarSide } from '$store/renderer/slices/ui-layout/ui-layout-selectors';
-  import {
-    toggleSidebar,
-    toggleSidebarSide,
-  } from '$store/renderer/slices/ui-layout/ui-layout-slice';
+  import { toggleSidebar } from '$store/renderer/slices/ui-layout/ui-layout-slice';
   import { handleLink } from '$features/navigation/link-handler';
   import { renameWorkspaceTitle } from '$features/workspace/rename-workspace-title';
   import { workspaceClient } from '$store/renderer/slices/workspace/utils/workspace.client';
@@ -62,13 +51,8 @@
   import { selectAcceptChangesStatus } from '$store/renderer/slices/git/git-selectors';
   import FlameGraph from './FlameGraph.svelte';
 
-  import { requestDeleteWorkspace } from '$store/renderer/slices/workspace-operations/workspace-operations-slice';
+  import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
   import {
-    loadWorkspacesRequested,
-    setWorkspaceEntity,
-  } from '$store/renderer/slices/workspace/workspace-slice';
-  import {
-    selectHidesOwnerWorkspaceActions,
     selectWorkspaceById,
     selectWorkspaceProgressActions,
   } from '$store/renderer/slices/workspace/workspace-selectors';
@@ -78,46 +62,8 @@
     WorkspaceProgressInput,
   } from '$store/renderer/slices/workspace/workspace-types';
   import { store as appStore } from '$store/renderer/store';
-  import {
-    createWorkspaceLifecycleItems,
-    createWorkspaceShareItem,
-    createWorkspaceTransferItem,
-    joinWorkspaceActionSections,
-    toMenuActions,
-  } from '$features/workspace/menu/workspace-menu';
-  import { createWorkspaceMicroKeyMenu } from '$features/hardware-console/assignment/workspace-key-menu';
-  import { microConnectedReadable } from '$features/hardware-console/device/connection-status';
-  import {
-    selectCanSetWorkspaceAutoArchive,
-    selectWorkspaceAutoArchiveDisabled,
-  } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
   import WorkspaceHomeLine from '$features/workspace-home/components/WorkspaceHomeLine.svelte';
-  import { moveHomeMenuVisible, workspaceHomeView } from '$features/workspace-home/workspace-home';
-  import { moveHomeMenuAction } from '$features/workspace-home/workspace-home-menu';
-  import {
-    selectWorkspaceDrivingClient,
-    selectWorkspaceBrowserSelectionKnown,
-    selectOwnClientIdConfirmed,
-    selectOwnClientLacksBrowserExec,
-  } from '$store/renderer/slices/browser-clients/browser-clients-selectors';
-  import { setWorkspaceBrowserClientRequested } from '$store/renderer/slices/browser-clients/browser-clients-slice';
-  import SetPrimaryClientConfirmDialog from '$lib/components/workspace/SetPrimaryClientConfirmDialog.svelte';
-  import BulkActionConfirmDialog from '$lib/components/modals/BulkActionConfirmDialog.svelte';
-  import {
-    selectCanLeaveWorkspace,
-    selectIsLeavingWorkspace,
-  } from '$store/renderer/slices/guest-sessions/guest-sessions-selectors';
-  import {
-    captureLeaveWorkspaceTarget,
-    confirmLeaveWorkspace,
-    type LeaveWorkspaceTarget,
-  } from '$features/workspace-sharing/leave-workspace';
-  import { selectCanSetWorkspacePrimaryClient } from '$store/renderer/slices/workspace/workspace-selectors';
-  import {
-    selectHostRole,
-    selectPrincipalActionContext,
-  } from '$store/renderer/slices/principal/principal-selectors';
-  import { resolveDrivingClientSwitch } from '$lib/components/workspace/driving-indicator';
+  import { workspaceHomeView } from '$features/workspace-home/workspace-home';
 
   const readyLogger = createLogger('ReadyTasks');
 
@@ -141,11 +87,6 @@
   const workspace = selectWorkspaceById(workspaceIdStore);
   // Plain folders have no branch, git workflow actions or transfer.
   const plainFolder = $derived(isPlainFolderWorkspace($workspace));
-  // Owner-only actions (Transfer/Download, Archive, Delete) are refused by the
-  // daemon for collaborators (`require_owner`), so the menu hides them up front.
-  const hidesOwnerActions$ = selectHidesOwnerWorkspaceActions(workspaceIdStore);
-  // Sharing is a lab: the Share entry point stays hidden until the user turns
-  // the Multiplayer lab on in Settings → Labs (local preference, off by default).
   // BE-owned task progress rollup served verbatim from the workspace-tasks slice
   // (workspace.list §5.1 or task.list §5.4). The renderer never re-derives counts.
   const taskStats$ = selectWorkspaceTaskProgress(workspaceIdStore);
@@ -177,7 +118,6 @@
   });
 
   // Header editing state
-  let isDeleting = $state(false);
   let isEditingTitle = $state(false);
   let isSavingTitle = false;
   let editedTitle = $state('');
@@ -187,7 +127,6 @@
   let statusInputRef: HTMLTextAreaElement | null = $state(null);
   let isSavingStatusMessage = $state(false);
   let skipNextStatusBlurSave = $state(false);
-  let dropdownOpen = $state(false);
 
   // Derive the workspace path display
   const workspacePath = $derived($workspace?.worktreePath || $workspace?.repositoryPath || '');
@@ -258,33 +197,6 @@
       copyBranchNameTimeout = null;
     }
   });
-
-  async function handleDelete() {
-    if (isDeleting || !$workspace) return;
-
-    try {
-      isDeleting = true;
-      appStore.dispatch(requestDeleteWorkspace($workspace.id));
-    } catch (error) {
-      logger.error('Failed to delete workspace:', error);
-    } finally {
-      isDeleting = false;
-    }
-  }
-
-  async function handleUnarchive() {
-    if (!$workspace) return;
-    const { notify } = await import('$lib/components/patterns/notify');
-    const workspaceTitle = $workspace.title || m.workspace_multiSelectSidebar_space_label();
-
-    const result = await workspaceClient.unarchive($workspace.id);
-    if (result.ok) {
-      appStore.dispatch(loadWorkspacesRequested());
-      notify.success(m.workspace_progressCard_unarchivedSpace_toast({ title: workspaceTitle }));
-    } else {
-      notify.error(m.workspace_progressCard_unarchiveFailed_error());
-    }
-  }
 
   function startEditingTitle() {
     if (!$workspace) return;
@@ -393,233 +305,8 @@
     }
   }
 
-  function handleDropdownClose() {
-    dropdownOpen = false;
-  }
-
-  const sidebarToggleAction: MenuAction = {
-    id: 'toggle-sidebar',
-    label: m.ui_sidebar_toggle_label(),
-    iconSnippet: sidebarToggleIconSnippet,
-    shortcut: 'mod+b',
-    onClick: () => {
-      appStore.dispatch(toggleSidebar());
-    },
-  };
-
-  const sidebarSideAction: MenuAction = $derived({
-    id: 'move-sidebar',
-    label:
-      $sidebarSide$ === 'left'
-        ? m.workspace_sidebarHeader_moveSidebarRight_label()
-        : m.workspace_sidebarHeader_moveSidebarLeft_label(),
-    iconSnippet: sidebarSideIconSnippet,
-    onClick: () => {
-      appStore.dispatch(toggleSidebarSide());
-    },
-  });
-
-  // Owner-only (PROTOCOL §5.1 `myRole`): a missing role never offers Share, and
-  // neither does a guest window or a window whose identity has not settled
-  // (`selectHidesOwnerWorkspaceActions`), whatever `myRole` the row carries.
-  // On top of that the Multiplayer lab must be on: with it off (the default)
-  // even the owner gets no Share item.
-  const canShare$ = selectCanShareWorkspace(workspaceIdStore);
-  // Guest-only counterpart of Share (see `leave-workspace.ts`).
-  const canLeave$ = selectCanLeaveWorkspace(workspaceIdStore);
-  const leaving$ = selectIsLeavingWorkspace(workspaceIdStore);
-  let leaveDialogOpen = $state(false);
-  let leaveTarget = $state<LeaveWorkspaceTarget | null>(null);
-  const leaveAction: MenuAction | null = $derived(
-    $canLeave$
-      ? {
-          id: 'leave-workspace',
-          label: $leaving$
-            ? m.settings_guestSessions_leaving_label()
-            : m.workspace_leave_menu_label(),
-          icon: faRightFromBracket,
-          dividerBefore: true,
-          variant: 'destructive',
-          disabled: $leaving$,
-          onClick: () => {
-            leaveTarget = captureLeaveWorkspaceTarget($workspace);
-            leaveDialogOpen = leaveTarget !== null;
-          },
-        }
-      : null,
-  );
-
   // Workspace homes (orchestrator only): owners and managers move the home.
   const homeView = $derived(workspaceHomeView($workspace));
-  const ownClientIdConfirmed$ = selectOwnClientIdConfirmed();
-  const browserSelectionKnown$ = selectWorkspaceBrowserSelectionKnown(workspaceIdStore);
-  const drivingClient$ = selectWorkspaceDrivingClient(workspaceIdStore);
-  const canSetPrimaryClient$ = selectCanSetWorkspacePrimaryClient(workspaceIdStore);
-  const principalActionContext$ = selectPrincipalActionContext();
-  const primaryAlreadySelected = $derived(
-    Boolean(
-      $ownClientIdConfirmed$ &&
-      $drivingClient$.ownClientId &&
-      $drivingClient$.pinnedClientId === $drivingClient$.ownClientId,
-    ),
-  );
-  const canSetPrimaryClient = $derived(
-    Boolean(
-      workspaceId &&
-      $canSetPrimaryClient$ &&
-      $browserSelectionKnown$ &&
-      $ownClientIdConfirmed$ &&
-      !primaryAlreadySelected &&
-      $drivingClient$.eligibleClients.some(
-        (client) => client.clientId === $drivingClient$.ownClientId && client.connected,
-      ),
-    ),
-  );
-
-  // Recovery remains discoverable even when a stale claimed-tab host leaves
-  // driving unresolved. Only explicit confirmation can pin and re-home tabs.
-  let pendingPrimaryClient = $state<{
-    workspaceId: string;
-    clientId: string;
-    context: string | null;
-  } | null>(null);
-
-  const primaryClient = $derived(resolveDrivingClientSwitch($drivingClient$));
-  // A saved self pin stays selected while its browser is offline.
-  const primaryClientHere = $derived(
-    primaryAlreadySelected || (primaryClient.mode === 'here' && $drivingClient$.driving !== null),
-  );
-  const primaryClientOffline = $derived(primaryClient.mode === 'offline');
-  const hostRole$ = selectHostRole();
-  const ownClientLacksBrowserExec$ = selectOwnClientLacksBrowserExec(workspaceIdStore);
-  // Explain only stable blocks; loading and reconnecting stay quietly unavailable.
-  const thisAppUnavailableReason = $derived(
-    canSetPrimaryClient || primaryClientHere
-      ? undefined
-      : $hostRole$ === 'guest'
-        ? m.workspace_drivingClient_guestReason_description()
-        : $ownClientLacksBrowserExec$
-          ? m.workspace_drivingClient_noBrowserReason_description()
-          : undefined,
-  );
-
-  function requestSetPrimaryClient() {
-    if (!workspaceId || !canSetPrimaryClient) return;
-    pendingPrimaryClient = {
-      workspaceId,
-      clientId: $drivingClient$.ownClientId,
-      context: $principalActionContext$,
-    };
-  }
-
-  // The menu names the current primary; choosing this app still asks for confirmation.
-  const primaryClientAction: MenuAction = $derived({
-    id: 'primary-client',
-    label: m.workspace_drivingClient_menu_label(),
-    icon: faGlobe,
-    detail: primaryClientOffline
-      ? m.workspace_drivingClient_offline_label()
-      : primaryClientHere
-        ? m.workspace_drivingClient_thisApp_label()
-        : primaryClient.mode === 'elsewhere'
-          ? primaryClient.hostName
-          : undefined,
-    detailTone: primaryClientOffline ? 'danger' : undefined,
-    note: primaryClientOffline
-      ? $drivingClient$.routedVia === 'tabs' && canSetPrimaryClient
-        ? m.workspace_drivingClient_offlineTabHost_description()
-        : m.workspace_drivingClient_offline_description()
-      : m.workspace_drivingClient_menu_description(),
-    selection: 'single',
-    onClick: () => {},
-    submenu: [
-      {
-        id: 'primary-client-this-app',
-        label: m.workspace_drivingClient_thisApp_label(),
-        checked: primaryClientHere,
-        disabled: !canSetPrimaryClient,
-        disabledReason: thisAppUnavailableReason,
-        onClick: requestSetPrimaryClient,
-      },
-      ...(primaryClient.mode === 'elsewhere' && !primaryClientHere
-        ? [
-            {
-              id: 'primary-client-current',
-              label: primaryClient.hostName,
-              checked: true,
-              onClick: () => {},
-            },
-          ]
-        : []),
-    ],
-  });
-
-  function handleConfirmSetPrimaryClient() {
-    const pending = pendingPrimaryClient;
-    pendingPrimaryClient = null;
-    // A backend change can precede the rendered selector update.
-    if (
-      !pending ||
-      !canSetPrimaryClient ||
-      pending.workspaceId !== workspaceId ||
-      pending.clientId !== $drivingClient$.ownClientId ||
-      pending.context !== $principalActionContext$ ||
-      pending.context !== selectPrincipalActionContext.select(appStore.state)
-    )
-      return;
-    appStore.dispatch(setWorkspaceBrowserClientRequested(pending.workspaceId, pending.clientId));
-  }
-
-  const microConnected$ = microConnectedReadable();
-  const canSetAutoArchive$ = selectCanSetWorkspaceAutoArchive(workspaceIdStore);
-  const autoArchiveDisabled$ = selectWorkspaceAutoArchiveDisabled(workspaceIdStore);
-
-  // Same section order as the workspace right-click menus (`workspace-menu.ts`);
-  // the file actions sit between `leadingActions` and `additionalActions`.
-  const menuSections = $derived.by(() => {
-    // Rebuilt on open; the stores read here keep an open menu current.
-    void dropdownOpen;
-    void $canShare$;
-    void $hidesOwnerActions$;
-    void $canSetAutoArchive$;
-    void $autoArchiveDisabled$;
-    const current = $workspace;
-    const onClose = handleDropdownClose;
-    const share = current ? createWorkspaceShareItem(current, { onClose }) : null;
-    const transfer = current ? createWorkspaceTransferItem(current, { onClose }) : null;
-    const leading = joinWorkspaceActionSections({
-      organize: current
-        ? toMenuActions(
-            createWorkspaceMicroKeyMenu(current.id, { connected: $microConnected$, onClose }),
-          )
-        : [],
-      people: [
-        ...toMenuActions(share ? [share] : []),
-        primaryClientAction,
-        ...toMenuActions(transfer ? [transfer] : []),
-        ...(workspaceId && moveHomeMenuVisible(current, !$hidesOwnerActions$)
-          ? [moveHomeMenuAction(workspaceId)]
-          : []),
-      ],
-    });
-    const trailing = joinWorkspaceActionSections({
-      window: [sidebarToggleAction, sidebarSideAction],
-      lifecycle: [
-        ...(current
-          ? toMenuActions(
-              createWorkspaceLifecycleItems(current, {
-                onClose,
-                onUnarchive: () => void handleUnarchive(),
-                onDelete: () => void handleDelete(),
-              }),
-            )
-          : []),
-        ...(leaveAction ? [leaveAction] : []),
-      ],
-    });
-    trailing[0] = { ...trailing[0], dividerBefore: true };
-    return { leading, trailing };
-  });
 
   function handleClickOutside(e: MouseEvent) {
     if (isEditingTitle && titleInputRef && !titleInputRef.contains(e.target as Node)) {
@@ -763,18 +450,6 @@
   const workflowAction = $derived(displayAction?.id === 'view-pr' ? undefined : displayAction);
 </script>
 
-{#snippet sidebarToggleIconSnippet()}
-  <SidebarIcon size={16} side={$sidebarSide$} class="text-muted-foreground" />
-{/snippet}
-
-{#snippet sidebarSideIconSnippet()}
-  <SidebarIcon
-    size={16}
-    side={$sidebarSide$ === 'left' ? 'right' : 'left'}
-    class="text-muted-foreground"
-  />
-{/snippet}
-
 <div
   use:browserClientConsumer={active ? workspaceId : undefined}
   class="flex w-full flex-col"
@@ -845,57 +520,7 @@
         >
           <SidebarIcon size={18} side={$sidebarSide$} />
         </Button>
-        <DropdownMenu bind:open={dropdownOpen}>
-          {#snippet trigger({ props })}
-            <Button
-              {...props}
-              variant="ghost-light"
-              size="icon-sm"
-              data-workspace-actions-kebab
-              data-workspace-actions-trigger
-              aria-label={m.workspace_progressCard_actions_ariaLabel()}
-              class="opacity-50 group-hover:opacity-70 hover:opacity-100! transition-opacity duration-spring-moderate ease-spring-moderate motion-reduce:transition-none hover:bg-transparent hover:border-none"
-              disabled={isDeleting}
-            >
-              {#if isDeleting}
-                <IntentMarkLoader size={14} />
-              {:else}
-                <KebabIcon />
-              {/if}
-            </Button>
-          {/snippet}
-
-          {#snippet content()}
-            <div
-              class="min-w-48 w-max"
-              style="max-width: min(20rem, calc(var(--bits-dropdown-menu-content-available-width, 100vw) - 0.625rem))"
-            >
-              <WorkspaceActionsMenu
-                layout="editors-submenu"
-                filePath={$workspace?.worktreePath ||
-                  $workspace?.repositoryPath ||
-                  $workspace?.path ||
-                  ''}
-                workspaceId={$workspace?.id || workspaceId || ''}
-                isDirectory={true}
-                isWorkspaceRoot={true}
-                onClose={handleDropdownClose}
-                showDeleteOption={false}
-                showFileNameCopy={false}
-                showFileActions={true}
-                leadingActions={menuSections.leading}
-                additionalActions={menuSections.trailing}
-              />
-            </div>
-          {/snippet}
-        </DropdownMenu>
-        {#if primaryClientOffline}
-          <span
-            aria-hidden="true"
-            data-workspace-primary-client-offline
-            class="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-danger"
-          ></span>
-        {/if}
+        <WorkspaceActionsDropdown {workspaceId} />
       </div>
     </div>
     <!-- repository and branch metadata -->
@@ -1123,30 +748,6 @@
     {/if}
   </div>
 </div>
-
-<BulkActionConfirmDialog
-  bind:open={leaveDialogOpen}
-  title={m.settings_guestSessions_leaveWorkspaceConfirm_title()}
-  description={m.settings_guestSessions_leaveWorkspaceConfirm_description({
-    workspace: leaveTarget?.workspaceTitle ?? '',
-    name: leaveTarget?.sessionLabel ?? '',
-  })}
-  confirmText={m.settings_guestSessions_leaveWorkspace_label()}
-  variant="destructive"
-  onConfirm={() => {
-    leaveDialogOpen = false;
-    void confirmLeaveWorkspace(leaveTarget);
-  }}
-/>
-
-{#if pendingPrimaryClient}
-  <SetPrimaryClientConfirmDialog
-    open
-    currentHost={primaryClient.mode === 'here' ? undefined : primaryClient.hostName}
-    onConfirm={handleConfirmSetPrimaryClient}
-    onCancel={() => (pendingPrimaryClient = null)}
-  />
-{/if}
 
 <style>
   .edit-input::selection {
