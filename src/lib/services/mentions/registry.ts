@@ -55,6 +55,7 @@ import {
   type RuntimeMention,
 } from '$lib/utils/runtime-mention-token';
 import { parseFilePathLineSuffix } from '$shared/utils/link-helpers';
+import { m } from '$shared/paraglide/messages.js';
 import type { MentionCandidate, MentionType } from './types';
 
 // ---------------------------------------------------------------------------
@@ -382,7 +383,7 @@ const CONTEXT_ENTRY: MentionTokenEntry = {
   // brackets; or, for older tokens with an unbalanced `[`, anything to the first `]`.
   source: String.raw`context\[(?:[A-Za-z0-9+/=]+|[^[\]]*(?:\[[^\]]*\][^[\]]*)*|[^\]]*)\]`,
   at: true,
-  surfaces: CHAT_AND_MARKDOWN,
+  surfaces: ALL,
   parse: parseContextMention,
 };
 
@@ -898,14 +899,17 @@ function mentionPreviewText(parsed: ParsedMention): string | null {
       return parsed.form === 'token' ? `@${parsed.note.title}` : null;
     case 'runtime':
       return `@${parsed.mention.name}`;
+    case 'context':
+      return parsed.context.title || parsed.context.identifier || m.chat_shared_context_fallback();
     default:
       return null;
   }
 }
 
 /**
- * Plain-text previews (queued messages, agent cards): render each persisted
- * member, note, terminal and script token as the `@<label>` its chip shows.
+ * Plain-text previews (queued messages, pinned prompts): render each persisted
+ * member, note, terminal and script token as the `@<label>` its chip shows,
+ * and each context token as its chip title.
  */
 export function mentionTokensToText(text: string): string {
   let out = '';

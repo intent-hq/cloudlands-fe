@@ -159,6 +159,21 @@ describe('pinned response trigger', () => {
     );
   });
 
+  it('shows mention tokens as their chip labels, not raw tokens', () => {
+    const context = btoa(
+      JSON.stringify({ provider: 'github', identifier: '#10546', title: 'intent-hq/intent#10546' }),
+    );
+    render(PinnedTurnPrompt, {
+      props: {
+        message: message(`@context[${context}] see @terminal[pty-0:zsh]`),
+        onActivate: vi.fn(),
+      },
+    });
+    expect(screen.getByTestId('pinned-user-prompt-text').textContent?.trim()).toBe(
+      'intent-hq/intent#10546 see @zsh',
+    );
+  });
+
   it('preserves reference-attachment context and Chief attribution across updates', async () => {
     const onActivate = vi.fn();
     const source = message('');

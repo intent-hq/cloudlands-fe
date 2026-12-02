@@ -77,9 +77,9 @@ export function getLastMeaningfulLine(text: string): string {
  * Shared by the AgentCard footer preview and the HUD card agent line.
  */
 export function stripUserMessagePrefixes(text: string): string {
-  return stripContextMentions(
-    mentionTokensToText(stripInternalDeliveryNotes(text)).replace(/^(\[.*?\]\s*)+/, ''),
-  ).trim();
+  return mentionTokensToText(stripContextMentions(stripInternalDeliveryNotes(text)))
+    .replace(/^(\[.*?\]\s*)+/, '')
+    .trim();
 }
 
 /**
