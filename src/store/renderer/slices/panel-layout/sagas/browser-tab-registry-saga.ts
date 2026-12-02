@@ -64,7 +64,8 @@
  * dispatch (`recordRemovals`) — before any debounce, so a close made right
  * before an unmount or while the daemon is unreachable survives both — and
  * stay excluded from listings, echoes and snapshots until the daemon
- * acknowledges the removal. Within one generation a listing that raced a
+ * acknowledges the removal. A mirror the user closes is closed on its host
+ * (`browser.closeTab`). Within one generation a listing that raced a
  * `browser:tab-*` event (the workspace's `tabsRevision` moved while it was
  * in flight or being applied) is re-read; an `upsertTab` reply or a
  * `syncTabs` acknowledgement is applied against the tab's *current* host,
@@ -99,11 +100,13 @@ import type { BrowserTab, BrowserTabInput } from '$shared/types/browser-clients'
 import { selectActiveBackendId } from '../../../utils/backend-storage-namespace';
 import { takeSingleFlightInContext } from '../../../utils/context-saga-effects';
 import {
+  selectBrowserTabHost,
   selectOwnClientId,
   selectWorkspaceBrowserTabsRevision,
 } from '../../browser-clients/browser-clients-selectors';
 import {
   browserTabClosed,
+  closeBrowserTabRequested,
   browserTabUpserted,
   ownClientIdReceived,
   hydrateBrowserClientsRequested,
@@ -149,7 +152,14 @@ import {
   applyBrowserTabRegistryRow,
   browserTabRegistryReconcileRequested,
   browserTabRegistryReportRequested,
+  closeActiveTab,
+  closeAllOthersEverywhere,
+  closeAllTabs,
+  closeFocusedPanelTab,
+  closeOtherTabs,
+  closePanel,
   closeTab,
+  closeTabsToRight,
   destroyTabsByType,
   openHiddenTab,
   openTabInRightmostColumn,
@@ -828,7 +838,58 @@ function* onLayoutMutation(
       (!previous[wsId] || !isSettled(previous[wsId]))
     )
       yield* fork(reconcileWorkspace, wsId);
+    if (previous[wsId] && isUserClose(action)) {
+      yield* call(closeMirrors, wsId, previous[wsId], layouts[wsId]);
+    }
     yield* call(requestReport, reports, wsId);
+  }
+}
+
+/** The user closes that can take a browser tab out of a layout. */
+const USER_CLOSE_ACTION_TYPES: ReadonlySet<string> = new Set([
+  closeTab.type,
+  closeActiveTab.type,
+  closeFocusedPanelTab.type,
+  closeOtherTabs.type,
+  closeTabsToRight.type,
+  closeAllTabs.type,
+  closeAllOthersEverywhere.type,
+  closePanel.type,
+]);
+
+function isUserClose(action: { type: string; payload?: unknown }): boolean {
+  if (!USER_CLOSE_ACTION_TYPES.has(action.type)) return false;
+  return (
+    action.type !== closeTab.type ||
+    (action.payload as ReturnType<typeof closeTab>['payload']).destroy !== true
+  );
+}
+
+/**
+ * A user close of a mirror only takes it out of this layout; the row lives
+ * on its host, so the close is requested there (`browser.closeTab`, forced
+ * when the host is offline). Without it every load materialised the mirror
+ * again (intent-hq/intent#10555). The local tab stays closed meanwhile; the
+ * `browser:tab-closed` echo has nothing left to destroy.
+ */
+function* closeMirrors(
+  wsId: string,
+  before: WorkspacePanelLayoutState,
+  after: WorkspacePanelLayoutState | undefined,
+): SagaGenerator<void> {
+  const ownClientId = yield* selectOwnClientId.effect();
+  if (!ownClientId) return;
+  const remaining = new Set(after ? collectBrowserTabs(after).map((h) => h.tab.id) : []);
+  const { generation } = yield* selectBrowserTabRegistryWorkspace.effect(wsId);
+  for (const { tab } of collectBrowserTabs(before)) {
+    if (hostedHere(tab, ownClientId) || remaining.has(tab.id)) continue;
+    const host = yield* selectBrowserTabHost.effect(tab.hostClientId ?? '', wsId);
+    yield* fenced(
+      effect(
+        workspaceFence(wsId, generation),
+        closeBrowserTabRequested(tab.id, !host.connected),
+      ),
+    );
   }
 }
 

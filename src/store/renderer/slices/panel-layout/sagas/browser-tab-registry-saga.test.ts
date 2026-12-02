@@ -38,7 +38,9 @@ import {
   browserClientsReducer,
   browserTabClosed,
   browserTabUpserted,
+  closeBrowserTabRequested,
   initialState as browserClientsInitialState,
+  liveClientsReceived,
   ownClientIdReceived,
   hydrateBrowserClientsRequested,
 } from '../../browser-clients/browser-clients-slice';
@@ -56,6 +58,7 @@ import {
   bootstrapNewWorkspaceLayout,
   browserTabRegistryReconcileRequested,
   clearPanelLayout,
+  closeActiveTab,
   closeTab,
   emptyWorkspaceState,
   initializeLayout,
@@ -1331,6 +1334,61 @@ describe('browserTabRegistrySaga', () => {
       await flush();
       expect(h.tabs()).toEqual([]);
       expect(mocks.removeTab).not.toHaveBeenCalled();
+      await stop(h);
+    });
+
+    // intent-hq/intent#10555: a user close of a mirror only left the local
+    // layout; the daemon kept the row and every restart materialised it again.
+    it('closes a mirror on its host when the user closes it, forcing when the host is offline', async () => {
+      const ids = ['m1', 'm2', 'm3'];
+      mocks.listTabs.mockResolvedValue(
+        ids.map((id) => row({ tabId: id, hostClientId: OTHER, url: `http://${id}.test/` })),
+      );
+      const h = start({
+        layouts: {
+          [WS]: settledLayout(
+            ids.map((id) =>
+              browserTab({ id, hostClientId: OTHER, browserUrl: `http://${id}.test/` }),
+            ),
+          ),
+        },
+        applied: true,
+      });
+      await flush();
+      expect(h.tabs().map((tab) => tab.id)).toEqual(ids);
+
+      h.dispatch(closeTab(WS, 'm1'));
+      h.dispatch(liveClientsReceived([], WS));
+      h.dispatch(closeActiveTab(WS));
+      await flush();
+      expect(h.ofType(closeBrowserTabRequested.type).map((a) => a.payload)).toEqual([
+        ['m1', false],
+        ['m2', true],
+      ]);
+
+      // A registry-driven destroy (tab-closed echo, re-home) is not a user close.
+      h.dispatch(closeTab(WS, 'm3', undefined, undefined, { destroy: true }));
+      await flush();
+      expect(h.ofType(closeBrowserTabRequested.type)).toHaveLength(2);
+      expect(mocks.removeTab).not.toHaveBeenCalled();
+      await stop(h);
+    });
+
+    it('does not close an own tab or an unacknowledged one through browser.closeTab', async () => {
+      const h = start({
+        layouts: {
+          [WS]: settledLayout([
+            browserTab({ id: 'b1', hostClientId: OWN, browserUrl: 'http://a.test/' }),
+            browserTab({ id: 'b2', browserUrl: 'http://b.test/' }),
+          ]),
+        },
+        applied: true,
+      });
+      await flush();
+      h.dispatch(closeTab(WS, 'b1'));
+      h.dispatch(closeTab(WS, 'b2'));
+      await flush();
+      expect(h.ofType(closeBrowserTabRequested.type)).toEqual([]);
       await stop(h);
     });
 
