@@ -134,9 +134,9 @@
   import {
     filterDefaultPseudoOptions,
     findModelFallbackOption,
-    isProviderDisabledInSettings as isProviderDisabledInSettingsForContext,
+    isProviderTurnedOff as isProviderTurnedOffForContext,
     isProviderEnabled as isProviderEnabledForContext,
-    isProviderEnabledInSettings,
+    isProviderTurnedOn,
     isUserProviderSettled,
     normalizeModelIdForMatch as normalizeModelIdForMatchForContext,
     toDropdownOptions,
@@ -199,8 +199,8 @@
   function isProviderEnabled(ids: string[], id: string) {
     return isProviderEnabledForContext(ids, id, workspaceId);
   }
-  function isProviderDisabledInSettings(enabled: Record<string, boolean>, id: string) {
-    return isProviderDisabledInSettingsForContext(enabled, id, workspaceId);
+  function isProviderTurnedOff(enabled: Record<string, boolean>, id: string) {
+    return isProviderTurnedOffForContext(enabled, id, workspaceId);
   }
   function normalizeModelIdForMatch(id: string, provider?: string) {
     return normalizeModelIdForMatchForContext(id, provider, workspaceId);
@@ -828,7 +828,7 @@
   // Explicit disablement also gates cached rows in settings and specialist
   // pickers. Failed probes alone do not; guests retain the host-owned receipt.
   const isEffectiveProviderDisabled = $derived(
-    !isGuestLocked && isProviderDisabledInSettings($enabledProviders$, effectiveProviderId),
+    !isGuestLocked && isProviderTurnedOff($enabledProviders$, effectiveProviderId),
   );
 
   // Disabled providers cannot supply selectable rows, including the default
@@ -837,7 +837,7 @@
     $availableEnabledProviderIds$.filter(
       (pid) =>
         (allowProviderSwitch || normalizeProviderId(pid) === effectiveProviderId) &&
-        (isGuestLocked || !isProviderDisabledInSettings($enabledProviders$, pid)),
+        (isGuestLocked || !isProviderTurnedOff($enabledProviders$, pid)),
     ),
   );
 
@@ -1144,7 +1144,7 @@
       pick &&
       (!hasResolvedProvider(pick.providerId) ||
         !canUseProviderModels(pick.providerId) ||
-        (!isGuestLocked && isProviderDisabledInSettings($enabledProviders$, pick.providerId)))
+        (!isGuestLocked && isProviderTurnedOff($enabledProviders$, pick.providerId)))
     ) {
       dropdownValue = currentDropdownValue();
       return;
@@ -1635,8 +1635,8 @@
     void $providerDefaultNames$;
     if (remoteScoped) {
       // Only the machine's providers and models; the backend's own
-      // availability does not matter there, but only providers turned on in
-      // its settings show, as Settings > Providers reads them.
+      // availability does not matter there, but only providers the backend
+      // turns on show.
       const machine = $remoteMachine$;
       if (!machine || remoteFreshness === 'missing') return [];
       return buildMachineModelGroups({
@@ -1647,10 +1647,7 @@
         ).filter(
           (ref) =>
             (allowProviderSwitch || ref === normalizeProviderId(effectiveProviderId)) &&
-            isProviderEnabledInSettings($enabledProviders$, ref, {
-              defaultProviderId: $defaultProviderId$,
-              workspaceId,
-            }),
+            isProviderTurnedOn($enabledProviders$, ref, workspaceId),
         ),
         groupLabel: providerDisplayName,
         catalogModels: { ...remoteCatalogModels, ...allProviderModels },
@@ -1777,7 +1774,7 @@
   const isSelectedModelProviderDisabled = $derived(
     !!agentId &&
       !isGuestLocked &&
-      isProviderDisabledInSettings($enabledProviders$, selectedModelGateProviderId),
+      isProviderTurnedOff($enabledProviders$, selectedModelGateProviderId),
   );
 
   const providerTabIds = $derived.by(() => [

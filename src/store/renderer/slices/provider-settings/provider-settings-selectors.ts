@@ -1,4 +1,5 @@
 import {
+  selectHostEnabledProviderIds,
   selectHostExecutionContext,
   selectIsHostMember,
 } from '../host-execution/host-execution-selectors';
@@ -16,7 +17,7 @@ import type {
   ProviderProfilesState,
 } from './provider-settings-types';
 import { initialProfilesState } from './provider-profiles-state';
-import { resolveProviderEnabled } from '$shared/provider-catalog';
+import { projectEnabledProviders } from '$shared/provider-catalog';
 import { isProviderAuthenticationReady } from '$shared/types/provider-availability';
 import { store } from '../../store';
 import {
@@ -58,50 +59,39 @@ export const selectIsProviderActive = store.createSelector((state, providerId: s
   return selectActiveProviderId.select(state) === providerId;
 });
 
+/**
+ * Every known provider's on/off state, projected from the connected host's
+ * `enabledProviderIds` (PROTOCOL §5.12): the daemon decides, for owners and
+ * members alike. The owner's unconfirmed toggles show until a host snapshot
+ * confirms them. `{}` while the host's list is unknown.
+ */
 export const selectEnabledProviders = store.createSelector((state): Record<string, boolean> => {
-  if (selectIsHostMember.select(state)) {
-    return Object.fromEntries(
-      (selectHostExecutionContext.select(state)?.enabledProviderIds ?? []).map((id) => [id, true]),
-    );
-  }
-  return state.providerSettings.enabledProviders;
+  const known = state.providerCatalog
+    ? getItems(state.providerCatalog.providers).map((p) => p.id)
+    : [];
+  const projected = projectEnabledProviders(selectHostEnabledProviderIds.select(state), known);
+  if (selectIsHostMember.select(state)) return projected;
+  const pending = state.providerSettings.pendingEnablementOverrides ?? {};
+  return Object.keys(pending).length ? { ...projected, ...pending } : projected;
 });
 
-export const selectIsProviderEnabled = store.createSelector(
-  (state, providerId: string): boolean => {
-    if (selectIsHostMember.select(state)) {
-      return (
-        selectHostExecutionContext.select(state)?.enabledProviderIds?.includes(providerId) === true
-      );
-    }
-    const nonDisableable = state.providerSettings.nonDisableableProviderIds ?? [];
-    return resolveProviderEnabled(state.providerSettings.enabledProviders, providerId, {
-      canBeDisabled: !nonDisableable.includes(providerId),
-    });
-  },
+/**
+ * The saved `providers.enabled` map, for writing it back only. Never read it
+ * to decide whether a provider is on: use {@link selectEnabledProviders}.
+ */
+export const selectSavedEnabledProviders = store.createSelector(
+  (state): Record<string, boolean> => state.providerSettings.enabledProviders,
 );
 
-export const selectEnabledProviderIds = store.createSelector((state): string[] => {
-  if (selectIsHostMember.select(state))
-    return selectHostExecutionContext.select(state)?.enabledProviderIds ?? [];
-  const enabledProviders = state.providerSettings.enabledProviders;
-  const catalogEntries = state.providerCatalog ? getItems(state.providerCatalog.providers) : [];
-  const enabled = new Set(
-    catalogEntries.filter((p) => selectIsProviderEnabled.select(state, p.id)).map((p) => p.id),
-  );
-  // Preserve the startup default fallback, but honor an explicit disable.
-  const activeProviderId = selectActiveProviderId.select(state);
-  const activeBaseId = providerRefBaseId(activeProviderId);
-  if (activeBaseId && enabledProviders[activeBaseId] !== false) enabled.add(activeBaseId);
+export const selectIsProviderEnabled = store.createSelector(
+  (state, providerId: string): boolean => selectEnabledProviders.select(state)[providerId] === true,
+);
 
-  for (const [providerId, isEnabled] of Object.entries(enabledProviders)) {
-    if (isEnabled) {
-      enabled.add(providerId);
-    }
-  }
-
-  return [...enabled];
-});
+export const selectEnabledProviderIds = store.createSelector((state): string[] =>
+  Object.entries(selectEnabledProviders.select(state))
+    .filter(([, enabled]) => enabled)
+    .map(([id]) => id),
+);
 
 /**
  * A provider is hidden when it's gated behind an env var / feature code the

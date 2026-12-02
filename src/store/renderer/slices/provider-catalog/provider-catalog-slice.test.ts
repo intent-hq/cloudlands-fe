@@ -23,7 +23,6 @@ import {
   selectProviderCatalogEntry,
   selectProviderCatalogEntryOrDefault,
   selectProviderCatalogLoaded,
-  selectProviderEnabledFromCatalog,
   selectProviderCatalogProfiles,
   selectProviderCatalogProfilesLoaded,
   selectProviderCatalogDefaultRemoteIncompatibility,
@@ -204,32 +203,6 @@ describe('provider-catalog selectors', () => {
     expect(
       selectProviderAuthFailureGuidance.select(state, 'auggie', null, 'auggie login'),
     ).toMatchObject({ providerId: 'auggie' });
-  });
-
-  it('selectProviderEnabledFromCatalog resolves enabled state like resolveProviderEnabled', () => {
-    // Providers default to disabled when unset — no default-provider exception.
-    expect(selectProviderEnabledFromCatalog.select(storeWith(hydrated), 'auggie')).toBe(false);
-    expect(selectProviderEnabledFromCatalog.select(storeWith(hydrated), 'pi')).toBe(false);
-    // An explicit persisted entry always wins.
-    expect(selectProviderEnabledFromCatalog.select(storeWith(hydrated, { pi: true }), 'pi')).toBe(
-      true,
-    );
-    expect(
-      selectProviderEnabledFromCatalog.select(storeWith(hydrated, { auggie: false }), 'auggie'),
-    ).toBe(false);
-    // canBeDisabled:false rows are always enabled regardless of the map.
-    const withLocked = providerCatalogReducer(
-      initialState,
-      providerCatalogLoaded({
-        providers: [{ ...CATALOG.providers[0], canBeDisabled: false }],
-      }),
-    );
-    expect(
-      selectProviderEnabledFromCatalog.select(storeWith(withLocked, { auggie: false }), 'auggie'),
-    ).toBe(true);
-    // An UNKNOWN id must not inherit another row's canBeDisabled:false —
-    // it resolves through the persisted map instead.
-    expect(selectProviderEnabledFromCatalog.select(storeWith(withLocked), 'nope')).toBe(false);
   });
 });
 

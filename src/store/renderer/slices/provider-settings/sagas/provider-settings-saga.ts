@@ -12,7 +12,6 @@ import { all, call, cancelled, delay, put, take, takeEvery } from 'typed-redux-s
 import { appClient, type AppSettingChange } from '$lib/client';
 import { isDaemonErrorResponse } from '$lib/client/live/backend-transport-types';
 import { createLogger } from '$lib/utils/client-logger';
-import { resolveProviderEnabled } from '$shared/provider-catalog';
 import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
 import { selectActiveBackendId } from '../../../utils/backend-storage-namespace';
 import {
@@ -20,7 +19,7 @@ import {
   selectProviderDisplayName,
 } from '../../provider-catalog/provider-catalog-selectors';
 import {
-  selectEnabledProviders,
+  selectSavedEnabledProviders,
   selectProviderSettingsSessionActive,
   selectProviderWriteRevision,
 } from '../provider-settings-selectors';
@@ -37,7 +36,6 @@ import {
   setActiveProvider,
   activeProviderAccepted,
   setProviderEnabled,
-  toggleProvider,
   providerEnablementSeedRequested,
   providerPathSaveRequested,
   providerPathSaved,
@@ -122,13 +120,13 @@ function* changesFor(update: ProviderSettingsUpdate) {
   }
   if (update.enabledSeed) {
     if ((yield* selectActiveBackendId()) !== LOCAL_CONNECTION_ID) return changes;
-    const current = yield* selectEnabledProviders.effect();
+    const current = yield* selectSavedEnabledProviders.effect();
     if (Object.keys(update.enabledSeed).every((id) => current[id] !== undefined)) return changes;
     changes.push({ path: 'providers.enabled', value: { ...update.enabledSeed, ...current } });
   }
   if (update.enabledProviderDelta !== undefined) {
     const { providerId, enabled } = update.enabledProviderDelta;
-    const enabledProviders = yield* selectEnabledProviders.effect();
+    const enabledProviders = yield* selectSavedEnabledProviders.effect();
     changes.push({
       path: 'providers.enabled',
       value: { ...enabledProviders, [providerId]: enabled },
@@ -177,21 +175,6 @@ function* queueEnabledProviders(
     resource,
     revision: yield* selectProviderWriteRevision.effect(resource),
   });
-}
-
-function* queueToggleProviderWorker(
-  updates: Channel<ProviderSettingsUpdate>,
-  action: ReturnType<typeof toggleProvider>,
-) {
-  const providerId = action.payload[0];
-  // The toggle's intent is the post-reducer resolved value.
-  const enabledProviders = yield* selectEnabledProviders.effect();
-  yield* call(
-    queueEnabledProviders,
-    updates,
-    providerId,
-    resolveProviderEnabled(enabledProviders, providerId),
-  );
 }
 
 function* queueSetProviderEnabledWorker(
@@ -390,7 +373,6 @@ export function* providerSettingsSaga() {
       call(providerProfileSetupSaga),
       takeEvery([setAtomicDefaultModel, setSelectedModel], queueModelWorker, updates),
       takeEvery(setActiveProvider, queueActiveProviderWorker, updates),
-      takeEvery(toggleProvider, queueToggleProviderWorker, updates),
       takeEvery(setProviderEnabled, queueSetProviderEnabledWorker, updates),
       takeEvery(providerEnablementSeedRequested, queueSeedWorker, updates),
       takeEvery(providerPathSaveRequested, queuePathWorker, updates),

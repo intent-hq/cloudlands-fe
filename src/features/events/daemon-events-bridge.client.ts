@@ -4122,6 +4122,7 @@ export function routeDaemonEventsNotification(
       'skills:changed',
       'mcp.servers:status-changed',
       'workspace:updated',
+      'host:execution-context-changed',
       PROVIDER_PROFILES_CHANGED_EVENT,
     ].includes(type)
   ) {

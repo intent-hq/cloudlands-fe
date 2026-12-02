@@ -6,6 +6,12 @@ export interface HostExecutionState {
   connection: string | null;
   generation: number;
   context: HostExecutionContext | null;
+  /**
+   * The host's last valid `enabledProviderIds` on this connection. Unlike
+   * `context` it survives an invalidation, so provider choices do not blink
+   * off while the refreshed context loads; a connection change clears it.
+   */
+  enabledProviderIds?: string[] | null;
 }
 
 export const hostExecutionConnectionChanged = createAction<[connection: string | null]>(
@@ -20,11 +26,13 @@ export const hostExecutionReducer = createReducer<HostExecutionState>({
   connection: null,
   generation: 0,
   context: null,
+  enabledProviderIds: null,
 });
 hostExecutionReducer.with(hostExecutionConnectionChanged, (state, { payload: [connection] }) => ({
   connection,
   generation: state.generation + 1,
   context: null,
+  enabledProviderIds: null,
 }));
 hostExecutionReducer.with(hostExecutionInvalidated, (state) => ({
   ...state,
@@ -35,6 +43,6 @@ hostExecutionReducer.with(
   hostExecutionReceived,
   (state, { payload: [connection, generation, context] }) =>
     state.connection === connection && state.generation === generation
-      ? { ...state, context }
+      ? { ...state, context, enabledProviderIds: context.enabledProviderIds ?? null }
       : state,
 );

@@ -39,7 +39,8 @@ import {
   filterDefaultPseudoOptions,
   findModelFallbackOption,
   isDefaultPseudoModelId,
-  isProviderDisabledInSettings,
+  isProviderTurnedOff,
+  isProviderTurnedOn,
   isProviderEnabled,
   isUserProviderSettled,
   normalizeModelIdForMatch,
@@ -227,27 +228,32 @@ describe('isUserProviderSettled', () => {
   });
 });
 
-describe('isProviderDisabledInSettings', () => {
-  it('is true only for an explicit providers.enabled[id] === false entry', () => {
-    expect(isProviderDisabledInSettings({ auggie: false, codex: true }, 'auggie')).toBe(true);
-    expect(isProviderDisabledInSettings({ auggie: false, codex: true }, 'codex')).toBe(false);
+describe('isProviderTurnedOff / isProviderTurnedOn', () => {
+  // The argument is the daemon-owned projection (PROTOCOL §5.12): a complete
+  // on/off map, or `{}` while the host's list is unknown.
+  it('reads the projection as is', () => {
+    expect(isProviderTurnedOff({ auggie: false, codex: true }, 'auggie')).toBe(true);
+    expect(isProviderTurnedOff({ auggie: false, codex: true }, 'codex')).toBe(false);
+    expect(isProviderTurnedOn({ auggie: false, codex: true }, 'codex')).toBe(true);
+    expect(isProviderTurnedOn({ auggie: false, codex: true }, 'auggie')).toBe(false);
   });
 
-  it('treats an absent entry (settings not hydrated yet) as not disabled', () => {
-    expect(isProviderDisabledInSettings({}, 'auggie')).toBe(false);
-    expect(isProviderDisabledInSettings({ codex: false }, 'auggie')).toBe(false);
+  it('knows neither while the host list is unknown', () => {
+    expect(isProviderTurnedOff({}, 'auggie')).toBe(false);
+    expect(isProviderTurnedOn({}, 'auggie')).toBe(false);
   });
 
   it('is false for an empty provider id', () => {
-    expect(isProviderDisabledInSettings({ auggie: false }, '')).toBe(false);
+    expect(isProviderTurnedOff({ auggie: false }, '')).toBe(false);
+    expect(isProviderTurnedOn({ auggie: true }, '')).toBe(false);
   });
   // §5.54: enablement stays keyed by the base provider.
-  it('treats a profile as disabled exactly when its base provider is', () => {
-    expect(isProviderDisabledInSettings({ codex: false }, 'codex@pwork00000001')).toBe(true);
-    expect(isProviderDisabledInSettings({ codex: true }, 'codex@pwork00000001')).toBe(false);
-    expect(
-      isProviderDisabledInSettings({ 'codex@pwork00000001': false }, 'codex@pwork00000001'),
-    ).toBe(false);
+  it('treats a profile as its base provider', () => {
+    expect(isProviderTurnedOff({ codex: false }, 'codex@pwork00000001')).toBe(true);
+    expect(isProviderTurnedOn({ codex: true }, 'codex@pwork00000001')).toBe(true);
+    expect(isProviderTurnedOff({ 'codex@pwork00000001': false }, 'codex@pwork00000001')).toBe(
+      false,
+    );
   });
 });
 
@@ -344,12 +350,8 @@ it('uses workspace alias metadata for model matching, provider gates, and fallba
   expect(normalizeModelIdForMatch('shared-alias:model', undefined, 'B')).toBe('codex:model');
   expect(isProviderEnabled(['shared-alias'], 'auggie', 'A')).toBe(true);
   expect(isProviderEnabled(['shared-alias'], 'auggie', 'B')).toBe(false);
-  expect(isProviderDisabledInSettings({ auggie: false, codex: false }, 'shared-alias', 'A')).toBe(
-    true,
-  );
-  expect(isProviderDisabledInSettings({ auggie: false, codex: false }, 'shared-alias', 'B')).toBe(
-    false,
-  );
+  expect(isProviderTurnedOff({ auggie: false, codex: false }, 'shared-alias', 'A')).toBe(true);
+  expect(isProviderTurnedOff({ auggie: false, codex: true }, 'shared-alias', 'B')).toBe(false);
   const option = { value: 'model', label: 'Model' };
   expect(
     findModelFallbackOption({ options: [option], restrictToProvider: 'codex', workspaceId: 'A' }),

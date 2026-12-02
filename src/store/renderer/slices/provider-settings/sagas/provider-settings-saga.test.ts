@@ -13,7 +13,6 @@ import {
   enablementPersistRejected,
   setActiveProvider,
   setProviderEnabled,
-  toggleProvider,
   initialState,
 } from '../provider-settings-slice';
 import { hydrateDefaultProvider, initialState as modelInitialState } from '../../model/model-slice';
@@ -71,7 +70,7 @@ describe('providerSettingsSaga', () => {
     );
     channel.put(setActiveProvider('codex'));
     await settle();
-    channel.put(toggleProvider('codex'));
+    channel.put(setProviderEnabled({ providerId: 'codex', enabled: true }));
     await settle();
 
     expect(mocks.update.mock.calls).toEqual([
@@ -93,7 +92,7 @@ describe('providerSettingsSaga', () => {
       { channel, dispatch: vi.fn(), getState: () => state(false) },
       providerSettingsSaga,
     );
-    channel.put(toggleProvider('codex'));
+    channel.put(setProviderEnabled({ providerId: 'codex', enabled: true }));
     await settle();
 
     expect(mocks.update.mock.calls).toEqual([]);
@@ -158,7 +157,7 @@ describe('providerSettingsSaga', () => {
 
       channel.put(setProviderEnabled({ providerId: 'codex', enabled: false }));
       await vi.advanceTimersByTimeAsync(0);
-      channel.put(toggleProvider('codex'));
+      channel.put(setProviderEnabled({ providerId: 'codex', enabled: true }));
       await vi.advanceTimersByTimeAsync(0);
       // Enablement retains its existing retry policy; model/provider defaults do not.
       expect(mocks.update.mock.calls).toEqual([

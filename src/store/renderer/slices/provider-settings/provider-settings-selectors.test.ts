@@ -37,26 +37,70 @@ import {
   selectIsProviderActive,
   selectIsProviderEnabled,
   selectQuotaRetryProviderIds,
+  selectSavedEnabledProviders,
 } from './provider-settings-selectors';
+import { getPrincipalConnectionContext } from '../principal/principal-context';
+import type { HostRole } from '$shared/types/principal';
 
 const providerCatalog = providerCatalogReducer(
   providerCatalogInitialState,
   providerCatalogLoaded(MOCK_PROVIDER_CATALOG),
 );
 
+/**
+ * The connected host's admitted principal and its `host.executionContext`
+ * enabled list (PROTOCOL §5.12), the one source of provider enablement.
+ */
+function hostState(enabledProviderIds: string[] | null, role: HostRole = 'owner') {
+  const base = {
+    connections: { hasReceivedList: true, windowBackendId: 'local' },
+    daemonHealth: { health: 'up', connectionGeneration: 1 },
+    workspaceEvents: { subscriptionGeneration: 1, subscriptionPending: false },
+  };
+  const context = getPrincipalConnectionContext(base as unknown as StoreState)!;
+  return {
+    ...base,
+    principal: {
+      status: 'ready',
+      context,
+      snapshot: {
+        principal: { hostRole: role, isAdministrator: role === 'owner' },
+        capabilities: { hostMembership: true },
+      },
+    },
+    hostExecution: {
+      connection: context,
+      generation: 1,
+      context: null,
+      enabledProviderIds,
+    },
+  };
+}
+
 function mockState(
-  enabledProviders: Record<string, boolean>,
+  enabledProviderIds: string[] | null,
   activeProviderId = 'auggie',
   providerStatusMap: Record<string, ProviderStatus> = {},
+  {
+    saved = {},
+    pending = {},
+    role = 'owner',
+  }: {
+    saved?: Record<string, boolean>;
+    pending?: Record<string, boolean>;
+    role?: HostRole;
+  } = {},
 ): StoreState {
   return {
+    ...hostState(enabledProviderIds, role),
     providerCatalog,
     model: {
       ...modelInitialState,
       defaultProviderId: activeProviderId,
     },
     providerSettings: {
-      enabledProviders,
+      enabledProviders: saved,
+      pendingEnablementOverrides: pending,
       nonDisableableProviderIds: [],
     },
     agentAvailability: {
@@ -72,120 +116,76 @@ function mockState(
 
 describe('provider-settings selectors', () => {
   it('should return the active provider id', () => {
-    const state = mockState({}, 'codex');
+    const state = mockState([], 'codex');
     expect(selectActiveProviderId.select(state)).toBe('codex');
   });
 
   it('should report whether a provider is active', () => {
-    const state = mockState({}, 'codex');
+    const state = mockState([], 'codex');
     expect(selectIsProviderActive.select(state, 'codex')).toBe(true);
     expect(selectIsProviderActive.select(state, 'auggie')).toBe(false);
   });
 
-  describe('enabled provider selectors', () => {
-    it('should return the enabledProviders map', () => {
-      const state = mockState({ 'claude-code': true, codex: false });
-      expect(selectEnabledProviders.select(state)).toEqual({
-        'claude-code': true,
-        codex: false,
-      });
+  describe('enabled provider selectors read only the host list', () => {
+    it('projects the host list over every known provider', () => {
+      const enabled = selectEnabledProviders.select(mockState(['claude-code']));
+      expect(enabled['claude-code']).toBe(true);
+      expect(enabled.codex).toBe(false);
+      expect(enabled.auggie).toBe(false);
+      expect(selectEnabledProviderIds.select(mockState(['claude-code']))).toEqual(['claude-code']);
     });
 
-    it('should return true for enabled provider', () => {
-      const state = mockState({ 'claude-code': true });
-      expect(selectIsProviderEnabled.select(state, 'claude-code')).toBe(true);
-    });
-
-    it('should return false for disabled provider', () => {
-      const state = mockState({ 'claude-code': false });
+    it('ignores the saved map: an unset provider the host turns on is on', () => {
+      const state = mockState(['codex'], 'claude-code', {}, { saved: { 'claude-code': true } });
+      expect(selectIsProviderEnabled.select(state, 'codex')).toBe(true);
       expect(selectIsProviderEnabled.select(state, 'claude-code')).toBe(false);
     });
 
-    it('should treat unset providers as disabled (no default-provider exception)', () => {
-      const state = mockState({}, 'codex');
-      expect(selectIsProviderEnabled.select(state, 'auggie')).toBe(false);
+    it('never adds the default provider locally', () => {
+      const ids = selectEnabledProviderIds.select(mockState(['auggie'], 'codex'));
+      expect(ids).not.toContain('codex');
     });
 
-    it('should return false for unset disableable providers', () => {
-      const state = mockState({});
-      expect(selectIsProviderEnabled.select(state, 'claude-code')).toBe(false);
-    });
-
-    it('should respect an explicit false for auggie', () => {
-      const state = mockState({ auggie: false }, 'codex');
-      expect(selectIsProviderEnabled.select(state, 'auggie')).toBe(false);
-    });
-
-    it('should respect an explicit true for auggie', () => {
-      const state = mockState({ auggie: true }, 'codex');
-      expect(selectIsProviderEnabled.select(state, 'auggie')).toBe(true);
-    });
-
-    it('should not include an unset provider in enabled ids when not active', () => {
-      const state = mockState({}, 'codex');
-      expect(selectEnabledProviderIds.select(state)).not.toContain('auggie');
-    });
-
-    it('should exclude an explicitly disabled provider when not active', () => {
-      const state = mockState({ auggie: false }, 'codex');
-      expect(selectEnabledProviderIds.select(state)).not.toContain('auggie');
-    });
-
-    // §5.54: a default profile keeps its base provider listed; the reference
-    // itself is not a provider id in the enabled set.
-    it('keeps the base provider of a default profile reference', () => {
-      const ids = selectEnabledProviderIds.select(mockState({ auggie: true }, 'codex@pwork'));
-      expect(ids).toContain('codex');
-      expect(ids).not.toContain('codex@pwork');
-    });
-
-    it('should re-include a provider when explicitly re-enabled', () => {
-      const state = mockState({ auggie: true }, 'codex');
-      expect(selectEnabledProviderIds.select(state)).toContain('auggie');
-    });
-
-    it('guest backend: absent daemon receipts do not synthesize a default provider', () => {
-      // A guest window's backend is the host daemon, whose `settings.list` is
-      // administrator-only: `providers.enabled` never hydrates and the model
-      // slice receives no default-provider receipt. The renderer must not
-      // infer one from the catalog; the picker resolves an agent provider from
-      // the session rather than treating catalog order as a saved preference.
-      const state = {
-        ...mockState({}),
-        model: modelInitialState,
-      } as StoreState;
-
-      expect(selectEffectiveDefaultProviderId.select(state)).toBe('');
+    it('knows nothing while the host list is unknown', () => {
+      const state = mockState(null, 'codex', {}, { saved: { codex: true } });
+      expect(selectEnabledProviders.select(state)).toEqual({});
       expect(selectEnabledProviderIds.select(state)).toEqual([]);
-      expect(selectEnabledProviderIds.select(state)).not.toContain('claude-code');
+      expect(selectIsProviderEnabled.select(state, 'codex')).toBe(false);
     });
 
-    it('should include explicitly enabled providers', () => {
-      const state = mockState({ 'claude-code': true });
-      const ids = selectEnabledProviderIds.select(state);
-      expect(ids).toContain('claude-code');
-      // The active provider is always included.
-      expect(ids).toContain('auggie');
+    it("shows the owner's unconfirmed toggle until the host confirms it", () => {
+      const state = mockState(['claude-code'], 'claude-code', {}, { pending: { codex: true } });
+      expect(selectIsProviderEnabled.select(state, 'codex')).toBe(true);
+      const off = mockState(
+        ['claude-code'],
+        'claude-code',
+        {},
+        {
+          pending: { 'claude-code': false },
+        },
+      );
+      expect(selectIsProviderEnabled.select(off, 'claude-code')).toBe(false);
     });
 
-    it('should not include explicitly disabled providers', () => {
-      const state = mockState({ 'claude-code': false });
-      const ids = selectEnabledProviderIds.select(state);
-      expect(ids).not.toContain('claude-code');
+    it('a member reads the host list alone', () => {
+      const state = mockState(
+        ['codex'],
+        'codex',
+        {},
+        { role: 'member', pending: { auggie: true } },
+      );
+      expect(selectEnabledProviderIds.select(state)).toEqual(['codex']);
     });
 
-    it.each(['claude-code', 'claude-code@work'])(
-      'excludes the explicitly disabled default %s from model choices',
-      (providerId) => {
-        const state = mockState({ 'claude-code': false }, providerId);
-        expect(selectEnabledProviderIds.select(state)).not.toContain('claude-code');
-      },
-    );
+    it('keeps the saved map for writes only', () => {
+      const state = mockState(['codex'], 'codex', {}, { saved: { auggie: false } });
+      expect(selectSavedEnabledProviders.select(state)).toEqual({ auggie: false });
+    });
   });
 
   describe('availability-gated selectors', () => {
     it('should exclude enabled-but-unavailable providers', () => {
-      const state = mockState({ 'claude-code': true }, 'auggie', {
+      const state = mockState(['auggie', 'claude-code'], 'auggie', {
         auggie: { available: true },
         'claude-code': { available: false },
       });
@@ -195,7 +195,7 @@ describe('provider-settings selectors', () => {
     });
 
     it('should exclude hidden providers even when reported available', () => {
-      const state = mockState({}, 'auggie', {
+      const state = mockState(['auggie', 'mock'], 'auggie', {
         auggie: { available: true },
         mock: { available: true },
       });
@@ -204,7 +204,7 @@ describe('provider-settings selectors', () => {
     });
 
     it('should include available and enabled providers', () => {
-      const state = mockState({ 'claude-code': true }, 'auggie', {
+      const state = mockState(['auggie', 'claude-code'], 'auggie', {
         auggie: { available: true },
         'claude-code': { available: true },
       });
@@ -214,7 +214,7 @@ describe('provider-settings selectors', () => {
     });
 
     it('should report the active provider as available when it is in the available set', () => {
-      const state = mockState({}, 'auggie', { auggie: { available: true } });
+      const state = mockState(['auggie'], 'auggie', { auggie: { available: true } });
       expect(selectIsActiveProviderAvailable.select(state)).toBe(true);
     });
 
@@ -222,30 +222,30 @@ describe('provider-settings selectors', () => {
       const status = { available: true, authenticated: true };
       expect(
         selectIsActiveProviderAvailable.select(
-          mockState({ codex: true }, 'codex@pwork', { codex: status }),
+          mockState(['codex'], 'codex@pwork', { codex: status }),
         ),
       ).toBe(true);
       expect(
         selectIsActiveProviderAvailable.select(
-          mockState({ codex: true }, 'codex@pwork', { codex: { available: false } }),
+          mockState(['codex'], 'codex@pwork', { codex: { available: false } }),
         ),
       ).toBe(false);
     });
 
     it('should report the active provider as unavailable when it is not in the available set', () => {
-      const state = mockState({}, 'auggie', { auggie: { available: false } });
+      const state = mockState(['auggie'], 'auggie', { auggie: { available: false } });
       expect(selectIsActiveProviderAvailable.select(state)).toBe(false);
     });
 
     it('should report the active provider as unavailable when nothing has been checked yet', () => {
-      const state = mockState({}, 'auggie');
+      const state = mockState(['auggie'], 'auggie');
       expect(selectIsActiveProviderAvailable.select(state)).toBe(false);
     });
   });
 
   describe('selectQuotaRetryProviderIds (#4455)', () => {
     it('excludes the exhausted provider and keeps other signed-in providers', () => {
-      const state = mockState({ auggie: true, 'claude-code': true, codex: true }, 'auggie', {
+      const state = mockState(['auggie', 'claude-code', 'codex'], 'auggie', {
         auggie: { available: true, authenticated: true },
         'claude-code': { available: true, authenticated: true },
         codex: { available: true, authenticated: true },
@@ -256,7 +256,7 @@ describe('provider-settings selectors', () => {
     });
 
     it('excludes signed-out providers that the model-picker gate still admits', () => {
-      const state = mockState({ auggie: true, 'claude-code': true, codex: true }, 'auggie', {
+      const state = mockState(['auggie', 'claude-code', 'codex'], 'auggie', {
         auggie: { available: true, authenticated: true },
         'claude-code': { available: true, authenticated: true },
         codex: { available: true, authenticated: false },
@@ -268,7 +268,7 @@ describe('provider-settings selectors', () => {
     });
 
     it('keeps providers whose auth is unknown, matching isProviderAuthenticationReady', () => {
-      const state = mockState({ auggie: true, 'claude-code': true, codex: true }, 'auggie', {
+      const state = mockState(['auggie', 'claude-code', 'codex'], 'auggie', {
         auggie: { available: true },
         'claude-code': { available: true, authenticated: true },
         codex: { available: true },
@@ -279,7 +279,7 @@ describe('provider-settings selectors', () => {
     });
 
     it('still excludes unavailable and disabled providers', () => {
-      const state = mockState({ 'claude-code': true, codex: false }, 'auggie', {
+      const state = mockState(['auggie', 'claude-code'], 'auggie', {
         auggie: { available: false, authenticated: true },
         'claude-code': { available: true, authenticated: true },
         codex: { available: true, authenticated: true },
@@ -287,8 +287,8 @@ describe('provider-settings selectors', () => {
       expect(selectQuotaRetryProviderIds.select(state, 'claude-code')).toEqual([]);
     });
 
-    it('excludes an explicitly disabled default provider from model and retry choices', () => {
-      const state = mockState({ 'claude-code': true, codex: false }, 'codex', {
+    it('excludes a default provider the host turns off from model and retry choices', () => {
+      const state = mockState(['claude-code'], 'codex', {
         'claude-code': { available: true, authenticated: true },
         codex: { available: true, authenticated: true },
       });
@@ -299,7 +299,7 @@ describe('provider-settings selectors', () => {
     it("keeps the provider's Default when a named profile of it ran out", () => {
       // Profiles are separate accounts with separate quotas (§5.54), so the
       // Default is a real way out; the card labels it `<Provider> · Default`.
-      const state = mockState({ auggie: true, 'claude-code': true }, 'claude-code', {
+      const state = mockState(['auggie', 'claude-code'], 'claude-code', {
         auggie: { available: true, authenticated: true },
         'claude-code': { available: true, authenticated: true },
       });
@@ -309,7 +309,7 @@ describe('provider-settings selectors', () => {
     });
 
     it('returns an empty list when the exhausted provider was the only option', () => {
-      const state = mockState({ 'claude-code': true }, 'claude-code', {
+      const state = mockState(['claude-code'], 'claude-code', {
         'claude-code': { available: true, authenticated: true },
       });
       expect(selectQuotaRetryProviderIds.select(state, 'claude-code')).toEqual([]);
@@ -329,8 +329,12 @@ describe("install-mid-onboarding regression (false 'No provider available' on st
     agentAvailability: typeof agentAvailabilityInitialState,
     providerSettings: typeof providerSettingsInitialState,
     model: typeof modelInitialState = modelInitialState,
+    enabledProviderIds: string[] | null = Object.entries(providerSettings.enabledProviders)
+      .filter(([, on]) => on)
+      .map(([id]) => id),
   ): StoreState {
     return {
+      ...hostState(enabledProviderIds),
       providerCatalog,
       agentAvailability,
       providerSettings,

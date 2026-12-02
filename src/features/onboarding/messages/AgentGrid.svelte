@@ -32,6 +32,7 @@
   import {
     selectActiveProviderId,
     selectEnabledProviders,
+    selectSavedEnabledProviders,
   } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
 
   import {
@@ -254,7 +255,9 @@
     const backup = resolveOnboardingBackupProvider({
       selectedProviderId,
       statusMap: selectProviderStatusMap.select(state),
-      enabledProviders: selectEnabledProviders.select(state),
+      // An explicit saved choice, not the effective state: never re-enable a
+      // backup the user turned off.
+      enabledProviders: selectSavedEnabledProviders.select(state),
       orchestrator: selectIsOrchestratorBackend.select(state),
     });
     if (backup) appStore.dispatch(setProviderEnabled({ providerId: backup, enabled: true }));
