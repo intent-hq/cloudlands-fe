@@ -58,8 +58,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('$store/renderer/store', async () => {
-  const { createGuestWorkflowTestStore } = await import('../../../test/guest-workflow-store');
-  return { store: createGuestWorkflowTestStore() };
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
+  const { createGuestWorkflowStoreParts } = await import('../../../test/guest-workflow-store');
+  const parts = createGuestWorkflowStoreParts();
+  const store = createAppStoreMock(parts);
+  return { store: Object.assign(store, parts.members(store)) };
 });
 
 vi.mock('$features/collaboration-auth/renderer/collaboration-auth.client', () => ({
