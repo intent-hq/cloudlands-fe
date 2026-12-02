@@ -945,6 +945,8 @@ export interface AgentsClient {
     agentId: string;
     workspaceId: string;
     messageId: string;
+    /** `"steer"` delivers under the steer rules (`agentSteer: 1`); omitted interrupts. */
+    mode?: 'steer';
   }): Promise<MutationResult>;
   /** Send exactly the selected ready entries together in one interrupt turn. */
   sendQueuedMessagesNow(params: {

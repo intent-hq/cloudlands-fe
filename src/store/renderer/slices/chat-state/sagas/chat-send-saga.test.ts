@@ -194,6 +194,8 @@ function harness(
    * user's own choice wins over the provider's advertised default.
    */
   providerModels: Record<string, string> = {},
+  /** Agent steer inputs: `agentSteer: 1` on the hello and the ⌘Enter setting. */
+  steer: { capability?: boolean; setting?: boolean } = {},
 ) {
   const channel = stdChannel();
   const seedSessions = Array.isArray(seedSession) ? seedSession : [seedSession];
@@ -209,15 +211,29 @@ function harness(
     ...workspaceInitialState,
     workspaces: createCollection('id', workspaceEntities),
   };
-  const state = () =>
-    withLegacyPrincipal({
+  const state = () => {
+    const base = withLegacyPrincipal({
       agentSessions,
       chatState,
       agentQueue,
       pendingSubmissions,
       workspace,
       model: { providerModels },
-    });
+      userPreferences: { forceSendSteers: steer.setting === true },
+    } as never);
+    if (!steer.capability) return base;
+    const snapshot = base.principal.snapshot!;
+    return {
+      ...base,
+      principal: {
+        ...base.principal,
+        snapshot: {
+          ...snapshot,
+          capabilities: { ...snapshot.capabilities, agentSteer: 1 as const },
+        },
+      },
+    };
+  };
   const dispatch = vi.fn((action) => {
     agentSessions = agentSessionReducer(agentSessions, action);
     chatState = chatStateReducer(chatState, action);
@@ -472,6 +488,89 @@ describe('chatSendSaga', () => {
     );
     run.task.cancel();
     await run.task.toPromise();
+  });
+
+  describe('agent steer (⌘Enter)', () => {
+    const busy = (steerable: boolean | undefined) =>
+      session({
+        status: AgentStatus.Processing,
+        ...(steerable === undefined ? {} : { steerable }),
+      });
+    it.each([
+      ['steers a busy steerable agent with the setting on', true, true, true, 'steer'],
+      ['interrupts a busy agent that cannot steer', true, true, false, 'interrupt'],
+      ['interrupts when the agent omits steerable', true, true, undefined, 'interrupt'],
+      ['interrupts with the setting off', true, false, true, 'interrupt'],
+      ['interrupts without the agentSteer capability', false, true, true, 'interrupt'],
+    ] as const)('%s', async (_name, capability, setting, steerable, priority) => {
+      mocks.send.mockResolvedValue(undefined);
+      const run = harness(busy(steerable), undefined, undefined, {}, { capability, setting });
+      run.channel.put(
+        sendMessage(AGENT, { wsId: WS, text: 'also check tests', forceSubmit: true }),
+      );
+      await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1));
+      expect(mocks.send).toHaveBeenCalledWith(
+        AGENT,
+        'also check tests',
+        expect.objectContaining({ id: WS }),
+        expect.objectContaining({ priority }),
+      );
+      run.task.cancel();
+      await run.task.toPromise();
+    });
+
+    it('interrupts an idle steerable agent (nothing to steer)', async () => {
+      mocks.send.mockResolvedValue(undefined);
+      const run = harness(
+        session({ steerable: true }),
+        undefined,
+        undefined,
+        {},
+        {
+          capability: true,
+          setting: true,
+        },
+      );
+      run.channel.put(sendMessage(AGENT, { wsId: WS, text: 'go', forceSubmit: true }));
+      await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1));
+      expect(mocks.send.mock.calls[0]![3]).toMatchObject({ priority: 'interrupt' });
+      run.task.cancel();
+      await run.task.toPromise();
+    });
+
+    it('keeps an ordinary send unprioritised', async () => {
+      mocks.send.mockResolvedValue(undefined);
+      const run = harness(
+        session({ steerable: true }),
+        undefined,
+        undefined,
+        {},
+        {
+          capability: true,
+          setting: true,
+        },
+      );
+      run.channel.put(sendMessage(AGENT, { wsId: WS, text: 'plain' }));
+      await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1));
+      expect(mocks.send.mock.calls[0]![3]).not.toHaveProperty('priority', 'steer');
+      run.task.cancel();
+      await run.task.toPromise();
+    });
+
+    it('sends a queued entry with mode "steer"', async () => {
+      mocks.sendQueuedNow.mockResolvedValue({ success: true, queued: false, turnId: 'turn-9' });
+      const run = harness(busy(true), undefined, undefined, {}, { capability: true });
+      const action = run.request(queuedMutation('queued-1', { kind: 'sendNow', mode: 'steer' }));
+      await expect(run.outcome(action)).resolves.toMatchObject({ status: 'succeeded' });
+      expect(mocks.sendQueuedNow).toHaveBeenCalledWith({
+        agentId: AGENT,
+        workspaceId: WS,
+        messageId: 'queued-1',
+        mode: 'steer',
+      });
+      run.task.cancel();
+      await run.task.toPromise();
+    });
   });
 
   it('processes different agents concurrently', async () => {
