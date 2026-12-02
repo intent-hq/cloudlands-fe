@@ -191,13 +191,13 @@ export async function resolveChannelReference(
     const value = await evaluateExpression(expression, file, index, 0);
     return typeof value === 'string' ? { channel: value } : { unreadable: expression };
   } catch (error) {
-    if (!(error instanceof ImportFailedError)) throw error;
+    if (!(error instanceof UnreadableChannelError)) throw error;
     return { unreadable: `${expression} (${error.message})` };
   }
 }
 
-/** A channel module that could not be loaded; reported at the call site, not thrown. */
-class ImportFailedError extends Error {}
+/** A binding that cannot be read soundly (failed import, shadowed name); reported at the call site. */
+class UnreadableChannelError extends Error {}
 
 async function evaluateExpression(
   expression: string,
@@ -243,9 +243,12 @@ async function resolveIdentifier(
   const decl =
     decls.filter((match) => match.index < index && isInScopeAt(file, match.index, index)).at(-1) ??
     decls.find((match) => isTopLevel(file, match.index));
+  const imported = decl ? undefined : findImport(name, file.source);
+  if (!decl && !imported) return undefined;
+  if (isShadowedAt(file, name, index, decl && decl.index < index ? decl.index : -1)) {
+    throw new UnreadableChannelError(`${name} is shadowed by a parameter or local binding`);
+  }
   if (decl) return evaluateExpression(decl[1], file, decl.index, depth + 1);
-
-  const imported = findImport(name, file.source);
   if (!imported) return undefined;
   const modulePath = imported.specifier.startsWith('.')
     ? path.resolve(path.dirname(file.filePath), imported.specifier)
@@ -257,20 +260,26 @@ async function resolveIdentifier(
   try {
     mod = await importModule(modulePath);
   } catch (error) {
-    throw new ImportFailedError(`import of ${imported.specifier} failed: ${String(error)}`);
+    throw new UnreadableChannelError(`import of ${imported.specifier} failed: ${String(error)}`);
   }
   return imported.exportedName === undefined ? mod : mod[imported.exportedName];
 }
 
 const codeCache = new Map<string, string>();
 
-/** Brace balance of `file`'s code (comments blanked) over `[from, to)`: final and lowest. */
-function braceBalance(file: ChannelSourceFile, from: number, to: number) {
+/** `file`'s source with comments blanked (offsets preserved). */
+function commentFreeCode(file: ChannelSourceFile): string {
   let code = codeCache.get(file.source);
   if (code === undefined) {
     code = stripComments(file.source);
     codeCache.set(file.source, code);
   }
+  return code;
+}
+
+/** Brace balance of `file`'s code (comments blanked) over `[from, to)`: final and lowest. */
+function braceBalance(file: ChannelSourceFile, from: number, to: number) {
+  const code = commentFreeCode(file);
   let balance = 0;
   let lowest = 0;
   for (let i = from; i < to; i += 1) {
@@ -278,6 +287,58 @@ function braceBalance(file: ChannelSourceFile, from: number, to: number) {
     else if (code[i] === '}') lowest = Math.min(lowest, (balance -= 1));
   }
   return { balance, lowest };
+}
+
+/**
+ * Whether a parameter, loop, catch, `let`/`var` or destructured binding of
+ * `name` that starts after `after` is visible at `index`, hiding the module
+ * declaration or import the resolver would otherwise read.
+ */
+function isShadowedAt(file: ChannelSourceFile, name: string, index: number, after: number) {
+  const code = commentFreeCode(file);
+  const n = name.replace(/\$/g, '\\$');
+  const bindsName = new RegExp(
+    `(?:^|[,{[]|\\b(?:const|let|var)\\s)\\s*(?:\\.\\.\\.)?${n}\\s*(?:[?:,=)}\\]]|\\b(?:of|in)\\b|$)`,
+  );
+  const heads: { start: number; end: number }[] = [];
+  for (const m of code.matchAll(/\(([^()]*)\)/g)) {
+    if (/\b(?:if|while|switch)\s*$/.test(code.slice(Math.max(0, m.index - 10), m.index))) continue;
+    if (bindsName.test(m[1])) heads.push({ start: m.index, end: m.index + m[0].length });
+  }
+  for (const m of code.matchAll(new RegExp(`(?<![\\w$.])${n}(?=\\s*=>)`, 'g'))) {
+    heads.push({ start: m.index, end: m.index + m[0].length });
+  }
+  for (const { start, end } of heads) {
+    if (start <= after || start >= index) continue;
+    const tail = code.slice(end).match(/^\s*(?::\s*[^{};=()]+?)?\s*(=>)?\s*(\{)?/);
+    if (!tail || (!tail[1] && !tail[2])) continue;
+    const bodyStart = end + tail[0].length;
+    if (index < bodyStart) continue;
+    if (
+      tail[2] ? isInScopeAt(file, bodyStart, index) : expressionContinues(code, bodyStart, index)
+    ) {
+      return true;
+    }
+  }
+  const locals = new RegExp(
+    `\\b(?:let|var)\\s+${n}\\b|\\b(?:const|let|var)\\s*[{[][^=;]*?\\b${n}\\b[^=;]*?[}\\]]\\s*=`,
+    'g',
+  );
+  for (const m of code.matchAll(locals)) {
+    if (m.index > after && m.index < index && isInScopeAt(file, m.index, index)) return true;
+  }
+  return false;
+}
+
+/** Whether an arrow's expression body starting at `from` still runs at `to` (no closing bracket or `;`). */
+function expressionContinues(code: string, from: number, to: number): boolean {
+  let depth = 0;
+  for (let i = from; i < to; i += 1) {
+    if ('([{'.includes(code[i])) depth += 1;
+    else if (')]}'.includes(code[i]) && (depth -= 1) < 0) return false;
+    else if (code[i] === ';' && depth === 0) return false;
+  }
+  return true;
 }
 
 /** Whether a declaration at `declIndex` is still in scope at `index` (its block never closes between). */

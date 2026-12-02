@@ -342,6 +342,59 @@ describe('scanMainInvokeHandlers channel resolution', () => {
     ]);
   });
 
+  it.each([
+    [
+      'a function parameter',
+      'export function register(channel: string) {\n  ipcMain.handle(channel, () => 1);\n}',
+      'channel',
+    ],
+    [
+      'an arrow parameter',
+      'list.forEach((channel) => ipcMain.handle(channel, () => 1));',
+      'channel',
+    ],
+    [
+      'a for-of variable',
+      'for (const channel of list) {\n  ipcMain.handle(channel, () => 1);\n}',
+      'channel',
+    ],
+    [
+      'a parameter over an import',
+      'export function register(WINDOW_CHANNELS: { CLOSE: string }) {\n  ipcMain.handle(WINDOW_CHANNELS.CLOSE, () => 1);\n}',
+      'WINDOW_CHANNELS.CLOSE',
+    ],
+  ])('reports a module binding shadowed by %s', async (_form, body, expression) => {
+    write('features/demo/main/demo.ipc.ts', [
+      "import { IPC_CHANNELS, WINDOW_CHANNELS } from '$shared/ipc-registry';",
+      'const channel = IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL;',
+      body,
+    ]);
+    const scan = await scanTree();
+    expect(scan.handled.size).toBe(0);
+    expect(scan.unresolved).toEqual([
+      expect.stringMatching(
+        new RegExp(
+          `^features/demo/main/demo\\.ipc\\.ts:\\d+ :: ${expression.replace('.', '\\.')} \\(.*shadowed`,
+        ),
+      ),
+    ]);
+  });
+
+  it('keeps a module binding whose same-named parameter is out of scope at the call', async () => {
+    write('features/demo/main/demo.ipc.ts', [
+      "import { IPC_CHANNELS } from '$shared/ipc-registry';",
+      'const channel = IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL;',
+      'export function log(channel: string) {',
+      '  console.log(channel);',
+      '}',
+      'const describe = (channel: string) => channel.length;',
+      'ipcMain.handle(channel, () => 1);',
+    ]);
+    const scan = await scanTree();
+    expect(scan.unresolved).toEqual([]);
+    expect([...scan.handled.keys()]).toEqual([IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL]);
+  });
+
   it('reports a channel whose module fails to import at its call site', async () => {
     write('features/demo/broken.ts', [
       "throw new Error('needs electron');",
