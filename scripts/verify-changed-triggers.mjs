@@ -70,9 +70,11 @@ const REPO_LITERAL = /^(?:src|scripts)\//;
 // seeders, so `verify:changed` skipped it for a new renderer invoke call site).
 // Paths are repo-relative and extensionless.
 export const REPOSITORY_SCANNER_MODULES = new Set(['src/test/ipc-channel-source-scan']);
-// The detector and the header and discovery rules it reads: a change to any of
-// them can turn an unchanged suite into a violation.
+// The detector and the header and discovery rules it reads (vitest.config.ts
+// excludes decide which suites are audited): a change to any of them can turn
+// an unchanged suite into a violation.
 export const TRIGGER_DETECTOR_FILES = new Set([
+  'vitest.config.ts',
   'scripts/verify-changed-triggers.mjs',
   'scripts/vitest-suite-files.mjs',
   'scripts/ui-invariant-suites.mjs',

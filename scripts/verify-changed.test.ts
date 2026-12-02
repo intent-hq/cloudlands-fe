@@ -38,6 +38,7 @@ import {
 } from './verify-changed.mjs';
 import { IMPORT_ALIASES, IMPORT_EXACT_ALIASES } from '../playwright/ct-import-aliases.mjs';
 import { SKIP_WORKFLOW_LINT_ENV } from './check-workflows.mjs';
+import { TRIGGER_DETECTOR_FILES } from './verify-changed-triggers.mjs';
 import { HELD_LOCK_ENV, lockOwner, worktreeCtPort } from './verification-lock.mjs';
 import { createCtGateFixture } from './test-fixtures/ct-gate.mjs';
 import { loadTransferSelectionFixtures } from './transfer-selection-fixtures.mjs';
@@ -3800,14 +3801,33 @@ describe('trigger header gate', () => {
     expect(lines.filter((line) => line.includes('warning'))).toHaveLength(1);
   });
 
-  it.each([false, true])(
-    'blocks every violation when the detector changes (static: %s)',
-    (isStatic) => {
-      const detector = 'scripts/verify-changed-triggers.mjs';
+  it.each([...TRIGGER_DETECTOR_FILES].flatMap((file) => [false, true].map((s) => [file, s])))(
+    'blocks every violation when %s changes (static: %s)',
+    (detector, isStatic) => {
       const root = fixtureRoot({ [undeclared]: reads, [detector]: '' });
       expect(blocking([detector], root, isStatic)).toEqual([undeclared]);
     },
   );
+
+  it.each(['untracked', 'renamed'])('fails on an undeclared suite that is %s', async (kind) => {
+    const root = gitRepository();
+    const target = kind === 'renamed' ? 'scripts/renamed.test.ts' : undeclared;
+    mkdirSync(join(root, 'scripts'), { recursive: true });
+    writeFileSync(join(root, undeclared), reads);
+    if (kind === 'renamed') {
+      git(root, 'add', undeclared);
+      git(root, 'commit', '-q', '-m', 'an undeclared suite on main');
+      trackOriginMain(root);
+      git(root, 'checkout', '-q', '-b', 'feature');
+      git(root, 'mv', undeclared, target);
+      git(root, 'commit', '-q', '-m', 'rename it');
+    } else {
+      trackOriginMain(root);
+    }
+    await expect(runCli(['--dry-run'], root, { log: () => {}, ...gates })).rejects.toThrow(
+      new RegExp(`\\n  ${target.replaceAll('.', '\\.')}\\n`),
+    );
+  });
 
   it.each([[[]], [['--static']], [['--dry-run']], [['--resolved-plan']]])(
     'prints the plan, then fails naming the file and the fix before any check runs (%j)',

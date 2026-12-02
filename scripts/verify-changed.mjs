@@ -816,7 +816,7 @@ function blockingTriggerViolations(violations, files) {
 function changedSuiteViolations(files, root) {
   const changed = new Set(files);
   const detector = files.some((file) => TRIGGER_DETECTOR_FILES.has(file));
-  const suites = collectTestFiles(root).filter((file) => detector || changed.has(file.path));
+  const suites = collectTestFiles(root, (file) => detector || changed.has(file));
   return blockingTriggerViolations(inspectDeclaredSuites(suites).violations, files);
 }
 
@@ -1233,10 +1233,10 @@ export function printPlan(plan, dryRun, log = console.log) {
     );
   }
   const blocking = new Set((plan.blockingTriggerViolations ?? []).map((entry) => entry.path));
-  const unchanged = (plan.triggerViolations ?? []).filter((file) => !blocking.has(file));
-  if (unchanged.length) {
+  const outside = (plan.triggerViolations ?? []).filter((file) => !blocking.has(file));
+  if (outside.length) {
     log(
-      `verify:changed: warning: ${unchanged.length} unchanged vitest suite(s) read the tree from disk without a ${TRIGGER_MARKER} header and are never selected here; see pnpm run lint:verify-changed-triggers`,
+      `verify:changed: warning: ${outside.length} vitest suite(s) outside the verified files read the tree from disk without a ${TRIGGER_MARKER} header and are never selected here; CI fails on them too, see pnpm run lint:verify-changed-triggers`,
     );
   }
   if (plan.prerequisites?.length) {
