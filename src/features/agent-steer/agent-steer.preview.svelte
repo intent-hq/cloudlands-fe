@@ -10,6 +10,8 @@
     capability?: boolean;
     /** "⌘Enter steers a running agent" setting. */
     setting?: boolean;
+    /** Keyboard-focus the Steer button so its tooltip shows. */
+    focusSteer?: boolean;
   }
 
   export const preview = definePreview<Props>({
@@ -23,6 +25,7 @@
       'no-capability': { props: { busy: true, steerable: true, capability: false } },
       'hint-setting-on': { props: { busy: true, steerable: true, setting: true } },
       'hint-setting-off': { props: { busy: true, steerable: true, setting: false } },
+      'steer-tooltip': { props: { busy: true, steerable: true, focusSteer: true } },
     },
   });
 </script>
@@ -49,7 +52,13 @@
   import { forceSendHintLabel } from './force-send-hint';
   import { selectAgentCanSteer, selectForceSendSteersAgent } from './agent-steer-selectors';
 
-  let { busy = true, steerable = true, capability = true, setting = false }: Props = $props();
+  let {
+    busy = true,
+    steerable = true,
+    capability = true,
+    setting = false,
+    focusSteer = false,
+  }: Props = $props();
 
   const workspaceId = 'preview-agent-steer';
   const agentId = 'preview-agent-steer-agent';
@@ -106,15 +115,17 @@
     },
   ];
 
-  // Row actions show on hover or focus; focus the row so the capture shows them.
+  // Focus shows the Steer tooltip only in the steer-tooltip state.
   onMount(() => {
-    void tick().then(() => {
-      root
-        ?.querySelector<HTMLElement>(
-          `button[aria-label="${CSS.escape(m.chat_queuedMessages_remove_tooltip())}"]`,
-        )
-        ?.focus({ preventScroll: true });
-    });
+    if (!focusSteer) return;
+    // The Steer button mounts once the seeded store reports a steerable agent.
+    let frame = 0;
+    const focusWhenReady = () => {
+      const steer = root?.querySelector<HTMLElement>('[data-testid="queued-message-steer"]');
+      if (steer) steer.focus();
+      else if (++frame < 120) requestAnimationFrame(focusWhenReady);
+    };
+    void tick().then(focusWhenReady);
   });
 </script>
 
@@ -136,7 +147,7 @@
   />
   <!-- The composer send button's tooltip lines, rendered inline so the capture shows them. -->
   <div
-    class="flex w-fit flex-col gap-1.5 rounded-md bg-popover px-2.5 py-1.5 text-popover-foreground shadow-md"
+    class="overlay-surface surface-inverse type-caption flex w-fit flex-col items-stretch gap-1.5 px-2 py-1"
     data-testid="agent-steer-hint"
   >
     <div class="flex items-center justify-between gap-3">
