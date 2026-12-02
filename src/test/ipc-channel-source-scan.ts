@@ -300,8 +300,12 @@ function findDynamicImportBinding(
   for (const match of code.matchAll(DESTRUCTURED_IMPORT_RE)) {
     if (match.index >= index || !isInScopeAt(file, match.index, index)) continue;
     const pattern = match[1];
-    const patterns = pattern.startsWith('{') ? [pattern] : splitTopLevel(pattern.slice(1, -1));
-    const sources = match[2] !== undefined ? splitTopLevel(match[2]) : [match[3]];
+    // Array slots are positional: keep elisions (`[, { A }]`) so bindings pair with their import.
+    const patterns = pattern.startsWith('{')
+      ? [pattern]
+      : splitTopLevel(pattern.slice(1, -1), { keepEmpty: true });
+    const sources =
+      match[2] !== undefined ? splitTopLevel(match[2], { keepEmpty: true }) : [match[3]];
     patterns.forEach((element, position) => {
       const specifier = sources[position]?.match(DYNAMIC_IMPORT_RE)?.[1];
       if (!specifier) return;
@@ -316,8 +320,8 @@ function findDynamicImportBinding(
   return found;
 }
 
-/** Split a list on depth-0 commas, trimming entries and dropping empty ones. */
-function splitTopLevel(list: string): string[] {
+/** Split a list on depth-0 commas, trimming entries; empty entries are dropped unless `keepEmpty`. */
+function splitTopLevel(list: string, { keepEmpty = false } = {}): string[] {
   const parts: string[] = [];
   let depth = 0;
   let start = 0;
@@ -327,7 +331,7 @@ function splitTopLevel(list: string): string[] {
     else if (char !== undefined && ')]}'.includes(char)) depth -= 1;
     else if (char === undefined || (char === ',' && depth === 0)) {
       const part = list.slice(start, i).trim();
-      if (part) parts.push(part);
+      if (part || keepEmpty) parts.push(part);
       start = i + 1;
     }
   }

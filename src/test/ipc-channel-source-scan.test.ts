@@ -436,6 +436,24 @@ describe('scanMainInvokeHandlers channel resolution', () => {
     });
   });
 
+  it('keeps elided slots when pairing array-destructured bindings with their imports', async () => {
+    write('features/demo/decoy.ts', [
+      "export const IPC_CHANNELS = { CHAT_SCREENSHOT: { CONTROL: 'demo:decoy' } } as const;",
+    ]);
+    write('features/demo/main/demo.ipc.ts', [
+      'export async function register() {',
+      '  const [, { IPC_CHANNELS }] = await Promise.all([',
+      "    import('../decoy'),",
+      "    import('$shared/ipc-registry'),",
+      '  ]);',
+      '  ipcMain.handle(IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL, () => 1);',
+      '}',
+    ]);
+    const scan = await scanTree();
+    expect(scan.unresolved).toEqual([]);
+    expect([...scan.handled.keys()]).toEqual([IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL]);
+  });
+
   it('reports a channel whose module fails to import at its call site', async () => {
     write('features/demo/broken.ts', [
       "throw new Error('needs electron');",
