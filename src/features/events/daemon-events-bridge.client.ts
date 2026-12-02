@@ -1681,6 +1681,12 @@ function projectAgentMetadata(
     consumed.add('goal');
     consumed.add('goalSetBy');
   }
+  // Agent steer (`agent:updated { agentId, steerable }`): a handshake or
+  // process stop changed whether the live session can take a steer.
+  if (typeof data.steerable === 'boolean') {
+    updates.steerable = data.steerable;
+    consumed.add('steerable');
+  }
   if (consumed.size === 1) return false;
   const metadata = applyAgentMetadataPatch(session.metadata, metadataPatch);
   updates.metadataPatch = metadataPatch;

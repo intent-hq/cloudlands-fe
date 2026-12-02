@@ -288,6 +288,26 @@ it('applies a conversation goal from agent:updated without a detail read (set, t
   expect(pendingGets).toHaveLength(0);
 });
 
+it('applies steerable from agent:updated without a detail read', () => {
+  const agent = knownAgent('steerable-live-update');
+  appStore.dispatch(bulkUpsertSessions([agent]));
+
+  push(agent, 'agent:updated', { steerable: true });
+  expect(appStore.state.agentSessions.byAgentId[agent.id].steerable).toBe(true);
+
+  push(agent, 'agent:updated', { steerable: false });
+  expect(appStore.state.agentSessions.byAgentId[agent.id].steerable).toBe(false);
+  expect(pendingGets).toHaveLength(0);
+});
+
+it('lands a session read whose only change is steerable (handshakes keep updatedAt)', () => {
+  const agent = knownAgent('steerable-same-updated-at');
+  appStore.dispatch(bulkUpsertSessions([agent]));
+
+  appStore.dispatch(bulkUpsertSessions([{ ...agent, steerable: true }]));
+  expect(appStore.state.agentSessions.byAgentId[agent.id].steerable).toBe(true);
+});
+
 it('lands a session read whose only change is the goal (goal writes keep updatedAt)', () => {
   const agent = knownAgent('goal-same-updated-at');
   appStore.dispatch(bulkUpsertSessions([agent]));

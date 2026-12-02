@@ -133,6 +133,9 @@ export function normalizeAgent(raw: Record<string, unknown>): AgentSession {
   // without `goal` replaces the previous one as unset (full-row deltas).
   session.goal = typeof raw.goal === 'string' && raw.goal.length > 0 ? raw.goal : undefined;
   session.goalSetBy = session.goal ? parseGoalSetBy(raw.goalSetBy) : undefined;
+  // Agent steer (`steerable`) is presence-detected: write it explicitly so a
+  // row from a daemon that dropped the field clears a stale value.
+  session.steerable = typeof raw.steerable === 'boolean' ? raw.steerable : undefined;
   session.providerReplacementRequired = readProviderReplacementRequired(
     raw.providerReplacementRequired,
   );
@@ -732,6 +735,8 @@ export class LiveAgentsClient implements AgentsClient {
     agentId: string;
     workspaceId: string;
     messageId: string;
+    /** `"steer"` delivers under the steer rules (`agentSteer: 1`); omitted interrupts. */
+    mode?: 'steer';
   }): Promise<MutationResult> {
     // `agent.sendQueuedMessageNow` (§5.5) atomically dequeues the persisted
     // entry and delivers its content as an interrupt send. NOT idempotent:
@@ -753,6 +758,7 @@ export class LiveAgentsClient implements AgentsClient {
         agentId: params.agentId,
         workspaceId: params.workspaceId,
         messageId: params.messageId,
+        ...(params.mode ? { mode: params.mode } : {}),
       });
       return {
         success: result.success,

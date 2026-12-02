@@ -1503,6 +1503,14 @@ describe('LiveAgentsClient mutations (fake transport)', () => {
     expect(normalizeAgent({ ...base, goal: 42 }).goal).toBeUndefined();
   });
 
+  it('normalizeAgent reads steerable as a boolean, else unset', () => {
+    const base = { id: 'agent-1', workspaceId: 'ws-1' };
+    expect(normalizeAgent({ ...base, steerable: true }).steerable).toBe(true);
+    expect(normalizeAgent({ ...base, steerable: false }).steerable).toBe(false);
+    expect(normalizeAgent({ ...base }).steerable).toBeUndefined();
+    expect(normalizeAgent({ ...base, steerable: 'yes' }).steerable).toBeUndefined();
+  });
+
   it('normalizeAgent reads goalSetBy only beside a goal', () => {
     const base = { id: 'agent-1', workspaceId: 'ws-1' };
     const setBy = { principalId: 'p-alice', displayName: 'Alice', login: null };

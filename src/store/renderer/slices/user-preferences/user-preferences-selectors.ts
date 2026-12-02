@@ -71,6 +71,10 @@ export const selectCollapseToolRuns = store.createSelector((state) => {
   return state.userPreferences?.collapseToolRuns ?? true;
 });
 
+export const selectForceSendSteers = store.createSelector((state) => {
+  return state.userPreferences?.forceSendSteers ?? false;
+});
+
 export const selectShellTransparencyEnabled = store.createSelector((state) => {
   return state.userPreferences?.shellTransparencyEnabled ?? true;
 });
