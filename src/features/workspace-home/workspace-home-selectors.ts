@@ -44,6 +44,14 @@ export const selectCanMoveWorkspaceHome = store.createSelector((state, workspace
   ),
 );
 
+/** The machine whose home opening banner shows ("Setting up home on …"), or ''. */
+export const selectHomeOpeningNodeId = store.createSelector((state, workspaceId: string) => {
+  const home = getItem(state.workspace.workspaces, workspaceId as Workspace['id'])?.home;
+  return home?.nodeId && selectWorkspaceHomeView.select(state, workspaceId)?.banner === 'opening'
+    ? home.nodeId
+    : '';
+});
+
 /** The key of the home's current failed opening, or '' when it has none. */
 export const selectHomeSetupFailureKey = store.createSelector((state, workspaceId: string) => {
   const home = getItem(state.workspace.workspaces, workspaceId as Workspace['id'])?.home;

@@ -18,6 +18,9 @@ import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/w
 import AgentLocationBadge from './AgentLocationBadge.svelte';
 import AgentPlacementNotice from './AgentPlacementNotice.svelte';
 import { remoteMachinesLoaded } from './remote-machines-slice';
+import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
+import type { WorkspaceHome } from '$shared/types/workspace-home';
+import { labelWorkspace } from '../../test/fixtures/workspace-labels-state';
 
 const navigation = vi.hoisted(() => ({ navigateToSettings: vi.fn(async () => {}) }));
 vi.mock('$lib/utils/workspace-navigation', () => navigation);
@@ -126,6 +129,30 @@ describe('agent placement notice', () => {
     const { container } = render(AgentPlacementNotice, { agentId: AGENT });
     expect(notice(container)?.dataset.agentPlacementNotice).toBe('starting');
     expect(notice(container)?.textContent).toContain('Starting on Mac mini…');
+  });
+
+  it('leaves the start to the home banner while the home opens on the same machine', () => {
+    const openingHome = (nodeId: string) =>
+      setWorkspaceEntity(
+        labelWorkspace('ws-1', {
+          home: {
+            homeId: 'h-1',
+            nodeId,
+            name: 'Mac mini',
+            state: 'attached',
+            setup: { state: 'running' },
+          } as WorkspaceHome,
+        }),
+      );
+    store.dispatch(openingHome('node-mac'));
+    seed(session({ effectiveIsolation: 'pending' }));
+    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    expect(notice(container)).toBeNull();
+
+    cleanup();
+    store.dispatch(openingHome('node-other'));
+    const other = render(AgentPlacementNotice, { agentId: AGENT });
+    expect(notice(other.container)?.dataset.agentPlacementNotice).toBe('starting');
   });
 
   it('says it is preparing the checkout, then running setup, with the output on request', async () => {

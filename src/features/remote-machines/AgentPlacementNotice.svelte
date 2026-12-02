@@ -54,6 +54,7 @@
     setupRetryKey,
   } from './remote-machines-slice';
   import { canRetrySetup } from './setup-retry';
+  import { selectHomeOpeningNodeId } from '$features/workspace-home/workspace-home-selectors';
 
   let {
     agentId,
@@ -100,6 +101,11 @@
     machineIdStore.set($agent$?.nodeId);
   });
   const machine$ = selectRemoteMachine(machineIdStore);
+  const workspaceIdStore = writable('');
+  $effect(() => {
+    workspaceIdStore.set($agent$?.workspaceId ?? '');
+  });
+  const homeOpeningNodeId$ = selectHomeOpeningNodeId(workspaceIdStore);
   const machinesVisible$ = selectRemoteMachinesVisible();
   const backendLabel$ = selectCurrentBackendLabel();
 
@@ -280,7 +286,8 @@
     </div>
   {/if}
 {:else if location && kind === 'starting'}
-  {#if !(location.cloud && phaseLineShown)}
+  <!-- The workspace's "Setting up home on …" banner already says this. -->
+  {#if !(location.cloud && phaseLineShown) && !(location.nodeId && location.nodeId === $homeOpeningNodeId$)}
     <div
       class="space-y-1.5 py-1.5 {OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS}"
       data-agent-placement-notice="starting"
