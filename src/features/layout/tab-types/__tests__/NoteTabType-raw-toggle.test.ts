@@ -132,7 +132,9 @@ vi.mock(
 vi.mock(
   '$store/renderer/slices/user-preferences/user-preferences-slice',
   async (importOriginal) => ({
-    ...(await importOriginal<object>()),
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-slice')
+    >()),
     setNoteFontStyle: (style: string) => ({
       type: 'fontSettings/setNoteFontStyle',
       payload: [style],
