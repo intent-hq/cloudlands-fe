@@ -126,6 +126,8 @@ vi.mock('../client-identity', async (importOriginal) => {
 
 vi.mock('../intentd-sidecar', () => ({
   onSidecarGaveUp: vi.fn(),
+  isSidecarStarting: () => false,
+  onSidecarStartingChanged: () => () => {},
   onSidecarStartupFailed: vi.fn((listener: (reason: string) => void) => {
     startupFailedListeners.push(listener);
     return () => {};

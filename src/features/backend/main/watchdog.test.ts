@@ -25,6 +25,8 @@ import {
   __setSidecarProcessForTesting,
   __startWatchdogForTesting,
   __SIDECAR_READY_TIMING_FOR_TESTING,
+  isSidecarStarting,
+  onSidecarStartingChanged,
 } from './intentd-sidecar';
 
 // Mock net.connect for socket probe tests
@@ -592,6 +594,34 @@ describe('Watchdog startup readiness budget', () => {
 
     expect(replacementProcess.kill).not.toHaveBeenCalled();
     expect(crashedProcess.kill).not.toHaveBeenCalled();
+  });
+
+  // intent-hq/intent#10525: the window says intentd is starting until the
+  // first probe answers, then main dials the daemon at once.
+  it('reports the sidecar as starting until its first probe answers', async () => {
+    vi.useFakeTimers();
+    mockProbesFailingUntil(3);
+    __setSidecarProcessForTesting(mockAliveProcess());
+    const changes: boolean[] = [];
+    onSidecarStartingChanged((starting) => changes.push(starting));
+
+    __startWatchdogForTesting('/test.sock', 100);
+    expect(isSidecarStarting()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(probeTimeoutMs + probeIntervalMs + 200);
+    expect(isSidecarStarting()).toBe(true);
+    expect(changes).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(isSidecarStarting()).toBe(false);
+    expect(changes).toEqual([false]);
+  });
+
+  it('does not report a starting sidecar once the process is gone', () => {
+    __setSidecarProcessForTesting(mockAliveProcess());
+    expect(isSidecarStarting()).toBe(true);
+    __setSidecarProcessForTesting(null);
+    expect(isSidecarStarting()).toBe(false);
   });
 
   it('switches to the 3-strikes steady-state regime after the first response', async () => {

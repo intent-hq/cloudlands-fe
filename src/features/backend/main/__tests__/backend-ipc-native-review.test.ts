@@ -35,6 +35,8 @@ vi.mock('../desktop-connections-store', async (original) => ({
 }));
 vi.mock('../intentd-sidecar', () => ({
   onSidecarGaveUp: vi.fn(),
+  isSidecarStarting: () => false,
+  onSidecarStartingChanged: () => () => {},
   onSidecarStartupFailed: vi.fn(),
   getLocalDaemonProtocolVersion: () => null,
   getSidecarStartupFailure: () => null,

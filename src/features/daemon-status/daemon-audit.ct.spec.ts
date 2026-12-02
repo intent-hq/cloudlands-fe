@@ -6,6 +6,7 @@ import Harness from './DaemonAuditHarness.svelte';
 for (const state of [
   'daemon-starting',
   'daemon-start-failed',
+  'sidecar-launching',
   'external',
   'long-host',
   'startup',
@@ -31,6 +32,10 @@ for (const state of [
     } else if (state === 'daemon-starting') {
       // A starting daemon is not lost: no spawn fallback or retry counter.
       await expect(page.getByTestId('daemon-startup-progress')).toBeVisible();
+      await expect(page.getByTestId('daemon-stopped-spawn-sidecar')).toHaveCount(0);
+      await expect(page.getByTestId('daemon-stopped-retrying')).toHaveCount(0);
+    } else if (state === 'sidecar-launching') {
+      await expect(page.getByTestId('daemon-sidecar-launching')).toBeVisible();
       await expect(page.getByTestId('daemon-stopped-spawn-sidecar')).toHaveCount(0);
       await expect(page.getByTestId('daemon-stopped-retrying')).toHaveCount(0);
     } else if (state === 'daemon-start-failed') {

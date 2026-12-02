@@ -74,6 +74,8 @@ const sidecar = vi.hoisted(() => ({
 }));
 vi.mock('../intentd-sidecar', () => ({
   onSidecarGaveUp: vi.fn(),
+  isSidecarStarting: () => false,
+  onSidecarStartingChanged: () => () => {},
   onSidecarStartupFailed: vi.fn(() => () => {}),
   getSidecarRunLog: vi.fn(() => ({ available: false })),
   getSidecarStartupFailure: vi.fn(() => null),

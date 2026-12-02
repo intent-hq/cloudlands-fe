@@ -20,6 +20,8 @@ import {
   __setSidecarPrioritySetterForTesting,
   getSidecarRunLog,
   getSidecarStartupFailure,
+  isSidecarStarting,
+  onSidecarStartingChanged,
   onSidecarStartupFailed,
   probeDaemonVersion,
   resolveIntentdBinaryPath,
@@ -441,6 +443,18 @@ describe('sidecar run-log capture (backend:get-sidecar-run-log contract)', () =>
       ['serve'],
       expect.objectContaining({ detached: false }),
     );
+  });
+
+  // intent-hq/intent#10525: the window shows "Starting intentd" from spawn
+  // until the daemon answers, and drops it when the process exits first.
+  it('reports the sidecar as starting from spawn until it exits', async () => {
+    const changes: boolean[] = [];
+    onSidecarStartingChanged((starting) => changes.push(starting));
+    const proc = await startWithFakeProc();
+    expect(isSidecarStarting()).toBe(true);
+    proc.emit('exit', 1, null);
+    expect(isSidecarStarting()).toBe(false);
+    expect(changes).toEqual([true, false]);
   });
 
   it('reports available:false with null fields before any run', () => {

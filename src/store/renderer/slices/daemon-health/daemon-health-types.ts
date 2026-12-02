@@ -364,6 +364,12 @@ export interface DaemonHealthState {
    */
   daemonStartup: DaemonStartupState | null;
   /**
+   * True while the app-managed intentd runs but has not answered yet
+   * (intent-hq/intent#10525): the overlay says it is starting instead of
+   * "Cannot connect". Cleared on connect.
+   */
+  sidecarStarting: boolean;
+  /**
    * Daemon-reported connection locality from the last system.status poll
    * (`host.locality`, PROTOCOL §5.7/§5.14), or null before the first poll.
    * Authoritative over the FE transport heuristic: it reflects a forced

@@ -53,6 +53,7 @@ describe('daemonHealthReducer', () => {
       connectionLimited: false,
       connectionLimitRetryAfterMs: null,
       daemonStartup: null,
+      sidecarStarting: false,
       hostLocality: null,
       sidecarGaveUp: false,
       sidecarGaveUpReason: null,
@@ -269,6 +270,28 @@ describe('daemonHealthReducer', () => {
 
       const connected = daemonHealthReducer(limited, connectionStatusChanged('connected'));
       expect(connected.connectionLimited).toBe(false);
+    });
+
+    // intent-hq/intent#10525: the app-managed intentd was spawned but has not
+    // answered yet; the overlay says it is starting instead of "Cannot connect".
+    it('tracks sidecarStarting from the status extras and clears it on connect', () => {
+      const launching = daemonHealthReducer(
+        initialState,
+        connectionStatusChanged('disconnected', undefined, { sidecarStarting: true }),
+      );
+      expect(launching.sidecarStarting).toBe(true);
+
+      const unscoped = daemonHealthReducer(launching, connectionStatusChanged('connecting'));
+      expect(unscoped.sidecarStarting).toBe(true);
+
+      const exited = daemonHealthReducer(
+        launching,
+        connectionStatusChanged('disconnected', undefined, { sidecarStarting: false }),
+      );
+      expect(exited.sidecarStarting).toBe(false);
+
+      const connected = daemonHealthReducer(launching, connectionStatusChanged('connected'));
+      expect(connected.sidecarStarting).toBe(false);
     });
 
     it('tracks the connection-limit retry wait alongside the posture', () => {

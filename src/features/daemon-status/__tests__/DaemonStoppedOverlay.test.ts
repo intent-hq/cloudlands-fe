@@ -176,7 +176,12 @@ async function showOverlay(
  */
 async function showOverlayNeverConnected(
   transport?: BackendTransportInfo,
-  extras?: { sidecarGaveUp?: boolean; sidecarStartupFailed?: boolean; reason?: string },
+  extras?: {
+    sidecarGaveUp?: boolean;
+    sidecarStartupFailed?: boolean;
+    reason?: string;
+    sidecarStarting?: boolean;
+  },
 ) {
   stopDaemonHealthSaga?.();
   invokeMock.mockImplementation(async (channel: string, ...args: unknown[]) => {
@@ -708,6 +713,27 @@ describe('DaemonStoppedOverlay', () => {
     expect(overlay()!.textContent).toContain('starting it automatically');
     expect(overlay()!.textContent).not.toContain('was lost');
     expect(overlay()!.textContent).not.toContain('restarting');
+  });
+
+  // intent-hq/intent#10525: the app launched its own intentd, which has not
+  // bound its socket yet — that is not a connection failure.
+  it('says intentd is starting, not "could not connect", while the local sidecar launches', async () => {
+    render(DaemonStoppedOverlay);
+    await showOverlayNeverConnected(sidecarTransport, { sidecarStarting: true });
+    const launching = screen.getByTestId('daemon-sidecar-launching');
+    expect(launching.textContent).toContain('Starting intentd');
+    expect(overlay()!.getAttribute('aria-labelledby')).toBe(
+      launching.querySelector('h2')!.getAttribute('id'),
+    );
+    expect(overlay()!.textContent).not.toContain('Could not connect');
+    expect(screen.queryByTestId('daemon-stopped-retrying')).toBeNull();
+    expect(screen.queryByTestId('daemon-stopped-spawn-sidecar')).toBeNull();
+
+    dispatchAndFlush(
+      connectionStatusChanged('disconnected', sidecarTransport, { sidecarStarting: false }),
+    );
+    expect(screen.queryByTestId('daemon-sidecar-launching')).toBeNull();
+    expect(overlay()!.textContent).toContain('Could not connect to the intentd daemon');
   });
 
   it('says "could not connect" with the sidecar fallback when never connected in external posture', async () => {

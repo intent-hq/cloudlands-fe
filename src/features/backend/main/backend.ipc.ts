@@ -103,7 +103,9 @@ import {
   getLocalDaemonProtocolVersion,
   getSidecarRunLog,
   getSidecarStartupFailure,
+  isSidecarStarting,
   onSidecarGaveUp,
+  onSidecarStartingChanged,
   onSidecarStartupFailed,
   spawnSidecarOnDemand,
 } from './intentd-sidecar';
@@ -2682,6 +2684,7 @@ function backendStatusPayload(
   return buildBackendStatusPayload(client, {
     pinnedVersion: getPinnedVersion(),
     updateMarker: daemonUpdateMarker(backendId),
+    sidecarStarting: backendId === LOCAL_CONNECTION_ID && isSidecarStarting(),
     ...options,
   });
 }
@@ -5193,6 +5196,16 @@ export function registerBackendHandlers(): void {
     broadcastBackendStatus(LOCAL_CONNECTION_ID, instance, {
       extras: { sidecarStartupFailed: true, reason },
     });
+  });
+
+  // The local sidecar started launching, answered its first probe, or exited
+  // before answering (intent-hq/intent#10525). Once it answers, dial it now
+  // rather than waiting out the reconnect backoff.
+  onSidecarStartingChanged((starting) => {
+    poolAuxiliary('sidecar');
+    const instance = getBackendClient();
+    if (!starting) instance.retryNow();
+    broadcastBackendStatus(LOCAL_CONNECTION_ID, instance);
   });
 
   // Crash-looping sidecar: the restart policy exhausted its attempts. Reuse
