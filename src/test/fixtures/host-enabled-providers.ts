@@ -8,6 +8,14 @@ import {
   hostExecutionReceived,
 } from '$store/renderer/slices/host-execution/host-execution-slice';
 import { admitLegacyPrincipal } from './principal-state';
+import { getItem, getItems } from '@themislib/themis/utils/collections/collection-utils';
+import {
+  setWorkspaceEntity,
+  setWorkspaceHasLoaded,
+  updateWorkspaceEntity,
+} from '$store/renderer/slices/workspace/workspace-slice';
+import { selectPrincipalActionContext } from '$store/renderer/slices/principal/principal-selectors';
+import { createMockWorkspace } from '../factories/workspace.factory';
 import { HOST_EXECUTION_FIXTURE } from './host-execution-state';
 
 /**
@@ -24,7 +32,11 @@ import { HOST_EXECUTION_FIXTURE } from './host-execution-state';
  * with the current `clearEpoch`. Later calls on the same connection only
  * replace the list.
  */
-export function setHostEnabledProviders(ids: string[] | null, role: HostRole = 'owner'): void {
+export function setHostEnabledProviders(
+  ids: string[] | null,
+  role: HostRole = 'owner',
+  { workspaceIds = [] }: { workspaceIds?: string[] } = {},
+): void {
   if (!store.state.principal.context || !store.state.principal.snapshot) admitLegacyPrincipal();
   const { principal } = store.state;
   const context = principal.context!;
@@ -63,6 +75,32 @@ export function setHostEnabledProviders(ids: string[] | null, role: HostRole = '
       ...execution,
       ...(ids === null ? { enabledProviderIds: undefined } : { enabledProviderIds: ids }),
     }),
+  );
+  if (role === 'owner') admitOwnerWorkspaces(workspaceIds);
+}
+
+/**
+ * With host membership, workspace management needs the row a current daemon
+ * sends (`canManage: true` for the owner) and a list read under the current
+ * admission; without them an owner looks like a guest in workspace scope.
+ * Seed `workspaceCatalogReceived` after this, as the daemon resends it.
+ */
+function admitOwnerWorkspaces(workspaceIds: string[]): void {
+  for (const workspace of getItems(store.state.workspace.workspaces)) {
+    store.dispatch(updateWorkspaceEntity(workspace.id, { myRole: 'owner', canManage: true }));
+  }
+  for (const id of workspaceIds) {
+    if (getItem(store.state.workspace.workspaces, id)) continue;
+    store.dispatch(
+      setWorkspaceEntity(createMockWorkspace({ id, myRole: 'owner', canManage: true })),
+    );
+  }
+  store.dispatch(
+    setWorkspaceHasLoaded(
+      true,
+      store.state.connections.windowBackendId,
+      selectPrincipalActionContext.select(store.state),
+    ),
   );
 }
 
