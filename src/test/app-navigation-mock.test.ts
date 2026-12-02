@@ -1,3 +1,5 @@
+// Reads SvelteKit's navigation source; the mock's export list must follow an upgrade.
+// @verify-changed-triggers: package.json, pnpm-lock.yaml, src/__mocks__/$app/navigation.ts
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
