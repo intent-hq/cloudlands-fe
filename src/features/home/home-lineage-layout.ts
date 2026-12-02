@@ -51,7 +51,7 @@ function childrenIndex(workspaces: readonly Workspace[]): Map<string, Workspace[
 }
 
 /** The workspaces with a parent or a child among `workspaces` (deleted rows do not count). */
-export function homeLineageMembers(workspaces: readonly Workspace[]): Workspace[] {
+function homeLineageMembers(workspaces: readonly Workspace[]): Workspace[] {
   const shown = workspaces.filter(visible);
   const children = childrenIndex(shown);
   const ids = new Set<string>(shown.map((workspace) => workspace.id));
@@ -65,7 +65,7 @@ export function homeLineageMembers(workspaces: readonly Workspace[]): Workspace[
 }
 
 /** Home offers the Lineage view only when some workspace in scope has a parent or a child. */
-export function hasHomeLineage(workspaces: readonly Workspace[]): boolean {
+function hasHomeLineage(workspaces: readonly Workspace[]): boolean {
   return homeLineageMembers(workspaces).length > 0;
 }
 

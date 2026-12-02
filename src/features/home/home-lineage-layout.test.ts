@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { WorkspaceStatus, type Workspace } from '$shared/types';
 import { WorkspaceId } from '$shared/types/branded-ids';
 import { createMockWorkspace } from '../../test/factories/workspace.factory';
-import {
-  hasHomeLineage,
-  homeLineageMembers,
-  homeLineageView,
-  layoutHomeLineage,
-} from './home-lineage-layout';
+import { homeLineageView, layoutHomeLineage } from './home-lineage-layout';
+
+const hasHomeLineage = (workspaces: Workspace[]) =>
+  homeLineageView('list', workspaces, true).available;
+const memberIds = (workspaces: Workspace[]) =>
+  layoutHomeLineage(
+    workspaces,
+    new Set<string>(workspaces.map((workspace) => workspace.id)),
+  ).nodes.map((node) => node.workspace.id);
 
 function ws(id: string, parent?: string, day = 1, overrides: Partial<Workspace> = {}) {
   return createMockWorkspace({
@@ -42,16 +45,9 @@ const tree = [
   ws('c', 'other', 5),
 ];
 
-describe('homeLineageMembers', () => {
+describe('lineage members', () => {
   it('keeps workspaces with a parent or a child and leaves the rest out', () => {
-    expect(homeLineageMembers(tree).map((workspace) => workspace.id)).toEqual([
-      'root',
-      'b',
-      'a',
-      'a1',
-      'other',
-      'c',
-    ]);
+    expect(memberIds(tree).sort()).toEqual(['a', 'a1', 'b', 'c', 'other', 'root']);
     expect(hasHomeLineage(tree)).toBe(true);
     expect(hasHomeLineage([ws('lonely'), ws('alone')])).toBe(false);
   });
