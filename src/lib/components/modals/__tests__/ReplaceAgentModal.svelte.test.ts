@@ -13,6 +13,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { m } from '$shared/paraglide/messages.js';
 import { buildReplaceAgentHandoffMessage } from '$shared/utils/replace-agent-handoff';
 import { store } from '$store/renderer/store';
+import { providerModelsLoaded } from '$store/renderer/slices/provider-models/provider-models-slice';
+import { setupPreviewProviders } from '$lib/components/settings/provider-selector.preview';
+import {
+  setupStartOnPreview,
+  startOnPreviewMachine,
+} from '$lib/components/workspace/initializer/start-on.preview-fixtures';
 import { warmImport } from '../../../../test/warm-import';
 
 // Pre-warm the component module graph so the cold dynamic import is not
@@ -76,25 +82,59 @@ describe('ReplaceAgentModal', () => {
     );
   });
 
-  it("keeps a remote agent's replacement on its machine, on its current model", async () => {
-    await renderModal({
+  describe('agent on another machine', () => {
+    const remoteAgent = {
       workspaceId: 'ws-replace',
-      agent: {
-        workspaceId: 'ws-replace',
-        model: 'gpt-5.5',
-        provider: 'codex',
-        nodeId: 'node-1',
-        placement: { target: 'remote', checkout: 'isolated' },
-      },
+      model: 'gpt-5.5',
+      provider: 'codex',
+      nodeId: 'd-studio',
+      nodeName: 'Mac Studio',
+      placement: { target: 'remote', checkout: 'isolated' },
+    };
+
+    it("keeps the replacement on its machine and lists that machine's models", async () => {
+      const restoreProviders = setupPreviewProviders();
+      const restoreMachines = setupStartOnPreview(
+        [startOnPreviewMachine('d-studio', 'Mac Studio', 'connected', ['gpt-5.5'])],
+        { remoteBackend: false },
+      );
+      const epoch = store.state.providerModels.clearEpoch;
+      for (const id of ['codex', 'claude-code'])
+        store.dispatch(
+          providerModelsLoaded(
+            id,
+            { models: [{ value: 'gpt-5.5', label: 'GPT-5.5' }] } as never,
+            epoch,
+          ),
+        );
+      try {
+        await renderModal({ workspaceId: 'ws-replace', agent: remoteAgent });
+
+        await screen.findByRole('dialog', { name: m.modals_replaceAgent_title() });
+        await waitFor(() => expect(screen.getByText(/GPT-5\.5/)).toBeTruthy());
+        expect(screen.getByText(/Mac Studio/)).toBeTruthy();
+        await fireEvent.click(
+          screen.getByRole('button', { name: m.modals_replaceAgent_instruction_ariaLabel() }),
+        );
+        expect(getTextarea().value).toContain(
+          'provider: "codex", model: "gpt-5.5", placement: { target: "remote", nodeId: "d-studio" } }',
+        );
+      } finally {
+        restoreMachines();
+        restoreProviders();
+      }
     });
 
-    await screen.findByRole('dialog', { name: m.modals_replaceAgent_title() });
-    await fireEvent.click(
-      screen.getByRole('button', { name: m.modals_replaceAgent_instruction_ariaLabel() }),
-    );
-    expect(getTextarea().value).toContain(
-      'provider: "codex", model: "gpt-5.5", placement: { target: "remote", nodeId: "node-1" } }',
-    );
+    it('keeps the old hand-off when remote agents are off', async () => {
+      await renderModal({ workspaceId: 'ws-replace', agent: remoteAgent });
+
+      await screen.findByRole('dialog', { name: m.modals_replaceAgent_title() });
+      await fireEvent.click(
+        screen.getByRole('button', { name: m.modals_replaceAgent_instruction_ariaLabel() }),
+      );
+      expect(getTextarea().value).not.toContain('placement:');
+      expect(getTextarea().value).not.toContain('model:');
+    });
   });
 
   it('sends the edited text exactly once and closes the modal', async () => {

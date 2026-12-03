@@ -14,6 +14,10 @@
    * restoration, Escape handling, and outside dismissal.
    */
   import { agentMachineLocation } from '$features/remote-machines/agent-location';
+  import {
+    selectRemoteMachinesVisible,
+    selectRemoteModelSwitchSupport,
+  } from '$features/remote-machines/remote-machines-selectors';
   import ModelPicker from '$lib/components/chat/input/ModelPicker.svelte';
   import { FormDialog } from '$lib/components/patterns/confirm';
   import * as Accordion from '$lib/components/ui/accordion';
@@ -77,11 +81,19 @@
         workspaceId || undefined,
       )?.id || rawProvider
     : null;
-  // A remote agent's replacement stays on its machine (or cloud entry), so the
-  // picker lists that machine's models; without a known place, no picker.
+  // A machine agent's replacement stays on its machine, so the picker lists
+  // that machine's models. Cloud agents and unknown places get no picker.
+  // Same gate as Start On: remote agents on (Labs) and a backend that takes a
+  // model pick for a machine. Otherwise the hand-off stays as before.
   // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
-  const placement = replaceAgentPlacement(agent);
-  const machineId = placement?.target === 'remote' ? placement.nodeId : undefined;
+  const machinePlacement = replaceAgentPlacement(agent);
+  const placement =
+    machinePlacement &&
+    selectRemoteMachinesVisible.select(appStore.state) &&
+    selectRemoteModelSwitchSupport.select(appStore.state) === 'supported'
+      ? machinePlacement
+      : null;
+  const machineId = placement?.nodeId;
   // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
   const showPicker = !!workspaceId && (agentMachineLocation(agent) === null || !!placement);
   // A top-level agent created without a model gets the workspace default, not

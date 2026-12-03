@@ -1,5 +1,7 @@
 <script module lang="ts">
   import { definePreview } from '$lib/component-catalog/preview-definition';
+  import { store } from '$store/renderer/store';
+  import { providerModelsLoaded } from '$store/renderer/slices/provider-models/provider-models-slice';
   import { setupPreviewProviders } from '$lib/components/settings/provider-selector.preview';
   import { setupModelPickerPreviewHandler } from '../../../test/catalog-preview-ipc';
   import {
@@ -8,10 +10,19 @@
   } from '$lib/components/workspace/initializer/start-on.preview-fixtures';
 
   function setupRemoteMachine() {
-    return setupStartOnPreview(
+    const restore = setupStartOnPreview(
       [startOnPreviewMachine('d-studio', 'Mac Studio', 'connected', ['gpt-5.5', 'gpt-5.5-mini'])],
       { remoteBackend: false },
     );
+    // The app's provider-models saga fills these; the trigger waits for them.
+    const epoch = store.state.providerModels.clearEpoch;
+    const models = [
+      { value: 'gpt-5.5', label: 'GPT-5.5' },
+      { value: 'gpt-5.5-mini', label: 'GPT-5.5 mini' },
+    ];
+    for (const id of ['codex', 'claude-code'])
+      store.dispatch(providerModelsLoaded(id, { models } as never, epoch));
+    return restore;
   }
 
   function setupPickerModels() {
@@ -48,7 +59,6 @@
   import { WorkspaceStatusEnum } from '$shared/types';
   import type { AgentSession } from '$shared/types/agent-session';
   import { WorkspaceId } from '$shared/types/branded-ids';
-  import { store } from '$store/renderer/store';
   import {
     removeWorkspaceEntity,
     setWorkspaceEntity,

@@ -1,4 +1,3 @@
-import { isCloudTarget } from '$shared/types/agent-node';
 import type { AgentSession } from '$shared/types/agent-session';
 
 export interface ReplaceAgentHandoffParams {
@@ -12,12 +11,12 @@ export interface ReplaceAgentHandoffParams {
   placement?: ReplaceAgentPlacement | null;
 }
 
-export type ReplaceAgentPlacement =
-  { target: 'remote'; nodeId: string } | { target: 'cloud'; cloudMachineId: string };
+export type ReplaceAgentPlacement = { target: 'remote'; nodeId: string };
 
 /**
- * Keeps a remote agent's replacement where its models were listed: the same
- * machine, or a new sandbox from the same cloud entry. Null for a local agent.
+ * Keeps a machine agent's replacement on the machine whose models were
+ * listed. Null for a local agent, and for a cloud agent: its sandbox models
+ * are not listed, so its replacement keeps the backend's placement.
  */
 export function replaceAgentPlacement(
   agent: AgentSession | null | undefined,
@@ -27,8 +26,6 @@ export function replaceAgentPlacement(
     const nodeId = agent?.nodeId || placement.nodeId;
     return nodeId ? { target: 'remote', nodeId } : null;
   }
-  if (isCloudTarget(placement?.target) && placement?.cloudMachineId)
-    return { target: 'cloud', cloudMachineId: placement.cloudMachineId };
   return null;
 }
 
@@ -49,12 +46,8 @@ function createOptionsLiteral({
     parts.push(`provider: ${JSON.stringify(model.providerId)}`);
     parts.push(`model: ${JSON.stringify(model.modelId)}`);
   }
-  if (placement?.target === 'remote')
+  if (placement)
     parts.push(`placement: { target: "remote", nodeId: ${JSON.stringify(placement.nodeId)} }`);
-  if (placement?.target === 'cloud')
-    parts.push(
-      `placement: { target: "cloud", cloudMachineId: ${JSON.stringify(placement.cloudMachineId)} }`,
-    );
   return `{ ${parts.join(', ')} }`;
 }
 

@@ -166,7 +166,7 @@ describe('replacement placement', () => {
     ).toEqual({ target: 'remote', nodeId: 'node-1' });
   });
 
-  it('starts a cloud agent in a new sandbox from the same entry', () => {
+  it('names no placement for a cloud agent, whose sandbox models are not listed', () => {
     expect(
       replaceAgentPlacement(
         agent({
@@ -174,7 +174,7 @@ describe('replacement placement', () => {
           placement: { target: 'e2b', checkout: 'isolated', cloudMachineId: 'e2b' },
         }),
       ),
-    ).toEqual({ target: 'cloud', cloudMachineId: 'e2b' });
+    ).toBeNull();
   });
 
   it('names no placement for a local agent or an unbound remote one', () => {
