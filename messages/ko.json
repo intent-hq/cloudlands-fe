@@ -1,4 +1,6 @@
 {
+  "settings_voice_fal_description": "fal.ai를 통한 클라우드 음성 변환입니다. fal.ai API 키가 필요합니다.",
+  "settings_voice_fal_model_ariaLabel": "fal.ai 음성 변환 모델",
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "acceptChanges_backgroundGit_commitFailed_error": "커밋하지 못했습니다",
   "acceptChanges_backgroundGit_commitMessageRequired_error": "커밋 메시지가 필요합니다",

@@ -1,4 +1,6 @@
 {
+  "settings_voice_fal_description": "通过 fal.ai 进行云端转录。需要 fal.ai API 密钥。",
+  "settings_voice_fal_model_ariaLabel": "fal.ai 转录模型",
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "acceptChanges_backgroundGit_commitFailed_error": "提交失败",
   "acceptChanges_backgroundGit_commitMessageRequired_error": "提交信息为必填项",

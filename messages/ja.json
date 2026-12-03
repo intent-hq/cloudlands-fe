@@ -1,4 +1,6 @@
 {
+  "settings_voice_fal_description": "fal.ai を使用したクラウド文字起こし。fal.ai の API キーが必要です。",
+  "settings_voice_fal_model_ariaLabel": "fal.ai の文字起こしモデル",
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "acceptChanges_backgroundGit_commitFailed_error": "コミットできませんでした",
   "acceptChanges_backgroundGit_commitMessageRequired_error": "コミットメッセージは必須です",
