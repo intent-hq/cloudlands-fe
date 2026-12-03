@@ -101,15 +101,12 @@ const endsOperand = (token) =>
   OPERAND_END_TOKENS.has(token) ||
   (token > ts.SyntaxKind.LastReservedWord && token <= ts.SyntaxKind.LastKeyword);
 
-// Index of the `}` that closes the Svelte tag or expression whose `{` is at `openIndex`
-// (`{#if …}`, `{:else if …}`, `{@const …}`, `{value}`, `${…}`), or -1 when it never
-// closes. The TypeScript scanner reads the contents, so `<`, quotes, template literals,
-// regex literals and comments inside never end it early (cloudlands-fe#5291: a `<=` in
-// an `{#if}` condition was read as a tag start). A `/` after a block keyword such as
-// `#if` starts a regex.
-export function svelteTagEnd(text, openIndex) {
+// Index of the unmatched `}` at or after `start`, or -1. The TypeScript scanner reads the
+// code, so `<`, quotes, template literals, regex literals and comments never end it
+// early. A `/` after a block keyword such as `#if` starts a regex.
+function closingBrace(text, start) {
   const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard);
-  scanner.setText(text, openIndex + 1);
+  scanner.setText(text, start);
   const open = [];
   let previous;
   for (;;) {
@@ -134,6 +131,17 @@ export function svelteTagEnd(text, openIndex) {
     previous = token;
   }
 }
+
+// Index of the `}` closing the JavaScript `{` at `openIndex` (a `${…}` substitution or
+// an object literal), or -1 when it never closes.
+export const expressionEnd = (text, openIndex) => closingBrace(text, openIndex + 1);
+
+// Index of the `}` closing the Svelte markup tag whose `{` is at `openIndex` (`{#if …}`,
+// `{:else if …}`, `{/if}`, `{@const …}`, `{value}`), or -1 when it never closes
+// (cloudlands-fe#5291: a `<=` in an `{#if}` condition was read as an HTML tag start).
+// Svelte reads `{/` as a block close, never a regex.
+export const svelteTagEnd = (text, openIndex) =>
+  closingBrace(text, openIndex + (text[openIndex + 1] === '/' ? 2 : 1));
 
 // A source file for `.ts` / `.js` text, or for the script blocks of a `.svelte`
 // component (see `svelteScriptText`). Node positions are offsets into `text`.

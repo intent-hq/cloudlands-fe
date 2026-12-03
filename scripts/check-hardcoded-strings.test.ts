@@ -605,6 +605,38 @@ describe('hardcoded user-facing string gate', () => {
     );
   });
 
+  it('reads `{/…}` block closes before a closing element as tags, not regexes', () => {
+    withFixture(
+      {
+        'Example.svelte': [
+          '<script lang="ts">',
+          '  let title = $state("");',
+          '</script>',
+          '',
+          // Reduced from RowsCatalogPreview.svelte, review of cloudlands-fe#5329.
+          '<ListView>',
+          '  {#snippet row({ item })}',
+          '    <ListRow>{#snippet title()}{item.title}{/snippet}</ListRow>',
+          '  {/snippet}',
+          '</ListView>',
+          '<ListRow>',
+          '  {#snippet title()}Disabled row{/snippet}',
+          '  {#snippet trailing()}<Badge>Loading</Badge>{/snippet}',
+          '</ListRow>',
+          "<div>{#if title}{title}{/if}</div><span>{title || 'Untitled'}</span>",
+        ].join('\n'),
+      },
+      (dir) => {
+        const result = runGate([dir]);
+        expect(result.exitCode).toBe(1);
+        expect(result.output).toContain('Example.svelte:11  [template text] "Disabled row"');
+        expect(result.output).toContain('Example.svelte:12  [template text] "Loading"');
+        expect(result.output).toContain('Example.svelte:14  [fallback literal] "Untitled"');
+        expect(result.output).toMatch(/Found 3 new/);
+      },
+    );
+  });
+
   it('flags || fallback literals in template expressions but not m.* usage', () => {
     withFixture(
       {

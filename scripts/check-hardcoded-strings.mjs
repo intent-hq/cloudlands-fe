@@ -40,7 +40,12 @@ import {
   SKIP_DIRS,
 } from './hardcoded-strings-scope.mjs';
 import { scriptArgs } from './script-args.mjs';
-import { svelteMarkupText, svelteScriptBlocks, svelteTagEnd } from './source-ast-lib.mjs';
+import {
+  expressionEnd,
+  svelteMarkupText,
+  svelteScriptBlocks,
+  svelteTagEnd,
+} from './source-ast-lib.mjs';
 
 const ROOT = process.cwd();
 const DEFAULT_BASELINE = resolve(ROOT, 'scripts/hardcoded-strings-baseline.json');
@@ -258,7 +263,7 @@ function extractStringLiterals(expr) {
         continue;
       }
       if (quote === '`' && expr[i] === '$' && expr[i + 1] === '{') {
-        const end = svelteTagEnd(expr, i + 1);
+        const end = expressionEnd(expr, i + 1);
         value += ' ';
         i = end === -1 ? expr.length : end + 1;
         continue;
