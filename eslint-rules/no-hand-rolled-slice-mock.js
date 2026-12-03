@@ -33,4 +33,5 @@ export default createCompleteModuleMockRule({
     'vi.mock(<path>, async (importOriginal) => ({ ...(await ' +
     "importOriginal<typeof import('<path>')>()), someAction: ... })).",
   target: SLICE_MODULE,
+  autofix: true,
 });

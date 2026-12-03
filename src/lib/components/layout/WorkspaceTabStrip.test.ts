@@ -143,7 +143,10 @@ vi.mock(
       }),
   }),
 );
-vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-slice', () => ({
+vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace-tasks/workspace-tasks-slice')
+  >()),
   ensureWorkspaceTasksLoaded: (workspaceId: string) => ({
     type: 'workspaceTasks/ensureWorkspaceTasksLoaded',
     payload: [workspaceId],

@@ -22,6 +22,8 @@ const tester = new RuleTester({
 const error = (line) => ({ messageId: 'handRolled', line });
 const WORKSPACE = '$store/renderer/slices/workspace/workspace-slice';
 const LAYOUT = '$store/renderer/slices/app-layout/app-layout-slice';
+const real = (module, param = 'importOriginal') =>
+  `...(await ${param}<typeof import('${module}')>())`;
 
 describe('no-hand-rolled-slice-mock guidance', () => {
   it('points at the spread and the incident', () => {
@@ -106,7 +108,49 @@ vi.mock('$lib/components/layout/panel-slice', () => ({}));`,
       filename,
       code: `
 vi.mock('${WORKSPACE}', () => ({ workspaceSelected: vi.fn() }));`,
+      output: `
+vi.mock('${WORKSPACE}', async (importOriginal) => ({ ${real(WORKSPACE)}, workspaceSelected: vi.fn() }));`,
       errors: [error(2)],
+    },
+    {
+      name: 'a multi-line factory keeps the first override and its comment in place',
+      filename,
+      code: `
+vi.mock('${LAYOUT}', () => ({
+  // Opened by the test.
+  openPanel: vi.fn(),
+}));`,
+      output: `
+vi.mock('${LAYOUT}', async (importOriginal) => ({
+  ${real(LAYOUT)},
+  // Opened by the test.
+  openPanel: vi.fn(),
+}));`,
+      errors: [error(2)],
+    },
+    {
+      name: 'a block-bodied factory that returns object literals',
+      filename,
+      code: `
+vi.mock('${WORKSPACE}', (load) => {
+  const workspaceSelected = vi.fn();
+  return { workspaceSelected };
+});`,
+      output: `
+vi.mock('${WORKSPACE}', async (load) => {
+  const workspaceSelected = vi.fn();
+  return { ${real(WORKSPACE, 'load')}, workspaceSelected };
+});`,
+      errors: [error(2)],
+    },
+    {
+      name: 'a hoisted object the rule cannot read',
+      filename,
+      code: `
+const slice = vi.hoisted(() => ({ workspaceSelected: vi.fn() }));
+vi.mock('${WORKSPACE}', () => slice);`,
+      output: null,
+      errors: [error(3)],
     },
     {
       name: 'a nested slice, vi.doMock and a relative path',
@@ -114,6 +158,9 @@ vi.mock('${WORKSPACE}', () => ({ workspaceSelected: vi.fn() }));`,
       code: `
 vi.mock('$store/renderer/slices/agent/session/agent-session-slice', () => ({}));
 vi.doMock('../workspace-slice', () => ({ workspaceSelected: vi.fn() }));`,
+      output: `
+vi.mock('$store/renderer/slices/agent/session/agent-session-slice', async (importOriginal) => ({ ${real('$store/renderer/slices/agent/session/agent-session-slice')} }));
+vi.doMock('../workspace-slice', async (importOriginal) => ({ ${real('../workspace-slice')}, workspaceSelected: vi.fn() }));`,
       errors: [error(2), error(3)],
     },
     {
@@ -124,6 +171,7 @@ vi.mock('${WORKSPACE}', async (importOriginal) => ({
   workspaceSelected: vi.fn(),
   ...(await importOriginal()),
 }));`,
+      output: null,
       errors: [error(2)],
     },
     {
@@ -133,6 +181,9 @@ vi.mock('${WORKSPACE}', async (importOriginal) => ({
       code: `
 vi.mock('${WORKSPACE}', () => ({ workspaceSelected: vi.fn() }));
 vi.mock('${LAYOUT}', () => ({ openPanel: vi.fn() }));`,
+      output: `
+vi.mock('${WORKSPACE}', () => ({ workspaceSelected: vi.fn() }));
+vi.mock('${LAYOUT}', async (importOriginal) => ({ ${real(LAYOUT)}, openPanel: vi.fn() }));`,
       errors: [error(3)],
     },
   ],

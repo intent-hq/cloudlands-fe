@@ -132,12 +132,18 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (i
   },
 }));
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-slice', () => ({
-  ensureAgentSessionLoaded: vi.fn((workspaceId: string, agentId: string) => ({
-    type: 'workspaceAgents/ensureAgentSessionLoaded',
-    payload: [workspaceId, agentId],
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-slice')
+    >()),
+    ensureAgentSessionLoaded: vi.fn((workspaceId: string, agentId: string) => ({
+      type: 'workspaceAgents/ensureAgentSessionLoaded',
+      payload: [workspaceId, agentId],
+    })),
+  }),
+);
 
 const baseWorkspace = {
   id: 'ws-1',

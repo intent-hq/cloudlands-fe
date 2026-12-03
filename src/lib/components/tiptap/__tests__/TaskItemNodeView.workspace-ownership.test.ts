@@ -146,9 +146,15 @@ vi.mock('$features/tasks/tasks-write-service', () => ({
   updateTaskNoteStatus: mocks.updateStatus,
   createPrerequisiteTask: vi.fn(),
 }));
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-slice', () => ({
-  delegateExistingTaskRequested: (...payload: unknown[]) => ({ type: 'delegate', payload }),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-slice')
+    >()),
+    delegateExistingTaskRequested: (...payload: unknown[]) => ({ type: 'delegate', payload }),
+  }),
+);
 vi.mock('$lib/utils/workspace-navigation', () => ({
   navigateToNote: mocks.navigate,
   findSourcePanelId: () => undefined,

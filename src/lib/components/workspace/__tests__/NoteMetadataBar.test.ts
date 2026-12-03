@@ -113,35 +113,48 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (i
   },
 }));
 
-vi.mock('$store/renderer/slices/app-layout/app-layout-slice', () => ({
+vi.mock('$store/renderer/slices/app-layout/app-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/app-layout/app-layout-slice')>()),
   openAgentTabRequested: vi.fn((workspaceId: string, options: unknown) => ({
     type: 'appLayout/openAgentTabRequested',
     payload: [workspaceId, options],
   })),
 }));
 
-vi.mock('$store/renderer/slices/workspace-navigation/workspace-navigation-slice', () => ({
-  openWorkspaceChatChanges: vi.fn((...payload: unknown[]) => ({
-    type: 'workspaceNavigation/openWorkspaceChatChanges',
-    payload,
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-navigation/workspace-navigation-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-navigation/workspace-navigation-slice')
+    >()),
+    openWorkspaceChatChanges: vi.fn((...payload: unknown[]) => ({
+      type: 'workspaceNavigation/openWorkspaceChatChanges',
+      payload,
+    })),
+  }),
+);
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-slice', () => ({
-  ensureAgentSessionLoaded: vi.fn((workspaceId: string, agentId: string) => ({
-    type: 'workspaceAgents/ensureAgentSessionLoaded',
-    payload: [workspaceId, agentId],
-  })),
-  restoreAgentSessionRequested: vi.fn((workspaceId: string, agentId: string) => ({
-    type: 'workspaceAgents/restoreAgentSessionRequested',
-    payload: [workspaceId, agentId],
-    promise: Promise.resolve(null),
-  })),
-  runAgentForNoteRequested: vi.fn((workspaceId: string, noteId: string, title: string) => ({
-    type: 'workspaceAgents/runAgentForNoteRequested',
-    payload: [workspaceId, noteId, title],
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-slice')
+    >()),
+    ensureAgentSessionLoaded: vi.fn((workspaceId: string, agentId: string) => ({
+      type: 'workspaceAgents/ensureAgentSessionLoaded',
+      payload: [workspaceId, agentId],
+    })),
+    restoreAgentSessionRequested: vi.fn((workspaceId: string, agentId: string) => ({
+      type: 'workspaceAgents/restoreAgentSessionRequested',
+      payload: [workspaceId, agentId],
+      promise: Promise.resolve(null),
+    })),
+    runAgentForNoteRequested: vi.fn((workspaceId: string, noteId: string, title: string) => ({
+      type: 'workspaceAgents/runAgentForNoteRequested',
+      payload: [workspaceId, noteId, title],
+    })),
+  }),
+);
 
 vi.mock('$features/agent/components/agent-avatar/AgentAvatar.svelte', async () => ({
   default: (await import('../sidebar/__tests__/mocks/MockSimple.svelte')).default,

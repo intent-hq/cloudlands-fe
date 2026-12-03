@@ -124,7 +124,8 @@ vi.mock(
     ),
   }),
 );
-vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/terminals/terminals-slice')>()),
   closeActiveTerminalRequested: vi.fn((workspaceId: string) => ({ payload: [workspaceId] })),
   toggleTerminalOverlay: vi.fn((workspaceId: string) => ({ payload: [workspaceId] })),
 }));

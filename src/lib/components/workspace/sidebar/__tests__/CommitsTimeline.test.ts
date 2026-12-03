@@ -88,7 +88,8 @@ vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOrigina
   selectFileTrackingLoadingOlderCommits: mocks.selector(() => mocks.loadingOlderCommits),
 }));
 
-vi.mock('$store/renderer/slices/changes/changes-slice', () => ({
+vi.mock('$store/renderer/slices/changes/changes-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-slice')>()),
   clearOlderCommits: vi.fn((wsId: string) => ({
     type: 'changes/clearOlderCommits',
     payload: wsId,
@@ -128,7 +129,8 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/terminals/terminals-slice')>()),
   addTerminal: vi.fn((...a: unknown[]) => ({ type: 'terminals/addTerminal', payload: a })),
   openTerminalOverlay: vi.fn((...a: unknown[]) => ({
     type: 'terminals/openTerminalOverlay',

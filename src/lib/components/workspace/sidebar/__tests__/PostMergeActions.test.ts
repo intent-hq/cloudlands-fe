@@ -71,7 +71,8 @@ vi.mock('$store/renderer/slices/git/git-selectors', async (importOriginal) => ({
   ),
 }));
 
-vi.mock('$store/renderer/slices/changes/changes-slice', () => ({
+vi.mock('$store/renderer/slices/changes/changes-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-slice')>()),
   refreshAcceptChangesStatus: vi.fn((wsId: string) => ({
     type: 'changes/refreshAcceptChangesStatus',
     payload: wsId,
@@ -92,7 +93,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOrigina
   loadWorkspacesRequested: vi.fn(() => ({ type: 'workspace/loadWorkspacesRequested' })),
 }));
 
-vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-slice', () => ({
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/sidebar-nav/sidebar-nav-slice')
+  >()),
   setShowCreateModal: vi.fn((val: boolean) => ({
     type: 'sidebarNav/setShowCreateModal',
     payload: val,

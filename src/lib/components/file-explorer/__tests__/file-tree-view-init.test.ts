@@ -83,7 +83,10 @@ vi.mock('$lib/utils/file-type-icons', () => ({ getFileTypeIconSvg: () => '' }));
 vi.mock('../VirtualizedFileTree.svelte', async () => ({
   default: (await import('../../chat/__tests__/mocks/SlotOnly.svelte')).default,
 }));
-vi.mock('$store/renderer/slices/git/git-slice', () => ({ loadGitStatus: loadGitStatusMock }));
+vi.mock('$store/renderer/slices/git/git-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-slice')>()),
+  loadGitStatus: loadGitStatusMock,
+}));
 vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
   ...(await importOriginal<
     typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
@@ -104,7 +107,10 @@ vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOrigina
   selectCurrentStagedWorkingChanges: () => createReadable([]),
   selectCurrentUnstagedWorkingChanges: () => createReadable([]),
 }));
-vi.mock('$store/renderer/slices/file-explorer/file-explorer-slice', () => ({
+vi.mock('$store/renderer/slices/file-explorer/file-explorer-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/file-explorer/file-explorer-slice')
+  >()),
   initializeFileExplorer: initializeFileExplorerMock,
   toggleDirectoryRequested: vi.fn(),
   removeExpandedPath: vi.fn(),

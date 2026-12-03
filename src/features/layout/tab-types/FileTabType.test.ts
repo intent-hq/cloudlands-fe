@@ -348,12 +348,16 @@ vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', async (importOri
   selectDiffIndicators: createMockSelector(() => mockReduxState.diffIndicators),
 }));
 
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-slice', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/ui-layout/ui-layout-slice')>()),
   toggleLineWrapping: () => ({ type: 'uiLayout/toggleLineWrapping', payload: [] }),
   toggleDiffIndicators: () => ({ type: 'uiLayout/toggleDiffIndicators', payload: [] }),
 }));
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-slice')
+  >()),
   closeTab: (workspaceId: string, tabId: string) => ({
     type: 'panelLayout/closeTab',
     payload: [workspaceId, tabId],
@@ -361,12 +365,18 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
   updateFileTabPath: actionMocks.updateFileTabPath,
 }));
 
-vi.mock('$store/renderer/slices/workspace-navigation/workspace-navigation-slice', () => ({
-  openWorkspaceDiff: (...args: unknown[]) => ({
-    type: 'workspaceNavigation/openWorkspaceDiff',
-    payload: args,
+vi.mock(
+  '$store/renderer/slices/workspace-navigation/workspace-navigation-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-navigation/workspace-navigation-slice')
+    >()),
+    openWorkspaceDiff: (...args: unknown[]) => ({
+      type: 'workspaceNavigation/openWorkspaceDiff',
+      payload: args,
+    }),
   }),
-}));
+);
 
 vi.mock('$lib/components/editor/CodeEditor.svelte', async () => ({
   default: (await import('./__tests__/mocks/MockCodeEditor.svelte')).default,

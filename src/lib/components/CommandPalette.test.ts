@@ -192,7 +192,8 @@ vi.mock('$store/renderer/slices/browser/browser-selectors', async (importOrigina
     { select: vi.fn(() => browserRecentUrls.value) },
   ),
 }));
-vi.mock('$store/renderer/slices/browser/browser-slice', () => ({
+vi.mock('$store/renderer/slices/browser/browser-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/browser/browser-slice')>()),
   initBrowserWorkspace: vi.fn((...args: any[]) => ({
     type: 'browser/initBrowserWorkspace',
     payload: args,
@@ -284,18 +285,24 @@ vi.mock('$store/renderer/store', async () => {
   storeEvents.emit = module.store.emitState;
   return module;
 });
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-slice', () => ({
-  createAgentRequested: vi.fn((...args: any[]) => ({
-    type: 'workspaceAgents/createAgentRequested',
-    payload: args,
-  })),
-  emptyWorkspaceAgentState: {
-    agents: { ids: [], map: {} },
-    agentsLoaded: false,
-    isLoadingAgents: false,
-    initialAgentId: null,
-  },
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-slice')
+    >()),
+    createAgentRequested: vi.fn((...args: any[]) => ({
+      type: 'workspaceAgents/createAgentRequested',
+      payload: args,
+    })),
+    emptyWorkspaceAgentState: {
+      agents: { ids: [], map: {} },
+      agentsLoaded: false,
+      isLoadingAgents: false,
+      initialAgentId: null,
+    },
+  }),
+);
 vi.mock(
   '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
   async (importOriginal) => ({
@@ -332,7 +339,8 @@ vi.mock(
     ),
   }),
 );
-vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/terminals/terminals-slice')>()),
   createTerminalRequested: vi.fn((...args: any[]) => ({
     type: 'terminals/createTerminalRequested',
     payload: args,
@@ -342,12 +350,18 @@ vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
     payload: args,
   })),
 }));
-vi.mock('$store/renderer/slices/note-read-tracking/note-read-tracking-slice', () => ({
-  createNoteRequested: vi.fn((...args: any[]) => ({
-    type: 'noteReadTracking/createNoteRequested',
-    payload: args,
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/note-read-tracking/note-read-tracking-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/note-read-tracking/note-read-tracking-slice')
+    >()),
+    createNoteRequested: vi.fn((...args: any[]) => ({
+      type: 'noteReadTracking/createNoteRequested',
+      payload: args,
+    })),
+  }),
+);
 vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectCurrentChanges: () => ({

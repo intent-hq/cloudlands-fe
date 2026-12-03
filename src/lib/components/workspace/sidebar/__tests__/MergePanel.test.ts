@@ -58,7 +58,8 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/changes/changes-slice', () => ({
+vi.mock('$store/renderer/slices/changes/changes-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-slice')>()),
   setSidebarMergeWhenReady: vi.fn((...args: unknown[]) => ({
     type: 'changes/setSidebarMergeWhenReady',
     payload: args,
@@ -110,18 +111,25 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/background-agent-executor/background-agent-executor-slice', () => ({
-  executeBackgroundAgent: vi.fn((...args: unknown[]) => ({
-    type: 'backgroundAgentExecutor/execute',
-    payload: args,
-  })),
-  cancelExecution: vi.fn((...args: unknown[]) => ({
-    type: 'backgroundAgentExecutor/cancel',
-    payload: args,
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/background-agent-executor/background-agent-executor-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-agent-executor/background-agent-executor-slice')
+    >()),
+    executeBackgroundAgent: vi.fn((...args: unknown[]) => ({
+      type: 'backgroundAgentExecutor/execute',
+      payload: args,
+    })),
+    cancelExecution: vi.fn((...args: unknown[]) => ({
+      type: 'backgroundAgentExecutor/cancel',
+      payload: args,
+    })),
+  }),
+);
 
-vi.mock('$store/renderer/slices/pr-status/pr-status-slice', () => ({
+vi.mock('$store/renderer/slices/pr-status/pr-status-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/pr-status/pr-status-slice')>()),
   refreshPRStatusRequested: vi.fn((...args: unknown[]) => ({
     type: 'prStatus/refreshRequested',
     payload: args,

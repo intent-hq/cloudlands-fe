@@ -234,7 +234,8 @@ vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOri
   };
 });
 
-vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/terminals/terminals-slice')>()),
   openTerminalOverlay: (...payload: any[]) => ({ type: 'terminals/open', payload }),
   closeTerminalOverlay: (...payload: any[]) => ({ type: 'terminals/close', payload }),
   selectTerminal: (...payload: any[]) => ({ type: 'terminals/select', payload }),

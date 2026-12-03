@@ -61,7 +61,10 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-slice', () => ({
+vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace-tasks/workspace-tasks-slice')
+  >()),
   ensureWorkspaceTasksLoaded: vi.fn((id) => ({
     type: 'workspace-tasks/ensureLoaded',
     payload: id,

@@ -45,7 +45,8 @@ vi.mock(
     selectDiscussionUnread: () => readable({ count: 0, firstSequence: null }),
   }),
 );
-vi.mock('$store/renderer/slices/tab-state/tab-state-slice', () => ({
+vi.mock('$store/renderer/slices/tab-state/tab-state-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/tab-state/tab-state-slice')>()),
   startDrag: () => ({ type: 'tabState/startDrag' }),
   endDrag: () => ({ type: 'tabState/endDrag' }),
 }));

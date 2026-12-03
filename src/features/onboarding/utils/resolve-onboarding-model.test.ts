@@ -98,7 +98,8 @@ vi.mock('$store/renderer/slices/model/model-utils', () => ({
   ),
 }));
 
-vi.mock('$store/renderer/slices/model/model-slice', () => ({
+vi.mock('$store/renderer/slices/model/model-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-slice')>()),
   reloadModelsForProvider: vi.fn(() => ({ type: 'model/reloadModelsForProvider' })),
 }));
 
