@@ -3,7 +3,7 @@
   import { take } from 'typed-redux-saga';
   import { Button } from '$lib/components/ui/button';
   import { store } from '$store/renderer/store';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
   import { restoreStoredSessions } from '$store/renderer/slices/agent-session/agent-session-slice';
   import { AgentStatus, WorkspaceStatus } from '$shared/types';
@@ -60,7 +60,7 @@
     },
     { deferSend, recentHistory, principalMentions, messageActions, agentMessaging, agentActivity },
   );
-  const dispose = startRootStoreLifecycle(store, { startSagas: () => [] });
+  const dispose = startPreviewStore(store);
   store.dispatch(setLabsMultiplayerEnabled(true));
   store.dispatch(
     setWorkspaceEntity({

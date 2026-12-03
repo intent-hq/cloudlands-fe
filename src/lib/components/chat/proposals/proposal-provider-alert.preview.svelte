@@ -61,6 +61,7 @@
     proposalFailed,
   } from '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-slice';
   import ProposalCard from './ProposalCard.svelte';
+  import { installMockElectronBridge } from '../../../../test/ct-mock-electron-bridge';
 
   let { state: current = 'default' }: Props = $props();
   const s = untrack(() => current);
@@ -122,7 +123,19 @@
         lastAction: 'apply',
       }),
     );
-  onDestroy(() => store.dispatch(clearProposalLifecycle(lifecycleId)));
+  // The card's branch picker lists the repository's branches from the daemon.
+  const restoreBridge = installMockElectronBridge({
+    'git.getBranches': () => ({
+      branches: ['main', 'fix-upload-test'],
+      remoteBranches: [],
+      currentBranch: 'main',
+      defaultBranch: 'main',
+    }),
+  });
+  onDestroy(() => {
+    store.dispatch(clearProposalLifecycle(lifecycleId));
+    restoreBridge();
+  });
 </script>
 
 <div class="w-full max-w-xl p-4">

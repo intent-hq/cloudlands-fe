@@ -69,6 +69,7 @@
     type StateDiagramRoutingData,
   } from './mermaid-path-geometry';
   import { m } from '$shared/paraglide/messages.js';
+  import { isMermaidSyntaxError } from './mermaid-syntax-error';
 
   const logger = createLogger('MermaidRenderer');
   const SEQUENCE_MESSAGE_INSET = 12;
@@ -1761,7 +1762,10 @@ ${source}`;
         settledGeneration = generation;
         return;
       }
-      logger.error('Failed to render mermaid diagram:', err);
+      // Invalid source is the author's error and the panel shows it; keep error
+      // logs for diagrams that fail to render.
+      if (isMermaidSyntaxError(err)) logger.warn('Mermaid diagram has invalid syntax:', err);
+      else logger.error('Failed to render mermaid diagram:', err);
       error = err instanceof Error ? err.message : m.markdown_mermaid_renderFailed_error();
       renderedSvg = '';
       settledGeneration = generation;

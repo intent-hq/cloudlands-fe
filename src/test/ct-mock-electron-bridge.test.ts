@@ -162,4 +162,38 @@ describe('CT mock electron bridge daemon requests', () => {
     expect(mockIpcListenerCount(PROGRESS)).toBe(0);
     expect(window.electronAPI).toBe(previous);
   });
+
+  // A catalog page that shows every state mounts one preview per state and
+  // destroys them in mount order (cloudlands-fe#5361 review).
+  it.each([
+    ['newest first', [1, 0]],
+    ['mount order', [0, 1]],
+  ])('restoring nested bridges in %s reinstates the original bridge', (_name, order) => {
+    const original = { marker: 'original' } as unknown as Window['electronAPI'];
+    window.electronAPI = original;
+    const restores = [
+      installMockElectronBridge({ 'a.method': () => 'a' }),
+      installMockElectronBridge({ 'b.method': () => 'b' }),
+    ];
+
+    restores[order[0]]();
+    expect(window.electronAPI).not.toBe(original);
+    restores[order[1]]();
+
+    expect(window.electronAPI).toBe(original);
+  });
+
+  it('keeps the newest bridge active when an older one is restored first', async () => {
+    window.electronAPI = { marker: 'original' } as unknown as Window['electronAPI'];
+    const restoreOlder = installMockElectronBridge({ 'a.method': () => 'a' });
+    const restoreNewer = installMockElectronBridge({ 'b.method': () => 'b' });
+
+    restoreOlder();
+    const reply = await window.electronAPI.invoke(IPC_CHANNELS.BACKEND.REQUEST, {
+      method: 'b.method',
+    });
+
+    expect(reply).toEqual({ ok: true, result: 'b' });
+    restoreNewer();
+  });
 });
