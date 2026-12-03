@@ -722,6 +722,7 @@
     if (!element) return;
 
     const markdownPasteHandler = (event: ClipboardEvent) => {
+      if (event.target instanceof HTMLTextAreaElement) return;
       const clipboardData = event.clipboardData;
       if (!clipboardData) return;
 

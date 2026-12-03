@@ -16,6 +16,7 @@ export const textareaMetadata = parseUiComponentMetadata({
     'src/features/discussions/components/DiscussionThread.svelte',
     'src/features/hud/components/dock-composer-media.preview.svelte',
     'src/features/hud/media-editor/screenshot/ScreenshotCanvas.svelte',
+    'src/features/inline-html/InlineHtmlPreview.svelte',
     'src/features/machine-rail/machine-rail.preview.svelte',
     'src/features/notes/components/NotesTidyUpModal.svelte',
     'src/lib/component-catalog/renderers/ContentFieldCatalogPreview.svelte',
