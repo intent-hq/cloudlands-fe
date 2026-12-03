@@ -703,7 +703,11 @@ describe('NoteWithComments task conversion regression', () => {
     document.body.innerHTML = '';
   });
 
-  async function renderInitializedNote(noteId = 'baseline', content = 'Baseline content') {
+  async function renderInitializedNote(
+    noteId = 'baseline',
+    content = 'Baseline content',
+    { showVersionHistory = false } = {},
+  ) {
     const view = render(NoteWithComments, {
       props: {
         workspace: {
@@ -717,6 +721,7 @@ describe('NoteWithComments task conversion regression', () => {
         editable: true,
         showSuggestions: false,
         showComments: true,
+        showVersionHistory,
       },
     });
 
@@ -1246,7 +1251,7 @@ describe('NoteWithComments task conversion regression', () => {
   // echo — not the restored version — is what the editor then showed.
   it('saves pending typing before dispatching a version restore', async () => {
     replaceNotes([createNote('spec', 'A', 'note A', { rev: 4 })]);
-    const view = await renderInitializedNote('spec', 'note A');
+    const view = await renderInitializedNote('spec', 'note A', { showVersionHistory: true });
     const editor = (view.container.querySelector('.ProseMirror') as any).editor;
     await waitFor(() => expect(editor.getText()).toBe('note A'));
     expect(versionHistory.props?.onRestore).toBeTypeOf('function');
@@ -1317,7 +1322,7 @@ describe('NoteWithComments task conversion regression', () => {
     );
     replaceNotes([createNote('spec', 'A', 'note A', { rev: 4 })]);
     const owner = await startPersistenceOwner();
-    const view = await renderInitializedNote('spec', 'note A');
+    const view = await renderInitializedNote('spec', 'note A', { showVersionHistory: true });
     const editor = (view.container.querySelector('.ProseMirror') as any).editor;
     await waitFor(() => expect(editor.getText()).toBe('note A'));
     vi.useFakeTimers();
@@ -1400,7 +1405,7 @@ describe('NoteWithComments task conversion regression', () => {
       const listVersions = vi.spyOn(appClient.notes, 'listVersions').mockResolvedValue([]);
       replaceNotes([createNote('spec', 'A', 'note A', { rev: 4 })]);
       const owner = await startPersistenceOwner({ versions: true });
-      const view = await renderInitializedNote('spec', 'note A');
+      const view = await renderInitializedNote('spec', 'note A', { showVersionHistory: true });
       const editor = (view.container.querySelector('.ProseMirror') as any).editor;
       await waitFor(() => expect(editor.getText()).toBe('note A'));
       vi.useFakeTimers();
