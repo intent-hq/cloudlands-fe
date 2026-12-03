@@ -31,7 +31,7 @@
   import type { PanelTab } from '$store/renderer/slices/panel-layout/panel-layout-types';
   import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
   import { store } from '$store/renderer/store';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
 
   let { showStatus = false }: { showStatus?: boolean } = $props();
   let label = $state('dev bro');
@@ -76,7 +76,7 @@
     },
   ]);
 
-  onMount(() => startRootStoreLifecycle(store, { startSagas: () => [] }));
+  onMount(() => startPreviewStore(store));
   $effect(() => {
     if (showStatus) store.dispatch(setWorkspaceEntity(workspace));
   });

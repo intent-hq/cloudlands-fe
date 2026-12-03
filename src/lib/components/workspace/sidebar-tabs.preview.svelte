@@ -97,7 +97,7 @@
   import WorkspaceLayout from './WorkspaceLayout.svelte';
   import MultiSelectTabbedSidebar from './MultiSelectTabbedSidebar.svelte';
   import { store } from '$store/renderer/store';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import {
     setWorkspaceEntity,
     removeWorkspaceEntity,
@@ -176,14 +176,12 @@
   let activationCount = $state(0);
   let fileRevealCount = $state(0);
   const activeTab$ = selectActiveTab(workspaceId);
-  const dispose = startRootStoreLifecycle(store, {
-    startSagas: () => [
-      ...(navigationEnabled ? startSidebarNavigationPreview(() => (activationCount += 1)) : []),
-      ...(revealDelay === undefined
-        ? []
-        : [startFileRevealPreview(root, revealDelay, () => (fileRevealCount += 1))]),
-    ],
-  });
+  const dispose = startPreviewStore(store, () => [
+    ...(navigationEnabled ? startSidebarNavigationPreview(() => (activationCount += 1)) : []),
+    ...(revealDelay === undefined
+      ? []
+      : [startFileRevealPreview(root, revealDelay, () => (fileRevealCount += 1))]),
+  ]);
   const initialCollapsed = store.state.uiLayout.sidebarCollapsed;
   const restoreMocks = untrack(() => installChangesSummaryMocks(workspaceId, 'feat/sidebar-tabs'));
   let treeTimer: ReturnType<typeof setTimeout> | undefined;

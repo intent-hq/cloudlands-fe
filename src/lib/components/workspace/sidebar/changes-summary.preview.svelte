@@ -37,7 +37,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import MultiSelectTabbedSidebar from '../MultiSelectTabbedSidebar.svelte';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import { store } from '$store/renderer/store';
   import {
     setWorkspaceEntity,
@@ -88,7 +88,7 @@
   }
   const frontendPR = pr(42, 'cloudlands-fe', 'Show workspace pull requests in Changes');
   const backendPR = pr(42, 'intentd', 'Document the workspace PR list', PullRequestStatus.Draft);
-  const dispose = startRootStoreLifecycle(store, { startSagas: () => [] });
+  const dispose = startPreviewStore(store);
   const disposePreview = untrack(() =>
     setupChangesSummaryPreview(workspaceId, branch, admittedOwner && !readOnly, onNavigation),
   );

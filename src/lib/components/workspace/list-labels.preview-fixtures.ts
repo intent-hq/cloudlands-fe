@@ -6,7 +6,7 @@ import {
   setWorkspaceEntity,
   removeWorkspaceEntity,
 } from '$store/renderer/slices/workspace/workspace-slice';
-import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
 import {
   clearPanelLayout,
   initializeLayout,
@@ -18,9 +18,7 @@ export const LIST_LABELS_WORKSPACE = 'list-labels-preview';
 
 /** Local reducer-only fixture. No script execution, persistence, or daemon sagas. */
 export function setupListLabelsPreview(initializeStore = true) {
-  const dispose = initializeStore
-    ? startRootStoreLifecycle(store, { startSagas: () => [] })
-    : () => {};
+  const dispose = initializeStore ? startPreviewStore(store) : () => {};
   admitLegacyPrincipal();
   store.dispatch(
     setWorkspaceEntity({
