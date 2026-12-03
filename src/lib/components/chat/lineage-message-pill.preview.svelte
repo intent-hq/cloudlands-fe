@@ -1,7 +1,7 @@
 <script module lang="ts">
   import { definePreview } from '$lib/component-catalog/preview-definition';
 
-  type Scenario = 'known' | 'unknown-workspace' | 'long-names';
+  type Scenario = 'known' | 'unknown-workspace' | 'long-names' | 'no-capability';
 
   export const preview = definePreview<{ scenario: Scenario }>({
     id: 'lineage-message-pill',
@@ -11,6 +11,7 @@
       known: { props: { scenario: 'known' } },
       'unknown-workspace': { props: { scenario: 'unknown-workspace' } },
       'long-names': { props: { scenario: 'long-names' } },
+      'no-capability': { props: { scenario: 'no-capability' } },
     },
   });
 </script>
@@ -25,6 +26,7 @@
     type AgentMessage,
     type Workspace,
   } from '$shared/types';
+  import { admitLegacyPrincipal } from '../../../test/fixtures/principal-state';
   import ChatMessage from './ChatMessage.svelte';
 
   let { scenario = 'known' }: { scenario?: Scenario } = $props();
@@ -53,6 +55,13 @@
       workspaceId: 'brisk-heron',
       stampedTitle: 'Provider registry snapshot',
       liveTitle: 'Provider registry snapshot tests and remote machine placement follow-ups',
+    },
+    // A daemon without `lineageSenderVerified`: the same message renders as a plain agent row.
+    'no-capability': {
+      agentName: 'Builder',
+      workspaceId: 'amber-falcon',
+      stampedTitle: 'Fix login',
+      liveTitle: 'Fix login redirect loop',
     },
   };
 
@@ -102,6 +111,7 @@
   let ready = $state(false);
 
   onMount(() => {
+    admitLegacyPrincipal('owner', scenario === 'no-capability' ? {} : { lineageSenderVerified: 1 });
     for (const entry of Object.values(fixtures)) {
       if (entry.liveTitle) {
         appStore.dispatch(setWorkspaceEntity(workspace(entry.workspaceId, entry.liveTitle)));

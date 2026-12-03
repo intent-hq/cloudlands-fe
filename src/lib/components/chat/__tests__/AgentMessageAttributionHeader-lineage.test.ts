@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { store } from '$store/renderer/store';
 import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
@@ -9,6 +9,7 @@ import { bulkUpsertSessions } from '$store/renderer/slices/agent-session/agent-s
 import { AgentStatus, WorkspaceStatus, type AgentSession, type Workspace } from '$shared/types';
 import { AgentId, WorkspaceId } from '$shared/types/branded-ids';
 import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution';
+import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
 import AgentMessageAttributionHeader from '../AgentMessageAttributionHeader.svelte';
 
 const { handleLinkMock } = vi.hoisted(() => ({ handleLinkMock: vi.fn() }));
@@ -53,6 +54,10 @@ function lineage({ liveTitle, sender = SENDER }: { liveTitle?: string; sender?: 
 let dispose: (() => void) | undefined;
 beforeAll(() => {
   dispose = store.init();
+});
+
+beforeEach(() => {
+  admitLegacyPrincipal('owner', { lineageSenderVerified: 1 });
 });
 afterAll(() => dispose?.());
 
@@ -171,6 +176,22 @@ describe('AgentMessageAttributionHeader for a sender in another workspace', () =
         { preserveExplicitRuntimeFlags: true },
       ),
     );
+    render(AgentMessageAttributionHeader, {
+      attribution,
+      conversationWorkspaceId: VIEWING,
+      expanded: false,
+      controlsId: 'body',
+      ontoggle: vi.fn(),
+    });
+
+    expect(screen.queryByText('Fix login redirect loop')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: /Builder/ }));
+    expect(handleLinkMock).not.toHaveBeenCalled();
+  });
+
+  it('shows a plain sender when the daemon does not verify lineage senders', async () => {
+    admitLegacyPrincipal('owner', {});
+    const { attribution } = lineage({ liveTitle: 'Fix login redirect loop' });
     render(AgentMessageAttributionHeader, {
       attribution,
       conversationWorkspaceId: VIEWING,

@@ -225,12 +225,14 @@ describe('confirmLineageAttribution', () => {
   it('keeps a genuine message from another workspace', () => {
     expect(
       confirmLineageAttribution(genuine, {
+        senderVerified: true,
         conversationWorkspaceId: 'quiet-otter',
         senderAgentWorkspaceId: undefined,
       }),
     ).toBe(genuine);
     expect(
       confirmLineageAttribution(genuine, {
+        senderVerified: true,
         conversationWorkspaceId: 'quiet-otter',
         senderAgentWorkspaceId: 'amber-falcon',
       }),
@@ -240,6 +242,7 @@ describe('confirmLineageAttribution', () => {
   it('treats a same-workspace message claiming lineage as a plain agent message', () => {
     expect(
       confirmLineageAttribution(genuine, {
+        senderVerified: true,
         conversationWorkspaceId: 'amber-falcon',
         senderAgentWorkspaceId: undefined,
       }),
@@ -249,8 +252,19 @@ describe('confirmLineageAttribution', () => {
   it('treats a known sender from a different workspace than claimed as a plain agent message', () => {
     expect(
       confirmLineageAttribution(genuine, {
+        senderVerified: true,
         conversationWorkspaceId: 'quiet-otter',
         senderAgentWorkspaceId: 'quiet-otter',
+      }),
+    ).toEqual(plain);
+  });
+
+  it('treats a genuine message as plain without the daemon verifying lineage senders', () => {
+    expect(
+      confirmLineageAttribution(genuine, {
+        senderVerified: false,
+        conversationWorkspaceId: 'quiet-otter',
+        senderAgentWorkspaceId: 'amber-falcon',
       }),
     ).toEqual(plain);
   });
@@ -258,6 +272,7 @@ describe('confirmLineageAttribution', () => {
   it('cannot confirm lineage without the conversation workspace', () => {
     expect(
       confirmLineageAttribution(genuine, {
+        senderVerified: true,
         conversationWorkspaceId: undefined,
         senderAgentWorkspaceId: undefined,
       }),
@@ -273,6 +288,7 @@ describe('confirmLineageAttribution', () => {
     if (!agent) throw new Error('fixture must parse');
     expect(
       confirmLineageAttribution(agent, {
+        senderVerified: true,
         conversationWorkspaceId: undefined,
         senderAgentWorkspaceId: undefined,
       }),

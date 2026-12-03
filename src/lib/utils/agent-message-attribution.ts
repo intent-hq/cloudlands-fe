@@ -146,9 +146,10 @@ export function getAgentMessageAttribution(metadata: unknown): AgentMessageAttri
 }
 
 /**
- * Accept a lineage attribution only when the rest of the client agrees:
- * metadata is caller-influenced, so a same-workspace message could claim
- * `lineage_message`. Lineage needs the viewed conversation's workspace to
+ * Accept a lineage attribution only when the daemon verifies lineage senders
+ * (`lineageSenderVerified`) and the rest of the client agrees: without that
+ * capability metadata is caller-influenced, so a same-workspace message could
+ * claim `lineage_message`. Lineage also needs the viewed conversation's workspace to
  * differ from `fromWorkspaceId`, and a sender agent known to the store to
  * belong to `fromWorkspaceId`. Otherwise the row is a plain agent message:
  * no workspace chip and no cross-workspace link.
@@ -156,6 +157,7 @@ export function getAgentMessageAttribution(metadata: unknown): AgentMessageAttri
 export function confirmLineageAttribution(
   attribution: AgentMessageAttribution,
   context: {
+    senderVerified: boolean;
     conversationWorkspaceId: string | null | undefined;
     senderAgentWorkspaceId: string | null | undefined;
   },
@@ -163,6 +165,7 @@ export function confirmLineageAttribution(
   if (attribution.kind !== 'lineage') return attribution;
   const { conversationWorkspaceId, senderAgentWorkspaceId } = context;
   const confirmed =
+    context.senderVerified &&
     !!conversationWorkspaceId &&
     conversationWorkspaceId !== attribution.fromWorkspaceId &&
     (!senderAgentWorkspaceId || senderAgentWorkspaceId === attribution.fromWorkspaceId);

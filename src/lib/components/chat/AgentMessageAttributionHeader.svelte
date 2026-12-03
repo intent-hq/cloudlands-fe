@@ -23,6 +23,7 @@
   } from '$lib/utils/agent-message-attribution';
   import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
   import { selectIsGuestWindow } from '$store/renderer/slices/guest-sessions/guest-sessions-selectors';
+  import { selectLineageSenderVerified } from '$store/renderer/slices/principal/principal-selectors';
   import { getAgentAttentionRequest } from '$shared/utils/agent-attention';
   import {
     selectAgentProvider,
@@ -91,10 +92,12 @@
   const senderWorkspace$ = selectWorkspaceById(
     attribution.kind === 'lineage' ? attribution.fromWorkspaceId : '',
   );
-  // Lineage metadata is caller-influenced: show the workspace chip and its
-  // cross-workspace links only when the conversation and sender agent agree.
+  // Show the workspace chip and its cross-workspace links only when the daemon
+  // verifies lineage senders and the conversation and sender agent agree.
+  const lineageSenderVerified$ = selectLineageSenderVerified();
   const shown = $derived(
     confirmLineageAttribution(attribution, {
+      senderVerified: $lineageSenderVerified$,
       conversationWorkspaceId: conversationWorkspaceId ?? workspaceId,
       senderAgentWorkspaceId: $senderSession$?.workspaceId,
     }),
