@@ -704,3 +704,28 @@ describe('accepted host-member sender preamble', () => {
     }
   });
 });
+
+describe('messages from another workspace', () => {
+  it('presents the body without the daemon sender header', () => {
+    const fromAgentName = 'Builder, workspace amber-falcon "Fix login"';
+    const sender = 'agent-0f3c9a52-7d1e-4b8a-9c61-2e5d4f7a8b90';
+    const message = {
+      id: 'lineage-message',
+      role: 'user',
+      timestamp: '2026-12-03T12:00:00Z',
+      contentBlocks: [
+        {
+          type: 'text',
+          text: `[MESSAGE FROM AGENT ${fromAgentName} (${sender})]\n\nPlease rebase.`,
+        },
+      ],
+      metadata: {
+        type: 'lineage_message',
+        fromAgentId: sender,
+        fromAgentName,
+        fromWorkspaceId: 'amber-falcon',
+      },
+    } as AgentMessage;
+    expect(getPresentedUserMessageText(message)).toBe('Please rebase.');
+  });
+});

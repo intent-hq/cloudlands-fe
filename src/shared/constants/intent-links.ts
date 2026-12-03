@@ -67,6 +67,13 @@ export function agentUrl(agentId: string, workspaceId?: string): string {
 }
 
 /**
+ * Generate an intent:// URL that opens a workspace
+ */
+export function workspaceUrl(workspaceId: string): string {
+  return `${INTENT_BASE_URL}/workspace/${workspaceId}`;
+}
+
+/**
  * Generate a markdown link to an agent
  */
 export function agentLink(text: string, agentId: string, workspaceId?: string): string {

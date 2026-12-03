@@ -1974,9 +1974,6 @@
     "src/store/renderer/slices/global-modals/global-modals-slice.ts": [
       "initialState"
     ],
-    "src/store/renderer/slices/guest-sessions/guest-sessions-selectors.ts": [
-      "selectIsGuestWindow"
-    ],
     "src/store/renderer/slices/guest-sessions/guest-sessions-slice.ts": [
       "initialState"
     ],

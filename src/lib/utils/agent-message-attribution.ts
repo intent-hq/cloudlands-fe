@@ -1,14 +1,20 @@
 /**
- * Agent and Chief message attribution.
+ * Agent, Chief and other-workspace message attribution.
  *
  * The daemon tags user-role rows sent by another agent with `agent_message`,
- * and rows sent by the Chief with `chief_message` plus an exact source link.
+ * rows sent by the Chief with `chief_message` plus an exact source link, and
+ * rows an agent in a related workspace sent (`ws.crossWorkspace.send`) with
+ * `lineage_message` plus the sender's workspace id.
  * Missing sender identity returns `null`. Incomplete Chief source metadata
  * keeps the label but omits navigation, so callers never render a broken link.
  */
 
-import { conversationMessageUrl } from '$shared/constants/intent-links';
-import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
+import { agentUrl, conversationMessageUrl, workspaceUrl } from '$shared/constants/intent-links';
+import {
+  CHIEF_WORKSPACE_ID,
+  ROOT_WORKSPACE_ID,
+  isValidWorkspaceId,
+} from '$shared/types/branded-ids';
 
 interface BaseMessageAttribution {
   /** Sender agent id — used to seed the avatar and open the agent tab. */
@@ -36,7 +42,49 @@ interface ChiefMessageAttribution extends BaseMessageAttribution {
   sourceUrl?: string;
 }
 
-export type AgentMessageAttribution = AgentSenderAttribution | ChiefMessageAttribution;
+interface LineageMessageAttribution extends BaseMessageAttribution {
+  kind: 'lineage';
+  /** The sending agent's own name ("Agent" fallback), without its workspace. */
+  displayName: string;
+  /** Verbatim daemon-composed sender name, used for the exact-header strip. */
+  rawName: string;
+  /** The sending agent's workspace. */
+  fromWorkspaceId: string;
+  /** Workspace title the daemon stamped at send time, when the sender name carries it. */
+  stampedWorkspaceTitle?: string;
+}
+
+export type AgentMessageAttribution =
+  AgentSenderAttribution | ChiefMessageAttribution | LineageMessageAttribution;
+
+export type { LineageMessageAttribution };
+
+/**
+ * Split the daemon-composed lineage sender `{agent}, workspace {id} "{title}"`.
+ * The last `, workspace {id} "` occurrence wins, so agent names may contain the
+ * separator and titles may contain quotes. A non-matching name stays whole.
+ */
+function parseLineageSender(
+  rawName: string,
+  workspaceId: string,
+): { agentName: string; title?: string } {
+  const separator = `, workspace ${workspaceId} "`;
+  const at = rawName.lastIndexOf(separator);
+  const titleStart = at + separator.length;
+  if (at < 0 || !rawName.endsWith('"') || titleStart > rawName.length - 1) {
+    return { agentName: rawName };
+  }
+  return { agentName: rawName.slice(0, at), title: rawName.slice(titleStart, -1) };
+}
+
+function readLineageWorkspaceId(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const id = value.trim();
+  if (id === CHIEF_WORKSPACE_ID || id === ROOT_WORKSPACE_ID || !isValidWorkspaceId(id)) {
+    return null;
+  }
+  return id;
+}
 
 /**
  * Extract sender attribution from an opaque message metadata object.
@@ -66,12 +114,57 @@ export function getAgentMessageAttribution(metadata: unknown): AgentMessageAttri
     };
   }
 
+  if (md.type === 'lineage_message') {
+    const fromWorkspaceId = readLineageWorkspaceId(md.fromWorkspaceId);
+    if (!fromWorkspaceId) return null;
+    const rawName = typeof md.fromAgentName === 'string' ? md.fromAgentName : '';
+    const { agentName, title } = parseLineageSender(rawName, fromWorkspaceId);
+    const stampedWorkspaceTitle = title?.trim();
+    return {
+      kind: 'lineage',
+      fromAgentId,
+      displayName: agentName.trim() || 'Agent',
+      rawName,
+      fromWorkspaceId,
+      ...(stampedWorkspaceTitle ? { stampedWorkspaceTitle } : {}),
+    };
+  }
+
   if (md.type !== 'agent_message') return null;
 
   const rawName = typeof md.fromAgentName === 'string' ? md.fromAgentName : '';
   const displayName = rawName.trim() || 'Agent';
 
   return { kind: 'agent', fromAgentId, displayName, rawName };
+}
+
+/**
+ * The sender workspace's title: the live title when the viewer's workspace
+ * list knows it, else the title stamped at send time, else the workspace id.
+ */
+export function resolveLineageWorkspaceTitle(
+  attribution: Pick<LineageMessageAttribution, 'fromWorkspaceId' | 'stampedWorkspaceTitle'>,
+  liveTitle: string | null | undefined,
+): string {
+  return (
+    liveTitle?.trim() || attribution.stampedWorkspaceTitle?.trim() || attribution.fromWorkspaceId
+  );
+}
+
+/**
+ * Navigation targets for a lineage sender: its conversation in its own
+ * workspace, and that workspace. `null` when the viewer cannot open the
+ * workspace (unknown to its workspace list) or the transcript is read-only.
+ */
+export function getLineageMessageLinks(
+  attribution: Pick<LineageMessageAttribution, 'fromAgentId' | 'fromWorkspaceId'>,
+  access: { workspaceKnown: boolean; readOnly: boolean },
+): { agentUrl: string; workspaceUrl: string } | null {
+  if (!access.workspaceKnown || access.readOnly) return null;
+  return {
+    agentUrl: agentUrl(attribution.fromAgentId, attribution.fromWorkspaceId),
+    workspaceUrl: workspaceUrl(attribution.fromWorkspaceId),
+  };
 }
 
 /**
