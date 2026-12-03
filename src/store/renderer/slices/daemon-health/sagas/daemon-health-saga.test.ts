@@ -8,9 +8,11 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.backendRequest,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+  }),
+);
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { warning: mocks.toastWarning, error: mocks.toastError },
 }));

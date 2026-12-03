@@ -6,13 +6,15 @@ import { prWorkflowRequested } from '$store/renderer/slices/pr-workflow/pr-workf
 import { selectGitOperationFlags } from '$store/renderer/slices/git/git-selectors';
 import { setupChangesSummaryPreview } from './changes-summary-preview';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(() => {
-    throw new Error('Preview attempted a live daemon request');
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('./mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(() => {
+      throw new Error('Preview attempted a live daemon request');
+    }),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
   }),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+);
 
 let disposeRoot: () => void;
 let disposePreview: (() => void) | undefined;

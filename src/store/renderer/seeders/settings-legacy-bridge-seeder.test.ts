@@ -11,11 +11,13 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 // FAKE transport only: the daemon bridge is mocked so no IPC ever fires.
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 
 import { backendRequest } from '$lib/client/live/backend-transport';
 import { __resetSettingsReadCacheForTests } from '$lib/client/live/live-settings-client';

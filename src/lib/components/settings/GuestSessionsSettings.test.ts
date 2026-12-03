@@ -97,7 +97,11 @@ import { IPC_CHANNELS } from '$shared/ipc-registry';
 import type { RemoveAllHostedGuestsResult } from '$store/renderer/slices/guest-sessions/guest-sessions-types';
 
 const transport = vi.hoisted(() => ({ request: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: transport.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: transport.request,
+  }),
+);
 vi.mock('$features/workspace/navigate-away-if-viewing', () => ({
   closeWorkspaceTabAndNavigateAway: vi.fn(),
   navigateAwayIfViewing: vi.fn(),

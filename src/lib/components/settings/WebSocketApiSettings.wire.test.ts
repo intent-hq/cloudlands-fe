@@ -12,12 +12,14 @@ const mocks = vi.hoisted(() => ({
   stop: async () => {},
   activeId: 'local',
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.backend,
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-  BackendError: class extends Error {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backend,
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+    BackendError: class extends Error {},
+  }),
+);
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { success: vi.fn(), error: vi.fn() },
 }));

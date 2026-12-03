@@ -29,17 +29,19 @@ vi.mock('$lib/client', () => ({
 vi.mock('$features/providers/provider-auth-status.client', () => ({
   getProviderAuthVerdicts: mocks.auth,
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.request,
-  onBackendNotification: (fn: typeof mocks.notification) => {
-    mocks.notification = fn;
-    return () => {};
-  },
-  onBackendReconnected: (fn: typeof mocks.reconnect) => {
-    mocks.reconnect = fn;
-    return () => {};
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+    onBackendNotification: (fn: typeof mocks.notification) => {
+      mocks.notification = fn;
+      return () => {};
+    },
+    onBackendReconnected: (fn: typeof mocks.reconnect) => {
+      mocks.reconnect = fn;
+      return () => {};
+    },
+  }),
+);
 import {
   initialState,
   providerCatalogReducer,

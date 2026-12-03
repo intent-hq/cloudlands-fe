@@ -15,11 +15,13 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('$lib/utils/platform-capabilities', () => ({ getPlatform: mocks.platform }));
 vi.mock('$lib/electron-bridge', () => ({ isElectron: mocks.isElectron }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.backend,
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backend,
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$features/notifications/notification-sound-gate', () => ({
   playNotificationSoundPerSettings: mocks.sound,
 }));

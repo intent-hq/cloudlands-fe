@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backendRequest } from '$lib/client/live/backend-transport';
 import { createTranscriptQuery } from './palette-transcript-search';
 
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: vi.fn() }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 
 const response = {
   matches: [

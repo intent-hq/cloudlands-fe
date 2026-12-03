@@ -5,14 +5,16 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   reconnect: undefined as undefined | (() => void),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.request,
-  onBackendNotification: () => () => {},
-  onBackendReconnected: (fn: () => void) => {
-    mocks.reconnect = fn;
-    return () => {};
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+    onBackendNotification: () => () => {},
+    onBackendReconnected: (fn: () => void) => {
+      mocks.reconnect = fn;
+      return () => {};
+    },
+  }),
+);
 import {
   getProviderAuthVerdicts,
   invalidateProviderAuthStatus,

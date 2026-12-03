@@ -3,7 +3,11 @@ import { admitLegacyPrincipal } from '../../../../../test/fixtures/principal-sta
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+  }),
+);
 vi.mock('$lib/client', async () => {
   const { LiveSettingsClient } = await import('$lib/client/live/live-settings-client');
   return { appClient: { settings: new LiveSettingsClient() } };

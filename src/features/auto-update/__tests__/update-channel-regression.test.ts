@@ -14,13 +14,15 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 // Mock backend transport so unrelated Store initialization probes resolve quietly
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: () => Promise.resolve(undefined),
-  backendSubscribe: () => Promise.resolve({ subscriptionId: 'sub-beta-reg-1' }),
-  backendUnsubscribe: () => Promise.resolve(),
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: () => Promise.resolve(undefined),
+    backendSubscribe: () => Promise.resolve({ subscriptionId: 'sub-beta-reg-1' }),
+    backendUnsubscribe: () => Promise.resolve(),
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+  }),
+);
 
 import { AUTO_UPDATE_CHANNELS } from '$features/auto-update/types';
 import { autoUpdateClient } from '$features/auto-update/auto-update.client';

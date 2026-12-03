@@ -22,13 +22,15 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Mock backend transport so unrelated middlewares resolve quietly
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: () => Promise.resolve(undefined),
-  backendSubscribe: () => Promise.resolve({ subscriptionId: 'sub-rn-1' }),
-  backendUnsubscribe: () => Promise.resolve(),
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: () => Promise.resolve(undefined),
+    backendSubscribe: () => Promise.resolve({ subscriptionId: 'sub-rn-1' }),
+    backendUnsubscribe: () => Promise.resolve(),
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+  }),
+);
 
 import { RELEASE_NOTES_CHANNELS } from '$features/release-notes/types';
 import { store as appStore } from '$store/renderer/store';

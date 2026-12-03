@@ -3,7 +3,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 vi.unmock('$lib/electron-bridge');
 vi.mock('$lib/utils/platform-capabilities', () => ({ isElectronPlatform: () => false }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: vi.fn() }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 vi.mock('$lib/client', async () => {
   const { LiveModelsClient } = await import('$lib/client/live/live-models-client');
   return { appClient: { models: new LiveModelsClient() } };

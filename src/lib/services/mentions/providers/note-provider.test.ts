@@ -7,11 +7,13 @@ import type { MentionCandidate } from '../types';
 import { providerRegistry } from './index';
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), notes: vi.fn(), workspaces: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.request,
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/client', () => ({
   appClient: { notes: { list: mocks.notes }, workspaces: { list: mocks.workspaces } },
 }));

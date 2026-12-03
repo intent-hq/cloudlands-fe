@@ -17,10 +17,12 @@ import { routeDaemonEventsNotification } from '$features/events/daemon-events-br
 import { beginSubmissionRead } from '$features/agent/submission-evidence';
 import { isUserQueuedMessage } from '$lib/utils/queued-message-visibility';
 import type { AgentSession, QueuedMessage, Workspace } from '$shared/types';
-vi.mock('$lib/client/live/backend-transport', () => ({
-  onBackendReconnected: () => () => {},
-  onBackendNotification: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    onBackendReconnected: () => () => {},
+    onBackendNotification: () => () => {},
+  }),
+);
 vi.mock('../../ui/button/button.svelte', async () => ({
   default: (await import('./mocks/Button.svelte')).default,
 }));

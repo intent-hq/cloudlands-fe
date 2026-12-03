@@ -6,7 +6,11 @@ const { backendRequest, state } = vi.hoisted(() => ({
     agentSessions: { byAgentId: { 'agent-1': { workspaceId: 'ws-1' } } } as Record<string, unknown>,
   },
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest,
+  }),
+);
 vi.mock('$store/renderer/store', async () =>
   (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
     state,

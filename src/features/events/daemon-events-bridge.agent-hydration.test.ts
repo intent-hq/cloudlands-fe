@@ -8,14 +8,16 @@ vi.mock('svelte', async (importOriginal) => ({
 const { pendingGets } = vi.hoisted(() => ({
   pendingGets: [] as Array<(result: unknown) => void>,
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-  backendRequest: (method: string) =>
-    new Promise((resolve) => {
-      if (method === 'agent.get') pendingGets.push(resolve);
-    }),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+    backendRequest: (method: string) =>
+      new Promise((resolve) => {
+        if (method === 'agent.get') pendingGets.push(resolve);
+      }),
+  }),
+);
 
 import { store as appStore } from '$store/renderer/store';
 import { routeDaemonEventsNotification } from './daemon-events-bridge.client';

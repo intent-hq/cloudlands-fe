@@ -4,12 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // the user's real daemon. Each test asserts the JSON-RPC method + params the
 // client emits (PROTOCOL §5.10 event.query) and how the wire response maps
 // back to the seam.
-vi.mock('./backend-transport', () => ({
-  backendRequest: vi.fn(),
-  backendSubscribe: vi.fn(() => Promise.resolve({ subscriptionId: 'sub-1' })),
-  backendUnsubscribe: vi.fn(() => Promise.resolve()),
-  onBackendNotification: vi.fn(() => () => {}),
-}));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    backendSubscribe: vi.fn(() => Promise.resolve({ subscriptionId: 'sub-1' })),
+    backendUnsubscribe: vi.fn(() => Promise.resolve()),
+    onBackendNotification: vi.fn(() => () => {}),
+  }),
+);
 
 import { backendRequest } from './backend-transport';
 import { LiveEventsClient } from './live-events-client';

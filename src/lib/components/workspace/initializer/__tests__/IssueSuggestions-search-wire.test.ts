@@ -18,16 +18,18 @@ const integrationWire = vi.hoisted(() => ({
   request: vi.fn(),
   reconnect: [] as Array<() => void>,
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: integrationWire.request,
-  onBackendNotification: () => () => {},
-  onBackendReconnected: (handler: () => void) => {
-    integrationWire.reconnect.push(handler);
-    return () => {
-      integrationWire.reconnect = integrationWire.reconnect.filter((h) => h !== handler);
-    };
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: integrationWire.request,
+    onBackendNotification: () => () => {},
+    onBackendReconnected: (handler: () => void) => {
+      integrationWire.reconnect.push(handler);
+      return () => {
+        integrationWire.reconnect = integrationWire.reconnect.filter((h) => h !== handler);
+      };
+    },
+  }),
+);
 import { WORKSPACE_ROUTE_CONTEXT } from '$lib/utils/workspace-route-context';
 
 const mocks = vi.hoisted(() => {

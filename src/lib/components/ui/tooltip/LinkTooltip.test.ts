@@ -8,14 +8,16 @@ import {
 import { BackendError } from '$lib/client/live/backend-transport-types';
 
 const reconnect = vi.hoisted(() => new Set<() => void>());
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-  captureBackendRepositoryResource: vi.fn(),
-  onBackendReconnected: (handler: () => void) => {
-    reconnect.add(handler);
-    return () => reconnect.delete(handler);
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    captureBackendRepositoryResource: vi.fn(),
+    onBackendReconnected: (handler: () => void) => {
+      reconnect.add(handler);
+      return () => reconnect.delete(handler);
+    },
+  }),
+);
 vi.mock('$lib/client', async () => {
   const { LiveIntegrationsClient } = await import('$lib/client/live/live-integrations-client');
   return { appClient: { integrations: new LiveIntegrationsClient() } };

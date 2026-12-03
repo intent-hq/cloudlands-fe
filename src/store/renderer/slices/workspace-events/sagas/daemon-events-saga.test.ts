@@ -16,25 +16,27 @@ const mocks = vi.hoisted(() => ({
   disposeRouting: vi.fn(),
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  electronAPI: () => mocks.api,
-  backendSubscribe: mocks.subscribe,
-  backendUnsubscribe: mocks.unsubscribe,
-  onBackendNotification: (handler: typeof mocks.notificationHandler) => {
-    mocks.notificationHandler = handler;
-    return mocks.offNotification;
-  },
-  onBackendReconnected: (handler: typeof mocks.reconnectHandler) => {
-    mocks.reconnectHandlers.add(handler!);
-    mocks.reconnectHandler = () => {
-      for (const listener of mocks.reconnectHandlers) listener();
-    };
-    return () => {
-      mocks.reconnectHandlers.delete(handler!);
-      mocks.offReconnect();
-    };
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    electronAPI: () => mocks.api,
+    backendSubscribe: mocks.subscribe,
+    backendUnsubscribe: mocks.unsubscribe,
+    onBackendNotification: (handler: typeof mocks.notificationHandler) => {
+      mocks.notificationHandler = handler;
+      return mocks.offNotification;
+    },
+    onBackendReconnected: (handler: typeof mocks.reconnectHandler) => {
+      mocks.reconnectHandlers.add(handler!);
+      mocks.reconnectHandler = () => {
+        for (const listener of mocks.reconnectHandlers) listener();
+      };
+      return () => {
+        mocks.reconnectHandlers.delete(handler!);
+        mocks.offReconnect();
+      };
+    },
+  }),
+);
 
 vi.mock('$features/events/daemon-events-bridge.client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$features/events/daemon-events-bridge.client')>()),

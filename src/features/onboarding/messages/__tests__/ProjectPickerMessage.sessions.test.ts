@@ -16,11 +16,13 @@ vi.mock('$lib/electron-bridge', () => ({
   invoke: vi.fn(async () => undefined),
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(async () => undefined),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(async () => undefined),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 
 vi.mock('$features/session-import/session-base-branch', () => ({
   resolveSessionBaseBranch: mocks.resolveBranch,
