@@ -24,6 +24,7 @@
   import { locateItemInSidebarRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
   import { Button } from '$lib/components/ui/button';
   import { onDestroy } from 'svelte';
+  import { readable } from 'svelte/store';
   import StreamingMessageContent from './StreamingMessageContent.svelte';
   import MessageActions from './MessageActions.svelte';
   import SimpleRichInput from './input/SimpleRichInput.svelte';
@@ -162,11 +163,10 @@
     return workspace?.id ? String(workspace.id) : routeWorkspaceId;
   }
 
+  // Read lazily: only messages with a spec pill subscribe, so a rename updates them.
+  const spec$ = selectSpec(readable(getOwningWorkspaceId() ?? ''));
   function getSpecLabel(): string {
-    const workspaceId = getOwningWorkspaceId();
-    return specDisplayTitle(
-      workspaceId ? selectSpec.select(appStore.state, workspaceId)?.title : undefined,
-    );
+    return specDisplayTitle(getOwningWorkspaceId() ? $spec$?.title : undefined);
   }
 
   function getPanelOptions(event?: MouseEvent, line?: number) {
