@@ -30,7 +30,7 @@
 
 <Portal target="body" zIndex="var(--layer-connection-overlay)">
   <div
-    class="fixed right-0 bottom-0 flex items-center justify-center overflow-hidden bg-background/80 p-4 backdrop-blur-md"
+    class="fixed right-0 bottom-0 flex items-center justify-center overflow-hidden bg-background/90 p-6 backdrop-blur-xl"
     style:top="{top}px"
     style:left="var(--machine-rail-inset, 0px)"
     style:z-index="var(--layer-connection-overlay)"
@@ -43,7 +43,7 @@
     data-posture={posture}
   >
     <div
-      class="max-h-full min-w-0 w-full max-w-md overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-(--elevation-overlay) [overflow-wrap:anywhere]"
+      class="max-h-full min-w-0 w-full max-w-sm overflow-y-auto overscroll-contain px-2 py-1 text-foreground [overflow-wrap:anywhere]"
     >
       {@render children()}
     </div>

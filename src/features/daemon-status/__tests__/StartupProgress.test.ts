@@ -42,7 +42,7 @@ describe('StartupProgress', () => {
   it("shows today's no-count startup without inventing indexing work", async () => {
     const view = render(StartupProgress, { state: starting(preparing) });
     const preparingHeading = heading(view);
-    expect(view.getByTestId('daemon-startup-elapsed').textContent).toMatch(/4/);
+    expect(view.queryByRole('progressbar')).toBeNull();
     expect(view.queryByTestId('daemon-startup-notes')).toBeNull();
     expect(view.queryByTestId('daemon-startup-estimate')).toBeNull();
 
@@ -66,6 +66,7 @@ describe('StartupProgress', () => {
     const notes = view.getByTestId('daemon-startup-notes').textContent ?? '';
     expect(notes).toMatch(/5/);
     expect(notes).toMatch(/20/);
+    expect(view.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('25');
     const estimating = view.getByTestId('daemon-startup-estimate').textContent;
 
     await view.rerender({ state: starting({ ...indexing, estimatedRemainingMs: 8000 }) });
@@ -86,7 +87,7 @@ describe('StartupProgress', () => {
     const live = heading(view);
     await view.rerender({ state: starting(indexing, false) });
     expect(heading(view)).not.toBe(live);
-    expect(view.queryByTestId('daemon-startup-elapsed')).toBeNull();
+    expect(view.queryByTestId('daemon-startup-estimate')).toBeNull();
     expect(view.queryByTestId('daemon-startup-notes')).toBeNull();
   });
 
@@ -95,7 +96,7 @@ describe('StartupProgress', () => {
       state: { state: 'failed', snapshot: null, available: false, message: 'x' },
     });
     const failedHeading = heading(view);
-    expect(view.queryByTestId('daemon-startup-elapsed')).toBeNull();
+    expect(view.queryByRole('progressbar')).toBeNull();
 
     const failedSnapshot: StartupSnapshot = {
       ...preparing,
@@ -107,7 +108,7 @@ describe('StartupProgress', () => {
       state: { state: 'failed', snapshot: failedSnapshot, available: true, message: 'x' },
     });
     expect(heading(view)).toBe(failedHeading);
-    expect(view.queryByTestId('daemon-startup-elapsed')).toBeNull();
+    expect(view.queryByRole('progressbar')).toBeNull();
 
     await view.rerender({ state: starting(preparing) });
     expect(heading(view)).not.toBe(failedHeading);

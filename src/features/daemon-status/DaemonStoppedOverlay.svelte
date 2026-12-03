@@ -78,11 +78,12 @@
   import ConnectBackendModal from '$lib/components/layout/ConnectBackendModal.svelte';
   import BulkActionConfirmDialog from '$lib/components/modals/BulkActionConfirmDialog.svelte';
   import DaemonRecoveryFrame from './DaemonRecoveryFrame.svelte';
+  import RecoveryBricks from './RecoveryBricks.svelte';
   import { DAEMON_UPDATING_COUNTDOWN_MS } from './DaemonUpdatingOverlay.svelte';
   import StartupProgress from './StartupProgress.svelte';
   import { m } from '$shared/paraglide/messages.js';
   import { formatInteger } from '$lib/i18n/format';
-  import { formatGuestSessionLabel } from '$lib/utils/connection-label';
+  import { formatGuestSessionLabel, formatMachineRowLabel } from '$lib/utils/connection-label';
 
   // Visibility follows Redux per dispatch, not on the animation-frame cadence:
   // a renderer with suspended frames must still drop the blocking overlay once
@@ -322,12 +323,9 @@
   }
 
   /** Display label for a remote connection: `hostname (host:port)`, or its raw label. */
+  // Same name the machine rail and Settings → Machines show.
   function connectionLabel(conn: ConnectionRecord): string {
-    const hostname = conn.hostname?.trim();
-    if (hostname && conn.host && conn.port != null) {
-      return `${hostname} (${conn.host}:${conn.port})`;
-    }
-    return conn.label;
+    return formatMachineRowLabel(conn, '');
   }
 
   // Machine name for the unreachable external daemon (#1750): prefer this
@@ -388,8 +386,9 @@
     {#if $daemonStartup$}
       <StartupProgress state={$daemonStartup$} />
     {:else if isSidecarLaunching}
-      <section aria-live="polite" data-testid="daemon-sidecar-launching">
-        <h2 id="daemon-startup-title" class="text-lg font-semibold text-foreground">
+      <section class="text-center" aria-live="polite" data-testid="daemon-sidecar-launching">
+        <RecoveryBricks class="mb-3" />
+        <h2 id="daemon-startup-title" class="type-title text-foreground">
           {m.daemonStartup_preparing_label()}
         </h2>
         <p id="daemon-startup-description" class="mt-2 text-sm text-muted-foreground">
@@ -695,21 +694,21 @@
     {/if}
 
     {#if otherConnections.length > 0 && !isGuestRevoked && !isGuestOffline}
-      <div class="mt-4" data-testid="daemon-stopped-known-backends">
-        <p class="text-xs text-muted-foreground">
+      <div class="mt-8" data-testid="daemon-stopped-known-backends">
+        <p class="text-sm text-muted-foreground" class:text-center={isDaemonStarting}>
           {m.daemonStatus_overlay_knownBackends_label()}
         </p>
-        <div class="mt-2 space-y-2">
+        <div class="-mx-2 mt-2">
           {#each otherConnections as conn (conn.id)}
             <Button
               variant="ghost"
               type="button"
-              class="w-full truncate rounded-md border border-border px-4 py-2 text-left text-sm font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+              class="w-full px-2 text-sm {isDaemonStarting ? '' : 'justify-start'}"
               disabled={$isConnecting$}
               onclick={() => handleOpenConnection(conn.id)}
               data-testid="daemon-stopped-open-backend"
             >
-              {connectionLabel(conn)}
+              <span class="min-w-0 truncate">{connectionLabel(conn)}</span>
             </Button>
           {/each}
         </div>
