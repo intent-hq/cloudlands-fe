@@ -60,22 +60,27 @@ export type AgentMessageAttribution =
 export type { LineageMessageAttribution };
 
 /**
- * Split the daemon-composed lineage sender `{agent}, workspace {id} "{title}"`.
- * The last `, workspace {id} "` occurrence wins, so agent names may contain the
- * separator and titles may contain quotes. A non-matching name stays whole.
+ * Split the daemon-composed lineage sender `{agent}, workspace {id} "{title}"`
+ * on the first `, workspace {id} "` marker, so a title may contain the marker
+ * text. `null` when the marker or the closing quote is missing.
  */
 function parseLineageSender(
   rawName: string,
   workspaceId: string,
-): { agentName: string; title?: string } {
-  const separator = `, workspace ${workspaceId} "`;
-  const at = rawName.lastIndexOf(separator);
-  const titleStart = at + separator.length;
-  if (at < 0 || !rawName.endsWith('"') || titleStart > rawName.length - 1) {
-    return { agentName: rawName };
-  }
+): { agentName: string; title: string } | null {
+  const marker = `, workspace ${workspaceId} "`;
+  const at = rawName.indexOf(marker);
+  const titleStart = at + marker.length;
+  if (at < 0 || !rawName.endsWith('"') || titleStart > rawName.length - 1) return null;
   return { agentName: rawName.slice(0, at), title: rawName.slice(titleStart, -1) };
 }
+
+function plainAgentAttribution(fromAgentId: string, rawName: string): AgentSenderAttribution {
+  return { kind: 'agent', fromAgentId, displayName: rawName.trim() || 'Agent', rawName };
+}
+
+/** The daemon's title for an untitled sender workspace (workspace_lineage.rs). */
+const DAEMON_UNTITLED_TITLE = 'Untitled';
 
 function readLineageWorkspaceId(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -118,8 +123,10 @@ export function getAgentMessageAttribution(metadata: unknown): AgentMessageAttri
     const fromWorkspaceId = readLineageWorkspaceId(md.fromWorkspaceId);
     if (!fromWorkspaceId) return null;
     const rawName = typeof md.fromAgentName === 'string' ? md.fromAgentName : '';
-    const { agentName, title } = parseLineageSender(rawName, fromWorkspaceId);
-    const stampedWorkspaceTitle = title?.trim();
+    const sender = parseLineageSender(rawName, fromWorkspaceId);
+    if (!sender) return plainAgentAttribution(fromAgentId, rawName);
+    const { agentName, title } = sender;
+    const stampedWorkspaceTitle = title.trim();
     return {
       kind: 'lineage',
       fromAgentId,
@@ -132,23 +139,53 @@ export function getAgentMessageAttribution(metadata: unknown): AgentMessageAttri
 
   if (md.type !== 'agent_message') return null;
 
-  const rawName = typeof md.fromAgentName === 'string' ? md.fromAgentName : '';
-  const displayName = rawName.trim() || 'Agent';
+  return plainAgentAttribution(
+    fromAgentId,
+    typeof md.fromAgentName === 'string' ? md.fromAgentName : '',
+  );
+}
 
-  return { kind: 'agent', fromAgentId, displayName, rawName };
+/**
+ * Accept a lineage attribution only when the rest of the client agrees:
+ * metadata is caller-influenced, so a same-workspace message could claim
+ * `lineage_message`. Lineage needs the viewed conversation's workspace to
+ * differ from `fromWorkspaceId`, and a sender agent known to the store to
+ * belong to `fromWorkspaceId`. Otherwise the row is a plain agent message:
+ * no workspace chip and no cross-workspace link.
+ */
+export function confirmLineageAttribution(
+  attribution: AgentMessageAttribution,
+  context: {
+    conversationWorkspaceId: string | null | undefined;
+    senderAgentWorkspaceId: string | null | undefined;
+  },
+): AgentMessageAttribution {
+  if (attribution.kind !== 'lineage') return attribution;
+  const { conversationWorkspaceId, senderAgentWorkspaceId } = context;
+  const confirmed =
+    !!conversationWorkspaceId &&
+    conversationWorkspaceId !== attribution.fromWorkspaceId &&
+    (!senderAgentWorkspaceId || senderAgentWorkspaceId === attribution.fromWorkspaceId);
+  return confirmed
+    ? attribution
+    : plainAgentAttribution(attribution.fromAgentId, attribution.rawName);
 }
 
 /**
  * The sender workspace's title: the live title when the viewer's workspace
- * list knows it, else the title stamped at send time, else the workspace id.
+ * list knows it, else the title stamped at send time (the daemon's
+ * `Untitled` placeholder shown as `untitledLabel`), else the workspace id.
  */
 export function resolveLineageWorkspaceTitle(
   attribution: Pick<LineageMessageAttribution, 'fromWorkspaceId' | 'stampedWorkspaceTitle'>,
   liveTitle: string | null | undefined,
+  untitledLabel: string,
 ): string {
-  return (
-    liveTitle?.trim() || attribution.stampedWorkspaceTitle?.trim() || attribution.fromWorkspaceId
-  );
+  const live = liveTitle?.trim();
+  if (live) return live;
+  const stamped = attribution.stampedWorkspaceTitle?.trim();
+  if (stamped === DAEMON_UNTITLED_TITLE) return untitledLabel;
+  return stamped || attribution.fromWorkspaceId;
 }
 
 /**

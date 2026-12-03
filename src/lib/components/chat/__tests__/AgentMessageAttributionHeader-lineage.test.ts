@@ -5,8 +5,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { store } from '$store/renderer/store';
 import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
-import { WorkspaceStatus, type Workspace } from '$shared/types';
-import { WorkspaceId } from '$shared/types/branded-ids';
+import { bulkUpsertSessions } from '$store/renderer/slices/agent-session/agent-session-slice';
+import { AgentStatus, WorkspaceStatus, type AgentSession, type Workspace } from '$shared/types';
+import { AgentId, WorkspaceId } from '$shared/types/branded-ids';
 import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution';
 import AgentMessageAttributionHeader from '../AgentMessageAttributionHeader.svelte';
 
@@ -14,11 +15,13 @@ const { handleLinkMock } = vi.hoisted(() => ({ handleLinkMock: vi.fn() }));
 vi.mock('$features/navigation/link-handler', () => ({ handleLink: handleLinkMock }));
 
 const SENDER = 'agent-0f3c9a52-7d1e-4b8a-9c61-2e5d4f7a8b90';
+/** The workspace owning the viewed conversation (the recipient's). */
+const VIEWING = 'quiet-otter';
 const timestamp = '2026-12-03T12:00:00.000Z';
 let counter = 0;
 
 /** A lineage attribution from a fresh workspace id, optionally known to the store. */
-function lineage({ liveTitle }: { liveTitle?: string } = {}) {
+function lineage({ liveTitle, sender = SENDER }: { liveTitle?: string; sender?: string } = {}) {
   counter += 1;
   const workspaceId = `amber-falcon-${counter}`;
   if (liveTitle) {
@@ -39,11 +42,11 @@ function lineage({ liveTitle }: { liveTitle?: string } = {}) {
   }
   const attribution = getAgentMessageAttribution({
     type: 'lineage_message',
-    fromAgentId: SENDER,
+    fromAgentId: sender,
     fromAgentName: `Builder, workspace ${workspaceId} "Fix login"`,
     fromWorkspaceId: workspaceId,
   });
-  if (!attribution) throw new Error('fixture must parse');
+  if (attribution?.kind !== 'lineage') throw new Error('fixture must parse');
   return { attribution, workspaceId };
 }
 
@@ -64,6 +67,7 @@ describe('AgentMessageAttributionHeader for a sender in another workspace', () =
     const ontoggle = vi.fn();
     render(AgentMessageAttributionHeader, {
       attribution,
+      conversationWorkspaceId: VIEWING,
       expanded: false,
       controlsId: 'body',
       ontoggle,
@@ -87,12 +91,13 @@ describe('AgentMessageAttributionHeader for a sender in another workspace', () =
     const { attribution } = lineage();
     render(AgentMessageAttributionHeader, {
       attribution,
+      conversationWorkspaceId: VIEWING,
       expanded: false,
       controlsId: 'body',
       ontoggle: vi.fn(),
     });
 
-    expect(screen.getByRole('img', { name: /Fix login/ })).toBeTruthy();
+    expect(screen.getByText('Fix login')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Builder/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Fix login/ })).toBeNull();
     await fireEvent.click(screen.getByText('Builder'));
@@ -103,6 +108,7 @@ describe('AgentMessageAttributionHeader for a sender in another workspace', () =
     const { attribution } = lineage({ liveTitle: 'Fix login redirect loop' });
     render(AgentMessageAttributionHeader, {
       attribution,
+      conversationWorkspaceId: VIEWING,
       expanded: false,
       controlsId: 'body',
       ontoggle: vi.fn(),
@@ -118,6 +124,7 @@ describe('AgentMessageAttributionHeader for a sender in another workspace', () =
     const onPinnedActivate = vi.fn();
     render(AgentMessageAttributionHeader, {
       attribution,
+      conversationWorkspaceId: VIEWING,
       expanded: false,
       controlsId: '',
       ontoggle: vi.fn(),
@@ -126,6 +133,54 @@ describe('AgentMessageAttributionHeader for a sender in another workspace', () =
 
     await fireEvent.click(screen.getByRole('button', { name: /Fix login redirect loop/ }));
     expect(onPinnedActivate).toHaveBeenCalled();
+    expect(handleLinkMock).not.toHaveBeenCalled();
+  });
+
+  it('shows a plain sender, without the workspace or its links, for a same-workspace message claiming lineage', async () => {
+    const { attribution, workspaceId } = lineage({ liveTitle: 'Fix login redirect loop' });
+    render(AgentMessageAttributionHeader, {
+      attribution,
+      conversationWorkspaceId: workspaceId,
+      expanded: false,
+      controlsId: 'body',
+      ontoggle: vi.fn(),
+    });
+
+    expect(screen.queryByText('Fix login redirect loop')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: /Builder/ }));
+    expect(handleLinkMock).not.toHaveBeenCalled();
+  });
+
+  it('shows a plain sender when the known sender agent belongs to another workspace than claimed', async () => {
+    const sender = `agent-spoof-${counter + 1}`;
+    const { attribution } = lineage({ liveTitle: 'Fix login redirect loop', sender });
+    store.dispatch(
+      bulkUpsertSessions(
+        [
+          {
+            id: AgentId(sender),
+            backendSessionId: null,
+            workspaceId: WorkspaceId(VIEWING),
+            name: 'Builder',
+            status: AgentStatus.Idle,
+            messages: [],
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          } as unknown as AgentSession,
+        ],
+        { preserveExplicitRuntimeFlags: true },
+      ),
+    );
+    render(AgentMessageAttributionHeader, {
+      attribution,
+      conversationWorkspaceId: VIEWING,
+      expanded: false,
+      controlsId: 'body',
+      ontoggle: vi.fn(),
+    });
+
+    expect(screen.queryByText('Fix login redirect loop')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: /Builder/ }));
     expect(handleLinkMock).not.toHaveBeenCalled();
   });
 });

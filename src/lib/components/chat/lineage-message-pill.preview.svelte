@@ -96,6 +96,9 @@
     };
   });
 
+  // The recipient's workspace: lineage shows only when it differs from the sender's.
+  const viewingWorkspace = workspace('calm-meadow', 'Recipient workspace');
+
   let ready = $state(false);
 
   onMount(() => {
@@ -113,6 +116,6 @@
   data-testid="lineage-message-pill-preview"
 >
   {#if ready}
-    <ChatMessage {message} />
+    <ChatMessage {message} workspace={viewingWorkspace} />
   {/if}
 </section>

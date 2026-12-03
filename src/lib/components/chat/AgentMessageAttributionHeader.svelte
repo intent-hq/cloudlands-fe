@@ -16,6 +16,7 @@
   import AgentAvatarWithState from '$features/agent/components/agent-avatar/AgentAvatarWithState.svelte';
   import { getAvatarStateForSession } from '$features/agent/components/agent-avatar/avatar-state';
   import {
+    confirmLineageAttribution,
     getLineageMessageLinks,
     resolveLineageWorkspaceTitle,
     type AgentMessageAttribution,
@@ -52,34 +53,34 @@
     specialist?: string | null;
     /** Read-only transcripts show the sender without navigation. */
     readOnly?: boolean;
+    /** Workspace owning the viewed conversation (route workspace when omitted). */
+    conversationWorkspaceId?: string | null;
     /** Optional class name */
     class?: string;
   }
 
   let {
-    attribution,
+    attribution: claimedAttribution,
     expanded,
     controlsId,
     ontoggle,
     onPinnedActivate,
     specialist = null,
     readOnly = false,
+    conversationWorkspaceId = null,
     class: className = '',
   }: Props = $props();
 
   const workspaceId = getWorkspaceRouteContext()?.workspaceId ?? undefined;
-  const displayName = $derived(
-    attribution.kind === 'chief' ? m.layout_chiefCard_title() : attribution.displayName,
-  );
   // The component is keyed by message sender in the transcript. Initialize all
   // selector readables once so identity and semantic state stay live while the
   // message row remains mounted.
   // svelte-ignore state_referenced_locally -- selector readables are init-time only; instances are keyed by sender id.
-  const senderSession$ = selectAgentSession(attribution.fromAgentId);
+  const senderSession$ = selectAgentSession(claimedAttribution.fromAgentId);
   // svelte-ignore state_referenced_locally -- selector readables are init-time only; instances are keyed by sender id.
-  const senderPermissionCount$ = selectPendingCount(attribution.fromAgentId);
+  const senderPermissionCount$ = selectPendingCount(claimedAttribution.fromAgentId);
   // svelte-ignore state_referenced_locally -- selector readables are init-time only; instances are keyed by sender id.
-  const senderProvider$ = selectAgentProvider(attribution.fromAgentId);
+  const senderProvider$ = selectAgentProvider(claimedAttribution.fromAgentId);
   const senderSpecialist = $derived(
     specialist ??
       $senderSession$?.metadata?.specialist ??
@@ -88,12 +89,27 @@
   );
   // svelte-ignore state_referenced_locally -- selector readables are init-time only; instances are keyed by sender id.
   const senderWorkspace$ = selectWorkspaceById(
-    attribution.kind === 'lineage' ? attribution.fromWorkspaceId : '',
+    claimedAttribution.kind === 'lineage' ? claimedAttribution.fromWorkspaceId : '',
+  );
+  // Lineage metadata is caller-influenced: show the workspace chip and its
+  // cross-workspace links only when the conversation and sender agent agree.
+  const attribution = $derived(
+    confirmLineageAttribution(claimedAttribution, {
+      conversationWorkspaceId: conversationWorkspaceId ?? workspaceId,
+      senderAgentWorkspaceId: $senderSession$?.workspaceId,
+    }),
+  );
+  const displayName = $derived(
+    attribution.kind === 'chief' ? m.layout_chiefCard_title() : attribution.displayName,
   );
   const isGuestWindow$ = selectIsGuestWindow();
   const lineageWorkspaceTitle = $derived(
     attribution.kind === 'lineage'
-      ? resolveLineageWorkspaceTitle(attribution, $senderWorkspace$?.title)
+      ? resolveLineageWorkspaceTitle(
+          attribution,
+          $senderWorkspace$?.title,
+          m.layout_workspaceTabStrip_untitled_label(),
+        )
       : '',
   );
   const lineageLinks = $derived(
@@ -188,7 +204,10 @@
 
 {#snippet lineageWorkspace()}
   <Fa icon={faSitemap} size="12" class="shrink-0 opacity-60" />
-  <span class="min-w-0 truncate" data-testid="agent-message-workspace-title"
+  <span class="sr-only"
+    >{m.chat_msgAttribution_fromWorkspace_ariaLabel({ workspace: lineageWorkspaceTitle })}</span
+  >
+  <span class="min-w-0 truncate" aria-hidden="true" data-testid="agent-message-workspace-title"
     >{lineageWorkspaceTitle}</span
   >
 {/snippet}
@@ -251,10 +270,6 @@
         </span>
         <span
           class="flex min-h-6 max-w-full min-w-0 items-center gap-1.5 rounded border border-border px-2 py-0.5 type-caption text-muted-foreground"
-          role="img"
-          aria-label={m.chat_msgAttribution_fromWorkspace_ariaLabel({
-            workspace: lineageWorkspaceTitle,
-          })}
           data-testid="agent-message-workspace"
           data-workspace-id={attribution.fromWorkspaceId}
         >

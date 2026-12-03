@@ -70,7 +70,7 @@ export function agentUrl(agentId: string, workspaceId?: string): string {
  * Generate an intent:// URL that opens a workspace
  */
 export function workspaceUrl(workspaceId: string): string {
-  return `${INTENT_BASE_URL}/workspace/${workspaceId}`;
+  return `${INTENT_BASE_URL}/workspace/${encodeURIComponent(workspaceId)}`;
 }
 
 /**

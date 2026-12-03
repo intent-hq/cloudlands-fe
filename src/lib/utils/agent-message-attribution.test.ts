@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { workspaceUrl } from '$shared/constants/intent-links';
 import {
+  confirmLineageAttribution,
   getAgentMessageAttribution,
   getLineageMessageLinks,
   resolveLineageWorkspaceTitle,
@@ -102,36 +104,36 @@ describe('getAgentMessageAttribution for messages from another workspace', () =>
     });
   });
 
-  it('keeps agent names and titles that contain the separator text or quotes', () => {
+  it('splits on the first workspace marker, so titles may contain the marker text', () => {
     expect(
       getAgentMessageAttribution(
         lineageMetadata({
-          fromAgentName: 'Ops, workspace notes, workspace amber-falcon "Ship "v2", workspace x"',
+          fromAgentName: 'Ops, workspace amber-falcon "Ship "v2", workspace amber-falcon "x"',
         }),
       ),
     ).toMatchObject({
-      displayName: 'Ops, workspace notes',
-      stampedWorkspaceTitle: 'Ship "v2", workspace x',
-    });
-  });
-
-  it('keeps the whole sender name and omits the stamped title when the suffix does not match', () => {
-    expect(
-      getAgentMessageAttribution(
-        lineageMetadata({ fromAgentName: 'Builder, workspace other-space "Fix login"' }),
-      ),
-    ).toEqual({
       kind: 'lineage',
-      fromAgentId: SENDER,
-      displayName: 'Builder, workspace other-space "Fix login"',
-      rawName: 'Builder, workspace other-space "Fix login"',
-      fromWorkspaceId: 'amber-falcon',
+      displayName: 'Ops',
+      stampedWorkspaceTitle: 'Ship "v2", workspace amber-falcon "x',
     });
   });
 
-  it('names an unnamed sender "Agent"', () => {
+  it.each([
+    'Builder, workspace other-space "Fix login"',
+    'Builder',
+    'Builder, workspace amber-falcon "Fix login',
+  ])('falls back to a plain agent sender when the name lacks the workspace marker: %s', (name) => {
+    expect(getAgentMessageAttribution(lineageMetadata({ fromAgentName: name }))).toEqual({
+      kind: 'agent',
+      fromAgentId: SENDER,
+      displayName: name,
+      rawName: name,
+    });
+  });
+
+  it('treats an unnamed sender as a plain agent named "Agent"', () => {
     expect(getAgentMessageAttribution(lineageMetadata({ fromAgentName: undefined }))).toMatchObject(
-      { displayName: 'Agent', rawName: '' },
+      { kind: 'agent', displayName: 'Agent', rawName: '' },
     );
   });
 
@@ -161,19 +163,28 @@ describe('resolveLineageWorkspaceTitle', () => {
   if (attribution?.kind !== 'lineage') throw new Error('fixture must parse');
 
   it('prefers the live workspace title', () => {
-    expect(resolveLineageWorkspaceTitle(attribution, 'Fix login redirect loop')).toBe(
+    expect(resolveLineageWorkspaceTitle(attribution, 'Fix login redirect loop', 'Untitled*')).toBe(
       'Fix login redirect loop',
     );
   });
 
   it('falls back to the title stamped at send time when the workspace is unknown or untitled', () => {
-    expect(resolveLineageWorkspaceTitle(attribution, undefined)).toBe('Fix login');
-    expect(resolveLineageWorkspaceTitle(attribution, '   ')).toBe('Fix login');
+    expect(resolveLineageWorkspaceTitle(attribution, undefined, 'Untitled*')).toBe('Fix login');
+    expect(resolveLineageWorkspaceTitle(attribution, '   ', 'Untitled*')).toBe('Fix login');
+  });
+
+  it("localizes the daemon's Untitled placeholder when no live title is known", () => {
+    const untitled = getAgentMessageAttribution(
+      lineageMetadata({ fromAgentName: 'Builder, workspace amber-falcon "Untitled"' }),
+    );
+    if (untitled?.kind !== 'lineage') throw new Error('fixture must parse');
+    expect(resolveLineageWorkspaceTitle(untitled, undefined, 'Sans titre')).toBe('Sans titre');
+    expect(resolveLineageWorkspaceTitle(untitled, 'Renamed', 'Sans titre')).toBe('Renamed');
   });
 
   it('falls back to the workspace id when no title was stamped', () => {
     const { stampedWorkspaceTitle: _omit, ...unstamped } = attribution;
-    expect(resolveLineageWorkspaceTitle(unstamped, undefined)).toBe('amber-falcon');
+    expect(resolveLineageWorkspaceTitle(unstamped, undefined, 'Untitled*')).toBe('amber-falcon');
   });
 });
 
@@ -188,11 +199,83 @@ describe('getLineageMessageLinks', () => {
     });
   });
 
+  it('encodes the workspace id in the workspace link', () => {
+    expect(workspaceUrl('a b/c')).toBe('intent://local/workspace/a%20b%2Fc');
+  });
+
   it.each([
     { workspaceKnown: false, readOnly: false },
     { workspaceKnown: true, readOnly: true },
     { workspaceKnown: false, readOnly: true },
   ])('omits both links for %o', (access) => {
     expect(getLineageMessageLinks(attribution, access)).toBe(null);
+  });
+});
+
+describe('confirmLineageAttribution', () => {
+  const genuine = getAgentMessageAttribution(lineageMetadata());
+  if (genuine?.kind !== 'lineage') throw new Error('fixture must parse');
+  const plain = {
+    kind: 'agent',
+    fromAgentId: SENDER,
+    displayName: 'Builder, workspace amber-falcon "Fix login"',
+    rawName: 'Builder, workspace amber-falcon "Fix login"',
+  };
+
+  it('keeps a genuine message from another workspace', () => {
+    expect(
+      confirmLineageAttribution(genuine, {
+        conversationWorkspaceId: 'quiet-otter',
+        senderAgentWorkspaceId: undefined,
+      }),
+    ).toBe(genuine);
+    expect(
+      confirmLineageAttribution(genuine, {
+        conversationWorkspaceId: 'quiet-otter',
+        senderAgentWorkspaceId: 'amber-falcon',
+      }),
+    ).toBe(genuine);
+  });
+
+  it('treats a same-workspace message claiming lineage as a plain agent message', () => {
+    expect(
+      confirmLineageAttribution(genuine, {
+        conversationWorkspaceId: 'amber-falcon',
+        senderAgentWorkspaceId: undefined,
+      }),
+    ).toEqual(plain);
+  });
+
+  it('treats a known sender from a different workspace than claimed as a plain agent message', () => {
+    expect(
+      confirmLineageAttribution(genuine, {
+        conversationWorkspaceId: 'quiet-otter',
+        senderAgentWorkspaceId: 'quiet-otter',
+      }),
+    ).toEqual(plain);
+  });
+
+  it('cannot confirm lineage without the conversation workspace', () => {
+    expect(
+      confirmLineageAttribution(genuine, {
+        conversationWorkspaceId: undefined,
+        senderAgentWorkspaceId: undefined,
+      }),
+    ).toEqual(plain);
+  });
+
+  it('leaves other attribution kinds unchanged', () => {
+    const agent = getAgentMessageAttribution({
+      type: 'agent_message',
+      fromAgentId: SENDER,
+      fromAgentName: 'Builder',
+    });
+    if (!agent) throw new Error('fixture must parse');
+    expect(
+      confirmLineageAttribution(agent, {
+        conversationWorkspaceId: undefined,
+        senderAgentWorkspaceId: undefined,
+      }),
+    ).toBe(agent);
   });
 });
