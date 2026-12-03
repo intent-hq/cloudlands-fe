@@ -2210,20 +2210,19 @@
 
   <!-- Editor Container -->
   <div class="editor-container flex flex-col min-h-0 relative flex-1 overflow-hidden">
-    <!-- Version History View -->
-    <section
-      class="note-content-container flex-1 pt-6 overflow-y-auto"
-      id="version-history-content"
-      class:hidden={!showVersionHistory}
-    >
-      <NoteVersionHistory
-        {workspace}
-        {noteId}
-        currentContent={currentNoteContent}
-        visible={showVersionHistory}
-        onRestore={handleRestoreVersion}
-      />
-    </section>
+    {#if showVersionHistory}
+      <section
+        class="note-content-container flex-1 pt-6 overflow-y-auto"
+        id="version-history-content"
+      >
+        <NoteVersionHistory
+          {workspace}
+          {noteId}
+          currentContent={currentNoteContent}
+          onRestore={handleRestoreVersion}
+        />
+      </section>
+    {/if}
 
     <!-- Editor Content with relative positioning for comments -->
     <section
