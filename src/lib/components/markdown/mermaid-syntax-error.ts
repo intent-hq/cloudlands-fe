@@ -5,5 +5,9 @@ const SYNTAX_ERROR_MESSAGE = /^(?:Parse error on line|Lexical error on line|Pars
 /** True when Mermaid rejected the diagram source, not when rendering it failed. */
 export function isMermaidSyntaxError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
-  return error.name === 'UnknownDiagramError' || SYNTAX_ERROR_MESSAGE.test(error.message);
+  // UnknownDiagramError also reports a detected type whose loader is missing,
+  // which is a configuration failure, not invalid source.
+  if (error.name === 'UnknownDiagramError')
+    return error.message.startsWith('No diagram type detected');
+  return SYNTAX_ERROR_MESSAGE.test(error.message);
 }

@@ -20,6 +20,7 @@ describe('isMermaidSyntaxError', () => {
   it.each([
     new TypeError("Cannot read properties of undefined (reading 'getBBox')"),
     new Error('Could not find a suitable point for the given distance'),
+    new UnknownDiagramError('Diagram flowchart-elk not found.'),
     'Parse error on line 1',
     undefined,
   ])('keeps render failures and non-errors as errors: %s', (error) => {
