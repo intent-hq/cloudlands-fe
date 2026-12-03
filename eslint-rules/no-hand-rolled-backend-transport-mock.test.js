@@ -15,6 +15,7 @@ import {
   loadBaseline,
   readComparisonBaseline,
 } from './lib/baseline-ratchet.js';
+import { createCompleteModuleMockRule } from './lib/complete-module-mock-rule.js';
 import rule from './no-hand-rolled-backend-transport-mock.js';
 
 const root = process.cwd();
@@ -411,5 +412,36 @@ vi.mock('$lib/client/live/backend-transport', function () {
       output: null,
       errors: [error(2), error(3), error(4)],
     },
+    {
+      name: 'no fix: a file outside the package has no relative path to the fake',
+      filename: path.resolve('../elsewhere/probe.test.ts'),
+      code: `
+vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest }));`,
+      output: null,
+      errors: [error(2)],
+    },
+    {
+      name: 'no fix: text linted without a filename',
+      filename: '<input>',
+      code: `
+vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest }));`,
+      output: null,
+      errors: [error(2)],
+    },
   ],
+});
+
+describe('complete-module-mock-rule autofix config', () => {
+  it('rejects a fake factory the rule would still report', () => {
+    expect(() =>
+      createCompleteModuleMockRule({
+        ruleName: 'probe',
+        description: 'probe',
+        message: 'probe',
+        target: 'src/probe',
+        completeFactories: ['createProbeFake'],
+        autofix: { module: 'src/test/mocks/probe-fake', factory: 'createOtherFake' },
+      }),
+    ).toThrow(/createOtherFake.*completeFactories/);
+  });
 });

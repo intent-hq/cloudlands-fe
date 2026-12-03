@@ -46,7 +46,9 @@ import { suppressedLines } from './disable-directives.js';
  * - `{ module, factory }` passes each object to a shared fake instead:
  *   `async () => (await import('<module, relative to the test>')).<factory>({ ... })`.
  *   `module` is package-relative without extension, and `factory` must be one of
- *   `completeFactories`. Use it when the real module must not load under test.
+ *   `completeFactories`. Use it when the real module's exports must not reach the mock.
+ *   The fix adds no `importOriginal` call, but keeps any the factory already makes (for
+ *   example to reuse an error class), so the real module may still load.
  */
 export function createCompleteModuleMockRule({
   ruleName,
@@ -61,6 +63,12 @@ export function createCompleteModuleMockRule({
   autofix = false,
 }) {
   const factories = new Set(completeFactories);
+  if (autofix && autofix !== true && !factories.has(autofix.factory)) {
+    throw new Error(
+      `${ruleName}: autofix.factory ${autofix.factory} must be one of completeFactories, ` +
+        'or the fixed factory is still reported',
+    );
+  }
   const names = new Set(completeNames);
   const propertyFactories = new Map(
     Object.entries(completeProperties).map(([key, list]) => [key, new Set(list)]),
