@@ -7,7 +7,9 @@ export function isMermaidSyntaxError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   // UnknownDiagramError also reports a detected type whose loader is missing,
   // which is a configuration failure, not invalid source.
-  if (error.name === 'UnknownDiagramError')
+  if (error.name === 'UnknownDiagramError') {
+    // i18n-ignore (Mermaid's own error text, matched rather than shown)
     return error.message.startsWith('No diagram type detected');
+  }
   return SYNTAX_ERROR_MESSAGE.test(error.message);
 }
