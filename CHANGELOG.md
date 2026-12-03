@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.420.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.419.0...v2.420.0) (2026-12-03)
+
+
+### 🚀 Features
+
+* **chat:** show a clickable sender pill for messages from another workspace's agent ([#5346](https://github.com/intent-hq/cloudlands-fe/issues/5346)) ([3c3b1cf](https://github.com/intent-hq/cloudlands-fe/commit/3c3b1cf6e2b161e0215cb291b90311de12551d18))
+
+
+### 🐛 Bug Fixes
+
+* **lineage:** compare workspace creation times as times ([#5364](https://github.com/intent-hq/cloudlands-fe/issues/5364)) ([2c57578](https://github.com/intent-hq/cloudlands-fe/commit/2c57578fa59afa73227633f9400f2fab7e7ac1f7))
+* **sandbox:** make every catalog preview load without console errors ([#5361](https://github.com/intent-hq/cloudlands-fe/issues/5361)) ([f05196a](https://github.com/intent-hq/cloudlands-fe/commit/f05196a46c633da0fca0e47b1071efdf438db8c2))
+
 ## [2.419.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.418.1...v2.419.0) (2026-12-03)
 
 
