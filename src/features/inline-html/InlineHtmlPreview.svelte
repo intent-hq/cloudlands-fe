@@ -49,6 +49,7 @@
     exportStatus,
     exportPath,
     exportError,
+    onSourceChange,
   }: {
     source: string;
     isStreaming?: boolean;
@@ -63,6 +64,7 @@
     exportStatus?: 'saving' | 'saved' | 'error';
     exportPath?: string;
     exportError?: string;
+    onSourceChange?: (source: string) => void;
   } = $props();
 
   let root: HTMLDivElement;
@@ -92,6 +94,7 @@
   const storageAvailable = $derived(
     storageStatus !== 'loading' && (storageStatus !== 'error' || Boolean(saved.current)),
   );
+  const editingSource = $derived(showSource && Boolean(onSourceChange));
   const runnable = $derived(
     !isStreaming && isComplete && Boolean(source.trim()) && storageAvailable,
   );
@@ -112,7 +115,9 @@
               : 'loading',
   );
   const loading = $derived(
-    isStreaming || storageStatus === 'loading' || (runnable && !ready && !runtimeError),
+    isStreaming ||
+      storageStatus === 'loading' ||
+      (runnable && !editingSource && !ready && !runtimeError),
   );
   const actions = $derived(
     defineActions([
@@ -238,7 +243,7 @@
   $effect(() => {
     if (!mounted) return;
     const currentSource = source;
-    const canRun = runnable;
+    const canRun = runnable && !editingSource;
     void reload;
     untrack(() => {
       if (previousSource !== currentSource) {
@@ -368,7 +373,7 @@
     <p class="sr-only" role="status">
       {isStreaming ? m.inlineHtml_preview_building_label() : m.inlineHtml_preview_loading_label()}
     </p>
-  {:else if !runnable}
+  {:else if !runnable && !editingSource}
     <p class="type-body m-0 px-4 py-3 text-muted-foreground" role="status">
       {!isComplete
         ? m.inlineHtml_preview_incomplete_description()
@@ -397,7 +402,16 @@
       {/key}
     {/if}
     {#if showSource}
-      <CodeBlock code={source} language="html" noBorder noMargin maxHeight={sourceHeightLimit} />
+      {#if onSourceChange}
+        <textarea
+          class="min-h-40 w-full resize-y rounded-md bg-transparent p-3 font-mono text-sm"
+          aria-label={m.inlineHtml_preview_source_label()}
+          spellcheck={false}
+          value={source}
+          oninput={(event) => onSourceChange?.(event.currentTarget.value)}></textarea>
+      {:else}
+        <CodeBlock code={source} language="html" noBorder noMargin maxHeight={sourceHeightLimit} />
+      {/if}
     {:else if loading}
       <div class="space-y-4 p-4" aria-hidden="true">
         <div class="space-y-2">

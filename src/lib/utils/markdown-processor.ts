@@ -290,9 +290,12 @@ export function escapeHtmlTags(content: string): string {
 
   // Extract fenced code blocks first (they can contain backticks)
   // Match: ```lang\ncode\n``` or ```\ncode\n```
-  processedContent = processedContent.replace(/```[\s\S]*?```/g, (match) => {
-    return protect(match);
-  });
+  processedContent = processedContent.replace(
+    /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*\r?$|(?![\s\S]))/gm,
+    (match) => {
+      return protect(match);
+    },
+  );
 
   // Extract inline code (single backticks)
   // Match: `code` but not `` (empty)
@@ -352,15 +355,21 @@ function getMarkedInstance(renderMath = false) {
 
 function renderRichFencePlaceholdersAsCode(html: string): string {
   return html.replace(
-    /<div data-type="(mermaid|diff)-block" data-(?:mermaid|diff)-code="([^"]*)"><\/div>/g,
-    (_placeholder, language: string, encodedCode: string) => {
-      const code = decodeURIComponent(escape(atob(encodedCode))).replace(
+    /<div data-type="(?:(mermaid|diff)-block" data-(?:mermaid|diff)-code|(?:ws-block:html)" data-inline-html-source)="([^"]*)"><\/div>/g,
+    (placeholder, language: string | undefined, encodedCode: string) => {
+      let source: string;
+      try {
+        source = decodeURIComponent(language ? escape(atob(encodedCode)) : encodedCode);
+      } catch {
+        return placeholder;
+      }
+      const code = source.replace(
         /[&<>"']/g,
         (character) =>
           ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ??
           character,
       );
-      return `<pre><code class="language-${language}">${code}</code></pre>`;
+      return `<pre><code class="language-${language ?? 'ws-block:html'}">${code}</code></pre>`;
     },
   );
 }
@@ -983,6 +992,7 @@ export function processHTMLToMarkdown(
   options: { preserveAnchors?: boolean; workspaceId?: string } = {},
 ): string {
   const { preserveAnchors = true, workspaceId } = options;
+  const inlineHtmlFences = new Map<string, string>();
 
   // Check for primitive blocks in the HTML
   const hasPrimitiveType = html.includes('data-primitive-type');
@@ -1619,6 +1629,21 @@ export function processHTMLToMarkdown(
 
       // Add trailing \n\n to separate from next block (prevents fence merging)
       return `\`\`\`choice\n${question}\n${optionLines}\n\`\`\`\n\n`;
+    } else if (el.tagName === 'DIV' && el.getAttribute('data-type') === 'ws-block:html') {
+      let source: string;
+      try {
+        source = decodeURIComponent(el.getAttribute('data-inline-html-source') ?? '');
+      } catch {
+        return '';
+      }
+      let fenceLength = 3;
+      for (const match of source.matchAll(/`+/g)) {
+        fenceLength = Math.max(fenceLength, match[0].length + 1);
+      }
+      const fence = '`'.repeat(fenceLength);
+      const marker = `INLINE-HTML-${crypto.randomUUID()}`;
+      inlineHtmlFences.set(marker, `${fence}ws-block:html\n${source}\n${fence}`);
+      return `${marker}\n\n`;
     } else if (el.tagName === 'DIV' && el.getAttribute('data-type') === 'mermaid-block') {
       // Handle mermaid diagram blocks - convert back to markdown mermaid code block
       const mermaidCode = el.getAttribute('data-mermaid-code') || '';
@@ -1848,6 +1873,12 @@ export function processHTMLToMarkdown(
     .replace(/\n{3,}/g, '\n\n')
     .trim()
     .replace(EMPTY_PARAGRAPH_MARKER_REGEX, '\n');
+
+  if (inlineHtmlFences.size) {
+    markdown = markdown.replace(/INLINE-HTML-[a-f0-9-]{36}/g, (marker) => {
+      return inlineHtmlFences.get(marker) ?? marker;
+    });
+  }
 
   logger.debug('[markdown-processor] processHTMLToMarkdown OUTPUT:', {
     markdownLength: markdown.length,

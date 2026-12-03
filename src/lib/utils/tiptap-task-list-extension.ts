@@ -102,6 +102,20 @@ export const createTiptapTaskListMarked = (options: { renderMath?: boolean } = {
     breaks: true,
     renderer: {
       code(token: any): string {
+        if (token.lang === 'ws-block:html') {
+          const opening = /^ {0,3}(`{3,}|~{3,})[^\n]*\n/.exec(token.raw);
+          if (opening) {
+            const delimiter = opening[1];
+            const closing = new RegExp(
+              `(?:^|\\n) {0,3}${delimiter[0]}{${delimiter.length},}[ \\t]*\\n*$`,
+            );
+            const body = token.raw.slice(opening[0].length);
+            const end = closing.exec(body);
+            if (end) {
+              return `<div data-type="ws-block:html" data-inline-html-source="${encodeURIComponent(body.slice(0, end.index))}"></div>\n`;
+            }
+          }
+        }
         // Handle mermaid diagram blocks - convert to custom mermaid-block node
         // Use base64 encoding to preserve newlines and special characters through sanitization
         if (token.lang === 'mermaid') {

@@ -277,6 +277,7 @@ const ALLOWED_ATTRIBUTES = {
     'data-comment-anchor',
     'data-comment-id',
     'data-mermaid-code',
+    'data-inline-html-source',
     'data-diff-code',
     'data-type',
   ],
@@ -390,6 +391,7 @@ export function sanitizeMarkdownHTML(
         'data-anchor-type', // Comment anchor attributes
         'data-comment-anchor', // Div attributes
         'data-mermaid-code', // Mermaid diagram code
+        'data-inline-html-source',
         'data-diff-code', // Diff block code
         'data-type',
         'data-checked',
