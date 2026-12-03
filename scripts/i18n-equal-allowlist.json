@@ -1,4 +1,5 @@
 {
+  "workspace_ops_purgeRefusedLine_description": ["de", "es", "ja", "ko"],
   "agentOverview_hierarchyCard_agent_fallback": ["de", "fr"],
   "agent_failureGroupToast_unknownAgent_label": ["de", "fr"],
   "agent_providerSwitch_agentCount_many": ["fr"],

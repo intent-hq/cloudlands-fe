@@ -104,6 +104,7 @@ import {
 } from '../workspace-operations-selectors';
 import { buildCreateWorkspaceRequestFromProposal } from '../utils/workspace-create-proposal';
 import { outstandingWork, type WorkspaceRemovalKind } from '../outstanding-work';
+import { purgeRefusalReason } from '../utils/purge-refusal';
 
 const logger = createLogger('WorkspaceOperationsSaga');
 export const WORKSPACE_OPERATION_UNDO_DURATION_MS = 15_000;
@@ -115,22 +116,6 @@ export const WORKSPACE_OPERATION_UNDO_DURATION_MS = 15_000;
  */
 export const WORKSPACE_DELETION_TOMBSTONE_TTL_MS = 60_000;
 type RemoveRepoResponse = { success: boolean; data?: { removed: boolean }; error?: string };
-
-/**
- * The reason a `workspace.retire` refusal gives (PROTOCOL §5.1 Retired
- * workspaces: `workspace <id> cannot be retired[ yet]: <reason>`), as a
- * sentence, or `null` for any other failure.
- */
-export function purgeRefusalReason(error: string | undefined): string | null {
-  const match = /^workspace \S+ cannot be retired(?: yet)?: ([\s\S]+)$/.exec(error ?? '');
-  const reason = match?.[1]?.trim();
-  if (!reason) return null;
-  const sentence = reason.charAt(0).toUpperCase() + reason.slice(1);
-  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
-}
-
-/** Refusal lines a bulk purge lists under its failure count. */
-const BULK_PURGE_REASONS_SHOWN = 3;
 
 async function getToast() {
   const { notify } = await import('$lib/components/patterns/notify');
@@ -485,17 +470,20 @@ function* confirmRetire(): SagaGenerator<void> {
       workspaceId as WorkspaceId,
     );
     if (!result.ok) {
-      const reason = purgeRefusalReason(result.error);
-      notify.error(
-        result.errorCode === 'retire-unsupported'
-          ? m.workspace_ops_purgeUnsupported_error()
-          : reason
-            ? m.workspace_ops_purgeRefused_error({
-                title: workspace?.title || m.workspace_ops_space_fallback(),
-                reason,
-              })
-            : m.workspace_ops_purgeFailed_error(),
-      );
+      const reason =
+        result.errorCode === 'retire-unsupported' ? null : purgeRefusalReason(result.error);
+      if (result.errorCode === 'retire-unsupported') {
+        notify.error(m.workspace_ops_purgeUnsupported_error());
+      } else if (reason) {
+        notify.error(
+          m.workspace_ops_purgeRefused_error({
+            title: workspace?.title || m.workspace_ops_space_fallback(),
+          }),
+          { description: reason },
+        );
+      } else {
+        notify.error(m.workspace_ops_purgeFailed_error());
+      }
       return;
     }
     yield* applyWorkspaceChanges(workspaceId, {
@@ -898,7 +886,7 @@ function* bulkRetire(): SagaGenerator<void> {
             result.errorCode === 'retire-unsupported' ? null : purgeRefusalReason(result.error);
           if (reason) {
             refusals.push(
-              m.workspace_ops_purgeRefused_error({
+              m.workspace_ops_purgeRefusedLine_description({
                 title: workspace.title || m.workspace_ops_space_fallback(),
                 reason,
               }),
@@ -932,8 +920,13 @@ function* bulkRetire(): SagaGenerator<void> {
           ? m.workspace_ops_purgeFailedCount_one({ count: failCount })
           : m.workspace_ops_purgeFailedCount_many({ count: failCount });
       if (refusals.length > 0) {
+        // The first reason only: a toast clamps its description to three lines.
+        const more = refusals.length - 1;
         notify.error(count, {
-          description: refusals.slice(0, BULK_PURGE_REASONS_SHOWN).join('\n'),
+          description:
+            more > 0
+              ? m.workspace_ops_purgeRefusedMore_description({ line: refusals[0], count: more })
+              : refusals[0],
         });
       } else {
         notify.error(count);
