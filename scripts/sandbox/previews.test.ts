@@ -7,7 +7,7 @@ import {
   checkPreviews,
   formatPreviewReport,
   parsePreviewCheckArgs,
-  selectPreviews,
+  selectPreviewIds,
   summarizeError,
 } from './previews.mjs';
 
@@ -80,27 +80,24 @@ describe('preview check arguments', () => {
 });
 
 describe('preview selection', () => {
-  const listed = [
-    { id: 'button', state: 'default' },
-    { id: 'sidebar-tabs', state: 'populated' },
-  ];
+  const listed = ['button', 'sidebar-tabs'];
 
   it('keeps every listed preview without --only', () => {
-    expect(selectPreviews(listed, undefined)).toEqual(listed);
+    expect(selectPreviewIds(listed, undefined)).toEqual(listed);
   });
 
   it('narrows to --only ids', () => {
-    expect(selectPreviews(listed, ['sidebar-tabs'])).toEqual([listed[1]]);
+    expect(selectPreviewIds(listed, ['sidebar-tabs'])).toEqual(['sidebar-tabs']);
   });
 
   it('refuses an unknown --only id instead of passing vacuously', () => {
-    expect(() => selectPreviews(listed, ['sidebar-tab'])).toThrow(
+    expect(() => selectPreviewIds(listed, ['sidebar-tab'])).toThrow(
       'Unknown preview id: sidebar-tab.',
     );
   });
 
   it('refuses an empty catalog', () => {
-    expect(() => selectPreviews([], undefined)).toThrow('The catalog listed no previews.');
+    expect(() => selectPreviewIds([], undefined)).toThrow('The catalog listed no previews.');
   });
 });
 
@@ -112,14 +109,11 @@ describe('preview check run', () => {
   ];
 
   it('reports the first console error of a failing preview and keeps checking the rest', async () => {
-    const { load } = loaderFrom({
-      'sidebar-tabs': [
-        {
-          consoleErrors: ['console: Multiple Redux stores initialized', 'console: second'],
-          error: new Error('Page reported console errors:\n...'),
-        },
-      ],
+    const redux = () => ({
+      consoleErrors: ['console: Multiple Redux stores initialized', 'console: second'],
+      error: new Error('Page reported console errors:\n...'),
     });
+    const { load } = loaderFrom({ 'sidebar-tabs': [redux(), redux()] });
     const results = await checkPreviews(previews, load, { concurrency: 2 });
     expect(results.map((result: { id: string; ok: boolean }) => [result.id, result.ok])).toEqual([
       ['button', true],
@@ -127,20 +121,22 @@ describe('preview check run', () => {
       ['changes-summary', true],
     ]);
     expect(results[1]).toMatchObject({
-      attempts: 1,
+      attempts: 2,
       firstError: 'console: Multiple Redux stores initialized',
     });
   });
 
-  it('fails a preview that logged console errors even when it reached ready', async () => {
-    const { load } = loaderFrom({ button: [{ consoleErrors: ['page: boom'] }] });
+  it('fails a preview that logged console errors on both attempts even when it reached ready', async () => {
+    const { load } = loaderFrom({
+      button: [{ consoleErrors: ['page: boom'] }, { consoleErrors: ['page: boom'] }],
+    });
     const [result] = await checkPreviews([previews[0]], load, { concurrency: 1 });
-    expect(result).toMatchObject({ ok: false, attempts: 1, firstError: 'page: boom' });
+    expect(result).toMatchObject({ ok: false, attempts: 2, firstError: 'page: boom' });
   });
 
-  it('retries once when a failure carried no console error', async () => {
+  it('passes a preview whose one failure does not repeat, and counts the retry', async () => {
     const { load, calls } = loaderFrom({
-      button: [{ consoleErrors: [], error: new Error('Timed out after 30000ms\nmore') }],
+      button: [{ consoleErrors: ['console: Failed to load worker script'] }],
     });
     const [result] = await checkPreviews([previews[0]], load, { concurrency: 1 });
     expect(calls).toEqual(['button', 'button']);
@@ -155,6 +151,42 @@ describe('preview check run', () => {
     const { load } = loaderFrom({ button: [timeout(), timeout()] });
     const [result] = await checkPreviews([previews[0]], load, { concurrency: 1 });
     expect(result).toMatchObject({ ok: false, attempts: 2, firstError: 'Timed out after 30000ms' });
+  });
+
+  it('retries a dev-server failure even when the page logged errors, up to three attempts', async () => {
+    const reoptimize = () => ({
+      consoleErrors: [
+        'console: Failed to load resource: the server responded with a status of 504',
+      ],
+      error: new Error('Sandbox readiness failed'),
+      harness: true,
+    });
+    const { load, calls } = loaderFrom({ button: [reoptimize(), reoptimize()] });
+    const [result] = await checkPreviews([previews[0]], load, { concurrency: 1 });
+    expect(calls).toEqual(['button', 'button', 'button']);
+    expect(result).toMatchObject({ ok: true, attempts: 3 });
+  });
+
+  it('fails a preview whose module could not be listed without loading a page', async () => {
+    const { load, calls } = loaderFrom({});
+    const [result] = await checkPreviews(
+      [
+        {
+          id: 'broken',
+          state: null,
+          loadError: 'Preview “broken” default state “x” is not defined.',
+        },
+      ],
+      load,
+      { concurrency: 1 },
+    );
+    expect(calls).toEqual([]);
+    expect(result).toMatchObject({
+      id: 'broken',
+      ok: false,
+      attempts: 0,
+      firstError: 'import: Preview “broken” default state “x” is not defined.',
+    });
   });
 
   it('never runs more loads at once than the concurrency limit', async () => {
@@ -182,6 +214,9 @@ describe('preview error summary', () => {
       ),
     ).toBe(`console: [ERROR] [MermaidRenderer] Failed: ${'x'.repeat(156)}…`);
     expect(summarizeError('page: boom')).toBe('page: boom');
+    expect(summarizeError('console: at fetch (http://127.0.0.1:5190/src/a.ts:3:1)')).toBe(
+      'console: at fetch (/src/a.ts:3:1)',
+    );
     expect(summarizeError('console: \u001b[31m[ERROR] [Terminal] failed:\u001b[0m bridge')).toBe(
       'console: [ERROR] [Terminal] failed: bridge',
     );
@@ -225,12 +260,36 @@ describe('preview check report', () => {
     });
   });
 
-  it('fails when a baselined preview now loads cleanly, so the baseline only shrinks', () => {
+  it('asks to remove a baselined preview that now loads cleanly, without failing a flaky one', () => {
     expect(formatPreviewReport([pass('button')], { button: 'console: old' })).toEqual({
-      ok: false,
+      ok: true,
       message: [
+        'All 1 preview loaded without new console errors.',
         'These previews now load cleanly; remove them from scripts/sandbox/preview-load-baseline.json: button',
         'Or rewrite it with: pnpm sandbox:previews --update-baseline',
+      ].join('\n'),
+    });
+  });
+
+  it('fails a baselined preview whose first error changed', () => {
+    expect(
+      formatPreviewReport(
+        [
+          fail('diagram-workbench', 'console: parse'),
+          fail('chat-scroll-fade', 'page: something new'),
+        ],
+        {
+          'diagram-workbench': 'console: parse',
+          'chat-scroll-fade': 'console: Multiple Redux stores initialized',
+        },
+      ),
+    ).toEqual({
+      ok: false,
+      message: [
+        '1 of 2 previews failed to load cleanly:',
+        '  chat-scroll-fade (state default): page: something new',
+        '    baseline: console: Multiple Redux stores initialized',
+        'Reproduce one with: pnpm sandbox:previews --only chat-scroll-fade',
       ].join('\n'),
     });
   });

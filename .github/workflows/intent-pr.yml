@@ -662,7 +662,9 @@ jobs:
           set -euo pipefail
           # Any renderer source can break a preview (cloudlands-fe#5333 was a
           # store init), so everything under src/ except the main process, plus
-          # the check, its baseline, the dev-server config and dependencies.
+          # the check and the scripts it imports, its baseline, the i18n and IPC
+          # generator inputs, static assets, the dev-server and CSS config, and
+          # dependencies.
           # Fail-safe like the suites above: an error requires the job.
           changed_paths=$(mktemp)
           trap 'rm -f "$changed_paths"' EXIT
@@ -671,7 +673,7 @@ jobs:
             exit 0
           fi
           match_status=0
-          node -e 'const fs = require("node:fs"); const paths = fs.readFileSync(process.argv[1], "utf8").split("\0"); const pattern = new RegExp(process.argv[2]); process.exit(paths.some(path => pattern.test(path)) ? 0 : 3);' "$changed_paths" '^(src/(?!main/)|scripts/sandbox/|test/vite-harness-cache\.|vite\.config\.mjs$|svelte\.config\.js$|package\.json$|pnpm-lock\.yaml$|\.github/workflows/(intent-pr|preview-load)\.yml$)' || match_status=$?
+          node -e 'const fs = require("node:fs"); const paths = fs.readFileSync(process.argv[1], "utf8").split("\0"); const pattern = new RegExp(process.argv[2]); process.exit(paths.some(path => pattern.test(path)) ? 0 : 3);' "$changed_paths" '^(src/(?!main/)|scripts/(sandbox/|script-args\.mjs$|paraglide-inputs-hash\.mjs$|inline-ipc-channels\.ts$)|test/vite-harness-cache\.|messages/|project\.inlang/|static/|patches/|index\.html$|tsconfig\.json$|(vite|tailwind|postcss|svelte)\.config\.[cm]?js$|package\.json$|pnpm-lock\.yaml$|\.github/(workflows/(intent-pr|preview-load)\.yml$|actions/pnpm-store-cache/))' || match_status=$?
           case "$match_status" in
             0) echo "preview_load_required=true" | tee -a "$GITHUB_OUTPUT" ;;
             3) echo "preview_load_required=false" | tee -a "$GITHUB_OUTPUT" ;;

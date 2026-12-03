@@ -67,6 +67,15 @@ jobs:
       - name: Install Playwright browsers
         timeout-minutes: 8
         run: pnpm exec playwright install chromium
+      - name: Cache Vite dependency optimizer
+        # A cold optimizer discovers dependencies while previews load and
+        # re-optimizes mid-run; a warm one already holds them. Vite validates
+        # the cache itself against the lockfile and config.
+        uses: actions/cache@v6
+        with:
+          path: node_modules/.vite-harness/sandbox
+          key: preview-load-vite-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'vite.config.mjs', 'svelte.config.js') }}
+          restore-keys: preview-load-vite-${{ runner.os }}-
       - name: Load every preview
         timeout-minutes: 18
         run: pnpm --silent sandbox:previews --concurrency 4
