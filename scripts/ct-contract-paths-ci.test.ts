@@ -1226,6 +1226,8 @@ describe('CI Gate accepts browser skips only by event or explicit relevance outp
     // covered in scripts/test-ci-event-policy.py.
     RESULT_intent_web_package: 'success',
     INTENT_WEB_PACKAGE_REQUIRED: 'true',
+    RESULT_test_previews: 'skipped',
+    PREVIEW_LOAD_REQUIRED: 'false',
   });
 
   // What a route failure (or fork-PR skip) leaves behind: every job that
@@ -1552,6 +1554,29 @@ describe('CI Gate accepts browser skips only by event or explicit relevance outp
       }
     },
   );
+
+  it('requires the preview load check on relevant queue entries', () => {
+    for (const [outcome, required, expected] of [
+      ['success', 'true', 0],
+      ['skipped', 'false', 0],
+      ['skipped', 'true', 1],
+      ['failure', 'true', 1],
+      ['cancelled', 'true', 1],
+      ['', 'true', 1],
+      ['success', '', 1],
+    ] as const) {
+      const result = runGate({
+        ...results('success'),
+        FAST_PATH: 'false',
+        ROOT_PLAYWRIGHT_REQUIRED: 'true',
+        RESULT_test_previews: outcome,
+        PREVIEW_LOAD_REQUIRED: required,
+      });
+      expect(result.status, `${outcome}/${required}: ${result.stdout}${result.stderr}`).toBe(
+        expected,
+      );
+    }
+  });
 
   it.each(['ROOT_PLAYWRIGHT_REQUIRED', 'ELECTRON_REQUIRED'])(
     'rejects missing %s even when all jobs report success',
