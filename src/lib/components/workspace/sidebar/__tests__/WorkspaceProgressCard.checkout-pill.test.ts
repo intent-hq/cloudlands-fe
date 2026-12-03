@@ -270,7 +270,10 @@ vi.mock('$lib/components/ui/button/button.svelte', async () => ({
 vi.mock('$lib/components/ui/dropdown-menu.svelte', async () => ({
   default: (await import('./mocks/MockSimple.svelte')).default,
 }));
-vi.mock('$lib/components/ui/WorkspaceActionsMenu.svelte', async () => ({
+vi.mock('$features/workspace/components/WorkspaceActionsMenu.svelte', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$features/workspace/components/WorkspaceActionsMenu.svelte')
+  >()),
   default: (await import('./mocks/MockSimple.svelte')).default,
 }));
 vi.mock('$lib/components/ui/tooltip/Tooltip.svelte', async () => ({

@@ -19,7 +19,8 @@ vi.mock('svelte-fa', async () => ({
   default: (await import('./mocks/SlotOnly.svelte')).default,
 }));
 
-vi.mock('$lib/components/ui/diff', async () => ({
+vi.mock('$features/file-tracking/components/diff', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$features/file-tracking/components/diff')>()),
   DiffViewer: (await import('./mocks/SlotOnly.svelte')).default,
 }));
 

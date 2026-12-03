@@ -9,9 +9,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { tmpdir } from 'os';
 
-// Mock the services
-vi.mock('../../workspace/workspace.service');
-vi.mock('../../notes/notes.service');
+vi.mock('../../workspace/main/workspace.service');
 
 describe('ToolService', () => {
   let toolService: ToolService;
