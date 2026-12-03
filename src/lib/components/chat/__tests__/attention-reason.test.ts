@@ -7,7 +7,11 @@ const { backendRequest, state } = vi.hoisted(() => ({
   },
 }));
 vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest }));
-vi.mock('$store/renderer/store', () => ({ store: { state } }));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state,
+  }),
+);
 
 import { loadFullAttentionReason } from '../attention-reason';
 

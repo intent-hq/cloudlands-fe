@@ -6,7 +6,11 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('$store/renderer/store', () => ({ store: { dispatch: mocks.dispatch } }));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    dispatch: mocks.dispatch,
+  }),
+);
 vi.mock('$lib/electron-bridge', () => ({ invoke: mocks.invoke }));
 
 import { applyBrowserTabViewport } from './browser-viewport-action';

@@ -19,7 +19,8 @@ const { storeControl, loadNoteCommentsMock, respondToCommentRequestedMock } = vi
 }));
 
 vi.mock('$store/renderer/store', async () => {
-  const { createStoreMockModule } = await import('$store/renderer/utils/test-helpers/store-mock');
+  const { createAppStoreMockModule } =
+    await import('$store/renderer/utils/test-helpers/store-mock');
   const {
     addCommentAction,
     commentLoadFinished,
@@ -33,13 +34,8 @@ vi.mock('$store/renderer/store', async () => {
   storeControl.reset = () => {
     state = { comments: initialState };
   };
-  const readable = <T>(getter: () => T) => ({
-    subscribe: (listener: (value: T) => void) => {
-      listener(getter());
-      return () => {};
-    },
-  });
-  const mockStore = {
+  return createAppStoreMockModule({
+    state: () => state,
     dispatch: (action: {
       asyncActionType?: string;
       type?: string;
@@ -55,20 +51,22 @@ vi.mock('$store/renderer/store', async () => {
           string,
         ];
         state = { comments: commentsReducer(state.comments, action as never) };
-        return Promise.resolve(loadNoteCommentsMock(workspaceId, noteId)).then((comments) => {
-          const current = state.comments.loadsByConsumer.map[consumerId];
-          if (current?.requestId !== requestId) return comments;
-          state = {
-            comments: commentsReducer(
-              commentsReducer(
-                state.comments,
-                replaceNoteCommentsAction(workspaceId, noteId, comments),
+        return Promise.resolve(loadNoteCommentsMock(workspaceId, noteId))
+          .then((comments) => {
+            const current = state.comments.loadsByConsumer.map[consumerId];
+            if (current?.requestId !== requestId) return comments;
+            state = {
+              comments: commentsReducer(
+                commentsReducer(
+                  state.comments,
+                  replaceNoteCommentsAction(workspaceId, noteId, comments),
+                ),
+                commentLoadFinished(consumerId, requestId, workspaceId, 'test-authority'),
               ),
-              commentLoadFinished(consumerId, requestId, workspaceId, 'test-authority'),
-            ),
-          };
-          return comments;
-        });
+            };
+            return comments;
+          })
+          .then(action.success, action.failure);
       }
       if (action.asyncActionType === 'workspaceNotes/respondToCommentRequested') {
         const [noteId, optimistic, params] = action.payload as [string, any, any];
@@ -80,24 +78,7 @@ vi.mock('$store/renderer/store', async () => {
       state = { comments: commentsReducer(state.comments, action as never) };
       return action;
     },
-    get state() {
-      return state;
-    },
-    createSelector: (selectorFunc: (state: any, ...args: any[]) => any) =>
-      Object.assign((...args: any[]) => readable(() => selectorFunc(mockStore.state, ...args)), {
-        select: selectorFunc,
-        effect: () => {
-          // Mirrors the real store shim: sagas were removed, so any
-          // accidental `.effect` usage must crash in tests too.
-          throw new Error('selector.effect is not supported (sagas removed)');
-        },
-        withStore:
-          (storeSource: { state?: unknown }) =>
-          (...args: any[]) =>
-            readable(() => selectorFunc(storeSource.state ?? mockStore.state, ...args)),
-      }),
-  };
-  return createStoreMockModule(mockStore);
+  });
 });
 
 import type { Editor } from '@tiptap/core';

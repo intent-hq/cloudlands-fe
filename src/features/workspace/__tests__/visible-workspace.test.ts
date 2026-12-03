@@ -2,13 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockState = { tabState: { currentTabId: 'ws-1' as string | null } };
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
-    get state() {
-      return mockState;
-    },
-  },
-}));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mockState,
+  }),
+);
 
 import {
   beginVisibleWorkspaceNavigation,

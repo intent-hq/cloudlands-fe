@@ -30,64 +30,41 @@ vi.mock('$features/workspace-home/workspace-home-selectors', async () => {
 });
 
 vi.mock('$store/renderer/store', async () => {
-  const { get } = await import('svelte/store');
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const { scriptsReducer } = await import('$store/renderer/slices/scripts/scripts-slice');
   const { terminalsReducer } = await import('$store/renderer/slices/terminals/terminals-slice');
   let scriptsState = scriptsReducer(undefined, { type: '@@INIT' });
   let terminalsState = terminalsReducer(undefined, { type: '@@INIT' });
   let currentTabId: string | null = null;
   const dispatched: Array<{ type: string; payload?: unknown }> = [];
-  const subscribers = new Set<() => void>();
-  const resolveSelectorArg = (arg: any) =>
-    arg && typeof arg.subscribe === 'function' ? get(arg) : arg;
-  const store: any = {
-    get state() {
-      return {
-        tabState: { currentTabId },
-        scripts: scriptsState,
-        terminals: terminalsState,
-      };
-    },
+  const store = createAppStoreMock({
+    state: () => ({
+      tabState: { currentTabId },
+      scripts: scriptsState,
+      terminals: terminalsState,
+    }),
     dispatch: (action: any) => {
       dispatched.push(action);
       scriptsState = scriptsReducer(scriptsState, action);
       terminalsState = terminalsReducer(terminalsState, action);
-      for (const notify of subscribers) notify();
+      store.emitState();
       return action;
     },
-    createSelector: (fn: (state: any, ...args: any[]) => any) =>
-      Object.assign(
-        (...args: any[]) => ({
-          subscribe: (listener: (v: any) => void) => {
-            const notify = () => listener(fn(store.state, ...args.map(resolveSelectorArg)));
-            notify();
-            subscribers.add(notify);
-            return () => subscribers.delete(notify);
-          },
-        }),
-        { select: fn },
-      ),
-    getReadableState: () => ({
-      subscribe: (listener: (v: any) => void) => {
-        const notify = () => listener(store.state);
-        notify();
-        subscribers.add(notify);
-        return () => subscribers.delete(notify);
+  });
+  return {
+    store: Object.assign(store, {
+      __dispatched: dispatched,
+      __setCurrentTab: (id: string | null) => {
+        currentTabId = id;
+      },
+      __reset: () => {
+        scriptsState = scriptsReducer(undefined, { type: '@@INIT' });
+        terminalsState = terminalsReducer(undefined, { type: '@@INIT' });
+        currentTabId = null;
+        dispatched.length = 0;
       },
     }),
-    __dispatched: dispatched,
-    __setCurrentTab: (id: string | null) => {
-      currentTabId = id;
-    },
-    __reset: () => {
-      scriptsState = scriptsReducer(undefined, { type: '@@INIT' });
-      terminalsState = terminalsReducer(undefined, { type: '@@INIT' });
-      currentTabId = null;
-      dispatched.length = 0;
-      subscribers.clear();
-    },
   };
-  return { store };
 });
 
 vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => ({

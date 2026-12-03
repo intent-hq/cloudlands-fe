@@ -5,9 +5,11 @@ const mocks = vi.hoisted(() => ({
   agents: vi.fn(),
   error: vi.fn(),
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: { state: {}, dispatch: mocks.dispatch, createSelector: () => ({ select: vi.fn() }) },
-}));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    dispatch: mocks.dispatch,
+  }),
+);
 vi.mock(
   '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
   async (importOriginal) => ({

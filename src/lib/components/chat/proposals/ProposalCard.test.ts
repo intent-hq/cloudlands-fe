@@ -403,16 +403,11 @@ vi.mock('$lib/client', () => ({
     },
   },
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
     dispatch: prBranchLookupState.dispatch,
-    state: {},
-    createSelector: vi.fn((fn) => ({
-      select: fn,
-      withStore: () => () => ({ subscribe: () => () => {} }),
-    })),
-  },
-}));
+  }),
+);
 
 import {
   getPrBranchLookupKey,
