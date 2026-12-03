@@ -40,7 +40,7 @@ import {
   SKIP_DIRS,
 } from './hardcoded-strings-scope.mjs';
 import { scriptArgs } from './script-args.mjs';
-import { svelteMarkupText, svelteScriptBlocks } from './source-ast-lib.mjs';
+import { svelteMarkupText, svelteScriptBlocks, svelteTagEnd } from './source-ast-lib.mjs';
 
 const ROOT = process.cwd();
 const DEFAULT_BASELINE = resolve(ROOT, 'scripts/hardcoded-strings-baseline.json');
@@ -213,76 +213,26 @@ function stripTsComments(src) {
   return out;
 }
 
-// Strip balanced `{...}` expressions (quote-aware) from a text span.
+// Blank every Svelte `{...}` tag or expression in a text span.
 function stripBraceExpressions(text) {
   let out = '';
-  let i = 0;
-  while (i < text.length) {
-    if (text[i] === '{') {
-      let depth = 0;
-      let quote = null;
-      let j = i;
-      for (; j < text.length; j++) {
-        const c = text[j];
-        if (quote) {
-          if (c === '\\') {
-            j++;
-            continue;
-          }
-          if (c === quote) quote = null;
-          continue;
-        }
-        if (c === '"' || c === "'" || c === '`') {
-          quote = c;
-          continue;
-        }
-        if (c === '{') depth++;
-        else if (c === '}') {
-          depth--;
-          if (depth === 0) break;
-        }
-      }
-      if (j < text.length) {
-        out += blankSpan(text.slice(i, j + 1));
-        i = j + 1;
-        continue;
-      }
+  let kept = 0;
+  let open = text.indexOf('{');
+  while (open !== -1) {
+    const close = svelteTagEnd(text, open);
+    if (close === -1) {
+      open = text.indexOf('{', open + 1);
+      continue;
     }
-    out += text[i];
-    i++;
+    out += text.slice(kept, open) + blankSpan(text.slice(open, close + 1));
+    kept = close + 1;
+    open = text.indexOf('{', kept);
   }
-  return out;
+  return out + text.slice(kept);
 }
 
 function stripHtmlEntities(text) {
   return text.replace(/&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, ' ');
-}
-
-// Index of the `}` closing the `{` at openIndex (quote-aware), or -1.
-function findBalancedBrace(text, openIndex) {
-  let depth = 0;
-  let quote = null;
-  for (let j = openIndex; j < text.length; j++) {
-    const c = text[j];
-    if (quote) {
-      if (c === '\\') {
-        j++;
-        continue;
-      }
-      if (c === quote) quote = null;
-      continue;
-    }
-    if (c === '"' || c === "'" || c === '`') {
-      quote = c;
-      continue;
-    }
-    if (c === '{') depth++;
-    else if (c === '}') {
-      depth--;
-      if (depth === 0) return j;
-    }
-  }
-  return -1;
 }
 
 // String literals in a JS expression: [{ start, end, value }] with template-literal
@@ -308,7 +258,7 @@ function extractStringLiterals(expr) {
         continue;
       }
       if (quote === '`' && expr[i] === '$' && expr[i + 1] === '{') {
-        const end = findBalancedBrace(expr, i + 1);
+        const end = svelteTagEnd(expr, i + 1);
         value += ' ';
         i = end === -1 ? expr.length : end + 1;
         continue;
@@ -341,7 +291,6 @@ const NON_UI_LINE_RE =
 
 function findTagEnd(src, openIndex) {
   let quote = null;
-  let brace = 0;
   for (let i = openIndex + 1; i < src.length; i++) {
     const c = src[i];
     if (quote) {
@@ -352,20 +301,13 @@ function findTagEnd(src, openIndex) {
       if (c === quote) quote = null;
       continue;
     }
-    if (brace > 0) {
-      if (c === '{') brace++;
-      else if (c === '}') brace--;
-      else if (c === '"' || c === "'" || c === '`') {
-        quote = c;
-      }
-      continue;
-    }
     if (c === '"' || c === "'") {
       quote = c;
       continue;
     }
     if (c === '{') {
-      brace = 1;
+      i = svelteTagEnd(src, i);
+      if (i === -1) return -1;
       continue;
     }
     if (c === '>') return i;
@@ -406,7 +348,7 @@ function checkTemplateFallbacks(src, raw, start, violations) {
       i++;
       continue;
     }
-    const close = findBalancedBrace(raw, i);
+    const close = svelteTagEnd(raw, i);
     if (close === -1) return;
     const expr = raw.slice(i + 1, close);
     if (!/^[#:/@]/.test(expr.trim())) {
@@ -451,7 +393,7 @@ function checkTagAttributes(src, tag, tagStart, violations) {
     let em;
     while ((em = exprAttrRe.exec(tag)) !== null) {
       const open = em.index + em[0].length - 1;
-      const close = findBalancedBrace(tag, open);
+      const close = svelteTagEnd(tag, open);
       if (close === -1) break;
       const expr = tag.slice(open + 1, close);
       for (const lit of extractStringLiterals(expr)) {
@@ -468,11 +410,15 @@ function checkTagAttributes(src, tag, tagStart, violations) {
   }
 }
 
+// `<` starts a tag only in text: inside `{...}` (`{#if a <= b}`) it is code.
 function scanTemplate(src, template, violations) {
   let i = 0;
   let textStart = 0;
   while (i < template.length) {
-    if (template[i] === '<') {
+    if (template[i] === '{') {
+      const close = svelteTagEnd(template, i);
+      i = close === -1 ? i + 1 : close + 1;
+    } else if (template[i] === '<') {
       checkTemplateText(src, template, textStart, i, violations);
       const tagEnd = findTagEnd(template, i);
       if (tagEnd === -1) return;

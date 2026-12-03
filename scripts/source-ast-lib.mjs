@@ -78,6 +78,63 @@ export function svelteScriptBlocks(text) {
 // blanked. Markup is not parsed; a check can only search it as text.
 export const svelteMarkupText = (text) => splitSvelte(text).markup;
 
+const OPERAND_END_TOKENS = new Set([
+  ts.SyntaxKind.Identifier,
+  ts.SyntaxKind.NumericLiteral,
+  ts.SyntaxKind.BigIntLiteral,
+  ts.SyntaxKind.StringLiteral,
+  ts.SyntaxKind.NoSubstitutionTemplateLiteral,
+  ts.SyntaxKind.TemplateTail,
+  ts.SyntaxKind.RegularExpressionLiteral,
+  ts.SyntaxKind.CloseParenToken,
+  ts.SyntaxKind.CloseBracketToken,
+  ts.SyntaxKind.CloseBraceToken,
+  ts.SyntaxKind.ThisKeyword,
+  ts.SyntaxKind.SuperKeyword,
+  ts.SyntaxKind.TrueKeyword,
+  ts.SyntaxKind.FalseKeyword,
+  ts.SyntaxKind.NullKeyword,
+]);
+
+// Contextual keywords (`as`, `type`, `of`, …) are usually names, so `/` after one divides.
+const endsOperand = (token) =>
+  OPERAND_END_TOKENS.has(token) ||
+  (token > ts.SyntaxKind.LastReservedWord && token <= ts.SyntaxKind.LastKeyword);
+
+// Index of the `}` that closes the Svelte tag or expression whose `{` is at `openIndex`
+// (`{#if …}`, `{:else if …}`, `{@const …}`, `{value}`, `${…}`), or -1 when it never
+// closes. The TypeScript scanner reads the contents, so `<`, quotes, template literals,
+// regex literals and comments inside never end it early (cloudlands-fe#5291: a `<=` in
+// an `{#if}` condition was read as a tag start). A `/` after a block keyword such as
+// `#if` starts a regex.
+export function svelteTagEnd(text, openIndex) {
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard);
+  scanner.setText(text, openIndex + 1);
+  const open = [];
+  let previous;
+  for (;;) {
+    let token = scanner.scan();
+    if (token === ts.SyntaxKind.EndOfFileToken) return -1;
+    if (
+      (token === ts.SyntaxKind.SlashToken || token === ts.SyntaxKind.SlashEqualsToken) &&
+      !endsOperand(previous)
+    ) {
+      token = scanner.reScanSlashToken();
+    }
+    if (token === ts.SyntaxKind.OpenBraceToken || token === ts.SyntaxKind.TemplateHead) {
+      open.push(token);
+    } else if (token === ts.SyntaxKind.CloseBraceToken) {
+      const innermost = open.pop();
+      if (innermost === undefined) return scanner.getTokenStart();
+      if (innermost === ts.SyntaxKind.TemplateHead) {
+        token = scanner.reScanTemplateToken(false);
+        if (token === ts.SyntaxKind.TemplateMiddle) open.push(innermost);
+      }
+    }
+    previous = token;
+  }
+}
+
 // A source file for `.ts` / `.js` text, or for the script blocks of a `.svelte`
 // component (see `svelteScriptText`). Node positions are offsets into `text`.
 export function parseSource(text, fileName = 'source.ts') {
