@@ -19,6 +19,7 @@ export type MachineOrderPreviewState =
   | 'orchestrator'
   // `machineStrategy: 1` saved as `leastBusy`: the owner's picker, a member's read-only value.
   | 'least-busy'
+  | 'runner-order'
   | 'least-busy-member';
 
 const STUDIO: RemoteMachine = {
@@ -133,8 +134,8 @@ export function setupMachineOrderFixture(state: MachineOrderPreviewState) {
         : disconnected
           ? [...order, { kind: 'machine', nodeId: CACHE_IDLE.id, name: CACHE_IDLE.name }]
           : order,
-      machineStrategy: leastBusy,
-      strategy: leastBusy ? 'leastBusy' : null,
+      machineStrategy: leastBusy || state === 'runner-order',
+      strategy: leastBusy ? 'leastBusy' : state === 'runner-order' ? 'order' : null,
       machines: exceptions
         ? [
             { ...STUDIO, state: 'update-required' },

@@ -8679,7 +8679,7 @@
   "remoteMachines_order_announcement": "{name}을(를) {position}번째로 옮겼습니다",
   "remoteMachines_order_saveFailed_error": "러너 순서를 저장할 수 없습니다. 다시 시도하세요.",
   "remoteMachines_order_stale_info": "러너 순서가 다른 곳에서 변경되어 최신 순서를 표시합니다.",
-  "remoteMachines_strategy_label": "새 에이전트 시작 위치",
+  "remoteMachines_strategy_label": "러너 순서 사용",
   "remoteMachines_strategy_order_label": "순서대로 첫 번째 사용 가능",
   "remoteMachines_strategy_leastBusy_label": "가장 한가한 곳",
   "remoteMachines_strategy_order_description": "새 에이전트는 이 목록에서 받을 수 있는 첫 번째 러너에서 시작됩니다.",

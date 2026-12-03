@@ -8679,7 +8679,7 @@
   "remoteMachines_order_announcement": "已將 {name} 移到第 {position} 位",
   "remoteMachines_order_saveFailed_error": "無法儲存執行器順序。請再試一次。",
   "remoteMachines_order_stale_info": "執行器順序已在其他地方變更，清單現在顯示最新順序。",
-  "remoteMachines_strategy_label": "新代理程式啟動位置",
+  "remoteMachines_strategy_label": "使用執行器順序",
   "remoteMachines_strategy_order_label": "依順序第一個可用的",
   "remoteMachines_strategy_leastBusy_label": "最空閒的",
   "remoteMachines_strategy_order_description": "新代理程式會在此清單中第一個可以接收它們的執行器上啟動。",
