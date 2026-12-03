@@ -8,7 +8,8 @@
     | 'parent-only'
     | 'archived-purged'
     | 'long-titles'
-    | 'search-no-match';
+    | 'search-no-match'
+    | 'opened-from-related';
 
   interface Props {
     scenario?: Scenario;
@@ -28,6 +29,8 @@
       'long-titles': { props: { scenario: 'long-titles' } },
       'long-titles-narrow': { props: { scenario: 'long-titles', width: 248 } },
       'search-no-match': { props: { scenario: 'search-no-match' } },
+      // Reached through a Related row: Related joins the workspace's saved Context pane.
+      'opened-from-related': { props: { scenario: 'opened-from-related' } },
     },
     captureReadiness: { selector: '[data-related-preview-ready="true"]' },
   });
@@ -160,7 +163,10 @@
   untrack(() => {
     admitLegacyPrincipal('owner', { workspaceLineage: 1 });
     for (const workspace of rows) store.dispatch(setWorkspaceEntity(workspace));
-    store.dispatch(hydrateWorkspaceSidebarUi(currentId, { selectedTabIds: ['related'] }));
+    // Previews run no sagas: show the result of revealSidebarTabRequested on a saved Context pane.
+    const selectedTabIds =
+      scenario === 'opened-from-related' ? ['context', 'related'] : ['related'];
+    store.dispatch(hydrateWorkspaceSidebarUi(currentId, { selectedTabIds }));
   });
 
   /** Resolve the first match of `selector` once the sidebar section has rendered it. */

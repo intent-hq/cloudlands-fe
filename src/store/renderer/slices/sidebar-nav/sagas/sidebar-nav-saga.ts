@@ -12,6 +12,7 @@ import {
   type SharedPreferenceSagaOptions,
 } from '../../../utils/shared-preference-saga';
 import { sidebarSectionNavigationSaga } from './sidebar-section-navigation-saga';
+import { withRevealedTab } from '$lib/components/workspace/multi-select-sidebar-tabs';
 import { connectionsListReceived } from '../../connections/connections-slice';
 import { workspaceMounted } from '../../workspace-lifecycle/workspace-lifecycle-slice';
 import {
@@ -32,6 +33,7 @@ import {
   MULTISELECT_SIDEBAR_SELECTED_TABS_PREFIX,
   MULTISELECT_SIDEBAR_TAB_ORDER_KEY,
   PINNED_WORKSPACES_KEY,
+  revealSidebarTabRequested,
   setChiefActiveAgentId,
   setMultiSelectSidebarSelectedTabs,
   setSidebarTabHidden,
@@ -222,6 +224,31 @@ function* handleWorkspaceSelectedTabs(
   }
 }
 
+/**
+ * Add a section to a workspace's selected tabs before it mounts. The saved
+ * choice wins over memory because mount hydration re-reads storage; the
+ * selection action then persists the merged list, so hydration agrees.
+ */
+function* revealSidebarTab(
+  action: ReturnType<typeof revealSidebarTabRequested>,
+): SagaGenerator<void> {
+  const [workspaceId, tabId] = action.payload;
+  try {
+    const stored = stringArray(
+      yield* call(
+        getLocalStorageJSON<unknown>,
+        selectedTabsKey(yield* selectActiveBackendId(), workspaceId),
+      ),
+    );
+    const current = stored ?? (yield* selectMultiSelectSidebarSelectedTabIds.effect(workspaceId));
+    const next = withRevealedTab(current, tabId);
+    if (next.length === current.length && next.every((id, index) => id === current[index])) return;
+    yield* put(setMultiSelectSidebarSelectedTabs(workspaceId, next));
+  } catch {
+    // Best-effort: the workspace still opens with its saved tabs.
+  }
+}
+
 function* persistWorkspaceNoteOrder(
   action: ReturnType<typeof setWorkspaceNoteOrder>,
 ): SagaGenerator<void> {
@@ -310,6 +337,7 @@ export function* sidebarNavSaga(): SagaGenerator<void> {
   yield* takeEvery(setChiefActiveAgentId, persistChiefActiveAgentId);
   yield* takeEvery(workspaceMounted, hydrateWorkspaceSidebarUiState);
   yield* takeEvery(setMultiSelectSidebarSelectedTabs, handleWorkspaceSelectedTabs);
+  yield* takeEvery(revealSidebarTabRequested, revealSidebarTab);
   yield* takeEvery(setWorkspaceNoteOrder, persistWorkspaceNoteOrder);
   yield* takeEvery(
     [toggleWorkspaceCollapsedNote, setWorkspaceNoteExpanded],
