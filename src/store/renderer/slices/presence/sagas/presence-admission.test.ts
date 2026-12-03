@@ -27,10 +27,12 @@ import { presenceRosterReceived, presenceMembershipChanged } from '../presence-s
 import { presenceSaga } from './presence-saga';
 
 const wire = vi.hoisted(() => ({ request: vi.fn(), invoke: vi.fn(), capabilities: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: wire.request,
-  observeBackendNodeCapabilities: wire.capabilities,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: wire.request,
+    observeBackendNodeCapabilities: wire.capabilities,
+  }),
+);
 vi.mock('$lib/electron-bridge', () => ({ invoke: wire.invoke }));
 const member = (principalId: string, hostRole: HostRole) => ({
   principalId,

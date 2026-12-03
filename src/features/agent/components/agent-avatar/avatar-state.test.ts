@@ -17,7 +17,10 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: {
     select: selectAgentSessionMock,
   },

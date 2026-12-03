@@ -71,7 +71,10 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   selectSpecialists: makeSelector(() => mockState.specialists),
   selectEffectiveBehaviorPrompt: makeSelector(
     (_specialistId: string) => mockState.specialists[0]?.defaultBehaviorPrompt ?? '',
@@ -79,7 +82,8 @@ vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
   selectUserOverrides: makeSelector(() => mockState.userOverrides),
 }));
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: makeSelector(
     (providerId?: string) =>
       (providerId ? mockState.selectedModelByProvider[providerId] : undefined) ??
@@ -94,7 +98,8 @@ vi.mock('$store/renderer/slices/model/model-utils', () => ({
   ),
 }));
 
-vi.mock('$store/renderer/slices/model/model-slice', () => ({
+vi.mock('$store/renderer/slices/model/model-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-slice')>()),
   reloadModelsForProvider: vi.fn(() => ({ type: 'model/reloadModelsForProvider' })),
 }));
 

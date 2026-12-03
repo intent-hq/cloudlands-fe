@@ -15,7 +15,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const storeControl = vi.hoisted(() => ({ reset: () => {} }));
 
 vi.mock('$store/renderer/store', async () => {
-  const { createStoreMockModule } = await import('$store/renderer/utils/test-helpers/store-mock');
+  const { createAppStoreMockModule } =
+    await import('$store/renderer/utils/test-helpers/store-mock');
   const { commentsReducer, initialState } = await vi.importActual<
     typeof import('$store/renderer/slices/comments/comments-slice')
   >('$store/renderer/slices/comments/comments-slice');
@@ -23,33 +24,15 @@ vi.mock('$store/renderer/store', async () => {
   storeControl.reset = () => {
     state = { comments: initialState };
   };
-  const readable = <T>(getter: () => T) => ({
-    subscribe: (listener: (value: T) => void) => {
-      listener(getter());
-      return () => {};
-    },
-  });
-  const mockStore = {
-    dispatch: (action: unknown) => {
+  return createAppStoreMockModule({
+    state: () => state,
+    dispatch: (action: any) => {
+      // The backend has no comments for the note.
+      if (action?.asyncActionType === 'comments/loadRequested') action.success([]);
       state = { comments: commentsReducer(state.comments, action as never) };
       return action;
     },
-    get state() {
-      return state;
-    },
-    createSelector: (selectorFunc: (state: any, ...args: any[]) => any) =>
-      Object.assign((...args: any[]) => readable(() => selectorFunc(mockStore.state, ...args)), {
-        select: selectorFunc,
-        effect: () => {
-          throw new Error('selector.effect is not supported (sagas removed)');
-        },
-        withStore:
-          (storeSource: { state?: unknown }) =>
-          (...args: any[]) =>
-            readable(() => selectorFunc(storeSource.state ?? mockStore.state, ...args)),
-      }),
-  };
-  return createStoreMockModule(mockStore);
+  });
 });
 
 import type { Editor } from '@tiptap/core';

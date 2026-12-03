@@ -4,6 +4,7 @@ import {
   type DiscussionAgentMention,
   type DiscussionAgentNames,
 } from './discussion-agent-mentions';
+import { agentLink, agentUrl } from '$shared/constants/intent-links';
 import { parseDiscussionReference, type DiscussionReference } from './discussion-references';
 
 export type DiscussionMessagePart =
@@ -146,8 +147,10 @@ export function discussionMessageMarkdown(
       if (part.kind !== 'mention') return '';
       if (!part.agentId) return `@${part.name}`;
       const label = escapeLabel(`@${part.name}`);
-      const url = `intent://local/${workspaceId}/agent/${part.agentId}`;
-      return parseDiscussionReference(url, part.name, workspaceId) ? `[${label}](${url})` : label;
+      const url = agentUrl(part.agentId, workspaceId);
+      return parseDiscussionReference(url, part.name, workspaceId)
+        ? agentLink(label, part.agentId, workspaceId)
+        : label;
     })
     .join('')
     .trim();

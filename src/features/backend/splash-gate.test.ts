@@ -9,6 +9,7 @@ import {
   startSplashGate,
   wireSplashGate,
   SPLASH_FALLBACK_TIMEOUT_MS,
+  SPLASH_REMOVE_FALLBACK_MS,
 } from './splash-gate';
 
 const BACKEND = IPC_CHANNELS.BACKEND;
@@ -209,6 +210,42 @@ describe('dismissSplashElement', () => {
     expect(splash.isConnected).toBe(true);
     splash.dispatchEvent(new Event('transitionend'));
     expect(splash.isConnected).toBe(false);
+  });
+
+  // A hidden tab or covered window paints no frames, so the fade never runs and
+  // transitionend never fires; the splash then covered the mounted app.
+  describe('when the page paints no frames', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('still removes the splash without a transitionend', () => {
+      const splash = document.createElement('div');
+      document.body.appendChild(splash);
+
+      dismissSplashElement(splash);
+      vi.advanceTimersByTime(SPLASH_REMOVE_FALLBACK_MS - 1);
+      expect(splash.isConnected).toBe(true);
+      vi.advanceTimersByTime(1);
+
+      expect(splash.isConnected).toBe(false);
+    });
+
+    it('does not touch the document again after the transition already removed it', () => {
+      const splash = document.createElement('div');
+      document.body.appendChild(splash);
+      const removeSpy = vi.spyOn(splash, 'remove');
+
+      dismissSplashElement(splash);
+      splash.dispatchEvent(new Event('transitionend'));
+      vi.advanceTimersByTime(SPLASH_REMOVE_FALLBACK_MS);
+
+      expect(removeSpy).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

@@ -58,6 +58,7 @@
     isSupportedImageMimeType,
   } from './input/image-attachment-format';
   import { store as appStore } from '$store/renderer/store';
+  import { selectAgentCanSteer } from '$features/agent-steer/agent-steer-selectors';
   import { getWorkspaceRouteContext } from '$lib/utils/workspace-route-context';
   import { m } from '$shared/paraglide/messages.js';
   import { formatInteger } from '$lib/i18n/format';
@@ -86,7 +87,13 @@
     onremove?: (messageId: string) => void;
     onsendnow?: (
       messageId: string,
+      mode?: 'steer',
     ) => QueuedMessageSendOutcome | void | Promise<QueuedMessageSendOutcome | void>;
+    /**
+     * Show the Steer row action. Store-backed lists derive it from the agent
+     * (`agentSteer: 1`, busy and `steerable`); this overrides it.
+     */
+    canSteer?: boolean;
     onsendall?: (messageIds: string[]) => Promise<QueuedMessageSendOutcome | void>;
     onclearall?: (messageIds: string[]) => Promise<void>;
     ondone?: () => void;
@@ -121,6 +128,7 @@
     onedit,
     onremove,
     onsendnow,
+    canSteer: canSteerOverride,
     onsendall,
     onclearall,
     ondone,
@@ -214,6 +222,8 @@
 
   const canMutateEdit = $derived(storeBacked || onedit !== undefined);
   const canSendNow = $derived(storeBacked || onsendnow !== undefined);
+  const agentCanSteer$ = storeBacked ? selectAgentCanSteer(agentIdStore) : readable(false);
+  const canSteer = $derived(canSendNow && (canSteerOverride ?? $agentCanSteer$));
 
   async function runEdit(
     messageId: string,
@@ -228,9 +238,15 @@
     };
   }
 
-  async function runSendNow(messageId: string): Promise<QueuedMessageSendOutcome | void> {
-    if (!storeBacked) return onsendnow?.(messageId);
-    const result = await dispatchMutation(messageId, { kind: 'sendNow' });
+  async function runSendNow(
+    messageId: string,
+    mode?: 'steer',
+  ): Promise<QueuedMessageSendOutcome | void> {
+    if (!storeBacked) return mode ? onsendnow?.(messageId, mode) : onsendnow?.(messageId);
+    const result = await dispatchMutation(messageId, {
+      kind: 'sendNow',
+      ...(mode ? { mode } : {}),
+    });
     if (result.status === 'failed')
       throw new Error(result.error || m.agent_chatSend_sendNowRejected_error());
     return result.sendOutcome;
@@ -290,6 +306,8 @@
   let heightInitialized = false;
   const clipped = $derived(!showAll && bodyHeight > Math.min(viewportHeight, 144) + 1);
   let sendStates = $state<Record<string, 'sending' | QueuedMessageSendOutcome | undefined>>({});
+  /** Rows whose in-flight send-now is a steer, so the Steer button shows the spinner. */
+  let steeringIds = $state<Record<string, true | undefined>>({});
   let bulkAction = $state<'send' | 'clear' | null>(null);
   let bulkError = $state<string | null>(null);
   const queueSending = $derived(
@@ -438,7 +456,7 @@
     }
   });
 
-  async function handleSendNow(id: string) {
+  async function handleSendNow(id: string, mode?: 'steer') {
     const message = messages.find((entry) => entry.id === id);
     if (
       !canSendNow ||
@@ -455,9 +473,10 @@
       return;
     sendingIds.add(id);
     sendStates[id] = 'sending';
+    if (mode) steeringIds[id] = true;
     delete sendErrors[id];
     try {
-      const outcome = await runSendNow(id);
+      const outcome = await runSendNow(id, mode);
       if (outcome === 'delivered') onsenddelivered?.(id);
       if (messages.some((entry) => entry.id === id)) sendStates[id] = outcome ?? undefined;
     } catch (error) {
@@ -469,6 +488,7 @@
       }
     } finally {
       sendingIds.delete(id);
+      delete steeringIds[id];
     }
   }
 
@@ -971,7 +991,8 @@
       isSending(message.id) ||
       mutationBlocked(message.id) ||
       (!storeBacked && !onremove && batchBlocked)}
-    sending={sendStates[message.id] === 'sending'}
+    sending={sendStates[message.id] === 'sending' && !steeringIds[message.id]}
+    steering={sendStates[message.id] === 'sending' && !!steeringIds[message.id]}
     sendLabel={!canSendNow ? m.chat_queuedMessages_sendAll_ariaLabel() : undefined}
     sendTooltip={!canSendNow ? m.chat_queuedMessages_sendAll_label() : undefined}
     onedit={() => {
@@ -986,6 +1007,11 @@
             void handleBulkAction('send');
           }
         : undefined}
+    onsteer={canSteer
+      ? () => {
+          void handleSendNow(message.id, 'steer');
+        }
+      : undefined}
     onremove={() => {
       if (storeBacked || onremove) handleRemove(message.id);
       else if (singleMessage && onclearall) void handleBulkAction('clear');

@@ -18,17 +18,19 @@ const githubLifecycle = vi.hoisted(() => ({
 }));
 
 // FAKE transport only: the daemon bridge is mocked so no IPC ever fires.
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-  onBackendNotification: vi.fn((handler) => {
-    githubLifecycle.notification = handler;
-    return () => {};
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    onBackendNotification: vi.fn((handler) => {
+      githubLifecycle.notification = handler;
+      return () => {};
+    }),
+    onBackendReconnected: vi.fn((handler) => {
+      githubLifecycle.reconnected = handler;
+      return () => {};
+    }),
   }),
-  onBackendReconnected: vi.fn((handler) => {
-    githubLifecycle.reconnected = handler;
-    return () => {};
-  }),
-}));
+);
 
 import { backendRequest } from '$lib/client/live/backend-transport';
 import { BackendError } from '$lib/client/live/backend-transport-types';

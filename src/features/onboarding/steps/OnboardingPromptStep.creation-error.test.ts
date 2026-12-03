@@ -3,18 +3,39 @@ import { cleanup, fireEvent, render, within } from '@testing-library/svelte';
 import type { ComponentProps } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', async () => {
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
-  return { selectSpecialists: () => readable([]) };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/specialists/specialists-selectors')
+    >()),
+    selectSpecialists: () => readable([]),
+  };
 });
-vi.mock('$store/renderer/slices/provider-catalog/provider-catalog-selectors', async () => {
-  const { readable } = await import('svelte/store');
-  return { selectEffectiveDefaultProviderId: () => readable('auggie') };
-});
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', async () => {
-  const { readable } = await import('svelte/store');
-  return { selectActiveProviderId: () => readable('auggie') };
-});
+vi.mock(
+  '$store/renderer/slices/provider-catalog/provider-catalog-selectors',
+  async (importOriginal) => {
+    const { readable } = await import('svelte/store');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/provider-catalog/provider-catalog-selectors')
+      >()),
+      selectEffectiveDefaultProviderId: () => readable('auggie'),
+    };
+  },
+);
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => {
+    const { readable } = await import('svelte/store');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+      >()),
+      selectActiveProviderId: () => readable('auggie'),
+    };
+  },
+);
 vi.mock('$lib/client', () => ({
   appClient: { specialists: { list: vi.fn(async () => []) } },
 }));

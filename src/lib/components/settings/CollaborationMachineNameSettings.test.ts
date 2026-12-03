@@ -23,7 +23,11 @@ import CollaborationMachineNameSettings from './CollaborationMachineNameSettings
 import GuestSessionsSettings from './GuestSessionsSettings.svelte';
 
 const wire = vi.hoisted(() => ({ request: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: wire.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: wire.request,
+  }),
+);
 const path = 'sharing.machineName';
 let saved = '';
 let stop: () => void;

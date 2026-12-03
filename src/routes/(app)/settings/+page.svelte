@@ -21,6 +21,7 @@
   import LanguageSettings from '$lib/components/settings/LanguageSettings.svelte';
   import GitHubLinkSettings from '$lib/components/settings/GitHubLinkSettings.svelte';
   import KeyboardShortcutsSettings from '$lib/components/settings/KeyboardShortcutsSettings.svelte';
+  import ForceSendSteersSettings from '$lib/components/settings/ForceSendSteersSettings.svelte';
   import NotificationSettings from '$lib/components/settings/NotificationSettings.svelte';
   import RtkSettings from '$lib/components/settings/RtkSettings.svelte';
   import HardwareConsoleSettings from '$lib/components/settings/HardwareConsoleSettings.svelte';
@@ -631,6 +632,9 @@
       <h2 class="type-title mb-3 text-foreground">
         {m.settings_section_keyboardShortcuts()}
       </h2>
+      <div data-slot="settings-section-body" class="mb-3 rounded-xl bg-card px-6 py-4">
+        <ForceSendSteersSettings />
+      </div>
       <div data-slot="settings-section-body" class="rounded-xl bg-card px-6 py-4">
         <KeyboardShortcutsSettings />
       </div>

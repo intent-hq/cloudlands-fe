@@ -1,6 +1,6 @@
 import { appClient } from '$lib/client';
 import type { McpServerConfig } from '$lib/components/settings/mcp/types';
-import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
 import { store } from '$store/renderer/store';
 import { mcpSettingsSaga } from '$store/renderer/slices/mcp-settings/sagas/mcp-settings-saga';
 import type { McpServerRuntimeStatus } from '$store/renderer/slices/mcp-settings/mcp-settings-types';
@@ -49,9 +49,9 @@ export function setupMcpSettingsPreview({
       return status;
     };
   }
-  const dispose = startRootStoreLifecycle(store, {
-    startSagas: () => (interactive ? [store.runSaga(mcpSettingsSaga)] : []),
-  });
+  const dispose = startPreviewStore(store, () =>
+    interactive ? [store.runSaga(mcpSettingsSaga)] : [],
+  );
   store.dispatch(setEnabled(true));
   store.dispatch(setLoading(false));
   store.dispatch(setServers(servers));

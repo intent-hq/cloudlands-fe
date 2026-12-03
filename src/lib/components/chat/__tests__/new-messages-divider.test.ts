@@ -17,7 +17,7 @@ import type { AgentMessage } from '$shared/types';
 import { resetScaffold, scaffold } from './mocks/chat-panel-render-scaffold';
 
 vi.mock('$store/renderer/store', async () =>
-  (await import('./mocks/chat-panel-render-scaffold')).appStore(),
+  (await import('./mocks/chat-panel-render-scaffold')).chatPanelAppStoreModule(),
 );
 vi.mock('$features/layout/panel-layout-adapter', async () =>
   (await import('./mocks/chat-panel-render-scaffold')).panelLayoutAdapter(),

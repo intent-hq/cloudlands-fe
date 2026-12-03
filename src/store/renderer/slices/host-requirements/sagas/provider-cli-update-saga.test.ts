@@ -3,7 +3,11 @@ import { runSaga, stdChannel } from 'redux-saga';
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), request: vi.fn() }));
 vi.mock('$lib/electron-bridge', () => ({ invoke: mocks.invoke }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+  }),
+);
 
 import { providerCliUpdateRequested } from '../host-requirements-slice';
 import { providerCliRequirementsSaga } from './provider-cli-requirements-saga';

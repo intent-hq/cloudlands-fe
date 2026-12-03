@@ -65,6 +65,7 @@
     phaseLine = false,
     onPhaseLine,
     phaseLineShown = false,
+    homeOpeningNodeId = '',
   }: {
     agentId: string;
     /** When the agent's start failed, for the failure card. */
@@ -86,6 +87,8 @@
     onPhaseLine?: () => () => void;
     /** The working row shows the start line, so this notice leaves it out. */
     phaseLineShown?: boolean;
+    /** The machine the workspace's "Setting up home on …" banner names, or ''. */
+    homeOpeningNodeId?: string;
   } = $props();
 
   // Seeded with the first id so the first render already has the agent.
@@ -117,6 +120,10 @@
       : setup?.state === 'pending'
         ? m.remoteAgent_notice_preparing_description()
         : m.remoteAgent_notice_starting_description(),
+  );
+  // The home banner already says the agent's machine is being set up.
+  const homeBannerCoversStart = $derived(
+    !!location?.nodeId && location.nodeId === homeOpeningNodeId,
   );
   const cloudStep = $derived($agent$?.cloudStart?.step);
   const cloudStart = $derived(turnError ? null : agentCloudStartFailure($agent$));
@@ -280,7 +287,7 @@
     </div>
   {/if}
 {:else if location && kind === 'starting'}
-  {#if !(location.cloud && phaseLineShown)}
+  {#if !(location.cloud && phaseLineShown) && !homeBannerCoversStart}
     <div
       class="space-y-1.5 py-1.5 {OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS}"
       data-agent-placement-notice="starting"

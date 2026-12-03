@@ -17,11 +17,25 @@ vi.mock('electron', () => ({ ipcMain: { handle: mocks.handle } }));
 vi.mock('$features/backend/main/backend.ipc', () => ({
   getBackendClientForIpcEvent: mocks.getBackend,
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.request }));
-vi.mock('$store/renderer/store', () => ({ store: { state: {} } }));
-vi.mock('$store/renderer/slices/provider-catalog/provider-catalog-selectors', () => ({
-  selectProviderDisplayName: { select: () => 'Google Antigravity' },
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+  }),
+);
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    state: {},
+  }),
 }));
+vi.mock(
+  '$store/renderer/slices/provider-catalog/provider-catalog-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-catalog/provider-catalog-selectors')
+    >()),
+    selectProviderDisplayName: { select: () => 'Google Antigravity' },
+  }),
+);
 
 import { getProviderModels } from './provider-models.client';
 import { PROVIDER_AVAILABILITY_KEY_TO_ID } from '$shared/types/provider-availability';

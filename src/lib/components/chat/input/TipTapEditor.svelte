@@ -1334,12 +1334,13 @@
             }
             const text = event.clipboardData?.getData('text/plain');
             if (text) {
-              const lines = text.split('\n');
+              const normalizedText = text.replace(/\r\n?/g, '\n');
+              const lines = normalizedText.split('\n');
               if (lines.length >= 5) {
                 // Insert a paste chip node instead of raw text
                 const { state, dispatch } = view;
                 const node = state.schema.nodes.pasteChip.create({
-                  content: text,
+                  content: normalizedText,
                   lineCount: lines.length,
                 });
                 // Mirror ProseMirror's own paste meta so slash detection can

@@ -5,16 +5,20 @@
   import { setLabsPlainFolderWorkspacesEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { systemStatusSuccess } from '$store/renderer/slices/daemon-health/daemon-health-slice';
   import { CURRENT_PROTOCOL_VERSION } from '../../../../test/current-protocol-version';
+  import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
   import NewSpaceModal from '../NewSpaceModal.svelte';
 
   /** Bump to ask the open dialog to re-read the `workspace-prefill` entry. */
   let {
     prefillRequest = 0,
     plainFolders = false,
-  }: { prefillRequest?: number; plainFolders?: boolean } = $props();
+    lineage = false,
+  }: { prefillRequest?: number; plainFolders?: boolean; lineage?: boolean } = $props();
 
   let ready = $state(false);
   onMount(() => {
+    // Workspace lineage (`workspaceLineage: 1`): the dialog shows the parent chip.
+    if (lineage) admitLegacyPrincipal('owner', { workspaceLineage: 1 });
     if (plainFolders) {
       // Labs plain folders on a daemon that can create them.
       store.dispatch(setLabsPlainFolderWorkspacesEnabled(true));

@@ -59,6 +59,8 @@
     toolCallId?: string;
     conversationLayer?: string;
     searchDisclosureId?: string;
+    /** Expansion reported to chat search; defaults to `expanded`. */
+    searchExpanded?: boolean;
     summarySearchPath?: string;
     onSearchExpand?: () => void;
     onSearchRestore?: () => void;
@@ -103,6 +105,7 @@
     toolCallId,
     conversationLayer,
     searchDisclosureId,
+    searchExpanded,
     summarySearchPath,
     onSearchExpand,
     onSearchRestore,
@@ -141,7 +144,7 @@
   data-tool-call-id={toolCallId}
   data-conversation-layer={conversationLayer}
   data-chat-search-disclosure-id={searchDisclosureId}
-  data-chat-search-expanded={searchDisclosureId ? expanded : undefined}
+  data-chat-search-expanded={searchDisclosureId ? (searchExpanded ?? expanded) : undefined}
   use:searchDisclosureEvents={{ onExpand: onSearchExpand, onRestore: onSearchRestore }}
 >
   {#if headerAdmitted}

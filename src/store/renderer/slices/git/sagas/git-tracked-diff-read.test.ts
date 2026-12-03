@@ -8,12 +8,18 @@ import { runSaga } from 'redux-saga';
 
 const diffs = vi.hoisted(() => vi.fn());
 vi.mock('$lib/client', () => ({ appClient: { git: { diffs } } }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: vi.fn() }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 vi.mock(
   '$lib/electron-bridge',
   async () => await import('$store/renderer/utils/test-helpers/electron-bridge-mock'),
 );
-vi.mock('$store/renderer/store', () => ({ store: { state: {} } }));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule(),
+);
 
 import { backendRequest } from '$lib/client/live/backend-transport';
 import { readTrackedDiff } from './git-tracked-diff-read';

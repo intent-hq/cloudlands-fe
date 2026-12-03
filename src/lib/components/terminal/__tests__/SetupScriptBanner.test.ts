@@ -20,19 +20,24 @@ vi.mock('$features/setup-scripts', async (importOriginal) => ({
   recordLastUsedSetupScript: recordLastUsedMock,
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: backendRequestMock,
-  backendSubscribe: vi.fn(async () => ({ subscriptionId: 'sub-1' })),
-  backendUnsubscribe: vi.fn(async () => {}),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-  detectLiveStateCapability: vi.fn(async () => false),
-  isBackendAvailable: () => true,
-  BackendError: class BackendError extends Error {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: backendRequestMock,
+    backendSubscribe: vi.fn(async () => ({ subscriptionId: 'sub-1' })),
+    backendUnsubscribe: vi.fn(async () => {}),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+    detectLiveStateCapability: vi.fn(async () => false),
+    isBackendAvailable: () => true,
+    BackendError: class BackendError extends Error {},
+  }),
+);
 
 // Mock selectors
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: vi.fn(() => ({
     subscribe: (fn: (value: any) => void) => {
       fn(mockWorkspace.value);
@@ -41,7 +46,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
   })),
 }));
 
-vi.mock('$store/renderer/slices/setup-scripts/setup-scripts-selectors', () => ({
+vi.mock('$store/renderer/slices/setup-scripts/setup-scripts-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/setup-scripts/setup-scripts-selectors')
+  >()),
   selectIsSetupScriptBannerDismissed: vi.fn(() => ({
     subscribe: (fn: (value: boolean) => void) => {
       fn(mockDismissed.value);
@@ -52,13 +60,16 @@ vi.mock('$store/renderer/slices/setup-scripts/setup-scripts-selectors', () => ({
 
 // Mock appStore dispatch
 // These terminal tests never read Git status or admit a principal.
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectPrincipalActionContext: { select: () => null },
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
     dispatch: vi.fn(),
-  },
+  }),
 }));
 
 // Mock logger
@@ -132,7 +143,8 @@ vi.mock('uuid', () => ({
 }));
 
 // Mock FA icons
-vi.mock('@fortawesome/free-solid-svg-icons', () => ({
+vi.mock('@fortawesome/free-solid-svg-icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@fortawesome/free-solid-svg-icons')>()),
   faWandMagicSparkles: {},
   faXmark: {},
   faFloppyDisk: {},

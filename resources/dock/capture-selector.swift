@@ -112,9 +112,11 @@ final class Selector {
       panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
       let view = SelectionView(frame: CGRect(origin: .zero, size: screen.frame.size))
       view.selector = self; panel.contentView = view; panel.acceptsMouseMovedEvents = true
-      panels.append(panel); panel.makeKeyAndOrderFront(nil)
+      panels.append(panel); panel.orderFrontRegardless()
     }
     NSApp.activate(ignoringOtherApps: true)
+    let pointer = NSEvent.mouseLocation
+    (panels.first { $0.frame.contains(pointer) } ?? panels.last)?.makeKey()
     if mode == "window" {
       restoreCommandTabOnExit()
       if tapCommandTab({ [weak self] delta in self?.step(delta) }) { setSystemCommandTab(enabled: false) }
@@ -233,8 +235,24 @@ final class Selector {
 final class SelectionView: NSView {
   weak var selector: Selector?
   override var acceptsFirstResponder: Bool { true }
-  override func viewDidMoveToWindow() { window?.makeFirstResponder(self) }
-  override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+  // One panel per display, and only the key panel gets mouse-moved events and first clicks.
+  // A tracking area follows the pointer onto every display and keys the panel it enters.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  var pointerArea: NSTrackingArea?
+  override func viewDidMoveToWindow() { window?.makeFirstResponder(self); updateTrackingAreas() }
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let pointerArea { removeTrackingArea(pointerArea) }
+    let area = NSTrackingArea(rect: .zero,
+      options: [.activeAlways, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate], owner: self)
+    addTrackingArea(area); pointerArea = area
+  }
+  override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
+  override func mouseEntered(with event: NSEvent) {
+    // A region drag keeps the panel it started on.
+    if NSEvent.pressedMouseButtons == 0, window?.isKeyWindow == false { window?.makeKey() }
+    NSCursor.crosshair.set(); selector?.update(quartz(NSEvent.mouseLocation))
+  }
   override func mouseDown(with event: NSEvent) { selector?.down(quartz(NSEvent.mouseLocation)) }
   override func mouseDragged(with event: NSEvent) { selector?.update(quartz(NSEvent.mouseLocation)) }
   override func mouseMoved(with event: NSEvent) { selector?.update(quartz(NSEvent.mouseLocation)) }

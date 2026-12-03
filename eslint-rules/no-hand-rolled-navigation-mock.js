@@ -12,6 +12,7 @@ import { createCompleteModuleMockRule } from './lib/complete-module-mock-rule.js
  * (cloudlands-fe#5234), 27 tests in one unrelated file failed with "beforeNavigate is not
  * exported". Spread `await importOriginal()` first, before the test's own overrides. Automock
  * and `{ spy: true }` are allowed. No baseline: every test spreads the shared mock.
+ * `eslint --fix` adds the spread to an arrow factory that returns object literals.
  */
 export default createCompleteModuleMockRule({
   ruleName: 'no-hand-rolled-navigation-mock',
@@ -23,4 +24,5 @@ export default createCompleteModuleMockRule({
     "vi.mock('$app/navigation', async (importOriginal) => ({ " +
     "...(await importOriginal<typeof import('$app/navigation')>()), goto: ... })).",
   target: '$app/navigation',
+  autofix: true,
 });

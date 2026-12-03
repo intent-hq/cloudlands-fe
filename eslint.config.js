@@ -53,7 +53,10 @@ import requireDisableReasonRule from './eslint-rules/require-disable-reason.js';
 import noModuleLevelSvelteStoreRule from './eslint-rules/no-module-level-svelte-store.js';
 import noHandRolledBackendTransportMockRule from './eslint-rules/no-hand-rolled-backend-transport-mock.js';
 import noHandRolledNavigationMockRule from './eslint-rules/no-hand-rolled-navigation-mock.js';
-import noHandRolledUserPreferencesSelectorsMockRule from './eslint-rules/no-hand-rolled-user-preferences-selectors-mock.js';
+import noHandRolledSelectorsMockRule from './eslint-rules/no-hand-rolled-selectors-mock.js';
+import noHandRolledStoreMockRule from './eslint-rules/no-hand-rolled-store-mock.js';
+import noHandRolledSliceMockRule from './eslint-rules/no-hand-rolled-slice-mock.js';
+import noDeadViMockPathRule from './eslint-rules/no-dead-vi-mock-path.js';
 import noDirectReducedMotionQueryRule, {
   SOURCE_OF_TRUTH_FILES as reducedMotionSourceOfTruthFiles,
   TEST_FILE_GLOBS as reducedMotionTestFileGlobs,
@@ -73,6 +76,10 @@ const moduleLevelSvelteStoreBaseline =
   baselineCounts(lintBaseline['no-module-level-svelte-store']) ?? {};
 const handRolledBackendTransportMockBaseline =
   baselineCounts(lintBaseline['no-hand-rolled-backend-transport-mock']) ?? {};
+const handRolledSelectorsMockBaseline =
+  baselineCounts(lintBaseline['no-hand-rolled-selectors-mock']) ?? {};
+const handRolledStoreMockBaseline = baselineCounts(lintBaseline['no-hand-rolled-store-mock']) ?? {};
+const handRolledSliceMockBaseline = baselineCounts(lintBaseline['no-hand-rolled-slice-mock']) ?? {};
 // The component-test rules whose sanctioned escape hatch is a reasoned single-line disable.
 const componentTestReasonedDisableRules = [
   'intent/no-one-shot-animation-count',
@@ -114,7 +121,10 @@ const intentPlugin = {
     'no-module-level-svelte-store': noModuleLevelSvelteStoreRule,
     'no-hand-rolled-backend-transport-mock': noHandRolledBackendTransportMockRule,
     'no-hand-rolled-navigation-mock': noHandRolledNavigationMockRule,
-    'no-hand-rolled-user-preferences-selectors-mock': noHandRolledUserPreferencesSelectorsMockRule,
+    'no-hand-rolled-selectors-mock': noHandRolledSelectorsMockRule,
+    'no-hand-rolled-store-mock': noHandRolledStoreMockRule,
+    'no-hand-rolled-slice-mock': noHandRolledSliceMockRule,
+    'no-dead-vi-mock-path': noDeadViMockPathRule,
   },
 };
 
@@ -865,8 +875,9 @@ export default [
   },
   // A hand-written backend-transport vi.mock factory lists only the exports its test
   // needed; adding readBackendHello broke 19 of them (cloudlands-fe#5090). Tests build
-  // the module with createBackendTransportFake (src/test/mocks/backend-transport-fake.ts).
-  // The baseline maps today's files to their factory counts and may only shrink.
+  // the module with createBackendTransportFake (src/test/mocks/backend-transport-fake.ts;
+  // `eslint --fix` wraps the factory's object in it). No file is baselined; the ratchet
+  // keeps it that way.
   {
     files: [
       'src/**/*.{test,spec}.{js,ts}',
@@ -901,9 +912,11 @@ export default [
       'intent/no-hand-rolled-navigation-mock': 'error',
     },
   },
-  // A user-preferences-selectors vi.mock factory that replaces the real module lists only
-  // the selectors its test needed; adding selectCollapseIntermediateOutput broke 28
-  // unrelated tests (cloudlands-fe#5258). Spread `await importOriginal()` first.
+  // A store selector vi.mock factory that replaces the real module lists only the
+  // selectors its test needed; adding selectCollapseIntermediateOutput broke 28 unrelated
+  // tests (cloudlands-fe#5258), and four more modules broke the same way. Spread
+  // `await importOriginal()` first (`eslint --fix` adds it). No file is baselined; the
+  // ratchet keeps it that way.
   {
     files: [
       'src/**/*.{test,spec}.{js,ts}',
@@ -915,7 +928,48 @@ export default [
       intent: intentPlugin,
     },
     rules: {
-      'intent/no-hand-rolled-user-preferences-selectors-mock': 'error',
+      'intent/no-hand-rolled-selectors-mock': [
+        'error',
+        { baseline: handRolledSelectorsMockBaseline },
+      ],
+    },
+  },
+  // A hand-written $store/renderer/store fake has only the members its test needed: real
+  // selector modules found 7 of them without createSelector (cloudlands-fe#5292). Build
+  // the store with createAppStoreMock(Module) or wrap the fake in withSelectorRuntime.
+  // Slice fakes broke the same way (17 lacked removeWorkspaceEntity); spread
+  // `await importOriginal()` first. The baselines map today's files to their factory
+  // counts and may only shrink.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{test,spec}.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-hand-rolled-store-mock': ['error', { baseline: handRolledStoreMockBaseline }],
+      'intent/no-hand-rolled-slice-mock': ['error', { baseline: handRolledSliceMockBaseline }],
+    },
+  },
+  // Vitest never resolves a vi.mock path nothing imports, so a mock of a renamed or
+  // deleted module fakes nothing while its test keeps passing (cloudlands-fe#5298 mocked
+  // three removed store modules). Delete the mock or repoint it. No baseline.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-dead-vi-mock-path': 'error',
     },
   },
   // jsdom has no Element.prototype.scrollIntoView; src/test-setup.ts installs the shared

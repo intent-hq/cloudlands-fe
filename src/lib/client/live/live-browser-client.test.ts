@@ -6,9 +6,11 @@
 import { describe, it, expect, expectTypeOf, beforeEach, afterEach, vi } from 'vitest';
 
 // FAKE transport for the REV-2 tab-registry RPCs — no request reaches a daemon.
-vi.mock('./backend-transport', () => ({
-  backendRequest: vi.fn(),
-}));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 
 import { backendRequest } from './backend-transport';
 import { LiveBrowserClient } from './live-browser-client';

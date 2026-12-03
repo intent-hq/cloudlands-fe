@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runSaga, stdChannel, type Task } from 'redux-saga';
-import { select } from 'typed-redux-saga';
 import { createCollection } from '@themislib/themis/utils/collections/collection-utils';
 import { UNASSIGNED_KEY_PIN } from '../key-assignment';
 
@@ -27,18 +26,10 @@ const mockState = {
 
 const dispatched: { type: string; payload?: unknown[] }[] = [];
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
-    createSelector: (selector: (state: typeof mockState, ...args: never[]) => unknown) => {
-      const readable = (...args: never[]) => selector(mockState, ...args);
-      readable.select = (state: typeof mockState, ...args: never[]) => selector(state, ...args);
-      readable.effect = (...args: never[]) => select(selector, ...args);
-      return readable;
-    },
-    get state() {
-      return mockState;
-    },
-    dispatch: vi.fn((action: { type: string; payload?: unknown[] }) => {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mockState,
+    dispatch: (action: { type: string; payload?: unknown[] }) => {
       dispatched.push(action);
       if (action.type === 'hardwareConsole/hydrateKeyPins') {
         const [pins, excluded] = action.payload ?? [];
@@ -62,9 +53,9 @@ vi.mock('$store/renderer/store', () => ({
         mockState.hardwareConsole.keyPins = next;
       }
       return action;
-    }),
-  },
-}));
+    },
+  }),
+);
 
 vi.mock('$lib/client', () => ({
   appClient: {

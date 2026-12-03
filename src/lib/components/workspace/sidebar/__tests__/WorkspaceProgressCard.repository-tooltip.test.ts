@@ -73,13 +73,22 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/guest-sessions/guest-sessions-selectors', () => ({
-  selectCanLeaveWorkspace: mocks.selector(() => false),
-  selectIsLeavingWorkspace: mocks.selector(() => false),
-  selectWindowGuestSession: mocks.selector(() => null),
-}));
+vi.mock(
+  '$store/renderer/slices/guest-sessions/guest-sessions-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/guest-sessions/guest-sessions-selectors')
+    >()),
+    selectCanLeaveWorkspace: mocks.selector(() => false),
+    selectIsLeavingWorkspace: mocks.selector(() => false),
+    selectWindowGuestSession: mocks.selector(() => null),
+  }),
+);
 
-vi.mock('$store/renderer/slices/guest-sessions/guest-sessions-slice', () => ({
+vi.mock('$store/renderer/slices/guest-sessions/guest-sessions-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/guest-sessions/guest-sessions-slice')
+  >()),
   guestLeaveConfirmed: vi.fn((confirmation: unknown) => ({
     type: 'guestSessions/leaveConfirmed',
     payload: [confirmation],
@@ -90,7 +99,10 @@ vi.mock('$store/renderer/slices/guest-sessions/guest-sessions-slice', () => ({
   })),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectCanSetWorkspacePrimaryClient: mocks.selector(() => true),
   selectCanShareWorkspace: mocks.selector(() => false),
   selectWorkspaceById: mocks.selector(() => mocks.workspaceEntity),
@@ -100,33 +112,59 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
   selectHidesAgentLifecycleActions: mocks.selector(() => false),
 }));
 
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectAllNotes: mocks.selector(() => mocks.notes),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectAllNotes: mocks.selector(() => mocks.notes),
+  }),
+);
 
-vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-selectors', () => ({
-  selectWorkspaceTasksInitialized: mocks.selector(() => true),
-  selectWorkspaceTaskProgress: mocks.selector(() => ({
-    total: 0,
-    completed: 0,
-    inProgress: 0,
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-tasks/workspace-tasks-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-tasks/workspace-tasks-selectors')
+    >()),
+    selectWorkspaceTasksInitialized: mocks.selector(() => true),
+    selectWorkspaceTaskProgress: mocks.selector(() => ({
+      total: 0,
+      completed: 0,
+      inProgress: 0,
+    })),
+  }),
+);
 
-vi.mock('$store/renderer/slices/note-read-tracking/note-read-tracking-selectors', () => ({
-  selectUnreadNoteIds: mocks.selector(() => []),
-}));
+vi.mock(
+  '$store/renderer/slices/note-read-tracking/note-read-tracking-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/note-read-tracking/note-read-tracking-selectors')
+    >()),
+    selectUnreadNoteIds: mocks.selector(() => []),
+  }),
+);
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAllWorkspaceAgents: mocks.selector(() => []),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAllWorkspaceAgents: mocks.selector(() => []),
+  }),
+);
 
-vi.mock('$store/renderer/slices/presence/presence-selectors', () => ({
+vi.mock('$store/renderer/slices/presence/presence-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/presence/presence-selectors')>()),
   selectWorkspacePresencePeople: mocks.selector(() => []),
   selectWorkspacePresenceFocusTargets: mocks.selector(() => ({})),
 }));
 
-vi.mock('$store/renderer/slices/git/git-selectors', () => ({
+vi.mock('$store/renderer/slices/git/git-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-selectors')>()),
   selectAcceptChangesStatus: mocks.selector(() => null),
 }));
 
@@ -146,13 +184,20 @@ vi.mock('$features/hardware-console/device/connection-status', async () => {
   const { readable } = await import('svelte/store');
   return { microConnectedReadable: () => readable(false) };
 });
-vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', async () => {
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
   const off = Object.assign(() => readable(false), { select: () => false });
-  return { selectCanSetWorkspaceAutoArchive: off, selectWorkspaceAutoArchiveDisabled: off };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors')
+    >()),
+    selectCanSetWorkspaceAutoArchive: off,
+    selectWorkspaceAutoArchiveDisabled: off,
+  };
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/workspace/workspace-slice')>()),
   loadWorkspacesRequested: vi.fn(() => ({ type: 'workspace/loadWorkspacesRequested' })),
   removeWorkspaceEntity: Object.assign(
     vi.fn((id: string) => ({ type: 'workspace/removeWorkspaceEntity', payload: [id] })),
@@ -164,7 +209,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
   })),
 }));
 
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-slice', () => ({
+vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace-notes/workspace-notes-slice')
+  >()),
   fetchReadyTasks: vi.fn((...args: unknown[]) => ({
     type: 'workspaceNotes/fetchReadyTasks',
     payload: args,
@@ -175,24 +223,34 @@ vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-slice', () => ({
   })),
 }));
 
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/ui-layout/ui-layout-selectors')
+  >()),
   selectSidebarSide: mocks.selector(() => 'left'),
 }));
 
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-slice', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/ui-layout/ui-layout-slice')>()),
   toggleSidebarSide: vi.fn(() => ({ type: 'uiLayout/toggleSidebarSide' })),
 }));
 
-vi.mock('$store/renderer/slices/workspace-operations/workspace-operations-slice', () => ({
-  requestArchiveWorkspace: vi.fn((id: string) => ({
-    type: 'workspaceOperations/requestArchiveWorkspace',
-    payload: [id],
-  })),
-  requestDeleteWorkspace: vi.fn((id: string) => ({
-    type: 'workspaceOperations/delete',
-    payload: [id],
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-operations/workspace-operations-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-operations/workspace-operations-slice')
+    >()),
+    requestArchiveWorkspace: vi.fn((id: string) => ({
+      type: 'workspaceOperations/requestArchiveWorkspace',
+      payload: [id],
+    })),
+    requestDeleteWorkspace: vi.fn((id: string) => ({
+      type: 'workspaceOperations/delete',
+      payload: [id],
+    })),
+  }),
+);
 
 vi.mock('$store/renderer/slices/workspace/utils/workspace.client', () => ({
   workspaceClient: { update: mocks.update, archive: vi.fn(), unarchive: vi.fn() },
@@ -225,7 +283,10 @@ vi.mock('$lib/components/ui/button/button.svelte', async () => ({
 vi.mock('$lib/components/ui/dropdown-menu.svelte', async () => ({
   default: (await import('./mocks/MockSimple.svelte')).default,
 }));
-vi.mock('$lib/components/ui/WorkspaceActionsMenu.svelte', async () => ({
+vi.mock('$features/workspace/components/WorkspaceActionsMenu.svelte', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$features/workspace/components/WorkspaceActionsMenu.svelte')
+  >()),
   default: (await import('./mocks/MockSimple.svelte')).default,
 }));
 vi.mock('$lib/components/ui/tooltip/Tooltip.svelte', async () => ({

@@ -3,12 +3,14 @@ import type { UpdateWorkspaceRequest } from '$shared/types';
 import { WorkspaceSchema } from '$shared/schemas';
 import { WorkspaceId } from '$shared/types/branded-ids';
 
-vi.mock('./backend-transport', () => ({
-  backendRequest: vi.fn(),
-  backendSubscribe: vi.fn(),
-  backendUnsubscribe: vi.fn(),
-  onBackendNotification: vi.fn(() => () => {}),
-}));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    backendSubscribe: vi.fn(),
+    backendUnsubscribe: vi.fn(),
+    onBackendNotification: vi.fn(() => () => {}),
+  }),
+);
 
 import { backendRequest } from './backend-transport';
 import { LiveWorkspacesClient } from './live-workspaces-client';

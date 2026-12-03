@@ -116,7 +116,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { store } from '$store/renderer/store';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
   import {
     removeWorkspaceEntity,
@@ -605,7 +605,7 @@
   let draft = $state('');
 
   onMount(() => {
-    const dispose = startRootStoreLifecycle(store, { startSagas: () => [] });
+    const dispose = startPreviewStore(store);
     const previousProviders = selectProviderCatalogEntries.select(store.state);
     store.dispatch(
       setWorkspaceEntity({

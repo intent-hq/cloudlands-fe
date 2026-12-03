@@ -8,7 +8,11 @@ import {
 import { LiveFilesClient } from './live-files-client';
 import { readPdf } from '$features/file/services/read-pdf';
 
-vi.mock('./backend-transport', () => ({ backendRequest: vi.fn() }));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 
 afterEach(() => {
   vi.useRealTimers();

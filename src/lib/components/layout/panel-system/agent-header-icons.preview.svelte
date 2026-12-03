@@ -19,7 +19,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { store } from '$store/renderer/store';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import {
     clearPanelLayout,
     initializeLayout,
@@ -46,7 +46,7 @@
   };
 
   onMount(() => {
-    const dispose = startRootStoreLifecycle(store, { startSagas: () => [] });
+    const dispose = startPreviewStore(store);
     store.dispatch(
       initializeLayout(workspaceId, {
         root: { type: 'panel', panelId: 'header-panel' },

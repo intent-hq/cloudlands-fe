@@ -239,4 +239,85 @@ describe('discussion message presentation', () => {
     expect(await fireEvent.click(screen.getByRole('link', { name: 'Mixed case' }))).toBe(false);
     expect(navigation).not.toHaveBeenCalled();
   });
+  it('routes same-workspace message chips and markdown links while blocking foreign-workspace and Assistant message links', async () => {
+    const { container } = render(DiscussionMessageView, {
+      workspaceId: 'ws',
+      sourcePanelId: 'pane',
+      message: {
+        ...message,
+        author: { ...author, principalId: null, agentId: 'agent-1' },
+        body: [
+          'See [Chip message](intent://local/ws/agent/agent-2/message/msg-chip),',
+          '[Markdown long][1], [Markdown short][2],',
+          '[Foreign message](intent://local/other/agent/agent-3/message/msg-other),',
+          'and [Assistant message](intent://local/__chief__/agent/agent-4/message/msg-chief).',
+          '',
+          '[1]: intent://local/ws/agent/agent-2/message/msg-long',
+          '[2]: intent://local/agent/agent-2/message/msg-short',
+        ].join('\n'),
+      },
+    });
+
+    const chip = screen.getByRole('button', { name: 'Chip message' });
+    await fireEvent.click(chip);
+    expect(navigation).toHaveBeenCalledExactlyOnceWith(
+      {
+        kind: 'message',
+        label: 'Chip message',
+        url: 'intent://local/ws/agent/agent-2/message/msg-chip',
+        agentId: 'agent-2',
+        messageId: 'msg-chip',
+      },
+      'ws',
+      'pane',
+      expect.any(MouseEvent),
+    );
+
+    navigation.mockClear();
+    const longLink = await screen.findByRole('link', { name: 'Markdown long' });
+    expect(await fireEvent.click(longLink)).toBe(false);
+    expect(navigation).toHaveBeenCalledExactlyOnceWith(
+      {
+        kind: 'message',
+        label: 'Markdown long',
+        url: 'intent://local/ws/agent/agent-2/message/msg-long',
+        agentId: 'agent-2',
+        messageId: 'msg-long',
+      },
+      'ws',
+      'pane',
+      expect.any(MouseEvent),
+    );
+
+    navigation.mockClear();
+    const shortLink = screen.getByRole('link', { name: 'Markdown short' });
+    expect(await fireEvent.click(shortLink)).toBe(false);
+    expect(navigation).toHaveBeenCalledExactlyOnceWith(
+      {
+        kind: 'message',
+        label: 'Markdown short',
+        url: 'intent://local/agent/agent-2/message/msg-short',
+        agentId: 'agent-2',
+        messageId: 'msg-short',
+      },
+      'ws',
+      'pane',
+      expect.any(MouseEvent),
+    );
+
+    navigation.mockClear();
+    expect(screen.queryByRole('button', { name: 'Foreign message' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Assistant message' })).toBeNull();
+    const foreignLink = container.querySelector(
+      'a[href="intent://local/other/agent/agent-3/message/msg-other"]',
+    );
+    const chiefLink = container.querySelector(
+      'a[href="intent://local/__chief__/agent/agent-4/message/msg-chief"]',
+    );
+    expect(foreignLink).toBeTruthy();
+    expect(chiefLink).toBeTruthy();
+    expect(await fireEvent.click(foreignLink!)).toBe(false);
+    expect(await fireEvent.click(chiefLink!)).toBe(false);
+    expect(navigation).not.toHaveBeenCalled();
+  });
 });

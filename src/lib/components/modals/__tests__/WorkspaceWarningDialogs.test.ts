@@ -35,44 +35,54 @@ const { dispatch, selectorState } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('$store/renderer/store', () => ({ store: { dispatch } }));
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch,
+  }),
+}));
 vi.mock('$lib/components/workspace/WorkspaceHoverCard.svelte', async () => ({
   default: (await import('../../layout/__tests__/mocks/MockWorkspaceHoverCard.svelte')).default,
 }));
-vi.mock('$store/renderer/slices/workspace-operations/workspace-operations-selectors', () => {
-  const selector = (key: keyof typeof selectorState) => () => ({
-    subscribe: (run: (value: unknown) => void) => {
-      run(selectorState[key]);
-      return () => {};
-    },
-  });
-  return {
-    selectShowDeleteWarning: selector('showDeleteWarning'),
-    selectRunningAgentsForDelete: selector('runningAgentsForDelete'),
-    selectActiveHookNamesForDelete: selector('activeHookNamesForDelete'),
-    selectOpenPrsForDelete: selector('openPrsForDelete'),
-    selectLocalChangesForDelete: selector('localChangesForDelete'),
-    selectGuestsForDelete: selector('guestsForDelete'),
-    selectShowArchiveWarning: selector('showArchiveWarning'),
-    selectRunningAgentsForArchive: selector('runningAgentsForArchive'),
-    selectActiveHookNamesForArchive: selector('activeHookNamesForArchive'),
-    selectOpenPrsForArchive: selector('openPrsForArchive'),
-    selectGuestsForArchive: selector('guestsForArchive'),
-    selectShowBulkArchiveConfirm: selector('showBulkArchiveConfirm'),
-    selectShowBulkDeleteConfirm: selector('showBulkDeleteConfirm'),
-    selectShowBulkRetireConfirm: selector('showBulkRetireConfirm'),
-    selectPendingBulkWorkspaceIds: selector('pendingBulkWorkspaceIds'),
-    selectPendingBulkWorkspaces: selector('pendingBulkWorkspaces'),
-    selectPendingBulkGroupLabel: selector('pendingBulkGroupLabel'),
-    selectBulkActiveAgentCount: selector('bulkActiveAgentCount'),
-    selectBulkActiveHookCount: selector('bulkActiveHookCount'),
-    selectBulkOpenPrCount: selector('bulkOpenPrCount'),
-    selectBulkGuestCount: selector('bulkGuestCount'),
-    selectBulkPreflightReady: selector('bulkPreflightReady'),
-    selectShowRetireConfirm: selector('showRetireConfirm'),
-    selectPendingRetireWorkspaceTitle: selector('pendingRetireWorkspaceTitle'),
-  };
-});
+vi.mock(
+  '$store/renderer/slices/workspace-operations/workspace-operations-selectors',
+  async (importOriginal) => {
+    const selector = (key: keyof typeof selectorState) => () => ({
+      subscribe: (run: (value: unknown) => void) => {
+        run(selectorState[key]);
+        return () => {};
+      },
+    });
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/workspace-operations/workspace-operations-selectors')
+      >()),
+      selectShowDeleteWarning: selector('showDeleteWarning'),
+      selectRunningAgentsForDelete: selector('runningAgentsForDelete'),
+      selectActiveHookNamesForDelete: selector('activeHookNamesForDelete'),
+      selectOpenPrsForDelete: selector('openPrsForDelete'),
+      selectLocalChangesForDelete: selector('localChangesForDelete'),
+      selectGuestsForDelete: selector('guestsForDelete'),
+      selectShowArchiveWarning: selector('showArchiveWarning'),
+      selectRunningAgentsForArchive: selector('runningAgentsForArchive'),
+      selectActiveHookNamesForArchive: selector('activeHookNamesForArchive'),
+      selectOpenPrsForArchive: selector('openPrsForArchive'),
+      selectGuestsForArchive: selector('guestsForArchive'),
+      selectShowBulkArchiveConfirm: selector('showBulkArchiveConfirm'),
+      selectShowBulkDeleteConfirm: selector('showBulkDeleteConfirm'),
+      selectShowBulkRetireConfirm: selector('showBulkRetireConfirm'),
+      selectPendingBulkWorkspaceIds: selector('pendingBulkWorkspaceIds'),
+      selectPendingBulkWorkspaces: selector('pendingBulkWorkspaces'),
+      selectPendingBulkGroupLabel: selector('pendingBulkGroupLabel'),
+      selectBulkActiveAgentCount: selector('bulkActiveAgentCount'),
+      selectBulkActiveHookCount: selector('bulkActiveHookCount'),
+      selectBulkOpenPrCount: selector('bulkOpenPrCount'),
+      selectBulkGuestCount: selector('bulkGuestCount'),
+      selectBulkPreflightReady: selector('bulkPreflightReady'),
+      selectShowRetireConfirm: selector('showRetireConfirm'),
+      selectPendingRetireWorkspaceTitle: selector('pendingRetireWorkspaceTitle'),
+    };
+  },
+);
 
 warmImport(() => import('../WorkspaceWarningDialogs.svelte'));
 

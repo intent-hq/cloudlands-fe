@@ -41,7 +41,10 @@ vi.mock('$store/renderer/store', async () => ({
     state: mocks.state,
   }),
 }));
-vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
+vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/tab-state/tab-state-selectors')
+  >()),
   selectIsDragging: () => readable(true),
 }));
 vi.mock(
@@ -53,63 +56,113 @@ vi.mock(
     selectLabsMultiplayerEnabled: () => readable(false),
   }),
 );
-vi.mock('$store/renderer/slices/workspace-discussion/workspace-discussion-selectors', () => ({
-  selectDiscussionUnread: () => readable({ count: 0, firstSequence: null }),
-}));
-vi.mock('$store/renderer/slices/tab-state/tab-state-slice', () => ({
+vi.mock(
+  '$store/renderer/slices/workspace-discussion/workspace-discussion-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-discussion/workspace-discussion-selectors')
+    >()),
+    selectDiscussionUnread: () => readable({ count: 0, firstSequence: null }),
+  }),
+);
+vi.mock('$store/renderer/slices/tab-state/tab-state-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/tab-state/tab-state-slice')>()),
   startDrag: () => ({ type: 'tabState/startDrag' }),
   endDrag: () => ({ type: 'tabState/endDrag' }),
 }));
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectRecentlyClosed: () => readable([]),
   selectPanelColumnCount: () => readable(1),
   selectPanelLayoutWorkspace: {
     select: () => mocks.state.panelLayout.byWorkspaceId['workspace-1'],
   },
 }));
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectNoteById: { select: () => null },
-}));
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectNoteById: { select: () => null },
+  }),
+);
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   filterSpecialistsByGitHubAuth: (specialists: unknown[]) => specialists,
   filterPickableSpecialists: (specialists: unknown[]) => specialists,
   selectSpecialistName: { select: () => null },
   selectSpecialists: () => readable([]),
 }));
-vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', () => ({
+vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/daemon-health/daemon-health-selectors')
+  >()),
   selectIsDaemonLocal: () => readable(true),
 }));
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: () => readable(false),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: { select: () => null },
   selectIsWorkspaceHostLocal: () => readable(true),
 }));
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAllWorkspaceAgents: () => readable([]),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAllWorkspaceAgents: () => readable([]),
+  }),
+);
 vi.mock('$features/remote-machines/remote-machines-selectors', () => ({
   selectRemoteMachine: () => readable(null),
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentProvider: () => readable(undefined),
   selectAgentIsResponding: Object.assign(() => readable(false), { select: () => false }),
   selectAgentIsBlockedWaiting: () => readable(false),
   selectAgentAttentionRequest: () => readable(null),
   selectAgentSession: () => readable(null),
 }));
-vi.mock('$store/renderer/slices/pending-submissions/pending-submissions-selectors', () => ({
-  selectPendingSubmissionEntry: { select: () => undefined },
-}));
-vi.mock('$store/renderer/slices/agent-queue/agent-queue-selectors', () => ({
+vi.mock(
+  '$store/renderer/slices/pending-submissions/pending-submissions-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/pending-submissions/pending-submissions-selectors')
+    >()),
+    selectPendingSubmissionEntry: { select: () => undefined },
+  }),
+);
+vi.mock('$store/renderer/slices/agent-queue/agent-queue-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-queue/agent-queue-selectors')
+  >()),
   selectAgentQueueMessages: Object.assign(() => readable([]), { select: () => [] }),
 }));
-vi.mock('$store/renderer/slices/permission/permission-selectors', () => ({
+vi.mock('$store/renderer/slices/permission/permission-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/permission/permission-selectors')
+  >()),
   selectPendingCount: () => readable(0),
   selectPermissionRequests: () => readable([]),
 }));
-vi.mock('$store/renderer/slices/hud/hud-selectors', () => ({
+vi.mock('$store/renderer/slices/hud/hud-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/hud/hud-selectors')>()),
   selectHudAgentHasPendingQuestion: () => readable(false),
 }));
 vi.mock('$lib/components/patterns/notify', () => ({

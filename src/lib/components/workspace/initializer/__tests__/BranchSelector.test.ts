@@ -79,21 +79,27 @@ vi.mock('$store/renderer/store', async () => {
 
 vi.mock(
   '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',
-  async () => {
+  async (importOriginal) => {
     const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
     const store = createAppStoreMock({ state: {} });
     return {
       // Return the shared mutable map so dispatched saves are visible to the
       // component's `$branchByRepo$` reads without a store re-emit.
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors')
+      >()),
       selectWorkspaceInitializerBranchByRepo: store.createSelector(() => savedBranchByRepo),
     };
   },
 );
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', async () => {
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => {
   const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const store = createAppStoreMock({ state: {} });
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace/workspace-selectors')
+    >()),
     selectWorkspaceItems: store.createSelector(() => []),
   };
 });
@@ -111,12 +117,18 @@ vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOri
   };
 });
 
-vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-slice', () => ({
-  setWorkspaceInitializerBranchForRepo: (repoPath: string, branch: string) => ({
-    type: 'workspaceInitializer/setBranchForRepo',
-    payload: [repoPath, branch],
+vi.mock(
+  '$store/renderer/slices/workspace-initializer/workspace-initializer-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-slice')
+    >()),
+    setWorkspaceInitializerBranchForRepo: (repoPath: string, branch: string) => ({
+      type: 'workspaceInitializer/setBranchForRepo',
+      payload: [repoPath, branch],
+    }),
   }),
-}));
+);
 
 // Debug toggles (branch caching, form persistence, simulated delays) default
 // off; tests opt in via `debugFlags`.
@@ -390,7 +402,7 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
     await fireEvent.input(manualInput, { target: { value: 'manual-recovery' } });
     await fireEvent.keyDown(manualInput, { key: 'Enter' });
     expect(onchange).toHaveBeenCalledOnce();
-    expect(onchange.mock.calls[0][0].detail).toEqual({ branch: 'manual-recovery' });
+    expect(onchange.mock.calls[0][0].detail).toEqual({ branch: 'manual-recovery', explicit: true });
   });
 
   it('local repo: auto-selects the daemon-reported non-main current branch', async () => {
@@ -428,7 +440,7 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
     await fireEvent.pointerUp(await screen.findByRole('option', { name: /^feature/ }), {
       pointerType: 'mouse',
     });
-    expect(onchange.mock.lastCall?.[0].detail).toEqual({ branch: 'feature' });
+    expect(onchange.mock.lastCall?.[0].detail).toEqual({ branch: 'feature', explicit: true });
     // New space saves the branch for the repo only when a workspace is created.
     expect(savedBranchByRepo['/tmp/repo']).toBeUndefined();
   });
@@ -486,7 +498,7 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
 
     await fireEvent.keyDown(searchInput, { key: 'Enter' });
     await waitFor(() => expect(onchange).toHaveBeenCalledTimes(2));
-    expect(onchange.mock.calls[1][0].detail).toEqual({ branch: 'feature/task-29' });
+    expect(onchange.mock.calls[1][0].detail).toEqual({ branch: 'feature/task-29', explicit: true });
   });
 
   it('local repo: enabling isolation keeps the menu open and restores branch selection', async () => {
@@ -588,7 +600,10 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
     // Direct mode takes the folder's checked-out branch as-is; the git client
     // exposes no checkout here, so any branch switch would throw.
     await waitFor(() =>
-      expect(onchange.mock.calls.at(-1)?.[0].detail).toEqual({ branch: 'feature/x' }),
+      expect(onchange.mock.calls.at(-1)?.[0].detail).toEqual({
+        branch: 'feature/x',
+        explicit: true,
+      }),
     );
     await rerender({ skipIsolation: true, value: 'feature/x' });
     expect(screen.queryByRole('combobox')).toBeNull();
@@ -622,7 +637,9 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
     expect(onchange.mock.lastCall?.[0].detail.branch).not.toBe('feature');
 
     await rerender({ skipIsolation: true });
-    await waitFor(() => expect(onchange.mock.lastCall?.[0].detail).toEqual({ branch: 'feature' }));
+    await waitFor(() =>
+      expect(onchange.mock.lastCall?.[0].detail).toEqual({ branch: 'feature', explicit: true }),
+    );
     expect(onSkipIsolationChange).not.toHaveBeenCalled();
   });
 

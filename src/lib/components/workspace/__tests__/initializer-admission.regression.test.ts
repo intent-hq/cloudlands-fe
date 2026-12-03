@@ -105,26 +105,48 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectAvailableModels: () => mocks.readable(() => []),
   selectSelectedModel: () => mocks.readable(() => undefined),
 }));
 
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectActiveProviderId: () => mocks.readable(() => 'auggie'),
-  selectEnabledProviders: () => mocks.readable(() => ({})),
-}));
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectActiveProviderId: () => mocks.readable(() => 'auggie'),
+    selectEnabledProviders: () => mocks.readable(() => ({})),
+  }),
+);
 
-vi.mock('$store/renderer/slices/hardware-console/hardware-console-selectors', () => ({
-  selectPttRecording: () => mocks.readable(() => false),
-  selectVoiceTranscribing: () => mocks.readable(() => false),
-}));
+vi.mock(
+  '$store/renderer/slices/hardware-console/hardware-console-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/hardware-console/hardware-console-selectors')
+    >()),
+    selectPttRecording: () => mocks.readable(() => false),
+    selectVoiceTranscribing: () => mocks.readable(() => false),
+  }),
+);
 
-vi.mock('$store/renderer/slices/voice-settings/voice-settings-selectors', () => ({
-  selectEffectiveVoiceEngine: () => mocks.readable(() => 'os'),
-}));
+vi.mock(
+  '$store/renderer/slices/voice-settings/voice-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/voice-settings/voice-settings-selectors')
+    >()),
+    selectEffectiveVoiceEngine: () => mocks.readable(() => 'os'),
+  }),
+);
 
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   selectSpecialists: Object.assign(() => mocks.specialists$, {
     select: vi.fn(() => mocks.specialists$.get()),
   }),
@@ -157,7 +179,10 @@ vi.mock('$features/setup-scripts', async (importOriginal) => {
   };
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceItems: () => mocks.readable(() => []),
 }));
 
@@ -191,7 +216,11 @@ vi.mock('$lib/components/chat/input/attachment-placement', async (original) => (
   placeAttachmentViaTransport: mocks.placement,
   mintPlacementIdempotencyKey: vi.fn(() => undefined),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.send }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.send,
+  }),
+);
 vi.mock('$lib/client/live/live-prompt-enhancement', () => ({
   enhancePrompt: vi.fn(async (p: string) => ({ enhanced: p })),
   isEnhancePromptAvailable: vi.fn(() => true),

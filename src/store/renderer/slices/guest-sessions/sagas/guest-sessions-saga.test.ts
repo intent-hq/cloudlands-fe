@@ -13,7 +13,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock('$features/collaboration-auth/renderer/collaboration-auth.client', () => ({
   openCollaborationSignIn: mocks.signIn,
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+  }),
+);
 vi.mock('$lib/electron-bridge', () => ({ invoke: mocks.bridgeInvoke }));
 vi.mock('$features/workspace/navigate-away-if-viewing', () => ({
   closeWorkspaceTabAndNavigateAway: mocks.closeAndNavigate,

@@ -61,21 +61,30 @@ vi.mock('./composables', () => ({
   useCreationTransition: () => ({ isInTransition: false }),
 }));
 
-vi.mock('$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-selectors', () => {
-  const selectWorkspaceLoadResult = Object.assign(() => readable(mocks.workspace), {
-    select: () => mocks.workspace,
-  });
-  return {
-    selectWorkspaceLoadResult,
-    selectWorkspaceLoadState: () => readable(mocks.loadState),
-  };
-});
+vi.mock(
+  '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-selectors',
+  async (importOriginal) => {
+    const selectWorkspaceLoadResult = Object.assign(() => readable(mocks.workspace), {
+      select: () => mocks.workspace,
+    });
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-selectors')
+      >()),
+      selectWorkspaceLoadResult,
+      selectWorkspaceLoadState: () => readable(mocks.loadState),
+    };
+  },
+);
 vi.mock('./composables/create-file-command', () => ({
   dispatchCreateFileRequest: vi.fn(),
   handleCommandPaletteCreateFile: vi.fn(),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => {
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => {
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace/workspace-selectors')
+    >()),
     selectActiveWorkspaceId: { select: () => null },
     selectWorkspaceIsEmpty: { select: () => false },
     selectIsNewWorkspaceSession: () => readable(false),
@@ -84,24 +93,38 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => {
     selectHidesAgentCreationActions: () => readable(mocks.hidesAgentLifecycleActions),
   };
 });
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectMainPanelView: () => readable(null),
 }));
-vi.mock('$store/renderer/slices/changes/changes-slice', () => ({
+vi.mock('$store/renderer/slices/changes/changes-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-slice')>()),
   clearMainPanelView: action('changes/clearMainPanelView'),
 }));
-vi.mock('$store/renderer/slices/setup-prompt/setup-prompt-selectors', () => ({
+vi.mock('$store/renderer/slices/setup-prompt/setup-prompt-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/setup-prompt/setup-prompt-selectors')
+  >()),
   selectBootRouteGateResolved: () => readable(true),
 }));
 vi.mock('$lib/utils/boot-route-gate', () => ({ isBootRouteLoad: () => false }));
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/ui-layout/ui-layout-selectors')
+  >()),
   selectPanelVisibilityFlag: { select: () => true },
   selectSidebarSide: () => readable(mocks.sidebarSide),
 }));
-vi.mock('$store/renderer/slices/app-layout/app-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/app-layout/app-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/app-layout/app-layout-selectors')
+  >()),
   selectPendingCommandPaletteAction: () => readable(null),
 }));
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectPanelLayoutRoot: () => readable(null),
 }));
 vi.mock('$lib/utils/window-events', () => ({ dispatchWindowEvent: vi.fn() }));
@@ -109,32 +132,58 @@ vi.mock('$features/layout/panel-layout-adapter', () => ({
   getPanelLayoutManager: () => ({ openTab: vi.fn() }),
 }));
 vi.mock('$lib/utils/workspace-navigation', () => ({ navigateToFirstWorkspace: vi.fn() }));
-vi.mock('$shared/types/branded-ids', () => ({ WorkspaceId: (id: string) => id }));
+vi.mock('$shared/types/branded-ids', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$shared/types/branded-ids')>()),
+  WorkspaceId: (id: string) => id,
+}));
 vi.mock('$lib/components/patterns/notify', () => ({ notify: { error: vi.fn() } }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/workspace/workspace-slice')>()),
   loadWorkspacesRequested: action('workspace/loadWorkspacesRequested'),
 }));
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-slice', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/ui-layout/ui-layout-slice')>()),
   setCollapsed: action('uiLayout/setCollapsed'),
   setPanelVisibility: action('uiLayout/setPanelVisibility'),
 }));
-vi.mock('$store/renderer/slices/note-read-tracking/note-read-tracking-slice', () => ({
-  createNoteRequested: action('notes/createNoteRequested'),
-}));
-vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-slice', () => ({
+vi.mock(
+  '$store/renderer/slices/note-read-tracking/note-read-tracking-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/note-read-tracking/note-read-tracking-slice')
+    >()),
+    createNoteRequested: action('notes/createNoteRequested'),
+  }),
+);
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/sidebar-nav/sidebar-nav-slice')
+  >()),
   setOnboardingActive: action('sidebarNav/setOnboardingActive'),
 }));
-vi.mock('$store/renderer/slices/app-layout/app-layout-slice', () => ({
+vi.mock('$store/renderer/slices/app-layout/app-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/app-layout/app-layout-slice')>()),
   commandPaletteActionConsumed: action('appLayout/commandPaletteActionConsumed'),
 }));
-vi.mock('$store/renderer/slices/transient-ui/transient-ui-slice', () => ({
+vi.mock('$store/renderer/slices/transient-ui/transient-ui-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/transient-ui/transient-ui-slice')
+  >()),
   setSidebarActiveTab: action('transientUi/setSidebarActiveTab'),
 }));
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-slice', () => ({
-  createAgentRequested: action('workspaceAgents/createAgentRequested'),
-  createAgentWithSpecialistRequested: action('workspaceAgents/createAgentWithSpecialistRequested'),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-slice')
+    >()),
+    createAgentRequested: action('workspaceAgents/createAgentRequested'),
+    createAgentWithSpecialistRequested: action(
+      'workspaceAgents/createAgentWithSpecialistRequested',
+    ),
+  }),
+);
 
 vi.mock('$lib/components/workspace/WorkspaceLayout.svelte', async () => ({
   default: (await import('./__tests__/mocks/MockWorkspaceLayoutShell.svelte')).default,
@@ -153,9 +202,15 @@ vi.mock('$lib/components/terminal/QuakeTerminalOverlay.svelte', mockPart('quake-
 vi.mock('$features/onboarding/OnboardingPage.svelte', mockPart('onboarding'));
 vi.mock('$lib/components/workspace/CompactWorkspaceInitializer.svelte', mockPart('initializer'));
 vi.mock('$features/guest-sessions/GuestEmptyState.svelte', mockPart('guest-empty-state'));
-vi.mock('$store/renderer/slices/guest-sessions/guest-sessions-selectors', () => ({
-  selectWindowGuestSession: () => readable(mocks.guestSession),
-}));
+vi.mock(
+  '$store/renderer/slices/guest-sessions/guest-sessions-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/guest-sessions/guest-sessions-selectors')
+    >()),
+    selectWindowGuestSession: () => readable(mocks.guestSession),
+  }),
+);
 vi.mock('$lib/components/layout/panel-system', async () => {
   const component = (await import('./__tests__/mocks/MockWorkspaceSurfacePart.svelte')).default;
   const renderPart = component as unknown as (anchor: Node, props: Record<string, unknown>) => void;

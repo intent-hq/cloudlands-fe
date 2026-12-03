@@ -12,10 +12,10 @@ vi.mock('$lib/utils/stream-lifecycle-telemetry', async (importOriginal) => ({
 // assert the JSON-RPC method + params `chat.subscribe`/`chat.unsubscribe` emit
 // and that PROTOCOL §7.1-shaped pushes (seq-0 snapshot + block deltas) are
 // ingested verbatim.
-vi.mock('./backend-transport', () => {
+vi.mock('./backend-transport', async () => {
   const listeners: Array<(n: BackendNotification) => void> = [];
   const reconnectListeners: Array<() => void> = [];
-  return {
+  return (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
     backendRequest: vi.fn(),
     onBackendNotification: vi.fn((handler: (n: BackendNotification) => void) => {
       listeners.push(handler);
@@ -42,7 +42,7 @@ vi.mock('./backend-transport', () => {
       listeners.length = 0;
       reconnectListeners.length = 0;
     },
-  };
+  });
 });
 
 import * as transport from './backend-transport';
@@ -774,6 +774,69 @@ describe('LiveChatClient.subscribe (standing §7.1 subscription)', () => {
       off();
     }
     expect(mockedRequest).toHaveBeenCalledWith('chat.unsubscribe', { subscriptionId: 'sub-1' });
+  });
+
+  it('keeps the turn live when a steer closes its assistant row', async () => {
+    mockChatSubscribe();
+    const seen: Array<import('../app-client').ChatTranscript> = [];
+    const off = new LiveChatClient().subscribe('agent-1', (value) => seen.push(value));
+    try {
+      await flush();
+      snapshotPush('sub-1', 0, SEEDED_SNAPSHOT);
+      deltaPush('sub-1', 1, {
+        added: [
+          {
+            messageId: 'before',
+            role: 'assistant',
+            block: { id: 'before:0', type: 'text', text: 'Output before the steer.' },
+          },
+        ],
+        updated: [],
+        removedIds: [],
+      });
+      // The steered row and the closed row arrive in one frame.
+      deltaPush('sub-1', 2, {
+        added: [
+          {
+            messageId: 'steer',
+            role: 'user',
+            messageSeq: 3,
+            streamingComplete: true,
+            metadata: { delivery: 'steer' },
+            block: { id: 'steer:0', type: 'text', text: 'Also do this' },
+          },
+        ],
+        updated: [
+          {
+            messageId: 'before',
+            role: 'assistant',
+            messageSeq: 2,
+            streamingComplete: true,
+            block: { id: 'before:0', type: 'text', text: 'Output before the steer.' },
+          },
+        ],
+        removedIds: [],
+      });
+      const during = seen.at(-1);
+      expect(during?.isStreaming).toBe(true);
+      expect(during?.messages.find((m) => m.id === 'before')?.streamingComplete).toBe(true);
+      deltaPush('sub-1', 3, {
+        added: [
+          {
+            messageId: 'after',
+            role: 'assistant',
+            messageSeq: 4,
+            streamingComplete: true,
+            block: { id: 'after:0', type: 'text', text: 'Output after the steer.' },
+          },
+        ],
+        updated: [],
+        removedIds: [],
+      });
+      expect(seen.at(-1)?.isStreaming).toBe(false);
+    } finally {
+      off();
+    }
   });
 
   it('registers chat.subscribe, emits the seq-0 snapshot, and unsubscribes on dispose', async () => {

@@ -10,12 +10,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import type { UsageStatsResult } from '$lib/client/app-client';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-  backendSubscribe: vi.fn(() => Promise.resolve({ subscriptionId: 'sub-1' })),
-  backendUnsubscribe: vi.fn(() => Promise.resolve()),
-  onBackendNotification: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    backendSubscribe: vi.fn(() => Promise.resolve({ subscriptionId: 'sub-1' })),
+    backendUnsubscribe: vi.fn(() => Promise.resolve()),
+    onBackendNotification: vi.fn(() => () => {}),
+  }),
+);
 
 // providerDisplayName resolves shortName via the providerCatalog slice —
 // provide a hydrated §5.38-shaped mock state instead of booting the store.

@@ -16,12 +16,24 @@ const appStore = createAppStoreMock({ dispatch });
 vi.mock('svelte-fa', async () => ({
   default: (await import('../../workspace/sidebar/__tests__/mocks/Fa.svelte')).default,
 }));
-vi.mock('$store/renderer/slices/external-editors/external-editors-selectors', () => ({
-  selectInstalledEditorsFiltered: () => readable([]),
-}));
-vi.mock('$store/renderer/slices/external-editors/external-editors-slice', () => ({
-  fetchEditors: () => ({ type: 'externalEditors/fetchEditors' }),
-}));
+vi.mock(
+  '$store/renderer/slices/external-editors/external-editors-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/external-editors/external-editors-selectors')
+    >()),
+    selectInstalledEditorsFiltered: () => readable([]),
+  }),
+);
+vi.mock(
+  '$store/renderer/slices/external-editors/external-editors-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/external-editors/external-editors-slice')
+    >()),
+    fetchEditors: () => ({ type: 'externalEditors/fetchEditors' }),
+  }),
+);
 vi.mock('$store/renderer/store', () => createStoreMockModule(appStore));
 
 warmImport(() => import('../../workspace/sidebar/__tests__/mocks/Fa.svelte'));

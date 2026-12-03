@@ -1,5 +1,7 @@
 <script lang="ts">
   import { writable } from 'svelte/store';
+  import { newWorkspaceFromMenuItem } from '$features/workspace-lineage/open-new-workspace-from';
+  import { selectCanStartWorkspaceFrom } from '$features/workspace-lineage/workspace-lineage-selectors';
   import { faGlobe, faRightFromBracket } from '@fortawesome/free-solid-svg-icons';
   import KebabIcon from '$lib/components/icons/KebabIcon.svelte';
   import SidebarIcon from '$lib/components/icons/SidebarIcon.svelte';
@@ -138,6 +140,8 @@
   // On top of that the Multiplayer lab must be on: with it off (the default)
   // even the owner gets no Share item.
   const canShare$ = selectCanShareWorkspace(workspaceIdStore);
+  // Workspace lineage: "New workspace from this…" (`workspaceLineage: 1`, creation allowed).
+  const canStartFrom$ = selectCanStartWorkspaceFrom(workspaceIdStore);
   // Guest-only counterpart of Share (see `leave-workspace.ts`).
   const canLeave$ = selectCanLeaveWorkspace(workspaceIdStore);
   const leaving$ = selectIsLeavingWorkspace(workspaceIdStore);
@@ -294,11 +298,15 @@
     void $hidesOwnerActions$;
     void $canSetAutoArchive$;
     void $autoArchiveDisabled$;
+    void $canStartFrom$;
     const current = $workspace;
     const onClose = handleDropdownClose;
     const share = current ? createWorkspaceShareItem(current, { onClose }) : null;
     const transfer = current ? createWorkspaceTransferItem(current, { onClose }) : null;
+    const newFrom =
+      current && $canStartFrom$ ? newWorkspaceFromMenuItem(current, { onClose }) : null;
     const leading = joinWorkspaceActionSections({
+      open: toMenuActions(newFrom ? [newFrom] : []),
       organize: current
         ? toMenuActions(
             createWorkspaceMicroKeyMenu(current.id, { connected: $microConnected$, onClose }),

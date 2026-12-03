@@ -30,7 +30,10 @@
   import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
   import { replaceAgentQueue } from '$store/renderer/slices/agent-queue/agent-queue-slice';
   import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
-  import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import {
+    setCollapseIntermediateOutput,
+    setCollapseToolRuns,
+  } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { setAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
   import {
     chatErrorCleared,
@@ -64,6 +67,7 @@
     failureRecovery,
     initializeStore = true,
     collapseToolRuns = false,
+    collapseIntermediateOutput = false,
   }: {
     theme?: 'light' | 'dark';
     zoom?: number;
@@ -88,6 +92,7 @@
     chiefWorkspace?: boolean;
     initializeStore?: boolean;
     collapseToolRuns?: boolean;
+    collapseIntermediateOutput?: boolean;
     failureRecovery?: {
       state: 'failed' | 'queued' | 'attempting' | 'recovered' | 'retired';
       error: string;
@@ -122,6 +127,8 @@
     : () => {};
   const stopFixtureSagas = ownsStore ? [] : startChatFixtureSagas(store);
   if (untrack(() => collapseToolRuns)) store.dispatch(setCollapseToolRuns(true));
+  if (untrack(() => collapseIntermediateOutput))
+    store.dispatch(setCollapseIntermediateOutput(true));
 
   const operationalContent = (prefix: string, includeStreamingThinking = false) =>
     [

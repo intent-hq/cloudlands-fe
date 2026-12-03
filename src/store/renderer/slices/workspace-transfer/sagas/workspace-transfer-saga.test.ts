@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runSaga, stdChannel } from 'redux-saga';
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), invoke: vi.fn(), toastWarning: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+  }),
+);
 vi.mock('$lib/components/patterns/notify', () => ({ notify: { warning: mocks.toastWarning } }));
 
 import {

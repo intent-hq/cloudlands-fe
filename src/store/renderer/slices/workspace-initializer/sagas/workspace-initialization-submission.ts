@@ -33,6 +33,7 @@ import { createAgentTypeId } from '$shared/types/agent.types';
 import { m } from '$shared/paraglide/messages.js';
 import { store as appStore } from '../../../store';
 import { selectActiveProviderId } from '../../provider-settings/provider-settings-selectors';
+import { selectWorkspaceLineageSupported } from '../../principal/principal-selectors';
 import {
   selectEffectiveBehaviorPrompt,
   selectSpecialists,
@@ -374,7 +375,12 @@ export function* prepareCompactWorkspaceInitialization(
         }
       : undefined,
   );
-  const createRequest = plainFolder
+  // Workspace lineage: an older daemon would ignore the option, so send it only when supported.
+  const parentWorkspaceId =
+    s.parentWorkspaceId?.trim() && selectWorkspaceLineageSupported.select(appStore.state)
+      ? s.parentWorkspaceId
+      : undefined;
+  const baseCreateRequest = plainFolder
     ? buildPlainFolderCreateRequest({
         title: s.prefillTitle || '',
         repositoryPath: s.repoPath,
@@ -411,6 +417,9 @@ export function* prepareCompactWorkspaceInitialization(
         scope: s.scope || undefined,
         ...(importSession ? {} : { initialAgent }),
       };
+  const createRequest = parentWorkspaceId
+    ? { ...baseCreateRequest, parentWorkspaceId }
+    : baseCreateRequest;
   const ghInfo = isGithubPick ? parseGitHubUrl(s.githubUrl) : null;
   const request: WorkspaceInitializationRequest = {
     entrypoint: 'compact',

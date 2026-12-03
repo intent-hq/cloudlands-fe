@@ -14,13 +14,13 @@ const placement = vi.hoisted(() => ({ transport: null as BackendTransport | null
 vi.mock('$lib/client/live/backend-transport-factory', () => ({
   resolveBackendTransport: () => placement.transport,
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
     state: {
       daemonHealth: { connectionGeneration: 0 },
     },
-  },
-}));
+  }),
+);
 const windows = vi.hoisted(() => new Map<object, object>());
 vi.mock('electron', () => ({
   BrowserWindow: { fromWebContents: (sender: object) => windows.get(sender) ?? null },

@@ -3,6 +3,7 @@ import {
   faCodeBranch,
   faFolder,
   faRobot,
+  faSitemap,
   faTerminal,
   faUsers,
   faWindowMaximize,
@@ -88,6 +89,15 @@ export const TAB_DEFINITIONS: TabDefinition[] = [
       return m.workspace_multiSelectSidebar_shellTab_description();
     },
   },
+  {
+    // Workspace lineage: shown only for a workspace with a parent or children.
+    id: 'related',
+    get label() {
+      return m.workspace_lineage_related_label();
+    },
+    icon: faSitemap,
+    description: '',
+  },
 ];
 
 export type TabId = (typeof TAB_DEFINITIONS)[number]['id'];
@@ -105,28 +115,50 @@ export const HIDEABLE_TAB_IDS: ReadonlySet<TabId> = new Set<TabId>([
   'files',
   'browser',
   'shell',
+  'related',
 ]);
 
 // Git-only sections never show in plain-folder workspaces (no git, checkout or forge).
-export const GIT_ONLY_TAB_IDS: ReadonlySet<TabId> = new Set<TabId>(['changes']);
+const GIT_ONLY_TAB_IDS: ReadonlySet<TabId> = new Set<TabId>(['changes']);
+
+/**
+ * What the workspace has to show. People, Related, Browsers and Shells show only with content,
+ * like Changes only outside plain folders and owner-only sections only for owners.
+ */
+export interface SidebarTabAvailability {
+  collaborator?: boolean;
+  canOperateScripts?: boolean;
+  plainFolder?: boolean;
+  people?: boolean;
+  related?: boolean;
+  browsers?: boolean;
+  shells?: boolean;
+}
+
+const CONTENT_GATES: Partial<Record<TabId, keyof SidebarTabAvailability>> = {
+  people: 'people',
+  related: 'related',
+  browser: 'browsers',
+  shell: 'shells',
+};
+
+export function isSidebarTabAvailable(tabId: TabId, availability: SidebarTabAvailability): boolean {
+  const gate = CONTENT_GATES[tabId];
+  if (gate && !availability[gate]) return false;
+  if (availability.plainFolder && GIT_ONLY_TAB_IDS.has(tabId)) return false;
+  return !(
+    availability.collaborator &&
+    OWNER_ONLY_TAB_IDS.has(tabId) &&
+    !(tabId === 'shell' && availability.canOperateScripts)
+  );
+}
 
 export function normalizeSelectedTabs(
   tabIds: string[],
-  isCollaborator = false,
-  showPeople = true,
-  canOperateScripts = false,
-  plainFolder = false,
+  availability: SidebarTabAvailability = {},
 ): Set<TabId> {
   const normalized = tabIds.filter(
-    (tabId) =>
-      isValidTabId(tabId) &&
-      (tabId !== 'people' || showPeople) &&
-      !(plainFolder && GIT_ONLY_TAB_IDS.has(tabId as TabId)) &&
-      !(
-        isCollaborator &&
-        OWNER_ONLY_TAB_IDS.has(tabId as TabId) &&
-        !(tabId === 'shell' && canOperateScripts)
-      ),
+    (tabId) => isValidTabId(tabId) && isSidebarTabAvailable(tabId, availability),
   );
   return new Set(normalized.length > 0 ? (normalized as TabId[]) : ['agents']);
 }

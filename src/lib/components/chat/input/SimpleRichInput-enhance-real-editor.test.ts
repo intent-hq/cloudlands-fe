@@ -14,7 +14,8 @@ vi.mock('$lib/components/shared/icons/FaWrapper.svelte', async () => {
   return { default: MockFa };
 });
 
-vi.mock('$lib/icons/phosphor-icons', () => ({
+vi.mock('$lib/icons/phosphor-icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/icons/phosphor-icons')>()),
   faFile: { iconName: 'file' },
   faFileAlt: { iconName: 'file-alt' },
   faFileCode: { iconName: 'file-code' },
@@ -79,23 +80,16 @@ vi.mock('$lib/components/ui/tooltip', async () => {
   return { TooltipShortcut: SlotOnly };
 });
 
-vi.mock('$store/renderer/slices/multi-panel-context/multi-panel-context-selectors', () => ({
-  selectPanels: () => readable([]),
-  selectSelections: () => readable([]),
-}));
-
-vi.mock('$store/renderers/additional-agents.store.svelte', () => ({
-  additionalAgentsStore: {
-    getEnabledProviderIds: () => ['auggie', 'codex'],
-  },
-}));
-
-vi.mock('$store/renderers/specialists.store.svelte', () => ({
-  specialistsStore: {
-    getSpecialistName: (specialistId: string) =>
-      specialistId === 'implementor' ? 'Implementor' : null,
-  },
-}));
+vi.mock(
+  '$store/renderer/slices/multi-panel-context/multi-panel-context-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/multi-panel-context/multi-panel-context-selectors')
+    >()),
+    selectPanels: () => readable([]),
+    selectSelections: () => readable([]),
+  }),
+);
 
 const setModelMock = vi.hoisted(() => vi.fn());
 const reconcileAgentReasoningEffortMock = vi.hoisted(() => vi.fn(async () => true));
@@ -112,7 +106,8 @@ vi.mock('$features/agent/reasoning-effort', () => ({
   reconcileAgentReasoningEffort: reconcileAgentReasoningEffortMock,
 }));
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectAgentModelEffortLevels: () => readable(agentModelEffortLevels.value),
   selectModelEffortLevels: {
     select: (_state: unknown, modelId: string) => modelEffortLevels[modelId],
@@ -237,19 +232,28 @@ vi.mock('$store/renderer/store', async () => {
     dispatch: mockReduxDispatch,
   });
 });
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAgentSession: {
-    select: (_state: any, agentId: string) => {
-      // Search across all workspaces since wsId was removed
-      for (const ws of Object.values(mockReduxState.workspaceAgents.byWorkspaceId) as any[]) {
-        const agent = ws?.agents?.map?.[agentId];
-        if (agent) return agent;
-      }
-      return null;
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAgentSession: {
+      select: (_state: any, agentId: string) => {
+        // Search across all workspaces since wsId was removed
+        for (const ws of Object.values(mockReduxState.workspaceAgents.byWorkspaceId) as any[]) {
+          const agent = ws?.agents?.map?.[agentId];
+          if (agent) return agent;
+        }
+        return null;
+      },
     },
-  },
-}));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+  }),
+);
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentProvider: (agentId$: import('svelte/store').Readable<string>) =>
     derived(agentId$, (id) => {
       for (const ws of Object.values(mockReduxState.workspaceAgents.byWorkspaceId) as any[]) {

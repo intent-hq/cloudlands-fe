@@ -145,7 +145,10 @@
 
   // Daemon-wide tool approval default; hidden when the daemon has no entry.
   const permissionPolicyOperation$ = selectSettingsFormOperation(identity, PERMISSION_POLICY_PATH);
-  const permissionPolicySupported = $derived($entries$[PERMISSION_POLICY_PATH] !== undefined);
+  // Shown (disabled) until settings.list answers so the section does not pop in after load.
+  const permissionPolicySupported = $derived(
+    !$form$?.loaded || $entries$[PERMISSION_POLICY_PATH] !== undefined,
+  );
   const permissionPolicy = $derived.by((): PermissionPolicy => {
     const value =
       $form$?.drafts[PERMISSION_POLICY_PATH] ?? $entries$[PERMISSION_POLICY_PATH]?.value;

@@ -13,9 +13,12 @@ const fixture = vi.hoisted(() => ({
 vi.mock('./backend-transport-factory', () => ({
   resolveBackendTransport: () => fixture.transport,
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: { state: fixture.state, dispatch: fixture.choose },
-}));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: fixture.state,
+    dispatch: fixture.choose,
+  }),
+);
 import { setLocale } from '$shared/paraglide/runtime.js';
 afterEach(() => setLocale('en', { reload: false }));
 import { backendRequest } from './backend-transport';

@@ -168,6 +168,33 @@ describe('QueuedMessageList', () => {
     expect(screen.getAllByRole('button', { name: 'Send immediately' })).toHaveLength(3);
   });
 
+  describe('Steer action', () => {
+    it('shows Steer only when the agent can steer, and sends with mode "steer"', async () => {
+      const onsendnow = vi.fn().mockResolvedValue('delivered');
+      const view = renderQueue({
+        props: { messages: [queued({})], isHostOwner: true, onsendnow, canSteer: true },
+      });
+      await fireEvent.click(screen.getByRole('button', { name: 'Steer' }));
+      expect(onsendnow).toHaveBeenCalledWith('q-1', 'steer');
+
+      await view.rerender({ canSteer: false });
+      expect(screen.queryByRole('button', { name: 'Steer' })).toBeNull();
+    });
+
+    it('hides Steer for a collaborator who cannot send the row now', () => {
+      renderQueue({
+        props: {
+          messages: [queued({ messageMetadata: { fromPrincipalId: 'alice' } })],
+          ownPrincipalId: 'bob',
+          ownerPrincipalId: 'alice',
+          onsendnow: vi.fn(),
+          canSteer: true,
+        },
+      });
+      expect(screen.queryByRole('button', { name: 'Steer' })).toBeNull();
+    });
+  });
+
   describe('shared queue permissions', () => {
     it.each(['participant', 'owner', 'host-owner'])(
       'guards foreign edit entry points for a %s',

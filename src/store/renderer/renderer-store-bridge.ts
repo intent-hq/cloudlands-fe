@@ -61,6 +61,11 @@ export function getRendererStore(): RendererStoreBridge {
   return storeBridge;
 }
 
+/** True when `candidate` is the initialized renderer app store. */
+export function isRendererStore(candidate: RendererStoreBridge): boolean {
+  return storeBridge !== null && storeBridge === candidate;
+}
+
 /**
  * Reset the bridge (for testing only).
  * @internal

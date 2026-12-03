@@ -3,8 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import UpdateToast from '../UpdateToast.svelte';
 
 const mocks = vi.hoisted(() => ({ dispatch: vi.fn(), status: 'downloaded' }));
-vi.mock('$store/renderer/store', () => ({ store: { dispatch: mocks.dispatch } }));
-vi.mock('$store/renderer/slices/auto-update/auto-update-selectors', () => {
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: mocks.dispatch,
+  }),
+}));
+vi.mock('$store/renderer/slices/auto-update/auto-update-selectors', async (importOriginal) => {
   const readable = (value: unknown) => ({
     subscribe: (run: (value: unknown) => void) => {
       run(value);
@@ -12,6 +16,9 @@ vi.mock('$store/renderer/slices/auto-update/auto-update-selectors', () => {
     },
   });
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/auto-update/auto-update-selectors')
+    >()),
     selectAutoUpdateStatus: () => readable(mocks.status),
     selectAutoUpdateProgress: () => readable(null),
     selectAutoUpdateInfo: () => readable({ version: '4.2.0' }),

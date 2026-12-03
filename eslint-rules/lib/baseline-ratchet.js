@@ -341,21 +341,32 @@ export function lintPatterns(overrides) {
   return patterns.size ? [...patterns] : ['.'];
 }
 
+export const untypedParsing = {
+  files: ['**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts'],
+  languageOptions: { parserOptions: { project: null, projectService: false } },
+};
+
 /**
  * Lint `ruleIds` over the repo's real flat config: file resolution and global ignores
  * (incl. `.gitignore`) come from `eslint.config.js`, only the rule(s) under ratchet run,
  * and the result maps each rule id to `{ [packageRelativeFile]: violationCount }`.
  * A config-derived glob that a global ignore covers entirely (or that matches nothing)
  * contributes no files rather than failing the run, as `lintFiles(['.'])` would.
- * `eslintClass` is injectable for tests.
+ * `typeInformation: false` parses the type-aware files without a TypeScript program,
+ * which only rules that read types need. `eslintClass` is injectable for tests.
  */
-export async function lintRuleFromRepoConfig({ cwd, ruleIds, eslintClass = ESLint }) {
+export async function lintRuleFromRepoConfig({
+  cwd,
+  ruleIds,
+  typeInformation = true,
+  eslintClass = ESLint,
+}) {
   const ids = [ruleIds].flat();
   const { default: config } = await import(pathToFileURL(path.join(cwd, configPath)).href);
   const overrides = ruleScopeOverrides(config, ids);
   const eslint = new eslintClass({
     cwd,
-    overrideConfig: overrides,
+    overrideConfig: typeInformation ? overrides : [...overrides, untypedParsing],
     ruleFilter: ({ ruleId }) => ids.includes(ruleId),
     cache: false,
     errorOnUnmatchedPattern: false,

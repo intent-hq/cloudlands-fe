@@ -36,16 +36,25 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/token-usage/token-usage-selectors', () => ({
+vi.mock('$store/renderer/slices/token-usage/token-usage-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/token-usage/token-usage-selectors')
+  >()),
   selectWorkspaceTokenUsage: mocks.selector(() => mocks.state.usage),
   selectWorkspaceTokenUsageCrossFilterRows: mocks.selector(
     () => (mocks.state.usage as TokenUsage).byAgentModel,
   ),
 }));
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAllWorkspaceAgents: mocks.selector(() => mocks.state.agents),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAllWorkspaceAgents: mocks.selector(() => mocks.state.agents),
+  }),
+);
 
 type TokenUsageFixture = TokenUsage & { isStale: boolean };
 

@@ -623,6 +623,7 @@ export const faSettings = icon('gear');
 export const faShield = icon('shield');
 export const faShieldAlt = icon('shield-halved');
 export const faShieldHalved = faShieldAlt;
+export const faSitemap = icon('sitemap');
 export const faSliders = icon('sliders');
 export const faSparkle = icon('sparkle');
 export const faSquare = icon('square');

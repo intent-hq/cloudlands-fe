@@ -1,6 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const { dispatch } = vi.hoisted(() => ({ dispatch: vi.fn() }));
-vi.mock('$store/renderer/store', () => ({ store: { dispatch } }));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    dispatch,
+  }),
+);
 import { browserClientConsumer } from './browser-client-consumer';
 
 beforeEach(() => dispatch.mockClear());

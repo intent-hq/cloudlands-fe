@@ -63,10 +63,16 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   };
 });
 
-vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', async () => {
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
   const off = Object.assign(() => readable(false), { select: () => false });
-  return { selectCanSetWorkspaceAutoArchive: off, selectWorkspaceAutoArchiveDisabled: off };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors')
+    >()),
+    selectCanSetWorkspaceAutoArchive: off,
+    selectWorkspaceAutoArchiveDisabled: off,
+  };
 });
 
 beforeEach(() => {

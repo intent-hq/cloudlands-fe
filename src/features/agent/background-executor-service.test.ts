@@ -5,18 +5,20 @@ import { CANCEL } from 'redux-saga';
 // in-memory stub (no Electron). `vi.hoisted` keeps the spy visible to the
 // hoisted `vi.mock` factory.
 const { completeOnceSpy } = vi.hoisted(() => ({ completeOnceSpy: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: (method: string, params?: unknown, options?: unknown) => {
-    if (method === 'agent.completeOnce') return completeOnceSpy(params, options);
-    // Every other read (settings.list, workspace lists, ...) resolves empty so
-    // boot-time hydration middlewares do not perturb the slices under test.
-    return Promise.resolve({});
-  },
-  backendSubscribe: () => Promise.resolve({ subscriptionId: 'sub-bg-executor-1' }),
-  backendUnsubscribe: () => Promise.resolve(),
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: (method: string, params?: unknown, options?: unknown) => {
+      if (method === 'agent.completeOnce') return completeOnceSpy(params, options);
+      // Every other read (settings.list, workspace lists, ...) resolves empty so
+      // boot-time hydration middlewares do not perturb the slices under test.
+      return Promise.resolve({});
+    },
+    backendSubscribe: () => Promise.resolve({ subscriptionId: 'sub-bg-executor-1' }),
+    backendUnsubscribe: () => Promise.resolve(),
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+  }),
+);
 
 // Context preparation reaches for git status/diffs; stub it so the test
 // asserts the wire call, not the git plumbing.

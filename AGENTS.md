@@ -103,7 +103,7 @@ in a monorepo checkout, where this repo mounts at `packages/cloudlands-fe/`.
 | TypeScript/types                                                          | ../../docs/fe/TYPE_SYSTEM_GUIDE.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | events/IPC                                                                | ../../docs/fe/EVENT_SYSTEM.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | new main-owned IPC request channel                                        | Declare it with `forwarded(channel, browserFallback)` in `src/shared/ipc-registry.ts`; `src/store/renderer/seeders/forwarded-channels-seeder.ts` then forwards it to main verbatim and answers the fallback in the browser build, which satisfies the path-parity ledger, handler reachability, channel reconciliation and side-effect boundary checks with no seeder edit. Write a custom seeder only for richer browser behavior (cloudlands-fe#4898)                                                                                                                                                                                   |
-| a test that scans source for IPC channels                                 | Use `src/test/ipc-channel-source-scan.ts` (`scanMainInvokeHandlers`, `resolveChannelArgument`); never add a private resolver. It follows imports to the real module and reports every channel argument it cannot read, so teach `resolveChannelReference` a new form there. A private regex copy broke on valid registry code (cloudlands-fe#5229)                                                                                                                                                                                                                                                                                        |
+| a test that scans source for IPC channels                                 | Use `src/test/ipc-channel-source-scan.ts` (`scanMainInvokeHandlers`, `scanRendererInvokes`); never add a private resolver. It follows imports to the real module and reports every channel argument it cannot read, so teach `resolveChannelReference` a new form there. A private regex copy broke on valid registry code (cloudlands-fe#5229)                                                                                                                                                                                                                                                                                           |
 | keybindings                                                               | ../../docs/fe/KEYBINDINGS.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | deploying/releasing                                                       | ../../docs/fe/DEPLOYING.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
@@ -304,9 +304,10 @@ therefore needs one tunnel for the page, daemon RPC, and HMR.
 During the first page load, the health probe returns 503 quickly while warm-up is pending
 rather than blocking on the import crawl.
 
-A first tunneled open of a fresh, pre-warmed app takes roughly one to three minutes to
-hydrate depending on host load. If the splash remains after health is ok, keep waiting
-rather than restarting; later loads are fast.
+A first tunneled open of a fresh app takes one to three minutes on a slow link;
+`pnpm sandbox:load --url http://127.0.0.1:<DEV_PORT>/` replays it over an emulated
+200 ms link and fails past 180 s. If the splash remains after health is ok, keep waiting
+rather than restarting.
 
 To land on a chosen chat or note, open `/workspace/<workspaceId>?agent=<agentId>` or
 `?note=<noteId>` (both may be combined). Do not use `/agent/<id>`: on a cold load it shows
@@ -460,10 +461,15 @@ worktree; never stop a lock owner — two runs in one worktree share its port, s
 `CT_PORT` to run CT concurrently there (intent-hq/intent#4964).
 
 Before every push, and after any structural change, run `pnpm run verify:static` (a few
-minutes; same paths and `--base` as `verify:changed`). It runs Prettier and ESLint on the
-changed files, then knip, `pnpm run check`, the renderer, main and preload `tsc` checks and
-the unit-test type baseline (`lint:test-types`) repo-wide, with no tests: the static failures CI's Type Check & Lint reports most often
-(cloudlands-fe#4491). Update onto `origin/main` first; ESLint `max-lines` counts the merged file.
+minutes; same paths and `--base` as `verify:changed`). It runs what CI's Type Check & Lint
+job runs: Prettier and ESLint on the changed files, then the `lint` scans, knip, the
+accessibility and architecture gates, `pnpm run check`, every `tsc` check and the UI invariant
+suites repo-wide (cloudlands-fe#4491, #5283). `STATIC_CI_PARITY` in `scripts/verify-changed.mjs`
+maps each job step to a check or a skip reason, and a test fails when they drift: add a new
+job step there. Update onto `origin/main` first; ESLint `max-lines` counts the merged file.
+Both commands also lint every type-aware main and preload file (`eslint-type-aware`) when a
+`src/` source file or their tsconfig changes: a changed import can fail an unchanged caller
+under `no-floating-promises` (cloudlands-fe#5296).
 
 ## Frontend philosophy & testing
 

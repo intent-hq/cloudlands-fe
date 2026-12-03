@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { selectForceSendSteersAgent } from '$features/agent-steer/agent-steer-selectors';
+  import { forceSendHintLabel } from '$features/agent-steer/force-send-hint';
   import { GOAL_COMMAND_NAME } from '$features/conversation-goal/utils/goal-command';
   import type { SlashBuiltinCommand } from './slash-skill-command';
   import { selectWorkspaceParticipationContext } from '$store/renderer/slices/workspace/workspace-selectors';
@@ -880,6 +882,9 @@
   $effect(() => {
     providerAgentIdStore.set(agentId ?? '');
   });
+  // ⌘Enter steers instead of interrupting when the user opted in and this
+  // busy agent can take a steer (`agentSteer: 1`, `steerable`); the hint follows.
+  const forceSendSteers$ = selectForceSendSteersAgent(providerAgentIdStore);
 
   const hydratedPropProviderId = $derived.by(() => {
     if (propProviderId) {
@@ -2352,7 +2357,7 @@
         shortcut={buttonMode === 'stop' || showSendDisabledReason ? undefined : $sendShortcut$}
         secondary={buttonMode === 'queue' && onforcesubmit && $forceSendShortcut$
           ? {
-              label: m.chat_queuedMessages_sendImmediately_label(),
+              label: forceSendHintLabel($forceSendSteers$),
               shortcut: $forceSendShortcut$,
             }
           : undefined}

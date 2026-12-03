@@ -10,10 +10,10 @@ import { describe, expect, it } from 'vitest';
 import {
   baselineCounts,
   findBaselineGrowth,
-  lintRuleFromRepoConfig,
   loadBaseline,
   readComparisonBaseline,
 } from './lib/baseline-ratchet.js';
+import { RATCHET_LINT_TIMEOUT, ratchetLintCounts } from './lib/ratchet-lint.js';
 import rule from './no-wait-for-timeout-in-ct.js';
 
 const root = process.cwd();
@@ -87,25 +87,29 @@ describe('no-wait-for-timeout-in-ct baseline ratchet', () => {
 
   // Lints every spec the real `eslint.config.js` lints (same rule entry, same global
   // ignores), so this ratchet and `pnpm lint` cannot disagree on scope.
-  it('matches today’s sleeps exactly: no stale count, no new sleep', async () => {
-    const { [ruleId]: current } = await lintRuleFromRepoConfig({ cwd: root, ruleIds: ruleId });
+  it(
+    'matches today’s sleeps exactly: no stale count, no new sleep',
+    async () => {
+      const { [ruleId]: current } = await ratchetLintCounts(ruleId);
 
-    const stale = Object.fromEntries(
-      Object.entries(baseline)
-        .filter(([file, count]) => (current[file] ?? 0) < count)
-        .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
-    );
-    expect(stale, 'lower or remove these baseline counts; the sleeps were replaced').toEqual({});
-    const grown = Object.fromEntries(
-      Object.entries(current)
-        .filter(([file, count]) => count > (baseline[file] ?? 0))
-        .map(([file, count]) => [file, { baseline: baseline[file] ?? 0, current: count }]),
-    );
-    expect(
-      grown,
-      'new page.waitForTimeout sleeps; wait for motion or state instead of raising the baseline',
-    ).toEqual({});
-  }, 240_000);
+      const stale = Object.fromEntries(
+        Object.entries(baseline)
+          .filter(([file, count]) => (current[file] ?? 0) < count)
+          .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
+      );
+      expect(stale, 'lower or remove these baseline counts; the sleeps were replaced').toEqual({});
+      const grown = Object.fromEntries(
+        Object.entries(current)
+          .filter(([file, count]) => count > (baseline[file] ?? 0))
+          .map(([file, count]) => [file, { baseline: baseline[file] ?? 0, current: count }]),
+      );
+      expect(
+        grown,
+        'new page.waitForTimeout sleeps; wait for motion or state instead of raising the baseline',
+      ).toEqual({});
+    },
+    RATCHET_LINT_TIMEOUT,
+  );
 });
 
 tester.run('no-wait-for-timeout-in-ct', rule, {

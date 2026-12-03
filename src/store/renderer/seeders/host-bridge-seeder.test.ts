@@ -18,9 +18,11 @@ vi.mock('$store/renderer/store', async () => {
 // FAKE transport only: the daemon bridge is mocked so no IPC ever fires.
 // Each test asserts the JSON-RPC method + params the handler emits and how
 // it maps the daemon result back to the renderer envelope.
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 
 import { backendRequest } from '$lib/client/live/backend-transport';
 import { mockInvoke } from '$shared/ipc-mock-router';

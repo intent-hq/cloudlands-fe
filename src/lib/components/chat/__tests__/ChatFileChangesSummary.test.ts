@@ -7,9 +7,11 @@ import type { AgentMessage } from '$shared/types';
 
 const { dispatchMock } = vi.hoisted(() => ({ dispatchMock: vi.fn() }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: { dispatch: dispatchMock },
-}));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    dispatch: dispatchMock,
+  }),
+);
 
 import ChatFileChangesSummary from '../ChatFileChangesSummary.svelte';
 import {

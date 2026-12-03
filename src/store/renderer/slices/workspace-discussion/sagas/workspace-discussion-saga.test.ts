@@ -77,7 +77,11 @@ vi.mock('$lib/client/live/live-settings-client', async (importOriginal) => ({
   readSetting: wire.readSetting,
   invalidateSettingsReadCache: vi.fn(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: wire.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: wire.request,
+  }),
+);
 const message = (sequence: number, workspaceId = 'ws', body = 'hello'): DiscussionMessage => ({
   id: `server-${sequence}`,
   workspaceId,

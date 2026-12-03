@@ -3,10 +3,12 @@ import { runSaga, stdChannel, type Task } from 'redux-saga';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { withLegacyPrincipal } from '../../../../../test/fixtures/principal-state';
 const transport = vi.hoisted(() => ({ request: vi.fn(), hello: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: transport.request,
-  readBackendHello: transport.hello,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: transport.request,
+    readBackendHello: transport.hello,
+  }),
+);
 vi.mock('$lib/client', async () => {
   const { LiveScriptsClient } = await import('$lib/client/live/live-scripts-client');
   return { appClient: { scripts: new LiveScriptsClient() } };

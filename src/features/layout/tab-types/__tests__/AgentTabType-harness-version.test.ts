@@ -70,25 +70,38 @@ vi.mock('$store/renderer/store', async () => {
   });
   return module;
 });
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: () => mockState.workspace,
   selectHidesAgentLifecycleActions: () => mockState.hidesAgentLifecycleActions,
 }));
-vi.mock('$store/renderer/slices/presence/presence-selectors', () => ({
+vi.mock('$store/renderer/slices/presence/presence-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/presence/presence-selectors')>()),
   selectAgentPresencePeople: () => mockState.presencePeople,
 }));
-vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', () => ({
+vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/daemon-health/daemon-health-selectors')
+  >()),
   selectDaemonConnectionGeneration: () => ({
     subscribe: (run: (value: number) => void) => (run(0), () => {}),
   }),
 }));
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAgentRetirementSupported: () => mockState.retirementSupported,
-  selectInitialAgentId: () => ({
-    subscribe: (run: (value: string | null) => void) => (run(null), () => {}),
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAgentRetirementSupported: () => mockState.retirementSupported,
+    selectInitialAgentId: () => ({
+      subscribe: (run: (value: string | null) => void) => (run(null), () => {}),
+    }),
   }),
-}));
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => {
+);
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => {
   const readable = (getter: () => unknown) => ({
     subscribe: (run: (value: unknown) => void) => (run(getter()), () => {}),
   });
@@ -96,9 +109,18 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => {
   selectPanels.select = () => mockState.panels;
   const selectHiddenTabs = () => readable(() => mockState.hiddenTabs);
   selectHiddenTabs.select = () => mockState.hiddenTabs;
-  return { selectPanels, selectHiddenTabs };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+    >()),
+    selectPanels,
+    selectHiddenTabs,
+  };
 });
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: (
     agentIdStore: { subscribe: (run: (value: string) => void) => () => void } | string,
   ) => ({
@@ -119,7 +141,8 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
     },
   }),
 }));
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: () => mockState.defaultModel,
 }));
 vi.mock(
@@ -154,7 +177,10 @@ vi.mock(
     }),
   }),
 );
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   selectSpecialists: () => ({
     subscribe: (run: (value: unknown[]) => void) => (run([]), () => {}),
   }),
@@ -436,13 +462,19 @@ describe('AgentTabType notification mute (PROTOCOL §5.5 notificationsMuted)', (
   });
 });
 
-vi.mock('$store/renderer/slices/provider-catalog/workspace-catalog-selectors', async () => {
-  const specialists = await import('$store/renderer/slices/specialists/specialists-selectors');
-  return {
-    selectContextSelectedModel: () => mockState.defaultModel,
-    selectContextSpecialists: specialists.selectSpecialists,
-  };
-});
+vi.mock(
+  '$store/renderer/slices/provider-catalog/workspace-catalog-selectors',
+  async (importOriginal) => {
+    const specialists = await import('$store/renderer/slices/specialists/specialists-selectors');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/provider-catalog/workspace-catalog-selectors')
+      >()),
+      selectContextSelectedModel: () => mockState.defaultModel,
+      selectContextSpecialists: specialists.selectSpecialists,
+    };
+  },
+);
 
 describe('AgentTabType retirement', () => {
   const mutations = () =>

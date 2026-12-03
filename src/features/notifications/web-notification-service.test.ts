@@ -13,9 +13,12 @@ const { mockState, mockPlayNotificationSound } = vi.hoisted(() => ({
 }));
 
 // The sound gate reads userPreferences from the app store.
-vi.mock('$store/renderer/store', () => ({
-  store: { state: mockState, dispatch: vi.fn() },
-}));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: mockState,
+    dispatch: vi.fn(),
+  }),
+);
 
 vi.mock('$lib/utils/notification-sound', () => ({
   playNotificationSound: mockPlayNotificationSound,

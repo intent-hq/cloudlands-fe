@@ -9,15 +9,17 @@ import type { CreateWorkspaceRequest, UpdateWorkspaceRequest } from '$shared/typ
 // FAKE transport only: the backend bridge is mocked so no request ever reaches
 // the user's real daemon. Each test asserts the JSON-RPC method + params the
 // client emits and how it folds success / error into a MutationResult.
-vi.mock('./backend-transport', () => ({
-  backendRequest: vi.fn(),
-  captureBackendRepositoryRoute: vi.fn(),
-  captureBackendRepositorySelection: vi.fn(),
-  prepareBackendNativeReview: vi.fn(),
-  backendSubscribe: vi.fn(() => Promise.resolve({ subscriptionId: 'sub-1' })),
-  backendUnsubscribe: vi.fn(() => Promise.resolve()),
-  onBackendNotification: vi.fn(() => () => {}),
-}));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    captureBackendRepositoryRoute: vi.fn(),
+    captureBackendRepositorySelection: vi.fn(),
+    prepareBackendNativeReview: vi.fn(),
+    backendSubscribe: vi.fn(() => Promise.resolve({ subscriptionId: 'sub-1' })),
+    backendUnsubscribe: vi.fn(() => Promise.resolve()),
+    onBackendNotification: vi.fn(() => () => {}),
+  }),
+);
 
 // `$lib/client` resolves to the REAL LiveWorkspacesClient (over the fake
 // transport above) so the on-demand detail helper's reads hit the same

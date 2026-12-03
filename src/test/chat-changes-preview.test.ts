@@ -9,12 +9,14 @@ import { gitReadRequested } from '$store/renderer/slices/git/git-slice';
 import { backendRequest } from '$lib/client/live/backend-transport';
 import Harness, { preview } from '$lib/components/chat/chat-changes-panel.preview';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(() => {
-    throw new Error('Preview attempted a live daemon read');
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('./mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(() => {
+      throw new Error('Preview attempted a live daemon read');
+    }),
+    onBackendEvent: vi.fn(() => () => {}),
   }),
-  onBackendEvent: vi.fn(() => () => {}),
-}));
+);
 vi.mock('$features/file-tracking/components/diff/DiffViewer.svelte', async () => ({
   default: (
     await import('$features/file-tracking/components/diff/__tests__/mocks/MockDiffViewer.svelte')

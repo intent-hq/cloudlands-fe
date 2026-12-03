@@ -64,7 +64,8 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/git/git-selectors', () => ({
+vi.mock('$store/renderer/slices/git/git-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-selectors')>()),
   emptySecondaryRootState: {
     status: null,
     commits: [],
@@ -79,7 +80,8 @@ vi.mock('$store/renderer/slices/git/git-selectors', () => ({
   })),
 }));
 
-vi.mock('$store/renderer/slices/git/git-slice', () => ({
+vi.mock('$store/renderer/slices/git/git-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-slice')>()),
   loadSecondaryRootGit: vi.fn(
     (wsId: string, gitRootId: string, registeredCommitSha?: string, limit = 30) => ({
       type: 'git/loadSecondaryRoot',
@@ -92,26 +94,35 @@ vi.mock('$store/renderer/slices/git/git-slice', () => ({
   })),
 }));
 
-vi.mock('$store/renderer/slices/workspace-navigation/workspace-navigation-slice', () => ({
-  openWorkspaceLocalChanges: vi.fn((...args: unknown[]) => ({
-    type: 'workspaceNavigation/openWorkspaceLocalChanges',
-    payload: args,
-  })),
-  openWorkspaceCommitChangeset: vi.fn((...args: unknown[]) => ({
-    type: 'workspaceNavigation/openWorkspaceCommitChangeset',
-    payload: args,
-  })),
-  openWorkspaceFile: vi.fn((...args: unknown[]) => ({
-    type: 'workspaceNavigation/openWorkspaceFile',
-    payload: args,
-  })),
-  openWorkspaceDiff: vi.fn((...args: unknown[]) => ({
-    type: 'workspaceNavigation/openWorkspaceDiff',
-    payload: args,
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-navigation/workspace-navigation-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-navigation/workspace-navigation-slice')
+    >()),
+    openWorkspaceLocalChanges: vi.fn((...args: unknown[]) => ({
+      type: 'workspaceNavigation/openWorkspaceLocalChanges',
+      payload: args,
+    })),
+    openWorkspaceCommitChangeset: vi.fn((...args: unknown[]) => ({
+      type: 'workspaceNavigation/openWorkspaceCommitChangeset',
+      payload: args,
+    })),
+    openWorkspaceFile: vi.fn((...args: unknown[]) => ({
+      type: 'workspaceNavigation/openWorkspaceFile',
+      payload: args,
+    })),
+    openWorkspaceDiff: vi.fn((...args: unknown[]) => ({
+      type: 'workspaceNavigation/openWorkspaceDiff',
+      payload: args,
+    })),
+  }),
+);
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectFocusedPanelId: { select: vi.fn(() => 'panel-focused') },
 }));
 

@@ -37,16 +37,18 @@ import {
 
 // Keep unrelated startup reads pending at the transport boundary. The full
 // production registry, Store middleware, reducers and workflow sagas still run.
-vi.mock('$lib/client/live/backend-transport', () => ({
-  electronAPI: () => window.electronAPI,
-  observeBackendNodeCapabilities: vi.fn(async () => ({ server: { capabilities: null } })),
-  readBackendPrincipal: vi.fn(() => new Promise(() => {})),
-  backendRequest: vi.fn(() => new Promise(() => {})),
-  backendSubscribe: vi.fn(() => new Promise(() => {})),
-  backendUnsubscribe: vi.fn(async () => {}),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    electronAPI: () => window.electronAPI,
+    observeBackendNodeCapabilities: vi.fn(async () => ({ server: { capabilities: null } })),
+    readBackendPrincipal: vi.fn(() => new Promise(() => {})),
+    backendRequest: vi.fn(() => new Promise(() => {})),
+    backendSubscribe: vi.fn(() => new Promise(() => {})),
+    backendUnsubscribe: vi.fn(async () => {}),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/electron-bridge', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/electron-bridge')>()),
   invoke: vi.fn(() => new Promise(() => {})),

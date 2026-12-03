@@ -73,38 +73,63 @@ vi.mock('$store/renderer/store', async () => {
   return module;
 });
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-slice', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-slice')
+  >()),
   initializeGitHubAuth: () => ({ type: 'githubAuth/initialize' }),
   startGitHubAuth: () => ({ type: 'githubAuth/start' }),
   cancelGitHubAuth: () => ({ type: 'githubAuth/cancel' }),
   clearGitHubAuthError: () => ({ type: 'githubAuth/clearError' }),
 }));
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: mocks.selector(() => false),
   selectGitHubAuthIsAuthenticating: mocks.selector(() => false),
   selectGitHubAuthDeviceFlow: mocks.selector(() => null),
   selectGitHubAuthError: mocks.selector(() => null),
   selectGitHubAuthRequiresDaemonAuth: mocks.selector(() => false),
 }));
-vi.mock('$store/renderer/slices/github-repos/github-repos-slice', () => ({
+vi.mock('$store/renderer/slices/github-repos/github-repos-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-repos/github-repos-slice')
+  >()),
   loadGithubRepos: () => ({ type: 'githubRepos/load' }),
 }));
-vi.mock('$store/renderer/slices/github-repos/github-repos-selectors', () => ({
+vi.mock('$store/renderer/slices/github-repos/github-repos-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-repos/github-repos-selectors')
+  >()),
   selectGithubRepos: mocks.selector(() => []),
   selectGithubReposError: mocks.selector(() => null),
   selectGithubReposLoaded: mocks.selector(() => true),
   selectGithubReposLoading: mocks.selector(() => false),
 }));
-vi.mock('$store/renderer/slices/github-repo-search/github-repo-search-slice', () => ({
-  searchGithubRepos: (query: string) => ({ type: 'githubRepoSearch/search', payload: [query] }),
-}));
-vi.mock('$store/renderer/slices/github-repo-search/github-repo-search-selectors', () => ({
-  selectGithubRepoSearchLastQuery: mocks.selector(() => ''),
-  selectGithubRepoSearchLoading: mocks.selector(() => false),
-  selectGithubRepoSearchResults: mocks.selector(() => []),
-}));
+vi.mock(
+  '$store/renderer/slices/github-repo-search/github-repo-search-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/github-repo-search/github-repo-search-slice')
+    >()),
+    searchGithubRepos: (query: string) => ({ type: 'githubRepoSearch/search', payload: [query] }),
+  }),
+);
+vi.mock(
+  '$store/renderer/slices/github-repo-search/github-repo-search-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/github-repo-search/github-repo-search-selectors')
+    >()),
+    selectGithubRepoSearchLastQuery: mocks.selector(() => ''),
+    selectGithubRepoSearchLoading: mocks.selector(() => false),
+    selectGithubRepoSearchResults: mocks.selector(() => []),
+  }),
+);
 
-vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/workspace/workspace-slice')>()),
   replaceWorkspaceList: (workspaces: unknown) => ({
     type: 'workspace/replace',
     payload: workspaces,
@@ -113,7 +138,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
 vi.mock('$store/renderer/slices/workspace/utils/workspace.client', () => ({
   workspaceClient: { list: vi.fn(async () => ({ ok: true, data: [] })) },
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceItems: mocks.selector(() => []),
   selectWorkspaceListCurrentForAdmission: Object.assign(
     mocks.selector(() => false),
@@ -124,7 +152,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
     },
   ),
 }));
-vi.mock('$store/renderer/slices/feature-codes/feature-codes-selectors', () => ({
+vi.mock('$store/renderer/slices/feature-codes/feature-codes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/feature-codes/feature-codes-selectors')
+  >()),
   selectIsFeatureEnabled: mocks.selector(() => false),
 }));
 

@@ -852,3 +852,213 @@ for (const explicitBranch of [false, true]) {
     });
   });
 }
+
+/** The `workspace.create` params the real create saga sent to the daemon. */
+async function sentCreateParams(page: import('@playwright/test').Page) {
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          window.__workspaceFormDaemonRequests?.filter(
+            ({ method }) => method === 'workspace.create',
+          ).length ?? 0,
+      ),
+    )
+    .toBe(1);
+  return page.evaluate(
+    () =>
+      window.__workspaceFormDaemonRequests?.find(({ method }) => method === 'workspace.create')
+        ?.params as Record<string, unknown>,
+  );
+}
+
+async function startFromParentInAnotherCodebase(page: import('@playwright/test').Page) {
+  const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
+  await expect(dialog.getByTestId('new-workspace-parent-chip')).toContainText(
+    'Plan workspace lineage',
+  );
+  const codebase = dialog.getByRole('button', { name: /^Codebase\b/ });
+  await codebase.click();
+  const picker = page.getByRole('dialog', { name: 'Codebase', exact: true });
+  await picker.getByRole('searchbox').fill('/fixture/tools');
+  await picker.getByRole('button', { name: 'tools (fixture-owner/tools)', exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(codebase).toContainText('tools');
+  const branch = dialog.getByRole('button', { name: /^Select a branch:/ });
+  await branch.click();
+  await page.getByRole('option', { name: /^main\b/ }).click();
+  await expect(branch).toContainText('main');
+  await dialog.locator('[contenteditable=true]').fill('Carry the parent to another codebase.');
+  return dialog;
+}
+
+test('starting from a parent creates from the default branch, not a current or saved one', async ({
+  mount,
+  page,
+}) => {
+  await mount(WorkspaceForm, { props: { modal: true, scenario: 'parent-chip-submit' } });
+  const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
+  await expect(dialog.getByTestId('new-workspace-parent-chip')).toContainText(
+    'Plan workspace lineage',
+  );
+  await dialog.locator('[contenteditable=true]').fill('Start new work next to the parent.');
+  await dialog.locator('[data-dialog-primary-action]').click();
+
+  expect(await sentCreateParams(page)).toMatchObject({
+    parentWorkspaceId: 'preview-parent-workspace',
+    repositoryPath: '/fixture/intent',
+    baseRef: 'main',
+  });
+});
+
+test('starting from a parent again clears a branch picked in the same codebase', async ({
+  mount,
+  page,
+}) => {
+  await mount(WorkspaceForm, { props: { modal: true, scenario: 'parent-chip-submit' } });
+  const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
+  await expect(dialog.getByTestId('new-workspace-parent-chip')).toBeVisible();
+  const branch = dialog.getByRole('button', { name: /^Select a branch:/ });
+  await branch.click();
+  await page.getByRole('option', { name: /^feat\/workspace-lineage\b/ }).click();
+  await expect(branch).toContainText('feat/workspace-lineage');
+
+  await page.evaluate(() => window.dispatchEvent(new Event('workspace-form:reopen-from-parent')));
+  await expect(branch).toContainText('main');
+  await dialog.locator('[contenteditable=true]').fill('Start fresh next to the parent.');
+  await dialog.locator('[data-dialog-primary-action]').click();
+
+  expect(await sentCreateParams(page)).toMatchObject({
+    parentWorkspaceId: 'preview-parent-workspace',
+    repositoryPath: '/fixture/intent',
+    baseRef: 'main',
+  });
+});
+
+test('starting from a parent in another codebase and branch still sends the parent', async ({
+  mount,
+  page,
+}) => {
+  await mount(WorkspaceForm, { props: { modal: true, scenario: 'parent-chip-submit' } });
+  const dialog = await startFromParentInAnotherCodebase(page);
+  await dialog.locator('[data-dialog-primary-action]').click();
+
+  expect(await sentCreateParams(page)).toMatchObject({
+    parentWorkspaceId: 'preview-parent-workspace',
+    repositoryPath: '/fixture/tools',
+    baseRef: 'main',
+  });
+});
+
+test('removing the parent chip before creating sends no parent', async ({ mount, page }) => {
+  await mount(WorkspaceForm, { props: { modal: true, scenario: 'parent-chip-submit' } });
+  const dialog = await startFromParentInAnotherCodebase(page);
+  await dialog.getByRole('button', { name: "Don't start from Plan workspace lineage" }).click();
+  await expect(dialog.getByTestId('new-workspace-parent-chip')).toHaveCount(0);
+  await dialog.locator('[data-dialog-primary-action]').click();
+
+  const params = await sentCreateParams(page);
+  expect(params).toMatchObject({ repositoryPath: '/fixture/tools', baseRef: 'main' });
+  expect(params).not.toHaveProperty('parentWorkspaceId');
+});
+
+test('deleting in an expanded Windows CRLF pasted prompt keeps the caret in place', async ({
+  mount,
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await mount(WorkspaceForm, { props: { modal: true } });
+  const dialog = page.getByRole('dialog', { name: dialogName, exact: true });
+  const prompt = dialog.locator('[contenteditable=true]');
+  await expect(prompt).toBeFocused();
+
+  const pastedLines = [
+    'Task: Investigate the authentication bug in login flow',
+    'Steps to reproduce the problem with TARGET word here',
+    'Line 3 detail',
+    '',
+    'Line 5 detail',
+    'Line 6 detail',
+    'Line 7 detail',
+    'Line 8 detail',
+    'Line 9 detail',
+    'Line 10 detail',
+  ];
+
+  await prompt.evaluate((element, text) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData('text/plain', text);
+    element.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: dataTransfer, bubbles: true, cancelable: true }),
+    );
+  }, pastedLines.join('\r\n'));
+
+  const expand = dialog.getByRole('button', { name: 'Expand to raw text', exact: true });
+  await expect(expand).toBeVisible();
+  await expand.click();
+  await expect(expand).toHaveCount(0);
+
+  // Place the caret immediately after "TARGET" on line 2 (8 line breaks follow it).
+  await prompt.evaluate((element) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      const index = node.nodeValue?.indexOf('TARGET') ?? -1;
+      if (index !== -1) {
+        const selection = window.getSelection();
+        selection?.collapse(node, index + 'TARGET'.length);
+        return;
+      }
+    }
+    throw new Error('Could not locate TARGET text node');
+  });
+
+  const readCaret = () =>
+    prompt.evaluate((element) => {
+      const selection = window.getSelection();
+      const text =
+        selection?.anchorNode?.nodeType === Node.TEXT_NODE
+          ? (selection.anchorNode.nodeValue ?? '')
+          : '';
+      const offset = selection?.anchorOffset ?? -1;
+      const rawLineBreakInText = (() => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          if (/[\r\n]/.test(walker.currentNode.nodeValue ?? '')) return true;
+        }
+        return false;
+      })();
+      return {
+        caret: `${text.slice(0, offset)}|${text.slice(offset)}`,
+        rawLineBreakInText,
+      };
+    });
+
+  await expect.poll(readCaret).toEqual({
+    caret: 'Steps to reproduce the problem with TARGET| word here',
+    rawLineBreakInText: false,
+  });
+
+  await page.keyboard.press('Backspace');
+  await expect.poll(readCaret).toEqual({
+    caret: 'Steps to reproduce the problem with TARGE| word here',
+    rawLineBreakInText: false,
+  });
+
+  await page.keyboard.press('Backspace');
+  await expect.poll(readCaret).toEqual({
+    caret: 'Steps to reproduce the problem with TARG| word here',
+    rawLineBreakInText: false,
+  });
+
+  await page.keyboard.press('Delete');
+  await expect.poll(readCaret).toEqual({
+    caret: 'Steps to reproduce the problem with TARG|word here',
+    rawLineBreakInText: false,
+  });
+
+  await testInfo.attach('crlf-paste-expand-delete', {
+    body: await page.screenshot({ path: testInfo.outputPath('crlf-paste-expand-delete.png') }),
+    contentType: 'image/png',
+  });
+});

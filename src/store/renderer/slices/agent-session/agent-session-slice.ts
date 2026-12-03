@@ -1170,6 +1170,7 @@ type SessionComparisonSnapshot = Pick<
   | 'permissionPolicy'
   | 'effectivePermissionPolicy'
   | 'goal'
+  | 'steerable'
 > & {
   messageCount: number;
   wireMessageCount: number | undefined;
@@ -1241,6 +1242,8 @@ function toSessionComparisonSnapshot(session: StoredAgentSession): SessionCompar
     effectivePermissionPolicy: session.effectivePermissionPolicy,
     // A goal write never advances `updatedAt`; a read carrying it must land.
     goal: session.goal,
+    // A handshake flips `steerable` without advancing `updatedAt`.
+    steerable: session.steerable,
     goalSetByPrincipalId: session.goalSetBy?.principalId,
     goalSetByDisplayName: session.goalSetBy?.displayName,
     goalSetByLogin: session.goalSetBy?.login,

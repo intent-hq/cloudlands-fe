@@ -24,6 +24,8 @@ import {
   registryLoading,
   registryRemovalAcknowledged,
   registryRemovalsPending,
+  registryRemoteCloseSettled,
+  registryRemoteClosesPending,
   registryReset,
   registrySnapshotAcknowledged,
   registryTabForgotten,
@@ -60,7 +62,19 @@ const unresolved = () =>
 
 describe('browserTabRegistryReducer', () => {
   it('starts with no workspaces and nothing closing', () => {
-    expect(initialState).toEqual({ byWorkspaceId: {}, closing: {} });
+    expect(initialState).toEqual({ byWorkspaceId: {}, closing: {}, remoteClosing: {} });
+  });
+
+  it('keeps a mirror close pending until it is settled or its tab-closed echo lands', () => {
+    const close = { tabId: 'm1', wsId: WS, hostClientId: 'cli-laptop' };
+    const pending = browserTabRegistryReducer(initialState, registryRemoteClosesPending([close]));
+    expect(pending.remoteClosing).toEqual({ m1: { wsId: WS, hostClientId: 'cli-laptop' } });
+    expect(
+      browserTabRegistryReducer(pending, registryRemoteCloseSettled('m1')).remoteClosing,
+    ).toEqual({});
+    expect(browserTabRegistryReducer(pending, browserTabClosed(WS, 'm1')).remoteClosing).toEqual(
+      {},
+    );
   });
 
   it('starts a load in a new generation and keeps the previous report map', () => {

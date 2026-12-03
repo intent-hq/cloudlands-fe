@@ -53,7 +53,10 @@ const {
   mockGetDefinition: vi.fn(),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceScriptReadContext: () => authorityReadableRef.value,
   selectHidesAgentLifecycleActions: () => ({
     subscribe: (fn: (v: boolean) => void) => {
@@ -138,7 +141,7 @@ vi.mock('$features/terminal/terminal-theme-manager', () => ({
   },
 }));
 
-vi.mock('$store/renderer/slices/scripts/scripts-selectors', () => {
+vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => {
   const makeSel = <T>(getter: (workspaceId: string, scriptId: string) => T) =>
     Object.assign(
       (workspaceArg: any, scriptArg: any) => {
@@ -184,6 +187,7 @@ vi.mock('$store/renderer/slices/scripts/scripts-selectors', () => {
     );
   }
   return {
+    ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-selectors')>()),
     selectScriptById: makeSel(getScript),
     selectScriptRuntime: makeSel(function getRuntime(workspaceId: string, scriptId: string) {
       return (
@@ -213,7 +217,8 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/scripts/scripts-slice', () => ({
+vi.mock('$store/renderer/slices/scripts/scripts-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-slice')>()),
   startScriptRequested: (...payload: unknown[]) => ({
     type: 'scripts/startScriptRequested',
     payload,

@@ -33,11 +33,13 @@ vi.mock('svelte', async (importOriginal) => ({
   getContext: () => undefined,
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-  backendRequest: () => new Promise(() => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+    backendRequest: () => new Promise(() => {}),
+  }),
+);
 
 import { store as appStore } from '$store/renderer/store';
 import { agentStreamSaga } from '$store/renderer/slices/agent-session/sagas/agent-stream-saga';

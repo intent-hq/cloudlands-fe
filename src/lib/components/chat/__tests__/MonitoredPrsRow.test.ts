@@ -76,13 +76,18 @@ vi.mock('$store/renderer/store', async () => {
   return module;
 });
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  capturePrMonitorSession: captureSession,
-  onMonitorReconnected: () => () => {},
-  prMonitorBackendId: () => undefined,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    capturePrMonitorSession: captureSession,
+    onMonitorReconnected: () => () => {},
+    prMonitorBackendId: () => undefined,
+  }),
+);
 
 vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/pr-monitor/pr-monitor-selectors')
+  >()),
   selectReviewMonitors: (
     await importOriginal<typeof import('$store/renderer/slices/pr-monitor/pr-monitor-selectors')>()
   ).selectReviewMonitors,
@@ -102,7 +107,10 @@ vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async (importO
   }),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: () => ({
     subscribe: (run: (value: unknown) => void) => {
       run(workspaceState.workspace);

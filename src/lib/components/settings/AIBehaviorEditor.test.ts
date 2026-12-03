@@ -165,7 +165,10 @@ vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (impor
   selectExplicitReasoningEffort: { select: () => mocks.explicitEffort.value },
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: {
     select: (_state: unknown, id: string) => {
       mocks.workspaceSelectCalls.push(id);
@@ -174,9 +177,15 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
   },
 }));
 
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectActiveProviderId: () => mocks.readable('auggie'),
-}));
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectActiveProviderId: () => mocks.readable('auggie'),
+  }),
+);
 
 vi.mock(
   '$store/renderer/slices/provider-settings/provider-settings-slice',
@@ -232,7 +241,8 @@ const selectedModel$ = vi.hoisted(() => {
   };
 });
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: () => selectedModel$,
   selectDefaultReasoningEffort: () => mocks.defaultEffort$,
   selectAvailableModels: () => mocks.readable([]),

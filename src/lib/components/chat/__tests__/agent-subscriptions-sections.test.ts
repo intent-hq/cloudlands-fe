@@ -11,11 +11,13 @@ const { backendRequestSpy, navigateToRouteSpy, sessionState } = vi.hoisted(() =>
     historyById: new Map<string, Record<string, unknown>[]>(),
   },
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: (method: string, params?: unknown) => backendRequestSpy(method, params),
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: (method: string, params?: unknown) => backendRequestSpy(method, params),
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+  }),
+);
 
 const makeReadable = <T>(value: T) => ({
   subscribe: (run: (value: T) => void) => {
@@ -38,7 +40,10 @@ const mockStreamingContent = new Map<string, string>();
 const mockIsResponding = new Map<string, boolean>();
 const mockHasStreamOwnedMessage = new Map<string, boolean>();
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: Object.assign(
     (agentId: { subscribe: (run: (value: string) => void) => () => void }) =>
       makeDerivedReadable(agentId, (id) => sessionState.byId.get(id) ?? null),
@@ -96,17 +101,22 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
   }) => makeDerivedReadable(agentId, (id) => mockHasStreamOwnedMessage.get(id) ?? false),
   selectAgentProvider: () => makeReadable(undefined),
 }));
-vi.mock('$store/renderer/slices/permission/permission-selectors', () => ({
+vi.mock('$store/renderer/slices/permission/permission-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/permission/permission-selectors')
+  >()),
   selectPendingCount: () => makeReadable(0),
 }));
-vi.mock('$store/renderer/slices/hud/hud-selectors', () => ({
+vi.mock('$store/renderer/slices/hud/hud-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/hud/hud-selectors')>()),
   selectHudAgentHasPendingQuestion: () => makeReadable(false),
 }));
 vi.mock('$lib/components/chat/questions/wizard-gate', () => ({
   deriveAgentHasPendingQuestion: () => false,
   deriveWizardPendingQuestions: () => null,
 }));
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectAgentLineStats: () => makeReadable(null),
 }));
 vi.mock('$features/agent/components/agent-avatar/AgentAvatarWithState.svelte', async () => ({

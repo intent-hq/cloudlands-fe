@@ -1,8 +1,22 @@
 import { nodeExecutionSaga } from './node-execution-saga';
-import { all, call, cancelled, fork, put, takeEvery, type SagaGenerator } from 'typed-redux-saga';
+import {
+  all,
+  call,
+  cancelled,
+  fork,
+  put,
+  takeEvery,
+  takeLeading,
+  type SagaGenerator,
+} from 'typed-redux-saga';
 
 import { agentFactory } from '$features/agent/services/agent-factory';
 import { buildTaskAgentInitialMessage } from '$features/notes/utils/task-agent-message-builder';
+import {
+  buildNotesTidyUpPrompt,
+  formatNotesTidyUpAgentName,
+  noteSize,
+} from '$features/notes/utils/notes-tidy-up';
 import { appClient } from '$lib/client';
 import { backendRequest } from '$lib/client/live/backend-transport';
 import { isForbiddenErrorResponse } from '$lib/client/live/backend-transport-types';
@@ -15,6 +29,7 @@ import { AgentStatus } from '$shared/types';
 import { getAgentProvider } from '$shared/types/agent-session';
 import { createAgentTypeId, parseAgentTypeId } from '$shared/types/agent.types';
 import { CHIEF_WORKSPACE_ID, WorkspaceId } from '$shared/types/branded-ids';
+import { SPEC_NOTE_ID } from '$shared/constants/notes';
 import { isNoteContentStale } from '$shared/utils/note-content';
 import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
 import { openAgentTabRequested } from '../../app-layout/app-layout-slice';
@@ -59,6 +74,7 @@ import {
   markAgentRecentlyCreated,
   runAgentForNoteRequested,
   setActiveAgentId,
+  tidyUpNotesRequested,
   type AgentCreationRequestOptions,
 } from '../workspace-agents-slice';
 
@@ -405,6 +421,44 @@ function* runAgentForNote(
   }
 }
 
+function* tidyUpNotes(action: ReturnType<typeof tidyUpNotesRequested>): SagaGenerator<void> {
+  const [wsId] = action.payload;
+  if (yield* call(refusedForCollaborator, wsId)) return;
+  const workspace = yield* call(validateWorkspace, wsId);
+  if (!workspace) return;
+  const spec = yield* selectNoteById.effect(wsId, SPEC_NOTE_ID);
+  const agentName = formatNotesTidyUpAgentName(new Date());
+  try {
+    const result = yield* call([agentFactory, agentFactory.createAgent], workspace, {
+      name: agentName,
+      nameExplicitlySet: true,
+      workspaceId: WorkspaceId(wsId),
+      model: (yield* selectContextSelectedModel.effect(wsId)) || undefined,
+      provider: yield* selectEffectiveDefaultProviderId.effect(wsId),
+      agentType: createAgentTypeId('chat'),
+      source: 'notes-tidy-up',
+      metadata: { source: 'notes-tidy-up' },
+      initialMessage: buildNotesTidyUpPrompt({
+        agentName,
+        title: spec?.title || 'Spec', // i18n-ignore (agent-facing prompt content)
+        size: noteSize(spec),
+      }),
+    });
+    if (!result.success || !result.agentId) {
+      logger.error('Failed to start notes tidy-up agent', {
+        workspaceId: wsId,
+        error: result.error,
+      });
+      yield* call(showCreationError, factoryFailure(result));
+      return;
+    }
+    yield* put(openAgentTabRequested(wsId, { agentId: result.agentId }));
+  } catch (error) {
+    logger.error('Failed to start notes tidy-up agent', { workspaceId: wsId, error });
+    yield* call(showCreationError, error);
+  }
+}
+
 function* delegateExistingTask(
   action: ReturnType<typeof delegateExistingTaskRequested>,
 ): SagaGenerator<void> {
@@ -629,6 +683,7 @@ export function* agentCreationSaga(): SagaGenerator<void> {
     takeEvery(createAgentRequested, createBasicAgent),
     takeEvery(createAgentWithSpecialistRequested, createSpecialistAgent),
     takeEvery(runAgentForNoteRequested, runAgentForNote),
+    takeLeading(tidyUpNotesRequested, tidyUpNotes),
     takeEvery(delegateExistingTaskRequested, delegateExistingTask),
     takeEvery(createAgentFromConfigRequested, createFromConfig, pending),
     takeEvery(agentSessionLaunchAgentRequested, launchAgent),

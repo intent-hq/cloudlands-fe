@@ -18,6 +18,10 @@ import { createCompleteModuleMockRule } from './lib/complete-module-mock-rule.js
  * - the real module, through the factory's `importOriginal` or `vi.importActual`;
  * - an object whose first property spreads one of these, before its own overrides.
  *
+ * `eslint --fix` passes the object an arrow factory returns to
+ * `createBackendTransportFake`, so every export the test does not drive gets the fake's
+ * default. It never spreads the real transport, which would let a test reach the daemon.
+ *
  * See eslint-rules/lib/complete-module-mock-rule.js for how values are followed and for
  * the `baseline` ratchet. Counts may only shrink
  * (eslint-rules/no-hand-rolled-backend-transport-mock.test.js).
@@ -33,6 +37,10 @@ export default createCompleteModuleMockRule({
     'src/test/mocks/backend-transport-fake.ts, or mockBackendTransportModule from ' +
     'src/test/mocks/backend-transport.mock.ts for a scripted daemon.',
   target: 'src/lib/client/live/backend-transport',
+  autofix: {
+    module: 'src/test/mocks/backend-transport-fake',
+    factory: 'createBackendTransportFake',
+  },
   completeFactories: ['createBackendTransportFake'],
   completeNames: ['mockBackendTransportModule'],
 });

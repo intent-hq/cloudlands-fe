@@ -126,6 +126,24 @@ describe('agent placement notice', () => {
     expect(notice(container)?.textContent).toContain('Starting on Mac mini…');
   });
 
+  it('leaves the start to the home banner while the home opens on the same machine', () => {
+    seed(session({ effectiveIsolation: 'pending', status: AgentStatus.Active }));
+    const { container } = render(AgentPlacementNotice, {
+      agentId: AGENT,
+      homeOpeningNodeId: 'node-mac',
+    });
+    expect(notice(container)).toBeNull();
+  });
+
+  it('still says the agent is starting while the home opens on another machine', () => {
+    seed(session({ effectiveIsolation: 'pending', status: AgentStatus.Active }));
+    const { container } = render(AgentPlacementNotice, {
+      agentId: AGENT,
+      homeOpeningNodeId: 'node-other',
+    });
+    expect(notice(container)?.dataset.agentPlacementNotice).toBe('starting');
+  });
+
   it('says it is preparing the checkout, then running setup, with the output on request', async () => {
     seed(session({ effectiveIsolation: 'pending', setup: { state: 'pending' } }));
     const { container, getByRole, queryByRole } = render(AgentPlacementNotice, {

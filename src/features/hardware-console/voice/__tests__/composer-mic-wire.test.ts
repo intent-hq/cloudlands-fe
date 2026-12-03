@@ -25,17 +25,11 @@ const mockState = {
   agentSessions: { byAgentId: { 'agent-a': { name: 'Coordinator' } } },
 };
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
-    get state() {
-      return mockState;
-    },
-    dispatch: vi.fn((action: { type: string }) => action),
-    createSelector: (fn: (state: unknown, ...args: unknown[]) => unknown) => ({
-      select: (state: unknown, ...args: unknown[]) => fn(state, ...args),
-    }),
-  },
-}));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mockState,
+  }),
+);
 vi.mock('$lib/components/patterns/notify', () => ({ notify: { error: vi.fn(), info: vi.fn() } }));
 
 import { voiceTranscriptionStarted } from '$store/renderer/slices/hardware-console/hardware-console-slice';

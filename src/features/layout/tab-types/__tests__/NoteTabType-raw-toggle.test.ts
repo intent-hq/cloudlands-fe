@@ -97,26 +97,47 @@ vi.mock('$store/renderer/store', async () => {
     dispatch: mockState.dispatch,
   });
 });
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: () => mockState.workspace,
 }));
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectNoteById: Object.assign(() => mockState.note, { select: () => mockState.note.get() }),
-  selectNoteContentView: () => mockState.noteContentView,
-  selectNoteWorkspaceRoot: () => mockState.noteWorkspaceRoot,
-  selectNotePresenceView: () => mockState.notePresenceView,
-  selectWorkspaceNotesState: () => mockState.notesState,
-  selectNoteWindowVisible: () => mockState.windowVisible,
-}));
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectNoteById: Object.assign(() => mockState.note, { select: () => mockState.note.get() }),
+    selectNoteContentView: () => mockState.noteContentView,
+    selectNoteWorkspaceRoot: () => mockState.noteWorkspaceRoot,
+    selectNotePresenceView: () => mockState.notePresenceView,
+    selectWorkspaceNotesState: () => mockState.notesState,
+    selectNoteWindowVisible: () => mockState.windowVisible,
+  }),
+);
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectPrincipalConnectionContext: () => mockState.principalConnectionContext,
 }));
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectIsInitialSpecWriteInProgress: () => mockState.initialSpecWriteInProgress,
-  selectInitialAgentId: { select: () => null },
-  selectAgentSession: { select: () => null },
-}));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectIsInitialSpecWriteInProgress: () => mockState.initialSpecWriteInProgress,
+    selectInitialAgentId: { select: () => null },
+    selectAgentSession: { select: () => null },
+  }),
+);
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: { select: () => null },
 }));
 vi.mock(
@@ -129,30 +150,49 @@ vi.mock(
     selectSpellcheckEnabled: () => mockState.spellcheckEnabled,
   }),
 );
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-slice', () => ({
-  setNoteFontStyle: (style: string) => ({
-    type: 'fontSettings/setNoteFontStyle',
-    payload: [style],
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-slice')
+    >()),
+    setNoteFontStyle: (style: string) => ({
+      type: 'fontSettings/setNoteFontStyle',
+      payload: [style],
+    }),
+    toggleSpellcheck: () => ({ type: 'userPreferences/toggleSpellcheck' }),
   }),
-  toggleSpellcheck: () => ({ type: 'userPreferences/toggleSpellcheck' }),
-}));
-vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
+);
+vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/tab-state/tab-state-selectors')
+  >()),
   selectAllScrollPositions: () => mockState.scrollPositions,
   selectCurrentWorkspaceTabId: () => mockState.currentWorkspace,
 }));
-vi.mock('$store/renderer/slices/tab-state/tab-state-slice', () => ({
+vi.mock('$store/renderer/slices/tab-state/tab-state-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/tab-state/tab-state-slice')>()),
   saveScrollPosition: (tabId: string, scrollTop: number) => ({
     type: 'tabState/saveScrollPosition',
     payload: [tabId, scrollTop],
   }),
 }));
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-slice')
+  >()),
   closeTab: () => ({ type: 'panelLayout/closeTab' }),
 }));
-vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', () => ({
+vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/transient-ui/transient-ui-selectors')
+  >()),
   selectNoteViewMode: () => mockState.noteViewMode,
 }));
-vi.mock('$store/renderer/slices/transient-ui/transient-ui-slice', () => ({
+vi.mock('$store/renderer/slices/transient-ui/transient-ui-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/transient-ui/transient-ui-slice')
+  >()),
   setNoteViewMode: (workspaceId: string, noteId: string, mode: string) => ({
     type: 'transientUi/setNoteViewMode',
     payload: [workspaceId, noteId, mode],

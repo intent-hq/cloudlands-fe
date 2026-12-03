@@ -444,9 +444,6 @@ vi.mock('$lib/electron-bridge', () => ({
   invoke: mocks.invoke,
   listenSync: mocks.listenSync,
 }));
-vi.mock('$features/agent/services/consolidated-backend.service', () => ({
-  unifiedOrchestrator: { editQueuedMessage: vi.fn() },
-}));
 vi.mock('$lib/utils/workspace-navigation', () => ({ navigateToTask: vi.fn() }));
 vi.mock('$lib/utils/open-message', () => ({
   seekConversationToMessage: mocks.seekConversationToMessage,

@@ -108,31 +108,38 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors', () => ({
-  selectWorkspaceInitializerAgentForRepo: {
-    select: (_state: unknown, repoKey: string) => mocks.agentByRepo[repoKey] ?? null,
-  },
-  selectWorkspaceInitializerGitAvailability: () => ({
-    subscribe(run: (value: boolean) => void) {
-      run(true);
-      return () => {};
+vi.mock(
+  '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors')
+    >()),
+    selectWorkspaceInitializerAgentForRepo: {
+      select: (_state: unknown, repoKey: string) => mocks.agentByRepo[repoKey] ?? null,
     },
+    selectWorkspaceInitializerGitAvailability: () => ({
+      subscribe(run: (value: boolean) => void) {
+        run(true);
+        return () => {};
+      },
+    }),
+    selectWorkspaceInitializerHydrated: () => mocks.hydrated$,
+    selectCompactWorkspaceInitializerFormState: () => mocks.compactFormState$,
+    selectWorkspaceInitializerLastSelectedRepo: () => mocks.readable(null),
+    selectWorkspaceInitializerLastSubmittedAgent: () => mocks.lastSubmittedAgent$,
+    selectWorkspaceInitializerRecentRepos: () => mocks.readable([]),
+    selectWorkspaceInitializerRecentSpecialistIds: () => mocks.readable([]),
+    selectWorkspaceInitializerPendingGitHubPrefill: () => mocks.readable(null),
+    selectWorkspaceInitializerDefaultParentPath: () => mocks.readable(''),
+    selectWorkspaceInitializerDraftAuthority: () =>
+      mocks.readable({ restore: undefined, clear: undefined }),
+    selectWorkspaceInitializationOutcomeForConsumer: () => mocks.initializationOutcome$,
+    selectWorkspaceInitializationResume: { select: () => undefined },
   }),
-  selectWorkspaceInitializerHydrated: () => mocks.hydrated$,
-  selectCompactWorkspaceInitializerFormState: () => mocks.compactFormState$,
-  selectWorkspaceInitializerLastSelectedRepo: () => mocks.readable(null),
-  selectWorkspaceInitializerLastSubmittedAgent: () => mocks.lastSubmittedAgent$,
-  selectWorkspaceInitializerRecentRepos: () => mocks.readable([]),
-  selectWorkspaceInitializerRecentSpecialistIds: () => mocks.readable([]),
-  selectWorkspaceInitializerPendingGitHubPrefill: () => mocks.readable(null),
-  selectWorkspaceInitializerDefaultParentPath: () => mocks.readable(''),
-  selectWorkspaceInitializerDraftAuthority: () =>
-    mocks.readable({ restore: undefined, clear: undefined }),
-  selectWorkspaceInitializationOutcomeForConsumer: () => mocks.initializationOutcome$,
-  selectWorkspaceInitializationResume: { select: () => undefined },
-}));
+);
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectAvailableModels: () => mocks.readable([]),
   selectAvailableModelsProviderId: () => mocks.readable(''),
   selectSelectedModel: () => mocks.selectedModel$,
@@ -141,12 +148,21 @@ vi.mock('$store/renderer/slices/model/model-selectors', () => ({
   selectModelEffortLevels: { select: () => undefined },
 }));
 
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectActiveProviderId: () => mocks.readable('auggie'),
-  selectEnabledProviders: () => mocks.readable({}),
-}));
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectActiveProviderId: () => mocks.readable('auggie'),
+    selectEnabledProviders: () => mocks.readable({}),
+  }),
+);
 
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   selectSpecialists: Object.assign(
     () =>
       mocks.readable([
@@ -189,7 +205,10 @@ vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
     specialists.filter((s) => s.role !== 'internal'),
 }));
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: () => mocks.readable(true),
 }));
 
@@ -298,10 +317,6 @@ vi.mock('$lib/components/workspace/initializer/RepoAndBranchPicker.svelte', asyn
 }));
 
 vi.mock('$lib/components/chat/AttachmentPreview.svelte', async () => ({
-  default: (await import('../initializer/__tests__/mocks/MockComponent.svelte')).default,
-}));
-
-vi.mock('$features/agent/components/auggie-avatar/AuggieAvatar.svelte', async () => ({
   default: (await import('../initializer/__tests__/mocks/MockComponent.svelte')).default,
 }));
 

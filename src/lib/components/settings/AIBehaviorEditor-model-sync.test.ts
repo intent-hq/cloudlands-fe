@@ -14,13 +14,15 @@ import { preview } from '../chat/input/model-picker.preview';
 import AIBehaviorEditor from './AIBehaviorEditor.svelte';
 
 const transport = vi.hoisted(() => ({ request: vi.fn(), notifyError: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: transport.request,
-  backendSubscribe: vi.fn(async () => ({ subscriptionId: 'specialist-test' })),
-  backendUnsubscribe: vi.fn(async () => {}),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: transport.request,
+    backendSubscribe: vi.fn(async () => ({ subscriptionId: 'specialist-test' })),
+    backendUnsubscribe: vi.fn(async () => {}),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/client', async () => {
   const { LiveSpecialistsClient } = await import('$lib/client/live/live-specialists-client');
   return { appClient: { specialists: new LiveSpecialistsClient() } };

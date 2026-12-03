@@ -34,6 +34,7 @@ import {
 import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
 import { selectGithubLinkDefaultAction } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 import { setWorkspaceInitializerPendingGitHubPrefill } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
+import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
 import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
 import {
   focusPanel,
@@ -226,8 +227,9 @@ async function handleIntentLink(url: string, options: LinkHandlerOptions): Promi
     const targetWorkspaceId = info.workspaceId
       ? WorkspaceId(info.workspaceId)
       : options.workspaceId;
-    // A workspace link navigates to its workspace itself.
-    if (info.valid && info.type !== 'workspace')
+    // A workspace link navigates to its workspace itself, and __chief__ is the
+    // Assistant surface rather than an openable /workspace/{id} route.
+    if (info.valid && info.type !== 'workspace' && targetWorkspaceId !== CHIEF_WORKSPACE_ID)
       await activateLinkWorkspace(targetWorkspaceId, options);
     focusSourcePanel(options);
     return await handleIntent(url, {
@@ -247,6 +249,7 @@ async function handleIntentLink(url: string, options: LinkHandlerOptions): Promi
  *
  * Currently supports:
  * - devspace://terminal/{id} → open terminal tab
+ * - devspace://agent/{id} → open agent tab
  */
 async function handleDevspaceLink(url: string, options: LinkHandlerOptions): Promise<boolean> {
   try {
@@ -276,6 +279,35 @@ async function handleDevspaceLink(url: string, options: LinkHandlerOptions): Pro
       } else {
         appStore.dispatch(openTab(options.workspaceId, terminalTab));
       }
+      return true;
+    }
+
+    const agentMatch = url.match(/^devspace:\/\/agent\/(.+)$/);
+    if (agentMatch) {
+      if (!options.workspaceId) {
+        logger.warn('Cannot open agent without workspaceId', { url });
+        return false;
+      }
+      const agentId = decodeURIComponent(agentMatch[1]);
+      if (!agentId || agentId === '.' || agentId === '..' || /[\\/]/.test(agentId)) {
+        logger.warn('Rejected invalid devspace agent link', { url });
+        return false;
+      }
+      logger.debug('Opening agent from devspace link', {
+        agentId,
+        workspaceId: options.workspaceId,
+      });
+      if (options.workspaceId !== CHIEF_WORKSPACE_ID) {
+        await activateLinkWorkspace(options.workspaceId, options);
+      }
+      focusSourcePanel(options);
+      appStore.dispatch(
+        openAgentTabRequested(options.workspaceId, {
+          agentId,
+          openInAdjacentPanel: isCmdClickModifier(options),
+          sourcePanelId: options.sourcePanelId,
+        }),
+      );
       return true;
     }
 

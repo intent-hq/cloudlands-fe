@@ -14,18 +14,20 @@ const mocks = vi.hoisted(() => ({
   mockBackendRequest: vi.fn(),
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.mockBackendRequest,
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-  BackendError: class BackendError extends Error {
-    constructor(payload: { code: string; message: string }) {
-      super(payload.message);
-      this.code = payload.code;
-    }
-    code: string;
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.mockBackendRequest,
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+    BackendError: class BackendError extends Error {
+      constructor(payload: { code: string; message: string }) {
+        super(payload.message);
+        this.code = payload.code;
+      }
+      code: string;
+    },
+  }),
+);
 
 import AgentFeaturesSettings from './AgentFeaturesSettings.svelte';
 import { __resetSettingsReadCacheForTests } from '$lib/client/live/live-settings-client';

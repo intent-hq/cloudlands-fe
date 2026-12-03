@@ -15,7 +15,10 @@ export interface AgentQueueEntryState {
 export type { QueuedMessageSendOutcome };
 
 export type QueuedMessageMutationOperation =
-  { kind: 'edit'; content: string; editing?: boolean } | { kind: 'remove' } | { kind: 'sendNow' };
+  | { kind: 'edit'; content: string; editing?: boolean }
+  | { kind: 'remove' }
+  /** `mode: 'steer'` adds the entry to the running turn (`agentSteer: 1`); default interrupts. */
+  | { kind: 'sendNow'; mode?: 'steer' };
 
 /** One queued edit/remove/send-now request, correlated to the consumer that issued it. */
 export interface QueuedMessageMutationRequest {

@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), info: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.request,
-  backendSubscribe: async () => ({ subscriptionId: 'workspace-home-test' }),
-  backendUnsubscribe: async () => {},
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+    backendSubscribe: async () => ({ subscriptionId: 'workspace-home-test' }),
+    backendUnsubscribe: async () => {},
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+  }),
+);
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { error: vi.fn(), info: mocks.info, success: vi.fn() },
 }));

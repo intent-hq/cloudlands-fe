@@ -266,11 +266,16 @@ describe('workspaces-link-handler', () => {
         expect(result.valid).toBe(false);
       });
 
-      it('should reject unknown resource type', () => {
-        // "agent" is not a recognized resource type, so the parser tries the long
-        // format where "agent" would be workspace-id and the second segment must
-        // be a known resource type
+      it('should parse short format agent link', () => {
         const result = parseIntentLink('intent://local/agent/some-agent');
+        expect(result.valid).toBe(true);
+        expect(result.type).toBe('agent');
+        expect(result.workspaceId).toBeUndefined();
+        expect(result.resourceId).toBe('some-agent');
+      });
+
+      it('should reject unknown resource type', () => {
+        const result = parseIntentLink('intent://local/unknown-resource/some-id');
         expect(result.valid).toBe(false);
         expect(result.error).toContain('Invalid URL format');
       });

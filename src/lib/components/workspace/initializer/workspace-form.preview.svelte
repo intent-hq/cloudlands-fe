@@ -20,7 +20,10 @@
       | 'opening-empty'
       | 'opening-warm'
       | 'opening-hydration'
-      | 'opening-late-prefill';
+      | 'opening-late-prefill'
+      | 'parent-chip'
+      | 'parent-chip-long'
+      | 'parent-chip-submit';
     modal?: boolean;
   }
 
@@ -46,6 +49,17 @@
       history: { props: { modal: true, scenario: 'many-repos' } },
       'selection-recovery': { props: { modal: true, scenario: 'selection-recovery' } },
       'selection-access-error': { props: { modal: true, scenario: 'selection-access-error' } },
+      // "New workspace from this": the parent chip, the parent's repository and branch.
+      'parent-chip': {
+        props: { scenario: 'parent-chip' },
+        setup: () => setupWorkspaceFormPreview('parent-chip'),
+      },
+      'parent-chip-long': {
+        props: { scenario: 'parent-chip-long' },
+        setup: () => setupWorkspaceFormPreview('parent-chip-long'),
+      },
+      // The real create saga records its daemon requests (see the fixture).
+      'parent-chip-submit': { props: { modal: true, scenario: 'parent-chip-submit' } },
       // Attachments with the first agent on another machine: Machine stays editable.
       'remote-attachments': {
         props: { scenario: 'remote-attachments' },
@@ -63,6 +77,7 @@
     selectWorkspaceInitializerGitAvailability,
     selectWorkspaceInitializerHydrated,
   } from '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors';
+  import { selectCreateModalPrefillRequest } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
 
   let { scenario = 'default', modal = false }: Props = $props();
   let submissions = $state<Array<{ repoPath: string; branch: string; prompt: string }>>([]);
@@ -74,6 +89,8 @@
   let prefillApplications = $state(0);
   const gitAvailable$ = selectWorkspaceInitializerGitAvailability();
   const hydrated$ = selectWorkspaceInitializerHydrated();
+  // As in the app layout: an open dialog re-reads the prefill when asked.
+  const prefillRequest$ = selectCreateModalPrefillRequest();
   if (untrack(() => modal)) {
     onDestroy(
       setupWorkspaceFormPreview(
@@ -119,7 +136,7 @@
   {#if scenario === 'opening-late-prefill'}
     <NewSpaceModal bind:open={prefillOpen} initializer={localPrefillInitializer} />
   {:else}
-    <NewSpaceModal open static={!modal} />
+    <NewSpaceModal open static={!modal} prefillRequest={$prefillRequest$} />
   {/if}
   <output class="sr-only" data-testid="workspace-external-links"
     >{JSON.stringify(openedLinks)}</output

@@ -17,19 +17,28 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectAllNotes: Object.assign(
-    () => ({
-      subscribe: (run: (value: any[]) => void) => {
-        run([]);
-        return () => {};
-      },
-    }),
-    { select: () => [] },
-  ),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectAllNotes: Object.assign(
+      () => ({
+        subscribe: (run: (value: any[]) => void) => {
+          run([]);
+          return () => {};
+        },
+      }),
+      { select: () => [] },
+    ),
+  }),
+);
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentMessageById: Object.assign(
     () => ({
       subscribe: (run: (value: any) => void) => {
@@ -65,7 +74,10 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
   }),
 }));
 
-vi.mock('$store/renderer/slices/permission/permission-selectors', () => ({
+vi.mock('$store/renderer/slices/permission/permission-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/permission/permission-selectors')
+  >()),
   selectPendingCount: () => ({
     subscribe: (run: (value: number) => void) => {
       run(0);

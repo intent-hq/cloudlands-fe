@@ -18,6 +18,7 @@ import { escape as escapeGlob, globSync } from 'glob';
 import { IMPORT_ALIASES, IMPORT_EXACT_ALIASES } from '../playwright/ct-import-aliases.mjs';
 import { CT_TEST_DIR, hasCtSpecSuffix, isCtSpec } from '../playwright/ct-spec-pattern.mjs';
 import { isIgnoredRootSpec, isRootSpec, ROOT_TEST_DIR } from '../playwright/root-spec-pattern.mjs';
+import { CANARY_DIR } from './check-dead-code-lib.mjs';
 import { checkDepsFresh, checkNodeSupport, ensureI18nFresh } from './check-deps-fresh.mjs';
 import { isElectronTestPathInput } from './check-electron-test-paths.mjs';
 import { isTestTypeCheckInput } from './check-test-types.mjs';
@@ -62,6 +63,7 @@ import {
   CONFIG_ENV,
   configurationIdentity,
   createAttempt,
+  diffSources,
   INVOCATION_ENV,
   LANE_ENV,
   loadAttempts,
@@ -349,7 +351,9 @@ export function parseArgs(args) {
   if (result.dryRun && (result.resolvedPlan || result.maxUnitFiles !== undefined))
     throw new Error('Use --resolved-plan instead of --dry-run to resolve or bound unit files');
   if (result.static && (result.resolvedPlan || result.maxUnitFiles !== undefined))
-    throw new Error('--static selects no unit tests; drop --resolved-plan and --max-unit-files');
+    throw new Error(
+      '--static runs only the fixed UI invariant suites; drop --resolved-plan and --max-unit-files',
+    );
   if (result.static && result.skipCtFull)
     throw new Error('--static selects no component tests; drop --skip-ct-full');
   if (result.dryRun && result.resume)
@@ -820,9 +824,74 @@ function changedSuiteViolations(files, root) {
   return blockingTriggerViolations(inspectDeclaredSuites(suites).violations, files);
 }
 
-// Static-only lane: what CI's Type Check & Lint fails on most often, in minutes.
-// Prettier and ESLint follow the change set; knip and every type check are
-// repo-wide, since an edit in one process can break a consumer in another.
+const architectureCheck = () => ({
+  ...command('architecture', 'Architecture gates (repo-wide static scans)', [
+    'run',
+    'lint:architecture',
+  ]),
+  env: { [SKIP_WORKFLOW_LINT_ENV]: '1' },
+});
+
+const workflowLintCheck = () => ({
+  ...command('workflows', 'Workflow lint (actionlint)', ['run', 'lint:workflows']),
+  // An inherited skip from the caller's shell must not pass this lane unlinted.
+  env: { [SKIP_WORKFLOW_LINT_ENV]: '0' },
+});
+
+const packageScriptsCheck = () =>
+  command('package-scripts', 'Package scripts lint', ['run', 'lint:package-scripts']);
+const i18nCompletenessCheck = () =>
+  command('i18n-completeness', 'Locale catalog completeness', ['run', 'lint:i18n-completeness']);
+const i18nStringsCheck = () =>
+  command('i18n-strings', 'Translation strings (required inventory scan)', [
+    'run',
+    'lint:i18n-strings',
+  ]);
+const deadCodeCheck = () =>
+  command('knip', 'Dead code (knip, repo-wide)', ['run', 'lint:dead-code']);
+const uiInvariantsCheck = () =>
+  command('vitest-ui-invariants', 'Vitest UI invariants (repo-wide ratchets)', [
+    'run',
+    'test:ui-invariants',
+  ]);
+
+// The files ESLint lints with type information (eslint.config.js): their
+// rules read types from other files, so an edit anywhere in the main or preload
+// program can fail an unchanged file. Both the full and static plans lint them;
+// verify-changed.test.ts pins this list to the config.
+export const TYPE_AWARE_LINT_FILES = Object.freeze([
+  'src/main/**/*.ts',
+  'src/features/*/main/**/*.ts',
+  'src/shared/main/**/*.ts',
+  'src/shared/git/**/*.ts',
+  'src/preload/**/*.ts',
+]);
+
+// Those programs follow imports out of the /main/ folders (src/store/main,
+// src/types, feature IPC modules), so any source or program config edit runs it.
+const TYPE_AWARE_LINT_INPUT_RE = /^tsconfig\.(?:main|preload(?:\.lint)?)\.json$/;
+
+function typeAwareLintCheck(files) {
+  const input = files.some(
+    (file) =>
+      (file.startsWith('src/') && CODE_EXTENSIONS.has(extname(file))) ||
+      TYPE_AWARE_LINT_INPUT_RE.test(file),
+  );
+  if (!input) return [];
+  return [
+    command('eslint-type-aware', 'ESLint (type-aware main and preload files)', [
+      'exec',
+      'eslint',
+      '--no-error-on-unmatched-pattern',
+      ...TYPE_AWARE_LINT_FILES,
+    ]),
+  ];
+}
+
+// Static lane: what CI's Type Check & Lint job runs, minus what
+// STATIC_CI_PARITY names as skipped. Prettier and ESLint follow the change set;
+// the rest is repo-wide, since an edit in one process can break a consumer in
+// another. The UI invariant suites run last, after every type check.
 function createStaticVerificationPlan(files, root) {
   const existing = files.filter((file) => isExisting(file, root));
   return {
@@ -830,15 +899,113 @@ function createStaticVerificationPlan(files, root) {
     prerequisites: [],
     checks: [
       ...formatAndLintChecks(existing),
-      command('knip', 'Dead code (knip, repo-wide)', ['run', 'lint:dead-code']),
+      ...typeAwareLintCheck(files),
+      i18nStringsCheck(),
+      i18nCompletenessCheck(),
+      packageScriptsCheck(),
+      deadCodeCheck(),
+      command('ui-components', 'UI component audit', ['run', 'lint:ui-components']),
+      command('design-cheatsheet', 'Design cheatsheet freshness', [
+        'run',
+        'lint:design-cheatsheet',
+      ]),
+      {
+        ...command('accessibility', 'Accessibility lint', []),
+        executable: 'bash',
+        args: ['scripts/check-accessibility.sh'],
+      },
+      architectureCheck(),
+      ...(files.some(isWorkflowLintInput) ? [workflowLintCheck()] : []),
       ...typeChecks(new Set(['renderer', 'main', 'preload']), true),
-      command('test-types', 'TypeScript (unit tests, error baseline)', ['run', 'lint:test-types']),
+      uiInvariantsCheck(),
     ],
     fallbackReasons: [],
     triggerViolations: [],
     blockingTriggerViolations: changedSuiteViolations(files, root),
   };
 }
+
+const CI_SETUP = Object.freeze({ skip: 'CI runner setup, not a check' });
+const INSTALL_CHECKED = Object.freeze({
+  skip: 'verify:static checks the install (check-deps-fresh --installed-only) before any check',
+});
+const CHANGED_FILES_ONLY =
+  'checks only the changed files; main is clean, so only they can add a finding (after a lint config edit, run pnpm run lint)';
+const ESLINT_SCOPE =
+  'lints the changed files, and every type-aware main and preload file (eslint-type-aware) when a source file or their tsconfig changes; main is clean, so nothing else can add a finding (after a lint config edit, run pnpm run lint)';
+
+const RENDERER_TSC = Object.freeze({
+  check: 'tsc-renderer',
+  note: 'runs tsc on the same tsconfig.json program, without the type-check.ts wrapper',
+});
+
+// CI's Type Check & Lint job, step by step: the static check that covers each
+// step, or why verify:static does not run it. A bare check id must run the
+// step's own command or package script; `note` says how a check differs. A
+// step that runs a chained package script maps each link under `parts`. verify:static
+// passed twice on cloudlands-fe#5283 and then this job failed on a UI invariant
+// suite; verify-changed.test.ts fails when this table and the job drift.
+export const STATIC_CI_PARITY = Object.freeze({
+  workflow: '.github/workflows/intent-pr.yml',
+  job: 'checks',
+  steps: Object.freeze({
+    Checkout: CI_SETUP,
+    'Setup pnpm': CI_SETUP,
+    'Wait before retrying pnpm setup': CI_SETUP,
+    'Retry pnpm setup': CI_SETUP,
+    'Setup Node.js': CI_SETUP,
+    'Cache pnpm store': CI_SETUP,
+    'Install dependencies': CI_SETUP,
+    'actions/setup-python': CI_SETUP,
+    "python3 -m pip install 'PyYAML==6.0.3'": CI_SETUP,
+    'python3 -I -B scripts/test-ci-event-policy.py': {
+      skip: 'tests the workflow job conditions and needs PyYAML; run it after a workflow edit',
+    },
+    'Cold-checkout gates': {
+      parts: {
+        'node scripts/check-deps-fresh.mjs': INSTALL_CHECKED,
+        'eslint --cache --cache-strategy content .': { check: 'eslint', note: ESLINT_SCOPE },
+        'lint:i18n-strings': 'i18n-strings',
+        'lint:i18n-completeness': 'i18n-completeness',
+        'lint:package-scripts': 'package-scripts',
+        'lint:dead-code': 'knip',
+        'lint:ui-components': 'ui-components',
+        'lint:design-cheatsheet': 'design-cheatsheet',
+        'format:check': { check: 'prettier', note: CHANGED_FILES_ONLY },
+      },
+    },
+    'Generate build config': 'generate-build-config',
+    'Generate IPC channels': 'generate-ipc-channels',
+    'Generate i18n messages': {
+      skip: 'setup, not a check: verify:changed generates the i18n messages before the first check',
+    },
+    'Svelte check': 'svelte-check',
+    'Type check (renderer)': RENDERER_TSC,
+    'Type check (preload)': 'tsc-preload',
+    'Accessibility lint': 'accessibility',
+    'Architecture validation': {
+      parts: {
+        'node scripts/check-deps-fresh.mjs': INSTALL_CHECKED,
+        'lint:architecture': {
+          check: 'architecture',
+          note: 'actionlint runs as its own workflows check, only when a workflow input changes: it can hang on a loaded host (cloudlands-fe#4332)',
+        },
+        'lint:verify-changed-triggers': {
+          skip: 'verify:static blocks the trigger-header violations of changed suites before any check; older ones only warn',
+        },
+        'type-check:renderer': RENDERER_TSC,
+        'test:ui-invariants': 'vitest-ui-invariants',
+      },
+    },
+    'Build main process': {
+      check: 'tsc-main',
+      note: 'type-checks tsconfig.main.json without emitting dist/main',
+    },
+    'Verify main process imports only runtime dependencies': {
+      skip: 'reads the dist/main bundle that build:main emits; verify:static writes no build output',
+    },
+  }),
+});
 
 export function createVerificationPlan(files, options = {}) {
   const root = options.root ?? REPO_ROOT;
@@ -948,34 +1115,14 @@ export function createVerificationPlan(files, options = {}) {
   const checks = files.some(
     (file) => /^messages\/[^/]+\.json$/.test(file) || LOCALE_COMPLETENESS_INPUTS.has(file),
   )
-    ? [
-        command('i18n-completeness', 'Locale catalog completeness', [
-          'run',
-          'lint:i18n-completeness',
-        ]),
-      ]
+    ? [i18nCompletenessCheck()]
     : [];
-  checks.push(...formatAndLintChecks(existing));
+  checks.push(...formatAndLintChecks(existing), ...typeAwareLintCheck(files));
   // actionlint can hang on a loaded host (rhysd/actionlint#702; cloudlands-fe#4332),
   // so the architecture lane skips it and it runs only for its own inputs.
-  if (architecture)
-    checks.push({
-      ...command('architecture', 'Architecture gates (repo-wide static scans)', [
-        'run',
-        'lint:architecture',
-      ]),
-      env: { [SKIP_WORKFLOW_LINT_ENV]: '1' },
-    });
-  if (workflowLint)
-    checks.push({
-      ...command('workflows', 'Workflow lint (actionlint)', ['run', 'lint:workflows']),
-      // An inherited skip from the caller's shell must not pass this lane unlinted.
-      env: { [SKIP_WORKFLOW_LINT_ENV]: '0' },
-    });
-  if (packageScripts)
-    checks.push(
-      command('package-scripts', 'Package scripts lint', ['run', 'lint:package-scripts']),
-    );
+  if (architecture) checks.push(architectureCheck());
+  if (workflowLint) checks.push(workflowLintCheck());
+  if (packageScripts) checks.push(packageScriptsCheck());
   if (typeCheckWrapper)
     checks.push(
       command('type-check-wrapper', 'Type check (wrapper, all programs)', ['run', 'type-check']),
@@ -996,14 +1143,8 @@ export function createVerificationPlan(files, options = {}) {
     scriptLanes.has('i18n-strings') ||
     (files.some(isEnforcedFile) && !suiteCovered(TRANSLATION_INVENTORY_SUITE))
   )
-    checks.push(
-      command('i18n-strings', 'Translation strings (required inventory scan)', [
-        'run',
-        'lint:i18n-strings',
-      ]),
-    );
-  if (deadCode)
-    checks.push(command('knip', 'Dead code (knip, repo-wide)', ['run', 'lint:dead-code']));
+    checks.push(i18nStringsCheck());
+  if (deadCode) checks.push(deadCodeCheck());
   // Static type checks run before every test lane. A run stops at its first
   // failure, so a load-sensitive test timeout would otherwise hide a real type
   // error until it passed (cloudlands-fe#4115 needed three runs to see one).
@@ -1070,14 +1211,7 @@ export function createVerificationPlan(files, options = {}) {
         ]),
       );
     }
-    if (uiInvariants) {
-      checks.push(
-        command('vitest-ui-invariants', 'Vitest UI invariants (repo-wide ratchets)', [
-          'run',
-          'test:ui-invariants',
-        ]),
-      );
-    }
+    if (uiInvariants) checks.push(uiInvariantsCheck());
   }
 
   for (const file of ctHarnessChanges(files, { root, readText: options.readText })) {
@@ -1496,6 +1630,37 @@ export async function invalidatedUnitFiles(changed, root = REPO_ROOT, options = 
   return { all: false, files };
 }
 
+/**
+ * Package files edited since the attempt hashed its source. Each check reads the
+ * live worktree, so after an edit a check can pass on a tree the attempt never
+ * recorded (cloudlands-fe#5290: knip passed on a fix committed mid-run).
+ * knip's canaries exist only while a dead-code scan (possibly another run's) is live.
+ */
+function sourceDrift(source, current) {
+  return diffSources(source.files, current.files).filter(
+    (path) => !path.startsWith(`${CANARY_DIR}/`),
+  );
+}
+
+const DRIFT_LIST_LIMIT = 20;
+
+function sourceDriftMessage(check, drift, failures) {
+  const listed = drift.slice(0, DRIFT_LIST_LIMIT).map((path) => `  - ${path}`);
+  if (drift.length > DRIFT_LIST_LIMIT)
+    listed.push(`  … and ${drift.length - DRIFT_LIST_LIMIT} more`);
+  return [
+    `${check.label}: files changed while verify:changed was running (an edit, or a check that wrote files such as a new snapshot), so this check and the rest no longer verify the tree it started on:`,
+    ...listed,
+    'Rerun once edits are finished; --resume reuses only the checks that finished before the change.',
+    ...(failures.length
+      ? [
+          `Earlier failures (${failures.length}):`,
+          ...failures.map(({ check: failed }) => `  - ${failed.label}`),
+        ]
+      : []),
+  ].join('\n');
+}
+
 /** Source, configuration, command and resolved-selection identities of a plan. */
 export function planIdentities(plan, selections, root) {
   return {
@@ -1758,6 +1923,22 @@ export async function runVerificationPlan(plan, root, options = {}) {
         executed: { executable: execution.check.executable, args: execution.check.args },
       });
       const logPath = attempt ? join(attempt.directory, 'logs', `${check.id}.log`) : null;
+      // Passed or failed, a check that overlapped an edit earns no credit.
+      const stopOnDrift = () => {
+        const drift = attempt
+          ? sourceDrift(identities.source, (options.sourceIdentity ?? sourceIdentity)(root))
+          : [];
+        if (!drift.length) return;
+        attempt.append({
+          type: 'check-end',
+          id: check.id,
+          invocation,
+          command,
+          status: 'source-changed',
+          changed: drift,
+        });
+        throw new Error(sourceDriftMessage(check, drift, failures));
+      };
       try {
         const lockKey = verificationLockKey(check, env);
         if (!lockKey) await run(execution.check, root, { logPath });
@@ -1779,6 +1960,7 @@ export async function runVerificationPlan(plan, root, options = {}) {
         // Ctrl+C reaches the check and this process together, and the check's
         // exit can be handled before our own signal handler sets `terminating`.
         const interrupted = terminating || isInterruption(error);
+        if (!interrupted) stopOnDrift();
         attempt?.append({
           type: 'check-end',
           id: check.id,
@@ -1802,6 +1984,7 @@ export async function runVerificationPlan(plan, root, options = {}) {
         );
         continue;
       }
+      stopOnDrift();
       attempt?.append({
         type: 'check-end',
         id: check.id,
@@ -1857,7 +2040,7 @@ export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, opt
       'Usage: pnpm run verify:changed -- [--static] [--dry-run | --resolved-plan] [--resume] [--keep-going] [--skip-ct-full] [--max-unit-files N] [--base <ref>] [paths...]',
     );
     log(
-      '  --static: only Prettier and ESLint on the changed files, then knip, svelte-check, the renderer, main and preload type checks and the unit-test type baseline repo-wide; no tests. Runs even with nothing changed. Like a full run, fails first when a changed vitest suite reads the tree without a trigger header.',
+      "  --static: what CI's Type Check & Lint job runs: Prettier and ESLint on the changed files (and every type-aware main and preload file, as in a full run, when a source file changes), then the lint scans, knip, the accessibility and architecture gates, svelte-check and every type check repo-wide, and the UI invariant suites; STATIC_CI_PARITY names each skipped step. Runs even with nothing changed. Like a full run, fails first when a changed vitest suite reads the tree without a trigger header.",
     );
     log(
       '  --resume: reuse compatible passing receipts from earlier attempts and run only what remains; completes only when every current check and unit file is covered.',

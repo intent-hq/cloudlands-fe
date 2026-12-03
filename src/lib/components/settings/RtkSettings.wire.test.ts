@@ -14,18 +14,20 @@ const mocks = vi.hoisted(() => ({
   mockInvoke: vi.fn(),
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.mockBackendRequest,
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-  BackendError: class BackendError extends Error {
-    constructor(payload: { code: string; message: string }) {
-      super(payload.message);
-      this.code = payload.code;
-    }
-    code: string;
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.mockBackendRequest,
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+    BackendError: class BackendError extends Error {
+      constructor(payload: { code: string; message: string }) {
+        super(payload.message);
+        this.code = payload.code;
+      }
+      code: string;
+    },
+  }),
+);
 
 vi.mock('$shared/generated/ipc-client', () => ({
   invoke: mocks.mockInvoke,

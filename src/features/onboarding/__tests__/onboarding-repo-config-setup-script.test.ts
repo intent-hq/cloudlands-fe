@@ -78,7 +78,10 @@ vi.mock('$app/navigation', async (importOriginal) => ({
   goto: mocks.goto,
 }));
 
-vi.mock('$store/renderer/slices/onboarding/onboarding-selectors', () => ({
+vi.mock('$store/renderer/slices/onboarding/onboarding-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/onboarding/onboarding-selectors')
+  >()),
   selectOnboardingStep: () => mocks.readable(() => 'configuring'),
   selectOnboardingState: () => mocks.readable(() => ({ step: 'configuring' })),
 }));
@@ -96,7 +99,10 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticating: { select: vi.fn(() => false) },
 }));
 

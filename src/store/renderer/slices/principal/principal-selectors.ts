@@ -47,6 +47,15 @@ export const selectRepoCreateSupported = store.createSelector(
   (state) => selectPrincipalSnapshot.select(state)?.capabilities.repoCreate === 1,
 );
 
+/**
+ * The connected daemon records workspace lineage (`server.capabilities.workspaceLineage === 1`):
+ * `Workspace.parentWorkspaceId` and `workspace.create { parentWorkspaceId }`. Without it the
+ * client hides "New workspace from this" and the Related section and sends no parent.
+ */
+export const selectWorkspaceLineageSupported = store.createSelector(
+  (state) => selectPrincipalSnapshot.select(state)?.capabilities.workspaceLineage === 1,
+);
+
 /** True when the connected daemon manages app-wide Agent Plugins (PROTOCOL §5.57). */
 export const selectAgentPluginsSupported = store.createSelector(
   (state) => selectPrincipalSnapshot.select(state)?.capabilities.agentPlugins === 1,
@@ -143,6 +152,16 @@ export const selectWorkspaceCreationVisible = store.createSelector(
  */
 export const selectConversationGoalSupported = store.createSelector(
   (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.conversationGoal === 1,
+);
+
+/**
+ * The connected daemon supports agent steer
+ * (`client.hello` `server.capabilities.agentSteer: 1`): `priority: "steer"`,
+ * `agent.sendQueuedMessageNow { mode: "steer" }` and `AgentLite.steerable`.
+ * Missing or malformed values show no Steer action.
+ */
+export const selectAgentSteerSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.agentSteer === 1,
 );
 
 /**

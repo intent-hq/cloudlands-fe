@@ -14,14 +14,14 @@
   import { Button } from '$lib/components/ui/button';
   import ExpandableFileSearch from '$lib/components/workspace/sidebar/ExpandableFileSearch.svelte';
   import VirtualizedFileTree from './VirtualizedFileTree.svelte';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import { store } from '$store/renderer/store';
   import type { FlattenedFileNode } from '$store/renderer/slices/file-explorer/file-explorer-types';
   import type { FileNode } from '$shared/types';
   import Fa from 'svelte-fa';
   import { faPlus } from '@fortawesome/free-solid-svg-icons';
 
-  const disposeStore = startRootStoreLifecycle(store, { startSagas: () => [] });
+  const disposeStore = startPreviewStore(store);
   onDestroy(disposeStore);
   let tree: VirtualizedFileTree | null = $state(null);
   let query = $state('');

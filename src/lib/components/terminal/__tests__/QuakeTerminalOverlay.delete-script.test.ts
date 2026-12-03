@@ -26,13 +26,17 @@ vi.mock('$features/workspace-home/workspace-home-selectors', async () => {
   return { selectWorkspaceHomeView: () => readable(null) };
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceActionContext: { select: () => authority.current },
   selectWorkspaceParticipationContext: { select: () => authority.current },
   selectCanManageWorkspace: { select: () => authority.current !== null },
 }));
 
 vi.mock('$store/renderer/store', async () => {
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const { scriptsReducer, editScriptRequested, scriptOperationSucceeded, scriptWorkflowFinished } =
     await import('$store/renderer/slices/scripts/scripts-slice');
   const { terminalsReducer } = await import('$store/renderer/slices/terminals/terminals-slice');
@@ -40,28 +44,21 @@ vi.mock('$store/renderer/store', async () => {
   let terminalsState = terminalsReducer(undefined, { type: '@@INIT' });
   let currentTabId: string | null = null;
   const dispatched: Array<{ type: string; payload?: unknown }> = [];
-  const subscribers = new Set<() => void>();
-  const isReadable = (
-    arg: unknown,
-  ): arg is { subscribe: (l: (v: unknown) => void) => () => void } =>
-    typeof arg === 'object' && arg !== null && typeof (arg as any).subscribe === 'function';
-  const store: any = {
-    get state() {
-      return {
-        tabState: { currentTabId },
-        scripts: scriptsState,
-        terminals: terminalsState,
-      };
-    },
+  const store = createAppStoreMock({
+    state: () => ({
+      tabState: { currentTabId },
+      scripts: scriptsState,
+      terminals: terminalsState,
+    }),
     dispatch: (action: any) => {
       dispatched.push(action);
       scriptsState = scriptsReducer(scriptsState, action);
       terminalsState = terminalsReducer(terminalsState, action);
-      for (const notify of subscribers) notify();
+      store.emitState();
       if (action.type === 'scripts/updateScriptDefinitionRequested') {
         const [workspaceId, scriptId, updates, consumer] = action.payload;
         scriptsState = scriptsReducer(scriptsState, editScriptRequested(workspaceId, scriptId));
-        for (const notify of subscribers) notify();
+        store.emitState();
         const complete = (script: unknown) => {
           action.success(script);
           if (consumer)
@@ -70,7 +67,7 @@ vi.mock('$store/renderer/store', async () => {
             scriptsState,
             scriptOperationSucceeded(workspaceId, scriptId, 'edit'),
           );
-          for (const notify of subscribers) notify();
+          store.emitState();
         };
         const fail = (error: unknown) => {
           action.failure(error);
@@ -88,7 +85,7 @@ vi.mock('$store/renderer/store', async () => {
             scriptsState,
             scriptOperationSucceeded(workspaceId, scriptId, 'edit'),
           );
-          for (const notify of subscribers) notify();
+          store.emitState();
         };
         if (asyncDefinitionActionHandlers.update)
           asyncDefinitionActionHandlers.update(action, complete);
@@ -113,53 +110,21 @@ vi.mock('$store/renderer/store', async () => {
       }
       return action;
     },
-    createSelector: (fn: (state: any, ...args: any[]) => any) =>
-      Object.assign(
-        (...args: any[]) => ({
-          subscribe: (listener: (v: any) => void) => {
-            // Like the real createSelector, unwrap readable-store args
-            // (e.g. QuakeTerminalOverlay's workspaceIdStore) reactively.
-            const values = args.map((arg) => (isReadable(arg) ? undefined : arg));
-            const notify = () => listener(fn(store.state, ...values));
-            const argUnsubs = args.map((arg, i) =>
-              isReadable(arg)
-                ? arg.subscribe((v: unknown) => {
-                    values[i] = v;
-                    notify();
-                  })
-                : null,
-            );
-            notify();
-            subscribers.add(notify);
-            return () => {
-              subscribers.delete(notify);
-              for (const unsub of argUnsubs) unsub?.();
-            };
-          },
-        }),
-        { select: fn },
-      ),
-    getReadableState: () => ({
-      subscribe: (listener: (v: any) => void) => {
-        const notify = () => listener(store.state);
-        notify();
-        subscribers.add(notify);
-        return () => subscribers.delete(notify);
+  });
+  return {
+    store: Object.assign(store, {
+      __dispatched: dispatched,
+      __setCurrentTab: (id: string | null) => {
+        currentTabId = id;
+      },
+      __reset: () => {
+        scriptsState = scriptsReducer(undefined, { type: '@@INIT' });
+        terminalsState = terminalsReducer(undefined, { type: '@@INIT' });
+        currentTabId = null;
+        dispatched.length = 0;
       },
     }),
-    __dispatched: dispatched,
-    __setCurrentTab: (id: string | null) => {
-      currentTabId = id;
-    },
-    __reset: () => {
-      scriptsState = scriptsReducer(undefined, { type: '@@INIT' });
-      terminalsState = terminalsReducer(undefined, { type: '@@INIT' });
-      currentTabId = null;
-      dispatched.length = 0;
-      subscribers.clear();
-    },
   };
-  return { store };
 });
 
 vi.mock('../Terminal.svelte', async () => ({
@@ -191,14 +156,16 @@ vi.mock('$lib/components/ui/button/button.svelte', async () => ({
 }));
 vi.mock('$lib/client/live/backend-transport', async () => {
   const { appClient } = await import('$lib/client');
-  return {
-    backendRequest: vi.fn(async (_method: string, params: { workspaceId: string }) => {
-      const { workspaceId, ...definition } = params;
-      const result = await appClient.scripts.create(workspaceId, definition as never);
-      if (!result.success) throw new Error(result.error);
-      return result.script;
-    }),
-  };
+  return (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake(
+    {
+      backendRequest: vi.fn(async (_method: string, params: { workspaceId: string }) => {
+        const { workspaceId, ...definition } = params;
+        const result = await appClient.scripts.create(workspaceId, definition as never);
+        if (!result.success) throw new Error(result.error);
+        return result.script;
+      }),
+    },
+  );
 });
 
 vi.mock('$lib/client', () => ({

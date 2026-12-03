@@ -17,21 +17,25 @@ vi.mock('$lib/utils/show-workspace', async (importOriginal) => ({
 vi.mock('$store/renderer/slices/workspace/utils/workspace.client', () => ({
   workspaceClient: { open: mocks.open },
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: {
     select: (_state: unknown, id: string) => (mocks.stored.has(id) ? { id } : undefined),
   },
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/workspace/workspace-slice')>()),
   setWorkspaceEntity: (workspace: unknown) => ({ type: 'workspace/set', payload: [workspace] }),
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
     get state() {
       return mocks.state;
     },
     dispatch: mocks.dispatch,
-  },
+  }),
 }));
 
 import { bumpNavigationEpoch } from '$lib/utils/navigation-epoch';

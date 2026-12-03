@@ -9,6 +9,8 @@
     scenario: Scenario;
     expanded?: boolean;
     timed?: boolean;
+    /** Stream first, then finish: shows the fold settling closed. */
+    finishAfterMs?: number;
   }
 
   function withSetting(enabled: boolean) {
@@ -26,6 +28,10 @@
     states: {
       collapsed: { props: { scenario: 'finished' }, setup: withSetting(true) },
       expanded: { props: { scenario: 'finished', expanded: true }, setup: withSetting(true) },
+      'just-finished': {
+        props: { scenario: 'finished', finishAfterMs: 1500 },
+        setup: withSetting(true),
+      },
       'older-daemon': { props: { scenario: 'finished', timed: false }, setup: withSetting(true) },
       'setting-off': { props: { scenario: 'finished' }, setup: withSetting(false) },
       'ends-on-work': { props: { scenario: 'ends-on-work' }, setup: withSetting(true) },
@@ -35,18 +41,27 @@
 </script>
 
 <script lang="ts">
+  import { onMount } from 'svelte';
   import type { ContentBlock, MessageMetadata } from '$shared/types';
   import StreamingMessageContent from './StreamingMessageContent.svelte';
   import { provideOperationalPanel } from './operational-panel.svelte';
   import { turnFoldStateKey } from './turn-fold';
 
-  let { scenario, expanded = false, timed = true }: Props = $props();
+  let { scenario, expanded = false, timed = true, finishAfterMs }: Props = $props();
+
+  // svelte-ignore state_referenced_locally -- each preview state mounts fresh.
+  let isStreaming = $state(finishAfterMs !== undefined);
+  onMount(() => {
+    if (finishAfterMs === undefined) return;
+    const timer = setTimeout(() => (isStreaming = false), finishAfterMs);
+    return () => clearTimeout(timer);
+  });
 
   // svelte-ignore state_referenced_locally -- each preview state mounts fresh.
   const messageId = `preview-turn-fold-${scenario}-${expanded}-${timed}`;
   const panel = provideOperationalPanel(() => undefined);
   // svelte-ignore state_referenced_locally -- each preview state mounts fresh.
-  panel.state(turnFoldStateKey(messageId), () => ({ expanded }));
+  if (finishAfterMs === undefined) panel.state(turnFoldStateKey(messageId), () => ({ expanded }));
 
   const view = (id: string, path: string): ContentBlock[] => [
     { type: 'tool_use', id, name: 'view', input: { path } } as ContentBlock,
@@ -84,5 +99,5 @@
 </script>
 
 <div class="max-w-2xl p-4">
-  <StreamingMessageContent {content} {messageId} {metadata} />
+  <StreamingMessageContent {content} {messageId} {metadata} {isStreaming} />
 </div>

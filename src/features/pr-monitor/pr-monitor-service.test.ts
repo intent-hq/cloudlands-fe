@@ -11,14 +11,16 @@ import { createHash } from 'node:crypto';
 import producerRowsRaw from './__fixtures__/legacy-monitor-rows.fixture';
 import producerProvenance from './__fixtures__/legacy-monitor-provenance.json';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  capturePrMonitorSession: vi.fn(),
-  backendRequest: vi.fn(),
-  backendSubscribe: vi.fn(),
-  backendUnsubscribe: vi.fn().mockResolvedValue(undefined),
-  onBackendNotification: vi.fn(() => () => {}),
-  onMonitorReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    capturePrMonitorSession: vi.fn(),
+    backendRequest: vi.fn(),
+    backendSubscribe: vi.fn(),
+    backendUnsubscribe: vi.fn().mockResolvedValue(undefined),
+    onBackendNotification: vi.fn(() => () => {}),
+    onMonitorReconnected: vi.fn(() => () => {}),
+  }),
+);
 
 import {
   capturePrMonitorSession,
