@@ -1,9 +1,12 @@
 // @vitest-environment node
+// The type-information guard reads every ratcheted rule's source and its local imports.
+// @verify-changed-triggers: eslint-rules/**/*.js, scripts/**/*.{js,mjs}
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { matchesTrigger, readTriggerHeader } from '../../scripts/verify-changed-triggers.mjs';
 import ratchetLintGlobalSetup from './ratchet-lint-global-setup.js';
 import {
   RATCHET_LINT_DIR_KEY,
@@ -197,5 +200,99 @@ describe('ratchet lint global setup', () => {
 
     await teardown();
     expect(fs.existsSync(root)).toBe(false);
+  });
+});
+
+// The shared lint parses without a TypeScript program. A rule that reads parser
+// services would then fail, or with optional chaining count differently from
+// `pnpm lint` without any test noticing.
+const typeAwareRead = /\b(?:parserServices|getParserServices|getTypeChecker)\b/;
+const localImport = /(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.{1,2}\/[^'"]+)['"]/g;
+
+/**
+ * Package-relative files reachable from `entry` through relative imports (`visited`),
+ * and those among them that read types (`readers`).
+ */
+function walkLocalImports(entry, root) {
+  const visited = [];
+  const readers = [];
+  const visit = (file, importer, specifier) => {
+    const relative = path.relative(root, file);
+    if (visited.includes(relative)) return;
+    let source;
+    try {
+      source = fs.readFileSync(file, 'utf8');
+    } catch (error) {
+      if (!importer) throw error;
+      throw new Error(
+        `${path.relative(root, importer)} imports '${specifier}', which the type-information guard cannot resolve; use a relative path with its extension`,
+        { cause: error },
+      );
+    }
+    visited.push(relative);
+    if (typeAwareRead.test(source)) readers.push(relative);
+    for (const [, next] of source.matchAll(localImport)) {
+      visit(path.resolve(path.dirname(file), next), file, next);
+    }
+  };
+  visit(entry);
+  return { visited, readers };
+}
+
+function ruleSource(ruleId, root) {
+  const name = ruleId.replace(/^intent\//, '');
+  const candidates = [`eslint-rules/${name}.js`, `eslint-rules/design-system/${name}.js`]
+    .map((file) => path.join(root, file))
+    .filter((file) => fs.existsSync(file));
+  expect(candidates, `${ruleId} source file`).toHaveLength(1);
+  return candidates[0];
+}
+
+describe('ratcheted rules without type information', () => {
+  it('finds a parser-services read in an imported helper', () => {
+    const root = makeDir();
+    fs.mkdirSync(path.join(root, 'lib'));
+    fs.writeFileSync(path.join(root, 'rule.js'), "import { check } from './lib/helper.js';\n");
+    fs.writeFileSync(
+      path.join(root, 'lib/helper.js'),
+      "import { ESLintUtils } from '@typescript-eslint/utils';\n" +
+        'export const check = (context) => ESLintUtils.getParserServices(context);\n',
+    );
+    expect(walkLocalImports(path.join(root, 'rule.js'), root).readers).toEqual(['lib/helper.js']);
+  });
+
+  it('names the importer of a path it cannot follow', () => {
+    const root = makeDir();
+    fs.writeFileSync(path.join(root, 'rule.js'), "import { check } from './lib/helper';\n");
+    expect(() => walkLocalImports(path.join(root, 'rule.js'), root)).toThrow(
+      /rule\.js imports '\.\/lib\/helper'/,
+    );
+  });
+
+  const root = process.cwd();
+  const walks = ratchetedRuleIds.map((ruleId) => [
+    ruleId,
+    walkLocalImports(ruleSource(ruleId, root), root),
+  ]);
+
+  it('never reads parser services in a ratcheted rule or anything it imports', () => {
+    const readers = Object.fromEntries(
+      walks.filter(([, { readers }]) => readers.length).map(([id, { readers }]) => [id, readers]),
+    );
+    expect(
+      readers,
+      'the shared ratchet lint has no TypeScript program; lint this rule in its own suite with lintRuleFromRepoConfig instead',
+    ).toEqual({});
+  });
+
+  // Otherwise verify:changed would skip this suite when an unlisted file it scans changes.
+  it('lists every file it scans in its own trigger header', () => {
+    const suite = 'eslint-rules/lib/ratchet-lint.test.js';
+    const header = readTriggerHeader(fs.readFileSync(path.join(root, suite), 'utf8'), suite);
+    const scanned = [...new Set(walks.flatMap(([, { visited }]) => visited))];
+    expect(
+      scanned.filter((file) => !header.triggers.some((trigger) => matchesTrigger(trigger, file))),
+      `add these paths to the @verify-changed-triggers header of ${suite}`,
+    ).toEqual([]);
   });
 });
