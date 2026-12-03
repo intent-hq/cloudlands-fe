@@ -419,7 +419,7 @@
                 onchange={(v) => appStore.dispatch(changeVoiceFalModel(v as VoiceFalModel))}
               >
                 <Select.Trigger
-                  class="h-7 type-body w-[224px]"
+                  class="h-7 type-body w-56"
                   aria-label={m.settings_voice_fal_model_ariaLabel()}
                 >
                   {falModelLabels[$falModel$]}

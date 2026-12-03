@@ -105,7 +105,7 @@ const STARTUP_BUDGETS: DaemonRequestBudgets = {
   'prMonitor.list': 4,
   'providers.catalog': 3,
   'scriptMonitor.list': 2,
-  'settings.get': 17,
+  'settings.get': 19, // Includes the fal.ai model and redacted key presence.
   'settings.list': 4,
   'settings.update': 1,
   'specialist.list': 3,

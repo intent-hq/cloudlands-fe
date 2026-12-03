@@ -127,7 +127,7 @@ export function isVoiceWorkspaceVocabularyMaxTerms(value: unknown): value is num
   );
 }
 
-export const VOICE_FAL_MODEL_SETTING_PATH = 'voice.fal.model';
+const VOICE_FAL_MODEL_SETTING_PATH = 'voice.fal.model';
 export const VOICE_FAL_MODELS = [
   'fal-ai/elevenlabs/speech-to-text/scribe-v2',
   'fal-ai/cohere-transcribe',
