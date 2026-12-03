@@ -21,8 +21,9 @@ import { MAX_MATH_SOURCE_LENGTH, protectMathSource, renderKatexToString } from '
 
 const logger = new Logger('MarkdownProcessor');
 const primitivesSerializer = new NotesPrimitivesSerializer();
+// Opening fences at column 0 are top level; indented ones may sit in a list item.
 const FENCED_CODE_REGEX =
-  /(^ {0,3}((`|~)\3{2,})([^\r\n]*)\r?\n)([\s\S]*?)(^ {0,3}\2\3*[ \t]*\r?$|(?![\s\S]))/gm;
+  /(^((`|~)\3{2,})([^\r\n]*)\r?\n)([\s\S]*?)(^ {0,3}\2\3*[ \t]*\r?$|(?![\s\S]))/gm;
 
 /**
  * Regex to match YAML front matter at the very beginning of a markdown document.

@@ -4,6 +4,7 @@
   import { Button } from '$lib/components/ui/button';
   import { Skeleton } from '$lib/components/ui/skeleton';
   import { Input } from '$lib/components/ui/input';
+  import { Textarea } from '$lib/components/ui/textarea';
   import { ActionMenu, defineActions } from '$lib/components/patterns/action-menu';
   import Fa from '$lib/components/shared/icons/FaWrapper.svelte';
   import { faArrowRight, faEllipsis } from '$lib/icons/phosphor-icons';
@@ -403,12 +404,17 @@
     {/if}
     {#if showSource}
       {#if onSourceChange}
-        <textarea
-          class="min-h-40 w-full resize-y rounded-md bg-transparent p-3 font-mono text-sm"
+        <Textarea
+          class="font-mono"
           aria-label={m.inlineHtml_preview_source_label()}
           spellcheck={false}
+          wrap="off"
+          autoResize
+          minHeight={160}
+          maxHeight={sourceHeightLimit}
           value={source}
-          oninput={(event) => onSourceChange?.(event.currentTarget.value)}></textarea>
+          oninput={(event) => onSourceChange?.(event.currentTarget.value)}
+        />
       {:else}
         <CodeBlock code={source} language="html" noBorder noMargin maxHeight={sourceHeightLimit} />
       {/if}

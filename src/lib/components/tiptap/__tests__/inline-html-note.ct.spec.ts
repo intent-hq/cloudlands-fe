@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/experimental-ct-svelte';
+import { expect, test } from '../../../../test/ct-test';
 import { resolve } from 'node:path';
 import InlineHtmlNoteHarness from './InlineHtmlNoteHarness.svelte';
 
@@ -85,4 +85,29 @@ test('notes render isolated visuals and preserve edited source through reload', 
   await expect
     .poll(() => windowsNote.getByTestId('saved-markdown').textContent())
     .toBe(markdown.replace(source, windowsSource));
+});
+
+test('visuals nested in lists or quotes stay code and keep their source on save', async ({
+  mount,
+}) => {
+  const fence = '\x60\x60\x60';
+  const markdown = [
+    '- Item',
+    '',
+    `  ${fence}ws-block:html`,
+    '  <button>Listed visual</button>',
+    `  ${fence}`,
+    '',
+    `> ${fence}ws-block:html`,
+    '> <button>Quoted visual</button>',
+    `> ${fence}`,
+  ].join('\n');
+  const component = await mount(InlineHtmlNoteHarness, { props: { markdown } });
+  const editor = component.getByTestId('note-editor');
+  await expect(editor.locator('pre')).toHaveCount(2);
+  await expect(editor.locator('iframe')).toHaveCount(0);
+  await component.getByRole('button', { name: 'Save and reload' }).click();
+  const saved = component.getByTestId('saved-markdown');
+  await expect(saved).toContainText('<button>Listed visual</button>');
+  await expect(saved).toContainText('<button>Quoted visual</button>');
 });
