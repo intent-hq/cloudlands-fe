@@ -264,7 +264,9 @@ test('Home board right-click menu pins the chosen card and restores focus', asyn
   const card = board.locator('[data-home-workspace="home-complete"]');
   await card.click({ button: 'right' });
   await expect(component.locator('[data-home-detail]')).toHaveCount(0);
-  await expect(page.getByRole('menuitem', { name: 'Archive Workspace', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('menuitem', { name: 'Archive Workspace', exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole('menuitem', { name: 'Delete Workspace…', exact: true }),
   ).toBeVisible();
@@ -335,7 +337,9 @@ test('Home board archived cards offer restore', async ({ mount, page }, testInfo
   await expect(
     page.getByRole('menuitem', { name: 'Unarchive Workspace', exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: 'Archive Workspace', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Archive Workspace', exact: true })).toHaveCount(
+    0,
+  );
   await testInfo.attach('kanban-archived-menu', {
     body: await page.screenshot({ path: testInfo.outputPath('kanban-archived-menu.png') }),
     contentType: 'image/png',
@@ -348,7 +352,9 @@ test('Home board collaborator cards hide owner actions', async ({ mount, page },
   await component.locator('[data-home-workspace="home-complete"]').click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Open workspace', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Pin', exact: true })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: 'Archive Workspace', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Archive Workspace', exact: true })).toHaveCount(
+    0,
+  );
   await expect(page.getByRole('menuitem', { name: 'Delete Workspace…', exact: true })).toHaveCount(
     0,
   );
