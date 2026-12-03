@@ -87,7 +87,9 @@ describe('workspaceNavigationLayoutSaga', () => {
       workspaceNavigationLayoutSaga,
     );
     channel.put(
-      hydrateWorkspaceNavigation('ws-1', { mainPanel: { type: 'notes', selectedNoteId: 'spec' } }),
+      hydrateWorkspaceNavigation('ws-1', {
+        mainPanel: { type: 'notes', selectedNoteId: 'spec' },
+      } as unknown as Parameters<typeof hydrateWorkspaceNavigation>[1]),
     );
     await settle();
     expect(dispatch.mock.calls[0]?.[0]).toMatchObject({

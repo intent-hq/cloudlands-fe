@@ -74,7 +74,10 @@
   import { specDisplayTitle } from '$lib/notes/spec-title';
   import { agentUrl } from '$shared/constants/intent-links';
 
-  import { selectNoteById } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
+  import {
+    selectAllNotes,
+    selectNoteById,
+  } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
   import PanelHeaderAgentAvatar from './PanelHeaderAgentAvatar.svelte';
   import DiscussionUnreadBadge from '$features/discussions/components/DiscussionUnreadBadge.svelte';
   import BrowserFavicon from './BrowserFavicon.svelte';
@@ -270,6 +273,8 @@
   // state, specialist, and delegation info all derive from this store so the
   // UI updates when agents rename or their session metadata changes.
   const workspaceAgents$ = selectAllWorkspaceAgents(workspaceIdStore);
+  // Subscribing keeps note tab titles current when a note is renamed elsewhere.
+  const workspaceNotes$ = selectAllNotes(workspaceIdStore);
 
   function openBrowserOwner(tab: PanelTab, event: MouseEvent) {
     if (!tab.ownerAgentId) return;
@@ -288,6 +293,7 @@
   function getTabTitle(tab: PanelTab): string {
     // For note tabs, look up the title from the notes store
     if (tab.type === 'note' && tab.noteId) {
+      void $workspaceNotes$;
       const note = selectNoteById.select(
         appStore.state,
         tab.workspaceId ?? workspaceId,
