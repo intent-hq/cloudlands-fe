@@ -12,6 +12,7 @@ import {
   findBaselineGrowth,
   loadBaseline,
   readComparisonBaseline,
+  updateBaselineCommand,
 } from './lib/baseline-ratchet.js';
 import { RATCHET_LINT_TIMEOUT, ratchetLintCounts } from './lib/ratchet-lint.js';
 import rule from './no-class-name-assertions-in-tests.js';
@@ -22,6 +23,7 @@ const ruleName = 'no-class-name-assertions-in-tests';
 // holding `{ "count": N }`; lower N as assertions are rewritten, delete the file at zero.
 const baselineTree = loadBaseline({ cwd: root, rules: [ruleName] });
 const baseline = baselineCounts(baselineTree[ruleName]) ?? {};
+const updateCommand = updateBaselineCommand(ruleName);
 const ruleId = `intent/${ruleName}`;
 
 const testFile = path.resolve('src/features/example/__tests__/example.test.ts');
@@ -91,9 +93,10 @@ describe('no-class-name-assertions-in-tests baseline ratchet', () => {
           .filter(([file, count]) => (current[file] ?? 0) < count)
           .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
       );
-      expect(stale, 'lower or remove these baseline counts; the assertions were rewritten').toEqual(
-        {},
-      );
+      expect(
+        stale,
+        `lower or remove these baseline counts; the assertions were rewritten (run ${updateCommand})`,
+      ).toEqual({});
       const grown = Object.fromEntries(
         Object.entries(current)
           .filter(([file, count]) => count > (baseline[file] ?? 0))
@@ -101,7 +104,7 @@ describe('no-class-name-assertions-in-tests baseline ratchet', () => {
       );
       expect(
         grown,
-        'new class-name assertions; assert behaviour instead of raising the baseline',
+        `new class-name assertions; assert behaviour instead of raising the baseline; a rule new in this change records them with ${updateCommand}`,
       ).toEqual({});
     },
     RATCHET_LINT_TIMEOUT,

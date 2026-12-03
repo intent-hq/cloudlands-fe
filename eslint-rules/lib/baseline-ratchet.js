@@ -285,6 +285,145 @@ export function readComparisonBaseline({ cwd, env = process.env, rules } = {}) {
   };
 }
 
+/** The supported way to rewrite `rules`' baselines from a fresh lint. */
+export function updateBaselineCommand(rules) {
+  return `pnpm run lint:update-baseline ${[rules].flat().join(' ')}`;
+}
+
+/**
+ * Plan one rule's baseline from a fresh lint. `entries` maps each tolerated file to its
+ * entry object and `current` maps each linted file to its violation count. A counted
+ * entry is lowered (other keys kept) or deleted at zero; a file exemption is deleted at
+ * zero and otherwise kept. A raised count or a new file is `growth`, which is written
+ * only with `allowGrowth`.
+ */
+export function planBaselineUpdate(entries, current, { allowGrowth = false } = {}) {
+  const writes = {};
+  const deletes = [];
+  const growth = [];
+  const files = [...new Set([...Object.keys(entries), ...Object.keys(current)])].sort();
+  for (const file of files) {
+    const entry = entries[file];
+    const count = current[file] ?? 0;
+    if (entry && count === 0) {
+      deletes.push(file);
+      continue;
+    }
+    if (entry && !('count' in entry)) continue;
+    const baseline = entry?.count ?? 0;
+    if (count === baseline) continue;
+    if (count > baseline) {
+      growth.push({ file, baseline, current: count });
+      if (!allowGrowth) continue;
+    }
+    writes[file] = { ...entry, count };
+  }
+  return { writes, deletes, growth };
+}
+
+/** Throws for rules that no `eslint.config.js` entry enables: a lint would find nothing. */
+export function assertRulesEnabled(config, rules) {
+  const missing = rules.filter((rule) => !ruleScopeOverrides(config, `intent/${rule}`).length);
+  if (missing.length) {
+    throw new Error(`Rules not enabled in eslint.config.js: ${missing.join(', ')}`);
+  }
+}
+
+/** `{ [source]: entry }` for one rule's checked-out entry files. */
+function readRuleEntries(cwd, rule) {
+  const dir = path.join(cwd, baselinesDir, rule);
+  if (!fs.existsSync(dir)) return {};
+  const entries = {};
+  for (const relative of fs.readdirSync(dir, { recursive: true })) {
+    const file = path.join(dir, relative);
+    if (!fs.statSync(file).isFile()) continue;
+    const name = `${baselinesDir}/${rule}/${relative.split(path.sep).join('/')}`;
+    if (!name.endsWith('.json')) throw new Error(`${name}: expected <rule>/<source path>.json`);
+    const source = relative.split(path.sep).join('/').slice(0, -'.json'.length);
+    entries[source] = parseEntry(name, fs.readFileSync(file, 'utf8'));
+  }
+  return entries;
+}
+
+function removeEmptyDirs(dir, stop) {
+  for (let current = dir; current.startsWith(stop); current = path.dirname(current)) {
+    if (!fs.existsSync(current) || fs.readdirSync(current).length) return;
+    fs.rmdirSync(current);
+    if (current === stop) return;
+  }
+}
+
+function applyBaselinePlan(cwd, rule, { writes, deletes }) {
+  const dir = path.join(cwd, baselinesDir, rule);
+  for (const [file, entry] of Object.entries(writes)) {
+    const target = path.join(dir, `${file}.json`);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, `${JSON.stringify(entry, null, 2)}\n`);
+  }
+  for (const file of deletes) {
+    const target = path.join(dir, `${file}.json`);
+    fs.rmSync(target);
+    removeEmptyDirs(path.dirname(target), dir);
+  }
+}
+
+/**
+ * Rewrite each rule's entry files from `counts` (`{ [rule]: { [file]: violations } }`,
+ * a fresh lint at zero debt). Counts only go down unless the rule is new at the
+ * comparison revision (see `readComparisonBaseline`): its `eslint.config.js` does not
+ * name the rule and its design-system registry does not list it. Any refused growth
+ * throws before a file is written.
+ */
+export function updateRuleBaselines({ cwd, counts, env = process.env }) {
+  const rules = Object.keys(counts);
+  const comparison = readComparisonBaseline({ cwd, env, rules });
+  const comparisonConfig = gitShow(comparison.ref, cwd, configPath);
+  const isNew = (rule) =>
+    comparisonConfig !== undefined &&
+    !comparisonConfig.includes(`'intent/${rule}'`) &&
+    !(comparison.rules ?? []).includes(rule);
+  const plans = rules.map((rule) => {
+    const entries = readRuleEntries(cwd, rule);
+    const allowGrowth = isNew(rule);
+    return {
+      rule,
+      entries,
+      allowGrowth,
+      plan: planBaselineUpdate(entries, counts[rule], { allowGrowth }),
+    };
+  });
+  const refused = plans.filter(({ allowGrowth, plan }) => !allowGrowth && plan.growth.length);
+  if (refused.length) {
+    throw new Error(
+      [
+        `Refusing to raise a baseline that exists at ${comparison.ref}; nothing was written.`,
+        'Fix these new violations instead (only a rule new at that revision may grow):',
+        ...refused.flatMap(({ rule, plan }) => [
+          `${rule}:`,
+          ...plan.growth.map(
+            ({ file, baseline, current }) => `  ${file}: ${baseline} → ${current}`,
+          ),
+        ]),
+      ].join('\n'),
+    );
+  }
+  const changes = {};
+  for (const { rule, entries, plan } of plans) {
+    applyBaselinePlan(cwd, rule, plan);
+    const writes = Object.entries(plan.writes).map(([file, { count }]) => ({
+      file,
+      from: entries[file]?.count ?? 0,
+      to: count,
+    }));
+    changes[rule] = {
+      lowered: writes.filter(({ from, to }) => to < from),
+      removed: plan.deletes,
+      added: writes.filter(({ from, to }) => to > from),
+    };
+  }
+  return { ref: comparison.ref, changes };
+}
+
 function isEnabled(setting) {
   const severity = Array.isArray(setting) ? setting[0] : setting;
   return severity !== undefined && severity !== 'off' && severity !== 0;

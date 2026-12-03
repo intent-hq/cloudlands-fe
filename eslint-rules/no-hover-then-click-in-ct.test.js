@@ -13,6 +13,7 @@ import {
   findBaselineGrowth,
   loadBaseline,
   readComparisonBaseline,
+  updateBaselineCommand,
 } from './lib/baseline-ratchet.js';
 import { RATCHET_LINT_TIMEOUT, ratchetLintCounts } from './lib/ratchet-lint.js';
 import rule from './no-hover-then-click-in-ct.js';
@@ -23,6 +24,7 @@ const ruleName = 'no-hover-then-click-in-ct';
 // `{ "count": N }`; lower it as sites are converted and delete the file at zero.
 const baselineTree = loadBaseline({ cwd: root, rules: [ruleName] });
 const baseline = baselineCounts(baselineTree[ruleName]) ?? {};
+const updateCommand = updateBaselineCommand(ruleName);
 const ruleId = `intent/${ruleName}`;
 
 const specRelative = 'src/lib/components/example/example.ct.spec.ts';
@@ -98,7 +100,10 @@ describe('no-hover-then-click-in-ct baseline ratchet', () => {
           .filter(([file, count]) => (current[file] ?? 0) < count)
           .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
       );
-      expect(stale, 'lower or remove these baseline counts; the sites were converted').toEqual({});
+      expect(
+        stale,
+        `lower or remove these baseline counts; the sites were converted (run ${updateCommand})`,
+      ).toEqual({});
       const grown = Object.fromEntries(
         Object.entries(current)
           .filter(([file, count]) => count > (baseline[file] ?? 0))
@@ -106,7 +111,7 @@ describe('no-hover-then-click-in-ct baseline ratchet', () => {
       );
       expect(
         grown,
-        'new hover-then-click sites; use activateHoverAction instead of raising the baseline',
+        `new hover-then-click sites; use activateHoverAction instead of raising the baseline; a rule new in this change records them with ${updateCommand}`,
       ).toEqual({});
     },
     RATCHET_LINT_TIMEOUT,

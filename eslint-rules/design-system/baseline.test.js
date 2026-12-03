@@ -6,6 +6,7 @@ import {
   baselineFiles,
   loadBaseline,
   readComparisonBaseline,
+  updateBaselineCommand,
 } from '../lib/baseline-ratchet.js';
 import { RATCHET_LINT_TIMEOUT, ratchetLintCounts } from '../lib/ratchet-lint.js';
 import { designSystemRules } from './index.js';
@@ -63,7 +64,10 @@ describe('design-system ESLint baseline', () => {
           .sort();
         if (added.length) additions[rule] = added;
       }
-      expect(additions).toEqual({});
+      expect(
+        additions,
+        `new design-system violations; fix them instead of raising the baseline; a rule new in this change records them with ${updateBaselineCommand(Object.keys(additions))}`,
+      ).toEqual({});
     },
     RATCHET_LINT_TIMEOUT,
   );

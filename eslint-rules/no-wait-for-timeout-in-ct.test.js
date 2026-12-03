@@ -12,6 +12,7 @@ import {
   findBaselineGrowth,
   loadBaseline,
   readComparisonBaseline,
+  updateBaselineCommand,
 } from './lib/baseline-ratchet.js';
 import { RATCHET_LINT_TIMEOUT, ratchetLintCounts } from './lib/ratchet-lint.js';
 import rule from './no-wait-for-timeout-in-ct.js';
@@ -22,6 +23,7 @@ const ruleName = 'no-wait-for-timeout-in-ct';
 // `{ "count": N }`; lower it as sleeps are replaced and delete the file at zero.
 const baselineTree = loadBaseline({ cwd: root, rules: [ruleName] });
 const baseline = baselineCounts(baselineTree[ruleName]) ?? {};
+const updateCommand = updateBaselineCommand(ruleName);
 const ruleId = `intent/${ruleName}`;
 
 const specRelative = 'src/lib/components/example/example.ct.spec.ts';
@@ -97,7 +99,10 @@ describe('no-wait-for-timeout-in-ct baseline ratchet', () => {
           .filter(([file, count]) => (current[file] ?? 0) < count)
           .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
       );
-      expect(stale, 'lower or remove these baseline counts; the sleeps were replaced').toEqual({});
+      expect(
+        stale,
+        `lower or remove these baseline counts; the sleeps were replaced (run ${updateCommand})`,
+      ).toEqual({});
       const grown = Object.fromEntries(
         Object.entries(current)
           .filter(([file, count]) => count > (baseline[file] ?? 0))
@@ -105,7 +110,7 @@ describe('no-wait-for-timeout-in-ct baseline ratchet', () => {
       );
       expect(
         grown,
-        'new page.waitForTimeout sleeps; wait for motion or state instead of raising the baseline',
+        `new page.waitForTimeout sleeps; wait for motion or state instead of raising the baseline; a rule new in this change records them with ${updateCommand}`,
       ).toEqual({});
     },
     RATCHET_LINT_TIMEOUT,
