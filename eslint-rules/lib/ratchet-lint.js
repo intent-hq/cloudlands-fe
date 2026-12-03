@@ -12,7 +12,8 @@ export { RATCHET_LINT_DIR_KEY };
  * Every ratchet suite compares a lint of the real tree against its baseline. Each one
  * used to lint the tree for its own rule, so a lint-setup change paid for the same full
  * parse a dozen times. Within one Vitest run the first suite to ask now lints every rule
- * below in one pass and the others read its counts.
+ * below in one pass and the others read its counts. None of them reads TypeScript types,
+ * so the pass skips building the type-aware program (a rule that needs one throws).
  */
 export const ratchetedRuleIds = [
   'no-class-name-assertions-in-tests',
@@ -98,7 +99,7 @@ async function sharedCounts({ cwd, dir, lint, pollMs }) {
       fs.closeSync(fd);
       let lead;
       try {
-        lead = { counts: await lint({ cwd, ruleIds: ratchetedRuleIds }) };
+        lead = { counts: await lint({ cwd, ruleIds: ratchetedRuleIds, typeInformation: false }) };
       } catch (error) {
         lead = { error: error?.stack ?? String(error) };
       }
@@ -133,6 +134,6 @@ export async function ratchetLintCounts(ruleIds, options = {}) {
   }
   const counts = dir
     ? await sharedCounts({ cwd, dir, lint, pollMs })
-    : await lint({ cwd, ruleIds: ids });
+    : await lint({ cwd, ruleIds: ids, typeInformation: false });
   return Object.fromEntries(ids.map((id) => [id, counts[id] ?? {}]));
 }

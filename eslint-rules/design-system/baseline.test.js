@@ -37,10 +37,9 @@ describe('design-system ESLint baseline', () => {
   });
 
   // Lints every file the real `eslint.config.js` applies these rules to (same entries,
-  // same language options incl. the type-aware main-process parser, same global
-  // ignores), so this ratchet and `pnpm lint` cannot disagree on scope. The lint is
-  // shared with the other ratchet suites; keep the budget local to the ratchets, since a
-  // global timeout increase would hide unrelated hung tests.
+  // same global ignores), so this ratchet and `pnpm lint` cannot disagree on scope. The
+  // lint is shared with the other ratchet suites; keep the budget local to the ratchets,
+  // since a global timeout increase would hide unrelated hung tests.
   it(
     'only shrinks: current violations never exceed the checked-in baseline',
     async () => {

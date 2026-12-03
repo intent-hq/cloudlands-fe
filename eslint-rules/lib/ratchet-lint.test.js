@@ -47,7 +47,7 @@ describe('ratchetLintCounts with a shared run directory', () => {
       ratchetLintCounts([ruleA, ruleB], { cwd, dir, lint, pollMs: 5 }),
     ]);
 
-    expect(calls).toEqual([{ cwd, ruleIds: ratchetedRuleIds }]);
+    expect(calls).toEqual([{ cwd, ruleIds: ratchetedRuleIds, typeInformation: false }]);
     expect(results).toEqual([
       { [ruleA]: { 'src/a.ts': 2 } },
       { [ruleB]: {} },
@@ -132,7 +132,7 @@ describe('ratchetLintCounts without a shared run directory', () => {
     await expect(ratchetLintCounts(ruleA, { cwd, dir: undefined, lint })).resolves.toEqual({
       [ruleA]: { 'src/a.ts': 1 },
     });
-    expect(calls).toEqual([{ cwd, ruleIds: [ruleA] }]);
+    expect(calls).toEqual([{ cwd, ruleIds: [ruleA], typeInformation: false }]);
   });
 });
 
