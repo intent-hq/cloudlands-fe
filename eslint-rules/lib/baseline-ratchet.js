@@ -295,9 +295,14 @@ export function updateBaselineCommand(rules) {
  * entry object and `current` maps each linted file to its violation count. A counted
  * entry is lowered (other keys kept) or deleted at zero; a file exemption is deleted at
  * zero and otherwise kept. A raised count or a new file is `growth`, which is written
- * only with `allowGrowth`.
+ * only with `allowGrowth`; a new file gets `newEntry`'s keys, plus its count when the
+ * rule is `counted`.
  */
-export function planBaselineUpdate(entries, current, { allowGrowth = false } = {}) {
+export function planBaselineUpdate(
+  entries,
+  current,
+  { allowGrowth = false, newEntry = {}, counted = true } = {},
+) {
   const writes = {};
   const deletes = [];
   const growth = [];
@@ -316,7 +321,7 @@ export function planBaselineUpdate(entries, current, { allowGrowth = false } = {
       growth.push({ file, baseline, current: count });
       if (!allowGrowth) continue;
     }
-    writes[file] = { ...entry, count };
+    writes[file] = entry ? { ...entry, count } : { ...newEntry, ...(counted && { count }) };
   }
   return { writes, deletes, growth };
 }
@@ -367,14 +372,45 @@ function applyBaselinePlan(cwd, rule, { writes, deletes }) {
   }
 }
 
+/** Whether a config entry passes the rule a `baseline` option, which honors counts. */
+function takesCountedBaseline(config, rule) {
+  return config.some((entry) => {
+    const setting = entry.rules?.[`intent/${rule}`];
+    const options = Array.isArray(setting) ? setting[1] : undefined;
+    return options !== null && typeof options === 'object' && 'baseline' in options;
+  });
+}
+
+/**
+ * The keys a new rule's added entries start from: `owner` / `reason` when given, else
+ * the one pair the rule's entries share. Throws when the rule needs them (a
+ * design-system rule, or one whose entries carry them) and none is available.
+ */
+function newEntryTemplate(rule, entries, { owner, reason, required }) {
+  if (owner === undefined && reason === undefined) {
+    const pairs = new Set(
+      Object.values(entries).map((entry) => JSON.stringify([entry.owner, entry.reason])),
+    );
+    if (pairs.size === 1) [owner, reason] = JSON.parse([...pairs][0]);
+  }
+  if (required && (!owner || !reason)) {
+    throw new Error(
+      `${rule}: new entries need an owner and a reason: pass --owner <team> --reason <why>`,
+    );
+  }
+  return { ...(owner && { owner }), ...(reason && { reason }) };
+}
+
 /**
  * Rewrite each rule's entry files from `counts` (`{ [rule]: { [file]: violations } }`,
  * a fresh lint at zero debt). Counts only go down unless the rule is new at the
  * comparison revision (see `readComparisonBaseline`): its `eslint.config.js` does not
- * name the rule and its design-system registry does not list it. Any refused growth
- * throws before a file is written.
+ * name the rule and its design-system registry does not list it. A new rule's added
+ * entries are counted only when `config` passes the rule a `baseline` option (or its
+ * entries are counted), else whole-file exemptions, and carry `owner` / `reason` (see
+ * `newEntryTemplate`). Any refusal throws before a file is written.
  */
-export function updateRuleBaselines({ cwd, counts, env = process.env }) {
+export function updateRuleBaselines({ cwd, counts, config, env = process.env, owner, reason }) {
   const rules = Object.keys(counts);
   const comparison = readComparisonBaseline({ cwd, env, rules });
   const comparisonConfig = gitShow(comparison.ref, cwd, configPath);
@@ -382,21 +418,38 @@ export function updateRuleBaselines({ cwd, counts, env = process.env }) {
     comparisonConfig !== undefined &&
     !comparisonConfig.includes(`'intent/${rule}'`) &&
     !(comparison.rules ?? []).includes(rule);
+  const indexPath = path.join(cwd, rulesIndexPath);
+  const designSystem = fs.existsSync(indexPath)
+    ? parseRegisteredRules(fs.readFileSync(indexPath, 'utf8'))
+    : [];
+  const errors = [];
   const plans = rules.map((rule) => {
     const entries = readRuleEntries(cwd, rule);
     const allowGrowth = isNew(rule);
-    return {
-      rule,
-      entries,
-      allowGrowth,
-      plan: planBaselineUpdate(entries, counts[rule], { allowGrowth }),
-    };
+    const values = Object.values(entries);
+    const counted = takesCountedBaseline(config, rule) || values.some((entry) => 'count' in entry);
+    let newEntry = {};
+    if (allowGrowth && Object.keys(counts[rule]).some((file) => !entries[file])) {
+      try {
+        newEntry = newEntryTemplate(rule, entries, {
+          owner,
+          reason,
+          required:
+            designSystem.includes(rule) ||
+            values.some((entry) => 'owner' in entry || 'reason' in entry),
+        });
+      } catch (error) {
+        errors.push(error.message);
+      }
+    }
+    const plan = planBaselineUpdate(entries, counts[rule], { allowGrowth, counted, newEntry });
+    return { rule, entries, allowGrowth, plan };
   });
   const refused = plans.filter(({ allowGrowth, plan }) => !allowGrowth && plan.growth.length);
   if (refused.length) {
-    throw new Error(
+    errors.unshift(
       [
-        `Refusing to raise a baseline that exists at ${comparison.ref}; nothing was written.`,
+        `Refusing to raise a baseline that exists at ${comparison.ref}.`,
         'Fix these new violations instead (only a rule new at that revision may grow):',
         ...refused.flatMap(({ rule, plan }) => [
           `${rule}:`,
@@ -407,19 +460,18 @@ export function updateRuleBaselines({ cwd, counts, env = process.env }) {
       ].join('\n'),
     );
   }
+  if (errors.length) throw new Error(`${errors.join('\n')}\nNothing was written.`);
   const changes = {};
   for (const { rule, entries, plan } of plans) {
     applyBaselinePlan(cwd, rule, plan);
-    const writes = Object.entries(plan.writes).map(([file, { count }]) => ({
-      file,
-      from: entries[file]?.count ?? 0,
-      to: count,
-    }));
-    changes[rule] = {
-      lowered: writes.filter(({ from, to }) => to < from),
-      removed: plan.deletes,
-      added: writes.filter(({ from, to }) => to > from),
-    };
+    const lowered = [];
+    const added = [];
+    for (const [file, entry] of Object.entries(plan.writes)) {
+      const from = entries[file]?.count ?? 0;
+      const to = entry.count ?? 'uncounted';
+      (to !== 'uncounted' && to < from ? lowered : added).push({ file, from, to });
+    }
+    changes[rule] = { lowered, removed: plan.deletes, added };
   }
   return { ref: comparison.ref, changes };
 }
@@ -492,7 +544,8 @@ export const untypedParsing = {
  * A config-derived glob that a global ignore covers entirely (or that matches nothing)
  * contributes no files rather than failing the run, as `lintFiles(['.'])` would.
  * `typeInformation: false` parses the type-aware files without a TypeScript program,
- * which only rules that read types need. `eslintClass` is injectable for tests.
+ * which only rules that read types need. Throws when a linted file cannot be parsed.
+ * `eslintClass` is injectable for tests.
  */
 export async function lintRuleFromRepoConfig({
   cwd,
@@ -512,12 +565,17 @@ export async function lintRuleFromRepoConfig({
   });
   const results = await eslint.lintFiles(lintPatterns(overrides));
   const counts = Object.fromEntries(ids.map((ruleId) => [ruleId, {}]));
+  const fatal = [];
   for (const result of results) {
     const file = path.relative(cwd, result.filePath).split(path.sep).join('/');
     for (const message of result.messages) {
+      if (message.fatal) fatal.push(`${file}:${message.line}: ${message.message}`);
       const perFile = counts[message.ruleId];
       if (perFile) perFile[file] = (perFile[file] ?? 0) + 1;
     }
   }
+  // A file ESLint cannot parse reports no rule messages; counting it as clean would
+  // delete or under-report its baseline.
+  if (fatal.length) throw new Error(`Could not lint ${fatal.join('\n')}`);
   return counts;
 }
