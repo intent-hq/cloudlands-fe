@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   baselineFromResults,
   checkPreviews,
+  externalHostRules,
   formatPreviewReport,
   isExternalResourceFailure,
   isExternalUrl,
@@ -322,6 +323,13 @@ describe('external resources', () => {
     expect(isExternalUrl(`ws://127.0.0.1:5190/`, origin)).toBe(false);
     expect(isExternalUrl('data:image/png;base64,AAAA', origin)).toBe(false);
     expect(isExternalUrl(`blob:${origin}/123`, origin)).toBe(false);
+  });
+
+  it('makes every host but the dev server unresolvable', () => {
+    expect(externalHostRules('http://127.0.0.1:5190/')).toBe('MAP * ~NOTFOUND, EXCLUDE 127.0.0.1');
+    expect(externalHostRules('https://daemon.localhost:8443/')).toBe(
+      'MAP * ~NOTFOUND, EXCLUDE daemon.localhost',
+    );
   });
 
   it('ignores only failed loads of external resources', () => {

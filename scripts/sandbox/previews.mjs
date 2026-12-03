@@ -122,6 +122,12 @@ function outcomeFailed(outcome) {
 // Previews must not depend on the internet: the check blocks every request
 // that leaves the dev server, and a blocked or failed external load (a brand
 // logo from a CDN, cloudlands-fe#5350's first queue run) is not a preview error.
+// Blocking happens in DNS, not with a Playwright route: a route turns off the
+// context's HTTP cache, which cacheModulesPlugin depends on.
+export function externalHostRules(baseUrl) {
+  return `MAP * ~NOTFOUND, EXCLUDE ${new URL(baseUrl).hostname}`;
+}
+
 export function isExternalUrl(url, origin) {
   let parsed;
   try {
@@ -383,19 +389,13 @@ export async function runPreviewCheck(options, baseline = {}) {
         });
     const baseUrl = options.baseUrl ?? server.baseUrl;
     const { chromium } = await import('playwright');
-    browser = await chromium.launch({ headless: true, channel: 'chromium' });
-    const origin = new URL(baseUrl).origin;
-    const newContext = async () => {
-      const created = await browser.newContext({
-        viewport: { width: CAPTURE.width, height: 900 },
-        deviceScaleFactor: 1,
-      });
-      await created.route(
-        (url) => isExternalUrl(url.href, origin),
-        (route) => route.abort('blockedbyclient'),
-      );
-      return created;
-    };
+    browser = await chromium.launch({
+      headless: true,
+      channel: 'chromium',
+      args: [`--host-resolver-rules=${externalHostRules(baseUrl)}`],
+    });
+    const newContext = () =>
+      browser.newContext({ viewport: { width: CAPTURE.width, height: 900 }, deviceScaleFactor: 1 });
     const listContext = await newContext();
     const ids = selectPreviewIds(
       await listCatalogIds(listContext, baseUrl, options.timeout),
