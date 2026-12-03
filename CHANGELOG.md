@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.417.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.416.0...v2.417.0) (2026-12-03)
+
+
+### 🚀 Features
+
+* **remote-machines:** graduate remote agents from Labs ([#5289](https://github.com/intent-hq/cloudlands-fe/issues/5289)) ([003c0f9](https://github.com/intent-hq/cloudlands-fe/commit/003c0f957b566be2ce2cc87f5c81163b6853305b))
+
 ## [2.416.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.415.0...v2.416.0) (2026-12-03)
 
 
