@@ -4,6 +4,22 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.413.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.412.5...v2.413.0) (2026-12-03)
+
+
+### 🚀 Features
+
+* **lineage:** show sibling workspaces in the Related tree ([#5327](https://github.com/intent-hq/cloudlands-fe/issues/5327)) ([bdd6a2c](https://github.com/intent-hq/cloudlands-fe/commit/bdd6a2cd10eaf522279fce24381827f32e7cf702))
+* **notes:** open note videos in the video lightbox on click ([#5314](https://github.com/intent-hq/cloudlands-fe/issues/5314)) ([09f0dce](https://github.com/intent-hq/cloudlands-fe/commit/09f0dcec94dab04961936fc9af30241996457404))
+* **sidebar:** hide Browsers and Shells tabs when they have nothing to list ([#5307](https://github.com/intent-hq/cloudlands-fe/issues/5307)) ([81c97f3](https://github.com/intent-hq/cloudlands-fe/commit/81c97f366643fe5a6d065b7306692f0309ec1501))
+* unify intent:// agent and message links, NavLink validation, and tab Copy link ([#5328](https://github.com/intent-hq/cloudlands-fe/issues/5328)) ([9053a3e](https://github.com/intent-hq/cloudlands-fe/commit/9053a3e08d6013a3ab12a700dd364d47085e8e0a))
+
+
+### 🐛 Bug Fixes
+
+* **dev:** make the web dev server load through the client tunnel in minutes ([#5315](https://github.com/intent-hq/cloudlands-fe/issues/5315)) ([8805116](https://github.com/intent-hq/cloudlands-fe/commit/88051169c0cc3053cd59fd4a7a969bc0a511574a))
+* **i18n:** read `<` inside Svelte block tags as code in the strings gate ([#5329](https://github.com/intent-hq/cloudlands-fe/issues/5329)) ([f664e78](https://github.com/intent-hq/cloudlands-fe/commit/f664e78deac9f9fc91f10f5ac782a1ae70b4fb33))
+
 ## [2.412.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.412.4...v2.412.5) (2026-12-03)
 
 
