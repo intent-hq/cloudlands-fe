@@ -5,6 +5,7 @@ import { createMockWorkspace } from '../../test/factories/workspace.factory';
 import {
   buildLineageRows,
   canStartFromWorkspace,
+  compareByCreatedAt,
   filterLineageRows,
   lineageGutters,
   prefillForParent,
@@ -67,6 +68,66 @@ describe('canStartFromWorkspace', () => {
     expect(canStartFromWorkspace(ws('a', { status: WorkspaceStatus.Deleted }))).toBe(false);
     expect(canStartFromWorkspace(ws('a', { pendingDeleteAt: '2026-12-01T00:00:00Z' }))).toBe(false);
     expect(canStartFromWorkspace(undefined)).toBe(false);
+  });
+});
+
+describe('compareByCreatedAt', () => {
+  const at = (id: string, createdAt: string) => ({ id: WorkspaceId(id), createdAt });
+  const ids = (items: { id: string }[]) => items.map((item) => item.id);
+  const permutations = <T>(items: T[]): T[][] =>
+    items.length <= 1
+      ? [items]
+      : items.flatMap((item, index) =>
+          permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [
+            item,
+            ...rest,
+          ]),
+        );
+
+  it('orders whole and fractional seconds in the same second by time', () => {
+    const whole = at('b-whole', '2026-11-01T00:00:05Z');
+    const fraction = at('a-fraction', '2026-11-01T00:00:05.123Z');
+    expect(ids([fraction, whole].sort(compareByCreatedAt))).toEqual(['b-whole', 'a-fraction']);
+    expect(compareByCreatedAt(whole, fraction)).toBeLessThan(0);
+  });
+
+  it('compares an offset timestamp by the instant it names', () => {
+    const offset = at('a-offset', '2026-11-01T01:00:00+02:00');
+    const utc = at('b-utc', '2026-11-01T00:00:00Z');
+    expect(ids([utc, offset].sort(compareByCreatedAt))).toEqual(['a-offset', 'b-utc']);
+  });
+
+  it('sorts a missing or invalid createdAt after valid ones', () => {
+    const valid = at('z-valid', '2026-11-01T00:00:00Z');
+    const empty = at('a-empty', '');
+    const garbage = at('b-garbage', 'not a date');
+    const missing = { id: WorkspaceId('c-missing'), createdAt: undefined as unknown as string };
+    expect(ids([empty, garbage, missing, valid].sort(compareByCreatedAt))).toEqual([
+      'z-valid',
+      'a-empty',
+      'b-garbage',
+      'c-missing',
+    ]);
+  });
+
+  it('breaks an equal time by id, even when the text differs', () => {
+    const b = at('b', '2026-11-01T02:00:00+02:00');
+    const a = at('a', '2026-11-01T00:00:00.000Z');
+    expect(ids([b, a].sort(compareByCreatedAt))).toEqual(['a', 'b']);
+    expect(compareByCreatedAt(a, a)).toBe(0);
+  });
+
+  it('gives the same order for every input order', () => {
+    const items = [
+      at('e', 'nope'),
+      at('d', '2026-11-01T00:00:05.5Z'),
+      at('c', '2026-11-01T00:00:05Z'),
+      at('b', '2026-11-01T02:00:05+02:00'),
+      at('a', '2026-10-31T23:59:59.999Z'),
+    ];
+    for (const order of permutations(items)) {
+      expect(ids([...order].sort(compareByCreatedAt))).toEqual(['a', 'b', 'c', 'd', 'e']);
+    }
   });
 });
 
@@ -194,6 +255,31 @@ describe('buildLineageRows', () => {
       ];
       expect(shape(buildLineageRows('m-current', [parent, z, tied, a]))).toEqual(expected);
       expect(shape(buildLineageRows('m-current', [a, tied, z, parent]))).toEqual(expected);
+    });
+
+    it('orders siblings by time, not by timestamp text', () => {
+      const fraction = ws('a-fraction', {
+        parentWorkspaceId: 'parent',
+        createdAt: '2026-11-02T00:00:05.123Z',
+      });
+      const self = ws('m-current', {
+        parentWorkspaceId: 'parent',
+        createdAt: '2026-11-02T00:00:05Z',
+      });
+      const offset = ws('z-offset', {
+        parentWorkspaceId: 'parent',
+        createdAt: '2026-11-02T01:00:00+02:00',
+      });
+      const undated = ws('b-undated', { parentWorkspaceId: 'parent', createdAt: '' });
+      expect(
+        shape(buildLineageRows('m-current', [parent, undated, fraction, self, offset])),
+      ).toEqual([
+        ['parent', 'parent', 0],
+        ['z-offset', 'sibling', 1],
+        ['m-current', 'current', 1],
+        ['a-fraction', 'sibling', 1],
+        ['b-undated', 'sibling', 1],
+      ]);
     });
 
     it("does not list a sibling's own children", () => {

@@ -108,6 +108,23 @@ describe('layoutHomeLineage', () => {
     });
   });
 
+  it('stacks siblings by creation time, not by timestamp text', () => {
+    const family = [
+      ws('root'),
+      ws('a-undated', 'root', 1, { createdAt: 'invalid' }),
+      ws('b-fraction', 'root', 1, { createdAt: '2026-11-02T00:00:05.123Z' }),
+      ws('c-whole', 'root', 1, { createdAt: '2026-11-02T00:00:05Z' }),
+      ws('d-offset', 'root', 1, { createdAt: '2026-11-02T01:00:00+02:00' }),
+    ];
+    expect(cells(family)).toEqual([
+      ['root', 0, 0, false],
+      ['d-offset', 1, 0, false],
+      ['c-whole', 1, 1, false],
+      ['b-fraction', 1, 2, false],
+      ['a-undated', 1, 3, false],
+    ]);
+  });
+
   it('roots a workspace whose parent is out of scope', () => {
     const scoped = [ws('mid', 'outside'), ws('leaf', 'mid', 2)];
     expect(cells(scoped)).toEqual([
