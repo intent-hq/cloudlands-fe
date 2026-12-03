@@ -35,6 +35,9 @@
   <SettingsFieldRow
     id="machine-strategy-field"
     label={m.remoteMachines_strategy_label()}
+    description={strategy === 'leastBusy'
+      ? m.remoteMachines_strategy_leastBusy_description()
+      : undefined}
     busy={saving}
   >
     <Switch
@@ -42,6 +45,7 @@
       bind:checked={() => strategy === 'order', handleChange}
       disabled={!owner || saving}
       ariaLabelledby="machine-strategy-field-label"
+      ariaDescribedby={strategy === 'leastBusy' ? 'machine-strategy-field-description' : undefined}
     />
   </SettingsFieldRow>
 </div>
