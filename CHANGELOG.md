@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.420.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.420.3...v2.420.4) (2026-12-03)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** render Intent block fences indented under list items ([#5372](https://github.com/intent-hq/cloudlands-fe/issues/5372)) ([12bb3b6](https://github.com/intent-hq/cloudlands-fe/commit/12bb3b6f71c9085fddc4f1e28a9521bdba08374a))
+
 ## [2.420.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.420.2...v2.420.3) (2026-12-03)
 
 
