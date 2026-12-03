@@ -7,7 +7,12 @@ import Harness from './SpecRenameHarness.svelte';
 test.use({ viewport: { width: 760, height: 560 }, reducedMotion: 'reduce' });
 
 const applied = { ok: true, noteId: 'spec', title: 'Plan' };
-const skipped = { ok: true, noteId: 'spec', skipped: true, reason: 'spec title cannot be modified' };
+const skipped = {
+  ok: true,
+  noteId: 'spec',
+  skipped: true,
+  reason: 'spec title cannot be modified',
+};
 
 const sidebar = (page: Page) => page.locator('[data-sidebar]');
 const tabBar = (page: Page) => page.locator('[data-tab-bar]');
@@ -86,7 +91,9 @@ for (const theme of ['light', 'dark'] as const) {
     if (theme === 'dark') {
       await page.evaluate(() => document.documentElement.classList.add('dark'));
     }
-    await mount(Harness, { props: { workspaceId: `spec-rename-shot-${theme}`, specTitle: 'Plan' } });
+    await mount(Harness, {
+      props: { workspaceId: `spec-rename-shot-${theme}`, specTitle: 'Plan' },
+    });
     await expect(sidebar(page)).toBeVisible();
     await saveShot(page, info, `spec-renamed-${theme}`);
   });

@@ -20,8 +20,10 @@
   import ChatMessage from '$lib/components/chat/ChatMessage.svelte';
   import NotesPanel from '../NotesPanel.svelte';
 
-  let { workspaceId = 'spec-rename-ws', specTitle = 'Spec' }: { workspaceId?: string; specTitle?: string } =
-    $props();
+  let {
+    workspaceId = 'spec-rename-ws',
+    specTitle = 'Spec',
+  }: { workspaceId?: string; specTitle?: string } = $props();
 
   const timestamp = '2026-12-03T12:00:00.000Z';
   const ws = WorkspaceId(workspaceId);
@@ -70,9 +72,7 @@
     id: 'spec-rename-message',
     role: 'user',
     timestamp,
-    contentBlocks: [
-      { type: 'text', text: '[Currently viewing: Spec]\n\nPlease review the plan.' },
-    ],
+    contentBlocks: [{ type: 'text', text: '[Currently viewing: Spec]\n\nPlease review the plan.' }],
   };
 
   const notes$ = selectAllNotes(writable(workspaceId));
@@ -91,7 +91,14 @@
     <div class="w-[640px] overflow-hidden rounded-lg border border-border bg-card" data-tab-bar>
       <PanelTabBar
         tabs={[
-          { id: 'spec-tab', type: 'note', title: 'Spec', noteId: 'spec', workspaceId, closable: true },
+          {
+            id: 'spec-tab',
+            type: 'note',
+            title: 'Spec',
+            noteId: 'spec',
+            workspaceId,
+            closable: true,
+          },
         ]}
         activeTabId="spec-tab"
         panelId="spec-rename-panel"
