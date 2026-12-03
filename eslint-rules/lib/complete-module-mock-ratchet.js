@@ -8,6 +8,7 @@ import {
   findBaselineGrowth,
   loadBaseline,
   readComparisonBaseline,
+  updateBaselineCommand,
 } from './baseline-ratchet.js';
 import { RATCHET_LINT_TIMEOUT, ratchetLintCounts } from './ratchet-lint.js';
 
@@ -28,6 +29,7 @@ export function describeCompleteModuleMockRatchet({
   const ruleId = `intent/${ruleName}`;
   const baselineTree = loadBaseline({ cwd: root, rules: [ruleName] });
   const baseline = baselineCounts(baselineTree[ruleName]) ?? {};
+  const updateCommand = updateBaselineCommand(ruleName);
 
   it('rejects a new hand-written factory in unit tests and test helpers, not production source', async () => {
     const eslint = new ESLint({
@@ -90,9 +92,10 @@ export function describeCompleteModuleMockRatchet({
           .filter(([file, count]) => (current[file] ?? 0) < count)
           .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
       );
-      expect(stale, 'lower or remove these baseline counts; the factories were migrated').toEqual(
-        {},
-      );
+      expect(
+        stale,
+        `lower or remove these baseline counts; the factories were migrated (run ${updateCommand})`,
+      ).toEqual({});
       const grown = Object.fromEntries(
         Object.entries(current)
           .filter(([file, count]) => count > (baseline[file] ?? 0))
@@ -100,7 +103,7 @@ export function describeCompleteModuleMockRatchet({
       );
       expect(
         grown,
-        'new hand-written factories; use the shared helper instead of raising the baseline',
+        `new hand-written factories; use the shared helper instead of raising the baseline; a rule new in this change records them with ${updateCommand}`,
       ).toEqual({});
     },
     timeout,

@@ -13,6 +13,7 @@ import {
   findBaselineGrowth,
   loadBaseline,
   readComparisonBaseline,
+  updateBaselineCommand,
 } from './lib/baseline-ratchet.js';
 import { RATCHET_LINT_TIMEOUT, ratchetLintCounts } from './lib/ratchet-lint.js';
 import rule from './no-fixed-wait-timeout-in-tests.js';
@@ -24,6 +25,7 @@ const ruleId = `intent/${ruleName}`;
 // `{ owner, reason, count }`; lower the count as deliberate limits go away.
 const baselineTree = loadBaseline({ cwd: root, rules: [ruleName] });
 const baseline = baselineCounts(baselineTree[ruleName]) ?? {};
+const updateCommand = updateBaselineCommand(ruleName);
 
 const filename = path.resolve('src/features/example/__tests__/example.test.ts');
 const tester = new RuleTester({
@@ -106,15 +108,19 @@ describe('no-fixed-wait-timeout-in-tests baseline ratchet', () => {
           .filter(([file, count]) => (current[file] ?? 0) < count)
           .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
       );
-      expect(stale, 'lower or remove these baseline counts; the limits were removed').toEqual({});
+      expect(
+        stale,
+        `lower or remove these baseline counts; the limits were removed (run ${updateCommand})`,
+      ).toEqual({});
       const grown = Object.fromEntries(
         Object.entries(current)
           .filter(([file, count]) => count > (baseline[file] ?? 0))
           .map(([file, count]) => [file, { baseline: baseline[file] ?? 0, current: count }]),
       );
-      expect(grown, 'new fixed wait limits; remove them instead of raising the baseline').toEqual(
-        {},
-      );
+      expect(
+        grown,
+        `new fixed wait limits; remove them instead of raising the baseline; a rule new in this change records them with ${updateCommand}`,
+      ).toEqual({});
     },
     RATCHET_LINT_TIMEOUT,
   );

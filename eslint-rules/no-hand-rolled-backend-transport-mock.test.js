@@ -13,6 +13,7 @@ import {
   findBaselineGrowth,
   loadBaseline,
   readComparisonBaseline,
+  updateBaselineCommand,
 } from './lib/baseline-ratchet.js';
 import { createCompleteModuleMockRule } from './lib/complete-module-mock-rule.js';
 import { RATCHET_LINT_TIMEOUT, ratchetLintCounts } from './lib/ratchet-lint.js';
@@ -25,6 +26,7 @@ const ruleName = 'no-hand-rolled-backend-transport-mock';
 // fake; counts may not grow.
 const baselineTree = loadBaseline({ cwd: root, rules: [ruleName] });
 const baseline = baselineCounts(baselineTree[ruleName]) ?? {};
+const updateCommand = updateBaselineCommand(ruleName);
 const ruleId = `intent/${ruleName}`;
 
 const sourceRelative = 'src/lib/client/live/example.test.ts';
@@ -120,9 +122,10 @@ describe('no-hand-rolled-backend-transport-mock baseline ratchet', () => {
           .filter(([file, count]) => (current[file] ?? 0) < count)
           .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
       );
-      expect(stale, 'lower or remove these baseline counts; the factories were migrated').toEqual(
-        {},
-      );
+      expect(
+        stale,
+        `lower or remove these baseline counts; the factories were migrated (run ${updateCommand})`,
+      ).toEqual({});
       const grown = Object.fromEntries(
         Object.entries(current)
           .filter(([file, count]) => count > (baseline[file] ?? 0))
@@ -130,7 +133,7 @@ describe('no-hand-rolled-backend-transport-mock baseline ratchet', () => {
       );
       expect(
         grown,
-        'new hand-rolled transport factories; use createBackendTransportFake instead of raising the baseline',
+        `new hand-rolled transport factories; use createBackendTransportFake instead of raising the baseline; a rule new in this change records them with ${updateCommand}`,
       ).toEqual({});
     },
     RATCHET_LINT_TIMEOUT,

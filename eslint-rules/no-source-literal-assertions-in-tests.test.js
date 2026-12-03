@@ -11,6 +11,7 @@ import {
   findBaselineGrowth,
   loadBaseline,
   readComparisonBaseline,
+  updateBaselineCommand,
 } from './lib/baseline-ratchet.js';
 import { RATCHET_LINT_TIMEOUT, ratchetLintCounts } from './lib/ratchet-lint.js';
 import rule from './no-source-literal-assertions-in-tests.js';
@@ -21,6 +22,7 @@ const ruleName = 'no-source-literal-assertions-in-tests';
 // holding `{ "count": N }`; delete the file once its reads are fixed.
 const baselineTree = loadBaseline({ cwd: root, rules: [ruleName] });
 const baseline = baselineCounts(baselineTree[ruleName]) ?? {};
+const updateCommand = updateBaselineCommand(ruleName);
 const ruleId = `intent/${ruleName}`;
 
 const testFile = path.resolve('src/features/example/__tests__/example.test.ts');
@@ -81,7 +83,10 @@ describe('no-source-literal-assertions-in-tests baseline ratchet', () => {
           .filter(([file, count]) => (current[file] ?? 0) < count)
           .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
       );
-      expect(stale, 'lower or remove these baseline counts; the reads were fixed').toEqual({});
+      expect(
+        stale,
+        `lower or remove these baseline counts; the reads were fixed (run ${updateCommand})`,
+      ).toEqual({});
       const grown = Object.fromEntries(
         Object.entries(current)
           .filter(([file, count]) => count > (baseline[file] ?? 0))
@@ -89,7 +94,7 @@ describe('no-source-literal-assertions-in-tests baseline ratchet', () => {
       );
       expect(
         grown,
-        'new source-literal assertions; fix them instead of raising the baseline',
+        `new source-literal assertions; fix them instead of raising the baseline; a rule new in this change records them with ${updateCommand}`,
       ).toEqual({});
     },
     RATCHET_LINT_TIMEOUT,
