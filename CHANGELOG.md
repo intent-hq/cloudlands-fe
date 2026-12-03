@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.418.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.418.0...v2.418.1) (2026-12-03)
+
+
+### 🐛 Bug Fixes
+
+* **host-membership:** fix settings teardown under svelte 5.60 and lift the svelte hold ([#5354](https://github.com/intent-hq/cloudlands-fe/issues/5354)) ([61b57b6](https://github.com/intent-hq/cloudlands-fe/commit/61b57b69ed227f0893bb0a0417b6f00da3af18a9))
+* **notes:** mount note version history only while it is shown ([#5356](https://github.com/intent-hq/cloudlands-fe/issues/5356)) ([17b1f51](https://github.com/intent-hq/cloudlands-fe/commit/17b1f51ace17df189dc908b1369f1476922c25fb))
+
 ## [2.418.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.417.0...v2.418.0) (2026-12-03)
 
 
