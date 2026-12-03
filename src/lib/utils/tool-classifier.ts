@@ -23,6 +23,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import { faNote } from '$lib/icons/faNote';
 import { m } from '$shared/paraglide/messages.js';
+import { specDisplayTitle } from '$lib/notes/spec-title';
 
 export type ToolCategory =
   | 'file-read'
@@ -1807,8 +1808,7 @@ function workspaceDisplay(
     if (resultMetadata?.title) return formatNoteTitle(resultMetadata.title, maxLen);
     if (input.title) return formatNoteTitle(input.title, maxLen);
     if (input.noteId) {
-      // Special case: 'spec' is a friendly ID
-      if (input.noteId === 'spec') return 'Spec';
+      if (input.noteId === 'spec') return specDisplayTitle(undefined);
       // Check if noteId looks like a UUID and we should hide it
       const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
         input.noteId,

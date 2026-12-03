@@ -192,6 +192,11 @@ export interface MutationResult extends SubmissionCorrelation {
    */
   conflict?: { current: unknown };
   /**
+   * The daemon accepted the call but wrote nothing (`skipped: true`), e.g. an
+   * older daemon refusing a spec rename in `note.updateMetadata`.
+   */
+  skipped?: { reason?: string };
+  /**
    * Whole-content write refused by the truncated-read write guard (§5.2
    * "Truncated note reads"): `-32602` with `data.code === "content-base-mismatch"`.
    * Nothing was written; the caller must re-read the note rather than retry.

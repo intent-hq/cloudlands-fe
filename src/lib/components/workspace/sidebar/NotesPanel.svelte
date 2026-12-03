@@ -69,6 +69,7 @@
   import ResourceIconTile from '$lib/components/shared/ResourceIconTile.svelte';
   import { isCmdClickModifier } from '$shared/utils/link-helpers';
   import { getNoteTooltip } from '$features/notes/utils/note-tooltip';
+  import { hasCustomSpecTitle } from '$lib/notes/spec-title';
 
   type PaneOpenEvent = MouseEvent | KeyboardEvent;
 
@@ -166,9 +167,13 @@
   function handleDoubleClick(note: Note, e: MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
-    // Don't allow editing spec notes
-    if (isSpecNote(note.id)) return;
     startEditing(note.id, getNoteTitle(note));
+  }
+
+  function getSpecBadge(note: Note): string | undefined {
+    return isSpecNote(note.id) && hasCustomSpecTitle(note.title)
+      ? m.workspace_contextItem_spec_label()
+      : undefined;
   }
 
   // Context menu handlers
@@ -205,17 +210,18 @@
       },
     ];
 
-    // Only allow rename and delete for non-spec notes
+    items.push({
+      id: 'rename',
+      label: m.workspace_notes_rename_label(),
+      icon: faPencil,
+      onClick: () => {
+        startEditing(note.id, getNoteTitle(note));
+        closeContextMenu();
+      },
+    });
+
+    // The spec cannot be deleted
     if (!isSpec) {
-      items.push({
-        id: 'rename',
-        label: m.workspace_notes_rename_label(),
-        icon: faPencil,
-        onClick: () => {
-          startEditing(note.id, getNoteTitle(note));
-          closeContextMenu();
-        },
-      });
       items.push({ type: 'separator' });
       items.push({
         id: 'delete',
@@ -601,6 +607,7 @@
                   iconClass="relative w-(--row-icon-box-regular) text-ghost"
                   title={getNoteTitle(note)}
                   titleClass="cursor-text type-caption font-normal"
+                  badge={getSpecBadge(note)}
                   active={selectedNoteId === note.id}
                   indent={depth}
                   {indentSize}
@@ -665,6 +672,7 @@
                   iconClass="relative w-(--row-icon-box-regular) text-ghost"
                   title={getNoteTitle(note)}
                   titleClass="cursor-text type-caption font-normal"
+                  badge={getSpecBadge(note)}
                   active={selectedNoteId === note.id}
                   indent={depth}
                   {indentSize}
@@ -748,6 +756,7 @@
                   iconClass="relative w-(--row-icon-box-regular)"
                   title={getNoteTitle(note)}
                   titleClass="cursor-text type-caption font-normal"
+                  badge={getSpecBadge(note)}
                   active={selectedNoteId === note.id}
                   indent={depth}
                   {indentSize}

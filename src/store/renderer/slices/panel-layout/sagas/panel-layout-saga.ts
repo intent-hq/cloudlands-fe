@@ -26,7 +26,7 @@ import { deepEqual } from 'fast-equals';
 import { clearPanelLayoutAdapter } from '$features/layout/panel-layout-adapter';
 import { isTabWindowRenderer } from '$lib/tab-window/tab-window-renderer';
 import { isTabWindowLayoutId } from '$shared/types/tab-window';
-import { m } from '$shared/paraglide/messages.js';
+import { specDisplayTitle } from '$lib/notes/spec-title';
 import type { AgentSession } from '$shared/types';
 import {
   loadPanelLayoutHistory,
@@ -654,7 +654,7 @@ function* reconcileExistingWorkspaceDefaults(
         wsId,
         {
           type: 'note',
-          title: m.layout_shared_spec_title(),
+          title: specDisplayTitle(spec.title),
           noteId: String(spec.id),
           workspaceId: wsId,
           closable: true,
@@ -1209,7 +1209,7 @@ function* reconcileDeferredSpec(workspaceId: string): SagaGenerator<void> {
   if (!spec) return;
   const generation = specGeneration(spec);
   if (spec.content.trim().length > 0) {
-    yield* put(revealDeferredSpecTab(workspaceId, generation, m.layout_shared_spec_title()));
+    yield* put(revealDeferredSpecTab(workspaceId, generation, specDisplayTitle(spec.title)));
   } else if (layout.newWorkspaceLifecycle.spec.generation !== generation) {
     yield* put(observeDeferredSpecGeneration(workspaceId, generation));
   }

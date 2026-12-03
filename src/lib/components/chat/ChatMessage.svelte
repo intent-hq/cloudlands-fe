@@ -53,7 +53,11 @@
   import ProviderIcon from '$features/context/components/ContextProviderIcon.svelte';
   import type { ContextProvider } from '$features/context/types';
   import { handleLink } from '$features/navigation/link-handler';
-  import { selectAllNotes } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
+  import {
+    selectAllNotes,
+    selectSpec,
+  } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
+  import { specDisplayTitle } from '$lib/notes/spec-title';
   import { selectAgentMessageById } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
@@ -156,6 +160,13 @@
 
   function getOwningWorkspaceId(): string | undefined {
     return workspace?.id ? String(workspace.id) : routeWorkspaceId;
+  }
+
+  function getSpecLabel(): string {
+    const workspaceId = getOwningWorkspaceId();
+    return specDisplayTitle(
+      workspaceId ? selectSpec.select(appStore.state, workspaceId)?.title : undefined,
+    );
   }
 
   function getPanelOptions(event?: MouseEvent, line?: number) {
@@ -597,7 +608,7 @@
         regex: /^\[Currently viewing: Spec\](?:\n```[^\n]*\n[\s\S]*?\n```)?\n*/,
         type: 'spec' as const,
         icon: faClipboard,
-        label: 'Spec',
+        label: getSpecLabel(),
       },
       {
         // Selected text with source file and code block
@@ -907,7 +918,7 @@
       else if (refType === 'spec') {
         pills.push({
           type: 'spec',
-          label: m.chat_shared_spec_label(),
+          label: getSpecLabel(),
           icon: faClipboard,
           content: ref.content || ref.description,
         });

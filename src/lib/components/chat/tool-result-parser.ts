@@ -9,6 +9,7 @@ import type { CommentAttribution } from '$shared/types/comment.types';
 
 import { decode as decodeToon } from '@toon-format/toon';
 import { m } from '$shared/paraglide/messages.js';
+import { specDisplayTitle } from '$lib/notes/spec-title';
 import {
   inferBrowserScreenshotMimeType,
   type BrowserScreenshotMimeType,
@@ -1173,7 +1174,7 @@ function parseNoteUpdateResult(
   const noteId = input.noteId || 'note';
   const parsed: ParsedToolResult = {
     type: 'note-edit',
-    fileName: noteId === 'spec' ? m.chat_shared_spec_label() : noteId,
+    fileName: noteId === 'spec' ? specDisplayTitle(input.title) : noteId,
     language: 'markdown',
   };
 
@@ -1234,7 +1235,7 @@ function parseNoteReadResult(
   const noteId = input.noteId || 'note';
   const parsed: ParsedToolResult = {
     type: 'note-view',
-    fileName: noteId === 'spec' ? m.chat_shared_spec_label() : noteId,
+    fileName: noteId === 'spec' ? specDisplayTitle(undefined) : noteId,
     language: 'markdown',
   };
 
@@ -1243,6 +1244,9 @@ function parseNoteReadResult(
   // Structured (JSON or TOON) daemon result: `ws.note.read` returns
   // { id, title, content, rawContent, totalLines, ... }
   const data = decodeStructuredObject(result);
+  if (noteId === 'spec' && typeof data?.title === 'string') {
+    parsed.fileName = specDisplayTitle(data.title);
+  }
   if (data && typeof data.rawContent === 'string') {
     parsed.content = data.rawContent;
     parsed.lineCount =

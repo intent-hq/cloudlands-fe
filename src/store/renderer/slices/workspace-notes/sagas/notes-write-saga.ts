@@ -29,6 +29,7 @@ import { m } from '$shared/paraglide/messages.js';
 import { ContentType, NoteVisibility } from '$shared/types';
 import type { CreateNoteRequest, Note } from '$shared/types';
 import { NoteId, WorkspaceId } from '$shared/types/branded-ids';
+import { isSpecNote } from '$shared/constants/notes';
 import { notify } from '$lib/components/patterns/notify';
 import {
   addCommentAction,
@@ -797,6 +798,20 @@ function* saveMetadata(command: MetadataCommand): SagaGenerator<boolean> {
           : m.notes_writeService_updateFailed_error(),
         { description: result.error ?? m.notes_writeService_unknown_error() },
       );
+      yield* put(applyLocalNoteUpdate(workspaceId, noteId, rollback));
+      return false;
+    }
+    if (result.skipped && patch.title !== undefined) {
+      // An older daemon accepts a spec rename without writing it.
+      logger.warn('Note title update skipped by daemon', {
+        noteId,
+        reason: result.skipped.reason,
+      });
+      notify.error(m.notes_writeService_updateTitleFailed_error(), {
+        description: isSpecNote(noteId)
+          ? m.notes_writeService_specRenameUnsupported_description()
+          : (result.skipped.reason ?? m.notes_writeService_unknown_error()),
+      });
       yield* put(applyLocalNoteUpdate(workspaceId, noteId, rollback));
       return false;
     }
