@@ -10,8 +10,8 @@
   } from '$features/workspace-lineage/workspace-lineage-selectors';
   import { shouldLoadRetiredRelatives } from '$features/workspace-lineage/workspace-lineage';
   import { openNewWorkspaceFrom } from '$features/workspace-lineage/open-new-workspace-from';
+  import { openRelatedWorkspace } from '$features/workspace-lineage/open-related-workspace';
   import { retiredWorkspacesOptIn } from '$lib/utils/retired-workspaces-opt-in.svelte';
-  import { openAndShowWorkspace } from '$lib/utils/show-workspace';
   import {
     selectStagedWorkingChanges,
     selectUnstagedWorkingChanges,
@@ -1115,7 +1115,7 @@
                 <WorkspaceRelatedList
                   rows={$lineageRows$}
                   searchQuery={relatedSearchQuery}
-                  onOpen={(id) => void openAndShowWorkspace(id)}
+                  onOpen={(id) => void openRelatedWorkspace(id)}
                 />
               {/if}
             </div>

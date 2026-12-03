@@ -8,7 +8,8 @@
     | 'parent-only'
     | 'archived-purged'
     | 'long-titles'
-    | 'search-no-match';
+    | 'search-no-match'
+    | 'opened-from-related';
 
   interface Props {
     scenario?: Scenario;
@@ -28,6 +29,8 @@
       'long-titles': { props: { scenario: 'long-titles' } },
       'long-titles-narrow': { props: { scenario: 'long-titles', width: 248 } },
       'search-no-match': { props: { scenario: 'search-no-match' } },
+      // Reached through a Related row: Related joins the workspace's saved Context pane.
+      'opened-from-related': { props: { scenario: 'opened-from-related' } },
     },
     captureReadiness: { selector: '[data-related-preview-ready="true"]' },
   });
@@ -42,7 +45,10 @@
     removeWorkspaceEntity,
     setWorkspaceEntity,
   } from '$store/renderer/slices/workspace/workspace-slice';
-  import { hydrateWorkspaceSidebarUi } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
+  import {
+    hydrateWorkspaceSidebarUi,
+    revealSidebarTabRequested,
+  } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
   import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
 
   let { scenario = 'parent-children', width = 320 }: Props = $props();
@@ -160,7 +166,12 @@
   untrack(() => {
     admitLegacyPrincipal('owner', { workspaceLineage: 1 });
     for (const workspace of rows) store.dispatch(setWorkspaceEntity(workspace));
-    store.dispatch(hydrateWorkspaceSidebarUi(currentId, { selectedTabIds: ['related'] }));
+    if (scenario === 'opened-from-related') {
+      store.dispatch(hydrateWorkspaceSidebarUi(currentId, { selectedTabIds: ['context'] }));
+      store.dispatch(revealSidebarTabRequested(currentId, 'related'));
+    } else {
+      store.dispatch(hydrateWorkspaceSidebarUi(currentId, { selectedTabIds: ['related'] }));
+    }
   });
 
   /** Resolve the first match of `selector` once the sidebar section has rendered it. */

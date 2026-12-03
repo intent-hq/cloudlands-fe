@@ -95,6 +95,14 @@ export const autoArchiveIdleAfterDaysCleared = createAction(
 export const setMultiSelectSidebarSelectedTabs = createAction<
   [workspaceId: string, tabIds: string[]]
 >('sidebarNav/setMultiSelectSidebarSelectedTabs');
+/**
+ * Add one section to a workspace's selected sidebar tabs, keeping its saved
+ * group (or the default group when it has none). Used before navigating to a
+ * workspace that has not mounted yet, so its stored choice is read first.
+ */
+export const revealSidebarTabRequested = createAction<[workspaceId: string, tabId: string]>(
+  'sidebarNav/revealSidebarTabRequested',
+);
 /** Hide or show one sidebar section's icon in the rail (Settings › Appearance, or its menu). */
 export const setSidebarTabHidden = createAction<[tabId: string, hidden: boolean]>(
   'sidebarNav/setSidebarTabHidden',
