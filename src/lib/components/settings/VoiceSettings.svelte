@@ -181,9 +181,9 @@
   }
 
   const falModelLabels: Record<VoiceFalModel, string> = {
-    'fal-ai/elevenlabs/speech-to-text/scribe-v2': 'ElevenLabs Scribe v2',
-    'fal-ai/cohere-transcribe': 'Cohere Transcribe',
-    'fal-ai/elevenlabs/speech-to-text': 'ElevenLabs Scribe v1',
+    'fal-ai/elevenlabs/speech-to-text/scribe-v2': 'ElevenLabs Scribe v2', // i18n-ignore (model name)
+    'fal-ai/cohere-transcribe': 'Cohere Transcribe', // i18n-ignore (model name)
+    'fal-ai/elevenlabs/speech-to-text': 'ElevenLabs Scribe v1', // i18n-ignore (model name)
     'fal-ai/speech-to-text': 'NVIDIA Canary',
     'fal-ai/speech-to-text/turbo': 'NVIDIA Canary Turbo',
     'fal-ai/wizper': 'Wizper (experimental)',
