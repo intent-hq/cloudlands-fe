@@ -21,6 +21,8 @@ import { MAX_MATH_SOURCE_LENGTH, protectMathSource, renderKatexToString } from '
 
 const logger = new Logger('MarkdownProcessor');
 const primitivesSerializer = new NotesPrimitivesSerializer();
+const FENCED_CODE_REGEX =
+  /(^ {0,3}((`|~)\3{2,})([^\r\n]*)\r?\n)([\s\S]*?)(^ {0,3}\2\3*[ \t]*\r?$|(?![\s\S]))/gm;
 
 /**
  * Regex to match YAML front matter at the very beginning of a markdown document.
@@ -290,12 +292,9 @@ export function escapeHtmlTags(content: string): string {
 
   // Extract fenced code blocks first (they can contain backticks)
   // Match: ```lang\ncode\n``` or ```\ncode\n```
-  processedContent = processedContent.replace(
-    /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*\r?$|(?![\s\S]))/gm,
-    (match) => {
-      return protect(match);
-    },
-  );
+  processedContent = processedContent.replace(FENCED_CODE_REGEX, (match) => {
+    return protect(match);
+  });
 
   // Extract inline code (single backticks)
   // Match: `code` but not `` (empty)
@@ -715,11 +714,24 @@ export async function processMarkdownToHTML(
     // and will corrupt the --- delimiters (treating them as <hr> / headings).
     // The front matter is not renderable content so we simply discard it from the HTML output.
     const { body: contentWithoutFrontMatter } = extractFrontMatter(content);
+    const inlineHtmlSources = new Map<string, string>();
+    // Keep the source out of Markdown normalization, including Marked's CRLF conversion.
+    const contentWithProtectedSources = contentWithoutFrontMatter.includes('ws-block:html')
+      ? contentWithoutFrontMatter.replace(
+          FENCED_CODE_REGEX,
+          (match, opening, _delimiter, _char, language, body, closing) => {
+            if (language.trim() !== 'ws-block:html' || !closing) return match;
+            const key = `INLINE-HTML-${crypto.randomUUID()}`;
+            inlineHtmlSources.set(key, encodeURIComponent(body.replace(/\r?\n$/, '')));
+            return `${opening}${key}\n${closing}`;
+          },
+        )
+      : contentWithoutFrontMatter;
 
     const contentWithTaskBlocksRendered =
       taskBlockRenderMode === 'content'
-        ? renderTaskBlocksAsReadableMarkdown(contentWithoutFrontMatter)
-        : contentWithoutFrontMatter;
+        ? renderTaskBlocksAsReadableMarkdown(contentWithProtectedSources)
+        : contentWithProtectedSources;
 
     // Escape HTML-like tags FIRST, before any processing that generates HTML
     // This prevents user content like <COMPANY>Adobe</COMPANY> from being interpreted as HTML
@@ -768,6 +780,15 @@ export async function processMarkdownToHTML(
       const markedInst = getMarkedInstance(renderMath);
       const result = await markedInst.parse(normalizedContent);
       htmlOut = preserveAnchors ? convertHTMLCommentsToSpanAnchors(result) : result;
+    }
+    if (inlineHtmlSources.size) {
+      htmlOut = htmlOut.replace(
+        /data-inline-html-source="(INLINE-HTML-[a-f0-9-]{36})"/g,
+        (attribute, key) => {
+          const source = inlineHtmlSources.get(key);
+          return source === undefined ? attribute : `data-inline-html-source="${source}"`;
+        },
+      );
     }
     if (renderRichFencesAsCode) {
       htmlOut = renderRichFencePlaceholdersAsCode(htmlOut);

@@ -69,4 +69,20 @@ test('notes render isolated visuals and preserve edited source through reload', 
     .poll(() => component.getByTestId('saved-markdown').textContent())
     .toBe(markdown.replace(source, edited));
   await expect(visual.getByRole('button', { name: 'Grow chart' })).toBeVisible();
+  await component.unmount();
+
+  const windowsSource = source.replaceAll('\n', '\r\n');
+  const windowsNote = await mount(InlineHtmlNoteHarness, {
+    props: { markdown: markdown.replaceAll('\n', '\r\n') },
+  });
+  await expect(
+    windowsNote
+      .frameLocator('iframe[title="Interactive HTML preview"]')
+      .frameLocator('iframe')
+      .getByRole('button', { name: 'Update chart' }),
+  ).toBeVisible();
+  await windowsNote.getByRole('button', { name: 'Save and reload' }).click();
+  await expect
+    .poll(() => windowsNote.getByTestId('saved-markdown').textContent())
+    .toBe(markdown.replace(source, windowsSource));
 });

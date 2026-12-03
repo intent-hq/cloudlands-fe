@@ -25,7 +25,9 @@
   async function saveAndReload() {
     if (!editor) return;
     saved = processHTMLToMarkdown(editor.getHTML());
-    editor.commands.setContent(await processMarkdownToHTML(saved));
+    const html = await processMarkdownToHTML(saved);
+    editor.commands.setContent('');
+    editor.commands.setContent(html);
   }
 </script>
 
