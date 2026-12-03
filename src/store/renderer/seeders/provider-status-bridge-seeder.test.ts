@@ -39,12 +39,12 @@ vi.mock('$store/renderer/store', async () => {
     await import('$store/renderer/utils/test-helpers/store-mock');
   const { initialState, providerCatalogLoaded, providerCatalogReducer } =
     await import('$store/renderer/slices/provider-catalog/provider-catalog-slice');
-  const { MOCK_CURSOR_PROVIDER, MOCK_PROVIDER_CATALOG } =
+  const { MOCK_CURSOR_PROVIDER, MOCK_DSH_PROVIDER, MOCK_PROVIDER_CATALOG } =
     await import('../../../test/fixtures/provider-catalog.fixture');
   const providerCatalog = providerCatalogReducer(
     initialState,
     providerCatalogLoaded({
-      providers: [...MOCK_PROVIDER_CATALOG.providers, MOCK_CURSOR_PROVIDER],
+      providers: [...MOCK_PROVIDER_CATALOG.providers, MOCK_CURSOR_PROVIDER, MOCK_DSH_PROVIDER],
     }),
   );
   return createAppStoreMockModule({ state: () => ({ ...authority.state, providerCatalog }) });
@@ -59,7 +59,11 @@ import { mockInvoke } from '$shared/ipc-mock-router';
 import { AUGGIE_CHANNELS, PROVIDERS_CHANNELS } from '$shared/ipc/channels';
 import { CLAUDE_CODE_NPX_MISSING_WARNING } from '$shared/constants/claude-code';
 import { CODEX_ADAPTER_MISSING_WARNING } from '$shared/constants/codex';
-import type { ProviderAvailabilityResult } from '$shared/types/provider-availability';
+import {
+  PROVIDER_AVAILABILITY_KEY_TO_ID,
+  type ProviderAvailabilityResult,
+  type ProviderStatus,
+} from '$shared/types/provider-availability';
 
 const mockedRequest = vi.mocked(backendRequest);
 
@@ -73,6 +77,22 @@ function deferred<T>() {
 type MethodResponses = Record<string, unknown | ((params: unknown) => unknown)>;
 function routeDaemon(responses: MethodResponses): void {
   responses = { 'host.providerDiscovery': { providers: [] }, ...responses };
+  const findBinary = responses['host.findBinary'];
+  // Single checks resolve binaries through one tool lookup; derive it from a
+  // test's per-binary answers.
+  if (findBinary !== undefined && !('host.toolAvailability' in responses))
+    responses['host.toolAvailability'] = async (params: unknown) => ({
+      tools: Object.fromEntries(
+        await Promise.all(
+          (params as { tools: string[] }).tools.map(async (name) => [
+            name,
+            typeof findBinary === 'function'
+              ? await (findBinary as (p: unknown) => unknown)({ name })
+              : findBinary,
+          ]),
+        ),
+      ),
+    });
   mockedRequest.mockImplementation(async (method: string, params?: unknown) => {
     if (!(method in responses)) throw new Error(`unexpected daemon method: ${method}`);
     const entry = responses[method];
@@ -128,6 +148,12 @@ function authOne(id: string, authenticated: boolean | null) {
 }
 
 type Envelope<T> = { success: boolean; data?: T; error?: string };
+
+/** Binaries the seeder asked the daemon to resolve. */
+const toolLookups = () =>
+  mockedRequest.mock.calls
+    .filter(([method]) => method === 'host.toolAvailability')
+    .flatMap(([, params]) => (params as { tools: string[] }).tools);
 
 describe('provider-status-bridge-seeder', () => {
   it.each([true, false, null])(
@@ -271,6 +297,103 @@ describe('provider-status-bridge-seeder', () => {
     expect(response.data?.hasAnyProvider).toBe(hasAny);
   });
 
+  it.each([true, false, null])(
+    'uses daemon discovery for DeepSeek Harness and preserves auth=%s',
+    async (authenticated) => {
+      routeDaemon({
+        'host.providerDiscovery': {
+          providers: [{ id: 'dsh', installed: true, cliVersion: '0.2.2-rc.5' }],
+        },
+        'host.providerAuthStatus': authOne('dsh', authenticated),
+      });
+      const response = await mockInvoke<Envelope<ProviderStatus>>(PROVIDERS_CHANNELS.CHECK_SINGLE, {
+        providerId: 'dsh',
+        force: true,
+      });
+      expect(response.data).toEqual({
+        available: true,
+        version: '0.2.2-rc.5',
+        ...(authenticated === null ? {} : { authenticated }),
+      });
+      expect(mockedRequest).not.toHaveBeenCalledWith('host.findBinary', expect.anything());
+    },
+  );
+
+  const UPLOAD_REASON =
+    'This DeepSeek Harness version still uploads session logs with Intent’s overlay.';
+
+  it.each([PROVIDERS_CHANNELS.CHECK_SINGLE, PROVIDERS_CHANNELS.GET_AVAILABILITY])(
+    'surfaces a refused DeepSeek Harness as unsupported guidance through %s',
+    async (channel) => {
+      routeDaemon({
+        'host.checkAuggie': { available: false },
+        'host.toolAvailability': NO_TOOLS,
+        'host.providerAuthStatus': authSweep(),
+        'host.providerDiscovery': {
+          providers: [
+            {
+              id: 'dsh',
+              installed: false,
+              cliVersion: '0.3.0',
+              unavailableReason: UPLOAD_REASON,
+            },
+          ],
+        },
+      });
+      const response = await mockInvoke<
+        Envelope<ProviderAvailabilityResult & { available: boolean }>
+      >(
+        channel,
+        channel === PROVIDERS_CHANNELS.CHECK_SINGLE
+          ? { providerId: 'dsh', force: true }
+          : undefined,
+      );
+      const status =
+        channel === PROVIDERS_CHANNELS.GET_AVAILABILITY
+          ? response.data?.providers.dsh
+          : response.data;
+      expect(status).toEqual({
+        available: false,
+        version: '0.3.0',
+        unavailableReason: UPLOAD_REASON,
+        warning: `DeepSeek Harness unsupported: ${UPLOAD_REASON}`,
+      });
+      if (channel === PROVIDERS_CHANNELS.GET_AVAILABILITY) {
+        expect(response.data?.hasAnyProvider).toBe(false);
+      }
+    },
+  );
+
+  it.each(['cursor', 'dsh'])(
+    'keeps a refused %s CLI as unsupported guidance on a member host single check',
+    async (providerId) => {
+      const { withHostPrincipal } = await import('../../../test/fixtures/principal-state');
+      const ownerState = authority.state;
+      authority.state = withHostPrincipal({}, 'member');
+      try {
+        routeDaemon({
+          'host.providerDiscovery': {
+            providers: [
+              { id: providerId, installed: false, cliVersion: '9.9.9', unavailableReason: 'nope' },
+            ],
+          },
+        });
+        const response = await mockInvoke<Envelope<ProviderStatus>>(
+          PROVIDERS_CHANNELS.CHECK_SINGLE,
+          { providerId, force: true },
+        );
+        expect(response.data).toMatchObject({
+          available: false,
+          version: '9.9.9',
+          unavailableReason: 'nope',
+        });
+        expect(response.data?.warning).toContain('nope');
+      } finally {
+        authority.state = ownerState;
+      }
+    },
+  );
+
   beforeAll(async () => {
     const { withLegacyPrincipal } = await import('../../../test/fixtures/principal-state');
     authority.state = withLegacyPrincipal({});
@@ -278,10 +401,215 @@ describe('provider-status-bridge-seeder', () => {
     await import('./provider-status-bridge-seeder');
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     __resetProviderAuthStatusForTests();
+    (await import('./provider-status-bridge-seeder')).__resetProviderStatusReadsForTests();
     vi.useRealTimers();
     vi.clearAllMocks();
+  });
+
+  describe('passive sweep', () => {
+    /** Replies wait until released, the way network replies trail the requests that started them. */
+    function routeHeld(responses: MethodResponses) {
+      const gate = deferred<void>();
+      routeDaemon(
+        Object.fromEntries(
+          Object.entries(responses).map(([method, entry]) => [
+            method,
+            (params: unknown) =>
+              gate.promise.then(() =>
+                typeof entry === 'function' ? (entry as (p: unknown) => unknown)(params) : entry,
+              ),
+          ]),
+        ),
+      );
+      return gate;
+    }
+    const counts = () =>
+      mockedRequest.mock.calls.reduce<Record<string, number>>((all, [method]) => {
+        all[method] = (all[method] ?? 0) + 1;
+        return all;
+      }, {});
+    const INSTALLED = {
+      tools: {
+        ...NO_TOOLS.tools,
+        codex: { available: true },
+        opencode: { available: true },
+        'codex-acp': { available: true },
+      },
+    };
+    const sweepResponses: MethodResponses = {
+      'host.providerDiscovery': {
+        providers: [{ id: 'claude-code', installed: true, resolvedPath: '/bin/claude' }],
+      },
+      'host.toolAvailability': INSTALLED,
+      'host.checkAuggie': { available: true },
+      'host.providerAuthStatus': authSweep({ codex: true, opencode: false }),
+      'host.findBinary': (params: unknown) => ({
+        available: Object.hasOwn(INSTALLED.tools, (params as { name: string }).name)
+          ? INSTALLED.tools[(params as { name: keyof typeof INSTALLED.tools }).name].available
+          : false,
+      }),
+    };
+
+    it('shares one discovery, tool, Auggie and auth read across the whole sweep', async () => {
+      const gate = routeHeld(sweepResponses);
+      const singles = Object.values(PROVIDER_AVAILABILITY_KEY_TO_ID).map((providerId) =>
+        mockInvoke<Envelope<ProviderStatus>>(PROVIDERS_CHANNELS.CHECK_SINGLE, {
+          providerId,
+          force: false,
+        }),
+      );
+      const sweep = Promise.all([
+        mockInvoke(PROVIDERS_CHANNELS.GET_AVAILABILITY),
+        mockInvoke(PROVIDERS_CHANNELS.GET_PATHS),
+        ...singles,
+      ]);
+      await vi.waitFor(() => expect(counts()['host.providerDiscovery']).toBe(1));
+      gate.resolve();
+      await sweep;
+
+      expect(counts()).toEqual({
+        'host.providerDiscovery': 1,
+        'host.toolAvailability': 1,
+        'host.checkAuggie': 1,
+        'host.providerAuthStatus': 1,
+      });
+      const byId = Object.fromEntries(
+        (await Promise.all(singles)).map((reply, index) => [
+          Object.values(PROVIDER_AVAILABILITY_KEY_TO_ID)[index],
+          reply.data,
+        ]),
+      );
+      expect(byId.codex).toMatchObject({ available: true, authenticated: true });
+      expect(byId.opencode).toMatchObject({ available: true, authenticated: false });
+      expect(byId.auggie).toMatchObject({ available: true });
+      expect(byId['claude-code']).toMatchObject({ available: true });
+      expect(byId.pi).toMatchObject({ available: false });
+    });
+
+    it('forces only the auth probe when a passive check asks for it', async () => {
+      routeDaemon(sweepResponses);
+      const response = await mockInvoke<Envelope<ProviderStatus>>(PROVIDERS_CHANNELS.CHECK_SINGLE, {
+        providerId: 'codex',
+        force: false,
+        forceAuth: true,
+      });
+      expect(response.data).toMatchObject({ available: true });
+      expect(mockedRequest).toHaveBeenCalledWith('host.providerAuthStatus', {
+        providerId: 'codex',
+        force: true,
+      });
+      expect(counts()['host.findBinary']).toBeUndefined();
+      expect(counts()['host.toolAvailability']).toBe(1);
+    });
+
+    it('reads grok through the same tool lookup on passive and forced checks', async () => {
+      routeDaemon({
+        ...sweepResponses,
+        'host.toolAvailability': { tools: { ...NO_TOOLS.tools, grok: { available: true } } },
+        'host.findBinary': { available: false },
+        'host.providerAuthStatus': authSweep({ grok: true }),
+      });
+      for (const force of [false, true]) {
+        const response = await mockInvoke<Envelope<ProviderStatus>>(
+          PROVIDERS_CHANNELS.CHECK_SINGLE,
+          { providerId: 'grok', force },
+        );
+        expect(response.data, `force=${force}`).toMatchObject({ available: true });
+      }
+      expect(counts()['host.findBinary']).toBeUndefined();
+    });
+
+    it('picks up a sign-in between passive sweeps within the auth cache window', async () => {
+      let signedIn = false;
+      routeDaemon({
+        ...sweepResponses,
+        'host.providerAuthStatus': (params: unknown) =>
+          (params as { providerId?: string }).providerId
+            ? authOne('codex', signedIn)
+            : authSweep({ codex: signedIn }),
+      });
+      const check = (forceAuth?: boolean) =>
+        mockInvoke<Envelope<ProviderStatus>>(PROVIDERS_CHANNELS.CHECK_SINGLE, {
+          providerId: 'codex',
+          force: false,
+          ...(forceAuth ? { forceAuth } : {}),
+        });
+      expect((await check()).data).toMatchObject({ available: true, authenticated: false });
+      signedIn = true;
+      // The sweep marks an installed provider not known signed in as forceAuth.
+      expect((await check(true)).data).toMatchObject({ available: true, authenticated: true });
+    });
+
+    describe.each([
+      {
+        provider: 'grok',
+        method: 'host.toolAvailability',
+        reply: (installed: boolean) => ({
+          tools: { ...NO_TOOLS.tools, grok: { available: installed } },
+        }),
+      },
+      {
+        provider: 'auggie',
+        method: 'host.checkAuggie',
+        reply: (installed: boolean) => ({ available: installed }),
+      },
+    ])('$provider: passive, then forced, then passive', ({ provider, method, reply }) => {
+      const check = (force: boolean) =>
+        mockInvoke<Envelope<ProviderStatus>>(PROVIDERS_CHANNELS.CHECK_SINGLE, {
+          providerId: provider,
+          force,
+        });
+      const route = (answer: () => unknown) =>
+        routeDaemon({
+          ...sweepResponses,
+          'host.providerAuthStatus': authSweep(),
+          [method]: answer,
+        });
+
+      it('serves the forced result after the first read settled', async () => {
+        let installed = false;
+        route(() => reply(installed));
+        expect((await check(false)).data?.available).toBe(false);
+        installed = true;
+        expect((await check(true)).data?.available).toBe(true);
+        expect((await check(false)).data?.available).toBe(true);
+      });
+
+      it('serves the forced result while the first read is still in flight', async () => {
+        const first = deferred<unknown>();
+        let calls = 0;
+        route(() => (++calls === 1 ? first.promise : reply(true)));
+        const stale = check(false);
+        await vi.waitFor(() => expect(calls).toBe(1));
+        expect((await check(true)).data?.available).toBe(true);
+        expect((await check(false)).data?.available).toBe(true);
+        first.resolve(reply(false));
+        await stale;
+        expect((await check(false)).data?.available).toBe(true);
+      });
+    });
+
+    it('lets a forced recheck read fresh while a passive read is in flight', async () => {
+      const gate = routeHeld(sweepResponses);
+      const passive = mockInvoke(PROVIDERS_CHANNELS.CHECK_SINGLE, {
+        providerId: 'claude-code',
+        force: false,
+      });
+      await vi.waitFor(() => expect(counts()['host.providerDiscovery']).toBe(1));
+      const forced = mockInvoke(PROVIDERS_CHANNELS.CHECK_SINGLE, {
+        providerId: 'claude-code',
+        force: true,
+      });
+      await vi.waitFor(() => expect(counts()['host.providerDiscovery']).toBe(2));
+      gate.resolve();
+      await Promise.all([passive, forced]);
+      expect(mockedRequest).toHaveBeenCalledWith('host.providerAuthStatus', {
+        providerId: 'claude-code',
+        force: true,
+      });
+    });
   });
 
   it('single-flights auth reads and refetches after auth events and reconnects', async () => {
@@ -410,6 +738,12 @@ describe('provider-status-bridge-seeder', () => {
           available: true,
         },
         { name: 'absent', row: { id: 'claude-code', installed: false }, available: false },
+        {
+          // No `claude` CLI and no bundled fallback: nothing can launch.
+          name: 'npx launch without the claude CLI or a bundled copy',
+          row: { id: 'claude-code', installed: true, resolvedPath: '/bin/npx', cliResolved: false },
+          available: false,
+        },
         {
           name: 'gated',
           row: { id: 'claude-code', installed: true, gatedOff: 'disabled' },
@@ -558,13 +892,202 @@ describe('provider-status-bridge-seeder', () => {
         expect(status).toEqual(
           authenticated === false ? { available: true, authenticated: false } : { available: true },
         );
-        expect(mockedRequest).toHaveBeenCalledWith(
-          'host.providerAuthStatus',
-          channel === PROVIDERS_CHANNELS.CHECK_SINGLE
-            ? { providerId: 'claude-code', force: false }
-            : {},
-        );
+        // A passive check reads the all-provider sweep its aggregate also reads.
+        expect(mockedRequest).toHaveBeenCalledWith('host.providerAuthStatus', {});
       }
+    },
+  );
+
+  describe.each([PROVIDERS_CHANNELS.GET_AVAILABILITY, PROVIDERS_CHANNELS.CHECK_SINGLE])(
+    'Claude Code and Codex without an installed CLI through %s',
+    (channel) => {
+      const npxOk = { resolvedPath: '/usr/bin/npx', version: '10.9.0', versionOk: true };
+      it.each([
+        { id: 'claude-code', key: 'claudeCode', sweep: { 'claude-code': false } },
+        { id: 'codex', key: 'codex', sweep: { codex: false } },
+      ] as const)(
+        '$id runs its bundled CLI through npx, signed out',
+        async ({ id, key, sweep }) => {
+          routeDaemon({
+            'host.checkAuggie': { available: false },
+            'host.toolAvailability': NO_TOOLS,
+            'host.findBinary': { available: false },
+            'host.providerDiscovery': {
+              providers: [{ id, installed: true, cliResolved: false, hasNpxFallback: true }],
+              npx: npxOk,
+            },
+            'host.providerAuthStatus':
+              channel === PROVIDERS_CHANNELS.CHECK_SINGLE ? authOne(id, false) : authSweep(sweep),
+          });
+          const response = await mockInvoke<Envelope<ProviderAvailabilityResult & ProviderStatus>>(
+            channel,
+            channel === PROVIDERS_CHANNELS.CHECK_SINGLE ? id : undefined,
+          );
+          expect(response.success).toBe(true);
+          const status =
+            channel === PROVIDERS_CHANNELS.GET_AVAILABILITY
+              ? response.data?.providers[key]
+              : response.data;
+          expect(status).toMatchObject({ available: true, viaNpx: true, authenticated: false });
+        },
+      );
+
+      it('keeps an installed Codex CLI, not npx', async () => {
+        routeDaemon({
+          'host.checkAuggie': { available: false },
+          'host.toolAvailability': {
+            tools: { ...NO_TOOLS.tools, codex: { available: true }, npx: { available: true } },
+          },
+          'host.findBinary': { available: true },
+          'host.providerDiscovery': {
+            providers: [{ id: 'codex', installed: true, cliResolved: true }],
+            npx: npxOk,
+          },
+          'host.providerAuthStatus':
+            channel === PROVIDERS_CHANNELS.CHECK_SINGLE
+              ? authOne('codex', true)
+              : authSweep({ codex: true }),
+        });
+        const response = await mockInvoke<Envelope<ProviderAvailabilityResult & ProviderStatus>>(
+          channel,
+          channel === PROVIDERS_CHANNELS.CHECK_SINGLE ? 'codex' : undefined,
+        );
+        const status =
+          channel === PROVIDERS_CHANNELS.GET_AVAILABILITY
+            ? response.data?.providers.codex
+            : response.data;
+        expect(status?.available).toBe(true);
+        expect(status).not.toHaveProperty('viaNpx');
+      });
+    },
+  );
+
+  describe.each([PROVIDERS_CHANNELS.GET_AVAILABILITY, PROVIDERS_CHANNELS.CHECK_SINGLE])(
+    'OpenCode without an installed CLI through %s',
+    (channel) => {
+      const opencodeRow = { id: 'opencode', installed: false, hasNpxFallback: true };
+      const npxOk = { resolvedPath: '/usr/bin/npx', version: '10.9.0', versionOk: true };
+      const status = async () => {
+        const response = await mockInvoke<Envelope<ProviderAvailabilityResult & ProviderStatus>>(
+          channel,
+          channel === PROVIDERS_CHANNELS.CHECK_SINGLE ? 'opencode' : undefined,
+        );
+        expect(response.success).toBe(true);
+        return channel === PROVIDERS_CHANNELS.GET_AVAILABILITY
+          ? { status: response.data?.providers.opencode, all: response.data }
+          : { status: response.data, all: undefined };
+      };
+
+      it('runs from npx, with the daemon auth verdict', async () => {
+        routeDaemon({
+          'host.checkAuggie': { available: false },
+          'host.toolAvailability': NO_TOOLS,
+          'host.findBinary': { available: false },
+          'host.providerDiscovery': { providers: [opencodeRow], npx: npxOk },
+          'host.providerAuthStatus':
+            channel === PROVIDERS_CHANNELS.CHECK_SINGLE
+              ? authOne('opencode', true)
+              : authSweep({ opencode: true }),
+        });
+        const { status: opencode, all } = await status();
+        expect(opencode).toMatchObject({ available: true, viaNpx: true, authenticated: true });
+        // Unsloth needs the real opencode binary, not npx.
+        expect(all?.providers.unsloth?.available ?? false).toBe(false);
+      });
+
+      it.each([
+        { name: 'npx is missing', npx: { resolvedPath: null, version: null, versionOk: false } },
+        { name: 'npx is too old', npx: { ...npxOk, version: '6.14.0', versionOk: false } },
+      ])('stays unavailable when $name', async ({ npx }) => {
+        routeDaemon({
+          'host.checkAuggie': { available: false },
+          'host.toolAvailability': NO_TOOLS,
+          'host.findBinary': { available: false },
+          'host.providerDiscovery': { providers: [opencodeRow], npx },
+          'host.providerAuthStatus': authSweep(),
+        });
+        const { status: opencode } = await status();
+        expect(opencode?.available).toBe(false);
+        expect(opencode).not.toHaveProperty('viaNpx');
+      });
+
+      it.each([
+        { id: 'grok', key: 'grok', sweep: { grok: false } },
+        { id: 'auggie', key: 'auggie', sweep: { auggie: false } },
+      ] as const)('runs $id from its npm package, signed out', async ({ id, key, sweep }) => {
+        routeDaemon({
+          'host.checkAuggie': { available: false },
+          'host.toolAvailability': NO_TOOLS,
+          'host.findBinary': { available: false },
+          'host.providerDiscovery': {
+            providers: [{ id, installed: false, hasNpxFallback: true }],
+            npx: npxOk,
+          },
+          'host.providerAuthStatus':
+            channel === PROVIDERS_CHANNELS.CHECK_SINGLE ? authOne(id, false) : authSweep(sweep),
+        });
+        const response = await mockInvoke<Envelope<ProviderAvailabilityResult & ProviderStatus>>(
+          channel,
+          channel === PROVIDERS_CHANNELS.CHECK_SINGLE ? id : undefined,
+        );
+        const status =
+          channel === PROVIDERS_CHANNELS.GET_AVAILABILITY
+            ? response.data?.providers[key]
+            : response.data;
+        expect(status).toMatchObject({ available: true, viaNpx: true, authenticated: false });
+      });
+
+      it('shows Log in for an npx provider until a sign-in is confirmed, except OpenCode', async () => {
+        routeDaemon({
+          'host.checkAuggie': { available: false },
+          'host.toolAvailability': NO_TOOLS,
+          'host.findBinary': { available: false },
+          'host.providerDiscovery': {
+            providers: [opencodeRow, { id: 'grok', installed: false, hasNpxFallback: true }],
+            npx: npxOk,
+          },
+          'host.providerAuthStatus': (params: unknown) => {
+            const id = (params as { providerId?: string } | undefined)?.providerId;
+            return id ? authOne(id, null) : authSweep();
+          },
+        });
+        for (const [id, key, authenticated] of [
+          ['grok', 'grok', false],
+          ['opencode', 'opencode', undefined],
+        ] as const) {
+          const response = await mockInvoke<Envelope<ProviderAvailabilityResult & ProviderStatus>>(
+            channel,
+            channel === PROVIDERS_CHANNELS.CHECK_SINGLE ? id : undefined,
+          );
+          const status =
+            channel === PROVIDERS_CHANNELS.GET_AVAILABILITY
+              ? response.data?.providers[key]
+              : response.data;
+          expect(status?.viaNpx).toBe(true);
+          expect(status?.authenticated).toBe(authenticated);
+        }
+      });
+
+      it('prefers an installed CLI over npx', async () => {
+        routeDaemon({
+          'host.checkAuggie': { available: false },
+          'host.toolAvailability': {
+            tools: { ...NO_TOOLS.tools, opencode: { available: true } },
+          },
+          'host.findBinary': { available: true },
+          'host.providerDiscovery': {
+            providers: [{ ...opencodeRow, installed: true }],
+            npx: npxOk,
+          },
+          'host.providerAuthStatus':
+            channel === PROVIDERS_CHANNELS.CHECK_SINGLE
+              ? authOne('opencode', true)
+              : authSweep({ opencode: true }),
+        });
+        const { status: opencode } = await status();
+        expect(opencode?.available).toBe(true);
+        expect(opencode).not.toHaveProperty('viaNpx');
+      });
     },
   );
 
@@ -1035,12 +1558,9 @@ describe('provider-status-bridge-seeder', () => {
         force: false,
       });
 
-      // Passive bulk loads (onboarding first mount) read the daemon's cached
-      // verdict instead of re-probing every CLI.
-      expect(mockedRequest).toHaveBeenCalledWith('host.providerAuthStatus', {
-        providerId: 'auggie',
-        force: false,
-      });
+      // Passive bulk loads read the daemon's cached all-provider sweep (shared
+      // with the aggregate read) instead of re-probing every CLI.
+      expect(mockedRequest).toHaveBeenCalledWith('host.providerAuthStatus', {});
       expect(response).toEqual({
         success: true,
         providerId: 'auggie',
@@ -1098,9 +1618,9 @@ describe('provider-status-bridge-seeder', () => {
 
       const response = await mockInvoke(PROVIDERS_CHANNELS.CHECK_SINGLE, 'codex');
 
-      expect(mockedRequest).toHaveBeenCalledWith('host.findBinary', { name: 'codex' });
-      expect(mockedRequest).toHaveBeenCalledWith('host.findBinary', { name: 'codex-acp' });
-      expect(mockedRequest).toHaveBeenCalledWith('host.findBinary', { name: 'npx' });
+      expect(toolLookups()).toContain('codex');
+      expect(toolLookups()).toContain('codex-acp');
+      expect(toolLookups()).toContain('npx');
       // Auth comes from the daemon's forced single-provider verdict.
       expect(mockedRequest).toHaveBeenCalledWith('host.providerAuthStatus', {
         providerId: 'codex',
@@ -1159,12 +1679,10 @@ describe('provider-status-bridge-seeder', () => {
       });
     });
 
-    it('does not warn on codex when the adapter probes fail (unknown, not confirmed absence)', async () => {
+    it('does not warn on codex when the adapter lookups are unknown (not confirmed absence)', async () => {
       routeDaemon({
-        'host.findBinary': (params) => {
-          const { name } = params as { name: string };
-          if (name === 'codex') return { available: true, path: '/usr/local/bin/codex' };
-          throw new Error('transport down');
+        'host.toolAvailability': {
+          tools: { codex: { available: true, path: '/usr/local/bin/codex' } },
         },
         'host.providerAuthStatus': authOne('codex', true),
       });
@@ -1190,7 +1708,7 @@ describe('provider-status-bridge-seeder', () => {
 
       const response = await mockInvoke(PROVIDERS_CHANNELS.CHECK_SINGLE, 'codex');
 
-      expect(mockedRequest).toHaveBeenCalledWith('host.findBinary', { name: 'codex' });
+      expect(toolLookups()).toContain('codex');
       expect(response).toEqual({
         success: true,
         providerId: 'codex',
@@ -1208,7 +1726,7 @@ describe('provider-status-bridge-seeder', () => {
 
       const response = await mockInvoke(PROVIDERS_CHANNELS.CHECK_SINGLE, 'pi');
 
-      expect(mockedRequest).toHaveBeenCalledWith('host.findBinary', { name: 'pi' });
+      expect(toolLookups()).toContain('pi');
       expect(mockedRequest).toHaveBeenCalledWith('host.providerAuthStatus', {
         providerId: 'pi',
         force: true,
@@ -1251,8 +1769,8 @@ describe('provider-status-bridge-seeder', () => {
 
       const response = await mockInvoke(PROVIDERS_CHANNELS.CHECK_SINGLE, 'unsloth');
 
-      expect(mockedRequest).toHaveBeenCalledWith('host.findBinary', { name: 'opencode' });
-      expect(mockedRequest).toHaveBeenCalledWith('host.findBinary', { name: 'unsloth' });
+      expect(toolLookups()).toContain('opencode');
+      expect(toolLookups()).toContain('unsloth');
       expect(mockedRequest).not.toHaveBeenCalledWith('host.providerAuthStatus', expect.anything());
       expect(response).toEqual({
         success: true,
@@ -1317,7 +1835,7 @@ describe('provider-status-bridge-seeder', () => {
 
       const response = await mockInvoke(PROVIDERS_CHANNELS.CHECK_SINGLE, 'cortex');
 
-      expect(mockedRequest).toHaveBeenCalledWith('host.findBinary', { name: 'cortex' });
+      expect(toolLookups()).toContain('cortex');
       expect(mockedRequest).not.toHaveBeenCalledWith('host.providerAuthStatus', expect.anything());
       expect(response).toEqual({
         success: true,

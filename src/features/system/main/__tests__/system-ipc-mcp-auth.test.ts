@@ -141,13 +141,11 @@ describe('USER_MCP_CHANNELS.AUTHENTICATE', () => {
   });
 
   it('rejects a missing daemon id before OAuth starts', async () => {
-    const result = await handlerFor(USER_MCP_CHANNELS.AUTHENTICATE)(
-      {},
-      { url: 'https://mcp.figma.com/mcp' },
-    );
+    await expect(
+      handlerFor(USER_MCP_CHANNELS.AUTHENTICATE)({}, { url: 'https://mcp.figma.com/mcp' }),
+    ).rejects.toMatchObject({ name: 'IpcValidationError' });
 
     expect(mocks.backendRequest).not.toHaveBeenCalled();
     expect(mocks.initiateMcpOAuth).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ success: false, error: { code: 'VALIDATION_ERROR' } });
   });
 });

@@ -102,7 +102,7 @@ export type ProviderProfileSetup = {
   profileId?: string;
   /** Different login: the `~/…` folder saved on the profile. */
   folder?: string;
-  /** Codex sign-in uses `codex login --device-auth` (daemon is not the app's sidecar). */
+  /** Codex sign-in uses `codex login --device-auth`. */
   deviceAuth?: boolean;
   /** Claude identity reported once signed in. */
   email?: string;
@@ -118,6 +118,12 @@ export type ProviderSettingsState = {
   profiles: ProviderProfilesState;
   fastMode: ProviderFastModeState;
   enabledProviders: Record<string, boolean>;
+  /**
+   * False once the daemon reported no saved `providers.enabled` map, where
+   * every provider is on (PROTOCOL §5.12). The first write then saves every
+   * provider on, so turning one off does not turn the unset ones off too.
+   */
+  enabledProvidersSaved?: boolean;
   nonDisableableProviderIds: string[];
   /** Local intent awaiting confirmation from daemon hydration. */
   pendingEnablementOverrides: Record<string, boolean>;

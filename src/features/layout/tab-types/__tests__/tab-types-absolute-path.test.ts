@@ -99,14 +99,18 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectActiveWorkspace: createMockSelector(() => mockReduxState.workspace),
   selectWorkspaceById: createMockSelector((wsId: unknown) =>
     wsId === mockReduxState.workspace.id ? mockReduxState.workspace : undefined,
   ),
 }));
 
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectFileTrackingChanges: createMockSelector(() => mockReduxState.ftChanges),
   selectFileTrackingCommits: createMockSelector(() => mockReduxState.ftCommits),
   selectFileTrackingOlderCommits: createMockSelector(() => []),
@@ -114,11 +118,15 @@ vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
   selectFileTrackingBoundarySha: createMockSelector(() => null),
 }));
 
-vi.mock('$store/renderer/slices/git-roots/git-roots-selectors', () => ({
+vi.mock('$store/renderer/slices/git-roots/git-roots-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/git-roots/git-roots-selectors')
+  >()),
   selectGitRoots: createMockSelector(() => mockReduxState.gitRoots),
 }));
 
-vi.mock('$store/renderer/slices/git/git-selectors', () => ({
+vi.mock('$store/renderer/slices/git/git-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-selectors')>()),
   selectGitRead: createMockSelector(() => undefined),
   emptySecondaryRootState: {
     status: null,
@@ -132,19 +140,26 @@ vi.mock('$store/renderer/slices/git/git-selectors', () => ({
   })),
 }));
 
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/ui-layout/ui-layout-selectors')
+  >()),
   selectLineWrapping: createMockSelector(() => false),
   selectFoldUnchanged: createMockSelector(() => false),
   selectDiffSideBySide: createMockSelector(() => false),
 }));
 
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-slice', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/ui-layout/ui-layout-slice')>()),
   toggleLineWrapping: () => ({ type: 'uiLayout/toggleLineWrapping', payload: [] }),
   toggleFoldUnchanged: () => ({ type: 'uiLayout/toggleFoldUnchanged', payload: [] }),
   toggleDiffSideBySide: () => ({ type: 'uiLayout/toggleDiffSideBySide', payload: [] }),
 }));
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-slice')
+  >()),
   openTab: (...args: unknown[]) => ({ type: 'panelLayout/openTab', payload: args }),
   openTabInAdjacentOrSplit: (...args: unknown[]) => ({
     type: 'panelLayout/openTabInAdjacentOrSplit',
@@ -152,23 +167,35 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
   }),
 }));
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectFocusedPanelId: createMockSelector(() => null),
 }));
 
-vi.mock('$store/renderer/slices/files/files-selectors', () => ({
+vi.mock('$store/renderer/slices/files/files-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/files/files-selectors')>()),
   selectOriginalFileContent: createMockSelector(() => null),
 }));
 
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectCodeFontFamilyCSS: createMockSelector(() => 'monospace'),
-}));
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectCodeFontFamilyCSS: createMockSelector(() => 'monospace'),
+  }),
+);
 
-vi.mock('$store/renderer/slices/theme/theme-selectors', () => ({
+vi.mock('$store/renderer/slices/theme/theme-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/theme/theme-selectors')>()),
   selectIsDarkTheme: createMockSelector(() => false),
 }));
 
-vi.mock('$store/renderer/slices/app-layout/app-layout-slice', () => ({
+vi.mock('$store/renderer/slices/app-layout/app-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/app-layout/app-layout-slice')>()),
   requestPanelFocus: (...args: unknown[]) => ({
     type: 'appLayout/requestPanelFocus',
     payload: args,
@@ -179,19 +206,26 @@ vi.mock('$store/renderer/slices/app-layout/app-layout-slice', () => ({
   }),
 }));
 
-vi.mock('$store/renderer/slices/workspace-navigation/workspace-navigation-slice', () => ({
-  openWorkspaceNote: (...args: unknown[]) => ({
-    type: 'workspaceNavigation/openWorkspaceNote',
-    payload: args,
+vi.mock(
+  '$store/renderer/slices/workspace-navigation/workspace-navigation-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-navigation/workspace-navigation-slice')
+    >()),
+    openWorkspaceNote: (...args: unknown[]) => ({
+      type: 'workspaceNavigation/openWorkspaceNote',
+      payload: args,
+    }),
   }),
-}));
+);
 
 vi.mock('$store/renderer/slices/changes/changes-slice', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-slice')>()),
   refreshRequested: (...args: unknown[]) => ({ type: 'changes/refreshRequested', payload: args }),
 }));
 
-vi.mock('$store/renderer/slices/git/git-slice', () => ({
+vi.mock('$store/renderer/slices/git/git-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-slice')>()),
   gitReadRequested: (...args: unknown[]) => ({ type: 'git/readRequested', payload: args }),
   releaseGitRead: (...args: unknown[]) => ({ type: 'git/releaseRead', payload: args }),
   loadGitStatus: (...args: unknown[]) => ({ type: 'git/loadGitStatus', payload: args }),

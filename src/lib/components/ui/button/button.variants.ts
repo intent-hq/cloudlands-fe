@@ -29,6 +29,9 @@ export const buttonCompatibilityAliases = [
 ] as const;
 
 const outlineButtonClasses = 'border border-border text-foreground hover:bg-hover active:bg-active';
+// Hover/press tokens are translucent, so solid buttons layer them as a gradient over the fill.
+const solidButtonClasses =
+  'border border-border bg-background text-foreground hover:bg-linear-to-b hover:from-hover hover:to-hover active:bg-linear-to-b active:from-active active:to-active';
 
 // Bordered controls paint their state on the root so native clipping follows every corner.
 export const buttonVariants = tv({
@@ -48,6 +51,8 @@ export const buttonVariants = tv({
       plain: 'text-inherit font-inherit',
       link: 'text-primary-ink underline-offset-4 hover:underline',
       neumorphic: outlineButtonClasses,
+      solid: solidButtonClasses,
+      floating: `${solidButtonClasses} shadow-(--elevation-raised)`,
     },
     size: {
       default: 'h-(--control-height-medium) px-4 [--button-icon-padding:0.75rem]',
@@ -79,11 +84,15 @@ export type ButtonSize = VariantProps<typeof buttonVariants>['size'];
 type ConcreteButtonVariant = Exclude<ButtonVariant, null | undefined>;
 
 const activeOutlineButtonClasses = 'bg-active hover:bg-active active:bg-active';
+const activeSolidButtonClasses =
+  'bg-linear-to-b from-active to-active hover:from-active hover:to-active';
 
 export const activeButtonRootVariants: Partial<Record<ConcreteButtonVariant, string>> = {
   outline: activeOutlineButtonClasses,
   tertiary: activeOutlineButtonClasses,
   neumorphic: activeOutlineButtonClasses,
+  solid: activeSolidButtonClasses,
+  floating: activeSolidButtonClasses,
 };
 
 export const buttonSurfaceVariants: Record<ConcreteButtonVariant, string> = {
@@ -98,6 +107,8 @@ export const buttonSurfaceVariants: Record<ConcreteButtonVariant, string> = {
   outline: 'bg-transparent shadow-none',
   tertiary: 'bg-transparent shadow-none',
   neumorphic: 'bg-transparent shadow-none',
+  solid: 'bg-transparent shadow-none',
+  floating: 'bg-transparent shadow-none',
   ghost:
     'bg-transparent shadow-[0_0_0_1px_transparent] group-hover/button:bg-hover group-hover/button:shadow-[0_0_0_1px_var(--hover)] group-active/button:bg-active group-active/button:shadow-[0_0_0_0_var(--active)]',
   'ghost-light':

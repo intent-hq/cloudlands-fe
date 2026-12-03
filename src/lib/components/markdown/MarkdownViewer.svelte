@@ -63,6 +63,8 @@
     renderDiagrams?: boolean;
     /** GitHub-style embedded HTML, still sanitized before rendering. */
     allowSanitizedHtml?: boolean;
+    autoDetectMentions?: boolean;
+    showSourceWhileLoading?: boolean;
     /** PROTOCOL §7.1 dimensions keyed by Markdown src; reserve image space while loading. */
     media?: TextBlockMedia;
   }
@@ -82,6 +84,8 @@
     renderRichFencesAsCode = false,
     renderDiagrams = false,
     allowSanitizedHtml = false,
+    autoDetectMentions = true,
+    showSourceWhileLoading = false,
     media,
   }: Props = $props();
 
@@ -96,7 +100,7 @@
       : content,
   );
 
-  const contentComplexity = $derived(classifyMarkdownContent(markdownContent));
+  const contentComplexity = $derived(classifyMarkdownContent(markdownContent, autoDetectMentions));
 
   let staticContentElement: HTMLElement | null = $state(null);
   let processedContent = $state('');
@@ -189,6 +193,7 @@
       renderRichFencesAsCode: renderRichFencesAsCode || renderDiagrams,
       processPrimitives: !renderDiagrams,
       allowSanitizedHtml,
+      autoDetectMentions,
       renderMath: !isStreaming,
       workspaceFileVersion,
     };
@@ -456,6 +461,7 @@
           {renderRichFencesAsCode}
           {renderDiagrams}
           {allowSanitizedHtml}
+          {autoDetectMentions}
           {media}
         />
       {/if}
@@ -480,7 +486,7 @@
     {@html contentHtml}
     {@render imageActionsOverlay()}
   </div>
-{:else if contentComplexity === 'simple' && !allowSanitizedHtml}
+{:else if (contentComplexity === 'simple' && !allowSanitizedHtml) || (showSourceWhileLoading && !processedContent)}
   <div class="markdown-viewer simple-content {className}">
     <p class="whitespace-pre-wrap">{markdownContent}</p>
   </div>
@@ -946,9 +952,26 @@
   .markdown-viewer :global(.markdown-image-frame) {
     position: relative;
     display: block;
+    width: min(var(--image-width), 100%);
     max-width: 100%;
     overflow: hidden;
     border-radius: 0.5rem;
+  }
+
+  /* Table columns size from content. An in-flow image lets the column grow to
+     the image's width and shrink no smaller than a readable minimum. */
+  .markdown-viewer :global(:is(td, th) .markdown-image-frame),
+  .markdown-viewer.chat-image-thumbnails :global(:is(td, th) .markdown-image-frame) {
+    width: fit-content;
+    max-width: none;
+  }
+
+  .markdown-viewer :global(:is(td, th) .markdown-image-frame > img) {
+    position: static;
+    width: var(--image-width);
+    min-width: min(var(--image-width), 10rem);
+    max-width: 100%;
+    height: auto;
   }
 
   .markdown-viewer :global(.markdown-image-frame > img) {

@@ -2,7 +2,7 @@ import type { AgentMessage } from '$shared/types';
 import { extractAllContent } from '$shared/types';
 import { getContentBlockText } from '$shared/utils/content-block-helpers';
 import { parseSuggestedPrompts } from '$lib/utils/messageParser';
-import { getPresentedUserMessageText } from '$lib/utils/user-message-presentation';
+import { getUserMessagePreviewText } from '$lib/utils/user-message-presentation';
 import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution';
 import { getAutomatedWakePresentation } from './automated-wake-presentation';
 interface ChatSearchBlock {
@@ -20,10 +20,13 @@ import {
 } from './tool-result-pairing';
 import { groupMessageBlocks } from './operational-run-collapse';
 import { prepareMessageBlocks, renderedBlockText } from './prepare-message-blocks';
+import { deriveTurnFold, TURN_FOLD_DISCLOSURE_ID } from './turn-fold';
 
 export interface ChatSearchOptions {
   /** Mirror the renderer's collapsed tool runs so block paths match the DOM. */
   collapseToolRuns?: boolean;
+  /** Mirror the renderer's "Worked for" fold so matches behind it open it first. */
+  collapseIntermediateOutput?: boolean;
   /** Owning workspace, so video normalization (and its dedupe) matches the renderer. */
   workspaceId?: string;
   /** Mirror the renderer's thinking-as-prose presentation for the agent. */
@@ -64,7 +67,7 @@ function buildMessageSearchBlocks(
           getAgentMessageAttribution(message.metadata) || getAutomatedWakePresentation(message)
             ? ['automatic']
             : [],
-        text: parseSuggestedPrompts(getPresentedUserMessageText(message, ownerPrincipalId))
+        text: parseSuggestedPrompts(getUserMessagePreviewText(message, ownerPrincipalId))
           .cleanedContent,
       },
     ];
@@ -187,6 +190,19 @@ function buildMessageSearchBlocks(
       }
     });
   });
+  const fold = deriveTurnFold(grouped, {
+    enabled: !!options.collapseIntermediateOutput && message.role === 'assistant',
+    isStreaming,
+    metadata: message.metadata,
+  });
+  if (fold) {
+    for (const entry of output) {
+      const blockIndex = Number(/^b:(\d+)/.exec(entry.blockPath)?.[1]);
+      if (fold.hidden.has(blockIndex)) {
+        entry.disclosurePath = [TURN_FOLD_DISCLOSURE_ID, ...entry.disclosurePath];
+      }
+    }
+  }
   return output;
 }
 

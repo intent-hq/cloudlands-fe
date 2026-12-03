@@ -41,3 +41,35 @@ describe('mock Store dispatch contract', () => {
     expect(store.dispatch(action)).toBe(result);
   });
 });
+
+describe('mock Store selector effect', () => {
+  it('reads the saga runtime state, as the real selector effect does', async () => {
+    const { runSaga } = await import('redux-saga');
+    const store = createAppStoreMock({ state: { count: 1 } });
+    const selectCount = store.createSelector(
+      (state: { count: number }, offset: number) => state.count + offset,
+    );
+    let selected: number | undefined;
+    runSaga({ getState: () => ({ count: 5 }) }, function* () {
+      selected = yield* selectCount.effect(2);
+    });
+    expect(selected).toBe(7);
+  });
+});
+
+describe('mock Store selector readable args', () => {
+  it('re-selects when a readable arg changes and stops after unsubscribe', async () => {
+    const { writable } = await import('svelte/store');
+    const store = createAppStoreMock({ state: { names: { a: 'Alpha', b: 'Beta' } } });
+    const selectName = store.createSelector(
+      (state: { names: Record<string, string> }, id: string) => state.names[id],
+    );
+    const id = writable('a');
+    const seen: string[] = [];
+    const unsubscribe = selectName(id).subscribe((name) => seen.push(name));
+    id.set('b');
+    unsubscribe();
+    id.set('a');
+    expect(seen).toEqual(['Alpha', 'Beta']);
+  });
+});

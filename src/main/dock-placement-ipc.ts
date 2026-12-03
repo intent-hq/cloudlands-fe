@@ -7,7 +7,7 @@ import {
   WindowUpdateDockPlacementSchema,
   WindowSwitchDockBackendSchema,
 } from './ipc-schemas';
-import { createSafeValidatedHandler, createValidatedHandler } from './ipc-validation-middleware';
+import { createValidatedHandler } from './ipc-validation-middleware';
 import {
   getDockWindow,
   getDockPointerPublication,
@@ -36,7 +36,7 @@ export function registerDockPlacementHandlers(): void {
   );
   ipcMain.handle(
     WINDOW_CHANNELS.SET_DOCK_POINTER_REGION,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WindowSetDockPointerRegionSchema,
       async (event, validated) => {
         const window = BrowserWindow.fromWebContents(event.sender);
@@ -57,7 +57,7 @@ export function registerDockPlacementHandlers(): void {
 
   ipcMain.handle(
     WINDOW_CHANNELS.DOCK_RENDERER_READY,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async (event) => {
         const window = BrowserWindow.fromWebContents(event.sender);
@@ -71,7 +71,7 @@ export function registerDockPlacementHandlers(): void {
   );
   ipcMain.handle(
     WINDOW_CHANNELS.GET_DOCK_PLACEMENT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async (event) => {
         const window = BrowserWindow.fromWebContents(event.sender);
@@ -84,7 +84,7 @@ export function registerDockPlacementHandlers(): void {
   );
   ipcMain.handle(
     WINDOW_CHANNELS.UPDATE_DOCK_PLACEMENT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WindowUpdateDockPlacementSchema,
       async (event, command) => {
         const window = BrowserWindow.fromWebContents(event.sender);
@@ -97,7 +97,7 @@ export function registerDockPlacementHandlers(): void {
   );
   ipcMain.handle(
     WINDOW_CHANNELS.SHOW_DOCK_MENU,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WindowShowDockMenuSchema,
       async (event, request) => {
         const window = BrowserWindow.fromWebContents(event.sender);
@@ -123,7 +123,7 @@ export function registerDockPlacementHandlers(): void {
 export function registerDockActivateAppHandler(activate: () => Promise<unknown>): void {
   ipcMain.handle(
     WINDOW_CHANNELS.ACTIVATE_APP,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async (event) => {
         const window = BrowserWindow.fromWebContents(event.sender);

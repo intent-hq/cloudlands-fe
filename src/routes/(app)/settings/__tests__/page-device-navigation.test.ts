@@ -76,7 +76,7 @@ function renderSettings(url: string) {
   return render(SettingsPage, { context: new Map([['redux-store-context', storeContext]]) });
 }
 
-it('reopens Mobile from an older remote-access hash after visiting Machines', async () => {
+it('reopens Mobile from an older remote-access hash after visiting Hosts', async () => {
   storeContext = initAppStore(appStore);
   appStore.dispatch(
     connectionsListReceived({
@@ -121,7 +121,7 @@ it('reopens Mobile from an older remote-access hash after visiting Machines', as
   expect(advanced().getAttribute('aria-expanded')).toBe('false');
 });
 
-it('drops Mobile and Backend Sync when intent-web manages the machines', async () => {
+it('drops Mobile and host sync when intent-web manages the machines', async () => {
   storeContext = initAppStore(appStore);
   appStore.dispatch(
     browserHostDetected({

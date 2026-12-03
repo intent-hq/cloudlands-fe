@@ -33,9 +33,9 @@ import { createAgentTypeId } from '$shared/types/agent.types';
 import { m } from '$shared/paraglide/messages.js';
 import { store as appStore } from '../../../store';
 import { selectActiveProviderId } from '../../provider-settings/provider-settings-selectors';
+import { selectWorkspaceLineageSupported } from '../../principal/principal-selectors';
 import {
   selectEffectiveBehaviorPrompt,
-  selectOrchestratorSpecialist,
   selectSpecialists,
 } from '../../specialists/specialists-selectors';
 import type {
@@ -332,7 +332,7 @@ export function* prepareCompactWorkspaceInitialization(
     prompt: hasStagedFiles ? undefined : prompt || undefined,
     agentType: createAgentTypeId('workspace'),
     provider: submitProvider,
-    // Start On: only a remote machine is sent; the backend is an omitted placement.
+    // Start On: a runner, or the host picked explicitly ({ target: "local" }); no choice is omitted.
     ...(startOnPlacement ? { placement: startOnPlacement } : {}),
     contextReferences:
       !hasStagedFiles && contextReferences.length > 0 ? contextReferences : undefined,
@@ -375,7 +375,12 @@ export function* prepareCompactWorkspaceInitialization(
         }
       : undefined,
   );
-  const createRequest = plainFolder
+  // Workspace lineage: an older daemon would ignore the option, so send it only when supported.
+  const parentWorkspaceId =
+    s.parentWorkspaceId?.trim() && selectWorkspaceLineageSupported.select(appStore.state)
+      ? s.parentWorkspaceId
+      : undefined;
+  const baseCreateRequest = plainFolder
     ? buildPlainFolderCreateRequest({
         title: s.prefillTitle || '',
         repositoryPath: s.repoPath,
@@ -412,6 +417,9 @@ export function* prepareCompactWorkspaceInitialization(
         scope: s.scope || undefined,
         ...(importSession ? {} : { initialAgent }),
       };
+  const createRequest = parentWorkspaceId
+    ? { ...baseCreateRequest, parentWorkspaceId }
+    : baseCreateRequest;
   const ghInfo = isGithubPick ? parseGitHubUrl(s.githubUrl) : null;
   const request: WorkspaceInitializationRequest = {
     entrypoint: 'compact',
@@ -429,8 +437,6 @@ export function* prepareCompactWorkspaceInitialization(
         ? { repositoryPath: s.repoPath, branch: s.branch }
         : undefined,
     agentTitle: importSession?.title.trim() || agentName,
-    coordinator:
-      specialistId !== undefined && specialistId === selectOrchestratorSpecialist.select(state)?.id,
     stagedItems: s.stagedItems,
     heldMessage:
       hasStagedFiles || importHeldMessage
@@ -445,7 +451,10 @@ export function* prepareCompactWorkspaceInitialization(
           },
         }
       : {}),
-    lastSubmittedAgent: s.agent,
+    lastSubmittedAgent:
+      s.rememberStartOn === undefined
+        ? s.agent
+        : { ...s.agent, startOnMachineId: s.rememberStartOn },
     rememberAgentRepoKey: s.rememberAgentRepoKey,
     rememberBranch:
       !plainFolder &&
@@ -623,7 +632,6 @@ export function* prepareOnboardingWorkspaceInitialization(
           ...(importSession ? {} : { initialAgent }),
         } as WorkspaceInitializationRequest['createRequest']),
     agentTitle: importTitle || agentName,
-    coordinator: !importSession && specialistId !== null,
     stagedItems: s.stagedItems,
     heldMessage:
       hasStagedFiles || (importSession && (prompt || contextReferences.length > 0))

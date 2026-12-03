@@ -48,6 +48,7 @@ const response = {
 
 let stop: () => void;
 let enabled: boolean;
+let relayUrl: string | null;
 let pairing: ReturnType<typeof vi.fn>;
 let invoke: ReturnType<typeof vi.fn>;
 let clipboard: ReturnType<typeof vi.fn>;
@@ -122,6 +123,7 @@ function deferred<T>() {
 beforeEach(() => {
   vi.clearAllMocks();
   enabled = true;
+  relayUrl = null;
   pairing = vi.fn(async () => response);
   clipboard = vi.fn(async () => {});
   Object.defineProperty(navigator, 'clipboard', {
@@ -134,7 +136,7 @@ beforeEach(() => {
       channel: string,
       payload?: {
         method: string;
-        params?: { changes: { path: string; value: boolean }[] };
+        params?: { changes: { path: string; value: boolean | string }[] };
         localMachine?: boolean;
       },
     ) => {
@@ -155,12 +157,36 @@ beforeEach(() => {
                 defaultValue: false,
                 origin: 'file',
               },
+              ...(relayUrl === null
+                ? []
+                : [
+                    {
+                      path: 'server.tunnel.derpUrl',
+                      value: relayUrl,
+                      label: 'Relay',
+                      description: '',
+                      category: 'server',
+                      type: 'string',
+                      defaultValue: '',
+                      origin: 'file',
+                    },
+                  ]),
             ],
           },
         };
       if (payload?.method === 'pairing.getSelfInfo') return { ok: true, result: await pairing() };
       if (payload?.method === 'settings.update') {
-        enabled = payload.params!.changes[0].value;
+        const change = payload.params!.changes[0];
+        if (change.path === 'server.tunnel.derpUrl') {
+          if (typeof change.value === 'string' && change.value.includes('dead'))
+            throw new Error('no relay answered');
+          relayUrl = change.value as string;
+          return {
+            ok: true,
+            result: { revision: 3, applied: [{ ...change, origin: 'file' }] },
+          };
+        }
+        enabled = change.value as boolean;
         return {
           ok: true,
           result: {
@@ -424,4 +450,12 @@ it('keeps pairing unavailable after an error and retries without exposing creden
   await fireEvent.click(copyButton());
   await waitFor(() => expect(clipboard).toHaveBeenCalledWith(remoteUri));
   expect(invoke.mock.calls.every(([, payload]) => !payload.localMachine)).toBe(true);
+});
+
+it('leaves the relay to Settings → Advanced, even when the backend has one', async () => {
+  relayUrl = 'https://relay.example.com/derpmap.json';
+  render(MobileSettings);
+  await waitFor(() => expect(copyButton().disabled).toBe(false));
+  expect(screen.queryByRole('textbox', { name: m.settings_tunnel_relay_label() })).toBeNull();
+  expect(screen.queryByRole('button', { name: m.settings_devices_advanced_label() })).toBeNull();
 });

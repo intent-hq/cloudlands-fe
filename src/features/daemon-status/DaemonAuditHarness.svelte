@@ -102,7 +102,10 @@
       connectionStatusChanged(
         'disconnected',
         {
-          mode: state === 'startup' || state === 'updating' ? 'sidecar-uds' : 'external-ws',
+          mode:
+            state === 'startup' || state === 'updating' || state === 'sidecar-launching'
+              ? 'sidecar-uds'
+              : 'external-ws',
           target:
             state === 'long-host'
               ? 'workspace-development-server-with-a-very-long-unbroken-hostname.example.internal:4321'
@@ -110,11 +113,16 @@
         },
         state === 'updating'
           ? { daemonUpdateDisconnectedAt: Date.now() }
-          : state === 'startup'
-            ? { sidecarStartupFailed: true, reason: 'The intentd executable could not be started.' }
-            : state === 'limited'
-              ? { connectionLimited: true, connectionLimitRetryAfterMs: 30000 }
-              : { reconnectAttempts: 3 },
+          : state === 'sidecar-launching'
+            ? { sidecarStarting: true }
+            : state === 'startup'
+              ? {
+                  sidecarStartupFailed: true,
+                  reason: 'The intentd executable could not be started.',
+                }
+              : state === 'limited'
+                ? { connectionLimited: true, connectionLimitRetryAfterMs: 30000 }
+                : { reconnectAttempts: 3 },
       ),
     );
     return () => store.dispatch(connectionStatusChanged('connected'));

@@ -9,18 +9,22 @@ import { createCollection, getItems } from '@themislib/themis/utils/collections/
 
 const mocks = vi.hoisted(() => ({
   listTabs: vi.fn(),
+  listHostedTabs: vi.fn(),
   upsertTab: vi.fn(),
   removeTab: vi.fn(),
   syncTabs: vi.fn(),
+  closeTab: vi.fn(),
   resolveBrowserLinkUrl: vi.fn(),
 }));
 vi.mock('$lib/client', () => ({
   appClient: {
     browser: {
       listTabs: mocks.listTabs,
+      listHostedTabs: mocks.listHostedTabs,
       upsertTab: mocks.upsertTab,
       removeTab: mocks.removeTab,
       syncTabs: mocks.syncTabs,
+      closeTab: mocks.closeTab,
     },
   },
 }));
@@ -37,6 +41,7 @@ import {
   browserTabClosed,
   browserTabUpserted,
   initialState as browserClientsInitialState,
+  liveClientsReceived,
   ownClientIdReceived,
   hydrateBrowserClientsRequested,
 } from '../../browser-clients/browser-clients-slice';
@@ -54,6 +59,7 @@ import {
   bootstrapNewWorkspaceLayout,
   browserTabRegistryReconcileRequested,
   clearPanelLayout,
+  closeActiveTab,
   closeTab,
   emptyWorkspaceState,
   initializeLayout,
@@ -62,6 +68,7 @@ import {
   openTabInRightmostColumnRequested,
   panelLayoutReducer as rawPanelLayoutReducer,
   reopenClosedTab,
+  restoreHiddenTab,
   setActiveTab,
   setRestoreStatus,
   setTabOwnerAgent,
@@ -215,6 +222,7 @@ function start(
     hidden: (wsId = WS) => getItems(state.panelLayout.byWorkspaceId[wsId].hiddenTabs) as PanelTab[],
     registry: (wsId = WS) => state.browserTabRegistry.byWorkspaceId[wsId],
     closing: () => state.browserTabRegistry.closing as Record<string, string>,
+    remoteClosing: () => state.browserTabRegistry.remoteClosing as Record<string, unknown>,
     setHealth: (health: 'healthy' | 'down', connectionGeneration: number) => {
       state = { ...state, daemonHealth: { health, connectionGeneration } };
       if (health === 'healthy') state = withLegacyPrincipal(state);
@@ -254,8 +262,11 @@ describe('browserTabRegistrySaga', () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
     mocks.listTabs.mockResolvedValue([]);
+    // `null`: a daemon without the hosted listing, so syncs list per workspace.
+    mocks.listHostedTabs.mockResolvedValue(null);
     mocks.syncTabs.mockResolvedValue({ drop: [] });
     mocks.removeTab.mockResolvedValue({ ok: true });
+    mocks.closeTab.mockResolvedValue({ ok: true });
     mocks.upsertTab.mockImplementation(async (workspaceId: string, tab: { tabId: string }) =>
       row({ ...tab, workspaceId }),
     );
@@ -272,7 +283,7 @@ describe('browserTabRegistrySaga', () => {
         const h = start({ workspaceIds: [WS] });
         await flush();
         expect(mocks.syncTabs).toHaveBeenCalledTimes(1);
-        h.dispatch(bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator', true));
+        h.dispatch(bootstrapNewWorkspaceLayout(WS, 'agent-1', 'Coordinator'));
         const tab = browserTab({ browserUrl: 'http://a.test/', ownerAgentId: 'agent-1' });
         h.dispatch(
           hidden
@@ -1168,6 +1179,77 @@ describe('browserTabRegistrySaga', () => {
       await stop(h);
     });
 
+    it('reads the unsettled workspaces with one hosted listing and skips those this host has no tab in', async () => {
+      mocks.listTabs.mockResolvedValue([row({ url: 'http://a.test/' })]);
+      mocks.listHostedTabs.mockResolvedValue([
+        row({ tabId: 'remote-own', workspaceId: 'ws-2', url: 'http://r.test/' }),
+      ]);
+      const h = start({
+        layouts: {
+          [WS]: settledLayout([browserTab({ hostClientId: OWN, browserUrl: 'http://a.test/' })]),
+        },
+        workspaceIds: [WS, 'ws-2', 'ws-3'],
+      });
+      await flush();
+
+      expect(mocks.listHostedTabs).toHaveBeenCalledTimes(1);
+      expect(mocks.listTabs.mock.calls).toEqual([[WS]]);
+      expect(mocks.syncTabs.mock.calls).toEqual([
+        [
+          [
+            { ...expectedInput(), workspaceId: WS },
+            {
+              ...expectedInput({ tabId: 'remote-own', url: 'http://r.test/', title: null }),
+              workspaceId: 'ws-2',
+            },
+          ],
+        ],
+      ]);
+      expect(h.registry('ws-3')).toBeUndefined();
+      await stop(h);
+    });
+
+    it('lists each workspace on its own when the daemon has no hosted listing', async () => {
+      const h = start({ layouts: { [WS]: settledLayout([]) }, workspaceIds: [WS, 'ws-2'] });
+      await flush();
+      expect(mocks.listHostedTabs).toHaveBeenCalledTimes(1);
+      expect(mocks.listTabs.mock.calls).toEqual([[WS], ['ws-2']]);
+      expect(mocks.syncTabs).toHaveBeenCalledTimes(1);
+      await stop(h);
+    });
+
+    it('re-reads an unsettled workspace whose rows changed while the hosted listing was in flight', async () => {
+      const hosted = deferred<BrowserTabListing[]>();
+      mocks.listHostedTabs.mockReturnValueOnce(hosted.promise);
+      mocks.listTabs.mockResolvedValue([
+        row({ tabId: 'rehomed', workspaceId: 'ws-2', url: 'http://n.test/' }),
+      ]);
+      const h = start({ layouts: {}, workspaceIds: [WS, 'ws-2'] });
+      await flush(0);
+      expect(mocks.listHostedTabs).toHaveBeenCalledTimes(1);
+
+      h.dispatch(
+        browserTabUpserted(
+          'ws-2',
+          row({ tabId: 'rehomed', workspaceId: 'ws-2', url: 'http://n.test/' }),
+        ),
+      );
+      hosted.resolve([]);
+      await flush();
+      expect(mocks.listTabs.mock.calls).toEqual([['ws-2']]);
+      expect(mocks.syncTabs.mock.calls).toEqual([
+        [
+          [
+            {
+              ...expectedInput({ tabId: 'rehomed', url: 'http://n.test/', title: null }),
+              workspaceId: 'ws-2',
+            },
+          ],
+        ],
+      ]);
+      await stop(h);
+    });
+
     it('re-syncs on a new connection generation only', async () => {
       const h = start({ layouts: { [WS]: settledLayout([]) } });
       await flush();
@@ -1256,6 +1338,144 @@ describe('browserTabRegistrySaga', () => {
       await flush();
       expect(h.tabs()).toEqual([]);
       expect(mocks.removeTab).not.toHaveBeenCalled();
+      await stop(h);
+    });
+
+    // intent-hq/intent#10555: a user close of a mirror only left the local
+    // layout; the daemon kept the row and every restart materialised it again.
+    it('closes a mirror on its host when the user closes it, forcing when the host is offline', async () => {
+      const ids = ['m1', 'm2', 'm3'];
+      mocks.listTabs.mockResolvedValue(
+        ids.map((id) => row({ tabId: id, hostClientId: OTHER, url: `http://${id}.test/` })),
+      );
+      const h = start({
+        layouts: {
+          [WS]: settledLayout(
+            ids.map((id) =>
+              browserTab({ id, hostClientId: OTHER, browserUrl: `http://${id}.test/` }),
+            ),
+          ),
+        },
+        applied: true,
+      });
+      await flush();
+      expect(h.tabs().map((tab) => tab.id)).toEqual(ids);
+
+      h.dispatch(closeTab(WS, 'm1'));
+      await flush();
+      h.dispatch(liveClientsReceived([], WS));
+      h.dispatch(closeActiveTab(WS));
+      await flush();
+      expect(mocks.closeTab.mock.calls).toEqual([
+        ['m1', undefined],
+        ['m2', { force: true }],
+      ]);
+      expect(h.remoteClosing()).toEqual({});
+
+      // A registry-driven destroy (tab-closed echo, re-home) is not a user close.
+      h.dispatch(closeTab(WS, 'm3', undefined, undefined, { destroy: true }));
+      await flush();
+      expect(mocks.closeTab).toHaveBeenCalledTimes(2);
+      expect(mocks.removeTab).not.toHaveBeenCalled();
+      await stop(h);
+    });
+
+    it('keeps a failed mirror close pending: the row stays out and the close is retried on reconnect', async () => {
+      const mirrorRow = row({ hostClientId: OTHER });
+      mocks.listTabs.mockResolvedValue([mirrorRow]);
+      const h = start({
+        layouts: {
+          [WS]: settledLayout([browserTab({ hostClientId: OTHER, browserUrl: 'http://a.test/' })]),
+        },
+        applied: true,
+      });
+      await flush();
+
+      mocks.closeTab.mockRejectedValue(new Error('daemon unreachable'));
+      h.dispatch(closeTab(WS, 'b1'));
+      await flush();
+      expect(h.remoteClosing()).toEqual({ b1: { wsId: WS, hostClientId: OTHER } });
+
+      // An echo and a reconnect listing still carry the row: neither restores it.
+      h.dispatch(browserTabUpserted(WS, { ...mirrorRow, title: 'Renamed on the host' }));
+      mocks.closeTab.mockResolvedValue({ ok: true });
+      h.setHealth('healthy', 2);
+      h.dispatch(connectionStatusChanged('connected'));
+      await flush();
+      expect(h.tabs()).toEqual([]);
+      expect(mocks.closeTab).toHaveBeenLastCalledWith('b1', undefined);
+      expect(h.remoteClosing()).toEqual({});
+      await stop(h);
+    });
+
+    // intent-hq/intent#10555: × on an agent-owned mirror hides it here, but
+    // its row stays visible on the host, so a load or an event revealed it.
+    it('keeps an agent-owned mirror the user hid hidden across row updates until the user shows it', async () => {
+      const mirrorRow = row({ hostClientId: OTHER, ownerAgentId: 'agent-1' });
+      mocks.listTabs.mockResolvedValue([mirrorRow]);
+      const h = start({
+        layouts: {
+          [WS]: settledLayout([
+            browserTab({
+              hostClientId: OTHER,
+              ownerAgentId: 'agent-1',
+              browserUrl: 'http://a.test/',
+            }),
+          ]),
+        },
+        applied: true,
+      });
+      await flush();
+
+      h.dispatch(closeTab(WS, 'b1'));
+      await flush();
+      expect(h.tabs()).toEqual([]);
+      expect(h.hidden()).toEqual([expect.objectContaining({ id: 'b1', hiddenByUser: true })]);
+      expect(mocks.closeTab).not.toHaveBeenCalled();
+
+      h.dispatch(browserTabUpserted(WS, { ...mirrorRow, title: 'Renamed on the host' }));
+      await flush();
+      expect(h.tabs()).toEqual([]);
+
+      h.dispatch(restoreHiddenTab(WS, 'b1', undefined, true));
+      await flush();
+      expect(h.hidden()).toEqual([]);
+      expect(h.tabs()[0]).not.toHaveProperty('hiddenByUser');
+      await stop(h);
+    });
+
+    it('keeps a restored user-hidden mirror hidden when the listing says visible (restart)', async () => {
+      mocks.listTabs.mockResolvedValue([row({ hostClientId: OTHER, ownerAgentId: 'agent-1' })]);
+      const h = start({
+        layouts: {
+          [WS]: settledLayout([], 'restored', [
+            browserTab({ hostClientId: OTHER, hiddenByUser: true }),
+          ]),
+        },
+      });
+      await flush();
+      expect(h.tabs()).toEqual([]);
+      expect(h.hidden()).toEqual([
+        expect.objectContaining({ id: 'b1', ownerAgentId: 'agent-1', hiddenByUser: true }),
+      ]);
+      await stop(h);
+    });
+
+    it('does not close an own tab or an unacknowledged one through browser.closeTab', async () => {
+      const h = start({
+        layouts: {
+          [WS]: settledLayout([
+            browserTab({ id: 'b1', hostClientId: OWN, browserUrl: 'http://a.test/' }),
+            browserTab({ id: 'b2', browserUrl: 'http://b.test/' }),
+          ]),
+        },
+        applied: true,
+      });
+      await flush();
+      h.dispatch(closeTab(WS, 'b1'));
+      h.dispatch(closeTab(WS, 'b2'));
+      await flush();
+      expect(mocks.closeTab).not.toHaveBeenCalled();
       await stop(h);
     });
 
@@ -2052,6 +2272,43 @@ describe('browserTabRegistrySaga', () => {
         await stop(h);
       },
     );
+
+    it('fences a workspace the hosted listing skipped, so its settle and report survive the snapshot', async () => {
+      const slow = deferred<BrowserTabListing[]>();
+      let rows: BrowserTabListing[] = [];
+      mocks.listHostedTabs.mockResolvedValue([]);
+      mocks.listTabs.mockImplementation((wsId: string) =>
+        wsId === SLOW ? slow.promise : Promise.resolve(rows),
+      );
+      const h = start({
+        layouts: { [SLOW]: settledLayout([]) },
+        workspaceIds: [WS, SLOW],
+        health: 'down',
+      });
+      h.setHealth('healthy', 1);
+      h.dispatch(connectionStatusChanged('connected'));
+      await flush(0);
+      expect(mocks.listTabs.mock.calls).toEqual([[SLOW]]);
+
+      // The skipped workspace settles and reports a new tab while the other listing is held.
+      remount(h);
+      await flush(0);
+      h.dispatch(
+        openTabInRightmostColumn(WS, browserTab({ browserUrl: 'http://a.test/' }), {
+          newTabId: 'b1',
+        }),
+      );
+      await flush();
+      expect(mocks.upsertTab.mock.calls).toEqual([[WS, expectedInput()]]);
+      rows = [row()];
+
+      slow.resolve([]);
+      await flush();
+      expect(mocks.syncTabs).not.toHaveBeenCalled();
+      await flush(SYNC_RETRY_MS);
+      expect(mocks.syncTabs.mock.calls).toEqual([[[expect.objectContaining({ tabId: 'b1' })]]]);
+      await stop(h);
+    });
 
     it('revalidates a passed-through unsettled listing that settled and reported a tab meanwhile', async () => {
       const slow = deferred<BrowserTabListing[]>();

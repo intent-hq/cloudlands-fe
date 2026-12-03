@@ -31,6 +31,7 @@ import {
 } from '../../../main/frames';
 import { isMachineRailEnabled } from '../../../main/machine-rail-state';
 import { getShownRendererWebContents } from '../../../main/window-backend';
+import { isIntentOs } from '../../../shared/intent-os';
 import { Logger } from '../../../shared/logger';
 import { m } from '../../../shared/paraglide/messages.js';
 import { CHIEF_WORKSPACE_ID, WorkspaceId } from '../../../shared/types/branded-ids';
@@ -56,8 +57,12 @@ import {
 import { ANY_HOST, type WindowHostScope } from '../../system/main/window-workspace-tracking';
 import {
   deliverNotificationNavigation,
-  type NotificationNavigation,
+  notificationDeepLink,
 } from '../../deeplink/main/pending-deep-links';
+import {
+  notificationClickTarget,
+  type NotificationClickTarget,
+} from '../../../shared/notification-click-target';
 
 const logger = new Logger('NotificationService');
 
@@ -149,7 +154,7 @@ interface NotificationStructuredContent {
 /**
  * Notification content for display
  */
-interface NotificationContent {
+export interface NotificationContent {
   title: string;
   body: string;
   structured?: NotificationStructuredContent;
@@ -164,6 +169,21 @@ function isTargetFrame(window: BrowserWindow): boolean {
 function focusedTargetFrame(): BrowserWindow | null {
   const focused = BrowserWindow.getFocusedWindow();
   return focused && isTargetFrame(focused) ? focused : null;
+}
+
+/**
+ * The one renderer that shows an in-app notification on Intent OS (no
+ * notification daemon there): the emitting machine's view in the most
+ * recently focused app frame that has one (tab windows show a single tab and
+ * are skipped). Without a machine (test notifications) that frame's shown view.
+ */
+function pickInAppNotificationRenderer(scope: WindowHostScope): Electron.WebContents | null {
+  for (const frame of framesByRecentFocus().filter(isTargetFrame)) {
+    const contents =
+      scope === ANY_HOST ? getShownRendererWebContents(frame) : rendererFor(frame, scope);
+    if (contents && !contents.isDestroyed()) return contents;
+  }
+  return null;
 }
 
 /**
@@ -219,7 +239,7 @@ function pickNotificationClickTarget(
 async function selectMachineForClick(
   frame: BrowserWindow,
   machineId: string,
-  navigation: NotificationNavigation,
+  navigation: NotificationClickTarget,
   isLive: () => boolean = () => true,
 ): Promise<void> {
   const { selectMachineInFrame } = await import('../../../main/machine-rail');
@@ -243,18 +263,6 @@ function activateAppOnMac(): void {
   if (process.platform !== 'darwin') return;
   app.show();
   app.focus({ steal: true });
-}
-
-/**
- * Click-navigation target attached to `notification:show` when the OS banner
- * was skipped because the app was frontmost (electron#51885). The renderer
- * shows a clickable in-app toast that routes through the same navigation as
- * `notification:navigate`.
- */
-interface NotificationNavigateTarget {
-  workspaceId: string;
-  chief?: boolean;
-  agentId?: string;
 }
 
 /**
@@ -734,15 +742,13 @@ export class NotificationService {
           workspaceId,
           agentName: event.data.agentName,
         });
-        const navigateTarget: NotificationNavigateTarget =
-          workspaceId === CHIEF_WORKSPACE_ID
-            ? {
-                workspaceId,
-                chief: true,
-                ...(event.data.agentId ? { agentId: event.data.agentId } : {}),
-              }
-            : { workspaceId };
-        this.sendShowEvent(content, backendId, workspaceId, navigateTarget, toastRenderer);
+        this.sendShowEvent(
+          content,
+          backendId,
+          workspaceId,
+          notificationClickTarget(workspaceId, event.data.agentId),
+          toastRenderer,
+        );
         return;
       }
 
@@ -871,13 +877,17 @@ export class NotificationService {
    * merely have the workspace open or host it offscreen. Those still get the
    * sound-only payload, each on its own renderer (a machine view the frame
    * does not show included).
+   *
+   * `inApp` (Intent OS only, with `toastRenderer`) asks that renderer to show
+   * the notification itself, in place of the desktop banner.
    */
   private sendShowEvent(
     content: NotificationContent,
     scope: WindowHostScope,
     workspaceId?: string,
-    navigateTarget?: NotificationNavigateTarget,
+    navigateTarget?: NotificationClickTarget,
     toastRenderer?: Electron.WebContents,
+    inApp = false,
   ): void {
     const payload = {
       title: content.title,
@@ -885,14 +895,15 @@ export class NotificationService {
       timestamp: new Date().toISOString(),
       ...(content.structured ? { structured: content.structured } : {}),
       ...(navigateTarget ? { navigateTarget } : {}),
+      ...(inApp ? { inApp: true } : {}),
     };
-    const { navigateTarget: _toastOnly, ...soundOnly } = payload;
+    const { navigateTarget: _toastOnly, inApp: _inAppOnly, ...soundOnly } = payload;
     const send = (contents: Electron.WebContents | null | undefined, data: unknown): boolean => {
       if (!contents || contents.isDestroyed()) return false;
       contents.send('notification:show', data);
       return true;
     };
-    if (navigateTarget && toastRenderer && !toastRenderer.isDestroyed()) {
+    if ((navigateTarget || inApp) && toastRenderer && !toastRenderer.isDestroyed()) {
       send(toastRenderer, payload);
       for (const contents of workspaceId
         ? getRendererWebContentsForWorkspace(workspaceId, scope)
@@ -944,6 +955,10 @@ export class NotificationService {
     agentId?: string,
     backendId?: string,
   ): void {
+    if (isIntentOs()) {
+      this.showInAppNotification(content, workspaceId, agentId, backendId);
+      return;
+    }
     try {
       // Check if notifications are supported
       if (!Notification.isSupported()) {
@@ -1029,14 +1044,8 @@ export class NotificationService {
           });
           return;
         }
-        if (!workspaceId) return;
-        // Chief completions route to the sidebar Assistant panel (the chief
-        // workspace page is hidden); everything else keeps the bare
-        // `{ workspaceId }` payload.
-        const payload =
-          workspaceId === CHIEF_WORKSPACE_ID
-            ? { workspaceId, chief: true, ...(agentId ? { agentId } : {}) }
-            : { workspaceId };
+        const payload = notificationClickTarget(workspaceId, agentId);
+        if (!payload) return;
         const navigate = (contents: Electron.WebContents | null): void => {
           if (contents && !contents.isDestroyed()) {
             contents.send('notification:navigate', payload);
@@ -1094,11 +1103,44 @@ export class NotificationService {
   }
 
   /**
+   * Intent OS has no notification daemon, so a desktop notification shows
+   * inside Intent instead: one renderer of the emitting machine (see
+   * pickInAppNotificationRenderer) shows it, with an Open action that routes
+   * like the banner click; the others play only the sound. With no renderer
+   * of the machine live, only the sound plays. Returns whether it was shown.
+   */
+  showInAppNotification(
+    content: NotificationContent,
+    workspaceId?: string,
+    agentId?: string,
+    backendId?: string,
+  ): boolean {
+    const scope = backendId ?? ANY_HOST;
+    const renderer = pickInAppNotificationRenderer(scope);
+    if (!renderer) {
+      logger.info('No renderer for an in-app notification; sound only', { workspaceId });
+      this.sendShowEvent(content, scope, workspaceId);
+      return false;
+    }
+    this.sendShowEvent(
+      content,
+      scope,
+      workspaceId,
+      notificationClickTarget(workspaceId, agentId),
+      renderer,
+      true,
+    );
+    logger.info('In-app notification shown', { workspaceId, title: content.title });
+    return true;
+  }
+
+  /**
    * Notification-click fallback when no frame holds the emitting machine.
    * With the machine rail on, the machine joins the most recently focused
-   * frame, opening the workspace in its view; a frame that cannot take it (a
-   * full rail, or this app's own daemon) leaves it to a new frame, as with
-   * the rail off.
+   * frame and the click's navigation (workspace and agent, or the Assistant
+   * thread) is queued for the view that shows it; a frame that cannot take
+   * it (a full rail, or this app's own daemon) leaves it to a new frame, as
+   * with the rail off.
    */
   private openMachineForNotificationClick(
     workspaceId?: string,
@@ -1107,26 +1149,17 @@ export class NotificationService {
   ): void {
     const frame = isMachineRailEnabled() ? framesByRecentFocus().find(isTargetFrame) : undefined;
     if (!frame) {
-      this.openWindowForNotificationClick(workspaceId, backendId);
+      this.openWindowForNotificationClick(workspaceId, backendId, agentId);
       return;
     }
     void (async () => {
       try {
         const { openInvitedMachineInWindow } = await import('../../../main/machine-rail');
-        // The Assistant has no workspace page to open: once the machine is
-        // ready its view opens the Assistant panel instead.
-        const isChief = workspaceId === CHIEF_WORKSPACE_ID;
-        const route = isChief ? undefined : workspaceId;
-        if (await openInvitedMachineInWindow(frame, backendId, route)) {
+        const navigation = notificationClickTarget(workspaceId, agentId);
+        const open = navigation ? notificationDeepLink(navigation) : undefined;
+        if (await openInvitedMachineInWindow(frame, backendId, open)) {
           claimActivationFocus(frame);
           activateAppOnMac();
-          if (isChief) {
-            await selectMachineForClick(frame, backendId, {
-              workspaceId: CHIEF_WORKSPACE_ID,
-              chief: true,
-              ...(agentId ? { agentId } : {}),
-            });
-          }
           logger.info('Notification click added the machine to the recent frame', {
             workspaceId,
             backendId,
@@ -1139,7 +1172,7 @@ export class NotificationService {
           error: error instanceof Error ? error.message : String(error),
         });
       }
-      this.openWindowForNotificationClick(workspaceId, backendId);
+      this.openWindowForNotificationClick(workspaceId, backendId, agentId);
     })();
   }
 
@@ -1148,12 +1181,14 @@ export class NotificationService {
    * fresh app window bound to the emitting backend, loaded directly on the
    * workspace route (home for
    * chief completions, whose workspace page is hidden). Loading the route
-   * up-front avoids racing a `notification:navigate` IPC against a renderer
-   * that has not registered its listeners yet.
+   * up-front, and queuing the agent for the renderer to pull, avoids racing
+   * a `notification:navigate` IPC against a renderer that has not registered
+   * its listeners yet.
    */
   private openWindowForNotificationClick(
     workspaceId?: string,
     backendId: string = LOCAL_CONNECTION_ID,
+    agentId?: string,
   ): void {
     void (async () => {
       try {
@@ -1164,7 +1199,19 @@ export class NotificationService {
         const existingMain = getMainWindow();
         const setAsMain = !existingMain || existingMain.isDestroyed();
         const { workArea } = screen.getPrimaryDisplay();
-        await createWindowForSession({ route, bounds: workArea }, setAsMain, backendId);
+        const window = await createWindowForSession(
+          { route, bounds: workArea },
+          setAsMain,
+          backendId,
+        );
+        // The renderer pulls the agent (or Assistant thread) once it starts.
+        const navigation = notificationClickTarget(workspaceId, agentId);
+        if (navigation?.chief || navigation?.agentId) {
+          const contents = window ? rendererFor(window, backendId) : null;
+          if (contents) deliverNotificationNavigation(contents, false, navigation);
+          else
+            logger.warn('New window has no view of the machine; agent not opened', { backendId });
+        }
         activateAppOnMac();
         logger.info('Notification click opened a new window (no suitable window was live)', {
           workspaceId,
@@ -1183,8 +1230,8 @@ export class NotificationService {
    */
   showTestNotification(): { success: boolean; error?: string } {
     try {
-      // Check if notifications are supported
-      if (!Notification.isSupported()) {
+      // Check if notifications are supported (Intent OS shows them in-app)
+      if (!isIntentOs() && !Notification.isSupported()) {
         logger.warn('Desktop notifications are not supported on this platform');
         return {
           success: false,

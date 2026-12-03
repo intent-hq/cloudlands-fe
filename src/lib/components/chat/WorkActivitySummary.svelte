@@ -15,7 +15,7 @@
 
 <!-- The owning disclosure supplies the accessible name. -->
 <span
-  class="inline-flex max-w-full items-center gap-1.5 align-middle text-muted-foreground/60"
+  class="inline-flex max-w-full items-center gap-1.5 align-middle text-subtle"
   aria-hidden="true"
 >
   <span class="min-w-0 truncate"

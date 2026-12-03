@@ -73,9 +73,15 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: mocks.goto,
+}));
 
-vi.mock('$store/renderer/slices/onboarding/onboarding-selectors', () => ({
+vi.mock('$store/renderer/slices/onboarding/onboarding-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/onboarding/onboarding-selectors')
+  >()),
   selectOnboardingStep: () => mocks.readable(() => 'configuring'),
   selectOnboardingState: () => mocks.readable(() => ({ step: 'configuring' })),
 }));
@@ -93,7 +99,10 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticating: { select: vi.fn(() => false) },
 }));
 
@@ -1531,10 +1540,10 @@ describe('onboarding model picker (initial Developer agent)', () => {
       expect.objectContaining({ selectedSpecialist: null, isTeamMode: false }),
     );
 
-    // A General agent does not get the spec-first (coordinator) layout.
+    // A General agent also opens Spec beside the chat on its first write.
     expect(appStore.state.panelLayout.byWorkspaceId['ws-1']?.newWorkspaceLifecycle).toMatchObject({
       initialAgentId: 'agent-1',
-      coordinator: false,
+      revealSpecOnFirstWrite: true,
     });
   });
 

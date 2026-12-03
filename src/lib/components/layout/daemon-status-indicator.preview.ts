@@ -9,6 +9,8 @@ import {
   heartbeatFailed,
   systemStatusFailure,
   systemStatusSuccess,
+  unslothStatusFailure,
+  unslothStatusSuccess,
 } from '$store/renderer/slices/daemon-health/daemon-health-slice';
 import { selectDaemonConnectionGeneration } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
 import type {
@@ -16,6 +18,7 @@ import type {
   BackendTransportInfo,
   DaemonStatusCheckFailureKind,
   SystemStatusWirePayload,
+  UnslothStatusWirePayload,
 } from '$store/renderer/slices/daemon-health/daemon-health-types';
 import { connectionsListReceived } from '$store/renderer/slices/connections/connections-slice';
 import { selectConnections } from '$store/renderer/slices/connections/connections-selectors';
@@ -57,6 +60,46 @@ const statusPayload: SystemStatusWirePayload = {
   fingerprint: null,
   protocolVersion: '2.5',
   host: { os: 'macos', arch: 'aarch64', hasDisplay: true, locality: 'local' },
+};
+
+const unslothServer = (phase: string): UnslothStatusWirePayload => ({
+  running: true,
+  repoId: 'unsloth/Qwen3.8-27B-GGUF',
+  port: 8888,
+  pid: 51200,
+  uptimeSecs: 17,
+  phase,
+  cpuPercent: 4,
+  memoryBytes: 650_330_112,
+  attachedAgentCount: 2,
+});
+
+// A daemon running two models: the most recently used one at the top level
+// and every server in `servers`, each with its own agent count.
+const unslothTwoServers: UnslothStatusWirePayload = {
+  ...unslothServer('ready'),
+  servers: [
+    {
+      repoId: 'unsloth/Qwen3.8-27B-GGUF',
+      port: 8888,
+      pid: 51200,
+      uptimeSecs: 940,
+      phase: 'ready',
+      cpuPercent: 4,
+      memoryBytes: 41_000_000_000,
+      attachedAgentCount: 2,
+    },
+    {
+      repoId: 'unsloth/Qwen3.5-9B-GGUF',
+      port: 18889,
+      pid: 51344,
+      uptimeSecs: 21,
+      phase: 'minting',
+      cpuPercent: 12,
+      memoryBytes: 2_100_000_000,
+      attachedAgentCount: 0,
+    },
+  ],
 };
 
 // A daemon that has sampled its process tree: the agent memory row appears
@@ -215,6 +258,10 @@ interface Scenario {
   machines?: boolean;
   /** Paused E2B sandboxes seeded into the cloud-machine rows. */
   pausedSandboxes?: number;
+  /** Phase of a running managed Unsloth server; omitted means none runs. */
+  unslothPhase?: string;
+  /** Report two running Unsloth servers: `per-model` stops one, `stop-all` only all. */
+  unslothServers?: 'per-model' | 'stop-all';
   failures?:
     | { kind: DaemonStatusCheckFailureKind; count: number }
     | DaemonStatusCheckFailureKind[]
@@ -274,6 +321,8 @@ function setup({
   failures,
   machines = false,
   pausedSandboxes = 0,
+  unslothPhase,
+  unslothServers,
 }: Scenario) {
   return () => {
     if (liveScenes > 0) {
@@ -304,6 +353,12 @@ function setup({
           lastSuccessAt(),
           generation(),
         ),
+      );
+    }
+    if (unslothPhase) store.dispatch(unslothStatusSuccess(unslothServer(unslothPhase)));
+    if (unslothServers) {
+      store.dispatch(
+        unslothStatusSuccess({ ...unslothTwoServers, stopByModel: unslothServers === 'per-model' }),
       );
     }
     if (pausedSandboxes > 0) {
@@ -362,6 +417,7 @@ function setup({
     }
     return () => {
       liveScenes -= 1;
+      if (unslothPhase || unslothServers) store.dispatch(unslothStatusFailure());
       if (pausedSandboxes > 0) {
         store.dispatch(
           cloudMachinesLoaded({ supported: false, providers: [], machines: [], readAt: 0 }),
@@ -459,6 +515,10 @@ export const preview = definePreview<Record<string, never>>({
         pausedSandboxes: 1,
       }),
     },
+    'unsloth-minting': { props: {}, setup: setup({ unslothPhase: 'minting' }) },
+    'unsloth-ready': { props: {}, setup: setup({ unslothPhase: 'ready' }) },
+    'unsloth-two-servers': { props: {}, setup: setup({ unslothServers: 'per-model' }) },
+    'unsloth-two-servers-stop-all': { props: {}, setup: setup({ unslothServers: 'stop-all' }) },
     'degraded-timeout': {
       props: {},
       setup: setup({ failures: { kind: 'timeout', count: 1 } }),

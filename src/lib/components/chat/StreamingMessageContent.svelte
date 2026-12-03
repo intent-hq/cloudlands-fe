@@ -8,7 +8,7 @@
     type WindowItem,
   } from './operational-window-items';
   import type { ReasoningHistoryItem } from './reasoning-heading';
-  import type { ContentBlock, ToolUseBlock, MessageRole } from '$shared/types';
+  import type { ContentBlock, ToolUseBlock, MessageRole, MessageMetadata } from '$shared/types';
   import type { TextBlockMedia } from '$shared/types/content-block';
   import {
     classifyToolResults,
@@ -21,8 +21,13 @@
   import { isHydrationPending, mergeHydratedContent } from './block-hydration';
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
-  import { selectCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+  import {
+    selectCollapseIntermediateOutput,
+    selectCollapseToolRuns,
+  } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { groupMessageBlocks } from './operational-run-collapse';
+  import { deriveTurnFold, turnFoldStateKey } from './turn-fold';
+  import TurnFoldRow from './TurnFoldRow.svelte';
   import {
     prepareMessageBlocks,
     renderedBlockText,
@@ -87,6 +92,11 @@
     isNestedReasoningSectionStart,
   } from './response-group-blocks';
   import { chatSearchBlockPath } from './chat-search';
+  import {
+    collectBulkProposalWorkspaceIds,
+    getBlockKey,
+    isNavLinkBlock,
+  } from './message-block-keys';
   import { AuggieTextParser } from '$lib/utils/auggie-text-parser';
   import { createLogger } from '$lib/utils/client-logger';
   import { m } from '$shared/paraglide/messages.js';
@@ -126,6 +136,8 @@
     isLastConversationMessage?: boolean;
     activityStartedAt?: number;
     activityDurationMs?: number;
+    /** Row metadata: the turn window and stop state drive the "Worked for" fold. */
+    metadata?: MessageMetadata;
     onSetupScriptGenerated?: (script: {
       name: string;
       description: string;
@@ -146,6 +158,7 @@
     isLastConversationMessage = false,
     activityStartedAt,
     activityDurationMs,
+    metadata,
     onSetupScriptGenerated,
   }: Props = $props();
   const responseActivity = getResponseActivityContext();
@@ -264,6 +277,28 @@
       : responseLeaves.has(block);
   }
 
+  const collapseIntermediateOutput$ = selectCollapseIntermediateOutput();
+  const turnFold = $derived(
+    deriveTurnFold(groupedBlocks, {
+      // A condensed response already summarizes its work, so it never folds a message again.
+      enabled: $collapseIntermediateOutput$ && role === 'assistant' && !responseActivity?.enabled,
+      isStreaming,
+      metadata,
+    }),
+  );
+  // svelte-ignore state_referenced_locally -- a message renderer keeps one row scope.
+  const turnFoldSaved = operationalPanel.state<{
+    expanded?: boolean;
+    searchOwnsExpansion?: boolean;
+  }>(turnFoldStateKey(rowScope), () => ({}));
+  let turnFoldExpanded = $state(turnFoldSaved.expanded ?? false);
+  // A message seen streaming in this mount folds with motion when it finishes.
+  // svelte-ignore state_referenced_locally -- seeded once, then latched by the effect.
+  let sawStreaming = $state(isStreaming);
+  $effect(() => {
+    if (isStreaming) sawStreaming = true;
+  });
+
   let toolStates = $state<Map<string, 'running' | 'completed' | 'error'>>(new Map());
 
   let toolResultClassification = $derived.by(() => classifyToolResults(groupedBlocks));
@@ -313,47 +348,6 @@
         openWorkspaceNote(workspaceId, binding.target, { openInAdjacentPanel, sourcePanelId }),
       );
     }
-  }
-
-  type NavLinkBlock = ContentBlock & {
-    kind?: 'nav-link';
-    target: string;
-    label?: string;
-  };
-
-  function isNavLinkBlock(block: ContentBlock): block is NavLinkBlock {
-    const candidate = block as NavLinkBlock;
-    return (
-      (candidate.kind === 'nav-link' || candidate.type === 'nav-link') &&
-      typeof candidate.target === 'string'
-    );
-  }
-
-  function addBulkProposalWorkspaceIds(block: ContentBlock, ids: Set<string>) {
-    const proposal = getProposalFromBlock(block);
-    if (proposal?.kind !== 'bulk-op') return;
-    if (
-      proposal.payload.operation !== 'workspace.bulkArchive' &&
-      proposal.payload.operation !== 'workspace.bulkDelete'
-    ) {
-      return;
-    }
-
-    proposal.payload.ids.forEach((id: string) => ids.add(id));
-  }
-
-  function collectBulkProposalWorkspaceIds(blocks: RenderContentBlock[]): Set<string> {
-    const ids = new Set<string>();
-    blocks.forEach((block) => {
-      if (block.type === 'content_group') {
-        (block as ContentBlockGroup).children.forEach((child) =>
-          addBulkProposalWorkspaceIds(child, ids),
-        );
-      } else {
-        addBulkProposalWorkspaceIds(block as ContentBlock, ids);
-      }
-    });
-    return ids;
   }
 
   // Collect from the source content so a bulk-op proposal's covered workspace
@@ -452,47 +446,6 @@
     animatedKeys.clear();
   });
 
-  /**
-   * Generate a stable unique key for a render content block.
-   * Handles both regular ContentBlocks and ContentBlockGroups.
-   */
-  function getBlockKey(block: RenderContentBlock, index: number): string {
-    // ContentBlockGroup: use group name + index
-    if (block.type === 'content_group') {
-      const group = block as ContentBlockGroup;
-      return `group-${index}-${group.sourceName ?? group.name}`;
-    }
-
-    const contentBlock = block as ContentBlock;
-
-    if (isNavLinkBlock(contentBlock)) {
-      return `nav-link-${index}-${contentBlock.target}`;
-    }
-
-    // If block has an explicit ID, use it (tool_use blocks typically have IDs)
-    if (contentBlock.id) {
-      return contentBlock.id;
-    }
-
-    // For text blocks, use stable index-based key
-    if (contentBlock.type === 'text') {
-      return `text-${index}`;
-    }
-
-    // For thinking blocks
-    if (contentBlock.type === 'thinking') {
-      return `thinking-${index}`;
-    }
-
-    // For tool_result blocks, use the tool_use_id if available
-    if (contentBlock.type === 'tool_result' && contentBlock.tool_use_id) {
-      return `result-${contentBlock.tool_use_id}`;
-    }
-
-    // Fallback: type + index (should rarely be reached)
-    return `${contentBlock.type}-${index}`;
-  }
-
   // Pre-compute block keys for stable iteration, ensuring uniqueness
   let blockKeys = $derived(
     dedupeKeys(groupedBlocks.map((block, index) => getBlockKey(block, index))),
@@ -569,6 +522,20 @@
       grouped ? isVisibleGroupChild(block as ContentBlock) : isVisibleTopLevelBlock(block),
     ),
   );
+  // Folded blocks render inside the fold row's details; the rest stay in the main list.
+  const foldedWindowItems = $derived.by(() => {
+    const fold = turnFold;
+    return fold ? windowItems.filter((item) => fold.hidden.has(item.blockIndex)) : [];
+  });
+  const shownWindowItems = $derived.by(() => {
+    const fold = turnFold;
+    return fold ? windowItems.filter((item) => !fold.hidden.has(item.blockIndex)) : windowItems;
+  });
+  // The first folded block has no row above it inside the details to space from.
+  const turnFoldDetailsClass = $derived.by(() => {
+    const first = groupedBlocks.find(isVisibleTopLevelBlock);
+    return first && !isOperationalClusterBlock(first) ? 'pt-4' : '';
+  });
 </script>
 
 {#snippet renderParsedContentBlock(
@@ -658,6 +625,7 @@
     <ChatWorkspaceCard
       {workspaceId}
       workspaceIds={parsedBlock.metadata.workspaceCardData.workspaceIds}
+      refs={parsedBlock.metadata.workspaceCardData.refs}
     />
   {:else if parsedBlock.type === 'nav_link' && parsedBlock.metadata?.navLinkData}
     <NavLink
@@ -1145,7 +1113,24 @@
   data-operational-stack
   data-operational-stack-empty={windowItems.length || streamingCursor ? undefined : ''}
 >
-  <OperationalWindow items={windowItems} scope={rowScope} row={renderWindowItem} />
+  {#if turnFold}
+    <TurnFoldRow
+      durationMs={turnFold.durationMs}
+      saved={turnFoldSaved}
+      bind:expanded={turnFoldExpanded}
+      detailsClass={turnFoldDetailsClass}
+      settle={sawStreaming}
+    >
+      {#snippet details()}
+        <OperationalWindow
+          scope={`${rowScope}:turn-fold`}
+          items={foldedWindowItems}
+          row={renderWindowItem}
+        />
+      {/snippet}
+    </TurnFoldRow>
+  {/if}
+  <OperationalWindow items={shownWindowItems} scope={rowScope} row={renderWindowItem} />
 
   <!-- Show streaming cursor if streaming but no content yet -->
   {#if streamingCursor}

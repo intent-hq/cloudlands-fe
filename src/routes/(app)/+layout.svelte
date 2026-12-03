@@ -2,7 +2,7 @@
   import { selectWorkspaceCreationVisible } from '$store/renderer/slices/principal/principal-selectors';
   import './app-layout.css';
   import { m } from '$shared/paraglide/messages.js';
-  import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
+  import { afterNavigate, goto } from '$app/navigation';
   import { navigateToAppRoute } from '$lib/utils/show-workspace';
   import { page } from '$app/stores';
   import { navigateToSettings } from '$lib/utils/workspace-navigation';
@@ -49,10 +49,12 @@
   import GitHubAuthModal from '$lib/components/GitHubAuthModal.svelte';
   import KeyboardShortcutsCheatSheet from '$lib/components/layout/KeyboardShortcutsCheatSheet.svelte';
   import MachineRail from '$features/machine-rail/MachineRail.svelte';
+  import IntentAppLauncherHost from '$features/intent-apps/launcher/IntentAppLauncherHost.svelte';
   import WindowTitleBar from '$lib/components/layout/WindowTitleBar.svelte';
   import WorkspaceWarningDialogs from '$lib/components/modals/WorkspaceWarningDialogs.svelte';
   import TransferWorkspaceModalHost from '$lib/components/modals/TransferWorkspaceModalHost.svelte';
   import BulkTransferModalHost from '$lib/components/modals/BulkTransferModalHost.svelte';
+  import ProviderSwitchDialogHost from '$lib/components/modals/ProviderSwitchDialogHost.svelte';
   import ImportWorkspaceModalHost from '$lib/components/modals/ImportWorkspaceModalHost.svelte';
   import ShareWorkspaceDialogHost from '$lib/components/modals/ShareWorkspaceDialogHost.svelte';
   import SetupPromptDialog from '$lib/components/modals/SetupPromptDialog.svelte';
@@ -105,7 +107,6 @@
     selectWindowBackendListedWorkspaces,
     selectWorkspaceHasLoaded,
     selectWorkspaceItems,
-    selectWorkspaceLoading,
   } from '$store/renderer/slices/workspace/workspace-selectors';
   import {
     selectBootRouteGateResolved,
@@ -127,10 +128,11 @@
     BOOT_ROUTE_HOLD_TIMEOUT_MS,
     decideBootRoute,
     getBootRoutePathname,
+    runBootRedirect,
     startVisibleHoldTimer,
   } from '$lib/utils/boot-route-gate';
   import {
-    loadWorkspacesRequested,
+    ensureWorkspacesLoaded,
     recordWorkspaceView,
   } from '$store/renderer/slices/workspace/workspace-slice';
   import { createLogger } from '$lib/utils/client-logger';
@@ -184,6 +186,7 @@
   import InviteConsentModal from '$lib/components/modals/InviteConsentModal.svelte';
   import type { InviteConsentShowPayload } from '$shared/ipc/invite-consent';
   import InviteNoticeHost from '$features/invite-notice/InviteNoticeHost.svelte';
+  import PasskeyDialogHost from '$features/passkeys/PasskeyDialogHost.svelte';
   import InviteProgressHost from '$features/invite-progress/InviteProgressHost.svelte';
   import type { InterruptedAgent } from '$lib/client/app-client';
   import { LiveAppClient } from '$lib/client/live/live-app-client';
@@ -351,9 +354,8 @@
       }
       appStore.dispatch(bootRouteGateResolved());
     });
-    if (decision.target) {
-      void goto(decision.target, { replaceState: true });
-    }
+    const target = decision.target;
+    if (target) runBootRedirect(() => goto(target, { replaceState: true }));
   });
 
   // Send open workspace tabs to main process for Window menu
@@ -504,13 +506,13 @@
       if (typeof requestIdleCallback !== 'undefined') {
         workspacesIdleHandle = requestIdleCallback(() => {
           workspacesIdleHandle = null;
-          appStore.dispatch(loadWorkspacesRequested());
+          appStore.dispatch(ensureWorkspacesLoaded());
         });
       } else {
         // Fallback to setTimeout for browsers without requestIdleCallback
         workspacesTimerHandle = setTimeout(() => {
           workspacesTimerHandle = null;
-          appStore.dispatch(loadWorkspacesRequested());
+          appStore.dispatch(ensureWorkspacesLoaded());
         }, 100);
       }
     };
@@ -936,19 +938,6 @@
     appStore.dispatch(closeGitCredentialsModal());
   }
 
-  // Keep the workspace list warm when navigating away from workspace pages.
-  beforeNavigate(({ to }: any) => {
-    if (to && !to.url.pathname.startsWith('/workspace/')) {
-      // Load workspaces when navigating to any non-workspace route
-      // This ensures workspaces are loaded for tabs, switcher, and other UI components
-      const state = appStore.state;
-      if (!selectWorkspaceLoading.select(state)) {
-        logger.debug('[+layout] Loading workspaces on navigation to non-workspace page');
-        appStore.dispatch(loadWorkspacesRequested());
-      }
-    }
-  });
-
   // Notify main process about workspace state for menu enabling/disabling
   afterNavigate(({ to }) => {
     if (!to) return;
@@ -990,6 +979,7 @@
     <ErrorBoundary componentName="MainLayout">
       <div class="workspace-frame-row flex flex-1 min-h-0 bg-transparent pb-2 pl-2">
         <MachineRail bind:this={machineRail} />
+        <IntentAppLauncherHost />
         <!-- Workspace content area -->
         <div class="workspace-frame relative mr-2 flex min-h-0 min-w-0 flex-1 bg-transparent">
           <main
@@ -1125,6 +1115,8 @@
 
   <SetupPromptDialog />
 
+  <ProviderSwitchDialogHost />
+
   <!-- Keep notes queued while recovery or invitation dialogs use the modal slot. -->
   {#if !showInterruptedAgentsModal && !invitationDialogOpen}
     <ReleaseNotesModal
@@ -1178,6 +1170,7 @@
 
   <InviteNoticeHost bind:open={showInviteNotice} />
   <InviteProgressHost bind:open={showInviteProgress} />
+  <PasskeyDialogHost />
 
   {#if import.meta.env.DEV}
     <DebugPanel />

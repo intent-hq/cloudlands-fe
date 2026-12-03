@@ -1,6 +1,13 @@
 <script lang="ts">
+  import { selectForceSendSteersAgent } from '$features/agent-steer/agent-steer-selectors';
+  import { forceSendHintLabel } from '$features/agent-steer/force-send-hint';
+  import { GOAL_COMMAND_NAME } from '$features/conversation-goal/utils/goal-command';
+  import type { SlashBuiltinCommand } from './slash-skill-command';
   import { selectWorkspaceParticipationContext } from '$store/renderer/slices/workspace/workspace-selectors';
-  import { selectWorkspaceCreationVisible } from '$store/renderer/slices/principal/principal-selectors';
+  import {
+    selectConversationGoalSupported,
+    selectWorkspaceCreationVisible,
+  } from '$store/renderer/slices/principal/principal-selectors';
   import { selectAgentProvider } from '$store/renderer/slices/agent-session/agent-session-selectors';
   /* eslint-disable max-lines */
   import { onDestroy, onMount, tick, type Snippet } from 'svelte';
@@ -10,12 +17,21 @@
   import { notify } from '$lib/components/patterns/notify';
   import { withToastCountdown } from '$lib/components/patterns/notify';
   import { createLogger } from '$lib/utils/client-logger';
+  import { electronAPI } from '$lib/electron-bridge';
+  import { isElectronPlatform } from '$lib/utils/platform-capabilities';
+  import { base64ByteSize } from '$lib/utils/image-actions';
+  import { IPC_CHANNELS } from '$shared/ipc-registry';
+  import DockComposerCapturePicker from '$features/hud/components/DockComposerCapturePicker.svelte';
+  import ChatScreenshotEditor from './ChatScreenshotEditor.svelte';
   import type { Workspace } from '$shared/types';
   import type {
     EditorScreenReference,
     DockEvidenceInsertion,
     DockInsertionPart,
     DockReferenceEdit,
+    DockCaptureMode,
+    ChatScreenshotPixels,
+    DockNativeResult,
   } from '$shared/dock-evidence';
   import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
   import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
@@ -32,6 +48,7 @@
     isEnhancePromptAvailable,
   } from '$lib/client/live/live-prompt-enhancement';
   import { TooltipShortcut } from '$lib/components/ui/tooltip';
+  import DictationStopButton from '$features/voice/components/DictationStopButton.svelte';
   import TooltipRich from '$lib/components/ui/tooltip/TooltipRich.svelte';
   import ArrowUpIcon from 'phosphor-svelte/lib/ArrowUpIcon';
 
@@ -187,6 +204,7 @@
     maxComposerHeight?: number;
     /** Render as the inset ChatPanel composer surface. */
     edgeDocked?: boolean;
+    enableScreenshotCapture?: boolean;
     /** Toast after images are added; compact hosts rely on the staged thumbnail. */
     announceAddedImages?: boolean;
     /** Tooltip explaining an enabled composer's Send that is disabled only by an empty draft. */
@@ -243,6 +261,8 @@
     onHistoryPrev?: () => string | null;
     /** Callback to get next history item (down arrow) - returns null if at end of history */
     onHistoryNext?: () => string | null;
+    /** Composer autocomplete context getter; `null`/absent turns ghost-text suggestions off. */
+    autocompleteContext?: (() => string) | null;
   }
 
   // Import ContextItem from context-api.ts
@@ -259,9 +279,12 @@
   import { cn } from '$lib/utils';
   import { store as appStore } from '$store/renderer/store';
   import { m } from '$shared/paraglide/messages.js';
+  import { sourcePathForFile } from '$lib/in-app-file-inputs';
   import {
     formatFileSize,
     imageFilesToContextItems,
+    admitImageItems,
+    maxMegabytes,
     INLINE_IMAGE_MAX_BYTES,
     REFERENCE_IMAGE_MAX_BYTES,
   } from './image-context-items';
@@ -274,6 +297,7 @@
     pendingContent = false,
     submitPending = false,
     disabled = false,
+    enableScreenshotCapture = false,
     editableWhileDisabled = false,
     inputLocked = false,
     workspace,
@@ -329,6 +353,7 @@
     onvaluechange,
     onHistoryPrev,
     onHistoryNext,
+    autocompleteContext = null,
   }: Props = $props();
 
   // Selector readables are created at component init; mirror the reactive prop
@@ -421,6 +446,14 @@
         : undefined,
     ),
   );
+  // Built-in `/goal` (conversation goal): an agent conversation on a daemon
+  // that advertises `conversationGoal: 1`.
+  const goalSupported$ = selectConversationGoalSupported();
+  const slashCommands = $derived<SlashBuiltinCommand[]>(
+    agentId && $goalSupported$
+      ? [{ name: GOAL_COMMAND_NAME, description: m.chat_slashCommand_goal_description() }]
+      : [],
+  );
   const composerSkills = $derived(
     skillsMachine ? (remoteSkillsCopy.hideSkills ? [] : $agentSkills$.skills) : $skills$,
   );
@@ -428,6 +461,39 @@
   const participation$ = selectWorkspaceParticipationContext(workspaceIdStore);
   const creation$ = selectWorkspaceCreationVisible();
   const admitted = $derived(workspace?.id ? !!$participation$ : $creation$);
+  const screenshotAvailable = $derived(enableScreenshotCapture && admitted && isElectronPlatform());
+  const screenshotModesAvailable = $derived(
+    screenshotAvailable && electronAPI().platform === 'darwin',
+  );
+  const imageMaxBytes = $derived(
+    workspace?.id === CHIEF_WORKSPACE_ID ? INLINE_IMAGE_MAX_BYTES : REFERENCE_IMAGE_MAX_BYTES,
+  );
+  let screenshotMode = $state<DockCaptureMode>('fullscreen');
+  let screenshotRevision = $state(0);
+  let screenshotReview = $state.raw<{ id: string; pixels: ChatScreenshotPixels } | null>(null);
+  let screenshotRequest = $state.raw<{
+    workspaceId: string | undefined;
+    agentId: string | undefined;
+    aborter: AbortController;
+  } | null>(null);
+  const screenshotLabels = $derived({
+    capture: m.dock_composer_screenshotAction_label(),
+    captureMode: {
+      window: m.dock_composer_captureWindow_label(),
+      region: m.dock_composer_captureRegion_label(),
+    },
+    captureModes: {
+      fullscreen: m.dock_composer_captureFullscreen_label(),
+      window: m.dock_composer_captureWindow_label(),
+      region: m.dock_composer_captureRegion_label(),
+    },
+    captureOptions: m.dock_composer_captureModes_ariaLabel(),
+    actionHints: { capture: { label: m.dock_composer_screenshotAction_label() } },
+  });
+
+  $effect(() => {
+    if (screenshotRequest && !isCurrentScreenshot(screenshotRequest)) cancelScreenshot();
+  });
 
   // Derived state: whether there's content to send (text, context items, or inline images).
   // Blocked while any attachment placement is in flight or failed — a failed
@@ -435,6 +501,7 @@
   let canSend = $derived(
     admitted &&
       (value.trim() || contextItems.length > 0 || hasInlineImages || pendingContent) &&
+      !screenshotRequest &&
       !hasBlockingAttachments(contextItems),
   );
 
@@ -559,6 +626,12 @@
     return false;
   }
 
+  /** Insert text at the composer cursor without sending. */
+  export function insertText(text: string): boolean {
+    if (disposed || inputLocked || (disabled && !editableWhileDisabled)) return false;
+    return tiptap?.insertPlainText(text) ?? false;
+  }
+
   // Export clear method for parent components
   /** The text the editor holds now, including just-committed screen evidence. */
   export function getValue(): string {
@@ -582,6 +655,7 @@
   }
 
   export function clear() {
+    cancelScreenshot();
     if (tiptap?.clear) {
       tiptap.clear();
     }
@@ -811,6 +885,9 @@
   $effect(() => {
     providerAgentIdStore.set(agentId ?? '');
   });
+  // ⌘Enter steers instead of interrupting when the user opted in and this
+  // busy agent can take a steer (`agentSteer: 1`, `steerable`); the hint follows.
+  const forceSendSteers$ = selectForceSendSteersAgent(providerAgentIdStore);
 
   const hydratedPropProviderId = $derived.by(() => {
     if (propProviderId) {
@@ -916,6 +993,7 @@
 
   onDestroy(() => {
     disposed = true;
+    cancelScreenshot();
     lifetimeAborter.abort();
     for (const aborter of placementAborters.values()) aborter.abort();
     placementAborters.clear();
@@ -1059,6 +1137,88 @@
 
   function handleFileSelect() {
     fileInput?.click();
+  }
+
+  function isCurrentScreenshot(request: NonNullable<typeof screenshotRequest>): boolean {
+    return (
+      !disposed &&
+      screenshotRequest === request &&
+      screenshotAvailable &&
+      !disabled &&
+      !inputLocked &&
+      request.workspaceId === workspace?.id &&
+      request.agentId === agentId
+    );
+  }
+
+  function cancelScreenshot(): void {
+    screenshotRequest?.aborter.abort();
+    screenshotRequest = null;
+    screenshotReview = null;
+  }
+
+  async function attachScreenshot(file: File): Promise<boolean> {
+    const request = screenshotRequest;
+    if (!request || !isCurrentScreenshot(request)) return false;
+    const attached = await processImageFiles([file], request.aborter.signal);
+    if (!attached || !isCurrentScreenshot(request)) return false;
+    cancelScreenshot();
+    return true;
+  }
+
+  async function takeScreenshot(mode: DockCaptureMode): Promise<void> {
+    if (screenshotRequest || !screenshotAvailable || disabled || inputLocked || disposed) return;
+    const request = { workspaceId: workspace?.id, agentId, aborter: new AbortController() };
+    const requestId = crypto.randomUUID();
+    const channel = IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL;
+    const api = electronAPI();
+    const name = 'screenshot.png';
+    const cancelNative = () =>
+      void api.invoke(channel, { action: 'cancel', requestId }).catch(() => {});
+    const { signal } = request.aborter;
+    screenshotMode = mode;
+    screenshotRequest = request;
+    signal.addEventListener('abort', cancelNative, { once: true });
+    try {
+      const result: DockNativeResult<ChatScreenshotPixels> = await api.invoke(channel, {
+        action: 'capture',
+        requestId,
+        mode,
+      });
+      if (!isCurrentScreenshot(request)) return;
+      if (!result.ok) {
+        if (result.detail === 'cancelled') return;
+        notify.error(
+          result.error === 'permission'
+            ? m.dock_composer_screenPermission_tooltip()
+            : result.error === 'limit'
+              ? m.chat_richInput_filesTooLarge_error({
+                  max: maxMegabytes(imageMaxBytes),
+                  names: name,
+                })
+              : m.browser_embedded_screenshotFailed_error(),
+        );
+        return;
+      }
+      if (base64ByteSize(result.value.base64) > imageMaxBytes) {
+        notify.error(
+          m.chat_richInput_filesTooLarge_error({ max: maxMegabytes(imageMaxBytes), names: name }),
+        );
+        return;
+      }
+      screenshotRevision += 1;
+      screenshotReview = { id: requestId, pixels: result.value };
+    } catch (error) {
+      if (!isCurrentScreenshot(request)) return;
+      logger.warn('Could not attach screenshot', { error });
+      notify.error(m.browser_embedded_screenshotFailed_error());
+    } finally {
+      signal.removeEventListener('abort', cancelNative);
+      if (screenshotRequest === request && !screenshotReview) {
+        screenshotRequest = null;
+        void restoreComposerFocus();
+      }
+    }
   }
 
   async function handleFileChange(e: Event) {
@@ -1210,15 +1370,12 @@
    * Process dropped/pasted files: images become context items (attachment
    * flow), non-image files are placed into the workspace via the daemon.
    */
-  async function processImageFiles(files: File[]) {
+  async function processImageFiles(files: File[], signal = lifetimeAborter.signal) {
     if (disposed) return;
     // Images travel as attachment-reference blocks (monorepo#3338), so the
     // composer cap matches the daemon's 30 MiB reference-image limit. The
     // chief virtual workspace has no attachment registry — its images stay
     // inline, so it keeps the legacy 10 MB inline-frame cap.
-    const maxBytes =
-      workspace?.id === CHIEF_WORKSPACE_ID ? INLINE_IMAGE_MAX_BYTES : REFERENCE_IMAGE_MAX_BYTES;
-
     const imageFiles: File[] = [];
     const notified = new Set<'disabled' | 'limit'>();
     for (const file of files) {
@@ -1247,16 +1404,18 @@
 
     if (disposed) return;
     const items = await imageFilesToContextItems(imageFiles, {
-      maxBytes,
-      signal: lifetimeAborter.signal,
+      maxBytes: imageMaxBytes,
+      signal,
       announceSuccess: announceAddedImages,
     });
-    if (disposed) return;
-    for (const item of items) {
+    if (disposed || signal.aborted) return;
+    const admitted = admitImageItems(contextItems, items, imageMaxBytes);
+    for (const item of admitted) {
       if (disposed) return;
       contextItems = [...contextItems, item];
       oncontextAdd?.(item);
     }
+    return admitted.length > 0;
   }
 
   /**
@@ -1280,10 +1439,7 @@
         ? `pasted-file-${Date.now()}.${file.type.split('/')[1] || 'bin'}`
         : file.name;
 
-    const sourcePath =
-      (
-        window as unknown as { electronAPI?: { getPathForFile?: (f: File) => string } }
-      ).electronAPI?.getPathForFile?.(file) ?? '';
+    const sourcePath = sourcePathForFile(file);
 
     const mimeType = file.type || undefined;
     const itemId = `attachment-pending-${Date.now()}-${fileName}`;
@@ -1842,6 +1998,7 @@
         }}
         workspace={workspace ?? undefined}
         skills={composerSkills}
+        {slashCommands}
         skillsLoading={composerSkillsLoading}
         skillsError={composerSkillsError}
         slashEmptyLabel={remoteSkillsCopy.emptyLabel}
@@ -1874,6 +2031,7 @@
         onEscape={isEnhancing ? handleCancelEnhance : editMode ? oncancel : undefined}
         {onHistoryPrev}
         {onHistoryNext}
+        autocompleteContext={editMode ? null : autocompleteContext}
         onSelectionChange={(selectedText) => (editorSelection = selectedText)}
         onMentionSelect={(item) => {
           // Mentions are already rendered as chips in the editor
@@ -2108,6 +2266,25 @@
           </Menu.Root>
         </div>
 
+        {#if screenshotAvailable}
+          <DockComposerCapturePicker
+            surface="chat"
+            state={{
+              captureMode: screenshotMode,
+              captureModesAvailable: screenshotModesAvailable,
+              capturePending: !!screenshotRequest && !screenshotReview,
+              captureRevision: screenshotRevision,
+              captureTooltip:
+                screenshotRequest && !screenshotReview
+                  ? m.dock_composer_capturePending_label()
+                  : undefined,
+            }}
+            labels={screenshotLabels}
+            disabled={disabled || inputLocked || !!screenshotReview}
+            onCapture={() => void takeScreenshot(screenshotMode)}
+            onSelect={(mode) => void takeScreenshot(mode)}
+          />
+        {/if}
         {#if micTranscribing}
           <TooltipShortcut
             label={m.chat_richInput_micCancelTranscribing_label()}
@@ -2132,18 +2309,12 @@
             side="top"
             portalTarget={tooltipPortalTarget}
           >
-            <Button
-              variant="ghost-light"
-              size="icon-sm"
+            <DictationStopButton
               onclick={handleMicClick}
               onmousedown={handleMicMouseDown}
               aria-label={m.chat_richInput_micStop_label()}
-              aria-pressed="true"
-              class="text-danger animate-pulse"
               data-testid="composer-mic-button"
-            >
-              <Fa icon={faMicrophone} size="sm" />
-            </Button>
+            />
           </TooltipShortcut>
         {:else if $effectiveVoiceEngine$ !== 'unavailable'}
           <TooltipShortcut
@@ -2190,7 +2361,7 @@
         shortcut={buttonMode === 'stop' || showSendDisabledReason ? undefined : $sendShortcut$}
         secondary={buttonMode === 'queue' && onforcesubmit && $forceSendShortcut$
           ? {
-              label: m.chat_queuedMessages_sendImmediately_label(),
+              label: forceSendHintLabel($forceSendSteers$),
               shortcut: $forceSendShortcut$,
             }
           : undefined}
@@ -2242,6 +2413,21 @@
   onConfirm={() => settleModelSwitchDialog(true)}
   onCancel={() => settleModelSwitchDialog(false)}
 />
+
+{#if screenshotReview}
+  {#key screenshotReview.id}
+    <ChatScreenshotEditor
+      id={screenshotReview.id}
+      workspaceId={workspace?.id ?? ''}
+      agentId={agentId ?? ''}
+      pixels={screenshotReview.pixels}
+      maxBytes={imageMaxBytes}
+      onAttach={attachScreenshot}
+      onDelete={cancelScreenshot}
+      onFocusReturn={() => void restoreComposerFocus()}
+    />
+  {/key}
+{/if}
 
 <style>
   .rich-input-container {

@@ -14,6 +14,7 @@ import {
   shell,
   webContents as electronWebContents,
 } from 'electron';
+import { showOpenDialog } from '../../../main/file-dialogs';
 import { assertNormalAppOperation, isIsolatedTestBuild } from '../../../main/isolated-test-profile';
 import {
   ANY_HOST,
@@ -73,7 +74,7 @@ import {
   WindowSetBrowserFocusedSchema,
   WindowSetFullScreenSchema,
 } from '../../../main/ipc-schemas';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { broadcastToBrowserIpcClients } from '../../../main/browser-ipc-broadcast-adapter';
 import { execFileAsync } from '../../../shared/git/git-env';
 import { getBackendClient, getBackendIdForIpcSender } from '../../backend/main/backend.ipc';
@@ -90,6 +91,7 @@ import {
   VSCODE_CHANNELS,
   WINDOW_CHANNELS,
 } from '../../../shared/ipc/channels';
+import { isIntentOs } from '../../../shared/intent-os';
 import { Logger } from '../../../shared/logger';
 import { m } from '../../../shared/paraglide/messages.js';
 import { findVSCodeAsync } from '../../../shared/main/async-utils';
@@ -123,8 +125,10 @@ import { registerDockPlacementHandlers } from '../../../main/dock-placement-ipc'
 import { isDockAnnotationWindow } from '../../../main/dock-annotation-identity';
 import { LOCAL_CONNECTION_ID } from '../../../shared/types/connections';
 import { CHIEF_WORKSPACE_ID } from '../../../shared/types/branded-ids';
+import { notificationClickTarget } from '../../../shared/notification-click-target';
 import { isDesktopOverlayWindow } from '../../../shared/main/desktop-overlay-window';
 import { openExternal } from '../../../main/open-external';
+import { APP_BUILD_COMMIT } from '../../../main/app-build-commit';
 
 // ESM-compatible __dirname
 const __filename = fileURLToPath(import.meta.url);
@@ -1027,7 +1031,7 @@ export function setupSystemIPC() {
   // App info
   ipcMain.handle(
     APP_CHANNELS.VERSION,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => ({
         success: true,
@@ -1040,12 +1044,21 @@ export function setupSystemIPC() {
   // Get app version (alternative handler)
   ipcMain.handle(
     APP_CHANNELS.GET_VERSION,
-    createSafeValidatedHandler(EmptySchema, async () => app.getVersion(), APP_CHANNELS.GET_VERSION),
+    createValidatedHandler(EmptySchema, async () => app.getVersion(), APP_CHANNELS.GET_VERSION),
+  );
+
+  ipcMain.handle(
+    APP_CHANNELS.GET_BUILD_INFO,
+    createValidatedHandler(
+      EmptySchema,
+      async () => ({ version: app.getVersion(), commit: APP_BUILD_COMMIT || null }),
+      APP_CHANNELS.GET_BUILD_INFO,
+    ),
   );
 
   ipcMain.handle(
     APP_CHANNELS.NAME,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => ({
         success: true,
@@ -1058,7 +1071,7 @@ export function setupSystemIPC() {
   // Set dock badge (macOS only)
   ipcMain.handle(
     APP_CHANNELS.SET_BADGE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       AppSetBadgeSchema,
       async (_event, validated) => {
         try {
@@ -1079,7 +1092,7 @@ export function setupSystemIPC() {
   // On change, notify listeners (index.ts rebuilds the application menu).
   ipcMain.handle(
     APP_CHANNELS.SET_LANGUAGE_PREFERENCE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       AppSetLanguagePreferenceSchema,
       async (_event, validated) => {
         try {
@@ -1106,7 +1119,7 @@ export function setupSystemIPC() {
   // Get app root directory
   ipcMain.handle(
     APP_CHANNELS.ROOT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => {
         try {
@@ -1122,7 +1135,7 @@ export function setupSystemIPC() {
 
   ipcMain.handle(
     APP_CHANNELS.PATH,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       AppPathSchema,
       async (_event, validated) => {
         try {
@@ -1141,7 +1154,7 @@ export function setupSystemIPC() {
   // Window controls
   ipcMain.handle(
     WINDOW_CHANNELS.MINIMIZE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => {
         const window = BrowserWindow.getFocusedWindow();
@@ -1156,7 +1169,7 @@ export function setupSystemIPC() {
 
   ipcMain.handle(
     WINDOW_CHANNELS.MAXIMIZE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => {
         const window = BrowserWindow.getFocusedWindow();
@@ -1182,7 +1195,7 @@ export function setupSystemIPC() {
   // last-window-closed handler (main/window.ts), not here.
   ipcMain.handle(
     WINDOW_CHANNELS.CLOSE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async (event) => {
         const window =
@@ -1213,7 +1226,7 @@ export function setupSystemIPC() {
   // Get current zoom factor
   ipcMain.handle(
     WINDOW_CHANNELS.GET_ZOOM_FACTOR,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async (event) => {
         return { success: true, data: event.sender.getZoomFactor() };
@@ -1225,7 +1238,7 @@ export function setupSystemIPC() {
   // Set window theme
   ipcMain.handle(
     WINDOW_CHANNELS.SET_THEME,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WindowSetThemeSchema,
       async (event, validated) => {
         try {
@@ -1258,7 +1271,7 @@ export function setupSystemIPC() {
   // one window applies to all of them and to windows opened later.
   ipcMain.handle(
     WINDOW_CHANNELS.SET_TRANSLUCENCY,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WindowSetTranslucencySchema,
       async (_event, validated) => {
         setWindowTranslucencyEnabled(validated.enabled);
@@ -1283,7 +1296,7 @@ export function setupSystemIPC() {
   // window; Alt still reveals the bar and menu shortcuts keep working.
   ipcMain.handle(
     WINDOW_CHANNELS.SET_MENU_BAR_AUTO_HIDE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WindowSetMenuBarAutoHideSchema,
       async (_event, validated) => {
         if (process.platform === 'darwin') return { success: true };
@@ -1307,7 +1320,7 @@ export function setupSystemIPC() {
   // Set window title
   ipcMain.handle(
     WINDOW_CHANNELS.SET_TITLE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WindowSetTitleSchema,
       async (event, validated) => {
         try {
@@ -1332,7 +1345,7 @@ export function setupSystemIPC() {
   // Set whether window is in a workspace (for menu state)
   ipcMain.handle(
     WINDOW_CHANNELS.SET_IN_WORKSPACE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WindowSetInWorkspaceSchema,
       async (event, validated) => {
         try {
@@ -1379,7 +1392,7 @@ export function setupSystemIPC() {
   // Track which workspace tabs are open in this window (for Window menu)
   ipcMain.handle(
     WINDOW_CHANNELS.SET_OPEN_WORKSPACE_TABS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WindowSetOpenWorkspaceTabsSchema,
       async (event, validated) => {
         const renderer = reportingRenderer(event.sender);
@@ -1400,7 +1413,7 @@ export function setupSystemIPC() {
   // ops (confirms adoptions; drops deleted workspaces)
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.BACKGROUND_HOSTED_WORKSPACES,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserBackgroundHostedWorkspacesSchema,
       async (event, validated) => {
         const renderer = reportingRenderer(event.sender);
@@ -1420,7 +1433,7 @@ export function setupSystemIPC() {
   // Set whether the focused panel in this window is a browser panel (for zoom routing)
   ipcMain.handle(
     WINDOW_CHANNELS.SET_BROWSER_FOCUSED,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WindowSetBrowserFocusedSchema,
       async (event, validated) => {
         const renderer = reportingRenderer(event.sender);
@@ -1528,8 +1541,8 @@ export function setupSystemIPC() {
                 if (pending?.window !== newWindow) break;
                 if (pending.target !== target) continue;
                 contents.send('notification:navigate', {
-                  ...target,
-                  ...(target.workspaceId === CHIEF_WORKSPACE_ID ? { chief: true } : {}),
+                  ...notificationClickTarget(target.workspaceId, target.agentId),
+                  ...(target.workspaceTarget ? { workspaceTarget: target.workspaceTarget } : {}),
                 });
                 break;
               }
@@ -1700,7 +1713,7 @@ export function setupSystemIPC() {
   // Create new window
   ipcMain.handle(
     WINDOW_CHANNELS.CREATE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WindowCreateSchema,
       async (event, validated) => {
         try {
@@ -1725,7 +1738,7 @@ export function setupSystemIPC() {
   // Open new window with specific route
   ipcMain.handle(
     WINDOW_CHANNELS.OPEN_NEW,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WindowOpenNewSchema,
       async (event, validated) => {
         const openWindow = async (): Promise<WindowOpenResult> => {
@@ -1849,7 +1862,7 @@ export function setupSystemIPC() {
   // Set the calling window's native full-screen state (HUD full-screen toggle)
   ipcMain.handle(
     WINDOW_CHANNELS.SET_FULL_SCREEN,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WindowSetFullScreenSchema,
       async (event, validated) => {
         const window = BrowserWindow.fromWebContents(event.sender);
@@ -1866,7 +1879,7 @@ export function setupSystemIPC() {
   // Get the calling window's native full-screen state
   ipcMain.handle(
     WINDOW_CHANNELS.GET_FULL_SCREEN,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async (event) => {
         const window = BrowserWindow.fromWebContents(event.sender);
@@ -1888,7 +1901,7 @@ export function setupSystemIPC() {
   // cycle to.
   ipcMain.handle(
     WINDOW_CHANNELS.CYCLE_FOCUS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async (event) => {
         const windows = BrowserWindow.getAllWindows().filter(
@@ -1917,7 +1930,7 @@ export function setupSystemIPC() {
   // Dialog message box
   ipcMain.handle(
     DIALOG_CHANNELS.MESSAGE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       DialogMessageSchema,
       async (event, validated) => {
         const window = BrowserWindow.getFocusedWindow();
@@ -1941,7 +1954,7 @@ export function setupSystemIPC() {
   // Native directory/file picker
   ipcMain.handle(
     DIALOG_CHANNELS.OPEN,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       DialogOpenSchema,
       async (event, validated) => {
         const focusedWindow = BrowserWindow.getFocusedWindow();
@@ -1957,9 +1970,7 @@ export function setupSystemIPC() {
               ? ['openFile', 'noResolveAliases']
               : ['openDirectory', 'createDirectory'],
         };
-        const result = targetWindow
-          ? await dialog.showOpenDialog(targetWindow, options)
-          : await dialog.showOpenDialog(options);
+        const result = await showOpenDialog(targetWindow, options);
         return result.canceled ? null : result.filePaths;
       },
       DIALOG_CHANNELS.OPEN,
@@ -1969,7 +1980,7 @@ export function setupSystemIPC() {
   // Shell operations
   ipcMain.handle(
     SHELL_CHANNELS.OPEN_EXTERNAL,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ShellOpenExternalSchema,
       async (_event, validated) => {
         try {
@@ -1990,7 +2001,7 @@ export function setupSystemIPC() {
   // navigator.clipboard can fail when focus is inside an Electron webview.
   ipcMain.handle(
     SYSTEM_CHANNELS.WRITE_CLIPBOARD,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       SystemWriteClipboardSchema,
       async (_event, validated) => {
         try {
@@ -2009,12 +2020,14 @@ export function setupSystemIPC() {
     ),
   );
 
-  // Shell open path handler
+  // Shell open path handler. Intent OS has no default apps to open a path
+  // with, so it refuses instead of starting a launcher that does nothing.
   ipcMain.handle(
     SHELL_CHANNELS.OPEN_PATH,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ShellShowItemInFolderSchema,
       async (_event, validated) => {
+        if (isIntentOs()) return { success: false, error: m.system_ipc_openPathFailed_error() };
         try {
           await shell.openPath(validated.path);
           return { success: true };
@@ -2032,7 +2045,7 @@ export function setupSystemIPC() {
   // VS Code diff view
   ipcMain.handle(
     VSCODE_CHANNELS.OPEN_DIFF,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       VscodeOpenDiffSchema,
       async (_event, validated) => {
         try {
@@ -2123,7 +2136,7 @@ export function setupSystemIPC() {
   // advisory and rejected when it disagrees with the daemon record.
   ipcMain.handle(
     USER_MCP_CHANNELS.AUTHENTICATE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserMcpAuthenticateSchema,
       async (_event, validated) => {
         const { servers } = await getBackendClient().request<{
@@ -2171,7 +2184,7 @@ export function setupSystemIPC() {
   // Check MCP server auth requirements
   ipcMain.handle(
     USER_MCP_CHANNELS.CHECK_AUTH,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserMcpCheckAuthSchema,
       async (_event, validated) => {
         try {
@@ -2190,7 +2203,7 @@ export function setupSystemIPC() {
   // Test connection to HTTP/SSE MCP server
   ipcMain.handle(
     USER_MCP_CHANNELS.TEST_CONNECTION,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UserMcpTestConnectionSchema,
       async (_event, validated) => {
         try {
@@ -2209,7 +2222,7 @@ export function setupSystemIPC() {
   // Get home directory
   ipcMain.handle(
     SYSTEM_CHANNELS.HOME_DIRECTORY,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => {
         const os = require('os');
@@ -2222,7 +2235,7 @@ export function setupSystemIPC() {
   // Legacy: Get home directory (for backward compatibility)
   ipcMain.handle(
     LEGACY_CHANNELS.GET_HOME_DIRECTORY,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => {
         const os = require('os');
@@ -2235,7 +2248,7 @@ export function setupSystemIPC() {
   // Deep links
   ipcMain.handle(
     DEEP_LINK_CHANNELS.HANDLE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       DeepLinkHandleSchema,
       async (_event, validated) => {
         // Parse and return URL components
@@ -2273,7 +2286,7 @@ export function setupSystemIPC() {
   // before this handler runs (monorepo#578), mirroring `host.exec`'s -32602.
   ipcMain.handle(
     SYSTEM_CHANNELS.EXECUTE_COMMAND,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       SystemExecuteCommandSchema,
       async (event, validated) => {
         try {
@@ -2343,7 +2356,7 @@ export function setupSystemIPC() {
   // over the existing `auggie:stream:${sessionId}` channel.
   ipcMain.handle(
     SYSTEM_CHANNELS.EXECUTE_COMMAND_STREAMING,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       SystemExecuteCommandStreamingSchema,
       async (event, validated) => {
         try {
@@ -2412,7 +2425,7 @@ export function setupSystemIPC() {
   // List available system fonts using font-list module
   ipcMain.handle(
     SYSTEM_CHANNELS.LIST_FONTS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => {
         try {

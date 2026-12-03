@@ -44,12 +44,14 @@ describe('Machines and Nodes', () => {
     seed('machines-and-nodes');
     const view = render(DevicesSettings);
     const nodes = nodesSection(view.container)!;
-    expect(within(nodes).getByText('Nodes only run agents for your backends.')).toBeTruthy();
+    expect(
+      within(nodes).getByText('Runners are machines where hosts can run additional agents.'),
+    ).toBeTruthy();
     const gpu = nodes.querySelector('[data-device-row="gpu-rig"]') as HTMLElement;
     const pi = nodes.querySelector('[data-device-row="pi-node"]') as HTMLElement;
     expect(within(gpu).queryByText('Runs agents for Build box')).toBeNull();
     expect(within(pi).queryByText('Not used by Build box')).toBeNull();
-    const machines = view.container.querySelector('[aria-label="Machines"]') as HTMLElement;
+    const machines = view.container.querySelector('[aria-label="Hosts"]') as HTMLElement;
     expect(within(machines).getByText('Studio Mac')).toBeTruthy();
     expect(within(machines).queryByText('GPU rig')).toBeNull();
   });
@@ -71,6 +73,18 @@ describe('Machines and Nodes', () => {
     await screen.findByRole('menuitem', { name: 'Let Build box run agents here' });
     expect(screen.queryByRole('menuitem', { name: 'Connect' })).toBeNull();
     expect(screen.getByRole('menuitem', { name: 'Remove' })).toBeTruthy();
+  });
+
+  it('never offers to make an orchestrator host a runner', async () => {
+    seed('orchestrator-host');
+    render(DevicesSettings);
+    await fireEvent.click(screen.getByRole('button', { name: 'Actions for Intent cache' }));
+    await screen.findByRole('menuitem', { name: 'Edit' });
+    expect(screen.queryByRole('menuitem', { name: 'Let Build box run agents here' })).toBeNull();
+    await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    // A regular host in the same list still offers it.
+    await fireEvent.click(screen.getByRole('button', { name: 'Actions for Studio Mac' }));
+    await screen.findByRole('menuitem', { name: 'Let Build box run agents here' });
   });
 
   it('highlights the row that was just added', () => {
@@ -112,7 +126,7 @@ describe('link field', () => {
     ['labs-off', 'To add GPU rig, turn on Remote agents in Settings → Labs.', false],
     [
       'backend-unsupported',
-      "Build box can't run agents on other machines, so GPU rig wasn't added.",
+      "Build box can't run agents on runners, so GPU rig wasn't added.",
       true,
     ],
   ] as const)('%s shows its error inline', (state, text, retry) => {

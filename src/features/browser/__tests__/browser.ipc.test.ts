@@ -1,7 +1,7 @@
 /**
  * Tests for the `browser:resolve-url` IPC handler (`browser.ipc.ts`): wiring
  * of the shared resolver to the live backend connection (loopback context +
- * tunnel provider), Zod validation, and the never-throws error envelope.
+ * tunnel provider), Zod validation, and the resolver-failure envelope.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
@@ -21,6 +21,9 @@ const mocks = vi.hoisted(() => ({
   onBackendNotification: vi.fn(),
   onBackendReconnected: vi.fn(),
 }));
+
+// Main-owned browser views (Labs) are covered by browser-view-ipc.test.ts.
+vi.mock('../main/browser-view.ipc', () => ({ registerBrowserViewHandlers: vi.fn() }));
 
 vi.mock('../main/embedded-browser-cdp-service', () => ({
   embeddedBrowserCdp: {
@@ -427,11 +430,11 @@ describe('browser:resolve-url IPC handler', () => {
     }
   });
 
-  it('returns a VALIDATION_ERROR envelope for invalid payloads', async () => {
+  it('rejects invalid payloads', async () => {
     const handler = await registerAndGetHandler();
-    const result = await handler({}, { notUrl: 123 });
-    expect(result.success).toBe(false);
-    expect(result.error.code).toBe('VALIDATION_ERROR');
+    await expect(handler({}, { notUrl: 123 })).rejects.toThrow(
+      "Invalid request for IPC channel 'browser:resolve-url': url:",
+    );
   });
 
   it('rewrite-only mode rewrites without probing or tunneling', async () => {
@@ -455,11 +458,11 @@ describe('browser:resolve-url IPC handler', () => {
     expect(fetchMock).toHaveBeenCalled();
   });
 
-  it('rejects an unknown mode with a VALIDATION_ERROR envelope', async () => {
+  it('rejects an unknown mode', async () => {
     const handler = await registerAndGetHandler();
-    const result = await handler({}, { url: 'http://localhost:3000/', mode: 'probe-hard' });
-    expect(result.success).toBe(false);
-    expect(result.error.code).toBe('VALIDATION_ERROR');
+    await expect(
+      handler({}, { url: 'http://localhost:3000/', mode: 'probe-hard' }),
+    ).rejects.toThrow('mode:');
   });
 });
 
@@ -644,10 +647,8 @@ describe('browser:open-devtools-panel IPC handler', () => {
 
   it('rejects unsupported DevTools panels', async () => {
     const handler = await registerAndGetHandler('browser:open-devtools-panel');
-    const result = await handler({}, { tabId: 'tab-1', panel: 'network' });
 
-    expect(result.success).toBe(false);
-    expect(result.error.code).toBe('VALIDATION_ERROR');
+    await expect(handler({}, { tabId: 'tab-1', panel: 'network' })).rejects.toThrow('panel:');
   });
 });
 

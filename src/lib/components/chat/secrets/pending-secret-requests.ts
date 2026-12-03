@@ -38,6 +38,20 @@ function isRealUserMessage(message: AgentMessage): boolean {
 }
 
 /**
+ * Request ids of notices an older daemon merged into a queued user message
+ * (`mergedMessageMetadata`), so their cards still settle.
+ */
+function mergedSecretNoticeIds(message: AgentMessage): string[] {
+  const merged = (message.metadata as { mergedMessageMetadata?: unknown } | null | undefined)
+    ?.mergedMessageMetadata;
+  if (!Array.isArray(merged)) return [];
+  return merged.flatMap((metadata) => {
+    const notice = getSecretRequestNotice({ metadata: metadata as Record<string, unknown> });
+    return notice ? [notice.requestId] : [];
+  });
+}
+
+/**
  * Read secret-request cards and notices from the loaded transcript. A repeat
  * request re-shows its card with the same `requestId`, so requests are
  * de-duplicated by id, keeping the latest card. Messages without a
@@ -53,7 +67,8 @@ export function deriveSecretRequestTranscript(
     if (message.role !== 'assistant') {
       const notice = getSecretRequestNotice(message);
       if (notice) answered.add(notice.requestId);
-      else if (isRealUserMessage(message)) lastUserIndex = index;
+      for (const requestId of mergedSecretNoticeIds(message)) answered.add(requestId);
+      if (!notice && isRealUserMessage(message)) lastUserIndex = index;
       return;
     }
     if (!hasSecretRequestBlock(message.contentBlocks)) return;
@@ -111,25 +126,38 @@ export interface VisibleSecretRequest {
   cardKey: string;
 }
 
+/** A local answer status, as the stack needs it (from the store). */
+type LocalAnswers = Readonly<Record<string, { status: string } | undefined>>;
+
+function isSettled(status: string | undefined): boolean {
+  return status === 'provided' || status === 'declined';
+}
+
 /**
- * The cards to show. Transcript cards show unless the user hid them, or they
- * expired after the user moved on (an expired request gets no notice, so it
- * would otherwise stay forever). Requests the listing reports as pending but
- * whose card is outside the loaded transcript page also get a card (with no
- * reason), so the user can always answer what keeps the workspace waiting.
+ * The cards to show. Transcript cards show unless the user hid them, they
+ * were answered (recorded by the daemon in `secretRequestResolutions`, or
+ * reported by `secret.list` or this client; a busy agent's notice row can
+ * arrive much later), or they expired after the user moved on (an expired
+ * request gets no notice, so it would otherwise stay forever). Requests the
+ * listing reports as pending but whose card is outside the loaded transcript
+ * page also get a card (with no reason), so the user can always answer what
+ * keeps the workspace waiting.
  */
 export function visibleSecretRequests(
   transcript: SecretRequestTranscript,
   agentId: string,
   entry: AgentSecretListing | null | undefined,
   hidden: Readonly<Record<string, true>>,
+  answers: LocalAnswers = {},
+  resolutions?: Readonly<Record<string, 'provided' | 'declined'>>,
 ): VisibleSecretRequest[] {
   const visible: VisibleSecretRequest[] = [];
   const shown = new Set<string>();
   for (const request of transcript.open) {
     shown.add(request.requestId);
-    if (hidden[request.requestId]) continue;
+    if (hidden[request.requestId] || resolutions?.[request.requestId]) continue;
     const state = secretRequestCardState(request.requestId, entry);
+    if (isSettled(state) || isSettled(answers[request.requestId]?.status)) continue;
     if (state === 'expired' && request.supersededByUser) continue;
     const { requestId, agentId: owner, name, reason, messageId } = request;
     visible.push({
@@ -139,7 +167,13 @@ export function visibleSecretRequests(
     });
   }
   for (const pending of entry?.listing?.pendingRequests ?? []) {
-    if (shown.has(pending.requestId) || transcript.answered.has(pending.requestId)) continue;
+    if (
+      shown.has(pending.requestId) ||
+      transcript.answered.has(pending.requestId) ||
+      resolutions?.[pending.requestId]
+    )
+      continue;
+    if (isSettled(answers[pending.requestId]?.status)) continue;
     visible.push({
       request: { requestId: pending.requestId, agentId, name: pending.name, reason: '' },
       state: 'pending',
@@ -162,9 +196,6 @@ export function isSecretStackCollapsed(
   if (!collapsedCardKeys || visibleCardKeys.length === 0) return false;
   return visibleCardKeys.every((cardKey) => collapsedCardKeys.includes(cardKey));
 }
-
-/** A local answer status, as the stack needs it (from the store). */
-type LocalAnswers = Readonly<Record<string, { status: string } | undefined>>;
 
 /**
  * The cards still waiting on the user: pending or checking per the listing,

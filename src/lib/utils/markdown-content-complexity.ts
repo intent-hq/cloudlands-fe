@@ -32,13 +32,16 @@ const needsProcessingPatterns = [
   /^\s*\d+\.\s/m, // Ordered lists
 ];
 
-export function classifyMarkdownContent(content: string): 'simple' | 'static' {
+export function classifyMarkdownContent(
+  content: string,
+  autoDetectMentions = true,
+): 'simple' | 'static' {
   if (!content) return 'simple';
   // Check if needs markdown processing
   if (
     needsProcessingPatterns.some((pattern) => pattern.test(content)) ||
     // @-mentions and bare file paths that injectMentionSpans converts to chips
-    hasMentionToken(content, 'markdown')
+    (autoDetectMentions && hasMentionToken(content, 'markdown'))
   ) {
     return 'static';
   }

@@ -43,15 +43,23 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectSidebarMergeWhenReady: mocks.selector(() => mocks.sidebarChanges.mergeWhenReady),
 }));
-vi.mock('$store/renderer/slices/accept-workflow/accept-workflow-selectors', () => ({
-  selectAcceptOperationPending: mocks.selector(() => false),
-  selectMergeOptions: mocks.selector(() => ({ squash: false, viaPR: false, pushAfter: false })),
-}));
+vi.mock(
+  '$store/renderer/slices/accept-workflow/accept-workflow-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/accept-workflow/accept-workflow-selectors')
+    >()),
+    selectAcceptOperationPending: mocks.selector(() => false),
+    selectMergeOptions: mocks.selector(() => ({ squash: false, viaPR: false, pushAfter: false })),
+  }),
+);
 
-vi.mock('$store/renderer/slices/changes/changes-slice', () => ({
+vi.mock('$store/renderer/slices/changes/changes-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-slice')>()),
   setSidebarMergeWhenReady: vi.fn((...args: unknown[]) => ({
     type: 'changes/setSidebarMergeWhenReady',
     payload: args,
@@ -66,7 +74,10 @@ vi.mock('$store/renderer/slices/changes/changes-slice', () => ({
   })),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: Object.assign(
     () => ({
       subscribe(run: (v: unknown) => void) {
@@ -78,7 +89,8 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
   ),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/workspace/workspace-slice')>()),
   setWorkspaceEntity: vi.fn((...args: unknown[]) => ({
     type: 'workspace/setWorkspaceEntity',
     payload: args,
@@ -91,23 +103,33 @@ vi.mock('$store/renderer/slices/workspace/utils/workspace.client', () => ({
 
 vi.mock(
   '$store/renderer/slices/background-agent-executor/background-agent-executor-selectors',
-  () => ({
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-agent-executor/background-agent-executor-selectors')
+    >()),
     selectExecutorState: mocks.selector(() => mocks.executorState),
   }),
 );
 
-vi.mock('$store/renderer/slices/background-agent-executor/background-agent-executor-slice', () => ({
-  executeBackgroundAgent: vi.fn((...args: unknown[]) => ({
-    type: 'backgroundAgentExecutor/execute',
-    payload: args,
-  })),
-  cancelExecution: vi.fn((...args: unknown[]) => ({
-    type: 'backgroundAgentExecutor/cancel',
-    payload: args,
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/background-agent-executor/background-agent-executor-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-agent-executor/background-agent-executor-slice')
+    >()),
+    executeBackgroundAgent: vi.fn((...args: unknown[]) => ({
+      type: 'backgroundAgentExecutor/execute',
+      payload: args,
+    })),
+    cancelExecution: vi.fn((...args: unknown[]) => ({
+      type: 'backgroundAgentExecutor/cancel',
+      payload: args,
+    })),
+  }),
+);
 
-vi.mock('$store/renderer/slices/pr-status/pr-status-slice', () => ({
+vi.mock('$store/renderer/slices/pr-status/pr-status-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/pr-status/pr-status-slice')>()),
   refreshPRStatusRequested: vi.fn((...args: unknown[]) => ({
     type: 'prStatus/refreshRequested',
     payload: args,

@@ -95,22 +95,37 @@ vi.mock('../../../shared/logger', () => ({
   },
 }));
 // These terminal tests never read Git status or admit a principal.
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectPrincipalActionContext: { select: () => null },
 }));
-vi.mock('$store/renderer/store', () => ({ store: { dispatch: vi.fn(), state: {} } }));
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectCodeFontFamilyCSS: Object.assign(
-    () => ({
-      subscribe: (fn: (v: string) => void) => {
-        fn(fontMock.current);
-        return () => undefined;
-      },
-    }),
-    { select: () => fontMock.current },
-  ),
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: vi.fn(),
+    state: {},
+  }),
 }));
-vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectCodeFontFamilyCSS: Object.assign(
+      () => ({
+        subscribe: (fn: (v: string) => void) => {
+          fn(fontMock.current);
+          return () => undefined;
+        },
+      }),
+      { select: () => fontMock.current },
+    ),
+  }),
+);
+vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/terminals/terminals-slice')>()),
   closeActiveTerminalRequested: vi.fn((workspaceId: string) => ({ payload: [workspaceId] })),
   toggleTerminalOverlay: vi.fn((workspaceId: string) => ({ payload: [workspaceId] })),
 }));

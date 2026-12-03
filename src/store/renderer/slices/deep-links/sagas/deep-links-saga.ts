@@ -31,6 +31,7 @@ import { showWorkspaceSaga } from '$lib/utils/show-workspace';
 import { DEEP_LINK_CHANNELS } from '$shared/ipc/channels';
 import { m } from '$shared/paraglide/messages.js';
 import type { Workspace } from '$shared/types';
+import { SWITCH_TO_SETTINGS_TAB } from '$shared/types/connections';
 import { createElectronChannel } from '../../../utils/ipc-channel';
 import { selectPrincipalActionContext } from '../../principal/principal-selectors';
 import {
@@ -45,6 +46,7 @@ import { selectUpdateChannel } from '../../user-preferences/user-preferences-sel
 import { setUpdateChannel } from '../../user-preferences/user-preferences-slice';
 import { workspaceClient } from '../../workspace/utils/workspace.client';
 import type { DeepLinkActionPayload } from '../deep-links-types';
+import { DESKTOP_ONLY_DEEP_LINK_TYPES } from '$shared/deep-link-action-types';
 import {
   nodeConnectionOpened,
   nodeInviteReceived,
@@ -66,7 +68,7 @@ function errorDetail(error: unknown): string | undefined {
 }
 
 function* listWorkspaces(): SagaGenerator<Workspace[]> {
-  const result = yield* call([workspaceClient, workspaceClient.list], { lite: true });
+  const result = yield* call([workspaceClient, workspaceClient.list]);
   if (!result.ok) throw new Error(result.error);
   return result.data;
 }
@@ -173,6 +175,9 @@ export function* handleDeepLinkAction(action: DeepLinkActionPayload): SagaGenera
       return;
     case 'settings':
       if (params.beta !== undefined) return yield* call(switchUpdateChannel, params.beta);
+      // "Switch to" in Settings → Machines opens the same tab on the host it shows.
+      if (params.tab === SWITCH_TO_SETTINGS_TAB)
+        return yield* call(navigateToRoute, `/settings?tab=${SWITCH_TO_SETTINGS_TAB}`);
       return yield* call(navigateToRoute, '/settings');
     case 'node-link':
       if (params.connectionId) {
@@ -203,6 +208,7 @@ export function* handleDeepLinkAction(action: DeepLinkActionPayload): SagaGenera
           workspaceId: params.workspaceId,
           ...(params.chief === 'true' ? { chief: true } : {}),
           ...(params.agentId ? { agentId: params.agentId } : {}),
+          ...(params.tabId ? { tabId: params.tabId } : {}),
         });
       }
       break;
@@ -220,26 +226,41 @@ function isActionPayload(value: unknown): value is DeepLinkActionPayload {
   );
 }
 
-/** Action types that never need daemon authority (navigation, the desktop updater). */
-const DESKTOP_ONLY_TYPES = ['settings', 'node-link', 'node-invite'];
+// The saga re-drains every second while links are held, so a failure that
+// repeats is logged once until a read succeeds again.
+let consumeFailureLogged = false;
+
+function warnConsumeFailure(message: string, context: Record<string, unknown>): void {
+  if (consumeFailureLogged) return;
+  consumeFailureLogged = true;
+  logger.warn(message, context);
+}
 
 /**
  * Take this window's queued actions from main and handle them in order.
  * Returns how many are still queued, or -1 when the queue could not be read.
  */
-function* consumeAndHandle(types?: string[]): SagaGenerator<number> {
-  let result: { actions?: unknown; remaining?: unknown } | undefined;
+function* consumeAndHandle(types?: readonly string[]): SagaGenerator<number> {
+  let result: { actions?: unknown; remaining?: unknown; error?: unknown } | undefined;
   try {
     result = yield* call(
-      invoke<{ actions?: unknown; remaining?: unknown }>,
+      invoke<{ actions?: unknown; remaining?: unknown; error?: unknown }>,
       DEEP_LINK_CHANNELS.CONSUME_PENDING,
-      types ? { types } : {},
+      types ? { types: [...types] } : {},
     );
   } catch (error) {
-    logger.warn('Failed to consume pending deep links', { error });
+    warnConsumeFailure('Failed to consume pending deep links', { error });
     return -1;
   }
-  const actions = Array.isArray(result?.actions) ? result.actions : [];
+  if (!Array.isArray(result?.actions)) {
+    warnConsumeFailure('Main sent a pending deep links reply without actions', {
+      types,
+      error: result?.error,
+    });
+    return -1;
+  }
+  consumeFailureLogged = false;
+  const actions = result.actions;
   for (const action of actions) {
     if (!isActionPayload(action)) continue;
     try {
@@ -259,8 +280,9 @@ function* consumeAndHandle(types?: string[]): SagaGenerator<number> {
  * main. Returns how many actions are still waiting there.
  */
 export function* drainPendingDeepLinks(): SagaGenerator<number> {
-  const remaining = yield* call(consumeAndHandle, DESKTOP_ONLY_TYPES);
-  if (remaining <= 0) return 0;
+  // A failed desktop-only read (-1) must not hold back the rest of the queue.
+  const remaining = yield* call(consumeAndHandle, DESKTOP_ONLY_DEEP_LINK_TYPES);
+  if (remaining === 0) return 0;
   if (!(yield* selectPrincipalActionContext.effect())) return Math.max(remaining, 1);
   return Math.max(yield* call(consumeAndHandle), 0);
 }

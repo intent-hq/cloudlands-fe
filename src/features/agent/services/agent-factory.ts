@@ -27,6 +27,7 @@ import { selectTopLevelContextItems } from '$store/renderer/slices/context/conte
 import {
   selectActiveProviderId,
   selectAvailableEnabledProviderIds,
+  selectProviderEnablementKnown,
 } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
 import { selectHasCheckedOnce } from '$store/renderer/slices/agent-availability/agent-availability-selectors';
 import { selectIsHostMember } from '$store/renderer/slices/host-execution/host-execution-selectors';
@@ -359,7 +360,10 @@ export class UnifiedAgentFactory {
             // first check hasn't resolved yet, selectAvailableEnabledProviderIds
             // is empty by default and must not be mistaken for "confirmed
             // unavailable" — that would refuse creation during initial load.
-            const availabilityKnown = selectHasCheckedOnce.select(appStore.state);
+            // The host's enabled list can also still be loading.
+            const availabilityKnown =
+              selectHasCheckedOnce.select(appStore.state) &&
+              selectProviderEnablementKnown.select(appStore.state);
             isActiveProviderAvailable =
               !availabilityKnown ||
               selectAvailableEnabledProviderIds.select(appStore.state).includes(activeId);

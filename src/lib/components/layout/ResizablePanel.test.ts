@@ -10,10 +10,17 @@ const mocks = vi.hoisted(() => ({
   storedPanelSizeSetters: new Map<string, (value: number | undefined) => void>(),
 }));
 
-vi.mock('$store/renderer/store', () => ({ store: { dispatch: mocks.dispatch } }));
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', async () => {
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: mocks.dispatch,
+  }),
+}));
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/ui-layout/ui-layout-selectors')
+    >()),
     selectIsCollapsed: () =>
       readable(mocks.sidebarCollapsedInitial, (set) => {
         mocks.setSidebarCollapsed = set;

@@ -62,6 +62,7 @@ import {
   resetMockBackend,
 } from '../../../../test/mocks/backend-transport.mock';
 import { withLegacyPrincipal } from '../../../../test/fixtures/principal-state';
+import { setHostEnabledProviders } from '../../../../test/fixtures/host-enabled-providers';
 import { store } from '$store/renderer/store';
 import { workspaceOperationsSaga } from '$store/renderer/slices/workspace-operations/sagas/workspace-operations-saga';
 import { setFileSpecialists } from '$store/renderer/slices/specialists/specialists-slice';
@@ -123,6 +124,9 @@ const stops: Array<() => void> = [];
 beforeEach(() => {
   stops.push(store.init(withLegacyPrincipal({})));
   stops.push(store.runSaga(workspaceOperationsSaga));
+  // Bind the host's (still unknown) enabled-provider list before the catalog
+  // loads: binding resets the provider catalog.
+  setHostEnabledProviders(null);
   // Codex is the daemon's default provider, as New Workspace would start on it.
   store.dispatch(
     providerCatalogLoaded({
@@ -169,6 +173,7 @@ describe('workspace suggestion card → workspace.create', () => {
       createdResult(params as Record<string, unknown>),
     );
     store.dispatch(loadEnabledProvidersFromStorage({ 'claude-code': false, codex: true }));
+    setHostEnabledProviders(['codex']);
     store.dispatch(
       hydrateWorkspaceInitializer({
         agentByRepo: {
@@ -224,6 +229,7 @@ describe('workspace suggestion card → workspace.create', () => {
       createdResult(params as Record<string, unknown>),
     );
     store.dispatch(loadEnabledProvidersFromStorage({ 'claude-code': true, codex: true }));
+    setHostEnabledProviders(['claude-code', 'codex']);
     store.dispatch(
       hydrateWorkspaceInitializer({
         agentByRepo: {

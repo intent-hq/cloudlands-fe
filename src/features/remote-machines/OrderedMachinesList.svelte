@@ -1,10 +1,11 @@
 <!--
-  Settings → Machines with `machineOrder: 1`: one list of every place the
-  current backend can run agents, in its stored order (PROTOCOL
-  `methods/nodes.md` → "Ordered machine list"). The first row is preferred.
+  Settings → Machines with `machineOrder: 1`: the current host's runners, every
+  place it can run agents, in its stored order (PROTOCOL `methods/nodes.md` →
+  "Ordered machine list"). New agents start on the first row that can take them.
   The owner reorders by dragging a row's handle or with the Move up / Move
   down items of its menu; each move sends the whole list. Members read it.
   The caller renders each row's content and merges the controls it gets.
+  With `machineStrategy: 1` the "Start new agents on" picker sits above the rows.
 -->
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
@@ -17,11 +18,13 @@
     machineOrderId,
     type MachineOrderKey,
     type MachineOrderRow,
+    type MachineStrategy,
   } from '$shared/types/remote-machines';
   import { store as appStore } from '$store/renderer/store';
   import type { MachineOrderControls } from './machine-order-controls';
   import { moveMachineOrder, stepMachineOrder } from './machine-order';
   import { machineOrderSetRequested } from './remote-machines-slice';
+  import MachineStrategyPicker from './MachineStrategyPicker.svelte';
 
   const MOVE_UP = 'order:move-up';
   const MOVE_DOWN = 'order:move-down';
@@ -31,6 +34,8 @@
     backendLabel,
     owner,
     saving = false,
+    strategy = null,
+    strategySaving = false,
     machineRow,
     footer,
   }: {
@@ -40,6 +45,10 @@
     owner: boolean;
     /** A reorder is in flight: moves wait for it. */
     saving?: boolean;
+    /** Where new agents start (`machineStrategy: 1`); null hides the picker. */
+    strategy?: MachineStrategy | null;
+    /** A strategy change is in flight. */
+    strategySaving?: boolean;
     machineRow: Snippet<[MachineOrderRow, MachineOrderControls]>;
     /** Extra content after the rows (a new cloud entry's setup form). */
     footer?: Snippet;
@@ -75,7 +84,6 @@
   function controlsFor(entry: MachineOrderRow, index: number): MachineOrderControls {
     const id = machineOrderId(entry);
     return {
-      preferred: index === 0,
       actions: canReorder
         ? [
             {
@@ -160,15 +168,18 @@
   bind:this={listElement}
 >
   <div>
-    <h3 id="machine-order-title" class="type-title text-foreground">
-      {m.remoteMachines_order_title({ backend: backendLabel })}
-    </h3>
+    <h2 id="machine-order-title" class="type-title text-foreground">
+      {m.nodes_section_title()}
+    </h2>
     <p class="max-w-2xl type-body text-muted-foreground">
       {owner
-        ? m.remoteMachines_order_description({ backend: backendLabel })
+        ? m.remoteMachines_order_description()
         : m.remoteMachines_order_readOnly_description({ backend: backendLabel })}
     </p>
   </div>
+  {#if strategy}
+    <MachineStrategyPicker {strategy} {owner} saving={strategySaving} />
+  {/if}
   <div class="overflow-visible rounded-xl border border-border bg-card">
     <ListView
       virtualize={false}
@@ -176,7 +187,7 @@
       getKey={machineOrderId}
       getText={(entry) => entry.name}
       status="ready"
-      ariaLabel={m.remoteMachines_order_title({ backend: backendLabel })}
+      ariaLabel={m.nodes_section_title()}
       class="overflow-visible [&>div>div[aria-hidden=true]]:hidden"
     >
       {#snippet row({ item, index })}

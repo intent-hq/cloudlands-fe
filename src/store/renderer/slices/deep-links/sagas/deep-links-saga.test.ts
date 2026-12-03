@@ -30,7 +30,8 @@ vi.mock('$lib/utils/client-logger', () => ({
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { error: mocks.notifyError, success: mocks.notifySuccess, info: mocks.notifyInfo },
 }));
-vi.mock('../../principal/principal-selectors', () => ({
+vi.mock('../../principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../principal/principal-selectors')>()),
   selectPrincipalActionContext: {
     // Mirrors the real selector's saga effect: the current admission context.
     *effect() {
@@ -50,7 +51,7 @@ import type { DeepLinkActionPayload } from '../deep-links-types';
 import { deepLinksSaga, drainPendingDeepLinks, handleDeepLinkAction } from './deep-links-saga';
 import { nodeConnectionOpened, nodeLinkReceived } from '$features/nodes/nodes-slice';
 
-function workspace(overrides: Partial<Workspace>): Workspace {
+function workspace(overrides: Omit<Partial<Workspace>, 'id'> & { id?: string }): Workspace {
   return {
     id: 'ws-1',
     title: 'Workspace',
@@ -139,7 +140,7 @@ describe('intent://open?path (the intent CLI)', () => {
 
   it('opens New Space on a folder with no workspace, with no worktree chosen, and never creates', async () => {
     const dispatched = await run({ type: 'open', params: { path: '/Users/me/' } });
-    expect(mocks.list).toHaveBeenCalledWith({ lite: true });
+    expect(mocks.list).toHaveBeenCalledWith();
     expect(mocks.create).not.toHaveBeenCalled();
     expect(dispatched).toEqual([setShowCreateModal(true)]);
     expect(JSON.parse(sessionStorage.getItem('workspace-prefill') ?? 'null')).toEqual({
@@ -270,6 +271,16 @@ describe('intent://settings', () => {
     await run({ type: 'settings', params: { section: 'general' } });
     expect(mocks.navigateToRoute).toHaveBeenCalledWith('/settings');
   });
+
+  it('opens Settings → Machines for the link "Switch to" queues on the host it shows', async () => {
+    await run({ type: 'settings', params: { tab: 'devices' } });
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith('/settings?tab=devices');
+  });
+
+  it('opens plain Settings for any other tab', async () => {
+    await run({ type: 'settings', params: { tab: 'advanced' } });
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith('/settings');
+  });
 });
 
 describe('node links', () => {
@@ -321,6 +332,10 @@ it('shows an error instead of silently dropping a link it cannot handle', async 
 });
 
 describe('pending queue draining', () => {
+  const validationError = new Error(
+    "Error invoking remote method 'deep-link:consume-pending': IpcValidationError: Invalid request for IPC channel 'deep-link:consume-pending': types.0: Invalid option",
+  );
+
   const runDrain = () =>
     runSaga({ dispatch: () => {}, getState: () => appState }, drainPendingDeepLinks).toPromise();
 
@@ -344,6 +359,38 @@ describe('pending queue draining', () => {
     expect(mocks.invoke).toHaveBeenNthCalledWith(2, 'deep-link:consume-pending', {});
     expect(mocks.notifySuccess).toHaveBeenCalledTimes(1);
     expect(mocks.navigateToRoute).toHaveBeenCalledWith('/workspace/ws-1');
+  });
+
+  it('still drains the rest when main rejects the desktop-only request', async () => {
+    mocks.invoke
+      .mockRejectedValueOnce(validationError)
+      .mockResolvedValueOnce({ actions: [{ type: 'open', params: { id: 'ws-1' } }], remaining: 0 });
+    mocks.list.mockResolvedValue({ ok: true, data: [workspace({ id: 'ws-1' })] });
+
+    await expect(runDrain()).resolves.toBe(0);
+
+    expect(mocks.invoke).toHaveBeenLastCalledWith('deep-link:consume-pending', {});
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith('/workspace/ws-1');
+  });
+
+  it('waits for the next nudge when both reads fail', async () => {
+    mocks.invoke
+      .mockRejectedValueOnce(validationError)
+      .mockRejectedValueOnce(new Error('ipc down'));
+
+    await expect(runDrain()).resolves.toBe(0);
+
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+    expect(mocks.navigateToRoute).not.toHaveBeenCalled();
+  });
+
+  it('keeps retrying when main rejects the request before admission', async () => {
+    mocks.admission = null;
+    mocks.invoke.mockRejectedValueOnce(validationError);
+
+    await expect(runDrain()).resolves.toBe(1);
+
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
   });
 
   it('handles settings links without daemon admission and leaves the rest queued in main', async () => {

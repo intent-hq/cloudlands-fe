@@ -75,6 +75,8 @@ interface BackendStatusPayload {
   connectionLimitRetryAfterMs?: number | null;
   /** The daemon is starting or failed to start (docs/protocol/startup-readiness.md). */
   daemonStartup?: DaemonStartupState | null;
+  /** The app-managed intentd is launching and has not answered yet. */
+  sidecarStarting?: boolean;
   /**
    * Epoch ms of the first drop main observed while a user-requested daemon
    * update is outstanding for this backend.
@@ -196,6 +198,7 @@ function statusAction(payload: BackendStatusPayload, snapshot: boolean) {
     connectionLimited: payload.connectionLimited,
     connectionLimitRetryAfterMs: payload.connectionLimitRetryAfterMs,
     daemonStartup: payload.daemonStartup,
+    sidecarStarting: payload.sidecarStarting,
     daemonUpdateDisconnectedAt: payload.daemonUpdateDisconnectedAt,
   });
 }
@@ -416,9 +419,12 @@ function* watchUnslothStatusPolls() {
   }
 }
 
-function* stopUnslothSaga() {
+function* stopUnslothSaga(action: ReturnType<typeof stopUnslothRequested>) {
+  const [repoId] = action.payload;
   try {
-    const result = yield* call(backendRequest<{ stopped: boolean }>, 'unsloth.stop');
+    const result = repoId
+      ? yield* call(backendRequest<{ stopped: boolean }>, 'unsloth.stop', { repoId })
+      : yield* call(backendRequest<{ stopped: boolean }>, 'unsloth.stop');
     yield* put(stopUnslothSucceeded(result.stopped));
     yield* put(pollUnslothStatus());
   } catch (error) {

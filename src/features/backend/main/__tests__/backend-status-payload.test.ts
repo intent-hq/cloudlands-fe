@@ -42,10 +42,20 @@ describe('buildBackendStatusPayload', () => {
       transport: { mode: 'sidecar-uds', target: '/tmp/intentd.sock', pinnedVersion: '1.2.3' },
       reconnectAttempts: 3,
       daemonStartup: STARTING,
+      sidecarStarting: false,
       connectionLimited: true,
       connectionLimitRetryAfterMs: 30_000,
       daemonUpdateDisconnectedAt: 1_000,
     } satisfies BackendStatusPayload);
+  });
+
+  it('reports a launching app-managed sidecar (intent-hq/intent#10525)', () => {
+    const payload = buildBackendStatusPayload(source({ getStartupState: () => null }), {
+      pinnedVersion: null,
+      updateMarker: {},
+      sidecarStarting: true,
+    });
+    expect(payload.sidecarStarting).toBe(true);
   });
 
   it('omits the update marker when the backend has none', () => {

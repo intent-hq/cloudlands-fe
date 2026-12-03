@@ -17,18 +17,24 @@ const admission = vi.hoisted(() => ({
   loaded: 'owner-1',
   exists: true,
 }));
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectHostRole: { select: () => admission.role },
   selectPrincipalActionContext: { select: () => admission.context },
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: { select: () => (admission.exists ? { id: 'ws-abc' } : undefined) },
   selectWorkspaceListLoadedForBackend: { select: () => admission.loaded === admission.context },
 }));
 
 const { dispatchSpy } = vi.hoisted(() => ({ dispatchSpy: vi.fn() }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
     dispatch: dispatchSpy,
     get state() {
       return {
@@ -36,7 +42,7 @@ vi.mock('$store/renderer/store', () => ({
         connections: { windowBackendId: 'local' },
       };
     },
-  },
+  }),
 }));
 
 import { backendRequest } from '$lib/client/live/backend-transport';

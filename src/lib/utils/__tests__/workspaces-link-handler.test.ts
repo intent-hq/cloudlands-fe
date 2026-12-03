@@ -147,11 +147,40 @@ describe('workspaces-link-handler', () => {
       it('should reject empty file path', () => {
         const result = parseIntentLink('intent://local/file/');
         expect(result.valid).toBe(false);
+        expect(result.error).toContain('Invalid file path');
       });
 
       it('should reject long format file link without a path', () => {
         const result = parseIntentLink('intent://local/workspace-abc-123/file');
         expect(result.valid).toBe(false);
+        expect(result.error).toContain('Invalid file path');
+      });
+
+      it('should report a file-path error, not the note format, for a cut-off file link', () => {
+        // `intent://local/file/<workspace-relative-path>` auto-linked up to the `<`.
+        for (const url of [
+          'intent://local/file',
+          'intent://local/file/',
+          'intent://local/workspace-abc-123/file/',
+        ]) {
+          const result = parseIntentLink(url);
+          expect(result.valid).toBe(false);
+          expect(result.error).toContain('Invalid file path');
+          expect(result.error).not.toContain('note-id');
+        }
+      });
+
+      it('should still parse notes and workspaces named "file"', () => {
+        expect(parseIntentLink('intent://local/note/file')).toMatchObject({
+          type: 'note',
+          resourceId: 'file',
+          valid: true,
+        });
+        expect(parseIntentLink('intent://local/workspace/file')).toMatchObject({
+          type: 'workspace',
+          workspaceId: 'file',
+          valid: true,
+        });
       });
 
       it('should reject traversal path components', () => {
@@ -237,11 +266,16 @@ describe('workspaces-link-handler', () => {
         expect(result.valid).toBe(false);
       });
 
-      it('should reject unknown resource type', () => {
-        // "agent" is not a recognized resource type, so the parser tries the long
-        // format where "agent" would be workspace-id and the second segment must
-        // be a known resource type
+      it('should parse short format agent link', () => {
         const result = parseIntentLink('intent://local/agent/some-agent');
+        expect(result.valid).toBe(true);
+        expect(result.type).toBe('agent');
+        expect(result.workspaceId).toBeUndefined();
+        expect(result.resourceId).toBe('some-agent');
+      });
+
+      it('should reject unknown resource type', () => {
+        const result = parseIntentLink('intent://local/unknown-resource/some-id');
         expect(result.valid).toBe(false);
         expect(result.error).toContain('Invalid URL format');
       });

@@ -27,6 +27,12 @@
     "src/preload/desktop-overlay.ts!",
     // Backdrop-only bridge for a frame window's own page (main/window.ts).
     "src/preload/frame.ts!",
+    // Browser-panel passkey frame preload (session.registerPreloadScript in passkeys.ipc.ts).
+    "src/preload/passkey-page.ts!",
+    // Intent app window preload (window.intent only; BrowserWindow preload in app-host.ts).
+    "src/preload/intent-app.ts!",
+    // Host-owned chrome of a level 3 app window (pill, Revoke & Close, prompts; app-host.ts).
+    "src/preload/intent-app-chrome.ts!",
     // MCP server bundled separately by scripts/build-cdp-mcp.js
     "cdp-mcp-server/server.ts!",
     // @intent-hq/web CLI entry, bundled by scripts/build-intent-web-package.mjs
@@ -51,9 +57,18 @@
     // Loaded via <script type="module"> in test/fixtures/browser-lifetime/index.html
     // (test/electron-browser-lifetime.spec.ts); knip does not parse HTML
     "test/fixtures/browser-lifetime/Harness.svelte",
+    // Loaded via <script type="module"> in test/fixtures/passkeys/index.html
+    // (test/electron-passkeys.spec.ts)
+    "test/fixtures/passkeys/Harness.svelte",
+    // Bundled for the Electron main process by test/electron-passkeys.spec.ts
+    "test/fixtures/passkeys/main-entry.ts",
+    // Bundled for the Electron main process by test/electron-intent-apps.spec.ts
+    "test/fixtures/intent-apps/main-entry.ts",
     // Loaded by the module script in test/fixtures/dock-shortcut-settings/index.html;
     // the isolated Electron shortcut-settings fixture serves this HTML entry.
     "test/fixtures/dock-shortcut-settings/Harness.svelte",
+    // Registered as a preview by a Vite transform plugin in test/sandbox-shot-render-error.spec.ts
+    "test/fixtures/sandbox-render-error/sandbox-render-error.preview.svelte",
     // Bundled by Vite's computed SSR entry in repository-route/routing.electron.ts.
     "test/fixtures/repository-route/main.ts",
     "test/fixtures/repository-checkout/main.ts",
@@ -255,6 +270,8 @@
     "@vitest/coverage-v8",
     // Fonts loaded via url() in src/app.css — knip does not parse CSS
     "@fontsource-variable/source-serif-4",
+    // UMD bundle served as a page script by test/electron-passkeys.spec.ts (read by path)
+    "@simplewebauthn/browser",
     // Runtime body parsing for express; explicitly packed via electron-builder.yml files list
     "body-parser",
     // Spawned via resolveBin() in scripts/run-svelte-check.mjs (pnpm run check)
@@ -263,6 +280,9 @@
     "node-gyp",
     // Loaded by the inlang CLI through project.inlang/settings.json "modules"
     "@inlang/plugin-message-format",
+    // Type-only import in src/types/themis-overrides.d.ts (a `declare module` augmentation);
+    // redux reaches the type graph through @themislib/themis and redux-saga, not a direct dep
+    "redux",
   ],
   // Vite dev-server /@id/<package> specifiers imported the same way — runtime URLs for
   // bare packages, not module specifiers

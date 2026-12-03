@@ -60,6 +60,11 @@ export interface PanelTab {
   agentId?: string;
   terminalId?: string;
   scriptId?: string;
+  /**
+   * A script tab showing a remote agent's run of the script on its machine
+   * (`remoteScripts: 1`) instead of the backend's own run.
+   */
+  remoteAgentId?: string;
   hookId?: string;
   diffPath?: string;
   browserUrl?: string;
@@ -95,6 +100,13 @@ export interface PanelTab {
    * size live in the registry.
    */
   hostClientId?: string;
+  /**
+   * The user hid this agent-owned browser tab here (monorepo#2857). A
+   * registry row that says `visible` does not reveal it: a mirror's row
+   * visibility belongs to its host (intent-hq/intent#10555). Cleared when
+   * the tab is shown again.
+   */
+  hiddenByUser?: true;
   /** Persisted browser viewport mode. Absent legacy values default to fit. */
   viewport?: BrowserTabViewport;
   /**
@@ -104,6 +116,12 @@ export interface PanelTab {
   emulatedSize?: { width: number; height: number };
   faviconUrl?: string;
   contextItemId?: string;
+  /**
+   * The tab is shown in a tab window of its own (shared/types/tab-window.ts).
+   * Set only on the hidden copy the source window keeps; it moves back in
+   * place when the tab window closes.
+   */
+  tabWindowId?: string;
 
   // Additional data for rendering
   data?: Record<string, unknown>;
@@ -178,8 +196,11 @@ export interface WorkspacePanelLayout {
 }
 
 interface NewWorkspacePanelLifecycle {
-  /** Coordinator creation fills the seeded reusable panel when Spec is first written. */
-  coordinator?: boolean;
+  /**
+   * Open Spec beside the initial agent when it is first written. Layouts saved
+   * before this key (Coordinator-only reveal) lack it and never auto-reveal.
+   */
+  revealSpecOnFirstWrite?: boolean;
   initialAgentId: string | null;
   initialAgentPending: boolean;
   spec: {
@@ -282,6 +303,12 @@ export interface WorkspacePanelLayoutState {
   /** Preserves an established count during same-backend restore and hydration. */
   columnCountInitialized?: boolean;
   restoreStatus: PanelLayoutRestoreStatus;
+  /**
+   * A reveal (sidebar, agent focusTab) asked for a hidden copy whose tab is
+   * in its own window: the tab window saga brings that window up, then
+   * clears this. Never saved.
+   */
+  tabWindowFocusRequest?: { tabWindowId: string; seq: number } | null;
   pendingFocusTabId: string | null;
   pendingPanelReveal?: PanelRevealRequest | null;
   recentlyClosed: RecentlyClosedTab[];

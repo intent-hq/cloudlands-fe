@@ -31,6 +31,15 @@ const TRAILING_PUNCTUATION = new Set([
   '\u201d',
 ]);
 
+/**
+ * A URL that ends at a `<placeholder>` or contains a `{placeholder}` is a
+ * template from instructions (`intent://local/file/<workspace-relative-path>`),
+ * not a link: linkifying it opens a cut-off target that fails to parse.
+ */
+function isUrlTemplate(url: string, nextChar: string | undefined): boolean {
+  return nextChar === '<' || /\{[^{}\s]*\}/.test(url);
+}
+
 /** Closing bracket → its opening counterpart, for balance-aware trimming. */
 const CLOSING_BRACKETS: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
 
@@ -75,6 +84,7 @@ export function splitTextByUrls(text: string): TextLinkPart[] {
     const url = trimTrailingPunctuation(match[0]);
     // A bare protocol with nothing after it is not a link
     if (/^(?:https?|intent):\/\/$/.test(url)) continue;
+    if (isUrlTemplate(url, text[match.index + match[0].length])) continue;
     if (match.index > lastIndex) {
       parts.push({ type: 'text', content: text.slice(lastIndex, match.index) });
     }

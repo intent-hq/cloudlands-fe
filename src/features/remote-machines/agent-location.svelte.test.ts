@@ -109,6 +109,12 @@ describe('agent row machine badge', () => {
 });
 
 describe('agent placement notice', () => {
+  it('shows nothing for a recorded agent that has not launched (transferred, idle)', () => {
+    seed(session({ effectiveIsolation: 'pending', status: AgentStatus.Completed }));
+    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    expect(notice(container)).toBeNull();
+  });
+
   it('shows nothing while a remote agent runs normally', () => {
     seed(session());
     const { container } = render(AgentPlacementNotice, { agentId: AGENT });
@@ -116,10 +122,28 @@ describe('agent placement notice', () => {
   });
 
   it('says the agent is starting on its machine', () => {
-    seed(session({ effectiveIsolation: 'pending' }));
+    seed(session({ effectiveIsolation: 'pending', status: AgentStatus.Active }));
     const { container } = render(AgentPlacementNotice, { agentId: AGENT });
     expect(notice(container)?.dataset.agentPlacementNotice).toBe('starting');
     expect(notice(container)?.textContent).toContain('Starting on Mac mini…');
+  });
+
+  it('leaves the start to the home banner while the home opens on the same machine', () => {
+    seed(session({ effectiveIsolation: 'pending', status: AgentStatus.Active }));
+    const { container } = render(AgentPlacementNotice, {
+      agentId: AGENT,
+      homeOpeningNodeId: 'node-mac',
+    });
+    expect(notice(container)).toBeNull();
+  });
+
+  it('still says the agent is starting while the home opens on another machine', () => {
+    seed(session({ effectiveIsolation: 'pending', status: AgentStatus.Active }));
+    const { container } = render(AgentPlacementNotice, {
+      agentId: AGENT,
+      homeOpeningNodeId: 'node-other',
+    });
+    expect(notice(container)?.dataset.agentPlacementNotice).toBe('starting');
   });
 
   it('says it is preparing the checkout, then running setup, with the output on request', async () => {

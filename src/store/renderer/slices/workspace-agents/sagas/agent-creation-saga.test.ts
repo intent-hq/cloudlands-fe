@@ -62,6 +62,7 @@ import {
   createAgentWithSpecialistRequested,
   delegateExistingTaskRequested,
   runAgentForNoteRequested,
+  tidyUpNotesRequested,
 } from '../workspace-agents-slice';
 import { agentCreationSaga } from './agent-creation-saga';
 import {
@@ -1242,6 +1243,110 @@ describe('agentCreationSaga', () => {
     await task.toPromise();
   });
 
+  describe('tidyUpNotesRequested', () => {
+    const specState = (spec: Partial<Note>) => () => {
+      const base = state('developer');
+      base.workspaceNotes = {
+        byWorkspaceId: {
+          [WS]: {
+            notes: createCollection<Note, 'id'>('id', [
+              { id: 'spec', workspaceId: WS, title: 'Spec', content: '', ...spec } as Note,
+            ]),
+          },
+        },
+      };
+      return base;
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(2026, 11, 2, 9, 5));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('starts a general agent with a fixed timestamped name and the tidy-up prompt, then opens it', async () => {
+      mocks.createAgent.mockResolvedValue({ success: true, agent: session(), agentId: AGENT });
+      const { channel, dispatched, task } = start(
+        specState({ title: 'Release runbook', contentLength: 150 * 1024 }),
+      );
+      channel.put(tidyUpNotesRequested(WS));
+      await settle();
+
+      const name = 'Notes tidy-up 2026-12-02 09:05';
+      expect(mocks.createAgent).toHaveBeenCalledOnce();
+      const config = mocks.createAgent.mock.calls[0][1];
+      expect(config).toMatchObject({
+        name,
+        nameExplicitlySet: true,
+        provider: 'augment',
+        model: 'sonnet',
+      });
+      expect(config.behaviorPrompt).toBeUndefined();
+      expect(config.metadata?.specialist).toBeUndefined();
+      expect(config.initialMessage).toContain(`Your name is "${name}"`);
+      expect(config.initialMessage).toContain('"Release runbook" is 150 KB');
+      expect(config.initialMessage).toContain('ws.app.question.ask');
+      expect(config.initialMessage).toContain('ws.agent.retire(');
+      expect(dispatched).toContainEqual(openAgentTabRequested(WS, { agentId: AGENT }));
+      task.cancel();
+      await task.toPromise();
+    });
+
+    it('ignores repeat clicks while a tidy-up agent is still starting', async () => {
+      let finish: (value: unknown) => void = () => {};
+      mocks.createAgent.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+      const { channel, task } = start(specState({ contentLength: 1024 }));
+      channel.put(tidyUpNotesRequested(WS));
+      channel.put(tidyUpNotesRequested(WS));
+      await settle();
+      finish({ success: true, agent: session(), agentId: AGENT });
+      await settle();
+
+      expect(mocks.createAgent).toHaveBeenCalledOnce();
+      task.cancel();
+      await task.toPromise();
+    });
+
+    it('measures a fully loaded spec from its content', async () => {
+      mocks.createAgent.mockResolvedValue({ success: true, agent: session(), agentId: AGENT });
+      const { channel, task } = start(specState({ content: 'x'.repeat(3 * 1024) }));
+      channel.put(tidyUpNotesRequested(WS));
+      await settle();
+
+      expect(mocks.createAgent.mock.calls[0][1].initialMessage).toContain('"Spec" is 3 KB');
+      task.cancel();
+      await task.toPromise();
+    });
+
+    it('measures a truncated spec from its full stored size', async () => {
+      mocks.createAgent.mockResolvedValue({ success: true, agent: session(), agentId: AGENT });
+      const { channel, task } = start(
+        specState({ content: 'x'.repeat(1024), contentTruncated: true, contentBytes: 600 * 1024 }),
+      );
+      channel.put(tidyUpNotesRequested(WS));
+      await settle();
+
+      expect(mocks.createAgent.mock.calls[0][1].initialMessage).toContain('"Spec" is 600 KB');
+      task.cancel();
+      await task.toPromise();
+    });
+
+    it('still starts when the spec is not loaded, without a size claim', async () => {
+      mocks.createAgent.mockResolvedValue({ success: true, agent: session(), agentId: AGENT });
+      const { channel, task } = start();
+      channel.put(tidyUpNotesRequested(WS));
+      await settle();
+
+      const message: string = mocks.createAgent.mock.calls[0][1].initialMessage;
+      expect(message).not.toMatch(/ is \d+ KB/);
+      expect(message).toContain('ws.agent.retire(');
+      task.cancel();
+      await task.toPromise();
+    });
+  });
+
   it('falls back to a general agent when specialists.default is gated invisible (pr-reviewer without GitHub auth)', async () => {
     mocks.createAgent.mockResolvedValue({ success: true, agent: session(), agentId: AGENT });
     const { channel, task } = start(() => state('pr-reviewer'));
@@ -1337,6 +1442,7 @@ describe('agentCreationSaga', () => {
       ['createAgentRequested', () => createAgentRequested(WS)],
       ['createAgentWithSpecialistRequested', () => createAgentWithSpecialistRequested(WS, null)],
       ['runAgentForNoteRequested', () => runAgentForNoteRequested(WS, NOTE, 'Task note')],
+      ['tidyUpNotesRequested', () => tidyUpNotesRequested(WS)],
       [
         'delegateExistingTaskRequested',
         () => delegateExistingTaskRequested(WS, NOTE, 'Task note', true),

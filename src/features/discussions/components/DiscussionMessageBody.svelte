@@ -3,7 +3,12 @@
   import type { DiscussionAgentMention, DiscussionAgentNames } from '../discussion-agent-mentions';
   import { discussionMessageParts, discussionMessageMarkdown } from '../discussion-message-content';
   import Fa from 'svelte-fa';
-  import { faRobot, faFileLines, faCodePullRequest } from '@fortawesome/free-solid-svg-icons';
+  import {
+    faRobot,
+    faComment,
+    faFileLines,
+    faCodePullRequest,
+  } from '@fortawesome/free-solid-svg-icons';
   import { Button } from '$lib/components/ui/button';
   import { parseDiscussionReference, type DiscussionReference } from '../discussion-references';
   import { openDiscussionReference } from '../discussion-reference-navigation';
@@ -159,9 +164,11 @@
     <Fa
       icon={reference.kind === 'agent'
         ? faRobot
-        : reference.kind === 'pr'
-          ? faCodePullRequest
-          : faFileLines}
+        : reference.kind === 'message'
+          ? faComment
+          : reference.kind === 'pr'
+            ? faCodePullRequest
+            : faFileLines}
       size="xs"
     />
     <span class="min-w-0 truncate">{reference.label}</span>
@@ -190,7 +197,7 @@
     line-height: 20px;
   }
   .discussion-markdown :global([data-discussion-text-mention]),
-  .discussion-markdown :global(a[href*='/agent/']) {
+  .discussion-markdown :global(a[href*='/agent/']:not([href*='/message/'])) {
     display: inline-block;
     max-width: 100%;
     border-radius: var(--radius-small);

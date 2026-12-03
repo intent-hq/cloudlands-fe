@@ -44,22 +44,31 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/background-hooks/background-hooks-selectors', () => ({
-  selectBackgroundHooks: () => ({
-    subscribe: (run: (value: unknown[]) => void) => {
-      run(hooksState.hooks);
-      return () => {};
-    },
+vi.mock(
+  '$store/renderer/slices/background-hooks/background-hooks-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-hooks/background-hooks-selectors')
+    >()),
+    selectBackgroundHooks: () => ({
+      subscribe: (run: (value: unknown[]) => void) => {
+        run(hooksState.hooks);
+        return () => {};
+      },
+    }),
+    selectBackgroundHooksSnapshotStatus: () => ({
+      subscribe: (run: (value: 'loading' | 'ready' | 'failed') => void) => {
+        run(snapshotState.status);
+        return () => {};
+      },
+    }),
   }),
-  selectBackgroundHooksSnapshotStatus: () => ({
-    subscribe: (run: (value: 'loading' | 'ready' | 'failed') => void) => {
-      run(snapshotState.status);
-      return () => {};
-    },
-  }),
-}));
+);
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceManagementDenied: () => ({
     subscribe: (run: (value: boolean) => void) => {
       run(authority.managementDenied);

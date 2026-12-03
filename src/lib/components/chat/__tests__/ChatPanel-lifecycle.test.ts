@@ -2094,6 +2094,21 @@ describe('ChatPanel mounted lifecycle', () => {
   });
 
   describe('quota-exceeded recovery banner (#4455)', () => {
+    // The workspace host's effective list (PROTOCOL settings.md "Effective
+    // provider enablement") for a saved providers.enabled map.
+    function hostEnabledProviderIds(
+      providers: readonly { id: string; canBeDisabled?: boolean }[],
+      enabledProviders: Record<string, boolean>,
+      defaultProviderId: string,
+    ): string[] {
+      return providers
+        .filter(
+          ({ id, canBeDisabled }) =>
+            canBeDisabled === false || (enabledProviders[id] ?? id === defaultProviderId),
+        )
+        .map(({ id }) => id);
+    }
+
     // Seeds the real provider slices so the banner's alternatives come from
     // the production `selectQuotaRetryProviderIds` policy, not a stubbed list.
     function seedProviderState(
@@ -2113,6 +2128,11 @@ describe('ChatPanel mounted lifecycle', () => {
                 { path: 'model.defaultProvider', value: defaultProviderId },
                 { path: 'providers.enabled', value: enabledProviders },
               ] as never,
+              enabledProviderIds: hostEnabledProviderIds(
+                catalog.providers,
+                enabledProviders,
+                defaultProviderId,
+              ),
               readiness: providerStatusMap,
               specialists: [],
             },
@@ -2148,12 +2168,18 @@ describe('ChatPanel mounted lifecycle', () => {
       };
       const catalogState = (mocks.storeState as StoreState).providerCatalog;
       const snapshot = catalogState.byWorkspaceId!['workspace-a'];
+      const defaultProviderId = (mocks.storeState as StoreState).model.defaultProviderId;
       (mocks.storeState as StoreState).providerCatalog = providerCatalogReducer(
         catalogState,
         workspaceCatalogReceived(
           'workspace-a',
           {
             ...snapshot,
+            enabledProviderIds: hostEnabledProviderIds(
+              snapshot.catalog.providers,
+              { ...state.providerSettings.enabledProviders, [providerId]: enabled },
+              defaultProviderId,
+            ),
             settings: snapshot.settings.map((setting) =>
               setting.path === 'providers.enabled'
                 ? {

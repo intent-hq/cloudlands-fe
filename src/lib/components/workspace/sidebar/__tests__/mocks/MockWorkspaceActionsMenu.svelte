@@ -16,6 +16,7 @@
   }
 
   let {
+    leadingActions = [],
     additionalActions = [],
     onClose,
     onArchive,
@@ -23,6 +24,7 @@
     showArchiveOption = false,
     showDeleteOption = true,
   }: {
+    leadingActions?: Action[];
     additionalActions?: Action[];
     onClose?: () => void;
     onArchive?: () => void;
@@ -52,7 +54,7 @@
   </button>
 {/snippet}
 
-{#each additionalActions as action (action.label)}
+{#each [...leadingActions, ...additionalActions] as action (action.label)}
   {#if action.dividerBefore}
     <div data-testid="menu-divider"></div>
   {/if}

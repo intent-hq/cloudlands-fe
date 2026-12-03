@@ -20,13 +20,15 @@ import {
 import type { ScriptMonitor } from './types';
 import { CURRENT_PROTOCOL_VERSION } from '../../test/current-protocol-version';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-  backendSubscribe: vi.fn(),
-  backendUnsubscribe: vi.fn().mockResolvedValue(undefined),
-  onBackendNotification: vi.fn(),
-  onBackendReconnected: vi.fn(),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    backendSubscribe: vi.fn(),
+    backendUnsubscribe: vi.fn().mockResolvedValue(undefined),
+    onBackendNotification: vi.fn(),
+    onBackendReconnected: vi.fn(),
+  }),
+);
 let emit: (notification: BackendNotification) => void;
 let reconnect: () => void;
 let off: ReturnType<typeof subscribeScriptMonitors> | undefined;

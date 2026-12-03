@@ -364,6 +364,14 @@ export interface Workspace {
    *  `true` exempts the workspace from the daemon's automatic archive sweep.
    *  Omitted while off. Gated on `workspaceAutoArchiveOptOut: 1`. */
   autoArchiveDisabled?: boolean;
+  /** Declared "work is done" flag (PROTOCOL §5.1 `Workspace.workDone`): stands in
+   *  for the all-tasks-complete `complete` rung of `displayStatus` while the
+   *  workspace has no tasks. Omitted while off. Render `displayStatus`, not this. */
+  workDone?: boolean;
+  /** The workspace this one started from (workspace lineage). Set only at create and never
+   *  changed; may name a deleted workspace, which clients treat as no parent. Omitted when
+   *  the workspace has no parent. Gated on `workspaceLineage: 1`. */
+  parentWorkspaceId?: string;
   /** BE-derived in-flight agent state (green dot). Read-only; computed from agent runtime. */
   activity?: 'idle' | 'agent_running';
   /** BE-owned current-cycle display status (intent-hq/intentd#600). Precedence is
@@ -1282,6 +1290,12 @@ export interface AgentMetadata {
   // Lets an applied card open its workspace whoever applied it. Detail-only;
   // absent on older daemons.
   proposalCreatedWorkspaces?: Record<string, string>;
+  // Answered secret requests (PROTOCOL §5.56): requestId → "provided" |
+  // "declined", persisted by the daemon in session metadata (capped, oldest
+  // evicted), served on `agent.get` and converged via `agent:updated`. An id
+  // here settles its card without the transcript notice. Detail-only; absent
+  // on older daemons.
+  secretRequestResolutions?: Record<string, 'provided' | 'declined'>;
   // Per-conversation seen marker (PROTOCOL §5.5, `agent.markSeen`): id of the
   // newest message the user had seen. Persisted by the daemon in session
   // metadata, served on AgentLite / agent.getSession, converged via
@@ -1769,8 +1783,11 @@ export interface CreateWorkspaceRequest {
    * Older daemons ignore the field.
    */
   origin?: WorkspaceCreateOrigin;
+  /** The parent workspace (workspace lineage); sent only with `workspaceLineage: 1`. */
+  parentWorkspaceId?: string;
   initialAgent?: {
-    placement?: AgentPlacement;
+    /** A remote or cloud placement, or `{ target: "local" }` for the host chosen explicitly. */
+    placement?: AgentPlacement | AgentPlacementRequest;
     /**
      * DEPRECATED: the daemon assigns the initial agent's id and returns it on
      * the `workspace.create` result (`initialAgent.id`). Clients must no

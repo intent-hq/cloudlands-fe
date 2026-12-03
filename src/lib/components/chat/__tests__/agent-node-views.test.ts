@@ -120,7 +120,7 @@ describe('node agents in existing views', () => {
   it('reacts to provisioning, halt and resume while preserving legacy labels', async () => {
     appStore.dispatch(
       bulkUpsertSessions([
-        makeAgent({ status: AgentStatus.Pending, effectiveIsolation: 'pending' }),
+        makeAgent({ status: AgentStatus.Active, effectiveIsolation: 'pending' }),
       ]),
     );
     const view = render(AgentCard, { agentId: id, statusLabel: 'Existing label' });

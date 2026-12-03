@@ -12,6 +12,9 @@ import { gitlabAuthChanged } from '../../gitlab-auth/gitlab-auth-slice';
 import {
   opened,
   checkoutRepoConfigRequested,
+  checkoutNamespacesRequested,
+  checkoutProjectNameChecked,
+  checkoutProjectCreateRequested,
   closed,
   projectSelected,
   projectQueryChanged,
@@ -55,10 +58,13 @@ const form = () => getItem(store.state.repositoryCheckout.forms, 'form')!;
 const scope = () => form().scopeKey!;
 const advance = () => vi.advanceTimersByTimeAsync(250);
 const sessions: ReturnType<typeof session>[] = [];
+/** The next captured session advertises `repoCreate` (namespaces/createProject). */
+let nextCreate: Pick<RepositoryCheckoutSession, 'namespaces' | 'createProject'> | null = null;
 function session() {
   const listeners = new Set<() => void>();
   const result = {
     capture,
+    ...(nextCreate ?? {}),
     repoConfig: undefined as RepositoryCheckoutSession['repoConfig'],
     onRetired: (listener: () => void) => {
       listeners.add(listener);
@@ -135,6 +141,7 @@ afterEach(() => {
   stop();
   captureSpy.mockRestore();
   sessions.length = 0;
+  nextCreate = null;
   vi.useRealTimers();
 });
 async function open() {
@@ -617,4 +624,60 @@ it('settles an old config denial without retiring a replacement runtime', async 
   expect(form().project?.projectPath).toBe('group/other');
   expect(selectCheckoutCanCreate.select(store.state, 'form')).toBe(true);
   expect(replacement.release).not.toHaveBeenCalled();
+});
+
+describe('repository creation on the original capture', () => {
+  const namespace = (fullPath: string) => ({ fullPath, name: fullPath, kind: 'group' as const });
+
+  it('records whether the capture can create projects', async () => {
+    await open();
+    expect(form().repoCreateSupported).toBe(false);
+    store.dispatch(closed('form'));
+    nextCreate = { namespaces: vi.fn(), createProject: vi.fn() };
+    await open();
+    expect(form().repoCreateSupported).toBe(true);
+  });
+
+  it('follows namespace cursors so later groups stay reachable, and stops on a repeated cursor', async () => {
+    const namespaces = vi
+      .fn<NonNullable<RepositoryCheckoutSession['namespaces']>>()
+      .mockResolvedValueOnce(ready({ items: [namespace('me')], nextCursor: 'c1' }))
+      .mockResolvedValueOnce(ready({ items: [namespace('team')], nextCursor: 'c2' }))
+      .mockResolvedValueOnce(ready({ items: [namespace('late')], nextCursor: 'c1' }));
+    nextCreate = { namespaces, createProject: vi.fn() };
+    await open();
+    const action = checkoutNamespacesRequested('form', scope());
+    store.dispatch(action);
+    await expect(action.promise).resolves.toEqual(
+      ready({ items: [namespace('me'), namespace('team'), namespace('late')] }),
+    );
+    expect(namespaces.mock.calls.map(([query]) => query.cursor)).toEqual([undefined, 'c1', 'c2']);
+  });
+
+  it('reads a missing project as an available name and an existing one as taken', async () => {
+    const s = await open();
+    s.project.mockResolvedValueOnce({ status: 'unavailable', reason: 'not-found' });
+    const free = checkoutProjectNameChecked('form', scope(), 'group/new-app');
+    store.dispatch(free);
+    await expect(free.promise).resolves.toBe('available');
+    const taken = checkoutProjectNameChecked('form', scope(), 'group/target');
+    store.dispatch(taken);
+    await expect(taken.promise).resolves.toBe('taken');
+    expect(captureSpy).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the capture usable after a taken name', async () => {
+    const createProject = vi
+      .fn<NonNullable<RepositoryCheckoutSession['createProject']>>()
+      .mockResolvedValue({ status: 'unavailable', reason: 'name-taken' });
+    nextCreate = { namespaces: vi.fn(), createProject };
+    await open();
+    const action = checkoutProjectCreateRequested('form', scope(), {
+      namespacePath: 'group',
+      name: 'target',
+    });
+    store.dispatch(action);
+    await expect(action.promise).resolves.toEqual({ status: 'unavailable', reason: 'name-taken' });
+    expect(form().status).toBe('ready');
+  });
 });

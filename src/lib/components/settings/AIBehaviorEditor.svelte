@@ -757,9 +757,6 @@
       data-testid="all-agents-editor-layout"
       class="flex min-w-0 flex-col gap-4 xl:h-full xl:min-h-0 xl:flex-1"
     >
-      <p class="type-body text-muted-foreground">
-        {m.settings_agentRules_description()}
-      </p>
       <div
         data-testid="all-agents-prompt-column"
         class="min-h-0 min-w-0 w-full xl:flex xl:flex-1 xl:flex-col"

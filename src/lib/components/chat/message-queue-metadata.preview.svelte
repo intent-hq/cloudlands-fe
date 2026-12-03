@@ -7,6 +7,7 @@
     isSticky?: boolean;
     role?: 'user' | 'assistant';
     showQueueInfo?: boolean;
+    text?: string;
   }
 
   export const preview = definePreview<Props>({
@@ -17,20 +18,29 @@
       default: { props: {} },
       pinned: { props: { isSticky: true } },
       plain: { props: { showQueueInfo: false } },
+      markdown: {
+        props: {
+          showQueueInfo: false,
+          text: 'Merge [#5041](https://github.com/intent-hq/cloudlands-fe/pull/5041).\n\nKeep **review notes** and `git status` handy.',
+        },
+      },
       assistant: { props: { role: 'assistant', showQueueInfo: false } },
     },
   });
 </script>
 
 <script lang="ts">
-  let { isSticky = false, showQueueInfo = true, role = 'user' }: Props = $props();
+  let {
+    isSticky = false,
+    showQueueInfo = true,
+    role = 'user',
+    text = 'Review the spacing and preserve the existing keyboard shortcuts.',
+  }: Props = $props();
   const message = $derived<AgentMessage>({
     id: 'synthetic-delivered-message',
     role,
     timestamp: '2026-09-16T12:01:39.000Z',
-    contentBlocks: [
-      { type: 'text', text: 'Review the spacing and preserve the existing keyboard shortcuts.' },
-    ],
+    contentBlocks: [{ type: 'text', text }],
     ...(showQueueInfo
       ? { metadata: { queueInfo: { queuedAt: '2026-09-16T12:00:00.000Z', waitedMs: 99_000 } } }
       : {}),

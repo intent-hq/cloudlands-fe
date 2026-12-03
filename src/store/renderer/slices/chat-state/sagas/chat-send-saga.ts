@@ -1,7 +1,9 @@
+import { selectForceSendSteersAgent } from '$features/agent-steer/agent-steer-selectors';
 import { selectQueueMutationBlocked } from '../../pending-submissions/pending-submissions-selectors';
 import { remoteAttachmentFailure } from '$features/remote-machines/agent-location';
 import { prepareSubmissionRetry } from '$features/agent/chat-submission-retry';
 import { loadChatTranscript } from '$features/agent/chat-read-service';
+import { pickModelForProvider } from '$features/agent/provider-switch-targets';
 import {
   selectSubmissionIsCurrent,
   selectSubmissionObserved,
@@ -20,10 +22,18 @@ import {
   delay,
   put,
   race,
+  spawn,
   take,
   takeEvery,
   type SagaGenerator,
 } from 'typed-redux-saga';
+import { confirm } from '$lib/components/patterns/confirm';
+import {
+  UNSLOTH_SWITCH_CONFIRM_KEY,
+  unslothModelSwitchFromError,
+  withoutUnslothSwitchConfirmation,
+  type UnslothModelSwitchRefusal,
+} from '$shared/unsloth-model-switch';
 
 import { agentClient } from '$features/agent/agent.client';
 import { sendMessage as sendAgentMessage } from '$features/agent/agent-send';
@@ -151,7 +161,7 @@ type LifecycleSendOptions = {
   messageMetadata?: SendMessagePayload['messageMetadata'];
   userAppMessageId?: string;
   model?: string;
-  priority?: 'interrupt';
+  priority?: 'interrupt' | 'steer';
 };
 
 function hasSendableMessageContent(
@@ -194,15 +204,30 @@ function* sendQueuedNow(
   agentId: string,
   wsId: string,
   messageId: string,
+  mode?: 'steer',
 ): SagaGenerator<QueuedMessageSendOutcome> {
   if (yield* selectQueueMutationBlocked.effect(agentId, wsId, messageId))
     throw new Error(m.agent_chatSend_sendNowRejected_error());
   const ownership = captureAgentMutationOwnership(agentId, wsId);
-  const result = yield* call([appClient.agents, appClient.agents.sendQueuedNow], {
+  let result = yield* call([appClient.agents, appClient.agents.sendQueuedNow], {
     agentId,
     workspaceId: wsId,
     messageId,
+    ...(mode ? { mode } : {}),
   });
+  // The agent lost steer support after the click: the entry is still queued,
+  // so send it once as an interrupt (the default mode).
+  if (mode === 'steer' && result.steerUnsupported) {
+    logger.info('Queued steer refused (steer-unsupported); sending as interrupt', {
+      agentId,
+      messageId,
+    });
+    result = yield* call([appClient.agents, appClient.agents.sendQueuedNow], {
+      agentId,
+      workspaceId: wsId,
+      messageId,
+    });
+  }
   if (!result.success) {
     throw new Error(result.error ?? m.agent_chatSend_sendNowRejected_error());
   }
@@ -311,6 +336,7 @@ function* performQueuedMutation(
     request.agentId,
     request.workspaceId,
     request.messageId,
+    operation.mode,
   );
   return { status: 'succeeded', sendOutcome };
 }
@@ -489,7 +515,10 @@ function* dispatchToLifecycle(
     yield* put(chatSendFailed(agentId, m.agent_chatSend_historyFailed_error()));
     return;
   }
-  const recordedAttempt = buildRecordedAttempt(content, options);
+  const recordedAttempt = buildRecordedAttempt(content, {
+    ...options,
+    messageMetadata: withoutUnslothSwitchConfirmation(options.messageMetadata),
+  });
   const isResponding = yield* selectAgentIsResponding.effect(agentId);
   if (!skipQueueCheck && isResponding) {
     if (!submission) yield* put(clearChatDraft(wsId, agentId));
@@ -500,7 +529,7 @@ function* dispatchToLifecycle(
         ...(options.imageBlocks !== undefined ? { imageBlocks: options.imageBlocks } : {}),
         ...(options.fileBlocks !== undefined ? { fileBlocks: options.fileBlocks } : {}),
         ...(options.messageMetadata !== undefined
-          ? { messageMetadata: options.messageMetadata }
+          ? { messageMetadata: withoutUnslothSwitchConfirmation(options.messageMetadata) }
           : {}),
       };
       // Captured BEFORE the wire call: an authoritative snapshot folded while
@@ -615,9 +644,71 @@ function* dispatchToLifecycle(
   } catch (error) {
     if (!(yield* mutationIsCurrent(agentId, ownership))) return;
     if (submission && !(yield* selectPendingSubmissionEntry.effect(submission.scope))) return;
-    yield* settle('uncertain');
+    // The Unsloth switch refusal is a known pre-send refusal: nothing persisted.
+    const unslothSwitch = unslothModelSwitchFromError(error);
+    yield* settle(unslothSwitch ? 'rejected' : 'uncertain');
     yield* put(chatSendFailed(agentId, yield* sendFailureMessage(agentId, error)));
+    if (unslothSwitch)
+      yield* spawn(confirmUnslothSwitchAndResend, agentId, wsId, unslothSwitch, ownership);
   }
+}
+
+/**
+ * The managed Unsloth server holds one model (PROTOCOL §5.5). Ask before a
+ * send loads another one and unloads it for the listed agents; on confirm,
+ * resend the refused message once with the confirmation flag.
+ */
+function* confirmUnslothSwitchAndResend(
+  agentId: string,
+  wsId: string,
+  refusal: UnslothModelSwitchRefusal,
+  ownership: ReturnType<typeof captureAgentMutationOwnership>,
+): SagaGenerator<void> {
+  const refused = yield* selectChatLastAttemptedMessage.effect(agentId);
+  if (!refused) return;
+  const accepted = yield* call(confirm, {
+    title: m.agent_unslothSwitch_confirm_title(),
+    description:
+      refusal.agents.length === 1
+        ? m.agent_unslothSwitch_confirmDescription_one({ model: refusal.requestedModel })
+        : m.agent_unslothSwitch_confirmDescription_many({
+            model: refusal.requestedModel,
+            count: refusal.agents.length,
+          }),
+    items: refusal.agents.map((agent) => ({
+      label: agent.agentName,
+      ...(agent.workspaceTitle ? { detail: agent.workspaceTitle } : {}),
+    })),
+    confirmLabel: m.agent_unslothSwitch_confirm_label(),
+    destructive: true,
+  });
+  // The confirmation covers only the refused attempt, for the same owner: a
+  // newer send or retry, or an ownership change, voids it.
+  if (!accepted || !(yield* mutationIsCurrent(agentId, ownership))) return;
+  if ((yield* selectChatLastAttemptedMessage.effect(agentId)) !== refused) return;
+  // The user confirmed loading this model; a model change since then voids it.
+  const model = refused.options?.model ?? (yield* selectAgentSession.effect(agentId))?.model;
+  if (model !== refusal.requestedModel) return;
+  const admission = yield* call(prepareSubmissionRetry, agentId, wsId, refused);
+  if (!admission || (admission !== 'legacy' && !admission.isCurrent())) return;
+  // Resend through the agent's command queue, once, with the confirmation.
+  yield* put(
+    sendMessage(agentId, {
+      wsId,
+      text: refused.text,
+      imageBlocks: refused.options?.imageBlocks,
+      fileBlocks: refused.options?.fileBlocks,
+      noteIds: refused.options?.noteIds,
+      model: refusal.requestedModel,
+      messageMetadata: { ...refused.options?.messageMetadata, [UNSLOTH_SWITCH_CONFIRM_KEY]: true },
+      ...(admission !== 'legacy'
+        ? {
+            userAppMessageId: admission.submission.appMessageId,
+            submission: { scope: admission.scope, id: admission.submission.id },
+          }
+        : {}),
+    }),
+  );
 }
 
 /**
@@ -627,6 +718,7 @@ function* dispatchToLifecycle(
  * their message.
  */
 function* sendFailureMessage(agentId: string, error: unknown): SagaGenerator<string> {
+  if (unslothModelSwitchFromError(error)) return m.agent_unslothSwitch_notSent_error();
   const replacement = providerReplacementFromError(error);
   if (!replacement) {
     const message = error instanceof Error ? error.message : String(error);
@@ -661,6 +753,10 @@ function* handleSend(action: SendAction): SagaGenerator<void> {
   }
   if (!hasSendableMessageContent(payload.text, payload)) return;
   const forceSubmit = payload.forceSubmit === true;
+  // ⌘Enter steers a busy steerable agent when the user opted in; otherwise it
+  // interrupts as before. Read at send time so a flip of `steerable` since
+  // the keypress picks the right priority.
+  const steer = forceSubmit && (yield* selectForceSendSteersAgent.effect(agentId));
   yield* dispatchToLifecycle(
     agentId,
     payload.wsId,
@@ -674,7 +770,7 @@ function* handleSend(action: SendAction): SagaGenerator<void> {
       noteIds: payload.noteIds,
       messageMetadata: payload.messageMetadata,
       userAppMessageId: payload.userAppMessageId,
-      priority: forceSubmit ? 'interrupt' : undefined,
+      priority: steer ? 'steer' : forceSubmit ? 'interrupt' : undefined,
     },
     forceSubmit,
   );
@@ -804,38 +900,6 @@ async function showRetryProviderError(message: string): Promise<void> {
   } catch (error) {
     logger.error('Failed to surface provider-retry failure', error);
   }
-}
-
-/**
- * Pick the model to land on when moving a live session to `providerId`
- * (#4455). The banner offers a PROVIDER, but `agent.setModel` only speaks
- * models, so one has to be chosen for the user.
- *
- * The USER'S OWN CHOICE WINS. `persisted` is this provider's entry in the
- * `model.providerDefaults` setting — the model they already told Intent to
- * use for this provider, and the same value the model picker and the
- * daemon's creation-time resolution chain honour. Silently landing on the
- * provider's advertised default instead would override a preference the
- * user had explicitly expressed, which is precisely the complaint that
- * motivates configurable failover.
- *
- * It is still validated against the live catalog: a persisted id the
- * provider no longer serves (renamed, retired, plan downgrade) must not be
- * handed to `agent.setModel`, which would reject it. Falling back then, and
- * when nothing is persisted at all: the provider's advertised default, else
- * the catalog's first row (the daemon returns `models.list` in picker order,
- * so row 0 is the provider's most prominent choice — never a re-sort of our
- * own).
- */
-function pickModelForProvider(
-  models: AuggieModel[],
-  persisted: string | undefined,
-): AuggieModel | undefined {
-  if (persisted) {
-    const chosen = models.find((model) => model.value === persisted);
-    if (chosen) return chosen;
-  }
-  return models.find((model) => model.isDefault === true) ?? models[0];
 }
 
 /**

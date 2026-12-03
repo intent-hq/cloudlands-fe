@@ -495,17 +495,26 @@ export interface ConnectionTunnelResult {
 }
 
 /** `connections:open` params. */
-/** An agent to open in a backend's window once it shows. */
+/** An agent, or a browser or terminal panel tab, to open in a backend's window once it shows. */
 export interface ConnectionAgentTarget {
   workspaceId: string;
-  agentId: string;
+  agentId?: string;
+  tabId?: string;
 }
 
 export interface OpenConnectionParams {
   id: string;
   /** Open this agent once the window shows (the recent-agent switcher). */
   agent?: ConnectionAgentTarget;
+  /**
+   * "Switch to" in Settings → Machines: show the backend (joining the window's
+   * host rail when it is on), then open its Settings → Machines.
+   */
+  switchTo?: true;
 }
+
+/** The Settings tab "Switch to" opens on the host it switches to. */
+export const SWITCH_TO_SETTINGS_TAB = 'devices';
 
 /** `connections:open` result: echoes the opened or focused backend id. */
 export type OpenConnectionResult =
@@ -513,6 +522,35 @@ export type OpenConnectionResult =
   | { status: 'secret-unavailable' }
   /** The daemon is a node: no window opened (it only runs agents for other backends). */
   | { status: 'node'; id: string };
+
+/**
+ * `connections:workspace-cards` params: workspaces the Assistant named on
+ * another machine. `backendId` is the Assistant's `ws.rpc.backends()` id (the
+ * Keychain machine identity, `fp:…`, `addr:…` or `tc:…`).
+ */
+export interface WorkspaceCardsParams {
+  backendId: string;
+  workspaceIds: string[];
+}
+
+/**
+ * `connections:workspace-cards` result. `workspaces` holds the raw daemon
+ * rows found; an id missing from it was not found on that machine.
+ */
+export type WorkspaceCardsResult =
+  | { status: 'ok'; machineName: string; workspaces: Record<string, unknown>[] }
+  /** This app has no saved connection for the machine. */
+  | { status: 'unknown-backend' }
+  | { status: 'unreachable'; machineName: string };
+
+/** `connections:open-workspace` params. */
+export interface OpenBackendWorkspaceParams {
+  backendId: string;
+  workspaceId: string;
+}
+
+/** `connections:open-workspace` result. */
+export type OpenBackendWorkspaceResult = OpenConnectionResult | { status: 'unknown-backend' };
 
 /** `connections:forget` params. */
 export interface ForgetConnectionParams {

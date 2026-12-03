@@ -6,6 +6,8 @@
    * Active PR/MR watches above the composer (PROTOCOL §6.9). Inline rows
    * disclose reported readiness and checklist details; pills open dedicated
    * details with visible navigation, fresh-check/delivery, and stop actions.
+   * The leading icon shows the PR status (queued, conflict, CI failed, open)
+   * with the Home PR badge's icons (`getPrStatusAppearance`), kept muted.
    * Paused checklists retain their last-check timestamp. Mutations use the
    * origin captured when controls opened and preserve management/stale guards.
    *
@@ -32,6 +34,11 @@
   import { m } from '$shared/paraglide/messages.js';
   import { formatDateTime, formatInteger, formatRelativeTime, formatTime } from '$lib/i18n/format';
   import { getPrRepoLabel } from '$lib/utils/pr-chip-label';
+  import {
+    getMonitorPrStatusFacts,
+    getPrStatusAppearance,
+    type PrStatusAppearance,
+  } from '$lib/utils/pr-status-appearance';
   import { handleLink, openLinkInApp } from '$features/navigation/link-handler';
   import { readLinkSource } from '$features/navigation/link-source';
   import type { WorkspaceId } from '$shared/types/branded-ids';
@@ -283,6 +290,14 @@
     return deadline.getTime() > now ? deadline : undefined;
   }
 
+  /** Leading-icon status; null keeps the plain icon (MR, paused, unavailable, or no open snapshot). */
+  function monitorStatus(monitor: PrMonitorRow): PrStatusAppearance | null {
+    if (isMergeRequest(monitor) || pauseDeadline(monitor) || monitorAvailabilitySummary(monitor))
+      return null;
+    const facts = getMonitorPrStatusFacts(monitor.lastSnapshot);
+    return facts ? getPrStatusAppearance(facts) : null;
+  }
+
   function pausedSummary(monitor: PrMonitorRow, deadline: Date): string {
     const time = formatTime(deadline);
     return monitor.lastPolledAt
@@ -448,6 +463,8 @@
 
 {#snippet monitorRow(monitor: PrMonitorRow)}
   {@const detailsId = `monitored-pr-details-${monitor.monitorId}`}
+  {@const status = monitorStatus(monitor)}
+  {@const statusId = `monitored-pr-status-${monitor.monitorId}`}
   <div
     class="overflow-hidden {SUBSCRIPTION_INSET_ROW_DIVIDER_CLASS}"
     data-monitor-state={monitor.state}
@@ -473,15 +490,18 @@
         data-subscription-row="pr-monitor"
         aria-expanded={expandedMonitorId === monitor.monitorId}
         aria-controls={detailsId}
+        aria-describedby={status ? statusId : undefined}
         onclick={() => toggleMonitorDetails(monitor.monitorId)}
       >
         <span
           class="{SUBSCRIPTION_LEADING_COLUMN_CLASS} {SUBSCRIPTION_ICON_CLASS}"
           data-testid="monitored-pr-icon"
+          data-pr-status={status?.kind}
+          title={status?.label}
           aria-hidden="true"
         >
           <Fa
-            icon={isMergeRequest(monitor) ? faGitlab : faCodePullRequest}
+            icon={status?.icon ?? (isMergeRequest(monitor) ? faGitlab : faCodePullRequest)}
             size={16}
             class={CHAT_OPERATIONAL_ICON_CLASS}
           />
@@ -490,6 +510,9 @@
           >{monitorLabel(monitor)}</span
         >
       </Button>
+      {#if status}
+        <span id={statusId} hidden>{status.label}</span>
+      {/if}
       <div
         class={SUBSCRIPTION_TRAILING_CONTROLS_CLASS}
         data-testid="monitored-pr-trailing-controls"
@@ -717,8 +740,9 @@
           onOpenChange={(open) => setMonitorPillOpen(monitor, open)}
         >
           {#snippet leading()}
+            {@const status = monitorStatus(monitor)}
             <Fa
-              icon={isMergeRequest(monitor) ? faGitlab : faCodePullRequest}
+              icon={status?.icon ?? (isMergeRequest(monitor) ? faGitlab : faCodePullRequest)}
               class={CHAT_OPERATIONAL_ICON_CLASS}
             />
           {/snippet}

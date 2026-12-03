@@ -36,18 +36,27 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectAgentFontStyle: () => mockState.fontStyle,
-  selectChatContentWidth: () => ({
-    subscribe: (run: (value: string) => void) => (run('full'), () => {}),
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectAgentFontStyle: () => mockState.fontStyle,
+    selectChatContentWidth: () => ({
+      subscribe: (run: (value: string) => void) => (run('full'), () => {}),
+    }),
+    selectChatAuroraEnabled: () => ({
+      subscribe: (run: (value: boolean) => void) => (run(true), () => {}),
+    }),
+    selectCollapseToolRuns: () => ({
+      subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
+    }),
+    selectCollapseIntermediateOutput: () => ({
+      subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
+    }),
   }),
-  selectChatAuroraEnabled: () => ({
-    subscribe: (run: (value: boolean) => void) => (run(true), () => {}),
-  }),
-  selectCollapseToolRuns: () => ({
-    subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
-  }),
-}));
+);
 vi.mock(
   '$store/renderer/slices/user-preferences/user-preferences-slice',
   async (importOriginal) => ({

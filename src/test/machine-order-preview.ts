@@ -10,7 +10,16 @@ import type { MachineOrderRow, RemoteMachine } from '$shared/types/remote-machin
 import { setupCloudMachinesFixture, TEAM_ENTRY } from './cloud-machines-preview';
 
 export type MachineOrderPreviewState =
-  'owner' | 'member' | 'saving' | 'unsupported' | 'exceptions' | 'disconnected' | 'orchestrator';
+  | 'owner'
+  | 'member'
+  | 'saving'
+  | 'unsupported'
+  | 'exceptions'
+  | 'disconnected'
+  | 'orchestrator'
+  // `machineStrategy: 1` saved as `leastBusy`: the owner's picker, a member's read-only value.
+  | 'least-busy'
+  | 'least-busy-member';
 
 const STUDIO: RemoteMachine = {
   id: 'd-studio-mac',
@@ -21,7 +30,16 @@ const STUDIO: RemoteMachine = {
   fingerprint: 'AA:BB',
   state: 'connected',
   runningAgents: 1,
-  capabilities: { providers: [{ id: 'claude', status: 'signed-in', models: ['opus'] }] },
+  capabilities: {
+    providers: [{ id: 'claude', status: 'signed-in', models: ['opus'] }],
+    // Machine-wide: this host's one agent, another host's and two local ones.
+    capacity: { runningAgents: 4, agentCap: 8 },
+    resources: {
+      cpuPercent: 35,
+      memoryUsedBytes: 12 * 1024 ** 3,
+      memoryTotalBytes: 32 * 1024 ** 3,
+    },
+  },
   addedAt: '2026-10-30T00:00:00Z',
 };
 
@@ -34,6 +52,10 @@ const GARAGE: RemoteMachine = {
   hosts: ['192.0.2.20'],
   fingerprint: '11:22',
   runningAgents: 0,
+  capabilities: {
+    providers: [{ id: 'claude', status: 'signed-in', models: ['opus'] }],
+    capacity: { runningAgents: 0, agentCap: 4 },
+  },
   addedAt: '2026-11-02T00:00:00Z',
 };
 
@@ -99,6 +121,7 @@ export function setupMachineOrderFixture(state: MachineOrderPreviewState) {
   const disconnected = state === 'disconnected';
   const restoreCloud = setupCloudMachinesFixture(exceptions ? 'entries-key-rejected' : 'entries');
   const ordered = state !== 'unsupported';
+  const leastBusy = state === 'least-busy' || state === 'least-busy-member';
   // An orchestrator's list has no "This computer" row: it never runs agents.
   const order = state === 'orchestrator' ? ORDER.filter((row) => row.kind !== 'local') : ORDER;
   store.dispatch(
@@ -110,6 +133,8 @@ export function setupMachineOrderFixture(state: MachineOrderPreviewState) {
         : disconnected
           ? [...order, { kind: 'machine', nodeId: CACHE_IDLE.id, name: CACHE_IDLE.name }]
           : order,
+      machineStrategy: leastBusy,
+      strategy: leastBusy ? 'leastBusy' : null,
       machines: exceptions
         ? [
             { ...STUDIO, state: 'update-required' },
@@ -127,7 +152,7 @@ export function setupMachineOrderFixture(state: MachineOrderPreviewState) {
   admitLegacyPrincipal('owner', {}, state === 'orchestrator' ? 'orchestrator' : undefined);
   const { context, invalidation, presentationVersion } = store.state.principal;
   const member = withHostPrincipal(store.state, 'member').principal.snapshot;
-  if (state === 'member' && context && member)
+  if ((state === 'member' || state === 'least-busy-member') && context && member)
     store.dispatch(principalReceived({ context, invalidation, presentationVersion }, member));
   return () => {
     store.dispatch(machineOrderSaveSettled('preview-save'));

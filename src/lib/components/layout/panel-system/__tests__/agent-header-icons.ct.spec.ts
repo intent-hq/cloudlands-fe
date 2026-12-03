@@ -16,7 +16,7 @@ for (const { width, theme } of [
       (dark) => document.documentElement.classList.toggle('dark', dark),
       theme === 'dark',
     );
-    await mount(Preview);
+    await mount(Preview, { props: { menuIcons: true } });
     const fixture = page.getByTestId('agent-header-icons-preview');
     const header = fixture.locator('[data-panel-tabless-header]');
     const actions = header.locator('[data-panel-header-actions]');
@@ -105,3 +105,16 @@ for (const { width, theme } of [
     }
   });
 }
+
+test('omits the panel actions trigger without menu items', async ({ mount, page }) => {
+  await mount(Preview);
+  const actions = page
+    .getByTestId('agent-header-icons-preview')
+    .locator('[data-panel-tabless-header] [data-panel-header-actions]');
+  await expect(actions.getByTestId('panel-close-button')).toBeVisible();
+  expect(
+    await actions
+      .locator('button')
+      .evaluateAll((buttons) => buttons.map((button) => button.dataset.testid)),
+  ).toEqual(['panel-close-button']);
+});

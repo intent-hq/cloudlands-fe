@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runSaga, stdChannel, type Task } from 'redux-saga';
-import { select } from 'typed-redux-saga';
 import type { HardwareConsoleManager, HardwareConsoleStatus } from '../../device/device-manager';
 
 const mockState = {
@@ -13,23 +12,15 @@ const mockState = {
 
 const storeDispatched: { type: string; payload?: unknown }[] = [];
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
-    createSelector: (selector: (state: typeof mockState, ...args: never[]) => unknown) => {
-      const readable = (...args: never[]) => selector(mockState, ...args);
-      readable.select = (state: typeof mockState, ...args: never[]) => selector(state, ...args);
-      readable.effect = (...args: never[]) => select(selector, ...args);
-      return readable;
-    },
-    get state() {
-      return mockState;
-    },
-    dispatch: vi.fn((action: { type: string }) => {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mockState,
+    dispatch: (action: { type: string }) => {
       storeDispatched.push(action);
       return action;
-    }),
-  },
-}));
+    },
+  }),
+);
 
 vi.mock('$lib/client', () => ({
   appClient: {
@@ -352,6 +343,38 @@ describe('chat suggestions on the ring', () => {
     const { run } = withSuggestions(['s1'], []);
     run.manager.joystick(UP, 0.9);
     expect(run.dispatched).toEqual([radialPromptPickerOpened(['s1'], [], 0)]);
+  });
+
+  it('inserts a used prompt into the chat composer when no text field has focus', () => {
+    const { source, run } = withSuggestions([]);
+    const insert = vi.fn(() => true);
+    Object.assign(source, { insert });
+    run.insertText.mockReturnValue(false);
+    run.manager.joystick(UP, 0.9); // slot 0 = p0
+    run.manager.joystick(UP, 0);
+    expect(run.insertText).toHaveBeenCalledExactlyOnceWith('p0');
+    expect(insert).toHaveBeenCalledExactlyOnceWith('p0');
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  it('does not insert into a different chat than the one the ring opened with', () => {
+    const { suggestions, run } = withSuggestions([]);
+    run.insertText.mockReturnValue(false);
+    run.manager.joystick(UP, 0.9);
+    const other = { ownerId: 'agent-b', prompts: [], send: vi.fn(), insert: vi.fn(() => true) };
+    suggestions.current = other;
+    run.manager.joystick(UP, 0);
+    expect(other.insert).not.toHaveBeenCalled();
+  });
+
+  it('prefers the focused text field over the chat composer', () => {
+    const { source, run } = withSuggestions([]);
+    const insert = vi.fn(() => true);
+    Object.assign(source, { insert });
+    run.manager.joystick(UP, 0.9);
+    run.manager.joystick(UP, 0);
+    expect(run.insertText).toHaveBeenCalledExactlyOnceWith('p0');
+    expect(insert).not.toHaveBeenCalled();
   });
 
   it('still inserts used prompts that sit next to suggestions', () => {

@@ -46,6 +46,7 @@
     selectSidecarRunLogError,
     selectDaemonUpdateDisconnectedAt,
     selectDaemonStartup,
+    selectSidecarStarting,
   } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
   import {
     spawnSidecarRequested,
@@ -91,7 +92,12 @@
   // The daemon answered but is still starting (or failed to start): show its
   // startup screen right away instead of the connection-lost copy.
   const daemonStartup$ = directSelectorReadable(selectDaemonStartup);
-  const isDaemonStarting = $derived($daemonStartup$?.state === 'starting');
+  // The app-managed intentd is launching and has not bound its socket yet, so
+  // there is no startup status to read (intent-hq/intent#10525).
+  const sidecarStarting$ = directSelectorReadable(selectSidecarStarting);
+  const isSidecarLaunching = $derived($sidecarStarting$ && !$daemonStartup$);
+  const isDaemonStarting = $derived($daemonStartup$?.state === 'starting' || isSidecarLaunching);
+  const showsStartup = $derived(!!$daemonStartup$ || isSidecarLaunching);
   const transport$ = selectDaemonTransport();
   const reconnectAttempts$ = selectReconnectAttempts();
   const connectionLimited$ = selectConnectionLimited();
@@ -190,7 +196,9 @@
   // App-managed failure posture: the app runs its own intentd (transport is
   // sidecar-uds or still unresolved) and either the spawn never happened
   // (startup failure) or the supervisor crash-looped past its restart policy.
-  const isSidecarFailure = $derived(($sidecarStartupFailed$ || $sidecarGaveUp$) && !isExternalMode);
+  const isSidecarFailure = $derived(
+    ($sidecarStartupFailed$ || $sidecarGaveUp$) && !isExternalMode && !isSidecarLaunching,
+  );
   // Local recovery is offered in any external mode — external-uds AND
   // external-ws (T20). In a local window the action just spawns the on-demand
   // sidecar ("Start local intentd"); in a remote window it becomes "Switch to
@@ -371,14 +379,23 @@
 
 {#if visible}
   <DaemonRecoveryFrame
-    titleId={$daemonStartup$ ? 'daemon-startup-title' : 'daemon-stopped-title'}
-    descriptionId={$daemonStartup$ ? 'daemon-startup-description' : 'daemon-stopped-description'}
+    titleId={showsStartup ? 'daemon-startup-title' : 'daemon-stopped-title'}
+    descriptionId={showsStartup ? 'daemon-startup-description' : 'daemon-stopped-description'}
     keepTitlebar={isGuestOffline}
     testId="daemon-stopped-overlay"
     posture={isGuestOffline ? 'guest-offline' : undefined}
   >
     {#if $daemonStartup$}
       <StartupProgress state={$daemonStartup$} />
+    {:else if isSidecarLaunching}
+      <section aria-live="polite" data-testid="daemon-sidecar-launching">
+        <h2 id="daemon-startup-title" class="text-lg font-semibold text-foreground">
+          {m.daemonStartup_preparing_label()}
+        </h2>
+        <p id="daemon-startup-description" class="mt-2 text-sm text-muted-foreground">
+          {m.daemonStartup_launching_description()}
+        </p>
+      </section>
     {:else}
       <h2 id="daemon-stopped-title" class="type-title text-foreground">
         {#if isGuestRevoked}

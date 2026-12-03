@@ -45,15 +45,18 @@ function admit(role: 'owner' | 'member' | 'guest') {
   });
 }
 
+let __resetProviderStatusReadsForTests: () => void;
+
 describe('admitted member setup bridge', () => {
   beforeAll(async () => {
-    await import('./provider-status-bridge-seeder');
+    ({ __resetProviderStatusReadsForTests } = await import('./provider-status-bridge-seeder'));
     await import('./host-bridge-seeder');
   });
   beforeEach(() => {
     mocks.request.mockReset();
     admit('member');
     __resetProviderAuthStatusForTests();
+    __resetProviderStatusReadsForTests();
     mocks.request.mockImplementation(async (method: string) => {
       if (method === 'host.providerDiscovery')
         return {
@@ -191,10 +194,11 @@ describe('admitted member setup bridge', () => {
     mocks.state.hostExecution = {
       connection: context,
       context: { enabledProviderIds: ['grok', 'droid'] },
+      enabledProviderIds: ['grok', 'droid'],
     };
     mocks.state.agentAvailability = {
       providerStatusMap: { grok: { available: true }, droid: { available: true } },
     };
-    expect(selectAvailableEnabledProviderIds.select(mocks.state)).toEqual(['grok', 'droid']);
+    expect(selectAvailableEnabledProviderIds.select(mocks.state)).toEqual(['droid', 'grok']);
   });
 });

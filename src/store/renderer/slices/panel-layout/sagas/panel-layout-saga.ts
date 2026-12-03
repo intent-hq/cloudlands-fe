@@ -24,6 +24,8 @@ import { getItem, getItems } from '@themislib/themis/utils/collections/collectio
 import { deepEqual } from 'fast-equals';
 
 import { clearPanelLayoutAdapter } from '$features/layout/panel-layout-adapter';
+import { isTabWindowRenderer } from '$lib/tab-window/tab-window-renderer';
+import { isTabWindowLayoutId } from '$shared/types/tab-window';
 import { m } from '$shared/paraglide/messages.js';
 import type { AgentSession } from '$shared/types';
 import {
@@ -155,8 +157,11 @@ import {
   updateTabBrowserUrl,
   updateTabFavicon,
   updateTabTitle,
+  setScriptTabRun,
   promoteDiscussionTab,
   updateTabViewport,
+  tabMovedToWindow,
+  tabReturnedFromWindow,
 } from '../panel-layout-slice';
 import {
   HISTORY_PERSIST_DEBOUNCE_MS,
@@ -224,6 +229,7 @@ const PERSIST_ACTIONS = [
   reconcileStaleAgentTabs,
   seedContextLinkEmptyLayout,
   updateTabTitle,
+  setScriptTabRun,
   promoteDiscussionTab,
   updateTabBrowserUrl,
   updateTabFavicon,
@@ -235,6 +241,9 @@ const PERSIST_ACTIONS = [
   // Registry acknowledgement / row application changes which fields persist.
   acknowledgeBrowserTabHost,
   applyBrowserTabRegistryRow,
+  // Tab windows: a tab in its own window must stay hidden here after a restart.
+  tabMovedToWindow,
+  tabReturnedFromWindow,
 ];
 
 const HISTORY_ACTIONS = [
@@ -321,7 +330,14 @@ function storageKey(wsId: string, backendId: string): string {
 }
 
 function isValidWorkspaceId(wsId: string | null | undefined): wsId is string {
-  return Boolean(wsId && wsId !== 'new' && wsId !== 'undefined' && !wsId.startsWith('optimistic-'));
+  return Boolean(
+    wsId &&
+    wsId !== 'new' &&
+    wsId !== 'undefined' &&
+    !wsId.startsWith('optimistic-') &&
+    // A tab window's one-tab layout is never saved or restored.
+    !isTabWindowLayoutId(wsId),
+  );
 }
 
 function getWsId(action: { payload?: unknown }): string | undefined {
@@ -434,7 +450,8 @@ export function isStoredLayoutValid(value: unknown): value is WorkspacePanelLayo
     if (layout.newWorkspaceLifecycle !== undefined && layout.newWorkspaceLifecycle !== null) {
       const lifecycle = layout.newWorkspaceLifecycle;
       if (
-        (lifecycle.coordinator !== undefined && typeof lifecycle.coordinator !== 'boolean') ||
+        (lifecycle.revealSpecOnFirstWrite !== undefined &&
+          typeof lifecycle.revealSpecOnFirstWrite !== 'boolean') ||
         typeof lifecycle.initialAgentPending !== 'boolean' ||
         (lifecycle.initialAgentId !== null && typeof lifecycle.initialAgentId !== 'string') ||
         lifecycle.spec?.noteId !== 'spec' ||
@@ -975,6 +992,8 @@ function persistablePanels(panels: Record<string, PanelState>): Record<string, P
 }
 
 function* persistPanelLayout(action: { type?: string; payload?: unknown }): SagaGenerator<void> {
+  // The window a tab window's tab came from owns the saved layouts.
+  if (isTabWindowRenderer()) return;
   try {
     if (action.type) yield* call(cancelExistingWorkspaceDefaults, { ...action, type: action.type });
     const wsId = getWsId(action);
@@ -1031,6 +1050,7 @@ function* persistPanelLayout(action: { type?: string; payload?: unknown }): Saga
 }
 
 function* persistHistoryToDisk(wsId: string, backendId?: string): SagaGenerator<void> {
+  if (isTabWindowRenderer() || !isValidWorkspaceId(wsId)) return;
   try {
     const workspace = yield* selectPanelLayoutWorkspace.effect(wsId);
     if (workspace === emptyWorkspaceState) return;
@@ -1177,7 +1197,7 @@ function specGeneration(note: { id: unknown; createdAt: Date | string }): string
 function* reconcileDeferredSpec(workspaceId: string): SagaGenerator<void> {
   const layout = yield* selectPanelLayoutWorkspace.effect(workspaceId);
   if (
-    !layout.newWorkspaceLifecycle?.coordinator ||
+    !layout.newWorkspaceLifecycle?.revealSpecOnFirstWrite ||
     layout.newWorkspaceLifecycle.spec.state !== 'deferred'
   )
     return;

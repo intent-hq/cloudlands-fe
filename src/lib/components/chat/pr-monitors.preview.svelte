@@ -46,7 +46,10 @@
   import { m } from '$shared/paraglide/messages.js';
   import { formatRelativeTime } from '$lib/i18n/format';
   import { catalogNow } from '$lib/component-catalog/catalog-clock';
-  import { setExpandedPrMonitorId } from './agent-subscriptions-view-state';
+  import {
+    keepAgentSubscriptionsViewStateInMemory,
+    setExpandedPrMonitorId,
+  } from './agent-subscriptions-view-state';
 
   let {
     estimate = true,
@@ -110,6 +113,7 @@
     };
   }
 
+  keepAgentSubscriptionsViewStateInMemory(workspaceId);
   setExpandedPrMonitorId(workspaceId, agentId, 'preview-pr-monitor');
   onMount(() => {
     if (details) return;

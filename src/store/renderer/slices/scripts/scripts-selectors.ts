@@ -144,6 +144,14 @@ export const selectScriptOutputStreamReady = store.createSelector(
   (state, wsId: string): boolean => !!state.scripts?.byWorkspaceId[wsId]?.outputStreamReady,
 );
 
+/** The workspace's current unbroken live stream, or undefined while it is not routable. */
+export const selectScriptOutputStreamEpoch = store.createSelector(
+  (state, wsId: string): number | undefined => {
+    const ws = state.scripts?.byWorkspaceId[wsId];
+    return ws?.outputStreamReady ? (ws.outputStreamEpoch ?? 0) : undefined;
+  },
+);
+
 /** Scripts data for a specific workspace (parameterized). */
 export const selectWorkspaceScriptsInitialized = store.createSelector(
   (state, wsId: string): boolean => getWs(state, wsId).initialized,
@@ -159,6 +167,19 @@ export const selectWorkspaceScriptEntries = store.createSelector(
     }
     return Object.values(ws.scripts).filter(
       (script) => !script.archivedAt && visibleScript(state, wsId, script),
+    );
+  },
+);
+
+/** Only a successful, empty read may claim the workspace has no scripts (intent-hq/intent#7206). */
+export const selectWorkspaceScriptsConfirmedEmpty = store.createSelector(
+  (state, wsId: string): boolean => {
+    const ws = getWs(state, wsId);
+    return (
+      ws.initialized &&
+      !ws.loading &&
+      !ws.loadError &&
+      selectWorkspaceScriptEntries.select(state, wsId).length === 0
     );
   },
 );

@@ -67,10 +67,16 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/external-editors/external-editors-selectors', () => ({
-  selectInstalledEditors: () => mocks.editors$,
-  selectHiddenEditorIds: () => mocks.hiddenIds$,
-}));
+vi.mock(
+  '$store/renderer/slices/external-editors/external-editors-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/external-editors/external-editors-selectors')
+    >()),
+    selectInstalledEditors: () => mocks.editors$,
+    selectHiddenEditorIds: () => mocks.hiddenIds$,
+  }),
+);
 
 import OpenInAppsSettings from './OpenInAppsSettings.svelte';
 

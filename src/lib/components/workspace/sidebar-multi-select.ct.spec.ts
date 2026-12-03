@@ -1,5 +1,6 @@
 import { expect, test } from '../../../test/ct-test';
 import SidebarTabsPreview from './sidebar-tabs.preview.svelte';
+import { inUseTab } from './__tests__/sidebar-tab-name';
 
 for (const theme of ['light', 'dark'] as const) {
   test(`Shift-click adds and removes panes without changing the main content in ${theme}`, async ({
@@ -218,8 +219,8 @@ test('restored multi-selection is filtered by permissions and keeps canonical pa
     },
   });
   const tabs = component.locator('[data-sidebar-section-tabs="horizontal"]');
-  await expect(tabs.getByRole('tab', { name: 'Browsers', exact: true })).toHaveCount(0);
-  await expect(tabs.getByRole('tab', { name: 'Shells', exact: true })).toHaveCount(0);
+  await expect(tabs.getByRole('tab', { name: inUseTab('Browsers') })).toHaveCount(0);
+  await expect(tabs.getByRole('tab', { name: inUseTab('Shells') })).toHaveCount(0);
   await expect(tabs.getByRole('tab', { name: 'People', exact: true })).toHaveCount(0);
   await expect(tabs.getByRole('tab', { name: 'Files', exact: true })).toHaveAttribute(
     'aria-selected',
@@ -262,6 +263,36 @@ test('Reveal in Sidebar adds its pane without closing the other panes', async ({
   }
   await expect(component.locator('[data-sidebar-section="context"]')).toBeVisible();
   await testInfo.attach('reveal-keeps-panes', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  });
+});
+
+test('Browsers and Shells leave the tabs and the pane stack while they have nothing to list', async ({
+  mount,
+  page,
+}, testInfo) => {
+  const component = await mount(SidebarTabsPreview, {
+    props: {
+      browserTab: false,
+      scriptsState: 'empty',
+      initialSections: ['shell', 'browser', 'files'],
+    },
+  });
+  const tabs = component.locator('[data-sidebar-section-tabs="horizontal"]');
+  await expect(tabs.getByRole('tab', { name: 'Files', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(tabs.getByRole('tab', { name: inUseTab('Browsers') })).toHaveCount(0);
+  await expect(tabs.getByRole('tab', { name: inUseTab('Shells') })).toHaveCount(0);
+  const visiblePanes = component.locator('[data-sidebar-section]:not([inert])');
+  expect(
+    await visiblePanes.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute('data-sidebar-section')),
+    ),
+  ).toEqual(['files']);
+  await testInfo.attach('no-browsers-or-shells', {
     body: await page.screenshot(),
     contentType: 'image/png',
   });

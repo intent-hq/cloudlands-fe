@@ -1,5 +1,8 @@
 import { createAuthorizedIpcHandler } from '../../../main/ipc-authorization';
-import { getStrictBackendBindingForWebContents } from '../../../main/window-backend';
+import {
+  getStrictBackendBindingForWebContents,
+  getWindowForWebContents,
+} from '../../../main/window-backend';
 import type { SharedDraft } from '../../../shared/types/chat-draft-sync';
 import { createChatDraftBroker } from '../../../shared/chat-draft-broker';
 import { DRAFT_SYNC_METHOD, DRAFT_SYNC_CHANGED } from '../../../shared/types/chat-draft-sync';
@@ -81,6 +84,7 @@ import {
   buildMainClientHelloParams,
   getOrCreateClientId,
   persistClientId,
+  getClientHostIdentity,
   getLocalMachineName,
   setLocalHostIdentity,
 } from './client-identity';
@@ -99,7 +103,9 @@ import {
   getLocalDaemonProtocolVersion,
   getSidecarRunLog,
   getSidecarStartupFailure,
+  isSidecarStarting,
   onSidecarGaveUp,
+  onSidecarStartingChanged,
   onSidecarStartupFailed,
   spawnSidecarOnDemand,
 } from './intentd-sidecar';
@@ -149,6 +155,14 @@ import {
   type SelfPairingInfo,
 } from './self-publish';
 import { registerBrowserExecReverseHandler } from '../../browser/main/browser-exec-reverse';
+import {
+  buildBackendsReport,
+  registerBackendRelayHandler,
+  sendBackendsReport,
+  type LocalBackendFacts,
+  type RelayDeps,
+} from './assistant-backend-relay';
+import { openBackendWorkspace, readBackendWorkspaceCards } from './assistant-workspace-cards';
 import {
   requestDesktopPermissions,
   requestLocalDesktopPermissions,
@@ -220,12 +234,14 @@ import {
   ConnectionsUnpublishSelfSchema,
   ConnectionsUpdateSchema,
   ConnectionsUpdateBackendSchema,
+  ConnectionsOpenWorkspaceSchema,
+  ConnectionsWorkspaceCardsSchema,
   PresenceReportSchema,
 } from '../../../main/ipc-schemas';
 import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { getBackendIdForWebContents, getFocusedWindowBackendId } from '../../../main/window';
 import { getRendererWebContents } from '../../../main/window-backend';
-import { windowMachines } from '../../../main/frames';
+import { isMachineInUse, windowMachines } from '../../../main/frames';
 import { PresenceAggregator } from './presence-aggregator';
 import type { PresenceReportResult, PresenceUpdateResult } from '$shared/types/presence';
 
@@ -1414,6 +1430,7 @@ interface BackendWindowHooks {
   ): boolean | Promise<boolean>;
   showWorkspace?(backendId: string, workspaceId: string): void | Promise<void>;
   showAgent?(backendId: string, agent: ConnectionAgentTarget): void | Promise<void>;
+  showHostsSettings?(backendId: string): void | Promise<void>;
   openOrFocus?(backendId: string): void | Promise<void>;
   ensureLocalWindowBeforeClose?(backendId: string): void | Promise<void>;
   closeForBackend?(backendId: string): void | Promise<void>;
@@ -1429,7 +1446,11 @@ const defaultWindowHooks: BackendWindowHooks = {
   },
   async showAgent(backendId, agent) {
     const { showAgentInBackendWindow } = await import('../../../main/window');
-    showAgentInBackendWindow(backendId, agent.workspaceId, agent.agentId);
+    showAgentInBackendWindow(backendId, agent);
+  },
+  async showHostsSettings(backendId) {
+    const { showHostsSettingsInBackendWindow } = await import('../../../main/window');
+    showHostsSettingsInBackendWindow(backendId);
   },
   async openOrFocus(backendId) {
     const mod = (await import('../../../main/window')) as unknown as {
@@ -1614,6 +1635,78 @@ function recordCertWarning(
  */
 export function getBackendClient(): JsonRpcClient {
   return getLocalBackendClient();
+}
+
+// ============================================================================
+// Assistant remote backends: report this app's backends, relay calls
+// ============================================================================
+
+let localBackendFacts: LocalBackendFacts | null = null;
+let backendsReportTimer: ReturnType<typeof setTimeout> | null = null;
+const pendingReportTargets = new Set<JsonRpcClient>();
+
+const assistantRelayDeps: RelayDeps = {
+  list: () => connectionsStore.list(),
+  localFacts: () => localBackendFacts,
+  clientFor: (connectionId) =>
+    connectionId === LOCAL_CONNECTION_ID
+      ? Promise.resolve(getLocalBackendClient())
+      : connectBackendClient(connectionId),
+};
+
+async function refreshLocalBackendFacts(): Promise<void> {
+  try {
+    const status = await getLocalBackendClient().request<{
+      fingerprint?: unknown;
+      port?: unknown;
+      version?: unknown;
+    }>('system.status');
+    const fingerprint = typeof status?.fingerprint === 'string' ? status.fingerprint : '';
+    if (!fingerprint) return;
+    const host = getClientHostIdentity();
+    localBackendFacts = {
+      name: getLocalMachineName() ?? host.hostname,
+      host: host.hostname,
+      port: typeof status?.port === 'number' ? status.port : 0,
+      fingerprint,
+      ...(typeof status?.version === 'string' ? { daemonVersion: status.version } : {}),
+    };
+  } catch {
+    // Without its fingerprint the local daemon is simply not reported.
+  }
+}
+
+/** Debounced `backends.report` to `targets` (every owner client when omitted). */
+function scheduleBackendsReport(targets?: JsonRpcClient[]): void {
+  ensureBackendsReportSubscriptions();
+  const clients =
+    targets ??
+    [...backendClients.values()].filter((client) => !invitedClientCredentials.has(client));
+  for (const client of clients) pendingReportTargets.add(client);
+  if (backendsReportTimer) return;
+  backendsReportTimer = setTimeout(() => {
+    backendsReportTimer = null;
+    const targetsNow = [...pendingReportTargets];
+    pendingReportTargets.clear();
+    void (async () => {
+      await refreshLocalBackendFacts();
+      const report = buildBackendsReport(
+        await connectionsStore.list(),
+        (id) => backendClients.get(id)?.getStatus() === 'connected',
+        localBackendFacts,
+      );
+      await Promise.all(targetsNow.map((client) => sendBackendsReport(client, report)));
+    })();
+  }, 500);
+}
+
+let backendsReportSubscribed = false;
+/** Re-report on every saved-connection change and backend status change. */
+function ensureBackendsReportSubscriptions(): void {
+  if (backendsReportSubscribed) return;
+  backendsReportSubscribed = true;
+  connectionsStore.onConnectionsMutated(() => scheduleBackendsReport());
+  backendStatusForwarder.on('status', () => scheduleBackendsReport());
 }
 
 /** Return a live pooled client by connection id, without creating one. */
@@ -2157,6 +2250,7 @@ function createAdditionalBackendClient(
               hello?.server?.capabilities?.collaborationIdentity === 1;
           }
           handleHelloProtocolVersion(helloProtocolVersion, meta);
+          if (!invitedCredential) scheduleBackendsReport([instance]);
           // #3649: log each connected daemon's build identity once at INFO, keyed
           // by connection id so multi-backend setups record every daemon build.
           logDaemonHelloBuild(result, id);
@@ -2391,6 +2485,8 @@ function createAdditionalBackendClient(
     savedRemote: id !== LOCAL_CONNECTION_ID,
   });
   registerDesktopExecReverseHandler(instance, id);
+  // Owner connections only: a guest credential never reports or relays.
+  if (!invitedCredential) registerBackendRelayHandler(instance, assistantRelayDeps);
   if (invitedCredential) invitedClientCredentials.set(instance, invitedCredential);
   captureRegistrations.set(id, devConsoleCapture.registerClient(id, id, instance));
   poolLifecycle?.members.set(instance, { id });
@@ -2588,6 +2684,7 @@ function backendStatusPayload(
   return buildBackendStatusPayload(client, {
     pinnedVersion: getPinnedVersion(),
     updateMarker: daemonUpdateMarker(backendId),
+    sidecarStarting: backendId === LOCAL_CONNECTION_ID && isSidecarStarting(),
     ...options,
   });
 }
@@ -4362,6 +4459,8 @@ export function openBackendWindow(
     workspaceId?: string;
     /** Open this agent once the backend's window shows (the recent-agent switcher). */
     agent?: ConnectionAgentTarget;
+    /** "Switch to": show Settings → Machines once the backend's window shows. */
+    switchTo?: boolean;
   },
 ): Promise<{ id: string }> {
   return enqueueConnectionOperation((owner) => performOpenBackendWindowOwned(id, options, owner));
@@ -4376,6 +4475,8 @@ function performOpenBackendWindowOwned(
     workspaceId?: string;
     /** Open this agent once the backend's window shows (the recent-agent switcher). */
     agent?: ConnectionAgentTarget;
+    /** "Switch to": show Settings → Machines once the backend's window shows. */
+    switchTo?: boolean;
   },
   parent?: PoolOwner,
 ): Promise<{ id: string }> {
@@ -4393,6 +4494,8 @@ async function performOpenBackendWindowOriginal(
     workspaceId?: string;
     /** Open this agent once the backend's window shows (the recent-agent switcher). */
     agent?: ConnectionAgentTarget;
+    /** "Switch to": show Settings → Machines once the backend's window shows. */
+    switchTo?: boolean;
   },
   owner?: PoolOwner,
 ): Promise<{ id: string }> {
@@ -4448,6 +4551,8 @@ async function performOpenBackendWindowOriginal(
       await windowHooks.showWorkspace?.(id, options.workspaceId);
     if (options?.agent && (!options.mayOpen || options.mayOpen()))
       await windowHooks.showAgent?.(id, options.agent);
+    if (options?.switchTo && (!options.mayOpen || options.mayOpen()))
+      await windowHooks.showHostsSettings?.(id);
     return { id };
   } catch (error) {
     recordPoolError(owner, error);
@@ -4741,17 +4846,16 @@ export async function retryBackendConnection(id: string): Promise<boolean> {
  */
 /**
  * Every saved machine: connection records (self records and nodes included)
- * and guest sessions. Restored frames drop machines that are not listed.
+ * and guest sessions. Restored frames drop machines that are not listed, so
+ * this throws when either store cannot be read in full rather than listing
+ * its machines as forgotten.
  */
 export async function listSavedMachineIds(): Promise<string[]> {
   const [connections, guests] = await Promise.all([
-    connectionsStore.list(),
-    guestSessionsStore.list(),
+    connectionsStore.listIdsStrict(),
+    guestSessionsStore.listIdsStrict(),
   ]);
-  return [
-    ...connections.map((connection) => connection.id),
-    ...guests.map((session) => session.id),
-  ];
+  return [...connections, ...guests];
 }
 
 export async function listMachineRailCandidateIds(): Promise<string[]> {
@@ -5092,6 +5196,16 @@ export function registerBackendHandlers(): void {
     broadcastBackendStatus(LOCAL_CONNECTION_ID, instance, {
       extras: { sidecarStartupFailed: true, reason },
     });
+  });
+
+  // The local sidecar started launching, answered its first probe, or exited
+  // before answering (intent-hq/intent#10525). Once it answers, dial it now
+  // rather than waiting out the reconnect backoff.
+  onSidecarStartingChanged((_starting, { answered }) => {
+    poolAuxiliary('sidecar');
+    const instance = getBackendClient();
+    if (answered) instance.retryNow();
+    broadcastBackendStatus(LOCAL_CONNECTION_ID, instance);
   });
 
   // Crash-looping sidecar: the restart policy exhausted its attempts. Reuse
@@ -5576,7 +5690,7 @@ function registerConnectionsHandlers(): void {
     CONNECTIONS.OPEN,
     createValidatedHandler(
       ConnectionsOpenSchema,
-      async (event, { id, agent }) => {
+      async (event, { id, agent, switchTo }) => {
         const allowed = captureCollaborationPolicy(event.sender?.id ?? null);
         const invited = (await guestSessionsStore.findById(id)) !== null;
         const mayOpen = () => allowed() && !event.sender.isDestroyed();
@@ -5585,6 +5699,7 @@ function registerConnectionsHandlers(): void {
           const opened = await openBackendWindow(id, {
             ...(invited ? { mayOpen } : {}),
             ...(agent ? { agent } : {}),
+            ...(switchTo ? { switchTo } : {}),
           });
           return { status: 'opened', id: opened.id } satisfies OpenConnectionResult;
         } catch (error) {
@@ -5598,6 +5713,54 @@ function registerConnectionsHandlers(): void {
         }
       },
       CONNECTIONS.OPEN,
+    ),
+  );
+
+  // Assistant cards for a workspace on another machine: read it over this
+  // app's saved connection, and open it in the asking window's machine rail
+  // (adding the machine when needed), else in that machine's own window.
+  ipcMain.handle(
+    CONNECTIONS.WORKSPACE_CARDS,
+    createValidatedHandler(
+      ConnectionsWorkspaceCardsSchema,
+      async (_event, params) =>
+        readBackendWorkspaceCards(params, {
+          ...assistantRelayDeps,
+          hasClient: (id) => getBackendClientForConnection(id) !== undefined,
+          // A window may have opened for the machine while the read waited.
+          release: (id) => {
+            if (!isMachineInUse(id)) disconnectBackendClient(id);
+          },
+        }),
+      CONNECTIONS.WORKSPACE_CARDS,
+    ),
+  );
+  ipcMain.handle(
+    CONNECTIONS.OPEN_WORKSPACE,
+    createValidatedHandler(
+      ConnectionsOpenWorkspaceSchema,
+      async (event, params) =>
+        openBackendWorkspace(params, {
+          relay: assistantRelayDeps,
+          open: async (id, workspaceId) => {
+            try {
+              const opened = await openBackendWindow(id, {
+                parentWindow: getWindowForWebContents(event.sender),
+                workspaceId,
+              });
+              return { status: 'opened', id: opened.id } satisfies OpenConnectionResult;
+            } catch (error) {
+              if (error instanceof ConnectionSecretUnavailableError) {
+                return { status: 'secret-unavailable' } satisfies OpenConnectionResult;
+              }
+              if (error instanceof NodeWindowRefusedError) {
+                return { status: 'node', id } satisfies OpenConnectionResult;
+              }
+              throw error;
+            }
+          },
+        }),
+      CONNECTIONS.OPEN_WORKSPACE,
     ),
   );
 

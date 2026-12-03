@@ -22,7 +22,11 @@ import {
   type AgentMachineLocation,
 } from '$features/remote-machines/agent-location';
 import type { ScriptMachineRun, ScriptRuntimeState, ScriptStatus } from '../types';
-import { getScriptStatusKind, type ScriptStatusKind } from './script-status';
+import {
+  getScriptStatusKind,
+  SCRIPT_STATUS_TEXT_CLASS,
+  type ScriptStatusKind,
+} from './script-status';
 
 /** Exit code of a run whose machine disconnected or was removed. */
 const LOST_EXIT_CODE = -1;
@@ -103,6 +107,11 @@ export function scriptLostReason(runtime: Pick<ScriptRuntimeState, 'error'>): st
 }
 
 export type MachineRunStatusKind = ScriptStatusKind | 'lost';
+
+/** A machine run's status ink: a backend run's for the same kind, warning when lost. */
+export function machineRunStatusTextClass(kind: MachineRunStatusKind): string {
+  return kind === 'lost' ? 'text-warning-ink' : SCRIPT_STATUS_TEXT_CLASS[kind];
+}
 
 /** A machine run's status for the panel: "Lost: <reason>", or the usual script status. */
 export function machineRunStatus(runtime: ScriptRuntimeState): {

@@ -61,7 +61,7 @@ const VISUALS: Record<
   not_started: { visual: 'dot', icon: null, className: 'text-muted-foreground/35' },
   idle: { visual: 'dot', icon: null, className: 'text-muted-foreground/35' },
   complete: { visual: 'icon', icon: faCircleCheck, className: 'text-success' },
-  pr_queued: { visual: 'icon', icon: faHourglassHalf, className: 'text-info' },
+  pr_queued: { visual: 'icon', icon: faHourglassHalf, className: 'text-queued' },
   pr_ready: { visual: 'icon', icon: faCodePullRequest, className: 'text-success' },
   pr_open: { visual: 'icon', icon: faCodePullRequest, className: 'text-info' },
   pr_merged: { visual: 'icon', icon: faCodeMerge, className: 'text-purple-500' },

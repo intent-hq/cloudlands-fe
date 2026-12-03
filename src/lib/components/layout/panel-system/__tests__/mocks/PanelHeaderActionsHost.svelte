@@ -10,6 +10,7 @@
   } from '$store/renderer/slices/panel-layout/panel-layout-types';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
+  import { ownClientIdReceived } from '$store/renderer/slices/browser-clients/browser-clients-slice';
   import {
     clearPanelLayout,
     initializeLayout,
@@ -35,6 +36,7 @@
     noteAppearance = false,
     showTabStrip = false,
     titlebarOverlap = false,
+    browserHostClientId,
   }: {
     panelType?: PanelTabType;
     width?: number;
@@ -49,8 +51,10 @@
     noteAppearance?: boolean;
     showTabStrip?: boolean;
     titlebarOverlap?: boolean;
+    browserHostClientId?: string;
   } = $props();
 
+  const OWN_BROWSER_CLIENT_ID = 'panel-actions-client';
   const disposeStore = startRootStoreLifecycle(store, { startSagas: () => [] });
   const primaryWorkspaceId = 'panel-actions-workspace';
   const alternateWorkspaceId = 'panel-actions-alternate';
@@ -71,6 +75,7 @@
 
   store.dispatch(clearPanelLayout(primaryWorkspaceId));
   store.dispatch(clearPanelLayout(alternateWorkspaceId));
+  store.dispatch(ownClientIdReceived(OWN_BROWSER_CLIENT_ID));
   // svelte-ignore state_referenced_locally - this prop seeds the initial test state only
   store.dispatch(initializeLayout(primaryWorkspaceId, panelLayout(initialCount)));
   store.dispatch(initializeLayout(alternateWorkspaceId, panelLayout(4)));
@@ -110,6 +115,7 @@
       title: `${panelType} panel ${index + 1}`,
       closable: true,
       browserUrl: panelType === 'browser' ? 'https://example.com/panel-preview' : undefined,
+      hostClientId: panelType === 'browser' ? browserHostClientId : undefined,
       agentId: panelType === 'agent' ? `panel-menu-agent-${index + 1}` : undefined,
     })),
   );

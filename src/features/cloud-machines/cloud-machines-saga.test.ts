@@ -25,6 +25,7 @@ import {
   E2B_PROVIDER,
   E2B_SANDBOXES,
   AGENT37_ENTRY,
+  VERCEL_ENTRY,
   NORTHFLANK_ENTRY,
   NORTHFLANK_SANDBOXES,
   TEAM_ENTRY,
@@ -464,6 +465,65 @@ describe('cloud machines saga — Northflank', () => {
     expect(store.state.cloudMachines.providers[NORTHFLANK_ENTRY.id]).toEqual(NORTHFLANK_ENTRY);
   });
 
+  it('reads the disk setting of each kind that takes one, skipping malformed ones', async () => {
+    const mock = backend(NF_CAPS);
+    mock.onRequest('cloudMachines.list', () => ({
+      providers: [],
+      machines: [],
+      providerKinds: ['e2b', 'northflank', 'agent37', 'vercel'],
+      diskSettings: {
+        northflank: { minGiB: 6, maxGiB: 500, defaultGiB: 20 },
+        agent37: {
+          minGiB: 4,
+          maxGiB: 100,
+          defaultGiB: 20,
+          sizeMaxGiB: { default: { '2x4': 12, '4x8': 20, huge: 'no' }, vm: { '2x4': 100 } },
+        },
+        vercel: { minGiB: 10, maxGiB: 5, defaultGiB: 7 },
+        modal: { minGiB: 1, maxGiB: 2, defaultGiB: 1 },
+      },
+    }));
+    start();
+    dispatch(remoteLoaded);
+    await vi.waitFor(() => expect(store.state.cloudMachines.loaded).toBe(true));
+    expect(store.state.cloudMachines.diskSettings).toEqual({
+      northflank: { minGiB: 6, maxGiB: 500, defaultGiB: 20 },
+      agent37: {
+        minGiB: 4,
+        maxGiB: 100,
+        defaultGiB: 20,
+        sizeMaxGiB: { default: { '2x4': 12, '4x8': 20 }, vm: { '2x4': 100 } },
+      },
+    });
+  });
+
+  it('sends diskGiB only for a kind the backend reports a disk setting for', async () => {
+    const mock = backend(NF_CAPS);
+    mock.onRequest('cloudMachines.configure', () => ({ provider: NORTHFLANK_ENTRY }));
+    seedProviders();
+    start();
+    dispatch(cloudMachinesConfigureRequested({ cloudMachineId: NORTHFLANK_ENTRY.id, diskGiB: 40 }));
+    await settle();
+    expect(requests().at(-1)?.params).not.toHaveProperty('diskGiB');
+    store.dispatch(
+      cloudMachinesLoaded({
+        supported: true,
+        entries: true,
+        providerKinds: ['e2b', 'northflank'],
+        diskSettings: { northflank: { minGiB: 6, maxGiB: 500, defaultGiB: 20 } },
+        providers: [E2B_PROVIDER, NORTHFLANK_ENTRY],
+        machines: [],
+        readAt: 1,
+      }),
+    );
+    dispatch(cloudMachinesConfigureRequested({ cloudMachineId: NORTHFLANK_ENTRY.id, diskGiB: 40 }));
+    await settle();
+    expect(requests().at(-1)?.params).toMatchObject({ diskGiB: 40 });
+    dispatch(cloudMachinesConfigureRequested({ cloudMachineId: E2B_PROVIDER.id, diskGiB: 40 }));
+    await settle();
+    expect(requests().at(-1)?.params).not.toHaveProperty('diskGiB');
+  });
+
   it('offers only E2B without cloudMachineProviders, even if the list names more', async () => {
     const mock = backend({ remoteMachines: 1, cloudMachines: 1, cloudMachineEntries: 1 });
     mock.onRequest('cloudMachines.list', () => ({
@@ -628,5 +688,84 @@ describe('cloud machines saga — Agent37', () => {
       provider: 'agent37',
       cloudMachineId: AGENT37_ENTRY.id,
     });
+  });
+});
+
+describe('cloud machines saga — Vercel', () => {
+  const CAPS = {
+    remoteMachines: 1,
+    cloudMachines: 1,
+    cloudMachineEntries: 1,
+    cloudMachineProviders: 1,
+  };
+  const TOKEN = 'vercel-token-do-not-store-me';
+
+  function seedProviders() {
+    store.dispatch(
+      cloudMachinesLoaded({
+        supported: true,
+        entries: true,
+        providerKinds: ['e2b', 'vercel'],
+        providers: [E2B_PROVIDER, VERCEL_ENTRY],
+        machines: [],
+        readAt: 1,
+      }),
+    );
+  }
+
+  it('creates a Vercel entry with its token, team, project and image, and keeps no token', async () => {
+    const mock = backend(CAPS);
+    mock.onRequest('cloudMachines.configure', () => ({ provider: VERCEL_ENTRY }));
+    seedProviders();
+    start();
+    dispatch(
+      cloudMachinesConfigureRequested({
+        provider: 'vercel',
+        name: 'Vercel Pro',
+        apiKey: TOKEN,
+        teamId: 'team_abc',
+        projectId: 'prj_abc',
+        image: 'acme/images/intent-node',
+        size: '8x16',
+        instanceType: 'vm',
+      }),
+    );
+    await settle();
+    expect(requests().at(-1)?.params).toEqual({
+      provider: 'vercel',
+      name: 'Vercel Pro',
+      apiKey: TOKEN,
+      teamId: 'team_abc',
+      projectId: 'prj_abc',
+      image: 'acme/images/intent-node',
+      size: '8x16',
+    });
+    expect(JSON.stringify(store.state)).not.toContain(TOKEN);
+  });
+
+  it('sends an empty image to go back to the public one', async () => {
+    const mock = backend(CAPS);
+    mock.onRequest('cloudMachines.configure', () => ({ provider: VERCEL_ENTRY }));
+    seedProviders();
+    start();
+    dispatch(cloudMachinesConfigureRequested({ cloudMachineId: VERCEL_ENTRY.id, image: '' }));
+    await settle();
+    expect(requests().at(-1)?.params).toEqual({
+      provider: 'vercel',
+      cloudMachineId: VERCEL_ENTRY.id,
+      image: '',
+    });
+  });
+
+  it('sends no Vercel members to another provider', async () => {
+    const mock = backend(CAPS);
+    mock.onRequest('cloudMachines.configure', () => ({ provider: E2B_PROVIDER }));
+    seedProviders();
+    start();
+    dispatch(
+      cloudMachinesConfigureRequested({ cloudMachineId: 'e2b', teamId: 'team_x', image: 'x' }),
+    );
+    await settle();
+    expect(requests().at(-1)?.params).toEqual({ provider: 'e2b', cloudMachineId: 'e2b' });
   });
 });

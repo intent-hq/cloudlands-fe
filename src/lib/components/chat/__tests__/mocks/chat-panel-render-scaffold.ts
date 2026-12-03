@@ -12,7 +12,7 @@
  * `vi.mock(path, async (importOriginal) => (await import(scaffold)).withReal(importOriginal, { selectX: value }))`
  * for constant values, or `withRealSelectors(importOriginal, { selectX: liveSelector })`.
  * Real selectors read the mocked store, so a test with its own `$store/renderer/store`
- * mock spreads `chatPanelSliceState()` into that state first; `appStore()` already does.
+ * mock spreads `chatPanelSliceState()` into that state first; `chatPanelAppStoreModule()` already does.
  * `intent/no-copied-chat-panel-selector-mocks` enforces this in tests importing the
  * real ChatPanel.
  * Call `resetScaffold()` in `beforeEach` to isolate tests.
@@ -100,7 +100,7 @@ export function chatPanelSliceState() {
   return sliceState;
 }
 
-export async function appStore() {
+export async function chatPanelAppStoreModule() {
   const { createAppStoreMockModule } =
     await import('$store/renderer/utils/test-helpers/store-mock');
   return createAppStoreMockModule({

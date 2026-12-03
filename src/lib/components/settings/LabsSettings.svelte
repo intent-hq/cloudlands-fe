@@ -15,12 +15,18 @@
     selectLabsSshMachineSetupEnabled,
     selectLabsTabGroupsEnabled,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+  import { browserViewsLab } from '$lib/components/browser/main-owned-browser-page';
+  import { setBrowserViewsLabRequested } from '$store/renderer/slices/browser-views-lab/browser-views-lab-slice';
+  import { selectIntentAppsLabEnabled } from '$store/renderer/slices/intent-apps/intent-apps-selectors';
+  import { intentAppsLabRequested } from '$store/renderer/slices/intent-apps/intent-apps-slice';
 
   const remoteAgents$ = selectLabsRemoteAgentsEnabled();
   const sshMachineSetup$ = selectLabsSshMachineSetupEnabled();
   const plainFolders$ = selectLabsPlainFolderWorkspacesEnabled();
   const tabGroups$ = selectLabsTabGroupsEnabled();
   const desktop = isElectronPlatform();
+  const browserPagesLab$ = browserViewsLab;
+  const intentAppsLab$ = selectIntentAppsLabEnabled();
 
   const schema = $derived(
     defineSettings({
@@ -73,6 +79,31 @@
               get: () => $tabGroups$,
               set: (enabled) => {
                 appStore.dispatch(setLabsTabGroupsEnabled(enabled));
+              },
+            },
+            {
+              kind: 'switch',
+              id: 'labs-browser-pages-in-main',
+              size: 'sm',
+              label: m.settings_labs_browserPagesInMain_label(),
+              description: m.settings_labs_browserPagesInMain_description(),
+              when: () => desktop,
+              get: () => $browserPagesLab$.enabled,
+              set: (enabled) => {
+                appStore.dispatch(setBrowserViewsLabRequested(enabled));
+              },
+            },
+            {
+              kind: 'switch',
+              id: 'labs-intent-apps',
+              size: 'sm',
+              label: m.settings_labs_intentApps_label(),
+              description: m.settings_labs_intentApps_description(),
+              info: m.settings_labs_intentApps_info(),
+              when: () => desktop,
+              get: () => $intentAppsLab$,
+              set: (enabled) => {
+                appStore.dispatch(intentAppsLabRequested(enabled));
               },
             },
           ],

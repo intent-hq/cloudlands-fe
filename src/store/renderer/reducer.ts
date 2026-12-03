@@ -31,8 +31,10 @@ import { multiPanelContextReducer } from './slices/multi-panel-context/multi-pan
 import { permissionReducer } from './slices/permission/permission-slice';
 import { pipReducer } from './slices/pip/pip-slice';
 import { powerReducer } from './slices/power/power-slice';
+import { devicePasskeysReducer } from './slices/device-passkeys/device-passkeys-slice';
 import { machineRailReducer } from './slices/machine-rail/machine-rail-slice';
 import { recentAgentsReducer } from './slices/recent-agents/recent-agents-slice';
+import { intentAppsReducer } from './slices/intent-apps/intent-apps-slice';
 import { featureCodesReducer } from './slices/feature-codes/feature-codes-slice';
 import { globalModalsReducer } from './slices/global-modals/global-modals-slice';
 import { knownReposReducer } from './slices/known-repos/known-repos-slice';
@@ -66,9 +68,11 @@ import { githubRepoSearchReducer } from './slices/github-repo-search/github-repo
 import { importableSessionsReducer } from './slices/importable-sessions/importable-sessions-slice';
 import { githubUserSearchReducer } from './slices/github-user-search/github-user-search-slice';
 import { directoryPickerReducer } from './slices/directory-picker/directory-picker-slice';
+import { inAppFileDialogReducer } from './slices/in-app-file-dialog/in-app-file-dialog-slice';
 import { linearAuthReducer } from './slices/linear-auth/linear-auth-slice';
 import { identityReducer } from './slices/identity/identity-slice';
 import { voiceSettingsReducer } from './slices/voice-settings/voice-settings-slice';
+import { autocompleteSettingsReducer } from './slices/autocomplete-settings/autocomplete-settings-slice';
 import { browserReducer } from './slices/browser/browser-slice';
 import { browserClientsReducer } from './slices/browser-clients/browser-clients-slice';
 import { browserTabRegistryReducer } from './slices/browser-tab-registry/browser-tab-registry-slice';
@@ -124,6 +128,7 @@ import { settingsProposalHistoryReducer } from './slices/settings-proposal-histo
 import { specialistProposalHistoryReducer } from './slices/specialist-proposal-history/specialist-proposal-history-slice';
 import { proposalLifecycleReducer } from './slices/proposal-lifecycle/proposal-lifecycle-slice';
 import { prBranchLookupReducer } from './slices/pr-branch-lookup/pr-branch-lookup-slice';
+import { remoteWorkspaceCardsReducer } from './slices/remote-workspace-cards/remote-workspace-cards-slice';
 import { daemonHealthReducer } from './slices/daemon-health/daemon-health-slice';
 import { connectionsReducer } from './slices/connections/connections-slice';
 import { guestSessionsReducer } from './slices/guest-sessions/guest-sessions-slice';
@@ -136,6 +141,7 @@ import { hudReducer } from './slices/hud/hud-slice';
 import { setupPromptReducer } from './slices/setup-prompt/setup-prompt-slice';
 import { workspaceTransferReducer } from './slices/workspace-transfer/workspace-transfer-slice';
 import { workspaceBulkTransferReducer } from './slices/workspace-bulk-transfer/workspace-bulk-transfer-slice';
+import { providerSwitchDialogReducer } from './slices/provider-switch-dialog/provider-switch-dialog-slice';
 import { workspaceImportReducer } from './slices/workspace-import/workspace-import-slice';
 import { workspaceShareReducer } from './slices/workspace-share/workspace-share-slice';
 
@@ -169,8 +175,10 @@ export const reducers = {
   pip: pipReducer,
   dockConversation: dockConversationReducer,
   power: powerReducer,
+  devicePasskeys: devicePasskeysReducer,
   machineRail: machineRailReducer,
   recentAgents: recentAgentsReducer,
+  intentApps: intentAppsReducer,
   specialists: specialistsReducer,
   systemStatus: systemStatusReducer,
   transientUi: transientUiReducer,
@@ -200,9 +208,11 @@ export const reducers = {
   importableSessions: importableSessionsReducer,
   githubUserSearch: githubUserSearchReducer,
   directoryPicker: directoryPickerReducer,
+  inAppFileDialog: inAppFileDialogReducer,
   linearAuth: linearAuthReducer,
   identity: identityReducer,
   voiceSettings: voiceSettingsReducer,
+  autocompleteSettings: autocompleteSettingsReducer,
   sentryAuth: sentryAuthReducer,
   browser: browserReducer,
   browserClients: browserClientsReducer,
@@ -259,6 +269,7 @@ export const reducers = {
   specialistProposalHistory: specialistProposalHistoryReducer,
   proposalLifecycle: proposalLifecycleReducer,
   prBranchLookup: prBranchLookupReducer,
+  remoteWorkspaceCards: remoteWorkspaceCardsReducer,
   daemonHealth: daemonHealthReducer,
   connections: connectionsReducer,
   guestSessions: guestSessionsReducer,
@@ -272,6 +283,7 @@ export const reducers = {
   setupPrompt: setupPromptReducer,
   workspaceTransfer: workspaceTransferReducer,
   workspaceBulkTransfer: workspaceBulkTransferReducer,
+  providerSwitchDialog: providerSwitchDialogReducer,
   workspaceImport: workspaceImportReducer,
   workspaceShare: workspaceShareReducer,
   invitationAccountSearch: invitationAccountSearchReducer,

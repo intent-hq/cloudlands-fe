@@ -248,6 +248,11 @@ export const selectUnslothStopping = store.createSelector(
   (state) => state.daemonHealth.unslothStopping,
 );
 
+/** The model an in-flight unsloth.stop targets; null when it stops every server. */
+export const selectUnslothStoppingRepoId = store.createSelector(
+  (state) => state.daemonHealth.unslothStoppingRepoId,
+);
+
 /** Last agent.memoryUsage result (fetched while the agent memory breakdown is open), if any. */
 export const selectAgentMemoryUsage = store.createSelector(
   (state) => state.daemonHealth.agentMemoryUsage,
@@ -261,4 +266,9 @@ export const selectAgentMemoryUsageError = store.createSelector(
 /** The daemon's startup posture (starting or failed to start), or null. */
 export const selectDaemonStartup = store.createSelector(
   (state) => state.daemonHealth.daemonStartup,
+);
+
+/** The app-managed intentd is launching and has not answered yet (intent-hq/intent#10525). */
+export const selectSidecarStarting = store.createSelector(
+  (state) => state.daemonHealth.sidecarStarting,
 );

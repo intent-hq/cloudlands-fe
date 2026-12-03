@@ -19,7 +19,6 @@
     PendingProposalRef,
     QueuedMessage,
   } from '$shared/types';
-  import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import {
     selectTranscriptHydration,
     selectTranscriptSnapshotMeta,
@@ -45,6 +44,10 @@
   import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
   import { replaceAgentQueue } from '$store/renderer/slices/agent-queue/agent-queue-slice';
   import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
+  import {
+    setCollapseIntermediateOutput,
+    setCollapseToolRuns,
+  } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { setAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
   import {
     chatErrorCleared,
@@ -83,6 +86,8 @@
     queueMessages,
     transcriptReady = false,
     emptySubscriptions = false,
+    collapseToolRuns = false,
+    collapseIntermediateOutput = false,
   }: {
     theme?: 'light' | 'dark';
     zoom?: number;
@@ -111,6 +116,9 @@
     transcriptReady?: boolean;
     /** Authoritative empty snapshot, rather than the initial loading state. */
     emptySubscriptions?: boolean;
+    /** Forces condensed mode regardless of `fullTranscript`. */
+    collapseToolRuns?: boolean;
+    collapseIntermediateOutput?: boolean;
     failureRecovery?: {
       state: 'failed' | 'queued' | 'attempting' | 'recovered' | 'retired';
       error: string;
@@ -146,15 +154,17 @@
   const stopFixtureSagas = ownsStore ? [] : startChatFixtureSagas(store);
   const transcriptHydration$ = selectTranscriptHydration(agentId);
   const transcriptSnapshot$ = selectTranscriptSnapshotMeta(agentId);
-  store.dispatch(setCollapseToolRuns(!untrack(() => fullTranscript)));
+  store.dispatch(setCollapseToolRuns(untrack(() => collapseToolRuns || !fullTranscript)));
   $effect(() => {
-    const raw = fullTranscript;
-    untrack(() => store.dispatch(setCollapseToolRuns(!raw)));
+    const condensed = collapseToolRuns || !fullTranscript;
+    untrack(() => store.dispatch(setCollapseToolRuns(condensed)));
   });
   $effect(() => {
     const queue = queueMessages;
     if (queue) untrack(() => store.dispatch(replaceAgentQueue(agentId, queue, workspaceId)));
   });
+  if (untrack(() => collapseIntermediateOutput))
+    store.dispatch(setCollapseIntermediateOutput(true));
 
   const operationalContent = (prefix: string, includeStreamingThinking = false) =>
     [

@@ -27,7 +27,10 @@
  *   `browser.syncTabs` snapshot of everything this client hosts (across all
  *   known workspaces — the daemon deletes any absent row of this host) is
  *   sent and its `drop` list applied per workspace, under the generation
- *   that workspace contributed from (a stale drop is a no-op there).
+ *   that workspace contributed from (a stale drop is a no-op there). The
+ *   unsettled workspaces are read with one `browser.listTabs { hosted: true }`
+ *   (only their own rows are echoed back); one this host has no row in is
+ *   skipped. A daemon without it is read one workspace at a time.
  * - **Events**: `browser:tab-*` echoes for own tabs are ignored (the local
  *   state is the truth for a tab this client hosts, so a canonical-URL echo
  *   never triggers a second `upsertTab`); a `hostClientId` change re-homes the
@@ -61,7 +64,9 @@
  * dispatch (`recordRemovals`) — before any debounce, so a close made right
  * before an unmount or while the daemon is unreachable survives both — and
  * stay excluded from listings, echoes and snapshots until the daemon
- * acknowledges the removal. Within one generation a listing that raced a
+ * acknowledges the removal. A mirror the user closes is recorded the same
+ * way (`remoteClosing`) and closed on its host (`browser.closeTab`), retried
+ * until the daemon confirms. Within one generation a listing that raced a
  * `browser:tab-*` event (the workspace's `tabsRevision` moved while it was
  * in flight or being applied) is re-read; an `upsertTab` reply or a
  * `syncTabs` acknowledgement is applied against the tab's *current* host,
@@ -87,6 +92,8 @@ import {
 } from 'typed-redux-saga';
 
 import { appClient } from '$lib/client';
+import { isTabWindowRenderer } from '$lib/tab-window/tab-window-renderer';
+import { isTabWindowLayoutId } from '$shared/types/tab-window';
 import { isForbiddenErrorResponse } from '$lib/client/live/backend-transport-types';
 import type { ResolvedBrowserLink } from '$lib/utils/browser-url-resolution';
 import { createLogger } from '$lib/utils/client-logger';
@@ -94,6 +101,7 @@ import type { BrowserTab, BrowserTabInput } from '$shared/types/browser-clients'
 import { selectActiveBackendId } from '../../../utils/backend-storage-namespace';
 import { takeSingleFlightInContext } from '../../../utils/context-saga-effects';
 import {
+  selectBrowserTabHost,
   selectOwnClientId,
   selectWorkspaceBrowserTabsRevision,
 } from '../../browser-clients/browser-clients-selectors';
@@ -106,12 +114,15 @@ import {
 import {
   selectBrowserTabRegistryWorkspace,
   selectBrowserTabsClosing,
+  selectBrowserTabsRemoteClosing,
 } from '../../browser-tab-registry/browser-tab-registry-selectors';
 import {
   registryApplied,
   registryLoading,
   registryRemovalAcknowledged,
   registryRemovalsPending,
+  registryRemoteCloseSettled,
+  registryRemoteClosesPending,
   registryReset,
   registrySnapshotAcknowledged,
   registryTabForgotten,
@@ -144,7 +155,14 @@ import {
   applyBrowserTabRegistryRow,
   browserTabRegistryReconcileRequested,
   browserTabRegistryReportRequested,
+  closeActiveTab,
+  closeAllOthersEverywhere,
+  closeAllTabs,
+  closeFocusedPanelTab,
+  closeOtherTabs,
+  closePanel,
   closeTab,
+  closeTabsToRight,
   destroyTabsByType,
   openHiddenTab,
   openTabInRightmostColumn,
@@ -185,15 +203,17 @@ type Closing = Record<string, BrowserTabClosingState>;
 /**
  * What a step's result is valid against. A step that finds its fence moved
  * discards the result: the workspace's layout was torn down or reloaded, a
- * newer connect owns the sync, or the removal was settled by a snapshot or
- * a close echo meanwhile.
+ * newer connect owns the sync, or the removal (or a mirror's remote close)
+ * was settled by a snapshot or a close echo meanwhile.
  */
 type Fence =
   | { kind: 'workspace'; wsId: string; generation: number }
   | { kind: 'connection'; backendId: string; connectionGeneration: number }
-  | { kind: 'removal'; tabId: string };
+  | { kind: 'removal'; tabId: string }
+  | { kind: 'remoteClose'; tabId: string };
 type WorkspaceFence = Extract<Fence, { kind: 'workspace' }>;
 type RemovalFence = Extract<Fence, { kind: 'removal' }>;
+type RemoteCloseFence = Extract<Fence, { kind: 'remoteClose' }>;
 type Fences = Fence | Fence[];
 
 class FenceMoved extends Error {
@@ -222,10 +242,12 @@ let registryForbidden = false;
 
 /** What a refused `browser.*` call reads as: no rows to apply, no reply to act on. */
 function forbiddenReply(method: WireMethod): BrowserTab[] | null {
-  return method === 'listTabs' ? [] : null;
+  return method === 'listTabs' || method === 'listHostedTabs' ? [] : null;
 }
 /** Removals being sent, so two workspaces' reporters do not send the same one. */
 const removalsInFlight = new Set<string>();
+/** Mirror closes being sent, for the same reason. */
+const remoteClosesInFlight = new Set<string>();
 /**
  * Each workspace's layout as the mutation watcher last saw it. The reducer
  * returns the same reference for an untouched workspace, so a moved reference
@@ -260,6 +282,9 @@ function* isCurrent(fences: Fences): SagaGenerator<boolean> {
       case 'removal':
         if ((yield* selectBrowserTabsClosing.effect())[fence.tabId] !== 'pending') return false;
         break;
+      case 'remoteClose':
+        if (!(fence.tabId in (yield* selectBrowserTabsRemoteClosing.effect()))) return false;
+        break;
     }
   }
   return true;
@@ -283,7 +308,8 @@ function* fenced<T>(step: SagaGenerator<T>): SagaGenerator<T | null> {
 }
 
 type BrowserWire = typeof appClient.browser;
-type WireMethod = 'listTabs' | 'upsertTab' | 'removeTab' | 'syncTabs';
+type WireMethod =
+  'listTabs' | 'listHostedTabs' | 'upsertTab' | 'removeTab' | 'syncTabs' | 'closeTab';
 
 /**
  * The one door to the daemon: fenced before the call and after the reply. A
@@ -509,7 +535,9 @@ function* unplaceRow(wsId: string, tabId: string): SagaGenerator<void> {
 /**
  * Move an existing tab between its panel and the hidden set to match the
  * row. Only owned tabs are ever hidden (the FE hides owned tabs only, and
- * `closeTab` destroys anything else), and a reveal never steals focus.
+ * `closeTab` destroys anything else), and a reveal never steals focus. A
+ * tab the user hid here stays hidden: a mirror's row keeps the visibility
+ * its host reported (intent-hq/intent#10555).
  */
 function* reconcileVisibility(
   fence: WorkspaceFence,
@@ -520,9 +548,10 @@ function* reconcileVisibility(
   if (existing.visibility === target) return;
   const { wsId } = fence;
   if (target === 'visible') {
+    if (existing.tab.hiddenByUser) return;
     yield* effect(fence, restoreHiddenTab(wsId, row.tabId, undefined, false));
   } else {
-    yield* effect(fence, closeTab(wsId, row.tabId));
+    yield* effect(fence, closeTab(wsId, row.tabId, undefined, undefined, { registry: true }));
   }
 }
 
@@ -563,6 +592,7 @@ function* applyRows(
   const { wsId } = fence;
   const layout = yield* selectPanelLayoutWorkspace.effect(wsId);
   const closing = yield* selectBrowserTabsClosing.effect();
+  const remoteClosing = yield* selectBrowserTabsRemoteClosing.effect();
   const { unresolved } = yield* selectBrowserTabRegistryWorkspace.effect(wsId);
   // Rebuilt from the listing — what the daemon holds: anything acknowledged
   // earlier but absent now (cleared layout, other host, restart) is no longer ours.
@@ -580,7 +610,7 @@ function* applyRows(
     const existing = local.get(row.tabId);
     const mine = row.hostClientId === ownClientId;
     if (!existing) {
-      if (row.tabId in closing) continue;
+      if (row.tabId in closing || row.tabId in remoteClosing) continue;
       yield* call(materialiseRow, fence, row);
       materialised.push(row.tabId);
       if (mine) applied(row);
@@ -616,6 +646,12 @@ function* applyRows(
     if (tab.hostClientId === ownClientId && hasReportableUrl(tab)) continue;
     yield* effect(fence, registryTabForgotten(wsId, tabId));
     yield* effect(fence, closeTab(wsId, tabId, undefined, undefined, { destroy: true }));
+  }
+  // A mirror close whose row the daemon no longer lists has nothing left to send.
+  for (const [tabId, close] of Object.entries(remoteClosing)) {
+    if (close.wsId === wsId && !known.has(tabId)) {
+      yield* effect(fence, registryRemoteCloseSettled(tabId));
+    }
   }
   // Destroyed, not closed: a per-tab destroy still parks unowned tabs in
   // recentlyClosed, and a collaborator must not be able to reopen one.
@@ -696,18 +732,32 @@ function* listRows(fence: WorkspaceFence): SagaGenerator<Listing | null> {
  * held, for the connect-time snapshot to echo back. Rows that changed while
  * being applied (an event landed) are re-read and re-applied. Returns null
  * when the load failed or its generation moved — nothing was recorded then.
+ * `held` is this host's rows from the hosted listing: used as the unsettled
+ * workspace's rows when no event moved them since, re-read otherwise.
  */
-function* loadWorkspace(wsId: string, ownClientId: string): SagaGenerator<WorkspaceLoad | null> {
+function* loadWorkspace(
+  wsId: string,
+  ownClientId: string,
+  held?: Listing,
+): SagaGenerator<WorkspaceLoad | null> {
   yield* put(registryLoading(wsId));
   const { generation } = yield* selectBrowserTabRegistryWorkspace.effect(wsId);
-  return yield* fenced(loadUnder(workspaceFence(wsId, generation), ownClientId));
+  return yield* fenced(loadUnder(workspaceFence(wsId, generation), ownClientId, held));
 }
 
 function* loadUnder(
   fence: WorkspaceFence,
   ownClientId: string,
+  held?: Listing,
 ): SagaGenerator<WorkspaceLoad | null> {
   const { wsId, generation } = fence;
+  if (
+    held &&
+    !isSettled(yield* selectPanelLayoutWorkspace.effect(wsId)) &&
+    (yield* selectWorkspaceBrowserTabsRevision.effect(wsId)) === held.revision
+  ) {
+    return { rows: held.rows, generation, applied: false };
+  }
   for (let attempt = 0; attempt < MAX_LIST_ATTEMPTS; attempt++) {
     const listing = yield* call(listRows, fence);
     if (listing === null) return null;
@@ -799,6 +849,7 @@ function* onLayoutMutation(
   const layouts = yield* selectPanelLayoutWorkspaces.effect();
   const changed = changedWorkspaces(layouts);
   for (const wsId of changed) {
+    if (isTabWindowLayoutId(wsId)) continue;
     // Bootstrap settles a new workspace directly in the reducer. Observe
     // that transition here too; setRestoreStatus already has its own loader.
     if (
@@ -808,8 +859,80 @@ function* onLayoutMutation(
       (!previous[wsId] || !isSettled(previous[wsId]))
     )
       yield* fork(reconcileWorkspace, wsId);
+    if (previous[wsId] && isUserClose(action)) {
+      yield* call(closeMirrors, wsId, previous[wsId], layouts[wsId]);
+    }
     yield* call(requestReport, reports, wsId);
   }
+}
+
+/** The user closes that can take a browser tab out of a layout. */
+const USER_CLOSE_ACTION_TYPES: ReadonlySet<string> = new Set([
+  closeTab.type,
+  closeActiveTab.type,
+  closeFocusedPanelTab.type,
+  closeOtherTabs.type,
+  closeTabsToRight.type,
+  closeAllTabs.type,
+  closeAllOthersEverywhere.type,
+  closePanel.type,
+]);
+
+function isUserClose(action: { type: string; payload?: unknown }): boolean {
+  if (!USER_CLOSE_ACTION_TYPES.has(action.type)) return false;
+  if (action.type !== closeTab.type) return true;
+  const { destroy, registry } = action.payload as ReturnType<typeof closeTab>['payload'];
+  return !destroy && !registry;
+}
+
+/**
+ * A user close of a mirror only takes it out of this layout; the row lives
+ * on its host, so the close is recorded and requested there
+ * (`sendPendingRemoteCloses`). Without it every load materialised the mirror
+ * again (intent-hq/intent#10555).
+ */
+function* closeMirrors(
+  wsId: string,
+  before: WorkspacePanelLayoutState,
+  after: WorkspacePanelLayoutState | undefined,
+): SagaGenerator<void> {
+  const ownClientId = yield* selectOwnClientId.effect();
+  if (!ownClientId) return;
+  const remaining = new Set(after ? collectBrowserTabs(after).map((h) => h.tab.id) : []);
+  const closes = collectBrowserTabs(before)
+    .map(({ tab }) => tab)
+    .filter((tab) => !hostedHere(tab, ownClientId) && !remaining.has(tab.id))
+    .map((tab) => ({ tabId: tab.id, wsId, hostClientId: tab.hostClientId ?? '' }));
+  if (closes.length === 0) return;
+  const { generation } = yield* selectBrowserTabRegistryWorkspace.effect(wsId);
+  yield* fenced(effect(workspaceFence(wsId, generation), registryRemoteClosesPending(closes)));
+}
+
+/**
+ * Send the mirror closes the daemon has not confirmed (`browser.closeTab`,
+ * forced when the host is offline so the row is tombstoned). Fenced on the
+ * close itself: one settled meanwhile by its `browser:tab-closed` echo has
+ * nothing left to send. A failed call keeps the close pending for the next
+ * reporter run or connect sync; its rows and echoes stay ignored until then.
+ */
+function* sendPendingRemoteCloses(): SagaGenerator<void> {
+  if ((yield* selectDaemonHealth.effect()) === 'down') return;
+  const pending = yield* selectBrowserTabsRemoteClosing.effect();
+  for (const [tabId, { wsId, hostClientId }] of Object.entries(pending)) {
+    if (remoteClosesInFlight.has(tabId)) continue;
+    remoteClosesInFlight.add(tabId);
+    try {
+      const host = yield* selectBrowserTabHost.effect(hostClientId, wsId);
+      yield* fenced(sendRemoteClose({ kind: 'remoteClose', tabId }, !host.connected));
+    } finally {
+      remoteClosesInFlight.delete(tabId);
+    }
+  }
+}
+
+function* sendRemoteClose(fence: RemoteCloseFence, force: boolean): SagaGenerator<void> {
+  const reply = yield* wire(fence, 'closeTab', fence.tabId, force ? { force } : undefined);
+  if (reply !== null) yield* effect(fence, registryRemoteCloseSettled(fence.tabId));
 }
 
 /**
@@ -900,6 +1023,7 @@ function* reportHostedTabs(wsId: string): SagaGenerator<void> {
   if (!ownClientId) return;
   if ((yield* selectDaemonHealth.effect()) === 'down') return;
   yield* call(sendPendingRemovals);
+  yield* call(sendPendingRemoteCloses);
   const registry = yield* selectBrowserTabRegistryWorkspace.effect(wsId);
   if (!isActive(registry)) return;
   const layout = yield* selectPanelLayoutWorkspace.effect(wsId);
@@ -981,6 +1105,7 @@ function* applyRow(
   if (!existing) {
     // An echo for a tab being closed here: the daemon is being told.
     if (row.tabId in (yield* selectBrowserTabsClosing.effect())) return;
+    if (row.tabId in (yield* selectBrowserTabsRemoteClosing.effect())) return;
     yield* call(materialiseRow, fence, row);
     if (mine) yield* call(applied);
     return;
@@ -1072,10 +1197,71 @@ function* syncTabsOnce(
   }
 }
 
+/**
+ * This host's rows per workspace from one hosted listing, each stamped with
+ * the workspace's event revision from before the read; null when the daemon
+ * has no hosted listing or the read failed.
+ */
+function* listHostedRows(
+  connection: Fence,
+  wsIds: string[],
+): SagaGenerator<Map<string, Listing> | null> {
+  const listings = new Map<string, Listing>();
+  for (const wsId of wsIds) {
+    listings.set(wsId, {
+      rows: [],
+      revision: yield* selectWorkspaceBrowserTabsRevision.effect(wsId),
+    });
+  }
+  const rows = yield* wire(connection, 'listHostedTabs');
+  if (rows === null) return null;
+  for (const row of rows) listings.get(row.workspaceId)?.rows.push(row);
+  return listings;
+}
+
+/**
+ * A workspace the snapshot leaves out, fenced on the generation and event
+ * revision it had: a settle (whose load may report tabs) or an event before
+ * the snapshot goes out means it can no longer be left out.
+ */
+type SkippedLoad = { skipped: true; generation: number; revision: number };
+
+/**
+ * One workspace's part of the connect sync. A settled layout, or no hosted
+ * listing, loads it as before; an unsettled workspace this host has no row in,
+ * and whose rows no event moved, has nothing to echo and is skipped.
+ */
+function* loadForSync(
+  wsId: string,
+  ownClientId: string,
+  hosted: Map<string, Listing> | null,
+): SagaGenerator<WorkspaceLoad | SkippedLoad | null> {
+  const listing = hosted?.get(wsId);
+  if (!listing || isSettled(yield* selectPanelLayoutWorkspace.effect(wsId)))
+    return yield* call(loadWorkspace, wsId, ownClientId);
+  if (
+    listing.rows.length === 0 &&
+    (yield* selectWorkspaceBrowserTabsRevision.effect(wsId)) === listing.revision
+  ) {
+    const { generation } = yield* selectBrowserTabRegistryWorkspace.effect(wsId);
+    return { skipped: true, generation, revision: listing.revision };
+  }
+  return yield* call(loadWorkspace, wsId, ownClientId, listing);
+}
+
+function isSkipped(load: WorkspaceLoad | SkippedLoad): load is SkippedLoad {
+  return 'skipped' in load;
+}
+
 function* syncUnder(connection: Fence, ownClientId: string): SagaGenerator<boolean> {
   yield* check(connection);
   const workspaces = yield* selectWorkspaceItems.effect();
-  const loads = yield* all(workspaces.map((ws) => call(loadWorkspace, ws.id, ownClientId)));
+  const hosted = yield* call(
+    listHostedRows,
+    connection,
+    workspaces.map((ws) => ws.id),
+  );
+  const loads = yield* all(workspaces.map((ws) => call(loadForSync, ws.id, ownClientId, hosted)));
   if (loads.some((load) => load === null)) {
     logger.warn('a workspace could not be loaded; skipping browser.syncTabs');
     return false;
@@ -1087,8 +1273,13 @@ function* syncUnder(connection: Fence, ownClientId: string): SagaGenerator<boole
   const omitted = Object.keys(closing).filter((tabId) => closing[tabId] === 'pending');
   const snapshot: BrowserTabInput[] = [];
   const entries: Array<{ fence: WorkspaceFence; applied: boolean; unacknowledged: string[] }> = [];
+  const skipped: Array<{ fence: WorkspaceFence; revision: number }> = [];
   for (const [index, ws] of workspaces.entries()) {
-    const load = loads[index] as WorkspaceLoad;
+    const load = loads[index] as WorkspaceLoad | SkippedLoad;
+    if (isSkipped(load)) {
+      skipped.push({ fence: workspaceFence(ws.id, load.generation), revision: load.revision });
+      continue;
+    }
     const fence = workspaceFence(ws.id, load.generation);
     const contribution = yield* call(snapshotEntries, fence, load, ownClientId, closing);
     if (contribution === null) {
@@ -1106,7 +1297,15 @@ function* syncUnder(connection: Fence, ownClientId: string): SagaGenerator<boole
       );
     }
   }
-  yield* check(entries.map((entry) => entry.fence));
+  yield* check([...entries, ...skipped].map((entry) => entry.fence));
+  for (const { fence, revision } of skipped) {
+    if ((yield* selectWorkspaceBrowserTabsRevision.effect(fence.wsId)) !== revision) {
+      logger.warn('a skipped workspace changed before the snapshot; skipping browser.syncTabs', {
+        wsId: fence.wsId,
+      });
+      return false;
+    }
+  }
   const reply = yield* wire(connection, 'syncTabs', snapshot);
   if (reply === null) return false;
   yield* effect(connection, registrySnapshotAcknowledged(omitted, reply.drop));
@@ -1247,10 +1446,14 @@ function* onConnectionStatus(
 }
 
 export function* browserTabRegistrySaga(): SagaGenerator<void> {
+  // A tab window's renderer never reports or syncs: the window its tab came
+  // from hosts the tab (a snapshot from here would drop every other tab).
+  if (isTabWindowRenderer()) return;
   syncedBackendId = null;
   syncedConnectionGeneration = null;
   registryForbidden = false;
   removalsInFlight.clear();
+  remoteClosesInFlight.clear();
   seenLayouts = yield* selectPanelLayoutWorkspaces.effect();
   const reports = createChannel<string>(buffers.expanding());
   yield* takeEvery(isLayoutMutation, onLayoutMutation, reports);
@@ -1260,6 +1463,7 @@ export function* browserTabRegistrySaga(): SagaGenerator<void> {
   yield* takeEvery(browserTabRegistryReconcileRequested, onReconcileRequested);
   yield* takeEvery(browserTabUpserted, onRegistryRow);
   yield* takeEvery(browserTabClosed, onRegistryClose);
+  yield* takeEvery(registryRemoteClosesPending, sendPendingRemoteCloses);
   yield* takeEvery(connectionStatusChanged, onConnectionStatus);
   // Attached, not spawned: a root cancellation (HMR, store teardown) must
   // take the startup sync down with it rather than let a half-built snapshot

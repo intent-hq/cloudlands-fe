@@ -35,6 +35,7 @@ export const initialState: DaemonHealthState = {
   connectionLimited: false,
   connectionLimitRetryAfterMs: null,
   daemonStartup: null,
+  sidecarStarting: false,
   hostLocality: null,
   sidecarGaveUp: false,
   sidecarGaveUpReason: null,
@@ -52,6 +53,7 @@ export const initialState: DaemonHealthState = {
   unslothStatus: null,
   unslothPolling: false,
   unslothStopping: false,
+  unslothStoppingRepoId: null,
   unslothStopError: null,
   agentMemoryUsage: null,
   agentMemoryUsageFetching: false,
@@ -82,6 +84,8 @@ export interface ConnectionStatusExtras {
   connectionLimitRetryAfterMs?: number | null;
   /** The daemon is starting or failed to start; null or absent otherwise. */
   daemonStartup?: DaemonStartupState | null;
+  /** The app-managed intentd is launching and has not answered yet (intent-hq/intent#10525). */
+  sidecarStarting?: boolean;
   /**
    * Epoch ms of the first drop main observed for this window's backend while
    * a user-requested `system.requestUpdate` is outstanding — the disconnect
@@ -207,10 +211,14 @@ export const unslothStatusSuccess = createAction<[payload: UnslothStatusWirePayl
 export const unslothStatusFailure = createAction('daemonHealth/unslothStatusFailure');
 
 /**
- * User confirmed stopping the managed unsloth server. The middleware invokes
- * unsloth.stop and re-polls unsloth.status when it resolves.
+ * User confirmed stopping a managed unsloth server: the one for `repoId`, or
+ * every server when omitted. The caller decides `repoId` from the status when
+ * the dialog opened. The middleware invokes unsloth.stop and re-polls
+ * unsloth.status when it resolves.
  */
-export const stopUnslothRequested = createAction('daemonHealth/stopUnslothRequested');
+export const stopUnslothRequested = createAction<[repoId?: string]>(
+  'daemonHealth/stopUnslothRequested',
+);
 
 /**
  * unsloth.stop resolved (`{ stopped: boolean }` — false is a no-op, not an
@@ -308,6 +316,7 @@ daemonHealthReducer.with(
         connectionLimited: false,
         connectionLimitRetryAfterMs: null,
         daemonStartup: null,
+        sidecarStarting: false,
         // A reported locality belongs to the daemon/transport that produced it.
         // Drop it when switching connections so selectors immediately fall back
         // to the new transport until that daemon's next system.status response.
@@ -349,6 +358,8 @@ daemonHealthReducer.with(
             : transportChanged
               ? null
               : state.daemonStartup,
+        sidecarStarting:
+          extras?.sidecarStarting ?? (transportChanged ? false : state.sidecarStarting),
         connectionLimited: extras?.connectionLimited ?? state.connectionLimited,
         connectionLimitRetryAfterMs:
           extras?.connectionLimited === undefined
@@ -495,15 +506,20 @@ daemonHealthReducer.with(unslothStatusFailure, (state) => {
   // connection loss) means we no longer know the server state.
   return { ...state, unslothPolling: false, unslothStatus: null };
 });
-daemonHealthReducer.with(stopUnslothRequested, (state) => {
-  return { ...state, unslothStopping: true, unslothStopError: null };
+daemonHealthReducer.with(stopUnslothRequested, (state, { payload: [repoId] }) => {
+  return {
+    ...state,
+    unslothStopping: true,
+    unslothStoppingRepoId: repoId ?? null,
+    unslothStopError: null,
+  };
 });
 daemonHealthReducer.with(stopUnslothSucceeded, (state) => {
   // The middleware's follow-up unsloth.status re-poll refreshes the status.
-  return { ...state, unslothStopping: false };
+  return { ...state, unslothStopping: false, unslothStoppingRepoId: null };
 });
 daemonHealthReducer.with(stopUnslothFailed, (state, { payload: [error] }) => {
-  return { ...state, unslothStopping: false, unslothStopError: error };
+  return { ...state, unslothStopping: false, unslothStoppingRepoId: null, unslothStopError: error };
 });
 daemonHealthReducer.with(agentMemoryBreakdownClosed, (state) => {
   // Closing acts as a cancellation: a fetch that resolves late must not

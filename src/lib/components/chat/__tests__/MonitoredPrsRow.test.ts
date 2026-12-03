@@ -83,6 +83,9 @@ vi.mock('$lib/client/live/backend-transport', () => ({
 }));
 
 vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/pr-monitor/pr-monitor-selectors')
+  >()),
   selectReviewMonitors: (
     await importOriginal<typeof import('$store/renderer/slices/pr-monitor/pr-monitor-selectors')>()
   ).selectReviewMonitors,
@@ -102,7 +105,10 @@ vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async (importO
   }),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: () => ({
     subscribe: (run: (value: unknown) => void) => {
       run(workspaceState.workspace);
@@ -782,6 +788,67 @@ describe('MonitoredPrsRow', () => {
     const card = await openDetails();
     expect(card.textContent).toContain('Open, but blocked by required checks still running.');
     expect(card.textContent).not.toContain('queued to merge');
+  });
+
+  describe('status icon', () => {
+    const base = () => makeMonitor().lastSnapshot!;
+
+    it.each([
+      ['open', {}, 'Open'],
+      ['queued', { isInMergeQueue: true, hasConflicts: true }, 'Queued'],
+      ['conflict', { hasConflicts: true }, 'Conflict'],
+      ['ciFailed', { checks: { ...base().checks, failed: 1 } }, 'CI failed'],
+      ['draft', { isDraft: true, isInMergeQueue: true }, 'Draft'],
+      ['open', { state: 'OPEN' }, 'Open'],
+    ] as const)('shows the %s status in the leading icon', (kind, overrides, label) => {
+      monitorsState.monitors = [makeMonitor({ lastSnapshot: { ...base(), ...overrides } })];
+      render(MonitoredPrsRow, { props: { workspaceId: 'ws-1', agentId: 'agent-1' } });
+
+      const icon = screen.getByTestId('monitored-pr-icon');
+      expect(icon.getAttribute('data-pr-status')).toBe(kind);
+      const summary = screen.getByTestId('monitored-pr-summary');
+      const description = document.getElementById(summary.getAttribute('aria-describedby')!);
+      expect(description?.textContent).toBe(label);
+    });
+
+    it('keeps the plain icon when paused, unpolled, unavailable or a GitLab MR', () => {
+      monitorsState.monitors = [
+        makeMonitor({
+          monitorId: 'paused',
+          pausedUntil: '2999-01-01T00:00:00Z',
+          lastSnapshot: { ...base(), hasConflicts: true },
+        }),
+        makeMonitor({ monitorId: 'unpolled', lastSnapshot: undefined }),
+        makeMonitor({
+          monitorId: 'reconnect',
+          monitorAvailability: { state: 'reconnect-required' },
+          lastSnapshot: { ...base(), hasConflicts: true },
+        }),
+        makeMonitor({
+          monitorId: 'gitlab',
+          resource: {
+            repository: {
+              provider: 'gitlab',
+              instanceBaseUrl: 'https://forge.example/gitlab',
+              projectPath: 'acme/widgets',
+            },
+            kind: 'merge-request',
+            number: 42,
+          },
+          lastSnapshot: { ...base(), hasConflicts: true },
+        }),
+      ];
+      render(MonitoredPrsRow, { props: { workspaceId: 'ws-1', agentId: 'agent-1' } });
+
+      const icons = screen.getAllByTestId('monitored-pr-icon');
+      expect(icons).toHaveLength(4);
+      for (const icon of icons) {
+        expect(icon.hasAttribute('data-pr-status')).toBe(false);
+      }
+      for (const summary of screen.getAllByTestId('monitored-pr-summary')) {
+        expect(summary.hasAttribute('aria-describedby')).toBe(false);
+      }
+    });
   });
 
   describe('rate-limit pause (pausedUntil)', () => {

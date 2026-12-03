@@ -51,23 +51,21 @@ vi.mock('$lib/client', () => ({
   },
 }));
 
-// Use the real selector construction against an admitted fixture snapshot;
+// Run real selector functions against an admitted fixture snapshot;
 // administrative settings reads require the current Owner, not a saved row.
-vi.mock('$store/renderer/store', async () => {
-  const { Store } = await import('@themislib/themis/svelte-store');
-  const selectorStore = new Store();
-  return {
-    store: {
-      createSelector: selectorStore.createSelector.bind(selectorStore),
-      get state() {
-        if (!fixture.state) throw new Error('Checkout fixture admission is not initialized');
-        return fixture.state;
-      },
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => {
+      if (!fixture.state) throw new Error('Checkout fixture admission is not initialized');
+      return fixture.state;
     },
-  };
-});
+  }),
+);
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectHidesAgentLifecycleActions: () => ({
     subscribe: (fn: (v: boolean) => void) => {
       fn(mocks.hidesAgentLifecycleActions);

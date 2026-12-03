@@ -231,14 +231,12 @@ export const bootstrapNewWorkspaceLayout = createAction(
     wsId: string,
     initialAgentId: string | null,
     initialAgentTitle: string,
-    coordinator = false,
     timestamp?: number,
     contextLinks?: ContextLink[],
   ) => ({
     wsId,
     initialAgentId,
     initialAgentTitle,
-    coordinator,
     panelId: generatePanelId(),
     placeholderPanelId: generatePanelId(),
     browserPanelId: generatePanelId(),
@@ -471,7 +469,8 @@ export const openTabInNewRootColumn = createAction(
  * Close a tab. A user close of an agent-owned browser tab is a UI-level hide
  * (monorepo#2857): the tab moves to `hiddenTabs` with its webview kept alive
  * offscreen. `destroy: true` (agent/main-driven closes, agent deletion)
- * genuinely removes the tab — including from `hiddenTabs`.
+ * genuinely removes the tab — including from `hiddenTabs`. `registry: true`
+ * is a hide that follows the tab's registry row, not the user.
  */
 export const closeTab = createAction(
   'panelLayout/closeTab',
@@ -480,7 +479,7 @@ export const closeTab = createAction(
     tabId: string,
     panelId?: string,
     timestamp?: number,
-    options?: { preservePanel?: boolean; destroy?: boolean } | boolean,
+    options?: { preservePanel?: boolean; destroy?: boolean; registry?: boolean } | boolean,
   ) => ({
     wsId,
     tabId,
@@ -488,6 +487,7 @@ export const closeTab = createAction(
     timestamp: timestamp ?? Date.now(),
     destroy: typeof options === 'boolean' ? options : options?.destroy === true,
     preservePanel: typeof options === 'object' ? (options.preservePanel ?? false) : false,
+    ...(typeof options === 'object' && options.registry === true ? { registry: true } : {}),
   }),
 );
 
@@ -1739,9 +1739,21 @@ function partitionRemovedTabs(removed: PanelTab[]): { hidden: PanelTab[]; closed
   const hidden: PanelTab[] = [];
   const closed: PanelTab[] = [];
   for (const tab of removed) {
-    (isHideOnCloseTab(tab) ? hidden : closed).push(tab);
+    if (isHideOnCloseTab(tab)) hidden.push(userHidden(tab));
+    else closed.push(tab);
   }
   return { hidden, closed };
+}
+
+function userHidden(tab: PanelTab): PanelTab {
+  return { ...tab, hiddenByUser: true };
+}
+
+/** A hidden tab on its way back into a panel no longer carries the user's hide. */
+function revealed(tab: PanelTab): PanelTab {
+  if (!tab.hiddenByUser) return tab;
+  const { hiddenByUser: _hidden, ...rest } = tab;
+  return rest;
 }
 
 /** Drop hidden tabs that a restored snapshot re-added to a visible panel. */
@@ -1862,6 +1874,11 @@ export const closeTabsByAgentId = createAction(
 export const updateTabTitle = createAction<[wsId: string, tabId: string, newTitle: string]>(
   'panelLayout/updateTabTitle',
 );
+
+/** Show a remote agent's run (`null`: the backend's own run) in a script's tabs in this layout. */
+export const setScriptTabRun = createAction<
+  [wsId: string, scriptId: string, remoteAgentId: string | null]
+>('panelLayout/setScriptTabRun');
 
 /**
  * `requestedUrl` maintains the tab's persisted pre-rewrite URL
@@ -2241,6 +2258,15 @@ panelLayoutReducer.with = (action, handler) => {
   return registerCase(action, handler);
 };
 // --- Initialization ---
+/** Layouts saved before `revealSpecOnFirstWrite` opted in through `coordinator: true`. */
+function restoredNewWorkspaceLifecycle(
+  lifecycle: WorkspacePanelLayoutState['newWorkspaceLifecycle'] | undefined,
+): WorkspacePanelLayoutState['newWorkspaceLifecycle'] {
+  if (!lifecycle) return null;
+  if (lifecycle.revealSpecOnFirstWrite !== undefined) return lifecycle;
+  const legacyCoordinator = (lifecycle as { coordinator?: unknown }).coordinator === true;
+  return legacyCoordinator ? { ...lifecycle, revealSpecOnFirstWrite: true } : lifecycle;
+}
 panelLayoutReducer.with(initializeLayout, (state, { payload }) => {
   const { wsId, layout } = payload;
   const ws = getWorkspaceState(state, wsId);
@@ -2259,7 +2285,7 @@ panelLayoutReducer.with(initializeLayout, (state, { payload }) => {
         : (Math.min(4, Math.max(1, countHorizontalPanelColumns(layout.root))) as PanelColumnCount),
     columnCountInitialized: true,
     deferSpecTab: layout.deferSpecTab ?? false,
-    newWorkspaceLifecycle: layout.newWorkspaceLifecycle ?? null,
+    newWorkspaceLifecycle: restoredNewWorkspaceLifecycle(layout.newWorkspaceLifecycle),
     pendingFocusTabId: null,
     pendingPanelReveal: null,
     // A remount re-restores the same session's layout: keep the user's close
@@ -2284,7 +2310,6 @@ panelLayoutReducer.with(bootstrapNewWorkspaceLayout, (state, { payload }) => {
     wsId,
     initialAgentId,
     initialAgentTitle,
-    coordinator,
     placeholderPanelId,
     browserPanelId,
     contextLinkTabs,
@@ -2322,7 +2347,7 @@ panelLayoutReducer.with(bootstrapNewWorkspaceLayout, (state, { payload }) => {
     pendingFocusTabId: null,
     deferSpecTab: true,
     newWorkspaceLifecycle: {
-      coordinator,
+      revealSpecOnFirstWrite: true,
       initialAgentId: null,
       initialAgentPending: true,
       spec: { noteId: 'spec', generation: null, state: 'deferred' },
@@ -2671,7 +2696,7 @@ panelLayoutReducer.with(openTabInNewRootColumn, (state, { payload }) => {
 });
 // --- Close Tab ---
 panelLayoutReducer.with(closeTab, (state, { payload }) => {
-  const { wsId, tabId, panelId, timestamp, destroy, preservePanel } = payload;
+  const { wsId, tabId, panelId, timestamp, destroy, preservePanel, registry } = payload;
   let ws = getWorkspaceState(state, wsId);
 
   // Find the panel containing this tab
@@ -2749,7 +2774,9 @@ panelLayoutReducer.with(closeTab, (state, { payload }) => {
       [targetPanelId]: { ...nextPanel, tabs: newTabs, activeTabId: newActiveTabId },
     },
     recentlyClosed,
-    hiddenTabs: hideInsteadOfClose ? addItem(ws.hiddenTabs, { ...closedTab }) : ws.hiddenTabs,
+    hiddenTabs: hideInsteadOfClose
+      ? addItem(ws.hiddenTabs, registry ? { ...closedTab } : userHidden(closedTab))
+      : ws.hiddenTabs,
   };
 
   // A destroyed tab's main-process registrations are gone — strip it from
@@ -3058,8 +3085,11 @@ panelLayoutReducer.with(openHiddenTab, (state, { payload }) => {
 panelLayoutReducer.with(restoreHiddenTab, (state, { payload }) => {
   const { wsId, tabId, timestamp, focus, newPanelId } = payload;
   let ws = getWorkspaceState(state, wsId);
-  const hiddenTab = getItem(ws.hiddenTabs, tabId);
-  if (!hiddenTab) return state;
+  const stored = getItem(ws.hiddenTabs, tabId);
+  if (!stored) return state;
+  // A tab in its own window stays there; the tab window saga brings that window up.
+  if (stored.tabWindowId) return requestTabWindowFocus(state, wsId, stored.tabWindowId);
+  const hiddenTab = revealed(stored);
 
   if (focus) {
     const targetPanelId =
@@ -3486,6 +3516,27 @@ panelLayoutReducer.with(updateTabTitle, (state, { payload: [wsId, tabId, newTitl
     });
   }
   return state;
+});
+panelLayoutReducer.with(setScriptTabRun, (state, { payload: [wsId, scriptId, remoteAgentId] }) => {
+  const ws = getWorkspaceState(state, wsId);
+  const target = remoteAgentId ?? undefined;
+  const retarget = (tab: PanelTab): PanelTab => {
+    if (tab.type !== 'terminal' || tab.scriptId !== scriptId || tab.remoteAgentId === target) {
+      return tab;
+    }
+    const { remoteAgentId: _previous, ...rest } = tab;
+    return target ? { ...rest, remoteAgentId: target } : rest;
+  };
+  let changed = false;
+  const panels = Object.fromEntries(
+    Object.entries(ws.panels).map(([panelId, panel]) => {
+      const tabs = panel.tabs.map(retarget);
+      if (tabs.every((tab, index) => tab === panel.tabs[index])) return [panelId, panel];
+      changed = true;
+      return [panelId, { ...panel, tabs }];
+    }),
+  );
+  return changed ? setWorkspaceState(state, wsId, { ...ws, panels }) : state;
 });
 // --- Update Tab Browser URL ---
 panelLayoutReducer.with(
@@ -4427,7 +4478,7 @@ panelLayoutReducer.with(revealDeferredSpecTab, (state, { payload }) => {
   const { wsId, generation, title, panelId, tabId, timestamp } = payload;
   let ws = getWorkspaceState(state, wsId);
   const lifecycle = ws.newWorkspaceLifecycle;
-  if (!lifecycle?.coordinator || lifecycle.spec.state !== 'deferred') return state;
+  if (!lifecycle?.revealSpecOnFirstWrite || lifecycle.spec.state !== 'deferred') return state;
   ws = reconcileWorkspacePanelColumns(ws, 2, [panelId], timestamp, true);
   const reconciledState = setWorkspaceState(state, wsId, ws);
 
@@ -4771,8 +4822,10 @@ panelLayoutReducer.with(applyPreset, (state, { payload }) => {
 panelLayoutReducer.with(revealHiddenTabAvoidingPanel, (state, { payload }) => {
   const { wsId, tabId, avoidPanelId, timestamp } = payload;
   let ws = getWorkspaceState(state, wsId);
-  const hiddenTab = getItem(ws.hiddenTabs, tabId);
-  if (!hiddenTab) return state;
+  const stored = getItem(ws.hiddenTabs, tabId);
+  if (!stored) return state;
+  if (stored.tabWindowId) return requestTabWindowFocus(state, wsId, stored.tabWindowId);
+  const hiddenTab = revealed(stored);
 
   const previousFocusedPanelId = ws.focusedPanelId;
   const order = getPanelOrder(ws.root);
@@ -4958,3 +5011,137 @@ panelLayoutReducer.with(
     return result;
   },
 );
+
+// ============================================================================
+// Tab windows (shared/types/tab-window.ts)
+// ============================================================================
+
+/**
+ * A tab moves to a window of its own. It leaves its panel and stays in this
+ * layout as a hidden copy marked with `tabWindowId`, so the browser tab
+ * registry and the agents' tab lists still see it, and it comes back in
+ * place. Never a close: nothing is ended, nothing enters recentlyClosed.
+ */
+export const tabMovedToWindow = createAction(
+  'panelLayout/tabMovedToWindow',
+  (wsId: string, tabId: string, tabWindowId: string, timestamp?: number) => ({
+    wsId,
+    tabId,
+    tabWindowId,
+    timestamp: timestamp ?? Date.now(),
+  }),
+);
+
+/**
+ * A tab came back from its window: show it in the focused panel with the
+ * same id, with the fields the window last reported. Works whether the
+ * hidden copy is still here (the usual case), the tab is already in a panel,
+ * or the copy is gone (a fresh layout): then the tab is added.
+ */
+export const tabReturnedFromWindow = createAction(
+  'panelLayout/tabReturnedFromWindow',
+  (wsId: string, tab: PanelTab, timestamp?: number, newPanelId?: string) => ({
+    wsId,
+    tab,
+    timestamp: timestamp ?? Date.now(),
+    newPanelId: newPanelId ?? generatePanelId(),
+  }),
+);
+
+panelLayoutReducer.with(tabMovedToWindow, (state, { payload }) => {
+  const { wsId, tabId, tabWindowId, timestamp } = payload;
+  let ws = getWorkspaceState(state, wsId);
+  const panelId = Object.keys(ws.panels).find((id) =>
+    ws.panels[id].tabs.some((tab) => tab.id === tabId),
+  );
+  if (!panelId) return state;
+  const panel = ws.panels[panelId];
+  const tabIndex = panel.tabs.findIndex((tab) => tab.id === tabId);
+  const moved = panel.tabs[tabIndex];
+  const tabs = panel.tabs.filter((tab) => tab.id !== tabId);
+  let activeTabId = panel.activeTabId;
+  if (activeTabId === tabId) {
+    const opener = tabs.find((candidate) => candidate.id === moved.openerTabId);
+    activeTabId = opener?.id ?? tabs[Math.min(tabIndex, tabs.length - 1)]?.id ?? null;
+  }
+  ws = saveToHistory(ws, timestamp);
+  ws = {
+    ...ws,
+    panels: { ...ws.panels, [panelId]: { ...clearTabAttention(panel, tabId), tabs, activeTabId } },
+    hiddenTabs: addItem(removeItem(ws.hiddenTabs, tabId), { ...moved, tabWindowId }),
+    focusHistory: ws.focusHistory.filter((entry) => entry.tabId !== tabId),
+    pendingFocusTabId: ws.pendingFocusTabId === tabId ? null : ws.pendingFocusTabId,
+    pendingPanelReveal: ws.pendingPanelReveal?.tabId === tabId ? null : ws.pendingPanelReveal,
+  };
+  // Undo/redo must not show the tab here while its window shows it.
+  return setWorkspaceState(state, wsId, purgeTabFromLayoutHistory(ws, tabId));
+});
+
+panelLayoutReducer.with(tabReturnedFromWindow, (state, { payload }) => {
+  const { wsId, timestamp, newPanelId } = payload;
+  const { tabWindowId: _window, ...returned } = payload.tab;
+  let ws = getWorkspaceState(state, wsId);
+  const hidden = getItem(ws.hiddenTabs, returned.id);
+  const tab: PanelTab = { ...hidden, ...returned };
+  if ('tabWindowId' in tab) delete tab.tabWindowId;
+  ws = { ...ws, hiddenTabs: removeItem(ws.hiddenTabs, returned.id) };
+
+  const inPanel = Object.keys(ws.panels).find((id) =>
+    ws.panels[id].tabs.some((candidate) => candidate.id === tab.id),
+  );
+  const order = getPanelOrder(ws.root);
+  let targetPanelId =
+    inPanel ??
+    (ws.focusedPanelId && ws.panels[ws.focusedPanelId]
+      ? ws.focusedPanelId
+      : order.find((panelId) => ws.panels[panelId]));
+  ws = saveToHistory(ws, timestamp);
+  if (!targetPanelId) {
+    // A layout with no panel left: give the tab a new one.
+    targetPanelId = newPanelId;
+    ws = {
+      ...ws,
+      root: { type: 'panel', panelId: newPanelId },
+      panels: { [newPanelId]: { id: newPanelId, tabs: [], activeTabId: null } },
+    };
+  }
+  const panel = ws.panels[targetPanelId];
+  const tabs = inPanel
+    ? panel.tabs.map((candidate) => (candidate.id === tab.id ? tab : candidate))
+    : [...panel.tabs, tab];
+  ws = {
+    ...ws,
+    panels: {
+      ...ws.panels,
+      [targetPanelId]: { ...panel, tabs, activeTabId: tab.id, pristine: false },
+    },
+    focusedPanelId: targetPanelId,
+    pendingPanelReveal: createPanelRevealRequest(targetPanelId, tab.id, tab.id),
+  };
+  ws = addToFocusHistory(ws, targetPanelId, tab.id, timestamp);
+  return setWorkspaceState(state, wsId, ws);
+});
+
+/** The tab window saga brought the requested tab window up (or found it gone). */
+export const tabWindowFocusConsumed = createAction(
+  'panelLayout/tabWindowFocusConsumed',
+  (wsId: string, seq: number) => ({ wsId, seq }),
+);
+
+function requestTabWindowFocus(
+  state: PanelLayoutSliceState,
+  wsId: string,
+  tabWindowId: string,
+): PanelLayoutSliceState {
+  const ws = getWorkspaceState(state, wsId);
+  return setWorkspaceState(state, wsId, {
+    ...ws,
+    tabWindowFocusRequest: { tabWindowId, seq: (ws.tabWindowFocusRequest?.seq ?? 0) + 1 },
+  });
+}
+
+panelLayoutReducer.with(tabWindowFocusConsumed, (state, { payload }) => {
+  const ws = getWorkspaceState(state, payload.wsId);
+  if (ws.tabWindowFocusRequest?.seq !== payload.seq) return state;
+  return setWorkspaceState(state, payload.wsId, { ...ws, tabWindowFocusRequest: null });
+});

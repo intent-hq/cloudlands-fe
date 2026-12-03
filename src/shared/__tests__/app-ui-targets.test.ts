@@ -31,14 +31,14 @@ describe('app UI targets registry', () => {
       git: 'setup',
       shell: 'setup',
       workspace: 'setup',
-      'cli-optimization': 'setup',
+      'cli-optimization': 'token-savings',
       'workspace-api': 'advanced',
       'utility-default-model': 'providers',
       notifications: 'app-behavior',
       updates: 'app-behavior',
       'open-in': 'app-behavior',
       'github-link-action': 'app-behavior',
-      'agent-features': 'agent-behavior',
+      'agent-features': 'token-savings',
       'global-instructions': 'agent-behavior',
       appearance: 'display',
       'font-style': 'display',
@@ -117,7 +117,7 @@ describe('app UI targets registry', () => {
     });
   });
 
-  it('resolves agent-behavior hashes to the Global Instructions target', () => {
+  it('resolves agent-behavior hashes to the Instructions target', () => {
     for (const hash of ['global-instructions', 'agents', 'specialists', 'all-agents']) {
       expect(resolveHashToTarget(hash), hash).toMatchObject({
         id: 'global-instructions',
@@ -218,8 +218,31 @@ describe('isResolvableNavTarget', () => {
     expect(isResolvableNavTarget('file:///etc/passwd')).toBe(false);
   });
 
-  it('accepts intent:// links (handled by the link handler)', () => {
-    expect(isResolvableNavTarget('intent://local/note/spec')).toBe(true);
+  it.each([
+    'intent://local/note/spec',
+    'intent://local/ws-1/note/spec',
+    'intent://local/task/task-1',
+    'intent://local/file/src/app.ts',
+    'intent://local/workspace/cold-heron',
+    'intent://local/agent/agent-1',
+    'intent://local/ws-1/agent/agent-1',
+    'intent://local/__chief__/agent/agent-1',
+    'intent://local/agent/agent-1/message/msg-1',
+    'intent://local/ws-1/agent/agent-1/message/msg-1',
+  ])('accepts valid intent:// link: %s', (target) => {
+    expect(isResolvableNavTarget(target)).toBe(true);
+  });
+
+  it.each([
+    'intent://',
+    'intent://local/bogus/foo',
+    'intent://local/workspace/new',
+    'intent://local/workspace/__chief__',
+    'intent://local/new/agent/agent-1',
+    'intent://local/agent/',
+    'intent://local/file/../secret',
+  ])('rejects invalid intent:// link: %s', (target) => {
+    expect(isResolvableNavTarget(target)).toBe(false);
   });
 
   it('rejects empty, whitespace, and non-string targets', () => {

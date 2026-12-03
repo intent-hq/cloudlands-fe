@@ -275,3 +275,75 @@ it('preserves a repeated absent completion-report clear over a held detail read'
   expect(metadata?.specialist).toBe('fetched');
   expect(pendingGets).toHaveLength(1);
 });
+
+it('applies a conversation goal from agent:updated without a detail read (set, then removed)', () => {
+  const agent = knownAgent('goal-live-update');
+  appStore.dispatch(bulkUpsertSessions([agent]));
+
+  push(agent, 'agent:updated', { goal: 'Ship the release' });
+  expect(appStore.state.agentSessions.byAgentId[agent.id].goal).toBe('Ship the release');
+
+  push(agent, 'agent:updated', { goal: null });
+  expect(appStore.state.agentSessions.byAgentId[agent.id].goal).toBeUndefined();
+  expect(pendingGets).toHaveLength(0);
+});
+
+it('applies steerable from agent:updated without a detail read', () => {
+  const agent = knownAgent('steerable-live-update');
+  appStore.dispatch(bulkUpsertSessions([agent]));
+
+  push(agent, 'agent:updated', { steerable: true });
+  expect(appStore.state.agentSessions.byAgentId[agent.id].steerable).toBe(true);
+
+  push(agent, 'agent:updated', { steerable: false });
+  expect(appStore.state.agentSessions.byAgentId[agent.id].steerable).toBe(false);
+  expect(pendingGets).toHaveLength(0);
+});
+
+it('lands a session read whose only change is steerable (handshakes keep updatedAt)', () => {
+  const agent = knownAgent('steerable-same-updated-at');
+  appStore.dispatch(bulkUpsertSessions([agent]));
+
+  appStore.dispatch(bulkUpsertSessions([{ ...agent, steerable: true }]));
+  expect(appStore.state.agentSessions.byAgentId[agent.id].steerable).toBe(true);
+});
+
+it('lands a session read whose only change is the goal (goal writes keep updatedAt)', () => {
+  const agent = knownAgent('goal-same-updated-at');
+  appStore.dispatch(bulkUpsertSessions([agent]));
+
+  appStore.dispatch(bulkUpsertSessions([{ ...agent, goal: 'Keep CI green' }]));
+  expect(appStore.state.agentSessions.byAgentId[agent.id].goal).toBe('Keep CI green');
+
+  appStore.dispatch(bulkUpsertSessions([agent]));
+  expect(appStore.state.agentSessions.byAgentId[agent.id].goal).toBeUndefined();
+});
+
+it('carries goalSetBy with the goal on agent:updated and drops it with the goal', () => {
+  const agent = knownAgent('goal-set-by-live-update');
+  appStore.dispatch(bulkUpsertSessions([agent]));
+  const alice = { principalId: 'p-alice', displayName: 'Alice', login: 'alice' };
+
+  push(agent, 'agent:updated', { goal: 'Ship the release', goalSetBy: alice });
+  expect(appStore.state.agentSessions.byAgentId[agent.id].goalSetBy).toEqual(alice);
+
+  // A write by an unknown principal replaces the attribution with none.
+  push(agent, 'agent:updated', { goal: 'Ship it later', goalSetBy: null });
+  expect(appStore.state.agentSessions.byAgentId[agent.id].goal).toBe('Ship it later');
+  expect(appStore.state.agentSessions.byAgentId[agent.id].goalSetBy).toBeUndefined();
+
+  push(agent, 'agent:updated', { goal: 'Ship the release', goalSetBy: alice });
+  push(agent, 'agent:updated', { goal: null, goalSetBy: null });
+  expect(appStore.state.agentSessions.byAgentId[agent.id].goal).toBeUndefined();
+  expect(appStore.state.agentSessions.byAgentId[agent.id].goalSetBy).toBeUndefined();
+  expect(pendingGets).toHaveLength(0);
+});
+
+it('lands a session read whose only change is who set the goal', () => {
+  const agent = { ...knownAgent('goal-set-by-same-updated-at'), goal: 'Keep CI green' };
+  appStore.dispatch(bulkUpsertSessions([agent]));
+  const bob = { principalId: 'p-bob', displayName: null, login: 'bob' };
+
+  appStore.dispatch(bulkUpsertSessions([{ ...agent, goalSetBy: bob }]));
+  expect(appStore.state.agentSessions.byAgentId[agent.id].goalSetBy).toEqual(bob);
+});

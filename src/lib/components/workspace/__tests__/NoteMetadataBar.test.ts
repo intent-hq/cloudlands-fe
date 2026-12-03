@@ -52,7 +52,10 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: Object.assign(
     (_workspaceId: string | { subscribe: unknown }) => mocks.readable(mocks.activeWorkspace),
     { select: () => mocks.activeWorkspace },
@@ -64,66 +67,94 @@ vi.mock('$lib/utils/workspace-route-context', () => ({
   getWorkspaceRouteContext: () => ({ workspaceId: 'ws-1' }),
 }));
 
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectAllNotes: () => mocks.readable(mocks.allNotes),
-  selectNoteById: Object.assign(
-    (_workspaceId: unknown, noteIdStore: any) => {
-      let noteId = '';
-      const unsubscribe = noteIdStore.subscribe((value: string) => (noteId = value));
-      unsubscribe();
-      return mocks.readable(mocks.allNotes.find((note) => note.id === noteId));
-    },
-    {
-      select: (_state: unknown, _wsId: string, noteId: string) =>
-        mocks.allNotes.find((n) => n.id === noteId),
-    },
-  ),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectAllNotes: () => mocks.readable(mocks.allNotes),
+    selectNoteById: Object.assign(
+      (_workspaceId: unknown, noteIdStore: any) => {
+        let noteId = '';
+        const unsubscribe = noteIdStore.subscribe((value: string) => (noteId = value));
+        unsubscribe();
+        return mocks.readable(mocks.allNotes.find((note) => note.id === noteId));
+      },
+      {
+        select: (_state: unknown, _wsId: string, noteId: string) =>
+          mocks.allNotes.find((n) => n.id === noteId),
+      },
+    ),
+  }),
+);
 
 vi.mock('$lib/utils/workspace-navigation', () => ({
   navigateToNote: mocks.navigateToNote,
   findSourcePanelId: () => undefined,
 }));
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAllWorkspaceAgents: () => mocks.readable(mocks.workspaceAgents),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAllWorkspaceAgents: () => mocks.readable(mocks.workspaceAgents),
+  }),
+);
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: {
     select: (_state: unknown, agentId: string) => mocks.agentsById.get(agentId),
   },
 }));
 
-vi.mock('$store/renderer/slices/app-layout/app-layout-slice', () => ({
+vi.mock('$store/renderer/slices/app-layout/app-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/app-layout/app-layout-slice')>()),
   openAgentTabRequested: vi.fn((workspaceId: string, options: unknown) => ({
     type: 'appLayout/openAgentTabRequested',
     payload: [workspaceId, options],
   })),
 }));
 
-vi.mock('$store/renderer/slices/workspace-navigation/workspace-navigation-slice', () => ({
-  openWorkspaceChatChanges: vi.fn((...payload: unknown[]) => ({
-    type: 'workspaceNavigation/openWorkspaceChatChanges',
-    payload,
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-navigation/workspace-navigation-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-navigation/workspace-navigation-slice')
+    >()),
+    openWorkspaceChatChanges: vi.fn((...payload: unknown[]) => ({
+      type: 'workspaceNavigation/openWorkspaceChatChanges',
+      payload,
+    })),
+  }),
+);
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-slice', () => ({
-  ensureAgentSessionLoaded: vi.fn((workspaceId: string, agentId: string) => ({
-    type: 'workspaceAgents/ensureAgentSessionLoaded',
-    payload: [workspaceId, agentId],
-  })),
-  restoreAgentSessionRequested: vi.fn((workspaceId: string, agentId: string) => ({
-    type: 'workspaceAgents/restoreAgentSessionRequested',
-    payload: [workspaceId, agentId],
-    promise: Promise.resolve(null),
-  })),
-  runAgentForNoteRequested: vi.fn((workspaceId: string, noteId: string, title: string) => ({
-    type: 'workspaceAgents/runAgentForNoteRequested',
-    payload: [workspaceId, noteId, title],
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-slice')
+    >()),
+    ensureAgentSessionLoaded: vi.fn((workspaceId: string, agentId: string) => ({
+      type: 'workspaceAgents/ensureAgentSessionLoaded',
+      payload: [workspaceId, agentId],
+    })),
+    restoreAgentSessionRequested: vi.fn((workspaceId: string, agentId: string) => ({
+      type: 'workspaceAgents/restoreAgentSessionRequested',
+      payload: [workspaceId, agentId],
+      promise: Promise.resolve(null),
+    })),
+    runAgentForNoteRequested: vi.fn((workspaceId: string, noteId: string, title: string) => ({
+      type: 'workspaceAgents/runAgentForNoteRequested',
+      payload: [workspaceId, noteId, title],
+    })),
+  }),
+);
 
 vi.mock('$features/agent/components/agent-avatar/AgentAvatar.svelte', async () => ({
   default: (await import('../sidebar/__tests__/mocks/MockSimple.svelte')).default,

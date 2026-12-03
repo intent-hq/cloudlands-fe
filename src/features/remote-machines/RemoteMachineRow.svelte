@@ -13,7 +13,6 @@
   import { selectConnections } from '$store/renderer/slices/connections/connections-selectors';
   import { selectRemoteScriptsSupported } from '$store/renderer/slices/scripts/scripts-selectors';
   import { store as appStore } from '$store/renderer/store';
-  import RemoteMachineBadge from './RemoteMachineBadge.svelte';
   import RemoteMachineNotice from './RemoteMachineNotice.svelte';
   import {
     selectCurrentBackendLabel,
@@ -23,12 +22,16 @@
   } from './remote-machines-selectors';
   import { remoteMachineUnexposeRequested } from './remote-machines-slice';
   import { connectionForMachine, machineNeedsUpdateForScripts } from './remote-machines-utils';
-  import { remoteMachineBadge, runningAgentsLabel } from './remote-machines-messages';
+  import {
+    machineLoadFacts,
+    needsNodeFact,
+    runnerConnectionStatus,
+  } from './remote-machines-messages';
+  import MachineLoad from './MachineLoad.svelte';
   import DeviceIcon from '$lib/components/DeviceIcon.svelte';
   import { withOrderActions, type MachineOrderControls } from './machine-order-controls';
-  import PreferredMachineBadge from './PreferredMachineBadge.svelte';
-  import MachinePlatformIcon from './MachinePlatformIcon.svelte';
-  import MachineProviderIcons from './MachineProviderIcons.svelte';
+  import MachineName from './MachineName.svelte';
+  import MachineProviderAvailability from './MachineProviderAvailability.svelte';
   import {
     machinePlatform,
     machineRowNeedsNode,
@@ -49,7 +52,7 @@
     highlighted?: boolean;
     first?: boolean;
     last?: boolean;
-    /** In the ordered machine list: the preferred mark and Move up / Move down. */
+    /** In the ordered runner list: Move up / Move down. */
     order?: MachineOrderControls;
   } = $props();
 
@@ -63,9 +66,9 @@
 
   const connectionId = $derived(connectionForMachine(machine, $connections$, $localFingerprint$));
   const removing = $derived($operations$[machine.id] === 'removing');
-  const platformIcon = $derived(machinePlatform(machine.platform?.os));
-  const platform = $derived(
-    machine.platform ? `${machine.platform.os} · ${machine.platform.arch}` : null, // i18n-ignore (OS/arch identifiers)
+  const platform = $derived(machinePlatform(machine.platform?.os));
+  const platformFallback = $derived(
+    machine.platform && !platform ? `${machine.platform.os} · ${machine.platform.arch}` : null, // i18n-ignore (OS/arch identifiers)
   );
   const providers = $derived.by(() => {
     const entries = $catalogEntries$;
@@ -76,6 +79,9 @@
     );
   });
   const report = $derived(machineRowReport(machine));
+  const runnerStatus = $derived(
+    runnerConnectionStatus(machine, { machine: machine.name, backend: $backendLabel$ }),
+  );
   const needsNode = $derived.by(() => {
     const entries = $catalogEntries$;
     return machineRowNeedsNode(
@@ -84,21 +90,9 @@
       $connections$.find((connection) => connection.id === connectionId)?.daemonMode,
     );
   });
-  // Green while the backend holds a link to it, grey without one; a
-  // problem shows its badge colour, and the badge names it.
-  const dot = $derived.by((): { class: string; label: string | null } => {
-    if (machine.state === 'connected')
-      return {
-        class: 'bg-success',
-        label: m.remoteMachines_state_available_label({ backend: $backendLabel$ }),
-      };
-    if (machine.state === 'disconnected')
-      return {
-        class: 'bg-muted-foreground/50',
-        label: m.settings_devices_statusDisconnected_label(),
-      };
-    const badge = remoteMachineBadge(machine, $backendLabel$);
-    return { class: badge.color === 'red' ? 'bg-danger' : 'bg-warning', label: null };
+  const facts = $derived.by(() => {
+    const nodeFact = providers.length === 0 && report ? needsNodeFact(needsNode) : null;
+    return [...machineLoadFacts(machine), ...(nodeFact ? [nodeFact] : [])];
   });
   const actions = $derived<ActionDefinition[]>(
     withOrderActions(
@@ -135,40 +129,33 @@
   <ListRow class="items-center px-4 sm:px-5 [&>[data-slot]]:self-center">
     {#snippet leading()}
       <span class="flex items-center gap-3">
-        <span
-          class={cn(
-            'size-2.5 rounded-full ring-2 ring-background outline outline-1 outline-border',
-            dot.class,
-          )}
-          role={dot.label ? 'status' : undefined}
-          aria-label={dot.label
-            ? m.settings_devices_status_ariaLabel({ status: dot.label })
-            : undefined}
-          aria-hidden={dot.label ? undefined : 'true'}
-          data-remote-machine-dot={machine.state}
-        ></span>
         <DeviceIcon record={{ os: machine.platform?.os }} size={20} class="text-foreground" />
       </span>
     {/snippet}
-    {#snippet title()}{machine.name}{/snippet}
+    {#snippet title()}
+      <MachineName
+        name={machine.name}
+        {platform}
+        {platformFallback}
+        {providers}
+        {facts}
+        {runnerStatus}
+      />
+    {/snippet}
     {#snippet meta()}
-      <!-- Laid out like a saved machine's row (DeviceRow): platform icon,
-           then the providers its last report can run. -->
-      <span data-slot="machine-row-meta" class="inline-flex h-[1lh] items-center gap-1 align-top">
-        {#if order?.preferred}<PreferredMachineBadge />{/if}
-        {#if platformIcon}
-          <MachinePlatformIcon platform={platformIcon} />
-        {:else if platform}
-          <span>{platform}</span>
-        {/if}
-        <RemoteMachineBadge {machine} backendLabel={$backendLabel$} />
-        {#if machine.runningAgents > 0}<span>{runningAgentsLabel(machine.runningAgents)}</span>{/if}
+      <span
+        data-slot="machine-row-meta"
+        class="inline-flex h-[1lh] items-center gap-1 align-top [&>*+*]:before:mr-1 [&>*+*]:before:content-['·']"
+      >
+        <MachineLoad {machine} />
         {#if machineNeedsUpdateForScripts(machine, $remoteScriptsSupported$)}
           <span class="text-warning-ink" data-machine-scripts-update
             >{m.remoteMachines_scriptsUpdate_label()}</span
           >
         {/if}
-        <MachineProviderIcons {providers} reported={!!report} {needsNode} />
+        {#if providers.length === 0 && needsNode.length > 0}
+          <MachineProviderAvailability {needsNode} />
+        {/if}
       </span>
     {/snippet}
     {#snippet trailing()}
@@ -189,5 +176,6 @@
     machineLabel={machine.name}
     backendLabel={$backendLabel$}
     busy={removing}
+    showStateMessage={false}
   />
 </article>

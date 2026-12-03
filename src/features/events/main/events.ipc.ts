@@ -8,7 +8,7 @@ import { ipcMain } from 'electron';
 import { Logger } from '../../../shared/logger';
 import { m } from '$shared/paraglide/messages.js';
 import { EVENTS_CHANNELS } from '../../../shared/ipc/channels';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { EventsEmitSchema } from '../../../main/ipc-schemas';
 import {
   getAgentSubscriptions,
@@ -25,7 +25,7 @@ export function setupEventsIPC(): void {
   // Emit event from renderer. Event persistence and delivery are daemon-owned.
   ipcMain.handle(
     EVENTS_CHANNELS.EMIT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EventsEmitSchema,
       async (event, validated) => {
         try {

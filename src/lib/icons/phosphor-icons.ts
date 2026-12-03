@@ -96,7 +96,7 @@ import GitCommitIcon from 'phosphor-svelte/lib/GitCommitIcon';
 import GitDiffIcon from 'phosphor-svelte/lib/GitDiffIcon';
 import GitForkIcon from 'phosphor-svelte/lib/GitForkIcon';
 import GitMergeIcon from 'phosphor-svelte/lib/GitMergeIcon';
-import GithubLogoIcon from 'phosphor-svelte/lib/GithubLogoIcon';
+import GithubMarkIcon from './GithubMarkIcon.svelte';
 import GitlabLogoIcon from 'phosphor-svelte/lib/GitlabLogoIcon';
 import GitPullRequestIcon from 'phosphor-svelte/lib/GitPullRequestIcon';
 import GlobeIcon from './GlobeIcon.svelte';
@@ -125,6 +125,7 @@ import MagicWandIcon from 'phosphor-svelte/lib/MagicWandIcon';
 import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
 import MagnifyingGlassMinusIcon from 'phosphor-svelte/lib/MagnifyingGlassMinusIcon';
 import MagnifyingGlassPlusIcon from 'phosphor-svelte/lib/MagnifyingGlassPlusIcon';
+import DeviceMobileIcon from 'phosphor-svelte/lib/DeviceMobileIcon';
 import MicrophoneIcon from 'phosphor-svelte/lib/MicrophoneIcon';
 import MinusIcon from 'phosphor-svelte/lib/MinusIcon';
 import MoonIcon from 'phosphor-svelte/lib/MoonIcon';
@@ -322,7 +323,7 @@ const iconComponents: Record<string, Component<any>> = {
   'folder-tree': FoldersIcon,
   'gauge-high': GaugeIcon,
   gear: GearIcon,
-  github: GithubLogoIcon,
+  github: GithubMarkIcon,
   gitlab: GitlabLogoIcon,
   globe: GlobeIcon,
   'grip-lines': DotsSixIcon,
@@ -353,6 +354,7 @@ const iconComponents: Record<string, Component<any>> = {
   'magnifying-glass-plus': MagnifyingGlassPlusIcon,
   message: ChatIcon,
   microphone: MicrophoneIcon,
+  'mobile-screen-button': DeviceMobileIcon,
   minus: MinusIcon,
   moon: MoonIcon,
   'note-sticky': NoteIcon,
@@ -433,9 +435,7 @@ export function getPhosphorIconComponent(iconDefinition: IconDefinition): Compon
 
 /** UI actions follow Phosphor's regular default; existing brand silhouettes stay unchanged. */
 export function getPhosphorIconWeight(iconDefinition: IconDefinition): IconWeight {
-  return iconDefinition.iconName === 'apple' ||
-    iconDefinition.iconName === 'github' ||
-    iconDefinition.iconName === 'gitlab'
+  return iconDefinition.iconName === 'apple' || iconDefinition.iconName === 'gitlab'
     ? 'bold'
     : 'regular';
 }
@@ -584,6 +584,7 @@ export const faMagnifyingGlassPlus = icon('magnifying-glass-plus');
 export const faMessage = icon('message');
 export const faMicrophone = icon('microphone');
 export const faMinus = icon('minus');
+export const faMobileScreenButton = icon('mobile-screen-button');
 export const faMoon = icon('moon');
 export const faNoteSticky = icon('note-sticky');
 export const faPalette = icon('palette');
@@ -622,6 +623,7 @@ export const faSettings = icon('gear');
 export const faShield = icon('shield');
 export const faShieldAlt = icon('shield-halved');
 export const faShieldHalved = faShieldAlt;
+export const faSitemap = icon('sitemap');
 export const faSliders = icon('sliders');
 export const faSparkle = icon('sparkle');
 export const faSquareCheck = icon('square-check');

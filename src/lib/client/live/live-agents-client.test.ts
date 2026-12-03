@@ -19,7 +19,7 @@ import {
   resetMockBackend,
   type MockBackendHandle,
 } from '../../../test/mocks/backend-transport.mock';
-import { LiveAgentsClient } from './live-agents-client';
+import { LiveAgentsClient, normalizeAgent } from './live-agents-client';
 import { isBackgroundAgentSession } from '$shared/utils/agent-scope';
 
 describe('LiveAgentsClient mutations (fake transport)', () => {
@@ -698,6 +698,30 @@ describe('LiveAgentsClient mutations (fake transport)', () => {
     expect(result.error).toContain('not found: queued message');
   });
 
+  it('sendQueuedNow flags a steer-unsupported refusal of mode "steer" only', async () => {
+    const requests: unknown[] = [];
+    backend.onRequest('agent.sendQueuedMessageNow', (params) => {
+      requests.push(params);
+      throw new BackendError(
+        buildErrorPayload('INVALID_PARAMS', 'agent cannot take a steer', {
+          rpcCode: -32602,
+          data: { code: 'steer-unsupported', agentId: 'agent-1' },
+        }),
+      );
+    });
+    const client = new LiveAgentsClient();
+    const base = { agentId: 'agent-1', workspaceId: 'ws-1', messageId: 'qm-1' };
+
+    const steer = await client.sendQueuedNow({ ...base, mode: 'steer' });
+    expect(steer).toMatchObject({ success: false, steerUnsupported: true });
+    expect(requests[0]).toMatchObject({ ...base, mode: 'steer' });
+
+    const plain = await client.sendQueuedNow(base);
+    expect(plain.success).toBe(false);
+    expect(plain).not.toHaveProperty('steerUnsupported');
+    expect(requests[1]).not.toHaveProperty('mode');
+  });
+
   it('sendQueuedNow does NOT surface a turnId on the slot-race restore arm (no queuedMessage fallback)', async () => {
     // §5.5 slot-race arm: `{ success: true, queued: true, queuedMessage }` —
     // the entry was RESTORED at the queue front, not delivered. Unlike
@@ -1157,6 +1181,54 @@ describe('LiveAgentsClient mutations (fake transport)', () => {
     expect('detail' in (backend.requests[0]!.params as Record<string, unknown>)).toBe(false);
   });
 
+  it('resolveRpcProposal sends the decision and returns the per-call items', async () => {
+    const items = [
+      { index: 0, backend: 'local', method: 'workspace.archive', status: 'done', result: {} },
+      { index: 1, backend: 'local', method: 'workspace.archive', status: 'skipped' },
+    ];
+    backend.onRequest('agent.resolveRpcProposal', () => ({
+      success: true,
+      proposalId: 'rpc-1',
+      outcome: 'applied',
+      items,
+    }));
+    const client = new LiveAgentsClient();
+
+    const result = await client.resolveRpcProposal({
+      agentId: 'agent-1',
+      workspaceId: '__chief__',
+      proposalId: 'rpc-1',
+      decision: 'approve',
+    });
+    expect(result).toEqual({ success: true, outcome: 'applied', items });
+    expect(backend.requests[0]).toEqual({
+      method: 'agent.resolveRpcProposal',
+      params: {
+        workspaceId: '__chief__',
+        agentId: 'agent-1',
+        proposalId: 'rpc-1',
+        decision: 'approve',
+      },
+      // Covers the daemon's 10-minute approval run bound.
+      options: { timeoutMs: 660_000 },
+    });
+  });
+
+  it('resolveRpcProposal folds a daemon refusal into {success:false,error}', async () => {
+    backend.onRequest('agent.resolveRpcProposal', () => {
+      throw new BackendError(buildErrorPayload('BACKEND_ERROR', 'Conflict', { rpcCode: -32005 }));
+    });
+    const client = new LiveAgentsClient();
+
+    const result = await client.resolveRpcProposal({
+      agentId: 'agent-1',
+      workspaceId: '__chief__',
+      proposalId: 'rpc-1',
+      decision: 'reject',
+    });
+    expect(result.success).toBe(false);
+  });
+
   it('resolveProposal forwards the applied outcome with detail on the wire', async () => {
     backend.onRequest('agent.resolveProposal', () => ({ success: true }));
     const client = new LiveAgentsClient();
@@ -1385,6 +1457,138 @@ describe('LiveAgentsClient mutations (fake transport)', () => {
       agentId: 'agent-1',
       workspaceId: 'ws-1',
       changes: { notificationsMuted: false },
+    });
+  });
+
+  it('sendGoalCommand sends only the text with interpretCommands and reads the command result', async () => {
+    backend.onRequest('agent.sendMessage', () => ({
+      success: true,
+      queued: false,
+      command: { name: 'goal', action: 'set', goal: 'Ship it', noticeMessageId: 'notice-1' },
+    }));
+    const client = new LiveAgentsClient();
+
+    expect(
+      await client.sendGoalCommand({
+        agentId: 'agent-1',
+        workspaceId: 'ws-1',
+        content: '/goal Ship it',
+      }),
+    ).toEqual({
+      ok: true,
+      command: { action: 'set', goal: 'Ship it', noticeMessageId: 'notice-1' },
+    });
+    expect(backend.requests).toEqual([
+      {
+        method: 'agent.sendMessage',
+        params: {
+          agentId: 'agent-1',
+          workspaceId: 'ws-1',
+          content: '/goal Ship it',
+          interpretCommands: true,
+        },
+      },
+    ]);
+  });
+
+  it('sendGoalCommand reports an ordinary delivery as command: null', async () => {
+    backend.onRequest('agent.sendMessage', () => ({
+      success: true,
+      queued: false,
+      messageId: 'm',
+    }));
+    const client = new LiveAgentsClient();
+    expect(
+      await client.sendGoalCommand({ agentId: 'agent-1', workspaceId: 'ws-1', content: '/goal' }),
+    ).toEqual({ ok: true, command: null });
+  });
+
+  it('sendGoalCommand classifies the documented -32602 refusals', async () => {
+    backend.onRequest('agent.sendMessage', () => {
+      throw new BackendError(
+        buildErrorPayload('BACKEND_ERROR', 'goal is too long (max 1000 characters)', {
+          rpcCode: -32602,
+          data: { code: 'goal-too-long', maxLength: 1000 },
+        }),
+      );
+    });
+    const client = new LiveAgentsClient();
+    expect(
+      await client.sendGoalCommand({ agentId: 'agent-1', workspaceId: 'ws-1', content: '/goal x' }),
+    ).toEqual({ ok: false, error: { kind: 'tooLong' } });
+  });
+
+  it('normalizeAgent reads goal as a non-empty string, else unset', () => {
+    const base = { id: 'agent-1', workspaceId: 'ws-1' };
+    expect(normalizeAgent({ ...base, goal: 'Ship it' }).goal).toBe('Ship it');
+    expect(normalizeAgent({ ...base }).goal).toBeUndefined();
+    expect(normalizeAgent({ ...base, goal: null }).goal).toBeUndefined();
+    expect(normalizeAgent({ ...base, goal: '' }).goal).toBeUndefined();
+    expect(normalizeAgent({ ...base, goal: 42 }).goal).toBeUndefined();
+  });
+
+  it('normalizeAgent reads steerable as a boolean, else unset', () => {
+    const base = { id: 'agent-1', workspaceId: 'ws-1' };
+    expect(normalizeAgent({ ...base, steerable: true }).steerable).toBe(true);
+    expect(normalizeAgent({ ...base, steerable: false }).steerable).toBe(false);
+    expect(normalizeAgent({ ...base }).steerable).toBeUndefined();
+    expect(normalizeAgent({ ...base, steerable: 'yes' }).steerable).toBeUndefined();
+  });
+
+  it('normalizeAgent reads goalSetBy only beside a goal', () => {
+    const base = { id: 'agent-1', workspaceId: 'ws-1' };
+    const setBy = { principalId: 'p-alice', displayName: 'Alice', login: null };
+    expect(normalizeAgent({ ...base, goal: 'Ship it', goalSetBy: setBy }).goalSetBy).toEqual(setBy);
+    expect(normalizeAgent({ ...base, goal: 'Ship it' }).goalSetBy).toBeUndefined();
+    expect(normalizeAgent({ ...base, goalSetBy: setBy }).goalSetBy).toBeUndefined();
+    expect(
+      normalizeAgent({ ...base, goal: 'Ship it', goalSetBy: { displayName: 'x' } }).goalSetBy,
+    ).toBeUndefined();
+  });
+
+  it('setGoal maps the agent-retired refusal by data.code', async () => {
+    backend.onRequest('agent.setGoal', () => {
+      throw new BackendError(
+        buildErrorPayload('BACKEND_ERROR', 'agent is retired', {
+          rpcCode: -32602,
+          data: { code: 'agent-retired' },
+        }),
+      );
+    });
+    expect(
+      await new LiveAgentsClient().setGoal({ agentId: 'agent-1', workspaceId: 'ws-1', goal: 'x' }),
+    ).toEqual({ ok: false, error: { kind: 'retired' } });
+  });
+
+  it('setGoal forwards agent.setGoal, including a null removal', async () => {
+    const results = [
+      { action: 'set', goal: 'Ship it', noticeMessageId: 'n-1' },
+      { action: 'cleared', goal: null, noticeMessageId: 'n-2' },
+    ];
+    backend.onRequest('agent.setGoal', () => results.shift());
+    const client = new LiveAgentsClient();
+
+    expect(
+      await client.setGoal({ agentId: 'agent-1', workspaceId: 'ws-1', goal: 'Ship it' }),
+    ).toEqual({ ok: true, result: { action: 'set', goal: 'Ship it', noticeMessageId: 'n-1' } });
+    expect(await client.setGoal({ agentId: 'agent-1', workspaceId: 'ws-1', goal: null })).toEqual({
+      ok: true,
+      result: { action: 'cleared', goal: null, noticeMessageId: 'n-2' },
+    });
+    expect(backend.requests.map((request) => request.params)).toEqual([
+      { agentId: 'agent-1', workspaceId: 'ws-1', goal: 'Ship it' },
+      { agentId: 'agent-1', workspaceId: 'ws-1', goal: null },
+    ]);
+  });
+
+  it('setGoal folds a transport failure into a failed outcome', async () => {
+    backend.onRequest('agent.setGoal', () => {
+      throw new Error('socket closed');
+    });
+    const client = new LiveAgentsClient();
+    expect(await client.setGoal({ agentId: 'agent-1', workspaceId: 'ws-1', goal: 'x' })).toEqual({
+      ok: false,
+      error: { kind: 'failed', message: 'socket closed' },
     });
   });
 

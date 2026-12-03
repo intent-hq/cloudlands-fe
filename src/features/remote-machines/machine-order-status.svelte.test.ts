@@ -1,8 +1,7 @@
 /**
  * @vitest-environment jsdom
  *
- * Settings → "Where <backend> runs agents": rows that can run agents show no
- * status pill (the section title already says it); rows that can't keep theirs.
+ * Settings runner rows expose connection failures with accessible warning icons.
  */
 import { render, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -35,8 +34,8 @@ const row = (section: HTMLElement, name: string) =>
 describe('machine status pills in the ordered list', () => {
   it('shows no "Runs agents for" pill on rows that can run agents', () => {
     const section = renderOrdered('owner');
-    // One row of each kind: a saved connection, a node, a cloud entry.
-    expect(row(section, 'Studio Mac').hasAttribute('data-device-row')).toBe(true);
+    // One row of each kind: a saved host (its runner row is a plain one), a node, a cloud entry.
+    expect(row(section, 'Studio Mac').hasAttribute('data-remote-machine-row')).toBe(true);
     expect(row(section, 'Garage node').hasAttribute('data-remote-machine-row')).toBe(true);
     expect(row(section, 'Team project').hasAttribute('data-cloud-machine-row')).toBe(true);
     expect(within(section).queryAllByText(/^Runs agents for/)).toHaveLength(0);
@@ -44,17 +43,21 @@ describe('machine status pills in the ordered list', () => {
     expect(within(row(section, 'Team project')).queryByText(/Runs agents for/)).toBeNull();
   });
 
-  it('keeps the ready cloud entry status for assistive tech on its dot', () => {
+  it('gives a ready cloud runner no status dot', () => {
     const section = renderOrdered('owner');
     expect(
-      within(row(section, 'Team project')).getByRole('img', { name: /^Runs agents for/ }),
-    ).toBeTruthy();
+      within(row(section, 'Team project')).queryByRole('img', { name: /^Runs agents for/ }),
+    ).toBeNull();
   });
 
-  it('keeps every exception pill', () => {
+  it('identifies runner connection problems and cloud failures', () => {
     const section = renderOrdered('exceptions');
-    expect(within(row(section, 'Studio Mac')).getByText('Update required')).toBeTruthy();
-    expect(within(row(section, 'Garage node')).getByText('Unreachable')).toBeTruthy();
+    expect(
+      within(row(section, 'Studio Mac')).getByRole('img', { name: 'Update required' }),
+    ).toBeTruthy();
+    expect(
+      within(row(section, 'Garage node')).getByRole('img', { name: 'Unreachable' }),
+    ).toBeTruthy();
     expect(within(row(section, 'Team project')).getByText('Key rejected')).toBeTruthy();
   });
 });

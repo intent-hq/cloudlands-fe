@@ -46,25 +46,15 @@ const mockState: {
 
 const dispatched: { type: string; payload?: unknown }[] = [];
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
-    createSelector: (selector: (state: typeof mockState, ...args: never[]) => unknown) => {
-      return Object.assign((...args: never[]) => selector(mockState, ...args), {
-        select: (state: typeof mockState, ...args: never[]) => selector(state, ...args),
-        effect: function* (...args: never[]) {
-          return selector(mockState, ...args);
-        },
-      });
-    },
-    get state() {
-      return mockState;
-    },
-    dispatch: vi.fn((action: { type: string }) => {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mockState,
+    dispatch: (action: { type: string }) => {
       dispatched.push(action);
       return action;
-    }),
-  },
-}));
+    },
+  }),
+);
 
 vi.mock('$lib/client', () => ({
   appClient: {

@@ -236,7 +236,8 @@ const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 // include, dotfiles included, minus the config's statically readable excludes.
 // An exclusion this reader cannot interpret only widens the audit; the
 // real-runner drift test in vitest-suite-files.test.ts catches any other gap.
-export function collectTestFiles(root = process.cwd()) {
+// `include` filters repo-relative paths before any file is read.
+export function collectTestFiles(root = process.cwd(), include = () => true) {
   const { patterns } = vitestExclusions(root);
   return globSync(VITEST_INCLUDE_GLOB, {
     cwd: root,
@@ -245,7 +246,7 @@ export function collectTestFiles(root = process.cwd()) {
     dot: true,
     posix: true,
   })
-    .filter(isVitestFile)
+    .filter((file) => isVitestFile(file) && include(file))
     .sort(compare)
     .map((file) => ({ path: file, content: readFileSync(path.join(root, file), 'utf8') }));
 }

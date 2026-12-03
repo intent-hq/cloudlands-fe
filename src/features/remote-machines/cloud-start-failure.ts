@@ -9,7 +9,8 @@ import type { CloudMachineErrorData, CloudProviderKind } from '$shared/types/clo
 import { cloudErrorText, cloudProviderCopy } from '$features/cloud-machines/cloud-machines-format';
 import type { PlacementFailure } from './agent-location';
 
-export type CloudStartFailureAction = 'retry' | 'settings';
+/** `relay-settings` opens the tunnel's relay setting, not Machines. */
+export type CloudStartFailureAction = 'retry' | 'settings' | 'relay-settings';
 
 export interface CloudStartFailureView {
   /** `danger` when Retry may work; `warning` when the user must change something first. */
@@ -97,6 +98,16 @@ function copy(failure: PlacementFailure, cloud: CloudMachineErrorData): Copy {
             actions: ['settings'],
             dashboard: true,
           };
+        case 'relay-unreachable': {
+          const text = cloudErrorText(cloud);
+          return {
+            tone: 'warning',
+            title: text.title,
+            cause: text.description,
+            actions: ['relay-settings', 'retry'],
+            dashboard: false,
+          };
+        }
         case 'not-configured':
           return {
             tone: 'warning',
@@ -134,8 +145,8 @@ function details(
 }
 
 /**
- * Northflank's and Agent37's words on the same tone and actions: their errors
- * name services or instances, tokens, projects and wallets, never E2B sandboxes.
+ * Northflank's, Agent37's and Vercel's words on the same tone and actions: their
+ * errors name their machines, tokens, projects and wallets, never E2B's.
  */
 function providerCopy(
   failure: PlacementFailure,

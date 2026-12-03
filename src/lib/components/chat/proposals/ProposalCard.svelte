@@ -73,7 +73,7 @@
     selectActiveProviderId,
     selectEnabledProviders,
   } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
-  import { isProviderDisabledInSettings } from '$lib/components/chat/input/model-picker-utils';
+  import { isProviderTurnedOff } from '$lib/components/chat/input/model-picker-utils';
   import ModelPicker from '$lib/components/chat/input/ModelPicker.svelte';
   import { startOnModelMachineId } from '$features/remote-machines/start-on';
   import {
@@ -332,10 +332,7 @@
   // The Model row's pick, while its provider (if any) is still turned on.
   const agentPick = $derived(
     pickedSetup &&
-      !(
-        pickedSetup.provider &&
-        isProviderDisabledInSettings($enabledProviders, pickedSetup.provider)
-      )
+      !(pickedSetup.provider && isProviderTurnedOff($enabledProviders, pickedSetup.provider))
       ? pickedSetup
       : null,
   );
@@ -355,8 +352,7 @@
     if (!provider && named && !owned) return null;
     const setupProvider = provider ?? owned?.provider;
     const setupModel = owned?.model ?? named;
-    if (setupProvider && isProviderDisabledInSettings($enabledProviders, setupProvider))
-      return null;
+    if (setupProvider && isProviderTurnedOff($enabledProviders, setupProvider)) return null;
     return {
       ...(setupProvider ? { provider: setupProvider } : {}),
       ...(setupModel ? { model: setupModel } : {}),
@@ -558,10 +554,7 @@
       .then((result) => (providerAvailability = result))
       .catch(() => {});
   });
-  $effect(() => {
-    void $specialists;
-    defaultModelPreviews.invalidate();
-  });
+  $effect(() => defaultModelPreviews.invalidate($specialists));
   $effect(() => {
     if (isWorkspaceCreate && shownSetup.provider) defaultModelPreviews.load(shownSetup.provider);
   });

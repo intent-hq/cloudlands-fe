@@ -1,8 +1,9 @@
 import { cleanup, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { dispatchMock, readableSelector } = vi.hoisted(() => ({
+const { dispatchMock, executeActionMock, readableSelector } = vi.hoisted(() => ({
   dispatchMock: vi.fn(),
+  executeActionMock: vi.fn(),
   readableSelector: (value: unknown) =>
     Object.assign(
       () => ({ subscribe: (listener: (next: unknown) => void) => (listener(value), () => {}) }),
@@ -19,7 +20,10 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectPanelLayoutRoot: readableSelector(null),
   selectExpandedPanelId: readableSelector(null),
   selectPanels: readableSelector({}),
@@ -35,7 +39,10 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
   selectRestoreStatus: readableSelector('pending'),
   selectRecentlyClosed: readableSelector([]),
 }));
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/ui-layout/ui-layout-selectors')
+  >()),
   selectIsCollapsed: readableSelector(false),
   selectResizablePanelSize: () => readableSelector(null)(),
   selectResizablePanelSizeHydrated: () => readableSelector(true)(),
@@ -43,14 +50,21 @@ vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', () => ({
   selectSidebarExpandedWidth: readableSelector(320),
   selectSidebarWidth: readableSelector(320),
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: readableSelector(null),
 }));
-vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
+vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/tab-state/tab-state-selectors')
+  >()),
   selectIsDragging: readableSelector(false),
 }));
 
-vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/terminals/terminals-slice')>()),
   removeTerminal: vi.fn(),
 }));
 
@@ -66,7 +80,8 @@ vi.mock('$features/layout/panel-layout-adapter', () => ({
 vi.mock('$features/layout/panel-keyboard-shortcuts.svelte', () => ({
   createPanelKeyboardShortcuts: () => ({
     handleKeyDown: () => false,
-    executeAction: vi.fn(),
+    executeAction: executeActionMock,
+    syncZoom: vi.fn(),
     cleanup: vi.fn(),
     leaderActive: false,
     showPanelNumbers: false,
@@ -131,5 +146,40 @@ describe('PanelLayout workspace-scoped layout lifecycle', () => {
     expect(dispatchMock).not.toHaveBeenCalledWith(
       expect.objectContaining({ payload: ['ws-redux-b'] }),
     );
+  });
+});
+
+describe('PanelLayout keyboard', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    Object.defineProperty(window.navigator, 'platform', { configurable: true, value: 'Linux' });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('leaves Mod+Shift+Enter to "Open in own window": it never zooms the panel', () => {
+    render(PanelLayout, { props: { workspaceId: 'ws-component-a' } });
+    const keydown = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    window.dispatchEvent(keydown);
+
+    expect(executeActionMock).not.toHaveBeenCalledWith('zoom-toggle');
+    expect(keydown.defaultPrevented).toBe(false);
   });
 });

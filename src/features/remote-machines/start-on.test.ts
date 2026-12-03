@@ -7,6 +7,9 @@ import {
   startOnOptions,
   startOnVisible,
   START_ON_BACKEND,
+  START_ON_HOST,
+  startOnSubmitted,
+  withStartOnAuto,
 } from './start-on';
 
 const machine = (id: string, extra: Partial<RemoteMachine> = {}): RemoteMachine => ({
@@ -34,7 +37,7 @@ describe('startOnOptions', () => {
       ],
     });
     expect(options).toEqual([
-      { id: START_ON_BACKEND, label: 'intent1', platform: null, disabled: false },
+      { id: START_ON_HOST, label: 'intent1', platform: null, disabled: false },
       { id: 'mac', label: 'Mac mini', platform: 'macOS arm64', disabled: false },
       { id: 'idle', label: 'Idle box', platform: null, disabled: false },
       { id: 'gone', label: 'Gone', platform: null, disabled: true, reason: 'Unreachable' },
@@ -51,7 +54,7 @@ describe('startOnOptions backend platform', () => {
       backendPlatform: { os: 'linux', arch: 'x86_64' },
       machines: [machine('mac', { name: 'Mac', platform: { os: 'macos', arch: 'aarch64' } })],
     });
-    expect(backend).toMatchObject({ id: START_ON_BACKEND, platform: 'Linux x64' });
+    expect(backend).toMatchObject({ id: START_ON_HOST, platform: 'Linux x64' });
     expect(mac).toMatchObject({ platform: 'macOS arm64' });
   });
 
@@ -119,6 +122,13 @@ describe('initialAgentPlacement', () => {
       nodeId: 'mac',
     });
     expect(initialAgentPlacement(START_ON_BACKEND)).toBeUndefined();
+    // The host chosen explicitly is sent, so the backend doesn't walk its order.
+    expect(initialAgentPlacement(START_ON_HOST)).toEqual({ target: 'local' });
+    // A default that lands on the host stays no placement; only a picked host is sent.
+    expect(startOnSubmitted(undefined, START_ON_HOST)).toBe(START_ON_BACKEND);
+    expect(startOnSubmitted('', START_ON_HOST)).toBe(START_ON_BACKEND);
+    expect(startOnSubmitted(START_ON_HOST, START_ON_HOST)).toBe(START_ON_HOST);
+    expect(startOnSubmitted('', 'd-mac')).toBe('d-mac');
     expect(initialAgentPlacement(undefined)).toBeUndefined();
   });
 });
@@ -163,5 +173,20 @@ describe('machineModelFallback', () => {
   });
   it('leaves the choice alone when the machine offers nothing', () => {
     expect(machineModelFallback({ groups: [], providerRef: 'gemini', model: 'x' })).toBe(null);
+  });
+});
+
+describe('withStartOnAuto', () => {
+  const rows = startOnOptions({ backendLabel: 'intent1', machines: [machine('mac')] });
+
+  it('prepends a usable Auto row with the backend id under Least busy', () => {
+    const options = withStartOnAuto(rows, true);
+    expect(options.map((option) => option.id)).toEqual([START_ON_BACKEND, START_ON_HOST, 'mac']);
+    expect(options[0]).toMatchObject({ label: 'Auto', disabled: false });
+  });
+
+  it('leaves the rows alone otherwise, or when there is nothing to rank', () => {
+    expect(withStartOnAuto(rows, false)).toEqual(rows);
+    expect(withStartOnAuto([], true)).toEqual([]);
   });
 });

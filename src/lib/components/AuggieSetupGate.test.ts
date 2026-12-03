@@ -43,9 +43,15 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/provider-catalog/provider-catalog-selectors', () => ({
-  selectProviderCatalogEntry: { select: vi.fn(() => undefined) },
-}));
+vi.mock(
+  '$store/renderer/slices/provider-catalog/provider-catalog-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-catalog/provider-catalog-selectors')
+    >()),
+    selectProviderCatalogEntry: { select: vi.fn(() => undefined) },
+  }),
+);
 
 vi.mock('$lib/components/AuggieInstructionsPanel.svelte', async () => ({
   default: (await import('./workspace/sidebar/__tests__/mocks/MockSimple.svelte')).default,

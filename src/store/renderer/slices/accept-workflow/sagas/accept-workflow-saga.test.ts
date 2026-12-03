@@ -38,6 +38,10 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
   warning: vi.fn(),
   confetti: vi.fn(),
+  leaveWorkspace: vi.fn(async () => {}),
+}));
+vi.mock('$features/workspace/navigate-away-if-viewing', () => ({
+  closeWorkspaceTabAndNavigateAway: mocks.leaveWorkspace,
 }));
 vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.request }));
 vi.mock('$lib/client', () => ({ appClient: { git: { commitDetails: mocks.details } } }));
@@ -555,6 +559,20 @@ describe('acceptWorkflowSaga', () => {
       expect(JSON.parse(sessionStorage.getItem('workspace-prefill') ?? 'null')).toEqual(prefill);
     },
   );
+
+  it('leaves the archived workspace before opening New Workspace', async () => {
+    const leaving = deferred<void>();
+    mocks.leaveWorkspace.mockReturnValueOnce(leaving.promise);
+    const run = harness();
+    run.dispatch(archiveAndStartRequested('a'));
+    await vi.waitFor(() => expect(mocks.leaveWorkspace).toHaveBeenCalledExactlyOnceWith('a'));
+    await settle();
+    expect(run.actions.some((a) => a.type === 'sidebarNav/setShowCreateModal')).toBe(false);
+    leaving.resolve();
+    await vi.waitFor(() =>
+      expect(run.actions.some((a) => a.type === 'sidebarNav/setShowCreateModal')).toBe(true),
+    );
+  });
 
   it('does not navigate after archive failure', async () => {
     mocks.archive.mockResolvedValue({ ok: false });

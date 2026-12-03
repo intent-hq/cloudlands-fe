@@ -219,7 +219,11 @@ import {
   selectChatIsInterrupting,
   selectChatLastTurnInterrupted,
 } from '$store/renderer/slices/chat-state/chat-state-selectors';
-import { selectEnabledProviderIds } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+import {
+  selectEnabledProviderIds,
+  selectSavedEnabledProviders,
+} from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+import { setHostEnabledProviders } from '../../test/fixtures/host-enabled-providers';
 import {
   DAEMON_EVENTS_SUBSCRIBE_TYPES,
   __resetDaemonEventsBridgeForTests,
@@ -242,7 +246,9 @@ import {
 } from '$store/renderer/slices/chat-state/chat-state-slice';
 import {
   clearAgentFailureRegistry,
+  getAgentFailureEntry,
   listAgentFailureEntries,
+  listDelegatedAgentFailures,
   recordAgentFailure,
 } from '$features/agent/agent-failure-registry';
 import type { StatusEvent } from '$store/renderer/slices/chat-state/chat-state-types';
@@ -927,9 +933,10 @@ describe('daemonEventsBridge (wire contract — agent:idle clears the spinner)',
     expect(state.mcpSettings.enabled).toBe(true);
   });
 
-  it('propagates a providers.enabled toggle from settings:changed into the enabled-provider-ids selector', async () => {
+  it('applies a providers.enabled toggle from settings:changed to the saved map, leaving enablement to the host list', async () => {
     await primeBridge();
     const handler = capturedHandlers[0]!;
+    setHostEnabledProviders(['auggie']);
 
     const settingsChanged = (id: string, enabled: Record<string, boolean>) => ({
       method: 'events.event',
@@ -949,14 +956,18 @@ describe('daemonEventsBridge (wire contract — agent:idle clears the spinner)',
     handler(settingsChanged('evt-set-2', { auggie: true, codex: false }));
     expect(selectEnabledProviderIds.select(appStore.state)).not.toContain('codex');
 
-    // Toggling the provider ON in Settings arrives as the same event shape —
-    // the slice and selector must reflect it live, no restart required.
+    // Toggling the provider ON in Settings arrives as the same event shape:
+    // the saved map follows it live, but only the host's list turns it on.
     handler(settingsChanged('evt-set-3', { auggie: true, codex: true }));
 
-    const state = appStore.state as {
-      providerSettings: { enabledProviders: Record<string, boolean> };
-    };
-    expect(state.providerSettings.enabledProviders).toEqual({ auggie: true, codex: true });
+    expect(selectSavedEnabledProviders.select(appStore.state)).toEqual({
+      auggie: true,
+      codex: true,
+    });
+    expect(selectEnabledProviderIds.select(appStore.state)).not.toContain('codex');
+
+    // The host's refreshed execution context carries the new list.
+    setHostEnabledProviders(['auggie', 'codex']);
     expect(selectEnabledProviderIds.select(appStore.state)).toContain('codex');
   });
 
@@ -4695,6 +4706,7 @@ describe('daemonEventsBridge (fan-out scope gate — subscriptionId-aware delive
     'skills:changed',
     'mcp.servers:status-changed',
     'workspace:updated',
+    'host:execution-context-changed',
   ])('forwards only admitted %s events to the catalog owner', async (type) => {
     const { workspaceCatalogEventReceived } =
       await import('$store/renderer/slices/provider-catalog/provider-catalog-slice');
@@ -5366,6 +5378,45 @@ describe('daemonEventsBridge (script wire contract — script:output/state → s
     const buffer = readScriptsState().outputBuffers[SCRIPT_ID];
     expect(buffer.chunks.map((c) => c.text)).toEqual([raw]);
     expect(buffer.dropped).toBe(0);
+  });
+
+  it('keeps script:output stream positions and leaves daemon notices unpositioned', async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+    const b64 = (raw: string) => Buffer.from(raw, 'utf-8').toString('base64');
+    handler(
+      notification('script:output', {
+        scriptId: SCRIPT_ID,
+        chunk: b64('log line\n'),
+        runId: 'run-1',
+        daemonBootId: 'boot-1',
+        startOffset: '40',
+        endOffset: '49',
+      }),
+    );
+    handler(
+      notification('script:output', {
+        scriptId: SCRIPT_ID,
+        chunk: b64('\r\n--- Restarting ---\r\n'),
+      }),
+    );
+    // A range that does not match the chunk is not a usable position.
+    handler(
+      notification('script:output', {
+        scriptId: SCRIPT_ID,
+        chunk: b64('odd\n'),
+        runId: 'run-1',
+        daemonBootId: 'boot-1',
+        startOffset: '49',
+        endOffset: 'x',
+      }),
+    );
+    const chunks = readScriptsState().outputBuffers[SCRIPT_ID].chunks;
+    expect(chunks.map((c) => c.position)).toEqual([
+      { runId: 'run-1', bootId: 'boot-1', start: 40, end: 49 },
+      undefined,
+      undefined,
+    ]);
   });
 
   it('reconstructs a multi-chunk stream (chunk ending mid-line) with no injected newlines', async () => {
@@ -8047,7 +8098,7 @@ describe('daemonEventsBridge (workspace:created → recycled-ID purge + rehydrat
     // (live client → mocked backendRequest); let the async refetch settle.
     await flush();
 
-    expect(workspaceServiceListSpy).toHaveBeenCalledWith({ lite: true });
+    expect(workspaceServiceListSpy).toHaveBeenCalledWith();
     const state = appStore.state as { workspace: { workspaces: { ids: string[] } } };
     expect(state.workspace.workspaces.ids).toContain(REMOTE_WS);
   });
@@ -12662,12 +12713,26 @@ describe('daemonEventsBridge (persisted message pushes)', () => {
         proposalCreatedWorkspaces: { p1: 'ws-created' },
       }),
     );
+    handler(
+      notification('agent:updated', {
+        agentId: AGENT,
+        secretRequestResolutions: { 'sec-1': 'declined', 'sec-2': 'provided' },
+      }),
+    );
+    handler(
+      notification('agent:updated', {
+        agentId: AGENT,
+        secretRequestResolutions: { 'sec-3': 'expired' },
+      }),
+    );
     expect(appStore.state.agentSessions.byAgentId[AGENT]?.metadata).toMatchObject({
       pendingProposals: [],
       proposalResolutions: { p1: 'applied' },
       proposalCreatedWorkspaces: { p1: 'ws-created' },
+      secretRequestResolutions: { 'sec-1': 'declined', 'sec-2': 'provided' },
     });
-    expect(refreshAgentSessionAfterEventSpy).not.toHaveBeenCalled();
+    expect(refreshAgentSessionAfterEventSpy).toHaveBeenCalledTimes(1);
+    refreshAgentSessionAfterEventSpy.mockClear();
     handler(notification('agent:updated', { agentId: AGENT, modelId: 'new-provider-model' }));
     expect(refreshAgentSessionAfterEventSpy).toHaveBeenCalledTimes(1);
   });
@@ -13313,6 +13378,109 @@ describe('daemonEventsBridge (RESUB-1 — daemon-restart replay + coarse-state r
       expect(entries[0]!.workspaceId).toBe(WS);
       expect(entries[0]!.error).toBe(errorMsg);
       expect(appStore.state.chatState.byAgentId[agentId]?.error).toBe(errorMsg);
+      clearAgentFailureRegistry();
+    });
+
+    it('tracks a delegated failure with its coordinator and failed provider, without a toast entry', async () => {
+      const agentId = 'agent-failed-worker';
+      clearAgentFailureRegistry();
+      seedSession({ id: agentId as never, name: 'Worker', provider: 'claude-code', model: 'opus' });
+      await primeBridge();
+      capturedHandlers[0]!(
+        notification('agent:failed', {
+          agentId,
+          error: 'weekly limit',
+          errorCode: 'quota-exceeded',
+          providerId: 'claude-code',
+          parentAgentId: 'agent-coordinator',
+        }),
+      );
+
+      expect(listAgentFailureEntries()).toHaveLength(0);
+      expect(listDelegatedAgentFailures('agent-coordinator')).toEqual([
+        expect.objectContaining({
+          agentId,
+          errorCode: 'quota-exceeded',
+          eventProviderId: 'claude-code',
+          provider: 'claude-code',
+          model: 'opus',
+        }),
+      ]);
+      clearAgentFailureRegistry();
+    });
+
+    it('resolves provider, model and name with agent.get for an agent with no session', async () => {
+      const agentId = 'agent-failed-unhydrated';
+      clearAgentFailureRegistry();
+      backendRequestSpy.mockImplementation((method: string) =>
+        method === 'agent.get'
+          ? Promise.resolve({
+              agent: {
+                id: agentId,
+                workspaceId: WS,
+                name: 'Planner',
+                provider: 'claude-code',
+                model: 'fable',
+              },
+            })
+          : Promise.resolve({ subscriptionId: 'sub-1' }),
+      );
+      await primeBridge();
+      capturedHandlers[0]!(
+        notification('agent:failed', {
+          agentId,
+          error: 'weekly limit',
+          errorCode: 'quota-exceeded',
+        }),
+      );
+      await flush();
+      await flush();
+
+      expect(getAgentFailureEntry(agentId)).toEqual(
+        expect.objectContaining({ provider: 'claude-code', model: 'fable', agentName: 'Planner' }),
+      );
+      backendRequestSpy.mockReset();
+      clearAgentFailureRegistry();
+    });
+
+    it('drops a failed agent whose provider or model was switched manually, on agent:updated', async () => {
+      clearAgentFailureRegistry();
+      recordAgentFailure({
+        agentId: 'agent-switched',
+        workspaceId: WS,
+        error: 'weekly limit',
+        errorCode: 'quota-exceeded',
+        provider: 'claude-code',
+        model: 'opus',
+      });
+      recordAgentFailure({
+        agentId: 'agent-unchanged',
+        workspaceId: WS,
+        error: 'weekly limit',
+        errorCode: 'quota-exceeded',
+        provider: 'claude-code',
+        model: 'opus',
+      });
+      backendRequestSpy.mockImplementation((method: string, params?: unknown) => {
+        if (method !== 'agent.get') return Promise.resolve({ subscriptionId: 'sub-1' });
+        const { agentId } = params as { agentId: string };
+        return Promise.resolve({
+          agent: {
+            id: agentId,
+            workspaceId: WS,
+            provider: agentId === 'agent-switched' ? 'codex' : 'claude-code',
+            model: agentId === 'agent-switched' ? 'sol' : 'opus',
+          },
+        });
+      });
+      await primeBridge();
+      capturedHandlers[0]!(notification('agent:updated', { agentId: 'agent-switched' }));
+      capturedHandlers[0]!(notification('agent:updated', { agentId: 'agent-unchanged' }));
+      await flush();
+      await flush();
+
+      expect(listAgentFailureEntries().map((entry) => entry.agentId)).toEqual(['agent-unchanged']);
+      backendRequestSpy.mockReset();
       clearAgentFailureRegistry();
     });
 

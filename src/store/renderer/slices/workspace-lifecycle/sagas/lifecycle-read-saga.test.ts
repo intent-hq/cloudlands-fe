@@ -48,9 +48,11 @@ const mocks = vi.hoisted(() => ({
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.backendRequest,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+  }),
+);
 
 vi.mock('$lib/client', () => ({
   appClient: {
@@ -368,7 +370,7 @@ describe('lifecycleReadSaga', () => {
     run.channel.put(loadWorkspacesRequested());
     await settle();
 
-    expect(mocks.workspaceServiceList.mock.calls).toEqual([[{ lite: true }]]);
+    expect(mocks.workspaceServiceList.mock.calls).toEqual([[]]);
     expect(mocks.workspaces.recentViews.mock.calls).toEqual([[]]);
     expect(run.actions).toEqual([
       {
@@ -406,7 +408,7 @@ describe('lifecycleReadSaga', () => {
     const run = start();
     run.channel.put(loadWorkspacesRequested());
     await settle();
-    expect(mocks.workspaceServiceList.mock.calls).toEqual([[{ lite: true }]]);
+    expect(mocks.workspaceServiceList.mock.calls).toEqual([[]]);
 
     // A burst of triggers while the first fetch is in flight (e.g. remote
     // workspace:created events) must collapse into exactly one trailing
@@ -579,7 +581,7 @@ describe('lifecycleReadSaga', () => {
       expect(mocks.workspaceServiceList).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1);
       await settle();
-      expect(mocks.workspaceServiceList.mock.calls).toEqual([[{ lite: true }], [{ lite: true }]]);
+      expect(mocks.workspaceServiceList.mock.calls).toEqual([[], []]);
       expect(listActions(run.actions, 'workspace/replaceWorkspaceList')).toEqual([
         {
           type: 'workspace/replaceWorkspaceList',
@@ -620,7 +622,7 @@ describe('lifecycleReadSaga', () => {
       await stop(run.task);
     });
 
-    it('re-requests the workspace list on backendReconnected', async () => {
+    it('leaves a loaded list to the next admission on backendReconnected', async () => {
       const run = startWithLoopback();
       run.channel.put(loadWorkspacesRequested());
       await settle();
@@ -628,8 +630,8 @@ describe('lifecycleReadSaga', () => {
 
       run.channel.put(backendReconnected());
       await settle();
-      expect(mocks.workspaceServiceList.mock.calls).toEqual([[{ lite: true }], [{ lite: true }]]);
-      expect(listActions(run.actions, 'workspace/setWorkspaceHasLoaded')).toHaveLength(2);
+      expect(listActions(run.actions, 'workspace/ensureWorkspacesLoaded')).toHaveLength(1);
+      expect(mocks.workspaceServiceList).toHaveBeenCalledTimes(1);
       await stop(run.task);
     });
 
@@ -702,7 +704,7 @@ describe('lifecycleReadSaga', () => {
       const run = startWithLoopback();
       run.channel.put(loadWorkspacesRequested());
       await settle();
-      expect(mocks.workspaceServiceList.mock.calls).toEqual([[{ lite: true }]]);
+      expect(mocks.workspaceServiceList.mock.calls).toEqual([[]]);
       mocks.workspaceServiceList.mockClear();
 
       for (let i = 0; i < 3; i++) {

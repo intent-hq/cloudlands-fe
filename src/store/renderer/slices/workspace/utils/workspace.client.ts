@@ -19,7 +19,6 @@ import type {
   Result,
   WorkspaceDiffSummary,
   WorkspaceGitSummary,
-  WorkspaceTask,
 } from '$shared/types';
 import { Logger } from '$shared/logger';
 import { WORKSPACE_CHANNELS } from '$shared/ipc/channels';
@@ -310,15 +309,12 @@ export class WorkspaceClient {
   }
 
   /**
-   * List all workspaces
-   * @param options.lite When true, skip heavy computations (diffSummary, agentSummary, taskStats, gitSummary)
-   *                     to avoid blocking other IPC operations like workspace:create
+   * List all workspaces. Rows are always the daemon's metadata-only
+   * `workspace.list` shape (PROTOCOL §5.1); there are no list options.
    */
-  async list(options?: {
-    lite?: boolean;
-  }): Promise<Result<Workspace[], string> & { complete?: boolean }> {
+  async list(): Promise<Result<Workspace[], string> & { complete?: boolean }> {
     // For backward compatibility, handle both old and new response formats
-    const result = await this.invoke<any>(WORKSPACE_CHANNELS.LIST, { lite: options?.lite });
+    const result = await this.invoke<any>(WORKSPACE_CHANNELS.LIST);
 
     if (result.ok) {
       // Check if it's the new paginated format
@@ -591,11 +587,6 @@ export class WorkspaceClient {
     return this.invokeFresh<WorkspaceGitSummary | null>(WORKSPACE_CHANNELS.GET_GIT_SUMMARY, {
       workspaceId,
     });
-  }
-
-  /** Fetch the on-demand canonical task list for a workspace. */
-  async getTasks(workspaceId: WorkspaceId): Promise<Result<WorkspaceTask[], string>> {
-    return this.invokeFresh<WorkspaceTask[]>(WORKSPACE_CHANNELS.GET_TASKS, { workspaceId });
   }
 }
 

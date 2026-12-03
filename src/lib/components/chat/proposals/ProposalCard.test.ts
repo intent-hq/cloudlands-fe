@@ -167,7 +167,10 @@ vi.mock('$lib/components/chat/SpecialistDropdown.svelte', async () => ({
 }));
 vi.mock(
   '$store/renderer/slices/settings-proposal-history/settings-proposal-history-selectors',
-  () => ({
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/settings-proposal-history/settings-proposal-history-selectors')
+    >()),
     selectProposalAppliedState: vi.fn(() => ({
       subscribe: (run: (value: typeof historySelectorState.settingsApplied) => void) => {
         run(historySelectorState.settingsApplied);
@@ -178,7 +181,10 @@ vi.mock(
 );
 vi.mock(
   '$store/renderer/slices/specialist-proposal-history/specialist-proposal-history-selectors',
-  () => ({
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/specialist-proposal-history/specialist-proposal-history-selectors')
+    >()),
     selectSpecialistProposalAppliedState: vi.fn(() => ({
       subscribe: (run: (value: typeof historySelectorState.specialistApplied) => void) => {
         run(historySelectorState.specialistApplied);
@@ -187,33 +193,40 @@ vi.mock(
     })),
   }),
 );
-vi.mock('$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-selectors', () => ({
-  selectProposalStatus: vi.fn(() => ({
-    subscribe: (run: (value: typeof lifecycleSelectorState.status) => void) => {
-      run(lifecycleSelectorState.status);
-      return () => {};
-    },
-  })),
-  selectProposalError: vi.fn(() => ({
-    subscribe: (run: (value: typeof lifecycleSelectorState.error) => void) => {
-      run(lifecycleSelectorState.error);
-      return () => {};
-    },
-  })),
-  selectProposalErrorCode: vi.fn(() => ({
-    subscribe: (run: (value: typeof lifecycleSelectorState.errorCode) => void) => {
-      run(lifecycleSelectorState.errorCode);
-      return () => {};
-    },
-  })),
-  selectProposalResult: vi.fn(() => ({
-    subscribe: (run: (value: typeof lifecycleSelectorState.result) => void) => {
-      run(lifecycleSelectorState.result);
-      return () => {};
-    },
-  })),
-}));
-vi.mock('$app/navigation', () => ({
+vi.mock(
+  '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-selectors')
+    >()),
+    selectProposalStatus: vi.fn(() => ({
+      subscribe: (run: (value: typeof lifecycleSelectorState.status) => void) => {
+        run(lifecycleSelectorState.status);
+        return () => {};
+      },
+    })),
+    selectProposalError: vi.fn(() => ({
+      subscribe: (run: (value: typeof lifecycleSelectorState.error) => void) => {
+        run(lifecycleSelectorState.error);
+        return () => {};
+      },
+    })),
+    selectProposalErrorCode: vi.fn(() => ({
+      subscribe: (run: (value: typeof lifecycleSelectorState.errorCode) => void) => {
+        run(lifecycleSelectorState.errorCode);
+        return () => {};
+      },
+    })),
+    selectProposalResult: vi.fn(() => ({
+      subscribe: (run: (value: typeof lifecycleSelectorState.result) => void) => {
+        run(lifecycleSelectorState.result);
+        return () => {};
+      },
+    })),
+  }),
+);
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
   goto: navigationMocks.goto,
 }));
 vi.mock('$lib/utils/show-workspace', () => ({
@@ -222,18 +235,30 @@ vi.mock('$lib/utils/show-workspace', () => ({
 vi.mock('./open-created-workspace', () => ({
   openCreatedWorkspace: navigationMocks.openCreated,
 }));
-vi.mock('$store/renderer/slices/pr-branch-lookup/pr-branch-lookup-selectors', () => ({
-  selectPrBranchLookupEntries: prBranchLookupState.selectPrBranchLookupEntries,
-}));
-vi.mock('$store/renderer/slices/provider-models/provider-models-selectors', () => ({
-  selectProviderModelsCacheMap: () => ({
-    subscribe: (run: (value: Record<string, unknown>) => void) => {
-      run(providerDefaultsState.modelsCache);
-      providerDefaultsState.modelsCacheListeners.add(run);
-      return () => providerDefaultsState.modelsCacheListeners.delete(run);
-    },
+vi.mock(
+  '$store/renderer/slices/pr-branch-lookup/pr-branch-lookup-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/pr-branch-lookup/pr-branch-lookup-selectors')
+    >()),
+    selectPrBranchLookupEntries: prBranchLookupState.selectPrBranchLookupEntries,
   }),
-}));
+);
+vi.mock(
+  '$store/renderer/slices/provider-models/provider-models-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-models/provider-models-selectors')
+    >()),
+    selectProviderModelsCacheMap: () => ({
+      subscribe: (run: (value: Record<string, unknown>) => void) => {
+        run(providerDefaultsState.modelsCache);
+        providerDefaultsState.modelsCacheListeners.add(run);
+        return () => providerDefaultsState.modelsCacheListeners.delete(run);
+      },
+    }),
+  }),
+);
 vi.mock(
   '$store/renderer/slices/provider-catalog/provider-catalog-selectors',
   async (importOriginal) => ({
@@ -272,31 +297,37 @@ vi.mock(
 vi.mock('$lib/utils/workspace-navigation', () => ({
   navigateToSettings: navigationMocks.navigateToSettings,
 }));
-vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors', () => ({
-  selectWorkspaceInitializerAgentByRepo: {
-    select: vi.fn(() => newWorkspaceDefaultState.agentByRepo),
-  },
-  selectNewWorkspaceDefaultSpecialist: Object.assign(
-    vi.fn(() => ({
-      subscribe: (run: (value: string | null) => void) => {
-        run(newWorkspaceDefaultState.specialist);
-        newWorkspaceDefaultState.listeners.add(run);
-        return () => newWorkspaceDefaultState.listeners.delete(run);
-      },
-    })),
-    { select: vi.fn(() => newWorkspaceDefaultState.specialist) },
-  ),
-  selectWorkspaceInitializerHydrated: Object.assign(
-    vi.fn(() => ({
-      subscribe: (run: (value: boolean) => void) => {
-        run(workspaceInitializerHydratedState.hydrated);
-        workspaceInitializerHydratedState.listeners.add(run);
-        return () => workspaceInitializerHydratedState.listeners.delete(run);
-      },
-    })),
-    { select: vi.fn(() => workspaceInitializerHydratedState.hydrated) },
-  ),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors')
+    >()),
+    selectWorkspaceInitializerAgentByRepo: {
+      select: vi.fn(() => newWorkspaceDefaultState.agentByRepo),
+    },
+    selectNewWorkspaceDefaultSpecialist: Object.assign(
+      vi.fn(() => ({
+        subscribe: (run: (value: string | null) => void) => {
+          run(newWorkspaceDefaultState.specialist);
+          newWorkspaceDefaultState.listeners.add(run);
+          return () => newWorkspaceDefaultState.listeners.delete(run);
+        },
+      })),
+      { select: vi.fn(() => newWorkspaceDefaultState.specialist) },
+    ),
+    selectWorkspaceInitializerHydrated: Object.assign(
+      vi.fn(() => ({
+        subscribe: (run: (value: boolean) => void) => {
+          run(workspaceInitializerHydratedState.hydrated);
+          workspaceInitializerHydratedState.listeners.add(run);
+          return () => workspaceInitializerHydratedState.listeners.delete(run);
+        },
+      })),
+      { select: vi.fn(() => workspaceInitializerHydratedState.hydrated) },
+    ),
+  }),
+);
 vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
   ...(await importOriginal<
     typeof import('$store/renderer/slices/specialists/specialists-selectors')
@@ -337,21 +368,27 @@ vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) =
     ),
   },
 }));
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectEnabledProviders: () => ({
-    subscribe: (run: (value: Record<string, boolean>) => void) => {
-      run(enabledProvidersState.value);
-      enabledProvidersState.listeners.add(run);
-      return () => enabledProvidersState.listeners.delete(run);
-    },
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectEnabledProviders: () => ({
+      subscribe: (run: (value: Record<string, boolean>) => void) => {
+        run(enabledProvidersState.value);
+        enabledProvidersState.listeners.add(run);
+        return () => enabledProvidersState.listeners.delete(run);
+      },
+    }),
+    selectActiveProviderId: () => ({
+      subscribe: (run: (value: string) => void) => {
+        run(providerDefaultsState.active);
+        return () => {};
+      },
+    }),
   }),
-  selectActiveProviderId: () => ({
-    subscribe: (run: (value: string) => void) => {
-      run(providerDefaultsState.active);
-      return () => {};
-    },
-  }),
-}));
+);
 vi.mock('$features/providers/provider-availability.client', () => ({
   getProviderAvailability: vi.fn(async () => providerDefaultsState.availability),
 }));
@@ -366,16 +403,11 @@ vi.mock('$lib/client', () => ({
     },
   },
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
     dispatch: prBranchLookupState.dispatch,
-    state: {},
-    createSelector: vi.fn((fn) => ({
-      select: fn,
-      withStore: () => () => ({ subscribe: () => () => {} }),
-    })),
-  },
-}));
+  }),
+);
 
 import {
   getPrBranchLookupKey,

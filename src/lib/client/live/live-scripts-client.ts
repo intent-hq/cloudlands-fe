@@ -21,13 +21,15 @@ import type {
   MutationResult,
   ScriptCreateInput,
   ScriptCreateResult,
+  ScriptOutputCursorRead,
   ScriptRunResult,
   ScriptRunTarget,
   ScriptsClient,
   SubscriptionHandler,
   Unsubscribe,
 } from '../app-client';
-import { backendRequest } from './backend-transport';
+import { parseStreamPosition } from '$features/scripts/utils/script-output-position';
+import { backendRequest, readBackendHello } from './backend-transport';
 import { runMutation } from './live-support';
 
 /** Rows per full-view `script.list` page (the host also caps page bytes). */
@@ -40,17 +42,17 @@ function runParams(run?: ScriptRunTarget): { remoteAgentId?: string } {
 
 export class LiveScriptsClient implements ScriptsClient {
   async supportsLifecycle(): Promise<boolean> {
-    const result = await backendRequest<{
+    const result = await readBackendHello<{
       server?: { capabilities?: { scriptLifecycle?: number } };
-    }>('client.hello', {});
+    }>();
     return result?.server?.capabilities?.scriptLifecycle === 1;
   }
 
   /** Resolves whether the host pages lists by default (`boundedReads: 1`, §5.8). */
   private async requireActiveLists(): Promise<{ fullPages: boolean }> {
-    const hello = await backendRequest<{
+    const hello = await readBackendHello<{
       server?: { capabilities?: { scriptActiveLists?: number; boundedReads?: number } };
-    }>('client.hello', {});
+    }>();
     // Gate on the advertised capability, not the protocol major: majors move
     // for unrelated changes (protocol 15 still serves active lists).
     if (hello.server?.capabilities?.scriptActiveLists !== 1)
@@ -212,6 +214,25 @@ export class LiveScriptsClient implements ScriptsClient {
     }
   }
 
+  async outputCursor(
+    workspaceId: string,
+    scriptId: string,
+    maxLines?: number,
+  ): Promise<ScriptOutputCursorRead | string | null> {
+    const hello = await readBackendHello<{
+      server?: { capabilities?: { scriptOutputCursor?: number } };
+    }>().catch(() => null);
+    if (hello?.server?.capabilities?.scriptOutputCursor !== 1) return null;
+    // A failed read throws, so the viewer can tell it from empty output.
+    const result = await backendRequest<unknown>('script.output', {
+      workspaceId,
+      scriptId,
+      ...(maxLines !== undefined ? { maxLines } : {}),
+      cursor: true,
+    });
+    return typeof result === 'string' ? result : parseOutputCursor(result);
+  }
+
   async status(workspaceId: string, scriptId: string): Promise<ScriptRuntimeState | null> {
     try {
       const result = await backendRequest<ScriptRuntimeState>('script.status', {
@@ -324,4 +345,32 @@ async function readWholeScript(workspaceId: string, scriptId: string): Promise<S
     return { ...rest, command };
   }
   throw new Error(m.scripts_list_load_error());
+}
+
+/** The positioned reply, or `null` when it is malformed (read the text form instead). */
+function parseOutputCursor(value: unknown): ScriptOutputCursorRead | null {
+  if (!value || typeof value !== 'object') return null;
+  const reply = value as Record<string, unknown>;
+  const start = parseStreamPosition(reply.startOffset);
+  const end = parseStreamPosition(reply.endOffset);
+  const logStart = parseStreamPosition(reply.logStartOffset);
+  const { runId, daemonBootId, data, totalLines } = reply;
+  if (
+    start === undefined ||
+    end === undefined ||
+    logStart === undefined ||
+    (runId !== null && typeof runId !== 'string') ||
+    typeof daemonBootId !== 'string' ||
+    typeof data !== 'string' ||
+    typeof totalLines !== 'number'
+  )
+    return null;
+  let length: number;
+  try {
+    length = atob(data).length;
+  } catch {
+    return null;
+  }
+  if (end - start !== length || logStart > start) return null;
+  return { runId, bootId: daemonBootId, data, start, end, logStart, totalLines };
 }

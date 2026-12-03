@@ -147,7 +147,7 @@ vi.mock('./ipc-validation-middleware', () => {
     ) =>
     async (event: any, data: unknown) =>
       handler(event, schema.parse(data));
-  return { createValidatedHandler: validated, createSafeValidatedHandler: validated };
+  return { createValidatedHandler: validated };
 });
 
 const flush = async () => {
@@ -457,6 +457,7 @@ describe('owned dock capture visibility release', () => {
         throw new Error('legacy capture not used');
       },
       captureVisible: async (target) => {
+        if (!target) throw new Error('expected a dock window for this capture');
         visibleAtPixels.push(target.isVisible());
         return { ok: true, value: pixels };
       },

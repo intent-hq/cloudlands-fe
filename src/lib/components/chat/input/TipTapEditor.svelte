@@ -68,8 +68,21 @@
   } from './trailing-hint-extension';
   import SlashSkillSuggestionList from './SlashSkillSuggestionList.svelte';
   import {
+    AUTOCOMPLETE_GHOST_ACCEPTED,
+    AutocompleteGhostExtension,
+    getAutocompleteGhost,
+    handleAutocompleteGhostKeyDown,
+    isCaretAtDocEnd,
+    setAutocompleteGhost,
+  } from './autocomplete-ghost-extension';
+  import { AutocompleteController } from '$features/autocomplete/utils/autocomplete-controller';
+  import { requestAutocompletion } from '$features/autocomplete/autocomplete-client';
+  import {
     findSlashCommandContext,
+    rankSlashBuiltins,
     rankSlashSkills,
+    withoutShadowedSkills,
+    type SlashBuiltinCommand,
     type SlashCommandContext,
   } from './slash-skill-command';
   import type { SkillInfo } from '$store/renderer/slices/skills/skills-types';
@@ -189,10 +202,17 @@
     onSelectionChange?: (selectedText: string | null) => void;
     contextItems?: ContextItem[];
     trailingHint?: TrailingHint | null;
+    /**
+     * Composer autocomplete (ghost text): returns the conversation context for
+     * `input.autocomplete`. `null`/absent turns suggestions off.
+     */
+    autocompleteContext?: (() => string) | null;
     skills?: readonly SkillInfo[];
     skillsLoading?: boolean;
     skillsError?: string | null;
     onSkillsRetry?: () => void;
+    /** Built-in commands listed above skills when the slash token starts the prompt. */
+    slashCommands?: readonly SlashBuiltinCommand[];
     /** A remote agent's `/` menu: shown when its machine offers nothing. */
     slashEmptyLabel?: string;
     /** A remote agent's `/` menu: a muted row under the list. */
@@ -238,10 +258,12 @@
 
     contextItems: _contextItems = [],
     trailingHint = null,
+    autocompleteContext = null,
     skills = [],
     skillsLoading = false,
     skillsError = null,
     onSkillsRetry,
+    slashCommands = [],
     slashEmptyLabel,
     slashNotice,
     unavailableSkillTitle,
@@ -379,7 +401,21 @@
   const slashListboxId = `slash-skill-listbox-${componentId}`;
   let slashActiveOptionId = $state<string | undefined>();
 
-  const filteredSkills = $derived(slashContext ? rankSlashSkills(skills, slashContext.query) : []);
+  // The prompt text the active slash context was read from (built-ins need its start).
+  let slashPromptText = $state('');
+  const applicableCommands = $derived(
+    slashContext ? rankSlashBuiltins(slashCommands, slashPromptText, slashContext) : [],
+  );
+  // A fully typed command (`/goal`) leaves the menu so Enter sends it at once;
+  // it still shadows a same-named skill.
+  const filteredCommands = $derived(
+    applicableCommands.filter((command) => command.name !== slashContext?.query),
+  );
+  const filteredSkills = $derived(
+    slashContext
+      ? rankSlashSkills(withoutShadowedSkills(skills, applicableCommands), slashContext.query)
+      : [],
+  );
   const slashContextKey = $derived(
     slashContext ? `${slashContext.from}:${slashContext.to}:${slashContext.query}` : null,
   );
@@ -388,7 +424,8 @@
       slashContext !== null &&
       slashContextKey !== dismissedSlashContext &&
       slashContext.from !== dismissedSlashFrom &&
-      (filteredSkills.length > 0 ||
+      (filteredCommands.length > 0 ||
+        filteredSkills.length > 0 ||
         (slashEmptyLabel !== undefined && slashContext.query === '' && !skillsLoading)) &&
       isEditable,
   );
@@ -456,6 +493,7 @@
       dismissedSlashContext = null;
       dismissedSlashFrom = null;
     }
+    slashPromptText = prompt;
     slashContext = nextContext;
     if (nextContext && options?.dismissNewContext) dismissedSlashContext = slashContextKey;
   }
@@ -491,12 +529,78 @@
       .run();
   }
 
+  function selectSlashCommand(command: SlashBuiltinCommand) {
+    if (!editor || !slashContext) return;
+    // Same serialization as refreshSlashContext so the offsets line up.
+    const prompt = slashPrompt(editor);
+    const cursorOffset = slashTextBeforeCursor(editor).length;
+    const range = {
+      from: editor.state.selection.from - slashContext.query.length - 1,
+      to: editor.state.selection.from + slashContext.to - cursorOffset,
+    };
+    const needsSpace =
+      slashContext.to === prompt.length || !/^\s/u.test(prompt.slice(slashContext.to));
+    const text = `/${command.name}`;
+    // Plain text, not a skill chip: the daemon reads the leading token.
+    editor
+      .chain()
+      .focus()
+      .insertContentAt(range, { type: 'text', text: needsSpace ? `${text} ` : text })
+      .setTextSelection(range.from + text.length + 1)
+      .run();
+  }
+
   function editorHTML(text: string): string {
     const html = plainTextToEditorHTML(
       text,
       skills.map((skill) => skill.name),
     );
     return screenReferences ? hydrateScreenReferences(html, screenReferences) : html;
+  }
+
+  // Composer autocomplete: request scheduling lives in the controller, the
+  // ghost itself in the ProseMirror plugin (autocomplete-ghost-extension.ts).
+  const autocomplete = new AutocompleteController({
+    readSnapshot: () => {
+      const current = editor;
+      if (!current || current.isDestroyed || !autocompleteContext || !isEditable) return null;
+      if (!editorFocused) return null;
+      return {
+        text: serializeEditorText(current),
+        caretAtEnd: isCaretAtDocEnd(current.state),
+        composing: composing || current.view.composing,
+        menuOpen:
+          slashMenuOpen || mentionSuggestion.pluginKey.getState(current.state)?.active === true,
+      };
+    },
+    readContext: () => autocompleteContext?.() ?? '',
+    request: requestAutocompletion,
+    showGhost: (ghost) => {
+      if (editor && !editor.isDestroyed) setAutocompleteGhost(editor.view, ghost);
+    },
+  });
+
+  function clearAutocomplete() {
+    autocomplete.cancel();
+    if (editor && !editor.isDestroyed && getAutocompleteGhost(editor.state)) {
+      setAutocompleteGhost(editor.view, null);
+    }
+  }
+
+  /** After a user edit: a live (consumed) ghost needs no request; otherwise ask again. */
+  function afterAutocompleteEdit(current: Editor, accepted: boolean) {
+    if (accepted || getAutocompleteGhost(current.state)) autocomplete.cancel();
+    else autocomplete.schedule();
+  }
+
+  $effect(() => {
+    if (!autocompleteContext || !isEditable) untrack(clearAutocomplete);
+  });
+
+  /** Show (or clear with `null`) a ghost suggestion directly, e.g. in previews. */
+  export function showAutocompleteSuggestion(ghost: string | null): void {
+    autocomplete.cancel();
+    if (editor && !editor.isDestroyed) setAutocompleteGhost(editor.view, ghost);
   }
 
   function handleSlashMenuKeyDown(event: KeyboardEvent): boolean {
@@ -535,6 +639,19 @@
       return true;
     }
     return false;
+  }
+
+  /** Insert plain text at the cursor the way a paste does: one hard break per newline. */
+  export function insertPlainText(text: string): boolean {
+    if (inputLocked || !editor?.view) return false;
+    const { state, dispatch } = editor.view;
+    const paragraphs = pastedTextToParagraphNodes(state.schema, text);
+    if (paragraphs.length === 0) return false;
+    dispatch(
+      state.tr.replaceSelection(new Slice(Fragment.from(paragraphs), 1, 1)).scrollIntoView(),
+    );
+    editor.view.focus();
+    return true;
   }
 
   // Export focus method for parent components
@@ -1078,6 +1195,7 @@
           PasteChip,
           SkillCommand,
           TrailingHintExtension,
+          AutocompleteGhostExtension,
         ],
         content: initialHTML,
         editable: isEditable,
@@ -1133,6 +1251,7 @@
           });
           if (transaction.getMeta(SCREEN_REFERENCE_SYNC)) onUpdate?.(text, { programmatic: true });
           else onUpdate?.(text);
+          afterAutocompleteEdit(editor, transaction.getMeta(AUTOCOMPLETE_GHOST_ACCEPTED) === true);
         },
         onSelectionUpdate: ({ editor, transaction }) => {
           refreshSlashContext(editor, {
@@ -1162,6 +1281,7 @@
           untrack(() => {
             editorFocused = false;
           });
+          clearAutocomplete();
         },
         editorProps: {
           handleDOMEvents: {
@@ -1214,12 +1334,13 @@
             }
             const text = event.clipboardData?.getData('text/plain');
             if (text) {
-              const lines = text.split('\n');
+              const normalizedText = text.replace(/\r\n?/g, '\n');
+              const lines = normalizedText.split('\n');
               if (lines.length >= 5) {
                 // Insert a paste chip node instead of raw text
                 const { state, dispatch } = view;
                 const node = state.schema.nodes.pasteChip.create({
-                  content: text,
+                  content: normalizedText,
                   lineCount: lines.length,
                 });
                 // Mirror ProseMirror's own paste meta so slash detection can
@@ -1268,6 +1389,8 @@
             // IME confirmation belongs to text composition, not app shortcuts.
             // Safari may report the final composing key only through keyCode 229.
             if (view.composing || event.isComposing || event.keyCode === 229) return false;
+            // Tab accepts / Esc dismisses a ghost suggestion before any other binding.
+            if (handleAutocompleteGhostKeyDown(view, event)) return true;
             if (handleSlashMenuKeyDown(event)) {
               return true;
             }
@@ -1772,6 +1895,7 @@
   }
 
   onDestroy(() => {
+    autocomplete.dispose();
     // Clean up keydown handler from editor DOM before destroying
     if (editor) {
       const editorDom = editor.view.dom as HTMLElement;
@@ -1907,6 +2031,7 @@
         <SlashSkillSuggestionList
           bind:this={slashSuggestionList}
           listboxId={slashListboxId}
+          commands={filteredCommands}
           items={filteredSkills}
           loading={skillsLoading}
           error={skillsError}
@@ -1914,6 +2039,7 @@
           notice={slashNotice}
           onRetry={onSkillsRetry}
           onSelect={selectSlashSkill}
+          onSelectCommand={selectSlashCommand}
           onDismiss={dismissSlashMenu}
           onActiveOptionChange={(optionId) => (slashActiveOptionId = optionId)}
         />
@@ -1998,6 +2124,32 @@
     opacity: 0.85;
     float: left;
     height: 0;
+  }
+
+  /* Composer autocomplete ghost text: muted suggestion after the caret. */
+  .tiptap-container :global(.composer-autocomplete-ghost) {
+    color: var(--color-muted-foreground);
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+    white-space: pre-wrap;
+  }
+
+  .tiptap-container :global(.composer-autocomplete-ghost-text) {
+    opacity: 0.75;
+  }
+
+  .tiptap-container :global(.composer-autocomplete-ghost kbd) {
+    display: inline-block;
+    margin-inline-start: 0.375rem;
+    padding: 0 0.3125rem;
+    border-radius: var(--radius-small);
+    background: var(--color-background);
+    font: inherit;
+    font-size: 0.75em;
+    line-height: 1.5;
+    vertical-align: 1px;
+    white-space: nowrap;
   }
 
   .tiptap-container :global(.prompt-trailing-hint) {

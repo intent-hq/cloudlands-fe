@@ -4,7 +4,8 @@
  * IPC layer for file operations.
  */
 
-import { ipcMain, dialog } from 'electron';
+import { ipcMain } from 'electron';
+import { showSaveDialog } from '../../../main/file-dialogs';
 import { promises as fs, createReadStream } from 'fs';
 import { createHash } from 'crypto';
 import path from 'path';
@@ -20,7 +21,7 @@ import {
 } from '../../../shared/binary-file-extensions';
 import { FILE_CHANNELS } from '$shared/ipc/channels';
 import { type IpcResponse, FileIpc } from '$shared/ipc';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import {
   FileReadSchema,
   FileReadChunkSchema,
@@ -82,7 +83,7 @@ export function setupFileIPC() {
   // Read file
   ipcMain.handle(
     FILE_CHANNELS.READ,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FileReadSchema,
       async (_, validated): Promise<IpcResponse<FileIpc.ReadResponse>> => {
         try {
@@ -226,7 +227,7 @@ export function setupFileIPC() {
   // files never get buffered whole in either process.
   ipcMain.handle(
     FILE_CHANNELS.READ_CHUNK,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FileReadChunkSchema,
       async (_, validated): Promise<IpcResponse<FileIpc.ReadChunkResponse>> => {
         try {
@@ -275,7 +276,7 @@ export function setupFileIPC() {
   // daemon verifies the assembled payload against this checksum at commit).
   ipcMain.handle(
     FILE_CHANNELS.HASH,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FileHashSchema,
       async (_, validated): Promise<IpcResponse<FileIpc.HashResponse>> => {
         try {
@@ -316,7 +317,7 @@ export function setupFileIPC() {
   // Batch read files
   ipcMain.handle(
     FILE_CHANNELS.READ_BATCH,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FileReadBatchSchema,
       async (_, validated) => {
         try {
@@ -349,7 +350,7 @@ export function setupFileIPC() {
   // List directory
   ipcMain.handle(
     FILE_CHANNELS.LIST,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FileListSchema,
       async (_, validated) => {
         try {
@@ -406,7 +407,7 @@ export function setupFileIPC() {
   // Create directory
   ipcMain.handle(
     FILE_CHANNELS.MKDIR,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FileMkdirSchema,
       async (_, validated) => {
         try {
@@ -424,7 +425,7 @@ export function setupFileIPC() {
   // Read directory with stats
   ipcMain.handle(
     FILE_CHANNELS.READ_DIR_WITH_STATS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FileReadDirWithStatsSchema,
       async (_, validated) => {
         try {
@@ -502,7 +503,7 @@ export function setupFileIPC() {
   // Get gitignore patterns
   ipcMain.handle(
     FILE_CHANNELS.GET_GITIGNORE_PATTERNS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FileGetGitignorepatternsSchema,
       async (_, validated) => {
         try {
@@ -526,7 +527,7 @@ export function setupFileIPC() {
   // Get git status for files
   ipcMain.handle(
     FILE_CHANNELS.GET_GIT_STATUS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FileGetGitStatusSchema,
       async (_, validated) => {
         try {
@@ -679,7 +680,7 @@ export function setupFileIPC() {
   // Get file tree with sizes for visualization
   ipcMain.handle(
     FILE_CHANNELS.GET_TREE_WITH_SIZES,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FileGetTreeWithSizesSchema,
       async (_, validated): Promise<IpcResponse<any>> => {
         try {
@@ -765,7 +766,7 @@ export function setupFileIPC() {
   // location.
   ipcMain.handle(
     FILE_CHANNELS.DOWNLOAD,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FileDownloadSchema,
       async (
         _,
@@ -794,7 +795,7 @@ export function setupFileIPC() {
           const baseName = path.basename(expandedPath);
 
           if (stats.isDirectory()) {
-            const { filePath, canceled } = await dialog.showSaveDialog({
+            const { filePath, canceled } = await showSaveDialog(undefined, {
               defaultPath: `${baseName}.zip`,
               filters: [{ name: m.dialog_zip_files_filter(), extensions: ['zip'] }],
             });
@@ -808,7 +809,7 @@ export function setupFileIPC() {
             return { success: true, data: { filePath } };
           }
 
-          const { filePath, canceled } = await dialog.showSaveDialog({
+          const { filePath, canceled } = await showSaveDialog(undefined, {
             defaultPath: baseName,
           });
           if (canceled || !filePath) {
@@ -844,7 +845,7 @@ export function setupFileIPC() {
   // UDS backend copies straight from the workspace path on disk.
   ipcMain.handle(
     FILE_CHANNELS.DOWNLOAD_ATTACHMENT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       FileDownloadAttachmentSchema,
       async (
         event,
@@ -856,7 +857,7 @@ export function setupFileIPC() {
           // window's connection must never retarget this download.
           const { backendId, client } = getBackendClientForIpcEvent(event);
           const config = client.getConfig();
-          const { filePath, canceled } = await dialog.showSaveDialog({
+          const { filePath, canceled } = await showSaveDialog(undefined, {
             defaultPath: fileName,
           });
           if (canceled || !filePath) {

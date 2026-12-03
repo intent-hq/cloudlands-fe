@@ -84,6 +84,20 @@ describe('principal discovery wire contract', () => {
       expect(snapshot?.capabilities.sessionImport).toBe(flag === 1 ? 1 : undefined);
     },
   );
+  it.each([
+    [1, true],
+    [undefined, false],
+    [true, false],
+    [2, false],
+    ['1', false],
+  ])('reads agentSteer %j as supported=%j (exact integer 1 only)', (flag, supported) => {
+    const snapshot = parsePrincipalSnapshot(
+      { server: { capabilities: flag === undefined ? {} : { agentSteer: flag } } },
+      principal,
+    );
+    expect(snapshot?.capabilities.agentSteer === 1).toBe(supported);
+    expect(snapshot && 'agentSteer' in snapshot.capabilities).toBe(supported);
+  });
   it('preserves simultaneous submission and invitation capabilities', () => {
     const snapshot = parsePrincipalSnapshot(
       { server: { capabilities: { submissionCorrelation: 1, invitationAccountSearch: 1 } } },
@@ -132,6 +146,16 @@ describe('principal discovery wire contract', () => {
         principal,
       );
       expect(snapshot?.capabilities.prWorkspaceLookup).toBe(flag === 1 ? 1 : undefined);
+    },
+  );
+  it.each([undefined, false, true, 0, 2, '1', null, {}, 1])(
+    'reads the workspace lineage server capability only as exact integer 1 (%j)',
+    (flag) => {
+      const snapshot = parsePrincipalSnapshot(
+        { server: { capabilities: { workspaceLineage: flag } } },
+        principal,
+      );
+      expect(snapshot?.capabilities.workspaceLineage).toBe(flag === 1 ? 1 : undefined);
     },
   );
   it.each([undefined, 'owner', -1, 0.5, Number.MAX_SAFE_INTEGER + 1])(

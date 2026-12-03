@@ -66,13 +66,15 @@
   } from './browser-keyboard-interceptor';
   import { effectiveShortcutReadable } from '$lib/utils/effective-shortcuts';
   import { invoke } from '$lib/electron-bridge';
-  import {
-    isExplicitLoopbackAliasUrl,
-    resolveBrowserLinkUrl,
-  } from '$lib/utils/browser-url-resolution';
+  import { resolveBrowserLinkUrl } from '$lib/utils/browser-url-resolution';
+  import { isExplicitLoopbackAliasUrl } from '$shared/utils/link-helpers';
   import BrowserOverflowMenu from './BrowserOverflowMenu.svelte';
+  import { isIntentOsRenderer } from '$lib/utils/intent-os-renderer';
+  import { registerPageFullScreen } from './page-full-screen';
   import BrowserViewportMenu from './BrowserViewportMenu.svelte';
   import BrowserDeviceFrame from './BrowserDeviceFrame.svelte';
+  import BrowserViewSlot from './BrowserViewSlot.svelte';
+  import { browserPagesMode } from './main-owned-browser-page';
   import BrowserElementPickerButton from './BrowserElementPickerButton.svelte';
   import BrowserStatusControl from './BrowserStatusControl.svelte';
   import { toWebviewCaptureRect } from './element-picker-coordinates';
@@ -112,6 +114,8 @@
     /** Persisted viewport mode for this tab; legacy tabs default to fit. */
     viewport?: BrowserTabViewport;
     onViewportChange?: (viewport: BrowserTabViewport) => void;
+    /** Intent OS: show the page alone in a full-screen window (replaces Open in external browser). */
+    onFullScreen?: () => void;
   }
 
   let {
@@ -128,7 +132,10 @@
     ownerAgentId,
     viewport = { mode: 'fit' },
     onViewportChange,
+    onFullScreen,
   }: Props = $props();
+  // Intent OS has no external browser: its Open in external browser would only reopen the page here.
+  const intentOs = isIntentOsRenderer();
 
   // Reactive readable for per-tab pending zoom requests dispatched by the
   // menu zoom sagas. The selector form (called at component init) returns a
@@ -172,6 +179,28 @@
       // WebView not yet attached to DOM
     }
     appStore.dispatch(clearBrowserTabZoomRequest(_workspaceId, tabId));
+  });
+
+  // Labs: main owns the page as a native view and this tab shows a
+  // BrowserViewSlot instead of a <webview>. The mode is fixed for the run;
+  // until main answers at app start it reads as unknown and tabs use
+  // <webview>. A tab without a tabId keeps <webview>.
+  const pagesMode$ = browserPagesMode;
+  const mainOwned = $derived($pagesMode$ === 'main' && !!tabId);
+
+  // Without tab windows (the Labs setting is off), the page fills the screen
+  // itself; Escape gives it back.
+  function enterPageFullScreen() {
+    void webviewRef
+      ?.executeJavaScript('document.documentElement.requestFullscreen()', true)
+      .catch((error: unknown) => logger.warn('Page full screen failed', { error }));
+  }
+  const fullScreenAction = $derived(
+    !intentOs ? undefined : (onFullScreen ?? (mainOwned ? undefined : enterPageFullScreen)),
+  );
+  $effect(() => {
+    if (!tabId || !intentOs || onFullScreen || mainOwned) return;
+    return registerPageFullScreen(tabId, enterPageFullScreen);
   });
 
   // Reference to the URL input for focusing while the identity is in edit mode.
@@ -349,6 +378,16 @@
     });
 
     if (decision.shouldLoad && decision.targetUrl) {
+      // A main-owned page outlives this component and keeps its own URL. A
+      // layout restore briefly gives registry-held tabs a blank URL, then the
+      // saved one: neither may navigate or reload the live page.
+      if (
+        untrack(() => mainOwned) &&
+        (decision.targetUrl === 'about:blank' ||
+          decision.targetUrl === untrack(() => safeWebviewUrl()))
+      ) {
+        return;
+      }
       displayUrl = decision.targetUrl;
       loadUrl(decision.targetUrl);
     }
@@ -365,7 +404,8 @@
   let lastRegisteredWebContentsId: number | undefined;
 
   function injectKeyboardInterceptor() {
-    if (!webviewRef) return;
+    // A main-owned page's app shortcuts come from main's before-input-event.
+    if (!webviewRef || mainOwned) return;
     webviewRef
       .executeJavaScript(keyboardInterceptorScript)
       .then(() => {
@@ -387,11 +427,11 @@
       // - partition: isolates cookies/storage from the main app session
       // - allowpopups: enables popup windows (required for OAuth flows)
       // These MUST be set before the first navigation (Electron requirement for partition).
-      if (!currentWebview.getAttribute('partition')) {
+      if (!mainOwned && !currentWebview.getAttribute('partition')) {
         currentWebview.setAttribute('partition', BROWSER_PANEL_PARTITION);
         logger.debug('Set partition attribute on webview', { partition: BROWSER_PANEL_PARTITION });
       }
-      if (!currentWebview.hasAttribute('allowpopups')) {
+      if (!mainOwned && !currentWebview.hasAttribute('allowpopups')) {
         currentWebview.setAttribute('allowpopups', '');
         logger.debug('Set allowpopups attribute on webview');
       }
@@ -409,7 +449,8 @@
         // every dom-ready so a recreated guest re-registers, but skips
         // same-guest navigations to avoid stacking redundant registerTab
         // calls and destroyed-hooks in the main process.
-        if (tabId) {
+        // Main registers a main-owned page itself when it creates it.
+        if (tabId && !mainOwned) {
           try {
             const webContentsId = currentWebview.getWebContentsId();
             if (webContentsId !== lastRegisteredWebContentsId) {
@@ -1127,6 +1168,10 @@
 
   function toggleDevTools() {
     if (!webviewRef || !webviewReady) return;
+    if (webviewRef.toggleDevTools) {
+      webviewRef.toggleDevTools();
+      return;
+    }
     try {
       if (webviewRef.isDevToolsOpened?.()) {
         webviewRef.closeDevTools?.();
@@ -1214,6 +1259,21 @@
     }
   }
 </script>
+
+{#snippet browserPage()}
+  {#if mainOwned && tabId}
+    <BrowserViewSlot
+      bind:webview={webviewRef}
+      {tabId}
+      workspaceId={_workspaceId}
+      url={untrack(() => currentWebviewUrl)}
+      pinned={!!ownerAgentId}
+      visible={isActive && !errorMessage}
+    />
+  {:else}
+    {@render browserWebview()}
+  {/if}
+{/snippet}
 
 {#snippet browserWebview()}
   <!--
@@ -1359,13 +1419,13 @@
             {#if isSecure}
               <Fa icon={faLock} class="shrink-0 text-muted-foreground" size="sm" />
             {/if}
-            <span class="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
-              >{identityTitle}</span
-            >
+            <span class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+              {identityTitle}
+            </span>
             {#if pageTitle && pageHostname && pageHostname !== pageTitle}
-              <span class="browser-toolbar-hostname truncate text-xs text-muted-foreground"
-                >{pageHostname}</span
-              >
+              <span class="browser-toolbar-hostname truncate text-xs text-muted-foreground">
+                {pageHostname}
+              </span>
             {/if}
           </Button>
         {/if}
@@ -1409,7 +1469,8 @@
         onGoForward={goForward}
         onToggleElementPicker={() => void toggleElementPicker()}
         onViewportChange={(nextViewport) => onViewportChange?.(nextViewport)}
-        onOpenExternal={openInExternalBrowser}
+        onOpenExternal={intentOs ? undefined : openInExternalBrowser}
+        onFullScreen={fullScreenAction}
         onCopyUrl={copyCurrentUrl}
         onScreenshot={captureScreenshot}
         onOpenConsole={() => openDevToolsPanel('console')}
@@ -1425,9 +1486,10 @@
     {#if isUrlValid && !isRecreatingWebview && !isGuestDestroyed}
       <BrowserDeviceFrame
         {viewport}
+        chromeOutside={mainOwned}
         onViewportChange={(nextViewport) => onViewportChange?.(nextViewport)}
       >
-        {@render browserWebview()}
+        {@render browserPage()}
       </BrowserDeviceFrame>
     {:else if url && !isRecreatingWebview && !isGuestDestroyed}
       <!-- URL is invalid or blocked - show error with details -->

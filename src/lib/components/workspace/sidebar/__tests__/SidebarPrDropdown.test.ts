@@ -5,13 +5,19 @@ import { ensureWorkspacePullRequestPool } from '$features/workspace/workspace-de
 import { handleLink } from '$features/navigation/link-handler';
 import { m } from '$shared/paraglide/messages.js';
 import SidebarPrDropdown from '../SidebarPrDropdown.svelte';
-import type { WorkspacePRPresentationRow } from '../workspace-pr-presentation';
+import {
+  getPRStatusPresentation,
+  type WorkspacePRPresentationRow,
+} from '../workspace-pr-presentation';
 
 vi.mock('$features/workspace/workspace-detail-hydration', () => ({
   ensureWorkspacePullRequestPool: vi.fn(),
 }));
 vi.mock('$features/navigation/link-handler', () => ({ handleLink: vi.fn() }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   isWorkspacePullRequestPoolTruncated: () => false,
 }));
 beforeEach(() => vi.clearAllMocks());
@@ -61,6 +67,20 @@ describe('SidebarPrDropdown hydration', () => {
     expect(screen.getByRole('menu')).toBeTruthy();
     await fireEvent.click(screen.getByRole('menuitem', { name: /Keep visible/ }));
     expect(handleLink).toHaveBeenCalledWith(row.url, { workspaceId: 'ws-pr' });
+  });
+
+  it.each([
+    [{ queued: true, ...getPRStatusPresentation('open', true) }, 'hourglass'],
+    [{ status: 'merged' as const }, 'merge'],
+    [{}, 'pull-request'],
+  ])('leads the trigger with the %o glyph', (overrides, glyph) => {
+    render(SidebarPrDropdown, { rows: [{ ...row, ...overrides }], workspaceId: 'ws-pr' });
+    expect(
+      screen
+        .getByRole('button')
+        .querySelector('[data-sidebar-action-icon]')
+        ?.getAttribute('data-sidebar-action-icon'),
+    ).toBe(glyph);
   });
 
   it('does not create a fake empty menu or fetch until a PR exists', () => {

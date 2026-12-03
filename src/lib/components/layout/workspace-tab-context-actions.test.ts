@@ -14,6 +14,7 @@ import {
 
 describe('workspace tab context actions', () => {
   const order = ['first', 'middle', 'last'];
+  beforeEach(() => store.init());
 
   it('closes every tab except the target for Close Others', () => {
     expect(getWorkspaceTabBulkCloseIds(order, 'middle', 'others')).toEqual(['first', 'last']);

@@ -10,12 +10,14 @@ import { subscribeAgentWorkers, type AgentWorkersChannel } from './agent-workers
 import type { AgentWorkersState, WorkerSnapshot } from './types';
 import { workerFixture, workerSnapshotFixture } from './agent-workers.fixture';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-  backendUnsubscribe: vi.fn().mockResolvedValue(undefined),
-  onBackendNotification: vi.fn(),
-  onBackendReconnected: vi.fn(),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    backendUnsubscribe: vi.fn().mockResolvedValue(undefined),
+    onBackendNotification: vi.fn(),
+    onBackendReconnected: vi.fn(),
+  }),
+);
 
 const ws = workerSnapshotFixture.workspaceId;
 const agent = workerSnapshotFixture.agentId;

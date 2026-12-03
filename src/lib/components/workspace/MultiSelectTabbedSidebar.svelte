@@ -2,6 +2,16 @@
   import { isCmdClickModifier } from '$shared/utils/link-helpers';
   import WorkspaceHomePanelGate from '$features/workspace-home/components/WorkspaceHomePanelGate.svelte';
   import './multi-select-sidebar-transitions.css';
+  import WorkspaceRelatedList from '$features/workspace-lineage/WorkspaceRelatedList.svelte';
+  import {
+    selectCanStartWorkspaceFrom,
+    selectWorkspaceLineageRows,
+    selectWorkspaceParentMissing,
+  } from '$features/workspace-lineage/workspace-lineage-selectors';
+  import { shouldLoadRetiredRelatives } from '$features/workspace-lineage/workspace-lineage';
+  import { openNewWorkspaceFrom } from '$features/workspace-lineage/open-new-workspace-from';
+  import { retiredWorkspacesOptIn } from '$lib/utils/retired-workspaces-opt-in.svelte';
+  import { openAndShowWorkspace } from '$lib/utils/show-workspace';
   import {
     selectStagedWorkingChanges,
     selectUnstagedWorkingChanges,
@@ -11,7 +21,14 @@
     selectActiveTab,
     selectAllTabs,
     selectFocusedPanelId,
+    selectWorkspaceHasBrowserTabs,
   } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
+  import { selectTerminalsForWorkspace } from '$store/renderer/slices/terminals/terminals-selectors';
+  import {
+    selectWorkspaceScriptEntries,
+    selectWorkspaceScriptsConfirmedEmpty,
+  } from '$store/renderer/slices/scripts/scripts-selectors';
+  import { getRunningScriptBrowserTarget } from '$features/scripts/utils/running-script-browser-target';
   import OpenComboButton from '$features/external-editors/components/OpenComboButton.svelte';
   import {
     markNoteRead,
@@ -23,6 +40,7 @@
     fetchOrphanedDelegatedAgentsRequested,
     fetchRetiredAgentsRequested,
     restoreRetiredAgentRequested,
+    tidyUpNotesRequested,
   } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
   import {
     selectAllWorkspaceAgents,
@@ -87,6 +105,7 @@
     selectWorkspaceSavedScriptContext,
     selectWorkspaceActivePullRequest,
     selectWorkspaceById,
+    selectWorkspaceItems,
   } from '$store/renderer/slices/workspace/workspace-selectors';
   import {
     selectAllNotes,
@@ -106,14 +125,15 @@
   import { store as appStore } from '$store/renderer/store';
   import { selectIsCollapsed } from '$store/renderer/slices/ui-layout/ui-layout-selectors';
   import {
+    isSidebarTabAvailable,
     normalizeSelectedTabs,
     orderSelectedTabs,
-    GIT_ONLY_TAB_IDS,
     OWNER_ONLY_TAB_IDS,
     TAB_DEFINITIONS,
     type TabId,
   } from './multi-select-sidebar-tabs';
   import { m } from '$shared/paraglide/messages.js';
+  import IntentAppLauncherButton from '$features/intent-apps/launcher/IntentAppLauncherButton.svelte';
   import { isPlainFolderWorkspace } from '$lib/utils/plain-folder-workspace';
 
   interface Props {
@@ -290,29 +310,51 @@
   const presencePeople$ = selectWorkspacePeopleTilePeople(workspaceIdStore);
   const peopleInvites$ = selectWorkspacePeopleInvites(workspaceIdStore);
   const showPeople = $derived($presencePeople$.length > 0 || $peopleInvites$.length > 0);
-  const selectedTabIds = selectMultiSelectSidebarSelectedTabIds(workspaceIdStore);
-  const selectedTabs = $derived(
-    normalizeSelectedTabs(
-      $selectedTabIds,
-      isCollaborator,
-      showPeople,
-      !!$scriptContext$,
-      plainFolder,
-    ),
+  // Workspace lineage: the Related section shows only with a parent or children.
+  const lineageRows$ = selectWorkspaceLineageRows(workspaceIdStore);
+  const showRelated = $derived($lineageRows$.length > 0);
+  const canStartFrom$ = selectCanStartWorkspaceFrom(workspaceIdStore);
+  const allWorkspaces$ = selectWorkspaceItems();
+  const parentMissing$ = selectWorkspaceParentMissing(workspaceIdStore);
+  // Purged (retired) relatives are not in the live list. Only the active surface loads them,
+  // while Related shows or while its parent is not loaded (a purged-only parent). Derived, so a
+  // parent that loads (missing -> shown) does not count as a new activation and read again.
+  const loadRetiredRelatives = $derived(
+    shouldLoadRetiredRelatives({
+      surfaceActive: active,
+      relatedShown: showRelated,
+      parentMissing: $parentMissing$,
+    }),
   );
+  retiredWorkspacesOptIn({
+    active: () => loadRetiredRelatives,
+    workspaces: () => $allWorkspaces$,
+    quiet: true,
+  });
+  let relatedSearchQuery = $state('');
+  const selectedTabIds = selectMultiSelectSidebarSelectedTabIds(workspaceIdStore);
+  const panelLayoutIdStore = writable(panelLayoutId);
+  $effect(() => panelLayoutIdStore.set(panelLayoutId));
+  // Browsers and Shells, like Related, show only while they have something to list.
+  const hasBrowserTabs$ = selectWorkspaceHasBrowserTabs(panelLayoutIdStore);
+  const terminals$ = selectTerminalsForWorkspace(workspaceIdStore);
+  const scripts$ = selectWorkspaceScriptEntries(workspaceIdStore);
+  const scriptsConfirmedEmpty$ = selectWorkspaceScriptsConfirmedEmpty(workspaceIdStore);
+  const tabAvailability = $derived({
+    collaborator: isCollaborator,
+    canOperateScripts: !!$scriptContext$,
+    plainFolder,
+    people: showPeople,
+    related: showRelated,
+    browsers: $hasBrowserTabs$ || !!getRunningScriptBrowserTarget($scripts$),
+    shells: (!isCollaborator && $terminals$.length > 0) || !$scriptsConfirmedEmpty$,
+  });
+  const selectedTabs = $derived(normalizeSelectedTabs($selectedTabIds, tabAvailability));
   let agentSearchQuery = $state('');
   let contextSearchQuery = $state('');
   const activeTabId = $derived(
     panelOnly && flyout?.open && flyout.tabId
-      ? [
-          ...normalizeSelectedTabs(
-            [flyout.tabId],
-            isCollaborator,
-            showPeople,
-            !!$scriptContext$,
-            plainFolder,
-          ),
-        ][0]
+      ? [...normalizeSelectedTabs([flyout.tabId], tabAvailability)][0]
       : (orderSelectedTabs(selectedTabs)[0] ?? 'agents'),
   );
   // Expanded sidebars stack every selected pane in sidebar order; collapsed previews show one.
@@ -356,8 +398,6 @@
   const stagedChanges$ = selectStagedWorkingChanges(workspaceIdStore);
   const unstagedChanges$ = selectUnstagedWorkingChanges(workspaceIdStore);
   const panelLayoutManager = $derived(getPanelLayoutManager(panelLayoutId));
-  const panelLayoutIdStore = writable(panelLayoutId);
-  $effect(() => panelLayoutIdStore.set(panelLayoutId));
   const activeTab$ = selectActiveTab(panelLayoutIdStore);
   const allPanelTabs$ = selectAllTabs(panelLayoutIdStore);
   const focusedContentType = $derived($activeTab$?.type ?? null);
@@ -797,7 +837,7 @@
     data-direction={direction}
     data-stacked={visibleTabIds.length > 1 || undefined}
   >
-    {#each TAB_DEFINITIONS.filter(({ id }) => (id !== 'people' || showPeople) && !(plainFolder && GIT_ONLY_TAB_IDS.has(id)) && !(isCollaborator && OWNER_ONLY_TAB_IDS.has(id) && !(id === 'shell' && $scriptContext$))) as tab (tab.id)}
+    {#each TAB_DEFINITIONS.filter( ({ id }) => isSidebarTabAvailable(id, tabAvailability) ) as tab (tab.id)}
       {@const tabId = tab.id}
       <section
         id={`${panelId}-${tabId}`}
@@ -854,6 +894,14 @@
                       />
                     {/if}
                   {:else if tabId === 'context'}
+                    {#if onCreateAgent}
+                      <SidebarHeaderAction
+                        icon="broom"
+                        label={m.workspace_notesTidyUp_tooltip()}
+                        data-testid="context-tidy-up-notes"
+                        onclick={() => appStore.dispatch(tidyUpNotesRequested(workspaceId))}
+                      />
+                    {/if}
                     <SidebarExpandableSearch
                       bind:query={contextSearchQuery}
                       active={active && visibleTabIds.includes('context')}
@@ -921,6 +969,20 @@
                     {/if}
                   {:else if tabId === 'changes'}
                     {@render changesRefreshAction?.()}
+                  {:else if tabId === 'related'}
+                    <SidebarExpandableSearch
+                      bind:query={relatedSearchQuery}
+                      active={active && visibleTabIds.includes('related')}
+                      scope="related"
+                      placeholder={m.workspace_lineage_related_search_placeholder()}
+                    />
+                    {#if $canStartFrom$ && $workspace}
+                      <SidebarHeaderAction
+                        icon="plus"
+                        label={m.workspace_lineage_related_new_tooltip()}
+                        onclick={() => $workspace && openNewWorkspaceFrom($workspace)}
+                      />
+                    {/if}
                   {/if}
                 </span>
               </h6>
@@ -1048,6 +1110,12 @@
                 <SidebarBrowserList {workspaceId} {panelLayoutId} />
               {:else if tabId === 'shell'}
                 <WorkspaceShellList bind:this={shellsListRef} {workspaceId} />
+              {:else if tabId === 'related'}
+                <WorkspaceRelatedList
+                  rows={$lineageRows$}
+                  searchQuery={relatedSearchQuery}
+                  onOpen={(id) => void openAndShowWorkspace(id)}
+                />
               {/if}
             </div>
           {/key}
@@ -1055,4 +1123,9 @@
       </section>
     {/each}
   </div>
+  {#if !panelOnly}
+    <div class="-mt-2 flex shrink-0 px-2 pb-2 empty:hidden" data-sidebar-footer>
+      <IntentAppLauncherButton />
+    </div>
+  {/if}
 </div>

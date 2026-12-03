@@ -46,7 +46,7 @@ describe('createProximityHover', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it('measures registered items, tracks pointer sessions, and allows keyboard override', () => {
+  it('measures registered items, tracks pointer sessions, and allows keyboard override', async () => {
     const container = document.createElement('div');
     const first = document.createElement('div');
     const second = document.createElement('div');
@@ -72,6 +72,7 @@ describe('createProximityHover', () => {
     const hover = createProximityHover(container);
     const firstAction = proximityItem(first, { hover, index: 0 });
     const secondAction = proximityItem(second, { hover, index: 1 });
+    await Promise.resolve();
     expect(hover.itemRects).toEqual(rects);
 
     container.dispatchEvent(new Event('pointerenter'));
@@ -89,7 +90,38 @@ describe('createProximityHover', () => {
     hover.destroy();
   });
 
-  function measureWithComputedSize(
+  it('batches registrations into one measurement after the current task', async () => {
+    const container = document.createElement('div');
+    const items = Array.from({ length: 3 }, () => document.createElement('div'));
+    const spies = items.map((item, index) =>
+      vi.spyOn(item, 'getBoundingClientRect').mockReturnValue({
+        top: index * 10,
+        left: 0,
+        width: 10,
+        height: 10,
+      } as DOMRect),
+    );
+
+    const hover = createProximityHover(container);
+    const actions = items.map((item, index) => proximityItem(item, { hover, index }));
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+
+    await Promise.resolve();
+    for (const spy of spies) expect(spy).toHaveBeenCalledTimes(1);
+    expect(hover.itemRects).toHaveLength(3);
+
+    actions[2]?.destroy?.();
+    await Promise.resolve();
+    expect(hover.itemRects[2]).toBeUndefined();
+    expect(spies[0]).toHaveBeenCalledTimes(2);
+
+    actions[0]?.destroy?.();
+    hover.destroy();
+    await Promise.resolve();
+    expect(spies[1]).toHaveBeenCalledTimes(2);
+  });
+
+  async function measureWithComputedSize(
     containerRect: { width: number; height: number },
     computed: { width: string; height: string },
   ) {
@@ -113,25 +145,29 @@ describe('createProximityHover', () => {
     } as DOMRect);
     const hover = createProximityHover(container);
     const action = proximityItem(item, { hover, index: 0 });
+    await Promise.resolve();
     const rect = hover.itemRects[0];
     action?.destroy?.();
     hover.destroy();
     return rect;
   }
 
-  it('ignores sub-pixel drift between computed size and rect on an untransformed container', () => {
+  it('ignores sub-pixel drift between computed size and rect on an untransformed container', async () => {
     // Chromium serializes computed lengths to 3 decimals; the rect keeps 175.96875.
     expect(
-      measureWithComputedSize(
+      await measureWithComputedSize(
         { width: 175.96875, height: 200.96875 },
         { width: '175.969px', height: '200.969px' },
       ),
     ).toEqual({ top: 10, left: 5, width: 50, height: 20 });
   });
 
-  it('still unscales rects under a genuine ancestor transform', () => {
+  it('still unscales rects under a genuine ancestor transform', async () => {
     expect(
-      measureWithComputedSize({ width: 100, height: 200 }, { width: '200px', height: '400px' }),
+      await measureWithComputedSize(
+        { width: 100, height: 200 },
+        { width: '200px', height: '400px' },
+      ),
     ).toEqual({ top: 20, left: 10, width: 100, height: 40 });
   });
 });

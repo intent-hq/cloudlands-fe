@@ -776,13 +776,40 @@ export const MachineRailMachineSchema = z.object({ id: z.string().min(1).max(256
 
 const RecentAgentIdSchema = z.string().min(1).max(512);
 
-export const RecentAgentVisitSchema = z
+const RecentVisitBase = {
+  connectionId: RecentAgentIdSchema,
+  workspaceId: RecentAgentIdSchema,
+  workspaceTitle: z.string().max(1024).nullable(),
+  /** A chat or tab that came on screen: main records it only for the window in use. */
+  viewed: z.boolean().optional(),
+};
+
+export const RecentAgentVisitSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      ...RecentVisitBase,
+      kind: z.literal('agent'),
+      agentId: RecentAgentIdSchema,
+      agentName: z.string().max(1024),
+    })
+    .strict(),
+  z
+    .object({
+      ...RecentVisitBase,
+      kind: z.enum(['browser', 'terminal']),
+      tabId: RecentAgentIdSchema,
+      title: z.string().max(1024),
+      url: z.string().max(4096).optional(),
+      faviconUrl: z.string().max(4096).optional(),
+    })
+    .strict(),
+]);
+
+export const RecentTabSchema = z
   .object({
     connectionId: RecentAgentIdSchema,
     workspaceId: RecentAgentIdSchema,
-    workspaceTitle: z.string().max(1024).nullable(),
-    agentId: RecentAgentIdSchema,
-    agentName: z.string().max(1024),
+    tabId: RecentAgentIdSchema,
   })
   .strict();
 
@@ -1213,12 +1240,36 @@ export const ConnectionsSetTunnelSchema = ConnectionsGetTunnelSchema.extend({
 
 export const ConnectionsOpenSchema = z.object({
   id: z.string().min(1, 'Connection ID is required'),
-  /** Open this agent in the backend's window once it shows (the recent-agent switcher). */
+  /** Open this agent or tab in the backend's window once it shows (the recent-agent switcher). */
   agent: z
-    .object({ workspaceId: z.string().min(1).max(512), agentId: z.string().min(1).max(512) })
+    .object({
+      workspaceId: z.string().min(1).max(512),
+      agentId: z.string().min(1).max(512).optional(),
+      tabId: z.string().min(1).max(512).optional(),
+    })
     .strict()
+    .refine((target) => (target.agentId === undefined) !== (target.tabId === undefined))
     .optional(),
+  /** "Switch to" in Settings → Machines: show the backend, then its Settings → Machines. */
+  switchTo: z.literal(true).optional(),
 });
+
+const AssistantBackendIdSchema = z.string().min(1).max(512);
+const AssistantWorkspaceIdSchema = z.string().min(1).max(512);
+
+export const ConnectionsWorkspaceCardsSchema = z
+  .object({
+    backendId: AssistantBackendIdSchema,
+    workspaceIds: z.array(AssistantWorkspaceIdSchema).min(1).max(50),
+  })
+  .strict();
+
+export const ConnectionsOpenWorkspaceSchema = z
+  .object({
+    backendId: AssistantBackendIdSchema,
+    workspaceId: AssistantWorkspaceIdSchema,
+  })
+  .strict();
 
 export const ConnectionsUpdateBackendSchema = z.object({
   id: z.string().min(1, 'Connection ID is required'),

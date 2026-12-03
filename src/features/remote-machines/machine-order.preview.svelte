@@ -4,20 +4,43 @@
     setupMachineOrderFixture as setup,
     type MachineOrderPreviewState,
   } from '../../test/machine-order-preview';
+  import { store } from '$store/renderer/store';
+  import {
+    keychainSyncStateCleared,
+    keychainSyncStateReceived,
+  } from '$store/renderer/slices/connections/connections-slice';
   const state = (name: MachineOrderPreviewState) => ({ props: {}, setup: () => setup(name) });
+  // On a Mac, the Hosts section also shows the iCloud Keychain sync toggle.
+  const macState = {
+    props: {},
+    setup: () => {
+      const restore = setup('owner');
+      store.dispatch(
+        keychainSyncStateReceived({ supported: true, enabled: true, status: { state: 'active' } }),
+      );
+      return () => {
+        store.dispatch(keychainSyncStateCleared());
+        restore();
+      };
+    },
+  };
   export const preview = definePreview({
     id: 'machine-order',
-    title: 'One ordered machine list in Settings → Machines (machineOrder: 1)',
+    title: 'Hosts and runners in Settings → Machines (machineOrder: 1)',
     defaultState: 'owner',
     states: {
       owner: state('owner'),
+      mac: macState,
       member: state('member'),
       saving: state('saving'),
       unsupported: state('unsupported'),
       exceptions: state('exceptions'),
       disconnected: state('disconnected'),
-      // The backend runs no agents: it reads "Orchestrator — agents run on your machines".
+      // The host runs no agents: its row shows the hub marker, and it is not its own runner.
       orchestrator: state('orchestrator'),
+      // `machineStrategy: 1`: the "Start new agents on" picker, owner and member.
+      'least-busy': state('least-busy'),
+      'least-busy-member': state('least-busy-member'),
     },
     captureReadiness: { selector: '[data-machine-order-section], [data-nodes-section]' },
   });

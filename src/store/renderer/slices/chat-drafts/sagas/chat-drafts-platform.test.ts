@@ -25,7 +25,9 @@ vi.mock('$lib/client/live/backend-transport', () => ({
   backendRequest: vi.fn(),
   onBackendNotification: vi.fn(() => () => {}),
 }));
-vi.mock('$store/renderer/store', () => ({ store: { state: {} } }));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule(),
+);
 vi.mock('$store/renderer/slices/principal/principal-context', () => ({
   getPrincipalActionContext: () => 'document-1',
   getPrincipalDraftProvenance: () => 'backend-1/principal-1',

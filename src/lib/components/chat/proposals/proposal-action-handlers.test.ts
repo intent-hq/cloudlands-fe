@@ -2,19 +2,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceCreateProposal } from '$shared/types/proposal';
 
 const mocks = vi.hoisted(() => ({
-  dispatch: vi.fn((action: unknown) => Promise.resolve(action)),
+  dispatch: vi.fn((action: any) => {
+    // The daemon accepts every request.
+    if (action?.asyncActionType) action.success(undefined);
+    return action;
+  }),
 }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
     dispatch: mocks.dispatch,
-    state: {},
-    createSelector: vi.fn((fn) => ({
-      select: fn,
-      withStore: () => () => ({ subscribe: () => () => {} }),
-    })),
-  },
-}));
+  }),
+);
 
 vi.mock('./proposal-draft-storage', () => ({ clearProposalDraft: vi.fn() }));
 

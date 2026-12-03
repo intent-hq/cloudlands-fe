@@ -9,7 +9,7 @@ import { isDockLoopbackHostname } from '../../../shared/dock-shortcuts';
 
 import { app, ipcMain, webContents } from 'electron';
 import { z } from 'zod';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { BROWSER_PROTOCOLS } from '../../../shared/constants';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
 import { workspaceCommandPayload } from '../../../shared/ipc/workspace-command-payloads';
@@ -17,6 +17,7 @@ import { Logger } from '../../../shared/logger';
 import { describeUrlForLog } from '../../../shared/utils/sanitize-credentials';
 import { executeActions, type ExecutionResult } from './browser-action-executor';
 import type { BrowserExecutionBackendContext } from './browser-exec-reverse';
+import { registerBrowserViewHandlers } from './browser-view.ipc';
 import { embeddedBrowserCdp } from './embedded-browser-cdp-service';
 import { loopbackContextFromTransport, type LoopbackRewriteContext } from './loopback-rewrite';
 import {
@@ -39,6 +40,7 @@ import {
   getBackendClientForConnection,
   getBackendIdForIpcSender,
   getConnectedDaemonProtocolVersion,
+  getLiveBackendIds,
 } from '../../backend/main/backend.ipc';
 import { getFocusedWindowBackendId } from '../../../main/window';
 import { startRailMachineRenderer } from '../../../main/machine-rail-state';
@@ -348,6 +350,27 @@ export function dockServiceAddress(url: string, backendId: string): string | und
   } catch {
     return;
   }
+}
+
+/**
+ * The daemon host of every pooled backend (reconnecting ones included), so
+ * View → Darken Websites can leave that machine's dev servers alone. Tailcat
+ * backends report no host: their pages load through a loopback tunnel port.
+ * Throws when a connection is unreadable, so the caller leaves pages light.
+ */
+export function connectedRemoteDaemonHosts(): string[] {
+  const hosts: string[] = [];
+  for (const backendId of getLiveBackendIds()) {
+    const config = getBackendClientForConnection(backendId)?.getConfig();
+    if (!config) continue;
+    const { daemonHost } = loopbackContextFromTransport(
+      backendId === LOCAL_CONNECTION_ID && config.transport === 'uds',
+      config,
+      backendId !== LOCAL_CONNECTION_ID,
+    );
+    if (daemonHost) hosts.push(daemonHost);
+  }
+  return hosts;
 }
 
 function getBrowserTunnelProvider(
@@ -661,6 +684,8 @@ export type { ExecutionResult };
  * Register browser IPC handlers
  */
 export function registerBrowserHandlers(): void {
+  // Main-owned browser views (Labs, off by default).
+  registerBrowserViewHandlers();
   logger.info('Registering browser IPC handlers');
 
   (app as NodeJS.EventEmitter).on(BACKEND_CLIENT_DISCONNECTED_EVENT, disposeTunnelManagerForClient);
@@ -686,7 +711,7 @@ export function registerBrowserHandlers(): void {
   // Register a browser tab for CDP access
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.REGISTER_TAB,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       RegisterTabSchema,
       async (event, validated) => {
         const guest = webContents.fromId(validated.webContentsId);
@@ -712,7 +737,7 @@ export function registerBrowserHandlers(): void {
   // Unregister a browser tab
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.UNREGISTER_TAB,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UnregisterTabSchema,
       async (_event, validated) => {
         embeddedBrowserCdp.unregisterTab(validated.tabId);
@@ -726,7 +751,7 @@ export function registerBrowserHandlers(): void {
   // (agent-owned) tabs scale-to-fit their panel (docs/protocol §5.9).
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.REPORT_TAB_BOUNDS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ReportTabBoundsSchema,
       async (event, validated) => {
         if (validated.width !== undefined && validated.height !== undefined) {
@@ -747,7 +772,7 @@ export function registerBrowserHandlers(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.SET_TAB_VIEWPORT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       SetTabViewportSchema,
       async (_event, validated) => {
         embeddedBrowserCdp.setTabViewport(validated.tabId, validated.viewport);
@@ -759,7 +784,7 @@ export function registerBrowserHandlers(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.OPEN_DEVTOOLS_PANEL,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       OpenDevToolsPanelSchema,
       async (_event, validated) => {
         await embeddedBrowserCdp.openDevToolsPanel(validated.tabId, validated.panel);
@@ -774,7 +799,7 @@ export function registerBrowserHandlers(): void {
   // layout on the agent:deleted commit (monorepo#2857).
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.CLEAR_AGENT_TABS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ClearAgentTabsSchema,
       async (_event, validated) => {
         const tabIds = embeddedBrowserCdp.clearAgentTabs(validated.agentId);
@@ -787,7 +812,7 @@ export function registerBrowserHandlers(): void {
   // Execute browser actions
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.EXEC,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ExecSchema,
       async (event, validated) =>
         // executeBrowserActions returns { success, results, error? } directly
@@ -812,7 +837,7 @@ export function registerBrowserHandlers(): void {
   // passthrough.
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.RESOLVE_URL,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ResolveUrlSchema,
       async (event, validated): Promise<ResolvedBrowserUrl> => {
         try {

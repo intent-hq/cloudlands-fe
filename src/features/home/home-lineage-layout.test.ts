@@ -1,0 +1,155 @@
+import { describe, expect, it } from 'vitest';
+import { WorkspaceStatus, type Workspace } from '$shared/types';
+import { WorkspaceId } from '$shared/types/branded-ids';
+import { createMockWorkspace } from '../../test/factories/workspace.factory';
+import { homeLineageContext, homeLineageView, layoutHomeLineage } from './home-lineage-layout';
+
+const hasHomeLineage = (workspaces: Workspace[]) =>
+  homeLineageView('list', workspaces, true).available;
+const memberIds = (workspaces: Workspace[]) =>
+  layoutHomeLineage(
+    workspaces,
+    new Set<string>(workspaces.map((workspace) => workspace.id)),
+  ).nodes.map((node) => node.workspace.id);
+
+function ws(id: string, parent?: string, day = 1, overrides: Partial<Workspace> = {}) {
+  return createMockWorkspace({
+    id: WorkspaceId(id),
+    title: id,
+    createdAt: `2026-11-${String(day).padStart(2, '0')}T00:00:00Z`,
+    ...(parent ? { parentWorkspaceId: parent } : {}),
+    ...overrides,
+  });
+}
+
+const all = (workspaces: Workspace[]) =>
+  new Set<string>(workspaces.map((workspace) => workspace.id));
+const cells = (workspaces: Workspace[], matches: ReadonlySet<string> = all(workspaces)) =>
+  layoutHomeLineage(workspaces, matches).nodes.map(({ workspace, column, row, context }) => [
+    workspace.id,
+    column,
+    row,
+    context,
+  ]);
+
+// root ─┬─ a ── a1
+//       └─ b
+// other ── c
+const tree = [
+  ws('root'),
+  ws('b', 'root', 3),
+  ws('a', 'root', 2),
+  ws('a1', 'a', 4),
+  ws('lonely'),
+  ws('other'),
+  ws('c', 'other', 5),
+];
+
+describe('lineage members', () => {
+  it('keeps workspaces with a parent or a child and leaves the rest out', () => {
+    expect(memberIds(tree).sort()).toEqual(['a', 'a1', 'b', 'c', 'other', 'root']);
+    expect(hasHomeLineage(tree)).toBe(true);
+    expect(hasHomeLineage([ws('lonely'), ws('alone')])).toBe(false);
+  });
+
+  it('treats a parent that is not in scope or is deleted as no parent', () => {
+    expect(hasHomeLineage([ws('orphan', 'gone')])).toBe(false);
+    expect(
+      hasHomeLineage([ws('p', undefined, 1, { status: WorkspaceStatus.Deleted }), ws('k', 'p')]),
+    ).toBe(false);
+    expect(
+      hasHomeLineage([
+        ws('p', undefined, 1, { pendingDeleteAt: '2026-12-01T00:00:00Z' }),
+        ws('k', 'p'),
+      ]),
+    ).toBe(false);
+  });
+});
+
+describe('layoutHomeLineage', () => {
+  it('puts roots first, a first child on its parent row and later siblings below', () => {
+    expect(cells(tree)).toEqual([
+      ['root', 0, 0, false],
+      ['a', 1, 0, false],
+      ['a1', 2, 0, false],
+      ['b', 1, 1, false],
+      ['other', 0, 2.35, false],
+      ['c', 1, 2.35, false],
+    ]);
+    const layout = layoutHomeLineage(tree, all(tree));
+    expect(layout.columns).toBe(3);
+    expect(layout.rows).toBe(3.35);
+    expect(layout.links).toEqual([
+      { parentId: 'root', childId: 'a' },
+      { parentId: 'a', childId: 'a1' },
+      { parentId: 'root', childId: 'b' },
+      { parentId: 'other', childId: 'c' },
+    ]);
+  });
+
+  it('keeps the ancestors of a match as context and drops the rest', () => {
+    expect(cells(tree, new Set(['a1']))).toEqual([
+      ['root', 0, 0, true],
+      ['a', 1, 0, true],
+      ['a1', 2, 0, false],
+    ]);
+  });
+
+  it('shows a matching parent without its children that do not match', () => {
+    expect(cells(tree, new Set(['other']))).toEqual([['other', 0, 0, false]]);
+  });
+
+  it('draws nothing when no lineage workspace matches', () => {
+    expect(layoutHomeLineage(tree, new Set(['lonely']))).toEqual({
+      nodes: [],
+      links: [],
+      columns: 0,
+      rows: 0,
+    });
+  });
+
+  it('roots a workspace whose parent is out of scope', () => {
+    const scoped = [ws('mid', 'outside'), ws('leaf', 'mid', 2)];
+    expect(cells(scoped)).toEqual([
+      ['mid', 0, 0, false],
+      ['leaf', 1, 0, false],
+    ]);
+  });
+});
+
+describe('homeLineageView', () => {
+  it('offers Lineage only with the capability and a workspace that has a relative', () => {
+    expect(homeLineageView('lineage', tree, true)).toEqual({ available: true, view: 'lineage' });
+    expect(homeLineageView('list', tree, true)).toEqual({ available: true, view: 'list' });
+  });
+
+  it('falls back to Board when lineage disappears while it is selected', () => {
+    expect(homeLineageView('lineage', [ws('lonely')], true)).toEqual({
+      available: false,
+      view: 'board',
+    });
+    expect(homeLineageView('lineage', tree, false)).toEqual({ available: false, view: 'board' });
+    expect(homeLineageView('list', [ws('lonely')], true)).toEqual({
+      available: false,
+      view: 'list',
+    });
+  });
+});
+
+describe('homeLineageContext', () => {
+  const root = ws('root');
+  const child = ws('child', 'root', 2);
+  const leaf = ws('leaf', 'child', 3);
+  const scope = [root, child, leaf, ws('alone')];
+
+  it('returns the faded ancestors of a match, so a click on one resolves its preview', () => {
+    const selectable = [leaf, ...homeLineageContext('lineage', scope, [leaf])];
+    expect(selectable.map((workspace) => workspace.id)).toEqual(['leaf', 'root', 'child']);
+    expect(selectable.find((workspace) => workspace.id === 'root')).toBe(root);
+  });
+
+  it('adds nothing outside the Lineage view or when every drawn card matches', () => {
+    expect(homeLineageContext('board', scope, [leaf])).toEqual([]);
+    expect(homeLineageContext('lineage', scope, scope)).toEqual([]);
+  });
+});

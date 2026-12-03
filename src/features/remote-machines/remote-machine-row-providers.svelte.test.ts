@@ -1,13 +1,13 @@
 /**
  * @vitest-environment jsdom
  *
- * Settings → "Where <backend> runs agents": a remote machine row shows the
- * providers of its last report also while it is disconnected (its normal idle
- * state), and a short note when none of them can run.
+ * Settings → "Where <backend> runs agents": a remote machine row shows
+ * connection failures and actionable provider requirements.
  */
 import { render, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import { store } from '$store/renderer/store';
+import { m } from '$shared/paraglide/messages.js';
 import DevicesSettings from '$lib/components/settings/DevicesSettings.svelte';
 import { setupMachineOrderFixture } from '../../test/machine-order-preview';
 import { machineRowNeedsNode } from './machine-facts';
@@ -28,57 +28,32 @@ function renderDisconnected() {
 const row = (section: HTMLElement, name: string) =>
   within(section).getByText(name, { selector: 'article *' }).closest('article') as HTMLElement;
 
-const providerNames = (element: HTMLElement) =>
-  within(element)
-    .queryAllByRole('img')
-    .map((icon) => icon.getAttribute('aria-label'))
-    .filter((label) => label && !['macOS', 'Linux', 'Windows'].includes(label));
-
 describe('remote machine rows while disconnected', () => {
-  it('shows the runnable providers of the last report, without its version', () => {
+  it('omits the version and availability warning when the last report has runnable providers', () => {
     const garage = row(renderDisconnected(), 'Garage node');
-    expect(garage.hasAttribute('data-remote-machine-row')).toBe(true);
-    const providers = within(garage).getByRole('list', { name: 'Available AI providers' });
-    const names = providerNames(providers);
-    expect(names).toHaveLength(2);
-    expect(names.some((name) => /claude/i.test(name!))).toBe(true);
-    expect(names.some((name) => /unsloth/i.test(name!))).toBe(true);
-    expect(names.some((name) => /grok/i.test(name!))).toBe(false);
-    expect(names.some((name) => /cortex/i.test(name!))).toBe(false);
     expect(within(garage).queryByText('0.11.197')).toBeNull();
-    expect(
-      garage.querySelector('[data-remote-machine-dot="disconnected"]')?.getAttribute('aria-label'),
-    ).toBeTruthy();
     expect(within(garage).queryByText('No providers ready')).toBeNull();
   });
 
   it('says Node.js is needed when some providers would run once it is installed', () => {
     const cache = row(renderDisconnected(), 'Cache box');
-    expect(within(cache).queryByRole('list', { name: 'Available AI providers' })).toBeNull();
     expect(within(cache).getByText('Needs Node.js')).toBeTruthy();
     expect(within(cache).queryByText('No providers ready')).toBeNull();
   });
 
-  it('says so on a saved machine row too', () => {
+  it('omits the generic availability label on the runner row of a saved host', () => {
     const studio = row(renderDisconnected(), 'Studio Mac');
-    expect(studio.hasAttribute('data-device-row')).toBe(true);
-    expect(within(studio).queryByRole('list', { name: 'Available AI providers' })).toBeNull();
-    expect(within(studio).getByText('No providers ready')).toBeTruthy();
+    expect(studio.hasAttribute('data-remote-machine-row')).toBe(true);
+    expect(within(studio).queryByText(m.remoteMachines_noProviders_label())).toBeNull();
   });
 
-  it('adds no "Disconnected" pill', () => {
-    const section = renderDisconnected();
-    expect(within(row(section, 'Garage node')).queryByText(/disconnected/i)).toBeNull();
-  });
-
-  it('leaves cloud rows unchanged', () => {
+  it('omits the provider availability warning on cloud rows', () => {
     const cloud = row(renderDisconnected(), 'Team project');
-    expect(within(cloud).queryByRole('list', { name: 'Available AI providers' })).toBeNull();
     expect(within(cloud).queryByText('No providers ready')).toBeNull();
   });
 });
 
-describe('status dots and platforms in the ordered list', () => {
+describe('runner status and platforms in the ordered list', () => {
   function renderState(state: Parameters<typeof setupMachineOrderFixture>[0]) {
     store.init();
     restore = setupMachineOrderFixture(state);
@@ -88,17 +63,17 @@ describe('status dots and platforms in the ordered list', () => {
   const dot = (element: HTMLElement) =>
     element.querySelector('[data-remote-machine-dot]') as HTMLElement;
 
-  it('greys a machine without a live link and names the state', () => {
+  it('omits the disconnected status for an idle runner', () => {
     const garage = row(renderState('disconnected'), 'Garage node');
-    expect(dot(garage).dataset.remoteMachineDot).toBe('disconnected');
-    expect(dot(garage).getAttribute('aria-label')).toMatch(/disconnected/i);
+    expect(within(garage).queryByText(m.settings_devices_statusDisconnected_label())).toBeNull();
   });
 
-  it('colours a problem and leaves its name to the badge', () => {
+  it('shows the failure status when a runner is unreachable', () => {
     const garage = row(renderState('exceptions'), 'Garage node');
-    expect(dot(garage).dataset.remoteMachineDot).toBe('unreachable');
-    expect(dot(garage).getAttribute('aria-hidden')).toBe('true');
-    expect(within(garage).getByText('Unreachable')).toBeTruthy();
+    expect(dot(garage)).toBeNull();
+    expect(
+      within(garage).getByRole('img', { name: m.remoteMachines_state_unreachable_label() }),
+    ).toBeTruthy();
   });
 
   it('shows the Linux platform on a cloud entry', () => {

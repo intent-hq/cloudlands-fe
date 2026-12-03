@@ -6,7 +6,8 @@ import AgentFailureToast from './AgentFailureToast.svelte';
 import ErrorToast from './ErrorToast.svelte';
 import ToastUndoAction from './ToastUndoAction.svelte';
 
-vi.mock('$store/renderer/slices/theme/theme-selectors', () => ({
+vi.mock('$store/renderer/slices/theme/theme-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/theme/theme-selectors')>()),
   selectIsDarkTheme: () => ({
     subscribe: (run: (value: boolean) => void) => {
       run(false);

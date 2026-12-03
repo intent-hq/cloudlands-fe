@@ -30,7 +30,7 @@ describe('SettingsSidebarNav', () => {
       agentsNavigation: createSpecialistsNavigation(),
     });
 
-    const setup = screen.getByRole('button', { name: 'Workspace setup' });
+    const setup = screen.getByRole('button', { name: 'Workspaces' });
     expect(setup.getAttribute('aria-current')).toBe('page');
     expect(
       screen.getByRole('button', { name: 'Providers' }).getAttribute('aria-current'),
@@ -46,7 +46,7 @@ describe('SettingsSidebarNav', () => {
       agentsNavigation: createSpecialistsNavigation(),
     });
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Agent defaults' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Instructions' }));
 
     expect(onSelect).toHaveBeenCalledWith('agent-behavior');
   });
@@ -55,6 +55,9 @@ describe('SettingsSidebarNav', () => {
     'display',
     'app-behavior',
     'input',
+    'passkeys',
+    'token-savings',
+    'performance',
     'agent-behavior',
     'providers',
     'connections',
@@ -78,7 +81,7 @@ describe('SettingsSidebarNav', () => {
     expect(onSelect).toHaveBeenCalledWith(id);
   });
 
-  it('selects Machines through the existing devices identifier and Mobile through its own identifier', async () => {
+  it('selects Hosts through the existing devices identifier and Mobile through its own identifier', async () => {
     const onSelect = vi.fn();
     render(SettingsSidebarNav, {
       activeTab: 'providers',
@@ -117,8 +120,8 @@ describe('SettingsSidebarNav', () => {
 
     expect(screen.queryByRole('button', { name: 'Providers' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Connections' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Workspace setup' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Agent defaults' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Workspaces' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Instructions' })).toBeTruthy();
   });
 
   it('delegates specialist navigation without making the section heading clickable', async () => {

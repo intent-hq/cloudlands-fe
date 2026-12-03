@@ -263,7 +263,6 @@ function* installWorkspace(
       workspace.id,
       agentId ?? null,
       request.agentTitle,
-      request.coordinator,
       undefined,
       workspace.contextLinks ?? request.createRequest?.contextLinks ?? [],
     ),

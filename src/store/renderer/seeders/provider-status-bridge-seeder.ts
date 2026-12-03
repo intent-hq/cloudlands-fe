@@ -33,8 +33,9 @@
  *                 CLI directly — presence requires BOTH `opencode` and
  *                 `unsloth` to resolve; local-only — no login surface, so
  *                 available ⇒ authenticated.
- *  - cursor:      daemon discovery's installed and gatedOff verdict (the
- *                 daemon resolves the `cursor-agent` CLI).
+ *  - cursor / dsh: daemon discovery's installed and gatedOff verdict (the
+ *                 daemon resolves `cursor-agent` / `dsh`), plus its refusal
+ *                 reason for a CLI it will not run.
  *  - auth (all):  `host.providerAuthStatus` — `true`/`false` verdicts attach
  *                 to available providers; the wire `null` (unknown) folds to
  *                 undefined so no indicator renders.
@@ -178,13 +179,13 @@ function withAuth(
  */
 async function getProviderAvailability(): Promise<ProviderAvailabilityResult> {
   if (selectHostRole.select(appStore.state) === 'member') {
-    const [discovery, auth] = await Promise.all([fetchProviderDiscovery(), getAuthVerdicts()]);
+    const [discovery, auth] = await Promise.all([discoveryRead.shared(), getAuthVerdicts()]);
     const statuses = Object.fromEntries(
       Object.entries(PROVIDER_AVAILABILITY_KEY_TO_ID).map(([key, id]) => [
         key,
         withAuth(
-          id === 'cursor'
-            ? cursorStatusFromDiscovery(discovery)
+          id in REFUSABLE_PROVIDER_WARNINGS
+            ? refusableStatusFromDiscovery(discovery, id)
             : withVersion(providerStatusFromDiscovery(discovery, id), discovery, id),
           auth[id],
         ),
@@ -197,18 +198,13 @@ async function getProviderAvailability(): Promise<ProviderAvailabilityResult> {
     };
   }
   const [auggieCheck, toolsResult, authVerdicts, discovery, mock] = await Promise.all([
-    checkAuggie(),
-    backendRequest<HostToolAvailabilityResult>('host.toolAvailability', {
-      // `codex-acp` (the adapter) rides along for the codex warning —
-      // availability itself keys off the real `codex` CLI. `npx` rides
-      // along as the codex adapter's pinned fallback runner.
-      tools: [...Object.values(PROVIDER_BINARIES), CODEX_ACP_BINARY, 'npx'],
-    }),
+    auggieRead.shared(),
+    toolsRead.shared(),
     getAuthVerdicts(),
     // Serves Antigravity and Claude availability. A
     // successful discovery can omit a provider; a failed discovery is unknown
     // and must reach the existing failure envelope.
-    fetchProviderDiscovery(),
+    discoveryRead.shared(),
     // Main-side env gating via the preload bridge (packaged app only).
     checkMockProvider(),
   ]);
@@ -224,8 +220,13 @@ async function getProviderAvailability(): Promise<ProviderAvailabilityResult> {
   const auggie: ProviderStatus = { available: auggieCheck.available === true };
   const claudeCode = claudeCodeStatusFromDiscovery(discovery);
   const antigravity = antigravityFromDiscovery(discovery);
-  const cursor = cursorStatusFromDiscovery(discovery);
-  const codex: ProviderStatus = { available: tool(PROVIDER_BINARIES.codex).available === true };
+  const cursor = refusableStatusFromDiscovery(discovery, 'cursor');
+  const dsh = refusableStatusFromDiscovery(discovery, 'dsh');
+  const codex = withBundledCli(
+    { available: tool(PROVIDER_BINARIES.codex).available === true },
+    discovery,
+    'codex',
+  );
   // cortex: presence of the `cortex` CLI; no auth surface probed (the
   // daemon's providerAuthStatus sweep does not cover cortex).
   const cortex: ProviderStatus = { available: tool(PROVIDER_BINARIES.cortex).available === true };
@@ -233,14 +234,14 @@ async function getProviderAvailability(): Promise<ProviderAvailabilityResult> {
   // fallback — warn when the CLI is present but neither can run.
   if (
     codex.available &&
+    !codex.viaNpx &&
     tool(CODEX_ACP_BINARY).available !== true &&
     tool('npx').available !== true
   ) {
     codex.warning = CODEX_ADAPTER_MISSING_WARNING;
   }
-  const opencode: ProviderStatus = {
-    available: tool(PROVIDER_BINARIES.opencode).available === true,
-  };
+  const opencodeInstalled = tool(PROVIDER_BINARIES.opencode).available === true;
+  const opencode: ProviderStatus = { available: opencodeInstalled };
   const pi: ProviderStatus = { available: tool(PROVIDER_BINARIES.pi).available === true };
   const droid: ProviderStatus = { available: tool(PROVIDER_BINARIES.droid).available === true };
   const grok: ProviderStatus = { available: tool(PROVIDER_BINARIES.grok).available === true };
@@ -249,7 +250,7 @@ async function getProviderAvailability(): Promise<ProviderAvailabilityResult> {
   // directly); local-only, so available ⇒ authenticated (the daemon's
   // managed server injects its own API key).
   const unsloth: ProviderStatus = {
-    available: opencode.available && tool(PROVIDER_BINARIES.unsloth).available === true,
+    available: opencodeInstalled && tool(PROVIDER_BINARIES.unsloth).available === true,
   };
   if (unsloth.available) unsloth.authenticated = true;
 
@@ -262,6 +263,7 @@ async function getProviderAvailability(): Promise<ProviderAvailabilityResult> {
   withAuth(grok, authVerdicts['grok']);
   withAuth(antigravity, authVerdicts['antigravity']);
   withAuth(cursor, authVerdicts['cursor']);
+  withAuth(dsh, authVerdicts['dsh']);
 
   const providers = {
     auggie,
@@ -276,9 +278,16 @@ async function getProviderAvailability(): Promise<ProviderAvailabilityResult> {
     unsloth,
     antigravity,
     cursor,
+    dsh,
   };
   for (const [key, id] of Object.entries(PROVIDER_AVAILABILITY_KEY_TO_ID)) {
-    withVersion(providers[key as keyof typeof providers], discovery, id);
+    const status = providers[key as keyof typeof providers];
+    // Not installed but runnable from its npm package: available through npx.
+    if (!status.available && withNpxFallback(status, discovery, id).available) {
+      withAuth(status, authVerdicts[id]);
+    }
+    signedOutUnlessConfirmed(status, id);
+    withVersion(status, discovery, id);
   }
 
   return {
@@ -294,7 +303,8 @@ async function getProviderAvailability(): Promise<ProviderAvailabilityResult> {
       grok.available ||
       unsloth.available ||
       antigravity.available ||
-      cursor.available,
+      cursor.available ||
+      dsh.available,
     providers,
     hiddenProviders,
   };
@@ -310,6 +320,63 @@ function providerStatusFromDiscovery(
   return { available: row?.installed === true && !row.gatedOff };
 }
 
+/**
+ * A provider running through npx has no installed CLI, so it is rarely
+ * signed in: show Log in until the daemon confirms a sign-in. The daemon
+ * keeps an unknown verdict unknown (it must not block agent creation).
+ * OpenCode is exempt: its free models need no account.
+ */
+function signedOutUnlessConfirmed(status: ProviderStatus, providerId: string): ProviderStatus {
+  if (status.viaNpx && providerId !== 'opencode' && status.authenticated !== true) {
+    status.authenticated = false;
+  }
+  return status;
+}
+
+/**
+ * Claude Code / Codex with no installed CLI (discovery `cliResolved: false`):
+ * launches run Intent's bundled CLI when the row has `hasNpxFallback` and npx
+ * is usable, so the provider is available through npx; otherwise nothing can
+ * launch. An installed CLI keeps its status untouched.
+ */
+function withBundledCli(
+  status: ProviderStatus,
+  discovery: ProviderDiscoverySnapshot,
+  providerId: string,
+): ProviderStatus {
+  const row = discovery.providers.find((provider) => provider.id === providerId);
+  if (!row || row.gatedOff || row.cliResolved !== false) return status;
+  const runnable =
+    row.hasNpxFallback === true &&
+    Boolean(discovery.npx?.resolvedPath) &&
+    discovery.npx?.versionOk === true;
+  status.available = runnable;
+  if (runnable) {
+    status.viaNpx = true;
+    status.hasNpxFallback = true;
+  }
+  return status;
+}
+
+/**
+ * A provider that is not installed but runs from its npm package through a
+ * usable npx (discovery `hasNpxFallback`, today OpenCode) is available via npx.
+ */
+function withNpxFallback(
+  status: ProviderStatus,
+  discovery: ProviderDiscoverySnapshot,
+  providerId: string,
+): ProviderStatus {
+  const row = discovery.providers.find((provider) => provider.id === providerId);
+  if (!row?.hasNpxFallback || row.gatedOff) return status;
+  status.hasNpxFallback = true;
+  if (!status.available && discovery.npx?.resolvedPath && discovery.npx.versionOk) {
+    status.available = true;
+    status.viaNpx = true;
+  }
+  return status;
+}
+
 /** Attach the discovered CLI version (display-only) to an available provider. */
 function withVersion(
   status: ProviderStatus,
@@ -321,19 +388,28 @@ function withVersion(
   return status;
 }
 
+/** Providers whose daemon can refuse a resolved CLI, with their row guidance. */
+const REFUSABLE_PROVIDER_WARNINGS: Record<string, (reason: string) => string> = {
+  cursor: (reason) => m.settings_providers_cursorUnsupported_warning({ reason }),
+  dsh: (reason) => m.settings_providers_dshUnsupported_warning({ reason }),
+};
+
 /**
- * Cursor from discovery, plus its CLI version and, for a refused binary (the Grok
- * agent host), the daemon's reason as row guidance instead of "not installed".
+ * A provider from discovery, plus its CLI version and, for a refused binary (Cursor's
+ * Grok agent host, a DeepSeek Harness whose upload Intent cannot turn off), the
+ * daemon's reason as row guidance instead of "not installed".
  */
-function cursorStatusFromDiscovery(discovery: ProviderDiscoverySnapshot): ProviderStatus {
-  const row = discovery.providers.find((provider) => provider.id === 'cursor');
-  const status = providerStatusFromDiscovery(discovery, 'cursor');
+function refusableStatusFromDiscovery(
+  discovery: ProviderDiscoverySnapshot,
+  providerId: string,
+): ProviderStatus {
+  const row = discovery.providers.find((provider) => provider.id === providerId);
+  const status = providerStatusFromDiscovery(discovery, providerId);
   if (row?.cliVersion) status.version = row.cliVersion;
-  if (row?.unavailableReason && !row.gatedOff) {
+  const warning = REFUSABLE_PROVIDER_WARNINGS[providerId];
+  if (row?.unavailableReason && !row.gatedOff && warning) {
     status.unavailableReason = row.unavailableReason;
-    status.warning = m.settings_providers_cursorUnsupported_warning({
-      reason: row.unavailableReason,
-    });
+    status.warning = warning(row.unavailableReason);
   }
   return status;
 }
@@ -346,6 +422,7 @@ function claudeCodeStatusFromDiscovery(discovery: ProviderDiscoverySnapshot): Pr
     discovery,
     'claude-code',
   );
+  withBundledCli(status, discovery, 'claude-code');
   if (row && !row.installed && !row.gatedOff && discovery.npx?.resolvedPath === null) {
     status.warning = CLAUDE_CODE_NPX_MISSING_WARNING;
   }
@@ -369,31 +446,66 @@ async function readProviderStatus<T>(read: () => Promise<T>): Promise<T> {
   return result;
 }
 
-let inFlightDiscovery:
-  { connection: unknown; request: Promise<ProviderDiscoverySnapshot> } | undefined;
-
-function fetchProviderDiscovery(): Promise<ProviderDiscoverySnapshot> {
-  const request = backendRequest<ProviderDiscoverySnapshot>('host.providerDiscovery', {});
-  const entry = { connection: selectPrincipalConnectionContext.select(appStore.state), request };
-  inFlightDiscovery = entry;
-  const settle = () => {
-    if (inFlightDiscovery === entry) inFlightDiscovery = undefined;
-  };
-  request.then(settle, settle);
-  return request;
-}
+/** How long a settled passive read still serves the rest of its sweep. */
+const SHARED_READ_REUSE_MS = 2_000;
+const sharedReads: Array<() => void> = [];
 
 /**
- * Discovery for display versions only: joins an in-flight request on the
- * same connection so a full sweep's per-provider checks share one probe.
- * Failures yield none.
+ * One read per connection for a passive sweep. `shared()` joins the read in
+ * flight, or reuses one that settled in the last moment, so a sweep's
+ * aggregate and per-provider checks (some read only after an earlier step)
+ * send it once. `fresh()` always starts a new read, for explicit rechecks
+ * after an install or login; its result then serves later passive reads.
  */
+function sharedRead<T>(read: () => Promise<T>): { fresh(): Promise<T>; shared(): Promise<T> } {
+  let latest: { connection: unknown; request: Promise<T>; settledAt?: number } | undefined;
+  sharedReads.push(() => (latest = undefined));
+  const connection = () => selectPrincipalConnectionContext.select(appStore.state);
+  const fresh = () => {
+    const request = read();
+    const entry: NonNullable<typeof latest> = { connection: connection(), request };
+    latest = entry;
+    request.then(
+      () => (entry.settledAt = Date.now()),
+      () => {
+        if (latest === entry) latest = undefined;
+      },
+    );
+    return request;
+  };
+  const shared = () =>
+    latest?.connection === connection() &&
+    (latest.settledAt === undefined || Date.now() - latest.settledAt < SHARED_READ_REUSE_MS)
+      ? latest.request
+      : fresh();
+  return { fresh, shared };
+}
+
+/** @internal Test isolation: forget every shared read. */
+export function __resetProviderStatusReadsForTests(): void {
+  for (const reset of sharedReads) reset();
+}
+
+const discoveryRead = sharedRead(() =>
+  backendRequest<ProviderDiscoverySnapshot>('host.providerDiscovery', {}),
+);
+const toolsRead = sharedRead(() =>
+  backendRequest<HostToolAvailabilityResult>('host.toolAvailability', {
+    // `codex-acp` (the adapter) rides along for the codex warning —
+    // availability itself keys off the real `codex` CLI. `npx` rides
+    // along as the codex adapter's pinned fallback runner.
+    tools: [...Object.values(PROVIDER_BINARIES), CODEX_ACP_BINARY, 'npx'],
+  }),
+);
+const auggieRead = sharedRead(checkAuggie);
+
+function fetchProviderDiscovery(): Promise<ProviderDiscoverySnapshot> {
+  return discoveryRead.fresh();
+}
+
+/** Discovery for display versions only. Failures yield none. */
 function discoveryForVersions(): Promise<ProviderDiscoverySnapshot | undefined> {
-  const joinable =
-    inFlightDiscovery?.connection === selectPrincipalConnectionContext.select(appStore.state)
-      ? inFlightDiscovery.request
-      : undefined;
-  return (joinable ?? fetchProviderDiscovery()).catch(() => undefined);
+  return discoveryRead.shared().catch(() => undefined);
 }
 
 /**
@@ -414,10 +526,6 @@ function antigravityFromDiscovery(discovery: ProviderDiscoverySnapshot): Provide
       : m.settings_providers_agyUpdatePending_warning({ minimum });
   }
   return status;
-}
-
-async function checkAntigravityAvailability(): Promise<ProviderStatus> {
-  return antigravityFromDiscovery(await fetchProviderDiscovery());
 }
 
 /** Main's `providers:check-single` envelope (provider-availability.service.ts). */
@@ -456,34 +564,53 @@ async function checkMockProvider(): Promise<ProviderStatus> {
  * above, defaulting to `force: true` so a login that just completed bypasses
  * the daemon's auth cache. Passive bulk loads pass `force: false` and ride
  * the daemon's cache instead. */
-async function checkSingleProvider(providerId: string, force = true): Promise<ProviderStatus> {
+async function checkSingleProvider(
+  providerId: string,
+  force = true,
+  forceAuth = false,
+): Promise<ProviderStatus> {
   if (
     selectHostRole.select(appStore.state) === 'member' ||
     DISCOVERY_STATUS_PROVIDERS.has(providerId)
   ) {
-    return checkSingleProviderStatus(providerId, force);
+    return signedOutUnlessConfirmed(
+      await checkSingleProviderStatus(providerId, force, forceAuth),
+      providerId,
+    );
   }
   const [status, discovery] = await Promise.all([
-    checkSingleProviderStatus(providerId, force),
+    checkSingleProviderStatus(providerId, force, forceAuth),
     discoveryForVersions(),
   ]);
-  return withVersion(status, discovery, providerId);
+  return withVersion(signedOutUnlessConfirmed(status, providerId), discovery, providerId);
 }
 
 /** Providers whose single check already reads discovery (and its version). */
-const DISCOVERY_STATUS_PROVIDERS = new Set(['claude-code', 'antigravity', 'cursor', 'mock']);
+const DISCOVERY_STATUS_PROVIDERS = new Set(['claude-code', 'antigravity', 'cursor', 'dsh', 'mock']);
 
 async function checkSingleProviderStatus(
   providerId: string,
   force: boolean,
+  forceAuth: boolean,
 ): Promise<ProviderStatus> {
+  // A passive check reads what the rest of its sweep reads (one discovery, one
+  // tool lookup, the all-provider auth sweep); a forced recheck reads fresh.
+  // Both resolve binaries through `host.toolAvailability`, which also checks
+  // grok's native install directory.
+  const readDiscovery = force ? fetchProviderDiscovery : discoveryRead.shared;
   const checkAuth = async (): Promise<ProviderAuthVerdict | undefined> =>
-    (await getAuthVerdicts({ providerId, force }))[providerId];
+    (await getAuthVerdicts(force || forceAuth ? { providerId, force: true } : {}))[providerId];
+  let tools: Promise<HostToolAvailabilityResult> | undefined;
+  // A tool missing from the reply is unknown, not a confirmed absence.
+  const findBinary = async (name: string): Promise<HostCheckResult | undefined> =>
+    (await (tools ??= force ? toolsRead.fresh() : toolsRead.shared()))?.tools?.[name];
 
   if (selectHostRole.select(appStore.state) === 'member') {
-    const discovery = await fetchProviderDiscovery();
+    const discovery = await readDiscovery();
     const status = withVersion(
-      providerStatusFromDiscovery(discovery, providerId),
+      providerId in REFUSABLE_PROVIDER_WARNINGS
+        ? refusableStatusFromDiscovery(discovery, providerId)
+        : providerStatusFromDiscovery(discovery, providerId),
       discovery,
       providerId,
     );
@@ -491,27 +618,25 @@ async function checkSingleProviderStatus(
   }
 
   if (providerId === 'claude-code') {
-    const status = claudeCodeStatusFromDiscovery(await fetchProviderDiscovery());
+    const status = claudeCodeStatusFromDiscovery(await readDiscovery());
     return status.available ? withAuth(status, await checkAuth()) : status;
   }
 
   if (providerId === 'antigravity') {
-    const status = await checkAntigravityAvailability();
+    const status = antigravityFromDiscovery(await readDiscovery());
     return status.available ? withAuth(status, await checkAuth()) : status;
   }
 
-  if (providerId === 'cursor') {
-    const status = cursorStatusFromDiscovery(await fetchProviderDiscovery());
+  if (providerId in REFUSABLE_PROVIDER_WARNINGS) {
+    const status = refusableStatusFromDiscovery(await readDiscovery(), providerId);
     return status.available ? withAuth(status, await checkAuth()) : status;
   }
 
   if (providerId === 'auggie') {
-    const check = await checkAuggie();
+    const check = await (force ? auggieRead.fresh() : auggieRead.shared());
     const status: ProviderStatus = { available: check.available === true };
-    if (status.available) {
-      return withAuth(status, await checkAuth());
-    }
-    return status;
+    if (!status.available) withNpxFallback(status, await readDiscovery(), providerId);
+    return status.available ? withAuth(status, await checkAuth()) : status;
   }
   if (providerId === 'mock') {
     return checkMockProvider();
@@ -520,8 +645,8 @@ async function checkSingleProviderStatus(
     // Rides the opencode binary AND requires the unsloth CLI itself;
     // local-only so available ⇒ authenticated.
     const [opencodeFound, unslothFound] = await Promise.all([
-      backendRequest<HostCheckResult>('host.findBinary', { name: PROVIDER_BINARIES.opencode }),
-      backendRequest<HostCheckResult>('host.findBinary', { name: PROVIDER_BINARIES.unsloth }),
+      findBinary(PROVIDER_BINARIES.opencode),
+      findBinary(PROVIDER_BINARIES.unsloth),
     ]);
     const status: ProviderStatus = {
       available: opencodeFound?.available === true && unslothFound?.available === true,
@@ -531,7 +656,7 @@ async function checkSingleProviderStatus(
   }
 
   const binary = PROVIDER_BINARIES[providerId];
-  const found = await backendRequest<HostCheckResult>('host.findBinary', { name: binary });
+  const found = await findBinary(binary);
   const status: ProviderStatus = { available: found?.available === true };
   if (providerId === 'codex') {
     // Static registry fact (intent-providers' `fallback_npx_package` is set
@@ -539,8 +664,16 @@ async function checkSingleProviderStatus(
     // npx-missing/too-old guidance still renders when codex is unavailable
     // (the UI gates that guidance on `hasNpxFallback && !available`).
     status.hasNpxFallback = true;
+    if (!status.available) {
+      withBundledCli(status, await readDiscovery(), providerId);
+      if (status.available) return withAuth(status, await checkAuth());
+    }
   }
-  if (!status.available) return status;
+  if (!status.available) {
+    // Not installed: runnable from its npm package through npx (OpenCode, Grok, Droid).
+    withNpxFallback(status, await readDiscovery(), providerId);
+    return status.available ? withAuth(status, await checkAuth()) : status;
+  }
 
   if (providerId === 'cortex') {
     // No auth surface — the daemon's providerAuthStatus sweep does not
@@ -553,10 +686,8 @@ async function checkSingleProviderStatus(
     // warning. Failed probes are unknowns, not confirmed absences — no
     // warning then.
     const [acp, npx] = await Promise.all([
-      backendRequest<HostCheckResult>('host.findBinary', { name: CODEX_ACP_BINARY }).catch(
-        () => undefined,
-      ),
-      backendRequest<HostCheckResult>('host.findBinary', { name: 'npx' }).catch(() => undefined),
+      findBinary(CODEX_ACP_BINARY).catch(() => undefined),
+      findBinary('npx').catch(() => undefined),
     ]);
     if (acp && acp.available !== true && npx && npx.available !== true) {
       status.warning = CODEX_ADAPTER_MISSING_WARNING;
@@ -580,6 +711,10 @@ registerMockIpcHandler(PROVIDERS_CHANNELS.GET_AVAILABILITY, async () => {
 interface ProviderDiscoveryEntry {
   id: string;
   installed: boolean;
+  /** Not installed, the provider still runs from its npm package through npx. */
+  hasNpxFallback?: boolean;
+  /** Whether the real CLI an adapter launches was found (Claude Code, Codex). */
+  cliResolved?: boolean;
   gatedOff?: string;
   resolvedPath?: string | null;
   npxOnly?: boolean;
@@ -611,10 +746,7 @@ interface ProviderDiscoveryEntry {
  */
 registerMockIpcHandler(PROVIDERS_CHANNELS.GET_PATHS, async () => {
   try {
-    const discovery = await backendRequest<{
-      providers?: ProviderDiscoveryEntry[];
-      npx?: NpxStatus;
-    }>('host.providerDiscovery', {}).catch(() => undefined);
+    const discovery = await discoveryRead.shared().catch(() => undefined);
     const paths: Record<string, string | null> = {};
     const secondaryPaths: Record<string, string | null> = {};
     const npxPackages: Record<string, string> = {};
@@ -638,11 +770,12 @@ registerMockIpcHandler(PROVIDERS_CHANNELS.GET_PATHS, async () => {
 });
 
 registerMockIpcHandler(PROVIDERS_CHANNELS.CHECK_SINGLE, async (arg) => {
-  const request = arg as { providerId?: unknown; force?: unknown } | undefined;
+  const request = arg as { providerId?: unknown; force?: unknown; forceAuth?: unknown } | undefined;
   const providerId = typeof arg === 'string' ? arg : (request?.providerId as string) || '';
   // Default force: true (explicit rechecks); passive bulk loads send
   // `force: false` so the daemon's auth cache is used.
   const force = typeof arg === 'string' ? true : request?.force !== false;
+  const forceAuth = typeof arg !== 'string' && request?.forceAuth === true;
   if (!providerId || !getItem(appStore.state.providerCatalog.providers, providerId)) {
     return {
       success: false,
@@ -654,7 +787,7 @@ registerMockIpcHandler(PROVIDERS_CHANNELS.CHECK_SINGLE, async (arg) => {
     return {
       success: true,
       providerId,
-      data: await readProviderStatus(() => checkSingleProvider(providerId, force)),
+      data: await readProviderStatus(() => checkSingleProvider(providerId, force, forceAuth)),
     };
   } catch (error) {
     return {

@@ -15,8 +15,10 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
 import { escape as escapeGlob, globSync } from 'glob';
+import { IMPORT_ALIASES, IMPORT_EXACT_ALIASES } from '../playwright/ct-import-aliases.mjs';
 import { CT_TEST_DIR, hasCtSpecSuffix, isCtSpec } from '../playwright/ct-spec-pattern.mjs';
 import { isIgnoredRootSpec, isRootSpec, ROOT_TEST_DIR } from '../playwright/root-spec-pattern.mjs';
+import { CANARY_DIR } from './check-dead-code-lib.mjs';
 import { checkDepsFresh, checkNodeSupport, ensureI18nFresh } from './check-deps-fresh.mjs';
 import { isElectronTestPathInput } from './check-electron-test-paths.mjs';
 import { isTestTypeCheckInput } from './check-test-types.mjs';
@@ -39,11 +41,15 @@ import {
   lockTimeout,
 } from './verification-lock.mjs';
 import {
+  EXEMPT_MARKER,
+  formatViolations,
+  inspectDeclaredSuites,
   listDeclaredSuites,
   selectDeclaredSuites,
+  TRIGGER_DETECTOR_FILES,
   TRIGGER_MARKER,
 } from './verify-changed-triggers.mjs';
-import { VITEST_INCLUDE_GLOB, vitestExclusions } from './vitest-suite-files.mjs';
+import { collectTestFiles, VITEST_INCLUDE_GLOB, vitestExclusions } from './vitest-suite-files.mjs';
 import {
   buildCoverage,
   laneConfig,
@@ -57,6 +63,7 @@ import {
   CONFIG_ENV,
   configurationIdentity,
   createAttempt,
+  diffSources,
   INVOCATION_ENV,
   LANE_ENV,
   loadAttempts,
@@ -65,6 +72,7 @@ import {
   RESULTS_ENV,
   sourceIdentity,
 } from './verify-changed-receipts.mjs';
+import { scriptArgs } from './script-args.mjs';
 
 export { acquireVerificationLock, defaultLockPath, lockTimeout };
 
@@ -108,7 +116,7 @@ const FORMAT_EXTENSIONS = new Set([
 const UNIT_TEST_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 // This suite executes the full required scan with the checked-in baseline.
 const TRANSLATION_INVENTORY_SUITE = 'scripts/check-hardcoded-strings.test.ts';
-// Its final test executes the checker against the real repository catalogs.
+// The suite also checks the real catalogs, so its edits re-run the fast check too.
 const LOCALE_COMPLETENESS_SUITE = 'scripts/check-i18n-completeness.test.ts';
 const LOCALE_COMPLETENESS_INPUTS = new Set([
   'project.inlang/settings.json',
@@ -306,7 +314,8 @@ function assertCanonicalPathInsideRoot(path, root, displayPath) {
   }
 }
 
-export function parseArgs(argv) {
+export function parseArgs(args) {
+  const argv = scriptArgs(args);
   const result = {
     base: null,
     dryRun: false,
@@ -319,7 +328,6 @@ export function parseArgs(argv) {
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === '--') continue;
     if (arg === '--dry-run') result.dryRun = true;
     else if (arg === '--resolved-plan') result.resolvedPlan = true;
     else if (arg === '--resume') result.resume = true;
@@ -343,7 +351,9 @@ export function parseArgs(argv) {
   if (result.dryRun && (result.resolvedPlan || result.maxUnitFiles !== undefined))
     throw new Error('Use --resolved-plan instead of --dry-run to resolve or bound unit files');
   if (result.static && (result.resolvedPlan || result.maxUnitFiles !== undefined))
-    throw new Error('--static selects no unit tests; drop --resolved-plan and --max-unit-files');
+    throw new Error(
+      '--static runs only the fixed UI invariant suites; drop --resolved-plan and --max-unit-files',
+    );
   if (result.static && result.skipCtFull)
     throw new Error('--static selects no component tests; drop --skip-ct-full');
   if (result.dryRun && result.resume)
@@ -454,57 +464,106 @@ function listCtTests(root) {
   return files.filter(isCtSpec);
 }
 
-function importTargets(source, testPath, root) {
+const IMPORT_SUFFIXES = ['', '.svelte', '.ts', '.tsx', '.js', '.mjs', '/index.ts', '/index.js'];
+
+// Exported so the parity test can resolve every shared alias through the walk.
+export function importBase(specifier, file, root) {
+  const exact = IMPORT_EXACT_ALIASES.find(([pattern]) => pattern.test(specifier));
+  if (exact) return resolve(root, exact[1]);
+  const alias = Object.entries(IMPORT_ALIASES).find(([prefix]) => specifier.startsWith(prefix));
+  if (alias) return resolve(root, alias[1], specifier.slice(alias[0].length));
+  return specifier.startsWith('.') ? resolve(root, dirname(file), specifier) : null;
+}
+
+// Every repo path a relative or aliased import may resolve to, existing or not:
+// a spec that imported a now-deleted file still matches it.
+function importTargets(source, file, root) {
   const targets = new Set();
   const importRe = /(?:from\s*|import\s*(?:\(\s*)?)["']([^"']+)["']/g;
   for (const match of source.matchAll(importRe)) {
-    const aliases = {
-      '$features/': 'src/features/',
-      '$lib/': 'src/lib/',
-      '$shared/': 'src/shared/',
-      '$store/': 'src/store/',
-    };
-    const alias = Object.entries(aliases).find(([prefix]) => match[1].startsWith(prefix));
-    if (!match[1].startsWith('.') && !alias) continue;
-    const base = alias
-      ? resolve(root, alias[1], match[1].slice(alias[0].length))
-      : resolve(root, dirname(testPath), match[1]);
-    for (const suffix of ['', '.svelte', '.ts', '.tsx', '.js', '.mjs']) {
-      targets.add(slash(relative(root, `${base}${suffix}`)));
-    }
+    const base = importBase(match[1], file, root);
+    if (!base) continue;
+    for (const suffix of IMPORT_SUFFIXES) targets.add(slash(relative(root, `${base}${suffix}`)));
+    // TypeScript ESM style: `./store.js` names `./store.ts`.
+    if (/\.[cm]?js$/.test(base)) targets.add(slash(relative(root, base.replace(/js$/, 'ts'))));
   }
   return targets;
 }
 
-// A CT spec usually mounts a host/harness `.svelte` that composes the component
-// under test, so follow one hop through each directly imported `.svelte` file
-// and add the `.svelte` files it imports.
-function hostComponentTargets(targets, root, readText) {
-  const hosted = new Set();
-  for (const host of [...targets].filter((target) => target.endsWith('.svelte'))) {
-    if (!existsSync(resolve(root, host))) continue;
-    for (const imported of importTargets(readText(host), host, root)) {
-      if (imported.endsWith('.svelte')) hosted.add(imported);
-    }
+// Above this many selected specs the full suite runs instead; specs are never
+// dropped to fit. Of 455 specs, a leaf component reaches 0-30, a shared chat
+// component 66-170 (ScrollToBottomButton.svelte: 109), and a hub store nearly
+// all, where the full suite costs little more.
+export const CT_RELATED_CAP = 200;
+
+function isSourceFile(file, root) {
+  try {
+    return CODE_EXTENSIONS.has(extname(file)) && statSync(resolve(root, file)).isFile();
+  } catch {
+    return false;
   }
-  return hosted;
 }
 
+// Walks static and dynamic imports from `entries`. Returns each reached module
+// mapped to the files that import it. `stopAt` files are reached but not read.
+function importGraph(entries, root, readText, stopAt = new Set()) {
+  const importers = new Map();
+  const visited = new Set(entries);
+  const queue = [...entries];
+  while (queue.length) {
+    const file = queue.pop();
+    for (const target of importTargets(readText(file), file, root)) {
+      if (!importers.has(target)) importers.set(target, new Set());
+      importers.get(target).add(file);
+      if (visited.has(target) || stopAt.has(target)) continue;
+      visited.add(target);
+      if (isSourceFile(target, root)) queue.push(target);
+    }
+  }
+  return importers;
+}
+
+const defaultReadText = (root) => (file) => readFileSync(resolve(root, file), 'utf8');
+
+// Changed files the harness every spec imports reaches, such as the src/test
+// helpers ct-test.ts re-exports. Like the harness, they select the full suite:
+// the CT walk does not follow the harness, or every spec would match.
+export function ctHarnessChanges(files, options = {}) {
+  const root = options.root ?? REPO_ROOT;
+  const readText = options.readText ?? defaultReadText(root);
+  if (!files.some((file) => CODE_EXTENSIONS.has(extname(file)))) return [];
+  const harness = [...CT_HARNESS_WIDE_FILES].filter((file) => isSourceFile(file, root));
+  if (!harness.length) return [];
+  const reached = importGraph(harness, root, readText);
+  return files.filter((file) => reached.has(file) && !CT_HARNESS_WIDE_FILES.has(file));
+}
+
+// CT specs a change reaches through the full import graph: a spec mounts a
+// host, which composes components, which import stores and helpers. One hop
+// through the host missed floating-scroll-to-bottom.ct.spec.ts for a
+// ScrollToBottomButton.svelte edit (cloudlands-fe#5160).
 export function findRelatedCtTests(files, options = {}) {
   const root = options.root ?? REPO_ROOT;
-  const ctTests = options.ctTests ?? listCtTests(root);
-  const readText = options.readText ?? ((file) => readFileSync(resolve(root, file), 'utf8'));
-  const sourceFiles = files.filter(
-    (file) => CODE_EXTENSIONS.has(extname(file)) && !UNIT_TEST_RE.test(file),
-  );
   const selected = new Set(
     files.filter((file) => testRunner(file) === 'ct' && existsSync(resolve(root, file))),
   );
-  for (const test of ctTests) {
-    if (selected.has(test)) continue;
-    const targets = importTargets(readText(test), test, root);
-    for (const hosted of hostComponentTargets(targets, root, readText)) targets.add(hosted);
-    if (sourceFiles.some((file) => targets.has(file))) selected.add(test);
+  const queue = files.filter(
+    (file) => CODE_EXTENSIONS.has(extname(file)) && !UNIT_TEST_RE.test(file),
+  );
+  if (!queue.length) return [...selected].sort();
+  const ctTests = options.ctTests ?? listCtTests(root);
+  const readText = options.readText ?? defaultReadText(root);
+  const specs = new Set(ctTests);
+  const importers = importGraph(ctTests, root, readText, CT_HARNESS_WIDE_FILES);
+  const seen = new Set();
+  while (queue.length) {
+    const file = queue.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const importer of importers.get(file) ?? []) {
+      if (specs.has(importer)) selected.add(importer);
+      queue.push(importer);
+    }
   }
   return [...selected].sort();
 }
@@ -748,9 +807,91 @@ function formatAndLintChecks(existing) {
   return checks;
 }
 
-// Static-only lane: what CI's Type Check & Lint fails on most often, in minutes.
-// Prettier and ESLint follow the change set; knip and every type check are
-// repo-wide, since an edit in one process can break a consumer in another.
+// The trigger-header violations this change introduced, which CI's
+// lint:verify-changed-triggers fails on: those in changed or added suites, or
+// all of them when the change edits the detector. The rest predate the change
+// and only warn, so an unrelated regression on main does not block local work.
+function blockingTriggerViolations(violations, files) {
+  if (files.some((file) => TRIGGER_DETECTOR_FILES.has(file))) return violations;
+  const changed = new Set(files);
+  return violations.filter((entry) => changed.has(entry.path));
+}
+
+function changedSuiteViolations(files, root) {
+  const changed = new Set(files);
+  const detector = files.some((file) => TRIGGER_DETECTOR_FILES.has(file));
+  const suites = collectTestFiles(root, (file) => detector || changed.has(file));
+  return blockingTriggerViolations(inspectDeclaredSuites(suites).violations, files);
+}
+
+const architectureCheck = () => ({
+  ...command('architecture', 'Architecture gates (repo-wide static scans)', [
+    'run',
+    'lint:architecture',
+  ]),
+  env: { [SKIP_WORKFLOW_LINT_ENV]: '1' },
+});
+
+const workflowLintCheck = () => ({
+  ...command('workflows', 'Workflow lint (actionlint)', ['run', 'lint:workflows']),
+  // An inherited skip from the caller's shell must not pass this lane unlinted.
+  env: { [SKIP_WORKFLOW_LINT_ENV]: '0' },
+});
+
+const packageScriptsCheck = () =>
+  command('package-scripts', 'Package scripts lint', ['run', 'lint:package-scripts']);
+const i18nCompletenessCheck = () =>
+  command('i18n-completeness', 'Locale catalog completeness', ['run', 'lint:i18n-completeness']);
+const i18nStringsCheck = () =>
+  command('i18n-strings', 'Translation strings (required inventory scan)', [
+    'run',
+    'lint:i18n-strings',
+  ]);
+const deadCodeCheck = () =>
+  command('knip', 'Dead code (knip, repo-wide)', ['run', 'lint:dead-code']);
+const uiInvariantsCheck = () =>
+  command('vitest-ui-invariants', 'Vitest UI invariants (repo-wide ratchets)', [
+    'run',
+    'test:ui-invariants',
+  ]);
+
+// The files ESLint lints with type information (eslint.config.js): their
+// rules read types from other files, so an edit anywhere in the main or preload
+// program can fail an unchanged file. Both the full and static plans lint them;
+// verify-changed.test.ts pins this list to the config.
+export const TYPE_AWARE_LINT_FILES = Object.freeze([
+  'src/main/**/*.ts',
+  'src/features/*/main/**/*.ts',
+  'src/shared/main/**/*.ts',
+  'src/shared/git/**/*.ts',
+  'src/preload/**/*.ts',
+]);
+
+// Those programs follow imports out of the /main/ folders (src/store/main,
+// src/types, feature IPC modules), so any source or program config edit runs it.
+const TYPE_AWARE_LINT_INPUT_RE = /^tsconfig\.(?:main|preload(?:\.lint)?)\.json$/;
+
+function typeAwareLintCheck(files) {
+  const input = files.some(
+    (file) =>
+      (file.startsWith('src/') && CODE_EXTENSIONS.has(extname(file))) ||
+      TYPE_AWARE_LINT_INPUT_RE.test(file),
+  );
+  if (!input) return [];
+  return [
+    command('eslint-type-aware', 'ESLint (type-aware main and preload files)', [
+      'exec',
+      'eslint',
+      '--no-error-on-unmatched-pattern',
+      ...TYPE_AWARE_LINT_FILES,
+    ]),
+  ];
+}
+
+// Static lane: what CI's Type Check & Lint job runs, minus what
+// STATIC_CI_PARITY names as skipped. Prettier and ESLint follow the change set;
+// the rest is repo-wide, since an edit in one process can break a consumer in
+// another. The UI invariant suites run last, after every type check.
 function createStaticVerificationPlan(files, root) {
   const existing = files.filter((file) => isExisting(file, root));
   return {
@@ -758,14 +899,113 @@ function createStaticVerificationPlan(files, root) {
     prerequisites: [],
     checks: [
       ...formatAndLintChecks(existing),
-      command('knip', 'Dead code (knip, repo-wide)', ['run', 'lint:dead-code']),
+      ...typeAwareLintCheck(files),
+      i18nStringsCheck(),
+      i18nCompletenessCheck(),
+      packageScriptsCheck(),
+      deadCodeCheck(),
+      command('ui-components', 'UI component audit', ['run', 'lint:ui-components']),
+      command('design-cheatsheet', 'Design cheatsheet freshness', [
+        'run',
+        'lint:design-cheatsheet',
+      ]),
+      {
+        ...command('accessibility', 'Accessibility lint', []),
+        executable: 'bash',
+        args: ['scripts/check-accessibility.sh'],
+      },
+      architectureCheck(),
+      ...(files.some(isWorkflowLintInput) ? [workflowLintCheck()] : []),
       ...typeChecks(new Set(['renderer', 'main', 'preload']), true),
-      command('test-types', 'TypeScript (unit tests, error baseline)', ['run', 'lint:test-types']),
+      uiInvariantsCheck(),
     ],
     fallbackReasons: [],
     triggerViolations: [],
+    blockingTriggerViolations: changedSuiteViolations(files, root),
   };
 }
+
+const CI_SETUP = Object.freeze({ skip: 'CI runner setup, not a check' });
+const INSTALL_CHECKED = Object.freeze({
+  skip: 'verify:static checks the install (check-deps-fresh --installed-only) before any check',
+});
+const CHANGED_FILES_ONLY =
+  'checks only the changed files; main is clean, so only they can add a finding (after a lint config edit, run pnpm run lint)';
+const ESLINT_SCOPE =
+  'lints the changed files, and every type-aware main and preload file (eslint-type-aware) when a source file or their tsconfig changes; main is clean, so nothing else can add a finding (after a lint config edit, run pnpm run lint)';
+
+const RENDERER_TSC = Object.freeze({
+  check: 'tsc-renderer',
+  note: 'runs tsc on the same tsconfig.json program, without the type-check.ts wrapper',
+});
+
+// CI's Type Check & Lint job, step by step: the static check that covers each
+// step, or why verify:static does not run it. A bare check id must run the
+// step's own command or package script; `note` says how a check differs. A
+// step that runs a chained package script maps each link under `parts`. verify:static
+// passed twice on cloudlands-fe#5283 and then this job failed on a UI invariant
+// suite; verify-changed.test.ts fails when this table and the job drift.
+export const STATIC_CI_PARITY = Object.freeze({
+  workflow: '.github/workflows/intent-pr.yml',
+  job: 'checks',
+  steps: Object.freeze({
+    Checkout: CI_SETUP,
+    'Setup pnpm': CI_SETUP,
+    'Wait before retrying pnpm setup': CI_SETUP,
+    'Retry pnpm setup': CI_SETUP,
+    'Setup Node.js': CI_SETUP,
+    'Cache pnpm store': CI_SETUP,
+    'Install dependencies': CI_SETUP,
+    'actions/setup-python': CI_SETUP,
+    "python3 -m pip install 'PyYAML==6.0.3'": CI_SETUP,
+    'python3 -I -B scripts/test-ci-event-policy.py': {
+      skip: 'tests the workflow job conditions and needs PyYAML; run it after a workflow edit',
+    },
+    'Cold-checkout gates': {
+      parts: {
+        'node scripts/check-deps-fresh.mjs': INSTALL_CHECKED,
+        'eslint --cache --cache-strategy content .': { check: 'eslint', note: ESLINT_SCOPE },
+        'lint:i18n-strings': 'i18n-strings',
+        'lint:i18n-completeness': 'i18n-completeness',
+        'lint:package-scripts': 'package-scripts',
+        'lint:dead-code': 'knip',
+        'lint:ui-components': 'ui-components',
+        'lint:design-cheatsheet': 'design-cheatsheet',
+        'format:check': { check: 'prettier', note: CHANGED_FILES_ONLY },
+      },
+    },
+    'Generate build config': 'generate-build-config',
+    'Generate IPC channels': 'generate-ipc-channels',
+    'Generate i18n messages': {
+      skip: 'setup, not a check: verify:changed generates the i18n messages before the first check',
+    },
+    'Svelte check': 'svelte-check',
+    'Type check (renderer)': RENDERER_TSC,
+    'Type check (preload)': 'tsc-preload',
+    'Accessibility lint': 'accessibility',
+    'Architecture validation': {
+      parts: {
+        'node scripts/check-deps-fresh.mjs': INSTALL_CHECKED,
+        'lint:architecture': {
+          check: 'architecture',
+          note: 'actionlint runs as its own workflows check, only when a workflow input changes: it can hang on a loaded host (cloudlands-fe#4332)',
+        },
+        'lint:verify-changed-triggers': {
+          skip: 'verify:static blocks the trigger-header violations of changed suites before any check; older ones only warn',
+        },
+        'type-check:renderer': RENDERER_TSC,
+        'test:ui-invariants': 'vitest-ui-invariants',
+      },
+    },
+    'Build main process': {
+      check: 'tsc-main',
+      note: 'type-checks tsconfig.main.json without emitting dist/main',
+    },
+    'Verify main process imports only runtime dependencies': {
+      skip: 'reads the dist/main bundle that build:main emits; verify:static writes no build output',
+    },
+  }),
+});
 
 export function createVerificationPlan(files, options = {}) {
   const root = options.root ?? REPO_ROOT;
@@ -870,27 +1110,19 @@ export function createVerificationPlan(files, options = {}) {
     }
   }
 
-  const checks = formatAndLintChecks(existing);
+  // Runs first, even when a later Vitest lane covers it: it takes seconds, and the
+  // suite lane reported a stale allowlist entry ~29 minutes in (cloudlands-fe#5048).
+  const checks = files.some(
+    (file) => /^messages\/[^/]+\.json$/.test(file) || LOCALE_COMPLETENESS_INPUTS.has(file),
+  )
+    ? [i18nCompletenessCheck()]
+    : [];
+  checks.push(...formatAndLintChecks(existing), ...typeAwareLintCheck(files));
   // actionlint can hang on a loaded host (rhysd/actionlint#702; cloudlands-fe#4332),
   // so the architecture lane skips it and it runs only for its own inputs.
-  if (architecture)
-    checks.push({
-      ...command('architecture', 'Architecture gates (repo-wide static scans)', [
-        'run',
-        'lint:architecture',
-      ]),
-      env: { [SKIP_WORKFLOW_LINT_ENV]: '1' },
-    });
-  if (workflowLint)
-    checks.push({
-      ...command('workflows', 'Workflow lint (actionlint)', ['run', 'lint:workflows']),
-      // An inherited skip from the caller's shell must not pass this lane unlinted.
-      env: { [SKIP_WORKFLOW_LINT_ENV]: '0' },
-    });
-  if (packageScripts)
-    checks.push(
-      command('package-scripts', 'Package scripts lint', ['run', 'lint:package-scripts']),
-    );
+  if (architecture) checks.push(architectureCheck());
+  if (workflowLint) checks.push(workflowLintCheck());
+  if (packageScripts) checks.push(packageScriptsCheck());
   if (typeCheckWrapper)
     checks.push(
       command('type-check-wrapper', 'Type check (wrapper, all programs)', ['run', 'type-check']),
@@ -911,26 +1143,8 @@ export function createVerificationPlan(files, options = {}) {
     scriptLanes.has('i18n-strings') ||
     (files.some(isEnforcedFile) && !suiteCovered(TRANSLATION_INVENTORY_SUITE))
   )
-    checks.push(
-      command('i18n-strings', 'Translation strings (required inventory scan)', [
-        'run',
-        'lint:i18n-strings',
-      ]),
-    );
-  if (
-    files.some(
-      (file) => /^messages\/[^/]+\.json$/.test(file) || LOCALE_COMPLETENESS_INPUTS.has(file),
-    ) &&
-    !suiteCovered(LOCALE_COMPLETENESS_SUITE)
-  )
-    checks.push(
-      command('i18n-completeness', 'Locale catalog completeness', [
-        'run',
-        'lint:i18n-completeness',
-      ]),
-    );
-  if (deadCode)
-    checks.push(command('knip', 'Dead code (knip, repo-wide)', ['run', 'lint:dead-code']));
+    checks.push(i18nStringsCheck());
+  if (deadCode) checks.push(deadCodeCheck());
   // Static type checks run before every test lane. A run stops at its first
   // failure, so a load-sensitive test timeout would otherwise hide a real type
   // error until it passed (cloudlands-fe#4115 needed three runs to see one).
@@ -997,25 +1211,30 @@ export function createVerificationPlan(files, options = {}) {
         ]),
       );
     }
-    if (uiInvariants) {
-      checks.push(
-        command('vitest-ui-invariants', 'Vitest UI invariants (repo-wide ratchets)', [
-          'run',
-          'test:ui-invariants',
-        ]),
-      );
-    }
+    if (uiInvariants) checks.push(uiInvariantsCheck());
   }
 
-  const fullCt = fullCtReasons.length > 0 && !options.skipCtFull;
+  for (const file of ctHarnessChanges(files, { root, readText: options.readText })) {
+    if (!fullCtReasons.includes(file)) fullCtReasons.push(file);
+  }
   // A skipped full suite still runs the specs that import a changed file, except
   // through the harness every spec imports, which would select them all again.
-  const relatedCt = fullCt
-    ? []
-    : findRelatedCtTests(
-        [...files.filter((file) => !CT_HARNESS_WIDE_FILES.has(file)), ...directCt],
-        { root, ctTests: options.ctTests, readText: options.readText },
-      );
+  // Past CT_RELATED_CAP the related specs are the full suite in all but name,
+  // so a skipped full suite runs none of them.
+  let relatedCt =
+    fullCtReasons.length > 0 && !options.skipCtFull
+      ? []
+      : findRelatedCtTests(
+          [...files.filter((file) => !CT_HARNESS_WIDE_FILES.has(file)), ...directCt],
+          { root, ctTests: options.ctTests, readText: options.readText },
+        );
+  if (relatedCt.length > CT_RELATED_CAP) {
+    fullCtReasons.push(
+      `${relatedCt.length} related component test specs (over the ${CT_RELATED_CAP}-spec cap)`,
+    );
+    relatedCt = [];
+  }
+  const fullCt = fullCtReasons.length > 0 && !options.skipCtFull;
   if (fullCt)
     checks.push(
       playwrightCommand(
@@ -1029,7 +1248,7 @@ export function createVerificationPlan(files, options = {}) {
     checks.push(
       playwrightCommand(
         'ct-related',
-        'Playwright component tests (colocated imports)',
+        'Playwright component tests (import graph)',
         ['run', 'test:ct', '--', PLAYWRIGHT_RETRIES_ARG, ...relatedCt],
         'ct',
       ),
@@ -1105,6 +1324,7 @@ export function createVerificationPlan(files, options = {}) {
         : [],
     fallbackReasons: [...new Set(fallbackReasons)].sort(),
     triggerViolations: declared.violations.map((entry) => entry.path),
+    blockingTriggerViolations: blockingTriggerViolations(declared.violations, files),
     ...(packageScripts && options.packageJsonChange
       ? { packageJsonChange: options.packageJsonChange }
       : {}),
@@ -1138,7 +1358,7 @@ export function printPlan(plan, dryRun, log = console.log) {
   const ctFullBy = plan.fullCtReasons?.join(', ');
   if (plan.checks.some((check) => check.id === 'ct-full')) {
     log(
-      `verify:changed: full component suite selected by ${ctFullBy} (CT contract); expect ${CT_FULL_EXPECTED_DURATION} for it alone. --skip-ct-full defers it to a separate run (the nightly run covers it too)`,
+      `verify:changed: full component suite selected by ${ctFullBy}; expect ${CT_FULL_EXPECTED_DURATION} for it alone. --skip-ct-full defers it to a separate run (the nightly run covers it too)`,
     );
   }
   for (const skipped of plan.skipped ?? []) {
@@ -1146,9 +1366,11 @@ export function printPlan(plan, dryRun, log = console.log) {
       `verify:changed: --skip-ct-full: skipping the full component suite selected by ${skipped.reasons.join(', ')}; run it separately with: ${skipped.command}`,
     );
   }
-  if (plan.triggerViolations?.length) {
+  const blocking = new Set((plan.blockingTriggerViolations ?? []).map((entry) => entry.path));
+  const outside = (plan.triggerViolations ?? []).filter((file) => !blocking.has(file));
+  if (outside.length) {
     log(
-      `verify:changed: warning: ${plan.triggerViolations.length} vitest suite(s) read the tree from disk without a ${TRIGGER_MARKER} header and are never selected here; see pnpm run lint:verify-changed-triggers`,
+      `verify:changed: warning: ${outside.length} vitest suite(s) outside the verified files read the tree from disk without a ${TRIGGER_MARKER} header and are never selected here; CI fails on them too, see pnpm run lint:verify-changed-triggers`,
     );
   }
   if (plan.prerequisites?.length) {
@@ -1406,6 +1628,37 @@ export async function invalidatedUnitFiles(changed, root = REPO_ROOT, options = 
     }
   }
   return { all: false, files };
+}
+
+/**
+ * Package files edited since the attempt hashed its source. Each check reads the
+ * live worktree, so after an edit a check can pass on a tree the attempt never
+ * recorded (cloudlands-fe#5290: knip passed on a fix committed mid-run).
+ * knip's canaries exist only while a dead-code scan (possibly another run's) is live.
+ */
+function sourceDrift(source, current) {
+  return diffSources(source.files, current.files).filter(
+    (path) => !path.startsWith(`${CANARY_DIR}/`),
+  );
+}
+
+const DRIFT_LIST_LIMIT = 20;
+
+function sourceDriftMessage(check, drift, failures) {
+  const listed = drift.slice(0, DRIFT_LIST_LIMIT).map((path) => `  - ${path}`);
+  if (drift.length > DRIFT_LIST_LIMIT)
+    listed.push(`  … and ${drift.length - DRIFT_LIST_LIMIT} more`);
+  return [
+    `${check.label}: files changed while verify:changed was running (an edit, or a check that wrote files such as a new snapshot), so this check and the rest no longer verify the tree it started on:`,
+    ...listed,
+    'Rerun once edits are finished; --resume reuses only the checks that finished before the change.',
+    ...(failures.length
+      ? [
+          `Earlier failures (${failures.length}):`,
+          ...failures.map(({ check: failed }) => `  - ${failed.label}`),
+        ]
+      : []),
+  ].join('\n');
 }
 
 /** Source, configuration, command and resolved-selection identities of a plan. */
@@ -1670,6 +1923,22 @@ export async function runVerificationPlan(plan, root, options = {}) {
         executed: { executable: execution.check.executable, args: execution.check.args },
       });
       const logPath = attempt ? join(attempt.directory, 'logs', `${check.id}.log`) : null;
+      // Passed or failed, a check that overlapped an edit earns no credit.
+      const stopOnDrift = () => {
+        const drift = attempt
+          ? sourceDrift(identities.source, (options.sourceIdentity ?? sourceIdentity)(root))
+          : [];
+        if (!drift.length) return;
+        attempt.append({
+          type: 'check-end',
+          id: check.id,
+          invocation,
+          command,
+          status: 'source-changed',
+          changed: drift,
+        });
+        throw new Error(sourceDriftMessage(check, drift, failures));
+      };
       try {
         const lockKey = verificationLockKey(check, env);
         if (!lockKey) await run(execution.check, root, { logPath });
@@ -1691,6 +1960,7 @@ export async function runVerificationPlan(plan, root, options = {}) {
         // Ctrl+C reaches the check and this process together, and the check's
         // exit can be handled before our own signal handler sets `terminating`.
         const interrupted = terminating || isInterruption(error);
+        if (!interrupted) stopOnDrift();
         attempt?.append({
           type: 'check-end',
           id: check.id,
@@ -1714,6 +1984,7 @@ export async function runVerificationPlan(plan, root, options = {}) {
         );
         continue;
       }
+      stopOnDrift();
       attempt?.append({
         type: 'check-end',
         id: check.id,
@@ -1769,7 +2040,7 @@ export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, opt
       'Usage: pnpm run verify:changed -- [--static] [--dry-run | --resolved-plan] [--resume] [--keep-going] [--skip-ct-full] [--max-unit-files N] [--base <ref>] [paths...]',
     );
     log(
-      '  --static: only Prettier and ESLint on the changed files, then knip, svelte-check, the renderer, main and preload type checks and the unit-test type baseline repo-wide; no tests. Runs even with nothing changed.',
+      "  --static: what CI's Type Check & Lint job runs: Prettier and ESLint on the changed files (and every type-aware main and preload file, as in a full run, when a source file changes), then the lint scans, knip, the accessibility and architecture gates, svelte-check and every type check repo-wide, and the UI invariant suites; STATIC_CI_PARITY names each skipped step. Runs even with nothing changed. Like a full run, fails first when a changed vitest suite reads the tree without a trigger header.",
     );
     log(
       '  --resume: reuse compatible passing receipts from earlier attempts and run only what remains; completes only when every current check and unit file is covered.',
@@ -1838,6 +2109,12 @@ export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, opt
         : undefined,
   });
   printPlan(plan, args.dryRun, log);
+  const blocking = plan.blockingTriggerViolations ?? [];
+  if (blocking.length) {
+    throw new Error(
+      `${blocking.length} vitest suite(s) in this change need a ${TRIGGER_MARKER} or ${EXEMPT_MARKER} header; CI's pnpm run lint:verify-changed-triggers fails on them:\n${formatViolations(blocking)}`,
+    );
+  }
   if (args.dryRun || plan.checks.length === 0) return 0;
 
   const node = checkNode({ root });

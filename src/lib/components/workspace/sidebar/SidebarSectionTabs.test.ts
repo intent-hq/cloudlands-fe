@@ -16,6 +16,14 @@ const live = await vi.hoisted(async () => {
     people: writable([]),
     invites: writable<WorkspaceInvite[]>([]),
     plainFolder: writable(false),
+    hidden: writable<string[]>([]),
+    hasBrowserTabs: writable(false),
+    browserLayoutId: {
+      current: null as null | { subscribe: (run: (id: string) => void) => () => void },
+    },
+    terminals: writable<{ id: string }[]>([]),
+    scripts: writable<{ id: string; runtime: { status: string } }[]>([]),
+    scriptsSettled: writable(true),
     dispatch: vi.fn(),
   };
 });
@@ -34,23 +42,66 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', as
   selectWorkspaceHasUnreadForegroundAgents: () => live.unread,
 }));
 
-vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', () => ({
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors')
+  >()),
   selectMultiSelectSidebarSelectedTabIds: () => live.selected,
+  selectHiddenSidebarTabIds: () => live.hidden,
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectIsWorkspaceCollaborator: () => live.collaborator,
   selectWorkspaceSavedScriptContext: () => live.scriptContext,
   selectIsPlainFolderWorkspace: () => live.plainFolder,
 }));
 
-vi.mock('$store/renderer/slices/presence/presence-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
+  selectWorkspaceHasBrowserTabs: (layoutId: typeof live.browserLayoutId.current) => {
+    live.browserLayoutId.current = layoutId;
+    return live.hasBrowserTabs;
+  },
+}));
+
+vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/terminals/terminals-selectors')
+  >()),
+  selectTerminalsForWorkspace: () => live.terminals,
+}));
+
+vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => {
+  const { derived } = await import('svelte/store');
+  return {
+    ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-selectors')>()),
+    selectWorkspaceScriptEntries: () => live.scripts,
+    selectWorkspaceScriptsConfirmedEmpty: () =>
+      derived([live.scripts, live.scriptsSettled], ([scripts, settled]) =>
+        settled ? scripts.length === 0 : false,
+      ),
+  };
+});
+
+vi.mock('$store/renderer/slices/presence/presence-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/presence/presence-selectors')>()),
   selectWorkspacePeopleTilePeople: () => live.people,
 }));
 
-vi.mock('$store/renderer/slices/workspace-share/workspace-share-selectors', () => ({
-  selectWorkspacePeopleInvites: () => live.invites,
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-share/workspace-share-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-share/workspace-share-selectors')
+    >()),
+    selectWorkspacePeopleInvites: () => live.invites,
+  }),
+);
 
 function agent(id: string, overrides: Partial<AgentSession> = {}): AgentSession {
   return {
@@ -65,6 +116,7 @@ function agent(id: string, overrides: Partial<AgentSession> = {}): AgentSession 
 }
 
 beforeEach(() => {
+  live.hidden.set([]);
   live.agents.set([]);
   live.selected.set(['agents']);
   live.unread.set(false);
@@ -73,6 +125,10 @@ beforeEach(() => {
   live.people.set([]);
   live.invites.set([]);
   live.plainFolder.set(false);
+  live.hasBrowserTabs.set(false);
+  live.terminals.set([]);
+  live.scripts.set([]);
+  live.scriptsSettled.set(true);
   live.dispatch.mockClear();
 });
 
@@ -222,6 +278,28 @@ describe('plain-folder workspaces', () => {
   });
 });
 
+describe('hidden sidebar icons', () => {
+  it('leaves hidden icons out of the collapsed rail, even an open section', () => {
+    live.hidden.set(['files', 'changes']);
+    live.selected.set(['files']);
+    const view = render(SidebarSectionTabs, {
+      props: { workspaceId: 'workspace', orientation: 'vertical' },
+    });
+
+    expect(view.queryByRole('tab', { name: 'Files' })).toBeNull();
+    expect(view.queryByRole('tab', { name: 'Changes' })).toBeNull();
+    expect(view.getByRole('tab', { name: 'Context' })).toBeTruthy();
+  });
+
+  it('keeps every section tab in the expanded sidebar', () => {
+    live.hidden.set(['files', 'changes']);
+    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+
+    expect(view.getByRole('tab', { name: 'Files' })).toBeTruthy();
+    expect(view.getByRole('tab', { name: 'Changes' })).toBeTruthy();
+  });
+});
+
 // The packaged-app build smoke opens the Agents panel through this selector
 // (e2e/build-smoke-helpers.ts → openAgentsSidebarPanel). Renaming it without
 // updating that helper broke the nightly Build Smoke from 2026-10-30.
@@ -236,5 +314,155 @@ describe('build-smoke Agents tab selector contract', () => {
     expect(live.dispatch.mock.calls).toEqual([
       [setMultiSelectSidebarSelectedTabs('workspace', ['agents'])],
     ]);
+  });
+});
+
+describe('content-gated sections', () => {
+  const tab = (view: { container: HTMLElement }, tabId: string) =>
+    view.container.querySelector(`[data-sidebar-section-tab="${tabId}"]`);
+
+  it.each(['horizontal', 'vertical'] as const)(
+    'shows Browsers only while the workspace has a browser tab (%s)',
+    async (orientation) => {
+      live.selected.set(['browser']);
+      const view = render(SidebarSectionTabs, {
+        props: { workspaceId: 'workspace', orientation },
+      });
+      expect(tab(view, 'browser')).toBeNull();
+      expect(tab(view, 'agents')?.getAttribute('aria-selected')).toBe('true');
+
+      live.hasBrowserTabs.set(true);
+      await waitFor(() =>
+        expect(view.getByRole('tab', { name: 'Browsers' }).getAttribute('aria-selected')).toBe(
+          'true',
+        ),
+      );
+      expect(view.container.querySelector('[data-sidebar-tab-in-use-dot]')).toBeNull();
+
+      live.hasBrowserTabs.set(false);
+      await waitFor(() => expect(tab(view, 'browser')).toBeNull());
+    },
+  );
+
+  it('drops an open Browsers section from the saved selection when it empties', async () => {
+    live.selected.set(['browser', 'files']);
+    live.hasBrowserTabs.set(true);
+    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    expect(tab(view, 'browser')).not.toBeNull();
+    live.dispatch.mockClear();
+
+    live.hasBrowserTabs.set(false);
+    await waitFor(() =>
+      expect(live.dispatch.mock.calls).toEqual([
+        [setMultiSelectSidebarSelectedTabs('workspace', ['files'])],
+      ]),
+    );
+  });
+
+  it('drops an open Shells section from the saved selection when it empties', async () => {
+    live.selected.set(['shell']);
+    live.terminals.set([{ id: 'terminal-1' }]);
+    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    expect(tab(view, 'shell')).not.toBeNull();
+    live.dispatch.mockClear();
+
+    live.terminals.set([]);
+    await waitFor(() =>
+      expect(live.dispatch.mock.calls).toEqual([
+        [setMultiSelectSidebarSelectedTabs('workspace', ['agents'])],
+      ]),
+    );
+  });
+
+  it('keeps a saved Browsers selection that has not loaded yet', async () => {
+    live.selected.set(['browser']);
+    render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    live.dispatch.mockClear();
+    live.scripts.set([{ id: 'build', runtime: { status: 'exited' } }]);
+    await Promise.resolve();
+    expect(live.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('reads browser tabs from the panel layout the sidebar serves', async () => {
+    const { get } = await import('svelte/store');
+    render(SidebarSectionTabs, {
+      props: { workspaceId: 'workspace', panelLayoutId: 'compact-layout' },
+    });
+    expect(get(live.browserLayoutId.current!)).toBe('compact-layout');
+  });
+
+  it('shows Browsers for a running script that serves a page', async () => {
+    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    expect(tab(view, 'browser')).toBeNull();
+    live.scripts.set([
+      {
+        id: 'dev',
+        name: 'dev',
+        runtime: { status: 'running', detectedUrl: 'http://localhost:5173' },
+      } as never,
+    ]);
+    await waitFor(() => expect(tab(view, 'browser')).not.toBeNull());
+  });
+
+  it.each(['horizontal', 'vertical'] as const)(
+    'shows Shells only while the workspace has a terminal or saved script (%s)',
+    async (orientation) => {
+      live.selected.set(['shell']);
+      const view = render(SidebarSectionTabs, {
+        props: { workspaceId: 'workspace', orientation },
+      });
+      expect(tab(view, 'shell')).toBeNull();
+
+      live.terminals.set([{ id: 'terminal-1' }]);
+      await waitFor(() =>
+        expect(
+          view.getByRole('tab', { name: 'Shells (in use)' }).getAttribute('aria-selected'),
+        ).toBe('true'),
+      );
+      live.terminals.set([]);
+      await waitFor(() => expect(tab(view, 'shell')).toBeNull());
+
+      live.scripts.set([{ id: 'build', runtime: { status: 'exited' } }]);
+      await waitFor(() => expect(view.getByRole('tab', { name: 'Shells' })).toBeTruthy());
+    },
+  );
+
+  it('shows Shells until the script list is confirmed empty', async () => {
+    live.scriptsSettled.set(false);
+    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    expect(view.getByRole('tab', { name: 'Shells' })).toBeTruthy();
+
+    live.scriptsSettled.set(true);
+    await waitFor(() => expect(tab(view, 'shell')).toBeNull());
+  });
+
+  it('keeps Shells out for a collaborator whose only shells are raw terminals', async () => {
+    live.collaborator.set(true);
+    live.terminals.set([{ id: 'terminal-1' }]);
+    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    expect(tab(view, 'shell')).toBeNull();
+
+    live.scripts.set([{ id: 'build', runtime: { status: 'exited' } }]);
+    await waitFor(() => expect(tab(view, 'shell')).not.toBeNull());
+    expect(view.container.querySelector('[data-sidebar-tab-in-use-dot]')).toBeNull();
+  });
+});
+
+describe('sidebar in-use dots', () => {
+  const dot = (view: { container: HTMLElement }, tabId: string) =>
+    view.container.querySelector(
+      `[data-sidebar-section-tab="${tabId}"] [data-sidebar-tab-in-use-dot]`,
+    );
+
+  it('marks Shell for an open terminal or a live script, not an idle one', async () => {
+    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    live.scripts.set([{ id: 'build', runtime: { status: 'exited' } }]);
+    await waitFor(() => expect(view.getByRole('tab', { name: 'Shells' })).toBeTruthy());
+    expect(dot(view, 'shell')).toBeNull();
+    live.scripts.set([{ id: 'dev', runtime: { status: 'running' } }]);
+    await waitFor(() => expect(dot(view, 'shell')).not.toBeNull());
+    live.scripts.set([]);
+    live.terminals.set([{ id: 'terminal-1' }]);
+    await waitFor(() => expect(view.getByRole('tab', { name: 'Shells (in use)' })).toBeTruthy());
   });
 });

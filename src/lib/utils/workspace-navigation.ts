@@ -33,6 +33,7 @@ import {
   openWorkspaceNote,
 } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
 import { store as appStore } from '$store/renderer/store';
+import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
 import { isSettingsRoute, navigateToRoute, SETTINGS_PREV_PATH_KEY } from './navigation.client';
 import { navigateToAppRoute, openAndShowWorkspace } from './show-workspace';
 
@@ -330,6 +331,9 @@ export interface SettingsNavigationOptions {
  */
 export async function navigateToSettings(options?: SettingsNavigationOptions): Promise<void> {
   logger.info('[navigateToSettings] Navigating to settings', options);
+  // Opening Settings while Settings is on screen can be hash-only or a no-op,
+  // which New Workspace's page-change close does not see.
+  appStore.dispatch(setShowCreateModal(false));
 
   // Build the target URL using the URL API for safe construction
   const targetUrl = new URL('/settings', window.location.origin);

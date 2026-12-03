@@ -19,9 +19,12 @@ const context = vi.hoisted(() => ({
 // Only session/transport boundaries are isolated. The configured Store,
 // catalog owner, identity, catalog/settings/model selectors, adapters,
 // reducers, and picker remain real.
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async () => {
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+    >()),
     selectAgentSession: Object.assign(() => readable(context.session), {
       select: () => context.session,
     }),
@@ -87,7 +90,14 @@ import ModelPicker from './ModelPicker.svelte';
 const { contract, artifact } = await loadTransferSelectionFixtures();
 console.info('Transfer-selection renderer input:', JSON.stringify(artifact.provenance));
 
-function hydrateFixtureState(codexEnabled: boolean, workspaceId: string) {
+function hydrateFixtureState(codexEnabled: boolean, workspaceId: string): string[] {
+  // The host's effective list (PROTOCOL settings.md "Effective provider
+  // enablement"): with a saved map an explicit entry wins, also for the
+  // default provider.
+  const saved: Record<string, boolean> = { ...contract.enabledProviders, codex: codexEnabled };
+  const enabledProviderIds = contract.providersCatalog.providers
+    .map(({ id }: { id: string }) => id)
+    .filter((id: string) => saved[id] ?? id === contract.destinationDefaults.provider);
   store.dispatch(
     setWorkspaceEntity(createMockWorkspace({ id: WorkspaceId(workspaceId), myRole: 'owner' })),
   );
@@ -105,6 +115,7 @@ function hydrateFixtureState(codexEnabled: boolean, workspaceId: string) {
             value: { ...contract.enabledProviders, codex: codexEnabled },
           },
         ] as never,
+        enabledProviderIds,
         specialists: [],
         readiness: Object.fromEntries(
           contract.providersCatalog.providers.map(({ id }: { id: string }) => [
@@ -139,6 +150,7 @@ function hydrateFixtureState(codexEnabled: boolean, workspaceId: string) {
   );
   store.dispatch(guestSessionsListReceived({ sessions: [], openIds: [], connectedIds: [] }));
   admitLegacyPrincipal();
+  return enabledProviderIds;
 }
 
 let disposeStore: () => void;
@@ -173,7 +185,7 @@ afterEach(() => {
 });
 
 async function mountSession(session: AgentSession, codexEnabled: boolean) {
-  hydrateFixtureState(codexEnabled, session.workspaceId);
+  const enabledProviderIds = hydrateFixtureState(codexEnabled, session.workspaceId);
   context.session = session;
   render(ModelPicker, {
     props: {
@@ -184,13 +196,24 @@ async function mountSession(session: AgentSession, codexEnabled: boolean) {
     },
   });
   await waitFor(() => {
-    expect(store.state.providerModels.byWorkspaceId?.[session.workspaceId]?.auggie).toBeDefined();
-    expect(store.state.providerModels.byWorkspaceId?.[session.workspaceId]?.codex).toBeDefined();
+    for (const providerId of enabledProviderIds)
+      expect(
+        store.state.providerModels.byWorkspaceId?.[session.workspaceId]?.[providerId],
+      ).toBeDefined();
   });
   await tick();
   // Model loading must preserve each daemon ID, with provenance in the
   // provider cache key. Prefixed values would exercise the legacy ID path.
+  // Only providers the host turns on load models (explicit false wins, also
+  // for the default provider).
   for (const { id: providerId } of contract.providersCatalog.providers) {
+    if (!enabledProviderIds.includes(providerId)) {
+      expect(backendRequest).not.toHaveBeenCalledWith('models.list', {
+        providerId,
+        workspaceId: session.workspaceId,
+      });
+      continue;
+    }
     expect(backendRequest).toHaveBeenCalledWith('models.list', {
       providerId,
       workspaceId: session.workspaceId,

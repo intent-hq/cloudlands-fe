@@ -6,6 +6,7 @@ import {
 import { createAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
 import { createBooleanPreference } from '@themislib/themis/utils/store/boolean-preference';
+import { isIntentOsRenderer } from '$lib/utils/intent-os-renderer';
 import { SYSTEM_LANGUAGE_PREFERENCE } from '$shared/i18n/locale-matcher';
 import { isChatContentWidth, type ChatContentWidth } from '$shared/chat-content-width';
 import type { GithubLinkDefaultAction } from '$shared/utils/link-helpers';
@@ -68,6 +69,10 @@ export type UserPreferencesState = {
   chatContentWidth: ChatContentWidth;
   /** Whether runs of consecutive tool calls and thinking steps collapse into one chat row. */
   collapseToolRuns: boolean;
+  /** Whether a finished turn's work folds behind one "Worked for" row above its final reply. */
+  collapseIntermediateOutput: boolean;
+  /** ⌘Enter (`chat.force-send`) steers a busy steerable agent instead of interrupting it. */
+  forceSendSteers: boolean;
   shellTransparencyEnabled: boolean;
   /** Linux/Windows: hide the native menu bar until Alt is pressed. */
   menuBarAutoHide: boolean;
@@ -87,8 +92,6 @@ export type UserPreferencesState = {
   /** Offers plain-folder (git-optional) creation only; existing plain-folder workspaces keep working when off. */
   labsPlainFolderWorkspacesEnabled: boolean;
   labsTabGroupsEnabled: boolean;
-  /** Labs: E2B cloud machines (setup, sandbox list, Start On). Existing E2B agents always render. */
-  labsCloudMachinesEnabled: boolean;
   /** Labs: Set up a new machine over SSH (desktop app only). */
   labsSshMachineSetupEnabled: boolean;
   /**
@@ -167,8 +170,11 @@ export const initialState: UserPreferencesStoreState = {
   chatAuroraEnabled: true,
   chatContentWidth: 'full',
   collapseToolRuns: true,
+  collapseIntermediateOutput: false,
+  forceSendSteers: false,
   shellTransparencyEnabled: true,
-  menuBarAutoHide: false,
+  // Unsaved, on for Intent OS (main mirrors the same default).
+  menuBarAutoHide: isIntentOsRenderer(),
   reduceMotionOnBattery: false,
   pauseAnimationsWhenUnfocused: false,
   labsSettingsVisible: false,
@@ -176,7 +182,6 @@ export const initialState: UserPreferencesStoreState = {
   labsRemoteAgentsEnabled: false,
   labsPlainFolderWorkspacesEnabled: false,
   labsTabGroupsEnabled: false,
-  labsCloudMachinesEnabled: false,
   labsSshMachineSetupEnabled: false,
   nativeReviewEnabled: false,
   preferencesHydrated: false,
@@ -408,6 +413,28 @@ export const setCollapseToolRuns = collapseToolRunsPreference.setAction;
 
 export const toggleCollapseToolRuns = collapseToolRunsPreference.toggleAction;
 
+const collapseIntermediateOutputPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'collapseIntermediateOutput',
+  setActionName: 'setCollapseIntermediateOutput',
+  toggleActionName: 'toggleCollapseIntermediateOutput',
+});
+
+export const setCollapseIntermediateOutput = collapseIntermediateOutputPreference.setAction;
+
+export const toggleCollapseIntermediateOutput = collapseIntermediateOutputPreference.toggleAction;
+
+const forceSendSteersPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'forceSendSteers',
+  setActionName: 'setForceSendSteers',
+  toggleActionName: 'toggleForceSendSteers',
+});
+
+export const setForceSendSteers = forceSendSteersPreference.setAction;
+
+export const toggleForceSendSteers = forceSendSteersPreference.toggleAction;
+
 const shellTransparencyPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
   field: 'shellTransparencyEnabled',
@@ -507,17 +534,6 @@ const labsTabGroupsPreference = createBooleanPreference<UserPreferencesStoreStat
 export const setLabsTabGroupsEnabled = labsTabGroupsPreference.setAction;
 
 export const toggleLabsTabGroups = labsTabGroupsPreference.toggleAction;
-
-const labsCloudMachinesPreference = createBooleanPreference<UserPreferencesStoreState>({
-  sliceName: 'userPreferences',
-  field: 'labsCloudMachinesEnabled',
-  setActionName: 'setLabsCloudMachinesEnabled',
-  toggleActionName: 'toggleLabsCloudMachines',
-});
-
-export const setLabsCloudMachinesEnabled = labsCloudMachinesPreference.setAction;
-
-export const toggleLabsCloudMachines = labsCloudMachinesPreference.toggleAction;
 
 const labsSshMachineSetupPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
@@ -656,6 +672,8 @@ userPreferencesReducer.with(setChatContentWidth, (state, { payload: [width] }) =
     : { ...state, chatContentWidth: width },
 );
 collapseToolRunsPreference.register(userPreferencesReducer);
+collapseIntermediateOutputPreference.register(userPreferencesReducer);
+forceSendSteersPreference.register(userPreferencesReducer);
 shellTransparencyPreference.register(userPreferencesReducer);
 menuBarAutoHidePreference.register(userPreferencesReducer);
 reduceMotionOnBatteryPreference.register(userPreferencesReducer);
@@ -665,7 +683,6 @@ labsMultiplayerPreference.register(userPreferencesReducer);
 labsRemoteAgentsPreference.register(userPreferencesReducer);
 labsPlainFolderWorkspacesPreference.register(userPreferencesReducer);
 labsTabGroupsPreference.register(userPreferencesReducer);
-labsCloudMachinesPreference.register(userPreferencesReducer);
 labsSshMachineSetupPreference.register(userPreferencesReducer);
 nativeReviewPreference.register(userPreferencesReducer);
 userPreferencesReducer.with(setUpdateChannel, (state, { payload: [channel] }) => ({

@@ -35,7 +35,7 @@
       closed: { props: { state: 'closed' } },
       // The codebase picker's first step: "Import a session" under "Add codebase".
       'selector-browse': { props: { state: 'selector-browse' } },
-      // The codebase picker open on its Sessions tab, with the provider filter above the rows.
+      // The codebase picker open on its Import a session step, with the provider dropdown beside the search.
       'selector-open': { props: { state: 'selector-open' } },
       // A picked session shows as the codebase, with its provider icon and the not-copied note.
       selected: { props: { state: 'selected' } },
@@ -47,7 +47,7 @@
       undated: { props: { state: 'undated' } },
       // Sessions without a codebase (folder gone or not a git repository): disabled, with a reason.
       'no-repo-root': { props: { state: 'no-repo-root' } },
-      // Several providers list sessions: the provider filter shows above the search.
+      // Several providers list sessions: the provider dropdown shows beside the search.
       'multi-provider': { props: { state: 'multi-provider' } },
       // One provider failed to list: a quiet note under the rows, the list still works.
       'provider-error': { props: { state: 'provider-error' } },

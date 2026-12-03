@@ -1,11 +1,15 @@
 <!-- Live provisioning labels and a determinate bar. Keep the bar outside
-     the Button content slot so it stays at the button’s bottom edge. -->
+     the Button content slot so it stays at the button’s bottom edge. Git's
+     download size and rate while cloning sit in a caption just below the
+     button: numbers in the label would restart its text motion on every
+     frame. -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { toStore } from 'svelte/store';
   import { cn } from '$lib/utils';
   import { selectWorkspaceCreateProgress } from '$store/renderer/slices/workspace-create-progress/workspace-create-progress-selectors';
   import { createProgressLabel } from './create-progress-label';
+  import { createProgressTransferLabel } from './create-progress-transfer';
 
   let {
     progressId,
@@ -33,6 +37,9 @@
   });
 
   const live = $derived($entry$?.sawFrame === true);
+  const transfer = $derived(
+    $entry$?.transfer ? createProgressTransferLabel($entry$.transfer) : null,
+  );
 </script>
 
 <!-- inline-flex keeps the wrapped Button's line-box geometry identical to an
@@ -53,6 +60,18 @@
         aria-valuenow={maxPercent}
         data-testid="create-progress-bar"
       ></div>
+    </div>
+  {/if}
+  {#if live && transfer}
+    <!-- Absolutely positioned, so it takes no layout space: the button sits
+         in a bottom-pinned footer and must not move while a create runs.
+         Hidden from assistive tech on purpose: it changes too often to announce. -->
+    <div
+      class="pointer-events-none absolute inset-x-0 top-full mt-1 truncate text-center text-xs text-subtle tabular-nums"
+      aria-hidden="true"
+      data-testid="create-progress-detail"
+    >
+      {transfer}
     </div>
   {/if}
 </div>

@@ -15,6 +15,7 @@ import {
   setCompactWorkspaceInitializerFormState,
   setWorkspaceInitializerLastSelectedRepo,
   setWorkspaceInitializerRecentRepos,
+  setWorkspaceInitializerBranchForRepo,
 } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
 import {
   selectCompactWorkspaceInitializerFormState,
@@ -22,6 +23,14 @@ import {
 } from '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors';
 
 import { PROVIDERS_CHANNELS, WORKSPACE_CHANNELS } from '$shared/ipc/channels';
+import { WorkspaceStatus, type Workspace } from '$shared/types';
+import { WorkspaceId } from '$shared/types/branded-ids';
+import { WORKSPACE_PREFILL_KEY } from '$store/renderer/slices/deep-links/utils/deep-link-workspace';
+import { prefillForParent } from '$features/workspace-lineage/workspace-lineage';
+import { createModalPrefillRequested } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
+import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
+import { installMockElectronBridge } from '../../../../test/ct-mock-electron-bridge';
+import { workspaceInitializationSaga } from '$store/renderer/slices/workspace-initializer/sagas/workspace-initialization-saga';
 import { modelReloadSaga } from '$store/renderer/slices/model/sagas/model-reload-saga';
 
 type WorkspaceFormScenario =
@@ -41,7 +50,120 @@ type WorkspaceFormScenario =
   | 'opening-empty'
   | 'opening-warm'
   | 'opening-hydration'
-  | 'opening-late-prefill';
+  | 'opening-late-prefill'
+  | 'parent-chip'
+  | 'parent-chip-long'
+  | 'parent-chip-submit';
+
+/** The workspace "New workspace from this" starts from in the parent-chip states. */
+function previewParentWorkspace(long: boolean): Workspace {
+  return {
+    id: WorkspaceId('preview-parent-workspace'),
+    title: long
+      ? 'Plan how workspaces started from one another are recorded, shown and navigated'
+      : 'Plan workspace lineage',
+    branch: long ? 'feat/workspace-lineage-recording-and-navigation' : 'feat/workspace-lineage',
+    repositoryPath: '/fixture/intent',
+    status: WorkspaceStatus.Active,
+    changesets: [],
+    timeline: [],
+    conversationInfo: [],
+    createdAt: '2026-11-30T09:00:00Z',
+    updatedAt: '2026-11-30T09:00:00Z',
+  };
+}
+
+declare global {
+  interface Window {
+    /** `parent-chip-submit`: every daemon request the real create saga sent, in order. */
+    __workspaceFormDaemonRequests?: Array<{ method: string; params: unknown }>;
+  }
+}
+
+/**
+ * The real creation saga against a scripted daemon that records each request. The
+ * `workspace.create` answer is an error, so the form stays open and the preview never
+ * navigates to a workspace that does not exist.
+ */
+function setupRecordedCreate(): () => void {
+  const restores: Array<() => void> = [];
+  const requests: Array<{ method: string; params: unknown }> = [];
+  window.__workspaceFormDaemonRequests = requests;
+  // The dialog's own reads stay quiet; anything else is recorded and refused.
+  const reads: Record<string, unknown> = {
+    'host.toolAvailability': { tools: { git: { available: true } } },
+    'drafts.get': null,
+    'drafts.set': null,
+    'specialist.list': { specialists: [] },
+  };
+  const restoreBridge = installMockElectronBridge((method, params) => {
+    if (method in reads) return reads[method];
+    if (method === 'specialist.get') {
+      const { id } = params as { id: string };
+      return { specialist: { id, name: 'Developer' } };
+    }
+    requests.push({ method, params });
+    throw new Error(`The workspace-form preview does not create workspaces (${method})`);
+  });
+  restores.push(
+    overrideMockIpcHandler('file:getDirectoryStatus', () => ({
+      success: true,
+      data: { exists: true, isDirectory: true, isGitRepo: true },
+    })),
+  );
+  const stopSaga = store.runSaga(workspaceInitializationSaga);
+  return () => {
+    stopSaga();
+    restores.forEach((restore) => restore());
+    restoreBridge();
+    delete window.__workspaceFormDaemonRequests;
+  };
+}
+
+/**
+ * "New workspace from this": a daemon with workspace lineage and the same `workspace-prefill`
+ * entry the Home and workspace menus write (parent chip and the parent's repository; the base
+ * branch stays the repository's default). The dialog reads it when it opens.
+ */
+function setupParentChipPrefill(long: boolean): () => void {
+  admitLegacyPrincipal('owner', { workspaceLineage: 1 });
+  const parent = previewParentWorkspace(long);
+  const originalBranches = appClient.git.getBranches;
+  const originalStatus = appClient.git.branchStatus;
+  // The parent's checkout is on its feature branch and the form saved another branch for the
+  // repository: a parent prefill must still pick the default, `main`.
+  const repository = parent.repositoryPath ?? '';
+  appClient.git.getBranches = async () => ({
+    branches: ['main', parent.branch, 'saved/topic'],
+    remoteBranches: [],
+    currentBranch: parent.branch,
+    defaultBranch: 'main',
+  });
+  store.dispatch(setWorkspaceInitializerBranchForRepo(repository, 'saved/topic'));
+  appClient.git.branchStatus = async (_repository, branch) => ({
+    branch,
+    currentBranch: parent.branch,
+    isCurrentBranch: branch === parent.branch,
+    ahead: 0,
+    behind: 0,
+    hasUncommittedChanges: false,
+  });
+  sessionStorage.setItem(WORKSPACE_PREFILL_KEY, JSON.stringify(prefillForParent(parent)));
+  // "New workspace from this" again while the dialog is open: the menu writes the prefill and
+  // asks the open dialog to re-read it.
+  const reopenFromParent = () => {
+    sessionStorage.setItem(WORKSPACE_PREFILL_KEY, JSON.stringify(prefillForParent(parent)));
+    store.dispatch(createModalPrefillRequested());
+  };
+  window.addEventListener('workspace-form:reopen-from-parent', reopenFromParent);
+  return () => {
+    window.removeEventListener('workspace-form:reopen-from-parent', reopenFromParent);
+    store.dispatch(setWorkspaceInitializerBranchForRepo(repository, ''));
+    sessionStorage.removeItem(WORKSPACE_PREFILL_KEY);
+    appClient.git.getBranches = originalBranches;
+    appClient.git.branchStatus = originalStatus;
+  };
+}
 
 export function setupWorkspaceFormPreview(
   scenario: WorkspaceFormScenario,
@@ -362,6 +484,11 @@ export function setupWorkspaceFormPreview(
       }),
     );
   }
+
+  if (scenario.startsWith('parent-chip')) {
+    restores.push(setupParentChipPrefill(scenario === 'parent-chip-long'));
+  }
+  if (scenario === 'parent-chip-submit') restores.push(setupRecordedCreate());
 
   return () => restores.reverse().forEach((restore) => restore());
 }

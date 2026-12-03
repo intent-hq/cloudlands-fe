@@ -43,6 +43,25 @@ describe('MediaLightbox', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it.each([
+    { detail: 1, closes: true },
+    { detail: 0, closes: true },
+    { detail: 2, closes: false },
+  ])('backdrop click with detail $detail closes: $closes', async ({ detail, closes }) => {
+    render(MediaLightboxHarness, { props: { initialOpen: true } });
+    const dialog = await screen.findByRole('dialog', { name: 'Media preview' });
+
+    await fireEvent.click(dialog, { detail });
+
+    if (closes) {
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'Media preview' })).toBeNull(),
+      );
+    } else {
+      expect(screen.getByRole('dialog', { name: 'Media preview' })).toBeTruthy();
+    }
+  });
+
   it('uses no fade duration when reduced motion is preferred', async () => {
     vi.spyOn(window, 'matchMedia').mockReturnValue({
       matches: true,

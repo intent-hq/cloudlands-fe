@@ -168,6 +168,33 @@ describe('QueuedMessageList', () => {
     expect(screen.getAllByRole('button', { name: 'Send immediately' })).toHaveLength(3);
   });
 
+  describe('Steer action', () => {
+    it('shows Steer only when the agent can steer, and sends with mode "steer"', async () => {
+      const onsendnow = vi.fn().mockResolvedValue('delivered');
+      const view = renderQueue({
+        props: { messages: [queued({})], isHostOwner: true, onsendnow, canSteer: true },
+      });
+      await fireEvent.click(screen.getByRole('button', { name: 'Steer' }));
+      expect(onsendnow).toHaveBeenCalledWith('q-1', 'steer');
+
+      await view.rerender({ canSteer: false });
+      expect(screen.queryByRole('button', { name: 'Steer' })).toBeNull();
+    });
+
+    it('hides Steer for a collaborator who cannot send the row now', () => {
+      renderQueue({
+        props: {
+          messages: [queued({ messageMetadata: { fromPrincipalId: 'alice' } })],
+          ownPrincipalId: 'bob',
+          ownerPrincipalId: 'alice',
+          onsendnow: vi.fn(),
+          canSteer: true,
+        },
+      });
+      expect(screen.queryByRole('button', { name: 'Steer' })).toBeNull();
+    });
+  });
+
   describe('shared queue permissions', () => {
     it.each(['participant', 'owner', 'host-owner'])(
       'guards foreign edit entry points for a %s',
@@ -1197,23 +1224,6 @@ describe('QueuedMessageList', () => {
     await tick();
     expect(transcript.scrollTop).toBe(240);
     vi.unstubAllGlobals();
-  });
-
-  it('shows retry status separately from message content until sending starts', async () => {
-    const pending = deferred<'delivered'>();
-    renderQueue({
-      props: {
-        messages: [queued({ content: 'try again', requeuedAfterFailure: true })],
-        onsendnow: () => pending.promise,
-      },
-    });
-
-    expect(screen.getByTestId('queued-message-text').textContent?.trim()).toBe('try again');
-    expect(screen.getByTestId('queued-message-retry-status').getAttribute('role')).toBe('status');
-    expect(screen.getByTestId('queued-message-retry-status').textContent?.trim()).toBe('Queued');
-    await fireEvent.click(screen.getByRole('button', { name: 'Send immediately' }));
-    expect(screen.queryByTestId('queued-message-retry-status')).toBeNull();
-    pending.resolve('delivered');
   });
 
   it('renders portable queue authors without a roster cache and keeps unknown, null and absent distinct', () => {

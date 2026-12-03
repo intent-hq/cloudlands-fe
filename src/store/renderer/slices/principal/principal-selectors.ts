@@ -38,6 +38,24 @@ export const selectIsOrchestratorBackend = store.createSelector(
   (state) => selectBackendDaemonMode.select(state) === 'orchestrator',
 );
 
+/**
+ * The connected daemon creates GitHub repositories and, with `gitlabCheckout`,
+ * GitLab projects (`server.capabilities.repoCreate === 1`). Without it the
+ * New Workspace forge entries offer Clone only.
+ */
+export const selectRepoCreateSupported = store.createSelector(
+  (state) => selectPrincipalSnapshot.select(state)?.capabilities.repoCreate === 1,
+);
+
+/**
+ * The connected daemon records workspace lineage (`server.capabilities.workspaceLineage === 1`):
+ * `Workspace.parentWorkspaceId` and `workspace.create { parentWorkspaceId }`. Without it the
+ * client hides "New workspace from this" and the Related section and sends no parent.
+ */
+export const selectWorkspaceLineageSupported = store.createSelector(
+  (state) => selectPrincipalSnapshot.select(state)?.capabilities.workspaceLineage === 1,
+);
+
 /** True when the connected daemon manages app-wide Agent Plugins (PROTOCOL §5.57). */
 export const selectAgentPluginsSupported = store.createSelector(
   (state) => selectPrincipalSnapshot.select(state)?.capabilities.agentPlugins === 1,
@@ -123,4 +141,44 @@ export const selectWorkspaceCreationVisible = store.createSelector(
   (state) =>
     selectCanCreateWorkspace.select(state) &&
     (selectCanAdministerHost.select(state) || selectCollaborationReady.select(state)),
+);
+
+/**
+ * The connected daemon supports the conversation goal contract
+ * (`client.hello` `server.capabilities.conversationGoal: 1`): `/goal` sends
+ * with `interpretCommands`, `agent.setGoal`, the `goal` session field and
+ * `goal_command` notice rows. Without it no goal UI is shown and `/goal …`
+ * is sent as plain text.
+ */
+export const selectConversationGoalSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.conversationGoal === 1,
+);
+
+/**
+ * The connected daemon supports agent steer
+ * (`client.hello` `server.capabilities.agentSteer: 1`): `priority: "steer"`,
+ * `agent.sendQueuedMessageNow { mode: "steer" }` and `AgentLite.steerable`.
+ * Missing or malformed values show no Steer action.
+ */
+export const selectAgentSteerSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.agentSteer === 1,
+);
+
+/**
+ * The connected daemon retries a remote agent's failed setup
+ * (`server.capabilities.remoteSetupRetry === 1`, `agent.retrySetup`). False
+ * while the principal snapshot is not ready.
+ */
+const selectRemoteSetupRetrySupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.remoteSetupRetry === 1,
+);
+
+/**
+ * The current user may retry a remote agent's failed setup: the daemon
+ * advertises it and the user owns the host (`agent.retrySetup` refuses
+ * members and guests with `-32003`).
+ */
+export const selectCanRetryRemoteSetup = store.createSelector(
+  (state): boolean =>
+    selectRemoteSetupRetrySupported.select(state) && selectCanAdministerHost.select(state),
 );

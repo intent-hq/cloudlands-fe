@@ -17,25 +17,44 @@ const fixture = () => mocks.fixture!;
 vi.mock('$features/hardware-console/device/connection-status', () => ({
   microConnectedReadable: () => readable(false),
 }));
-vi.mock('$store/renderer/slices/hardware-console/hardware-console-selectors', () => ({
-  selectWorkspaceResolvedKeySlot: () => readable(null),
-}));
+vi.mock(
+  '$store/renderer/slices/hardware-console/hardware-console-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/hardware-console/hardware-console-selectors')
+    >()),
+    selectWorkspaceResolvedKeySlot: () => readable(null),
+  }),
+);
 
-vi.mock('$app/navigation', () => ({
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
   goto: async (url: string) =>
     fixture().route.set(url.startsWith('/workspace/') ? url.split('/').at(-1)! : null),
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
     get state() {
       return fixture().store.state;
     },
     getReadableState: () => fixture().state,
     dispatch: (action: Parameters<ReturnType<typeof createTabLivenessStore>['dispatch']>[0]) =>
       fixture().dispatch(action),
-  },
+  }),
 }));
-vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
+// The shared workspace menu reads real selectors this store mock does not provide.
+vi.mock('$features/workspace/menu/workspace-menu', () => ({
+  createWorkspaceLifecycleItems: () => [],
+  createWorkspacePeopleItems: () => [],
+  joinWorkspaceMenuSections: (sections: Record<string, unknown[]>) =>
+    Object.values(sections)
+      .filter((section) => section.length > 0)
+      .flatMap((section, index) => (index === 0 ? section : [{ type: 'separator' }, ...section])),
+}));
+vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/tab-state/tab-state-selectors')
+  >()),
   selectWorkspaceTabGroups: Object.assign(
     () => ({ subscribe: (run: (groups: never[]) => void) => (run([]), () => {}) }),
     { select: () => [] },
@@ -49,12 +68,17 @@ vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
     select: () => fixture().store.state.shell.tabs,
   }),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
+  selectWorkspaceById: { select: () => undefined },
   selectWorkspaceItems: Object.assign(() => fixture().items(), {
     select: () => fixture().store.state.shell.items,
   }),
 }));
-vi.mock('$store/renderer/slices/hud/hud-selectors', () => ({
+vi.mock('$store/renderer/slices/hud/hud-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/hud/hud-selectors')>()),
   selectWorkspaceTabStatuses: () => fixture().statuses(),
 }));
 vi.mock('$features/workspace/utils/empty-window-destination', () => ({

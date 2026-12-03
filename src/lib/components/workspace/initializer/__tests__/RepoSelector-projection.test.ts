@@ -30,25 +30,40 @@ vi.mock('$lib/client', async () => {
 vi.mock('$store/renderer/slices/workspace-share/sagas/workspace-share-saga', () => ({
   refreshIntegrationAuthAfterReconnect: vi.fn(),
 }));
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: mocks.selector(() => false),
   selectGitHubAuthIsAuthenticating: mocks.selector(() => false),
   selectGitHubAuthDeviceFlow: mocks.selector(() => null),
   selectGitHubAuthError: mocks.selector(() => null),
   selectGitHubAuthRequiresDaemonAuth: mocks.selector(() => false),
 }));
-vi.mock('$store/renderer/slices/github-repos/github-repos-selectors', () => ({
+vi.mock('$store/renderer/slices/github-repos/github-repos-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-repos/github-repos-selectors')
+  >()),
   selectGithubRepos: mocks.selector(() => []),
   selectGithubReposError: mocks.selector(() => null),
   selectGithubReposLoaded: mocks.selector(() => true),
   selectGithubReposLoading: mocks.selector(() => false),
 }));
-vi.mock('$store/renderer/slices/github-repo-search/github-repo-search-selectors', () => ({
-  selectGithubRepoSearchLastQuery: mocks.selector(() => ''),
-  selectGithubRepoSearchLoading: mocks.selector(() => false),
-  selectGithubRepoSearchResults: mocks.selector(() => []),
-}));
-vi.mock('$store/renderer/slices/feature-codes/feature-codes-selectors', () => ({
+vi.mock(
+  '$store/renderer/slices/github-repo-search/github-repo-search-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/github-repo-search/github-repo-search-selectors')
+    >()),
+    selectGithubRepoSearchLastQuery: mocks.selector(() => ''),
+    selectGithubRepoSearchLoading: mocks.selector(() => false),
+    selectGithubRepoSearchResults: mocks.selector(() => []),
+  }),
+);
+vi.mock('$store/renderer/slices/feature-codes/feature-codes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/feature-codes/feature-codes-selectors')
+  >()),
   selectIsFeatureEnabled: mocks.selector(() => false),
 }));
 vi.mock('$lib/config/debug', () => ({ debugConfig: { get: () => false } }));
@@ -156,9 +171,8 @@ function init() {
   store.dispatch(setLabsMultiplayerEnabled(true));
   admit('member');
   store.dispatch(setWorkspaceEntity(row));
-  store.dispatch(
-    setWorkspaceHasLoaded(true, 'local', selectPrincipalActionContext.select(store.state)),
-  );
+  // Loaded under an earlier admission, so the picker reads its own sources.
+  store.dispatch(setWorkspaceHasLoaded(true, 'local', 'earlier-admission'));
   store.dispatch(hydrateWorkspaceInitializer({ recentRepos: [saved] }));
 }
 function hold() {
@@ -272,22 +286,17 @@ describe('RepoSelector actual store/client projection ownership', () => {
     expect(recents()).toEqual([saved]);
   });
   it.each(['owner', 'member'] as const)(
-    'unchanged %s admission publishes and merges saved history',
+    'unchanged %s admission publishes the current list without rereading it',
     async (role) => {
       admit(role);
+      if (role === 'owner') store.dispatch(setLabsMultiplayerEnabled(false));
       store.dispatch(
         setWorkspaceHasLoaded(true, 'local', selectPrincipalActionContext.select(store.state)),
       );
-      if (role === 'owner') store.dispatch(setLabsMultiplayerEnabled(false));
-      const resolve = hold();
       render(RepoSelector);
-      await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
-      expect(recents()).toEqual([saved]);
-      resolve({ success: true, data: [{ ...row, title: 'fresh' }] });
-      await waitFor(() =>
-        expect(selectWorkspaceById.select(store.state, row.id)?.title).toBe('fresh'),
-      );
+      await waitFor(() => expect(recents().some((repo) => repo.path === '/stale')).toBe(true));
       expect(recents()).toContainEqual(saved);
+      expect(list).not.toHaveBeenCalled();
     },
   );
 });

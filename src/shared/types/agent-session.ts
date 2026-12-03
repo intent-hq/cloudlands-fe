@@ -206,6 +206,13 @@ interface ProviderReplacementRequired {
 /** Values accepted by `agent.update { changes: { permissionPolicy } }` (§5.5). */
 export type AgentPermissionPolicy = 'interactive' | 'allow' | 'auto' | 'deny';
 
+/** `goalSetBy` on AgentLite, the session form, and goal results and events. */
+export interface GoalSetBy {
+  principalId: string;
+  displayName: string | null;
+  login: string | null;
+}
+
 export interface AgentSession extends AgentNodeFields {
   // ========== Primary Identifiers ==========
   /** The agent's unique identifier */
@@ -351,6 +358,29 @@ export interface AgentSession extends AgentNodeFields {
    * daemon cannot pin, so the menu hides the action.
    */
   pinned?: boolean;
+
+  /**
+   * User-set conversation goal (`goal`, AgentLite / `agent.getSession`; see
+   * PROTOCOL `methods/agents.md` "Conversation goal"). Omitted when unset.
+   * Written only by `/goal` sends and `agent.setGoal`; `agent:updated
+   * { goal }` converges it (`null` there means removed).
+   */
+  goal?: string;
+
+  /**
+   * The live provider session can take a steer (`steerable`, AgentLite /
+   * `agent.getSession`; PROTOCOL `methods/agents.md` "Steering a running
+   * turn"). Omitted by older daemons; `agent:updated { steerable }` converges it.
+   */
+  steerable?: boolean;
+
+  /**
+   * Who wrote the current goal (`goalSetBy`, PROTOCOL `methods/agents.md`
+   * "Conversation goal" → "Attribution"): the writer's principal plus a
+   * profile snapshot taken at write time. Present only with `goal` and a
+   * known writer; clients show it only in shared workspaces.
+   */
+  goalSetBy?: GoalSetBy;
 
   /**
    * Per-chat permission policy override (`permissionPolicy`, §5.5 AgentLite).

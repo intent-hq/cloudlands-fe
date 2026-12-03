@@ -325,9 +325,7 @@
   }
 </script>
 
-<div
-  class="flex min-h-[30rem] w-full min-w-0 flex-col justify-end bg-background p-4 text-foreground"
->
+<div class="flex min-h-120 w-full min-w-0 flex-col justify-end bg-background p-4 text-foreground">
   {#key workspaceId}
     <div class="pb-2" use:openCategory={open}>
       <EventSubscriptionsCard

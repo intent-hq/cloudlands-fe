@@ -148,7 +148,10 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   selectSpecialists: () => mocks.specialists$,
   selectCustomSpecialistsLoaded: () => mocks.readable(true),
   selectFileSpecialistsLoaded: () => mocks.fileSpecialistsLoaded$,
@@ -158,7 +161,8 @@ vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
     specialists.filter((s) => s.role !== 'internal'),
 }));
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: () => mocks.selectedModel$,
   selectProviderModels: () => mocks.configuredModels$,
   selectDefaultReasoningEffort: () => mocks.defaultReasoningEffort$,
@@ -188,17 +192,32 @@ vi.mock('$lib/client/live/backend-transport', () => ({
   onBackendReconnected: vi.fn(),
 }));
 
-vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors', () => ({
-  selectWorkspaceInitializerHydrated: () => mocks.hydrated$,
-  selectWorkspaceInitializerRecentSpecialistIds: () => mocks.recentSpecialistIds$,
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors')
+    >()),
+    selectWorkspaceInitializerHydrated: () => mocks.hydrated$,
+    selectWorkspaceInitializerRecentSpecialistIds: () => mocks.recentSpecialistIds$,
+  }),
+);
 
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectActiveProviderId: () => mocks.activeProviderId$,
-  selectEnabledProviders: () => mocks.enabledProviders$,
-}));
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectActiveProviderId: () => mocks.activeProviderId$,
+    selectEnabledProviders: () => mocks.enabledProviders$,
+  }),
+);
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: () => mocks.readable(true),
 }));
 
@@ -1646,6 +1665,52 @@ describe('InitialAgentPicker stale model override clearing', () => {
     expect(mocks.specialistsList).toHaveBeenCalledTimes(2);
   });
 
+  it('shares one per-provider preview fetch across mounted pickers', async () => {
+    mocks.fileSpecialistsLoaded$.set(true);
+    const props = { selectedSpecialist: 'spec-writer', isTeamMode: true };
+
+    render(InitialAgentPicker, { props });
+    render(InitialAgentPicker, { props });
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId('picker-default').map((el) => el.textContent)).toEqual([
+        'fable-5',
+        'fable-5',
+      ]),
+    );
+    expect(mocks.specialistsList).toHaveBeenCalledTimes(1);
+
+    mocks.specialistsList.mockImplementation(() =>
+      Promise.resolve([
+        { id: 'spec-writer', name: 'Coordinator', description: '', resolvedModel: 'sonnet-4.6' },
+      ]),
+    );
+    mocks.specialists$.set([
+      { id: 'spec-writer', name: 'Coordinator', description: '', resolvedModel: 'sonnet-4.6' },
+    ]);
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId('picker-default').map((el) => el.textContent)).toEqual([
+        'sonnet-4.6',
+        'sonnet-4.6',
+      ]),
+    );
+    expect(mocks.specialistsList).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a failed per-provider preview fetch on the next refresh', async () => {
+    mocks.fileSpecialistsLoaded$.set(true);
+    mocks.specialistsList.mockRejectedValueOnce(new Error('connection closed'));
+
+    render(InitialAgentPicker, { props: { selectedSpecialist: 'spec-writer', isTeamMode: true } });
+    await waitFor(() => expect(mocks.specialistsList).toHaveBeenCalledTimes(1));
+
+    mocks.specialists$.set([{ id: 'spec-writer', name: 'Coordinator', description: '' }]);
+
+    await waitFor(() => expect(teamPickerDefault()).toBe('fable-5'));
+    expect(mocks.specialistsList).toHaveBeenCalledTimes(2);
+  });
+
   it('falls back to the store resolvedModel until the per-provider fetch lands', async () => {
     // Per-provider fetch never resolves — the store view (daemon default
     // provider context) must drive the preview.
@@ -1720,11 +1785,10 @@ describe('InitialAgentPicker specialist dropdown', () => {
 
   it('opens the specialist menu without leaving single-agent mode', async () => {
     const onTeamModeChange = vi.fn();
-    const onNavigateAway = vi.fn();
     const { navigateToSettings } = await import('$lib/utils/workspace-navigation');
     vi.mocked(navigateToSettings).mockClear();
     render(InitialAgentPicker, {
-      props: { selectedSpecialist: null, isTeamMode: false, onTeamModeChange, onNavigateAway },
+      props: { selectedSpecialist: null, isTeamMode: false, onTeamModeChange },
     });
 
     const trigger = specialistTrigger();
@@ -1740,10 +1804,6 @@ describe('InitialAgentPicker specialist dropdown', () => {
     await fireEvent.click(manageSpecialistsItem()!);
     await waitFor(() =>
       expect(navigateToSettings).toHaveBeenCalledWith({ view: 'create-specialist' }),
-    );
-    expect(onNavigateAway).toHaveBeenCalledOnce();
-    expect(onNavigateAway.mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(navigateToSettings).mock.invocationCallOrder[0],
     );
   });
 

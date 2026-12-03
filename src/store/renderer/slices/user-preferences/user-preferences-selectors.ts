@@ -71,6 +71,14 @@ export const selectCollapseToolRuns = store.createSelector((state) => {
   return state.userPreferences?.collapseToolRuns ?? true;
 });
 
+export const selectCollapseIntermediateOutput = store.createSelector((state) => {
+  return state.userPreferences?.collapseIntermediateOutput ?? false;
+});
+
+export const selectForceSendSteers = store.createSelector((state) => {
+  return state.userPreferences?.forceSendSteers ?? false;
+});
+
 export const selectShellTransparencyEnabled = store.createSelector((state) => {
   return state.userPreferences?.shellTransparencyEnabled ?? true;
 });
@@ -124,11 +132,6 @@ export const selectLabsPlainFolderWorkspacesEnabled = store.createSelector((stat
 
 export const selectLabsTabGroupsEnabled = store.createSelector((state) => {
   return state.userPreferences?.labsTabGroupsEnabled === true;
-});
-
-/** Labs: E2B cloud machines. Off hides setup and new placement, never existing agents. */
-export const selectLabsCloudMachinesEnabled = store.createSelector((state) => {
-  return state.userPreferences?.labsCloudMachinesEnabled === true;
 });
 
 /** Labs: Set up a new machine over SSH. Off hides only the SSH install method. */

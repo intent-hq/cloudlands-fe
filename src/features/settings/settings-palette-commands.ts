@@ -8,7 +8,7 @@ const SETTINGS_PAGES = {
     get label() {
       return m.settings_sidebar_agentBehavior_label();
     },
-    searchText: 'agent behavior defaults instructions rules features',
+    searchText: 'instructions system prompt agent behavior defaults rules',
   },
   providers: {
     get label() {
@@ -22,11 +22,18 @@ const SETTINGS_PAGES = {
     },
     searchText: 'connections integrations accounts Linear GitHub GitLab Sentry MCP servers',
   },
+  'token-savings': {
+    get label() {
+      return m.settings_sidebar_tokenSavings_label();
+    },
+    searchText:
+      'token savings rtk cli optimization tool output retention toon agent features tool approvals',
+  },
   devices: {
     get label() {
       return m.settings_sidebar_devices_label();
     },
-    searchText: 'machines devices remote hosts backend sync',
+    searchText: 'hosts runners machines nodes orchestrator devices remote backend sync',
   },
   mobile: {
     get label() {
@@ -44,7 +51,7 @@ const SETTINGS_PAGES = {
     get label() {
       return m.settings_sidebar_display_label();
     },
-    searchText: 'appearance display theme color fonts language transparency',
+    searchText: 'appearance display theme color fonts language layout width',
   },
   'app-behavior': {
     get label() {
@@ -52,24 +59,36 @@ const SETTINGS_PAGES = {
     },
     searchText: 'general app behavior notifications updates licenses open in github links',
   },
+  performance: {
+    get label() {
+      return m.settings_sidebar_performance_label();
+    },
+    searchText:
+      'performance battery motion animations aurora translucent agent backend memory heap concurrent idle',
+  },
   input: {
     get label() {
       return m.settings_sidebar_input_label();
     },
     searchText: 'input keyboard shortcuts voice dictation microphone',
   },
+  passkeys: {
+    get label() {
+      return m.settings_sidebar_passkeys_label();
+    },
+    searchText: 'passkeys webauthn security keys browser sign in device pin',
+  },
   setup: {
     get label() {
       return m.settings_sidebar_setup_label();
     },
-    searchText: 'workspace setup git shell terminal cli optimization rtk',
+    searchText: 'workspace setup git shell terminal',
   },
   advanced: {
     get label() {
       return m.settings_sidebar_advanced_label();
     },
-    searchText:
-      'advanced labs experimental tool output retention agent backend connection data import reset',
+    searchText: 'advanced labs experimental connection data import reset',
   },
   specialists: {
     get label() {
@@ -82,16 +101,19 @@ const SETTINGS_PAGES = {
 export function getSettingsPaletteCommands({
   isCollaboratorOnlyClient,
   multiplayerEnabled,
+  devicePasskeysAvailable = false,
 }: {
   isCollaboratorOnlyClient: boolean;
   multiplayerEnabled: boolean;
+  devicePasskeysAvailable?: boolean;
 }) {
   // Match the settings page's hidden tabs, including its safe boot-time defaults.
   return (Object.keys(SETTINGS_PAGES) as SettingsTab[])
     .filter(
       (tab) =>
         !(isCollaboratorOnlyClient && (tab === 'providers' || tab === 'connections')) &&
-        !(tab === 'collaboration' && !multiplayerEnabled),
+        !(tab === 'collaboration' && !multiplayerEnabled) &&
+        !(tab === 'passkeys' && !devicePasskeysAvailable),
     )
     .map((tab) => ({
       id: `settings-${tab}`,

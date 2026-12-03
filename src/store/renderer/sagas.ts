@@ -11,6 +11,7 @@ import { invitationAccountSearchSaga } from './slices/invitation-account-search/
 import { hostUserPresenceSaga } from './slices/host-membership/sagas/host-user-presence-saga';
 import { personalDevicesSaga } from '$features/devices/personal-devices-saga';
 import { remoteMachinesSaga } from '$features/remote-machines/remote-machines-saga';
+import { setupRetrySaga } from '$features/remote-machines/setup-retry-saga';
 import { nodesSaga } from '$features/nodes/nodes-saga';
 import { cloudMachinesSaga } from '$features/cloud-machines/cloud-machines-saga';
 import { machineSetupSaga } from '$features/machine-setup/machine-setup-saga';
@@ -34,6 +35,7 @@ import { providerAvailabilitySaga } from './slices/agent-availability/sagas/prov
 import { agentEventsIpcSaga } from './slices/agent-events/sagas/agent-events-ipc-saga';
 import { agentFailureToastSaga } from './slices/agent-session/sagas/agent-failure-toast-saga';
 import { agentMutationSaga } from './slices/agent-session/sagas/agent-mutation-saga';
+import { conversationGoalSaga } from '$features/conversation-goal/conversation-goal-saga';
 import { agentModelSaga } from './slices/agent-model/sagas/agent-model-saga';
 import { agentStreamSaga } from './slices/agent-session/sagas/agent-stream-saga';
 import { editRegenerateSaga } from './slices/agent-session/sagas/edit-regenerate-saga';
@@ -64,6 +66,7 @@ import { presenceSaga } from './slices/presence/sagas/presence-saga';
 import { contextSaga } from './slices/context/sagas/context-saga';
 import { daemonHealthSaga } from './slices/daemon-health/sagas/daemon-health-saga';
 import { directoryPickerSaga } from './slices/directory-picker/sagas/directory-picker-saga';
+import { inAppFileDialogSaga } from './slices/in-app-file-dialog/sagas/in-app-file-dialog-saga';
 import { externalEditorsPersistenceSaga } from './slices/external-editors/sagas/external-editors-persistence-saga';
 import { fileExplorerSaga } from './slices/file-explorer/sagas/file-explorer-saga';
 import { fileContentPruneSaga } from './slices/file-prune/sagas/file-content-prune-saga';
@@ -100,9 +103,14 @@ import { browserTabRegistrySaga } from './slices/panel-layout/sagas/browser-tab-
 import { panelLayoutSaga } from './slices/panel-layout/sagas/panel-layout-saga';
 import { permissionResponseSaga } from './slices/permission/sagas/permission-response-saga';
 import { powerSaga } from './slices/power/sagas/power-saga';
+import { devicePasskeysSaga } from './slices/device-passkeys/sagas/device-passkeys-saga';
 import { machineRailSaga } from './slices/machine-rail/sagas/machine-rail-saga';
+import { browserViewsLabSaga } from './slices/browser-views-lab/sagas/browser-views-lab-saga';
+import { tabWindowSaga } from './slices/tab-window/sagas/tab-window-saga';
 import { recentAgentsSaga } from './slices/recent-agents/sagas/recent-agents-saga';
+import { intentAppsSaga } from './slices/intent-apps/sagas/intent-apps-saga';
 import { proposalLifecycleSaga } from './slices/proposal-lifecycle/sagas/proposal-lifecycle-saga';
+import { remoteWorkspaceCardsSaga } from './slices/remote-workspace-cards/sagas/remote-workspace-cards-saga';
 import { questionUiPersistenceSaga } from './slices/question-ui/sagas/question-ui-persistence-saga';
 import { secretRequestsSaga } from './slices/secret-requests/sagas/secret-requests-saga';
 import { providerSettingsSaga } from './slices/provider-settings/sagas/provider-settings-saga';
@@ -197,6 +205,7 @@ export const sagas = [
   agentCreationSaga,
   backgroundExecutorSaga,
   agentMutationSaga,
+  conversationGoalSaga,
   agentModelSaga,
   editRegenerateSaga,
   regenerateFromMessageSaga,
@@ -246,13 +255,18 @@ export const sagas = [
   dockConversationSaga,
   themeSaga,
   powerSaga,
+  devicePasskeysSaga,
   machineRailSaga,
+  browserViewsLabSaga,
+  tabWindowSaga,
   recentAgentsSaga,
+  intentAppsSaga,
   autoUpdateSaga,
   specialistsSaga,
   workspaceCatalogSaga,
   agentSkillsSaga,
   proposalLifecycleSaga,
+  remoteWorkspaceCardsSaga,
   questionUiPersistenceSaga,
   secretRequestsSaga,
   settingsProposalHistorySaga,
@@ -266,6 +280,7 @@ export const sagas = [
   collaborationAuthSaga,
   mcpSettingsSaga,
   directoryPickerSaga,
+  inAppFileDialogSaga,
   statsReadSaga,
   pluginsSettingsSaga,
   prMonitorSaga,
@@ -287,6 +302,7 @@ export const sagas = [
   browserClientsSaga,
   personalDevicesSaga,
   remoteMachinesSaga,
+  setupRetrySaga,
   nodesSaga,
   cloudMachinesSaga,
   machineSetupSaga,

@@ -1,7 +1,11 @@
 import { getItem } from '@themislib/themis/utils/collections/collection-utils';
 import { m } from '$shared/paraglide/messages.js';
 import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
-import type { MachineOrderRow, RemoteMachine } from '$shared/types/remote-machines';
+import type {
+  MachineOrderRow,
+  MachineStrategy,
+  RemoteMachine,
+} from '$shared/types/remote-machines';
 import { formatConnectionLabel } from '$lib/utils/connection-label';
 import { store } from '$store/renderer/store';
 import { selectLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
@@ -22,6 +26,8 @@ import {
   resolveStartOn,
   START_ON_BACKEND,
   startOnOptions,
+  withStartOnAuto,
+  startOnRowsWithCloud,
   startOnVisible,
   type StartOnCloud,
   type StartOnOption,
@@ -73,6 +79,27 @@ export const selectMachineOrderVisible = store.createSelector(
 /** The backend's ordered machine list (first = preferred); empty while hidden. */
 export const selectMachineOrder = store.createSelector((state): MachineOrderRow[] =>
   selectMachineOrderVisible.select(state) ? (state.remoteMachines.order ?? []) : [],
+);
+
+/**
+ * The "Start new agents on" picker shows: the ordered list shows, the backend
+ * advertises exactly `machineStrategy: 1`, and its strategy was read.
+ */
+const selectMachineStrategyVisible = store.createSelector(
+  (state) =>
+    selectMachineOrderVisible.select(state) &&
+    state.remoteMachines.machineStrategy === true &&
+    state.remoteMachines.strategy !== null,
+);
+
+/** The saved strategy; null while the picker is hidden. */
+export const selectMachineStrategy = store.createSelector((state): MachineStrategy | null =>
+  selectMachineStrategyVisible.select(state) ? state.remoteMachines.strategy : null,
+);
+
+/** A strategy change is in flight. */
+export const selectMachineStrategySaving = store.createSelector(
+  (state) => state.remoteMachines.strategySaving !== null,
 );
 
 /** A reorder is in flight. */
@@ -183,10 +210,10 @@ function backendHostPlatform(state: Parameters<typeof selectCurrentBackendLabel.
 }
 
 /**
- * The backend first (by its label), then each machine available to it, usable
- * or not; in the stored order with `machineOrder: 1`. On an orchestrator the
- * first row is "First available machine" (no placement) instead of the
- * backend, and it stays first: the list it walks has no row for the backend.
+ * The backend first (by its label), then each runner available to it, usable
+ * or not; in the stored order with `machineOrder: 1`. An orchestrator has no
+ * row of its own. Under the `leastBusy` strategy an "Auto" row
+ * (no placement) comes first.
  */
 export const selectStartOnRows = store.createSelector((state): StartOnOption[] => {
   const orchestrator = selectIsOrchestratorBackend.select(state);
@@ -198,10 +225,11 @@ export const selectStartOnRows = store.createSelector((state): StartOnOption[] =
     orchestrator,
   });
   if (!selectMachineOrderVisible.select(state)) return options;
-  // With `machineOrder: 1` the rows follow the user's ordered machine list.
-  if (!orchestrator) return sortByMachineOrder(options, selectMachineOrder.select(state));
-  const [first, ...machines] = options;
-  return [first, ...sortByMachineOrder(machines, selectMachineOrder.select(state))];
+  // With `machineOrder: 1` the rows follow the user's ordered runner list.
+  return withStartOnAuto(
+    sortByMachineOrder(options, selectMachineOrder.select(state)),
+    selectMachineStrategy.select(state) === 'leastBusy',
+  );
 });
 
 /** `selectStartOnRows`; empty while hidden. */
@@ -215,18 +243,21 @@ export const selectInitialAgentPlacementSupported = store.createSelector(
 );
 
 /**
- * The machine the first agent starts on for a remembered choice: that
- * machine while the row shows and it is usable, else the backend ('').
+ * Where the first agent starts for a remembered choice: that runner while the
+ * row shows and it is usable, else the first usable row in the host's order
+ * (`startOnDefault`); the backend ('') while the row is hidden.
  */
 export const selectEffectiveStartOn = store.createSelector(
-  (state, remembered?: string, providerRef?: string): string =>
-    selectStartOnVisible.select(state)
-      ? resolveStartOn(
-          remembered,
-          selectRemoteMachines.select(state),
-          startOnCloudFor(state, providerRef),
-        )
-      : START_ON_BACKEND,
+  (state, remembered?: string, providerRef?: string): string => {
+    if (!selectStartOnVisible.select(state)) return START_ON_BACKEND;
+    const cloud = startOnCloudFor(state, providerRef);
+    return resolveStartOn(
+      remembered,
+      selectRemoteMachines.select(state),
+      cloud,
+      startOnRowsWithCloud(selectStartOnRows.select(state), cloud),
+    );
+  },
 );
 
 /**

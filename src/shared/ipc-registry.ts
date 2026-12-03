@@ -6,7 +6,100 @@
  * 1. Add them here in the appropriate section
  * 2. Run 'npm run generate:ipc-channels' to update the preload allowed list
  * 3. The preload script will automatically allow the new channels
+ *
+ * A request channel that main owns is declared with `forwarded(channel, browserFallback)`.
+ * The shared forwarded-channels seeder then hands every call to main verbatim, and
+ * answers `browserFallback(payload)` where no desktop bridge exists (browser build,
+ * tests). Write a custom seeder only when the browser build needs more than that.
  */
+import type { SshSetupDefaults, SshSetupStartResult } from './types/machine-setup';
+import type { MachineRailState } from './types/machine-rail';
+import type { PairLinkCommitResult } from './types/pair-link';
+// Type-only: types/connections imports this module at runtime.
+import type {
+  LOCAL_CONNECTION_ID,
+  OpenConnectionParams,
+  OpenConnectionResult,
+  WorkspaceCardsResult,
+} from './types/connections';
+
+/** What a forwarded channel answers when there is no desktop bridge. */
+export type BrowserFallback = (payload: unknown) => unknown;
+
+const forwardedChannels = new Map<string, BrowserFallback>();
+
+/** Channels declared with `forwarded()`, in declaration order. */
+export const FORWARDED_IPC_CHANNELS: ReadonlyMap<string, BrowserFallback> = forwardedChannels;
+
+/** Mark a main-owned request channel; see the module comment. Returns `channel`. */
+function forwarded<C extends string>(channel: C, browserFallback: BrowserFallback): C {
+  if (forwardedChannels.has(channel)) {
+    throw new Error(`IPC channel '${channel}' is already marked forwarded`);
+  }
+  forwardedChannels.set(channel, browserFallback);
+  return channel;
+}
+
+const LOCAL: typeof LOCAL_CONNECTION_ID = 'local';
+
+// Main owns the rail; without it there is one machine and the lab is off.
+const machineRailOff = (): MachineRailState => ({
+  enabled: false,
+  machineIds: [LOCAL],
+  selectedId: LOCAL,
+  shownId: LOCAL,
+  pendingId: '',
+  degradedIds: [],
+});
+// No desktop app holds an app library or app windows.
+const intentAppsOff = () => ({
+  labEnabled: false,
+  supported: false,
+  packages: false,
+  privileged: false,
+  homeDir: null,
+  apps: [],
+  openAppIds: [],
+  error: null,
+  revokeFailure: null,
+});
+const intentAppsUnavailable = () => ({
+  ok: false,
+  error: { code: 'not-supported', message: 'Intent apps need the desktop app' },
+});
+const ok = () => ({ ok: true });
+const notOk = () => ({ ok: false });
+const emptyList = () => [];
+// No main process holds saved machines: every other machine reads as not added.
+const unknownBackend = () => ({ status: 'unknown-backend' }) satisfies WorkspaceCardsResult;
+const connectFailed = () => ({ status: 'failed', reason: 'connect-failed' });
+// No main process to test a pair link or hold its credential: nothing is kept.
+const pairLinkFailed = () => ({ ok: false, code: 'failed' }) satisfies PairLinkCommitResult;
+// Fire-and-forget or guarded callers: no main process, nothing to do.
+const none = () => undefined;
+// No main process queues intent:// links for a browser window.
+const noDeepLinks = () => ({ actions: [] });
+const dockPointerUnsupported = () => ({ success: false, supported: false });
+const dockNotShown = () => ({ shown: false });
+// The browser build reports the DOM Fullscreen API state instead.
+const fullScreenFromDocument = () => ({
+  success: true,
+  fullScreen: typeof document !== 'undefined' && !!document.fullscreenElement,
+});
+const autoUpdateUnavailable = () => ({
+  success: false,
+  error: { message: 'Auto-update is not available in this build' },
+});
+// The client reads this as "no notes" and the modal renders its fallback.
+const releaseNotesUnavailable = () => ({
+  success: false,
+  error: { message: 'Release notes are not available in this build' },
+});
+// The note-read saga treats it as "nothing unread computed": no badges, never a throw.
+const userActivityUnavailable = () => ({
+  success: false,
+  error: 'User-activity read tracking is not available in this build',
+});
 
 export const IPC_CHANNELS = {
   DEV_CONSOLE: {
@@ -262,9 +355,13 @@ export const IPC_CHANNELS = {
   // App
   APP: {
     SET_BADGE: 'app:set-badge',
-    SET_LANGUAGE_PREFERENCE: 'app:set-language-preference',
+    // Main localizes its menu, native dialogs and notifications; the browser has none.
+    SET_LANGUAGE_PREFERENCE: forwarded('app:set-language-preference', none),
     VERSION: 'app:version',
-    GET_VERSION: 'app:get-version',
+    GET_VERSION: forwarded('app:get-version', none),
+    // { version, commit } of this build, for copied error reports; the browser
+    // build has no main process, so reports fall back to the bundled version.
+    GET_BUILD_INFO: forwarded('app:get-build-info', () => undefined),
     NAME: 'app:name',
     PATH: 'app:path',
     ROOT: 'app:root',
@@ -281,9 +378,9 @@ export const IPC_CHANNELS = {
     /** Main → renderer: show the quit-confirmation modal for a request. */
     SHOW: 'quit-confirmation:show',
     /** Renderer → main (invoke): modal mounted — acknowledges receipt of SHOW. */
-    ACK: 'quit-confirmation:ack',
+    ACK: forwarded('quit-confirmation:ack', none),
     /** Renderer → main (invoke): the user's proceed/cancel decision. */
-    RESPONSE: 'quit-confirmation:response',
+    RESPONSE: forwarded('quit-confirmation:response', none),
     /** Main → renderer: close the modal for a settled/superseded request. */
     DISMISS: 'quit-confirmation:dismiss',
   },
@@ -302,9 +399,9 @@ export const IPC_CHANNELS = {
     /** Main → renderer: show the invite-consent modal for a request. */
     SHOW: 'invite-consent:show',
     /** Renderer → main (invoke): modal mounted — acknowledges receipt of SHOW. */
-    ACK: 'invite-consent:ack',
+    ACK: forwarded('invite-consent:ack', none),
     /** Renderer → main (invoke): the user's `open` / `cancel` decision. */
-    RESPONSE: 'invite-consent:response',
+    RESPONSE: forwarded('invite-consent:response', none),
     /** Main → renderer: close the modal with the request's outcome. */
     DISMISS: 'invite-consent:dismiss',
   },
@@ -317,9 +414,9 @@ export const IPC_CHANNELS = {
     /** Main → renderer: update the phase / labels of the request's modal. */
     UPDATE: 'invite-progress:update',
     /** Renderer → main (invoke): modal mounted — acknowledges receipt of SHOW. */
-    ACK: 'invite-progress:ack',
+    ACK: forwarded('invite-progress:ack', none),
     /** Renderer → main (invoke): the user pressed Cancel. */
-    RESPONSE: 'invite-progress:response',
+    RESPONSE: forwarded('invite-progress:response', none),
     /** Main → renderer: close the modal for a finished/superseded request. */
     DISMISS: 'invite-progress:dismiss',
   },
@@ -330,11 +427,33 @@ export const IPC_CHANNELS = {
     /** Main → renderer: show the invite-notice modal for a request. */
     SHOW: 'invite-notice:show',
     /** Renderer → main (invoke): modal mounted — acknowledges receipt of SHOW. */
-    ACK: 'invite-notice:ack',
+    ACK: forwarded('invite-notice:ack', none),
     /** Renderer → main (invoke): the user acknowledged the notice (OK / Escape / backdrop). */
-    RESPONSE: 'invite-notice:response',
+    RESPONSE: forwarded('invite-notice:response', none),
     /** Main → renderer: close the modal for a superseded request. */
     DISMISS: 'invite-notice:dismiss',
+  },
+
+  // Browser panel passkeys (Linux). Payload contracts live in src/shared/ipc/passkeys.ts.
+  PASSKEYS: {
+    /** Browser-panel frame preload → main (invoke): navigator.credentials.create. */
+    PAGE_CREATE: 'passkeys:page-create',
+    /** Browser-panel frame preload → main (invoke): navigator.credentials.get. */
+    PAGE_GET: 'passkeys:page-get',
+    /** Browser-panel frame preload → main (invoke): the page aborted its request. */
+    PAGE_CANCEL: 'passkeys:page-cancel',
+    /** Browser-panel frame preload → main (invoke): platform authenticator availability. */
+    PAGE_CAPABILITIES: 'passkeys:page-capabilities',
+    /** Main → host renderer: show or update the passkey dialog. */
+    DIALOG_SHOW: 'passkeys:dialog-show',
+    /** Main → host renderer: close the passkey dialog. */
+    DIALOG_CLOSE: 'passkeys:dialog-close',
+    /** Host renderer → main (invoke): the user answered the passkey dialog. */
+    DIALOG_RESPOND: 'passkeys:dialog-respond',
+    /** App renderer → main (invoke): list device passkeys (Settings → Passkeys). */
+    DEVICE_LIST: 'passkeys:device-list',
+    /** App renderer → main (invoke): delete one device passkey. */
+    DEVICE_DELETE: 'passkeys:device-delete',
   },
 
   // Window Management
@@ -343,24 +462,24 @@ export const IPC_CHANNELS = {
     TOGGLE_DEVTOOLS: 'window:toggle-devtools',
     MINIMIZE: 'window:minimize',
     MAXIMIZE: 'window:maximize',
-    CLOSE: 'window:close',
+    CLOSE: forwarded('window:close', none),
     CREATE: 'window:create',
     OPEN_NEW: 'window:open-new',
-    SET_THEME: 'window:set-theme',
+    SET_THEME: forwarded('window:set-theme', none),
     // Renderer → main invoke: mirror the "Translucent window" preference onto
     // the native macOS window blur ({ enabled: boolean })
-    SET_TRANSLUCENCY: 'window:set-translucency',
+    SET_TRANSLUCENCY: forwarded('window:set-translucency', none),
     // Renderer → main invoke: mirror the "Auto-hide menu bar" preference onto
     // Linux and Windows windows ({ enabled: boolean })
-    SET_MENU_BAR_AUTO_HIDE: 'window:set-menu-bar-auto-hide',
+    SET_MENU_BAR_AUTO_HIDE: forwarded('window:set-menu-bar-auto-hide', none),
     GET_ZOOM_FACTOR: 'window:get-zoom-factor',
-    SET_TITLE: 'window:set-title',
-    SET_IN_WORKSPACE: 'window:set-in-workspace',
-    SET_OPEN_WORKSPACE_TABS: 'window:set-open-workspace-tabs',
-    SET_BROWSER_FOCUSED: 'window:set-browser-focused',
+    SET_TITLE: forwarded('window:set-title', none),
+    SET_IN_WORKSPACE: forwarded('window:set-in-workspace', none),
+    SET_OPEN_WORKSPACE_TABS: forwarded('window:set-open-workspace-tabs', none),
+    SET_BROWSER_FOCUSED: forwarded('window:set-browser-focused', none),
     SET_FULL_SCREEN: 'window:set-full-screen',
-    GET_FULL_SCREEN: 'window:get-full-screen',
-    SET_DOCK_POINTER_REGION: 'window:set-dock-pointer-region',
+    GET_FULL_SCREEN: forwarded('window:get-full-screen', fullScreenFromDocument),
+    SET_DOCK_POINTER_REGION: forwarded('window:set-dock-pointer-region', dockPointerUnsupported),
     FOCUS_DOCK: 'window:focus-dock',
     GET_DOCK_PLACEMENT: 'window:get-dock-placement',
     UPDATE_DOCK_PLACEMENT: 'window:update-dock-placement',
@@ -369,7 +488,7 @@ export const IPC_CHANNELS = {
     // Dock header double-click: main brings Intent forward as it was, like a click
     // on the app icon (focus the last window, or restore the saved session) → { activated }.
     ACTIVATE_APP: 'window:activate-app',
-    SWITCH_DOCK_BACKEND: 'window:switch-dock-backend',
+    SWITCH_DOCK_BACKEND: forwarded('window:switch-dock-backend', none),
     DOCK_BACKEND_SWITCH_FAILED: 'window:dock-backend-switch-failed',
     DOCK_PLACEMENT_CHANGED: 'window:dock-placement-changed',
     // Main's cursor poll: { inside, x, y, revision } when the pointer enters or leaves
@@ -380,7 +499,7 @@ export const IPC_CHANNELS = {
     DOCK_SHOWN: 'window:dock-shown',
     // One-shot from the dock document: hydrated, presence subscribed and first regions
     // published. Main shows the hidden dock (never focused) only after this.
-    DOCK_RENDERER_READY: 'window:dock-renderer-ready',
+    DOCK_RENDERER_READY: forwarded('window:dock-renderer-ready', dockNotShown),
     // Experimental dock Labs setting, owned by main: get → { enabled },
     // set({ enabled }) → { enabled }, and a { enabled } push to every window.
     GET_DOCK_LAB: 'window:get-dock-lab',
@@ -389,7 +508,7 @@ export const IPC_CHANNELS = {
     // Renderer → main invoke: focus the next open app window (wraps; skips
     // destroyed, hidden, and HUD pop-out windows; minimized windows are
     // restored) → { cycled: boolean, windowCount: number }
-    CYCLE_FOCUS: 'window:cycle-focus',
+    CYCLE_FOCUS: forwarded('window:cycle-focus', none),
   },
 
   DOCK_CONTEXT: {
@@ -408,6 +527,10 @@ export const IPC_CHANNELS = {
     BEGIN: 'chat-media:begin',
     CONTROL: 'chat-media:control',
     CLOSE: 'chat-media:close',
+  },
+
+  CHAT_SCREENSHOT: {
+    CONTROL: 'chat-screenshot:control',
   },
 
   DOCK_EVIDENCE: {
@@ -586,6 +709,21 @@ export const IPC_CHANNELS = {
     OPEN: 'dialog:open',
   },
 
+  // In-app file dialogs (INTENT_IN_APP_PICKER, Intent OS). Main pushes REQUEST
+  // to the shown renderer (also in EVENT_CHANNELS); the renderer lists the
+  // frontend host's folders with LIST_DIRECTORY / CREATE_DIRECTORY while that
+  // request is open and answers with RESPOND. PICK_FILES backs renderer file
+  // inputs: main runs the in-app open dialog and returns the picked files.
+  IN_APP_FILE_DIALOG: {
+    REQUEST: 'in-app-file-dialog:request',
+    RESPOND: 'in-app-file-dialog:respond',
+    LIST_DIRECTORY: 'in-app-file-dialog:list-directory',
+    CREATE_DIRECTORY: 'in-app-file-dialog:create-directory',
+    PICK_FILES: 'in-app-file-dialog:pick-files',
+    /** An app renderer that can show the picker announces itself (renderer->main). */
+    HOST_READY: 'in-app-file-dialog:host-ready',
+  },
+
   // Voice (local OS transcription — macOS Speech.framework helper)
   VOICE: {
     /** Whether the local OS transcription engine is available on this host */
@@ -637,19 +775,19 @@ export const IPC_CHANNELS = {
   // Browser Debugger (CDP access to embedded browser tabs)
   BROWSER: {
     /** Register a browser tab's webContentsId for CDP access */
-    REGISTER_TAB: 'browser:register-tab',
+    REGISTER_TAB: forwarded('browser:register-tab', none),
     /** Unregister a browser tab when it's closed */
     UNREGISTER_TAB: 'browser:unregister-tab',
     /** Report a visible webview element's bounds for viewport scale-to-fit */
-    REPORT_TAB_BOUNDS: 'browser:report-tab-bounds',
+    REPORT_TAB_BOUNDS: forwarded('browser:report-tab-bounds', none),
     /** Set a browser tab's persisted viewport mode */
-    SET_TAB_VIEWPORT: 'browser:set-tab-viewport',
+    SET_TAB_VIEWPORT: forwarded('browser:set-tab-viewport', none),
     /** Open DevTools for a browser tab and select a panel */
-    OPEN_DEVTOOLS_PANEL: 'browser:open-devtools-panel',
+    OPEN_DEVTOOLS_PANEL: forwarded('browser:open-devtools-panel', none),
     /** Execute code with access to browser CDP API */
     EXEC: 'browser:exec',
     /** Resolve a URL through the loopback rewrite → probe → tunnel pipeline */
-    RESOLVE_URL: 'browser:resolve-url',
+    RESOLVE_URL: forwarded('browser:resolve-url', none),
     /** Focus a browser tab (bring to front) - main->renderer event */
     FOCUS_TAB: 'browser:focus-tab',
     /** Reveal a hidden agent-owned tab into a panel (monorepo#3045) - main->renderer event */
@@ -675,9 +813,9 @@ export const IPC_CHANNELS = {
      */
     AGENT_DRAWING: 'browser:agent-drawing',
     /** Report the workspaces this window hosts in the background (renderer->main) */
-    BACKGROUND_HOSTED_WORKSPACES: 'browser:background-hosted-workspaces',
+    BACKGROUND_HOSTED_WORKSPACES: forwarded('browser:background-hosted-workspaces', none),
     /** Response with browser tab list (renderer->main) */
-    LIST_TABS_RESPONSE: 'browser:list-tabs-response',
+    LIST_TABS_RESPONSE: forwarded('browser:list-tabs-response', none),
     /** Open a browser tab in a panel - main->renderer event */
     OPEN_TAB: 'browser:open-tab',
     /**
@@ -694,7 +832,55 @@ export const IPC_CHANNELS = {
     /** A tab's owner agent changed (claim/agent open) - main->renderer event */
     TAB_OWNER_CHANGED: 'browser:tab-owner-changed',
     /** Clear main's registrations for a deleted agent's owned tabs (renderer->main) */
-    CLEAR_AGENT_TABS: 'browser:clear-agent-tabs',
+    CLEAR_AGENT_TABS: forwarded('browser:clear-agent-tabs', none),
+  },
+
+  // Main-owned browser views (BrowserViewService, Labs: off by default)
+  BROWSER_VIEW: {
+    /** Read the Labs setting (renderer->main) */
+    GET_LAB: forwarded('browser-view:get-lab', none),
+    /** Change the Labs setting (renderer->main) */
+    SET_LAB: forwarded('browser-view:set-lab', none),
+    /** Create (or reuse) a tab's main-owned page in the sender's window (renderer->main) */
+    CREATE: forwarded('browser-view:create', none),
+    /** Close a tab's page: the tab closed (renderer->main) */
+    DESTROY: forwarded('browser-view:destroy', none),
+    /** A tab's live page state, or null when main has no page for it (renderer->main) */
+    STATE: forwarded('browser-view:state', none),
+    /** Close every page of a workspace: archived or deleted (renderer->main) */
+    DESTROY_WORKSPACE: forwarded('browser-view:destroy-workspace', none),
+    /** The tab's box in CSS pixels and whether it is on screen (renderer->main) */
+    SET_PLACEMENT: forwarded('browser-view:set-placement', none),
+    /** Take a tab's page off screen; the page stays alive (renderer->main) */
+    DETACH: forwarded('browser-view:detach', none),
+    /** A command from the tab's controls (renderer->main) */
+    COMMAND: forwarded('browser-view:command', none),
+    /** A page event for the renderer that shows the tab (main->renderer event) */
+    EVENT: 'browser-view:event',
+  },
+
+  // Tab windows: a panel tab in a window of its own
+  TAB_WINDOW: {
+    /** Move a tab of the sender's window to a new tab window (renderer->main) */
+    OPEN: forwarded('tab-window:open', none),
+    /** The sender's tab window record, or null (renderer->main) */
+    GET: forwarded('tab-window:get', none),
+    /** The tab window's tab changed: title, URL, favicon (renderer->main) */
+    UPDATE: forwarded('tab-window:update', none),
+    /** Move the sender's tab back to the window it came from (renderer->main) */
+    MOVE_BACK: forwarded('tab-window:move-back', none),
+    /** Close the sender's tab for real, then its window (renderer->main) */
+    CLOSE_TAB: forwarded('tab-window:close-tab', none),
+    /** Whether a tab window is open or restoring (renderer->main) */
+    IS_OPEN: forwarded('tab-window:is-open', none),
+    /** Bring a tab window to the front (renderer->main) */
+    FOCUS: forwarded('tab-window:focus', none),
+    /** Show a tab that came back from its window (main->renderer event) */
+    RETURN_TAB: 'tab-window:return-tab',
+    /** A tab in a tab window changed (main->renderer event) */
+    TAB_UPDATED: 'tab-window:tab-updated',
+    /** A tab in a tab window was closed there (main->renderer event) */
+    CLOSED_TAB: 'tab-window:closed-tab',
   },
 
   // File Tracking
@@ -729,7 +915,7 @@ export const IPC_CHANNELS = {
     CLEAR: 'log:clear',
     SUMMARY: 'log:summary',
     EXPORT_DEBUG_BUNDLE: 'log:export-debug-bundle',
-    PERSIST_RENDERER_LOGS: 'log:persist-renderer-logs',
+    PERSIST_RENDERER_LOGS: forwarded('log:persist-renderer-logs', none),
   },
 
   // User Rules
@@ -775,7 +961,7 @@ export const IPC_CHANNELS = {
   DEEP_LINK: {
     HANDLE: 'deep-link:handle',
     /** Take and clear the deep-link actions main queued for the caller's window. */
-    CONSUME_PENDING: 'deep-link:consume-pending',
+    CONSUME_PENDING: forwarded('deep-link:consume-pending', noDeepLinks),
   },
 
   // Legacy/Compatibility
@@ -797,9 +983,9 @@ export const IPC_CHANNELS = {
 
   // User Activity (note read tracking)
   USER_ACTIVITY: {
-    MARK_NOTE_READ: 'user-activity:mark-note-read',
+    MARK_NOTE_READ: forwarded('user-activity:mark-note-read', userActivityUnavailable),
     GET_NOTE_READ_STATUS: 'user-activity:get-note-read-status',
-    GET_UNREAD_NOTE_IDS: 'user-activity:get-unread-note-ids',
+    GET_UNREAD_NOTE_IDS: forwarded('user-activity:get-unread-note-ids', userActivityUnavailable),
   },
 
   // Git Tracking
@@ -960,13 +1146,16 @@ export const IPC_CHANNELS = {
 
   // Auto-Update
   AUTO_UPDATE: {
-    CHECK_MANUAL: 'auto-update:check-manual',
-    DOWNLOAD: 'auto-update:download',
-    INSTALL: 'auto-update:install',
-    DISMISS_DOWNLOADED_TOAST: 'auto-update:dismiss-downloaded-toast',
-    GET_STATE: 'auto-update:get-state',
-    SET_CHANNEL: 'auto-update:set-channel',
-    SET_SHARE_STATISTICS: 'auto-update:set-share-statistics',
+    CHECK_MANUAL: forwarded('auto-update:check-manual', autoUpdateUnavailable),
+    DOWNLOAD: forwarded('auto-update:download', autoUpdateUnavailable),
+    INSTALL: forwarded('auto-update:install', autoUpdateUnavailable),
+    DISMISS_DOWNLOADED_TOAST: forwarded(
+      'auto-update:dismiss-downloaded-toast',
+      autoUpdateUnavailable,
+    ),
+    GET_STATE: forwarded('auto-update:get-state', autoUpdateUnavailable),
+    SET_CHANNEL: forwarded('auto-update:set-channel', autoUpdateUnavailable),
+    SET_SHARE_STATISTICS: forwarded('auto-update:set-share-statistics', autoUpdateUnavailable),
     // Event channels (main → renderer)
     STATUS_CHANGED: 'auto-update:status-changed',
     PROGRESS: 'auto-update:progress',
@@ -977,9 +1166,9 @@ export const IPC_CHANNELS = {
 
   // Release Notes
   RELEASE_NOTES: {
-    GET: 'release-notes:get',
-    GET_PENDING: 'release-notes:get-pending',
-    DISMISS: 'release-notes:dismiss',
+    GET: forwarded('release-notes:get', releaseNotesUnavailable),
+    GET_PENDING: forwarded('release-notes:get-pending', releaseNotesUnavailable),
+    DISMISS: forwarded('release-notes:dismiss', releaseNotesUnavailable),
     // Event channels (main → renderer)
     SHOW: 'release-notes:show',
     CLOSE: 'release-notes:close',
@@ -1086,18 +1275,29 @@ export const IPC_CHANNELS = {
     LIST: 'connections:list',
     CAPTURE_FINGERPRINT: 'connections:capture-fingerprint',
     ADD: 'connections:add',
-    UPDATE: 'connections:update',
-    TEST: 'connections:test',
-    ROTATE_SECRET: 'connections:rotate-secret',
+    UPDATE: forwarded('connections:update', connectFailed),
+    TEST: forwarded('connections:test', connectFailed),
+    ROTATE_SECRET: forwarded('connections:rotate-secret', connectFailed),
     GET_TUNNEL: 'connections:get-tunnel',
     SET_TUNNEL: 'connections:set-tunnel',
-    OPEN: 'connections:open',
+    OPEN: forwarded(
+      'connections:open',
+      (payload) =>
+        ({
+          status: 'opened',
+          id: (payload as OpenConnectionParams).id,
+        }) satisfies OpenConnectionResult,
+    ),
+    // Assistant workspace cards that name another machine: read the
+    // workspaces, and open one (adding the machine to the window's rail).
+    WORKSPACE_CARDS: forwarded('connections:workspace-cards', unknownBackend),
+    OPEN_WORKSPACE: forwarded('connections:open-workspace', unknownBackend),
     FORGET: 'connections:forget',
     // Add from an intent://pair link: test + detect (the token stays in main),
     // then save or drop the pending credential.
-    PAIR_LINK_INSPECT: 'connections:pair-link-inspect',
-    PAIR_LINK_COMMIT: 'connections:pair-link-commit',
-    PAIR_LINK_DISCARD: 'connections:pair-link-discard',
+    PAIR_LINK_INSPECT: forwarded('connections:pair-link-inspect', pairLinkFailed),
+    PAIR_LINK_COMMIT: forwarded('connections:pair-link-commit', pairLinkFailed),
+    PAIR_LINK_DISCARD: forwarded('connections:pair-link-discard', ok),
     // Ask one connected remote backend's daemon to self-update (routes
     // `system.requestUpdate` to that backend's pooled client). Structured
     // result — never throws for daemon-side failures (unsupported/old daemon,
@@ -1151,12 +1351,14 @@ export const IPC_CHANNELS = {
   // the per-window list and selection; CHANGED is a main→renderer push (also
   // in EVENT_CHANNELS). Types: `shared/types/machine-rail.ts`.
   // Recent agents: the app-wide list of opened agent conversations behind the
-  // recent-agent switcher. Main owns and persists it; CHANGED is a main→renderer
+  // recent-agent switcher, plus browser and terminal tabs. Main owns and persists it; CHANGED is a main→renderer
   // push of the whole list (also in EVENT_CHANNELS). Types: `shared/recent-agents.ts`.
   RECENT_AGENTS: {
-    LIST: 'recent-agents:list',
-    RECORD: 'recent-agents:record',
-    FORGET_WORKSPACE: 'recent-agents:forget-workspace',
+    LIST: forwarded('recent-agents:list', emptyList),
+    RECORD: forwarded('recent-agents:record', emptyList),
+    FORGET_WORKSPACE: forwarded('recent-agents:forget-workspace', emptyList),
+    // Renderer → main: drop a browser or terminal tab its workspace no longer holds.
+    FORGET_TAB: forwarded('recent-agents:forget-tab', emptyList),
     CHANGED: 'recent-agents:changed',
     // Main → renderer: the switcher chord, or the release of its modifier, pressed
     // in a page of the browser panel, whose keys never reach the app's document
@@ -1164,34 +1366,75 @@ export const IPC_CHANNELS = {
     PAGE_KEY: 'recent-agents:page-key',
     // Renderer → main: the switcher's effective binding, so main forwards that
     // chord (not only the default) from browser-panel pages.
-    SET_PAGE_CHORD: 'recent-agents:set-page-chord',
+    SET_PAGE_CHORD: forwarded('recent-agents:set-page-chord', emptyList),
+  },
+  // Intent apps (Labs, `docs/protocol/methods/apps.md`): main owns the app library
+  // of this computer's daemon, the Labs switch and the app windows. CHANGED is a
+  // main→renderer push of the whole state (also in EVENT_CHANNELS). Types:
+  // `shared/intent-apps/intent-apps-types.ts`. Without a desktop app the library is off.
+  INTENT_APPS: {
+    GET_STATE: forwarded('intent-apps:get-state', intentAppsOff),
+    SET_LAB: forwarded('intent-apps:set-lab', intentAppsOff),
+    REFRESH: forwarded('intent-apps:refresh', intentAppsOff),
+    PICK_PACKAGE: forwarded('intent-apps:pick-package', () => null),
+    INSTALL: forwarded('intent-apps:install', intentAppsUnavailable),
+    DISCARD_PACKAGE: forwarded('intent-apps:discard-package', ok),
+    APPROVE: forwarded('intent-apps:approve', intentAppsUnavailable),
+    REVOKE: forwarded('intent-apps:revoke', intentAppsUnavailable),
+    UNINSTALL: forwarded('intent-apps:uninstall', intentAppsUnavailable),
+    OPEN: forwarded('intent-apps:open', intentAppsUnavailable),
+    // The Apps launcher's Stop: close the app's window on the sender's machine.
+    CLOSE: forwarded('intent-apps:close', intentAppsUnavailable),
+    ICON: forwarded('intent-apps:icon', () => null),
+    // M3: the native folder picker for a `$USER_PICK` entry of the install review.
+    PICK_FOLDER: forwarded('intent-apps:pick-folder', intentAppsUnavailable),
+    // M3: `app.audit.list` of one app.
+    AUDIT_LIST: forwarded('intent-apps:audit-list', intentAppsUnavailable),
+    // The Apps launcher asked for from outside (`--open-app-launcher`): the shown
+    // renderer of the target window takes the request (true once) on OPEN_LAUNCHER
+    // (main→renderer) and on mount.
+    TAKE_LAUNCHER_REQUEST: forwarded('intent-apps:take-launcher-request', () => false),
+    CHANGED: 'intent-apps:changed',
+    OPEN_LAUNCHER: 'intent-apps:open-launcher',
+  },
+  // An app window's own channels (`src/preload/intent-app.ts` names them literally).
+  // Main answers them only for the app window's webContents and its
+  // `intent-app://<appId>/` main frame; EVENT is main→app window.
+  INTENT_APP: {
+    INVOKE: 'intent-app:invoke',
+    EVENT: 'intent-app:event',
+    // The host-owned chrome of a level 3 app window (`src/preload/intent-app-chrome.ts`):
+    // permission pill, Revoke & Close, exec prompts and secret inputs. Main answers
+    // CHROME_INVOKE only for that window's chrome contents; CHROME_STATE is main→chrome.
+    CHROME_INVOKE: 'intent-app-chrome:invoke',
+    CHROME_STATE: 'intent-app-chrome:state',
   },
   MACHINE_RAIL: {
-    GET_STATE: 'machine-rail:get-state',
-    SELECT: 'machine-rail:select',
-    ADD: 'machine-rail:add',
-    REMOVE: 'machine-rail:remove',
-    REORDER: 'machine-rail:reorder',
-    SET_ENABLED: 'machine-rail:set-enabled',
+    GET_STATE: forwarded('machine-rail:get-state', machineRailOff),
+    SELECT: forwarded('machine-rail:select', machineRailOff),
+    ADD: forwarded('machine-rail:add', machineRailOff),
+    REMOVE: forwarded('machine-rail:remove', machineRailOff),
+    REORDER: forwarded('machine-rail:reorder', machineRailOff),
+    SET_ENABLED: forwarded('machine-rail:set-enabled', machineRailOff),
     CHANGED: 'machine-rail:changed',
     // A renderer whose machine is not shown hands a toast to main, which
     // pushes TOAST to the renderer the window shows (also in EVENT_CHANNELS).
-    FORWARD_TOAST: 'machine-rail:forward-toast',
+    FORWARD_TOAST: forwarded('machine-rail:forward-toast', () => ({ forwarded: false })),
     TOAST: 'machine-rail:toast',
     // A renderer reports that it has painted after becoming the selected one,
     // so main can take the previous machine away without a gap.
-    SHOWN: 'machine-rail:shown',
+    SHOWN: forwarded('machine-rail:shown', ok),
     // A machine's renderer reports that its startup is done (backend reached or
     // given up on), so main can show it in place of the startup splash.
-    READY: 'machine-rail:ready',
+    READY: forwarded('machine-rail:ready', ok),
     // A renderer reports whether its machine's daemon is degraded, so every
     // rail can mark it.
-    HEALTH: 'machine-rail:health',
+    HEALTH: forwarded('machine-rail:health', ok),
     // A machine's renderer reports the shell backdrop for its machine; main
     // hands the shown machine's to the frame page, which reads it with
     // GET_BACKDROP and gets BACKDROP_CHANGED pushes (also in EVENT_CHANNELS).
-    BACKDROP: 'machine-rail:backdrop',
-    GET_BACKDROP: 'machine-rail:get-backdrop',
+    BACKDROP: forwarded('machine-rail:backdrop', ok),
+    GET_BACKDROP: forwarded('machine-rail:get-backdrop', () => null),
     BACKDROP_CHANGED: 'machine-rail:backdrop-changed',
   },
 
@@ -1239,13 +1482,19 @@ export const IPC_CHANNELS = {
   // password or key passphrase: its handler validates by hand and never logs.
   MACHINE_SETUP: {
     /** Renderer → main: `SshSetupDefaults` (is an SSH agent running?). */
-    SSH_DEFAULTS: 'machine-setup:ssh-defaults',
+    SSH_DEFAULTS: forwarded(
+      'machine-setup:ssh-defaults',
+      () => ({ agent: false }) satisfies SshSetupDefaults,
+    ),
     /** Renderer → main: start one SSH setup run → `SshSetupStartResult`. */
-    SSH_START: 'machine-setup:ssh-start',
+    SSH_START: forwarded(
+      'machine-setup:ssh-start',
+      () => ({ ok: false, code: 'busy' }) satisfies SshSetupStartResult,
+    ),
     /** Renderer → main: answer the unknown-host-key question. */
-    SSH_TRUST: 'machine-setup:ssh-trust',
+    SSH_TRUST: forwarded('machine-setup:ssh-trust', notOk),
     /** Renderer → main: close the SSH connection; nothing is saved. */
-    SSH_CANCEL: 'machine-setup:ssh-cancel',
+    SSH_CANCEL: forwarded('machine-setup:ssh-cancel', notOk),
     /** Main → renderer (the starting window only): `SshSetupEvent`. */
     SSH_EVENT: 'machine-setup:ssh-event',
   },
@@ -1269,6 +1518,7 @@ export const IPC_CHANNELS = {
 
 // Event channels that are sent from main to renderer
 export const EVENT_CHANNELS = [
+  IPC_CHANNELS.IN_APP_FILE_DIALOG.REQUEST,
   IPC_CHANNELS.DOCK_CONTEXT.CHANGED,
   IPC_CHANNELS.DOCK_SHORTCUTS.CHANGED,
   IPC_CHANNELS.DOCK_EVIDENCE.EVENT,
@@ -1304,6 +1554,8 @@ export const EVENT_CHANNELS = [
   'window:dock-lab-changed',
   'machine-rail:changed',
   'recent-agents:changed',
+  'intent-apps:changed',
+  'intent-apps:open-launcher',
   'recent-agents:page-key',
   'machine-rail:toast',
   'machine-rail:backdrop-changed',
@@ -1514,6 +1766,10 @@ export const EVENT_CHANNELS = [
   // SSH machine setup progress (main → renderer): steps, redacted log lines,
   // the host-key question and the outcome. Never a secret or the link.
   'machine-setup:ssh-event',
+  // Tab windows (main → the window a tab came from): it came back, changed, or closed there.
+  IPC_CHANNELS.TAB_WINDOW.RETURN_TAB,
+  IPC_CHANNELS.TAB_WINDOW.TAB_UPDATED,
+  IPC_CHANNELS.TAB_WINDOW.CLOSED_TAB,
 ] as const;
 
 // Dynamic channel patterns that use runtime IDs

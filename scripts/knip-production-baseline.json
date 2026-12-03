@@ -102,8 +102,7 @@
     ],
     "src/features/backend/main/client-identity.ts": [
       "DESKTOP_CLIENT_NAME",
-      "__resetLocalHostIdentityForTesting",
-      "getClientHostIdentity"
+      "__resetLocalHostIdentityForTesting"
     ],
     "src/features/backend/main/connections-store.ts": [
       "connectionsStore.LOCAL_CONNECTION_LABEL"
@@ -152,7 +151,6 @@
     "src/features/backend/main/transfer-connections.ts": [
       "MAX_TRANSFER_CONNECTIONS",
       "SESSION_LEASE_IDLE_TTL_MS",
-      "TRANSFER_REQUEST_TIMEOUT_MS",
       "acquireTransferConnection",
       "disposeAllTransferConnections",
       "isTransferMethod"
@@ -175,9 +173,6 @@
     ],
     "src/features/browser/main/browser-exec-reverse.ts": [
       "BROWSER_EXEC_METHOD"
-    ],
-    "src/features/browser/main/embedded-browser-cdp-service.ts": [
-      "AGENT_DRAWING_IDLE_MS"
     ],
     "src/features/browser/main/workspace-forward-cleanup.service.ts": [
       "__resetWorkspaceForwardCleanupForTesting"
@@ -565,9 +560,6 @@
     "src/features/notifications/utils/notification-content.ts": [
       "getSpecialistDisplayName"
     ],
-    "src/features/notifications/web-notification-service.ts": [
-      "handleWebAgentIdle"
-    ],
     "src/features/onboarding/messages/directory-picker-view.ts": [
       "favoritesFromHome"
     ],
@@ -945,9 +937,6 @@
     "src/lib/components/chat/tool-display-model.ts": [
       "isOkOnlyResult"
     ],
-    "src/lib/components/chat/tool-result-pairing.ts": [
-      "buildToolResultsMap"
-    ],
     "src/lib/components/chat/unified-diff-merger.ts": [
       "buildSyntheticChunks"
     ],
@@ -1224,26 +1213,6 @@
       "getDirectChildCounts",
       "getVisibleWorkspaceAgentRows"
     ],
-    "src/lib/components/workspace/workspace-phase.ts": [
-      "deriveWorkspacePhase",
-      "deriveWorkspaceStats"
-    ],
-    "src/lib/icons/phosphor-icons.ts": [
-      "faAsterisk",
-      "faCalendar",
-      "faCircleHalfStroke",
-      "faCloudArrowUp",
-      "faCompressAlt",
-      "faEllipsisV",
-      "faExpandAlt",
-      "faFileCircleMinus",
-      "faFilter",
-      "faQuestionCircle",
-      "faStar",
-      "faTimesCircle",
-      "faVial",
-      "faXmarkCircle"
-    ],
     "src/lib/notes/character-references.ts": [
       "namedCharacterReferences"
     ],
@@ -1298,11 +1267,6 @@
       "getGuestsSummary",
       "getLocalChanges",
       "getOpenPrItems"
-    ],
-    "src/lib/utils/diff-highlighter-preloader.ts": [
-      "DIFF_WORKER_POOL_IDLE_TERMINATION_MS",
-      "getDiffWorkerPool",
-      "isDiffHighlighterPreloaded"
     ],
     "src/lib/utils/diff-patch-utils.ts": [
       "hasUnifiedDiffHeaders"
@@ -1743,23 +1707,8 @@
     "src/store/renderer/sagas.ts": [
       "sagas"
     ],
-    "src/store/renderer/seeders/auto-update-bridge-seeder.ts": [
-      "registerAutoUpdateBridge"
-    ],
-    "src/store/renderer/seeders/browser-ipc-bridge-seeder.ts": [
-      "registerBrowserIpcBridge"
-    ],
-    "src/store/renderer/seeders/deep-link-bridge-seeder.ts": [
-      "registerDeepLinkBridge"
-    ],
-    "src/store/renderer/seeders/invite-consent-bridge-seeder.ts": [
-      "registerInviteConsentBridge"
-    ],
-    "src/store/renderer/seeders/invite-notice-bridge-seeder.ts": [
-      "registerInviteNoticeBridge"
-    ],
-    "src/store/renderer/seeders/invite-progress-bridge-seeder.ts": [
-      "registerInviteProgressBridge"
+    "src/store/renderer/seeders/forwarded-channels-seeder.ts": [
+      "registerForwardedChannels"
     ],
     "src/store/renderer/seeders/native-dialog-bridge-seeder.ts": [
       "registerNativeDialogBridge"
@@ -1771,29 +1720,12 @@
       "registerBatteryChangedEventRelay",
       "registerPowerBridge"
     ],
-    "src/store/renderer/seeders/quit-confirmation-bridge-seeder.ts": [
-      "registerQuitConfirmationBridge"
-    ],
-    "src/store/renderer/seeders/release-notes-bridge-seeder.ts": [
-      "registerReleaseNotesBridge"
-    ],
-    "src/store/renderer/seeders/renderer-log-bridge-seeder.ts": [
-      "registerRendererLogBridge"
-    ],
-    "src/store/renderer/seeders/user-activity-bridge-seeder.ts": [
-      "registerUserActivityBridge"
-    ],
     "src/store/renderer/seeders/user-mcp-bridge-seeder.ts": [
       "registerUserMcpBridge"
     ],
     "src/store/renderer/seeders/window-state-bridge-seeder.ts": [
-      "registerAppVersionBridge",
-      "registerWindowCloseBridge",
-      "registerWindowCycleFocusBridge",
       "registerWindowFullScreenBridge",
-      "registerWindowFullScreenEventRelay",
-      "registerWindowStateBridge",
-      "registerWindowThemeBridge"
+      "registerWindowFullScreenEventRelay"
     ],
     "src/store/renderer/slices/accept-workflow/accept-workflow-selectors.ts": [
       "selectAcceptOperation"
@@ -2062,7 +1994,6 @@
       "selectHudUsageError"
     ],
     "src/store/renderer/slices/hud/hud-slice.ts": [
-      "HUD_FEED_LIMIT",
       "computeBurnRatePerMin",
       "initialState"
     ],
@@ -2120,8 +2051,7 @@
       "initialState"
     ],
     "src/store/renderer/slices/model/model-utils.ts": [
-      "fetchModelsForProvider",
-      "getModelsForProvider"
+      "fetchModelsForProvider"
     ],
     "src/store/renderer/slices/model/sagas/model-boot-saga.ts": [
       "loadModelsOnBootWorker"
@@ -2166,8 +2096,7 @@
       "selectPanelColumnCountsByWorkspaceId",
       "selectPanelColumnStack",
       "selectPanelNavigatorItems",
-      "selectPanelRestoreStatusesByWorkspaceId",
-      "selectWorkspaceHasBrowserTabs"
+      "selectPanelRestoreStatusesByWorkspaceId"
     ],
     "src/store/renderer/slices/panel-layout/panel-layout-slice.ts": [
       "panel.MAX_SEEDED_CONTEXT_LINK_TABS",
@@ -2264,8 +2193,7 @@
       "validateProposalLifecycleEntries"
     ],
     "src/store/renderer/slices/provider-catalog/provider-catalog-selectors.ts": [
-      "selectProviderCatalogEntryOrDefault",
-      "selectProviderEnabledFromCatalog"
+      "selectProviderCatalogEntryOrDefault"
     ],
     "src/store/renderer/slices/provider-catalog/provider-catalog-slice.ts": [
       "initialState"
@@ -2309,7 +2237,6 @@
     ],
     "src/store/renderer/slices/scripts/scripts-slice.ts": [
       "MAX_OUTPUT_CHARS",
-      "MAX_OUTPUT_CHUNKS",
       "upsertScript"
     ],
     "src/store/renderer/slices/sentry-auth/sentry-auth-slice.ts": [
@@ -2477,21 +2404,13 @@
       "selectWorkspaceHasAgent"
     ],
     "src/store/renderer/slices/workspace-agents/workspace-agents-slice.ts": [
-      "agentStreamResetStreamingMessagesRequested",
-      "agentStreamUpdateReceived",
       "agentsLoaded",
-      "backendStreamsReconnectResultReceived",
       "cleanupAgentCreatedEvents",
-      "delegateTaskRequested",
-      "forkAgentRequested",
       "initialState",
-      "reconnectStreamHandlersForWorkspaceRequested",
       "recordAgentCreatedEvent",
       "removeWorkspaceAgentState",
       "setInitialSpecWriteInProgress",
-      "setWaitingForFirstMessage",
-      "triggerBackendStreamReconnect",
-      "triggerStreamingSafetyCheck"
+      "setWaitingForFirstMessage"
     ],
     "src/store/renderer/slices/workspace-create-progress/workspace-create-progress-slice.ts": [
       "initialState"
@@ -2603,7 +2522,6 @@
       "selectWorkspaceIsCreating",
       "selectWorkspaceIsWaiting",
       "selectWorkspacePendingDeletions",
-      "selectWorkspaceProgressHeadline",
       "selectWorkspacesSortedByRecency"
     ],
     "src/store/renderer/slices/workspace/workspace-slice.ts": [
@@ -2655,9 +2573,6 @@
     ],
     "src/features/backend/main/backend-connection.ts": [
       "RaceAttempt"
-    ],
-    "src/features/backend/main/client-identity.ts": [
-      "ClientHostIdentity"
     ],
     "src/features/backend/main/desktop-connections-store.ts": [
       "connectionsStore.ConnectionRecord"
@@ -2851,9 +2766,6 @@
     "src/lib/components/workspace/sidebar/utils.ts": [
       "ActivityChatTarget"
     ],
-    "src/lib/components/workspace/workspace-phase.ts": [
-      "WorkspaceTaskProgressLike"
-    ],
     "src/lib/services/mentions/registry.ts": [
       "MentionChipAttrs",
       "MentionTokenEntry"
@@ -3005,11 +2917,6 @@
     ],
     "src/store/renderer/slices/unread-tracking/sagas/unread-tracking-saga.ts": [
       "DividerSessionBoundary"
-    ],
-    "src/store/renderer/slices/workspace-agents/workspace-agents-slice.ts": [
-      "AgentStreamUpdatePayload",
-      "BackendActiveStreamPayload",
-      "ForkAgentRequest"
     ],
     "src/store/renderer/slices/workspace-share/workspace-share-slice.ts": [
       "WorkspaceRosterState"

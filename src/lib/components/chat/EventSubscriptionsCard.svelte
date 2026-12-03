@@ -445,15 +445,28 @@
     visible = hasSubscriptions;
   });
 
-  $effect(() => {
-    const nextKey = `${workspaceId}:${agentId}:${grouped}:${isolatedPreview?.count ?? 'live'}`;
-    if (nextKey === disclosureKey) return;
-    disclosureKey = nextKey;
+  function loadDisclosure() {
     isCollapsed = isolatedPreview
       ? !(isolatedPreview.initiallyExpanded ?? !grouped)
       : !getEventSubscriptionsExpanded(workspaceId, agentId, !grouped);
     desiredCollapsed = isCollapsed;
     bodyIsClosing = false;
+  }
+
+  $effect(() => {
+    const nextKey = `${workspaceId}:${agentId}:${grouped}:${isolatedPreview?.count ?? 'live'}`;
+    if (nextKey === disclosureKey) return;
+    disclosureKey = nextKey;
+    loadDisclosure();
+  });
+
+  // An agent-only card's "Waiting for N agents" header saves the same choice as
+  // this header, so read it again when the card turns mixed.
+  let wasAgentOnly: boolean | null = null;
+  $effect.pre(() => {
+    const agentOnly = isAgentOnly;
+    if (wasAgentOnly === true && !agentOnly && !isolatedPreview) untrack(loadDisclosure);
+    wasAgentOnly = agentOnly;
   });
 
   $effect(() => {
@@ -536,6 +549,7 @@
         {compact}
         embedded
         forceWaitingHeader={!isSingleEvent}
+        sharesCardDisclosure={isAgentOnly}
         isActive={isActive && expanded && !bodyIsClosing && $agentSubscriptionLane$.visible}
         visible={$agentSubscriptionLane$.visible}
         count={$agentSubscriptionLane$.count}

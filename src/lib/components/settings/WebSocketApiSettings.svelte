@@ -120,6 +120,7 @@
   const tunnelOnly = $derived($snapshot$.tunnelOnly);
   const tunnelSupported = $derived($snapshot$.tunnelSupported);
   const tcAddress = $derived($snapshot$.tcAddress);
+  let advancedExpanded = $state(false);
   const listenSaving = $derived(saving || loading);
 
   let showToken = $state(false);
@@ -414,7 +415,12 @@
 {#snippet connectionSettings()}
   <div class="flex min-w-0 flex-col gap-4" data-settings-websocket-api>
     {#if expanded}
-      <SettingsDisclosure label={m.settings_devices_advanced_label()} flush muted>
+      <SettingsDisclosure
+        label={m.settings_devices_advanced_label()}
+        bind:open={advancedExpanded}
+        flush
+        muted
+      >
         <div class="space-y-4">
           {#if enabled && tunnelSupported}
             <div transition:slide={{ tier: 'moderate' }} class="space-y-4">

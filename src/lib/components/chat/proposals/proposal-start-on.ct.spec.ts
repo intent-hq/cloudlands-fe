@@ -13,7 +13,8 @@ test('defaults to the backend when the proposer runs there', async ({ mount, pag
   await expect(machine(page)).toContainText('intent1');
   await expect(page.getByTestId('proposal-start-on-warning')).toHaveCount(0);
   await create(page).click();
-  expect(await applied(page)).toBeNull();
+  // A host stamp is sent as the host itself, so the backend does not walk its runner order.
+  expect(await applied(page)).toEqual({ target: 'local' });
 });
 
 test('defaults to the proposer machine and sends it on Apply', async ({ mount, page }) => {

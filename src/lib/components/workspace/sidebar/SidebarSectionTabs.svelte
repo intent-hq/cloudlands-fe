@@ -9,11 +9,22 @@
   import { prefersReducedMotion } from '$lib/utils/reduced-motion';
   import { scrollFade } from '$lib/actions/scroll-fade';
   import { store } from '$store/renderer/store';
-  import { selectMultiSelectSidebarSelectedTabIds } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
+  import {
+    selectHiddenSidebarTabIds,
+    selectMultiSelectSidebarSelectedTabIds,
+  } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
   import {
     activateSidebarSectionRequested,
     setMultiSelectSidebarSelectedTabs,
+    setSidebarTabHidden,
   } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
+  import SidebarContextMenu from '$lib/components/ui/sidebar-context-menu/SidebarContextMenu.svelte';
+  import {
+    getSidebarContextPosition,
+    type SidebarContextPosition,
+    type SidebarMenuEntry,
+  } from '$lib/components/ui/sidebar-context-menu/types';
+  import { navigateToSettings } from '$lib/utils/workspace-navigation';
   import {
     selectIsPlainFolderWorkspace,
     selectIsWorkspaceCollaborator,
@@ -28,15 +39,24 @@
   } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
   import {
     TAB_DEFINITIONS,
-    GIT_ONLY_TAB_IDS,
-    OWNER_ONLY_TAB_IDS,
+    HIDEABLE_TAB_IDS,
+    isSidebarTabAvailable,
     normalizeSelectedTabs,
     orderSelectedTabs,
     toggleSelectedTab,
     type TabId,
   } from '../multi-select-sidebar-tabs';
+  import { selectWorkspaceHasBrowserTabs } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
+  import { selectTerminalsForWorkspace } from '$store/renderer/slices/terminals/terminals-selectors';
+  import {
+    selectWorkspaceScriptEntries,
+    selectWorkspaceScriptsConfirmedEmpty,
+  } from '$store/renderer/slices/scripts/scripts-selectors';
+  import { isLiveScriptStatus } from '$features/scripts/utils/script-status';
+  import { getRunningScriptBrowserTarget } from '$features/scripts/utils/running-script-browser-target';
   import { m } from '$shared/paraglide/messages.js';
   import { getSidebarFlyout } from './sidebar-flyout-context';
+  import { selectWorkspaceHasLineage } from '$features/workspace-lineage/workspace-lineage-selectors';
 
   let {
     workspaceId,
@@ -59,6 +79,8 @@
 
   const workspaceId$ = writable('');
   $effect.pre(() => workspaceId$.set(workspaceId));
+  const panelLayoutId$ = writable('');
+  $effect.pre(() => panelLayoutId$.set(panelLayoutId));
   const selected$ = selectMultiSelectSidebarSelectedTabIds(workspaceId$);
   const collaborator$ = selectIsWorkspaceCollaborator(workspaceId$);
   const scriptContext$ = selectWorkspaceSavedScriptContext(workspaceId$);
@@ -66,28 +88,82 @@
   const people$ = selectWorkspacePeopleTilePeople(workspaceId$);
   const invites$ = selectWorkspacePeopleInvites(workspaceId$);
   const showPeople = $derived($people$.length > 0 || $invites$.length > 0);
+  const showRelated$ = selectWorkspaceHasLineage(workspaceId$);
   const unread$ = selectWorkspaceHasUnreadForegroundAgents(workspaceId$);
   const agents$ = selectAllWorkspaceAgents(workspaceId$);
   const mainAgent = $derived(resolveExistingWorkspaceDefaultAgent($agents$, workspaceId));
-  const tabs = $derived(
-    TAB_DEFINITIONS.filter(
-      ({ id }) =>
-        (id !== 'people' || showPeople) &&
-        !($plainFolder$ && GIT_ONLY_TAB_IDS.has(id)) &&
-        !($collaborator$ && OWNER_ONLY_TAB_IDS.has(id) && !(id === 'shell' && $scriptContext$)),
-    ),
+  const hasBrowserTabs$ = selectWorkspaceHasBrowserTabs(panelLayoutId$);
+  const terminals$ = selectTerminalsForWorkspace(workspaceId$);
+  const scripts$ = selectWorkspaceScriptEntries(workspaceId$);
+  const scriptsConfirmedEmpty$ = selectWorkspaceScriptsConfirmedEmpty(workspaceId$);
+  const hasTerminals = $derived(!$collaborator$ && $terminals$.length > 0);
+  const shellInUse = $derived(
+    hasTerminals || $scripts$.some((script) => isLiveScriptStatus(script.runtime.status)),
+  );
+  const hidden$ = selectHiddenSidebarTabIds();
+  let menu = $state<(SidebarContextPosition & { tabId: TabId }) | null>(null);
+  const availability = $derived({
+    collaborator: $collaborator$,
+    canOperateScripts: !!$scriptContext$,
+    plainFolder: $plainFolder$,
+    people: showPeople,
+    related: $showRelated$,
+    browsers: $hasBrowserTabs$ || !!getRunningScriptBrowserTarget($scripts$),
+    shells: hasTerminals || !$scriptsConfirmedEmpty$,
+  });
+  const availableTabs = $derived(
+    TAB_DEFINITIONS.filter(({ id }) => isSidebarTabAvailable(id, availability)),
   );
   const savedSelection = $derived(
-    orderSelectedTabs(
-      normalizeSelectedTabs(
-        $selected$,
-        $collaborator$,
-        showPeople,
-        !!$scriptContext$,
-        $plainFolder$,
-      ),
-    ),
+    orderSelectedTabs(normalizeSelectedTabs($selected$, availability)),
   );
+  // An open Browsers or Shells section that empties stays closed when content returns. A section
+  // that was never available keeps its saved selection, so slow startup loads do not drop it.
+  let seenAvailable = new Set<TabId>();
+  let seenWorkspaceId = '';
+  $effect(() => {
+    if (seenWorkspaceId !== workspaceId) {
+      seenWorkspaceId = workspaceId;
+      seenAvailable = new Set();
+    }
+    const available = new Set(availableTabs.map(({ id }) => id));
+    const emptied = (['browser', 'shell'] as const).some(
+      (id) => seenAvailable.has(id) && !available.has(id) && $selected$.includes(id),
+    );
+    seenAvailable = available;
+    if (emptied) selectSections(savedSelection);
+  });
+  // Hidden icons leave only the collapsed rail; the expanded sidebar keeps every section tab.
+  const tabs = $derived(
+    orientation === 'vertical'
+      ? availableTabs.filter(({ id }) => !$hidden$.includes(id))
+      : availableTabs,
+  );
+
+  function openMenu(tabId: TabId, event: MouseEvent | KeyboardEvent): boolean {
+    const position = getSidebarContextPosition(event);
+    if (!position) return false;
+    menu = { ...position, tabId };
+    return true;
+  }
+
+  function menuItems(tabId: TabId): SidebarMenuEntry[] {
+    const settings: SidebarMenuEntry = {
+      id: 'sidebar-settings',
+      label: m.workspace_multiSelectSidebar_sidebarSettings_label(),
+      onClick: () => void navigateToSettings({ tab: 'display', hash: 'sidebar-icons' }),
+    };
+    if (orientation !== 'vertical' || !HIDEABLE_TAB_IDS.has(tabId)) return [settings];
+    return [
+      {
+        id: 'hide-tab',
+        label: m.workspace_multiSelectSidebar_hideTab_label(),
+        onClick: () => store.dispatch(setSidebarTabHidden(tabId, true)),
+      },
+      { type: 'separator' },
+      settings,
+    ];
+  }
   // The collapsed rail previews one pane; the saved group shows again once the preview closes.
   const selectedIds = $derived(
     orientation === 'vertical' && flyout?.open && tabs.some((tab) => tab.id === flyout?.tabId)
@@ -169,11 +245,14 @@
   {#snippet children()}
     {#snippet trigger(tab: SectionTab)}
       {@const unread = tab.id === 'agents' && $unread$}
+      {@const inUse = tab.id === 'shell' && shellInUse}
       <Tabs.Trigger
         value={tab.id}
         aria-label={unread
           ? m.workspace_multiSelectSidebar_agentsTabUnread_ariaLabel({ label: tab.label })
-          : tab.label}
+          : inUse
+            ? m.workspace_multiSelectSidebar_tabInUse_ariaLabel({ label: tab.label })
+            : tab.label}
         aria-controls={panelId ? `${panelId}-${tab.id}` : undefined}
         class={cn(
           'relative min-w-0 gap-0 px-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
@@ -216,7 +295,9 @@
             // Arrow focus follows a single pane; a multi-pane group changes only on activation.
             selectSections([tab.id]);
         }}
+        oncontextmenu={(event) => openMenu(tab.id, event)}
         onkeydown={(event) => {
+          if (openMenu(tab.id, event)) return;
           extendSelection = event.shiftKey;
           queueMicrotask(() => {
             extendSelection = false;
@@ -253,6 +334,12 @@
             class="sidebar-tab-unread absolute top-1.5 right-1.5 size-1.5 rounded-full"
             aria-hidden="true"
             data-sidebar-tab-unread-dot
+          ></span>
+        {:else if inUse}
+          <span
+            class="sidebar-tab-in-use absolute top-1.5 right-1.5 size-1.5 rounded-full bg-muted-foreground"
+            aria-hidden="true"
+            data-sidebar-tab-in-use-dot
           ></span>
         {/if}
       </Tabs.Trigger>
@@ -302,13 +389,24 @@
   {/snippet}
 </Tabs.Root>
 
+{#if menu}
+  <SidebarContextMenu
+    x={menu.x}
+    y={menu.y}
+    returnFocus={menu.returnFocus}
+    items={menuItems(menu.tabId)}
+    onClickOutside={() => (menu = null)}
+  />
+{/if}
+
 <style>
   .sidebar-tab-unread {
     background-color: hsl(var(--workspace-status-unread));
   }
 
   @media (forced-colors: active) {
-    .sidebar-tab-unread {
+    .sidebar-tab-unread,
+    .sidebar-tab-in-use {
       background-color: CanvasText;
     }
   }

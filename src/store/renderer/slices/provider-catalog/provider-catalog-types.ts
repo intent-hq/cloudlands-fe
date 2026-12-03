@@ -47,6 +47,12 @@ export interface WorkspaceCatalogSnapshot {
   catalog: import('$shared/provider-catalog').ProviderCatalogResult;
   settings: import('$lib/client/app-client').SettingDefinitionWithValue[];
   specialists: import('$lib/client/app-client').SpecialistDef[];
+  /**
+   * The workspace host's `host.executionContext` `enabledProviderIds`
+   * (PROTOCOL §5.12), read with `settings`; null while unknown (not read,
+   * refused, or an older host).
+   */
+  enabledProviderIds?: string[] | null;
 }
 
 /** Read only the resources whose invalidation payload is incomplete. */
@@ -54,4 +60,5 @@ export type WorkspaceCatalogResource = 'catalog' | 'settings' | 'specialists' | 
 export type WorkspaceCatalogUpdate =
   | { kind: 'settings'; changes: import('$lib/client/app-client').AppliedSettingChange[] }
   | { kind: 'status'; status: import('../mcp-settings/mcp-settings-types').McpServerRuntimeStatus }
-  | { kind: 'toggle'; serverId: string; workspaceDisabled: boolean };
+  | { kind: 'toggle'; serverId: string; workspaceDisabled: boolean }
+  | { kind: 'enablement'; enabledProviderIds: string[] };

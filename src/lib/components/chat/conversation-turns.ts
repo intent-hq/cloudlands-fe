@@ -2,6 +2,7 @@ import type { AgentMessage } from '$shared/types';
 import { getAttentionNotice } from './attention-notice';
 import { renderedBlockText } from './prepare-message-blocks';
 import { isAutomaticMessage } from './event-wake-summary';
+import { foldRepeatedAdvisoryTurns } from './advisory-folding';
 
 export interface ConversationTurn {
   /** Panel-local identity retained while pagination extends a partial response. */
@@ -15,6 +16,8 @@ export interface ConversationTurn {
   assistantMessages: AgentMessage[];
   /** Model, effort, and provider re-home notices retain their placement before the turn body. */
   noticeMessages: AgentMessage[];
+  /** Earlier advisory rows represented by this turn's latest wake. */
+  foldedMessages?: AgentMessage[];
 }
 
 interface ConversationTurnGroup<TGroup> {
@@ -117,6 +120,7 @@ function isInlineSystemNotice(message: AgentMessage): boolean {
     type === 'provider_returned' ||
     type === 'provider_auto_selected' ||
     type === 'auto_unarchived' ||
+    type === 'goal_command' ||
     (message.role === 'system' &&
       (message.contentBlocks?.[0]?.meta?.kind === 'interruption' ||
         getAttentionNotice(message) !== null))
@@ -132,6 +136,8 @@ export interface ConversationTurnOptions {
   historyGapBeforeGroupIndex?: number | null;
   /** Reuse resident response identities when loading older source rows. */
   previousResponseKeys?: ReadonlyMap<string, string>;
+  /** A repeated advisory wake that anchors the new-messages divider stays unfolded. */
+  keepMessageId?: string | null;
 }
 
 /** Share turn identity between rendering, navigation and the transcript index. */
@@ -242,7 +248,10 @@ export function indexConversationTurns<
   let previousTurn: ConversationTurn | null = null;
   groups.forEach((group, groupIndex) => {
     if (groupIndex === options.historyGapBeforeGroupIndex) previousTurn = null;
-    const turns = groupIntoTurns(group.messages, options);
+    const turns = foldRepeatedAdvisoryTurns(
+      groupIntoTurns(group.messages, options),
+      options.keepMessageId,
+    );
     if (options.humanResponse && previousTurn && turns[0]?.userMessage === null) {
       const continuation = turns.shift()!;
       previousTurn.bodyMessages.push(...continuation.bodyMessages);
@@ -303,6 +312,9 @@ export function indexConversationTurns<
       const turnKey = getConversationTurnKey(turn, group.groupKey, groupIndex, turnIndex, options);
       globalIndexByTurnKey.set(turnKey, globalIndex++);
       if (turn.userMessage) turnKeyByMessageId.set(turn.userMessage.id, turnKey);
+      for (const message of turn.foldedMessages ?? []) {
+        turnKeyByMessageId.set(message.id, turnKey);
+      }
       for (const message of turn.bodyMessages) {
         turnKeyByMessageId.set(message.id, turnKey);
       }

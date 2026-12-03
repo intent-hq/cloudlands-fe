@@ -6,8 +6,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ dispatch: vi.fn(), isCollaboratorOnlyClient: { value: false } }));
 
-vi.mock('$store/renderer/store', () => ({ store: { dispatch: mocks.dispatch } }));
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: mocks.dispatch,
+  }),
+}));
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectWorkspaceCreationVisible: Object.assign(
     () => readable(!mocks.isCollaboratorOnlyClient.value),
     { select: () => !mocks.isCollaboratorOnlyClient.value },

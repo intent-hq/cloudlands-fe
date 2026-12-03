@@ -15,11 +15,9 @@
 </script>
 
 <Button
-  variant={floating ? 'plain' : 'ghost-light'}
+  variant={floating ? 'floating' : 'ghost-light'}
   size="icon-sm"
-  class={floating
-    ? 'size-7 rounded-full border border-border bg-background text-secondary-foreground transition-colors hover:bg-muted/60 hover:text-foreground'
-    : undefined}
+  class={floating ? 'rounded-full' : undefined}
   data-testid={floating ? 'chat-floating-scroll-to-bottom-button' : 'chat-scroll-to-bottom-button'}
   {onclick}
   {disabled}

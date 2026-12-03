@@ -80,6 +80,12 @@ export interface WorkspaceTerminalState {
    */
   selectedScriptId: string | null;
   /**
+   * The remote agent's run of a script the overlay shows instead of the
+   * backend's own run (`remoteScripts: 1`); cleared whenever the selected
+   * script changes. Not persisted.
+   */
+  machineRunSelection: { scriptId: string; remoteAgentId: string } | null;
+  /**
    * Daemon boot id from the last `terminal.list` snapshot (PROTOCOL §5.13
    * envelope). Lets the reducer tell a same-boot authoritative empty list
    * (converge to zero tabs) from a post-restart empty (preserve tabs — the
@@ -137,6 +143,7 @@ export const emptyWorkspaceState: WorkspaceTerminalState = {
   isLoadingTerminals: false,
   recentlyCreatedTerminals: [],
   selectedScriptId: null,
+  machineRunSelection: null,
   daemonBootId: null,
   placements: {},
 };
@@ -175,8 +182,9 @@ export const selectTerminal = createAction<[wsId: string, termId: string]>(
   'terminals/selectTerminal',
 );
 
+/** Select a script's output; `remoteAgentId` picks that remote agent's run of it. */
 export const selectScript =
-  createAction<[wsId: string, scriptId: string]>('terminals/selectScript');
+  createAction<[wsId: string, scriptId: string, remoteAgentId?: string]>('terminals/selectScript');
 
 export const clearScriptSelection = createAction<[wsId: string]>('terminals/clearScriptSelection');
 
@@ -412,6 +420,7 @@ terminalsReducer.with(openTerminalOverlay, (state, { payload: [wsId, termId] }) 
     newWs.terminals = addTerminalIfMissing(ws.terminals, termId);
     newWs.activeTerminalId = termId;
     newWs.selectedScriptId = null;
+    newWs.machineRunSelection = null;
   } else if (!ws.activeTerminalId || !getItem(ws.terminals, ws.activeTerminalId)) {
     const result = ensureDefaultTerminal(ws.terminals, wsId);
     newWs.terminals = result.terminals;
@@ -449,6 +458,7 @@ terminalsReducer.with(toggleTerminalOverlay, (state, { payload: [wsId, termId] }
     newWs.terminals = addTerminalIfMissing(ws.terminals, termId);
     newWs.activeTerminalId = termId;
     newWs.selectedScriptId = null;
+    newWs.machineRunSelection = null;
   } else if (!ws.activeTerminalId || !getItem(ws.terminals, ws.activeTerminalId)) {
     const result = ensureDefaultTerminal(ws.terminals, wsId);
     newWs.terminals = result.terminals;
@@ -478,19 +488,34 @@ terminalsReducer.with(selectTerminal, (state, { payload: [wsId, termId] }) => {
     ...ws,
     activeTerminalId: termId,
     selectedScriptId: null,
+    machineRunSelection: null,
     placements,
   });
 });
-terminalsReducer.with(selectScript, (state, { payload: [wsId, scriptId] }) => {
+terminalsReducer.with(selectScript, (state, { payload: [wsId, scriptId, remoteAgentId] }) => {
   const ws = getWs(state, wsId);
   const placements = ws.isOpen ? withPlacement(ws.placements, scriptId, 'overlay') : ws.placements;
-  if (ws.selectedScriptId === scriptId && placements === ws.placements) return state;
-  return setWs(state, wsId, { ...ws, selectedScriptId: scriptId, placements });
+  const sameRun =
+    ws.machineRunSelection?.scriptId === scriptId &&
+    ws.machineRunSelection.remoteAgentId === remoteAgentId;
+  const machineRunSelection = !remoteAgentId
+    ? null
+    : sameRun
+      ? ws.machineRunSelection
+      : { scriptId, remoteAgentId };
+  if (
+    ws.selectedScriptId === scriptId &&
+    placements === ws.placements &&
+    machineRunSelection === ws.machineRunSelection
+  ) {
+    return state;
+  }
+  return setWs(state, wsId, { ...ws, selectedScriptId: scriptId, machineRunSelection, placements });
 });
 terminalsReducer.with(clearScriptSelection, (state, { payload: [wsId] }) => {
   const ws = getWs(state, wsId);
-  if (ws.selectedScriptId === null) return state;
-  return setWs(state, wsId, { ...ws, selectedScriptId: null });
+  if (ws.selectedScriptId === null && ws.machineRunSelection === null) return state;
+  return setWs(state, wsId, { ...ws, selectedScriptId: null, machineRunSelection: null });
 });
 terminalsReducer.with(addTerminal, (state, { payload: [wsId, termId, name] }) => {
   const ws = getWs(state, wsId);
@@ -500,6 +525,7 @@ terminalsReducer.with(addTerminal, (state, { payload: [wsId, termId, name] }) =>
     terminals: newTerminals,
     activeTerminalId: termId,
     selectedScriptId: null,
+    machineRunSelection: null,
   });
 });
 terminalsReducer.with(removeTerminal, (state, { payload: [wsId, termId] }) => {
@@ -627,6 +653,8 @@ terminalsReducer.with(
         isLoadingTerminals: false,
         recentlyCreatedTerminals: [],
         selectedScriptId,
+        machineRunSelection:
+          selectedScriptId === prior.selectedScriptId ? prior.machineRunSelection : null,
         daemonBootId: nextBootId,
         placements,
       };
@@ -676,6 +704,8 @@ terminalsReducer.with(
         isLoadingTerminals: false,
         recentlyCreatedTerminals: [],
         selectedScriptId,
+        machineRunSelection:
+          selectedScriptId === prior.selectedScriptId ? prior.machineRunSelection : null,
         daemonBootId: nextBootId,
         placements,
       };
@@ -710,6 +740,7 @@ terminalsReducer.with(setScriptsData, (state, { payload: { wsId, scripts } }) =>
   return setWs(state, wsId, {
     ...ws,
     selectedScriptId: null,
+    machineRunSelection: null,
     isOpen: ws.activeTerminalId !== null ? ws.isOpen : false,
   });
 });
@@ -720,6 +751,7 @@ terminalsReducer.with(removeScript, (state, { payload: [wsId, scriptId] }) => {
   return setWs(state, wsId, {
     ...ws,
     selectedScriptId: null,
+    machineRunSelection: null,
     isOpen: ws.activeTerminalId !== null ? ws.isOpen : false,
   });
 });

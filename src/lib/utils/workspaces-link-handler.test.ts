@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseIntentLink, generateNoteLink } from './workspaces-link-handler';
-import { conversationMessageUrl } from '$shared/constants/intent-links';
+import { agentLink, agentUrl, conversationMessageUrl } from '$shared/constants/intent-links';
 
 describe('parseIntentLink', () => {
   describe('valid note links', () => {
@@ -97,10 +97,108 @@ describe('parseIntentLink', () => {
     });
   });
 
-  describe('conversation message links', () => {
-    it('generates and parses the canonical exact-message link', () => {
-      const link = conversationMessageUrl('__chief__', 'agent-chief-1', 'msg-source-1');
+  describe('agent links', () => {
+    it('generates and parses short-form and workspace-qualified agent links', () => {
+      expect(agentUrl('agent-1')).toBe('intent://local/agent/agent-1');
+      expect(agentUrl('agent-1', 'ws-1')).toBe('intent://local/ws-1/agent/agent-1');
+      expect(agentLink('Astra', 'agent-1')).toBe('[Astra](intent://local/agent/agent-1)');
+      expect(agentLink('Astra', 'agent-1', 'ws-1')).toBe(
+        '[Astra](intent://local/ws-1/agent/agent-1)',
+      );
 
+      expect(parseIntentLink('intent://local/agent/agent-1')).toEqual({
+        type: 'agent',
+        orgId: 'local',
+        resourceId: 'agent-1',
+        valid: true,
+      });
+      expect(parseIntentLink('intent://local/ws-1/agent/agent-1')).toEqual({
+        type: 'agent',
+        orgId: 'local',
+        workspaceId: 'ws-1',
+        resourceId: 'agent-1',
+        valid: true,
+      });
+      expect(parseIntentLink('intent://local/__chief__/agent/agent-chief-1')).toEqual({
+        type: 'agent',
+        orgId: 'local',
+        workspaceId: '__chief__',
+        resourceId: 'agent-chief-1',
+        valid: true,
+      });
+    });
+
+    it('accepts optional trailing slashes and single percent-decoding', () => {
+      expect(parseIntentLink('intent://local/agent/agent-1/')).toEqual({
+        type: 'agent',
+        orgId: 'local',
+        resourceId: 'agent-1',
+        valid: true,
+      });
+      expect(parseIntentLink('intent://local/ws-1/agent/agent-1/')).toEqual({
+        type: 'agent',
+        orgId: 'local',
+        workspaceId: 'ws-1',
+        resourceId: 'agent-1',
+        valid: true,
+      });
+      expect(parseIntentLink('intent://local/agent/a%20b')).toMatchObject({
+        type: 'agent',
+        resourceId: 'a b',
+        valid: true,
+      });
+      expect(parseIntentLink('intent://local/agent/a%2520b')).toMatchObject({
+        type: 'agent',
+        resourceId: 'a%20b',
+        valid: true,
+      });
+    });
+
+    it('handles agent named "file" and workspace named "agent" without ambiguity', () => {
+      expect(parseIntentLink('intent://local/agent/file')).toEqual({
+        type: 'agent',
+        orgId: 'local',
+        resourceId: 'file',
+        valid: true,
+      });
+      expect(parseIntentLink('intent://local/agent/file/')).toEqual({
+        type: 'agent',
+        orgId: 'local',
+        resourceId: 'file',
+        valid: true,
+      });
+      expect(parseIntentLink('intent://local/agent/note/spec')).toEqual({
+        type: 'note',
+        orgId: 'local',
+        workspaceId: 'agent',
+        resourceId: 'spec',
+        valid: true,
+      });
+    });
+
+    it.each([
+      'intent://local/agent/',
+      'intent://local/ws-1/agent/',
+      'intent://local/new/agent/agent-1',
+      'intent://local/%6eew/agent/agent-1',
+      'intent://local/agent/agent-1//',
+      'intent://local/ws-1/agent/agent-1//',
+      'intent://local/ws-1/agent/agent-1/extra',
+      'intent://local/agent/.',
+      'intent://local/agent/..',
+      'intent://local/agent/%2e%2e',
+      'intent://local/agent/a%2Fb',
+      'intent://local/agent/a%5Cb',
+      'intent://local/agent/%20',
+      'intent://local/../agent/agent-1',
+    ])('rejects invalid or unsafe agent link %s', (link) => {
+      expect(parseIntentLink(link).valid).toBe(false);
+    });
+  });
+
+  describe('conversation message links', () => {
+    it('generates and parses canonical long-form and short-form exact-message links', () => {
+      const link = conversationMessageUrl('__chief__', 'agent-chief-1', 'msg-source-1');
       expect(link).toBe('intent://local/__chief__/agent/agent-chief-1/message/msg-source-1');
       expect(parseIntentLink(link)).toEqual({
         type: 'message',
@@ -110,12 +208,44 @@ describe('parseIntentLink', () => {
         resourceId: 'msg-source-1',
         valid: true,
       });
+      expect(parseIntentLink(`${link}/`)).toEqual({
+        type: 'message',
+        orgId: 'local',
+        workspaceId: '__chief__',
+        agentId: 'agent-chief-1',
+        resourceId: 'msg-source-1',
+        valid: true,
+      });
+
+      const shortLink = conversationMessageUrl('agent-1', 'msg-1');
+      expect(shortLink).toBe('intent://local/agent/agent-1/message/msg-1');
+      expect(conversationMessageUrl(undefined, 'agent-1', 'msg-1')).toBe(shortLink);
+      expect(parseIntentLink(shortLink)).toEqual({
+        type: 'message',
+        orgId: 'local',
+        agentId: 'agent-1',
+        resourceId: 'msg-1',
+        valid: true,
+      });
+      expect(parseIntentLink(`${shortLink}/`)).toEqual({
+        type: 'message',
+        orgId: 'local',
+        agentId: 'agent-1',
+        resourceId: 'msg-1',
+        valid: true,
+      });
     });
 
     it.each([
-      'intent://local/__chief__/agent/agent-chief-1',
       'intent://local/__chief__/agent/agent-chief-1/message',
+      'intent://local/__chief__/agent/agent-chief-1/message/',
       'intent://local/__chief__/agent/agent-chief-1/message/msg-source-1/extra',
+      'intent://local/__chief__/agent/agent-chief-1/message/msg-source-1//',
+      'intent://local/agent/agent-1/message',
+      'intent://local/agent/agent-1/message/',
+      'intent://local/agent/agent-1/message/msg-1/extra',
+      'intent://local/agent/agent-1/message/msg-1//',
+      'intent://local/new/agent/agent-1/message/msg-1',
     ])('rejects incomplete or malformed message link %s', (link) => {
       expect(parseIntentLink(link).valid).toBe(false);
     });

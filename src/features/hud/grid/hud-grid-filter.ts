@@ -3,7 +3,10 @@
  * over card view-models so they are unit-testable: single-select repo filter
  * plus a multi-select card-state filter (empty selection = all).
  */
-import type { HudWorkspaceCard } from '$store/renderer/slices/hud/hud-selectors';
+import {
+  matchesHudGridFilter,
+  type HudWorkspaceCard,
+} from '$store/renderer/slices/hud/hud-selectors';
 import type { HudCardStateKey, HudGridFilter } from '$store/renderer/slices/hud/hud-types';
 
 export { EMPTY_HUD_GRID_FILTER, type HudGridFilter } from '$store/renderer/slices/hud/hud-types';
@@ -38,9 +41,5 @@ export function applyHudGridFilter(
   cards: HudWorkspaceCard[],
   filter: HudGridFilter,
 ): HudWorkspaceCard[] {
-  return cards.filter(
-    (card) =>
-      (filter.repo === null || card.repoRef === filter.repo) &&
-      (filter.states.length === 0 || filter.states.includes(card.stateKey)),
-  );
+  return cards.filter((card) => matchesHudGridFilter(card, filter));
 }

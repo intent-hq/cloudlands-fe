@@ -8,7 +8,7 @@ import { getPRTooltipContent } from '$lib/utils/pr-status';
 import { m } from '$shared/paraglide/messages.js';
 import type { PullRequestInfo } from '$shared/types';
 import type { IconDefinition } from '@fortawesome/fontawesome-common-types';
-import { faCodeMerge, faCodePullRequest } from '@fortawesome/free-solid-svg-icons';
+import { faCodeMerge, faCodePullRequest, faHourglassHalf } from '@fortawesome/free-solid-svg-icons';
 import {
   getPRStatusTooltip,
   isPRQueued,
@@ -39,8 +39,9 @@ export interface WorkspacePRPresentationRow extends ReviewMonitorExtension {
   status: PRInfo['status'];
   /** Open PR sitting in the merge queue, per its monitor snapshot or, without
    * one, the daemon pool entry's `isInMergeQueue`. The `status` stays `open`
-   * (`data-pr-status` is unchanged); the row sorts ahead of every other PR
-   * and `accessibleStateLabel` / `details` say "Queued". */
+   * (`data-pr-status` is unchanged); the row sorts ahead of every other PR,
+   * shows the blue hourglass, and `accessibleStateLabel` / `details` say
+   * "Queued". */
   queued: boolean;
   statusIcon: IconDefinition;
   foregroundClass: string;
@@ -84,7 +85,7 @@ function compareMissingLast(a: string | undefined, b: string | undefined): numbe
   return 0;
 }
 
-function getPRStatusPresentation(
+export function getPRStatusPresentation(
   status: PRInfo['status'],
   queued: boolean,
 ): Pick<
@@ -115,13 +116,19 @@ function getPRStatusPresentation(
       accessibleStateLabel: m.workspace_prSection_statusDraft_label(),
     };
   }
+  if (queued) {
+    return {
+      statusIcon: faHourglassHalf,
+      foregroundClass: 'text-queued',
+      backgroundClass: 'bg-queued/10',
+      accessibleStateLabel: m.workspace_prSection_statusQueued_label(),
+    };
+  }
   return {
     statusIcon: faCodePullRequest,
     foregroundClass: 'text-success',
     backgroundClass: 'bg-success/10',
-    accessibleStateLabel: queued
-      ? m.workspace_prSection_statusQueued_label()
-      : m.workspace_prSection_statusOpen_label(),
+    accessibleStateLabel: m.workspace_prSection_statusOpen_label(),
   };
 }
 

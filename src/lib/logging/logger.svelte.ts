@@ -8,6 +8,7 @@
 import { Logger as BaseLogger, type LogEntry as BaseLogEntry } from '$shared/logger';
 import { invoke } from '$shared/generated/ipc-client';
 import { LOG_CHANNELS } from '$shared/ipc/channels';
+import { isIpcValidationError } from '$shared/ipc-validation-error';
 
 // Configure log levels
 type AppLogLevel = 'error' | 'warn' | 'info' | 'debug' | 'verbose';
@@ -82,7 +83,8 @@ class RendererLogger {
     } catch (error) {
       // Don't crash the renderer if IPC fails
       console.error('[RendererLogger] Failed to persist logs via IPC:', error);
-      // Re-add logs to pending for retry on next flush
+      // A batch main rejects as malformed would fail again on every retry.
+      if (isIpcValidationError(error)) return;
       this.#pendingLogs = [...logsToSend, ...this.#pendingLogs];
     }
   }

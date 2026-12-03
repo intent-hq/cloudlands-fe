@@ -16,13 +16,13 @@ import { m } from '$shared/paraglide/messages.js';
 export const FEATURE_PATHS = [
   'agentFeatures.backgroundHooks',
   'agentFeatures.hostExec',
+  'agentFeatures.secretRequests',
   'agentFeatures.scripts',
   'agentFeatures.terminalAccess',
   'agentFeatures.browserAutomation',
   'agentFeatures.desktopControl',
   'agentFeatures.richChatBlocks',
   'agentFeatures.structuredQuestions',
-  'agentFeatures.secretRequests',
   'agentFeatures.attentionRequests',
   'agentFeatures.stateSnapshot',
   'agentFeatures.prMonitor',
@@ -37,6 +37,8 @@ export const FEATURES: {
   path: FeaturePath;
   label: () => string;
   description: () => string;
+  /** Extra detail behind an info tooltip; keep `description` to one sentence. */
+  info?: () => string;
   defaultValue: boolean;
 }[] = [
   {
@@ -50,6 +52,14 @@ export const FEATURES: {
     label: () => m.settings_agentFeatures_hostExec_label(),
     description: () => m.settings_agentFeatures_hostExec_description(),
     defaultValue: true,
+  },
+  {
+    path: 'agentFeatures.secretRequests',
+    label: () => m.settings_agentFeatures_secretRequests_label(),
+    description: () => m.settings_agentFeatures_secretRequests_description(),
+    // Off by default on the daemon; it also needs agentFeatures.hostExec,
+    // so it sits directly beneath it.
+    defaultValue: false,
   },
   {
     path: 'agentFeatures.scripts',
@@ -73,6 +83,7 @@ export const FEATURES: {
     path: 'agentFeatures.desktopControl',
     label: () => m.settings_agentFeatures_desktopControl_label(),
     description: () => m.settings_agentFeatures_desktopControl_description(),
+    info: () => m.settings_agentFeatures_desktopControl_info(),
     defaultValue: true,
   },
   {
@@ -86,13 +97,6 @@ export const FEATURES: {
     label: () => m.settings_agentFeatures_structuredQuestions_label(),
     description: () => m.settings_agentFeatures_structuredQuestions_description(),
     defaultValue: true,
-  },
-  {
-    path: 'agentFeatures.secretRequests',
-    label: () => m.settings_agentFeatures_secretRequests_label(),
-    description: () => m.settings_agentFeatures_secretRequests_description(),
-    // Off by default on the daemon; it also needs agentFeatures.hostExec.
-    defaultValue: false,
   },
   {
     path: 'agentFeatures.attentionRequests',

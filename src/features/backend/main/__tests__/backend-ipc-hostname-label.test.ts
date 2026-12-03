@@ -118,14 +118,9 @@ vi.mock('../client-identity', () => ({
   persistClientId: vi.fn(async () => {}),
 }));
 
-vi.mock('../intentd-sidecar', () => ({
-  onSidecarGaveUp: vi.fn(),
-  onSidecarStartupFailed: vi.fn(() => () => {}),
-  getSidecarRunLog: vi.fn(() => ({ available: false })),
-  getSidecarStartupFailure: vi.fn(() => null),
-  getLocalDaemonProtocolVersion: vi.fn(() => null),
-  spawnSidecarOnDemand: vi.fn(),
-}));
+vi.mock('../intentd-sidecar', async () =>
+  (await import('./intentd-sidecar-fake')).createIntentdSidecarFake(),
+);
 
 vi.mock('../../../browser/main/browser-exec-reverse', () => ({
   registerBrowserExecReverseHandler: vi.fn(),
@@ -157,6 +152,7 @@ vi.mock('../desktop-connections-store', () => ({
   setDaemonVersion: store.setDaemonVersion,
   getDetectHosts: store.getDetectHosts,
   setHosts: store.setHosts,
+  onConnectionsMutated: () => () => {},
 }));
 
 // Guest sessions (multiplayer): a joined host resolves through this store

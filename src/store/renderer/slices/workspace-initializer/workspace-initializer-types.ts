@@ -276,7 +276,6 @@ export interface WorkspaceInitializationRequest {
   };
   pull?: { repositoryPath: string; branch: string };
   agentTitle: string;
-  coordinator: boolean;
   stagedItems: WorkspaceInitializationStagedItem[];
   heldMessage?: WorkspaceInitializationHeldMessage;
   lastSubmittedAgent: WorkspaceInitializerAgentSettings;
@@ -409,6 +408,11 @@ export interface CompactWorkspaceInitializationSubmission extends WorkspaceIniti
   selectedPRBranch: string;
   selectedPRTargetBranch: string;
   agent: WorkspaceInitializerAgentSettings;
+  /**
+   * The Start On choice to remember ('' until the user picks), while
+   * `agent.startOnMachineId` is the resolved row sent as the placement.
+   */
+  rememberStartOn?: string;
   rememberAgentRepoKey?: string;
   setupScriptExplicit: boolean;
   repoConfigError: boolean;
@@ -423,6 +427,11 @@ export interface CompactWorkspaceInitializationSubmission extends WorkspaceIniti
     sessionId: string;
     title: string;
   } | null;
+  /**
+   * The parent chip's workspace (workspace lineage); absent or null for no parent. Sent as
+   * `workspace.create { parentWorkspaceId }` only on a daemon with `workspaceLineage: 1`.
+   */
+  parentWorkspaceId?: string | null;
 }
 
 export interface OnboardingWorkspaceInitializationSubmission extends WorkspaceInitializationSubmissionBase {

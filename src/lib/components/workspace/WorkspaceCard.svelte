@@ -1,14 +1,10 @@
 <script lang="ts">
   import { monitorAccessibleLabel } from '$lib/utils/review-monitor-presentation';
-  /* eslint-disable max-lines -- merging hover-card keyboard and interaction behavior exceeds the limit */
   import { page } from '$app/state';
   import {
     faArrowUpRightFromSquare,
-    faBoxArchive,
     faCheck,
-    faRightLeft,
     faThumbtack,
-    faTrash,
   } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
   import type { Snippet } from 'svelte';
@@ -17,8 +13,6 @@
   import HoverCard from '$lib/components/ui/HoverCard.svelte';
   import WorkspaceHoverCard from '$lib/components/workspace/WorkspaceHoverCard.svelte';
   import WorkspaceStatusIcon from '$lib/components/workspace/WorkspaceStatusIcon.svelte';
-  import WorkspacePhaseIndicator from '$lib/components/workspace/WorkspacePhaseIndicator.svelte';
-  import type { WorkspacePhaseInfo, WorkspacePhaseStats, WorkspacePhase } from './workspace-phase';
   import {
     getWorkspaceStatusPresentation,
     resolveWorkspaceStatusState,
@@ -27,7 +21,6 @@
     WORKSPACE_HOVER_CARD_CLOSE_GRACE_DELAY_MS,
     workspaceHoverCardIntentSession,
   } from './utils/workspace-hover-card-intent';
-  import TaskProgressBar from './TaskProgressBar.svelte';
   import RelativeTime from '$lib/components/ui/RelativeTime.svelte';
   import { Button } from '$lib/components/ui/button';
   import SidebarContextMenu from '$lib/components/ui/sidebar-context-menu/SidebarContextMenu.svelte';
@@ -42,10 +35,10 @@
   import { writable } from 'svelte/store';
   import { store as appStore } from '$store/renderer/store';
   import {
-    requestArchiveWorkspace,
-    requestDeleteWorkspace,
-  } from '$store/renderer/slices/workspace-operations/workspace-operations-slice';
-  import { openTransferModal } from '$store/renderer/slices/workspace-transfer/workspace-transfer-slice';
+    createWorkspaceLifecycleItems,
+    createWorkspacePeopleItems,
+    joinWorkspaceMenuSections,
+  } from '$features/workspace/menu/workspace-menu';
   import { selectWorkspaceResolvedKeySlot } from '$store/renderer/slices/hardware-console/hardware-console-selectors';
   import { createWorkspaceMicroKeyMenu } from '$features/hardware-console/assignment/workspace-key-menu';
   import { microConnectedReadable } from '$features/hardware-console/device/connection-status';
@@ -65,19 +58,10 @@
   import { getWorkspaceActivityDisplayTime } from '$shared/utils/workspace-activity-time';
   import { highlightTarget } from '$lib/components/ui/highlight/highlight-target';
   import { m } from '$shared/paraglide/messages.js';
-  import { formatInteger } from '$lib/i18n/format';
-
-  interface ActionDef {
-    label: string;
-    action: string;
-  }
 
   interface Props {
     workspace?: Workspace;
-    phase?: WorkspacePhaseInfo;
-    stats?: WorkspacePhaseStats;
     showTime?: boolean;
-    variant?: 'compact' | 'expanded' | 'header' | 'row';
     /** @deprecated Status visuals resolve from the workspace status contract. */
     isRunning?: boolean;
     isUnread?: boolean;
@@ -90,22 +74,12 @@
     isWaiting?: boolean;
     isPinned?: boolean;
     streamingAgentIds?: string[];
-    /** Whether the spec note has content */
-    hasSpec?: boolean;
-    /** Whether the coordinator/initial agent is actively running */
-    isAgentRunning?: boolean;
-    /** Short digest of what the agent is doing */
-    agentDigest?: string;
     /** Optional localized label shown beside the workspace title. */
     trailingLabel?: string;
-    title?: string;
-    repoName?: string;
-    branch?: string;
     onClick?: (e?: MouseEvent | KeyboardEvent) => void;
-    onAction?: (action: string) => void;
-    /** Called when the pin/unpin hover button is clicked (compact variant) */
+    /** Called when the pin/unpin hover button is clicked */
     onTogglePin?: (e: MouseEvent) => void;
-    /** Called when the mark-as-read hover button is clicked (compact variant, unread rows) */
+    /** Called when the mark-as-read hover button is clicked (unread rows) */
     onMarkAsRead?: (e: MouseEvent) => void;
     /** Called when "Open in New Window" is selected from the context menu */
     onOpenInNewWindow?: () => void;
@@ -121,30 +95,22 @@
     suppressHover?: boolean;
     /** Scope hover/focus action reveals to this card instead of an ancestor group. */
     isolateHoverReveal?: boolean;
+    /** Show the hover preview; off for a workspace this window's store does not hold. */
+    hoverPreview?: boolean;
     class?: string;
     actions?: Snippet;
   }
 
   let {
     workspace,
-    phase,
-    stats,
-    variant = 'compact',
     showTime = true,
     isRunning: _isRunning = false,
     isUnread = false,
     isWaiting: _isWaiting,
     isPinned = false,
     streamingAgentIds = [],
-    hasSpec = false,
-    isAgentRunning = false,
-    agentDigest,
     trailingLabel,
-    title: _title,
-    repoName: _repoName,
-    branch: _branch,
     onClick,
-    onAction,
     onTogglePin,
     onMarkAsRead,
     onOpenInNewWindow,
@@ -153,6 +119,7 @@
     selected = false,
     highlightId,
     suppressHover = false,
+    hoverPreview = true,
     isolateHoverReveal = false,
     class: className,
     actions,
@@ -628,135 +595,30 @@
 
   function getContextMenuItems(): SidebarMenuEntry[] {
     if (!workspace) return [];
-    const items: SidebarMenuEntry[] = [];
-
-    if (onOpenInNewWindow) {
-      items.push({
-        id: 'open-new-window',
-        label: m.workspace_card_openNewWindow_label(),
-        icon: faArrowUpRightFromSquare,
-        onClick: () => {
-          onOpenInNewWindow?.();
-          closeContextMenu();
-        },
-      });
-    }
-
-    items.push(
-      ...createWorkspaceMicroKeyMenu(workspace.id, {
+    // Owner gating is read inside the shared builders; subscribe so the menu follows it.
+    void $hidesOwnerActions$;
+    return joinWorkspaceMenuSections({
+      open: onOpenInNewWindow
+        ? [
+            {
+              id: 'open-new-window',
+              label: m.workspace_card_openNewWindow_label(),
+              icon: faArrowUpRightFromSquare,
+              onClick: () => {
+                onOpenInNewWindow?.();
+                closeContextMenu();
+              },
+            },
+          ]
+        : [],
+      organize: createWorkspaceMicroKeyMenu(workspace.id, {
         connected: $microConnected$,
         onClose: closeContextMenu,
       }),
-    );
-
-    if ($hidesOwnerActions$) return items;
-
-    if (!plainFolder)
-      items.push({
-        id: 'transfer',
-        label: m.workspace_card_transfer_label(),
-        icon: faRightLeft,
-        onClick: () => {
-          appStore.dispatch(
-            openTransferModal({ workspaceId: workspace.id, workspaceTitle: workspace.title }),
-          );
-          closeContextMenu();
-        },
-      });
-
-    items.push({
-      id: 'archive',
-      label: m.workspace_card_archive_label(),
-      icon: faBoxArchive,
-      onClick: () => {
-        appStore.dispatch(requestArchiveWorkspace(workspace.id));
-        closeContextMenu();
-      },
+      people: createWorkspacePeopleItems(workspace, { onClose: closeContextMenu }),
+      lifecycle: createWorkspaceLifecycleItems(workspace, { onClose: closeContextMenu }),
     });
-
-    items.push({
-      id: 'delete',
-      label: m.workspace_card_deleteSpace_label(),
-      icon: faTrash,
-      destructive: true,
-      onClick: () => {
-        appStore.dispatch(requestDeleteWorkspace(workspace.id));
-        closeContextMenu();
-      },
-    });
-
-    return items;
   }
-
-  let statusSubtitle = $derived(
-    isAgentRunning && agentDigest ? agentDigest : (phase?.subtitle ?? ''),
-  );
-  let statusBuildProgress = $derived(
-    stats && stats.tasks.total > 0 ? stats.tasks.completed / stats.tasks.total : 0,
-  );
-  let hasStats = $derived(
-    !!stats &&
-      (stats.tasks.total > 0 ||
-        stats.files.changed > 0 ||
-        stats.commits.total > 0 ||
-        stats.pr.hasOpen ||
-        stats.pr.hasMerged),
-  );
-  let headerBranch = $derived(plainFolder ? undefined : _branch);
-  let statusPrLabel = $derived.by(() => {
-    if (!stats || plainFolder) return '';
-    if (stats.pr.hasMerged)
-      return m.workspace_card_prMerged_label({ number: stats.pr.number ?? '' });
-    if (stats.pr.hasOpen)
-      return m.workspace_card_prOpen_label({
-        number: stats.pr.number ? `#${stats.pr.number}` : '',
-      });
-    return '';
-  });
-
-  let statusActions = $derived.by((): { primary: ActionDef; secondary: ActionDef } => {
-    if (phase?.phase === 'planning') {
-      if (isAgentRunning) {
-        return {
-          primary: { label: m.workspace_card_showCoordinator_label(), action: 'show-coordinator' },
-          secondary: { label: m.workspace_card_pause_label(), action: 'pause' },
-        };
-      }
-      if (hasSpec || (stats?.tasks.total ?? 0) > 0) {
-        return {
-          primary: { label: m.workspace_card_approveStart_label(), action: 'approve' },
-          secondary: { label: m.workspace_card_viewSpec_label(), action: 'view-spec' },
-        };
-      }
-      return {
-        primary: { label: m.workspace_card_showCoordinator_label(), action: 'show-coordinator' },
-        secondary: { label: m.workspace_card_viewSpec_label(), action: 'view-spec' },
-      };
-    }
-    if (phase?.phase === 'building') {
-      return {
-        primary: { label: m.workspace_card_showCoordinator_label(), action: 'show-coordinator' },
-        secondary: { label: m.workspace_card_pause_label(), action: 'pause' },
-      };
-    }
-    if (phase?.phase === 'reviewing') {
-      return {
-        primary: { label: m.workspace_card_createPr_label(), action: 'create-pr' },
-        secondary: { label: m.workspace_card_showChanges_label(), action: 'show-changes' },
-      };
-    }
-    return {
-      primary: { label: m.workspace_card_archive_label(), action: 'archive' },
-      secondary: { label: m.workspace_card_showChanges_label(), action: 'show-changes' },
-    };
-  });
-
-  const phasePillStyles: Record<WorkspacePhase, string> = {
-    planning: 'bg-muted/20 text-muted-foreground',
-    building: 'bg-info/15 text-info',
-    reviewing: 'bg-primary/15 text-primary',
-    shipped: 'bg-foreground/10 text-foreground',
-  };
 </script>
 
 {#if workspace}
@@ -1015,7 +877,7 @@
     {/if}
   </div>
 
-  {#if hoverCardVisible && !suppressHover}
+  {#if hoverCardVisible && !suppressHover && hoverPreview}
     <HoverCard
       id={hoverCardId}
       anchor="--workspace-list-{workspace.id}"
@@ -1058,193 +920,6 @@
       />
     {/if}
   {/if}
-{:else if phase && stats && variant === 'row'}
-  <div
-    class={cn(
-      'relative flex items-center gap-2 w-full min-w-0 text-left text-sm py-1',
-      onClick && 'cursor-pointer transition-colors rounded',
-      !onClick && 'cursor-default',
-      highlighted && 'bg-sidebar',
-      selected && 'bg-primary/5 ring-1 ring-primary/30',
-      className,
-    )}
-    data-highlight-id={highlightId}
-  >
-    {#if onClick}
-      <Button
-        bind:ref={phaseRowButtonRef}
-        variant="plain"
-        type="button"
-        class="absolute inset-0 z-0 h-auto w-auto rounded focus-visible:bg-sidebar"
-        aria-label={_title || phase.label}
-        onclick={(event) => {
-          event.stopPropagation();
-          onClick?.(event);
-        }}
-      ></Button>
-    {/if}
-    <WorkspacePhaseIndicator
-      phase={phase.phase}
-      progress={statusBuildProgress}
-      size={14}
-      class="shrink-0"
-    />
-    <span class="font-medium truncate">{phase.label}</span>
-    <span class="shrink-0 text-muted-foreground">·</span>
-    <span class="truncate text-xs text-muted-foreground">{statusSubtitle}</span>
-    {#if actions}
-      <div class="relative z-10 flex shrink-0 items-center">
-        {@render actions()}
-      </div>
-    {/if}
-  </div>
-{:else if phase && stats && variant === 'header'}
-  <div
-    class={cn(
-      'flex flex-col gap-1.5 w-full min-w-0',
-      highlighted && 'bg-sidebar rounded',
-      selected && 'bg-primary/5 ring-1 ring-primary/30 rounded',
-      className,
-    )}
-    data-highlight-id={highlightId}
-    use:highlightTarget={{ id: highlightId }}
-  >
-    {#if _title}
-      <div class="text-sm font-semibold truncate">{_title}</div>
-    {/if}
-    {#if _repoName || headerBranch}
-      <div class="flex items-center gap-1 truncate text-xs text-muted-foreground">
-        {#if _repoName}<span class="truncate">{_repoName}</span>{/if}
-        {#if _repoName && headerBranch}<span class="text-muted-foreground">·</span>{/if}
-        {#if headerBranch}<span class="truncate">{headerBranch}</span>{/if}
-      </div>
-    {/if}
-    <div class="flex items-center gap-2 text-xs">
-      <WorkspacePhaseIndicator
-        phase={phase.phase}
-        progress={statusBuildProgress}
-        size={12}
-        class="shrink-0"
-      />
-      <span class="truncate text-muted-foreground">{statusSubtitle}</span>
-      <span
-        class={cn(
-          'inline-flex items-center px-1.5 py-px rounded-full text-ui font-medium shrink-0 ml-auto',
-          phasePillStyles[phase.phase],
-        )}>{phase.label}</span
-      >
-    </div>
-    {@render actions?.()}
-  </div>
-{:else if phase && stats}
-  <div
-    class={cn(
-      'relative rounded-lg border border-border bg-sidebar text-left w-full',
-      onClick && 'cursor-pointer hover:bg-sidebar/80 transition-colors',
-      highlighted && 'ring-1 ring-primary-ink/40',
-      selected && 'bg-primary/5 ring-1 ring-primary/30',
-      className,
-    )}
-    data-highlight-id={highlightId}
-    use:highlightTarget={{ id: highlightId }}
-    role="group"
-  >
-    {#if onClick}
-      <Button
-        variant="plain"
-        type="button"
-        class="absolute inset-0 z-0 h-auto w-auto rounded-lg focus-visible:bg-sidebar/80"
-        aria-label={_title || phase.label}
-        data-workspace-phase-card-trigger
-        onclick={(event) => {
-          event.stopPropagation();
-          onClick?.(event);
-        }}
-      ></Button>
-    {/if}
-    <div class="flex items-start gap-2.5 px-3 pt-3 pb-2">
-      <WorkspacePhaseIndicator
-        phase={phase.phase}
-        progress={statusBuildProgress}
-        size={16}
-        class="shrink-0 mt-0.5"
-      />
-      <div class="flex-1 min-w-0">
-        <div class="text-sm font-medium">{phase.label}</div>
-        <div class="mt-0.5 line-clamp-2 text-xs leading-snug text-muted-foreground">
-          {statusSubtitle}
-        </div>
-      </div>
-    </div>
-
-    {#if hasStats}
-      <div class="flex flex-col gap-1 px-3 pb-2.5">
-        {#if stats.tasks.total > 0}
-          <div class="flex items-center gap-2">
-            <TaskProgressBar stats={stats.tasks} barWidth="3px" barHeight="14px" class="flex-1" />
-            <span class="text-ui shrink-0 tabular-nums text-muted-foreground">
-              {stats.tasks.completed}/{stats.tasks.total}
-            </span>
-          </div>
-        {/if}
-        {#if stats.files.changed > 0}
-          <div class="flex items-center justify-between text-ui">
-            <span class="text-muted-foreground"
-              >{m.workspace_card_files_label({ count: formatInteger(stats.files.changed) })}</span
-            >
-            <span class="tabular-nums">
-              <span class="text-success">+{stats.files.additions}</span>
-              <span class="ml-1 text-danger">-{stats.files.deletions}</span>
-            </span>
-          </div>
-        {/if}
-        {#if stats.commits.total > 0}
-          <div class="flex items-center justify-between text-ui">
-            <span class="text-muted-foreground"
-              >{m.workspace_card_commits_label({ count: formatInteger(stats.commits.total) })}</span
-            >
-          </div>
-        {/if}
-        {#if statusPrLabel}
-          <div class="flex items-center text-ui">
-            <span
-              class={cn(
-                'inline-flex items-center gap-1',
-                stats.pr.hasMerged ? 'text-purple-500' : 'text-success',
-              )}>{statusPrLabel}</span
-            >
-          </div>
-        {/if}
-      </div>
-    {/if}
-
-    {#if actions}
-      <div class="relative z-10 flex items-center gap-1.5 px-2 pb-2">
-        {@render actions()}
-      </div>
-    {:else if onAction}
-      <div class="relative z-10 flex items-center gap-1.5 px-2 pb-2">
-        <Button
-          class="flex-1 h-7 text-xs"
-          variant="outline"
-          size="sm"
-          onclick={(e) => {
-            e.stopPropagation();
-            onAction?.(statusActions.primary.action);
-          }}>{statusActions.primary.label}</Button
-        >
-        <Button
-          class="h-7 text-xs text-muted-foreground"
-          variant="ghost"
-          size="sm"
-          onclick={(e) => {
-            e.stopPropagation();
-            onAction?.(statusActions.secondary.action);
-          }}>{statusActions.secondary.label}</Button
-        >
-      </div>
-    {/if}
-  </div>
 {/if}
 
 <style>

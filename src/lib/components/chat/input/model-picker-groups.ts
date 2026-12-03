@@ -256,11 +256,13 @@ interface BuildMachineModelGroupsParams {
    */
   defaultHasOverrides?: Record<string, boolean>;
   useDefaultOption?: DropdownOption;
+  /** Name for a reported model the catalog rows don't list (e.g. a remembered name). */
+  fallbackLabel?: (modelId: string, providerId: string) => string | undefined;
 }
 
 /**
  * The configurations a remote machine can run, one group each, listing the
- * machine's models (labels from the backend catalog, else the raw id). A
+ * machine's models (labels from the backend catalog, else the machine's own, else the raw id). A
  * provider must be installed there and not hidden (`visible: false`); then (a) its Default runs with the
  * machine's own sign-in when it has one (signed in, or unknown), and (b) a
  * remote-compatible configuration from this backend may be sent: a marked
@@ -287,6 +289,7 @@ export function buildMachineModelGroups({
   defaultHasOverrides,
   useDefaultOption,
   allowAutoPick = false,
+  fallbackLabel,
 }: BuildMachineModelGroupsParams): DropdownGroup[] {
   const defaults = { defaultRemoteLaunch, defaultRemoteIncompatibility, defaultHasOverrides };
   const reported = new Map(
@@ -326,7 +329,12 @@ export function buildMachineModelGroups({
             .map((option) => splitLegacyCompoundId(option.value).modelId);
     const options = modelIds.map((modelId): DropdownOption => {
       const known = labelled.get(modelId);
-      return known ? { ...known, value: modelId } : { value: modelId, label: modelId };
+      return known
+        ? { ...known, value: modelId }
+        : {
+            value: modelId,
+            label: provider.modelLabels?.[modelId] ?? fallbackLabel?.(modelId, ref) ?? modelId,
+          };
     });
     if (options.length === 0) {
       // Nothing to pick: no tab, unless the machine's list isn't in yet.

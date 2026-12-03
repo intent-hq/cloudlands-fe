@@ -79,22 +79,32 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: mocks.selector(() => mocks.state.githubAuthed),
 }));
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-slice', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-slice')
+  >()),
   initializeGitHubAuth: vi.fn(() => ({ type: 'githubAuth/initialize' })),
 }));
 
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectAcceptChangesState: mocks.selector(() => mocks.state.acceptChanges),
   selectSidebarCreatePRWhenReady: mocks.selector(
     () => mocks.state.sidebarChanges.createPRWhenReady,
   ),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceActionContext: mocks.selector(() => 'owner-context'),
   selectWorkspaceListLoadedForBackend: mocks.selector(() => true),
   selectWorkspaceById: Object.assign(
@@ -108,46 +118,72 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
   ),
 }));
 
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectPrincipalActionContext: mocks.selector(() => 'owner-context'),
   selectCanAdministerHost: mocks.selector(() => true),
   selectHostRole: mocks.selector(() => 'owner'),
 }));
 
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectNativeReviewEnabled: mocks.selector(() => false),
-}));
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectNativeReviewEnabled: mocks.selector(() => false),
+  }),
+);
 
 vi.mock(
   '$store/renderer/slices/background-agent-executor/background-agent-executor-selectors',
-  () => ({
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-agent-executor/background-agent-executor-selectors')
+    >()),
     selectExecutorState: mocks.selector(() => mocks.state.executor),
   }),
 );
 
-vi.mock('$store/renderer/slices/background-agent-executor/background-agent-executor-slice', () => ({
-  executeBackgroundAgent: vi.fn((...args: unknown[]) => ({
-    type: 'backgroundAgentExecutor/execute',
-    payload: args,
-  })),
-  cancelExecution: vi.fn((...args: unknown[]) => ({
-    type: 'backgroundAgentExecutor/cancel',
-    payload: args,
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/background-agent-executor/background-agent-executor-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/background-agent-executor/background-agent-executor-slice')
+    >()),
+    executeBackgroundAgent: vi.fn((...args: unknown[]) => ({
+      type: 'backgroundAgentExecutor/execute',
+      payload: args,
+    })),
+    cancelExecution: vi.fn((...args: unknown[]) => ({
+      type: 'backgroundAgentExecutor/cancel',
+      payload: args,
+    })),
+  }),
+);
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAllWorkspaceAgents: mocks.selector(() => []),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAllWorkspaceAgents: mocks.selector(() => []),
+  }),
+);
 
-vi.mock('$store/renderer/slices/pr-status/pr-status-slice', () => ({
+vi.mock('$store/renderer/slices/pr-status/pr-status-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/pr-status/pr-status-slice')>()),
   refreshPRStatusRequested: vi.fn((...args: unknown[]) => ({
     type: 'prStatus/refreshRequested',
     payload: args,
   })),
 }));
 
-vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/terminals/terminals-slice')>()),
   addTerminal: vi.fn((...args: unknown[]) => ({ type: 'terminals/addTerminal', payload: args })),
   openTerminalOverlay: vi.fn((...args: unknown[]) => ({ type: 'terminals/open', payload: args })),
 }));

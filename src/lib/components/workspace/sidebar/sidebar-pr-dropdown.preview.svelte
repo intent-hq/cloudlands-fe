@@ -125,6 +125,18 @@
       }),
     ),
     scenario(
+      'queued-first',
+      'Queued, open and merged PRs',
+      'Blue hourglass leads and stays distinct from the purple merged row.',
+      rows({
+        pullRequests: [
+          pr(106),
+          pr(105, { isInMergeQueue: true }),
+          pr(107, { status: PullRequestStatus.Merged }),
+        ],
+      }),
+    ),
+    scenario(
       'mixed-order',
       'Mixed statuses (ordering)',
       'Badge shows 4; rows sort draft → open → merged → closed and the lead glyph follows the draft row.',
@@ -314,6 +326,9 @@
       },
       'live-many': {
         props: { scenarios: scenarios.filter((item) => item.key === 'many'), live: true },
+      },
+      'live-queued': {
+        props: { scenarios: scenarios.filter((item) => item.key === 'queued-first'), live: true },
       },
       'live-long': {
         props: { scenarios: scenarios.filter((item) => item.key === 'long-title'), live: true },

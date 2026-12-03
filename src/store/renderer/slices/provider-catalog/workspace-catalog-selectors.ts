@@ -1,5 +1,6 @@
 import { isProviderAuthenticationReady } from '$shared/types/provider-availability';
 import { isProviderListed } from '$shared/provider-visibility';
+import { projectEnabledProviders } from '$shared/provider-catalog';
 import type { ModelWarningKind } from '$shared/models/wire-model-info';
 import {
   selectAllProviderWarnings,
@@ -59,29 +60,25 @@ export const selectContextDefaultProvider = store.createSelector(
     return typeof value === 'string' ? value : '';
   },
 );
+/** The daemon-owned enabled projection (PROTOCOL §5.12) for a context; `{}` while unknown. */
 export const selectContextEnabledProviders = store.createSelector(
   (state, workspaceId?: string): Record<string, boolean> => {
     if (!workspaceId) return selectEnabledProviders.select(state);
-    const value = selectWorkspaceCatalog
-      .select(state, workspaceId)
-      ?.settings.find((s) => s.path === 'providers.enabled')?.value;
-    return value && typeof value === 'object' ? (value as Record<string, boolean>) : {};
+    const snapshot = selectWorkspaceCatalog.select(state, workspaceId);
+    return projectEnabledProviders(
+      snapshot?.enabledProviderIds,
+      snapshot?.catalog.providers.map((p) => p.id) ?? [],
+    );
   },
 );
 export const selectContextModelProviderIds = store.createSelector(
   (state, workspaceId?: string): string[] => {
     if (!workspaceId) return selectModelFetchProviderIds.select(state);
     const enabled = selectContextEnabledProviders.select(state, workspaceId);
-    const defaultId = selectContextDefaultProvider.select(state, workspaceId);
     const readiness = selectWorkspaceCatalog.select(state, workspaceId)?.readiness ?? {};
     return selectContextProviderEntries
       .select(state, workspaceId)
-      .filter(
-        (p) =>
-          p.visible &&
-          (!p.canBeDisabled || enabled[p.id] || p.id === defaultId) &&
-          readiness[p.id]?.available,
-      )
+      .filter((p) => p.visible && enabled[p.id] === true && readiness[p.id]?.available)
       .map((p) => p.id);
   },
 );
@@ -93,7 +90,7 @@ export const selectContextListedProviderIds = store.createSelector(
       : selectProviderStatusMap.select(state);
     return selectContextProviderEntries
       .select(state, workspaceId)
-      .filter((p) => isProviderListed(p.id, status[p.id]?.available, enabled[p.id] === true))
+      .filter((p) => isProviderListed(p.id, status[p.id], enabled[p.id] === true))
       .map((p) => p.id);
   },
 );

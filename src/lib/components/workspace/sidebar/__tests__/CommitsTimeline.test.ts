@@ -65,25 +65,31 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: mocks.selector(() => mocks.workspaceEntity),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/workspace/workspace-slice')>()),
   setWorkspaceEntity: vi.fn((entity: unknown) => ({
     type: 'workspace/setWorkspaceEntity',
     payload: entity,
   })),
 }));
 
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectFileTrackingCommits: mocks.selector(() => mocks.ftCommits),
   selectFileTrackingBoundarySha: mocks.selector(() => mocks.boundarySha),
   selectFileTrackingOlderCommits: mocks.selector(() => mocks.olderCommits),
   selectFileTrackingLoadingOlderCommits: mocks.selector(() => mocks.loadingOlderCommits),
 }));
 
-vi.mock('$store/renderer/slices/changes/changes-slice', () => ({
+vi.mock('$store/renderer/slices/changes/changes-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-slice')>()),
   clearOlderCommits: vi.fn((wsId: string) => ({
     type: 'changes/clearOlderCommits',
     payload: wsId,
@@ -113,11 +119,18 @@ vi.mock('$store/renderer/slices/git/git-selectors', async (importOriginal) => ({
   selectGitOperationFlags: mocks.selector(() => mocks.gitOps),
 }));
 
-vi.mock('$store/renderer/slices/accept-workflow/accept-workflow-selectors', () => ({
-  selectAcceptOperationPending: mocks.selector(() => false),
-}));
+vi.mock(
+  '$store/renderer/slices/accept-workflow/accept-workflow-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/accept-workflow/accept-workflow-selectors')
+    >()),
+    selectAcceptOperationPending: mocks.selector(() => false),
+  }),
+);
 
-vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/terminals/terminals-slice')>()),
   addTerminal: vi.fn((...a: unknown[]) => ({ type: 'terminals/addTerminal', payload: a })),
   openTerminalOverlay: vi.fn((...a: unknown[]) => ({
     type: 'terminals/openTerminalOverlay',

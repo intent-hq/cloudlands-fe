@@ -1,5 +1,7 @@
 import { m } from '$shared/paraglide/messages.js';
-import { formatInteger } from '$lib/i18n/format';
+import { formatBytesBinary, formatInteger, formatNumber } from '$lib/i18n/format';
+import { getActiveLocale } from '$lib/i18n/locale';
+import { machineRowLoad, machineRowResources } from './machine-facts';
 import type { RemoteMachine, RemoteMachineFailure } from '$shared/types/remote-machines';
 
 interface Labels {
@@ -46,6 +48,8 @@ export function remoteMachineFailureMessage(failure: RemoteMachineFailure, label
         ? m.remoteMachines_failure_inUse_error_one({ count: formatInteger(count), machine })
         : m.remoteMachines_failure_inUse_error_many({ count: formatInteger(count), machine });
     }
+    case 'machine-orchestrator':
+      return m.remoteMachines_failure_orchestrator_error({ machine, backend });
     case 'failed':
       return m.remoteMachines_failure_generic_error({
         message: failure.message ?? m.workspace_transfer_unknown_error(),
@@ -81,11 +85,12 @@ export function remoteMachineStateMessage(machine: RemoteMachine, labels: Labels
   }
 }
 
-/** Short status badge text and colour for an exposed machine. */
-export function remoteMachineBadge(
-  machine: RemoteMachine,
-  backend: string,
-): { label: string; color: 'green' | 'amber' | 'red' } {
+interface MachineProblem {
+  label: string;
+  color: 'amber' | 'red';
+}
+
+export function remoteMachineProblem(machine: RemoteMachine): MachineProblem | null {
   switch (machine.state) {
     case 'revoked':
       return { label: m.remoteMachines_state_revoked_label(), color: 'red' };
@@ -94,12 +99,86 @@ export function remoteMachineBadge(
     case 'update-required':
       return { label: m.remoteMachines_state_updateRequired_label(), color: 'amber' };
     default:
-      return { label: m.remoteMachines_state_available_label({ backend }), color: 'green' };
+      return null;
   }
+}
+
+export interface RunnerConnectionStatus {
+  label: string;
+  color?: MachineProblem['color'];
+  description?: string | null;
+}
+
+export function runnerConnectionStatus(
+  machine: RemoteMachine,
+  labels: Labels,
+): RunnerConnectionStatus {
+  const problem = remoteMachineProblem(machine);
+  if (problem) {
+    return { ...problem, description: remoteMachineStateMessage(machine, labels) };
+  }
+  return {
+    label:
+      machine.state === 'connected'
+        ? m.settings_devices_statusConnected_label()
+        : m.remoteMachines_state_idle_label(),
+  };
 }
 
 export function runningAgentsLabel(count: number): string {
   return count === 1
     ? m.remoteMachines_agents_running_one({ count: formatInteger(count) })
     : m.remoteMachines_agents_running_many({ count: formatInteger(count) });
+}
+
+/** One label and short value in a machine row's tooltip. */
+export interface MachineFact {
+  label: string;
+  value: string;
+  /** Shown with the orange dot, such as an outdated version. */
+  warning?: boolean;
+}
+
+function ofValue(used: string, total: string): string {
+  return m.remoteMachines_details_ofValue({ used, total });
+}
+
+/** A runner's agents, CPU and memory; empty when it reports none. */
+export function machineLoadFacts(machine: RemoteMachine | null): MachineFact[] {
+  const load = machineRowLoad(machine);
+  const resources = machineRowResources(machine);
+  const facts: MachineFact[] = [];
+  if (load)
+    facts.push({
+      label: m.remoteMachines_details_agents_label(),
+      value: ofValue(formatInteger(load.runningAgents), formatInteger(load.agentCap)),
+    });
+  if (resources?.cpuPercent !== undefined)
+    facts.push({
+      label: m.remoteMachines_details_cpu_label(),
+      value: formatNumber(resources.cpuPercent / 100, {
+        style: 'percent',
+        maximumFractionDigits: 0,
+      }),
+    });
+  if (resources)
+    facts.push({
+      label: m.remoteMachines_details_memory_label(),
+      value: ofValue(
+        formatBytesBinary(resources.memoryUsedBytes),
+        formatBytesBinary(resources.memoryTotalBytes),
+      ),
+    });
+  return facts;
+}
+
+/** The providers Node.js would unlock on a runner with none ready. */
+export function needsNodeFact(needsNode: string[]): MachineFact | null {
+  if (needsNode.length === 0) return null;
+  return {
+    label: m.remoteMachines_needsNode_label(),
+    value: new Intl.ListFormat(getActiveLocale(), { style: 'long', type: 'conjunction' }).format(
+      needsNode,
+    ),
+  };
 }

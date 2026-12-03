@@ -9,12 +9,14 @@ export type EmbeddedBrowserWebview = HTMLElement & {
   reload: () => void;
   stop: () => void;
   loadURL: (url: string) => Promise<void>;
-  executeJavaScript: (code: string) => Promise<unknown>;
+  executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>;
   addEventListener: (event: string, handler: (event: any) => void) => void;
   removeEventListener?: (event: string, handler: (event: any) => void) => void;
   openDevTools: () => void;
   closeDevTools: () => void;
   isDevToolsOpened: () => boolean;
+  /** Main-owned pages only: main knows whether DevTools is open. */
+  toggleDevTools?: () => void;
   getURL?: () => string;
   getWebContentsId: () => number;
   getZoomLevel: () => number;

@@ -65,6 +65,7 @@ import { framesHolding, frameToShow, isMachineInUse, isMachineRendered } from '.
 import { attachRendererHangMonitor } from './renderer-hang-monitor';
 import { decorateWindowTitle } from './utils/resolve-app-title';
 import { queueDeepLinkForRenderer } from '../features/deeplink/main/pending-deep-links';
+import type { DeepLinkAction } from '../features/deeplink/deep-link-handler';
 import { FRAME_ROUTE } from '../shared/frame-route';
 import {
   buildLoadUrl,
@@ -281,9 +282,11 @@ function observeWindow(window: BrowserWindowType): void {
   window.on('leave-full-screen', relayout);
   // A window that becomes active again focuses its frame page; hand keyboard
   // focus to the machine on screen, so its shortcuts work without a click.
-  // Skip a view that already has it: refocusing re-activates the window on
-  // Linux/X11, and two frames then trade focus without end.
+  // webContents.focus() also raises its window (macOS, Linux/X11). Skip it when
+  // the view already has focus, or when the event is stale and the user has
+  // since moved to another window: otherwise two frames trade focus without end.
   window.on('focus', () => {
+    if (!window.isFocused()) return;
     const shown = getShownRendererWebContents(window);
     if (shown !== window.webContents && !shown.isDestroyed() && !shown.isFocused()) {
       shown.focus();
@@ -627,7 +630,12 @@ function selectMachine(window: BrowserWindowType, id: string): MachineRailState 
   if (rail.selectedId === id || (started && (deps?.isConnected(id) ?? true))) {
     return showMachine(window, id);
   }
-  if (!started) ensureView(window, id);
+  if (!started) {
+    // A machine whose client could not be built when the frame opened gets
+    // another try, so it can come back without being added again.
+    void connectQuietly(id);
+    ensureView(window, id);
+  }
   if (transitionOf(window).pendingId !== id) {
     awaitMachine(window, id);
     if (started) void retryThenShow(window, id);
@@ -684,7 +692,7 @@ async function addMachine(
 export async function openInvitedMachineInWindow(
   window: BrowserWindowType,
   id: string,
-  workspaceId?: string,
+  open?: string | DeepLinkAction,
   mayOpen: () => boolean = () => true,
 ): Promise<boolean> {
   if (!isMachineRailEnabled() || !isChatWindow(window) || !mayOpen()) return false;
@@ -693,7 +701,7 @@ export async function openInvitedMachineInWindow(
   if (holder) {
     const shown = selectMachineInFrame(holder, id);
     if (!shown) return false;
-    showOpenedMachine(holder, shown.contents, workspaceId);
+    showOpenedMachine(holder, shown.contents, open);
     return true;
   }
   // A machine that cannot be in a rail (this app's own daemon, a node) keeps its own window.
@@ -709,18 +717,22 @@ export async function openInvitedMachineInWindow(
   // The rail was turned off or the window closed meanwhile: the machine still needs a window.
   if (!isMachineRailEnabled() || window.isDestroyed()) return false;
   if (!mayOpen()) return true;
-  showOpenedMachine(window, ensureView(window, id).webContents, workspaceId);
+  showOpenedMachine(window, ensureView(window, id).webContents, open);
   return true;
 }
 
-/** Queue `workspaceId` (if any) for the opened machine's view and bring its frame to the front. */
+/**
+ * Queue `open` (a workspace id, or a deep link such as a notification click)
+ * for the opened machine's view and bring its frame to the front.
+ */
 function showOpenedMachine(
   window: BrowserWindowType,
   contents: Electron.WebContents,
-  workspaceId: string | undefined,
+  open: string | DeepLinkAction | undefined,
 ): void {
-  if (workspaceId)
-    queueDeepLinkForRenderer(contents, { type: 'open', params: { id: workspaceId } });
+  if (typeof open === 'string')
+    queueDeepLinkForRenderer(contents, { type: 'open', params: { id: open } });
+  else if (open) queueDeepLinkForRenderer(contents, open);
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();

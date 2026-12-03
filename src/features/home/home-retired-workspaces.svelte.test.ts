@@ -3,7 +3,11 @@ import { writable } from 'svelte/store';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const dispatch = vi.hoisted(() => vi.fn());
-vi.mock('$store/renderer/store', () => ({ store: { dispatch } }));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    dispatch,
+  }),
+);
 
 import { WorkspaceStatusEnum, type Workspace } from '$shared/types';
 import type { HomeFilter } from './home-model';

@@ -1,4 +1,8 @@
 import type { WorkspaceId } from '$shared/types/branded-ids';
+import type {
+  GoalCommandOutcome,
+  SetGoalOutcome,
+} from '$features/conversation-goal/utils/goal-command';
 import type { MoveHomeTarget, WorkspaceHome } from '$shared/types/workspace-home';
 import type { MessageBlockImageReference } from '$shared/types/wire-image-block';
 import type { MergeQueueEntry } from '$lib/utils/merge-queue';
@@ -7,6 +11,7 @@ import type { AgentPlacement } from '$shared/types/agent-node';
 import type { AgentPermissionPolicy } from '$shared/types/agent-session';
 import type { BaseRefreshFailure } from '$shared/types/base-refresh-failure';
 import type { SecretAnswerResult, SecretListing } from '$shared/types/secret-request-resource';
+import type { RpcProposalResolution } from '$shared/types/rpc-proposal';
 import type {
   ScriptArchiveFilter,
   ScriptListPage,
@@ -149,6 +154,11 @@ export type SubscriptionHandler<T> = (snapshot: T) => void;
 export interface MutationResult extends SubmissionCorrelation {
   success: boolean;
   error?: string;
+  /**
+   * `agent.sendQueuedMessageNow { mode: "steer" }` was refused with
+   * `steer-unsupported`: the entry is still queued and may be sent as an interrupt.
+   */
+  steerUnsupported?: true;
   /**
    * Canonical id of the entity the mutation created/affected, surfaced when the
    * daemon returns one (e.g. `task.createPrerequisite` returns a WorkspaceTask
@@ -940,6 +950,8 @@ export interface AgentsClient {
     agentId: string;
     workspaceId: string;
     messageId: string;
+    /** `"steer"` delivers under the steer rules (`agentSteer: 1`); omitted interrupts. */
+    mode?: 'steer';
   }): Promise<MutationResult>;
   /** Send exactly the selected ready entries together in one interrupt turn. */
   sendQueuedMessagesNow(params: {
@@ -1040,6 +1052,16 @@ export interface AgentsClient {
     detail?: string;
   }): Promise<MutationResult>;
   /**
+   * Approve (the daemon runs the held calls in order) or reject an Assistant
+   * `rpc-call` proposal (`agent.resolveRpcProposal`, §5.5). Owner only.
+   */
+  resolveRpcProposal(params: {
+    agentId: string;
+    workspaceId: string;
+    proposalId: string;
+    decision: 'approve' | 'reject';
+  }): Promise<RpcProposalResolution>;
+  /**
    * Advance the per-conversation seen marker (`agent.markSeen`, §5.5). The
    * daemon persists `lastSeenMessageId` in session metadata — served on
    * `AgentLite` and converging via `agent:updated`. The wire ack carries
@@ -1092,6 +1114,27 @@ export interface AgentsClient {
     workspaceId: string;
     pinned: boolean;
   }): Promise<MutationResult>;
+  /**
+   * Send a `/goal` command (`agent.sendMessage` with `interpretCommands: true`;
+   * PROTOCOL `methods/agents.md` "Conversation goal"). Only plain text rides
+   * the request: no ids, attachments or metadata, so the daemon parses it.
+   * `command: null` means the daemon delivered it as an ordinary message.
+   */
+  sendGoalCommand(params: {
+    agentId: string;
+    workspaceId: string;
+    content: string;
+  }): Promise<GoalCommandOutcome>;
+  /**
+   * Set, replace or remove (`null` / empty) the conversation goal
+   * (`agent.setGoal`). The daemon emits `agent:updated { goal }` and a
+   * `goal_command` notice row when it writes.
+   */
+  setGoal(params: {
+    agentId: string;
+    workspaceId: string;
+    goal: string | null;
+  }): Promise<SetGoalOutcome>;
   /**
    * Set or clear the per-chat permission policy override
    * (`agent.update { changes: { permissionPolicy } }`, §5.5). `null` resets to
@@ -2098,6 +2141,19 @@ export interface ScriptRunTarget {
   remoteAgentId: string;
 }
 
+/** A positioned `script.output` reply (PROTOCOL §5.8 output cursors). */
+export type ScriptOutputCursorRead = {
+  /** `null` when the script has no run yet. */
+  runId: string | null;
+  bootId: string;
+  /** Base64 raw log bytes at `[start, end)`. */
+  data: string;
+  start: number;
+  end: number;
+  logStart: number;
+  totalLines: number;
+};
+
 export interface ScriptsClient {
   supportsLifecycle?(): Promise<boolean>;
   /** capabilityVerified is only for a caller that just negotiated and revalidated its connection/authority. */
@@ -2136,6 +2192,17 @@ export interface ScriptsClient {
     maxLines?: number,
     run?: ScriptRunTarget,
   ): Promise<string>;
+  /**
+   * `script.output` with `cursor: true` (`scriptOutputCursor: 1`): the latest
+   * run's newest log bytes with their stream positions. `null` when the daemon
+   * does not offer it (read `output` instead); a string when it answered with
+   * text. Rejects when the read fails.
+   */
+  outputCursor(
+    workspaceId: string,
+    scriptId: string,
+    maxLines?: number,
+  ): Promise<ScriptOutputCursorRead | string | null>;
   /** `script.status` — the script's runtime state, or null when unavailable. */
   status(workspaceId: string, scriptId: string): Promise<ScriptRuntimeState | null>;
   /** `script.run` — run a command-mode script to completion. */
@@ -2401,7 +2468,18 @@ export interface UsageMonthStats extends UsageTokenTotals {
   month: number;
 }
 
-/** `stats.getUsage` result — aggregated usage for one period. */
+/** One `byDay` cell: a local calendar day with any recorded activity. */
+export interface UsageDayStats extends UsageTokenTotals {
+  /** Local date, "YYYY-MM-DD". */
+  date: string;
+  runs: number;
+}
+
+/**
+ * `stats.getUsage` result — aggregated usage for one period. The activity
+ * fields (`toolCalls` … `activityTrackedSince`) are optional: an older daemon
+ * omits them, which means "unknown", not zero.
+ */
 export interface UsageStatsResult {
   totals: UsageTokenTotals;
   runs: number;
@@ -2409,6 +2487,18 @@ export interface UsageStatsResult {
   longestRunMs: number;
   linesAdded: number;
   linesDeleted: number;
+  /** Tool calls that reached a terminal status. */
+  toolCalls?: number;
+  /** The subset of `toolCalls` that ended in an error. */
+  toolCallsFailed?: number;
+  /** Sum of completed-turn durations (agent time, not wall-clock time). */
+  totalRunMs?: number;
+  /** The subset of `sessions` created with a parent agent. */
+  subAgentSessions?: number;
+  /** Local days with activity, ascending; empty for 24h. */
+  byDay?: UsageDayStats[];
+  /** Local "YYYY-MM-DD" the activity counters started recording, or null. */
+  activityTrackedSince?: string | null;
   byModel: UsageModelStats[];
   byProvider: UsageProviderStats[];
   byHourOfDay: UsageHourStats[];
@@ -2490,6 +2580,11 @@ export interface BrowserClient {
    */
   /** `browser.listTabs { workspaceId }` → the workspace's rows with host presence. */
   listTabs(workspaceId: string): Promise<BrowserTabListing[]>;
+  /**
+   * `browser.listTabs { hosted: true }` → every open row this connection's
+   * hello'd client hosts, across workspaces; `null` on a daemon without it.
+   */
+  listHostedTabs(): Promise<BrowserTabListing[] | null>;
   /** `browser.upsertTab { workspaceId, tab }` (host only) → the stored row. */
   upsertTab(workspaceId: string, tab: Omit<BrowserTabInput, 'workspaceId'>): Promise<BrowserTab>;
   /** `browser.removeTab { tabId }` (host only): host-reported close. */

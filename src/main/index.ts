@@ -1,4 +1,5 @@
 import { setupChatMediaIPC } from '../features/hud/main/chat-media.ipc';
+import { setupChatScreenshotIPC } from '../features/hud/main/chat-screenshot.ipc';
 /**
  * Main Process Entry Point
  *
@@ -17,6 +18,7 @@ import {
 } from './dock-global-shortcuts';
 import { getIsolatedTestProfile, isIsolatedTestBuild } from './isolated-test-profile.js';
 import { configureIntentProtocolClient } from './intent-protocol-client';
+import { disableChromiumFeatures } from './chromium-features';
 
 // CRITICAL: Import build-time config before application initialization
 // These values are baked in at build time from .env (see scripts/generate-build-config.cjs)
@@ -31,6 +33,10 @@ const { ipcMain, app, BrowserWindow } = require('electron');
 // PERF: Enable --expose-gc to allow manual GC
 // This must be done before app.isReady()
 app.commandLine.appendSwitch('js-flags', '--expose-gc');
+
+// Turn off web APIs Electron ships without their browser UI (FedCM: Google
+// sign-in buttons wait forever on it). Must run before app.isReady().
+disableChromiumFeatures(app.commandLine);
 
 // EARLY: Redirect userData to the "intent-cloudlands" directory under the platform
 // appData dir (e.g. ~/Library/Application Support/intent-cloudlands on macOS), on all
@@ -59,7 +65,7 @@ app.setPath(
 // dev apps (e.g. the reference Intent build's "dev-instance-N" scheme) on the
 // SingletonLock, yielding intent-cloudlands/cloudlands-dev[-PORT] in dev. This must
 // run before setupConsoleLogCapture() so logs go to the correct userData directory.
-import { createAuthorizedIpcHandler } from './ipc-authorization.js';
+import { installIpcHandleAuthorization } from './ipc-authorization.js';
 const devUserDataSegment = resolveDevUserDataDirName();
 if (devUserDataSegment) {
   const uniqueUserData = path.join(app.getPath('userData'), devUserDataSegment);
@@ -98,21 +104,10 @@ const __registeredHandlers = new Set<string>();
 const __ipcHandlerFunctions = new Map<string, (...args: any[]) => any>();
 (global as any).__ipcHandlerFunctions = __ipcHandlerFunctions;
 
-// Store the original handle method
-const originalHandle = ipcMain.handle.bind(ipcMain);
-
-// Override ipcMain.handle using Object.defineProperty
-// Silent registration - we'll log a summary at the end instead of per-handler
-Object.defineProperty(ipcMain, 'handle', {
-  value(channel: string, handler: any) {
-    __registeredHandlers.add(channel);
-    const authorizedHandler = createAuthorizedIpcHandler(channel, handler);
-    __ipcHandlerFunctions.set(channel, authorizedHandler);
-    // Silent - no per-handler logging to reduce noise
-    return originalHandle(channel, authorizedHandler);
-  },
-  writable: false,
-  configurable: true,
+// Every ipcMain.handle registration is authorized; we log a summary at the end.
+installIpcHandleAuthorization(ipcMain, (channel, handler) => {
+  __registeredHandlers.add(channel);
+  if (handler) __ipcHandlerFunctions.set(channel, handler);
 });
 
 // Log handler count summary after startup
@@ -141,6 +136,12 @@ setTimeout(() => {
 // Now import everything else
 import type { BrowserWindow as BrowserWindowType } from 'electron';
 import { dialog, protocol, session } from 'electron';
+import {
+  inAppFileDialogsEnabled,
+  pickFilesInApp,
+  registerFileDialogHandlers,
+  showSaveDialog,
+} from './file-dialogs';
 import * as fs from 'fs';
 
 import { Logger } from '../shared/logger';
@@ -153,6 +154,13 @@ import {
 } from './utils/graceful-shutdown-runner';
 import { handleUncaughtException, handleUnhandledRejection } from './utils/process-error-handlers';
 import { isWebviewPopupWindow, setupWebviewSecurity } from './webview-security';
+import { setupPasskeysIPC } from '../features/passkeys/main/passkeys.ipc';
+import {
+  isBrowserWebsiteDarkModeEnabled,
+  setBrowserWebsiteDarkModeEnabled,
+  setupBrowserWebsiteDarkMode,
+} from './browser-website-dark-mode';
+import { setupBrowserChromeIdentity } from './browser-chrome-identity';
 import { getAppWindows, isOffscreenWindow } from './offscreen-window';
 import { attachAppCommandHistoryNavigation } from './app-command-navigation';
 import { attachSwipeHistoryNavigation } from './swipe-navigation';
@@ -305,6 +313,17 @@ protocol.registerSchemesAsPrivileged([
       stream: true,
     },
   },
+  // Intent apps (Labs): each app's own partition serves only its files
+  // (src/features/intent-apps/main/app-scheme.ts).
+  {
+    scheme: 'intent-app',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      codeCache: true,
+    },
+  },
 ]);
 
 // Complete the IPC interceptor setup (for unhandled rejection tracking)
@@ -346,6 +365,7 @@ import {
 } from './local-prefs';
 import {
   changeDockLabEnabled,
+  isDockLabAvailable,
   isDockLabEnabled,
   loadDockLabEnabled,
   registerDockLabHandlers,
@@ -367,6 +387,23 @@ import {
   setupRecentAgentPageKeys,
   setupRecentAgentsIPC,
 } from '../features/recent-agents/main/recent-agents.ipc';
+import { requestOpenApp, setupIntentAppsIPC } from '../features/intent-apps/main/intent-apps.ipc';
+import {
+  requestOpenAppLauncher,
+  setupAppLauncherIPC,
+} from '../features/intent-apps/main/app-launcher-request';
+import { isIntentAppWindow } from './intent-app-windows';
+import {
+  findOpenAppRequest,
+  hasOpenAppLauncherRequest,
+  isOpenAppLink,
+  parseOpenAppLink,
+} from '../shared/intent-apps/open-app-request';
+import {
+  secondInstanceArgv,
+  secondInstanceData,
+  stopHelperProcessesBeforeExit,
+} from './second-instance';
 import { isInstallingUpdate } from '../features/auto-update/main/auto-update.service';
 import {
   registerBackendHandlers,
@@ -440,6 +477,7 @@ import { workspaceService } from '../features/workspace/main/workspace.service';
 
 import { registerCollaborationAuthHandlers } from '../features/collaboration-auth/main/collaboration-auth.ipc';
 import { registerDeepLinkHandlers } from '../features/deeplink/main/deeplink.ipc';
+import { registerTabWindowHandlers } from './tab-windows.ipc';
 import { DeepLinkHandler } from '../features/deeplink/deep-link-handler';
 import {
   handleInviteDeepLink,
@@ -708,6 +746,10 @@ const bootFlow = app.whenReady().then(async () => {
 
   // SECURITY: Setup webview security handlers early, before any windows are created
   setupWebviewSecurity();
+  // Browser-panel passkeys (Linux): the frame preload must exist before any webview loads.
+  setupPasskeysIPC();
+  await setupBrowserWebsiteDarkMode();
+  setupBrowserChromeIdentity();
   setupMetaClipboardShortcuts();
   setupRecentAgentPageKeys();
 
@@ -860,10 +902,9 @@ const bootFlow = app.whenReady().then(async () => {
     const inWorkspace = isFocusedWindowInWorkspace();
     const recentWorkspacesSubmenu: Electron.MenuItemConstructorOptions[] = [];
 
-    // Load recent workspaces (lite mode — only need titles for the menu,
-    // not git diffs/summaries which spawn 4 git subprocesses per workspace)
+    // Load recent workspaces (list rows are metadata-only; the menu needs titles)
     try {
-      const result = await protocolAdapter.listAllWorkspaces({ lite: true });
+      const result = await protocolAdapter.listAllWorkspaces();
       if (result.ok && result.data) {
         // Sort by shared display activity semantics and take top 5
         type WorkspaceItem = {
@@ -1090,28 +1131,30 @@ const bootFlow = app.whenReady().then(async () => {
       { role: 'minimize', label: m.menu_minimize(), accelerator: 'CmdOrCtrl+M' },
       { role: 'zoom', label: m.menu_window_fill() },
       { type: 'separator' },
-      // Show Intent Dock is the Notch dock setting (always present); the dock commands
-      // exist only while it is on.
-      ...dockWindowMenuItems({
-        labEnabled: isDockLabEnabled(),
-        dockShown: dockMenuController.isEnabled(),
-        labels: {
-          show: m.menu_show_intent_dock(),
-          focus: m.menu_focus_intent_dock(),
-          record: m.dock_shortcut_record_menu(),
-          capture: m.browser_overflow_screenshot_label(),
-          dictate: m.dock_shortcut_dictate_label(),
-          unavailable: m.dock_shortcut_unavailable(),
-        },
-        hint: (action) => {
-          const key = dockShortcutMenuKey(action);
-          return key ? { available: dockShortcutAvailable(action), key } : null;
-        },
-        setNotchDock: changeDockLabEnabled,
-        requestShortcut: (action) => void requestDockShortcut(action),
-        warn: (error) => logger.warn('Failed to change the dock', { error }),
-        refresh: () => void rebuildMenu(),
-      }),
+      // Show Intent Dock is the Notch dock setting (present wherever the dock is
+      // available); the dock commands exist only while it is on.
+      ...(isDockLabAvailable()
+        ? dockWindowMenuItems({
+            labEnabled: isDockLabEnabled(),
+            dockShown: dockMenuController.isEnabled(),
+            labels: {
+              show: m.menu_show_intent_dock(),
+              focus: m.menu_focus_intent_dock(),
+              record: m.dock_shortcut_record_menu(),
+              capture: m.browser_overflow_screenshot_label(),
+              dictate: m.dock_shortcut_dictate_label(),
+              unavailable: m.dock_shortcut_unavailable(),
+            },
+            hint: (action) => {
+              const key = dockShortcutMenuKey(action);
+              return key ? { available: dockShortcutAvailable(action), key } : null;
+            },
+            setNotchDock: changeDockLabEnabled,
+            requestShortcut: (action) => void requestDockShortcut(action),
+            warn: (error) => logger.warn('Failed to change the dock', { error }),
+            refresh: () => void rebuildMenu(),
+          })
+        : []),
       {
         label: m.menu_select_previous_tab(),
         accelerator: 'CmdOrCtrl+[',
@@ -1154,7 +1197,8 @@ const bootFlow = app.whenReady().then(async () => {
         !isWebviewPopupWindow(w) &&
         !isDockWindow(w) &&
         !isDockAnnotationWindow(w) &&
-        !isDockCaptureEditorWindow(w),
+        !isDockCaptureEditorWindow(w) &&
+        !isIntentAppWindow(w),
     );
     if (liveWindows.length > 0) {
       let connections: Awaited<ReturnType<typeof listConnections>> = [];
@@ -1310,7 +1354,7 @@ const bootFlow = app.whenReady().then(async () => {
           const suggestedFilename = `intent-debug-${dateStr}-${timeStr}.zip`;
 
           // Show save dialog
-          const { filePath, canceled } = await dialog.showSaveDialog({
+          const { filePath, canceled } = await showSaveDialog(undefined, {
             defaultPath: suggestedFilename,
             filters: [{ name: m.dialog_zip_files_filter(), extensions: ['zip'] }],
           });
@@ -1357,7 +1401,7 @@ const bootFlow = app.whenReady().then(async () => {
             const suggestedFilename = `intentd-sample-${dateStr}-${timeStr}.txt`;
 
             // Show save dialog
-            const { filePath, canceled } = await dialog.showSaveDialog({
+            const { filePath, canceled } = await showSaveDialog(undefined, {
               defaultPath: suggestedFilename,
               filters: [{ name: m.dialog_text_files_filter(), extensions: ['txt'] }],
             });
@@ -1495,6 +1539,10 @@ const bootFlow = app.whenReady().then(async () => {
       fileMenu,
       buildNativeEditMenu(isMacOS),
       buildNativeViewMenu(isMacOS, {
+        websiteDarkMode: {
+          enabled: isBrowserWebsiteDarkModeEnabled(),
+          setEnabled: setBrowserWebsiteDarkModeEnabled,
+        },
         reload: () => {
           const focusedWindow = BrowserWindow.getFocusedWindow();
           if (focusedWindow && !focusedWindow.isDestroyed()) {
@@ -1647,6 +1695,7 @@ const bootFlow = app.whenReady().then(async () => {
   setupSystemIPC();
   setupDockEvidenceIPC();
   setupChatMediaIPC();
+  setupChatScreenshotIPC();
   setupDockCaptureEditorIPC();
   // Copy/cut/paste of dock composer screenshots and recordings (dock window only).
   registerDockMediaClipboardIPC(getDockWindow);
@@ -1661,10 +1710,18 @@ const bootFlow = app.whenReady().then(async () => {
   );
   setupPowerStateIPC();
   await setupConfigIPC();
+  registerFileDialogHandlers(); // In-app file chooser (INTENT_IN_APP_PICKER)
+  if (inAppFileDialogsEnabled()) {
+    // Website uploads in browser tabs use the in-app picker too.
+    void import('../features/browser/main/embedded-browser-cdp-service').then(
+      ({ embeddedBrowserCdp }) => embeddedBrowserCdp.setInAppFileChooser(pickFilesInApp),
+    );
+  }
   registerExternalEditorsHandlers(); // Needed for the native "Open with…" chooser
   registerWorkspacePRHandlers(); // Needed for PR operations
   registerMissingAgentHandlers(); // Needed for agent context operations
   registerDeepLinkHandlers(); // Needed for deep link and file operations
+  registerTabWindowHandlers(); // Before any frame restores: saved tab windows register here
 
   // These handlers are called immediately on startup, so register them synchronously
   setupProviderModelsIPC(); // Needed for providers:get-models
@@ -1690,6 +1747,8 @@ const bootFlow = app.whenReady().then(async () => {
   setupAutoUpdateIPC(); // Needed for auto-update IPC on startup
   setupReleaseNotesIPC(); // Needed for the Help ▸ Show Release Notes fetch
   setupRecentAgentsIPC(); // Needed for the recent-agent switcher in every window
+  setupIntentAppsIPC(); // Intent apps (Labs): app library, app windows, open entry
+  void setupAppLauncherIPC(); // The Apps launcher asked for by `--open-app-launcher`
 
   // The daemon owns PATH discovery. Seed only after starting/adopting it (at
   // the top of this phase), and retry briefly while a newly spawned sidecar
@@ -1873,8 +1932,16 @@ const bootFlow = app.whenReady().then(async () => {
   if (!isSecondInstance) {
     startupMetrics.start('createWindow');
 
+    // Intent apps: `--open-app <id>` or `intent://app/<id>` opens the app once
+    // the host is ready; an app link is never a renderer deep link.
+    const openAppArg = findOpenAppRequest(process.argv);
+    if (openAppArg) requestOpenApp(openAppArg.appId);
+    if (hasOpenAppLauncherRequest(process.argv)) requestOpenAppLauncher();
+
     // Check for intent:// deep link in process.argv (cold start)
-    const intentUrlArg = findIntentUrl(process.argv);
+    const rawIntentUrlArg = findIntentUrl(process.argv);
+    const intentUrlArg =
+      rawIntentUrlArg !== undefined && isOpenAppLink(rawIntentUrlArg) ? undefined : rawIntentUrlArg;
     const isPairLinkArg =
       intentUrlArg !== undefined && (isMainOnlyLinkUri(intentUrlArg) || isInviteUri(intentUrlArg));
 
@@ -2173,6 +2240,13 @@ app.on('open-url', async (event: Electron.Event, url: string) => {
   event.preventDefault();
   logger.info('Received open-url event:', { url: scrubToken(url) });
 
+  // Intent apps: `intent://app/<id>` opens (or focuses) the app window.
+  if (isOpenAppLink(url)) {
+    const appId = parseOpenAppLink(url);
+    if (appId) requestOpenApp(appId);
+    return;
+  }
+
   // Pair links bypass the renderer/window pipeline entirely: handled in the
   // main process whenever the app is ready — the flow needs no existing
   // window (the confirm dialog can show parentless and openBackendWindow
@@ -2207,7 +2281,9 @@ app.on('open-url', async (event: Electron.Event, url: string) => {
 // This is called when the user tries to open the app again with an intent:// URL
 let isSecondInstance = false;
 
-const gotTheLock = app.requestSingleInstanceLock();
+// Send this launch's own argv: the forwarded `commandLine` has Chromium's
+// switches inserted before the first positional argument (see ./second-instance.ts).
+const gotTheLock = app.requestSingleInstanceLock(secondInstanceData(process.argv));
 if (!gotTheLock) {
   // Another instance already holds the SingletonLock in this userData directory.
   // Log which path is contended before quitting so this isn't a silent no-op — a
@@ -2222,10 +2298,32 @@ if (!gotTheLock) {
     // logger may not have a transport wired up this early on some platforms
   }
   isSecondInstance = true;
-  app.quit();
+  // An AppImage unmounts when this process exits: stop the helpers first so none
+  // faults on the vanished image, then exit without running the quit flow.
+  if (process.platform === 'linux' && process.env.APPIMAGE) stopHelperProcessesBeforeExit();
+  app.exit(0);
 } else {
-  app.on('second-instance', async (_event: Electron.Event, commandLine: string[]) => {
+  app.on('second-instance', async (_e: unknown, argv: string[], _cwd: string, data: unknown) => {
+    const commandLine = secondInstanceArgv(argv, data);
     logger.info('Received second-instance event:', { commandLine: commandLine.map(scrubToken) });
+
+    // Intent apps: `intent --open-app <id>` or `intent://app/<id>` (the Intent OS
+    // top bar and apps helper) open or focus the app window only.
+    const openApp = findOpenAppRequest(commandLine);
+    if (openApp) {
+      requestOpenApp(openApp.appId);
+      return;
+    }
+    if (commandLine.some(isOpenAppLink)) return;
+    // The Intent OS top bar's Apps button: the launcher in the most recent window.
+    // With no workspace window left (only app windows), restore or create one
+    // first (`true`: an explicit request, never ignored); its renderer takes the
+    // waiting request when it mounts.
+    if (hasOpenAppLauncherRequest(commandLine)) {
+      await activateIntent(true);
+      requestOpenAppLauncher();
+      return;
+    }
 
     // A web page sent from the OS (Intent OS routes xdg-open here).
     const webUrl = findOpenUrlArg(commandLine);
@@ -2300,7 +2398,8 @@ function activateIntent(fromDock: boolean) {
         (window: BrowserWindowType) =>
           !isDockWindow(window) &&
           !isDockAnnotationWindow(window) &&
-          !isDockCaptureEditorWindow(window),
+          !isDockCaptureEditorWindow(window) &&
+          !isIntentAppWindow(window),
       ),
     getMainWindow,
     getClaimedWindow: () => getActivationFocusClaim<BrowserWindowType>(),

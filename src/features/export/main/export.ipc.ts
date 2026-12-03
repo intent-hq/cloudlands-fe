@@ -4,11 +4,12 @@
  * IPC handlers for exporting chat conversations to HTML files.
  */
 
-import { ipcMain, dialog } from 'electron';
+import { ipcMain } from 'electron';
+import { showSaveDialog } from '../../../main/file-dialogs';
 import { promises as fs } from 'fs';
 import { z } from 'zod';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { Logger } from '../../../shared/logger';
 import { exportChatToHtml } from '../chat-html-exporter';
 import { m } from '../../../shared/paraglide/messages.js';
@@ -30,7 +31,7 @@ export function registerChatExportHandlers(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.CHAT_EXPORT.CHAT_TO_HTML,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ExportChatToHtmlSchema,
       async (_event, validated: z.infer<typeof ExportChatToHtmlSchema>) => {
         try {
@@ -58,7 +59,7 @@ export function registerChatExportHandlers(): void {
           const suggestedFilename = `${validated.title}-${dateStr}.html`;
 
           // Show save dialog
-          const { filePath, canceled } = await dialog.showSaveDialog({
+          const { filePath, canceled } = await showSaveDialog(undefined, {
             defaultPath: suggestedFilename,
             filters: [{ name: m.dialog_html_files_filter(), extensions: ['html'] }],
           });

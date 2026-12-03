@@ -72,6 +72,9 @@ export default defineConfig(async () => {
       globals: true,
       environment: 'jsdom',
       setupFiles: ['./src/test-setup.ts'],
+      // As on CI, a missing snapshot fails instead of being written mid-run;
+      // create or update snapshots deliberately with `-u`.
+      update: 'none',
       // Node 24's V8 Sparkplug/GC regression (nodejs/node#62393) SIGSEGVs long
       // test runs: forks surface it as dropped files, while threads crash the
       // controller directly. Keep process isolation and disable only Sparkplug

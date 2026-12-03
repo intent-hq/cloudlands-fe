@@ -18,7 +18,7 @@ import { store } from '../../store';
 import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 import { getItem, getItems } from '@themislib/themis/utils/collections/collection-utils';
 import type { StoreState } from '../../types';
-import { sumHudUsageTotals, type HudFeedEntry } from './hud-slice';
+import { HUD_FEED_LIMIT, sumHudUsageTotals, type HudFeedEntry } from './hud-slice';
 import {
   WorkspaceStatus,
   isWorkspaceDisplayStatus,
@@ -32,6 +32,7 @@ import type { TaskAgentAssociation } from '../task-agent-associations/task-agent
 import type {
   HudAgentStateBucket,
   HudCardStateKey,
+  HudGridFilter,
   WorkspaceTabStatus,
   WorkspaceTabStatusCategory,
 } from './hud-types';
@@ -66,6 +67,8 @@ import { selectHardwareConsoleKeySlots } from '../hardware-console/hardware-cons
 
 import { ownedDockRecording } from '$features/hud/utils/dock-recording-indicator';
 import { getPrincipalActionContext } from '../principal/principal-context';
+import { getActiveBackendId } from '../../utils/backend-storage-namespace';
+import { selectHomeSetAsideRecords } from '$features/home/home-workspaces-selectors';
 
 /** A live native recording owned by this dock's selected draft and principal. */
 export const selectDockRecordingIndicator = store.createSelector((state) => {
@@ -97,6 +100,15 @@ export const selectHudRateHistory = store.createSelector((state) => state.hud.ra
 /** Raw workspace entities observed by the root-owned HUD hydration lifetime. */
 export const selectHudWorkspaceEntities = store.createSelector((state): Workspace[] =>
   getItems(state.workspace.workspaces),
+);
+
+/**
+ * The full workspace list has been read for this window's backend. Until then
+ * the store holds only rows seeded by live events, so counts are partial.
+ */
+export const selectHudWorkspaceListLoaded = store.createSelector(
+  (state) =>
+    state.workspace.hasLoaded && state.workspace.loadedBackendId === getActiveBackendId(state),
 );
 
 /**
@@ -208,6 +220,66 @@ const selectHudWorkspaces = store.createSelector((state): Workspace[] => {
     });
 });
 
+const NO_HIDDEN_WORKSPACES: ReadonlySet<string> = new Set();
+
+/** Workspaces set aside on Home that the HUD hides unless its filter shows them. */
+export const selectHudHiddenSetAsideIds = store.createSelector((state): ReadonlySet<string> => {
+  if (state.hud.gridFilter.showSetAside) return NO_HIDDEN_WORKSPACES;
+  const records = selectHomeSetAsideRecords.select(state);
+  return Object.keys(records).length === 0 ? NO_HIDDEN_WORKSPACES : new Set(Object.keys(records));
+});
+
+/** HUD workspaces after the set-aside filter: the fleet-wide counters (state bars, agent counts). */
+const selectHudVisibleWorkspaces = store.createSelector((state): Workspace[] => {
+  const hidden = selectHudHiddenSetAsideIds.select(state);
+  const workspaces = selectHudWorkspaces.select(state);
+  return hidden.size === 0
+    ? workspaces
+    : workspaces.filter((workspace) => !hidden.has(String(workspace.id)));
+});
+
+/** Grid filter predicate (AND; empty selections pass) shared by the grid and attention. */
+export function matchesHudGridFilter(
+  card: { repoRef: string; stateKey: HudCardStateKey },
+  filter: HudGridFilter,
+): boolean {
+  return (
+    (filter.repo === null || card.repoRef === filter.repo) &&
+    (filter.states.length === 0 || filter.states.includes(card.stateKey))
+  );
+}
+
+/** Card `repoRef`: `owner/name`, else the bare name, else the branch. */
+function workspaceRepoRef(workspace: Workspace): string {
+  return workspace.repositoryName
+    ? `${workspace.repositoryOwner ? `${workspace.repositoryOwner}/` : ''}${workspace.repositoryName}`
+    : workspace.branch;
+}
+
+/**
+ * Visible HUD workspaces whose grid card the header repo + status filter
+ * shows: the ATTENTION panel and `selectHudAttnCount`. The footer and left
+ * rail counters stay fleet-wide on purpose.
+ */
+const selectHudFilteredWorkspaces = store.createSelector((state): Workspace[] => {
+  const filter = state.hud.gridFilter;
+  const workspaces = selectHudVisibleWorkspaces.select(state);
+  if (filter.repo === null && filter.states.length === 0) return workspaces;
+  return workspaces.filter((workspace) =>
+    matchesHudGridFilter(
+      { repoRef: workspaceRepoRef(workspace), stateKey: cardStateKey(workspace) },
+      filter,
+    ),
+  );
+});
+
+/** HUD workspaces currently set aside on Home, whether or not the filter shows them. */
+export const selectHudSetAsideCount = store.createSelector((state): number => {
+  const records = selectHomeSetAsideRecords.select(state);
+  return selectHudWorkspaces.select(state).filter((workspace) => records[String(workspace.id)])
+    .length;
+});
+
 /**
  * The `agentSummary` aggregate is typed as the slim `WorkspaceAgentIdSummary`
  * on the FE `Workspace`, but the daemon emits the richer
@@ -243,7 +315,7 @@ export const selectHudAgentStateCounts = store.createSelector(
     const counts = Object.fromEntries(
       HUD_AGENT_STATE_BUCKETS.map((bucket) => [bucket, 0]),
     ) as Record<HudAgentStateBucket, number>;
-    for (const workspace of selectHudWorkspaces.select(state)) {
+    for (const workspace of selectHudVisibleWorkspaces.select(state)) {
       for (const agent of agentInfosOf(workspace)) {
         counts[agentBucketOf(state, agent).bucket] += 1;
       }
@@ -412,13 +484,13 @@ function sinceMs(item: HudAttentionItem): number {
  * covers raises a generic workspace row — the same authoritative-rollup
  * fallback the ATTN counter applies, so a pending question set the FE never
  * captured still gets a panel row. Rows for workspaces no longer in the
- * list are dropped.
+ * list, or hidden by the header grid filter, are dropped.
  */
 export const selectHudAttentionItems = store.createSelector((state): HudAttentionItem[] => {
   const flags = state.hud.attentionByWorkspaceId;
   const questions = state.hud.questionsByAgentId;
   const items: HudAttentionItem[] = [];
-  for (const workspace of selectHudWorkspaces.select(state)) {
+  for (const workspace of selectHudFilteredWorkspaces.select(state)) {
     const workspaceId = String(workspace.id);
     let covered = false;
     for (const agent of cardAgentsOf(workspace, state)) {
@@ -494,7 +566,11 @@ export interface HudFeedItem extends HudFeedEntry {
 /** FEED panel rows (newest first) with workspace titles and agent names resolved. */
 export const selectHudFeedItems = store.createSelector((state): HudFeedItem[] => {
   const names = selectHudAgentNamesById.select(state);
-  return state.hud.feed.map((entry) => ({
+  const hidden = selectHudHiddenSetAsideIds.select(state);
+  const feed = (
+    hidden.size === 0 ? state.hud.feed : state.hud.feed.filter((entry) => !hidden.has(entry.source))
+  ).slice(0, HUD_FEED_LIMIT);
+  return feed.map((entry) => ({
     ...entry,
     workspaceTitle: getItem(state.workspace.workspaces, entry.source as WorkspaceId)?.title ?? null,
     resolvedAgentName: entry.agentName ?? (entry.agentId ? (names[entry.agentId] ?? null) : null),
@@ -587,7 +663,7 @@ export interface HudCardAgent {
  * the failing agent's §5.5 `stopReason` (empty text when none is tracked —
  * the component renders a generic failed line, never the status message).
  */
-export interface HudCardAttentionSnippet {
+interface HudCardAttentionSnippet {
   kind: 'question' | 'blocker' | 'discussion' | 'pending' | 'failed';
   /**
    * Question/reason/error text (agent content; i18n-exempt); empty for
@@ -1129,7 +1205,7 @@ function keepLiveWithAncestors(agents: HudCardAgent[]): HudCardAgent[] {
  * renders its unread overlay without waiting for a live event. `isUnread`
  * derives from the same resolved value (`=== 'unread'`).
  */
-export const selectHudWorkspaceCards = store.createSelector((state): HudWorkspaceCard[] => {
+const selectAllHudWorkspaceCards = store.createSelector((state): HudWorkspaceCard[] => {
   const flags = state.hud.attentionByWorkspaceId;
   // Resolved hardware-console key assignment, served verbatim from its
   // owning slice (same resolution the sidebar badge uses — no re-derivation).
@@ -1153,9 +1229,7 @@ export const selectHudWorkspaceCards = store.createSelector((state): HudWorkspac
     return {
       workspaceId,
       title: workspace.title,
-      repoRef: workspace.repositoryName
-        ? `${workspace.repositoryOwner ? `${workspace.repositoryOwner}/` : ''}${workspace.repositoryName}`
-        : workspace.branch,
+      repoRef: workspaceRepoRef(workspace),
       stateKey,
       attention,
       isUnread: attention === HUD_UNREAD_ATTENTION_VALUE,
@@ -1171,6 +1245,13 @@ export const selectHudWorkspaceCards = store.createSelector((state): HudWorkspac
       agents: keepLiveWithAncestors(agents),
     };
   });
+});
+
+/** Center-grid cards without the workspaces the set-aside filter hides. */
+export const selectHudWorkspaceCards = store.createSelector((state): HudWorkspaceCard[] => {
+  const hidden = selectHudHiddenSetAsideIds.select(state);
+  const cards = selectAllHudWorkspaceCards.select(state);
+  return hidden.size === 0 ? cards : cards.filter((card) => !hidden.has(card.workspaceId));
 });
 
 const WORKSPACE_TAB_STATUS_VISIBLE_LIMIT = 4;
@@ -1290,7 +1371,7 @@ export const selectWorkspaceTabStatuses = store.createSelector(
 export const selectHudAttnCount = store.createSelector((state): number => {
   const flags = state.hud.attentionByWorkspaceId;
   let count = 0;
-  for (const workspace of selectHudWorkspaces.select(state)) {
+  for (const workspace of selectHudFilteredWorkspaces.select(state)) {
     let agentCounted = false;
     for (const agent of cardAgentsOf(workspace, state)) {
       if (
@@ -1402,7 +1483,7 @@ function completeTaskReport(
  */
 export const selectHudTakeoverView = store.createSelector(
   (state, workspaceId: string): HudTakeoverView | null => {
-    const card = selectHudWorkspaceCards
+    const card = selectAllHudWorkspaceCards
       .select(state)
       .find((entry) => entry.workspaceId === workspaceId);
     if (!card) return null;
@@ -1491,10 +1572,16 @@ function dockBadgeKind(status: WorkspaceTabStatus | undefined): DockWorkspaceBad
   return 'none';
 }
 
-/** Workspace grouping, admitted and ordered only by confirmed human conversation. */
+const DOCK_MINIMUM_VISIBLE_WORKSPACES = 3;
+
+/**
+ * Keep recent human conversations and at least the three newest confirmed entries.
+ * Workspaces set aside on Home never appear; the HUD's set-aside filter does not apply here.
+ */
 export const selectDockWorkspaces = store.createSelector(
   (state, age: 'recent' | 'older' = 'recent'): DockWorkspaceView[] => {
-    const cards = selectHudWorkspaceCards.select(state);
+    const cards = selectAllHudWorkspaceCards.select(state);
+    const setAside = selectHomeSetAsideRecords.select(state);
     const statuses = selectWorkspaceTabStatuses.select(state);
     const workspacesById = new Map(
       selectHudWorkspaces.select(state).map((workspace) => [String(workspace.id), workspace]),
@@ -1507,12 +1594,11 @@ export const selectDockWorkspaces = store.createSelector(
 
     for (const card of cards) {
       const workspace = workspacesById.get(card.workspaceId);
-      if (!workspace || workspace.id === CHIEF_WORKSPACE_ID) continue;
+      if (!workspace || workspace.id === CHIEF_WORKSPACE_ID || setAside[card.workspaceId]) continue;
+      const timestamp = state.hud.dockConversationAtByWorkspaceId[card.workspaceId];
       if (
-        !(age === 'older' ? isOlderDockConversation : isRecentDockConversation)(
-          state.hud.dockConversationAtByWorkspaceId[card.workspaceId],
-          state.hud.dockRecencyNow,
-        )
+        !isRecentDockConversation(timestamp, state.hud.dockRecencyNow) &&
+        !isOlderDockConversation(timestamp, state.hud.dockRecencyNow)
       )
         continue;
       const status = statuses[card.workspaceId];
@@ -1536,12 +1622,21 @@ export const selectDockWorkspaces = store.createSelector(
       });
     }
 
-    return [...groups.action, ...groups.unread, ...groups.active].sort(
+    const ordered = [...groups.action, ...groups.unread, ...groups.active].sort(
       (left, right) =>
         state.hud.dockConversationAtByWorkspaceId[String(right.workspace.id)] -
           state.hud.dockConversationAtByWorkspaceId[String(left.workspace.id)] ||
         String(left.workspace.id).localeCompare(String(right.workspace.id)),
     );
+    return ordered.filter((item, index) => {
+      const visible =
+        index < DOCK_MINIMUM_VISIBLE_WORKSPACES ||
+        isRecentDockConversation(
+          state.hud.dockConversationAtByWorkspaceId[String(item.workspace.id)],
+          state.hud.dockRecencyNow,
+        );
+      return age === 'older' ? !visible : visible;
+    });
   },
 );
 

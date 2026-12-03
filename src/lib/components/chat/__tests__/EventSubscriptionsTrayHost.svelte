@@ -145,7 +145,7 @@
   publish();
 </script>
 
-<div class="flex min-h-[34rem] w-full max-w-xl flex-col justify-end p-4">
+<div class="flex min-h-136 w-full max-w-xl flex-col justify-end p-4">
   <EventSubscriptionsCard
     {workspaceId}
     {agentId}

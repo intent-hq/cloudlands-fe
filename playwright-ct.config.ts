@@ -5,6 +5,7 @@ import autoprefixer from 'autoprefixer';
 import os from 'os';
 import { resolve } from 'path';
 import { fileURLToPath } from 'url';
+import { ctViteAliases } from './playwright/ct-import-aliases.mjs';
 import { resolveCtPortConfig } from './playwright/ct-port';
 import { CT_TEST_DIR, CT_TEST_MATCH } from './playwright/ct-spec-pattern.mjs';
 import { resolveCtWorkers } from './playwright/ct-workers';
@@ -102,25 +103,13 @@ export default defineConfig({
       plugins: [svelte({ configFile: resolve(__dirname, 'svelte.config.js') })],
       resolve: {
         alias: [
-          { find: '$lib', replacement: resolve(__dirname, './src/lib') },
-          { find: '$store', replacement: resolve(__dirname, './src/store') },
-          { find: '$features', replacement: resolve(__dirname, './src/features') },
-          { find: '$shared', replacement: resolve(__dirname, './src/shared') },
+          // Shared with scripts/verify-changed.mjs so a new alias cannot be
+          // missed by the selection walk (cloudlands-fe#5173).
+          ...ctViteAliases(__dirname),
           // SvelteKit runtime modules don't exist outside the kit plugin;
           // resolve them to browser-safe stubs (the vitest mocks in
           // src/__mocks__/$app depend on `vi` and can't run in this bundle).
           { find: '$app', replacement: resolve(__dirname, './playwright/app-stubs') },
-          // Icon compatibility aliases (mirrors vite.config.mjs): legacy
-          // svelte-fa / fontawesome identifiers resolve to the Phosphor-backed
-          // catalog and renderer.
-          {
-            find: /^@fortawesome\/(?:fontawesome-common-types|fontawesome-svg-core|free-brands-svg-icons|free-regular-svg-icons|free-solid-svg-icons)$/,
-            replacement: resolve(__dirname, './src/lib/icons/phosphor-icons.ts'),
-          },
-          {
-            find: /^svelte-fa$/,
-            replacement: resolve(__dirname, './src/lib/components/shared/icons/fa-proxy.ts'),
-          },
         ],
       },
       css: {

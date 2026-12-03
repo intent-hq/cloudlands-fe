@@ -26,13 +26,9 @@ const storeState = vi.hoisted(() => ({
 
 vi.mock('$store/renderer/store', async () => {
   const { createCollection } = await import('@themislib/themis/utils/collections/collection-utils');
-  return {
-    store: {
-      get state() {
-        return { workspace: { workspaces: createCollection('id', storeState.workspaces) } };
-      },
-    },
-  };
+  return (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => ({ workspace: { workspaces: createCollection('id', storeState.workspaces) } }),
+  });
 });
 
 import { backendRequest } from '$lib/client/live/backend-transport';

@@ -402,6 +402,121 @@ describe('renderer side-effect boundary guard', () => {
     ]);
   });
 
+  it('names forwarded() when a reviewed bridge count changes', () => {
+    const violations = findRendererSideEffectBoundaryViolations([
+      registry,
+      {
+        path: 'src/store/renderer/seeders/misc-ui-events-seeder.ts',
+        content: [
+          "import { registerMockIpcHandler as register } from '$shared/ipc-mock-router';",
+          "register('window:open-new', async () => undefined);",
+          "register('window:unreviewed', async () => ({ opened: false }));",
+        ].join('\n'),
+      },
+    ]);
+    expect(violations).toEqual([
+      expect.stringMatching(
+        /registerMockIpcHandler 2, reviewed 1.*forwarded\(channel, browserFallback\) in src\/shared\/ipc-registry\.ts.*only for richer browser behavior/,
+      ),
+    ]);
+  });
+
+  it('names forwarded() for a bridge registration in an unreviewed file', () => {
+    const violations = findRendererSideEffectBoundaryViolations([
+      registry,
+      {
+        path: 'src/store/renderer/seeders/build-info-seeder.ts',
+        content: [
+          "import { registerMockIpcHandler } from '$shared/ipc-mock-router';",
+          "registerMockIpcHandler('app:unreviewed', async () => ({ ok: false }));",
+        ].join('\n'),
+      },
+    ]);
+    expect(violations).toEqual([
+      expect.stringMatching(/requires architecture review.*forwarded\(channel, browserFallback\)/),
+    ]);
+  });
+
+  // cloudlands-fe#5201 added a hand-written app:get-build-info bridge and raised the reviewed
+  // count to match, so only the pass-through check could catch it.
+  it.each([
+    [
+      'a guarded bridge with a constant fallback',
+      [
+        'registerMockIpcHandler(IPC_CHANNELS.APP.GET_BUILD_INFO, async (payload?: unknown) => {',
+        "  const bridge = typeof window !== 'undefined' ? window.electronAPI : undefined;",
+        "  if (bridge && typeof bridge.invoke === 'function') {",
+        '    return bridge.invoke(IPC_CHANNELS.APP.GET_BUILD_INFO, payload);',
+        '  }',
+        '  return undefined;',
+        '});',
+      ],
+    ],
+    [
+      'a concise optional-chained bridge',
+      [
+        'registerMockIpcHandler(IPC_CHANNELS.APP.GET_BUILD_INFO, (arg) =>',
+        '  window.electronAPI?.invoke(IPC_CHANNELS.APP.GET_BUILD_INFO, arg),',
+        ');',
+      ],
+    ],
+    [
+      'a conditional bridge without a payload',
+      [
+        'registerMockIpcHandler(IPC_CHANNELS.APP.GET_BUILD_INFO, async function () {',
+        '  const invoke = window.electronAPI?.invoke;',
+        '  return invoke ? await invoke(IPC_CHANNELS.APP.GET_BUILD_INFO) : undefined;',
+        '});',
+      ],
+    ],
+  ])('rejects a new pass-through bridge: %s', (_shape, handler) => {
+    const violations = findRendererSideEffectBoundaryViolations([
+      registry,
+      {
+        path: 'src/store/renderer/seeders/misc-ui-events-seeder.ts',
+        content: [
+          "import { registerMockIpcHandler } from '$shared/ipc-mock-router';",
+          "import { IPC_CHANNELS } from '$shared/ipc-registry';",
+          ...handler,
+        ].join('\n'),
+      },
+    ]);
+    expect(violations).toEqual([
+      expect.stringMatching(
+        /misc-ui-events-seeder\.ts: pass-through IPC bridge handlers rose from 0 to 1 \(line 3: IPC_CHANNELS\.APP\.GET_BUILD_INFO\).*forwarded\(channel, browserFallback\) in src\/shared\/ipc-registry\.ts/,
+      ),
+    ]);
+  });
+
+  it.each([
+    [
+      'reshapes the payload',
+      "async (arg) => window.electronAPI?.invoke('window:open-new', { ...arg, focus: true })",
+    ],
+    [
+      'reshapes the result',
+      "async (arg) => (await window.electronAPI?.invoke('window:open-new', arg)) ?? false",
+    ],
+    [
+      'has another side effect',
+      "async (arg) => { track('open'); return window.electronAPI?.invoke('window:open-new', arg); }",
+    ],
+    ['calls another channel', "async (arg) => window.electronAPI?.invoke('window:open', arg)"],
+  ])('allows a richer bridge that %s', (_behavior, handler) => {
+    expect(
+      findRendererSideEffectBoundaryViolations([
+        registry,
+        {
+          path: 'src/store/renderer/seeders/misc-ui-events-seeder.ts',
+          content: [
+            "import { registerMockIpcHandler } from '$shared/ipc-mock-router';",
+            `registerMockIpcHandler('window:open-new', ${handler});`,
+          ].join('\n'),
+        },
+      ]),
+    ).toEqual([]);
+  });
+
   it('rejects alternate-named calls in the approved middleware registry', () => {
     const violations = findRendererSideEffectBoundaryViolations([
       { ...registry, content: `${registry.content}\ninstallTaskEffects()` },

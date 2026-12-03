@@ -1,3 +1,4 @@
+import { isSteerUnsupportedError } from '$features/agent-steer/steer-unsupported';
 import { CHAT_PAGE_SIZE } from '$shared/constants';
 import { m } from '$shared/paraglide/messages.js';
 /**
@@ -44,7 +45,16 @@ import type {
   UserMessageIndexResult,
 } from '../app-client';
 import { collectListPages } from '$shared/paged-list';
-import { backendRequest } from './backend-transport';
+import { backendRequest, readBackendHello } from './backend-transport';
+import {
+  classifyGoalRequestError,
+  parseGoalCommandResult,
+  parseGoalSetBy,
+  parseSetGoalResult,
+  type GoalCommandOutcome,
+  type SetGoalOutcome,
+} from '$features/conversation-goal/utils/goal-command';
+import type { RpcProposalItem, RpcProposalResolution } from '$shared/types/rpc-proposal';
 import {
   parseSecretListing,
   type SecretAnswerResult,
@@ -120,6 +130,13 @@ export function normalizeAgent(raw: Record<string, unknown>): AgentSession {
   // §5.54 profile state is presence-detected and must clear when omitted, so
   // write both fields explicitly: a merge of this row then drops stale flags.
   session.usingEarlierProfileSettings = raw.usingEarlierProfileSettings === true ? true : undefined;
+  // Conversation goal: omitted when unset, so write it explicitly — a row
+  // without `goal` replaces the previous one as unset (full-row deltas).
+  session.goal = typeof raw.goal === 'string' && raw.goal.length > 0 ? raw.goal : undefined;
+  session.goalSetBy = session.goal ? parseGoalSetBy(raw.goalSetBy) : undefined;
+  // Agent steer (`steerable`) is presence-detected: write it explicitly so a
+  // row from a daemon that dropped the field clears a stale value.
+  session.steerable = typeof raw.steerable === 'boolean' ? raw.steerable : undefined;
   session.providerReplacementRequired = readProviderReplacementRequired(
     raw.providerReplacementRequired,
   );
@@ -239,9 +256,9 @@ export class LiveAgentsClient implements AgentsClient {
 
   supportsRetirement(connectionGeneration = 0): Promise<boolean> {
     if (this.retirementCapabilityRequest?.generation !== connectionGeneration) {
-      const promise = backendRequest<{
+      const promise = readBackendHello<{
         server?: { capabilities?: { agentRetire?: number } };
-      }>('client.hello', {})
+      }>()
         .then((result) => result?.server?.capabilities?.agentRetire === 1)
         .catch(() => false)
         .finally(() => {
@@ -719,6 +736,8 @@ export class LiveAgentsClient implements AgentsClient {
     agentId: string;
     workspaceId: string;
     messageId: string;
+    /** `"steer"` delivers under the steer rules (`agentSteer: 1`); omitted interrupts. */
+    mode?: 'steer';
   }): Promise<MutationResult> {
     // `agent.sendQueuedMessageNow` (§5.5) atomically dequeues the persisted
     // entry and delivers its content as an interrupt send. NOT idempotent:
@@ -740,6 +759,7 @@ export class LiveAgentsClient implements AgentsClient {
         agentId: params.agentId,
         workspaceId: params.workspaceId,
         messageId: params.messageId,
+        ...(params.mode ? { mode: params.mode } : {}),
       });
       return {
         success: result.success,
@@ -752,7 +772,13 @@ export class LiveAgentsClient implements AgentsClient {
       // Same error shaping as `runMutation` (which this method bypassed to
       // extract `turnId`): fold JSON-RPC "Internal error" + `data.detail`
       // into an actionable message.
-      return { success: false, error: mutationErrorMessage(error) };
+      return {
+        success: false,
+        error: mutationErrorMessage(error),
+        ...(params.mode === 'steer' && isSteerUnsupportedError(error)
+          ? { steerUnsupported: true as const }
+          : {}),
+      };
     }
   }
   async sendQueuedMessagesNow(params: {
@@ -761,10 +787,7 @@ export class LiveAgentsClient implements AgentsClient {
     messageIds: string[];
   }): Promise<MutationResult> {
     try {
-      const hello = await backendRequest<{ server?: { protocolVersion?: unknown } }>(
-        'client.hello',
-        {},
-      );
+      const hello = await readBackendHello<{ server?: { protocolVersion?: unknown } }>();
       const version = hello?.server?.protocolVersion;
       const match = typeof version === 'string' ? /^(\d+)\.(\d+)(?:\.\d+)?$/.exec(version) : null;
       // protocol-version-ok: 13.1 adds atomic selected-queue batch delivery.
@@ -933,6 +956,38 @@ export class LiveAgentsClient implements AgentsClient {
     if (params.detail !== undefined) rpcParams.detail = params.detail;
     return runMutation('agent.resolveProposal', rpcParams);
   }
+  async resolveRpcProposal(params: {
+    agentId: string;
+    workspaceId: string;
+    proposalId: string;
+    decision: 'approve' | 'reject';
+  }): Promise<RpcProposalResolution> {
+    try {
+      const result = await backendRequest<{
+        outcome?: string;
+        items?: RpcProposalItem[];
+        expired?: boolean;
+      }>(
+        'agent.resolveRpcProposal',
+        {
+          workspaceId: params.workspaceId,
+          agentId: params.agentId,
+          proposalId: params.proposalId,
+          decision: params.decision,
+        },
+        // The daemon bounds an approval run at 10 minutes; wait a little longer.
+        { timeoutMs: 11 * 60_000 },
+      );
+      return {
+        success: true,
+        outcome: result?.outcome === 'applied' ? 'applied' : 'dismissed',
+        items: Array.isArray(result?.items) ? result.items : [],
+        ...(result?.expired ? { expired: true } : {}),
+      };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
   async markSeen(params: {
     agentId: string;
     workspaceId: string;
@@ -996,6 +1051,54 @@ export class LiveAgentsClient implements AgentsClient {
       workspaceId: params.workspaceId,
       changes: { pinned: params.pinned },
     });
+  }
+  async sendGoalCommand(params: {
+    agentId: string;
+    workspaceId: string;
+    content: string;
+  }): Promise<GoalCommandOutcome> {
+    // A command send carries only the text and the opt-in flag: metadata or
+    // ids would make it an ordinary message, and attachments are refused.
+    try {
+      const response = await backendRequest<unknown>('agent.sendMessage', {
+        agentId: params.agentId,
+        workspaceId: params.workspaceId,
+        content: params.content,
+        interpretCommands: true,
+      });
+      if (
+        response &&
+        typeof response === 'object' &&
+        (response as { success?: unknown }).success === false
+      ) {
+        const error = (response as { error?: unknown }).error;
+        return {
+          ok: false,
+          error: { kind: 'failed', ...(typeof error === 'string' ? { message: error } : {}) },
+        };
+      }
+      return { ok: true, command: parseGoalCommandResult(response) };
+    } catch (error) {
+      return { ok: false, error: classifyGoalRequestError(error) };
+    }
+  }
+  async setGoal(params: {
+    agentId: string;
+    workspaceId: string;
+    goal: string | null;
+  }): Promise<SetGoalOutcome> {
+    try {
+      const result = parseSetGoalResult(
+        await backendRequest<unknown>('agent.setGoal', {
+          agentId: params.agentId,
+          workspaceId: params.workspaceId,
+          goal: params.goal,
+        }),
+      );
+      return result ? { ok: true, result } : { ok: false, error: { kind: 'failed' } };
+    } catch (error) {
+      return { ok: false, error: classifyGoalRequestError(error) };
+    }
   }
   async setPermissionPolicy(params: {
     agentId: string;

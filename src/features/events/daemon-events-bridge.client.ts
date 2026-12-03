@@ -1,9 +1,14 @@
 import { getItems } from '@themislib/themis/utils/collections/collection-utils';
+import { goalFromAgentUpdated } from '$features/conversation-goal/utils/goal-command';
 import {
   selectCanReadScriptDefinition,
   selectUsesGuestScriptScope,
 } from '$store/renderer/slices/scripts/scripts-selectors';
-import { parseMachineOrder, parseRemoteMachine } from '$shared/types/remote-machines';
+import {
+  parseMachineOrder,
+  parseMachineStrategy,
+  parseRemoteMachine,
+} from '$shared/types/remote-machines';
 import {
   machineOrderLoaded,
   remoteMachineChanged,
@@ -59,6 +64,7 @@ import {
   announceSubmissionDelivery,
 } from '$features/agent/submission-evidence';
 import { scriptChangeSnapshot, scriptRuntimeSnapshot } from '$features/scripts/utils/script-change';
+import { parseScriptOutputPosition } from '$features/scripts/utils/script-output-position';
 import { desktopEventReceived } from '$store/renderer/slices/desktop-control/desktop-control-slice';
 import { parseDesktopEvent } from '$features/desktop/renderer/desktop-client';
 import { captureDeletionExpiry } from '$store/renderer/slices/workspace/utils/workspace-deletion';
@@ -327,9 +333,14 @@ import { isStructuredAgentNotFoundError } from '$features/agent/utils/agent-not-
 import { notifyInterruptedAgentUpdated } from '$features/agent/interrupted-agents-service';
 import {
   getAgentFailureEntry,
+  getDelegatedAgentFailureEntry,
   listAgentFailureEntries,
   recordAgentFailure,
+  recordDelegatedAgentFailure,
   removeAgentFailure,
+  removeAgentFailureIfSwitched,
+  updateAgentFailureIdentity,
+  type AgentFailureEntry,
 } from '$features/agent/agent-failure-registry';
 import {
   dismissAgentAttentionToast,
@@ -1339,19 +1350,35 @@ function handleAgentFailedStream(event: WorkspaceEvent, workspaceId: string): vo
   // displays the failure message and Retry button. Dispatch this even when no
   // stream state exists (e.g., agent spawn failed before streaming started).
   // The failure also lands in the cross-workspace aggregation registry so the
-  // grouped-failure toast layer can surface it — UNLESS the payload carries a
-  // non-empty `parentAgentId` (PROTOCOL §6.5): a delegated agent's failure is
-  // the parent's to handle and escalate, so no failure toast (monorepo#1991).
-  // Gate strictly on the payload field (no local session lookups); absent →
-  // toast shows, which keeps older daemons working. The daemon's
-  // turn-correlation id (PROTOCOL §6.6) rides along when present so the
-  // failure can be attributed to the exact turn (monorepo#1057).
+  // failure toast layer can surface it. A payload with a non-empty
+  // `parentAgentId` (PROTOCOL §6.5) goes to the registry's delegated list
+  // instead: a delegated agent's failure is the parent's to handle, so it
+  // never gets a toast (monorepo#1991), but a bulk provider switch moves it
+  // with its coordinator. Gate strictly on the payload field; absent → toast
+  // shows, which keeps older daemons working. The entry records the
+  // provider and model the agent failed on, so a later manual switch drops
+  // it (`agent:updated`). The daemon's turn-correlation id (PROTOCOL §6.6)
+  // rides along when present so the failure can be attributed to the exact
+  // turn (monorepo#1057).
   if (typeof error === 'string' && error.length > 0) {
     const parentAgentId = data?.parentAgentId;
     const hasParent = typeof parentAgentId === 'string' && parentAgentId.length > 0;
-    if (!hasParent) {
-      recordAgentFailure({ agentId, workspaceId, error });
-    }
+    const session = appStore.state.agentSessions?.byAgentId[agentId];
+    const failure = {
+      agentId,
+      workspaceId,
+      error,
+      ...(typeof data?.errorCode === 'string' ? { errorCode: data.errorCode } : {}),
+      ...(typeof data?.providerId === 'string' && data.providerId.length > 0
+        ? { eventProviderId: data.providerId }
+        : {}),
+      ...(session?.provider ? { provider: session.provider } : {}),
+      ...(session && session.model !== undefined ? { model: session.model } : {}),
+    };
+    const entry = hasParent
+      ? recordDelegatedAgentFailure({ ...failure, parentAgentId })
+      : recordAgentFailure(failure);
+    if (!session?.provider) void fillAgentFailureIdentity(entry);
     // Structured quota classification (`errorCode: "quota-exceeded"`): the
     // daemon tells us the turn died on a provider usage limit rather than
     // leaving the FE to regex the rendered prose the way the auth banner
@@ -1585,6 +1612,19 @@ function projectAgentMetadata(
     };
     consumed.add('proposalResolutions');
   }
+  const secretResolutions = data.secretRequestResolutions;
+  if (
+    secretResolutions &&
+    typeof secretResolutions === 'object' &&
+    !Array.isArray(secretResolutions) &&
+    Object.values(secretResolutions).every((value) => value === 'provided' || value === 'declined')
+  ) {
+    metadataPatch.secretRequestResolutions = {
+      op: 'set',
+      value: secretResolutions as Record<string, 'provided' | 'declined'>,
+    };
+    consumed.add('secretRequestResolutions');
+  }
   const createdWorkspaces = data.proposalCreatedWorkspaces;
   if (
     createdWorkspaces &&
@@ -1635,6 +1675,22 @@ function projectAgentMetadata(
     metadataPatch.attentionRequestReasonTruncated = { op: 'clear' };
     for (const key of Object.keys(data)) consumed.add(key);
   }
+  // Conversation goal (`agent:updated { agentId, goal, goalSetBy }`): a
+  // string sets it, `null` removes it, and the attribution travels with it.
+  // The payload is self-sufficient, so no `agent.get`.
+  const goal = goalFromAgentUpdated(data);
+  if (goal.present) {
+    updates.goal = goal.goal;
+    updates.goalSetBy = goal.goalSetBy;
+    consumed.add('goal');
+    consumed.add('goalSetBy');
+  }
+  // Agent steer (`agent:updated { agentId, steerable }`): a handshake or
+  // process stop changed whether the live session can take a steer.
+  if (typeof data.steerable === 'boolean') {
+    updates.steerable = data.steerable;
+    consumed.add('steerable');
+  }
   if (consumed.size === 1) return false;
   const metadata = applyAgentMetadataPatch(session.metadata, metadataPatch);
   updates.metadataPatch = metadataPatch;
@@ -1643,6 +1699,64 @@ function projectAgentMetadata(
   // modelId alone lacks the changed provider; completionReportLength lacks
   // the report; id-only recovery events also still require an agent.get.
   return Object.keys(data).every((key) => consumed.has(key));
+}
+
+/**
+ * Fill a failure entry's provider, model and name from `agent.get` when the
+ * agent has no session in the store (a workspace never opened this session),
+ * so grouping and the bulk switch work without hydration. Never throws.
+ */
+async function fillAgentFailureIdentity(entry: AgentFailureEntry): Promise<void> {
+  try {
+    const { appClient } = await import('$lib/client');
+    const agent = await appClient.agents.get(entry.agentId, entry.workspaceId);
+    if (!agent) return;
+    updateAgentFailureIdentity(entry, {
+      ...(agent.provider ? { provider: agent.provider } : {}),
+      ...(agent.model !== undefined ? { model: agent.model } : {}),
+      ...(agent.name ? { agentName: agent.name } : {}),
+    });
+  } catch (error) {
+    logger.warn('agent.get failed while resolving a failed agent', {
+      agentId: entry.agentId,
+      error,
+    });
+  }
+}
+
+/** agentId → whether another `agent:updated` landed during the read. */
+const switchChecksInFlight = new Map<string, boolean>();
+
+/**
+ * `agent:updated` is id-only, so a tracked failed agent is re-read with
+ * `agent.get`: when its provider or model moved off the one it failed on
+ * (switched manually while still in error), it leaves its failure group.
+ * An update during the read re-runs it, so the last read is never stale.
+ */
+async function dropSwitchedAgentFailure(agentId: string): Promise<void> {
+  const tracked = () => getAgentFailureEntry(agentId) ?? getDelegatedAgentFailureEntry(agentId);
+  if (!tracked()?.provider) return;
+  if (switchChecksInFlight.has(agentId)) {
+    switchChecksInFlight.set(agentId, true);
+    return;
+  }
+  switchChecksInFlight.set(agentId, false);
+  try {
+    const { appClient } = await import('$lib/client');
+    do {
+      switchChecksInFlight.set(agentId, false);
+      const entry = tracked();
+      if (!entry?.provider) return;
+      const agent = await appClient.agents.get(agentId, entry.workspaceId);
+      if (agent && tracked() === entry) {
+        removeAgentFailureIfSwitched(agentId, { provider: agent.provider, model: agent.model });
+      }
+    } while (switchChecksInFlight.get(agentId));
+  } catch (error) {
+    logger.warn('agent.get failed while checking a failed agent for a switch', { agentId, error });
+  } finally {
+    switchChecksInFlight.delete(agentId);
+  }
 }
 
 function handleAgentUpdatedEvent(event: WorkspaceEvent): void {
@@ -1660,6 +1774,7 @@ function handleAgentUpdatedEvent(event: WorkspaceEvent): void {
   if (pendingQuestionMarkersFromWorkspaceEvent(event) !== null) {
     notePendingQuestionMarkerProjection(agentId, event.workspaceId);
   }
+  void dropSwitchedAgentFailure(agentId);
   if (
     isAgentReadWorkspaceCurrent(agentId, event.workspaceId) &&
     !projectAgentMetadata(event, agentId, data)
@@ -3489,7 +3604,10 @@ const savedScriptPurpose = { purpose: 'saved' } as const;
  * so `atob` is available; the two-step conversion via `Uint8Array` preserves
  * multibyte characters that a naive `atob(...).split('')` would corrupt.
  */
-function decodeBase64Chunk(decoderKey: string, chunk: string): string | null {
+function decodeBase64Chunk(
+  decoderKey: string,
+  chunk: string,
+): { text: string; byteLength: number } | null {
   try {
     const binary = atob(chunk);
     const bytes = new Uint8Array(binary.length);
@@ -3501,7 +3619,7 @@ function decodeBase64Chunk(decoderKey: string, chunk: string): string | null {
       decoder = new TextDecoder('utf-8');
       scriptOutputDecoders.set(decoderKey, decoder);
     }
-    return decoder.decode(bytes, { stream: true });
+    return { text: decoder.decode(bytes, { stream: true }), byteLength: bytes.length };
   } catch {
     return null;
   }
@@ -3521,10 +3639,18 @@ function handleScriptOutputEvent(event: WorkspaceEvent, workspaceId: string): vo
   const scriptId = data.scriptId;
   const chunk = data.chunk;
   if (typeof scriptId !== 'string' || typeof chunk !== 'string') return;
-  const text = decodeBase64Chunk(`${workspaceId}:${scriptId}`, chunk);
-  if (text === null || text === '') return;
+  const decoded = decodeBase64Chunk(`${workspaceId}:${scriptId}`, chunk);
+  if (decoded === null || decoded.byteLength === 0) return;
+  const position = parseScriptOutputPosition(data, decoded.byteLength);
+  // A positioned chunk whose bytes only start a character still moves the
+  // stream position, so it is kept even with no text.
+  if (decoded.text === '' && !position) return;
   appStore.dispatch(
-    appendScriptOutput(workspaceId, scriptId, { text, timestamp: new Date().toISOString() }),
+    appendScriptOutput(workspaceId, scriptId, {
+      text: decoded.text,
+      timestamp: new Date().toISOString(),
+      ...(position ? { position, data: chunk } : {}),
+    }),
   );
 }
 
@@ -3659,11 +3785,19 @@ function handleSourceControlAuthChangedEvent(event: WorkspaceEvent): void {
  */
 function handleRemoteMachineChangedEvent(event: WorkspaceEvent): void {
   const data = (event as { data?: Record<string, unknown> }).data;
-  // `machineOrder: 1`: `{ order }` after each change of the ordered machine list.
+  // `machineOrder: 1`: `{ order }` after each change of the ordered machine list,
+  // plus `strategy` with `machineStrategy: 1`.
   const order = parseMachineOrder(data?.order);
-  if (order) appStore.dispatch(machineOrderLoaded(order));
+  if (order) appStore.dispatch(machineOrderLoaded(order, parseMachineStrategy(data?.strategy)));
   if (data?.removed === true && typeof data.machineId === 'string' && data.machineId) {
-    appStore.dispatch(remoteMachineRemoved(data.machineId));
+    // `reason: "orchestrator"`: the runner left because it is now an
+    // orchestrator. Its name is read before the row goes, for the notice.
+    const name = appStore.state.remoteMachines.machines[data.machineId]?.name;
+    appStore.dispatch(
+      data.reason === 'orchestrator' && name
+        ? remoteMachineRemoved(data.machineId, { reason: 'orchestrator', name })
+        : remoteMachineRemoved(data.machineId),
+    );
     return;
   }
   const machine = parseRemoteMachine(data?.machine);
@@ -3999,6 +4133,7 @@ export function routeDaemonEventsNotification(
       'skills:changed',
       'mcp.servers:status-changed',
       'workspace:updated',
+      'host:execution-context-changed',
       PROVIDER_PROFILES_CHANGED_EVENT,
     ].includes(type)
   ) {

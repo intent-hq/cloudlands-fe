@@ -4,10 +4,12 @@
    * Can be opened from anywhere in the app (Cmd+N, sidebar, overlay, etc.)
    * without navigating away from the current page.
    */
+  import { beforeNavigate } from '$app/navigation';
   import { ContentDialog } from '$lib/components/patterns/confirm';
   import type { Snippet } from 'svelte';
   import CompactWorkspaceInitializer from '$lib/components/workspace/CompactWorkspaceInitializer.svelte';
   import { pushEscapeLayer } from '$lib/utils/escapeLayers';
+  import { isBootRedirectPending } from '$lib/utils/boot-route-gate';
   import { acquireMarkerAttribute } from '$lib/utils/marker-attribute-lease';
   import { m } from '$shared/paraglide/messages.js';
 
@@ -39,6 +41,19 @@
     open = false;
     onClose?.();
   }
+
+  function closeIfOpen() {
+    if (open) close();
+  }
+
+  // Any page change closes the window, so links inside it need no close code.
+  // Creation navigates to the new workspace and closes through `oncreate`;
+  // `closeIfOpen` keeps that to one close whichever runs first.
+  beforeNavigate(({ from, to, willUnload }) => {
+    if (staticPosition || willUnload || !from || !to || isBootRedirectPending()) return;
+    if (from.url.pathname === to.url.pathname && from.url.search === to.url.search) return;
+    closeIfOpen();
+  });
 
   // Escape layer: works even when inputs are focused, and only the topmost
   // overlay (e.g. a lightbox opened above this modal) handles Escape
@@ -104,8 +119,7 @@
         bind:isExpanded
         autoFocus={false}
         defaultToSidebarRepository={defaultToHomeRepository}
-        oncreate={close}
-        onNavigateAway={close}
+        oncreate={closeIfOpen}
       />
     {/if}
   </div>

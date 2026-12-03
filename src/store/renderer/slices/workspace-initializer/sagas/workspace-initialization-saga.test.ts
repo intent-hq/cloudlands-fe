@@ -111,7 +111,6 @@ function request(overrides: Partial<WorkspaceInitializationRequest> = {}) {
     admission: selectPrincipalActionContext.select(appStore.state) as string,
     createRequest: { title: 'Work', repositoryPath: '/repo', branch: 'main' },
     agentTitle: 'Agent',
-    coordinator: false,
     stagedItems: staged,
     heldMessage: { content: 'hello', imageBlocks: [], contextReferences: [] },
     lastSubmittedAgent: agentSettings,
@@ -419,6 +418,64 @@ describe('workspaceInitializerSaga (registered production owner, reducer-backed 
       name: 'My override',
       content: 'echo user override',
       nameSource: 'named',
+    });
+  });
+
+  describe('workspace lineage', () => {
+    const local = {
+      repoType: 'local' as const,
+      repoPath: '/repo',
+      remoteSetup: null,
+    };
+    beforeEach(() => {
+      mocks.validateRepoPath.mockResolvedValueOnce({ valid: true, isNewRepo: false });
+    });
+
+    it('sends the parent chip as parentWorkspaceId when the daemon supports lineage', async () => {
+      admitLegacyPrincipal('owner', { workspaceLineage: 1 });
+      const action = workspaceInitializationSubmitted(
+        compactSubmission({ ...local, parentWorkspaceId: 'parent-1' }),
+        consumer,
+      );
+      appStore.dispatch(action);
+
+      await expect(action.promise).resolves.toMatchObject({ workspaceId: 'ws-1' });
+      expect(create.mock.calls[0]?.[0]).toMatchObject({
+        repositoryPath: '/repo',
+        baseRef: 'main',
+        parentWorkspaceId: 'parent-1',
+      });
+    });
+
+    it('carries the parent on a plain-folder create too', async () => {
+      admitLegacyPrincipal('owner', { workspaceLineage: 1 });
+      const action = workspaceInitializationSubmitted(
+        compactSubmission({ ...local, plainFolder: 'existing', parentWorkspaceId: 'parent-1' }),
+        consumer,
+      );
+      appStore.dispatch(action);
+
+      await expect(action.promise).resolves.toMatchObject({ workspaceId: 'ws-1' });
+      expect(create.mock.calls[0]?.[0]).toMatchObject({
+        plainFolder: true,
+        parentWorkspaceId: 'parent-1',
+      });
+    });
+
+    it.each([
+      ['no parent chip', { workspaceLineage: 1 as const }, null],
+      ['a blank parent', { workspaceLineage: 1 as const }, '  '],
+      ['a daemon without lineage', {}, 'parent-1'],
+    ])('omits parentWorkspaceId with %s', async (_label, capabilities, parentWorkspaceId) => {
+      admitLegacyPrincipal('owner', capabilities);
+      const action = workspaceInitializationSubmitted(
+        compactSubmission({ ...local, parentWorkspaceId }),
+        consumer,
+      );
+      appStore.dispatch(action);
+
+      await expect(action.promise).resolves.toMatchObject({ workspaceId: 'ws-1' });
+      expect(create.mock.calls[0]?.[0]).not.toHaveProperty('parentWorkspaceId');
     });
   });
 
@@ -1022,7 +1079,6 @@ describe('workspaceInitializerSaga (registered production owner, reducer-backed 
         wsId: 'ws-1',
         initialAgentId: 'agent-1',
         initialAgentTitle: 'Agent',
-        coordinator: false,
       },
     });
     expect(recorded.find((a) => a.type === hydrateWorkspaceNavigation.type)).toMatchObject({

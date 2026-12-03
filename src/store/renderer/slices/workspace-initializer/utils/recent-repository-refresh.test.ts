@@ -4,6 +4,7 @@ import type { KnownRepo } from '$shared/types/known-repo';
 import type { RepositoryTarget } from '$shared/types/repository-context';
 import {
   aggregateRecentRepositories,
+  knownRepositoryOrigins,
   recentRepositoryOriginPaths,
 } from './recent-repository-refresh';
 
@@ -24,6 +25,10 @@ const localCopy = {
   worktreePath: '/worktrees/local',
 };
 
+/** `localCopy` with overrides, typed through `ownedCheckout`'s cast. */
+const localCheckout = (overrides: Record<string, unknown>) =>
+  ownedCheckout({ ...localCopy, ...overrides } as Partial<Workspace>);
+
 describe('recentRepositoryOriginPaths', () => {
   it('bounds probes to local, non-daemon-managed repository paths', () => {
     const remote = ownedCheckout({
@@ -38,10 +43,35 @@ describe('recentRepositoryOriginPaths', () => {
       { path: 'octo/known', name: 'known', githubUrl: 'https://github.com/octo/known' },
     ] as KnownRepo[];
 
-    expect(recentRepositoryOriginPaths([remote, localCopy], registry)).toEqual([
-      '/src/local',
+    const unknownOrigin = localCheckout({
+      id: 'ws-plain',
+      repositoryPath: '/src/plain',
+      repositoryOwner: undefined,
+    });
+
+    expect(recentRepositoryOriginPaths([remote, unknownOrigin], registry)).toEqual([
+      '/src/plain',
       '/registry/local',
     ]);
+  });
+
+  it('still probes a path whose rows disagree on, or lack, the owner and repo', () => {
+    const moved = localCheckout({ id: 'ws-moved', repositoryOwner: 'other' });
+    const unnamed = localCheckout({ id: 'ws-unnamed', repositoryOwner: undefined });
+
+    expect(recentRepositoryOriginPaths([localCopy, moved], [])).toEqual(['/src/local']);
+    expect(recentRepositoryOriginPaths([localCopy, unnamed], [])).toEqual(['/src/local']);
+    expect(knownRepositoryOrigins([localCopy, moved]).has('/src/local')).toBe(false);
+    expect(knownRepositoryOrigins([localCopy, unnamed]).has('/src/local')).toBe(false);
+  });
+
+  it('does not probe a path whose workspace row already names its GitHub owner and repo', () => {
+    expect(recentRepositoryOriginPaths([localCopy], [])).toEqual([]);
+    expect(knownRepositoryOrigins([localCopy]).get('/src/local')).toEqual({
+      provider: 'github',
+      instanceBaseUrl: 'https://github.com',
+      projectPath: 'octo/local',
+    });
   });
 });
 

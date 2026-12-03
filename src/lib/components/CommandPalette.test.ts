@@ -150,10 +150,13 @@ const {
   };
 });
 
-vi.mock('$app/navigation', async () => {
+vi.mock('$app/navigation', async (importOriginal) => {
   const { landingNavigation } =
     await import('$store/renderer/utils/test-helpers/landing-navigation');
-  return { goto: landingNavigation(gotoMock) };
+  return {
+    ...(await importOriginal<typeof import('$app/navigation')>()),
+    goto: landingNavigation(gotoMock),
+  };
 });
 vi.mock('$lib/utils/workspace-navigation', () => ({ navigateToSettings: navigateToSettingsMock }));
 vi.mock('$lib/electron-bridge', () => ({ invoke: invokeMock }));
@@ -180,7 +183,8 @@ vi.mock('$lib/client/live/backend-transport', () => ({
   BackendError: class BackendError extends Error {},
   electronAPI: {},
 }));
-vi.mock('$store/renderer/slices/browser/browser-selectors', () => ({
+vi.mock('$store/renderer/slices/browser/browser-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/browser/browser-selectors')>()),
   selectBrowserRecentUrls: Object.assign(
     vi.fn((workspaceIdArg: any) =>
       createSelectorReadable(workspaceIdArg, () => browserRecentUrls.value),
@@ -188,13 +192,15 @@ vi.mock('$store/renderer/slices/browser/browser-selectors', () => ({
     { select: vi.fn(() => browserRecentUrls.value) },
   ),
 }));
-vi.mock('$store/renderer/slices/browser/browser-slice', () => ({
+vi.mock('$store/renderer/slices/browser/browser-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/browser/browser-slice')>()),
   initBrowserWorkspace: vi.fn((...args: any[]) => ({
     type: 'browser/initBrowserWorkspace',
     payload: args,
   })),
 }));
-vi.mock('$store/renderer/slices/palette/palette-selectors', () => ({
+vi.mock('$store/renderer/slices/palette/palette-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/palette/palette-selectors')>()),
   selectPaletteMruEntries: () => ({
     subscribe: (fn: (value: any[]) => void) => {
       fn(paletteMruEntries.value);
@@ -221,7 +227,10 @@ vi.mock('$store/renderer/slices/palette/palette-selectors', () => ({
     },
   }),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceItems: () => ({
     subscribe: (fn: (value: any[]) => void) => {
       workspaceItemsState.subscribers.add(fn);
@@ -276,43 +285,62 @@ vi.mock('$store/renderer/store', async () => {
   storeEvents.emit = module.store.emitState;
   return module;
 });
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-slice', () => ({
-  createAgentRequested: vi.fn((...args: any[]) => ({
-    type: 'workspaceAgents/createAgentRequested',
-    payload: args,
-  })),
-  emptyWorkspaceAgentState: {
-    agents: { ids: [], map: {} },
-    agentsLoaded: false,
-    isLoadingAgents: false,
-    initialAgentId: null,
-  },
-}));
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAllWorkspaceAgents: Object.assign(
-    vi.fn((workspaceIdArg: any) =>
-      createSelectorReadable(workspaceIdArg, (wsId) =>
-        sessionSessions.value.filter((s: any) => s.workspaceId === wsId),
-      ),
-    ),
-    {
-      select: vi.fn((_state: any, wsId: string) =>
-        sessionSessions.value.filter((s: any) => s.workspaceId === wsId),
-      ),
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-slice')
+    >()),
+    createAgentRequested: vi.fn((...args: any[]) => ({
+      type: 'workspaceAgents/createAgentRequested',
+      payload: args,
+    })),
+    emptyWorkspaceAgentState: {
+      agents: { ids: [], map: {} },
+      agentsLoaded: false,
+      isLoadingAgents: false,
+      initialAgentId: null,
     },
-  ),
-}));
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectAllNotes: Object.assign(
-    vi.fn((workspaceIdArg: any) =>
-      createSelectorReadable(workspaceIdArg, (wsId) =>
-        localNotes.value.filter((n) => n.workspaceId === wsId),
+  }),
+);
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAllWorkspaceAgents: Object.assign(
+      vi.fn((workspaceIdArg: any) =>
+        createSelectorReadable(workspaceIdArg, (wsId) =>
+          sessionSessions.value.filter((s: any) => s.workspaceId === wsId),
+        ),
       ),
+      {
+        select: vi.fn((_state: any, wsId: string) =>
+          sessionSessions.value.filter((s: any) => s.workspaceId === wsId),
+        ),
+      },
     ),
-    { select: vi.fn(() => []) },
-  ),
-}));
-vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
+  }),
+);
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectAllNotes: Object.assign(
+      vi.fn((workspaceIdArg: any) =>
+        createSelectorReadable(workspaceIdArg, (wsId) =>
+          localNotes.value.filter((n) => n.workspaceId === wsId),
+        ),
+      ),
+      { select: vi.fn(() => []) },
+    ),
+  }),
+);
+vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/terminals/terminals-slice')>()),
   createTerminalRequested: vi.fn((...args: any[]) => ({
     type: 'terminals/createTerminalRequested',
     payload: args,
@@ -322,13 +350,20 @@ vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
     payload: args,
   })),
 }));
-vi.mock('$store/renderer/slices/note-read-tracking/note-read-tracking-slice', () => ({
-  createNoteRequested: vi.fn((...args: any[]) => ({
-    type: 'noteReadTracking/createNoteRequested',
-    payload: args,
-  })),
-}));
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock(
+  '$store/renderer/slices/note-read-tracking/note-read-tracking-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/note-read-tracking/note-read-tracking-slice')
+    >()),
+    createNoteRequested: vi.fn((...args: any[]) => ({
+      type: 'noteReadTracking/createNoteRequested',
+      payload: args,
+    })),
+  }),
+);
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectCurrentChanges: () => ({
     subscribe: (fn: (value: any[]) => void) => {
       fn([]);
@@ -353,7 +388,8 @@ vi.mock('$features/agent/components/agent-avatar/AgentAvatar.svelte', async () =
   return { default: MockSimple };
 });
 
-vi.mock('@fortawesome/free-solid-svg-icons', () => ({
+vi.mock('@fortawesome/free-solid-svg-icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@fortawesome/free-solid-svg-icons')>()),
   faSearch: { iconName: 'search' },
   faFile: { iconName: 'file' },
   faCog: { iconName: 'cog' },
@@ -415,22 +451,23 @@ describe('CommandPalette new actions', () => {
   });
 
   it.each([
-    ['agent defaults', /Agent defaults/i, 'agent-behavior'],
+    ['agent defaults', /^Instructions/i, 'agent-behavior'],
     ['providers', /Providers/i, 'providers'],
     ['connections', /Connections/i, 'connections'],
     ['machines', /^Machines/i, 'devices'],
+    ['runners', /^Machines/i, 'devices'],
     ['mobile', /Mobile/i, 'mobile'],
     ['collaboration', /Collaboration/i, 'collaboration'],
     ['appearance', /Appearance/i, 'display'],
     ['general', /General/i, 'app-behavior'],
-    ['input shortcuts', /Input and shortcuts/i, 'input'],
-    ['workspace setup', /Workspace setup/i, 'setup'],
+    ['input shortcuts', /^Inputs/i, 'input'],
+    ['workspace setup', /^Workspaces.*Settings/i, 'setup'],
     ['advanced', /Advanced/i, 'advanced'],
     ['labs', /Advanced/i, 'advanced'],
     ['specialists', /Specialists/i, 'specialists'],
     ['Linear', /Connections/i, 'connections'],
     ['settings linear', /Connections/i, 'connections'],
-    ['keyboard', /Input and shortcuts/i, 'input'],
+    ['keyboard', /^Inputs/i, 'input'],
     ['notifications', /General/i, 'app-behavior'],
     ['theme', /Appearance/i, 'display'],
   ] as const)(

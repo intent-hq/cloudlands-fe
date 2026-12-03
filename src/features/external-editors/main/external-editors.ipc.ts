@@ -13,7 +13,7 @@ import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { spawn } from 'child_process';
 import { ipcMain } from 'electron';
 import { z } from 'zod';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 
 const logger = new Logger({ category: 'ExternalEditors-IPC' });
 
@@ -34,12 +34,13 @@ export function registerExternalEditorsHandlers(): void {
   // Open with user-selected app (shows file picker dialog)
   ipcMain.handle(
     IPC_CHANNELS.EXTERNAL_EDITORS.OPEN_WITH_OTHER,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       OpenWithOtherSchema,
       async (event, { path }) => {
         try {
           // Import dialog here to avoid issues with module loading
-          const { BrowserWindow, dialog: electronDialog } = await import('electron');
+          const { BrowserWindow } = await import('electron');
+          const { showOpenDialog } = await import('../../../main/file-dialogs');
 
           // Platform-specific dialog configuration
           let dialogOptions: Electron.OpenDialogOptions;
@@ -85,9 +86,7 @@ export function registerExternalEditorsHandlers(): void {
           }
 
           const ownerWindow = BrowserWindow.fromWebContents(event.sender);
-          const result = ownerWindow
-            ? await electronDialog.showOpenDialog(ownerWindow, dialogOptions)
-            : await electronDialog.showOpenDialog(dialogOptions);
+          const result = await showOpenDialog(ownerWindow, dialogOptions);
 
           if (result.canceled || result.filePaths.length === 0) {
             return { success: false, error: m.externalEditors_ipc_noApplicationSelected_error() };

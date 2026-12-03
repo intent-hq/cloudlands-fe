@@ -45,7 +45,6 @@ import {
   selectWorkspaceIsCreating,
   selectWorkspaceIsEmpty,
   selectWorkspaceItems,
-  selectWorkspaceLoading,
   selectWorkspacePendingCreations,
   selectWorkspacePendingDeletions,
 } from './workspace-selectors';
@@ -213,7 +212,7 @@ describe('workspaceReducer', () => {
       expect(state.pendingCreations).toEqual({});
     });
 
-    it('preserves runtime PR fields when a lite list payload omits them', () => {
+    it('preserves runtime PR fields when a metadata-only list payload omits them', () => {
       const pr = makePullRequest();
       const existing = makeWorkspace({
         id: 'ws-1',
@@ -602,7 +601,7 @@ describe('workspaceReducer', () => {
       expect(next).toBe(state);
     });
 
-    it('preserves runtime PR fields when re-hydrated with a lite payload that omits them', () => {
+    it('preserves runtime PR fields when re-hydrated with a metadata-only list payload that omits them', () => {
       const pr = makePullRequest();
       const existing = makeWorkspace({
         id: 'ws-1',
@@ -1048,7 +1047,6 @@ describe('workspace selectors', () => {
       pendingCreations: { 'ws-3': makeWorkspace({ id: 'ws-3' }) },
     });
 
-    expect(selectWorkspaceLoading.select(state as any)).toBe(true);
     expect(selectWorkspaceHasLoaded.select(state as any)).toBe(true);
     expect(selectWorkspaceIsCreating.select(state as any)).toBe(true);
     expect(selectWorkspacePendingDeletions.select(state as any)).toEqual({ 'ws-1': true });

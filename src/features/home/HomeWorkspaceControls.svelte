@@ -3,16 +3,18 @@
   import { Button } from '$lib/components/ui/button';
   import HomeSearch from './HomeSearch.svelte';
   import Fa from 'svelte-fa';
-  import { faList, faTableColumns } from '@fortawesome/free-solid-svg-icons';
+  import { faList, faSitemap, faTableColumns } from '@fortawesome/free-solid-svg-icons';
   import { m } from '$shared/paraglide/messages.js';
   import { formatInteger } from '$lib/i18n/format';
   import HomeFilterSelect from './HomeFilterSelect.svelte';
   import HomeViewOptions from './HomeViewOptions.svelte';
   import type { HomeFilter } from './home-model';
+  import type { HomeWorkspaceView } from './home-workspaces-persistence';
   let {
     query,
     filter,
     view,
+    showLineage = false,
     filters,
     onquery,
     onfilter,
@@ -21,11 +23,13 @@
   }: {
     query: string;
     filter: HomeFilter;
-    view: 'list' | 'board';
+    view: HomeWorkspaceView;
+    /** Workspace lineage: offer the Lineage view (some workspace has a parent or child). */
+    showLineage?: boolean;
     filters: { id: HomeFilter; label: string; count: number }[];
     onquery: (query: string) => void;
     onfilter: (filter: HomeFilter) => void;
-    onview: (view: 'list' | 'board') => void;
+    onview: (view: HomeWorkspaceView) => void;
     settings: Snippet;
     children?: Snippet;
   } = $props();
@@ -94,5 +98,16 @@
     tooltip={m.home_board_view()}
     onclick={() => onview('board')}><Fa icon={faTableColumns} /></Button
   >
+  {#if showLineage}
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      active={view === 'lineage'}
+      aria-pressed={view === 'lineage'}
+      aria-label={m.home_lineage_view()}
+      tooltip={m.home_lineage_view()}
+      onclick={() => onview('lineage')}><Fa icon={faSitemap} /></Button
+    >
+  {/if}
 </div>
 <HomeViewOptions>{@render settings()}</HomeViewOptions>

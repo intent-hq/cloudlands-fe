@@ -48,7 +48,14 @@ import { SHORTCUT_DEFAULTS } from './src/shared/keyboard-shortcut-bindings.ts';
 import noHandWrittenTypingCheckRule from './eslint-rules/no-hand-written-typing-check.js';
 import noScrollIntoViewPrototypeStubRule from './eslint-rules/no-scroll-into-view-prototype-stub.js';
 import noFixedWaitTimeoutInTestsRule from './eslint-rules/no-fixed-wait-timeout-in-tests.js';
+import noUnguardedFocusInWindowFocusHandlerRule from './eslint-rules/no-unguarded-focus-in-window-focus-handler.js';
 import requireDisableReasonRule from './eslint-rules/require-disable-reason.js';
+import noModuleLevelSvelteStoreRule from './eslint-rules/no-module-level-svelte-store.js';
+import noHandRolledBackendTransportMockRule from './eslint-rules/no-hand-rolled-backend-transport-mock.js';
+import noHandRolledNavigationMockRule from './eslint-rules/no-hand-rolled-navigation-mock.js';
+import noHandRolledSelectorsMockRule from './eslint-rules/no-hand-rolled-selectors-mock.js';
+import noHandRolledStoreMockRule from './eslint-rules/no-hand-rolled-store-mock.js';
+import noHandRolledSliceMockRule from './eslint-rules/no-hand-rolled-slice-mock.js';
 import noDirectReducedMotionQueryRule, {
   SOURCE_OF_TRUTH_FILES as reducedMotionSourceOfTruthFiles,
   TEST_FILE_GLOBS as reducedMotionTestFileGlobs,
@@ -64,6 +71,14 @@ const fixedWaitTimeoutBaseline =
   baselineCounts(lintBaseline['no-fixed-wait-timeout-in-tests']) ?? {};
 const waitForTimeoutInCtBaseline = baselineCounts(lintBaseline['no-wait-for-timeout-in-ct']) ?? {};
 const hoverThenClickInCtBaseline = baselineCounts(lintBaseline['no-hover-then-click-in-ct']) ?? {};
+const moduleLevelSvelteStoreBaseline =
+  baselineCounts(lintBaseline['no-module-level-svelte-store']) ?? {};
+const handRolledBackendTransportMockBaseline =
+  baselineCounts(lintBaseline['no-hand-rolled-backend-transport-mock']) ?? {};
+const handRolledSelectorsMockBaseline =
+  baselineCounts(lintBaseline['no-hand-rolled-selectors-mock']) ?? {};
+const handRolledStoreMockBaseline = baselineCounts(lintBaseline['no-hand-rolled-store-mock']) ?? {};
+const handRolledSliceMockBaseline = baselineCounts(lintBaseline['no-hand-rolled-slice-mock']) ?? {};
 // The component-test rules whose sanctioned escape hatch is a reasoned single-line disable.
 const componentTestReasonedDisableRules = [
   'intent/no-one-shot-animation-count',
@@ -100,7 +115,14 @@ const intentPlugin = {
     'no-hand-written-typing-check': noHandWrittenTypingCheckRule,
     'no-scroll-into-view-prototype-stub': noScrollIntoViewPrototypeStubRule,
     'no-fixed-wait-timeout-in-tests': noFixedWaitTimeoutInTestsRule,
+    'no-unguarded-focus-in-window-focus-handler': noUnguardedFocusInWindowFocusHandlerRule,
     'require-disable-reason': requireDisableReasonRule,
+    'no-module-level-svelte-store': noModuleLevelSvelteStoreRule,
+    'no-hand-rolled-backend-transport-mock': noHandRolledBackendTransportMockRule,
+    'no-hand-rolled-navigation-mock': noHandRolledNavigationMockRule,
+    'no-hand-rolled-selectors-mock': noHandRolledSelectorsMockRule,
+    'no-hand-rolled-store-mock': noHandRolledStoreMockRule,
+    'no-hand-rolled-slice-mock': noHandRolledSliceMockRule,
   },
 };
 
@@ -849,6 +871,87 @@ export default [
       ],
     },
   },
+  // A hand-written backend-transport vi.mock factory lists only the exports its test
+  // needed; adding readBackendHello broke 19 of them (cloudlands-fe#5090). Tests build
+  // the module with createBackendTransportFake (src/test/mocks/backend-transport-fake.ts).
+  // The baseline maps today's files to their factory counts and may only shrink.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{test,spec}.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-hand-rolled-backend-transport-mock': [
+        'error',
+        { baseline: handRolledBackendTransportMockBaseline },
+      ],
+    },
+  },
+  // A $app/navigation vi.mock factory that replaces src/__mocks__/$app/navigation.ts
+  // lists only the helpers its test needed; NewSpaceModal adopting beforeNavigate broke
+  // 27 unrelated tests (cloudlands-fe#5234). Spread `await importOriginal()` first.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{test,spec}.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-hand-rolled-navigation-mock': 'error',
+    },
+  },
+  // A store selector vi.mock factory that replaces the real module lists only the
+  // selectors its test needed; adding selectCollapseIntermediateOutput broke 28 unrelated
+  // tests (cloudlands-fe#5258), and four more modules broke the same way. Spread
+  // `await importOriginal()` first (`eslint --fix` adds it). No file is baselined; the
+  // ratchet keeps it that way.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{test,spec}.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-hand-rolled-selectors-mock': [
+        'error',
+        { baseline: handRolledSelectorsMockBaseline },
+      ],
+    },
+  },
+  // A hand-written $store/renderer/store fake has only the members its test needed: real
+  // selector modules found 7 of them without createSelector (cloudlands-fe#5292). Build
+  // the store with createAppStoreMock(Module) or wrap the fake in withSelectorRuntime.
+  // Slice fakes broke the same way (17 lacked removeWorkspaceEntity); spread
+  // `await importOriginal()` first. The baselines map today's files to their factory
+  // counts and may only shrink.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{test,spec}.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-hand-rolled-store-mock': ['error', { baseline: handRolledStoreMockBaseline }],
+      'intent/no-hand-rolled-slice-mock': ['error', { baseline: handRolledSliceMockBaseline }],
+    },
+  },
   // jsdom has no Element.prototype.scrollIntoView; src/test-setup.ts installs the shared
   // no-op (cloudlands-fe#3921). About thirty test files had kept their own prototype stub,
   // and new tests copied the pattern. Spy with vi.spyOn instead. No baseline.
@@ -1036,6 +1139,16 @@ export default [
       ],
     },
   },
+  // webContents.focus() also raises its window on macOS and Linux, so a window 'focus'
+  // handler that focuses a view on a stale event makes two windows trade focus without
+  // end: a Linux/X11 main-process hang (cloudlands-fe#4546) and swapping windows on macOS
+  // (intent-hq/intent#9928, cloudlands-fe#4958). No baseline: enforced at zero.
+  {
+    files: mainProcessFiles,
+    ignores: ['**/__tests__/**', '**/*.test.ts'],
+    plugins: { intent: intentPlugin },
+    rules: { 'intent/no-unguarded-focus-in-window-focus-handler': 'error' },
+  },
   // Guard raw `dismissedQuestionsMessageId` reads: the dismissal comparison lives
   // in the shared helpers only. See dismissalMarkerRawReadAllowedFiles above.
   {
@@ -1077,6 +1190,30 @@ export default [
       '@typescript-eslint/no-restricted-imports': [
         'error',
         rendererBrowserSafetyRestrictedImportsOptions,
+      ],
+    },
+  },
+  // A Svelte store created at module scope is app-wide shared state, which belongs in a
+  // Redux slice (AGENTS.md: Svelte stores are deprecated; cloudlands-fe#5058 had to move
+  // one after review). The rule follows load-time calls within a file; a component's
+  // instance <script> is local, its <script module> is shared.
+  // The baseline maps today's files to their store counts and may only shrink; it is the
+  // only exception path.
+  {
+    files: [
+      'src/lib/**/*.{js,mjs,ts,svelte}',
+      'src/routes/**/*.{js,mjs,ts,svelte}',
+      'src/store/**/*.{js,mjs,ts,svelte}',
+      'src/features/**/*.{js,mjs,ts,svelte}',
+      'src/shared/**/*.{js,mjs,ts,svelte}',
+      'src/utils/**/*.{js,mjs,ts,svelte}',
+    ],
+    ignores: ['src/**/main/**', 'src/shared/git/**', '**/mocks/**', ...productionModuleIgnores],
+    plugins: { intent: intentPlugin },
+    rules: {
+      'intent/no-module-level-svelte-store': [
+        'error',
+        { baseline: moduleLevelSvelteStoreBaseline },
       ],
     },
   },

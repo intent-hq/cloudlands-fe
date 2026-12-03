@@ -20,6 +20,8 @@ export interface ProviderStatus {
   warning?: string;
   /** Whether this provider supports npx fallback when binary is unresolved. */
   hasNpxFallback?: boolean;
+  /** Not installed, but runs from its npm package through npx (discovery `hasNpxFallback`). */
+  viaNpx?: boolean;
   /** CLI version the daemon reported for the resolved binary (discovery `cliVersion`). */
   version?: string;
   /**
@@ -62,6 +64,8 @@ export interface ProviderAvailabilityResult {
     antigravity?: ProviderStatus;
     /** Absent when connected to a daemon without Cursor support. */
     cursor?: ProviderStatus;
+    /** Absent when connected to a daemon without DeepSeek Harness support. */
+    dsh?: ProviderStatus;
   };
   /**
    * Provider IDs that are hidden because their required env var or feature
@@ -96,6 +100,7 @@ export const PROVIDER_AVAILABILITY_KEY_TO_ID: Record<string, string> = {
   unsloth: 'unsloth',
   antigravity: 'antigravity',
   cursor: 'cursor',
+  dsh: 'dsh',
 };
 
 const PROVIDER_AVAILABILITY_ID_TO_KEY = new Map(

@@ -100,7 +100,7 @@
       size="sm"
       wrapContent={false}
       class={cn(
-        'type-body h-7 max-w-[min(18rem,80vw)] shrink-0 justify-start gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 font-normal text-secondary-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset data-[state=open]:bg-muted/60 data-[state=open]:text-foreground',
+        'type-body h-7 max-w-72 shrink-0 justify-start gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 font-normal text-secondary-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset data-[state=open]:bg-muted/60 data-[state=open]:text-foreground',
         attention && 'text-danger',
       )}
       aria-label={ariaLabel ?? label}
@@ -130,7 +130,7 @@
       customAnchor={tray?.anchor() ?? null}
       role="dialog"
       class={cn(
-        'max-h-[min(28rem,60vh)] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-(--panel-shell-radius) [--panel-shell-radius:calc(var(--radius-large)*1.5)] p-0 outline-none focus-visible:border-border focus:outline-none focus-visible:outline-none focus:ring-0 focus-visible:ring-0',
+        'max-h-(--bits-popover-content-available-height) w-96 max-w-(--bits-popover-content-available-width) overflow-y-auto rounded-(--panel-shell-radius) [--panel-shell-radius:calc(var(--radius-large)*1.5)] p-0 outline-none focus-visible:border-border focus:outline-none focus-visible:outline-none focus:ring-0 focus-visible:ring-0',
         staticPosition() && 'max-h-none max-w-full',
         contentClass,
       )}

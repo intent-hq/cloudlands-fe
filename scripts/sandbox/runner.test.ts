@@ -29,7 +29,7 @@ function mockPage(overrides: Record<string, unknown> = {}) {
     page: {
       goto: vi.fn(),
       waitForFunction: vi.fn(),
-      evaluate: vi.fn().mockResolvedValue(['default']),
+      evaluate: vi.fn().mockResolvedValueOnce(['default']).mockResolvedValue(null),
       locator: vi.fn(() => ({ waitFor: vi.fn() })),
       on: vi.fn((event: string, listener: (payload: unknown) => void) => {
         listeners.set(event, listener);
@@ -233,6 +233,9 @@ describe('readiness failure classification', () => {
     expect(describeReadinessFailure({ kind: 'esbuild-crashed', message: 'panic: x' })).toMatch(
       /esbuild crashed[^\n]*\npanic: x/,
     );
+    expect(describeReadinessFailure({ kind: 'page-error' })).toBe(
+      'the preview page threw an uncaught error.',
+    );
   });
 
   it('rejects racing waits once a failure is recorded and keeps the first cause', async () => {
@@ -377,6 +380,134 @@ describe('runSandbox readiness failures', () => {
         () => 'unreachable',
       ),
     ).rejects.toThrow(/Timed out after 30000ms waiting for scene “button” state “default”/);
+  });
+});
+
+describe('runSandbox scene and page errors', () => {
+  const args = ['hud-left-column', '--state', 'default', '--base-url', 'http://localhost:5173'];
+  const thrown = "Cannot read properties of undefined (reading 'os')";
+
+  type Listeners = Map<string, (payload: unknown) => void>;
+  const emitPageError = (listeners: Listeners, message: string) =>
+    listeners.get('pageerror')?.(new Error(message));
+  const emitConsoleError = (listeners: Listeners, text: string) =>
+    listeners.get('console')?.({ type: () => 'error', text: () => text });
+
+  it('stops at an uncaught page error instead of waiting for a frozen scene', async () => {
+    const { page, listeners } = mockPage({
+      locator: vi.fn(() => ({
+        waitFor: vi.fn(() => {
+          emitPageError(listeners, thrown);
+          return new Promise(() => {});
+        }),
+      })),
+    });
+    const browser = mockBrowser(page);
+    playwright.launch.mockResolvedValue(browser);
+
+    await expect(runSandbox(parseSandboxArgs(args), () => 'unreachable')).rejects.toThrow(
+      new RegExp(
+        `^Sandbox readiness failed: the preview page threw an uncaught error\\.\\nPage reported console errors:\\npage: ${thrown.replace(/[()]/g, '\\$&')}$`,
+      ),
+    );
+    expect(browser.close).toHaveBeenCalled();
+  });
+
+  it('leaves a page error after readiness to the final console-error check', async () => {
+    const { page, listeners } = mockPage();
+    playwright.launch.mockResolvedValue(mockBrowser(page));
+
+    await expect(
+      runSandbox(parseSandboxArgs(args), async ({ waitForStability }) => {
+        emitPageError(listeners, 'late failure');
+        await waitForStability();
+        return 'captured';
+      }),
+    ).rejects.toThrow(/^Page reported console errors:\npage: late failure$/);
+  });
+
+  it('stops at the scene error marker and prints the scene text with collected errors', async () => {
+    const { page, listeners } = mockPage({
+      locator: vi.fn(() => ({
+        waitFor: vi.fn(async () => emitConsoleError(listeners, 'fixture warning')),
+      })),
+    });
+    page.evaluate
+      .mockReset()
+      .mockResolvedValueOnce(['default'])
+      .mockResolvedValue(
+        'Preview capture preparation failed: Preview did not become stable within 5000ms',
+      );
+    playwright.launch.mockResolvedValue(mockBrowser(page));
+
+    await expect(runSandbox(parseSandboxArgs(args), () => 'unreachable')).rejects.toThrow(
+      /^Scene “hud-left-column” state “default” reported an error: Preview capture preparation failed: Preview did not become stable within 5000ms\nPage reported console errors:\nconsole: fixture warning$/,
+    );
+    expect(page.locator).toHaveBeenCalledWith(
+      '[data-preview-ready="true"], [data-preview-stability="error"]',
+    );
+  });
+
+  it('reports a scene error even when console errors are allowed', async () => {
+    const { page, listeners } = mockPage({
+      locator: vi.fn(() => ({
+        waitFor: vi.fn(async () => emitPageError(listeners, 'fixture exploded')),
+      })),
+    });
+    page.evaluate
+      .mockReset()
+      .mockResolvedValueOnce(['default'])
+      .mockResolvedValue('Preview setup failed: fixture exploded');
+    playwright.launch.mockResolvedValue(mockBrowser(page));
+
+    await expect(
+      runSandbox(parseSandboxArgs([...args, '--allow-console-errors']), () => 'unreachable'),
+    ).rejects.toThrow(
+      /reported an error: Preview setup failed: fixture exploded\nPage reported console errors:\npage: fixture exploded$/,
+    );
+  });
+
+  it.each(['ready', 'stable'])('adds collected errors to the %s timeout', async (marker) => {
+    const { page, listeners } = mockPage({
+      locator: vi.fn((selector: string) => ({
+        waitFor: vi.fn(async () => {
+          if (!selector.startsWith(`[data-preview-${marker}="true"]`)) return;
+          emitPageError(listeners, thrown);
+          emitConsoleError(listeners, 'fixture warning');
+          throw new Error('Timeout 30000ms exceeded');
+        }),
+      })),
+    });
+    playwright.launch.mockResolvedValue(mockBrowser(page));
+
+    await expect(
+      runSandbox(parseSandboxArgs([...args, '--allow-console-errors']), () => 'unreachable'),
+    ).rejects.toThrow(
+      new RegExp(
+        `^Timed out after 30000ms waiting for scene “hud-left-column” state “default” to become ${marker}\\.\\nPage reported console errors:\\npage: ${thrown.replace(/[()]/g, '\\$&')}\\nconsole: fixture warning$`,
+      ),
+    );
+  });
+
+  it('adds collected errors to a readiness failure', async () => {
+    const { page, listeners } = mockPage({
+      locator: vi.fn(() => ({
+        waitFor: vi.fn(async () => {
+          emitConsoleError(listeners, 'Failed to fetch dynamically imported module');
+          listeners.get('response')?.({
+            url: () => 'http://localhost:5173/@fs/dep.js',
+            status: () => 504,
+            statusText: () => 'Outdated Optimize Dep',
+          });
+          throw new Error('Timeout 30000ms exceeded');
+        }),
+      })),
+    });
+    playwright.launch.mockResolvedValue(mockBrowser(page));
+
+    await expect(runSandbox(parseSandboxArgs(args), () => 'unreachable')).rejects.toThrow(
+      /504 Outdated Optimize Dep[^\n]*\nPage reported console errors:\nconsole: Failed to fetch dynamically imported module$/,
+    );
   });
 });
 

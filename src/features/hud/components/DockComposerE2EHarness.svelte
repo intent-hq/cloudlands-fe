@@ -81,14 +81,19 @@
     shell,
     legacyPickDraft = false,
     nativePlacementFixture = false,
+    desktopEditorFixture = false,
     warmMedia = false,
+    recordingCompletionFixture = false,
   }: {
     width?: number;
     height?: number;
     shell?: DockRailPreviewProps;
     legacyPickDraft?: boolean;
     nativePlacementFixture?: boolean;
+    /** Test-only Electron identity for the mocked desktop editor IPC boundary. */
+    desktopEditorFixture?: boolean;
     warmMedia?: boolean;
+    recordingCompletionFixture?: boolean;
   } = $props();
   const recording$ = selectDockRecordingIndicator();
   const shortcut$ = selectDockShortcut();
@@ -175,7 +180,10 @@
     const hadLight = root.classList.contains('light');
     root.classList.add('dark');
     root.classList.remove('light');
-    const { native, uninstall } = installSyntheticNative(warmMedia);
+    const { native, completion, uninstall } = installSyntheticNative(
+      warmMedia,
+      recordingCompletionFixture,
+    );
     const calls: ConversationWireCall[] = [];
     const fixture = setupConversationWire((call) => calls.push(call), {
       initialDraft: legacyPickDraft ? createLegacyDraft() : undefined,
@@ -184,6 +192,11 @@
     // The local sidecar places a native clip by host path; the wire fixture only
     // accepts bytes, so answer that one placement here (no file is read).
     const api = window.electronAPI!;
+    if (desktopEditorFixture) {
+      // The ordinary CT bridge remains web. This explicit native fixture has no OS access;
+      // only its platform identity differs, and fixture.dispose restores the previous bridge.
+      Object.assign(api.versions, { electron: '42.0.0-ct-desktop' });
+    }
     const invoke = api.invoke;
     let clipPlacements = 0;
     let holdPlacements = false;
@@ -216,6 +229,7 @@
     }) as typeof api.invoke;
     (window as unknown as Record<string, unknown>).__dockComposerE2E = {
       native,
+      completion,
       setCaption(text: string) {
         caption = text;
       },

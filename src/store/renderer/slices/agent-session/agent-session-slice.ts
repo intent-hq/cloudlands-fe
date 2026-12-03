@@ -779,6 +779,7 @@ const DETAIL_ONLY_METADATA_FIELDS = [
   'pendingProposals',
   'proposalResolutions',
   'proposalCreatedWorkspaces',
+  'secretRequestResolutions',
 ] as const;
 
 function carryForwardDetailFields(
@@ -1168,9 +1169,14 @@ type SessionComparisonSnapshot = Pick<
   | 'sessionCorrupted'
   | 'permissionPolicy'
   | 'effectivePermissionPolicy'
+  | 'goal'
+  | 'steerable'
 > & {
   messageCount: number;
   wireMessageCount: number | undefined;
+  goalSetByPrincipalId: string | undefined;
+  goalSetByDisplayName: string | null | undefined;
+  goalSetByLogin: string | null | undefined;
   lastMessageId: AgentMessage['id'] | undefined;
   wireLastMessageId: string | undefined;
   lastMessageBlockCount: number;
@@ -1234,6 +1240,13 @@ function toSessionComparisonSnapshot(session: StoredAgentSession): SessionCompar
     // re-reads the agent without bumping `updatedAt`; the read must still land.
     permissionPolicy: session.permissionPolicy,
     effectivePermissionPolicy: session.effectivePermissionPolicy,
+    // A goal write never advances `updatedAt`; a read carrying it must land.
+    goal: session.goal,
+    // A handshake flips `steerable` without advancing `updatedAt`.
+    steerable: session.steerable,
+    goalSetByPrincipalId: session.goalSetBy?.principalId,
+    goalSetByDisplayName: session.goalSetBy?.displayName,
+    goalSetByLogin: session.goalSetBy?.login,
     attentionRequestKind: attentionRequest?.kind,
     attentionRequestReason: attentionRequest?.reason,
     attentionRequestTimestamp: attentionRequest?.timestamp,

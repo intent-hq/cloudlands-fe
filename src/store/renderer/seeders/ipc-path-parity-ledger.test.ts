@@ -199,7 +199,7 @@ const UNCHECKED_LEGACY_CEILING = 0;
 
 const DESCRIBE_PARITY_RE = /\bdescribeParity\(\s*([^,\n)]+)/g;
 
-const mainScan = scanMainInvokeHandlers(SRC_ROOT);
+const mainScan = await scanMainInvokeHandlers(SRC_ROOT);
 const rendererChannels = new Set(getRegisteredMockIpcChannels());
 const sharedChannels = [...mainScan.handled.keys()].filter((c) => rendererChannels.has(c)).sort();
 
@@ -237,7 +237,7 @@ describe('IPC path-parity ledger (main handler vs renderer mock-router seeder)',
     expect(
       mainScan.unresolved,
       'Main-process handler registrations whose channel the scanner cannot name. Extend ' +
-        'resolveMainHandlerChannel() in src/test/ipc-channel-source-scan.ts.',
+        'resolveChannelReference() in src/test/ipc-channel-source-scan.ts.',
     ).toEqual([]);
     expect(mainScan.handled.size).toBeGreaterThan(250);
     expect(sharedChannels).toContain('terminal:createWithCommand');

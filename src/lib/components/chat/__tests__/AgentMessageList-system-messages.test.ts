@@ -15,11 +15,17 @@ vi.mock('$store/renderer/store', async () => {
 });
 
 // Mock workspace-notes selectors
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectAllNotes: {
-    select: vi.fn(() => []),
-  },
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectAllNotes: {
+      select: vi.fn(() => []),
+    },
+  }),
+);
 
 describe('AgentMessageList - System Messages', () => {
   it('renders an arriving effort notice once and preserves it on history reload', async () => {

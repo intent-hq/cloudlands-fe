@@ -66,14 +66,11 @@ for (const props of [
 ] as const) {
   test(`rename unavailable for ${props.kind} with callback ${!('canRename' in props)}`, async ({
     mount,
-    page,
   }) => {
     const component = await mount(PanelHeaderRenameHost, { props });
-    await component
-      .locator('[data-panel-tabless-header]')
-      .getByTestId('panel-actions-trigger')
-      .click();
-    await expect(page.locator('[data-slot="menu-content"]')).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Rename', exact: true })).toHaveCount(0);
+    const header = component.locator('[data-panel-tabless-header]');
+    await expect(header.getByTestId('pane-stack-selector-trigger')).toBeVisible();
+    // Rename is this fixture's only menu item, so without it the header has no menu.
+    await expect(header.getByTestId('panel-actions-trigger')).toHaveCount(0);
   });
 }

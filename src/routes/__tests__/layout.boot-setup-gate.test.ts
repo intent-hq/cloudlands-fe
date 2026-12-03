@@ -29,7 +29,8 @@ const appGraph = vi.hoisted(() => ({
   seededBeforeAppLifecycle: null as boolean | null,
 }));
 
-vi.mock('$app/navigation', () => ({
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
   goto: vi.fn(() => Promise.resolve()),
   beforeNavigate: vi.fn(),
   afterNavigate: vi.fn(),

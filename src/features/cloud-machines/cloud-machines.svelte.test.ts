@@ -4,30 +4,40 @@
  * Settings → Machines with E2B: the Add machine menu, the setup form, the
  * E2B row with its live sandboxes, and the state each one shows.
  */
-import { fireEvent, render, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { store } from '$store/renderer/store';
 import DevicesSettings from '$lib/components/settings/DevicesSettings.svelte';
 import {
   AGENT37_ENTRY,
   E2B_PROVIDER,
+  NORTHFLANK_ENTRY,
   GROUPED_SANDBOXES,
   TEAM_ENTRY,
+  VERCEL_ENTRY,
   setupCloudMachinesFixture,
   type CloudMachinesPreviewState,
 } from '../../test/cloud-machines-preview';
 import CloudMachineRow from './CloudMachineRow.svelte';
 import CloudSandboxList from './CloudSandboxList.svelte';
 import { setAgentsLoaded } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
-import { NEW_CLOUD_ENTRY, cloudMachineValidated } from './cloud-machines-slice';
+import {
+  NEW_CLOUD_ENTRY,
+  cloudConfigureKey,
+  cloudMachineOperationSettled,
+  cloudMachineOperationStarted,
+  cloudMachineValidated,
+  cloudMachinesLoaded,
+} from './cloud-machines-slice';
+import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 
 const navigateToDesktopAgent = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('$features/desktop/desktop-agent-navigation', () => ({ navigateToDesktopAgent }));
 
 let restore: (() => void) | null = null;
-function seed(state: CloudMachinesPreviewState) {
+function seed(state: CloudMachinesPreviewState, options?: { listsOpen?: boolean }) {
   store.init();
-  restore = setupCloudMachinesFixture(state);
+  restore = setupCloudMachinesFixture(state, options);
   vi.spyOn(store, 'dispatch');
 }
 
@@ -64,13 +74,33 @@ describe('Add machine', () => {
     expect(view.queryByTestId('add-cloud-e2b')).toBeNull();
   });
 
-  it('hides E2B setup, the E2B row and its sandboxes while the Labs flag is off', async () => {
-    seed('labs-off');
-    const view = render(DevicesSettings);
-    await opensWizardDirectly(view);
+  it('offers no cloud provider while Remote agents is off', async () => {
+    seed('add-cloud-menu');
+    store.dispatch(setLabsRemoteAgentsEnabled(false));
+    const view = render(DevicesSettings, { initialAddMenuOpen: true, initialAddCloudOpen: true });
+    // Nothing to add as a runner: only Add host remains.
+    expect(await view.findByTestId('add-host')).toBeTruthy();
+    expect(view.queryByTestId('add-machine-menu')).toBeNull();
     expect(view.queryByTestId('add-cloud-e2b')).toBeNull();
-    expect(view.container.querySelector('[data-cloud-machine-row]')).toBeNull();
-    expect(view.container.querySelector('[data-cloud-sandboxes]')).toBeNull();
+    expect(view.queryByTestId('add-cloud-northflank')).toBeNull();
+  });
+
+  it('offers every cloud provider the backend lists before any cloud machine is saved', async () => {
+    seed('agent37-add-menu');
+    store.dispatch(
+      cloudMachinesLoaded({
+        supported: true,
+        entries: true,
+        providerKinds: ['e2b', 'northflank', 'agent37'],
+        providers: [],
+        machines: [],
+        readAt: Date.now(),
+      }),
+    );
+    const view = render(DevicesSettings, { initialAddMenuOpen: true, initialAddCloudOpen: true });
+    expect(await view.findByTestId('add-cloud-e2b')).toBeTruthy();
+    expect(view.getByTestId('add-cloud-northflank')).toBeTruthy();
+    expect(view.getByTestId('add-cloud-agent37')).toBeTruthy();
   });
 
   it('has no E2B item once E2B is set up, and the E2B row shows', async () => {
@@ -207,25 +237,32 @@ describe('sandboxes grouped by workspace', () => {
     seed('sandboxes-grouped');
     const view = list();
     const all = groups(view.container);
-    expect(all.map(header)).toEqual([
-      'Fix flaky CI · 3',
-      'Protocol docs · 1',
-      'Other · 1',
-      'Startup time · 1',
-    ]);
-    expect(all.map(rowIds)).toEqual([['sb-6', 'sb-1', 'sb-4'], ['sb-2'], ['sb-5'], ['sb-3']]);
-    expect(all.every((group) => toggle(group).getAttribute('aria-expanded') === 'true')).toBe(true);
+    // Only a workspace with more than one sandbox is a collapsible group.
+    expect(all.map(header)).toEqual(['Fix flaky CI · 3']);
+    expect(toggle(all[0]!).getAttribute('aria-expanded')).toBe('true');
+    expect(rowIds(view.container)).toEqual(['sb-6', 'sb-1', 'sb-4', 'sb-2', 'sb-5', 'sb-3']);
   });
 
-  it('keeps the summary, and rows show agent, state, starter and uptime only', () => {
+  it('rows show the agent over its workspace when ungrouped, starter and uptime, with a state dot', () => {
     seed('sandboxes-grouped');
     const view = list();
     const section = view.container.querySelector('[data-cloud-sandboxes]') as HTMLElement;
-    expect(section.textContent).toContain('4 running, 2 paused');
-    const row = view.container.querySelector('[data-cloud-sandbox="sb-2"]') as HTMLElement;
-    expect(row.textContent!.replace(/\s+/g, ' ').trim()).toBe(
-      'Docs sweeper · Sam · 1 h 12 min Running',
-    );
+    const text = (id: string) =>
+      view.container
+        .querySelector(`[data-cloud-sandbox="${id}"]`)!
+        .textContent!.replace(/\s+/g, ' ')
+        .trim();
+    expect(text('sb-2')).toBe('Docs sweeper Protocol docs · Sam · 1 h 12 min');
+    expect(
+      view.container
+        .querySelector('[data-cloud-sandbox="sb-2"] [data-cloud-sandbox-status]')
+        ?.getAttribute('aria-label'),
+    ).toBe('Running');
+    // Grouped rows and the Other workspace do not repeat a workspace.
+    expect(text('sb-1')).not.toContain('Fix flaky CI');
+    expect(
+      view.container.querySelector('[data-cloud-sandbox="sb-5"] [data-cloud-sandbox-workspace]'),
+    ).toBeNull();
     expect(section.textContent).not.toMatch(/\$|≈/u);
   });
 
@@ -237,7 +274,7 @@ describe('sandboxes grouped by workspace', () => {
     expect(toggle(ci).getAttribute('aria-expanded')).toBe('false');
     expect(rowIds(ci)).toEqual([]);
     expect(header(ci)).toBe('Fix flaky CI · 3');
-    expect(rowIds(groups(view.container)[1]!)).toEqual(['sb-2']);
+    expect(view.container.querySelector('[data-cloud-sandbox="sb-2"]')).not.toBeNull();
 
     view.unmount();
     const again = list();
@@ -276,10 +313,12 @@ describe('sandboxes grouped by workspace', () => {
     }
   });
 
-  it('puts every sandbox under Other when no workspace is known', () => {
+  it('shows a lone sandbox of an unknown workspace with no group or workspace name', () => {
     seed('sandboxes-grouped');
     const view = list(GROUPED_SANDBOXES.filter((row) => row.cloud?.workspaceId === 'ws-elsewhere'));
-    expect(groups(view.container).map(header)).toEqual(['Other · 1']);
+    expect(groups(view.container)).toEqual([]);
+    expect(rowIds(view.container)).toEqual(['sb-5']);
+    expect(view.container.querySelector('[data-cloud-sandbox-workspace]')).toBeNull();
   });
 
   it('shows no list without sandboxes', () => {
@@ -291,6 +330,117 @@ describe('sandboxes grouped by workspace', () => {
       onClose: () => {},
     });
     expect(view.container.querySelector('[data-cloud-sandboxes]')).toBeNull();
+    expect(view.container.querySelector('[data-cloud-relay]')).toBeNull();
+  });
+
+  it('names a custom relay its sandboxes use, and nothing for the default relays', () => {
+    const props = { entry: E2B_PROVIDER, editing: false, onEdit: () => {}, onClose: () => {} };
+    seed('relay');
+    const custom = render(CloudMachineRow, props);
+    expect(custom.container.querySelector('[data-cloud-relay]')?.textContent).toBe(
+      'Relay: relay.example.com',
+    );
+    custom.unmount();
+    restore?.();
+    seed('connected');
+    const fallback = render(CloudMachineRow, props);
+    expect(fallback.container.querySelector('[data-cloud-sandboxes]')).not.toBeNull();
+    expect(fallback.container.querySelector('[data-cloud-relay]')).toBeNull();
+  });
+});
+
+describe('sandbox list under a cloud runner', () => {
+  const collapsed = { listsOpen: false };
+  const row = (view: { container: HTMLElement }, id: string) =>
+    view.container.querySelector(`[data-cloud-machine-row="${id}"]`) as HTMLElement;
+  const toggle = (root: HTMLElement) =>
+    root.querySelector('[data-cloud-sandboxes-toggle]') as HTMLButtonElement;
+  const counts = (root: HTMLElement) =>
+    root.querySelector('[data-cloud-sandbox-counts]')?.textContent?.replace(/\s+/g, ' ').trim();
+  const list = (root: HTMLElement) => root.querySelector('[data-cloud-sandboxes]');
+  const rowCount = (root: HTMLElement) => root.querySelectorAll('[data-cloud-sandbox]').length;
+  const e2bRow = () =>
+    render(CloudMachineRow, {
+      entry: E2B_PROVIDER,
+      editing: false,
+      onEdit: () => {},
+      onClose: () => {},
+    });
+
+  it('is one row by default, with the running and paused counts on it', () => {
+    seed('connected', collapsed);
+    const view = e2bRow();
+    expect(toggle(view.container).getAttribute('aria-expanded')).toBe('false');
+    expect(counts(view.container)).toBe('2 running · 1 paused');
+    expect(list(view.container)).toBeNull();
+  });
+
+  it('opens from the row and keeps the counts on it', async () => {
+    seed('connected', collapsed);
+    const view = e2bRow();
+    await fireEvent.click(view.container.querySelector('[data-slot="list-row"]')!);
+    expect(toggle(view.container).getAttribute('aria-expanded')).toBe('true');
+    expect(rowCount(view.container)).toBe(3);
+    expect(counts(view.container)).toBe('2 running · 1 paused');
+    expect(view.queryByRole('link', { name: 'Open E2B dashboard' })).toBeNull();
+    await fireEvent.click(toggle(view.container));
+    expect(list(view.container)).toBeNull();
+  });
+
+  it('does not toggle from the row menu', async () => {
+    seed('connected', collapsed);
+    const view = e2bRow();
+    await fireEvent.click(view.getByRole('button', { name: /Actions for E2B/ }));
+    expect(toggle(view.container).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('remembers open or collapsed per runner for the session', async () => {
+    seed('entries', collapsed);
+    const view = render(DevicesSettings);
+    await fireEvent.click(toggle(row(view, 'e2b')));
+    expect(rowCount(row(view, 'e2b'))).toBe(3);
+    // A runner with one sandbox shows it, with no toggle.
+    expect(rowCount(row(view, TEAM_ENTRY.id))).toBe(1);
+    expect(toggle(row(view, TEAM_ENTRY.id))).toBeNull();
+
+    view.unmount();
+    const again = render(DevicesSettings);
+    expect(rowCount(row(again, 'e2b'))).toBe(3);
+    await fireEvent.click(toggle(row(again, 'e2b')));
+    expect(rowCount(row(again, 'e2b'))).toBe(0);
+  });
+
+  it('lists one sandbox per workspace as plain rows, with no group toggles', async () => {
+    seed('connected', collapsed);
+    const view = e2bRow();
+    await fireEvent.click(toggle(view.container));
+    expect(view.container.querySelector('[data-cloud-sandbox-group]')).toBeNull();
+    expect(view.container.querySelectorAll('[data-cloud-sandbox-workspace]')).toHaveLength(3);
+    expect(rowCount(view.container)).toBe(3);
+  });
+
+  it('opens a collapsed list while a sandbox there has failed, so the error shows', () => {
+    seed('connected', collapsed);
+    store.dispatch(cloudMachineOperationSettled('sb-1', { message: 'Pause failed' }));
+    const view = e2bRow();
+    expect(toggle(view.container).getAttribute('aria-expanded')).toBe('true');
+    expect(view.getByRole('alert').textContent).toContain('Pause failed');
+  });
+
+  it('has no toggle or counts without sandboxes', () => {
+    seed('connected-no-sandboxes', collapsed);
+    const view = e2bRow();
+    expect(toggle(view.container)).toBeNull();
+    expect(counts(view.container)).toBeUndefined();
+  });
+
+  it("names an Agent37 runner's list Instances", async () => {
+    seed('agent37-providers', collapsed);
+    const view = render(DevicesSettings);
+    const agent37 = row(view, AGENT37_ENTRY.id);
+    expect(counts(agent37)).toBe('1 running · 1 paused');
+    await fireEvent.click(toggle(agent37));
+    expect(list(agent37)?.getAttribute('aria-label')).toBe('Agent37 instances');
   });
 });
 
@@ -505,6 +655,21 @@ describe('Add cloud', () => {
     expect(without.queryByTestId('add-cloud-agent37')).toBeNull();
   });
 
+  it('offers Vercel only when the backend lists it', async () => {
+    seed('vercel-add-menu');
+    const view = render(DevicesSettings, { initialAddMenuOpen: true, initialAddCloudOpen: true });
+    expect((await view.findByTestId('add-cloud-vercel')).textContent).toContain('Vercel');
+    restore?.();
+    view.unmount();
+    seed('agent37-add-menu');
+    const without = render(DevicesSettings, {
+      initialAddMenuOpen: true,
+      initialAddCloudOpen: true,
+    });
+    expect(await without.findByTestId('add-cloud-agent37')).toBeTruthy();
+    expect(without.queryByTestId('add-cloud-vercel')).toBeNull();
+  });
+
   it('opens the Northflank form from the menu', async () => {
     seed('add-cloud-menu');
     const view = render(DevicesSettings, { initialAddMenuOpen: true, initialAddCloudOpen: true });
@@ -696,5 +861,342 @@ describe('Agent37 form', () => {
     expect(list?.getAttribute('aria-label')).toBe('Agent37 instances');
     expect(list?.textContent).toContain('Docker image builder');
     expect(list?.textContent).not.toContain('E2B');
+  });
+});
+
+describe('Disk setting', () => {
+  function renderNew(
+    state: CloudMachinesPreviewState,
+    provider: 'e2b' | 'northflank' | 'agent37' | 'vercel',
+  ) {
+    seed(state);
+    const view = render(CloudMachineRow, {
+      entry: null,
+      newProvider: provider,
+      editing: true,
+      onEdit: () => {},
+      onClose: () => {},
+      initialDraft: { apiKey: 'secret', projectId: 'intent-agents' },
+    });
+    return view.container.querySelector('form[data-cloud-machine-form]') as HTMLFormElement;
+  }
+  const disk = (form: HTMLFormElement) =>
+    form.querySelector('input[data-cloud-disk]') as HTMLInputElement | null;
+  const configured = () =>
+    dispatched().find((action) => action.type === 'cloudMachines/configureRequested')
+      ?.payload[0] as Record<string, unknown> | undefined;
+
+  it('starts a new Northflank entry at the default disk and sends a changed one', async () => {
+    const form = renderNew('northflank-setup', 'northflank');
+    expect(disk(form)?.value).toBe('20');
+    expect(form.querySelector('[data-cloud-disk-note]')?.textContent).toContain('new machines');
+    await fireEvent.input(disk(form)!, { target: { value: '250' } });
+    await fireEvent.submit(form);
+    expect(configured()).toMatchObject({ provider: 'northflank', diskGiB: 250 });
+  });
+
+  it('refuses a disk outside the limits and does not save', async () => {
+    const form = renderNew('northflank-setup', 'northflank');
+    const save = within(form).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    await fireEvent.input(disk(form)!, { target: { value: '501' } });
+    expect(form.querySelector('[data-cloud-disk-error]')?.textContent).toContain('6');
+    expect(form.querySelector('[data-cloud-disk-error]')?.textContent).toContain('500');
+    expect(save.disabled).toBe(true);
+    await fireEvent.input(disk(form)!, { target: { value: '5' } });
+    expect(save.disabled).toBe(true);
+    await fireEvent.input(disk(form)!, { target: { value: '6' } });
+    expect(form.querySelector('[data-cloud-disk-error]')).toBeNull();
+    expect(save.disabled).toBe(false);
+  });
+
+  it('lowers an Agent37 disk to the largest the size allows when the type changes, and says so', async () => {
+    const form = renderNew('agent37-setup', 'agent37');
+    const note = () => form.querySelector('[data-cloud-disk-note]')?.textContent ?? '';
+    expect(note()).toContain('4–20 GiB');
+    await fireEvent.click(form.querySelector('[data-agent37-type="vm"]')!);
+    await vi.waitFor(() => expect(note()).toContain('4–100 GiB'));
+    await fireEvent.input(disk(form)!, { target: { value: '60' } });
+    expect(form.querySelector('[data-cloud-disk-clamped]')).toBeNull();
+    await fireEvent.click(form.querySelector('[data-agent37-type="default"]')!);
+    await vi.waitFor(() => expect(disk(form)?.value).toBe('20'));
+    expect(form.querySelector('[data-cloud-disk-clamped]')?.textContent).toContain('20 GiB');
+    await fireEvent.submit(form);
+    expect(configured()).toMatchObject({ instanceType: 'default', diskGiB: 20 });
+  });
+
+  it('shows no disk field for E2B or Vercel', () => {
+    expect(disk(renderNew('vercel-setup', 'vercel'))).toBeNull();
+    expect(disk(renderNew('setup', 'e2b'))).toBeNull();
+  });
+
+  it('shows no disk field on a backend that reports no disk setting', () => {
+    seed('northflank-setup');
+    store.dispatch(
+      cloudMachinesLoaded({
+        supported: true,
+        entries: true,
+        providerKinds: ['e2b', 'northflank'],
+        providers: [],
+        machines: [],
+        readAt: Date.now(),
+      }),
+    );
+    const view = render(CloudMachineRow, {
+      entry: null,
+      newProvider: 'northflank',
+      editing: true,
+      onEdit: () => {},
+      onClose: () => {},
+    });
+    expect(view.container.querySelector('input[data-cloud-disk]')).toBeNull();
+  });
+
+  it('keeps a saved Agent37 disk above the size cap when the form opens, and saves it unchanged', async () => {
+    seed('agent37-providers');
+    const entry = {
+      ...AGENT37_ENTRY,
+      size: '2x4' as const,
+      agent37: { instanceType: 'default' as const, region: 'us' as const, diskGiB: 20 },
+    };
+    const view = render(CloudMachineRow, {
+      entry,
+      editing: true,
+      onEdit: () => {},
+      onClose: () => {},
+    });
+    const form = view.container.querySelector('form[data-cloud-machine-form]') as HTMLFormElement;
+    expect(disk(form)?.value).toBe('20');
+    expect(form.querySelector('[data-cloud-disk-clamped]')).toBeNull();
+    expect(form.querySelector('[data-cloud-disk-error]')).toBeNull();
+    expect(form.querySelector('[data-cloud-disk-capped]')?.textContent).toContain('12 GiB');
+    const save = within(form).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    await fireEvent.submit(form);
+    expect(configured()).not.toHaveProperty('diskGiB');
+  });
+
+  it('sends no disk for an entry saved without one while the field shows the default', async () => {
+    seed('providers');
+    const { diskGiB: _omitted, ...settings } = NORTHFLANK_ENTRY.northflank!;
+    const view = render(CloudMachineRow, {
+      entry: { ...NORTHFLANK_ENTRY, northflank: settings as typeof NORTHFLANK_ENTRY.northflank },
+      editing: true,
+      onEdit: () => {},
+      onClose: () => {},
+    });
+    const form = view.container.querySelector('form[data-cloud-machine-form]') as HTMLFormElement;
+    expect(disk(form)?.value).toBe('20');
+    await fireEvent.submit(form);
+    expect(configured()).not.toHaveProperty('diskGiB');
+  });
+
+  it('shows the saved disk of an entry and sends it only when changed', async () => {
+    seed('providers');
+    const view = render(CloudMachineRow, {
+      entry: NORTHFLANK_ENTRY,
+      editing: true,
+      onEdit: () => {},
+      onClose: () => {},
+    });
+    const form = view.container.querySelector('form[data-cloud-machine-form]') as HTMLFormElement;
+    expect(disk(form)?.value).toBe(String(NORTHFLANK_ENTRY.northflank?.diskGiB));
+    await fireEvent.submit(form);
+    expect(configured()).not.toHaveProperty('diskGiB');
+  });
+});
+
+describe('Vercel form', () => {
+  function renderForm(entry: typeof VERCEL_ENTRY | null = null) {
+    seed(entry ? 'vercel-providers' : 'vercel-setup');
+    return render(CloudMachineRow, {
+      entry,
+      newProvider: 'vercel',
+      editing: true,
+      onEdit: () => {},
+      onClose: () => {},
+    });
+  }
+  const formOf = (view: { container: HTMLElement }) =>
+    view.container.querySelector('form[data-cloud-machine-form]') as HTMLFormElement;
+  const configured = () =>
+    dispatched().find((action) => action.type === 'cloudMachines/configureRequested')
+      ?.payload[0] as Record<string, unknown> | undefined;
+
+  it('needs a token, team and project, with sizes and the Hobby session note before a test', async () => {
+    const view = renderForm();
+    const form = formOf(view);
+    expect(form.getAttribute('data-cloud-provider')).toBe('vercel');
+    expect(form.querySelector('[data-cloud-sizes-unknown]')).toBeNull();
+    expect(form.querySelector('[data-vercel-session-note]')?.textContent).toContain('45');
+    const save = within(form).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    await fireEvent.input(form.querySelector('input[type="password"]')!, {
+      target: { value: 'vercel_test' },
+    });
+    await fireEvent.input(form.querySelector('input[data-vercel-team]')!, {
+      target: { value: ' team_abc ' },
+    });
+    expect(save.disabled).toBe(true);
+    await fireEvent.input(form.querySelector('input[data-cloud-project]')!, {
+      target: { value: 'prj_abc' },
+    });
+    expect(save.disabled).toBe(false);
+    await fireEvent.submit(form);
+    expect(configured()).toMatchObject({
+      provider: 'vercel',
+      apiKey: 'vercel_test',
+      teamId: 'team_abc',
+      projectId: 'prj_abc',
+      size: '4x8',
+    });
+    expect(configured()).not.toHaveProperty('image');
+  });
+
+  it('asks for an own image only on request, focuses it, and sends it', async () => {
+    const view = renderForm();
+    const form = formOf(view);
+    expect(form.querySelector('input[data-vercel-image]')).toBeNull();
+    await fireEvent.click(form.querySelector('[data-vercel-image-toggle]')!);
+    const image = await vi.waitFor(() => {
+      const input = form.querySelector('input[data-vercel-image]') as HTMLInputElement;
+      expect(document.activeElement).toBe(input);
+      return input;
+    });
+    await fireEvent.input(form.querySelector('input[type="password"]')!, {
+      target: { value: 'vercel_test' },
+    });
+    await fireEvent.input(form.querySelector('input[data-vercel-team]')!, {
+      target: { value: 'team_abc' },
+    });
+    await fireEvent.input(form.querySelector('input[data-cloud-project]')!, {
+      target: { value: 'prj_abc' },
+    });
+    await fireEvent.input(image, { target: { value: 'acme/images/intent-node' } });
+    await fireEvent.submit(form);
+    expect(configured()).toMatchObject({ image: 'acme/images/intent-node' });
+  });
+
+  it('refuses team and project IDs that Vercel would not accept', async () => {
+    const view = renderForm();
+    const form = formOf(view);
+    const save = within(form).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    await fireEvent.input(form.querySelector('input[type="password"]')!, {
+      target: { value: 'vercel_test' },
+    });
+    await fireEvent.input(form.querySelector('input[data-vercel-team]')!, {
+      target: { value: 'acme' },
+    });
+    await fireEvent.input(form.querySelector('input[data-cloud-project]')!, {
+      target: { value: 'prj_abc' },
+    });
+    expect(form.querySelectorAll('[data-vercel-id-error]')).toHaveLength(1);
+    expect(save.disabled).toBe(true);
+    await fireEvent.input(form.querySelector('input[data-vercel-team]')!, {
+      target: { value: 'team_abc' },
+    });
+    expect(form.querySelector('[data-vercel-id-error]')).toBeNull();
+    expect(save.disabled).toBe(false);
+  });
+
+  it('refuses an image that is not team/project/repository or a bare repository', async () => {
+    const own = {
+      ...VERCEL_ENTRY,
+      vercel: { ...VERCEL_ENTRY.vercel!, image: 'acme/images/intent-node' },
+    };
+    const view = renderForm(own);
+    const form = formOf(view);
+    const save = within(form).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    const image = form.querySelector('input[data-vercel-image]') as HTMLInputElement;
+    await fireEvent.input(image, { target: { value: 'acme/images/intent-node:0.212.0' } });
+    expect(form.querySelector('[data-vercel-image-error]')).not.toBeNull();
+    expect(save.disabled).toBe(true);
+    for (const bad of [
+      'acme/images/intent-node@sha256:abc',
+      'acme/intent-node',
+      'vcr.vercel.com/acme/images',
+      'acme//intent-node',
+    ]) {
+      await fireEvent.input(image, { target: { value: bad } });
+      expect(save.disabled, bad).toBe(true);
+    }
+    await fireEvent.input(image, { target: { value: 'intent-node' } });
+    expect(save.disabled).toBe(false);
+    await fireEvent.input(image, { target: { value: 'acme/images/intent-node' } });
+    expect(form.querySelector('[data-vercel-image-error]')).toBeNull();
+    expect(save.disabled).toBe(false);
+  });
+
+  it('sends no team, project or image from the edit form when they are unchanged', async () => {
+    const view = renderForm(VERCEL_ENTRY);
+    const form = formOf(view);
+    // The public image reads as no image of the entry's own.
+    expect(form.querySelector('input[data-vercel-image]')).toBeNull();
+    expect((form.querySelector('input[data-vercel-team]') as HTMLInputElement).value).toBe(
+      VERCEL_ENTRY.vercel!.teamId,
+    );
+    await fireEvent.submit(form);
+    expect(configured()).toMatchObject({ cloudMachineId: VERCEL_ENTRY.id });
+    for (const key of ['teamId', 'projectId', 'image', 'apiKey'])
+      expect(configured()).not.toHaveProperty(key);
+  });
+
+  it('goes back to the public image when an own image is cleared', async () => {
+    const own = {
+      ...VERCEL_ENTRY,
+      vercel: { ...VERCEL_ENTRY.vercel!, image: 'acme/images/intent-node' },
+    };
+    const view = renderForm(own);
+    const form = formOf(view);
+    const image = form.querySelector('input[data-vercel-image]') as HTMLInputElement;
+    expect(image.value).toBe('acme/images/intent-node');
+    await fireEvent.input(image, { target: { value: '' } });
+    await fireEvent.submit(form);
+    expect(configured()).toMatchObject({ image: '' });
+  });
+
+  it('explains that a team or project cannot change while the entry has sandboxes', async () => {
+    const view = renderForm(VERCEL_ENTRY);
+    store.dispatch(cloudMachineOperationStarted(cloudConfigureKey(VERCEL_ENTRY.id), 'saving'));
+    store.dispatch(
+      cloudMachineOperationSettled(cloudConfigureKey(VERCEL_ENTRY.id), {
+        message: 'raw backend text',
+        inUse: true,
+      }),
+    );
+    const error = await vi.waitFor(() => {
+      const node = view.container.querySelector('[data-cloud-save-error]');
+      expect(node).not.toBeNull();
+      return node!.textContent ?? '';
+    });
+    expect(error).not.toContain('raw backend text');
+    expect(error).toContain('sandboxes');
+  });
+
+  it('explains a missing project in plain words', () => {
+    seed('vercel-setup-error');
+    const view = render(CloudMachineRow, {
+      entry: null,
+      newProvider: 'vercel',
+      editing: true,
+      onEdit: () => {},
+      onClose: () => {},
+    });
+    const error = view.container.querySelector('[data-cloud-key-error]')?.textContent ?? '';
+    expect(error).toContain('Vercel');
+    expect(error).toContain('project');
+    expect(error).not.toContain('404');
+  });
+
+  it('lists the sandboxes of a Vercel entry, with Open Vercel in its menu', async () => {
+    seed('vercel-providers');
+    const view = render(DevicesSettings);
+    const row = view.container.querySelector(
+      `[data-cloud-machine-row="${VERCEL_ENTRY.id}"]`,
+    ) as HTMLElement;
+    expect(row.getAttribute('data-cloud-provider')).toBe('vercel');
+    const list = row.querySelector('[data-cloud-sandboxes]');
+    expect(list?.getAttribute('aria-label')).toBe('Vercel sandboxes');
+    expect(list?.textContent).toContain('Preview deployer');
+    await fireEvent.click(within(row).getByRole('button', { name: /^Actions for / }));
+    expect(await screen.findByRole('menuitem', { name: 'Open Vercel' })).toBeTruthy();
   });
 });

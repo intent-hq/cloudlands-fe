@@ -29,6 +29,21 @@
  *       card only when agents.permissionPolicy (or INTENTD_PERMISSION_POLICY) is "interactive";
  *       under its default "allow" it approves unasked. See the header of the monorepo's
  *       scripts/dev-sandbox.sh for a ready-made sandbox command.
+ *     - workspaceApi: `workspace_api` calls ({ code, summary }) made in order through the
+ *       daemon-provided workspace MCP bridge before the reply; the daemon passes the bridge
+ *       only when started with MOCK_AGENT_SESSION_MCP=1. Example: a secret-request card
+ *       (needs agentFeatures.secretRequests and agentFeatures.hostExec on):
+ *         { "workspaceApi": [{ "summary": "Ask for a key", "code":
+ *             "return await ws.secret.request({ name: 'OPENROUTER_API_KEY', reason: 'Run the tests' });" }],
+ *           "response": "I need an API key to continue." }
+ *     - steering: { holdOn, before?, afterDelayMs? } — agent steer (intentd PROTOCOL
+ *       methods/agents.md "Steering a running turn"). `initialize` advertises
+ *       `_meta.steering.supported: true`. A prompt whose text contains `holdOn` streams
+ *       `before` (default "working-before-steer") and parks until `_session/steering`
+ *       arrives; that answers `{ outcome: "injected" }`, waits `afterDelayMs` (default 300),
+ *       streams `STEERED:<text>` and ends the parked turn. With no parked turn it answers
+ *       `{ outcome: "promptRequired" }`. Read at `initialize`, so set it before the agent
+ *       starts (MOCK_AGENT_BEHAVIOR or the behavior file).
  *   MOCK_AGENT_BEHAVIOR_FILE - path of a JSON file holding the same payload, re-read on every
  *     session/prompt. Takes precedence over MOCK_AGENT_BEHAVIOR when the file exists. The
  *     daemon spawns this agent with the env it was itself started with, so a test can only
@@ -37,7 +52,7 @@
  *     Gives the app time to finish chat initialization. Default: 3000. Set to 0 for no delay.
  */
 import readline from 'node:readline';
-import { createMockChild } from './mock-workspace-mcp.js';
+import { callWorkspaceApi, createMockChild } from './mock-workspace-mcp.js';
 import { respondToMockRequest } from './mock-acp-request.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -53,6 +68,8 @@ const pendingClientCalls = new Map();
 // Set once the daemon closes our stdin; client calls made after that cannot be answered.
 let stdinClosed = false;
 const STDIN_CLOSED_ERROR = { code: -32000, message: 'stdin closed' };
+// The `session/prompt` id parked by `behavior.steering.holdOn`, waiting for a steer.
+let steerParkedPromptId = null;
 
 // --- JSON-RPC helpers ---
 
@@ -94,14 +111,53 @@ function settleClientCall(msg) {
 
 // --- Method handlers ---
 
+function readBehavior() {
+  let behaviorRaw = process.env.MOCK_AGENT_BEHAVIOR || '{}';
+  const behaviorFile = process.env.MOCK_AGENT_BEHAVIOR_FILE;
+  if (behaviorFile && fs.existsSync(behaviorFile)) {
+    behaviorRaw = fs.readFileSync(behaviorFile, 'utf8');
+  }
+  try {
+    return JSON.parse(behaviorRaw);
+  } catch {
+    return { response: 'Mock agent received prompt.' };
+  }
+}
+
+function promptTextOf(params) {
+  return (params?.prompt ?? [])
+    .filter((part) => part.type === 'text')
+    .map((part) => part.text)
+    .join('\n');
+}
+
 async function handleInitialize(id) {
   // Simulate realistic provider timing — give frontend time to set up panel layout
   await new Promise((resolve) => setTimeout(resolve, 2000));
+  const steering = readBehavior().steering;
   return jsonrpcResult(id, {
     protocolVersion: 1,
     agentCapabilities: {},
     agentInfo: { name: 'mock-e2e', version: '1.0.0' },
+    ...(steering ? { _meta: { steering: { supported: true } } } : {}),
   });
+}
+
+function handleSteering(id, params) {
+  const steering = readBehavior().steering;
+  if (!steering) return jsonrpcError(id, -32601, 'Method not found: _session/steering');
+  if (steerParkedPromptId === null) {
+    return jsonrpcResult(id, { outcome: 'promptRequired', reason: 'noRunningTurn' });
+  }
+  const parked = steerParkedPromptId;
+  steerParkedPromptId = null;
+  const text = promptTextOf(params);
+  process.stderr.write(`[mock-agent] _session/steering: ${text.slice(0, 200)}\n`);
+  setTimeout(() => {
+    process.stdout.write(agentMessageChunk(`STEERED:${text}\n`) + '\n');
+    process.stdout.write(jsonrpcResult(parked, { stopReason: 'end_turn' }) + '\n');
+  }, steering.afterDelayMs ?? 300);
+  return jsonrpcResult(id, { outcome: 'injected' });
 }
 
 function agentMessageChunk(text) {
@@ -137,28 +193,17 @@ function handleSessionLoad(id) {
 }
 
 async function handleSessionPrompt(id, params) {
-  let behaviorRaw = process.env.MOCK_AGENT_BEHAVIOR || '{}';
-  const behaviorFile = process.env.MOCK_AGENT_BEHAVIOR_FILE;
-  if (behaviorFile && fs.existsSync(behaviorFile)) {
-    behaviorRaw = fs.readFileSync(behaviorFile, 'utf8');
-  }
-  let behavior;
-  try {
-    behavior = JSON.parse(behaviorRaw);
-  } catch {
-    behavior = { response: 'Mock agent received prompt.' };
-  }
-
-  const promptText = (params?.prompt ?? [])
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text)
-    .join('\n');
+  let behavior = readBehavior();
+  const promptText = promptTextOf(params);
   if (childFixture === undefined) childFixture = promptText.includes('CHILD_REQUEST:');
   if (behavior.child && childFixture) behavior = behavior.child;
   // Delegate once through the authenticated parent context. No fabricated IDs or metadata linkage.
   if (behavior.delegate && !delegated) {
     delegated = true;
     await createMockChild(mcpServers, behavior.delegate);
+  }
+  for (const call of Array.isArray(behavior.workspaceApi) ? behavior.workspaceApi : []) {
+    await callWorkspaceApi(mcpServers, call);
   }
 
   process.stderr.write(
@@ -194,7 +239,20 @@ async function handleSessionPrompt(id, params) {
     process.stderr.write(`[mock-agent] client call ${call.method} → ${outcome.slice(0, 200)}\n`);
   }
 
-  // 4. Stream response as agent_message_chunk updates
+  // 4. Steer hold: stream the first part, then park until `_session/steering` ends the turn.
+  if (
+    behavior.steering &&
+    typeof behavior.steering.holdOn === 'string' &&
+    promptText.includes(behavior.steering.holdOn)
+  ) {
+    process.stdout.write(
+      agentMessageChunk(behavior.steering.before ?? 'working-before-steer\n') + '\n',
+    );
+    steerParkedPromptId = id;
+    return null;
+  }
+
+  // 5. Stream response as agent_message_chunk updates
   if (Array.isArray(behavior.chunks)) {
     // Chunked streaming mode: send each chunk with a delay between them
     const chunkDelayMs = behavior.chunkDelayMs ?? 500;
@@ -214,7 +272,7 @@ async function handleSessionPrompt(id, params) {
     }
   }
 
-  // 5. End the turn — the prompt result carries the stop reason
+  // 6. End the turn — the prompt result carries the stop reason
   return jsonrpcResult(id, { stopReason: 'end_turn' });
 }
 
@@ -233,7 +291,14 @@ function handleMessage(msg) {
       return handleSessionLoad(id);
     case 'session/prompt':
       return handleSessionPrompt(id, params);
+    case '_session/steering':
+      return handleSteering(id, params);
     case 'session/cancel':
+      if (steerParkedPromptId !== null) {
+        const parked = steerParkedPromptId;
+        steerParkedPromptId = null;
+        process.stdout.write(jsonrpcResult(parked, { stopReason: 'cancelled' }) + '\n');
+      }
       // Acknowledge silently — no response needed for notifications
       return null;
     default:

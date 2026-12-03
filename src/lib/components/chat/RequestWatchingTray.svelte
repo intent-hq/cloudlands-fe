@@ -8,7 +8,7 @@
   } from '@fortawesome/free-solid-svg-icons';
   import { Button } from '$lib/components/ui/button';
   import { m } from '$shared/paraglide/messages.js';
-  import { getPresentedUserMessageText } from '$lib/utils/user-message-presentation';
+  import { getUserMessagePreviewText } from '$lib/utils/user-message-presentation';
   import {
     projectRequestConversation,
     type RequestConversationPresentation,
@@ -37,13 +37,13 @@
             class="max-w-full border-warning/50 bg-warning/5"
             labelClass="type-caption min-w-0"
             aria-label={m.chat_request_jumpToDecision_label({
-              request: getPresentedUserMessageText(request.prompt),
+              request: getUserMessagePreviewText(request.prompt),
             })}
             onclick={() => onJump(request.id)}
             data-testid="request-jump-chip"
           >
             <span class="shrink-0">{m.chat_request_waitingOnYou_label()}</span>
-            <span class="min-w-0 truncate">{getPresentedUserMessageText(request.prompt)}</span>
+            <span class="min-w-0 truncate">{getUserMessagePreviewText(request.prompt)}</span>
             <Fa icon={faArrowUpRightFromSquare} size={12} class="shrink-0" />
           </Button>
         {/each}

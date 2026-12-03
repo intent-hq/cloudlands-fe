@@ -4,6 +4,8 @@
  */
 import { notify } from '$lib/components/patterns/notify';
 import { errorReporter } from '$lib/utils/error-reporter';
+import { copyErrorReport } from '$lib/utils/error-report';
+import { loadBuildInfo } from '$lib/utils/build-info';
 import { selectSelectedModel } from '$store/renderer/slices/model/model-selectors';
 import {
   selectHidesAgentLifecycleActions,
@@ -23,34 +25,15 @@ const APP_NAME = 'Intent'; // i18n-ignore (brand name)
 
 /**
  * Copy error details to clipboard for support
- * (report body is agent/support-facing markdown, kept in English)
  */
 async function copyError(error: AppError): Promise<void> {
-  const lines = [
-    '## 🐛 Error Report', // i18n-ignore (support report content)
-    '',
-    `**Error:** ${error.title}`,
-    `**Message:** ${error.message}`,
-    `**Time:** ${formatDateTime(error.timestamp)}`,
-    `**ID:** \`${error.id}\``,
-    '',
-  ];
-
-  if (error.stack) {
-    lines.push('<details>');
-    lines.push('<summary>Stack Trace</summary>');
-    lines.push('');
-    lines.push('```');
-    lines.push(error.stack.split('\n').slice(0, 15).join('\n'));
-    lines.push('```');
-    lines.push('</details>');
-  }
-
-  lines.push('');
-  lines.push('---');
-  lines.push('*Paste this into a support message or GitHub issue.*'); // i18n-ignore (support report content)
-
-  await navigator.clipboard.writeText(lines.join('\n'));
+  await copyErrorReport({
+    title: error.title,
+    message: error.message,
+    id: error.id,
+    time: formatDateTime(error.timestamp),
+    stack: error.stack,
+  });
   notify.success(m.error_toast_copied_message());
 }
 
@@ -69,6 +52,7 @@ async function sendToAgent(error: AppError): Promise<void> {
 
   const report = errorReporter.generateReport(error, {
     workspaceId: workspace.id,
+    build: await loadBuildInfo(),
   });
 
   // i18n-ignore (agent prompt content)

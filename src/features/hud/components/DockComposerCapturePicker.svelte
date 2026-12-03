@@ -13,13 +13,30 @@
     state: media,
     labels,
     disabled = false,
+    surface = 'notch',
     onCapture,
     onSelect,
     onAlert,
   }: {
-    state: DockComposerMediaState;
-    labels: DockComposerMediaLabels;
+    state: Pick<
+      DockComposerMediaState,
+      | 'captureMode'
+      | 'captureModesAvailable'
+      | 'captureRevision'
+      | 'capturePending'
+      | 'captureDisabled'
+      | 'captureTooltip'
+      | 'alerts'
+    >;
+    labels: Pick<
+      DockComposerMediaLabels,
+      'capture' | 'captureModes' | 'captureMode' | 'captureOptions'
+    > & {
+      captureLimit?: string;
+      actionHints?: Pick<NonNullable<DockComposerMediaLabels['actionHints']>, 'capture'>;
+    };
     disabled?: boolean;
+    surface?: 'notch' | 'chat';
     onCapture: () => void;
     onSelect?: (mode: DockComposerCaptureMode) => void;
     onAlert?: () => void;
@@ -34,8 +51,12 @@
   const pickable = $derived(
     !!media.captureModesAvailable && !!menuLabels && !blocked && !media.alerts?.capture,
   );
+  // In the chat composer a click opens the mode menu: one stray click must not capture the screen.
+  const pressToPick = $derived(surface === 'chat');
   const modeLabel = $derived(
-    mode === 'fullscreen' ? labels.capture : (labels.captureMode?.[mode] ?? labels.capture),
+    mode === 'fullscreen' || pressToPick
+      ? labels.capture
+      : (labels.captureMode?.[mode] ?? labels.capture),
   );
   const tooltip = $derived(
     media.alerts?.capture ??
@@ -88,7 +109,7 @@
     if (target?.isConnected) void tick().then(() => target.focus({ preventScroll: true }));
   });
 
-  function show(input: 'hover' | 'keyboard' | 'touch'): void {
+  function show(input: 'hover' | 'keyboard' | 'press'): void {
     cancelTimers();
     if (!pickable) return;
     if (open) {
@@ -107,7 +128,7 @@
   }
   function enter(event: PointerEvent): void {
     clearTimeout(closeTimer);
-    if (!pickable || event.pointerType !== 'mouse' || open) return;
+    if (!pickable || pressToPick || event.pointerType !== 'mouse' || open) return;
     hoverTimer = setTimeout(() => show('hover'), 150);
   }
   function leave(): void {
@@ -130,7 +151,7 @@
   bind:ref={trigger}
   variant="ghost-light"
   size="icon-sm"
-  class="media-button capture-button"
+  class={surface === 'notch' ? 'media-button capture-button' : 'relative'}
   disabled={blocked}
   aria-label={modeLabel}
   aria-haspopup={pickable ? 'menu' : undefined}
@@ -140,7 +161,7 @@
   data-capture-mode={mode}
   {tooltip}
   {tooltipShortcut}
-  tooltipContentClass="dock-chrome-tooltip"
+  tooltipContentClass={surface === 'notch' ? 'dock-chrome-tooltip' : undefined}
   tooltipDisabled={open}
   onpointerenter={enter}
   onpointerleave={leave}
@@ -151,7 +172,7 @@
     if (event.pointerType === 'touch' && pickable) {
       holdTimer = setTimeout(() => {
         suppressClick = true;
-        show('touch');
+        show('press');
       }, 450);
     }
   }}
@@ -161,7 +182,7 @@
     if (!pickable) return;
     event.preventDefault();
     if ('pointerType' in event && event.pointerType === 'touch') suppressClick = true;
-    show('touch');
+    show('press');
   }}
   onkeydown={(event) => {
     if (
@@ -176,10 +197,15 @@
     event.stopPropagation();
     show('keyboard');
   }}
-  onclick={() => {
+  onclick={(event) => {
     cancelTimers();
     if (suppressClick) {
       suppressClick = false;
+      return;
+    }
+    if (pressToPick && pickable) {
+      if (open) open = false;
+      else show(event.detail === 0 ? 'keyboard' : 'press');
       return;
     }
     open = false;
@@ -206,6 +232,7 @@
     heading={labels.actionHints?.capture.label}
     shortcut={labels.actionHints?.capture.shortcut}
     focusChecked={keyboardOpen}
+    {surface}
     onSelect={choose}
     onpointerenter={() => clearTimeout(closeTimer)}
     onpointerleave={leave}

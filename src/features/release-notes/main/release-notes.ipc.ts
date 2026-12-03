@@ -7,7 +7,7 @@
  */
 import { BrowserWindow, ipcMain } from 'electron';
 import { z } from 'zod';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { mostRecentFrame } from '../../../main/frames';
 import { getAppWindows } from '../../../main/offscreen-window';
 import {
@@ -63,7 +63,7 @@ function claimPending(sender: Electron.WebContents): ReleaseNotesContent | null 
 export function setupReleaseNotesIPC(): void {
   ipcMain.handle(
     RELEASE_NOTES_CHANNELS.GET,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async (event) => {
         // Settings opens notes through GET directly, without a Help-menu push.
@@ -76,7 +76,7 @@ export function setupReleaseNotesIPC(): void {
   );
   ipcMain.handle(
     RELEASE_NOTES_CHANNELS.GET_PENDING,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async (event) => ({ success: true, data: claimPending(event.sender) }),
       RELEASE_NOTES_CHANNELS.GET_PENDING,
@@ -84,7 +84,7 @@ export function setupReleaseNotesIPC(): void {
   );
   ipcMain.handle(
     RELEASE_NOTES_CHANNELS.DISMISS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => {
         clearStartupNotes();

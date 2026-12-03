@@ -7,6 +7,7 @@ import type { BrowserWindow as BrowserWindowType } from 'electron';
 import fs from 'fs';
 import fsAsync from 'fs/promises';
 import { Logger } from '../shared/logger';
+import { intentOsRendererArguments } from '../shared/intent-os';
 import { registerWindowTitleListener, resolveAppTitle } from './utils/resolve-app-title';
 import { DeepLinkHandler } from '../features/deeplink/deep-link-handler';
 import { scrubToken } from '../features/deeplink/utils/scrub-token';
@@ -18,7 +19,11 @@ import {
 import { isInviteUri } from '../shared/utils/invite-uri';
 import { isMainOnlyLinkUri } from '../shared/utils/node-invite-uri';
 import { getMainWindow, setMainWindow } from './state';
-import { LOCAL_CONNECTION_ID } from '../shared/types/connections';
+import {
+  LOCAL_CONNECTION_ID,
+  SWITCH_TO_SETTINGS_TAB,
+  type ConnectionAgentTarget,
+} from '../shared/types/connections';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
 import {
@@ -86,6 +91,8 @@ import {
   markFrameWindow,
   stampWindowWithBackend,
 } from './window-backend';
+import { getTabWindowSessions, isTabWindow, markTabWindow } from './tab-window-identity';
+import { tabWindowRoute, type TabWindowDisplayMode } from '../shared/types/tab-window';
 import {
   focusedFrame,
   frameMachines,
@@ -156,6 +163,7 @@ export function buildRendererWebPreferences(): Electron.WebPreferences {
     contextIsolation: true,
     nodeIntegration: false,
     webviewTag: true,
+    additionalArguments: intentOsRendererArguments(),
   };
 }
 
@@ -497,6 +505,11 @@ export function unmarkWindowSessionTeardown(): void {
   isQuitTeardownInProgress = false;
 }
 
+/** Whether an app-quit/update-install teardown is closing the windows. */
+export function isWindowSessionTeardown(): boolean {
+  return isQuitTeardownInProgress;
+}
+
 // Invoked when a window that is not a frame (a HUD) is explicitly closed while
 // another window survives and nothing else uses its non-local machine, so its
 // pooled JSON-RPC client (socket, reconnect timers, subscriptions) can be
@@ -546,6 +559,18 @@ function frameFromWindow(window: BrowserWindowType): FrameSession | null {
   }
   const rail = getMachineRailSession(window);
   if (!rail) return null;
+  if (isTabWindow(window)) {
+    // A tab window saves its one machine, its page and its tab.
+    const tabWindow = getTabWindowSessions()?.sessionFor(window);
+    if (!tabWindow) return null;
+    const id = rail.selectedId;
+    return withPlacement(window, {
+      bounds: window.getBounds(),
+      machines: [{ id, route: tabWindowRoute(tabWindow.tabWindowId) }],
+      selectedId: id,
+      tabWindow,
+    });
+  }
   const restored = restoredFrames.get(window);
   const restoredRoute = (id: string) => restored?.machines.find((m) => m.id === id)?.route;
   const machines: FrameMachineSession[] = rail.machineIds.map((id) => {
@@ -725,6 +750,10 @@ async function createFrameWindow(opts: {
   setDockIcon?: boolean;
   /** False keeps the frame hidden until the caller shows it. */
   show?: boolean;
+  /** A tab window (one panel tab): frame pickers skip it. */
+  tabWindow?: boolean;
+  /** Open maximized (a tab window on Windows and other Linux desktops). */
+  maximize?: boolean;
 }): Promise<OpenedFrame> {
   const iconPath = resolveIcon(opts.setDockIcon ?? opts.setAsMain);
   const window = await createConfiguredWindow({
@@ -735,6 +764,7 @@ async function createFrameWindow(opts: {
     webPreferences: buildFramePageWebPreferences(),
   });
   markFrameWindow(window);
+  if (opts.tabWindow) markTabWindow(window);
   registerChatWindow(window);
   forwardRendererConsoleToMainLog(window);
   if (opts.setAsMain) {
@@ -749,6 +779,7 @@ async function createFrameWindow(opts: {
   // frame saved fullscreen restores fullscreen, not windowed at screen-sized
   // bounds.
   if (opts.isFullScreen) window.setFullScreen(true);
+  else if (opts.maximize) window.maximize();
   // The rail owner loads the frame page itself, once the shown machine has loaded.
   const contents = openFrameMachines(window, opts.machines, opts.selectedId);
   return { window, contents };
@@ -779,6 +810,30 @@ export async function openMachineFrame(opts: {
     setAsMain: false,
     show: opts.show,
   });
+}
+
+/**
+ * Open a tab window: a frame on one machine at its tab window page, full
+ * screen or maximized as `mode` says, on the display of the focused window.
+ */
+export async function openTabWindowFrame(opts: {
+  machineId: string;
+  route: string;
+  mode: TabWindowDisplayMode;
+}): Promise<BrowserWindowType> {
+  const focused = BrowserWindow.getFocusedWindow();
+  const display = focused ? screen.getDisplayMatching(focused.getBounds()) : null;
+  const { workArea } = display ?? screen.getPrimaryDisplay();
+  const { window } = await createFrameWindow({
+    bounds: { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height },
+    machines: [{ id: opts.machineId, route: opts.route }],
+    selectedId: opts.machineId,
+    isFullScreen: opts.mode === 'full-screen',
+    maximize: opts.mode === 'maximized',
+    setAsMain: false,
+    tabWindow: true,
+  });
+  return window;
 }
 
 /** Open a saved HUD pop-out, bound to the machine it was opened on. */
@@ -827,6 +882,7 @@ async function createWindowForFrame(
     restoredFrames.set(hud, frame);
     return hud;
   }
+  if (frame.tabWindow) return createTabWindowForFrame(frame, bounds);
   // The bare root route (older saved sessions) reopens on the bootstrap route.
   const machines = frame.machines.map((machine) =>
     machine.route === '/' ? { ...machine, route: DEFAULT_WINDOW_ROUTE } : machine,
@@ -841,6 +897,39 @@ async function createWindowForFrame(
   restoredFrames.set(window, frame);
   logger.info('Opened saved frame', { machines: frame.machines.length, isMain: setAsMain });
   return window;
+}
+
+/**
+ * Reopen a saved tab window. It registers with the tab window registry
+ * first, so the source window's restore sees it as open; a tab window that
+ * cannot come back (its tab is in another tab window) is skipped.
+ */
+async function createTabWindowForFrame(
+  frame: FrameSession,
+  bounds: FrameSession['bounds'],
+): Promise<BrowserWindowType | null> {
+  const record = frame.tabWindow;
+  const sessions = getTabWindowSessions();
+  if (!record || !sessions) return null;
+  const machineId = frame.selectedId;
+  if (!sessions.willRestore(record, machineId)) return null;
+  try {
+    const { window } = await createFrameWindow({
+      bounds,
+      machines: [{ id: machineId, route: tabWindowRoute(record.tabWindowId) }],
+      selectedId: machineId,
+      isFullScreen: frame.isFullScreen,
+      setAsMain: false,
+      tabWindow: true,
+    });
+    sessions.restored(window, record.tabWindowId);
+    restoredFrames.set(window, frame);
+    logger.info('Opened saved tab window');
+    return window;
+  } catch (error) {
+    sessions.restoreFailed(record.tabWindowId);
+    throw error;
+  }
 }
 
 /** Open a frame on one machine at `session.route` (a HUD route opens a HUD window). */
@@ -868,8 +957,10 @@ export async function createWindowForSession(
  */
 export async function restoreWindowsForBackend(toBackendId: string): Promise<void> {
   const parked = takeParkedFrames();
-  const frames = parked.filter((frame) => frameHolds(frame, toBackendId));
-  parkedFrames = parked.filter((frame) => !frames.includes(frame));
+  const held = parked.filter((frame) => frameHolds(frame, toBackendId));
+  parkedFrames = parked.filter((frame) => !held.includes(frame));
+  // Tab windows last: the frames their tabs go back to open first.
+  const frames = [...held.filter((f) => !f.tabWindow), ...held.filter((f) => f.tabWindow)];
   if (frames.length === 0) {
     logger.info('No saved frames for backend; opening a fresh window', { backendId: toBackendId });
     await createWindow(toBackendId);
@@ -880,7 +971,7 @@ export async function restoreWindowsForBackend(toBackendId: string): Promise<voi
     count: frames.length,
   });
   const isHud = (frame: FrameSession) => !!frame.machines[0].route?.startsWith(HUD_ROUTE_PREFIX);
-  const firstAppFrame = frames.findIndex((frame) => !isHud(frame));
+  const firstAppFrame = frames.findIndex((frame) => !isHud(frame) && !frame.tabWindow);
   for (let i = 0; i < frames.length; i++) {
     // Switching backends can restore app frames while its HUD is already open.
     if (isHud(frames[i]) && findExistingHudWindow(frames[i].machines[0].id)) continue;
@@ -891,13 +982,15 @@ export async function restoreWindowsForBackend(toBackendId: string): Promise<voi
 
 /**
  * Boot/dock-activate restore of every saved frame. Frames showing the active
- * machine restore first, so the first one becomes the main window. A frame
- * keeps the machines whose pooled client can be built via `connectBackend`
- * (injected — window.ts must not import backend.ipc; idempotent for
- * already-connected machines); a frame with none (forgotten remotes, missing
- * tokens) is skipped and kept saved. An unreachable-but-buildable machine
- * still restores behind the stopped overlay. Returns true when at least one
- * window was restored.
+ * machine restore first, so the first one becomes the main window. Each
+ * machine's pooled client is built via `connectBackend` (injected — window.ts
+ * must not import backend.ipc; idempotent for already-connected machines).
+ * A frame restores with every saved machine in saved order, whatever its
+ * client state: only the user removing a machine or forgetting it takes it
+ * out. A machine whose client cannot be built stays in the rail, greyed out,
+ * and the frame shows its saved machine only when that one can be built,
+ * else the first that can. A frame with no buildable machine is skipped and
+ * kept saved unchanged. Returns true when at least one window was restored.
  */
 export async function restoreAllBackendWindowSessions(
   activeBackendId: string,
@@ -905,6 +998,12 @@ export async function restoreAllBackendWindowSessions(
 ): Promise<boolean> {
   const frames = orderFramesForRestore(takeParkedFrames(), activeBackendId);
   parkedFrames = [];
+  // Saved tab windows count as open from the start: a source window whose
+  // layout restores before its tab window reopens must not take the tab back.
+  const sessions = getTabWindowSessions();
+  for (const frame of frames) {
+    if (frame.tabWindow) sessions?.willRestore(frame.tabWindow, frame.selectedId);
+  }
   const connectable = new Map<string, boolean>();
   const canConnect = async (id: string): Promise<boolean> => {
     let ok = connectable.get(id);
@@ -925,15 +1024,18 @@ export async function restoreAllBackendWindowSessions(
   };
   let restoredAny = false;
   for (const frame of frames) {
-    const usable = new Set<string>();
-    for (const machine of frame.machines) if (await canConnect(machine.id)) usable.add(machine.id);
-    const kept = keepFrameMachines(frame, (id) => usable.has(id));
-    if (!kept) {
+    const usable: string[] = [];
+    for (const machine of frame.machines) if (await canConnect(machine.id)) usable.push(machine.id);
+    if (usable.length === 0) {
       parkedFrames.push(frame);
+      if (frame.tabWindow) sessions?.restoreFailed(frame.tabWindow.tabWindowId);
       continue;
     }
-    const window = await createWindowForFrame(kept, !restoredAny);
+    const selectedId = usable.includes(frame.selectedId) ? frame.selectedId : usable[0];
+    const restore = selectedId === frame.selectedId ? frame : { ...frame, selectedId };
+    const window = await createWindowForFrame(restore, !restoredAny && !restore.tabWindow);
     if (window) restoredAny = true;
+    else if (restore.tabWindow) sessions?.restoreFailed(restore.tabWindow.tabWindowId);
   }
   if (restoredAny) logger.info('Restored saved frames', { count: frames.length });
   return restoredAny;
@@ -984,7 +1086,10 @@ export async function openLocalFrameBeforeClosingLast(): Promise<void> {
 /** {@link openOrFocusWindowsForBackend}; `mayJoin` false never adds the machine to a live frame. */
 async function openOrFocusMachine(backendId: string, mayJoin: boolean): Promise<void> {
   let shown = showInFrame(backendId)?.window ?? null;
-  if (!shown && mayJoin && isMachineRailEnabled()) {
+  // A saved frame holding the machine reopens with its other machines rather
+  // than the machine joining another frame, which would drop the saved one.
+  const parked = takeParkedFrames().some((frame) => frameHolds(frame, backendId));
+  if (!shown && !parked && mayJoin && isMachineRailEnabled()) {
     const recent = mostRecentFrame();
     if (recent && (await addMachineToFrame(recent, backendId)) && !recent.isDestroyed())
       shown = recent;
@@ -1016,24 +1121,47 @@ export function showWorkspaceInBackendWindow(backendId: string, workspaceId: str
 }
 
 /**
- * Show `agentId` of `workspaceId` in a frame holding `backendId`, as
+ * Show Settings → Machines in a frame holding `backendId`, as
+ * {@link showWorkspaceInBackendWindow} shows a workspace ("Switch to" in
+ * Settings → Machines). Returns false when no frame holds the machine.
+ */
+export function showHostsSettingsInBackendWindow(backendId: string): boolean {
+  const target = showInFrame(backendId);
+  if (!target?.contents) {
+    logger.warn('No window for backend to show Settings in', { backendId });
+    return false;
+  }
+  queueDeepLinkForRenderer(target.contents, {
+    type: 'settings',
+    params: { tab: SWITCH_TO_SETTINGS_TAB },
+  });
+  bringToFront(target.window);
+  return true;
+}
+
+/**
+ * Show an agent or panel tab of a workspace in a frame holding `backendId`, as
  * {@link showWorkspaceInBackendWindow} shows a workspace: the queued link opens
- * the workspace and then the agent, as a notification click does. Returns false
- * when no frame holds the machine.
+ * the workspace and then the agent or tab, as a notification click does. Returns
+ * false when no frame holds the machine.
  */
 export function showAgentInBackendWindow(
   backendId: string,
-  workspaceId: string,
-  agentId: string,
+  { workspaceId, agentId, tabId }: ConnectionAgentTarget,
 ): boolean {
   const target = showInFrame(backendId);
   if (!target?.contents) {
-    logger.warn('No window for backend to show agent in', { backendId, workspaceId, agentId });
+    logger.warn('No window for backend to show agent in', {
+      backendId,
+      workspaceId,
+      agentId,
+      tabId,
+    });
     return false;
   }
   queueDeepLinkForRenderer(target.contents, {
     type: 'notification',
-    params: { workspaceId, agentId },
+    params: { workspaceId, ...(agentId ? { agentId } : {}), ...(tabId ? { tabId } : {}) },
   });
   bringToFront(target.window);
   return true;

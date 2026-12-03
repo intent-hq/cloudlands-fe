@@ -1,8 +1,8 @@
 /**
  * @vitest-environment jsdom
  *
- * New Workspace → codebase picker → Sessions. The tab shows only on hosts with
- * `sessionImport: 1`. The session list request is not sent until the tab opens
+ * New Workspace → codebase picker → Import a session. The step shows only on hosts
+ * with `sessionImport: 1`. The session list request is not sent until the step opens
  * (listing starts every adapter). Picking a session picks its codebase: the
  * daemon's `repoRoot`, else a known repository holding its folder (older daemons
  * omit `repoRoot`); a row with neither is disabled with a short reason. The
@@ -71,72 +71,112 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-slice', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-slice')
+  >()),
   initializeGitHubAuth: () => ({ type: 'githubAuth/initialize' }),
   startGitHubAuth: () => ({ type: 'githubAuth/start' }),
   cancelGitHubAuth: () => ({ type: 'githubAuth/cancel' }),
   clearGitHubAuthError: () => ({ type: 'githubAuth/clearError' }),
 }));
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: mocks.selector(() => mocks.authenticated),
   selectGitHubAuthIsAuthenticating: mocks.selector(() => false),
   selectGitHubAuthDeviceFlow: mocks.selector(() => null),
   selectGitHubAuthError: mocks.selector(() => null),
   selectGitHubAuthRequiresDaemonAuth: mocks.selector(() => false),
 }));
-vi.mock('$store/renderer/slices/github-repos/github-repos-slice', () => ({
+vi.mock('$store/renderer/slices/github-repos/github-repos-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-repos/github-repos-slice')
+  >()),
   loadGithubRepos: () => ({ type: 'githubRepos/load' }),
 }));
-vi.mock('$store/renderer/slices/github-repos/github-repos-selectors', () => ({
+vi.mock('$store/renderer/slices/github-repos/github-repos-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-repos/github-repos-selectors')
+  >()),
   selectGithubRepos: mocks.selector(() => []),
   selectGithubReposError: mocks.selector(() => null),
   selectGithubReposLoaded: mocks.selector(() => true),
   selectGithubReposLoading: mocks.selector(() => false),
 }));
-vi.mock('$store/renderer/slices/github-repo-search/github-repo-search-slice', () => ({
-  searchGithubRepos: (query: string) => ({ type: 'githubRepoSearch/search', payload: [query] }),
-}));
-vi.mock('$store/renderer/slices/github-repo-search/github-repo-search-selectors', () => ({
-  selectGithubRepoSearchLastQuery: mocks.selector(() => ''),
-  selectGithubRepoSearchLoading: mocks.selector(() => false),
-  selectGithubRepoSearchResults: mocks.selector(() => []),
-}));
+vi.mock(
+  '$store/renderer/slices/github-repo-search/github-repo-search-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/github-repo-search/github-repo-search-slice')
+    >()),
+    searchGithubRepos: (query: string) => ({ type: 'githubRepoSearch/search', payload: [query] }),
+  }),
+);
+vi.mock(
+  '$store/renderer/slices/github-repo-search/github-repo-search-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/github-repo-search/github-repo-search-selectors')
+    >()),
+    selectGithubRepoSearchLastQuery: mocks.selector(() => ''),
+    selectGithubRepoSearchLoading: mocks.selector(() => false),
+    selectGithubRepoSearchResults: mocks.selector(() => []),
+  }),
+);
 
-vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors', () => ({
-  selectWorkspaceInitializerDismissedRecentRepoKeys: mocks.selector(() => ({})),
-  selectWorkspaceInitializerHydrated: mocks.selector(() => true),
-  selectWorkspaceInitializerDefaultParentPath: mocks.selector(() => ''),
-  selectWorkspaceInitializerRecentRepos: mocks.selector(() => mocks.state.recentRepos),
-  selectWorkspaceInitializerRemoteSetups: mocks.selector(() => []),
-  selectWorkspaceInitializerRecentRepoRefresh: mocks.selector(() => ({ status: 'ready' })),
-  selectWorkspaceInitializerDirectoryStatusCheck: mocks.selector(() => undefined),
-}));
-vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-slice', () => ({
-  setWorkspaceInitializerDefaultParentPath: (path: string) => ({
-    type: 'wi/parent',
-    payload: path,
+vi.mock(
+  '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors')
+    >()),
+    selectWorkspaceInitializerDismissedRecentRepoKeys: mocks.selector(() => ({})),
+    selectWorkspaceInitializerHydrated: mocks.selector(() => true),
+    selectWorkspaceInitializerDefaultParentPath: mocks.selector(() => ''),
+    selectWorkspaceInitializerRecentRepos: mocks.selector(() => mocks.state.recentRepos),
+    selectWorkspaceInitializerRemoteSetups: mocks.selector(() => []),
+    selectWorkspaceInitializerRecentRepoRefresh: mocks.selector(() => ({ status: 'ready' })),
+    selectWorkspaceInitializerDirectoryStatusCheck: mocks.selector(() => undefined),
   }),
-  setWorkspaceInitializerLastSelectedRepo: (repo: unknown) => ({ type: 'wi/last', payload: repo }),
-  setWorkspaceInitializerRecentRepos: (repos: unknown) => ({ type: 'wi/recent', payload: repos }),
-  setWorkspaceInitializerRemoteSetups: (s: unknown) => ({ type: 'wi/remote', payload: s }),
-  workspaceInitializerRecentReposRefreshRequested: (...payload: unknown[]) => ({
-    type: 'wi/refreshRequested',
-    payload,
+);
+vi.mock(
+  '$store/renderer/slices/workspace-initializer/workspace-initializer-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-slice')
+    >()),
+    setWorkspaceInitializerDefaultParentPath: (path: string) => ({
+      type: 'wi/parent',
+      payload: path,
+    }),
+    setWorkspaceInitializerLastSelectedRepo: (repo: unknown) => ({
+      type: 'wi/last',
+      payload: repo,
+    }),
+    setWorkspaceInitializerRecentRepos: (repos: unknown) => ({ type: 'wi/recent', payload: repos }),
+    setWorkspaceInitializerRemoteSetups: (s: unknown) => ({ type: 'wi/remote', payload: s }),
+    workspaceInitializerRecentReposRefreshRequested: (...payload: unknown[]) => ({
+      type: 'wi/refreshRequested',
+      payload,
+    }),
+    workspaceInitializerRecentReposRefreshReleased: (...payload: unknown[]) => ({
+      type: 'wi/refreshReleased',
+      payload,
+    }),
+    workspaceInitializerDirectoryStatusRequested: (...payload: unknown[]) => ({
+      type: 'wi/directoryRequested',
+      payload,
+    }),
+    workspaceInitializerDirectoryStatusReleased: (...payload: unknown[]) => ({
+      type: 'wi/directoryReleased',
+      payload,
+    }),
   }),
-  workspaceInitializerRecentReposRefreshReleased: (...payload: unknown[]) => ({
-    type: 'wi/refreshReleased',
-    payload,
-  }),
-  workspaceInitializerDirectoryStatusRequested: (...payload: unknown[]) => ({
-    type: 'wi/directoryRequested',
-    payload,
-  }),
-  workspaceInitializerDirectoryStatusReleased: (...payload: unknown[]) => ({
-    type: 'wi/directoryReleased',
-    payload,
-  }),
-}));
-vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
+);
+vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/workspace/workspace-slice')>()),
   replaceWorkspaceList: (workspaces: unknown) => ({
     type: 'workspace/replace',
     payload: workspaces,
@@ -145,26 +185,38 @@ vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
 vi.mock('$store/renderer/slices/workspace/utils/workspace.client', () => ({
   workspaceClient: { list: vi.fn(async () => ({ ok: true, data: [] })) },
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceItems: mocks.selector(() => []),
 }));
-vi.mock('$store/renderer/slices/feature-codes/feature-codes-selectors', () => ({
+vi.mock('$store/renderer/slices/feature-codes/feature-codes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/feature-codes/feature-codes-selectors')
+  >()),
   selectIsFeatureEnabled: mocks.selector(() => false),
 }));
 
-vi.mock('$store/renderer/slices/importable-sessions/importable-sessions-selectors', () => ({
-  selectSessionImportSupported: mocks.selector(() => mocks.sessionImport),
-  selectImportableSessions: mocks.selector(() =>
-    mocks.sessions.map((session) => ({
-      ...session,
-      key: `${session.provider}:${session.sessionId}`,
-    })),
-  ),
-  selectImportableSessionsStatus: mocks.selector(() => mocks.sessionStatus),
-  selectImportableSessionProviders: mocks.selector(() => [
-    { id: 'claude-code', label: 'Claude Code', status: 'ok' },
-  ]),
-}));
+vi.mock(
+  '$store/renderer/slices/importable-sessions/importable-sessions-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/importable-sessions/importable-sessions-selectors')
+    >()),
+    selectSessionImportSupported: mocks.selector(() => mocks.sessionImport),
+    selectImportableSessions: mocks.selector(() =>
+      mocks.sessions.map((session) => ({
+        ...session,
+        key: `${session.provider}:${session.sessionId}`,
+      })),
+    ),
+    selectImportableSessionsStatus: mocks.selector(() => mocks.sessionStatus),
+    selectImportableSessionProviders: mocks.selector(() => [
+      { id: 'claude-code', label: 'Claude Code', status: 'ok' },
+    ]),
+  }),
+);
 vi.mock('$store/renderer/slices/provider-catalog/provider-catalog-selectors', async (orig) => ({
   ...(await orig<object>()),
   selectProviderDisplayName: { select: (_state: unknown, provider: string) => provider },
@@ -258,7 +310,7 @@ function renderPicker(selected: Record<string, unknown> | null = null) {
   return { ...view, onSelect };
 }
 
-async function openSessionsTab(container: HTMLElement) {
+async function openSessionsStep(container: HTMLElement) {
   await fireEvent.click(container.querySelector('button')!);
   await fireEvent.click(await screen.findByTestId('repo-form-import-session'));
   return screen.findByTestId('import-session-tab');
@@ -278,40 +330,60 @@ beforeEach(() => {
   mocks.dispatch.mockClear();
 });
 
-describe('RepoSelector Sessions tab', () => {
+describe('RepoSelector Import a session step', () => {
   afterEach(() => cleanup());
 
-  it('does not request the session list until the Sessions tab opens', async () => {
+  it('opens Import a session as its own step and lists sessions only there', async () => {
     mocks.sessions = [];
     mocks.sessionStatus = 'idle';
     const { container } = renderPicker();
     expect(requests()).toHaveLength(0);
 
     await fireEvent.click(container.querySelector('button')!);
-    await screen.findByTestId('repo-form-import-session');
-    await fireEvent.click(screen.getByTestId('repo-form-add'));
-    expect(requests()).toHaveLength(0);
+    await fireEvent.click(await screen.findByTestId('repo-form-add'));
+    expect(screen.getByRole('tab', { name: 'Existing folder' })).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: 'Sessions' })).toBeNull();
     expect(screen.queryByTestId('import-session-tab')).toBeNull();
+    expect(requests()).toHaveLength(0);
 
-    await fireEvent.click(screen.getByRole('tab', { name: 'Sessions' }));
+    await fireEvent.click(screen.getByTestId('repo-form-back'));
+    await fireEvent.click(await screen.findByTestId('repo-form-import-session'));
     await screen.findByTestId('import-session-tab');
+    expect(screen.queryByRole('tab')).toBeNull();
     await waitFor(() => expect(requests()).toHaveLength(1));
     expect((requests()[0][0] as { payload: unknown[] }).payload[0]).toBe('');
+
+    await fireEvent.click(screen.getByTestId('repo-form-back'));
+    await fireEvent.click(await screen.findByTestId('repo-form-add'));
+    expect(screen.queryByTestId('import-session-tab')).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Existing folder' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
   });
 
-  it('hides the Sessions tab on a host without session import', async () => {
+  it('hides Import a session on a host without session import', async () => {
     mocks.sessionImport = false;
     const { container } = renderPicker();
     await fireEvent.click(container.querySelector('button')!);
-    await fireEvent.click(await screen.findByTestId('repo-form-add'));
-    expect(screen.queryByRole('tab', { name: 'Sessions' })).toBeNull();
+    expect(await screen.findByTestId('repo-form-add')).toBeTruthy();
     expect(screen.queryByTestId('repo-form-import-session')).toBeNull();
     expect(requests()).toHaveLength(0);
   });
 
+  it('falls back to Add codebase when session import becomes unavailable on the open step', async () => {
+    const { container } = renderPicker();
+    await openSessionsStep(container);
+    mocks.sessionImport = false;
+    for (const notify of mocks.listeners) notify();
+    await waitFor(() => expect(screen.queryByTestId('import-session-tab')).toBeNull());
+    expect(screen.getByRole('tab', { name: 'Existing folder' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+  });
+
   it('picks the codebase from repoRoot, or a known repository, and disables the rest', async () => {
     const { container, onSelect } = renderPicker();
-    const tab = await openSessionsTab(container);
+    const tab = await openSessionsStep(container);
     const rows = within(tab).getAllByRole('option');
     expect(rows).toHaveLength(3);
     expect(rows[0].getAttribute('aria-disabled')).not.toBe('true');
@@ -333,7 +405,7 @@ describe('RepoSelector Sessions tab', () => {
 
   it('passes the daemon repoRoot and branch with the pick', async () => {
     const { container, onSelect } = renderPicker();
-    const tab = await openSessionsTab(container);
+    const tab = await openSessionsStep(container);
     await choose(within(tab).getAllByRole('option')[0]);
     await waitFor(() => expect(onSelect).toHaveBeenCalledTimes(1));
     expect(onSelect.mock.calls[0][0]).toEqual({
@@ -346,13 +418,13 @@ describe('RepoSelector Sessions tab', () => {
     });
   });
 
-  it('reuses kept rows when the tab reopens', async () => {
+  it('reuses kept rows when the step reopens', async () => {
     mocks.appState = {
       ...withLegacyPrincipal({}),
       importableSessions: { status: 'ready', query: '', provider: '' },
     };
     const { container } = renderPicker();
-    await openSessionsTab(container);
+    await openSessionsStep(container);
     expect(requests()).toHaveLength(0);
   });
 

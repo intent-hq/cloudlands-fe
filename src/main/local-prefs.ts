@@ -201,7 +201,10 @@ export async function setDockLabEnabledLocalPref(enabled: boolean): Promise<void
   return write;
 }
 
-/** While the dock lab is on, the dock is visible by default; Window menu changes persist locally. */
+/**
+ * While the dock lab is on, the dock is visible by default; Window menu
+ * changes persist locally and always win.
+ */
 export async function getDockEnabledLocalPref(): Promise<boolean> {
   return (await getLocalPref('dockEnabled')) !== false;
 }

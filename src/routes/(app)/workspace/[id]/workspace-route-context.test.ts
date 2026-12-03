@@ -46,19 +46,41 @@ vi.mock('$app/state', () => {
     },
   };
 });
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: () => readable(null),
   selectWorkspaceItems: () => readable(mocks.workspaceItems),
 }));
-vi.mock('$app/navigation', () => ({ replaceState: mocks.replaceState }));
-vi.mock('$store/renderer/store', () => ({ store: { dispatch: mocks.dispatch } }));
-vi.mock('$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-selectors', () => ({
-  selectWorkspaceLoadState: () => mocks.loadStatus,
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  replaceState: mocks.replaceState,
 }));
-vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: mocks.dispatch,
+  }),
+}));
+vi.mock(
+  '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-selectors')
+    >()),
+    selectWorkspaceLoadState: () => mocks.loadStatus,
+  }),
+);
+vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/tab-state/tab-state-selectors')
+  >()),
   selectActiveWorkspaceIds: () => readable(mocks.openWorkspaceIds),
 }));
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectBrowserWorkspaceIds: () => readable(mocks.browserWorkspaceIds),
 }));
 vi.mock('./WorkspaceSurface.svelte', async () => {

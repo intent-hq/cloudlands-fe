@@ -114,6 +114,7 @@
   import { selectAgentQueueMessages } from '$store/renderer/slices/agent-queue/agent-queue-selectors';
   import {
     selectCanAdministerHost,
+    selectConversationGoalSupported,
     selectHostRole,
     selectPrincipalSnapshot,
   } from '$store/renderer/slices/principal/principal-selectors';
@@ -269,7 +270,15 @@
   import ChiefStarterPrompts from './ChiefStarterPrompts.svelte';
 
   import SuggestedPrompts from './SuggestedPrompts.svelte';
-  import { publishFocusedChatSuggestions } from '$features/hardware-console/prompt-picker/chat-suggestions';
+  import { selectAutocompleteActive } from '$store/renderer/slices/autocomplete-settings/autocomplete-settings-selectors';
+  import {
+    autocompleteTurnsFromMessages,
+    buildAutocompleteContext,
+  } from '$features/autocomplete/utils/autocomplete-context';
+  import {
+    isReachablePromptTarget,
+    publishFocusedChatSuggestions,
+  } from '$features/hardware-console/prompt-picker/chat-suggestions';
   import QuestionWizard, { type QuestionAnswer } from './questions/QuestionWizard.svelte';
   import SecretRequestCards from './secrets/SecretRequestCards.svelte';
   import { deriveSecretRequestTranscript } from './secrets/pending-secret-requests';
@@ -386,6 +395,7 @@
   import { Skeleton } from '$lib/components/ui/skeleton';
   import AttentionRequestBanner from './AttentionRequestBanner.svelte';
   import AgentPlacementNotice from '$features/remote-machines/AgentPlacementNotice.svelte';
+  import { selectHomeOpeningNodeId } from '$features/workspace-home/workspace-home-selectors';
   import {
     agentCloudStartFailure,
     agentCloudStarting,
@@ -464,6 +474,7 @@
   import {
     selectChatAuroraEnabled,
     selectCollapseToolRuns,
+    selectCollapseIntermediateOutput,
     selectIsAgentMonospace,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
@@ -495,12 +506,19 @@
     selectProviderAuthFailureGuidance,
     selectProviderCatalogLoaded,
     selectProviderConfigurationLabel,
+    selectTerminalLoginProviderId,
   } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
+  import { providerLoginRequested } from '$store/renderer/slices/agent-availability/agent-availability-slice';
 
   import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
   import { canChangeAgentProvider as resolveCanChangeAgentProvider } from './provider-lock';
   import ChatContentLane from './ChatContentLane.svelte';
   import ChatTurnNotice from './ChatTurnNotice.svelte';
+  import GoalStrip from '$features/conversation-goal/components/GoalStrip.svelte';
+  import { goalCommandSendRequested } from '$features/conversation-goal/conversation-goal-actions';
+  import { isGoalCommandText } from '$features/conversation-goal/utils/goal-command';
+  import { goalErrorMessage } from '$features/conversation-goal/utils/goal-error-message';
+  import { InputMessage } from '$lib/components/ui/input-message';
   import { rendersReasoningAsText, suggestedPromptsFromBlocks } from './prepare-message-blocks';
   import { getModelChangeNotice } from './model-change-notice';
   import { getEffortChangeNotice } from './effort-change-notice';
@@ -520,6 +538,7 @@
     type ChatSearchMatch,
     type ChatSearchOptions,
   } from './chat-search';
+  import { searchDisclosureStateKey, TURN_FOLD_DISCLOSURE_ID } from './turn-fold';
   import { requestSearchDisclosure } from './chat-search-disclosure';
   import { resolveHydratedInputModel } from './input-hydration';
   import {
@@ -547,6 +566,7 @@
 
   const chatAuroraEnabled$ = selectChatAuroraEnabled();
   const collapseToolRuns$ = selectCollapseToolRuns();
+  const collapseIntermediateOutput$ = selectCollapseIntermediateOutput();
   const isAgentMonospace = selectIsAgentMonospace();
 
   // Constants
@@ -586,6 +606,8 @@
     }) => void;
     /** Whether this panel is focused (has DOM focus within panel wrapper) */
     isPanelFocused?: boolean;
+    /** The only chat on screen (Home's preview): the hardware prompt picker uses it while no chat has focus. */
+    isFallbackPromptTarget?: boolean;
     onNavigationStateChange?: (state: ChatNavigationState) => void;
     onTaskProgressChange?: (tasks: TaskProgressItem[]) => void;
   }
@@ -613,6 +635,7 @@
     onFocus,
     onChatUpdate,
     isPanelFocused = false,
+    isFallbackPromptTarget = false,
     onNavigationStateChange,
     onTaskProgressChange,
   }: Props = $props();
@@ -649,6 +672,7 @@
   const reasoningAsText = $derived(rendersReasoningAsText($agentSession$));
   const agentSessionIsStreaming$ = selectAgentSessionIsStreaming(agentIdStore);
   const agentMessages$ = selectAgentMessages(agentIdStore);
+  const autocompleteActive$ = selectAutocompleteActive();
   const submissionDisplay$ = selectAgentSubmissionDisplay(agentIdStore, workspaceIdStore);
   const queuedMessages$ = selectAgentQueueMessages(agentIdStore);
   // Bridges the gap between a turn ending and the daemon starting the queued
@@ -987,6 +1011,7 @@
   // DEBUG: Unique instance ID to detect duplicate ChatPanel mounts
   const instanceId = Math.random().toString(36).substring(2, 8);
   const retryAgentUi$ = selectRetryAgentUi(workspaceIdStore, instanceId);
+  const homeOpeningNodeId$ = selectHomeOpeningNodeId(workspaceIdStore);
   const questionUiConsumer$ = selectQuestionUiConsumer(instanceId);
   const inlineVisualDrafts$ = selectInlineVisualDrafts(instanceId);
   const userMessageIndexUi$ = selectUserMessageIndexUi(workspace?.id ?? '', instanceId);
@@ -1309,6 +1334,14 @@
     }
     return suggestedPromptsFromBlocks(lastAssistantMessage.contentBlocks ?? [], reasoningAsText);
   });
+
+  // Composer autocomplete context (Contract §6.2): read lazily, only when a request fires.
+  function readAutocompleteContext(): string {
+    return buildAutocompleteContext(
+      autocompleteTurnsFromMessages($agentMessages$),
+      suggestedPrompts,
+    );
+  }
 
   // Agent Q&A: the daemon's pending marker is authoritative when present, so
   // its selected question-bearing assistant message stays pending across later
@@ -1760,6 +1793,8 @@
   const chatSearchOptions: ChatSearchOptions = $derived({
     // Shared responses retain the raw paths of each original source message.
     collapseToolRuns: false,
+    // The condensed response owns its work summary, so the per-message fold steps aside.
+    collapseIntermediateOutput: $collapseIntermediateOutput$ && !$collapseToolRuns$,
     workspaceId: workspace?.id ? String(workspace.id) : undefined,
     reasoningAsText,
   });
@@ -1881,10 +1916,8 @@
         (opened.key
           ? [...keep].some(
               (id) =>
-                operationalPanel.resolveTarget(
-                  keepMessageId,
-                  id.replace(/^(?:group|thinking):/, ''),
-                ) === opened.key,
+                searchDisclosureStateKey(keepMessageId, id, operationalPanel.resolveTarget) ===
+                opened.key,
             )
           : keep.has(opened.disclosureId))
       ) {
@@ -1934,8 +1967,9 @@
     await revealResponseActivity(match.messageId, current, true);
     if (!current()) return;
     for (const id of match.disclosurePath) {
+      // Automatic rows and the fold row sit outside the windowed rows and are always mounted.
       const row =
-        id === 'automatic'
+        id === 'automatic' || id === TURN_FOLD_DISCLOSURE_ID
           ? undefined
           : await materializeSearchRow(
               match.messageId,
@@ -1958,10 +1992,7 @@
           searchOpenedDisclosures.push({
             messageId: match.messageId,
             disclosureId: id,
-            key: operationalPanel.resolveTarget(
-              match.messageId,
-              id.replace(/^(?:group|thinking):/, ''),
-            ),
+            key: searchDisclosureStateKey(match.messageId, id, operationalPanel.resolveTarget),
           });
         await tick();
         if (!current()) return;
@@ -2935,16 +2966,22 @@
   );
 
   // Share the focused chat's suggestions with the hardware joystick ring, which
-  // sends them exactly like a click. Gated like the Ctrl/Alt+1-3 shortcut, minus
-  // its chip-visibility check: the ring shows the suggestion text itself.
+  // sends them exactly like a click, and its composer for used prompts when no
+  // text field has focus. Gated like the Ctrl/Alt+1-3 shortcut, minus its
+  // chip-visibility check: the ring shows the suggestion text itself.
   $effect(() => {
-    if (!isActive || !isChatFocused || isRetiredSession || deferTranscriptReveal) return;
-    if (suggestedPrompts.length === 0) return;
-    return publishFocusedChatSuggestions({
-      ownerId: agentId,
-      prompts: suggestedPrompts,
-      send: (prompt) => handleSelectSuggestedPrompt(prompt),
-    });
+    if (!isActive || isRetiredSession || deferTranscriptReveal) return;
+    if (!isChatFocused && !isFallbackPromptTarget) return;
+    return publishFocusedChatSuggestions(
+      {
+        ownerId: agentId,
+        prompts: suggestedPrompts,
+        send: (prompt) => handleSelectSuggestedPrompt(prompt),
+        insert: (text) => !draftManager.gateVisible && (inputComponent?.insertText(text) ?? false),
+        available: () => isReachablePromptTarget(panelElement),
+      },
+      { fallback: !isChatFocused },
+    );
   });
 
   // The utility stack never precedes the transcript. Once transcript hydration
@@ -3015,6 +3052,28 @@
       $agentSession$?.model,
       effectiveError,
     );
+  });
+
+  const chatLoginProviderId = $derived.by(() => {
+    void $providerCatalogLoaded$;
+    return selectTerminalLoginProviderId.select(
+      appStore.state,
+      $agentSession$,
+      chatAuthGuidance?.providerId,
+    );
+  });
+
+  async function runLoginInTerminal(providerId: string) {
+    try {
+      await appStore.dispatch(providerLoginRequested(providerId));
+    } catch (cause) {
+      notify.error(cause instanceof Error ? cause.message : m.terminal_adapter_openFailed_error());
+    }
+  }
+
+  const chatRunLogin = $derived.by(() => {
+    const providerId = chatLoginProviderId;
+    return providerId ? () => void runLoginInTerminal(providerId) : undefined;
   });
 
   // Create a synthetic message object for the pending prompt to use with ChatMessage component
@@ -3874,12 +3933,24 @@
           container.scrollTop;
         if (previousScrollTop > spacerTopDoc) compensation += restated.below - previousBelow;
       }
+      // Past the spacer, hold the visible row instead of writing an absolute
+      // scrollTop: rows prepended in the same flush move it too, and native
+      // anchoring may or may not have absorbed them. The absolute write
+      // painted one frame shifted by their height (the scroll-up flicker).
+      const anchor =
+        compensation !== 0 && previousScrollTop >= previousAbove
+          ? captureScrollAnchor(container)
+          : null;
       virtualSpacerHeight = restated.above;
       virtualSpacerBelowHeight = restated.below;
       if (compensation === 0) return;
       tick().then(() => {
-        if (!isActive || isComponentDestroyed || !scrollContainer) return;
-        scrollContainer.scrollTop = Math.max(0, previousScrollTop + compensation);
+        if (!isActive || isComponentDestroyed || scrollContainer !== container) return;
+        if (anchor && canRestoreScrollAnchor(container, anchor)) {
+          restoreScrollAnchor(container, anchor);
+          return;
+        }
+        container.scrollTop = Math.max(0, previousScrollTop + compensation);
       });
     });
   });
@@ -4200,8 +4271,8 @@
   });
 
   // No-jump prepends/refills: history rows landing above the viewport would
-  // shift the reading position (native scroll anchoring is disabled on the
-  // container). Capture an element anchor BEFORE the DOM updates and restore
+  // shift the reading position (native scroll anchoring does not reliably
+  // absorb them). Capture an element anchor BEFORE the DOM updates and restore
   // it after — this composes with the LazyTurn height ledger, which only
   // compensates height CHANGES of existing turns, never new siblings.
   let anchoredHistoryMessages: AgentMessage[] | undefined;
@@ -4253,6 +4324,9 @@
         if (shouldFollowBottom && !showSearch) followToBottom(container);
         return;
       }
+      // Restore before paint: a prepend that lands while a frame is already
+      // rendering would otherwise paint shifted until the next frame.
+      if (anchor) restoreScrollAnchor(container, anchor);
       requestAnimationFrame(() => {
         if (!isCurrent() || !anchor || (shouldFollowBottom && !showSearch)) return;
         restoreScrollAnchor(container, anchor);
@@ -5077,6 +5151,7 @@
       humanResponse: $collapseToolRuns$,
       previousResponseKeys:
         $collapseToolRuns$ && previousResponseOwner === agentId ? previousResponseKeys : undefined,
+      keepMessageId: newMessagesDividerAnchorId,
     });
     previousResponseOwner = agentId;
     previousResponseKeys = $collapseToolRuns$ ? indexed.turnKeyByMessageId : undefined;
@@ -6895,6 +6970,8 @@
 
   function performLocalSendCleanup(options: {
     clearInput?: boolean;
+    /** Keep context chips and checked panels (a `/goal` command never sends them). */
+    keepContext?: boolean;
     followBottom?: boolean;
     historyText?: string | null;
   }) {
@@ -6919,13 +6996,15 @@
       // Once this send owns the empty state, that stale response must not
       // restore the just-sent prompt into the editor.
       draftManager.invalidatePendingRestore();
-      setContextItems([]);
-      // Checked panels/selections were folded into this send; uncheck them so
-      // they do not ride along with the next message. A selection write still
-      // deferred to the next frame must land first, or it would re-check
-      // itself after the cleanup.
-      flushPendingSelectionWrites();
-      appStore.dispatch(clearMultiPanelChecked());
+      if (!options.keepContext) {
+        setContextItems([]);
+        // Checked panels/selections were folded into this send; uncheck them so
+        // they do not ride along with the next message. A selection write still
+        // deferred to the next frame must land first, or it would re-check
+        // itself after the cleanup.
+        flushPendingSelectionWrites();
+        appStore.dispatch(clearMultiPanelChecked());
+      }
       inputValue = '';
       inputComponent?.clear();
       commitDraftWrite('');
@@ -6956,6 +7035,60 @@
   });
   onDestroy(() => pendingEvidenceSend?.controller.abort());
 
+  // Conversation goal: a leading `/goal` composer send is a daemon command,
+  // not a message. It gets no optimistic bubble, launch animation or thinking
+  // state; the composer clears only when the daemon accepts it.
+  const goalSupported$ = selectConversationGoalSupported();
+  let goalCommandError = $state<string | null>(null);
+  // The agent whose `/goal` request is in flight; a late outcome for another
+  // agent (the panel switched) is ignored and never blocks this one.
+  let goalCommandPendingAgent: string | null = null;
+  $effect(() => {
+    void inputValue;
+    void agentId;
+    goalCommandError = null;
+  });
+
+  function sendGoalCommand(text: string): boolean {
+    if (!$goalSupported$ || !workspace || !isGoalCommandText(text)) return false;
+    if (goalCommandPendingAgent === agentId) return true;
+    const sentAgentId = agentId;
+    const capture = draftManager.captureDraft();
+    const { imageBlocks, fileBlocks } = extractAttachmentBlocks([
+      ...getContextItems(),
+      ...(inputComponent?.getInlineImageContextItems?.() ?? []),
+    ]);
+    if (imageBlocks.length > 0 || fileBlocks.length > 0 || (capture?.attachments.length ?? 0) > 0) {
+      goalCommandError = goalErrorMessage({ kind: 'attachments' });
+      return true;
+    }
+    goalCommandPendingAgent = sentAgentId;
+    goalCommandError = null;
+    void appStore
+      .dispatch(goalCommandSendRequested(workspace.id, sentAgentId, text))
+      .then((outcome) => {
+        if (agentId !== sentAgentId) return;
+        if (!outcome.ok) {
+          goalCommandError = goalErrorMessage(outcome.error);
+          return;
+        }
+        if (capture ? draftManager.isCurrentDraft(capture) : inputValue === text)
+          void performLocalSendCleanup({
+            clearInput: true,
+            keepContext: true,
+            followBottom: true,
+            historyText: text,
+          });
+      })
+      .catch(() => {
+        if (agentId === sentAgentId) goalCommandError = goalErrorMessage({ kind: 'failed' });
+      })
+      .finally(() => {
+        if (goalCommandPendingAgent === sentAgentId) goalCommandPendingAgent = null;
+      });
+    return true;
+  }
+
   // Handle sending messages
   function handleSend(text: string, source: ChatSendSource) {
     // Gather DOM state only. Validation, queue decisions, serialization,
@@ -6969,6 +7102,7 @@
       return;
     }
     flushPendingDraftWrite();
+    if (source === 'composer' && sendGoalCommand(text)) return;
 
     // A suggested prompt sends bare and leaves the composer intact; only a
     // composer submit reads (and afterwards clears) the composer's context.
@@ -7249,6 +7383,8 @@
     const pickedMentions = inputComponent?.getPickedMentionsMetadata?.();
     if (!workspace || !isActive) return;
     flushPendingDraftWrite();
+    // A command never interrupts the running turn: it applies at once.
+    if (sendGoalCommand(text)) return;
 
     logger.info('Force submit triggered', { agentId });
 
@@ -7763,6 +7899,13 @@
       {/key}
     {/if}
   {/snippet}
+  <!-- Pinned conversation goal (hidden when unset or unsupported) -->
+  <GoalStrip
+    workspaceId={workspace?.id}
+    {agentId}
+    readonly={isRetiredSession}
+    class="relative z-20 shrink-0"
+  />
 
   <!-- Messages Area -->
   <div
@@ -7803,6 +7946,7 @@
     <!-- followBottom, native anchoring, and the LazyTurn ledger own scroll compensation. -->
     <div
       bind:this={scrollContainer}
+      data-lightbox-gallery
       use:fillChatViewport={{
         enabled:
           isActive &&
@@ -8071,6 +8215,7 @@
                           error={turnFailureError}
                           recoveryState={failureTranscript.current.state}
                           authGuidance={chatAuthGuidance}
+                          onRunLogin={chatRunLogin}
                           sessionCorrupted={effectiveSessionCorrupted}
                           failedAt={effectiveFailedAt}
                           modelUnavailable={$chatModelUnavailable$}
@@ -8103,6 +8248,7 @@
                         error={turnFailureError}
                         recoveryState={failureTranscript.current.state}
                         authGuidance={chatAuthGuidance}
+                        onRunLogin={chatRunLogin}
                         sessionCorrupted={effectiveSessionCorrupted}
                         failedAt={effectiveFailedAt}
                         modelUnavailable={$chatModelUnavailable$}
@@ -8197,6 +8343,7 @@
                           error={turnFailureError}
                           recoveryState={failureTranscript.current.state}
                           authGuidance={chatAuthGuidance}
+                          onRunLogin={chatRunLogin}
                           sessionCorrupted={effectiveSessionCorrupted}
                           failedAt={effectiveFailedAt}
                           modelUnavailable={$chatModelUnavailable$}
@@ -8229,6 +8376,7 @@
                         error={turnFailureError}
                         recoveryState={failureTranscript.current.state}
                         authGuidance={chatAuthGuidance}
+                        onRunLogin={chatRunLogin}
                         sessionCorrupted={effectiveSessionCorrupted}
                         failedAt={effectiveFailedAt}
                         modelUnavailable={$chatModelUnavailable$}
@@ -8266,6 +8414,7 @@
                   error={turnFailureError}
                   recoveryState={failureTranscript.current.state}
                   authGuidance={chatAuthGuidance}
+                  onRunLogin={chatRunLogin}
                   sessionCorrupted={effectiveSessionCorrupted}
                   failedAt={effectiveFailedAt}
                   modelUnavailable={$chatModelUnavailable$}
@@ -8506,7 +8655,8 @@
                   {/snippet}
                 </LiveRequestConversation>
               {:else}
-                {#each conversationRenderItems as item (item.key)}
+                <!-- A folded advisory run keeps its first row's identity as repeats arrive. -->
+                {#each conversationRenderItems as item (item.turn.foldedMessages?.[0]?.id ?? item.key)}
                   {@const { turn, indexedGroup, groupIndex, turnIndex } = item}
                   {@const turns = indexedGroup.turns}
                   {@const turnKey = item.key}
@@ -8641,6 +8791,14 @@
                         use:attachPinnedPromptMessage={message}
                         transition:safeDisclosureTransition={{ tier: 'moderate' }}
                       >
+                        {#each turn.foldedMessages ?? [] as folded (folded.id)}
+                          <span
+                            data-message-id={folded.id}
+                            data-message-index={getMessageIndex(folded.id)}
+                            class="pointer-events-none absolute inset-0"
+                            aria-hidden="true"
+                          ></span>
+                        {/each}
                         <EventWakeupBanner
                           metadata={message.metadata as {
                             type: 'event_notification';
@@ -8758,6 +8916,7 @@
                           error={turnFailureError}
                           recoveryState={failureTranscript.current.state}
                           authGuidance={chatAuthGuidance}
+                          onRunLogin={chatRunLogin}
                           sessionCorrupted={effectiveSessionCorrupted}
                           failedAt={effectiveFailedAt}
                           modelUnavailable={$chatModelUnavailable$}
@@ -8914,6 +9073,7 @@
                                       error={turnFailureError}
                                       recoveryState={failureTranscript.current.state}
                                       authGuidance={chatAuthGuidance}
+                                      onRunLogin={chatRunLogin}
                                       sessionCorrupted={effectiveSessionCorrupted}
                                       failedAt={effectiveFailedAt}
                                       modelUnavailable={$chatModelUnavailable$}
@@ -9055,6 +9215,7 @@
                     error={turnFailureError}
                     recoveryState={failureTranscript.current.state}
                     authGuidance={chatAuthGuidance}
+                    onRunLogin={chatRunLogin}
                     sessionCorrupted={effectiveSessionCorrupted}
                     failedAt={effectiveFailedAt}
                     modelUnavailable={$chatModelUnavailable$}
@@ -9106,6 +9267,7 @@
           <AgentPlacementNotice
             {agentId}
             phaseLineShown={startLineHosts.shown}
+            homeOpeningNodeId={$homeOpeningNodeId$}
             failedAt={effectiveFailedAt}
             queued={visibleQueuedMessages.length > 0}
             onRetry={failureTranscript.current.state === 'attempting' ? undefined : gatedRetry}
@@ -9215,6 +9377,7 @@
                       error={turnFailureError}
                       recoveryState={failureTranscript.current.state}
                       authGuidance={chatAuthGuidance}
+                      onRunLogin={chatRunLogin}
                       sessionCorrupted={effectiveSessionCorrupted}
                       failedAt={effectiveFailedAt}
                       modelUnavailable={$chatModelUnavailable$}
@@ -9266,6 +9429,7 @@
                 ownPrincipalId={queuePrincipalId}
                 presentationPrincipalId={$presenceOwnPrincipalId$}
                 ownerPrincipalId={workspace?.ownerPrincipalId}
+                ownSender={ownPendingSender}
                 isHostOwner={$isHostOwner$}
                 onsendall={handleSendAllQueuedMessages}
                 onclearall={handleClearAllQueuedMessages}
@@ -9306,9 +9470,9 @@
       >
         <div class="pointer-events-auto">
           <Button
-            variant="outline"
+            variant="floating"
             size="sm"
-            class="rounded-full bg-background shadow-sm"
+            class="rounded-full"
             onclick={() => requestConversation?.jumpToLatestImportant()}
             data-testid="request-new-below"
           >
@@ -9417,9 +9581,9 @@
               >
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="floating"
                   size="sm"
-                  class="h-7 rounded-full bg-background px-3 type-caption shadow-sm"
+                  class="h-7 rounded-full px-3 type-caption"
                   data-testid="pending-proposal-chip"
                   onclick={scrollToPendingProposal}
                 >
@@ -9432,6 +9596,7 @@
                 transcript={secretRequestTranscript}
                 workspaceId={workspace.id}
                 {agentId}
+                resolutions={$agentSession$?.metadata?.secretRequestResolutions}
               />
             {/if}
             <QuestionComposer
@@ -9459,6 +9624,13 @@
                       <ScrollToBottomButton floating onclick={scrollToBottom} />
                     </div>
                   {/if}
+                  {#if goalCommandError}
+                    <InputMessage
+                      tone="error"
+                      class="mb-1.5 {COMPOSER_INSET_CLASS}"
+                      data-testid="goal-command-error">{goalCommandError}</InputMessage
+                    >
+                  {/if}
                   <SimpleRichInput
                     bind:this={inputComponent}
                     customContextAttachmentIds={recordingAttachmentIds}
@@ -9473,6 +9645,7 @@
                     onstop={handleStop}
                     onHistoryPrev={handleHistoryPrev}
                     onHistoryNext={handleHistoryNext}
+                    autocompleteContext={$autocompleteActive$ ? readAutocompleteContext : null}
                     disabled={!workspace || !$agentSession$}
                     inputLocked={draftManager.gateActive}
                     isStreaming={$agentSessionIsStreaming$}
@@ -9486,6 +9659,7 @@
                     contentInsetClassName={`${COMPOSER_INSET_CLASS} w-full`}
                     actionBarEndClassName={COMPOSER_INSET_CLASS}
                     edgeDocked
+                    enableScreenshotCapture
                     externalDropTarget
                     requiresModelSwitchConfirmation={!canChangeProvider}
                     providerId={inputProviderId}

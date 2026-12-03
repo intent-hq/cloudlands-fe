@@ -284,7 +284,7 @@
           : 'text-subtle'}">{category.count}</span
       >{/if}
     {#if category.attention}<span
-        class="mb-[0.15em] size-1.5 shrink-0 self-baseline rounded-full bg-current"
+        class="mb-0.5 size-1.5 shrink-0 self-baseline rounded-full bg-current"
         aria-hidden="true"
       ></span><span class="sr-only">{m.chat_eventSubscriptions_needsAttention_label()}</span>{/if}
   </span>
@@ -327,7 +327,7 @@
     >
       <div
         bind:this={listElement}
-        class="max-h-[min(20rem,45vh)] overflow-x-hidden overflow-y-auto p-1"
+        class="max-h-80 overflow-x-hidden overflow-y-auto p-1"
         data-watch-tray-list
         data-testid="watch-tray-list"
         role="presentation"

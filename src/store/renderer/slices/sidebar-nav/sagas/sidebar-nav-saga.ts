@@ -5,11 +5,18 @@ import {
   selectActiveBackendId,
 } from '../../../utils/backend-storage-namespace';
 import { getLocalStorageJSON, setLocalStorageJSON } from '../../../utils/safe-local-storage-saga';
+import {
+  persistSharedPreference,
+  sharedPreferenceSaga,
+  watchSharedPreference,
+  type SharedPreferenceSagaOptions,
+} from '../../../utils/shared-preference-saga';
 import { sidebarSectionNavigationSaga } from './sidebar-section-navigation-saga';
 import { connectionsListReceived } from '../../connections/connections-slice';
 import { workspaceMounted } from '../../workspace-lifecycle/workspace-lifecycle-slice';
 import {
   selectChiefActiveAgentId,
+  selectHiddenSidebarTabIds,
   selectMultiSelectSidebarSelectedTabIds,
   selectLocalPinnedWorkspaceIds,
   selectWorkspaceCollapsedNoteIds,
@@ -19,6 +26,7 @@ import {
 import {
   cancelSidebarSectionNavigation,
   CHIEF_ACTIVE_AGENT_ID_KEY,
+  HIDDEN_SIDEBAR_TABS_KEY,
   hydrateSidebarNav,
   hydrateWorkspaceSidebarUi,
   MULTISELECT_SIDEBAR_SELECTED_TABS_PREFIX,
@@ -26,6 +34,7 @@ import {
   PINNED_WORKSPACES_KEY,
   setChiefActiveAgentId,
   setMultiSelectSidebarSelectedTabs,
+  setSidebarTabHidden,
   setWorkspaceAutoArchiveDisabled,
   setWorkspaceLabel,
   setWorkspaceNoteOrder,
@@ -86,6 +95,31 @@ function stringArray(value: unknown): string[] | undefined {
     : undefined;
 }
 
+/** A display choice, not host data: one list for every host view of this app. */
+const hiddenSidebarTabsPreference: SharedPreferenceSagaOptions<string[]> = {
+  key: HIDDEN_SIDEBAR_TABS_KEY,
+  scope: 'app',
+  parse: stringArray,
+  hydrate: (hidden, source) =>
+    hidden !== undefined || source === 'storage'
+      ? hydrateSidebarNav({ hiddenSidebarTabIds: hidden ?? [] })
+      : null,
+  persistOn: setSidebarTabHidden,
+  select: selectHiddenSidebarTabIds.effect,
+};
+
+/** Pins belong to one host; that host's other views follow a change. */
+const pinnedWorkspacesPreference: SharedPreferenceSagaOptions<string[]> = {
+  *key() {
+    return pinnedWorkspacesKey(yield* selectActiveBackendId());
+  },
+  scope: 'host',
+  parse: stringArray,
+  hydrate: (pinned, source) =>
+    source === 'storage' ? hydrateSidebarNav({ pinnedWorkspaceIds: pinned ?? [] }) : null,
+  select: selectLocalPinnedWorkspaceIds.effect,
+};
+
 function* hydrateSidebarNavState(): SagaGenerator<void> {
   try {
     const backendId = yield* selectActiveBackendId();
@@ -114,18 +148,6 @@ function* hydrateSidebarNavState(): SagaGenerator<void> {
   }
 }
 
-function* persistPinnedWorkspaces(): SagaGenerator<void> {
-  try {
-    yield* call(
-      setLocalStorageJSON,
-      pinnedWorkspacesKey(yield* selectActiveBackendId()),
-      yield* selectLocalPinnedWorkspaceIds.effect(),
-    );
-  } catch {
-    // Storage failures are non-fatal and must not terminate the watcher.
-  }
-}
-
 function* handleTogglePinWorkspace(
   action: ReturnType<typeof togglePinWorkspace>,
 ): SagaGenerator<void> {
@@ -134,7 +156,7 @@ function* handleTogglePinWorkspace(
   } catch {
     // A label write failure is surfaced by its own worker; keep persisting local pins.
   }
-  yield* call(persistPinnedWorkspaces);
+  yield* persistSharedPreference(pinnedWorkspacesPreference);
 }
 
 function* persistChiefActiveAgentId(): SagaGenerator<void> {
@@ -276,6 +298,8 @@ function* watchBackendSwitch(): SagaGenerator<void> {
 export function* sidebarNavSaga(): SagaGenerator<void> {
   yield* fork(sidebarSectionNavigationSaga);
   yield* call(hydrateSidebarNavState);
+  yield* sharedPreferenceSaga(hiddenSidebarTabsPreference);
+  yield* watchSharedPreference(pinnedWorkspacesPreference);
   yield* fork(watchBackendSwitch);
   yield* fork(watchPinLabelMigration);
   yield* fork(watchAuthoritativeWorkspaceLabels);

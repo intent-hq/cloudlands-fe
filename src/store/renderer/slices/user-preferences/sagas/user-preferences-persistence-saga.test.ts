@@ -49,6 +49,8 @@ import {
   setChatAuroraEnabled,
   setChatContentWidth,
   setCollapseToolRuns,
+  setCollapseIntermediateOutput,
+  setForceSendSteers,
   setCodeFontFamily,
   setGroupByRepo,
   setGithubLinkDefaultAction,
@@ -59,7 +61,6 @@ import {
   setLabsRemoteAgentsEnabled,
   setLabsPlainFolderWorkspacesEnabled,
   setLabsTabGroupsEnabled,
-  setLabsCloudMachinesEnabled,
   setLabsSshMachineSetupEnabled,
   toggleLabsRemoteAgents,
   toggleLabsPlainFolderWorkspaces,
@@ -258,6 +259,8 @@ describe('userPreferencesPersistenceSaga', () => {
       'chat:auroraEnabled': false,
       'chat:contentWidth': '800',
       'chat:collapseToolRuns': false,
+      'chat:collapseIntermediateOutput': true,
+      'chat:forceSendSteers': true,
       'appearance:shellTransparencyEnabled': false,
       'appearance:menuBarAutoHide': true,
       'appearance:reduceMotionOnBattery': false,
@@ -266,7 +269,6 @@ describe('userPreferencesPersistenceSaga', () => {
       'labs:remoteAgentsEnabled': true,
       'labs:plainFolderWorkspacesEnabled': true,
       'labs:tabGroupsEnabled': true,
-      'labs:cloudMachinesEnabled': true,
       'labs:sshMachineSetupEnabled': true,
       'agent-font-settings': { fontStyle: 'monospace' },
       'note-font-settings': { fontStyle: 'sans' },
@@ -293,6 +295,8 @@ describe('userPreferencesPersistenceSaga', () => {
       [setChatAuroraEnabled(false)],
       [setChatContentWidth('800')],
       [setCollapseToolRuns(false)],
+      [setCollapseIntermediateOutput(true)],
+      [setForceSendSteers(true)],
       [setShellTransparencyEnabled(false)],
       [setMenuBarAutoHide(true)],
       [setReduceMotionOnBattery(false)],
@@ -301,7 +305,6 @@ describe('userPreferencesPersistenceSaga', () => {
       [setLabsRemoteAgentsEnabled(true)],
       [setLabsPlainFolderWorkspacesEnabled(true)],
       [setLabsTabGroupsEnabled(true)],
-      [setLabsCloudMachinesEnabled(true)],
       [setLabsSshMachineSetupEnabled(true)],
       [setAgentFontStyle('monospace')],
       [setNoteFontStyle('sans')],
@@ -1099,5 +1102,42 @@ describe('userPreferencesPersistenceSaga', () => {
       task.cancel();
       await task.toPromise();
     });
+  });
+
+  it("follows another host view's change without saving it back", async () => {
+    const run = startPreferenceStore();
+    await settle();
+    mocks.setJSON.mockClear();
+    mocks.getJSON.mockImplementation((key: string) =>
+      key === 'chat:collapseToolRuns' ? false : undefined,
+    );
+    window.dispatchEvent(new StorageEvent('storage', { key: 'workspace-list:showArchived' }));
+    expect(run.getUserPreferences().collapseToolRuns).toBe(true);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'chat:collapseToolRuns' }));
+    await settle();
+
+    expect(run.getUserPreferences().collapseToolRuns).toBe(false);
+    expect(mocks.setJSON.mock.calls).toEqual([]);
+    await run.stop();
+  });
+
+  it('follows provider setup saved by another view of the same host only', async () => {
+    const run = startPreferenceStore();
+    await settle();
+    mocks.getJSON.mockReturnValue(true);
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: 'backend:remote-1:workspace-list:completedProviderSetup',
+      }),
+    );
+    await settle();
+    expect(run.getUserPreferences().hasCompletedProviderSetup).toBe(false);
+
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: 'workspace-list:completedProviderSetup' }),
+    );
+    await settle();
+    expect(run.getUserPreferences().hasCompletedProviderSetup).toBe(true);
+    await run.stop();
   });
 });

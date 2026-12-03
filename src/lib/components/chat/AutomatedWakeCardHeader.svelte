@@ -243,7 +243,7 @@
       {#if subtle}<span class="shrink-0" aria-hidden="true">·</span>{/if}
       <span
         class="{subtle
-          ? 'type-caption max-w-[50%] shrink-0'
+          ? 'type-caption max-w-1/2 shrink-0'
           : 'type-body'} min-w-0 truncate whitespace-nowrap font-normal {presentation.kind ===
           'script' && presentation.attribution.result?.outcome === 'failed'
           ? 'text-danger'

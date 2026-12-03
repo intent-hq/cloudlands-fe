@@ -33,7 +33,9 @@
     baseProviderIdFor,
     buildCreatePayload,
     buildUpdateEnv,
+    hasFolderLogin,
     randomSuffix,
+    singleProfileKind,
     type ProfileKind,
     type ProfileProvider,
   } from '$lib/provider-profile-kinds';
@@ -98,7 +100,7 @@
   let step = $state<ProfileKindStep>('pick');
   let kind = $state<ProfileKind>('differentLogin');
   let name = $state('');
-  let backup = $state(false);
+  let backup = $state(true);
   let remoteCompatible = $state(true);
   let folderSuffix = $state(randomSuffix());
   let secret = $state('');
@@ -116,10 +118,12 @@
   const setup = $derived<ProviderProfileSetup | undefined>(setupId ? $setups$[setupId] : undefined);
 
   function reset() {
-    step = 'pick';
-    kind = 'differentLogin';
+    // One specialized kind: straight to its screen (Advanced is one click away).
+    const only = singleProfileKind(provider);
+    step = only ? 'details' : 'pick';
+    kind = only ?? 'differentLogin';
     name = '';
-    backup = false;
+    backup = true;
     remoteCompatible = true;
     folderSuffix = randomSuffix();
     secret = '';
@@ -252,6 +256,7 @@
   }
 
   function createAndSignIn() {
+    if (!hasFolderLogin(provider)) return;
     const id = startSetup();
     appStore.dispatch(
       providerProfileFolderSetupRequested({

@@ -19,7 +19,7 @@ import { resetScaffold, scaffold } from './mocks/chat-panel-render-scaffold';
 const layout = vi.hoisted(() => ({ condensed: false }));
 
 vi.mock('$store/renderer/store', async () =>
-  (await import('./mocks/chat-panel-render-scaffold')).appStore(),
+  (await import('./mocks/chat-panel-render-scaffold')).chatPanelAppStoreModule(),
 );
 vi.mock('$features/layout/panel-layout-adapter', async () =>
   (await import('./mocks/chat-panel-render-scaffold')).panelLayoutAdapter(),

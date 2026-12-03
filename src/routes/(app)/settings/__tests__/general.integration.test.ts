@@ -9,7 +9,7 @@ import { resetMockIpcRouter } from '$shared/ipc-mock-router';
 import type { ReduxStoreContext } from '$store/renderer/types';
 import { m } from '$shared/paraglide/messages.js';
 import { initAppStore, store as appStore } from '$store/renderer/store';
-import { registerAutoUpdateBridge } from '$store/renderer/seeders/auto-update-bridge-seeder';
+import { registerForwardedChannels } from '$store/renderer/seeders/forwarded-channels-seeder';
 import {
   simulateSetState,
   installUpdate,
@@ -91,7 +91,9 @@ let storeContext: ReduxStoreContext | undefined;
 const originalInvoke = window.electronAPI!.invoke;
 let setChannelResponse: { success: boolean; error?: { message: string } };
 
-function renderSettingsTab(tab: 'general' | 'appearance' | 'app-behavior' | 'advanced') {
+function renderSettingsTab(
+  tab: 'general' | 'appearance' | 'app-behavior' | 'advanced' | 'performance',
+) {
   window.history.pushState({}, '', `/settings?tab=${tab}`);
   mocks.page.url = new URL(window.location.href);
   return render(SettingsPage, {
@@ -103,6 +105,7 @@ const renderGeneral = () => renderSettingsTab('general');
 const renderAppearance = () => renderSettingsTab('appearance');
 const renderAppBehavior = () => renderSettingsTab('app-behavior');
 const renderAdvanced = () => renderSettingsTab('advanced');
+const renderPerformance = () => renderSettingsTab('performance');
 
 function installDispatchRecorder() {
   const spy = vi.spyOn(appStore, 'dispatch');
@@ -132,7 +135,7 @@ beforeEach(() => {
     if (channel === AUTO_UPDATE_CHANNELS.SET_CHANNEL) return setChannelResponse;
     return { success: true, data: null };
   });
-  registerAutoUpdateBridge();
+  registerForwardedChannels();
   appStore.dispatch(setUpdateChannel('stable'));
   appStore.dispatch(setNoteFontStyle('monospace'));
   appStore.dispatch(setAgentFontStyle('monospace'));
@@ -160,7 +163,7 @@ afterAll(() => {
 describe('Settings migration', () => {
   it('updates both appearance preferences immediately through Redux', async () => {
     const recorder = installDispatchRecorder();
-    renderAppearance();
+    renderPerformance();
 
     const chatAurora = screen.getByRole('switch', { name: 'Chat aurora' });
     const translucentWindow = screen.getByRole('switch', { name: 'Translucent window' });

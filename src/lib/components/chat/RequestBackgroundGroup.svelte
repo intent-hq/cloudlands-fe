@@ -8,7 +8,7 @@
   import { ListView } from '$lib/components/patterns/collection';
   import { cn } from '$lib/utils';
   import { truncatedTitle } from '$lib/actions/observe-overflow';
-  import { getPresentedUserMessageText } from '$lib/utils/user-message-presentation';
+  import { getUserMessagePreviewText } from '$lib/utils/user-message-presentation';
   import { formatTime } from '$lib/i18n/format';
   import { m } from '$shared/paraglide/messages.js';
   import { animatedHeight } from '$lib/motion';
@@ -181,7 +181,7 @@
     return (
       wake.title?.trim() ||
       wake.source.trim() ||
-      getPresentedUserMessageText(wake.message)
+      getUserMessagePreviewText(wake.message)
         .trim()
         .split(/\r?\n|;\s/, 1)[0]
         .trim() ||

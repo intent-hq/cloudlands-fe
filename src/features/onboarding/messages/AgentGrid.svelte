@@ -18,8 +18,13 @@
   import type { ProviderBrandColors } from './ProviderCard.svelte';
   import { commitOnboardingProviderSelection } from '../utils/commit-onboarding-provider-selection';
   import { resolveOnboardingSelectedProvider } from '../utils/resolve-onboarding-selected-provider';
+  import { resolveOnboardingBackupProvider } from '../utils/resolve-onboarding-backup-provider';
+  import { setProviderEnabled } from '$store/renderer/slices/provider-settings/provider-settings-slice';
   import { isOnboardingProviderVisible } from '../utils/is-onboarding-provider-visible';
-  import { orderOnboardingProviders } from '../utils/order-onboarding-providers';
+  import {
+    orderOnboardingProviders,
+    resolveFreeOnboardingProvider,
+  } from '../utils/order-onboarding-providers';
   import { isProviderAuthenticationReady } from '$shared/types/provider-availability';
   import { providerInstallCommand } from '$features/providers/utils/provider-install-commands';
 
@@ -27,6 +32,7 @@
   import {
     selectActiveProviderId,
     selectEnabledProviders,
+    selectSavedEnabledProviders,
   } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
 
   import {
@@ -100,6 +106,7 @@
     unsloth: { color1: '#0FA47F', color2: '#106B55' },
     cortex: { color1: '#FFA2A3', color2: '#FFA2A3' },
     cursor: { color1: '#14120B', color2: '#26251E' },
+    dsh: { color1: '#4D6BFE', color2: '#3B55D9' },
   };
 
   const DEFAULT_BRAND: ProviderBrandColors = { color1: '#555', color2: '#555' };
@@ -115,6 +122,7 @@
     grok: 'https://docs.x.ai/build/overview',
     unsloth: 'https://docs.unsloth.ai',
     cursor: 'https://cursor.com/docs/cli/installation',
+    dsh: 'https://github.com/deepseek-ai/deepseek-harness',
     cortex: 'https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code-cli',
   };
 
@@ -126,30 +134,33 @@
    *  tier-ordered (confirmed-logged-in → installed-not-logged-in-or-unknown →
    *  not-installed) from the last-known statuses, then Claude Code, Codex
    *  and the rest in catalog order within each tier. Tier 1 requires `authenticated === true` — a
-   *  stricter bar than `isProviderReady`, which counts unknown auth as ready. */
+   *  stricter bar than `isProviderReady`, which counts unknown auth as ready.
+   *  When nothing else is installed, OpenCode (free models, no sign-in) leads. */
   const visibleProviders = $derived.by(() => {
     const state = appStore.state;
     // Reactive reads from Redux selectors
     const statusMap = $providerStatusMap$;
     const loadingMap = $providerLoadingMap$;
     const hasCheckedOnce = $hasCheckedOnce$;
-    return orderOnboardingProviders($catalogEntries$, statusMap)
-      .filter((p) =>
-        // Feature-code gate + env-var gate (via availability status, default-deny)
-        isOnboardingProviderVisible({
-          provider: p,
-          isFeatureEnabled: (code) => selectIsFeatureEnabled.select(state, code),
-          status: statusMap[p.id],
-          enabled: $enabledProviders$[p.id] === true,
-          orchestrator: $orchestrator$,
-        }),
-      )
-      .map((p) => {
+    const visible = $catalogEntries$.filter((p) =>
+      // Feature-code gate + env-var gate (via availability status, default-deny)
+      isOnboardingProviderVisible({
+        provider: p,
+        isFeatureEnabled: (code) => selectIsFeatureEnabled.select(state, code),
+        status: statusMap[p.id],
+        enabled: $enabledProviders$[p.id] === true,
+        orchestrator: $orchestrator$,
+      }),
+    );
+    const freeProviderId = resolveFreeOnboardingProvider(visible, statusMap, hasCheckedOnce);
+    return orderOnboardingProviders(visible, statusMap, { promotedProviderId: freeProviderId }).map(
+      (p) => {
         const status = statusMap[p.id];
         const inFlight = loadingMap[p.id];
         return {
           id: p.id,
-          name: p.displayName,
+          // "Anthropic Claude Code" truncates on the card; its short name fits.
+          name: p.id === 'claude-code' ? p.shortName : p.displayName,
           available: status?.available ?? false,
           /** Whether the user is authenticated. undefined = not checked yet. */
           authenticated: status?.authenticated,
@@ -175,8 +186,10 @@
           /** Status warning surfaced by the availability check (e.g. npx missing). */
           warning: status?.warning,
           unavailableReason: status?.unavailableReason,
+          free: p.id === freeProviderId,
         };
-      });
+      },
+    );
   });
 
   /** A provider is ready when installed and not explicitly unauthenticated
@@ -232,11 +245,23 @@
    * or the selection is already the active provider.
    */
   export function commitSelection(): string | undefined {
-    return commitOnboardingProviderSelection({
+    const state = appStore.state;
+    const committed = commitOnboardingProviderSelection({
       selectedProviderId,
-      activeProviderId: selectActiveProviderId.select(appStore.state),
+      activeProviderId: selectActiveProviderId.select(state),
       dispatch: (action) => appStore.dispatch(action),
     });
+    // OpenCode's free models need no account: keep it enabled as a backup.
+    const backup = resolveOnboardingBackupProvider({
+      selectedProviderId,
+      statusMap: selectProviderStatusMap.select(state),
+      // An explicit saved choice, not the effective state: never re-enable a
+      // backup the user turned off.
+      enabledProviders: selectSavedEnabledProviders.select(state),
+      orchestrator: selectIsOrchestratorBackend.select(state),
+    });
+    if (backup) appStore.dispatch(setProviderEnabled({ providerId: backup, enabled: true }));
+    return committed;
   }
 
   // Install and login run in the root terminal drawer (or the user's own

@@ -9,6 +9,9 @@
     | 'remote-preparing-checkout'
     | 'remote-running-setup'
     | 'remote-setup-failed'
+    | 'remote-setup-retry'
+    | 'remote-setup-retrying'
+    | 'remote-setup-retry-refused'
     | 'remote-update-required'
     | 'remote-failed'
     | 'machine-unreachable'
@@ -33,8 +36,10 @@
     | 'e2b-sandbox-lost'
     | 'e2b-template-missing'
     | 'e2b-key-rejected'
+    | 'e2b-relay-unreachable'
     | 'agent37-no-capacity'
     | 'agent37-wallet'
+    | 'vercel-project-missing'
     | 'e2b-starting-turn'
     | 'e2b-setup-turn'
     | 'e2b-started-turn'
@@ -58,6 +63,10 @@
       'remote-preparing-checkout': sceneState('remote-preparing-checkout'),
       'remote-running-setup': sceneState('remote-running-setup'),
       'remote-setup-failed': sceneState('remote-setup-failed'),
+      // Retry setup (`remoteSetupRetry: 1`): idle, the retried run, and a refused retry.
+      'remote-setup-retry': sceneState('remote-setup-retry'),
+      'remote-setup-retrying': sceneState('remote-setup-retrying'),
+      'remote-setup-retry-refused': sceneState('remote-setup-retry-refused'),
       'remote-update-required': sceneState('remote-update-required'),
       'remote-failed': sceneState('remote-failed'),
       'machine-unreachable': sceneState('machine-unreachable'),
@@ -84,9 +93,13 @@
       'e2b-sandbox-lost': sceneState('e2b-sandbox-lost'),
       'e2b-template-missing': sceneState('e2b-template-missing'),
       'e2b-key-rejected': sceneState('e2b-key-rejected'),
+      // The self-hosted relay in server.tunnel.derpUrl did not answer: Settings and Retry.
+      'e2b-relay-unreachable': sceneState('e2b-relay-unreachable'),
       // An agent on an Agent37 entry: no room in its region, then an empty wallet.
       'agent37-no-capacity': sceneState('agent37-no-capacity'),
       'agent37-wallet': sceneState('agent37-wallet'),
+      // An agent on a Vercel entry whose project is gone: Settings and the Vercel dashboard.
+      'vercel-project-missing': sceneState('vercel-project-missing'),
       'e2b-starting-turn': sceneState('e2b-starting-turn'),
       'e2b-setup-turn': sceneState('e2b-setup-turn'),
       'e2b-started-turn': sceneState('e2b-started-turn'),
@@ -134,6 +147,7 @@
   import QueuedMessageList from '$lib/components/chat/QueuedMessageList.svelte';
   import { remoteMachinesLoaded } from './remote-machines-slice';
   import { cloudMachinesLoaded } from '$features/cloud-machines/cloud-machines-slice';
+  import { VERCEL_ENTRY } from '../../test/cloud-machines-preview';
   import { providerCatalogLoaded } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
   import { setProviderEnabled } from '$store/renderer/slices/provider-settings/provider-settings-slice';
   import { providerModelsLoaded } from '$store/renderer/slices/provider-models/provider-models-slice';
@@ -141,6 +155,7 @@
   import { selectProviderCatalogEntries } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
   import { catalogNow } from '$lib/component-catalog/catalog-clock';
   import { MOCK_PROVIDER_CATALOG } from '../../test/fixtures/provider-catalog.fixture';
+  import { notifySetupRetryRefused } from './setup-retry';
 
   let { scene = 'remote-running' }: Props = $props();
 
@@ -297,6 +312,14 @@
     'Progress: resolved 1843, reused 1790, downloaded 53, added 1843, done',
     '',
   ].join('\n');
+  const FAILED_SETUP: AgentSession['setup'] = {
+    state: 'failed',
+    exitCode: 2,
+    startedAt: '2026-11-02T08:24:10.000Z',
+    finishedAt: '2026-11-02T08:25:02.000Z',
+    output: `${SETUP_OUTPUT}$ cargo build --locked\nerror: failed to download \`serde v1.0.228\`\nmake: *** [bootstrap] Error 2\nSetup script failed in 52s (exit code 2)\n`,
+    outputTruncated: true,
+  };
   const SETUP: Partial<Record<Scene, AgentSession['setup']>> = {
     'remote-preparing-checkout': {
       state: 'pending',
@@ -307,20 +330,29 @@
       startedAt: '2026-11-02T08:24:10.000Z',
       output: SETUP_OUTPUT,
     },
-    'remote-setup-failed': {
-      state: 'failed',
-      exitCode: 2,
-      startedAt: '2026-11-02T08:24:10.000Z',
-      finishedAt: '2026-11-02T08:25:02.000Z',
-      output: `${SETUP_OUTPUT}$ cargo build --locked\nerror: failed to download \`serde v1.0.228\`\nmake: *** [bootstrap] Error 2\nSetup script failed in 52s (exit code 2)\n`,
-      outputTruncated: true,
+    'remote-setup-failed': FAILED_SETUP,
+    'remote-setup-retry': FAILED_SETUP,
+    'remote-setup-retry-refused': FAILED_SETUP,
+    'remote-setup-retrying': {
+      state: 'running',
+      startedAt: '2026-11-02T08:31:40.000Z',
+      output:
+        '$ make bootstrap\n\u001b[32m✓\u001b[0m rustup toolchain 1.92.0 installed\npnpm install --frozen-lockfile\n',
     },
+  };
+  const isSetupRetryScene = (s: Scene) => s.startsWith('remote-setup-retr');
+  // The refused scene's daemon answer: the agent is not running on the machine.
+  const REFUSED_RETRY = {
+    ok: false as const,
+    code: 'agent-not-running' as const,
+    message: 'The agent is not running on Mac mini. Send it a message to start it, then retry.', // i18n-ignore (sample daemon message supplied as fixture content)
   };
 
   // Agents on E2B: a sandbox row while it runs or is paused; start fields and errors otherwise.
   const E2B_NODE = 'd-e2b-sandbox-1';
-  const isE2bScene = (s: Scene) => s.startsWith('e2b-') || isAgent37Scene(s);
+  const isE2bScene = (s: Scene) => s.startsWith('e2b-') || isAgent37Scene(s) || isVercelScene(s);
   const isAgent37Scene = (s: Scene) => s.startsWith('agent37-');
+  const isVercelScene = (s: Scene) => s.startsWith('vercel-');
   const E2B_BOOTSTRAP_DETAIL =
     [
       "the sandbox's intentd did not mint a credential (exit 3): intentd or its tunnel did not start in the sandbox.",
@@ -369,6 +401,11 @@
       detail:
         'template intent/intent-node-4x8:0.240.0 not found in project intent. {"code":"cloud-machine-unavailable","provider":"e2b","reason":"template-missing","retryable":false}',
     },
+    'e2b-relay-unreachable': {
+      code: 'remote-launch-failed',
+      detail:
+        'the sandbox could not reach the relay in https://relay.example.com/derpmap.json; it was deleted. {"code":"cloud-machine-unavailable","provider":"e2b","reason":"relay-unreachable","retryable":true,"relayUrl":"https://relay.example.com/derpmap.json"}',
+    },
     'agent37-no-capacity': {
       code: 'remote-launch-failed',
       detail:
@@ -379,6 +416,11 @@
       detail:
         'Agent37 refused a new instance: insufficient_balance (402). Top up the Agent37 wallet. {"code":"cloud-quota","provider":"agent37","limit":"plan","retryable":false}',
     },
+    'vercel-project-missing': {
+      code: 'remote-launch-failed',
+      detail:
+        'Vercel answered 404 for project prj_preview000000000000000000. {"code":"cloud-machine-unavailable","provider":"vercel","reason":"project-missing","retryable":false,"status":404}',
+    },
     'e2b-key-rejected': {
       code: 'remote-launch-failed',
       detail:
@@ -387,19 +429,28 @@
   };
   const e2bAgent = (s: Scene): AgentSession =>
     agent('ral-e2b', 'Docs sweeper', {
-      ...(isAgent37Scene(s)
+      ...(isVercelScene(s)
         ? {
-            nodeName: 'Agent37',
+            nodeName: 'Vercel',
             placement: {
               target: 'cloud' as const,
               checkout: 'isolated' as const,
-              cloudMachineId: 'agent37-4b8d2e6f1a90',
+              cloudMachineId: VERCEL_ENTRY.id,
             },
           }
-        : {
-            nodeName: 'E2B',
-            placement: { target: 'e2b' as const, checkout: 'isolated' as const },
-          }),
+        : isAgent37Scene(s)
+          ? {
+              nodeName: 'Agent37',
+              placement: {
+                target: 'cloud' as const,
+                checkout: 'isolated' as const,
+                cloudMachineId: 'agent37-4b8d2e6f1a90',
+              },
+            }
+          : {
+              nodeName: 'E2B',
+              placement: { target: 'e2b' as const, checkout: 'isolated' as const },
+            }),
       ...(s === 'e2b-running' ||
       s === 'e2b-paused' ||
       s === 'e2b-picker-paused' ||
@@ -526,6 +577,19 @@
 
   let ready = $state(false);
   let pickerOpened = $state(false);
+  let retryRefused = $state(false);
+
+  // The refusal toast a refused retry shows (previews run no sagas).
+  $effect(() => {
+    if (!ready || scene !== 'remote-setup-retry-refused') return;
+    notifySetupRetryRefused('Mac mini', REFUSED_RETRY);
+    const timer = setInterval(() => {
+      if (!document.querySelector('[data-sonner-toast]')) return;
+      clearInterval(timer);
+      retryRefused = true;
+    }, 100);
+    return () => clearInterval(timer);
+  });
 
   // Open the composer's model picker so its empty state shows in the capture.
   $effect(() => {
@@ -547,7 +611,6 @@
     const dispose = startRootStoreLifecycle(store, { startSagas: () => [] });
     const previousLabs = store.state.userPreferences?.labsRemoteAgentsEnabled === true;
     const previousProviders = selectProviderCatalogEntries.select(store.state);
-    admitLegacyPrincipal();
     store.dispatch(
       setWorkspaceEntity({
         id: WorkspaceId(WS),
@@ -585,6 +648,7 @@
 
   $effect(() => {
     const s = scene;
+    admitLegacyPrincipal('owner', isSetupRetryScene(s) ? { remoteSetupRetry: 1 } : {});
     store.dispatch(setLabsRemoteAgentsEnabled(s !== 'labs-off'));
     if (isPickerScene(s)) {
       store.dispatch(providerCatalogLoaded(pickerCatalog(s)));
@@ -645,7 +709,7 @@
     store.dispatch(
       cloudMachinesLoaded({
         supported: true,
-        providers: [],
+        providers: isVercelScene(s) ? [VERCEL_ENTRY] : [],
         machines:
           s === 'e2b-running' ||
           s === 'e2b-paused' ||
@@ -667,7 +731,11 @@
 <div
   class="flex h-[720px] w-full min-w-0 bg-background text-foreground"
   data-remote-agent-location-scene={scene}
-  data-ready={ready && (pickerOpened || !OPEN_PICKER_SCENES.includes(scene)) ? '' : undefined}
+  data-ready={ready &&
+  (pickerOpened || !OPEN_PICKER_SCENES.includes(scene)) &&
+  (retryRefused || scene !== 'remote-setup-retry-refused')
+    ? ''
+    : undefined}
 >
   <aside class="flex w-[300px] shrink-0 flex-col border-r border-border bg-sidebar">
     <h6 class="px-4 pb-1 pt-4 text-ui font-semibold text-foreground">Agents</h6>

@@ -8,8 +8,10 @@ import {
 import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
 import { CHIEF_WORKSPACE_ID, type WorkspaceId } from '$shared/types/branded-ids';
 import type { GithubLinkDefaultAction, LinkHandlerOptions } from '$shared/utils/link-helpers';
+import type { ResolvedBrowserLinkTarget } from '$lib/utils/browser-link-open';
 import type { Workspace } from '$shared/types';
 import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
+import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
 import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
 import { setWorkspaceInitializerPendingGitHubPrefill } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
 
@@ -45,7 +47,9 @@ vi.mock('../../shared/generated/ipc-client', () => ({
 }));
 
 // Entry-point URL resolution (loopback rewrite/probe/tunnel); echoes by default
-const resolveBrowserLinkForOpenMock = vi.hoisted(() => vi.fn(async (url: string) => ({ url })));
+const resolveBrowserLinkForOpenMock = vi.hoisted(() =>
+  vi.fn(async (url: string): Promise<ResolvedBrowserLinkTarget> => ({ url })),
+);
 vi.mock('$lib/utils/browser-link-open', () => ({
   resolveBrowserLinkForOpen: resolveBrowserLinkForOpenMock,
 }));
@@ -67,10 +71,13 @@ vi.mock('$lib/utils/clipboard', () => ({
 }));
 
 const gotoMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock('$app/navigation', async () => {
+vi.mock('$app/navigation', async (importOriginal) => {
   const { landingNavigation } =
     await import('$store/renderer/utils/test-helpers/landing-navigation');
-  return { goto: landingNavigation(gotoMock) };
+  return {
+    ...(await importOriginal<typeof import('$app/navigation')>()),
+    goto: landingNavigation(gotoMock),
+  };
 });
 
 // Workspace entity lookup used to relativize absolute paths
@@ -78,7 +85,10 @@ const workspaceRoots = vi.hoisted(() => ({
   worktreePath: '/repo/root' as string | undefined,
   path: '/repo/clone',
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: {
     select: (_state: unknown, wsId: string) =>
       wsId === 'ws-1' ? ({ id: 'ws-1', ...workspaceRoots } as unknown as Workspace) : undefined,
@@ -366,6 +376,78 @@ describe('handleLink – devspace://terminal routing', () => {
       openInAdjacentPanel: true,
       openInNewAdjacentPanel: true,
     });
+  });
+
+  it.each([
+    'intent://local/__chief__/agent/chief-1',
+    'intent://local/__chief__/agent/chief-1/message/msg-1',
+  ])(
+    'skips workspace activation when opening a __chief__ link from a Home preview (%s)',
+    async (url) => {
+      gotoMock.mockClear();
+      handleIntentLinkMock.mockClear();
+
+      expect(
+        await handleLink(url, {
+          workspaceId: TEST_WORKSPACE_ID,
+          openInWorkspace: true,
+        }),
+      ).toBe(true);
+
+      expect(gotoMock).not.toHaveBeenCalled();
+      expect(handleIntentLinkMock).toHaveBeenCalledWith(url, {
+        workspaceId: CHIEF_WORKSPACE_ID,
+        sourcePanelId: undefined,
+        openInAdjacentPanel: false,
+        openInNewAdjacentPanel: false,
+      });
+    },
+  );
+
+  it('dispatches openAgentTabRequested for devspace://agent/{id}', async () => {
+    const result = await handleLink('devspace://agent/agent%20123', {
+      workspaceId: TEST_WORKSPACE_ID,
+      sourcePanelId: 'panel-chat',
+    });
+
+    expect(result).toBe(true);
+    expect(reduxDispatchMock).toHaveBeenCalledWith(
+      openAgentTabRequested(TEST_WORKSPACE_ID, {
+        agentId: 'agent 123',
+        openInAdjacentPanel: false,
+        sourcePanelId: 'panel-chat',
+      }),
+    );
+  });
+
+  it('opens devspace://agent/{id} in an adjacent panel on Cmd/Ctrl+Click', async () => {
+    const result = await handleLink('devspace://agent/agent-123', {
+      workspaceId: TEST_WORKSPACE_ID,
+      sourcePanelId: 'panel-chat',
+      modifiers: { metaKey: true, ctrlKey: true },
+    });
+
+    expect(result).toBe(true);
+    expect(reduxDispatchMock).toHaveBeenCalledWith(
+      openAgentTabRequested(TEST_WORKSPACE_ID, {
+        agentId: 'agent-123',
+        openInAdjacentPanel: true,
+        sourcePanelId: 'panel-chat',
+      }),
+    );
+  });
+
+  it.each(['devspace://agent/..', 'devspace://agent/a%2Fb'])(
+    'rejects invalid devspace agent link %s',
+    async (url) => {
+      expect(await handleLink(url, { workspaceId: TEST_WORKSPACE_ID })).toBe(false);
+      expect(reduxDispatchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('returns false for devspace://agent/{id} without a workspaceId', async () => {
+    expect(await handleLink('devspace://agent/agent-123', {})).toBe(false);
+    expect(reduxDispatchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -1307,6 +1389,78 @@ describe('handleLink – flipped http(s) routing and link action menu', () => {
     expect(result).toBe(true);
     expect(showLinkActionMenuMock).not.toHaveBeenCalled();
     expect(invokeIpcMock).toHaveBeenCalledWith('shell:openExternal', { url });
+  });
+});
+
+// The system browser cannot resolve Intent's loopback aliases to the daemon host.
+describe('handleLink – loopback alias links open in the app', () => {
+  const tunneledUrl = 'http://127.0.0.1:54321/';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    'http://daemon.localhost:8312/workspace/ws-1?note=spec',
+    'https://daemon.localhost:8443/',
+    'http://client.localhost:5173/',
+    'http://daemon.localhost:3000/auth/callback',
+  ])('plain click resolves %s and opens it in the browser panel', async (url) => {
+    resolveBrowserLinkForOpenMock.mockResolvedValueOnce({ url: tunneledUrl, requestedUrl: url });
+
+    const result = await handleLink(url, {
+      workspaceId: TEST_WORKSPACE_ID,
+      event: new MouseEvent('click'),
+    });
+
+    expect(result).toBe(true);
+    expect(resolveBrowserLinkForOpenMock).toHaveBeenCalledWith(url);
+    expect(openBrowserPanelMock).toHaveBeenCalledWith(tunneledUrl, undefined, undefined, url);
+    expect(invokeIpcMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps Cmd+Click in the browser panel', async () => {
+    const url = 'http://daemon.localhost:8312/';
+    const event = new MouseEvent('click', { metaKey: true, ctrlKey: true });
+
+    expect(await handleLink(url, { workspaceId: TEST_WORKSPACE_ID, event })).toBe(true);
+    expect(openBrowserPanelMock).toHaveBeenCalledWith(url, undefined, undefined, undefined);
+    expect(invokeIpcMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'http://daemon.localhost.example.com/',
+    'http://daemon.localhost@example.com/',
+    'http://notdaemon.localhost:8312/',
+    'http://localhost:8312/',
+    'https://example.com/daemon.localhost',
+  ])('plain click opens look-alike %s in the external browser', async (url) => {
+    const result = await handleLink(url, {
+      workspaceId: TEST_WORKSPACE_ID,
+      event: new MouseEvent('click'),
+    });
+
+    expect(result).toBe(true);
+    expect(invokeIpcMock).toHaveBeenCalledWith('shell:openExternal', { url });
+    expect(openBrowserPanelMock).not.toHaveBeenCalled();
+  });
+
+  it('opens in the external browser without a workspace', async () => {
+    const url = 'http://daemon.localhost:8312/';
+
+    expect(await handleLink(url, { event: new MouseEvent('click') })).toBe(true);
+    expect(invokeIpcMock).toHaveBeenCalledWith('shell:openExternal', { url });
+    expect(openBrowserPanelMock).not.toHaveBeenCalled();
+  });
+
+  it('honors forceExternal', async () => {
+    const url = 'http://daemon.localhost:8312/';
+
+    expect(await handleLink(url, { workspaceId: TEST_WORKSPACE_ID, forceExternal: true })).toBe(
+      true,
+    );
+    expect(invokeIpcMock).toHaveBeenCalledWith('shell:openExternal', { url });
+    expect(openBrowserPanelMock).not.toHaveBeenCalled();
   });
 });
 

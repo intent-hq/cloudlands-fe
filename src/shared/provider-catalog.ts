@@ -36,6 +36,8 @@ const ProviderCatalogEntrySchema = z
     // Daemon-authoritative historical identities. Absence provides no alias mapping.
     legacyAliases: z.array(z.string().min(1)).optional(),
     loginCommandHint: z.string().optional(),
+    // `loginCommandHint` run from the npm fallback package, for a provider used through npx.
+    npxLoginCommandHint: z.string().optional(),
     loginDocsUrl: z.string().optional(),
     authErrorPatterns: z.array(z.string()).optional(),
     requiresEnvVar: z.string().optional(),
@@ -108,14 +110,25 @@ export type ProviderProfileSummary = z.infer<typeof ProviderProfileSummarySchema
 export type ProviderCatalogEntry = z.infer<typeof ProviderCatalogEntrySchema>;
 export type ProviderCatalogResult = z.infer<typeof ProviderCatalogResponseSchema>;
 
+// The daemon's own sign-in failure for any provider (intentd
+// `not_authenticated_message`): `provider "<id>" (<name>) is not
+// authenticated — run "<command>" in a terminal, then retry.`
+const DAEMON_NOT_AUTHENTICATED = /\) is not authenticated\b[^"]*"([^"]+)" in a terminal/;
+
+/** The login command named by the daemon's sign-in failure, or null for other errors. */
+export function daemonLoginCommand(errorMessage: string): string | null {
+  return DAEMON_NOT_AUTHENTICATED.exec(errorMessage)?.[1] ?? null;
+}
+
 /**
- * Whether an error message matches a catalog row's `authErrorPatterns`
- * (case-insensitive substring match). Rows without patterns never match.
+ * Whether an error message is the daemon's sign-in failure or matches a
+ * catalog row's `authErrorPatterns` (case-insensitive substring match).
  */
 export function isProviderAuthenticationErrorForEntry(
   entry: Pick<ProviderCatalogEntry, 'authErrorPatterns'> | undefined,
   errorMessage: string,
 ): boolean {
+  if (daemonLoginCommand(errorMessage)) return true;
   const patterns = entry?.authErrorPatterns;
   if (!patterns || patterns.length === 0) return false;
   const errorLower = errorMessage.toLowerCase();
@@ -123,16 +136,20 @@ export function isProviderAuthenticationErrorForEntry(
 }
 
 /**
- * Resolve a provider's effective enabled state from the persisted enabled
- * map. Providers that cannot be disabled are always enabled; every other
- * provider defaults to disabled when unset. An explicit true/false entry
- * always wins once the user toggles the provider.
+ * The connected host's enabled providers (`host.executionContext`
+ * `enabledProviderIds`, PROTOCOL §5.12 "Effective provider enablement") as a
+ * complete on/off map over `knownProviderIds`. The daemon owns the rule;
+ * clients never re-derive it from `providers.enabled`. An unknown list
+ * (null) maps to `{}`: no provider is known to be on or off.
  */
-export function resolveProviderEnabled(
-  enabledProviders: Record<string, boolean>,
-  providerId: string,
-  opts: { canBeDisabled?: boolean } = {},
-): boolean {
-  if (opts.canBeDisabled === false) return true;
-  return enabledProviders[providerId] ?? false;
+export function projectEnabledProviders(
+  enabledProviderIds: readonly string[] | null | undefined,
+  knownProviderIds: readonly string[],
+): Record<string, boolean> {
+  if (!enabledProviderIds) return {};
+  const enabled = new Set(enabledProviderIds);
+  const projected: Record<string, boolean> = {};
+  for (const id of knownProviderIds) projected[id] = enabled.has(id);
+  for (const id of enabledProviderIds) projected[id] = true;
+  return projected;
 }

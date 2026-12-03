@@ -248,21 +248,25 @@ describe('restore ordering and saving', () => {
     ]);
   });
 
-  it('keeps frames not restored this run unless a live frame holds one of their machines', () => {
+  it('keeps frames not restored this run until live frames hold all of their machines', () => {
     const live = [frame(['b', 'local'])];
-    const parked = [frame(['local']), frame(['remote-1']), frame(['remote-2', 'b'])];
-    expect(mergeParkedFrames(live, parked)).toEqual([frame(['b', 'local']), frame(['remote-1'])]);
+    const parked = [frame(['local', 'b']), frame(['remote-1']), frame(['remote-2', 'b'])];
+    expect(mergeParkedFrames(live, parked)).toEqual([
+      frame(['b', 'local']),
+      frame(['remote-1']),
+      frame(['remote-2', 'b']),
+    ]);
   });
 
-  it('keeps the machines that can connect, moving a dropped selection to the first kept one', () => {
-    const canConnect = (id: string) => id !== 'gone';
-    expect(keepFrameMachines(frame(['gone', 'b', 'c'], 'gone'), canConnect)).toEqual(
+  it('keeps the machines still saved, moving a dropped selection to the first kept one', () => {
+    const isSaved = (id: string) => id !== 'gone';
+    expect(keepFrameMachines(frame(['gone', 'b', 'c'], 'gone'), isSaved)).toEqual(
       frame(['b', 'c'], 'b'),
     );
-    expect(keepFrameMachines(frame(['b', 'gone', 'c'], 'c'), canConnect)).toEqual(
+    expect(keepFrameMachines(frame(['b', 'gone', 'c'], 'c'), isSaved)).toEqual(
       frame(['b', 'c'], 'c'),
     );
-    expect(keepFrameMachines(frame(['gone']), canConnect)).toBeNull();
+    expect(keepFrameMachines(frame(['gone']), isSaved)).toBeNull();
   });
 });
 
@@ -279,5 +283,60 @@ describe('routeFromRendererUrl', () => {
   it('has no route before the renderer loaded a page', () => {
     expect(routeFromRendererUrl('', '/workspace/new')).toBeNull();
     expect(routeFromRendererUrl('about:blank', '/workspace/new')).toBeNull();
+  });
+});
+
+describe('saved tab windows', () => {
+  const tab = { id: 'tab-1', type: 'browser', title: 'Page', closable: true };
+  const tabWindow = { tabWindowId: 'tw-1', workspaceId: 'ws-1', sourceLayoutId: 'ws-1', tab };
+
+  function read(frames: unknown[], filter = acceptAll) {
+    return parseWindowFramesFile({ version: 1, frames }, filter);
+  }
+
+  it('keeps a tab window with its record, on its own page, full screen kept', () => {
+    expect(
+      read([
+        {
+          bounds: BOUNDS,
+          isFullScreen: true,
+          machines: [{ id: 'local', route: '/workspace/other' }],
+          selectedId: 'local',
+          tabWindow: { ...tabWindow, tab: { ...tab, tabWindowId: 'stale' } },
+        },
+      ]),
+    ).toEqual([
+      {
+        bounds: BOUNDS,
+        isFullScreen: true,
+        machines: [{ id: 'local', route: '/tab-window/tw-1' }],
+        selectedId: 'local',
+        tabWindow,
+      },
+    ]);
+  });
+
+  it('drops a tab window with a bad record or a forgotten machine', () => {
+    const base = { bounds: BOUNDS, machines: [{ id: 'local' }], selectedId: 'local' };
+    expect(read([{ ...base, tabWindow: { ...tabWindow, tabWindowId: '../x' } }])).toEqual([]);
+    expect(read([{ ...base, tabWindow: { ...tabWindow, tab: { id: 'tab-1' } } }])).toEqual([]);
+    expect(read([{ ...base, tabWindow: { ...tabWindow, workspaceId: '' } }])).toEqual([]);
+    expect(read([{ ...base, tabWindow }], onlySaved('remote'))).toEqual([]);
+  });
+
+  it('restores tab windows after every app frame, so they never become the main window', () => {
+    const tabFrame: FrameSession = {
+      bounds: BOUNDS,
+      machines: [{ id: 'local', route: '/tab-window/tw-1' }],
+      selectedId: 'local',
+      tabWindow,
+    };
+    const app = frame(['local']);
+    const remote = frame(['remote']);
+    expect(orderFramesForRestore([tabFrame, remote, app], 'local')).toEqual([
+      app,
+      remote,
+      tabFrame,
+    ]);
   });
 });

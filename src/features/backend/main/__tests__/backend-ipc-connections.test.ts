@@ -106,9 +106,7 @@ vi.mock('../json-rpc-client', () => {
       rpc.options.push(options);
       return method === 'principal.me' ? rpc.principal() : rpc.handler(method);
     });
-    registerMethod(): () => void {
-      return () => {};
-    }
+    registerMethod = vi.fn((_method: string): (() => void) => () => {});
     getConfig(): unknown {
       return this.config;
     }
@@ -140,14 +138,9 @@ vi.mock('../client-identity', () => ({
   persistClientId: vi.fn(async () => {}),
 }));
 
-vi.mock('../intentd-sidecar', () => ({
-  onSidecarGaveUp: vi.fn(),
-  onSidecarStartupFailed: vi.fn(() => () => {}),
-  getSidecarRunLog: vi.fn(() => ({ available: false })),
-  getSidecarStartupFailure: vi.fn(() => null),
-  getLocalDaemonProtocolVersion: vi.fn(() => null),
-  spawnSidecarOnDemand: vi.fn(),
-}));
+vi.mock('../intentd-sidecar', async () =>
+  (await import('./intentd-sidecar-fake')).createIntentdSidecarFake(),
+);
 
 vi.mock('../../../browser/main/browser-exec-reverse', () => ({
   registerBrowserExecReverseHandler: vi.fn(),
@@ -216,6 +209,7 @@ const store = vi.hoisted(() => ({
 vi.mock('../desktop-connections-store', () => ({
   LOCAL_CONNECTION_ID: 'local',
   list: store.list,
+  listIdsStrict: async () => ((await store.list()) as Array<{ id: string }>).map((c) => c.id),
   getActiveId: store.getActiveId,
   setActiveId: store.setActiveId,
   add: store.add,
@@ -254,6 +248,8 @@ const guestStore = vi.hoisted(() => ({
 }));
 vi.mock('../guest-sessions-store', () => ({
   list: guestStore.list,
+  listIdsStrict: async () =>
+    ((await guestStore.list()) as Array<{ id: string }>).map((session) => session.id),
   add: guestStore.add,
   findById: guestStore.findById,
   forget: guestStore.forget,
@@ -685,6 +681,36 @@ describe('openBackendWindow connect-before-open', () => {
     await expect(mod.openBackendWindow('remote-1')).rejects.toThrow(/no stored token/i);
     expect(lifecycle.events).toEqual([]);
     expect(openOrFocus).not.toHaveBeenCalled();
+  });
+
+  it('never offers the Assistant relay to a guest session or reports one', async () => {
+    guestStore.findById.mockImplementation(async (id: string) => (id === GUEST.id ? GUEST : null));
+    guestStore.getDecryptedToken.mockResolvedValue('guest-token-v1');
+    const { mod } = await loadModule();
+    mod.getBackendClient();
+    await mod.openBackendWindow(REMOTE.id);
+    await mod.openBackendWindow(GUEST.id);
+    type Pooled = {
+      hello(result: unknown): void;
+      registerMethod: ReturnType<typeof vi.fn>;
+      request: ReturnType<typeof vi.fn>;
+    };
+    const owner = mod.getBackendClientForConnection(REMOTE.id) as unknown as Pooled;
+    const guest = mod.getBackendClientForConnection(GUEST.id) as unknown as Pooled;
+    owner.hello({});
+    guest.hello({});
+
+    const registered = (client: Pooled) => client.registerMethod.mock.calls.map(([m]) => m);
+    expect(registered(owner)).toContain('backends.relayCall');
+    expect(registered(guest)).not.toContain('backends.relayCall');
+
+    const reports = (client: Pooled) =>
+      client.request.mock.calls.filter(([method]) => method === 'backends.report');
+    await vi.waitFor(() => expect(reports(owner)).not.toHaveLength(0));
+    expect(reports(guest)).toHaveLength(0);
+    const sent = JSON.stringify(reports(owner).map(([, params]) => params));
+    expect(sent).not.toContain(GUEST.host);
+    expect(sent).not.toContain(GUEST.fingerprint);
   });
 
   it('a guest re-join evicts the pooled client built on the superseded credential', async () => {
@@ -3271,6 +3297,41 @@ describe('connections:* IPC handlers', () => {
     expect(store.setActiveId).not.toHaveBeenCalled();
   });
 
+  it('connections:open with switchTo shows the host, then its Settings → Machines', async () => {
+    const { mod, openOrFocus } = await loadModule();
+    const order: string[] = [];
+    openOrFocus.mockImplementation(async (id: string) => {
+      order.push(`open:${id}`);
+    });
+    const showHostsSettings = vi.fn(async (id: string) => {
+      order.push(`settings:${id}`);
+    });
+    mod.__setBackendWindowHooksForTesting({ openOrFocus, showHostsSettings });
+    mod.registerBackendHandlers();
+    const handler = findHandler('connections:open');
+
+    await expect(handler!({}, { id: 'remote-1', switchTo: true })).resolves.toEqual({
+      status: 'opened',
+      id: 'remote-1',
+    });
+
+    // openOrFocus adds the host to the window's rail (when it is on) and selects it.
+    expect(order).toEqual(['open:remote-1', 'settings:remote-1']);
+  });
+
+  it('connections:open without switchTo leaves the host on its current page', async () => {
+    const { mod, openOrFocus } = await loadModule();
+    const showHostsSettings = vi.fn();
+    mod.__setBackendWindowHooksForTesting({ openOrFocus, showHostsSettings });
+    mod.registerBackendHandlers();
+    const handler = findHandler('connections:open');
+
+    await handler!({}, { id: 'remote-1' });
+
+    expect(openOrFocus).toHaveBeenCalledWith('remote-1');
+    expect(showHostsSettings).not.toHaveBeenCalled();
+  });
+
   it('connections:open never opens a window for a node (refusal probe on an older daemon)', async () => {
     const { JsonRpcError } = await import('../json-rpc-errors');
     rpc.handler = async (method) => {
@@ -3718,11 +3779,11 @@ describe('remote Tailcat settings IPC', () => {
     const { mod } = await loadModule();
     mod.registerBackendHandlers();
     await expect(findHandler('connections:get-tunnel')!({}, { id: '' })).rejects.toThrow(
-      /Validation failed/,
+      /Invalid request for IPC channel/,
     );
     await expect(
       findHandler('connections:set-tunnel')!({}, { id: REMOTE.id, enabled: 'true' }),
-    ).rejects.toThrow(/Validation failed/);
+    ).rejects.toThrow(/Invalid request for IPC channel/);
     const { createAuthorizedIpcHandler } = await import('../../../../main/ipc-authorization');
     for (const channel of ['connections:get-tunnel', 'connections:set-tunnel']) {
       const handler = createAuthorizedIpcHandler(channel, findHandler(channel)!);

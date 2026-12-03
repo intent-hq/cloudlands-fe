@@ -48,24 +48,39 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-selectors', () => ({
-  selectWorkspaceTasksLoading: mocks.selector(() => false),
-  selectWorkspaceTaskProgress: mocks.selector(() => ({ total: 0, completed: 0 })),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-tasks/workspace-tasks-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-tasks/workspace-tasks-selectors')
+    >()),
+    selectWorkspaceTasksLoading: mocks.selector(() => false),
+    selectWorkspaceTaskProgress: mocks.selector(() => ({ total: 0, completed: 0 })),
+  }),
+);
 
-vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-slice', () => ({
+vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace-tasks/workspace-tasks-slice')
+  >()),
   ensureWorkspaceTasksLoaded: vi.fn((id) => ({
     type: 'workspace-tasks/ensureLoaded',
     payload: id,
   })),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceActivePullRequest: mocks.selector(() => null),
   selectHidesOwnerWorkspaceActions: mocks.selector(() => false),
 }));
 
-vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', () => ({
+vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/pr-monitor/pr-monitor-selectors')
+  >()),
   selectReviewMonitors: mocks.selector(() => mocks.monitors),
 }));
 

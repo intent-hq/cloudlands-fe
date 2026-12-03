@@ -15,7 +15,10 @@ const {
   recoveryStore,
   navigationStore,
   agentDrawingStore,
+  zoomFactorStore,
   dispatchMock,
+  pagesModeStore,
+  mainOwnedOffscreenPageMock,
 } = vi.hoisted(() => {
   // Minimal svelte-store-contract writable (vi.hoisted runs before imports).
   function miniWritable<T>(initial: T) {
@@ -45,34 +48,79 @@ const {
       {},
     ),
     agentDrawingStore: miniWritable<Record<string, true>>({}),
+    zoomFactorStore: miniWritable(1),
     dispatchMock: vi.fn(),
+    pagesModeStore: miniWritable<'unknown' | 'webview' | 'main'>('webview'),
+    mainOwnedOffscreenPageMock: vi.fn((_node: HTMLElement, _entry: { url: string }) => ({
+      destroy: () => {},
+    })),
   };
 });
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+// Labs: main-owned browser pages. Off (`webview`) unless a test turns it on.
+vi.mock('./main-owned-browser-page', () => ({ browserPagesMode: pagesModeStore }));
+vi.mock('./main-owned-offscreen-action', () => ({
+  mainOwnedOffscreenPage: mainOwnedOffscreenPageMock,
+  closeClosedTabPages: () => ({}),
+}));
+
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectPanelLayoutWorkspaces: () => layoutsStore,
 }));
 
-vi.mock('$store/renderer/slices/browser-clients/browser-clients-selectors', () => ({
-  selectOwnClientId: () => ownClientIdStore,
-}));
+vi.mock(
+  '$store/renderer/slices/browser-clients/browser-clients-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/browser-clients/browser-clients-selectors')
+    >()),
+    selectOwnClientId: () => ownClientIdStore,
+  }),
+);
 
-vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
+vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/tab-state/tab-state-selectors')
+  >()),
   selectMountedBrowserTabLeases: () => mountedLeasesStore,
   selectBrowserTabRecoveryRequests: () => recoveryStore,
   selectBrowserTabNavigations: () => navigationStore,
   selectBrowserTabsAgentDrawing: () => agentDrawingStore,
+  selectIsDragging: () => ({
+    subscribe: (run: (value: boolean) => void) => {
+      run(false);
+      return () => {};
+    },
+  }),
 }));
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectZoomFactor: () => zoomFactorStore,
+  }),
+);
+
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-slice')
+  >()),
   updateTabBrowserUrl: (...args: unknown[]) => ({
     type: 'panelLayout/updateTabBrowserUrl',
     payload: args,
   }),
 }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: { dispatch: dispatchMock },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: dispatchMock,
+  }),
 }));
 
 import OffscreenWebviewHost from './OffscreenWebviewHost.svelte';
@@ -129,6 +177,8 @@ describe('OffscreenWebviewHost', () => {
     recoveryStore.set({});
     navigationStore.set({});
     agentDrawingStore.set({});
+    pagesModeStore.set('webview');
+    mainOwnedOffscreenPageMock.mockClear();
     dispatchMock.mockClear();
     dispatchMock.mockImplementation((action) => {
       const initial = tabStateReducer(undefined, { type: '@@INIT' });
@@ -320,6 +370,41 @@ describe('OffscreenWebviewHost', () => {
     expect(dispatchMock).toHaveBeenCalledWith({
       type: 'panelLayout/updateTabBrowserUrl',
       payload: ['ws-bg', 'tab-bg', 'https://example.test/recovered'],
+    });
+    expect(recoveryStore.get()).toEqual({});
+  });
+
+  it('recovers a self-closed main-owned page on a blank page, not its closing URL', async () => {
+    pagesModeStore.set('main');
+    layoutsStore.set({ 'ws-bg': browserLayout([{ id: 'tab-bg' }]) });
+    const { container } = render(OffscreenWebviewHost, { excludedWorkspaceIds: new Set() });
+    await waitFor(() => expect(mountedTabIds(container)).toEqual(['tab-bg']));
+    expect(container.querySelector('webview')).toBeNull();
+    expect(mainOwnedOffscreenPageMock).toHaveBeenCalledTimes(1);
+    expect(mainOwnedOffscreenPageMock.mock.calls[0]?.[1]).toMatchObject({
+      tabId: 'tab-bg',
+      url: 'https://example.test/tab-bg',
+    });
+    // The page called window.close(): the box now reads as a dead guest.
+    const old = container.querySelector('[data-main-owned-offscreen-page]')!;
+    Object.assign(old, {
+      getWebContentsId: () => 10,
+      getURL: () => {
+        throw new Error('The page closed');
+      },
+    });
+
+    recoveryStore.set({ 'tab-bg': 'req-1' });
+
+    await waitFor(() =>
+      expect(container.querySelector('[data-main-owned-offscreen-page]')).not.toBe(old),
+    );
+    expect(mainOwnedOffscreenPageMock).toHaveBeenCalledTimes(2);
+    // Like the <webview> path: boot the replacement on a neutral page and
+    // wait for main to send the requested URL.
+    expect(mainOwnedOffscreenPageMock.mock.calls[1]?.[1]).toMatchObject({
+      tabId: 'tab-bg',
+      url: 'about:blank',
     });
     expect(recoveryStore.get()).toEqual({});
   });
@@ -1031,6 +1116,36 @@ describe('OffscreenWebviewHost', () => {
     });
     await waitFor(() => expect(size('tab-custom')).toEqual(['1440px', '1200px']));
     expect(container.querySelector('[data-offscreen-webview-tab="tab-custom"]')).toBe(guest);
+  });
+
+  // Guests inherit the app zoom, so the element's DIP size is its CSS size ×
+  // zoom. At one Cmd-minus step a 1100x900 element drew a 1004x822 surface
+  // under an 1100x900 emulation and every capture came back tiled.
+  it('keeps each hidden guest at the emulated size in DIP when the app is zoomed', async () => {
+    zoomFactorStore.set(0.8);
+    try {
+      layoutsStore.set({
+        'ws-bg': browserLayout([
+          { id: 'tab-custom', viewport: { mode: 'custom', width: 1100, height: 900 } },
+        ]),
+      });
+      const { container } = render(OffscreenWebviewHost, {
+        props: { excludedWorkspaceIds: new Set() },
+      });
+      await waitFor(() => expect(mountedTabIds(container)).toHaveLength(1));
+      const guest = container.querySelector(
+        '[data-offscreen-webview-tab="tab-custom"]',
+      ) as HTMLElement;
+      expect([guest.style.width, guest.style.height]).toEqual(['1375px', '1125px']);
+
+      zoomFactorStore.set(1.25);
+      await waitFor(() =>
+        expect([guest.style.width, guest.style.height]).toEqual(['880px', '720px']),
+      );
+      expect(container.querySelector('[data-offscreen-webview-tab="tab-custom"]')).toBe(guest);
+    } finally {
+      zoomFactorStore.set(1);
+    }
   });
 
   // Main clamps a replayed size into [320, 3840] and rounds before emulating
