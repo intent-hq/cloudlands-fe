@@ -13,7 +13,8 @@ export { RATCHET_LINT_DIR_KEY };
  * used to lint the tree for its own rule, so a lint-setup change paid for the same full
  * parse a dozen times. Within one Vitest run the first suite to ask now lints every rule
  * below in one pass and the others read its counts. None of them reads TypeScript types,
- * so the pass skips building the type-aware program (a rule that needs one throws).
+ * so the pass skips building the type-aware program: a rule added here must not read
+ * parser services, or it would count differently from `pnpm lint`.
  */
 export const ratchetedRuleIds = [
   'no-class-name-assertions-in-tests',
@@ -61,21 +62,29 @@ function writeResult(file, payload) {
   fs.renameSync(temporary, file);
 }
 
-function leaderExited(lock) {
-  let pid;
+// A lock that never got a pid this long after it was created belongs to a dead leader.
+const pidlessLockGraceMs = 30_000;
+
+/** The pid of a leader that is gone, or `undefined` while it may still be linting. */
+function exitedLeader(lock) {
+  let contents;
+  let stat;
   try {
-    pid = Number.parseInt(fs.readFileSync(lock, 'utf8'), 10);
+    contents = fs.readFileSync(lock, 'utf8');
+    stat = fs.statSync(lock);
   } catch (error) {
-    if (error.code === 'ENOENT') return false;
+    if (error.code === 'ENOENT') return undefined;
     throw error;
   }
-  // The leader writes its pid right after creating the lock.
-  if (!Number.isInteger(pid)) return false;
+  const pid = Number.parseInt(contents, 10);
+  if (!Number.isInteger(pid)) {
+    return Date.now() - stat.mtimeMs > pidlessLockGraceMs ? 'unknown' : undefined;
+  }
   try {
     process.kill(pid, 0);
-    return false;
+    return undefined;
   } catch (error) {
-    return error.code === 'ESRCH';
+    return error.code === 'ESRCH' ? pid : undefined;
   }
 }
 
@@ -107,9 +116,14 @@ async function sharedCounts({ cwd, dir, lint, pollMs }) {
       continue;
     }
 
-    if (leaderExited(lock)) {
-      fs.rmSync(lock, { force: true });
-      continue;
+    const exited = exitedLeader(lock);
+    // Taking over would start a second full lint after every waiting suite has spent its
+    // budget, so fail at once. A result written just before the leader exited still wins.
+    if (exited !== undefined && readResult(result) === undefined) {
+      throw new Error(
+        `The shared ratchet lint leader (pid ${exited}) exited without writing counts to ` +
+          `${result}; its suite probably timed out or crashed, see that failure.`,
+      );
     }
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }

@@ -108,16 +108,31 @@ describe('ratchetLintCounts with a shared run directory', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('takes over a lock left by a leader that exited without a result', async () => {
+  // A takeover would start a second full lint after the waiting suites spent their budget.
+  it('fails with a clear error when the leader exited without a result', async () => {
     const dir = makeDir();
     const { pid } = spawnSync(process.execPath, ['-e', '']);
     fs.writeFileSync(sharedLintPaths(dir, cwd).lock, String(pid));
     const { calls, lint } = countingLint();
 
-    await expect(ratchetLintCounts(ruleA, { cwd, dir, lint, pollMs: 5 })).resolves.toEqual({
-      [ruleA]: { 'src/a.ts': 2 },
-    });
-    expect(calls).toHaveLength(1);
+    await expect(ratchetLintCounts(ruleA, { cwd, dir, lint, pollMs: 5 })).rejects.toThrow(
+      new RegExp(`leader \\(pid ${pid}\\) exited without writing counts`),
+    );
+    expect(calls).toHaveLength(0);
+  });
+
+  it('treats an old lock that never got a pid as a dead leader', async () => {
+    const dir = makeDir();
+    const { lock } = sharedLintPaths(dir, cwd);
+    fs.writeFileSync(lock, '');
+    const old = new Date(Date.now() - 120_000);
+    fs.utimesSync(lock, old, old);
+    const { calls, lint } = countingLint();
+
+    await expect(ratchetLintCounts(ruleA, { cwd, dir, lint, pollMs: 5 })).rejects.toThrow(
+      /exited without writing counts/,
+    );
+    expect(calls).toHaveLength(0);
   });
 
   it('keeps results for different package roots apart', async () => {
@@ -164,19 +179,23 @@ describe('ratchet lint global setup', () => {
     };
   }
 
-  it('provides a fresh run directory, clears it on a watch rerun and removes it on teardown', async () => {
+  it('provides a fresh directory per run and per watch rerun, and removes them on teardown', async () => {
     const project = fakeProject();
     const teardown = ratchetLintGlobalSetup(project);
-    const dir = project.provided[RATCHET_LINT_DIR_KEY];
-    tmpDirs.push(dir);
+    const first = project.provided[RATCHET_LINT_DIR_KEY];
+    const root = path.dirname(first);
+    tmpDirs.push(root);
 
-    expect(fs.readdirSync(dir)).toEqual([]);
-    fs.writeFileSync(path.join(dir, 'stale.json'), '{}');
+    expect(fs.readdirSync(first)).toEqual([]);
+    fs.writeFileSync(path.join(first, 'stale.json'), '{}');
     for (const rerun of project.reruns) await rerun();
-    expect(project.provided[RATCHET_LINT_DIR_KEY]).toBe(dir);
-    expect(fs.readdirSync(dir)).toEqual([]);
+    const second = project.provided[RATCHET_LINT_DIR_KEY];
+    // A lint still running from the cancelled run cannot write into the new run's directory.
+    expect(second).not.toBe(first);
+    expect(fs.existsSync(first)).toBe(false);
+    expect(fs.readdirSync(second)).toEqual([]);
 
     await teardown();
-    expect(fs.existsSync(dir)).toBe(false);
+    expect(fs.existsSync(root)).toBe(false);
   });
 });
