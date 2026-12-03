@@ -18,6 +18,7 @@ import {
   parseRegisteredRules,
   readComparisonBaseline,
   ruleScopeOverrides,
+  untypedParsing,
 } from './baseline-ratchet.js';
 import { namedColorAllowlist } from '../design-system/common.js';
 import { designSystemRules } from '../design-system/index.js';
@@ -701,6 +702,29 @@ describe('lintRuleFromRepoConfig', () => {
       'intent/no-raw-controls': { 'src/a.svelte': 2 },
       'intent/no-native-dialogs': {},
     });
+  });
+
+  it('drops the TypeScript program from type-aware files only when asked', async () => {
+    const ruleIds = ['intent/no-raw-controls'];
+    const configs = [];
+    class FakeESLint {
+      constructor(options) {
+        configs.push(options.overrideConfig);
+      }
+      async lintFiles() {
+        return [];
+      }
+    }
+    for (const typeInformation of [true, false]) {
+      await lintRuleFromRepoConfig({
+        cwd: process.cwd(),
+        ruleIds,
+        typeInformation,
+        eslintClass: FakeESLint,
+      });
+    }
+    const overrides = ruleScopeOverrides(repoConfig, ruleIds);
+    expect(configs).toEqual([overrides, [...overrides, untypedParsing]]);
   });
 });
 

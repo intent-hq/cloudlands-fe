@@ -9,10 +9,10 @@ import { describe, expect, it } from 'vitest';
 import {
   baselineCounts,
   findBaselineGrowth,
-  lintRuleFromRepoConfig,
   loadBaseline,
   readComparisonBaseline,
 } from './lib/baseline-ratchet.js';
+import { RATCHET_LINT_TIMEOUT, ratchetLintCounts } from './lib/ratchet-lint.js';
 import rule from './no-source-literal-assertions-in-tests.js';
 
 const root = process.cwd();
@@ -71,25 +71,29 @@ describe('no-source-literal-assertions-in-tests baseline ratchet', () => {
   // Lints every test file the real `eslint.config.js` lints (same rule entry, same
   // global ignores), so this ratchet and `pnpm lint` cannot disagree on scope. It takes
   // over a minute on the shared host; keep the budget local to the ratchet.
-  it('matches today’s offenders exactly: no stale count, no new violation', async () => {
-    const { [ruleId]: current } = await lintRuleFromRepoConfig({ cwd: root, ruleIds: ruleId });
+  it(
+    'matches today’s offenders exactly: no stale count, no new violation',
+    async () => {
+      const { [ruleId]: current } = await ratchetLintCounts(ruleId);
 
-    const stale = Object.fromEntries(
-      Object.entries(baseline)
-        .filter(([file, count]) => (current[file] ?? 0) < count)
-        .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
-    );
-    expect(stale, 'lower or remove these baseline counts; the reads were fixed').toEqual({});
-    const grown = Object.fromEntries(
-      Object.entries(current)
-        .filter(([file, count]) => count > (baseline[file] ?? 0))
-        .map(([file, count]) => [file, { baseline: baseline[file] ?? 0, current: count }]),
-    );
-    expect(
-      grown,
-      'new source-literal assertions; fix them instead of raising the baseline',
-    ).toEqual({});
-  }, 240_000);
+      const stale = Object.fromEntries(
+        Object.entries(baseline)
+          .filter(([file, count]) => (current[file] ?? 0) < count)
+          .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
+      );
+      expect(stale, 'lower or remove these baseline counts; the reads were fixed').toEqual({});
+      const grown = Object.fromEntries(
+        Object.entries(current)
+          .filter(([file, count]) => count > (baseline[file] ?? 0))
+          .map(([file, count]) => [file, { baseline: baseline[file] ?? 0, current: count }]),
+      );
+      expect(
+        grown,
+        'new source-literal assertions; fix them instead of raising the baseline',
+      ).toEqual({});
+    },
+    RATCHET_LINT_TIMEOUT,
+  );
 });
 
 tester.run('no-source-literal-assertions-in-tests', rule, {
