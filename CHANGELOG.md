@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.421.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.420.4...v2.421.0) (2026-12-03)
+
+
+### 🚀 Features
+
+* **chat:** match slash menu to the @ menu and drop its tooltip ([#5376](https://github.com/intent-hq/cloudlands-fe/issues/5376)) ([2cd96c7](https://github.com/intent-hq/cloudlands-fe/commit/2cd96c7ecf6a30a213342f40b3e3a181be270fbc))
+
 ## [2.420.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.420.3...v2.420.4) (2026-12-03)
 
 
