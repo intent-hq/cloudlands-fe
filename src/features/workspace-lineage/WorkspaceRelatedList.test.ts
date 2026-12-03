@@ -71,11 +71,14 @@ describe('WorkspaceRelatedList', () => {
     expect(view.container.querySelector('[data-related-workspaces-empty]')).toBeTruthy();
   });
 
-  it('lists siblings after the children; a sibling opens and an archived one keeps its pill', async () => {
+  it('lists siblings by creation time; a sibling opens and an archived one keeps its pill', async () => {
     const onOpen = vi.fn();
     const family = buildLineageRows('current', [
       ws('parent', 'Plan lineage'),
-      ws('current', 'Lineage frontend', { parentWorkspaceId: 'parent' }),
+      ws('current', 'Lineage frontend', {
+        parentWorkspaceId: 'parent',
+        createdAt: '2026-11-01T00:00:00Z',
+      }),
       ws('child', 'Related section', { parentWorkspaceId: 'current' }),
       ws('sib', 'Daemon lineage', {
         parentWorkspaceId: 'parent',
@@ -102,5 +105,32 @@ describe('WorkspaceRelatedList', () => {
 
     await fireEvent.click(view.getByRole('option', { name: /Daemon lineage/ }));
     expect(onOpen).toHaveBeenCalledWith('sib');
+  });
+
+  it('shows the current workspace between older and newer siblings, its children under it', () => {
+    const at = (day: number) => ({ createdAt: `2026-11-0${day}T00:00:00Z` });
+    const family = buildLineageRows('current', [
+      ws('parent', 'Plan lineage', at(1)),
+      ws('newer', 'Docs pass', { parentWorkspaceId: 'parent', ...at(5) }),
+      ws('child', 'Related section', { parentWorkspaceId: 'current', ...at(4) }),
+      ws('current', 'Lineage frontend', { parentWorkspaceId: 'parent', ...at(3) }),
+      ws('older', 'Daemon lineage', { parentWorkspaceId: 'parent', ...at(2) }),
+    ]);
+    const view = render(WorkspaceRelatedList, { rows: family, onOpen: vi.fn() });
+    const shown = [...view.container.querySelectorAll('[data-related-workspace]')].map((row) => [
+      row.getAttribute('data-related-workspace'),
+      row.getAttribute('data-related-role'),
+      row.getAttribute('data-related-connectors'),
+    ]);
+    expect(shown).toEqual([
+      ['parent', 'parent', null],
+      ['older', 'sibling', 'tee'],
+      ['current', 'current', 'tee'],
+      ['child', 'child', 'pipe elbow'],
+      ['newer', 'sibling', 'elbow'],
+    ]);
+    expect(
+      view.getByRole('option', { name: /Lineage frontend/ }).getAttribute('aria-selected'),
+    ).toBe('true');
   });
 });

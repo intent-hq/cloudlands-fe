@@ -145,7 +145,7 @@ describe('buildLineageRows', () => {
     const elder = ws('elder', { parentWorkspaceId: 'parent' }, 1);
     const younger = ws('younger', { parentWorkspaceId: 'parent' }, 4);
 
-    it('lists siblings after the children, at the current level, oldest first', () => {
+    it('lists the current workspace among its siblings oldest first, children nested under it', () => {
       expect(
         shape(buildLineageRows('current', [younger, newer, current, parent, elder, older])),
       ).toEqual([
@@ -156,6 +156,44 @@ describe('buildLineageRows', () => {
         ['elder', 'sibling', 1],
         ['younger', 'sibling', 1],
       ]);
+    });
+
+    it('puts the current workspace below a sibling created before it', () => {
+      const late = ws('current', { parentWorkspaceId: 'parent' }, 3);
+      const early = ws('early', { parentWorkspaceId: 'parent' }, 2);
+      expect(shape(buildLineageRows('current', [parent, late, early]))).toEqual([
+        ['parent', 'parent', 0],
+        ['early', 'sibling', 1],
+        ['current', 'current', 1],
+      ]);
+    });
+
+    it('puts the current workspace between two siblings, its children still under it', () => {
+      const mid = ws('current', { parentWorkspaceId: 'parent' }, 3);
+      const before = ws('before', { parentWorkspaceId: 'parent' }, 2);
+      const after = ws('after', { parentWorkspaceId: 'parent' }, 5);
+      const kid = ws('kid', { parentWorkspaceId: 'current' }, 4);
+      expect(shape(buildLineageRows('current', [after, kid, parent, mid, before]))).toEqual([
+        ['parent', 'parent', 0],
+        ['before', 'sibling', 1],
+        ['current', 'current', 1],
+        ['kid', 'child', 2],
+        ['after', 'sibling', 1],
+      ]);
+    });
+
+    it('breaks a createdAt tie by id for a stable order', () => {
+      const tied = ws('m-current', { parentWorkspaceId: 'parent' }, 2);
+      const a = ws('a-sib', { parentWorkspaceId: 'parent' }, 2);
+      const z = ws('z-sib', { parentWorkspaceId: 'parent' }, 2);
+      const expected = [
+        ['parent', 'parent', 0],
+        ['a-sib', 'sibling', 1],
+        ['m-current', 'current', 1],
+        ['z-sib', 'sibling', 1],
+      ];
+      expect(shape(buildLineageRows('m-current', [parent, z, tied, a]))).toEqual(expected);
+      expect(shape(buildLineageRows('m-current', [a, tied, z, parent]))).toEqual(expected);
     });
 
     it("does not list a sibling's own children", () => {
@@ -302,6 +340,66 @@ describe('lineageGutters', () => {
       ['tee', true, true],
       ['pipe tee', true, false],
       ['pipe elbow', true, false],
+      ['tee', true, false],
+      ['elbow', true, false],
+    ]);
+  });
+
+  it('keeps the parent line through the current workspace and its children to a later sibling', () => {
+    const rows = buildLineageRows('current', [
+      ws('parent'),
+      ws('early', { parentWorkspaceId: 'parent' }, 1),
+      ws('current', { parentWorkspaceId: 'parent' }, 2),
+      ws('a', { parentWorkspaceId: 'current' }, 3),
+      ws('b', { parentWorkspaceId: 'current' }, 4),
+      ws('late', { parentWorkspaceId: 'parent' }, 5),
+    ]);
+    expect(rows.map((row) => row.workspace.id)).toEqual([
+      'parent',
+      'early',
+      'current',
+      'a',
+      'b',
+      'late',
+    ]);
+    expect(gutter(rows)).toEqual([
+      ['', false, true],
+      ['tee', true, false],
+      ['tee', true, true],
+      ['pipe tee', true, false],
+      ['pipe elbow', true, false],
+      ['elbow', true, false],
+    ]);
+  });
+
+  it('closes the tree at the current workspace when it is the youngest child', () => {
+    const rows = buildLineageRows('current', [
+      ws('parent'),
+      ws('early', { parentWorkspaceId: 'parent' }, 1),
+      ws('current', { parentWorkspaceId: 'parent' }, 2),
+      ws('a', { parentWorkspaceId: 'current' }, 3),
+    ]);
+    expect(rows.map((row) => row.workspace.id)).toEqual(['parent', 'early', 'current', 'a']);
+    expect(gutter(rows)).toEqual([
+      ['', false, true],
+      ['tee', true, false],
+      ['elbow', true, true],
+      ['blank elbow', true, false],
+    ]);
+  });
+
+  it('keeps a matching later sibling and the parent, dropping the current subtree', () => {
+    const rows = buildLineageRows('current', [
+      ws('parent', { title: 'Parent work' }),
+      ws('early', { title: 'Early docs', parentWorkspaceId: 'parent' }, 1),
+      ws('current', { title: 'Current work', parentWorkspaceId: 'parent' }, 2),
+      ws('a', { title: 'Fix login', parentWorkspaceId: 'current' }, 3),
+      ws('late', { title: 'Late docs', parentWorkspaceId: 'parent' }, 4),
+    ]);
+    const kept = filterLineageRows(rows, 'docs');
+    expect(kept.map((row) => row.workspace.id)).toEqual(['parent', 'early', 'late']);
+    expect(gutter(kept)).toEqual([
+      ['', false, true],
       ['tee', true, false],
       ['elbow', true, false],
     ]);
