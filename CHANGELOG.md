@@ -4,6 +4,20 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.419.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.418.1...v2.419.0) (2026-12-03)
+
+
+### 🚀 Features
+
+* **lineage:** order the Related parent's children by creation time ([#5357](https://github.com/intent-hq/cloudlands-fe/issues/5357)) ([4d3d8a8](https://github.com/intent-hq/cloudlands-fe/commit/4d3d8a8f82a57c41ff0b0c753a4f4ce7f2b1fd6d))
+* **sandbox:** check that every catalog preview loads without console errors ([#5350](https://github.com/intent-hq/cloudlands-fe/issues/5350)) ([8984603](https://github.com/intent-hq/cloudlands-fe/commit/8984603e88428a34a3404aea694bf6113aca0524))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.346 ([#5363](https://github.com/intent-hq/cloudlands-fe/issues/5363)) ([44fd1e5](https://github.com/intent-hq/cloudlands-fe/commit/44fd1e5658c12036e8f17338c8c9961c760b4b55))
+* show why a workspace folder purge was refused ([#5349](https://github.com/intent-hq/cloudlands-fe/issues/5349)) ([6fdce4a](https://github.com/intent-hq/cloudlands-fe/commit/6fdce4ae3a4f0591e04da1729d5ffe3b66856443))
+
 ## [2.418.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.418.0...v2.418.1) (2026-12-03)
 
 
