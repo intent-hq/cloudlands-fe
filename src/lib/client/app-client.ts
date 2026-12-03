@@ -485,6 +485,8 @@ export interface WorkspaceRetireResult extends MutationResult {
   workspace?: Workspace;
   /** Daemon error discriminator, e.g. `"retire-unsupported"` or `"not-found"`. */
   errorCode?: string;
+  /** The daemon's whole `error.data`, as sent, when it carries a `code`. */
+  errorData?: Record<string, unknown>;
 }
 
 export type RepositoryContextUpdate =

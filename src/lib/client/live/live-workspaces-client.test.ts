@@ -1227,9 +1227,11 @@ describe('LiveWorkspacesClient update/archive/unarchive (PROTOCOL §5.1, fake tr
 
     const result = await client.retire('55555555-5555-4555-8555-555555555555');
 
-    expect(mockedRequest).toHaveBeenCalledWith('workspace.retire', {
-      workspaceId: '55555555-5555-4555-8555-555555555555',
-    });
+    expect(mockedRequest).toHaveBeenCalledWith(
+      'workspace.retire',
+      { workspaceId: '55555555-5555-4555-8555-555555555555' },
+      { timeoutMs: 120_000 },
+    );
     expect(result.success).toBe(true);
     expect(result.workspace).toMatchObject({
       id: '55555555-5555-4555-8555-555555555555',
@@ -1250,6 +1252,26 @@ describe('LiveWorkspacesClient update/archive/unarchive (PROTOCOL §5.1, fake tr
       success: false,
       error: 'workspace cannot be retired',
       errorCode: 'retire-unsupported',
+      errorData: { code: 'retire-unsupported', checkoutMode: 'cow' },
+    });
+  });
+
+  it('retire passes a retire-refused error.data through as sent', async () => {
+    const data = {
+      code: 'retire-refused',
+      reason: 'remote-agents',
+      machines: [{ machineId: 'm-1', name: 'Mac Studio', online: false, agents: 1 }],
+    };
+    mockedRequest.mockRejectedValueOnce(
+      Object.assign(new Error('workspace ws-1 cannot be retired yet: …'), { data }),
+    );
+    const client = new LiveWorkspacesClient();
+
+    expect(await client.retire('ws-1')).toEqual({
+      success: false,
+      error: 'workspace ws-1 cannot be retired yet: …',
+      errorCode: 'retire-refused',
+      errorData: data,
     });
   });
 });

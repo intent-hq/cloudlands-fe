@@ -164,8 +164,13 @@ describe('workspace retire saga', () => {
     mocks.retire.mockResolvedValue({
       ok: false,
       error:
-        'invalid input: workspace ws-1 cannot be retired yet: 1 remote agent on Mac Studio (offline) has not confirmed saving its work into this folder. Retry once the machine is online, or remove the machine.',
-      errorCode: 'invalid-params',
+        'workspace ws-1 cannot be retired yet: 1 remote agent on Mac Studio (offline) has not confirmed saving its work into this folder. Retry once the machine is online, or remove the machine.',
+      errorCode: 'retire-refused',
+      errorData: {
+        code: 'retire-refused',
+        reason: 'remote-agents',
+        machines: [{ machineId: 'm-1', name: 'Mac Studio', online: false, agents: 1 }],
+      },
     });
     const run = harness([workspace('ws-1')]);
     run.send(requestRetireWorkspace('ws-1'));
@@ -174,8 +179,10 @@ describe('workspace retire saga', () => {
     expect(mocks.notify.error).toHaveBeenCalledExactlyOnceWith(
       m.workspace_ops_purgeRefused_error({ title: 'Title ws-1' }),
       {
-        description:
-          '1 remote agent on Mac Studio (offline) has not confirmed saving its work into this folder. Retry once the machine is online, or remove the machine.',
+        description: [
+          m.workspace_ops_purgeRefusedMachineOffline_one({ count: 1, name: 'Mac Studio' }),
+          m.workspace_ops_purgeRefusedRetryOffline_description(),
+        ].join(' '),
       },
     );
     expect(run.row('ws-1')?.status).toBe(WorkspaceStatusEnum.Active);
@@ -379,8 +386,9 @@ describe('bulk retire saga', () => {
   it('shows the first refusal reason under the bulk failure count', async () => {
     const refusal = (id: string) => ({
       ok: false,
-      error: `invalid input: workspace ${id} cannot be retired: its folder is its own repository and still holds work no remote has (unpushed commits); push or discard it first`,
-      errorCode: 'invalid-params',
+      error: `workspace ${id} cannot be retired: its folder is its own repository and still holds work no remote has (unpushed commits); push or discard it first`,
+      errorCode: 'retire-refused',
+      errorData: { code: 'retire-refused', reason: 'local-work', work: 'unpushed' },
     });
     mocks.retire.mockImplementation(async (id: string) =>
       id === 'ws-down' ? Promise.reject(new Error('offline')) : refusal(id),
@@ -396,8 +404,7 @@ describe('bulk retire saga', () => {
         description: m.workspace_ops_purgeRefusedMore_description({
           line: m.workspace_ops_purgeRefusedLine_description({
             title: 'Title ws-a',
-            reason:
-              'Its folder is its own repository and still holds work no remote has (unpushed commits); push or discard it first.',
+            reason: m.workspace_ops_purgeRefusedUnpushed_description(),
           }),
           count: 1,
         }),

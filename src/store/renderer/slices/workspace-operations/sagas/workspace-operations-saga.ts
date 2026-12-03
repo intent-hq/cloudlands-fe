@@ -470,8 +470,7 @@ function* confirmRetire(): SagaGenerator<void> {
       workspaceId as WorkspaceId,
     );
     if (!result.ok) {
-      const reason =
-        result.errorCode === 'retire-unsupported' ? null : purgeRefusalReason(result.error);
+      const reason = purgeRefusalReason(result.errorCode, result.errorData);
       if (result.errorCode === 'retire-unsupported') {
         notify.error(m.workspace_ops_purgeUnsupported_error());
       } else if (reason) {
@@ -882,8 +881,7 @@ function* bulkRetire(): SagaGenerator<void> {
         if (!current()) return;
         if (!result.ok) {
           failCount++;
-          const reason =
-            result.errorCode === 'retire-unsupported' ? null : purgeRefusalReason(result.error);
+          const reason = purgeRefusalReason(result.errorCode, result.errorData);
           if (reason) {
             refusals.push(
               m.workspace_ops_purgeRefusedLine_description({
