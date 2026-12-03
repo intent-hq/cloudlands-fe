@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.412.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.412.4...v2.412.5) (2026-12-03)
+
+
+### 🐛 Bug Fixes
+
+* remove icon from viewport rotate menu item ([#5322](https://github.com/intent-hq/cloudlands-fe/issues/5322)) ([537d6a5](https://github.com/intent-hq/cloudlands-fe/commit/537d6a5e5c0c0fafc19accb6d80d7d0477adfedd))
+
 ## [2.412.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.412.3...v2.412.4) (2026-12-02)
 
 
