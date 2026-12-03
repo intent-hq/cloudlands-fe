@@ -6,6 +6,7 @@
 
 import { createAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
+import type { TabId } from '$lib/components/workspace/multi-select-sidebar-tabs';
 import type { SidebarNavState } from './sidebar-nav-types';
 
 // ── localStorage keys ──
@@ -100,7 +101,7 @@ export const setMultiSelectSidebarSelectedTabs = createAction<
  * group (or the default group when it has none). Used before navigating to a
  * workspace that has not mounted yet, so its stored choice is read first.
  */
-export const revealSidebarTabRequested = createAction<[workspaceId: string, tabId: string]>(
+export const revealSidebarTabRequested = createAction<[workspaceId: string, tabId: TabId]>(
   'sidebarNav/revealSidebarTabRequested',
 );
 /** Hide or show one sidebar section's icon in the rail (Settings › Appearance, or its menu). */

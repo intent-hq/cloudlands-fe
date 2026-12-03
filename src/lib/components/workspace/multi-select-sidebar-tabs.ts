@@ -163,6 +163,32 @@ export function normalizeSelectedTabs(
   return new Set(normalized.length > 0 ? (normalized as TabId[]) : ['agents']);
 }
 
+/** Without a saved choice, People opens above Agents; it drops out when there are no people. */
+export const DEFAULT_SELECTED_TAB_IDS: readonly TabId[] = ['people', 'agents'];
+
+/** Shown whatever the workspace holds: no content gate, not git-only, not owner-only. */
+function isAlwaysShownTab(tabId: TabId): boolean {
+  return !CONTENT_GATES[tabId] && !GIT_ONLY_TAB_IDS.has(tabId) && !OWNER_ONLY_TAB_IDS.has(tabId);
+}
+
+/**
+ * A saved tab list with `tabId` added, for a workspace that has not rendered yet (so its
+ * availability is unknown). Unknown ids are dropped, and when nothing left is always shown
+ * the default group is kept too, so the revealed tab never ends up as the only pane.
+ */
+export function withRevealedTab(
+  saved: readonly string[],
+  tabId: TabId,
+  defaultGroup: readonly TabId[] = DEFAULT_SELECTED_TAB_IDS,
+): TabId[] {
+  const next = [...new Set(saved.filter(isValidTabId))];
+  if (!next.some(isAlwaysShownTab)) {
+    next.push(...defaultGroup.filter((id) => !next.includes(id)));
+  }
+  if (!next.includes(tabId)) next.push(tabId);
+  return next;
+}
+
 /** Selected tab ids in sidebar order. */
 export function orderSelectedTabs(selected: Iterable<TabId>): TabId[] {
   const ids = new Set(selected);

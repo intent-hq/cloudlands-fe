@@ -12,6 +12,7 @@ import {
   type SharedPreferenceSagaOptions,
 } from '../../../utils/shared-preference-saga';
 import { sidebarSectionNavigationSaga } from './sidebar-section-navigation-saga';
+import { withRevealedTab } from '$lib/components/workspace/multi-select-sidebar-tabs';
 import { connectionsListReceived } from '../../connections/connections-slice';
 import { workspaceMounted } from '../../workspace-lifecycle/workspace-lifecycle-slice';
 import {
@@ -240,8 +241,9 @@ function* revealSidebarTab(
       ),
     );
     const current = stored ?? (yield* selectMultiSelectSidebarSelectedTabIds.effect(workspaceId));
-    if (current.includes(tabId)) return;
-    yield* put(setMultiSelectSidebarSelectedTabs(workspaceId, [...current, tabId]));
+    const next = withRevealedTab(current, tabId);
+    if (next.length === current.length && next.every((id, index) => id === current[index])) return;
+    yield* put(setMultiSelectSidebarSelectedTabs(workspaceId, next));
   } catch {
     // Best-effort: the workspace still opens with its saved tabs.
   }

@@ -374,14 +374,45 @@ describe('sidebarNavSaga', () => {
       ]);
     });
 
+    it('keeps the default group when the saved list is empty or invalid', async () => {
+      for (const saved of [[], ['bogus']]) {
+        expect(await reveal(saved)).toEqual([
+          setMultiSelectSidebarSelectedTabs('ws-2', ['people', 'agents', 'related']),
+        ]);
+      }
+    });
+
     it('changes nothing when the tab is already selected', async () => {
       expect(await reveal(['related', 'agents'])).toEqual([]);
     });
 
-    it("reads the remote backend's namespaced key", async () => {
+    it("reads and writes the remote backend's namespaced key", async () => {
       storage.getJSON.mockClear();
-      await reveal(undefined, undefined, () => remoteCurrent);
-      expect(storage.getJSON).toHaveBeenCalledWith(`backend:${REMOTE_ID}:${TARGET_TABS_KEY}`);
+      storage.setJSON.mockClear();
+      const remoteState = () => ({
+        ...remoteCurrent,
+        sidebarNav: {
+          ...remoteCurrent.sidebarNav,
+          multiSelectSelectedTabIdsByWorkspaceId: { 'ws-2': ['files', 'related'] },
+        },
+      });
+      const channel = stdChannel();
+      const dispatch = vi.fn((action) => channel.put(action));
+      storage.getJSON.mockImplementation((key: string) =>
+        key === `backend:${REMOTE_ID}:${TARGET_TABS_KEY}` ? ['files'] : undefined,
+      );
+      const task = runSaga({ channel, dispatch, getState: remoteState }, sidebarNavSaga);
+      await settle();
+      channel.put(revealSidebarTabRequested('ws-2', 'related'));
+      await settle();
+      task.cancel();
+      await task.toPromise();
+      expect(dispatch).toHaveBeenCalledWith(
+        setMultiSelectSidebarSelectedTabs('ws-2', ['files', 'related']),
+      );
+      expect(storage.setJSON.mock.calls).toEqual([
+        [`backend:${REMOTE_ID}:${TARGET_TABS_KEY}`, ['files', 'related']],
+      ]);
     });
   });
 });
