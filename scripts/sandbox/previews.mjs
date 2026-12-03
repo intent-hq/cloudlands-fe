@@ -10,7 +10,7 @@
 // loads cleanly is reported for removal.
 //
 //   pnpm sandbox:previews [--only <id>[,<id>...]] [--concurrency 4]
-//     [--timeout 30000] [--base-url http://127.0.0.1:<port>/]
+//     [--timeout 60000] [--base-url http://127.0.0.1:<port>/]
 //     [--out .demo-artifacts/sandbox/previews.json] [--update-baseline]
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -27,7 +27,9 @@ import {
 const DEFAULTS = {
   only: undefined,
   concurrency: 4,
-  timeout: 30_000,
+  // Above sandbox:shot's 30 s: a loaded runner stretches serial renders such as
+  // diagram-workbench's (its own readiness budget is 45 s).
+  timeout: 60_000,
   baseUrl: undefined,
   out: '.demo-artifacts/sandbox/previews.json',
   updateBaseline: false,

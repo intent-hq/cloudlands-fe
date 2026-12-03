@@ -28,7 +28,7 @@ describe('preview check arguments', () => {
     expect(parsePreviewCheckArgs([])).toEqual({
       only: undefined,
       concurrency: 4,
-      timeout: 30_000,
+      timeout: 60_000,
       baseUrl: undefined,
       out: '.demo-artifacts/sandbox/previews.json',
       updateBaseline: false,
