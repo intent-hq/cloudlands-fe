@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildReplaceAgentHandoffMessage } from '../replace-agent-handoff';
+import { applyReplaceAgentModel, buildReplaceAgentHandoffMessage } from '../replace-agent-handoff';
 
 describe('buildReplaceAgentHandoffMessage', () => {
   it('interpolates the exact agent name and specialist into the create call', () => {
@@ -73,5 +73,54 @@ describe('buildReplaceAgentHandoffMessage', () => {
     expect(message).toContain(
       'ws.agent.create("The \\"Fixer\\"", kickoffMessage, { topLevel: true })',
     );
+  });
+});
+
+describe('replacement model', () => {
+  const model = { providerId: 'codex', modelId: 'gpt-5.5' };
+
+  it('adds the picked provider and bare model id to the create options', () => {
+    const message = buildReplaceAgentHandoffMessage({
+      agentName: 'Release Coordinator',
+      specialist: 'implementor',
+      model,
+    });
+
+    expect(message).toContain(
+      'ws.agent.create("Release Coordinator", kickoffMessage, { topLevel: true, specialist: "implementor", provider: "codex", model: "gpt-5.5" })',
+    );
+  });
+
+  it('rebuilds unedited text for a new pick', () => {
+    const params = { agentName: 'A', specialist: null };
+    const text = buildReplaceAgentHandoffMessage(params);
+
+    expect(applyReplaceAgentModel(text, params, null, model)).toBe(
+      buildReplaceAgentHandoffMessage({ ...params, model }),
+    );
+  });
+
+  it('keeps user edits and swaps only the create options', () => {
+    const params = { agentName: 'A', specialist: 'implementor' };
+    const edited = `${buildReplaceAgentHandoffMessage({ ...params, model })}\n\nAlso finish the docs.`;
+    const next = { providerId: 'claude-code', modelId: 'opus' };
+
+    const result = applyReplaceAgentModel(edited, params, model, next);
+
+    expect(result).toContain('Also finish the docs.');
+    expect(result).toContain(
+      '{ topLevel: true, specialist: "implementor", provider: "claude-code", model: "opus" }',
+    );
+    expect(result).not.toContain('gpt-5.5');
+  });
+
+  it('drops the model options when the pick returns to the current model', () => {
+    const params = { agentName: 'A' };
+    const edited = `${buildReplaceAgentHandoffMessage({ ...params, model })} Extra.`;
+
+    const result = applyReplaceAgentModel(edited, params, model, null);
+
+    expect(result).toContain('ws.agent.create("A", kickoffMessage, { topLevel: true })');
+    expect(result).not.toContain('provider:');
   });
 });

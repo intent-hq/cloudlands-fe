@@ -13,11 +13,18 @@
    * Uses the canonical dialog primitive for focus trapping, focus
    * restoration, Escape handling, and outside dismissal.
    */
+  import ModelPicker from '$lib/components/chat/input/ModelPicker.svelte';
   import { FormDialog } from '$lib/components/patterns/confirm';
   import * as Accordion from '$lib/components/ui/accordion';
   import { Textarea } from '$lib/components/ui/textarea';
   import { m } from '$shared/paraglide/messages.js';
-  import { buildReplaceAgentHandoffMessage } from '$shared/utils/replace-agent-handoff';
+  import type { AgentSession } from '$shared/types/agent-session';
+  import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
+  import {
+    applyReplaceAgentModel,
+    buildReplaceAgentHandoffMessage,
+    type ReplaceAgentModel,
+  } from '$shared/utils/replace-agent-handoff';
 
   interface Props {
     open?: boolean;
@@ -26,6 +33,10 @@
     agentName: string;
     /** Specialist id from the session metadata, when known. */
     specialist?: string | null;
+    /** Workspace whose model catalog the picker lists; no picker without it. */
+    workspaceId?: string;
+    /** Agent being replaced: the picker starts on its model and provider. */
+    agent?: AgentSession | null;
     /** Receives the current (possibly edited) instruction text on Send. */
     onSend?: (text: string) => void;
     onCancel?: () => void;
@@ -35,15 +46,40 @@
     open = $bindable(false),
     static: staticPosition = false,
     agentName,
-    specialist = null,
+    specialist: specialistProp = null,
+    workspaceId: workspaceIdProp,
+    agent = null,
     onSend,
     onCancel,
   }: Props = $props();
 
-  // Pre-filled once at mount — callers mount the modal per open, so each open
+  // Snapshot at mount: callers mount the modal per open, so each open
   // starts from a freshly built instruction.
   // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
+  const specialist =
+    specialistProp || agent?.metadata?.specialist || agent?.agentMetadata?.specialist || null;
+  // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
+  const workspaceId = workspaceIdProp || (agent?.workspaceId ? String(agent.workspaceId) : '');
+  // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
+  const current = agent?.model ? splitLegacyCompoundId(agent.model) : null;
+  const currentModel = current?.modelId || null;
+  // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
+  const currentProvider =
+    agent?.provider || agent?.metadata?.provider || current?.providerId || null;
+  // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
   let text = $state(buildReplaceAgentHandoffMessage({ agentName, specialist }));
+  // Null keeps the current model, so the hand-off text names no model.
+  let pick = $state<ReplaceAgentModel | null>(null);
+
+  function handleModelChange(model: string, next?: { providerId: string; modelId: string }) {
+    const modelId = next?.modelId || model;
+    const providerId = next?.providerId || currentProvider || '';
+    const sameAsCurrent =
+      !modelId || (modelId === currentModel && providerId === (currentProvider || providerId));
+    const nextPick = sameAsCurrent || !providerId ? null : { providerId, modelId };
+    text = applyReplaceAgentModel(text, { agentName, specialist }, pick, nextPick);
+    pick = nextPick;
+  }
 
   const canSend = $derived(text.trim().length > 0);
 
@@ -74,21 +110,37 @@
   onSubmit={handleSend}
   onCancel={close}
 >
-  <Accordion.Root type="single">
-    <Accordion.Item value="instructions">
-      <Accordion.Trigger inset={false}
-        >{m.modals_replaceAgent_instruction_ariaLabel()}</Accordion.Trigger
-      >
-      <Accordion.Content inset={false}>
-        <p class="type-caption mb-3 text-muted-foreground">
-          {m.modals_replaceAgent_editHint_description()}
-        </p>
-        <Textarea
-          bind:value={text}
-          aria-label={m.modals_replaceAgent_instruction_ariaLabel()}
-          class="max-h-72 min-h-48 w-full type-body"
-        />
-      </Accordion.Content>
-    </Accordion.Item>
-  </Accordion.Root>
+  <div class="flex flex-col gap-3">
+    {#if workspaceId}
+      <ModelPicker
+        {workspaceId}
+        selectedModel={pick?.modelId ?? currentModel ?? undefined}
+        providerId={pick?.providerId ?? currentProvider ?? undefined}
+        onModelChange={handleModelChange}
+        variant="outline"
+        size="sm"
+        fullWidth
+        rowLabel={m.modals_replaceAgent_model_label()}
+        showTriggerIcons={false}
+        modalAware
+      />
+    {/if}
+    <Accordion.Root type="single">
+      <Accordion.Item value="instructions">
+        <Accordion.Trigger inset={false}
+          >{m.modals_replaceAgent_instruction_ariaLabel()}</Accordion.Trigger
+        >
+        <Accordion.Content inset={false}>
+          <p class="type-caption mb-3 text-muted-foreground">
+            {m.modals_replaceAgent_editHint_description()}
+          </p>
+          <Textarea
+            bind:value={text}
+            aria-label={m.modals_replaceAgent_instruction_ariaLabel()}
+            class="max-h-72 min-h-48 w-full type-body"
+          />
+        </Accordion.Content>
+      </Accordion.Item>
+    </Accordion.Root>
+  </div>
 </FormDialog>

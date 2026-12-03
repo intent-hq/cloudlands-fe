@@ -422,27 +422,35 @@ function* runAgentForNote(
 }
 
 function* tidyUpNotes(action: ReturnType<typeof tidyUpNotesRequested>): SagaGenerator<void> {
-  const [wsId] = action.payload;
+  const [wsId, overrides = {}] = action.payload;
   if (yield* call(refusedForCollaborator, wsId)) return;
   const workspace = yield* call(validateWorkspace, wsId);
   if (!workspace) return;
-  const spec = yield* selectNoteById.effect(wsId, SPEC_NOTE_ID);
-  const agentName = formatNotesTidyUpAgentName(new Date());
+  const agentName = overrides.agentName || formatNotesTidyUpAgentName(new Date());
+  let prompt = overrides.prompt;
+  if (!prompt) {
+    const spec = yield* selectNoteById.effect(wsId, SPEC_NOTE_ID);
+    prompt = buildNotesTidyUpPrompt({
+      agentName,
+      title: spec?.title || 'Spec', // i18n-ignore (agent-facing prompt content)
+      size: noteSize(spec),
+    });
+  }
+  const provider = overrides.provider || (yield* selectEffectiveDefaultProviderId.effect(wsId));
+  const model = overrides.provider
+    ? overrides.model || undefined
+    : (yield* selectContextSelectedModel.effect(wsId)) || undefined;
   try {
     const result = yield* call([agentFactory, agentFactory.createAgent], workspace, {
       name: agentName,
       nameExplicitlySet: true,
       workspaceId: WorkspaceId(wsId),
-      model: (yield* selectContextSelectedModel.effect(wsId)) || undefined,
-      provider: yield* selectEffectiveDefaultProviderId.effect(wsId),
+      model,
+      provider,
       agentType: createAgentTypeId('chat'),
       source: 'notes-tidy-up',
       metadata: { source: 'notes-tidy-up' },
-      initialMessage: buildNotesTidyUpPrompt({
-        agentName,
-        title: spec?.title || 'Spec', // i18n-ignore (agent-facing prompt content)
-        size: noteSize(spec),
-      }),
+      initialMessage: prompt,
     });
     if (!result.success || !result.agentId) {
       logger.error('Failed to start notes tidy-up agent', {
