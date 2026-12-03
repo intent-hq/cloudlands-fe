@@ -4,6 +4,23 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.414.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.413.0...v2.414.0) (2026-12-03)
+
+
+### 🚀 Features
+
+* review modal and model picker for tidy-up and replace agent ([#5334](https://github.com/intent-hq/cloudlands-fe/issues/5334)) ([0f15315](https://github.com/intent-hq/cloudlands-fe/commit/0f15315bf2b165a8fcf7e3f3013a32dca64de883))
+
+
+### 🐛 Bug Fixes
+
+* reuse the catalog store in component previews ([#5333](https://github.com/intent-hq/cloudlands-fe/issues/5333)) ([4d59eb6](https://github.com/intent-hq/cloudlands-fe/commit/4d59eb6c25eb1a77795038c19e860dc36b6b9da7))
+
+
+### ⚡ Performance
+
+* **eslint-rules:** lint once for all baseline ratchet suites ([#5332](https://github.com/intent-hq/cloudlands-fe/issues/5332)) ([63514a9](https://github.com/intent-hq/cloudlands-fe/commit/63514a988ce84f4e9eaeb2b9a5b12b6a53fbe92f))
+
 ## [2.413.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.412.5...v2.413.0) (2026-12-03)
 
 
