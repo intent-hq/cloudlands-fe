@@ -27,7 +27,7 @@
   import TerminalTabType from '$features/layout/tab-types/TerminalTabType.svelte';
   import { createPanelHeaderContext } from '$lib/components/layout/panel-system/panel-header-context.svelte';
   import * as Menu from '$lib/components/ui/menu';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import { startPreviewStore } from '$lib/component-catalog/preview-store';
   import { store } from '$store/renderer/store';
   import { selectWorkspaceScriptOperations } from '$store/renderer/slices/scripts/scripts-selectors';
   import { scriptOutputSnapshotReceived } from '$store/renderer/slices/scripts/scripts-slice';
@@ -45,9 +45,7 @@
     inspectHeader = false,
     initializeStore = false,
   }: Props = $props();
-  const disposeStore = untrack(() => initializeStore)
-    ? startRootStoreLifecycle(store, { startSagas: () => [] })
-    : () => {};
+  const disposeStore = untrack(() => initializeStore) ? startPreviewStore(store) : () => {};
   onDestroy(disposeStore);
   seedManagerShellAccess();
   $effect(() => setManagerShellRole(role));

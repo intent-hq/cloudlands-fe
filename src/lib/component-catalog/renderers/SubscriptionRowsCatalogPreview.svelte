@@ -14,7 +14,7 @@
   import PrMonitorWakeAttributionHeader from '$lib/components/chat/PrMonitorWakeAttributionHeader.svelte';
   import { m } from '$shared/paraglide/messages.js';
   import { store } from '$store/renderer/store';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import { startPreviewStore } from '$lib/component-catalog/preview-store';
   import { backgroundHooksUpdated } from '$store/renderer/slices/background-hooks/background-hooks-slice';
   import { prMonitorsUpdated } from '$store/renderer/slices/pr-monitor/pr-monitor-slice';
   import {
@@ -38,7 +38,7 @@
     fixture: _fixture,
     componentId: _componentId,
   }: { fixture: UiComponentFixture; componentId: string } = $props();
-  const disposeStore = startRootStoreLifecycle(store, { startSagas: () => [] });
+  const disposeStore = startPreviewStore(store);
   const liveIds: Array<{ workspaceId: string; agentId: string }> = [];
 
   for (const fixture of liveCardFixtures) {

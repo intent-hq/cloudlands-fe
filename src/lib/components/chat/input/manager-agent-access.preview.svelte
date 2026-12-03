@@ -22,7 +22,7 @@
   import CreateAgentSection from '../../workspace/CreateAgentSection.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import { store } from '$store/renderer/store';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import { startPreviewStore } from '$lib/component-catalog/preview-store';
   import { selectHidesAgentCreationActions } from '$store/renderer/slices/workspace/workspace-selectors';
   import { createAgentRequested } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
   import {
@@ -37,7 +37,7 @@
 
   let { role = 'manager', initialOpen = false, initializeStore = false }: Props = $props();
   if (untrack(() => initializeStore)) {
-    onDestroy(startRootStoreLifecycle(store, { startSagas: () => [] }));
+    onDestroy(startPreviewStore(store));
   }
   seedManagerAgentAccess();
   untrack(() => setManagerShellRole(role));

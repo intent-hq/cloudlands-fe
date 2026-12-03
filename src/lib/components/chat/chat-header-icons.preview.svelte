@@ -19,7 +19,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { store } from '$store/renderer/store';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import { startPreviewStore } from '$lib/component-catalog/preview-store';
   import TaskProgressControl from '$lib/components/chat/TaskProgressControl.svelte';
   import BrowserTabsMenu from '$lib/components/chat/BrowserTabsMenu.svelte';
   import ChatMessageNavigator from '$lib/components/chat/ChatMessageNavigator.svelte';
@@ -29,7 +29,7 @@
   let selectedMessage = $state('');
   const workspaceId = 'chat-header-icons-preview';
   const agentId = 'chat-header-icons-agent';
-  onMount(() => startRootStoreLifecycle(store, { startSagas: () => [] }));
+  onMount(() => startPreviewStore(store));
 </script>
 
 {#snippet primaryActions()}
