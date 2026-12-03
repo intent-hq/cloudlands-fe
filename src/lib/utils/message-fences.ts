@@ -1,4 +1,4 @@
-interface MessageFence {
+export interface MessageFence {
   start: number;
   end: number;
   language: string;
