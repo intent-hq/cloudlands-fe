@@ -267,7 +267,7 @@ export function buildSandboxUrl(baseUrl, options) {
   return url.href;
 }
 
-export async function startSandboxServer({ onReadinessFailure, plugins = [] } = {}) {
+export async function startSandboxServer({ onReadinessFailure, plugins = [], workerIndex } = {}) {
   const environment = {
     INTENT_UI_PREVIEW: '1',
     INTENT_BUILD_TARGET: 'web',
@@ -285,7 +285,7 @@ export async function startSandboxServer({ onReadinessFailure, plugins = [] } = 
       onReadinessFailure?.(classifyServerLog(message));
       logError(message, options);
     };
-    const cacheDir = viteHarnessCacheDir(SANDBOX_HARNESS_NAME);
+    const cacheDir = viteHarnessCacheDir(SANDBOX_HARNESS_NAME, { workerIndex });
     debug(`creating Vite server (cacheDir ${cacheDir})`);
     server = await createServer({
       customLogger: logger,
@@ -397,6 +397,43 @@ async function waitForResponsiveLayout(page, options, pageErrors, readiness) {
   );
 }
 
+// Collects console and page errors from the start, then opens one scene and waits until
+// it is ready and stable. Fails on any collected error unless allowConsoleErrors is set.
+export function watchSandboxPage(
+  page,
+  options,
+  { consoleErrors = [], readiness = createReadinessWatch({ pageErrors: consoleErrors }) } = {},
+) {
+  let pageReady = false;
+  page.on('console', (message) => {
+    if (message.type() === 'error') consoleErrors.push(`console: ${message.text()}`);
+  });
+  page.on('pageerror', (error) => {
+    consoleErrors.push(`page: ${error.message}`);
+    // A render throw can freeze the scene before it shows an error, and the run
+    // fails on this error anyway, so stop waiting now. After readiness the final
+    // console-error check reports it.
+    if (!pageReady && !options.allowConsoleErrors) readiness.record({ kind: 'page-error' });
+  });
+  page.on('response', (response) => {
+    readiness.record(
+      classifyModuleResponse({
+        url: response.url(),
+        status: response.status(),
+        statusText: response.statusText(),
+      }),
+    );
+  });
+  return {
+    consoleErrors,
+    readiness,
+    open: async (url) => {
+      await waitForSandboxPage(page, options, url, consoleErrors, readiness);
+      pageReady = true;
+    },
+  };
+}
+
 export async function runSandbox(options, action) {
   let server;
   let browser;
@@ -428,28 +465,7 @@ export async function runSandbox(options, action) {
       deviceScaleFactor: options.scale,
     });
     const page = await context.newPage();
-    page.on('console', (message) => {
-      if (message.type() === 'error') consoleErrors.push(`console: ${message.text()}`);
-    });
-    let pageReady = false;
-    page.on('pageerror', (error) => {
-      consoleErrors.push(`page: ${error.message}`);
-      // A render throw can freeze the scene before it shows an error, and the run
-      // fails on this error anyway, so stop waiting now. After readiness the final
-      // console-error check reports it.
-      if (!pageReady && !options.allowConsoleErrors) readiness.record({ kind: 'page-error' });
-    });
-    page.on('response', (response) => {
-      readiness.record(
-        classifyModuleResponse({
-          url: response.url(),
-          status: response.status(),
-          statusText: response.statusText(),
-        }),
-      );
-    });
-    await waitForSandboxPage(page, options, url, consoleErrors, readiness);
-    pageReady = true;
+    await watchSandboxPage(page, options, { consoleErrors, readiness }).open(url);
     debug('preview ready');
     const result = await action({
       page,

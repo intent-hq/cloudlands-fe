@@ -2283,6 +2283,36 @@ describe('verification planning', () => {
     ]);
   });
 
+  it('selects only changed previews in the sandbox console spec', () => {
+    const root = fixtureRoot({
+      'src/lib/a/sidebar-tabs.preview.svelte': '',
+      'src/lib/a/sidebar-tabs.preview-fixtures.ts': '',
+      'src/lib/b/menu.preview.ts': '',
+      'src/lib/b/list-labels.preview-fixtures.ts': '',
+    });
+    const previews = (files: string[]) =>
+      createVerificationPlan(files, { root, ctTests: [] }).checks.find(
+        (check) => check.id === 'playwright-previews',
+      )?.args;
+    expect(
+      previews([
+        'src/lib/a/sidebar-tabs.preview-fixtures.ts',
+        'src/lib/b/menu.preview.ts',
+        // A shared fixture with no preview of its own name selects nothing.
+        'src/lib/b/list-labels.preview-fixtures.ts',
+      ]),
+    ).toEqual([
+      'exec',
+      'playwright',
+      'test',
+      '--retries=2',
+      'test/sandbox-preview-console.spec.ts',
+      '--grep',
+      'preview (menu|sidebar-tabs) loads',
+    ]);
+    expect(previews(['src/lib/b/list-labels.preview-fixtures.ts'])).toBeUndefined();
+  });
+
   // A failing local run once sat ~2 h on "Serving HTML report ... Press Ctrl+C
   // to quit" (cloudlands-fe#3392): every Playwright stage must be
   // non-interactive and retry like CI.
