@@ -31,6 +31,15 @@
     },
   ];
   const machine = 'Mac Studio';
+  const longSkills: SkillInfo[] = [
+    {
+      name: 'artifact-emulator',
+      description:
+        'See a page, slide deck or design canvas artifact you made, close to how a person will see it: open its files in the real artifact viewer, then screenshot it.',
+      location: '/skills/artifact-emulator',
+    },
+    ...skills,
+  ];
 
   export const preview = definePreview<Props>({
     id: 'slash-skills',
@@ -38,6 +47,7 @@
     defaultState: 'matching',
     states: {
       matching: { props: { value: '/re', skills } },
+      'long-description': { props: { value: '/', skills: longSkills } },
       'no-match': { props: { value: '/tmp', skills } },
       'no-skills': { props: { value: '/', skills: [] } },
       'remote-machine': { props: { value: '/', skills: machineSkills, machine } },
@@ -82,7 +92,7 @@
 </script>
 
 <!-- i18n-ignore (isolated preview with synthetic skill data) -->
-<div class="flex min-h-48 w-full items-end p-4">
+<div class="flex min-h-72 w-full items-end p-4">
   <div class="rich-input-container w-full rounded-(--radius-medium) bg-card p-3">
     <TipTapEditor
       bind:this={editor}
