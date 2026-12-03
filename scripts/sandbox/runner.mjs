@@ -365,7 +365,7 @@ async function waitForSceneMarker(page, marker, options, pageErrors, readiness) 
 // Collects console errors, uncaught page errors and Vite readiness failures for
 // one page. Create it before the dev server starts so server log failures
 // reach it too; attach it once the page exists.
-export function createPageWatch({ allowConsoleErrors = false } = {}) {
+export function createPageWatch({ allowConsoleErrors = false, ignoreConsoleError } = {}) {
   const consoleErrors = [];
   const readiness = createReadinessWatch({ pageErrors: consoleErrors });
   let pageReady = false;
@@ -377,7 +377,8 @@ export function createPageWatch({ allowConsoleErrors = false } = {}) {
     },
     attach(page) {
       page.on('console', (message) => {
-        if (message.type() === 'error') consoleErrors.push(`console: ${message.text()}`);
+        if (message.type() !== 'error' || ignoreConsoleError?.(message)) return;
+        consoleErrors.push(`console: ${message.text()}`);
       });
       page.on('pageerror', (error) => {
         consoleErrors.push(`page: ${error.message}`);

@@ -6,6 +6,8 @@ import {
   baselineFromResults,
   checkPreviews,
   formatPreviewReport,
+  isExternalResourceFailure,
+  isExternalUrl,
   parsePreviewCheckArgs,
   selectPreviewIds,
   summarizeError,
@@ -307,5 +309,34 @@ describe('preview check report', () => {
       ['alpha', 'page: a'],
       ['zeta', 'console: z'],
     ]);
+  });
+});
+
+describe('external resources', () => {
+  const origin = 'http://127.0.0.1:5190';
+
+  it('treats other origins as external and the dev server, data and blob URLs as local', () => {
+    expect(isExternalUrl('https://upload.wikimedia.org/logo.png', origin)).toBe(true);
+    expect(isExternalUrl('http://127.0.0.1:5191/src/a.ts', origin)).toBe(true);
+    expect(isExternalUrl(`${origin}/src/lib/a.ts`, origin)).toBe(false);
+    expect(isExternalUrl(`ws://127.0.0.1:5190/`, origin)).toBe(false);
+    expect(isExternalUrl('data:image/png;base64,AAAA', origin)).toBe(false);
+    expect(isExternalUrl(`blob:${origin}/123`, origin)).toBe(false);
+  });
+
+  it('ignores only failed loads of external resources', () => {
+    const failed = 'Failed to load resource: net::ERR_BLOCKED_BY_RESPONSE.NotSameOrigin';
+    expect(
+      isExternalResourceFailure({ text: failed, url: 'https://ray.run/logo.svg' }, origin),
+    ).toBe(true);
+    expect(isExternalResourceFailure({ text: failed, url: `${origin}/src/a.ts` }, origin)).toBe(
+      false,
+    );
+    expect(
+      isExternalResourceFailure(
+        { text: 'Multiple Redux stores initialized', url: 'https://ray.run/logo.svg' },
+        origin,
+      ),
+    ).toBe(false);
   });
 });

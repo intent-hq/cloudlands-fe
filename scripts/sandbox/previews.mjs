@@ -119,6 +119,24 @@ function outcomeFailed(outcome) {
 // racing the dev server, a slow first compile) cannot eject a queue entry.
 // A dev-server failure (a dependency re-optimize answering 504) is not the
 // preview's fault, so it gets one more attempt on a fresh context.
+// Previews must not depend on the internet: the check blocks every request
+// that leaves the dev server, and a blocked or failed external load (a brand
+// logo from a CDN, cloudlands-fe#5350's first queue run) is not a preview error.
+export function isExternalUrl(url, origin) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (!['http:', 'https:', 'ws:', 'wss:'].includes(parsed.protocol)) return false;
+  return parsed.host !== new URL(origin).host;
+}
+
+export function isExternalResourceFailure({ text, url }, origin) {
+  return text.startsWith('Failed to load resource') && isExternalUrl(url, origin);
+}
+
 function shouldRetry(outcome, attempts) {
   if (outcome.harness) return attempts < 3;
   return attempts < 2 && outcomeFailed(outcome);
@@ -312,7 +330,11 @@ async function resolveDefaultStatesWithRetry(context, newContext, baseUrl, timeo
 }
 
 async function loadPreviewPage(context, baseUrl, preview, timeout, activeWatches) {
-  const watch = createPageWatch();
+  const origin = new URL(baseUrl).origin;
+  const watch = createPageWatch({
+    ignoreConsoleError: (message) =>
+      isExternalResourceFailure({ text: message.text(), url: message.location().url }, origin),
+  });
   activeWatches.add(watch);
   const page = await context.newPage();
   try {
@@ -362,8 +384,18 @@ export async function runPreviewCheck(options, baseline = {}) {
     const baseUrl = options.baseUrl ?? server.baseUrl;
     const { chromium } = await import('playwright');
     browser = await chromium.launch({ headless: true, channel: 'chromium' });
-    const newContext = () =>
-      browser.newContext({ viewport: { width: CAPTURE.width, height: 900 }, deviceScaleFactor: 1 });
+    const origin = new URL(baseUrl).origin;
+    const newContext = async () => {
+      const created = await browser.newContext({
+        viewport: { width: CAPTURE.width, height: 900 },
+        deviceScaleFactor: 1,
+      });
+      await created.route(
+        (url) => isExternalUrl(url.href, origin),
+        (route) => route.abort('blockedbyclient'),
+      );
+      return created;
+    };
     const listContext = await newContext();
     const ids = selectPreviewIds(
       await listCatalogIds(listContext, baseUrl, options.timeout),
