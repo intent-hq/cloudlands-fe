@@ -66,16 +66,27 @@ describe('startPreviewStore', () => {
   });
 });
 
-const rootOwners = new Set(['routes/RootAppProviders.svelte']);
+const rootOwners = new Set([
+  'routes/RootAppProviders.svelte',
+  'test/daemon-request-budget-harness.ts',
+]);
 
-function isHarness(relativeFile: string): boolean {
+function isTestOnly(relativeFile: string): boolean {
   return (
     relativeFile.startsWith('store/renderer/') ||
     relativeFile.includes('/__tests__/') ||
-    /\.(test|spec)\.ts$/.test(relativeFile) ||
-    /(Host|Harness)\.svelte$/.test(relativeFile) ||
-    /-harness\.ts$/.test(relativeFile)
+    /\.(test|spec)\.ts$/.test(relativeFile)
   );
+}
+
+function isPreview(relativeFile: string): boolean {
+  return /\.preview(-fixtures)?\.(svelte|ts)$|\.fixture\.ts$|-preview(-lifecycle)?\.ts$|^lib\/component-catalog\//.test(
+    relativeFile,
+  );
+}
+
+function withoutComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 }
 
 function sourceFiles(directory: string): string[] {
@@ -93,12 +104,14 @@ describe('catalog previews', () => {
   it('start the app store only through startPreviewStore', () => {
     const offenders = sourceFiles(srcRoot)
       .map((file) => path.relative(srcRoot, file).split(path.sep).join('/'))
-      .filter((file) => !rootOwners.has(file) && !isHarness(file))
-      .filter((file) =>
-        /\b(startRootStoreLifecycle|initAppStore)\(/.test(
-          readFileSync(path.join(srcRoot, file), 'utf8'),
-        ),
-      );
+      .filter((file) => !rootOwners.has(file) && !isTestOnly(file))
+      .filter((file) => {
+        const source = readFileSync(path.join(srcRoot, file), 'utf8');
+        return (
+          /\b(startRootStoreLifecycle|initAppStore)\b/.test(source) ||
+          (isPreview(file) && /\b\w*[sS]tore\.init\(/.test(withoutComments(source)))
+        );
+      });
 
     expect(offenders).toEqual([]);
   });

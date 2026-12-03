@@ -8,7 +8,8 @@ import { startRootStoreLifecycle } from './root-store-lifecycle';
  * Starts a preview's sagas on the app store. The catalog route already owns the
  * store, so previews reuse it there; a second init would log "Multiple Redux
  * stores initialized" and its dispose would tear down the route's store.
- * Isolated mounts (component tests) still get a full root lifecycle.
+ * Isolated mounts (component tests) still get a full root lifecycle; there the
+ * first preview to mount owns the store and its dispose tears it down.
  */
 export function startPreviewStore(
   store: Store<any, any>,
