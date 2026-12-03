@@ -56,6 +56,15 @@ export const selectWorkspaceLineageSupported = store.createSelector(
   (state) => selectPrincipalSnapshot.select(state)?.capabilities.workspaceLineage === 1,
 );
 
+/**
+ * Only the connected daemon can stamp `lineage_message` sender metadata
+ * (`server.capabilities.lineageSenderVerified === 1`). Without it the chat shows such rows
+ * as plain agent messages, with no sender workspace or cross-workspace link.
+ */
+export const selectLineageSenderVerified = store.createSelector(
+  (state) => selectPrincipalSnapshot.select(state)?.capabilities.lineageSenderVerified === 1,
+);
+
 /** True when the connected daemon manages app-wide Agent Plugins (PROTOCOL §5.57). */
 export const selectAgentPluginsSupported = store.createSelector(
   (state) => selectPrincipalSnapshot.select(state)?.capabilities.agentPlugins === 1,

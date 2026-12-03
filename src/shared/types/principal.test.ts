@@ -158,6 +158,16 @@ describe('principal discovery wire contract', () => {
       expect(snapshot?.capabilities.workspaceLineage).toBe(flag === 1 ? 1 : undefined);
     },
   );
+  it.each([1, 0, 2, true, '1', undefined])(
+    'reads the verified lineage sender capability only as exact integer 1 (%j)',
+    (flag) => {
+      const snapshot = parsePrincipalSnapshot(
+        { server: { capabilities: { lineageSenderVerified: flag } } },
+        principal,
+      );
+      expect(snapshot?.capabilities.lineageSenderVerified).toBe(flag === 1 ? 1 : undefined);
+    },
+  );
   it.each([undefined, 'owner', -1, 0.5, Number.MAX_SAFE_INTEGER + 1])(
     'rejects malformed advertised revision %s',
     (value) => {

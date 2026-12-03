@@ -5,15 +5,25 @@
    *
    * Subscription-style sender disclosure for agent-to-agent messages. Agent
    * navigation and disclosure are sibling actions so neither can activate the
-   * other and the card never nests interactive controls.
+   * other and the card never nests interactive controls. A sender in another
+   * workspace also shows that workspace as a sibling chip; both open in the
+   * sender's workspace when the viewer can see it.
    */
-  import { faChevronDown } from '@fortawesome/free-solid-svg-icons';
+  import { faChevronDown, faSitemap } from '@fortawesome/free-solid-svg-icons';
   import { Button } from '$lib/components/ui/button';
   import { cn } from '$lib/utils';
   import Fa from 'svelte-fa';
   import AgentAvatarWithState from '$features/agent/components/agent-avatar/AgentAvatarWithState.svelte';
   import { getAvatarStateForSession } from '$features/agent/components/agent-avatar/avatar-state';
-  import type { AgentMessageAttribution } from '$lib/utils/agent-message-attribution';
+  import {
+    confirmLineageAttribution,
+    getLineageMessageLinks,
+    resolveLineageWorkspaceTitle,
+    type AgentMessageAttribution,
+  } from '$lib/utils/agent-message-attribution';
+  import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
+  import { selectIsGuestWindow } from '$store/renderer/slices/guest-sessions/guest-sessions-selectors';
+  import { selectLineageSenderVerified } from '$store/renderer/slices/principal/principal-selectors';
   import { getAgentAttentionRequest } from '$shared/utils/agent-attention';
   import {
     selectAgentProvider,
@@ -42,6 +52,10 @@
     onPinnedActivate?: () => void;
     /** Explicit identity fallback for isolated surfaces before the sender session is available. */
     specialist?: string | null;
+    /** Read-only transcripts show the sender without navigation. */
+    readOnly?: boolean;
+    /** Workspace owning the viewed conversation (route workspace when omitted). */
+    conversationWorkspaceId?: string | null;
     /** Optional class name */
     class?: string;
   }
@@ -53,13 +67,12 @@
     ontoggle,
     onPinnedActivate,
     specialist = null,
+    readOnly = false,
+    conversationWorkspaceId = null,
     class: className = '',
   }: Props = $props();
 
   const workspaceId = getWorkspaceRouteContext()?.workspaceId ?? undefined;
-  const displayName = $derived(
-    attribution.kind === 'chief' ? m.layout_chiefCard_title() : attribution.displayName,
-  );
   // The component is keyed by message sender in the transcript. Initialize all
   // selector readables once so identity and semantic state stay live while the
   // message row remains mounted.
@@ -74,6 +87,41 @@
       $senderSession$?.metadata?.specialist ??
       $senderSession$?.agentMetadata?.specialist ??
       null,
+  );
+  // svelte-ignore state_referenced_locally -- selector readables are init-time only; instances are keyed by sender id.
+  const senderWorkspace$ = selectWorkspaceById(
+    attribution.kind === 'lineage' ? attribution.fromWorkspaceId : '',
+  );
+  // Show the workspace chip and its cross-workspace links only when the daemon
+  // verifies lineage senders and the conversation and sender agent agree.
+  const lineageSenderVerified$ = selectLineageSenderVerified();
+  const shown = $derived(
+    confirmLineageAttribution(attribution, {
+      lineageSenderVerified: $lineageSenderVerified$,
+      conversationWorkspaceId: conversationWorkspaceId ?? workspaceId,
+      senderAgentWorkspaceId: $senderSession$?.workspaceId,
+    }),
+  );
+  const displayName = $derived(
+    shown.kind === 'chief' ? m.layout_chiefCard_title() : shown.displayName,
+  );
+  const isGuestWindow$ = selectIsGuestWindow();
+  const lineageWorkspaceTitle = $derived(
+    shown.kind === 'lineage'
+      ? resolveLineageWorkspaceTitle(
+          shown,
+          $senderWorkspace$?.title,
+          m.layout_workspaceTabStrip_untitled_label(),
+        )
+      : '',
+  );
+  const lineageLinks = $derived(
+    shown.kind === 'lineage'
+      ? getLineageMessageLinks(shown, {
+          workspaceKnown: !!$senderWorkspace$,
+          readOnly: readOnly || $isGuestWindow$,
+        })
+      : null,
   );
   const senderAttentionRequest = $derived(getAgentAttentionRequest($senderSession$));
   const senderAvatarState = $derived(
@@ -98,10 +146,10 @@
     const openInAdjacentPanel = e.metaKey || e.ctrlKey;
 
     if (workspaceId) {
-      if (openAssistantAgentFromEvent(e, workspaceId, attribution.fromAgentId)) return;
+      if (openAssistantAgentFromEvent(e, workspaceId, shown.fromAgentId)) return;
       appStore.dispatch(
         openAgentTabRequested(workspaceId, {
-          agentId: attribution.fromAgentId,
+          agentId: shown.fromAgentId,
           sourcePanelId,
           openInAdjacentPanel,
         }),
@@ -115,13 +163,57 @@
     (onPinnedActivate ?? ontoggle)();
   }
 
+  async function handleLineageLink(event: MouseEvent, url: string | undefined) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (onPinnedActivate) {
+      onPinnedActivate();
+      return;
+    }
+    if (!url) return;
+    await handleLink(url, { workspaceId, event });
+  }
+
   async function handleSourceClick(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
-    if (attribution.kind !== 'chief' || !attribution.sourceUrl) return;
-    await handleLink(attribution.sourceUrl, { workspaceId, event });
+    if (shown.kind !== 'chief' || !shown.sourceUrl) return;
+    await handleLink(shown.sourceUrl, { workspaceId, event });
   }
 </script>
+
+{#snippet lineageSender(name: string)}
+  <span
+    class={SUBSCRIPTION_LEADING_COLUMN_CLASS}
+    aria-hidden="true"
+    data-testid="agent-message-avatar-column"
+    data-agent-message-leading-identity
+  >
+    <AgentAvatarWithState
+      agentId={shown.fromAgentId}
+      specialist={senderSpecialist}
+      provider={$senderProvider$}
+      state={senderAvatarState}
+      variant="standard"
+    />
+  </span>
+  <span
+    class="min-w-0 font-normal wrap-anywhere whitespace-normal text-muted-foreground"
+    data-testid="agent-message-actor-name"
+  >
+    {name}
+  </span>
+{/snippet}
+
+{#snippet lineageWorkspace()}
+  <Fa icon={faSitemap} size="12" class="shrink-0 opacity-60" />
+  <span class="sr-only"
+    >{m.chat_msgAttribution_fromWorkspace_ariaLabel({ workspace: lineageWorkspaceTitle })}</span
+  >
+  <span class="min-w-0 truncate" aria-hidden="true" data-testid="agent-message-workspace-title"
+    >{lineageWorkspaceTitle}</span
+  >
+{/snippet}
 
 <!-- svelte-ignore a11y_click_events_have_key_events (pinned activation also lives on the sibling buttons) -->
 <!-- svelte-ignore a11y_no_static_element_interactions (only enlarges the pinned buttons' hit area) -->
@@ -134,11 +226,65 @@
   data-testid="agent-message-disclosure-header"
   onclick={onPinnedActivate ? () => onPinnedActivate?.() : undefined}
 >
-  {#if attribution.kind === 'chief' && attribution.sourceUrl && !onPinnedActivate}
+  {#if shown.kind === 'lineage'}
+    <span
+      class="flex min-w-0 shrink items-center gap-x-2 gap-y-1 flex-wrap"
+      style="max-width: calc(100% - 2.5rem);"
+    >
+      {#if lineageLinks || onPinnedActivate}
+        <Button
+          type="button"
+          variant="plain"
+          class="{SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 max-w-full min-w-0 shrink cursor-pointer items-center gap-2 rounded border-none bg-transparent p-0 text-left font-[inherit] whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          truncateLabel={false}
+          onclick={(event: MouseEvent) => handleLineageLink(event, lineageLinks?.agentUrl)}
+          ondblclick={(event: MouseEvent) => event.stopPropagation()}
+          title={onPinnedActivate
+            ? m.chat_stickyMessageHeader_scrollToPrevious_title()
+            : m.chat_msgAttribution_openWorkspaceAgent_title({
+                name: shown.displayName,
+                workspace: lineageWorkspaceTitle,
+              })}
+          data-testid="agent-message-attribution"
+        >
+          {@render lineageSender(shown.displayName)}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="compact"
+          class="h-auto! min-h-6 max-w-full min-w-0 shrink gap-1.5 rounded px-2 py-0.5 type-caption text-muted-foreground!"
+          onclick={(event: MouseEvent) => handleLineageLink(event, lineageLinks?.workspaceUrl)}
+          ondblclick={(event: MouseEvent) => event.stopPropagation()}
+          title={onPinnedActivate
+            ? m.chat_stickyMessageHeader_scrollToPrevious_title()
+            : m.chat_msgAttribution_openWorkspace_title({ workspace: lineageWorkspaceTitle })}
+          data-testid="agent-message-workspace"
+          data-workspace-id={shown.fromWorkspaceId}
+        >
+          {@render lineageWorkspace()}
+        </Button>
+      {:else}
+        <span
+          class="{SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 max-w-full min-w-0 items-center gap-2 text-left"
+          data-testid="agent-message-attribution"
+        >
+          {@render lineageSender(shown.displayName)}
+        </span>
+        <span
+          class="flex min-h-6 max-w-full min-w-0 items-center gap-1.5 rounded border border-border px-2 py-0.5 type-caption text-muted-foreground"
+          data-testid="agent-message-workspace"
+          data-workspace-id={shown.fromWorkspaceId}
+        >
+          {@render lineageWorkspace()}
+        </span>
+      {/if}
+    </span>
+  {:else if shown.kind === 'chief' && shown.sourceUrl && !onPinnedActivate}
     <a
       class="flex min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded text-left font-[inherit] text-muted-foreground no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       style="max-width: calc(100% - 2.5rem);"
-      href={attribution.sourceUrl}
+      href={shown.sourceUrl}
       onclick={handleSourceClick}
       ondblclick={(event) => event.stopPropagation()}
       title={m.chat_msgAttribution_openSource_title()}
@@ -151,7 +297,7 @@
         data-agent-message-leading-identity
       >
         <AgentAvatarWithState
-          agentId={attribution.fromAgentId}
+          agentId={shown.fromAgentId}
           specialist={senderSpecialist}
           provider={$senderProvider$}
           state={senderAvatarState}
@@ -162,7 +308,7 @@
         {displayName}
       </span>
     </a>
-  {:else if attribution.kind === 'chief'}
+  {:else if shown.kind === 'chief'}
     <span
       class="flex min-w-0 shrink-0 items-center gap-2 text-left font-[inherit] text-muted-foreground"
       style="max-width: calc(100% - 2.5rem);"
@@ -175,7 +321,7 @@
         data-agent-message-leading-identity
       >
         <AgentAvatarWithState
-          agentId={attribution.fromAgentId}
+          agentId={shown.fromAgentId}
           specialist={senderSpecialist}
           provider={$senderProvider$}
           state={senderAvatarState}
@@ -207,7 +353,7 @@
         data-agent-message-leading-identity
       >
         <AgentAvatarWithState
-          agentId={attribution.fromAgentId}
+          agentId={shown.fromAgentId}
           specialist={senderSpecialist}
           provider={$senderProvider$}
           state={senderAvatarState}

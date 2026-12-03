@@ -1910,6 +1910,8 @@
               attribution={agentAttribution}
               expanded={isAgentMessageExpanded}
               controlsId={agentMessageBodyId}
+              {readOnly}
+              conversationWorkspaceId={getOwningWorkspaceId()}
               ontoggle={() => (isAgentMessageExpanded = !isAgentMessageExpanded)}
             />
           {:else if automatedWakePresentation}
