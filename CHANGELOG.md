@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.415.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.414.0...v2.415.0) (2026-12-03)
+
+
+### 🚀 Features
+
+* **lint:** add lint:update-baseline to rewrite ratchet baselines ([#5331](https://github.com/intent-hq/cloudlands-fe/issues/5331)) ([aa8b656](https://github.com/intent-hq/cloudlands-fe/commit/aa8b656c0d3f2550e757fafad675f2174c5deca7))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.343 ([#5338](https://github.com/intent-hq/cloudlands-fe/issues/5338)) ([ed43b35](https://github.com/intent-hq/cloudlands-fe/commit/ed43b350dd29ba90743b6d894df2422fb43422cf))
+
 ## [2.414.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.413.0...v2.414.0) (2026-12-03)
 
 
