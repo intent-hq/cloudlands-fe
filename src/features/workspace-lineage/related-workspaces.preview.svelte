@@ -136,15 +136,16 @@
       parentWorkspaceId: currentId,
       status: WorkspaceStatus.Deleted,
     });
-    // Siblings: the parent's other children, after the current workspace's children.
+    // Siblings: the parent's other children, oldest first with the current workspace, so it
+    // sits between an older and a newer sibling, its own children under it.
     const siblings: Workspace[] =
       kind === 'siblings'
         ? [
-            row('related-preview-s1', 'Daemon: lineage capability', 2, {
+            row('related-preview-s1', 'Daemon: lineage capability', 1, {
               parentWorkspaceId: parentId,
               displayStatus: 'complete',
             } as Partial<Workspace>),
-            row('related-preview-s2', 'Lineage design exploration', 3, {
+            row('related-preview-s2', 'Lineage design exploration', 5, {
               parentWorkspaceId: parentId,
               status: WorkspaceStatus.Archived,
               archived: true,
