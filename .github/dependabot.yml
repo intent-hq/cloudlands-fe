@@ -16,6 +16,21 @@ updates:
         # must not block every other update in the group.
         exclude-patterns:
           - 'bits-ui'
+    # Held versions (cloudlands-fe#5337). Remove an entry once its blocker is fixed.
+    ignore:
+      # parse5 8.1 needs entities 9; pnpm.overrides pins entities to 7.0.0.
+      - dependency-name: 'parse5'
+        versions: ['>=8.1.0']
+      # 4.2 reformats about 425 .svelte files; needs its own reformat PR.
+      - dependency-name: 'prettier-plugin-svelte'
+        versions: ['>=4.2.0']
+      # 4.14 adds label-content-name-mismatch findings on CopyInput.
+      - dependency-name: 'axe-core'
+        versions: ['>=4.14.0']
+      # 5.58.1 changed effect teardown order; HostMembershipSettingsHost then
+      # reads presentation.context after it is null (HostMembershipSettings.test.ts).
+      - dependency-name: 'svelte'
+        versions: ['>=5.58.1']
 
   - package-ecosystem: 'github-actions'
     directory: '/'
