@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.416.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.415.0...v2.416.0) (2026-12-03)
+
+
+### 🚀 Features
+
+* **sidebar:** keep the Related tab open when moving between related workspaces ([#5341](https://github.com/intent-hq/cloudlands-fe/issues/5341)) ([6ce18f7](https://github.com/intent-hq/cloudlands-fe/commit/6ce18f706e14abbe015472842478827d34420ac1))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.344 ([#5347](https://github.com/intent-hq/cloudlands-fe/issues/5347)) ([efdbf3e](https://github.com/intent-hq/cloudlands-fe/commit/efdbf3e8f437e443baf475bb9c7467036541734f))
+* **deps:** bump glob to 14 and patch cross-spawn and tar for Dependabot alerts ([#5336](https://github.com/intent-hq/cloudlands-fe/issues/5336)) ([8edd5b1](https://github.com/intent-hq/cloudlands-fe/commit/8edd5b1c752d53b590bc94246381a4d6fc6bab86))
+
 ## [2.415.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.414.0...v2.415.0) (2026-12-03)
 
 
