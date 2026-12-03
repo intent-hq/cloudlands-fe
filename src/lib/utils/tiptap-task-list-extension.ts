@@ -3,7 +3,7 @@ import { addTasksBlockSupport } from './tiptap-task-block-extension';
 import { strikethroughDoubleTilde } from './marked-strikethrough';
 import { addMathSupport } from './marked-math';
 
-export const INLINE_HTML_KEY_REGEX = /^INLINE-HTML-[a-f0-9-]{36}$/;
+const INLINE_HTML_KEY_REGEX = /^INLINE-HTML-[a-f0-9-]{36}$/;
 
 /**
  * Regular expression to match agent anchors in task items
