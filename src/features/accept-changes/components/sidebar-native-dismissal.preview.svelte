@@ -24,6 +24,7 @@
   import Renderer from '../../../../test/fixtures/native-review-native/ui-renderer.svelte';
   import { Button } from '$lib/components/ui/button';
   import { store } from '$store/renderer/store';
+  import type { ReduxStoreContext } from '$store/renderer/types';
   import {
     selectNativeReviewForOwner,
     selectNativeReviewOccupancy,
@@ -56,6 +57,14 @@
   let previousGeneration: ReturnType<typeof snapshot> | null = null;
   let active = true;
   const animations = new Set<Animation>();
+  function retireDefaultStore() {
+    const registered = (
+      window as { intent?: { reduxContext?: ReduxStoreContext | ReduxStoreContext[] } }
+    ).intent?.reduxContext;
+    const contexts = [registered].flat().filter((context) => context?.store === store);
+    if (contexts.length === 0) store.dispose();
+    for (const context of contexts) context?.dispose();
+  }
   const restoreAnimations = new Set<() => void>();
   const observedIds = new Set<string>();
   const owners = new Map<string, NativeReviewOwner>();
@@ -311,10 +320,12 @@
     await tick();
     install();
   }
-  // CT creates a default selector Store before mounting any preview. Retire that
-  // default before the actual fixture Renderer creates and owns its app Store.
-  // This is controlled-scene setup; dismissal never calls Store.dispose().
-  store.dispose();
+  // CT creates a default selector Store before mounting any preview, and the
+  // catalog route registers its own app Store context. Retire that default before
+  // the actual fixture Renderer creates and owns its app Store; disposing the
+  // registered context unregisters it, so the new root is not reported as a
+  // second Store. This is controlled-scene setup; dismissal never calls Store.dispose().
+  retireDefaultStore();
   store.addMiddleware(() => (next) => (action) => {
     const result = next(action);
     if (active) {
