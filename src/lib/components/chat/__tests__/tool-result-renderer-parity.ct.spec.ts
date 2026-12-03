@@ -59,6 +59,8 @@ test('renders grouped orphans in titled and headingless groups across both surfa
     component.getByTestId('dedicated-agent-surface'),
   ]) {
     const disclosure = surface.getByTestId('response-group-disclosure');
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    await disclosure.click();
     await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
     await disclosure.focus();
     await disclosure.press('Enter');

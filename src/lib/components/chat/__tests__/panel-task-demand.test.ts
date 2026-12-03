@@ -122,6 +122,15 @@ describe('panel task demand uses displayed menu and zoom visibility', () => {
     await vi.advanceTimersByTimeAsync(20);
     flushSync();
   };
+  const openAgentWatch = async () => {
+    const pill = within(screen.getByTestId('watch-tray-categories')).getByRole('button', {
+      name: /Agents/,
+    });
+    expect(pill.getAttribute('aria-expanded')).toBe('false');
+    await fireEvent.click(pill);
+    await settle();
+    expect(pill.getAttribute('aria-expanded')).toBe('true');
+  };
   function pushTask() {
     const rpcReads = () =>
       backend.requests.filter(({ method }) =>
@@ -281,6 +290,9 @@ describe('panel task demand uses displayed menu and zoom visibility', () => {
       watch();
       const view = render(PanelContainer, props());
       await settle();
+      expect(reads()).toEqual([]);
+      expect(demand()).toEqual([]);
+      await openAgentWatch();
       expect(reads()).toHaveLength(1);
       expect(demand().length).toBeGreaterThan(0);
       await view.rerender(props(target));
@@ -307,6 +319,8 @@ describe('panel task demand uses displayed menu and zoom visibility', () => {
       isActive: true,
     });
     await settle();
+    expect(demand()).toHaveLength(1);
+    await openAgentWatch();
     expect(demand().length).toBeGreaterThan(1);
     expect(reads()).toHaveLength(1);
     await view.rerender(props('other'));

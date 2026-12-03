@@ -207,13 +207,29 @@ describe('chat search and renderer parity for Claude updates shown as text', () 
         reasoningAsText: true,
       });
 
-      expect(matches.map((match) => match.disclosurePath)).toEqual([[], [], []]);
-      const located = matches.map((match) => {
+      expect(matches.map((match) => match.disclosurePath)).toEqual(
+        collapseToolRuns ? [['group:b:0'], [], []] : [[], [], []],
+      );
+      const located: Array<string | null> = [];
+      for (const match of matches) {
+        for (const disclosureId of match.disclosurePath) {
+          const disclosure = view.container.querySelector(
+            `[data-chat-search-disclosure-id="${disclosureId}"]`,
+          );
+          expect(disclosure).not.toBeNull();
+          requestSearchDisclosure(disclosure!, true);
+          await tick();
+        }
+        await waitFor(() => {
+          expect(
+            view.container.querySelector(`[data-chat-search-block-path="${match.blockPath}"]`),
+          ).not.toBeNull();
+        });
         const element = view.container.querySelector(
           `[data-chat-search-block-path="${match.blockPath}"]`,
         );
-        return element?.textContent?.match(/(\w+) needle/)?.[1] ?? null;
-      });
+        located.push(element?.textContent?.match(/(\w+) needle/)?.[1] ?? null);
+      }
       expect(located).toEqual(['golf', 'hotel', 'india']);
     },
   );

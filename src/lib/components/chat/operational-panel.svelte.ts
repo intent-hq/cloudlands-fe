@@ -68,7 +68,6 @@ function createPanel(getScrollRoot: () => HTMLElement | undefined) {
   const roots = new Map<string, Root>();
   const heights = new Map<string, number>();
   const entranceMeasurements = new Map<string, HTMLElement>();
-  const widths = new Map<string, number>();
   const headers = new Map<string, { height: number; offset: number }>();
   const elements = new Map<string, HTMLElement>();
   const owners = new Map<string, string>();
@@ -281,15 +280,9 @@ function createPanel(getScrollRoot: () => HTMLElement | undefined) {
       // reveal) needs the vertical factor; uniform or no scaling matches scaleX.
       const scale =
         root.node.offsetHeight > 0 && box.height > 0 ? box.height / root.node.offsetHeight : scaleX;
-      if (box.width > 0 && widths.get(scope) !== box.width) {
-        widths.set(scope, box.width);
-        for (const entry of root.entries) {
-          if (owners.get(entry.key) !== scope) continue;
-          heights.delete(entry.key);
-          entranceMeasurements.delete(entry.key);
-          headers.delete(entry.key);
-        }
-      }
+      // Keep offscreen measurements as provisional spacer extents through
+      // width changes. Mounted rows are remeasured below; replacing unmounted
+      // bodies with their summary estimates would move the reader on resize.
       let clipLeft = 0;
       let clipRight = window.innerWidth;
       let clipTop = 0;
@@ -743,7 +736,6 @@ function createPanel(getScrollRoot: () => HTMLElement | undefined) {
       observations.clear();
       heights.clear();
       entranceMeasurements.clear();
-      widths.clear();
       headers.clear();
       elements.clear();
       owners.clear();

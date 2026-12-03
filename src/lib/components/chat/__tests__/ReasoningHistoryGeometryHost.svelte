@@ -3,6 +3,7 @@
   import type { ContentBlock } from '$shared/types';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
+  import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import MessageContent from '../MessageContent.svelte';
   import StreamingMessageContent from '../StreamingMessageContent.svelte';
   import type { ReasoningRenderer } from './compact-reasoning-fixtures';
@@ -15,6 +16,7 @@
 
   let { phase = 'completed', regressionContent, renderer = 'message' }: Props = $props();
   const disposeStore = startRootStoreLifecycle(store, { startSagas: () => [] });
+  store.dispatch(setCollapseToolRuns(false));
   onDestroy(disposeStore);
 
   const titledHistory = (live: boolean): ContentBlock[] => [

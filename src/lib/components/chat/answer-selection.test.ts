@@ -34,9 +34,24 @@ describe('selectTurnAnswer', () => {
     expect(blocks).toEqual([intro, call, first, thinking, image, last, result]);
   });
 
-  it('does not promote commentary before the final tool call into an answer', () => {
+  it('keeps the latest written update visible while subsequent tools run', () => {
     const blocks = [text('I will read it.'), tool('a'), text('One more check.'), tool('b')];
-    expect(selectTurnAnswer(blocks)).toEqual({ activity: blocks, answer: [] });
+    expect(selectTurnAnswer(blocks)).toEqual({
+      activity: [blocks[0], blocks[1], blocks[3]],
+      answer: [blocks[2]],
+    });
+  });
+
+  it('retains a multipart finishing statement before compaction and a late result', () => {
+    const first = text('Verified with repeated live scrolling and 18 browser cases.');
+    const second = text('The updated preview is open.');
+    const work = tool('work');
+    const compact = { ...tool('compact'), name: 'compact' };
+    const result: ContentBlock = { type: 'tool_result', tool_use_id: 'compact', output: 'Done' };
+    expect(selectTurnAnswer([work, first, thinking, second, compact, result])).toEqual({
+      activity: [work, thinking, compact, result],
+      answer: [first, second],
+    });
   });
 
   it('keeps rich output and action requests visible even before another tool call', () => {
@@ -75,11 +90,8 @@ describe('selectTurnAnswer', () => {
     const call = tool('nested');
     const working = group([text('Inspecting.'), proposal, call]);
     const selected = selectTurnAnswer([working]);
-    expect(selected.answer).toEqual([proposal]);
-    expect((selected.activity[0] as ContentBlockGroup).children).toEqual([
-      working.children[0],
-      call,
-    ]);
+    expect(selected.answer).toEqual([working.children[0], proposal]);
+    expect((selected.activity[0] as ContentBlockGroup).children).toEqual([call]);
   });
 
   it('keeps a completed text answer followed by reasoning visible', () => {

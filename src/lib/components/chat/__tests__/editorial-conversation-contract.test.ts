@@ -41,8 +41,10 @@ describe('editorial conversation presentation contract', () => {
     expect(message).toContain('ownsMessageIdentity?: boolean;');
     expect(message).toContain('ownsMessageIdentity = true');
     expect(message).toContain('data-message-id={ownsMessageIdentity ? message?.id : undefined}');
-    expect(message).toContain('data-message-role={ownsMessageIdentity ? role : undefined}');
-    expect(panel.match(/ownsMessageIdentity=\{false\}/g)).toHaveLength(5);
+    expect(message).toMatch(
+      /data-message-role=\{ownsMessageIdentity\s*\? isAutomaticMessage\(message\)\s*\? 'event'\s*: role\s*: undefined\}/,
+    );
+    expect(panel.match(/ownsMessageIdentity=\{false\}/g)).toHaveLength(7);
     expect(panel.match(/message=\{pendingMessage\}[\s\S]{0,120}ownsMessageIdentity/g)).toBeNull();
   });
 
@@ -170,9 +172,15 @@ describe('editorial conversation presentation contract', () => {
     const message = source('src/lib/components/chat/ChatMessage.svelte');
     const markdown = source('src/lib/components/markdown/MarkdownViewer.svelte');
 
-    expect(message).toContain(
-      "import { USER_MESSAGE_SURFACE_CLASS, USER_MESSAGE_TEXT_CLASS } from './user-message-surface'",
-    );
+    // Type-only specifiers and line wrapping do not change the shared value bindings.
+    const surfaceBindings = (
+      message.match(/import\s*\{([^}]+)\}\s*from\s*['"]\.\/user-message-surface['"]/)?.[1] ?? ''
+    )
+      .split(',')
+      .map((binding) => binding.trim())
+      .filter((binding) => binding && !binding.startsWith('type '))
+      .sort();
+    expect(surfaceBindings).toEqual(['USER_MESSAGE_SURFACE_CLASS', 'USER_MESSAGE_TEXT_CLASS']);
     expect(message).toContain(': USER_MESSAGE_SURFACE_CLASS}');
     expect(message).not.toContain('rounded-lg border border-border/60 bg-accent/40');
     expect(message).toContain(': USER_MESSAGE_TEXT_CLASS}');
@@ -188,8 +196,8 @@ describe('editorial conversation presentation contract', () => {
     const responseGroup = source('src/lib/components/chat/ResponseGroup.svelte');
     const operationalRow = source('src/lib/components/chat/operational-disclosure-row.ts');
 
-    expect(staticContent).toContain('<div class="flex flex-col gap-0"');
-    expect(streamingContent).toContain('class="relative flex flex-col gap-0"');
+    expect(staticContent).toContain('<div\n  class="flex flex-col gap-0 ');
+    expect(streamingContent).toContain('class="relative flex flex-col gap-0 ');
     const projection = source('src/lib/components/chat/operational-window-items.ts');
     // Inline and expanded groups share the canonical staged child renderer.
     // Their spacing helpers below must apply to both projected paths.
@@ -353,7 +361,11 @@ describe('editorial conversation presentation contract', () => {
     expect(panel).not.toContain("'pb-1 pt-3'");
     expect(panel).not.toContain('eventSubscriptionsOwnEndGap');
     expect(panel).not.toContain('eventSubscriptionsVisible');
-    expect(panel.match(/isCompactMode \? 'mb-2' : 'mb-16'/g)).toHaveLength(3);
+    expect(panel.match(/isCompactMode\s*\? 'mb-2'\s*: 'mb-16'/g)).toHaveLength(3);
+    expect(panel).toMatch(
+      /class=\{sharedResponseIsWorking\s*\? ''\s*: isCompactMode\s*\? 'mb-2'\s*: 'mb-16'\}/,
+    );
+    expect(panel).toContain('showThinking={!sharedResponseIsWorking}');
     // Recovery keeps the existing queue controls close even in a tall panel.
     expect(panel).toContain("isCompactMode || recoveryAtEnd ? 'mb-2' : 'mb-16'");
     expect(panel).toContain("isCompactMode ? 'mb-2' : 'mb-8'");

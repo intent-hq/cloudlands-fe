@@ -31,6 +31,7 @@
     SUBSCRIPTION_DISCLOSURE_ROW_CLASS,
     SUBSCRIPTION_LEADING_COLUMN_CLASS,
     SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS,
+    WAKE_INLINE_DISCLOSURE_ROW_CLASS,
   } from './subscription-disclosure';
 
   interface Props {
@@ -38,6 +39,7 @@
     expanded: boolean;
     controlsId: string;
     ontoggle: () => void;
+    subtle?: boolean;
     /** Pinned controls return to the source instead of navigating or expanding. */
     onPinnedActivate?: () => void;
     /** Explicit identity fallback for isolated surfaces before the sender session is available. */
@@ -51,6 +53,7 @@
     expanded,
     controlsId,
     ontoggle,
+    subtle = false,
     onPinnedActivate,
     specialist = null,
     class: className = '',
@@ -127,8 +130,8 @@
 <!-- svelte-ignore a11y_no_static_element_interactions (only enlarges the pinned buttons' hit area) -->
 <div
   class={cn(
-    SUBSCRIPTION_DISCLOSURE_ROW_CLASS,
-    'h-auto! py-1.5! [&_[data-slot=button]]:h-auto!',
+    subtle ? WAKE_INLINE_DISCLOSURE_ROW_CLASS : SUBSCRIPTION_DISCLOSURE_ROW_CLASS,
+    subtle ? '[&_[data-slot=button]]:h-auto!' : 'h-auto! py-1.5! [&_[data-slot=button]]:h-auto!',
     className,
   )}
   data-testid="agent-message-disclosure-header"
@@ -158,7 +161,11 @@
           variant="standard"
         />
       </span>
-      <span class="min-w-0 font-normal wrap-anywhere whitespace-normal text-muted-foreground">
+      <span
+        class="{subtle
+          ? 'truncate font-medium'
+          : 'font-normal wrap-anywhere whitespace-normal'} min-w-0 text-muted-foreground"
+      >
         {displayName}
       </span>
     </a>
@@ -182,7 +189,11 @@
           variant="standard"
         />
       </span>
-      <span class="min-w-0 font-normal wrap-anywhere whitespace-normal text-muted-foreground">
+      <span
+        class="{subtle
+          ? 'truncate font-medium'
+          : 'font-normal wrap-anywhere whitespace-normal'} min-w-0 text-muted-foreground"
+      >
         {displayName}
       </span>
     </span>
@@ -190,7 +201,9 @@
     <Button
       type="button"
       variant="plain"
-      class="{SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded border-none bg-transparent p-0 text-left font-[inherit] whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      class="{subtle
+        ? 'type-caption'
+        : SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded border-none bg-transparent p-0 text-left font-[inherit] whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       truncateLabel={false}
       style="max-width: calc(100% - 2.5rem);"
       onclick={handleClick}
@@ -215,7 +228,9 @@
         />
       </span>
       <span
-        class="min-w-0 font-normal wrap-anywhere whitespace-normal text-muted-foreground"
+        class="{subtle
+          ? 'truncate font-medium'
+          : 'font-normal wrap-anywhere whitespace-normal'} min-w-0 text-muted-foreground"
         data-testid="agent-message-actor-name"
       >
         {displayName}
@@ -225,7 +240,9 @@
   <Button
     type="button"
     variant="plain"
-    class="{SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden rounded border-none bg-transparent p-0 text-left font-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    class="{subtle
+      ? 'type-caption'
+      : SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden rounded border-none bg-transparent p-0 text-left font-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     onclick={handleToggle}
     ondblclick={(event) => event.stopPropagation()}
     aria-expanded={onPinnedActivate ? undefined : expanded}
@@ -240,17 +257,17 @@
         {m.chat_msgAttribution_sentMessage_after()}
       </span>
     </span>
-    <span
-      class="inline-flex h-6 w-6 shrink-0 items-center justify-center"
-      data-testid="agent-message-chevron-column"
-    >
-      <Fa
-        icon={faChevronDown}
-        size={16}
-        class="{SUBSCRIPTION_CHEVRON_SIZE_CLASS} {SUBSCRIPTION_CHEVRON_CLASS} {expanded
-          ? ''
-          : 'rotate-90'}"
-      />
-    </span>
+    {#if !subtle}<span
+        class="inline-flex h-6 w-6 shrink-0 items-center justify-center"
+        data-testid="agent-message-chevron-column"
+      >
+        <Fa
+          icon={faChevronDown}
+          size={16}
+          class="{SUBSCRIPTION_CHEVRON_SIZE_CLASS} {SUBSCRIPTION_CHEVRON_CLASS} {expanded
+            ? ''
+            : 'rotate-90'}"
+        />
+      </span>{/if}
   </Button>
 </div>

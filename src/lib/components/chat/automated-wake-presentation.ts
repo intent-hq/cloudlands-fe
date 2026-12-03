@@ -1,6 +1,7 @@
 import {
   getScriptMonitorWakeAttribution,
   type ScriptMonitorWakeAttribution,
+  type ScriptMonitorWakeResult,
 } from '$lib/utils/script-monitor-wake-attribution';
 import type { AgentMessage } from '$shared/types';
 import { extractAllContent } from '$shared/types';
@@ -39,6 +40,40 @@ export type AutomatedWakePresentation =
       queueInfo: QueueInfo | null;
       state: 'delivered';
     };
+
+export interface ScriptMonitorWakeSummary {
+  scriptName: string;
+  /** The caller localizes this status independently from the preserved raw body. */
+  status: ScriptMonitorWakeAttribution['reason'] | ScriptMonitorWakeResult['outcome'];
+}
+
+/** Compact fallback for attributed script wakes, never for authored reply text. */
+export function getScriptMonitorWakeSummary(
+  message: AgentMessage | null | undefined,
+): ScriptMonitorWakeSummary | null {
+  const presentation = getAutomatedWakePresentation(message);
+  if (presentation?.kind !== 'script') return null;
+  const { scriptName, result, reason } = presentation.attribution;
+  return { scriptName, status: result?.outcome ?? reason };
+}
+
+/** Keep localized outcome text separate without searching or rewriting source names. */
+export function formatScriptMonitorWakeSummary(
+  summary: ScriptMonitorWakeSummary,
+  statusLabel: string,
+  format: (input: { name: string; status: string }) => string,
+) {
+  let marker = '\uFFFC';
+  while (summary.scriptName.includes(marker)) marker += '\uFFFC';
+  const formatted = (status: string) =>
+    summary.scriptName.trim() ? format({ name: summary.scriptName, status }) : status;
+  return {
+    text: formatted(statusLabel),
+    parts: formatted(marker).split(marker),
+    label: statusLabel,
+    status: summary.status,
+  };
+}
 
 function metadataCandidates(message: AgentMessage): unknown[] {
   const candidates: unknown[] = [message.metadata];
@@ -112,4 +147,43 @@ export function getAutomatedWakePresentation(
     };
   }
   return null;
+}
+
+/** Stable source identity for consecutive deliveries; missing identities stay separate. */
+export function getAutomaticUpdateSourceKey(message: AgentMessage): string | undefined {
+  const wake = getAutomatedWakePresentation(message);
+  if (wake?.kind === 'hook')
+    return wake.attribution.hookId ? JSON.stringify(['hook', wake.attribution.hookId]) : undefined;
+  if (wake?.kind === 'script')
+    return JSON.stringify(['script', wake.attribution.workspaceId, wake.attribution.scriptId]);
+  if (wake?.kind === 'pr') {
+    const { resource, repo, prNumber } = wake.attribution;
+    // A renewed monitor still describes the same review; qualified resources retain host identity.
+    return JSON.stringify(['pr', resource ?? [repo, prNumber]]);
+  }
+  for (const candidate of metadataCandidates(message)) {
+    if (!candidate || typeof candidate !== 'object') continue;
+    const metadata = candidate as Record<string, unknown>;
+    if (metadata.type === 'agent_message' || metadata.type === 'chief_message') {
+      if (typeof metadata.fromAgentId === 'string' && metadata.fromAgentId)
+        return JSON.stringify(['agent', metadata.fromAgentId]);
+    }
+    if (
+      metadata.type !== 'event_notification' ||
+      !Array.isArray(metadata.events) ||
+      !metadata.events.length
+    )
+      continue;
+    const identities = metadata.events.map((event: unknown) => {
+      if (!event || typeof event !== 'object') return undefined;
+      const { type, data } = event as { type?: unknown; data?: Record<string, unknown> };
+      if (typeof type !== 'string' || !data) return undefined;
+      if (type.startsWith('agent:') && typeof data.agentId === 'string' && data.agentId)
+        return JSON.stringify(['agent', data.agentId]);
+      return undefined;
+    });
+    if (identities[0] && identities.every((identity) => identity === identities[0]))
+      return identities[0];
+  }
+  return undefined;
 }

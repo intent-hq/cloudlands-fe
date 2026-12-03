@@ -3,10 +3,12 @@
   import type { ContentBlock } from '$shared/types';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
+  import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import StreamingMessageContent from '../StreamingMessageContent.svelte';
   import MessageContent from '../MessageContent.svelte';
 
   const disposeStore = startRootStoreLifecycle(store, { startSagas: () => [] });
+  store.dispatch(setCollapseToolRuns(true));
   onDestroy(disposeStore);
 
   let {

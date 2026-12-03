@@ -250,7 +250,7 @@ describe('intentd Vite bridge', () => {
     );
     expect(development.server.hmr).toBeUndefined();
     expect(development.server.warmup.clientFiles).toHaveLength(3);
-    expect(JSON.parse(development.define['process.env.VITE_INTENTD_WS_URL'])).toBe(BRIDGE_PATH);
+    expect(JSON.parse(development.define['import.meta.env.VITE_INTENTD_WS_URL'])).toBe(BRIDGE_PATH);
 
     const preview = configure({ command: 'serve', mode: 'development', isPreview: true });
     expect(preview.plugins.some((plugin) => plugin.name === 'intentd-same-origin-bridge')).toBe(

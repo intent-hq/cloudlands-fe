@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ContentBlock, ToolUseBlock } from '$shared/types';
   import Fa from 'svelte-fa';
+  import { faTerminal } from '@fortawesome/free-solid-svg-icons';
   import { faEye, faHand } from '$lib/icons/phosphor-icons';
   import ToolDetails from './ToolDetails.svelte';
   import { parseToolResult } from './tool-result-parser';
@@ -182,6 +183,7 @@
     }),
   );
   const leadingIcon = $derived.by(() => {
+    if (toolDisplay.category === 'terminal') return faTerminal;
     const action = toolUse.input?.action ?? toolUse.input?.method;
     const actions = Array.isArray(toolUse.input?.actions)
       ? toolUse.input.actions

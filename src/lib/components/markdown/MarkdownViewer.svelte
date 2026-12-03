@@ -29,6 +29,7 @@
   import type { TextBlockMedia } from '$shared/types/content-block';
   import { markdownDiagrams } from './markdown-diagrams';
   import { markdownMediaFallbacks } from './markdown-media-fallbacks';
+  import { readImageBlob } from '$features/file/services/read-image';
   import {
     openWorkspaceFile,
     openWorkspaceNote,
@@ -421,6 +422,7 @@
         bind:this={imageActionsMenu}
         imageUrl={hoveredImage.getAttribute('src') || ''}
         imageName={hoveredImage.getAttribute('alt') || undefined}
+        readImage={readImageBlob}
         bind:open={imageActionsOpen}
       />
     </div>

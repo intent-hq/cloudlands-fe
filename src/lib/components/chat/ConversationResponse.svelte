@@ -1,0 +1,102 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import type { AgentMessage } from '$shared/types';
+  import ConversationResponseSegment from './ConversationResponseSegment.svelte';
+  import ConversationEventGroup from './ConversationEventGroup.svelte';
+  import { getResponseActivity, getResponseActivityKey } from './response-activity';
+  import type { ResponseActivityContext } from './response-activity-context';
+  import { hasAutomaticMessageFailure } from './event-wake-summary';
+
+  let {
+    responseKey,
+    messages,
+    input,
+    enabled = false,
+    reasoningAsText = false,
+    isStreaming = false,
+    liveMessageId,
+    streamingStartedAt,
+    workspaceId,
+    activitySticky = true,
+    hideTraceOnlyControl = false,
+    showLiveToolPreview = true,
+    foldProgressText = false,
+    traceContent,
+    summaryContent,
+    onCollapse,
+    children,
+  }: {
+    responseKey: string;
+    messages: AgentMessage[];
+    input: AgentMessage | null;
+    enabled?: boolean;
+    reasoningAsText?: boolean;
+    isStreaming?: boolean;
+    liveMessageId?: string;
+    streamingStartedAt?: number;
+    workspaceId?: string;
+    activitySticky?: boolean;
+    hideTraceOnlyControl?: boolean;
+    showLiveToolPreview?: boolean;
+    foldProgressText?: boolean;
+    traceContent?: Snippet;
+    summaryContent?: Snippet<[string]>;
+    onCollapse?: (header: HTMLElement) => void;
+    children: Snippet<[ResponseActivityContext, AgentMessage[]]>;
+  } = $props();
+
+  // Answer selection and result pairing still see the complete human response.
+  // Only disclosure ownership and work clocks split at an automatic wake.
+  const activity = $derived(
+    getResponseActivity(enabled ? messages : [], {
+      workspaceId,
+      isStreaming,
+      reasoningAsText,
+      previewLatestTool: showLiveToolPreview,
+      foldProgressText,
+    }),
+  );
+  const segments = $derived(
+    enabled ? activity.segments : [{ wakeMessage: null, messages, activityBlocks: [] }],
+  );
+</script>
+
+{#snippet renderSegment(segment: (typeof segments)[number], eventsCollapsed = false)}
+  <ConversationResponseSegment
+    {reasoningAsText}
+    responseKey={getResponseActivityKey(responseKey, segment.wakeMessage?.id)}
+    messages={segment.messages}
+    wakeMessage={segment.wakeMessage}
+    input={segment.wakeMessage ?? input}
+    {activity}
+    activityBlocks={segment.activityBlocks}
+    {enabled}
+    {eventsCollapsed}
+    isStreaming={isStreaming && segment === segments.at(-1)}
+    {liveMessageId}
+    {streamingStartedAt}
+    {activitySticky}
+    {hideTraceOnlyControl}
+    {showLiveToolPreview}
+    traceContent={segment === segments[0] ? traceContent : undefined}
+    {onCollapse}
+    {summaryContent}
+    {children}
+  />
+{/snippet}
+
+{@render renderSegment(segments[0])}
+<ConversationEventGroup
+  {responseKey}
+  count={segments.length - 1}
+  failureCount={segments.filter((segment) => hasAutomaticMessageFailure(segment.wakeMessage))
+    .length}
+  {isStreaming}
+  {onCollapse}
+>
+  {#snippet children(collapsed)}
+    {#each segments.slice(1) as segment (getResponseActivityKey(responseKey, segment.wakeMessage?.id))}
+      {@render renderSegment(segment, collapsed)}
+    {/each}
+  {/snippet}
+</ConversationEventGroup>

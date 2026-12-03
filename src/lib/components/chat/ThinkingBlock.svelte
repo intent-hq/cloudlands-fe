@@ -48,7 +48,9 @@
 
   // Auto-expand while streaming, collapse when done
   // svelte-ignore state_referenced_locally -- retained state seeds this disposable row.
-  let isExpanded = $state(forceExpanded || (saved?.expanded ?? false));
+  let isExpanded = $state(
+    saved?.userToggled ? (saved.expanded ?? false) : forceExpanded || (saved?.expanded ?? false),
+  );
 
   // Track if user has manually toggled
   // svelte-ignore state_referenced_locally -- retained state seeds this disposable row.
@@ -57,8 +59,22 @@
   // svelte-ignore state_referenced_locally -- retained search ownership survives row eviction.
   let searchOwnsExpansion = $state(saved?.searchOwnsExpansion ?? false);
 
+  // svelte-ignore state_referenced_locally -- mounting under a policy is not a mode change.
+  let previousForceExpanded = forceExpanded;
+
   $effect(() => {
-    if (forceExpanded) {
+    const requestedExpansion = forceExpanded && !previousForceExpanded;
+    previousForceExpanded = forceExpanded;
+    if (requestedExpansion) {
+      userToggled = false;
+      searchOwnsExpansion = false;
+      if (saved) {
+        saved.userToggled = false;
+        saved.searchOwnsExpansion = false;
+        saved.expanded = true;
+      }
+    }
+    if (forceExpanded && !userToggled && !searchOwnsExpansion) {
       isExpanded = true;
       return;
     }
@@ -185,7 +201,7 @@
     summaryTitle={toggleLabel}
     onclick={toggle}
     onkeydown={handleDisclosureKeydown}
-    detailsClass="{OPERATIONAL_EXPANDED_CONTENT_CLASS} pb-2 type-caption text-muted-foreground [&_.markdown-content]:text-sm [&_.markdown-content]:leading-relaxed [&_.markdown-content]:text-muted-foreground"
+    detailsClass="{OPERATIONAL_EXPANDED_CONTENT_CLASS} pb-2 type-body text-muted-foreground [&_.markdown-content]:[font-size:inherit] [&_.markdown-content]:leading-relaxed [&_.markdown-content]:text-muted-foreground"
     {adjacentOperationalRow}
     streaming={isStreaming}
     testId="reasoning-tool-call"

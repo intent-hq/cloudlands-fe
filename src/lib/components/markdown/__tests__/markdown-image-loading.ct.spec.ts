@@ -1,9 +1,198 @@
+import { readFile } from 'node:fs/promises';
 import { expect, installPausedClock, test } from '../../../../test/ct-test';
 import MarkdownViewer from '../MarkdownViewer.svelte';
 
 const source = 'https://image.test/recover.png?signature=keep%2Fthis';
 const image =
   '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="teal"/></svg>';
+
+type WorkspaceImageClipboardWindow = Window & {
+  workspaceImageCopies: Array<{
+    mimeType: string;
+    bytes: number[];
+    width: number;
+    height: number;
+  }>;
+};
+
+async function workspaceImageChunk() {
+  const png = await readFile(
+    new URL('../../../../assets/icons/Icon-iOS-Dark-128x128@1x.png', import.meta.url),
+  );
+  return { content: png.toString('base64'), bytesRead: png.length, size: png.length };
+}
+
+for (const isStreaming of [false, true]) {
+  test(`decodes an inline workspace image and its lightbox in the browser (${isStreaming ? 'streaming' : 'static'})`, async ({
+    mount,
+    page,
+  }, testInfo) => {
+    const chunk = await workspaceImageChunk();
+    await page.evaluate(() => {
+      const copies: WorkspaceImageClipboardWindow['workspaceImageCopies'] = [];
+      (window as WorkspaceImageClipboardWindow).workspaceImageCopies = copies;
+      Object.defineProperty(navigator.clipboard, 'write', {
+        configurable: true,
+        value: async (items: ClipboardItem[]) => {
+          for (const item of items) {
+            const blob = await item.getType('image/png');
+            const bitmap = await createImageBitmap(blob);
+            copies.push({
+              mimeType: blob.type,
+              bytes: [...new Uint8Array(await blob.arrayBuffer())],
+              width: bitmap.width,
+              height: bitmap.height,
+            });
+            bitmap.close();
+          }
+        },
+      });
+    });
+    const component = await mount(MarkdownViewer, {
+      hooksConfig: { mockBackend: { 'file.readChunk': chunk } },
+      props: {
+        content: '![workspace chart](intent://local/file/artifacts/plot.png)',
+        workspaceId: 'ws-inline-image',
+        isStreaming,
+      },
+    });
+    const inline = component.getByRole('button', { name: 'workspace chart', exact: true });
+    await expect
+      .poll(() => inline.evaluate((node: HTMLImageElement) => node.naturalWidth))
+      .toBeGreaterThan(0);
+    await expect(component.getByTestId('media-unavailable')).toHaveCount(0);
+    await expect(inline).toHaveAttribute(
+      'src',
+      /^workspace-file:\/\/ws-inline-image\/artifacts\/plot\.png(?:\?.*)?$/,
+    );
+    const canonicalSource = await inline.getAttribute('src');
+    await testInfo.attach('decoded-inline-workspace-image.png', {
+      body: await component.screenshot(),
+      contentType: 'image/png',
+    });
+
+    await inline.click();
+    const dialog = page.getByRole('dialog', { name: /image preview/i });
+    const enlarged = dialog.getByRole('img', { name: 'workspace chart', exact: true });
+    await expect
+      .poll(() => enlarged.evaluate((node: HTMLImageElement) => node.naturalWidth))
+      .toBeGreaterThan(0);
+    await expect(inline).toHaveAttribute('src', canonicalSource!);
+    await testInfo.attach('decoded-workspace-lightbox.png', {
+      body: await page.screenshot(),
+      contentType: 'image/png',
+    });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(inline).toBeFocused();
+    await inline.press('Enter');
+    await expect
+      .poll(() => enlarged.evaluate((node: HTMLImageElement) => node.naturalWidth))
+      .toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(inline).toBeFocused();
+    await expect(inline).toHaveAttribute('src', canonicalSource!);
+    await page.keyboard.press('Tab');
+    const options = component.getByRole('button', { name: /image options/i });
+    await expect(options).toBeFocused();
+    await options.click();
+    await page.getByRole('menuitem', { name: /copy image/i }).click();
+    await page.waitForFunction(
+      () => (window as WorkspaceImageClipboardWindow).workspaceImageCopies.length === 1,
+      undefined,
+      { polling: 'raf' },
+    );
+    const copied = await page.evaluate(
+      () => (window as WorkspaceImageClipboardWindow).workspaceImageCopies[0],
+    );
+    const png = Buffer.from(chunk.content, 'base64');
+    expect(copied.mimeType).toBe('image/png');
+    expect(copied.bytes.slice(0, 8)).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    expect([copied.width, copied.height]).toEqual([png.readUInt32BE(16), png.readUInt32BE(20)]);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(options).toBeFocused();
+    await options.click();
+    const downloadEvent = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: /download/i }).click();
+    const download = await downloadEvent;
+    expect(download.suggestedFilename()).toBe('plot.png');
+    const downloaded = await readFile((await download.path())!);
+    expect(downloaded).toEqual(png);
+    await expect(options).toBeFocused();
+    await expect(inline).toHaveAttribute('src', canonicalSource!);
+    await testInfo.attach('downloaded-workspace-image.png', {
+      body: downloaded,
+      contentType: 'image/png',
+    });
+    await testInfo.attach('workspace-image-actions.json', {
+      body: JSON.stringify({
+        copied,
+        downloadedName: download.suggestedFilename(),
+        downloadedBytes: downloaded.length,
+      }),
+      contentType: 'application/json',
+    });
+    await testInfo.attach('workspace-image-decoding.json', {
+      body: JSON.stringify(
+        await inline.evaluate((node: HTMLImageElement) => ({
+          source: node.getAttribute('src'),
+          decodedSource: node.currentSrc,
+          naturalWidth: node.naturalWidth,
+          naturalHeight: node.naturalHeight,
+        })),
+      ),
+      contentType: 'application/json',
+    });
+  });
+}
+
+test('replaces decoded workspace images when their workspace or message changes', async ({
+  mount,
+}, testInfo) => {
+  const component = await mount(MarkdownViewer, {
+    hooksConfig: { mockBackend: { 'file.readChunk': await workspaceImageChunk() } },
+    props: {
+      content: '![workspace chart](intent://local/file/artifacts/plot.png)',
+      workspaceId: 'ws-image-before',
+    },
+  });
+  const inline = component.getByRole('button', { name: 'workspace chart', exact: true });
+  await expect
+    .poll(() => inline.evaluate((node: HTMLImageElement) => node.naturalWidth))
+    .toBeGreaterThan(0);
+  const before = await inline.getAttribute('src');
+  const beforeDecoded = await inline.evaluate((node: HTMLImageElement) => node.currentSrc);
+  await component.update({ props: { workspaceId: 'ws-image-after' } });
+  await expect(inline).toHaveAttribute(
+    'src',
+    /^workspace-file:\/\/ws-image-after\/artifacts\/plot\.png(?:\?.*)?$/,
+  );
+  await expect
+    .poll(() => inline.evaluate((node: HTMLImageElement) => node.currentSrc))
+    .not.toBe(beforeDecoded);
+  await expect
+    .poll(() => inline.evaluate((node: HTMLImageElement) => node.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(component.locator('img')).toHaveCount(1);
+  await expect(component.getByTestId('media-unavailable')).toHaveCount(0);
+  const after = await inline.getAttribute('src');
+  const afterDecoded = await inline.evaluate((node: HTMLImageElement) => node.currentSrc);
+  expect(after).not.toBe(before);
+  await component.update({ props: { content: 'The image was removed from this message.' } });
+  await expect(component.locator('img')).toHaveCount(0);
+  await expect(component.getByRole('button', { name: /retry/i })).toHaveCount(0);
+  await testInfo.attach('workspace-image-replacement.json', {
+    body: JSON.stringify({
+      before,
+      after,
+      beforeDecoded,
+      afterDecoded,
+      remainingImages: await component.locator('img').count(),
+    }),
+    contentType: 'application/json',
+  });
+});
 
 for (const isStreaming of [false, true]) {
   test(`recovers a transient image failure (${isStreaming ? 'streaming' : 'static'})`, async ({

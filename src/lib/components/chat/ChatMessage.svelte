@@ -11,12 +11,14 @@
     faCodeCompare,
     faNoteSticky,
     faClipboard,
-    faSquare,
+    faPause,
     faCircleExclamation,
     faUser,
     faTerminal,
     faPlay,
     faFolder,
+    faBell,
+    faImage,
   } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
   import { memberMentionLabel, memberMentionSubtitle } from '$lib/utils/member-mention-token';
@@ -25,6 +27,8 @@
   import { Button } from '$lib/components/ui/button';
   import { onDestroy } from 'svelte';
   import StreamingMessageContent from './StreamingMessageContent.svelte';
+  import { getResponseActivityContext } from './response-activity-context';
+
   import MessageActions from './MessageActions.svelte';
   import SimpleRichInput from './input/SimpleRichInput.svelte';
   import type { AgentMessage, Workspace } from '$shared/types';
@@ -70,7 +74,11 @@
   import { decodeInlineMention, findInlineMentions } from './mention-match-utils';
   import { readPickedMentionTokens } from '$lib/services/mentions/registry';
   import { noteUrl } from '$shared/constants/intent-links';
-  import { USER_MESSAGE_SURFACE_CLASS, USER_MESSAGE_TEXT_CLASS } from './user-message-surface';
+  import {
+    USER_MESSAGE_SURFACE_CLASS,
+    USER_MESSAGE_TEXT_CLASS,
+    type AssistantProseInset,
+  } from './user-message-surface';
   import {
     isQuestionOnlyContent,
     resolveStoppedIndicatorLabel,
@@ -84,6 +92,7 @@
   import { onBackendReconnected } from '$lib/client/live/backend-transport';
   import { isFileBlock, isImageBlock } from '$shared/types/content-block.guards';
   import type { ContentBlock } from '$shared/types/content-block';
+  import { isInsideOpenedUpdateBody } from './opened-update-context';
   import AgentMessageAttributionHeader from './AgentMessageAttributionHeader.svelte';
   import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution';
   import {
@@ -110,13 +119,16 @@
   import EditedCaptureCard from './EditedCaptureCard.svelte';
   import AutomatedWakeCardHeader from './AutomatedWakeCardHeader.svelte';
   import { getAutomatedWakePresentation } from './automated-wake-presentation';
+  import { searchDisclosureEvents } from './chat-search-disclosure';
   import { isAutomaticMessage } from './event-wake-summary';
   import {
     safeSubscriptionSlide,
     SUBSCRIPTION_CARD_CONTAINMENT_CLASS,
     SUBSCRIPTION_CARD_SURFACE_CLASS,
     SUBSCRIPTION_IN_THREAD_CARD_SPACING_CLASS,
+    SUBSCRIPTION_LEADING_COLUMN_CLASS,
     SUBSCRIPTION_WAKE_BODY_PADDING_CLASS,
+    WAKE_INLINE_DISCLOSURE_ROW_CLASS,
   } from './subscription-disclosure';
   import QuestionsDismissedNotice from './QuestionsDismissedNotice.svelte';
   import SecretRequestNotice from './secrets/SecretRequestNotice.svelte';
@@ -129,7 +141,10 @@
   import ProviderFailoverNotice from './ProviderFailoverNotice.svelte';
   import { getProviderSwitchNotice } from './provider-failover-notice';
   import ChatOperationalRow from './ChatOperationalRow.svelte';
-  import { CHAT_OPERATIONAL_ICON_CLASS } from './operational-disclosure-row';
+  import {
+    CHAT_OPERATIONAL_ICON_CLASS,
+    REQUEST_OPERATIONAL_GUTTER_CLASS,
+  } from './operational-disclosure-row';
 
   import { WorkspaceId } from '$shared/types/branded-ids';
   import { canOpenAgentPath } from './agent-path-actions';
@@ -149,6 +164,7 @@
   // Status rows separate themselves from reply content above them; directly
   // after an empty reply there is nothing to separate from, so the turn seam
   // alone spaces them and they sit centered between the surrounding cards.
+  const responseActivity = getResponseActivityContext();
   const TRAILING_STATUS_ROW_CLASS = 'mt-5 [[data-operational-stack-empty]+&]:mt-0';
 
   function getOwningWorkspaceId(): string | undefined {
@@ -260,9 +276,15 @@
     /** Message id; when paired with `agentId`, enables per-message Redux subscription. */
     messageId?: string;
     isStreaming?: boolean;
+    /** The request layout owns the reply column instead of the operational gutter. */
+    proseInset?: AssistantProseInset;
+    /** Use compact system/status rows inside the request conversation. */
+    requestLayout?: boolean;
     activityStartedAt?: number;
     activityDurationMs?: number;
     expandAutomatic?: boolean;
+    /** Keep historical wake summaries below the answer's visual hierarchy. */
+    subtleAutomatic?: boolean;
     animationDelay?: number;
     hideToolCalls?: boolean;
     sessionMetadata?: any; // Session metadata containing applied rules
@@ -329,9 +351,12 @@
     agentId,
     messageId,
     isStreaming = false,
+    proseInset = true,
+    requestLayout = false,
     activityStartedAt,
     activityDurationMs,
     expandAutomatic = false,
+    subtleAutomatic = false,
     animationDelay: _animationDelay = 0,
     hideToolCalls = false,
     sessionMetadata,
@@ -489,6 +514,8 @@
     role === 'user' ? getAgentMessageAttribution(message?.metadata) : null,
   );
   let isAgentMessageExpanded = $state(false);
+  // Inside an opened update card the card header already names the sender.
+  const bodyOnly = isInsideOpenedUpdateBody();
   let agentMessageBodyId = $derived(`agent-message-body-${message?.id ?? 'pending'}`);
 
   // Queued-delivery info for messages drained from the pending queue
@@ -501,7 +528,30 @@
   let automatedWakePresentation = $derived(
     role === 'user' ? getAutomatedWakePresentation(message) : null,
   );
+  const genericAutomaticWake = $derived(
+    subtleAutomatic &&
+      !agentAttribution &&
+      !automatedWakePresentation &&
+      isAutomaticMessage(message),
+  );
+  const hasWakeDisclosure = $derived(!!automatedWakePresentation || genericAutomaticWake);
   let isAutomatedWakeExpanded = $state(false);
+  let automaticExpansionOwnedBySearch = false;
+  function expandAutomaticForSearch() {
+    if (agentAttribution && !isAgentMessageExpanded) {
+      automaticExpansionOwnedBySearch = true;
+      isAgentMessageExpanded = true;
+    } else if (hasWakeDisclosure && !isAutomatedWakeExpanded) {
+      automaticExpansionOwnedBySearch = true;
+      isAutomatedWakeExpanded = true;
+    }
+  }
+  function restoreAutomaticAfterSearch() {
+    if (!automaticExpansionOwnedBySearch) return;
+    automaticExpansionOwnedBySearch = false;
+    isAgentMessageExpanded = false;
+    isAutomatedWakeExpanded = false;
+  }
   $effect(() => {
     if (expandAutomatic) {
       isAgentMessageExpanded = true;
@@ -1342,6 +1392,10 @@
       segments: [{ type: 'text' as const, content: rawText }] as MessageSegment[],
     };
   });
+  const automaticWakeSummary = $derived(
+    parsedMessage.cleanText.replace(/\s+/g, ' ').trim() ||
+      m.chat_eventSubscriptions_eventsHeading_label(),
+  );
 
   // Evidence chips and attachment labels come from the message's own metadata.
   const evidenceMetadata = $derived(
@@ -1871,19 +1925,21 @@
         <div
           data-testid="user-message-surface"
           data-conversation-role={isAutomaticMessage(message) ? 'event' : 'user'}
-          data-automated-wake-card={automatedWakePresentation ? '' : undefined}
+          data-automated-wake-card={hasWakeDisclosure ? '' : undefined}
           data-external-spacing-owner={automatedWakePresentation && !suppressAutomatedWakeTopSpacing
             ? 'automated-wake-card'
             : undefined}
           class="{agentAttribution
-            ? `relative ${SUBSCRIPTION_CARD_CONTAINMENT_CLASS} ${SUBSCRIPTION_CARD_SURFACE_CLASS}`
+            ? `relative ${SUBSCRIPTION_CARD_CONTAINMENT_CLASS} ${subtleAutomatic ? '' : SUBSCRIPTION_CARD_SURFACE_CLASS}`
             : automatedWakePresentation
-              ? `relative ${suppressAutomatedWakeTopSpacing ? 'mt-0' : SUBSCRIPTION_IN_THREAD_CARD_SPACING_CLASS} ${SUBSCRIPTION_CARD_CONTAINMENT_CLASS} ${SUBSCRIPTION_CARD_SURFACE_CLASS}`
-              : isAutomaticMessage(message)
-                ? 'relative min-w-0 px-2 py-1 text-muted-foreground'
-                : parsedMessage.editedCaptures
-                  ? 'relative overflow-hidden rounded-(--radius-large) border border-border bg-surface-2 shadow-none p-2 text-card-foreground'
-                  : USER_MESSAGE_SURFACE_CLASS} {onEditSubmit &&
+              ? `relative ${suppressAutomatedWakeTopSpacing || subtleAutomatic ? 'mt-0' : SUBSCRIPTION_IN_THREAD_CARD_SPACING_CLASS} ${SUBSCRIPTION_CARD_CONTAINMENT_CLASS} ${subtleAutomatic ? '' : SUBSCRIPTION_CARD_SURFACE_CLASS}`
+              : genericAutomaticWake
+                ? `relative ${SUBSCRIPTION_CARD_CONTAINMENT_CLASS}`
+                : isAutomaticMessage(message)
+                  ? 'relative min-w-0 px-2 py-1 text-muted-foreground'
+                  : parsedMessage.editedCaptures
+                    ? 'relative overflow-hidden rounded-(--radius-large) border border-border bg-surface-2 shadow-none p-2 text-card-foreground'
+                    : USER_MESSAGE_SURFACE_CLASS} {onEditSubmit &&
           !agentAttribution &&
           !automatedWakePresentation
             ? 'cursor-pointer'
@@ -1892,7 +1948,7 @@
             onEditSubmit && !agentAttribution && !automatedWakePresentation && handleStartEdit()}
         >
           <!-- Actions -->
-          {#if (!agentAttribution && !automatedWakePresentation) || isAgentMessageExpanded || (automatedWakePresentation && isAutomatedWakeExpanded && queueInfo)}
+          {#if (!agentAttribution && !hasWakeDisclosure) || isAgentMessageExpanded || (hasWakeDisclosure && isAutomatedWakeExpanded && queueInfo)}
             <MessageActions
               role="user"
               onCopy={handleCopy}
@@ -1902,29 +1958,76 @@
               timestamp={message.timestamp}
               createdAt={messageCreatedAt}
               {queueInfo}
-              class="absolute right-1 z-10 {agentAttribution || automatedWakePresentation
+              class="absolute right-1 z-10 {agentAttribution || hasWakeDisclosure
                 ? 'bottom-1'
                 : 'top-1'}"
             />
           {/if}
 
           <!-- Sender attribution header for agent-to-agent messages -->
-          {#if agentAttribution}
-            <AgentMessageAttributionHeader
-              attribution={agentAttribution}
-              expanded={isAgentMessageExpanded}
-              controlsId={agentMessageBodyId}
-              ontoggle={() => (isAgentMessageExpanded = !isAgentMessageExpanded)}
-            />
-          {:else if automatedWakePresentation}
-            <AutomatedWakeCardHeader
-              presentation={automatedWakePresentation}
-              expanded={isAutomatedWakeExpanded}
-              controlsId={automatedWakeBodyId}
-              {workspace}
-              ontoggle={() => (isAutomatedWakeExpanded = !isAutomatedWakeExpanded)}
-            />
-          {:else if isAutomaticMessage(message)}
+          {#if (agentAttribution || hasWakeDisclosure) && !bodyOnly}
+            <div
+              data-chat-search-disclosure-id="automatic"
+              data-chat-search-expanded={agentAttribution
+                ? isAgentMessageExpanded
+                : isAutomatedWakeExpanded}
+              use:searchDisclosureEvents={{
+                onExpand: expandAutomaticForSearch,
+                onRestore: restoreAutomaticAfterSearch,
+              }}
+            >
+              {#if agentAttribution}
+                <AgentMessageAttributionHeader
+                  attribution={agentAttribution}
+                  expanded={isAgentMessageExpanded}
+                  controlsId={agentMessageBodyId}
+                  subtle={subtleAutomatic}
+                  ontoggle={() => {
+                    automaticExpansionOwnedBySearch = false;
+                    isAgentMessageExpanded = !isAgentMessageExpanded;
+                  }}
+                />
+              {:else if automatedWakePresentation}
+                <AutomatedWakeCardHeader
+                  presentation={automatedWakePresentation}
+                  expanded={isAutomatedWakeExpanded}
+                  controlsId={automatedWakeBodyId}
+                  subtle={subtleAutomatic}
+                  plain={requestLayout}
+                  timestamp={requestLayout ? String(message.timestamp) : undefined}
+                  {workspace}
+                  ontoggle={() => {
+                    automaticExpansionOwnedBySearch = false;
+                    isAutomatedWakeExpanded = !isAutomatedWakeExpanded;
+                  }}
+                />
+              {:else}
+                <Button
+                  type="button"
+                  variant="plain"
+                  truncateLabel={false}
+                  labelClass="type-caption flex min-w-0 items-center gap-2"
+                  class="{WAKE_INLINE_DISCLOSURE_ROW_CLASS} h-auto! justify-start! text-left"
+                  aria-label={automaticWakeSummary}
+                  aria-expanded={isAutomatedWakeExpanded}
+                  aria-controls={automatedWakeBodyId}
+                  data-testid="automated-wake-toggle"
+                  onclick={() => {
+                    automaticExpansionOwnedBySearch = false;
+                    isAutomatedWakeExpanded = !isAutomatedWakeExpanded;
+                  }}
+                >
+                  <span class={SUBSCRIPTION_LEADING_COLUMN_CLASS} aria-hidden="true">
+                    <Fa icon={faBell} size={14} class="size-3.5! shrink-0" />
+                  </span>
+                  <span
+                    class="min-w-0 truncate font-medium"
+                    use:truncatedTitle={automaticWakeSummary}>{automaticWakeSummary}</span
+                  >
+                </Button>
+              {/if}
+            </div>
+          {:else if isAutomaticMessage(message) && !bodyOnly}
             <div class="type-body text-muted-foreground">
               {m.chat_eventSubscriptions_eventsHeading_label()}
             </div>
@@ -1982,19 +2085,21 @@
             </div>
           {/if}
 
-          {#if (!agentAttribution || isAgentMessageExpanded) && (!automatedWakePresentation || isAutomatedWakeExpanded)}
+          {#if bodyOnly || ((!agentAttribution || isAgentMessageExpanded) && (!hasWakeDisclosure || isAutomatedWakeExpanded))}
             <div
               id={agentAttribution
                 ? agentMessageBodyId
-                : automatedWakePresentation
+                : hasWakeDisclosure
                   ? automatedWakeBodyId
                   : undefined}
-              class={agentAttribution || automatedWakePresentation
-                ? `w-full min-w-0 max-w-full overflow-hidden border-t border-border ${automatedWakePresentation ? SUBSCRIPTION_WAKE_BODY_PADDING_CLASS : 'px-3 py-2'}`
-                : 'contents'}
+              class={bodyOnly && (agentAttribution || hasWakeDisclosure)
+                ? 'w-full min-w-0 max-w-full overflow-hidden'
+                : agentAttribution || hasWakeDisclosure
+                  ? `w-full min-w-0 max-w-full overflow-hidden ${requestLayout && subtleAutomatic ? 'px-3 py-2' : `${genericAutomaticWake ? '' : 'border-t border-border'} ${hasWakeDisclosure ? SUBSCRIPTION_WAKE_BODY_PADDING_CLASS : 'px-3 py-2'}`}`
+                  : 'contents'}
               data-testid={agentAttribution
                 ? 'agent-message-expanded-body'
-                : automatedWakePresentation
+                : hasWakeDisclosure
                   ? 'automated-wake-details'
                   : undefined}
               transition:safeSubscriptionSlide
@@ -2079,9 +2184,11 @@
                          file is gone: neutral placeholder tile instead of a
                          broken img. -->
                           <div
-                            class="w-full h-full rounded border border-border bg-muted/50"
+                            class="flex w-full h-full items-center justify-center rounded border border-border bg-muted/50 text-muted-foreground"
                             data-testid="chat-message-image-placeholder"
-                          ></div>
+                          >
+                            <Fa icon={faImage} size={14} />
+                          </div>
                         {/if}
                       </Button>
                     {/each}
@@ -2131,14 +2238,15 @@
               {/snippet}
               {#if parsedMessage.editedCaptures}{@render messageImagePreviews()}{/if}
               <div
-                class="type-body select-text text-pretty {agentAttribution ||
-                automatedWakePresentation
-                  ? 'font-medium text-foreground'
-                  : isAutomaticMessage(message)
-                    ? 'font-normal text-muted-foreground'
-                    : parsedMessage.editedCaptures
-                      ? 'px-2 type-body font-normal text-card-foreground selection:bg-primary selection:text-primary-foreground'
-                      : USER_MESSAGE_TEXT_CLASS} {agentAttribution
+                class="type-body select-text text-pretty {requestLayout && subtleAutomatic
+                  ? 'font-normal text-muted-foreground'
+                  : agentAttribution || automatedWakePresentation
+                    ? 'font-medium text-foreground'
+                    : isAutomaticMessage(message)
+                      ? 'font-normal text-muted-foreground'
+                      : parsedMessage.editedCaptures
+                        ? 'px-2 type-body font-normal text-card-foreground selection:bg-primary selection:text-primary-foreground'
+                        : USER_MESSAGE_TEXT_CLASS} {agentAttribution
                   ? ''
                   : isSticky
                     ? 'line-clamp-2'
@@ -2150,7 +2258,7 @@
                   : 'cursor-text'}"
                 data-expanded={agentAttribution
                   ? isAgentMessageExpanded
-                  : automatedWakePresentation
+                  : hasWakeDisclosure
                     ? isAutomatedWakeExpanded
                     : undefined}
                 onclick={(e) => {
@@ -2322,11 +2430,14 @@
       <!-- Assistant Message -->
       <!-- Reserve action space for prose and inline visual controls, never empty or tool-only rows. -->
       <div
-        class="type-body has-[[data-assistant-prose]]:min-h-8 has-[[data-inline-html]]:pb-8 text-pretty text-foreground"
+        class="type-body {responseActivity?.flushProse
+          ? ''
+          : 'has-[[data-assistant-prose]]:min-h-8'} has-[[data-inline-html]]:pb-8 text-pretty text-foreground"
       >
         <StreamingMessageContent
           content={combinedContent}
           {isStreaming}
+          {proseInset}
           {hideToolCalls}
           workspaceId={getOwningWorkspaceId()}
           {agentId}
@@ -2340,10 +2451,20 @@
         {/if}
 
         {#snippet stoppedIndicatorLeading()}
-          <Fa icon={faSquare} class="{CHAT_OPERATIONAL_ICON_CLASS} text-subtle opacity-50" />
+          <span
+            class={requestLayout
+              ? 'inline-flex text-muted-foreground opacity-60'
+              : 'inline-flex text-subtle opacity-50'}
+          >
+            <Fa icon={faPause} class={CHAT_OPERATIONAL_ICON_CLASS} />
+          </span>
         {/snippet}
         {#snippet stoppedIndicatorSummary()}
-          <span class="font-medium text-subtle">{stoppedIndicatorLabel}</span>
+          <span
+            class={requestLayout
+              ? 'type-body font-normal text-muted-foreground opacity-60'
+              : 'font-medium text-subtle'}>{stoppedIndicatorLabel}</span
+          >
         {/snippet}
         {#snippet finishReasonLeading()}
           <Fa
@@ -2360,7 +2481,9 @@
           <ChatOperationalRow
             leading={stoppedIndicatorLeading}
             summary={stoppedIndicatorSummary}
-            class={TRAILING_STATUS_ROW_CLASS}
+            class={requestLayout
+              ? `${REQUEST_OPERATIONAL_GUTTER_CLASS} mt-2 [[data-operational-stack-empty]+&]:mt-0`
+              : TRAILING_STATUS_ROW_CLASS}
             testId="stopped-indicator"
           />
         {/if}
@@ -2370,7 +2493,9 @@
           <ChatOperationalRow
             leading={finishReasonLeading}
             summary={finishReasonSummary}
-            class={TRAILING_STATUS_ROW_CLASS}
+            class={requestLayout
+              ? `${REQUEST_OPERATIONAL_GUTTER_CLASS} mt-2 [[data-operational-stack-empty]+&]:mt-0`
+              : TRAILING_STATUS_ROW_CLASS}
             testId="finish-reason-notice"
           />
         {/if}
@@ -2401,7 +2526,7 @@
       {:else if attentionNotice?.kind === 'turn-failure'}
         <TurnFailureNotice reason={attentionNotice.reason} />
       {:else}
-        <InterruptionNotice message={extractAllContent(message)} />
+        <InterruptionNotice message={extractAllContent(message)} compact={requestLayout} />
       {/if}
     {/if}
   </div>

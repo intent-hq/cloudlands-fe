@@ -624,7 +624,6 @@ export const faShieldAlt = icon('shield-halved');
 export const faShieldHalved = faShieldAlt;
 export const faSliders = icon('sliders');
 export const faSparkle = icon('sparkle');
-export const faSquare = icon('square');
 export const faSquareCheck = icon('square-check');
 export const faSquarePen = icon('square-pen');
 export const faStar = icon('star');

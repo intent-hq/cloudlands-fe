@@ -30,7 +30,10 @@ vi.mock('$store/renderer/store', async () => {
   const { createAppStoreMockModule } =
     await import('$store/renderer/utils/test-helpers/store-mock');
   return createAppStoreMockModule({
-    state: () => ({ theme: { name: 'light' } }),
+    state: () => ({
+      theme: { name: 'light' },
+      userPreferences: { collapseToolRuns: false },
+    }),
     dispatch: vi.fn(),
   });
 });
@@ -123,11 +126,11 @@ describe('tool-result production renderer parity', () => {
 
   it.each(surfaces)(
     'renders grouped object-envelope orphan text once without duplicating paired results in $name chat',
-    async (surface) => {
+    (surface) => {
       const message = reconcileToolResultMessage(groupedObjectEnvelopeOrphanBlocks(), true);
       const view = surface.render(message.contentBlocks ?? [], true);
       const disclosure = view.container.querySelector('[data-testid="response-group-disclosure"]');
-      if (disclosure) await fireEvent.click(disclosure);
+      expect(disclosure?.getAttribute('aria-expanded')).toBe('true');
       const payload = view.container.querySelector('[data-chat-search-block-path="b:0:c:3"]');
 
       expect(view.container.textContent?.match(/grouped-object-orphan-marker/g)).toHaveLength(1);
@@ -151,8 +154,7 @@ describe('tool-result production renderer parity', () => {
       const view = surface.render(message.contentBlocks ?? [], false);
       const disclosure = view.container.querySelector('[data-testid="response-group-disclosure"]')!;
 
-      expect(disclosure.getAttribute('aria-expanded')).toBe('false');
-      await fireEvent.click(disclosure);
+      expect(disclosure.getAttribute('aria-expanded')).toBe('true');
       for (const toolDisclosure of view.container.querySelectorAll(
         '[data-testid="tool-call-disclosure"]',
       )) {
@@ -194,7 +196,7 @@ describe('tool-result production renderer parity', () => {
       const complete = reconcileToolResultMessage(groupedResultBlocks(), true);
       const view = surface.render(live.contentBlocks ?? [], true);
       const disclosure = view.container.querySelector('[data-testid="response-group-disclosure"]')!;
-      await fireEvent.click(disclosure);
+      expect(disclosure.getAttribute('aria-expanded')).toBe('true');
 
       await view.rerender(
         surface.name === 'normal workspace'
@@ -220,7 +222,7 @@ describe('tool-result production renderer parity', () => {
       const complete = reconcileToolResultMessage(pairedResultBlocks(), true);
       const view = surface.render(live.contentBlocks ?? [], true);
       const disclosure = view.container.querySelector('[data-testid="response-group-disclosure"]')!;
-      await fireEvent.click(disclosure);
+      expect(disclosure.getAttribute('aria-expanded')).toBe('true');
 
       await view.rerender(
         surface.name === 'normal workspace'
@@ -242,14 +244,13 @@ describe('tool-result production renderer parity', () => {
   );
 
   it.each(surfaces)(
-    'uses the 799/800 ms non-terminal transition in $name chat',
+    'keeps full-transcript groups expanded after non-terminal updates in $name chat',
     async (surface) => {
       vi.useFakeTimers();
       const live = reconcileToolResultMessage(liveGroupBlocks());
       const complete = reconcileToolResultMessage(orphanResultBlocks(), true);
       const view = surface.render(live.contentBlocks ?? [], true);
       const disclosure = view.container.querySelector('[data-testid="response-group-disclosure"]')!;
-      await fireEvent.click(disclosure);
       expect(disclosure.getAttribute('aria-expanded')).toBe('true');
 
       await view.rerender(
@@ -266,8 +267,11 @@ describe('tool-result production renderer parity', () => {
       await vi.advanceTimersByTimeAsync(799);
       expect(disclosure.getAttribute('aria-expanded')).toBe('true');
       await vi.advanceTimersByTimeAsync(1);
-      expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+      expect(disclosure.getAttribute('aria-expanded')).toBe('true');
       await vi.advanceTimersByTimeAsync(800);
+      expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+
+      await fireEvent.click(disclosure);
       expect(disclosure.getAttribute('aria-expanded')).toBe('false');
 
       const rows = resultRows(view.container);
@@ -278,7 +282,7 @@ describe('tool-result production renderer parity', () => {
   );
 
   it.each(surfaces)(
-    'rehydrates completed orphan history initially collapsed in $name chat',
+    'rehydrates completed full-transcript groups expanded in $name chat',
     (surface) => {
       const message = reconcileToolResultMessage(orphanResultBlocks(), true);
       const view = surface.render(message.contentBlocks ?? [], false);
@@ -286,7 +290,7 @@ describe('tool-result production renderer parity', () => {
         view.container
           .querySelector('[data-testid="response-group-disclosure"]')
           ?.getAttribute('aria-expanded'),
-      ).toBe('false');
+      ).toBe('true');
       expect(resultRows(view.container)).toHaveLength(1);
       expect(view.container.textContent?.match(/orphan-search-marker/g)).toHaveLength(1);
     },
@@ -298,9 +302,11 @@ describe('tool-result production renderer parity', () => {
     // live-chat-client.test.ts covers strict snapshot/delta rejection separately.
     const content = resilienceBlocks();
     const normal = surfaces[0].render(content, true);
-    await fireEvent.click(
-      normal.container.querySelector('[data-testid="response-group-disclosure"]')!,
-    );
+    expect(
+      normal.container
+        .querySelector('[data-testid="response-group-disclosure"]')
+        ?.getAttribute('aria-expanded'),
+    ).toBe('true');
     for (const disclosure of normal.container.querySelectorAll(
       '[data-testid="tool-call-disclosure"]',
     )) {
@@ -313,9 +319,11 @@ describe('tool-result production renderer parity', () => {
     );
     cleanup();
     const dedicated = surfaces[1].render(content, true);
-    await fireEvent.click(
-      dedicated.container.querySelector('[data-testid="response-group-disclosure"]')!,
-    );
+    expect(
+      dedicated.container
+        .querySelector('[data-testid="response-group-disclosure"]')
+        ?.getAttribute('aria-expanded'),
+    ).toBe('true');
     for (const disclosure of dedicated.container.querySelectorAll(
       '[data-testid="tool-call-disclosure"]',
     )) {

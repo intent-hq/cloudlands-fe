@@ -1347,6 +1347,22 @@ function fileDeleteDisplay(name: string, input: Record<string, any>): ToolDispla
   };
 }
 
+/** Peel only a complete shell invocation; never interpret or change the original input. */
+function shellCommandSummary(command: string): string {
+  const wrapper = command
+    .trim()
+    .match(/^(?:\/[^\s]+\/)?(?:ba|z|da|k)?sh\s+-(?:lc|cl|c)\s+([\s\S]+)$/);
+  if (!wrapper) return command;
+  const payload = wrapper[1];
+  if (payload.startsWith("'") && payload.endsWith("'") && !payload.slice(1, -1).includes("'")) {
+    return payload.slice(1, -1);
+  }
+  if (payload.startsWith('"') && payload.endsWith('"') && !/(?<!\\)"/.test(payload.slice(1, -1))) {
+    return payload.slice(1, -1).replace(/\\(["\\$`])/g, '$1');
+  }
+  return command;
+}
+
 function terminalDisplay(name: string, input: Record<string, any>): ToolDisplay {
   let verb: string = m.chat_toolClassifier_run_label();
   let subject: string | null = null;
@@ -1390,7 +1406,7 @@ function terminalDisplay(name: string, input: Record<string, any>): ToolDisplay 
     subject = 'processes';
   } else if (input.command) {
     // Prefer description as subject if available, otherwise use command (first line only)
-    const cmd = safeStr(input.command);
+    const cmd = shellCommandSummary(safeStr(input.command));
     if (input.description) {
       // Claude-style: the description already begins with its own verb
       // (e.g. "List open issues on intent-hq/monorepo"), so drop the duplicative "Run".
@@ -1436,9 +1452,9 @@ function terminalDisplay(name: string, input: Record<string, any>): ToolDisplay 
           subject = rest;
         } else if (titleVerb === 'launch') {
           verb = m.chat_toolClassifier_launch_label();
-          subject = truncate(rest.split('\n')[0], 80);
+          subject = truncate(shellCommandSummary(rest).split('\n')[0], 80);
         } else {
-          subject = truncate(rest.split('\n')[0], 80);
+          subject = truncate(shellCommandSummary(rest).split('\n')[0], 80);
         }
       }
     }
@@ -1447,7 +1463,7 @@ function terminalDisplay(name: string, input: Record<string, any>): ToolDisplay 
     // e.g., name = "run `cd experimental/amelia && npx vitest ...`"
     const backtickMatch = name.match(/^(?:run|launch)\s+`(.+)`\s*$/);
     if (backtickMatch) {
-      subject = truncate(backtickMatch[1].split('\n')[0], 80);
+      subject = truncate(shellCommandSummary(backtickMatch[1]).split('\n')[0], 80);
     }
   }
 

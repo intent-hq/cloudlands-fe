@@ -303,9 +303,8 @@ an empty placeholder, not the workspace chat panel. Recipe:
 The bridged daemon API is unauthenticated. Keep Vite on loopback and reach it only through
 the Intent client's authenticated tunnel.
 
-Tunneled Chromium treats `daemon.localhost` as a remote origin. Consequently,
-`workspace-file://` media do not load in that embedded tab even though they load in
-Electron; validate such media in an Electron build.
+Web renderers load supported workspace images through bounded daemon reads. Keep native
+media-protocol and workspace-video checks in an Electron build.
 
 ### Loop B — dev Electron FE + CDP (Electron shell work)
 

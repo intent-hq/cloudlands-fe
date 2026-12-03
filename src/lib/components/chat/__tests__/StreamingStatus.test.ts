@@ -4,6 +4,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { navigateToSettings as NavigateToSettings } from '$lib/utils/workspace-navigation';
 import { overwriteGetLocale } from '$shared/paraglide/runtime.js';
 
 vi.mock('$lib/components/ui/button', async () => ({
@@ -22,9 +23,10 @@ vi.mock('@fortawesome/free-solid-svg-icons', () => ({
   faStop: { iconName: 'stop' },
 }));
 
-const navigateToSettings = vi.fn(() => Promise.resolve());
+const navigateToSettings = vi.fn<typeof NavigateToSettings>(() => Promise.resolve());
 vi.mock('$lib/utils/workspace-navigation', () => ({
-  navigateToSettings: (...args: unknown[]) => navigateToSettings(...args),
+  navigateToSettings: (...args: Parameters<typeof NavigateToSettings>) =>
+    navigateToSettings(...args),
 }));
 
 import StreamingStatus from '../StreamingStatus.svelte';
@@ -50,6 +52,55 @@ afterEach(() => {
 });
 
 describe('StreamingStatus rendered UI', () => {
+  it('lets the shared Working row own loading while retaining actionable status', async () => {
+    const onRetry = vi.fn();
+    const onStop = vi.fn();
+    const view = render(StreamingStatus, {
+      props: {
+        isStreaming: true,
+        showThinking: false,
+        onRetry,
+        onStop,
+        statusEvents: [
+          { phase: 'prompt', message: 'Sent prompt…', level: 'info', timestamp: 1000 },
+        ],
+      },
+    });
+
+    expect(view.container.querySelector('[data-streaming-typing-row]')).toBeNull();
+
+    await view.rerender({
+      isStreaming: true,
+      showThinking: false,
+      processQueueHint: { waiting: true, reason: 'slots', used: 3, cap: 3 },
+    });
+    expect(screen.getByTestId('slot-wait-message').textContent).toContain('3/3');
+    expect(screen.getByTestId('slot-wait-change-limit')).toBeTruthy();
+    expect(view.container.querySelector('[data-streaming-typing-row]')).toBeNull();
+
+    await view.rerender({
+      isStreaming: true,
+      showThinking: false,
+      processQueueHint: undefined,
+      statusEvents: [
+        { phase: 'stalled', message: 'No model activity', level: 'warn', timestamp: 2000 },
+      ],
+    });
+    expect(screen.getByTestId('stalled-message')).toBeTruthy();
+    expect(screen.getByTestId('stalled-cancel')).toBeTruthy();
+    expect(view.container.querySelector('[data-streaming-typing-row]')).toBeNull();
+
+    await view.rerender({
+      isStreaming: false,
+      showThinking: false,
+      error: 'Provider failed',
+      statusEvents: [],
+    });
+    expect(screen.getByRole('alert')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+
   it('announces processing once without making lifecycle details a live region', () => {
     render(StreamingStatus, {
       props: {
@@ -131,6 +182,50 @@ describe('StreamingStatus rendered UI', () => {
     expect(screen.getByRole('status').getAttribute('aria-label')).toBe('Cargando');
   });
 
+  it('shows elapsed detail only on row hover, refreshing and ticking it only while hovered', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    const view = render(StreamingStatus, {
+      props: {
+        isProcessing: true,
+        statusEvents: [
+          {
+            phase: 'streaming',
+            message: 'Streaming the response',
+            level: 'info',
+            timestamp: 7_800,
+          },
+        ],
+      },
+    });
+
+    const row = screen
+      .getByTestId('streaming-status-thinking')
+      .closest('[data-streaming-typing-row]')!;
+    const elapsed = screen.getByTestId('streaming-status-elapsed');
+    expect(elapsed.textContent).toBe('2s ago');
+    expect(elapsed.getAttribute('aria-live')).toBe('off');
+    expect(elapsed.getAttribute('tabindex')).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(screen.getByTestId('streaming-status-elapsed').textContent).toBe('2s ago');
+
+    await fireEvent.pointerEnter(row);
+    expect(screen.getByTestId('streaming-status-elapsed').textContent).toBe('5s ago');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(screen.getByTestId('streaming-status-elapsed').textContent).toBe('6s ago');
+
+    await fireEvent.pointerLeave(row);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(screen.getByTestId('streaming-status-elapsed').textContent).toBe('6s ago');
+
+    await fireEvent.pointerEnter(row);
+    expect(screen.getByTestId('streaming-status-elapsed').textContent).toBe('8s ago');
+    await view.rerender({ isProcessing: false, statusEvents: [] });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(screen.queryByTestId('streaming-status-elapsed')).toBeNull();
+  });
+
   it('renders explicit failed response copy, alert semantics, and retry action for inactive errors', async () => {
     const onRetry = vi.fn();
     render(StreamingStatus, {
@@ -143,11 +238,11 @@ describe('StreamingStatus rendered UI', () => {
     expect(screen.getByRole('alert').getAttribute('aria-live')).toBe('assertive');
     expect(screen.getByTestId('error-title').textContent).toBe("Couldn't complete this response");
     expect(screen.queryByText('Stream timeout after 10 minutes')).toBeNull();
-    await fireEvent.click(screen.getByRole('button', { name: 'Details', exact: true }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     expect(screen.getByTestId('failure-raw-details').textContent).toBe(
       'Stream timeout after 10 minutes',
     );
-    const retry = screen.getByRole('button', { name: 'Retry', exact: true });
+    const retry = screen.getByRole('button', { name: 'Retry' });
     await fireEvent.click(retry);
     expect(onRetry).toHaveBeenCalledOnce();
   });
@@ -166,7 +261,7 @@ describe('StreamingStatus rendered UI', () => {
       },
     });
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Details', exact: true }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     const copyButton = screen.getByRole('button', { name: 'Copy details' });
     const stableClassName = copyButton.className;
     copyButton.focus();
@@ -204,12 +299,12 @@ describe('StreamingStatus rendered UI', () => {
       'Try again will start a fresh session and carry over the conversation history',
     );
     expect(screen.queryByTestId('failure-raw-details')).toBeNull();
-    await fireEvent.click(screen.getByRole('button', { name: 'Details', exact: true }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     expect(screen.getByTestId('failure-raw-details').textContent).toBe(
       'JSON-RPC error -32603: prompt rejected by provider',
     );
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Retry', exact: true }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(onRetry).toHaveBeenCalledOnce();
   });
 
@@ -247,7 +342,7 @@ describe('StreamingStatus rendered UI', () => {
     });
     expect(screen.queryByTestId('error-title')).toBeNull();
     expect(screen.queryByText('Provider crashed while finalizing the stream')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Retry', exact: true })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
   it('prioritizes model-unavailable recovery over generic failure copy', async () => {

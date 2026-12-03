@@ -1,9 +1,344 @@
 import type { Locator } from '@playwright/experimental-ct-svelte';
-import { expect, test, wheelUntilScrolled } from '../../../../test/ct-test';
+import { expect, test, wheelUntilScrolled, expectMotionToSettle } from '../../../../test/ct-test';
 import ChatViewportFillHost from './ChatViewportFillHost.svelte';
 
 test.setTimeout(120_000);
 test.use({ viewport: { width: 900, height: 1800 } });
+
+test('condensed loading fills the viewport with request reading surfaces instead of an unloaded spacer', async ({
+  mount,
+  page,
+}, info) => {
+  const component = await mount(ChatViewportFillHost, {
+    props: { condensed: true, scenario: 'automatic', height: 1100 },
+  });
+  const viewport = component.getByTestId('chat-transcript-scroll-viewport');
+  await expect
+    .poll(() =>
+      viewport.evaluate((node) => {
+        const first = [
+          ...node.querySelectorAll<HTMLElement>('[data-live-request-conversation]'),
+        ].find((row) => row.getBoundingClientRect().height > 0);
+        return !!first && first.getBoundingClientRect().top <= node.getBoundingClientRect().top;
+      }),
+    )
+    .toBe(true);
+  await expect
+    .poll(() =>
+      viewport.evaluate((node) => Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop)),
+    )
+    .toBeLessThan(3);
+  await expect(component.getByTestId('chat-older-history-loading')).toHaveCount(0);
+  await expect
+    .poll(async () => JSON.parse(await component.getByTestId('requests').innerText()).inFlight)
+    .toBe(0);
+  const result = JSON.parse(await component.getByTestId('requests').innerText());
+  expect(result.maxInFlight).toBe(1);
+  // Full user bubbles and per-turn replies now supply the reading area. Fill
+  // only as many serial pages as their actual rendered height requires.
+  expect(result.requests.length).toBeGreaterThan(0);
+  expect(result.requests.length).toBeLessThan(8);
+  expect(result.requests[0]).toMatchObject({
+    agentId: 'primary',
+    workspaceId: 'viewport-fill',
+    limit: 50,
+    projection: 'slim',
+    nextToken: 'before-395',
+  });
+  expect(result.requests[0].aroundMessageId).toBeUndefined();
+  await expect(component.getByTestId('request-history-toggle')).toHaveCount(0);
+  await expect(component.locator('[data-request-prompt][data-message-id="m-384"]')).toBeVisible();
+  await expect(component.locator('[data-message-id="m-385"]')).toContainText('Message 385.');
+  const latestUpdates = component.locator('[data-request-background-group]').last();
+  // Seven updates fold into the notification stack: only the newest shows.
+  await expect(latestUpdates.getByTestId('request-background-toggle')).toHaveCount(1);
+  const more = latestUpdates.getByTestId('request-background-more-toggle');
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  for (const [index, request] of result.requests.entries()) {
+    expect(request.nextToken).toBe(`before-${395 - 50 * index}`);
+  }
+  expect(result.requests.every((request: { limit: number }) => request.limit === 50)).toBe(true);
+  expect(
+    result.requests.every((request: { aroundIndex?: number }) => request.aroundIndex === undefined),
+  ).toBe(true);
+  await expect(component.getByTestId('chat-virtual-scrollback-spacer')).toHaveCount(0);
+  await page.waitForTimeout(700);
+  expect(JSON.parse(await component.getByTestId('requests').innerText()).requests.length).toBe(
+    result.requests.length,
+  );
+  await more.press('Enter');
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await expect(more).toBeFocused();
+  await expect(latestUpdates.getByTestId('request-background-toggle')).toHaveCount(7);
+  await more.press('Space');
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await expect(more).toBeFocused();
+  await expect(latestUpdates.getByTestId('request-background-toggle')).toHaveCount(1);
+  await info.attach('condensed-filled-viewport.png', {
+    body: await component.screenshot(),
+    contentType: 'image/png',
+  });
+});
+
+test('condensed upward paging preserves the visible answer when a delayed page arrives', async ({
+  mount,
+  page,
+}, info) => {
+  // Failure intent: prepends can remain inside the 240px older-paging band
+  // and legitimately chain. Every page must preserve the same authored
+  // node and offset; the chain must stop before exhaustion, without forward
+  // repair reads or a jump when the loading indicator retires.
+  const component = await mount(ChatViewportFillHost, {
+    props: { condensed: true, scenario: 'automatic', height: 700 },
+  });
+  const viewport = component.getByTestId('chat-transcript-scroll-viewport');
+  const state = async () => JSON.parse(await component.getByTestId('requests').innerText());
+  await expect
+    .poll(() =>
+      viewport.evaluate((node) => {
+        const first = [
+          ...node.querySelectorAll<HTMLElement>('[data-live-request-conversation]'),
+        ].find((row) => row.getBoundingClientRect().height > 0);
+        return !!first && first.getBoundingClientRect().top <= node.getBoundingClientRect().top;
+      }),
+    )
+    .toBe(true);
+  await page.waitForTimeout(700);
+  const initial = await state();
+  const before = initial.requests.length;
+  // Full visible turns need more than the old reserved current-area fixture's
+  // single page. The measured fill remains serial and bounded, never exhaustive.
+  expect(before).toBeGreaterThan(0);
+  expect(before).toBeLessThan(8);
+  expect(initial.maxInFlight).toBe(1);
+  expect(initial.requests[0]).toMatchObject({
+    agentId: 'primary',
+    workspaceId: 'viewport-fill',
+    limit: 50,
+    projection: 'slim',
+    nextToken: 'before-395',
+  });
+  await expect(component.getByTestId('chat-older-history-loading')).toHaveCount(0);
+  await component.update({ props: { controlled: true } });
+  await wheelUntilScrolled(viewport, {
+    deltaY: -(await viewport.evaluate((node) => node.scrollHeight)),
+  });
+  await expect.poll(async () => (await state()).requests.length).toBe(before + 1);
+  // Read an authored paragraph after a loaded human prompt. A leading orphan
+  // can correctly fold into newly discovered automatic context on the next page.
+  // This known human reply's exact node/offset must survive measured paging.
+  const visibleAnswer = await viewport.evaluate((node) => {
+    const clip = node.getBoundingClientRect();
+    const paragraph = [
+      ...node.querySelectorAll<HTMLElement>('[data-request-reply] [data-message-id] p'),
+    ].find((candidate) => {
+      const box = candidate.getBoundingClientRect();
+      const section = candidate.closest('[data-live-request-section]');
+      return (
+        !!section?.querySelector('[data-request-prompt]') &&
+        box.height > 0 &&
+        box.top >= clip.top &&
+        box.bottom <= clip.bottom
+      );
+    });
+    return paragraph
+      ? {
+          messageId: paragraph.closest<HTMLElement>('[data-message-id]')!.dataset.messageId!,
+          text: paragraph.textContent!.trim(),
+        }
+      : null;
+  });
+  expect(visibleAnswer).not.toBeNull();
+  await info.attach('condensed-upward-authored-anchor.json', {
+    body: JSON.stringify(visibleAnswer, null, 2),
+    contentType: 'application/json',
+  });
+  const answer = viewport
+    .locator(`[data-message-id="${visibleAnswer!.messageId}"]`)
+    .getByText(visibleAnswer!.text, { exact: true });
+  await expect(answer).toBeInViewport();
+  const anchor = await answer.elementHandle();
+  expect(anchor).not.toBeNull();
+  const pending = await state();
+  expect(pending.inFlight).toBe(1);
+  expect(pending.maxInFlight).toBe(1);
+  expect(pending.requests.at(-1)).toMatchObject({
+    agentId: 'primary',
+    workspaceId: 'viewport-fill',
+    limit: 50,
+    projection: 'slim',
+    nextToken: `before-${395 - 50 * before}`,
+  });
+  await info.attach('condensed-upward-page-pending.png', {
+    body: await component.screenshot(),
+    contentType: 'image/png',
+  });
+  const offset = await anchor!.evaluate((node) => node!.getBoundingClientRect().top);
+  const assertAnswerPreserved = async () => {
+    expect(await anchor!.evaluate((node) => node.isConnected)).toBe(true);
+    expect(
+      Math.abs((await anchor!.evaluate((node) => node.getBoundingClientRect().top)) - offset),
+    ).toBeLessThan(2);
+    await expect(answer).toBeInViewport();
+  };
+  let stopped = false;
+  for (let releasedPages = 1; releasedPages <= 5; releasedPages++) {
+    await component.update({ props: { releasedPages } });
+    // A completed page either starts the next controlled backward read or
+    // leaves the chain idle. Waiting only for inFlight=0 would deadlock when
+    // the next legitimate page is already parked in the fixture transport.
+    await expect
+      .poll(async () => {
+        const current = await state();
+        return current.requests.length > before + releasedPages || current.inFlight === 0;
+      })
+      .toBe(true);
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    await assertAnswerPreserved();
+    await page.waitForTimeout(700);
+    await assertAnswerPreserved();
+    const current = await state();
+    expect(current.maxInFlight).toBe(1);
+    expect(current.requests.length).toBeLessThan(8);
+    if (current.inFlight === 0) {
+      expect(current.requests.length).toBe(before + releasedPages);
+      stopped = true;
+      break;
+    }
+    expect(current.inFlight).toBe(1);
+    expect(current.requests.length).toBe(before + releasedPages + 1);
+  }
+  expect(stopped).toBe(true);
+  const settled = await state();
+  expect(settled.requests.length).toBeGreaterThan(before);
+  expect(settled.requests.length).toBeLessThan(8);
+  expect(settled.maxInFlight).toBe(1);
+  for (const [index, request] of settled.requests.entries()) {
+    expect(request).toMatchObject({
+      agentId: 'primary',
+      workspaceId: 'viewport-fill',
+      limit: 50,
+      projection: 'slim',
+      nextToken: `before-${395 - 50 * index}`,
+    });
+    expect(request.aroundMessageId).toBeUndefined();
+    expect(request.aroundIndex).toBeUndefined();
+  }
+  await expect(component.getByTestId('chat-older-history-loading')).toHaveCount(0);
+  await page.waitForTimeout(700);
+  expect((await state()).requests.length).toBe(settled.requests.length);
+  expect((await state()).inFlight).toBe(0);
+  await assertAnswerPreserved();
+  await expect(answer).toBeInViewport();
+  await expect(component.getByTestId('chat-virtual-scrollback-spacer')).toHaveCount(0);
+  await info.attach('condensed-upward-page.png', {
+    body: await component.screenshot(),
+    contentType: 'image/png',
+  });
+  await anchor!.dispose();
+});
+
+test('condensed unread fill stops at capacity and outer upward input continues without a forward repair loop', async ({
+  mount,
+  page,
+}) => {
+  const component = await mount(ChatViewportFillHost, {
+    props: {
+      condensed: true,
+      // Older authored updates stay inside Worked, so this history remains
+      // underfilled until the resident-message cap stops passive paging.
+      scenario: 'long-response',
+      height: 900,
+      progressive: 700,
+      received: 1,
+      lastSeen: 'm-0',
+    },
+  });
+  await expect(component.locator('[data-message-id="m-699"]').first()).toBeVisible();
+  await component.update({ props: { received: 20, complete: true } });
+  const state = async () => JSON.parse(await component.getByTestId('requests').innerText());
+  // These endpoints require ten initial or four/five round-trip serial pages.
+  // Under full-suite load the old five-second waits expired mid-transfer
+  // (after-646 or before-78), before the final page could reach the DOM.
+  // Bound each whole chain without changing the exact cap or idle checks.
+  const pageChainTimeout = 20_000;
+  await expect
+    .poll(async () => (await state()).requests.length, { timeout: pageChainTimeout })
+    .toBe(10);
+  await expect.poll(async () => (await state()).inFlight).toBe(0);
+  await page.waitForTimeout(700);
+  expect((await state()).requests.length).toBe(10);
+  const viewport = component.getByTestId('chat-transcript-scroll-viewport');
+  // A real nested scroll region consumes its own input. Its bubbled events
+  // must not acquire an uncapped outer history walk after passive fill stops.
+  await viewport.evaluate((node) => {
+    const region = document.createElement('div');
+    region.tabIndex = 0;
+    region.dataset.testid = 'nested-scroll-fixture';
+    region.style.cssText = 'overflow-y:auto;max-height:100px;white-space:pre-wrap';
+    region.textContent = Array.from({ length: 100 }, (_, index) => `Nested detail ${index}.`).join(
+      '\n',
+    );
+    node.querySelector('[data-message-id="m-699"]')!.append(region);
+  });
+  const inner = component.getByTestId('nested-scroll-fixture');
+  await inner.focus();
+  await page.keyboard.press('End');
+  // End scrolls natively over several frames. Capture its settled position
+  // before testing the opposite wheel direction.
+  await expect
+    .poll(() => inner.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+    .toBeLessThan(2);
+  const innerTop = await inner.evaluate((node) => node.scrollTop);
+  await wheelUntilScrolled(inner, { deltaY: -40 });
+  await expect.poll(() => inner.evaluate((node) => node.scrollTop)).toBeLessThan(innerTop);
+  await page.waitForTimeout(700);
+  expect((await state()).requests.length).toBe(10);
+  await inner.evaluate((node) => node.remove());
+  await viewport.hover();
+  // eslint-disable-next-line intent/no-raw-mouse-wheel-in-ct -- The capped response can underfill the viewport; real upward intent must page even without native scroll room.
+  await page.mouse.wheel(0, -40);
+  await expect
+    .poll(async () => (await state()).requests.length, { timeout: pageChainTimeout })
+    .toBeGreaterThan(10);
+  await expect(component.locator('[data-message-id="m-0"]').first()).toBeVisible({
+    timeout: pageChainTimeout,
+  });
+  await expect.poll(async () => (await state()).inFlight).toBe(0);
+  const loaded = (await state()).requests;
+  expect(
+    loaded.every((request: { nextToken?: string }) => !request.nextToken?.startsWith('after-')),
+  ).toBe(true);
+  await page.waitForTimeout(700);
+  expect((await state()).requests.length).toBe(loaded.length);
+  await expect(component.getByTestId('chat-virtual-scrollback-spacer')).toHaveCount(0);
+  // Closing a hole must not leave a stop latch on the next capped window.
+  // Two round trips exercise a newly opened gap, not merely the first fill.
+  for (let trip = 0; trip < 2; trip++) {
+    // eslint-disable-next-line intent/no-raw-mouse-wheel-in-ct -- Exercise downward paging intent at the history edge even when the collapsed response has no native scroll room.
+    await page.mouse.wheel(0, 40);
+    await expect(component.getByTestId('chat-history-forward-edge')).toHaveCount(0, {
+      timeout: pageChainTimeout,
+    });
+    await expect.poll(async () => (await state()).inFlight).toBe(0);
+    await expect(component.getByTestId('chat-history-gap-load-button')).toHaveCount(0);
+    const count = (await state()).requests.length;
+    await page.waitForTimeout(700);
+    expect((await state()).requests.length).toBe(count);
+    if (trip === 0) {
+      // eslint-disable-next-line intent/no-raw-mouse-wheel-in-ct -- The capped response can underfill the viewport; real upward intent must page even without native scroll room.
+      await page.mouse.wheel(0, -40);
+      await expect(component.locator('[data-message-id="m-0"]').first()).toBeVisible({
+        timeout: pageChainTimeout,
+      });
+      await expect.poll(async () => (await state()).inFlight).toBe(0);
+      await expect(component.getByTestId('chat-history-forward-edge')).toHaveCount(1);
+      await expect(component.getByTestId('chat-history-gap-load-button')).toHaveCount(0);
+    }
+  }
+});
 
 test('fills with serial five-row pages despite virtual spacers, then stays at the bottom', async ({
   mount,
@@ -602,6 +937,7 @@ test('unread entry holds at the oldest loaded unseen row, then never jumps at co
   await component.update({ props: unreadProps('m-6', 20, true) });
   // Completion previously triggered the smooth scroll to the divider; give
   // any such late motion time to land before measuring.
+  // eslint-disable-next-line intent/no-wait-for-timeout-in-ct -- Completion must not schedule a deferred scroll away from the established divider position.
   await page.waitForTimeout(1200);
   await expect(divider).toBeInViewport();
   const settled = await offsetFromViewportTop(viewport, '[data-new-messages-divider]');
@@ -612,7 +948,7 @@ test('unread entry holds at the oldest loaded unseen row, then never jumps at co
   });
 });
 
-test('unread entry with a short unseen tail still follows the bottom', async ({ mount, page }) => {
+test('unread entry with a short unseen tail still follows the bottom', async ({ mount }) => {
   // Marker m-17: unseen tail m-18..m-20 fits on screen.
   const component = await mount(ChatViewportFillHost, { props: unreadProps('m-17', 1) });
   const viewport = component.getByTestId('chat-transcript-scroll-viewport');
@@ -623,7 +959,8 @@ test('unread entry with a short unseen tail still follows the bottom', async ({ 
     );
   }
   await component.update({ props: unreadProps('m-17', 20, true) });
-  await page.waitForTimeout(1200);
+  await expect.poll(() => distanceFromBottom(viewport)).toBeLessThan(3);
+  await expectMotionToSettle(viewport);
   await expect(component.locator('[data-new-messages-divider]')).toBeInViewport();
   expect(await distanceFromBottom(viewport)).toBeLessThan(3);
 });
@@ -641,12 +978,13 @@ test('unread entry with the marker older than the initial window stays at the ol
       1,
     );
   }
-  await page.waitForTimeout(300);
+  await expectMotionToSettle(viewport);
   const before = await offsetFromViewportTop(viewport, '[data-message-id="m-1"]');
   expect(before).not.toBeNull();
   expect(before!).toBeGreaterThanOrEqual(-2);
   expect(before!).toBeLessThan(120);
   await component.update({ props: unreadProps('m-0', 20, true) });
+  // eslint-disable-next-line intent/no-wait-for-timeout-in-ct -- A missing seen-marker must not trigger a deferred completion scroll away from the oldest resident row.
   await page.waitForTimeout(1200);
   const after = await offsetFromViewportTop(viewport, '[data-message-id="m-1"]');
   expect(Math.abs(after! - before!)).toBeLessThanOrEqual(2);
@@ -678,6 +1016,7 @@ test('user scroll during the unread entry hold keeps the reader position through
     );
   }
   await component.update({ props: unreadProps('m-6', 20, true) });
+  // eslint-disable-next-line intent/no-wait-for-timeout-in-ct -- Observe that completion cannot reclaim the reader-owned position through a delayed follow or divider scroll.
   await page.waitForTimeout(1200);
   const row = component.locator(`[data-message-id="${reading.id}"]`).first();
   expect(Math.abs((await row.boundingBox())!.y - reading.top)).toBeLessThan(5);
@@ -703,11 +1042,12 @@ test('unread entry hold releases when the seen marker converges to the newest ro
   }
   await component.update({ props: { ...unreadProps('m-6', 20, true), advanceSeenTo: 'm-20' } });
   await expect.poll(() => distanceFromBottom(viewport), { timeout: 3000 }).toBeLessThan(3);
+  // eslint-disable-next-line intent/no-wait-for-timeout-in-ct -- The obsolete unread divider must stay absent after deferred transfer-completion effects have run.
   await page.waitForTimeout(300);
   await expect(component.locator('[data-new-messages-divider]')).toHaveCount(0);
 });
 
-test('keyboard scrolling releases the unread entry hold', async ({ mount, page }) => {
+test('keyboard scrolling releases the unread entry hold', async ({ mount }) => {
   const component = await mount(ChatViewportFillHost, { props: unreadProps('m-6', 12) });
   const viewport = component.getByTestId('chat-transcript-scroll-viewport');
   await expect(component.locator('[data-message-id="m-9"]').first()).toHaveCount(1);
@@ -721,7 +1061,7 @@ test('keyboard scrolling releases the unread entry hold', async ({ mount, page }
   await viewport.evaluate((node) => {
     node.scrollTop = 60;
   });
-  await page.waitForTimeout(100);
+  await expectMotionToSettle(viewport);
   const reading = await viewport.evaluate((node) => {
     const top = node.getBoundingClientRect().top;
     const row = [...node.querySelectorAll<HTMLElement>('[data-message-id]')].find(
@@ -732,7 +1072,7 @@ test('keyboard scrolling releases the unread entry hold', async ({ mount, page }
   // The next prepend must not snap the viewport back to the top.
   await component.update({ props: unreadProps('m-6', 13) });
   await expect(component.locator('[data-message-id="m-8"]').first()).toHaveCount(1);
-  await page.waitForTimeout(300);
+  await expectMotionToSettle(viewport, { quietMs: 300 });
   const row = component.locator(`[data-message-id="${reading.id}"]`).first();
   expect(Math.abs((await row.boundingBox())!.y - reading.top)).toBeLessThan(5);
 });

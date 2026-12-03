@@ -401,6 +401,67 @@ async function expectAtMessage(component: Locator, id: string) {
     .toBeLessThanOrEqual(3);
 }
 
+// A long meaningful reply stays visible in condensed mode. A hook response
+// folds into an update card and cannot keep passive viewport fill out of these
+// explicit navigation-ownership cases. Automatic-message skipping is covered above.
+const scrollableOrphanTail = automatedTail
+  .filter((message) => message.role === 'assistant')
+  .map((message) => ({
+    ...message,
+    contentBlocks: [{ type: 'text' as const, text: 'Background update. '.repeat(180) }],
+  }));
+
+test('unloaded predecessor releases its seek slot without requesting an extra history page', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(ChatMessageNavigatorIntegrationHost, {
+    props: {
+      messages: scrollableOrphanTail,
+      historyStartLoaded: false,
+      fullScrollbackSaga: true,
+      condensed: true,
+      totalMessages: 4,
+      conversationPages: [
+        {
+          ...conversationPage(
+            [
+              historyMessage('paged-human', 'user', 'Nearest unloaded human prompt', 899),
+              ...scrollableOrphanTail,
+            ],
+            'older-page',
+          ),
+          totalMessages: 4,
+        },
+        {
+          ...conversationPage([
+            historyMessage('oldest-human', 'user', 'The first human prompt', 898),
+          ]),
+          totalMessages: 4,
+        },
+      ],
+    },
+  });
+  const source = component.locator('[data-message-id="reply-tail"]');
+  await pressPreviousUserMessage(component, source);
+  await expectAtMessage(component, 'paged-human');
+  await expect(component.getByTestId('navigation-state')).toContainText('"busy":false');
+  await page.waitForTimeout(700);
+  await expect(component.getByTestId('page-requests')).toHaveText('["reply-tail"]');
+  // The prompt is sticky: its visual alignment does not mean scrollTop is zero.
+  // Travel the measured distance to the actual older edge so real input both
+  // releases navigation ownership and reaches the ordinary paging threshold.
+  const viewport = component.getByTestId('chat-transcript-scroll-viewport');
+  await wheelUntilScrolled(viewport, {
+    deltaY: -(await viewport.evaluate((node) => node.scrollTop)),
+  });
+  await expect(component.getByTestId('page-requests')).toHaveText('["reply-tail","older-page"]');
+  await expect(component.getByTestId('page-budgets')).toHaveText('[5,50]');
+  await page.waitForTimeout(700);
+  await expect(component.getByTestId('page-requests')).toHaveText('["reply-tail","older-page"]');
+});
+
 for (const retired of [false, true]) {
   test(`unloaded predecessor walks automated pages and lands on the nearest human (retired=${retired})`, async ({
     mount,
@@ -565,6 +626,75 @@ for (const motion of ['reduce', 'no-preference'] as const) {
     );
   });
 }
+
+test('returning from detached history resolves the nearer human instead of crossing to the older prompt', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(ChatMessageNavigatorIntegrationHost, {
+    props: {
+      messages: automatedTail,
+      historyStartLoaded: false,
+      historyGap: true,
+      historyMessages: [historyMessage('wrong-human', 'user', 'Too far back across a gap', 1)],
+      conversationPages: [
+        conversationPage(
+          [
+            historyMessage('gap-human', 'user', 'Correct human inside the unloaded gap', 899),
+            ...automatedTail,
+          ],
+          'older',
+        ),
+      ],
+    },
+  });
+  const source = component.locator('[data-message-id="reply-tail"]');
+  // Detached history is the sole rendered window. Return to the live tail
+  // before navigating from it; the older prompt must not bridge unloaded rows.
+  await expect(component.locator('[data-message-id="wrong-human"]')).toBeVisible();
+  await expect(source).toHaveCount(0);
+  await component.getByTestId('settle-gap').evaluate((node: HTMLButtonElement) => node.click());
+  await component.getByTestId('chat-floating-scroll-to-bottom-button').click();
+  await expect(source).toBeVisible();
+  await expect(component.locator('[data-message-id="wrong-human"]')).toHaveCount(0);
+  await pressPreviousUserMessage(component, source);
+  await expectAtMessage(component, 'gap-human');
+  await expect(component.getByTestId('page-requests')).toHaveText('["reply-tail"]');
+});
+
+test('failed previous-user navigation releases automatic paging for real upward input', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(ChatMessageNavigatorIntegrationHost, {
+    props: {
+      fullScrollbackSaga: true,
+      condensed: true,
+      messages: scrollableOrphanTail,
+      historyStartLoaded: false,
+      conversationPages: [
+        { error: 'Offline' },
+        conversationPage([
+          historyMessage('scroll-after-error', 'user', 'Earlier prompt after a scroll', 899),
+          ...scrollableOrphanTail,
+        ]),
+      ],
+    },
+  });
+  const source = component.locator('[data-message-id="reply-tail"]');
+  await pressPreviousUserMessage(component, source);
+  await expect(
+    page.getByText('Could not load the previous user message. Please try again.', { exact: true }),
+  ).toBeVisible();
+  await expect(component.getByTestId('navigation-state')).toContainText('"busy":false');
+  await wheelUntilScrolled(component.getByTestId('chat-transcript-scroll-viewport'), {
+    deltaY: -2000,
+  });
+  await expect(component.locator('[data-message-id="scroll-after-error"]')).toBeAttached();
+  await expect(component.getByTestId('page-budgets')).toHaveText('[5,50]');
+});
 
 test('loading failure leaves transcript intact and the arrow retries', async ({ mount, page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -743,6 +873,7 @@ for (const input of ['PageUp', 'PageDown', 'Home', 'End'] as const) {
     await releasePage(component);
     await expect(component.getByTestId('page-responses')).toHaveText('1');
     await expect(state).toHaveText('{"historyIds":[],"busy":false}');
+    // eslint-disable-next-line intent/no-wait-for-timeout-in-ct -- A cancelled page result must not install stale history or schedule a later snap back to its target.
     await page.waitForTimeout(350);
     expect(await readingOffset()).toBeCloseTo(readerOffset, 0);
     await expect(component.locator('[data-message-id="stale-human"]')).toHaveCount(0);
@@ -815,7 +946,7 @@ test('pending unloaded navigation preserves editing, controls, and programmatic 
     node.focus();
     node.scrollTop = (node.scrollHeight - node.clientHeight) / 2;
   });
-  await page.waitForTimeout(100);
+  await expectMotionToSettle(scroll, { quietMs: 100 });
   await expect(state).toHaveText('{"historyIds":[],"busy":true}');
   await releasePage(component);
   await expectAtMessage(component, 'loaded-human');

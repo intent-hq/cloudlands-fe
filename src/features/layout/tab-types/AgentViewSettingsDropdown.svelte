@@ -91,9 +91,9 @@
   <Menu.CheckboxItem
     indicator="switch"
     icon={faArrowsInLineVertical}
-    checked={$collapseToolRuns}
+    checked={!$collapseToolRuns}
     closeOnSelect={false}
-    onCheckedChange={(enabled) => appStore.dispatch(setCollapseToolRuns(enabled))}
+    onCheckedChange={(enabled) => appStore.dispatch(setCollapseToolRuns(!enabled))}
   >
     {m.settings_appearance_collapseToolRuns_label()}
   </Menu.CheckboxItem>

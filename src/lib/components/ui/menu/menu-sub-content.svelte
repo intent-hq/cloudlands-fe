@@ -6,7 +6,7 @@
   import ListHighlight from './menu-list-highlight.svelte';
   import { menuOverlay } from './menu-recipes';
   import { clampSurface, setSurface, useSurface } from '$lib/components/ui/surface-context';
-  import { useStaticOverlay } from '../static-overlay-context.svelte';
+  import { useStaticOverlay } from '$lib/contexts/static-overlay-context.svelte';
   import { OVERLAY_VIEWPORT_GUTTER } from '$lib/components/ui/overlay-positioning';
   import { handleMenuPageKey, setMenuTabStop, syncMenuTabStopFromFocus } from './menu-roving-focus';
   import { SUBMENU_CONTEXT, SUBMENU_CONTENT_CLASS, type SubmenuContext } from './submenu-context';

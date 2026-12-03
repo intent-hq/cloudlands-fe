@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentMessage } from '$shared/types';
 import {
   groupIntoTurns,
+  getConversationTurnKey,
   hasOperationalAssistantMessageBoundary,
   hasOperationalAssistantTurnBoundary,
   hasToolOnlyAssistantMessageBoundary,
@@ -378,5 +379,227 @@ describe('conversation turn indexing', () => {
     ]);
     expect(turns[0].bodyMessages.map(({ id }) => id)).toEqual(['first', 'second', 'assistant']);
     expect(turns[0].assistantMessages.map(({ id }) => id)).toEqual(['assistant']);
+  });
+});
+
+describe('human-response turn grouping', () => {
+  it('keeps automatic wakes and assistant continuations under one human question', () => {
+    const messages = [
+      message('human', 'user'),
+      message('first', 'assistant'),
+      message('hook', 'user', 'hook_wake'),
+      message('second', 'assistant'),
+      message('event', 'user', 'event_notification'),
+      message('third', 'assistant'),
+      message('next-human', 'user'),
+    ];
+    const turns = groupIntoTurns(messages, { humanResponse: true });
+    expect(turns).toHaveLength(2);
+    expect(turns[0].userMessage?.id).toBe('human');
+    expect(turns[0].bodyMessages.map(({ id }) => id)).toEqual([
+      'first',
+      'hook',
+      'second',
+      'event',
+      'third',
+    ]);
+    expect(turns[0].assistantMessages.map(({ id }) => id)).toEqual(['first', 'second', 'third']);
+    expect(turns[1].userMessage?.id).toBe('next-human');
+    expect(groupIntoTurns(messages)).toHaveLength(4);
+  });
+
+  it('coalesces orphan assistant continuations and keeps automatic-only history addressable', () => {
+    const turns = groupIntoTurns(
+      [
+        message('first', 'assistant'),
+        message('wake', 'user', 'pr_monitor_wake'),
+        message('second', 'assistant'),
+      ],
+      { humanResponse: true },
+    );
+    expect(turns).toHaveLength(1);
+    expect(turns[0].userMessage).toBeNull();
+    expect(turns[0].bodyMessages.map(({ id }) => id)).toEqual(['first', 'wake', 'second']);
+    const indexed = indexConversationTurns(
+      [{ messages: [message('only', 'user', 'script_monitor_wake')] }],
+      { humanResponse: true },
+    );
+    expect(indexed.turnKeyByMessageId.has('only')).toBe(true);
+  });
+
+  it('carries a response across contiguous date groups and indexes all messages exactly once', () => {
+    const groups = [
+      { groupKey: 'day-one', messages: [message('human', 'user'), message('first', 'assistant')] },
+      { groupKey: 'empty-day', messages: [] },
+      {
+        groupKey: 'day-two',
+        messages: [
+          message('wake', 'user', 'hook_wake'),
+          message('second', 'assistant'),
+          message('next-human', 'user'),
+        ],
+      },
+    ];
+    const indexed = indexConversationTurns(groups, { humanResponse: true });
+    expect(indexed.groups.map(({ turns }) => turns.length)).toEqual([1, 0, 1]);
+    expect(indexed.groups[0].turns[0].bodyMessages.map(({ id }) => id)).toEqual([
+      'first',
+      'wake',
+      'second',
+    ]);
+    expect([...indexed.turnKeyByMessageId]).toEqual([
+      ['human', 'human'],
+      ['first', 'human'],
+      ['wake', 'human'],
+      ['second', 'human'],
+      ['next-human', 'next-human'],
+    ]);
+    expect([...indexed.globalIndexByTurnKey]).toEqual([
+      ['human', 0],
+      ['next-human', 1],
+    ]);
+    expect(groups[0].messages).toHaveLength(2);
+  });
+
+  it('does not carry responses over an unloaded history gap', () => {
+    const indexed = indexConversationTurns(
+      [
+        {
+          groupKey: 'history',
+          messages: [message('human', 'user'), message('first', 'assistant')],
+        },
+        {
+          groupKey: 'tail',
+          messages: [message('wake', 'user', 'hook_wake'), message('second', 'assistant')],
+        },
+      ],
+      { humanResponse: true, historyGapBeforeGroupIndex: 1 },
+    );
+    expect(indexed.groups.map(({ turns }) => turns.length)).toEqual([1, 1]);
+    expect(indexed.turnKeyByMessageId.get('first')).toBe('human');
+    expect(indexed.turnKeyByMessageId.get('second')).not.toBe('human');
+    expect(indexed.turnKeyByMessageId.get('wake')).toBe(indexed.turnKeyByMessageId.get('second'));
+  });
+
+  it('honors explicit human provenance even when block metadata retains an old wake', () => {
+    const human = {
+      ...message('real-human', 'user'),
+      metadata: { fromPrincipalId: 'human-id' },
+      contentBlocks: [{ type: 'text', text: 'Continue', messageMetadata: { type: 'hook_wake' } }],
+    } as AgentMessage;
+    const turns = groupIntoTurns([message('first', 'user'), message('reply', 'assistant'), human], {
+      humanResponse: true,
+    });
+    expect(turns.map(({ userMessage }) => userMessage?.id)).toEqual(['first', 'real-human']);
+  });
+});
+
+describe('stable orphan human-response keys', () => {
+  for (const hasHuman of [false, true]) {
+    it(`does not reuse another response's natural key after a human boundary is revealed (human=${hasHuman})`, () => {
+      const prefix = hasHuman ? [message('human', 'user')] : [];
+      const original = indexConversationTurns(
+        [
+          {
+            messages: [
+              ...prefix,
+              message('before', 'assistant'),
+              message('wake', 'user', 'hook_wake'),
+              message('after', 'assistant'),
+            ],
+          },
+        ],
+        { humanResponse: true },
+      );
+      const split = indexConversationTurns(
+        [
+          {
+            messages: [
+              ...prefix,
+              message('before', 'assistant'),
+              message('wake', 'user'),
+              message('after', 'assistant'),
+            ],
+          },
+        ],
+        { humanResponse: true, previousResponseKeys: original.turnKeyByMessageId },
+      );
+      expect(split.globalIndexByTurnKey.size).toBe(2);
+      expect(split.turnKeyByMessageId.get('before')).not.toBe(
+        split.turnKeyByMessageId.get('after'),
+      );
+      expect(split.turnKeyByMessageId.get('wake')).toBe(split.turnKeyByMessageId.get('after'));
+      expect(split.turnKeyByMessageId.get('after')).toBe(original.turnKeyByMessageId.get('after'));
+    });
+  }
+
+  it('retains the displayed response while older automatic rows and its human input arrive', () => {
+    const tail = [message('wake', 'user', 'hook_wake'), message('answer', 'assistant')];
+    const original = indexConversationTurns([{ messages: tail }], { humanResponse: true });
+    const loaded = indexConversationTurns(
+      [{ messages: [message('human', 'user'), message('older', 'assistant')] }, { messages: tail }],
+      {
+        humanResponse: true,
+        previousResponseKeys: original.turnKeyByMessageId,
+      },
+    );
+    const key = original.turnKeyByMessageId.get('answer');
+    expect(loaded.turnKeyByMessageId.get('answer')).toBe(key);
+    expect(loaded.turnKeyByMessageId.get('human')).toBe(key);
+    expect(
+      getConversationTurnKey(loaded.groups[0].turns[0], undefined, 0, 0, {
+        humanResponse: true,
+      }),
+    ).toBe(key);
+  });
+
+  it('keeps the latest mounted response when a gap joins two partial responses', () => {
+    const groups = [
+      { messages: [message('old', 'assistant')] },
+      { messages: [message('latest', 'assistant')] },
+    ];
+    const separated = indexConversationTurns(groups, {
+      humanResponse: true,
+      historyGapBeforeGroupIndex: 1,
+    });
+    const joined = indexConversationTurns(groups, {
+      humanResponse: true,
+      previousResponseKeys: separated.turnKeyByMessageId,
+    });
+    expect(joined.turnKeyByMessageId.get('latest')).toBe(
+      separated.turnKeyByMessageId.get('latest'),
+    );
+    expect(new Set(joined.turnKeyByMessageId.values()).size).toBe(1);
+  });
+
+  it('uses the first source id even when a notice precedes assistant output', () => {
+    const [turn] = groupIntoTurns(
+      [message('notice-first', 'system', 'model_changed'), message('assistant-later', 'assistant')],
+      { humanResponse: true },
+    );
+    expect(getConversationTurnKey(turn, 'older', 0, 0, { humanResponse: true })).toBe(
+      'response-notice-first',
+    );
+    expect(getConversationTurnKey(turn, 'renamed-date', 7, 3, { humanResponse: true })).toBe(
+      'response-notice-first',
+    );
+    expect(getConversationTurnKey(turn, 'older', 0, 0)).toBe('group-older-turn-0');
+  });
+
+  it('preserves orphan indexes when older date groups are prepended across a gap', () => {
+    const tail = { messages: [message('orphan', 'assistant')] };
+    const original = indexConversationTurns([tail], { humanResponse: true });
+    const prepended = indexConversationTurns(
+      [{ messages: [message('older-human', 'user')] }, tail],
+      { humanResponse: true, historyGapBeforeGroupIndex: 1 },
+    );
+    expect(original.turnKeyByMessageId.get('orphan')).toBe('response-orphan');
+    expect(prepended.turnKeyByMessageId.get('orphan')).toBe(
+      original.turnKeyByMessageId.get('orphan'),
+    );
+    const indexedTurn = prepended.groups[1].turns[0];
+    expect(getConversationTurnKey(indexedTurn, undefined, 1, 0, { humanResponse: true })).toBe(
+      'response-orphan',
+    );
   });
 });

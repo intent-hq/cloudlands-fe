@@ -1,6 +1,189 @@
-import type { AgentMessage, QueuedMessage } from '$shared/types';
+import type { AgentMessage, ContentBlock, QueuedMessage } from '$shared/types';
+import { catalogNow } from '$lib/component-catalog/catalog-clock';
+
+export function createCompletedWorkHistory(durationMs: number, toolCount: number): AgentMessage[] {
+  const startedAt = Date.parse('2026-11-24T12:00:00.000Z');
+  const operations = [
+    { name: 'view', input: { path: 'src/conversation.ts' } },
+    { name: 'grep', input: { query: 'response', path: 'src' } },
+    {
+      name: 'str_replace_editor',
+      input: {
+        command: 'str_replace',
+        path: 'src/conversation.ts',
+        old_str: 'previous',
+        new_str: 'updated',
+      },
+    },
+    { name: 'bash', input: { command: '/bin/bash -lc "pnpm test"' } },
+  ];
+  const contentBlocks: ContentBlock[] = [
+    { type: 'thinking', text: 'Inspect the change, make the update, and verify the result.' },
+  ];
+  for (let index = 0; index < toolCount; index += 1) {
+    const operation = operations[index % operations.length];
+    const toolId = 'completed-work-tool-' + index;
+    contentBlocks.push(
+      { type: 'tool_use', id: toolId, name: operation.name, input: operation.input },
+      { type: 'tool_result', id: toolId + '-result', tool_use_id: toolId, output: 'Completed.' },
+    );
+  }
+  contentBlocks.push({ type: 'text', text: 'The update is ready. The checks passed.' });
+  return [
+    {
+      id: 'completed-work-question',
+      role: 'user',
+      timestamp: new Date(startedAt).toISOString(),
+      contentBlocks: [{ type: 'text', text: 'Review the change and run its checks.' }],
+    },
+    {
+      id: 'completed-work-answer',
+      role: 'assistant',
+      timestamp: new Date(startedAt + durationMs).toISOString(),
+      metadata: { duration_ms: durationMs },
+      contentBlocks,
+    },
+  ];
+}
+
+export function createLiveWorkHistory(toolCount: number): AgentMessage[] {
+  const [question, answer] = createCompletedWorkHistory(125_000, toolCount);
+  const startedAt = catalogNow() - 125_000;
+  question.timestamp = new Date(startedAt).toISOString();
+  answer.timestamp = new Date(startedAt).toISOString();
+  answer.metadata = { ...answer.metadata, firstChunkTime: startedAt };
+  return [
+    question,
+    {
+      ...answer,
+      isStreaming: true,
+      contentBlocks: [
+        ...answer.contentBlocks!.slice(0, -1),
+        {
+          type: 'thinking',
+          text: [
+            'Locate the existing conversation renderer.',
+            'Read the current work disclosure.',
+            'Keep the elapsed clock attached to its source.',
+            'Simplify the summary to a pie dial and time.',
+            'Follow the most recent work as it arrives.',
+            'Keep the original details available.',
+            'Check the narrow conversation layout.',
+            'Verify keyboard access to the full work trace.',
+          ].join('\n'),
+        },
+        ...(toolCount > 0
+          ? [
+              {
+                type: 'tool_use' as const,
+                id: 'working-current-tool',
+                name: 'workspace_api',
+                input: { summary: 'Verify the updated conversation' },
+              },
+            ]
+          : []),
+        {
+          type: 'text',
+          text: 'I’ll trace the settings changes back to the existing notification rules and check the updated interface.',
+        },
+      ],
+    },
+  ];
+}
+
+export function createInterruptedWorkHistory(
+  durationMs: number,
+  toolCount: number,
+): AgentMessage[] {
+  const [question, answer] = createLiveWorkHistory(toolCount);
+  return [
+    question,
+    {
+      ...answer,
+      isStreaming: false,
+      timestamp: new Date(new Date(question.timestamp).getTime() + durationMs).toISOString(),
+      metadata: {
+        duration_ms: durationMs,
+        interrupted: true,
+        stopReason: 'interrupted',
+        interruptReason: 'preempted_by_message',
+        interruptedBy: { kind: 'agent', name: 'Store and deliver weekly email per alert' },
+      },
+    },
+  ];
+}
 
 const timestamp = '2026-10-22T12:00:00.000Z';
+export const taskEventHistory: AgentMessage[] = [
+  {
+    id: 'task-update-question',
+    role: 'user',
+    timestamp,
+    contentBlocks: [{ type: 'text', text: 'Review the current task updates.' }],
+  },
+  {
+    id: 'task-snapshot-event',
+    role: 'user',
+    timestamp: '2026-10-22T12:01:00.000Z',
+    metadata: {
+      type: 'event_notification',
+      eventCount: 1,
+      eventTypes: ['task:updated'],
+      events: [
+        {
+          type: 'task:updated',
+          timestamp: '2026-10-22T12:01:00.000Z',
+          actor: { type: 'system', name: 'System' },
+          data: {
+            workspaceId: 'chat-panel-operational-geometry',
+            tasks: [
+              { id: 'email-task', title: 'Simplify the issue alert email', status: 'complete' },
+            ],
+            removedIds: [],
+          },
+        },
+      ],
+    },
+    contentBlocks: [{ type: 'text', text: '[WORKSPACE EVENTS] Task updated.' }],
+  },
+  {
+    id: 'task-snapshot-response',
+    role: 'assistant',
+    timestamp: '2026-10-22T12:01:01.000Z',
+    contentBlocks: [{ type: 'text', text: 'The email update is ready for review.' }],
+  },
+  {
+    id: 'task-transition-event',
+    role: 'user',
+    timestamp: '2026-10-22T12:02:00.000Z',
+    metadata: {
+      type: 'event_notification',
+      eventCount: 1,
+      eventTypes: ['task:status-changed'],
+      events: [
+        {
+          type: 'task:status-changed',
+          timestamp: '2026-10-22T12:02:00.000Z',
+          actor: { type: 'agent', name: 'Browser reviewer' },
+          data: {
+            noteId: 'browser-task',
+            noteTitle: 'Exercise alert delivery settings in the browser',
+            previousStatus: 'in_progress',
+            newStatus: 'review_required',
+          },
+        },
+      ],
+    },
+    contentBlocks: [{ type: 'text', text: '[WORKSPACE EVENTS] Task status changed.' }],
+  },
+  {
+    id: 'task-transition-response',
+    role: 'assistant',
+    timestamp: '2026-10-22T12:02:01.000Z',
+    contentBlocks: [{ type: 'text', text: 'The browser checks are ready for review.' }],
+  },
+];
+
 export const condensedEventHistory: AgentMessage[] = [
   {
     id: 'human-request',
@@ -60,3 +243,173 @@ export const condensedEventQueue: QueuedMessage[] = [
   },
   { id: 'queued-human', content: 'Keep my draft in the queue.', queuedAt: timestamp, position: 1 },
 ];
+
+export const condensedResponseHistory: AgentMessage[] = [
+  {
+    id: 'response-question',
+    role: 'user',
+    timestamp: '2026-10-21T23:58:00.000Z',
+    contentBlocks: [{ type: 'text', text: 'Finish the change and watch its checks.' }],
+  },
+  {
+    id: 'response-initial',
+    role: 'assistant',
+    timestamp: '2026-10-21T23:58:30.000Z',
+    metadata: { duration_ms: 30_000 },
+    contentBlocks: [
+      { type: 'text', text: 'I am reading the existing change.' },
+      { type: 'tool_use', id: 'initial-read', name: 'view', input: { path: 'src/change.ts' } },
+      { type: 'tool_result', id: 'initial-result', tool_use_id: 'initial-read', output: 'Read.' },
+      { type: 'text', text: 'The change is ready; checks are running.' },
+    ],
+  },
+  {
+    id: 'response-hook',
+    role: 'user',
+    timestamp: '2026-10-22T00:01:00.000Z',
+    metadata: {
+      type: 'hook_wake',
+      hookId: 'response-build',
+      hookName: 'Build',
+      reason: 'dispatched',
+    },
+    contentBlocks: [{ type: 'text', text: 'Build completed.' }],
+  },
+  {
+    id: 'response-progress',
+    role: 'assistant',
+    timestamp: '2026-10-22T00:01:10.000Z',
+    metadata: { duration_ms: 10_000 },
+    contentBlocks: [{ type: 'text', text: 'The build passed; review is still running.' }],
+  },
+  {
+    id: 'response-review',
+    role: 'user',
+    timestamp: '2026-10-22T00:02:00.000Z',
+    metadata: { type: 'pr_monitor_wake', repo: 'intent-hq/intent', prNumber: 42 },
+    contentBlocks: [{ type: 'text', text: 'Review completed.' }],
+  },
+  {
+    id: 'response-final',
+    role: 'assistant',
+    timestamp: '2026-10-22T00:02:20.000Z',
+    metadata: { duration_ms: 20_000 },
+    contentBlocks: [
+      { type: 'text', text: '<group:Review>Confirm the last check.' },
+      { type: 'tool_use', id: 'final-read', name: 'view', input: { path: 'src/result.ts' } },
+      {
+        type: 'text',
+        text: '</group><group:Answer>All checks passed. Ready for your review.</group>',
+      },
+    ],
+  },
+];
+
+export const condensedNextResponse: AgentMessage[] = [
+  {
+    id: 'response-next-question',
+    role: 'user',
+    timestamp: '2026-10-22T00:05:00.000Z',
+    contentBlocks: [{ type: 'text', text: 'Explain the result.' }],
+  },
+  {
+    id: 'response-next-answer',
+    role: 'assistant',
+    timestamp: '2026-10-22T00:05:15.000Z',
+    contentBlocks: [
+      { type: 'tool_use', id: 'explain-read', name: 'view', input: { path: 'src/result.ts' } },
+      { type: 'text', text: 'The result includes both changes.' },
+    ],
+  },
+];
+
+export function createNotificationWorkHistory(pending: boolean): AgentMessage[] {
+  const [, work] = createLiveWorkHistory(4);
+  const trigger: AgentMessage = {
+    ...condensedResponseHistory.at(-2)!,
+    metadata: {
+      type: 'agent_message',
+      fromAgentId: 'notification-reviewer',
+      fromAgentName: 'Store and deliver weekly email per alert',
+    },
+  };
+  return [
+    ...condensedResponseHistory.slice(0, -2),
+    trigger,
+    ...(pending ? [] : [{ ...work, id: 'notification-live-reply' }]),
+  ];
+}
+
+export function createOlderUpdateHistory(): AgentMessage[] {
+  return [
+    ...condensedResponseHistory,
+    ...['Delivery check', 'Settings check'].flatMap((name, index): AgentMessage[] => [
+      {
+        id: 'older-preview-trigger-' + index,
+        role: 'user',
+        timestamp: '2026-10-22T00:03:00.000Z',
+        metadata: { type: 'hook_wake', hookId: 'older-preview-' + index, hookName: name },
+        contentBlocks: [{ type: 'text', text: name }],
+      },
+      {
+        id: 'older-preview-reply-' + index,
+        role: 'assistant',
+        timestamp: '2026-10-22T00:03:01.000Z',
+        contentBlocks: [{ type: 'text', text: 'The result is ready for review.' }],
+      },
+    ]),
+  ];
+}
+
+/** Consecutive sources, retained failure history, and a later return to the same PR. */
+export function createCoalescedUpdateHistory(): AgentMessage[] {
+  const inputs = [
+    ...[0, 1, 2].map(() => ({ type: 'pr_monitor_wake', repo: 'intent-hq/intent', prNumber: 42 })),
+    ...[0, 1].map(() => ({
+      type: 'hook_wake',
+      hookId: 'grouped-hook',
+      hookName: 'Deployment check',
+    })),
+    ...['failed', 'succeeded'].map((outcome) => ({
+      type: 'script_monitor_wake',
+      source: 'system',
+      scriptId: 'grouped-script',
+      scriptName: 'Build and verify the complete conversation interface',
+      workspaceId: 'chat-panel-operational-geometry',
+      runId: 'run-' + outcome,
+      monitorId: 'monitor-' + outcome,
+      reason: 'finished',
+      result: { outcome, exitCode: outcome === 'failed' ? 1 : 0, stoppedAt: timestamp },
+    })),
+    ...[0, 1].map(() => ({
+      type: 'agent_message',
+      fromAgentId: 'grouped-reviewer',
+      fromAgentName: 'Review the conversation and preserve every original update',
+    })),
+    { type: 'pr_monitor_wake', repo: 'intent-hq/intent', prNumber: 42 },
+  ];
+  return [
+    condensedEventHistory[0],
+    {
+      id: 'coalesced-human-answer',
+      role: 'assistant',
+      timestamp,
+      contentBlocks: [{ type: 'text', text: 'The change is ready; I am watching the checks.' }],
+    },
+    ...inputs.flatMap((metadata, index): AgentMessage[] => [
+      {
+        id: 'coalesced-trigger-' + index,
+        role: 'user',
+        timestamp,
+        metadata,
+        contentBlocks: [{ type: 'text', text: 'Delivered update ' + (index + 1) }],
+      },
+      {
+        id: 'coalesced-reply-' + index,
+        role: 'assistant',
+        timestamp,
+        contentBlocks: [{ type: 'text', text: 'Response to update ' + (index + 1) }],
+      },
+    ]),
+  ];
+}

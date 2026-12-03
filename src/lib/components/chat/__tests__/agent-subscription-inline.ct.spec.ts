@@ -67,27 +67,59 @@ test('keeps one checklist control per delegated row across themes, narrow width,
         });
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
         const triggers = component.getByTestId('task-progress-trigger');
-        await expect(triggers).toHaveCount(taskSets.length);
-        await expect(component.getByTestId('task-progress-checklist-icon')).toHaveCount(
-          taskSets.length,
-        );
-        await expect(component.getByTestId('task-progress-icon-stack')).toHaveCount(0);
-        await expect(component.getByTestId('task-progress-status-icon')).toHaveCount(0);
-        await expect(component.getByTestId('task-progress-overflow-indicator')).toHaveCount(0);
+        // Hundreds of separate reads exhausted the test budget before interaction.
+        // Batch the same row facts while retaining every matrix cell and name check.
+        await expect
+          .poll(() =>
+            component.evaluate((root) => {
+              const nodes = [...root.querySelectorAll('[data-testid="task-progress-trigger"]')];
+              const firstRow = root.querySelector('[data-testid="agent-list-item"]');
+              return {
+                triggerCount: nodes.length,
+                checklistIcons: root.querySelectorAll(
+                  '[data-testid="task-progress-checklist-icon"]',
+                ).length,
+                iconStacks: root.querySelectorAll('[data-testid="task-progress-icon-stack"]')
+                  .length,
+                statusIcons: root.querySelectorAll('[data-testid="task-progress-status-icon"]')
+                  .length,
+                overflowIndicators: root.querySelectorAll(
+                  '[data-testid="task-progress-overflow-indicator"]',
+                ).length,
+                rows: nodes.map((node) => {
+                  const style = getComputedStyle(node);
+                  return {
+                    height: style.height,
+                    width: style.width,
+                    opacity: style.opacity,
+                    icons: node.querySelectorAll('svg').length,
+                    text: node.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+                  };
+                }),
+                transition: nodes[0] ? getComputedStyle(nodes[0]).transitionProperty : null,
+                rowOverflow: firstRow ? getComputedStyle(firstRow).overflow : null,
+              };
+            }),
+          )
+          .toEqual({
+            triggerCount: taskSets.length,
+            checklistIcons: taskSets.length,
+            iconStacks: 0,
+            statusIcons: 0,
+            overflowIndicators: 0,
+            rows: taskSets.map(() => ({
+              height: '28px',
+              width: '28px',
+              opacity: '0',
+              icons: 1,
+              text: '',
+            })),
+            transition: reducedMotion === 'reduce' ? 'none' : expect.stringMatching(/opacity/),
+            rowOverflow: 'hidden',
+          });
         for (let index = 0; index < taskSets.length; index += 1) {
-          await expect(triggers.nth(index)).toHaveCSS('opacity', '0');
           await expect(triggers.nth(index)).toHaveAccessibleName(delegatedTaskLabels[index]);
-          await expect(triggers.nth(index).locator('svg')).toHaveCount(1);
-          await expect(triggers.nth(index)).toHaveText('');
         }
-        await expect(triggers.first()).toHaveCSS(
-          'transition-property',
-          reducedMotion === 'reduce' ? 'none' : /opacity/,
-        );
-        await expect(component.getByTestId('agent-list-item').first()).toHaveCSS(
-          'overflow',
-          'hidden',
-        );
       }
     }
   }

@@ -1,4 +1,4 @@
-import { expect, test } from '../../../../test/ct-test';
+import { expect, test, wheelUntilScrolled } from '../../../../test/ct-test';
 import ChatPanelOperationalGeometryHost from './ChatPanelOperationalGeometryHost.svelte';
 
 test.setTimeout(120_000);
@@ -12,9 +12,13 @@ test('search reveals a completed response group and restores only search-owned s
     props: { theme: 'light', zoom: 1, width: 560 },
   });
   const group = component.locator('[data-chat-search-disclosure-id="group:b:7"]').first();
-  await expect(group).toHaveAttribute('data-chat-search-expanded', 'false');
-
   const disclosure = group.getByTestId('response-group-disclosure');
+  await wheelUntilScrolled(component.getByTestId('chat-transcript-scroll-viewport'), {
+    deltaY: -600,
+  });
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  await disclosure.click();
+  await expect(group).toHaveAttribute('data-chat-search-expanded', 'false');
   await disclosure.focus();
   await disclosure.press('ControlOrMeta+f');
   const findBar = component.getByRole('search', { name: 'Find in panel' });
@@ -54,6 +58,11 @@ test('search treats headingless reasoning as inline content and preserves titled
   await expect(inlineMessage.locator('[data-chat-search-disclosure-id^="group:"]')).toHaveCount(0);
   await expect(inlineMessage.locator('[data-operational-expanded-content]')).toHaveCount(0);
   expect(await inlineMessage.ariaSnapshot()).not.toContain('button "Reasoning"');
+  await wheelUntilScrolled(component.getByTestId('chat-transcript-scroll-viewport'), {
+    deltaY: -600,
+  });
+  await expect(titledDisclosure).toHaveAttribute('aria-expanded', 'true');
+  await titledDisclosure.click();
   await expect(titledDisclosure).toHaveAttribute('aria-expanded', 'false');
 
   await inlineMessage.getByText('Inline headingless search target remains visible').focus();
@@ -101,6 +110,9 @@ test('search reveals collapsed standalone reasoning in match order and restores 
       return !!element?.closest('[data-reasoning-expanded-body]');
     });
 
+  // Full transcript starts expanded; the reader can still fold reasoning before searching.
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  await disclosure.press('Enter');
   await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
   await expect(body).toHaveCount(0);
 
@@ -145,6 +157,11 @@ test('search reveals a grouped orphan result and restores manual disclosure stat
   });
   const group = component.locator('[data-chat-search-disclosure-id="group:b:0"]');
   const disclosure = group.getByTestId('response-group-disclosure');
+  await component.getByTestId('chat-transcript-scroll-viewport').hover();
+  // eslint-disable-next-line intent/no-raw-mouse-wheel-in-ct -- This short orphan fixture can fit without scrolling; real upward input releases follow-bottom before the disclosure click.
+  await page.mouse.wheel(0, -600);
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  await disclosure.click();
   await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
 
   await disclosure.focus();

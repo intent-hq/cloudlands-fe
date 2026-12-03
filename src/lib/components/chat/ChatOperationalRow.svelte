@@ -21,7 +21,7 @@
   interface Props {
     headerAdmitted?: boolean;
     headerHeight?: number;
-    leading: Snippet;
+    leading?: Snippet;
     summary: Snippet;
     trailing?: Snippet;
     showChevron?: boolean;
@@ -31,7 +31,10 @@
     expanded?: boolean;
     controls?: string;
     ariaLabel?: string;
+    ariaDescribedby?: string;
     title?: string;
+    tooltip?: string;
+    triggerClass?: string;
     summaryTitle?: string;
     onclick?: (event: MouseEvent) => void;
     onkeydown?: (event: KeyboardEvent) => void;
@@ -80,7 +83,10 @@
     expanded = false,
     controls,
     ariaLabel,
+    ariaDescribedby,
     title,
+    tooltip,
+    triggerClass,
     summaryTitle,
     onclick,
     onkeydown,
@@ -149,7 +155,11 @@
 >
   {#if headerAdmitted}
     <div
-      class={cn(CHAT_OPERATIONAL_ROW_CLASS, multiline && 'h-auto min-h-7 items-start py-1.5')}
+      class={cn(
+        CHAT_OPERATIONAL_ROW_CLASS,
+        !leading && 'grid-cols-[minmax(0,1fr)_auto] px-3',
+        multiline && 'h-auto min-h-7 items-start py-1.5',
+      )}
       data-operational-disclosure-row
       data-compact-tool-row
     >
@@ -161,43 +171,52 @@
           truncateLabel={false}
           labelClass={multiline ? 'type-body items-start!' : 'type-body'}
           class={cn(
-            'type-body col-span-2 flex h-auto min-w-0 w-full cursor-pointer items-center justify-start gap-[var(--operational-leading-gap)] border-0 bg-transparent p-0 text-left focus-visible:underline focus-visible:underline-offset-2',
+            'type-body col-span-2 flex h-auto min-w-0 w-full cursor-pointer items-center justify-start gap-[var(--operational-leading-gap)] border-0 bg-transparent p-0 text-left text-muted-foreground focus-visible:underline focus-visible:underline-offset-2',
+            !leading && 'col-span-1',
             multiline && 'items-start',
+            triggerClass,
           )}
           data-testid={disclosureTestId}
           aria-label={ariaLabel}
+          aria-describedby={ariaDescribedby}
           aria-expanded={expanded}
           aria-controls={controls}
-          title={title ?? ariaLabel}
+          {tooltip}
+          tooltipClass={triggerClass}
+          title={tooltip ? undefined : (title ?? ariaLabel)}
           {onclick}
           {onkeydown}
         >
-          <span
-            class={CHAT_OPERATIONAL_LEADING_CLASS}
-            use:streamingPulse={streaming}
-            data-operational-leading
-            data-operational-icon-box
-            data-tool-icon={toolIcon || undefined}>{@render leading()}</span
-          >
+          {#if leading}
+            <span
+              class={CHAT_OPERATIONAL_LEADING_CLASS}
+              use:streamingPulse={streaming}
+              data-operational-leading
+              data-operational-icon-box
+              data-tool-icon={toolIcon || undefined}>{@render leading()}</span
+            >
+          {/if}
           <span
             class={cn(CHAT_OPERATIONAL_SUMMARY_CLASS, 'flex-1', multiline && 'whitespace-normal')}
             data-operational-summary
             data-tool-sentence={toolIcon || undefined}
             data-testid={summaryTestId}
             data-chat-search-block-path={summarySearchPath}
-            title={summaryTitle}>{@render summary()}</span
+            title={tooltip ? undefined : summaryTitle}>{@render summary()}</span
           >
         </Button>
       {:else}
-        <div
-          class={CHAT_OPERATIONAL_LEADING_CLASS}
-          use:streamingPulse={streaming}
-          data-operational-leading
-          data-operational-icon-box
-          data-tool-icon={toolIcon || undefined}
-        >
-          {@render leading()}
-        </div>
+        {#if leading}
+          <div
+            class={CHAT_OPERATIONAL_LEADING_CLASS}
+            use:streamingPulse={streaming}
+            data-operational-leading
+            data-operational-icon-box
+            data-tool-icon={toolIcon || undefined}
+          >
+            {@render leading()}
+          </div>
+        {/if}
         <span
           class={CHAT_OPERATIONAL_SUMMARY_CLASS}
           data-operational-summary

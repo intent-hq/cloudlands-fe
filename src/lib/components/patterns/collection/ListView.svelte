@@ -16,22 +16,10 @@
     row: Snippet<[ListRowContext<T>]>;
     getKey?: (item: T, index: number) => ListKey;
     getText?: (item: T, index: number) => string;
-    /** Use indicator when each row supplies a visible selection control. */
-    selectionAppearance?: 'surface' | 'indicator';
-    /**
-     * Reports the keys a user interaction asks for. ListView does not apply them; the owner
-     * decides and passes the result back through `selectedKeys`. Toggles compute from the current
-     * `selectedKeys`, so owners should commit synchronously.
-     */
-    onSelectedKeysChange?: (keys: ListKey[]) => void;
-    /** `event` carries the modifiers of the click or key that activated the row. */
-    onActivate?: (item: T, index: number, event: MouseEvent | KeyboardEvent) => void;
     status?: 'ready' | 'loading' | 'error';
     empty?: Snippet;
     loading?: Snippet;
     error?: Snippet;
-    virtualize?: boolean | 'auto';
-    animateRows?: boolean;
     rowHeight?: number;
     overscan?: number;
     stateDensity?: StateDensity;
@@ -48,11 +36,36 @@
     | { selectable?: false; selectedKeys?: readonly ListKey[] }
     | { selectable: Exclude<SelectionMode, false>; selectedKeys: readonly ListKey[] };
 
-  type Props = BaseProps & SelectionProps;
+  type InteractionProps =
+    | ({
+        interaction?: 'interactive';
+        /** Use indicator when each row supplies a visible selection control. */
+        selectionAppearance?: 'surface' | 'indicator';
+        /** The owner applies requested keys synchronously through selectedKeys. */
+        onSelectedKeysChange?: (keys: ListKey[]) => void;
+        /** Carries the modifiers of the click or key that activated the row. */
+        onActivate?: (item: T, index: number, event: MouseEvent | KeyboardEvent) => void;
+        virtualize?: boolean | 'auto';
+        animateRows?: boolean;
+      } & SelectionProps)
+    | {
+        /** Normal-flow content; nested controls and the outer page own input and scrolling. */
+        interaction: 'passive';
+        selectable?: false;
+        selectedKeys?: never;
+        selectionAppearance?: never;
+        onSelectedKeysChange?: never;
+        onActivate?: never;
+        virtualize?: false;
+        animateRows?: false;
+      };
+
+  type Props = BaseProps & InteractionProps;
 
   let {
     items,
     row,
+    interaction = 'interactive',
     getKey = (_item, index) => index,
     getText = (item, index) => String(getKey(item, index)),
     selectable = false,
@@ -84,7 +97,8 @@
   let typeaheadAt = 0;
 
   const isVirtualized = $derived(
-    virtualize === true || (virtualize === 'auto' && items.length > 200),
+    interaction !== 'passive' &&
+      (virtualize === true || (virtualize === 'auto' && items.length > 200)),
   );
   const startIndex = $derived(
     isVirtualized ? Math.max(0, Math.floor(scrollTop / rowHeight) - overscan) : 0,
@@ -122,7 +136,7 @@
   });
 
   $effect(() => {
-    if (!content || status !== 'ready' || items.length === 0) {
+    if (interaction === 'passive' || !content || status !== 'ready' || items.length === 0) {
       hover = null;
       return;
     }
@@ -292,6 +306,20 @@
       data-state-kind="empty"
     />
   {/if}
+{:else if interaction === 'passive'}
+  <div
+    data-slot="list-view"
+    class={cn('min-w-0', className)}
+    role="list"
+    aria-label={ariaLabel}
+    {...restProps}
+  >
+    {#each items as item, index (getKey(item, index))}
+      <div data-slot="list-view-item" class="min-w-0" role="listitem">
+        {@render row({ item, index, selected: false, highlighted: false })}
+      </div>
+    {/each}
+  </div>
 {:else}
   <div
     bind:this={viewport}

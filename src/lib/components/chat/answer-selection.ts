@@ -1,3 +1,4 @@
+import type { ContentBlock } from '$shared/types';
 import type { ContentBlockGroup, RenderContentBlock } from '$lib/utils/messageParser';
 import { classifyToolResults } from './tool-result-pairing';
 
@@ -13,10 +14,49 @@ function isVisibleOutput(block: RenderContentBlock, standalone: ReadonlySet<unkn
   return !['text', 'thinking', 'tool_use', 'plan'].includes(block.type);
 }
 
+function usefulAnswer(block: ContentBlock): boolean {
+  if (block.type === 'text' || block.type === 'code') {
+    return Boolean((block.text ?? block.content ?? '').trim());
+  }
+  if (block.type === 'image') return Boolean(block.data || block.dataTruncated);
+  if (block.type === 'audio') return Boolean(block.data || block.transcript);
+  if (block.type === 'video') return Boolean(block.source || block.data);
+  if (block.type === 'file') return Boolean(block.data || block.attachmentId || block.fileName);
+  return block.type === 'nav-link';
+}
+
+/** Later housekeeping must not hide the latest meaningful written response. */
+export function getAnswerBoundary(blocks: readonly RenderContentBlock[]): {
+  lastToolIndex: number;
+  lastAnswerBlock: ContentBlock | null;
+} {
+  let latestToolIndex = -1;
+  let lastToolIndex = -1;
+  let lastAnswerBlock: ContentBlock | null = null;
+  let leafIndex = 0;
+  function visit(items: readonly RenderContentBlock[], reasoningPhase = false) {
+    for (const block of items) {
+      if (block.type === 'content_group') {
+        visit(block.children, reasoningPhase || block.isReasoningPhase === true);
+      } else {
+        if (block.type === 'tool_use') latestToolIndex = leafIndex;
+        else if (!reasoningPhase && usefulAnswer(block)) {
+          lastAnswerBlock = block;
+          lastToolIndex = latestToolIndex;
+        }
+        leafIndex += 1;
+      }
+    }
+  }
+  visit(blocks);
+  return { lastToolIndex: lastAnswerBlock ? lastToolIndex : latestToolIndex, lastAnswerBlock };
+}
+
 /**
- * Select every output leaf after the last tool leaf, including answer prose
- * inside authored groups. ACP thinking, rich output and late tool results can
- * split an answer into several blocks; none is a new answer boundary.
+ * Select the latest written response, including prose inside authored groups.
+ * Keep it visible while subsequent tools run, until newer output replaces it.
+ * ACP thinking, rich output and late tool results can split a response into
+ * several blocks; none is a new answer boundary.
  *
  * Reasoning-phase prose stays activity. Rich/action output remains visible
  * regardless of position. Groups with selected answer leaves are split without
@@ -25,20 +65,8 @@ function isVisibleOutput(block: RenderContentBlock, standalone: ReadonlySet<unkn
  */
 export function selectTurnAnswer(blocks: readonly RenderContentBlock[]): TurnAnswerSelection {
   const { standaloneResults } = classifyToolResults(blocks);
-  let lastToolIndex = -1;
+  const { lastToolIndex } = getAnswerBoundary(blocks);
   let leafIndex = 0;
-  function findLastTool(items: readonly RenderContentBlock[]) {
-    for (const block of items) {
-      if (block.type === 'content_group') {
-        findLastTool(block.children);
-      } else {
-        if (block.type === 'tool_use') lastToolIndex = leafIndex;
-        leafIndex += 1;
-      }
-    }
-  }
-  findLastTool(blocks);
-  leafIndex = 0;
 
   function partition(
     items: readonly RenderContentBlock[],

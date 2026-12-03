@@ -20,7 +20,6 @@ for (const grouped of [false, true]) {
     const host = await mount(StreamingToolEntryHost, { props: { grouped } });
     if (grouped) {
       const disclosure = host.getByTestId('response-group-disclosure');
-      await disclosure.dispatchEvent('click');
       await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
     }
     await expectBottomLocked(host);

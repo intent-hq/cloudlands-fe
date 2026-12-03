@@ -3,6 +3,7 @@
   import type { ContentBlock } from '$shared/types';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
+  import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import MessageContent from '../MessageContent.svelte';
   import HookWakeAttributionHeader from '../HookWakeAttributionHeader.svelte';
   import PrMonitorWakeAttributionHeader from '../PrMonitorWakeAttributionHeader.svelte';
@@ -10,6 +11,7 @@
   import ThinkingBlock from '../ThinkingBlock.svelte';
 
   const disposeStore = startRootStoreLifecycle(store, { startSagas: () => [] });
+  store.dispatch(setCollapseToolRuns(false));
   onDestroy(disposeStore);
 
   interface Props {

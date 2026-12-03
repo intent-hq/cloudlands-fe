@@ -3,22 +3,11 @@
   /**
    * MonitoredPrsRow Component
    *
-   * Faint row above the chat input (rendered ABOVE the background-hooks row
-   * when both exist) surfacing the active agent's monitored PRs (PROTOCOL
-   * §6.9): one inline disclosure row per active monitor. The summary label
-   * shows "<repo> #<number>: <title>", including the owner
-   * ("<owner>/<repo> #<number>") when the PR's owner differs from the
-   * workspace repository's owner or the workspace repository is unknown.
-   * Expanding the row reveals last-refresh details (readiness,
-   * checks/approvals/threads summary, last-change time, pending-emit
-   * status). While the daemon reports a forge rate-limit pause
-   * (`pausedUntil` in the future) the readiness line is replaced by a
-   * "monitoring paused until …" status and the checklist summaries are
-   * marked stale as of `lastPolledAt`; the kebab opens a 4-item action menu — check and flush
-   * (`prMonitor.flush` with `check: true`, always enabled), open the PR in
-   * the embedded browser panel, open it in the external browser, cancel
-   * monitor (`prMonitor.cancel`).
-   * Hidden entirely when the agent has no active monitors.
+   * Active PR/MR watches above the composer (PROTOCOL §6.9). Inline rows
+   * disclose reported readiness and checklist details; pills open dedicated
+   * details with visible navigation, fresh-check/delivery, and stop actions.
+   * Paused checklists retain their last-check timestamp. Mutations use the
+   * origin captured when controls opened and preserve management/stale guards.
    *
    * All wire traffic lives in the `prMonitor` slice + its companion read
    * saga (`pr-monitor-saga`): this component only dispatches flush/cancel
@@ -54,7 +43,10 @@
     monitorAvailabilitySummary,
     hasUnknownMonitorFacts,
     monitorNumber,
+    monitorChipLabel,
+    reviewMonitorTrayStatus,
   } from '$lib/utils/review-monitor-presentation';
+  import { useWatchTray } from './watch-tray-context';
   import { faGitlab } from '@fortawesome/free-brands-svg-icons';
   import {
     selectAgentReviewMonitors,
@@ -67,6 +59,9 @@
   } from '$store/renderer/slices/pr-monitor/pr-monitor-slice';
   import { store as appStore } from '$store/renderer/store';
   import KebabIcon from '$lib/components/icons/KebabIcon.svelte';
+  import WatchDetailsCard from './WatchDetailsCard.svelte';
+  import WatchPill from './WatchPill.svelte';
+  import PrWatchDetails from './PrWatchDetails.svelte';
   import {
     safeSubscriptionRowTransition,
     safeSubscriptionSlide,
@@ -88,6 +83,7 @@
     workspaceId: string;
     agentId: string;
     embedded?: boolean;
+    pills?: boolean;
     visible?: boolean;
     count?: number;
   }
@@ -96,9 +92,11 @@
     workspaceId,
     agentId,
     embedded: _embedded = false,
+    pills = false,
     visible = $bindable(false),
     count = $bindable(0),
   }: Props = $props();
+  const tray = useWatchTray();
   let expandedMonitorId = $state<string | null>(null);
   let disclosureKey = $state('');
   // Re-evaluated periodically so an elapsed pause deadline stops rendering
@@ -113,15 +111,28 @@
   });
 
   $effect(() => {
-    const nextKey = `${workspaceId}:${agentId}`;
+    const nextKey = `${workspaceId}:${agentId}:${pills}`;
     if (nextKey === disclosureKey) return;
     disclosureKey = nextKey;
-    expandedMonitorId = getExpandedPrMonitorId(workspaceId, agentId);
+    expandedMonitorId = pills ? null : getExpandedPrMonitorId(workspaceId, agentId);
   });
 
   function toggleMonitorDetails(monitorId: string) {
     expandedMonitorId = expandedMonitorId === monitorId ? null : monitorId;
     setExpandedPrMonitorId(workspaceId, agentId, expandedMonitorId);
+  }
+
+  function setMonitorPillOpen(monitor: PrMonitorRow, open: boolean) {
+    if (!open && expandedMonitorId !== monitor.monitorId) return;
+    if (open) captureActionTarget(monitor);
+    expandedMonitorId = open ? monitor.monitorId : null;
+    setExpandedPrMonitorId(workspaceId, agentId, expandedMonitorId);
+  }
+
+  function monitorPillLabel(monitor: PrMonitorRow): string {
+    return monitor.repo === workspaceRepo
+      ? monitorNumber(monitor, monitor.prNumber)
+      : monitorChipLabel(monitor, workspaceRepo);
   }
 
   // Writable stores mirror the props so the Redux selectors re-evaluate when
@@ -191,17 +202,17 @@
   // names a released session, so control actions wait for the fresh list.
   const actionsUnavailable = $derived($snapshotStatus$ === 'stale');
 
-  // A keyed row can be replaced while its menu remains open. Capture the
-  // action destination on open, never recover it from the current row on select.
+  // A watch can be replaced while its controls remain open. Capture the
+  // destination on open, never recover it from the current row on select.
   // A target captured from a stale row keeps its released-session origin even
-  // after the fresh list lands, so it stays unusable until the menu reopens.
-  let menuTarget = $state<
+  // after the fresh list lands, so it stays unusable until the controls reopen.
+  let actionTarget = $state<
     (Pick<PrMonitorRow, 'workspaceId' | 'monitorId' | 'origin'> & { stale: boolean }) | null
   >(null);
-  const menuActionsUnavailable = $derived(actionsUnavailable || menuTarget?.stale === true);
+  const targetActionsUnavailable = $derived(actionsUnavailable || actionTarget?.stale === true);
 
-  function captureMenuTarget(monitor: PrMonitorRow) {
-    menuTarget = {
+  function captureActionTarget(monitor: PrMonitorRow) {
+    actionTarget = {
       workspaceId: monitor.workspaceId,
       monitorId: monitor.monitorId,
       origin: monitor.origin ? { ...monitor.origin } : undefined,
@@ -210,21 +221,25 @@
   }
 
   function handleCheckAndFlush() {
-    if (!menuTarget?.origin || menuActionsUnavailable) return;
+    if (!actionTarget?.origin || targetActionsUnavailable) return;
     appStore.dispatch(
       flushPrMonitorRequested(
-        menuTarget.workspaceId,
-        menuTarget.monitorId,
+        actionTarget.workspaceId,
+        actionTarget.monitorId,
         true,
-        menuTarget.origin,
+        actionTarget.origin,
       ),
     );
   }
 
   function handleCancel() {
-    if (!menuTarget?.origin || menuActionsUnavailable) return;
+    if (!actionTarget?.origin || targetActionsUnavailable) return;
     appStore.dispatch(
-      cancelPrMonitorRequested(menuTarget.workspaceId, menuTarget.monitorId, menuTarget.origin),
+      cancelPrMonitorRequested(
+        actionTarget.workspaceId,
+        actionTarget.monitorId,
+        actionTarget.origin,
+      ),
     );
   }
 
@@ -431,7 +446,226 @@
   }
 </script>
 
-{#if activeMonitors.length === 0 && $snapshotStatus$ === 'failed'}
+{#snippet monitorRow(monitor: PrMonitorRow)}
+  {@const detailsId = `monitored-pr-details-${monitor.monitorId}`}
+  <div
+    class="overflow-hidden {SUBSCRIPTION_INSET_ROW_DIVIDER_CLASS}"
+    data-monitor-state={monitor.state}
+    data-monitor-paused={pauseDeadline(monitor) ? 'true' : undefined}
+    data-subscription-motion-row="pr-monitor"
+    role="group"
+    aria-label={monitorAccessibleLabel(monitorLabel(monitor), monitor)}
+    transition:safeSubscriptionRowTransition
+  >
+    <div
+      class="{SUBSCRIPTION_ROW_GEOMETRY_CLASS} {SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS}"
+      data-testid="monitored-pr-summary-row"
+    >
+      <Button
+        variant="plain"
+        type="button"
+        class="h-auto min-h-0 w-auto min-w-0 max-w-full flex-1 shrink justify-start overflow-hidden whitespace-nowrap rounded border-0 p-0! text-left {SUBSCRIPTION_LEADING_CONTENT_CLASS} {SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} {SUBSCRIPTION_ICON_BUTTON_CLASS} focus-visible:ring-1"
+        data-testid="monitored-pr-summary"
+        aria-label={monitorAccessibleLabel(monitorLabel(monitor), monitor)}
+        title={isMergeRequest(monitor)
+          ? monitorAccessibleLabel(monitorLabel(monitor), monitor)
+          : undefined}
+        data-subscription-row="pr-monitor"
+        aria-expanded={expandedMonitorId === monitor.monitorId}
+        aria-controls={detailsId}
+        onclick={() => toggleMonitorDetails(monitor.monitorId)}
+      >
+        <span
+          class="{SUBSCRIPTION_LEADING_COLUMN_CLASS} {SUBSCRIPTION_ICON_CLASS}"
+          data-testid="monitored-pr-icon"
+          aria-hidden="true"
+        >
+          <Fa
+            icon={isMergeRequest(monitor) ? faGitlab : faCodePullRequest}
+            size={16}
+            class={CHAT_OPERATIONAL_ICON_CLASS}
+          />
+        </span>
+        <span class="min-w-0 flex-1 truncate text-muted-foreground" data-testid="monitored-pr-label"
+          >{monitorLabel(monitor)}</span
+        >
+      </Button>
+      <div
+        class={SUBSCRIPTION_TRAILING_CONTROLS_CLASS}
+        data-testid="monitored-pr-trailing-controls"
+      >
+        <Menu.Root
+          onOpenChange={(open) => {
+            if (open) captureActionTarget(monitor);
+          }}
+        >
+          <Menu.Trigger>
+            {#snippet child({ props })}
+              <Button
+                {...props}
+                variant="plain"
+                size="icon-xs"
+                type="button"
+                onclick={(event) => {
+                  event.stopPropagation();
+                  (props.onclick as ((event: MouseEvent) => void) | undefined)?.(event);
+                }}
+                class="h-6 w-6 shrink-0 border-0 {SUBSCRIPTION_ICON_CLASS} {SUBSCRIPTION_ICON_BUTTON_CLASS} focus-visible:ring-1"
+                data-testid="monitored-pr-chip"
+                aria-label={isMergeRequest(monitor)
+                  ? monitorAccessibleLabel(monitorLabel(monitor), monitor)
+                  : m.chat_monitoredPrs_row_ariaLabel()}
+              >
+                <KebabIcon class="h-3 w-3" />
+              </Button>
+            {/snippet}
+          </Menu.Trigger>
+          <Menu.Content
+            side="top"
+            align="end"
+            collisionPadding={12}
+            class="monitored-pr-menu-content p-0"
+            aria-label={isMergeRequest(monitor)
+              ? monitorAccessibleLabel(monitorLabel(monitor), monitor)
+              : m.chat_monitoredPrs_row_ariaLabel()}
+          >
+            <div
+              class="flex w-full min-w-0 flex-col p-1"
+              data-testid="monitored-pr-menu"
+              data-viewport-padding="12"
+            >
+              {#if !$managementDenied$}
+                <Menu.Item
+                  class="type-caption h-auto w-full min-w-0 items-start whitespace-normal py-1.5 text-left"
+                  data-testid="monitored-pr-check-flush-item"
+                  disabled={targetActionsUnavailable}
+                  onSelect={handleCheckAndFlush}
+                >
+                  {#snippet leading()}<Fa icon={faArrowsRotate} />{/snippet}
+                  <span class="min-w-0 break-words">
+                    {m.chat_monitoredPrs_checkAndFlush_label()}
+                  </span>
+                </Menu.Item>
+              {/if}
+              <Menu.Item
+                class="type-caption h-auto w-full min-w-0 items-start whitespace-normal py-1.5 text-left"
+                data-testid="monitored-pr-open-in-app-item"
+                disabled={!prUrl(monitor)}
+                onSelect={() => handleOpenInApp(monitor)}
+              >
+                {#snippet leading()}<Fa icon={faWindowMaximize} />{/snippet}
+                <span class="min-w-0 break-words">
+                  {m.chat_monitoredPrs_openInApp_label()}
+                </span>
+              </Menu.Item>
+              <Menu.Item
+                class="type-caption h-auto w-full min-w-0 items-start whitespace-normal py-1.5 text-left"
+                data-testid="monitored-pr-open-external-item"
+                disabled={!prUrl(monitor)}
+                onSelect={() => handleOpenExternal(monitor)}
+              >
+                {#snippet leading()}<Fa icon={faArrowUpRightFromSquare} />{/snippet}
+                <span class="min-w-0 break-words">
+                  {m.chat_monitoredPrs_openInExternalBrowser_label()}
+                </span>
+              </Menu.Item>
+              {#if !$managementDenied$}
+                <Menu.Separator />
+                <Menu.Item
+                  class="type-caption h-auto w-full min-w-0 items-start whitespace-normal py-1.5 text-left"
+                  data-testid="monitored-pr-cancel-item"
+                  disabled={targetActionsUnavailable}
+                  onSelect={handleCancel}
+                >
+                  {#snippet leading()}<Fa icon={faXmark} />{/snippet}
+                  <span class="min-w-0 break-words">
+                    {m.chat_monitoredPrs_cancel_label()}
+                  </span>
+                </Menu.Item>
+              {/if}
+            </div>
+          </Menu.Content>
+        </Menu.Root>
+        <Button
+          variant="plain"
+          size="icon-xs"
+          type="button"
+          class="h-6 w-6 shrink-0 border-0 {SUBSCRIPTION_ICON_BUTTON_CLASS} focus-visible:ring-1"
+          data-testid="monitored-pr-disclosure"
+          aria-label={monitorAccessibleLabel(monitorLabel(monitor), monitor)}
+          aria-expanded={expandedMonitorId === monitor.monitorId}
+          aria-controls={detailsId}
+          onclick={(event) => {
+            event.stopPropagation();
+            toggleMonitorDetails(monitor.monitorId);
+          }}
+        >
+          <span
+            class="inline-flex h-6 w-6 shrink-0 items-center justify-center"
+            data-testid="monitored-pr-chevron"
+          >
+            <Fa
+              icon={faChevronDown}
+              size={16}
+              class="{SUBSCRIPTION_CHEVRON_SIZE_CLASS} {SUBSCRIPTION_CHEVRON_CLASS} {expandedMonitorId ===
+              monitor.monitorId
+                ? ''
+                : 'rotate-90'}"
+            />
+          </span>
+        </Button>
+      </div>
+    </div>
+    {#if expandedMonitorId === monitor.monitorId}
+      <div
+        id={detailsId}
+        class="grid gap-1 overflow-hidden text-xs text-muted-foreground {SUBSCRIPTION_WAKE_BODY_PADDING_CLASS}"
+        data-testid="monitored-pr-details"
+        transition:safeSubscriptionSlide
+      >
+        <span class="text-muted-foreground" data-testid="monitored-pr-readiness"
+          >{readinessSummary(monitor)}</span
+        >
+        {#if !workspaceRepo || monitor.repo !== workspaceRepo}
+          <!-- i18n-ignore (org/repo#number identifier, not user-facing prose) -->
+          <span class="text-muted-foreground"
+            >{monitor.repo}{monitorNumber(monitor, monitor.prNumber)}</span
+          >
+        {/if}
+        {#if checksSummary(monitor)}
+          <span class="text-muted-foreground">{staleSummary(monitor, checksSummary(monitor))}</span>
+        {/if}
+        {#if approvalsSummary(monitor)}
+          <span class="text-muted-foreground"
+            >{staleSummary(monitor, approvalsSummary(monitor))}</span
+          >
+        {/if}
+        {#if threadsSummary(monitor)}
+          <span class="text-muted-foreground">{staleSummary(monitor, threadsSummary(monitor))}</span
+          >
+        {/if}
+        {#if monitor.lastChangeAt}
+          <span class="text-muted-foreground">
+            {m.chat_monitoredPrs_details_lastChangeAt({
+              time: formatDateTime(monitor.lastChangeAt),
+            })}
+          </span>
+        {/if}
+        {#if monitor.hasPendingChanges}
+          <span class="text-muted-foreground" data-testid="monitored-pr-pending">
+            {monitor.pendingChanges.length === 1
+              ? m.chat_monitoredPrs_hover_pending_one()
+              : m.chat_monitoredPrs_hover_pending_many({
+                  count: formatInteger(monitor.pendingChanges.length),
+                })}
+          </span>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet snapshotFailure()}
   <div
     class="flex min-h-10 items-center gap-2 px-3 py-2 text-muted-foreground {SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS}"
     data-testid="pr-monitors-snapshot-status"
@@ -440,12 +674,22 @@
   >
     <span>{m.chat_monitoredPrs_loadFailed_error()}</span>
   </div>
+{/snippet}
+
+{#if activeMonitors.length === 0 && $snapshotStatus$ === 'failed'}
+  {#if pills}
+    <WatchPill label={m.chat_monitoredPrs_loadFailed_error()} watchId="pr-monitors-error" attention>
+      <WatchDetailsCard title={m.chat_monitoredPrs_loadFailed_error()} />
+    </WatchPill>
+  {:else}
+    {@render snapshotFailure()}
+  {/if}
 {/if}
 
 {#if activeMonitors.length > 0}
   <div
     bind:this={rowElement}
-    class="w-full min-w-0 max-w-full"
+    class={pills ? 'contents' : 'w-full min-w-0 max-w-full'}
     role="group"
     aria-label={activeMonitors.every(isMergeRequest)
       ? m.chat_monitoredMrs_row_ariaLabel()
@@ -456,226 +700,60 @@
     transition:safeDisclosureTransition={{ tier: 'moderate' }}
   >
     {#each activeMonitors as monitor (monitor.monitorId)}
-      {@const detailsId = `monitored-pr-details-${monitor.monitorId}`}
-      <div
-        class="overflow-hidden {SUBSCRIPTION_INSET_ROW_DIVIDER_CLASS}"
-        data-monitor-state={monitor.state}
-        data-monitor-paused={pauseDeadline(monitor) ? 'true' : undefined}
-        data-subscription-motion-row="pr-monitor"
-        role="group"
-        aria-label={monitorAccessibleLabel(monitorLabel(monitor), monitor)}
-        transition:safeSubscriptionRowTransition
-      >
-        <div
-          class="{SUBSCRIPTION_ROW_GEOMETRY_CLASS} {SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS}"
-          data-testid="monitored-pr-summary-row"
+      {#if pills}
+        {@const trayStatus = tray ? reviewMonitorTrayStatus(monitor, now) : undefined}
+        <WatchPill
+          label={tray ? monitorTitle(monitor) : monitorPillLabel(monitor)}
+          status={trayStatus?.label}
+          attention={trayStatus?.attention}
+          ariaLabel={monitorAccessibleLabel(monitorLabel(monitor), monitor)}
+          description={monitorAccessibleLabel(
+            `${monitor.repo} ${monitorNumber(monitor, monitor.prNumber)}: ${monitorTitle(monitor)}`,
+            monitor,
+          )}
+          watchId={monitor.monitorId}
+          contentClass="w-96 rounded-(--panel-shell-radius) p-0"
+          open={expandedMonitorId === monitor.monitorId}
+          onOpenChange={(open) => setMonitorPillOpen(monitor, open)}
         >
-          <Button
-            variant="plain"
-            type="button"
-            class="h-auto min-h-0 w-auto min-w-0 max-w-full flex-1 shrink justify-start overflow-hidden whitespace-nowrap rounded border-0 p-0! text-left {SUBSCRIPTION_LEADING_CONTENT_CLASS} {SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} {SUBSCRIPTION_ICON_BUTTON_CLASS} focus-visible:ring-1"
-            data-testid="monitored-pr-summary"
-            aria-label={monitorAccessibleLabel(monitorLabel(monitor), monitor)}
-            title={isMergeRequest(monitor)
-              ? monitorAccessibleLabel(monitorLabel(monitor), monitor)
-              : undefined}
-            data-subscription-row="pr-monitor"
-            aria-expanded={expandedMonitorId === monitor.monitorId}
-            aria-controls={detailsId}
-            onclick={() => toggleMonitorDetails(monitor.monitorId)}
-          >
-            <span
-              class="{SUBSCRIPTION_LEADING_COLUMN_CLASS} {SUBSCRIPTION_ICON_CLASS}"
-              data-testid="monitored-pr-icon"
-              aria-hidden="true"
-            >
-              <Fa
-                icon={isMergeRequest(monitor) ? faGitlab : faCodePullRequest}
-                size={16}
-                class={CHAT_OPERATIONAL_ICON_CLASS}
-              />
-            </span>
-            <span
-              class="min-w-0 flex-1 truncate text-muted-foreground"
-              data-testid="monitored-pr-label">{monitorLabel(monitor)}</span
-            >
-          </Button>
-          <div
-            class={SUBSCRIPTION_TRAILING_CONTROLS_CLASS}
-            data-testid="monitored-pr-trailing-controls"
-          >
-            <Menu.Root
-              onOpenChange={(open) => {
-                if (open) captureMenuTarget(monitor);
-              }}
-            >
-              <Menu.Trigger>
-                {#snippet child({ props })}
-                  <Button
-                    {...props}
-                    variant="plain"
-                    size="icon-xs"
-                    type="button"
-                    onclick={(event) => {
-                      event.stopPropagation();
-                      (props.onclick as ((event: MouseEvent) => void) | undefined)?.(event);
-                    }}
-                    class="h-6 w-6 shrink-0 border-0 {SUBSCRIPTION_ICON_CLASS} {SUBSCRIPTION_ICON_BUTTON_CLASS} focus-visible:ring-1"
-                    data-testid="monitored-pr-chip"
-                    aria-label={isMergeRequest(monitor)
-                      ? monitorAccessibleLabel(monitorLabel(monitor), monitor)
-                      : m.chat_monitoredPrs_row_ariaLabel()}
-                  >
-                    <KebabIcon class="h-3 w-3" />
-                  </Button>
-                {/snippet}
-              </Menu.Trigger>
-              <Menu.Content
-                side="top"
-                align="end"
-                collisionPadding={12}
-                class="monitored-pr-menu-content p-0"
-                aria-label={isMergeRequest(monitor)
-                  ? monitorAccessibleLabel(monitorLabel(monitor), monitor)
-                  : m.chat_monitoredPrs_row_ariaLabel()}
-              >
-                <div
-                  class="flex w-full min-w-0 flex-col p-1"
-                  data-testid="monitored-pr-menu"
-                  data-viewport-padding="12"
-                >
-                  {#if !$managementDenied$}
-                    <Menu.Item
-                      class="type-caption h-auto w-full min-w-0 items-start whitespace-normal py-1.5 text-left"
-                      data-testid="monitored-pr-check-flush-item"
-                      disabled={menuActionsUnavailable}
-                      onSelect={handleCheckAndFlush}
-                    >
-                      {#snippet leading()}<Fa icon={faArrowsRotate} />{/snippet}
-                      <span class="min-w-0 break-words">
-                        {m.chat_monitoredPrs_checkAndFlush_label()}
-                      </span>
-                    </Menu.Item>
-                  {/if}
-                  <Menu.Item
-                    class="type-caption h-auto w-full min-w-0 items-start whitespace-normal py-1.5 text-left"
-                    data-testid="monitored-pr-open-in-app-item"
-                    disabled={!prUrl(monitor)}
-                    onSelect={() => handleOpenInApp(monitor)}
-                  >
-                    {#snippet leading()}<Fa icon={faWindowMaximize} />{/snippet}
-                    <span class="min-w-0 break-words">
-                      {m.chat_monitoredPrs_openInApp_label()}
-                    </span>
-                  </Menu.Item>
-                  <Menu.Item
-                    class="type-caption h-auto w-full min-w-0 items-start whitespace-normal py-1.5 text-left"
-                    data-testid="monitored-pr-open-external-item"
-                    disabled={!prUrl(monitor)}
-                    onSelect={() => handleOpenExternal(monitor)}
-                  >
-                    {#snippet leading()}<Fa icon={faArrowUpRightFromSquare} />{/snippet}
-                    <span class="min-w-0 break-words">
-                      {m.chat_monitoredPrs_openInExternalBrowser_label()}
-                    </span>
-                  </Menu.Item>
-                  {#if !$managementDenied$}
-                    <Menu.Separator />
-                    <Menu.Item
-                      class="type-caption h-auto w-full min-w-0 items-start whitespace-normal py-1.5 text-left"
-                      data-testid="monitored-pr-cancel-item"
-                      disabled={menuActionsUnavailable}
-                      onSelect={handleCancel}
-                    >
-                      {#snippet leading()}<Fa icon={faXmark} />{/snippet}
-                      <span class="min-w-0 break-words">
-                        {m.chat_monitoredPrs_cancel_label()}
-                      </span>
-                    </Menu.Item>
-                  {/if}
-                </div>
-              </Menu.Content>
-            </Menu.Root>
-            <Button
-              variant="plain"
-              size="icon-xs"
-              type="button"
-              class="h-6 w-6 shrink-0 border-0 {SUBSCRIPTION_ICON_BUTTON_CLASS} focus-visible:ring-1"
-              data-testid="monitored-pr-disclosure"
-              aria-label={monitorAccessibleLabel(monitorLabel(monitor), monitor)}
-              aria-expanded={expandedMonitorId === monitor.monitorId}
-              aria-controls={detailsId}
-              onclick={(event) => {
-                event.stopPropagation();
-                toggleMonitorDetails(monitor.monitorId);
-              }}
-            >
-              <span
-                class="inline-flex h-6 w-6 shrink-0 items-center justify-center"
-                data-testid="monitored-pr-chevron"
-              >
-                <Fa
-                  icon={faChevronDown}
-                  size={16}
-                  class="{SUBSCRIPTION_CHEVRON_SIZE_CLASS} {SUBSCRIPTION_CHEVRON_CLASS} {expandedMonitorId ===
-                  monitor.monitorId
-                    ? ''
-                    : 'rotate-90'}"
-                />
-              </span>
-            </Button>
-          </div>
-        </div>
-        {#if expandedMonitorId === monitor.monitorId}
-          <div
-            id={detailsId}
-            class="grid gap-1 overflow-hidden text-xs text-muted-foreground {SUBSCRIPTION_WAKE_BODY_PADDING_CLASS}"
-            data-testid="monitored-pr-details"
-            transition:safeSubscriptionSlide
-          >
-            <span class="text-muted-foreground" data-testid="monitored-pr-readiness"
-              >{readinessSummary(monitor)}</span
-            >
-            {#if !workspaceRepo || monitor.repo !== workspaceRepo}
-              <!-- i18n-ignore (org/repo#number identifier, not user-facing prose) -->
-              <span class="text-muted-foreground"
-                >{monitor.repo}{monitorNumber(monitor, monitor.prNumber)}</span
-              >
-            {/if}
-            {#if checksSummary(monitor)}
-              <span class="text-muted-foreground"
-                >{staleSummary(monitor, checksSummary(monitor))}</span
-              >
-            {/if}
-            {#if approvalsSummary(monitor)}
-              <span class="text-muted-foreground"
-                >{staleSummary(monitor, approvalsSummary(monitor))}</span
-              >
-            {/if}
-            {#if threadsSummary(monitor)}
-              <span class="text-muted-foreground"
-                >{staleSummary(monitor, threadsSummary(monitor))}</span
-              >
-            {/if}
-            {#if monitor.lastChangeAt}
-              <span class="text-muted-foreground">
-                {m.chat_monitoredPrs_details_lastChangeAt({
-                  time: formatDateTime(monitor.lastChangeAt),
-                })}
-              </span>
-            {/if}
+          {#snippet leading()}
+            <Fa
+              icon={isMergeRequest(monitor) ? faGitlab : faCodePullRequest}
+              class={CHAT_OPERATIONAL_ICON_CLASS}
+            />
+          {/snippet}
+          {#snippet trailing()}
             {#if monitor.hasPendingChanges}
-              <span class="text-muted-foreground" data-testid="monitored-pr-pending">
-                {monitor.pendingChanges.length === 1
-                  ? m.chat_monitoredPrs_hover_pending_one()
-                  : m.chat_monitoredPrs_hover_pending_many({
-                      count: formatInteger(monitor.pendingChanges.length),
-                    })}
-              </span>
+              <span class="size-1.5 rounded-full bg-current opacity-60" aria-hidden="true"></span>
             {/if}
-          </div>
-        {/if}
-      </div>
+          {/snippet}
+          <PrWatchDetails
+            title={monitorTitle(monitor)}
+            reference={`${monitor.repo} ${monitorNumber(monitor, monitor.prNumber)}`}
+            mergeRequest={isMergeRequest(monitor)}
+            readiness={readinessSummary(monitor)}
+            checks={staleSummary(monitor, checksSummary(monitor))}
+            approvals={staleSummary(monitor, approvalsSummary(monitor))}
+            threads={staleSummary(monitor, threadsSummary(monitor))}
+            updated={monitor.lastChangeAt
+              ? m.chat_prWatchDetails_updated_label({
+                  time: formatRelativeTime(monitor.lastChangeAt, { now: new Date(now) }),
+                })
+              : undefined}
+            updatedTitle={monitor.lastChangeAt ? formatDateTime(monitor.lastChangeAt) : undefined}
+            pendingCount={monitor.hasPendingChanges ? monitor.pendingChanges.length : 0}
+            canManage={!$managementDenied$}
+            actionsDisabled={targetActionsUnavailable || !actionTarget?.origin}
+            canNavigate={!!prUrl(monitor)}
+            onOpenInApp={() => handleOpenInApp(monitor)}
+            onOpenExternal={() => handleOpenExternal(monitor)}
+            onCheck={handleCheckAndFlush}
+            onStop={handleCancel}
+          />
+        </WatchPill>
+      {:else}
+        {@render monitorRow(monitor)}
+      {/if}
     {/each}
   </div>
 {/if}

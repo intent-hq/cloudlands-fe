@@ -234,12 +234,27 @@ describe('panel scope work', () => {
     expect(panel.locate(entry.key)?.height).toBe(56);
     expect(panel.locate(entry.key)?.node).toBeUndefined();
 
-    // The current owner's width change must still discard its stale geometry.
+    // An unmounted row keeps provisional spacer geometry across width changes;
+    // it cannot certify navigation until a current node has been measured.
     vi.mocked(second.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 300, 56));
     window.dispatchEvent(new Event('resize'));
     frame();
-    expect(panel.measuredHeight(entry.key)).toBeUndefined();
-    expect(panel.summaryHeight(entry.key)).toBe(28);
+    expect(panel.measuredHeight(entry.key)).toBe(56);
+    expect(panel.summaryHeight(entry.key)).toBe(40);
+    expect(panel.locate(entry.key)?.node).toBeUndefined();
+    expect(panel.locate(entry.key)?.observation).toBeUndefined();
+    const currentRow = node();
+    const currentHeader = node();
+    currentHeader.setAttribute('data-operational-disclosure-row', '');
+    vi.mocked(currentRow.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 300, 84));
+    vi.mocked(currentHeader.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 300, 32));
+    currentRow.append(currentHeader);
+    second.append(currentRow);
+    panel.watch(currentRow, entry.key);
+    frame();
+    expect(panel.measuredHeight(entry.key)).toBe(84);
+    expect(panel.summaryHeight(entry.key)).toBe(32);
+    expect(panel.locate(entry.key)?.node).toBe(currentRow);
   });
 
   it('does not accept a retired group header measurement after a scope transfer', () => {

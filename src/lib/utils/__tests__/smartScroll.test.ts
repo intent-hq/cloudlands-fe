@@ -242,7 +242,7 @@ describe('captureScrollAnchor / restoreScrollAnchor', () => {
       container.scrollTop = 550;
       expect(isFollowingBottom(container)).toBe(false);
       const anchor = captureScrollAnchor(container);
-      expect(anchor.isNearBottom).toBe(true);
+      expect(anchor.isNearBottom).toBe(false);
       expect(canRestoreScrollAnchor(container, anchor)).toBe(true);
       row.getBoundingClientRect = () =>
         ({ top: 320, bottom: 360, left: 0, right: 0, width: 0, height: 40 }) as DOMRect;
@@ -282,6 +282,24 @@ describe('captureScrollAnchor / restoreScrollAnchor', () => {
     restoreScrollAnchor(container, { ...anchor, element: anchorEl });
     expect(container.scrollTop).toBe(800);
   });
+
+  it.each([
+    { following: false, scrollHeight: 650, expectedAnchor: true },
+    { following: true, scrollHeight: 2000, expectedAnchor: false },
+  ])(
+    'honors explicit bottom-follow state ($following) over proximity',
+    ({ following, scrollHeight, expectedAnchor }) => {
+      const container = makeScrollContainer({ scrollTop: 0, scrollHeight, clientHeight: 600 });
+      const reading = addMessage(container, 'reading', 20);
+      const anchor = captureScrollAnchor(container, undefined, { isFollowingBottom: following });
+      expect(anchor.isNearBottom).toBe(following);
+      expect(anchor.element).toBe(expectedAnchor ? reading : null);
+      reading.getBoundingClientRect = () =>
+        ({ top: 52, bottom: 92, left: 0, right: 0, width: 0, height: 40 }) as DOMRect;
+      restoreScrollAnchor(container, anchor);
+      expect(container.scrollTop).toBe(expectedAnchor ? 32 : 0);
+    },
+  );
 
   it('restores gracefully when the anchor element was removed from the DOM', () => {
     const container = makeScrollContainer({

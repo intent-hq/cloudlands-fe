@@ -1,4 +1,4 @@
-/** Measure real message rows after hydration/layout, never virtual extents. */
+/** Measure rendered reading surfaces after hydration/layout, never virtual extents. */
 interface ViewportFillOptions {
   enabled: boolean;
   /** Changes when a page, snapshot, or fetch state settles. */
@@ -12,6 +12,16 @@ export function fillChatViewport(viewport: HTMLElement, initial: ViewportFillOpt
   let frame: number | undefined;
   let disposed = false;
   const observed = new Set<Element>();
+  // Measure the live conversation including quiet updates and inter-turn space.
+  // Keep raw rows as the fallback, without counting nested content twice.
+  const surfaceSelector =
+    '[data-live-request-conversation], [data-lazy-turn-key], [data-message-id]';
+  function readingSurfaces() {
+    return [...viewport.querySelectorAll<HTMLElement>(surfaceSelector)].filter((row) => {
+      const ancestor = row.parentElement?.closest(surfaceSelector);
+      return !ancestor || !viewport.contains(ancestor);
+    });
+  }
 
   function measure() {
     frame = undefined;
@@ -19,11 +29,7 @@ export function fillChatViewport(viewport: HTMLElement, initial: ViewportFillOpt
     if (viewport.clientHeight === 0 || !viewport.checkVisibility({ visibilityProperty: true }))
       return;
     const rows = [...viewport.querySelectorAll<HTMLElement>('[data-lazy-turn-key]')];
-    const selector = '[data-lazy-turn-key], [data-message-id]';
-    const messages = [...viewport.querySelectorAll<HTMLElement>(selector)].filter((row) => {
-      const ancestor = row.parentElement?.closest(selector);
-      return !ancestor || !viewport.contains(ancestor);
-    });
+    const messages = readingSurfaces();
     let renderedHeight = 0;
     for (const message of messages) {
       const placeholderSelector = '[data-lazy-visible="false"]';
@@ -64,10 +70,7 @@ export function fillChatViewport(viewport: HTMLElement, initial: ViewportFillOpt
   let resize: ResizeObserver | undefined;
   let mutation: MutationObserver | undefined;
   function observeRows() {
-    const current = new Set<Element>([
-      viewport,
-      ...viewport.querySelectorAll('[data-lazy-turn-key], [data-message-id]'),
-    ]);
+    const current = new Set<Element>([viewport, ...viewport.querySelectorAll(surfaceSelector)]);
     for (const row of observed) {
       if (!current.has(row)) {
         resize?.unobserve(row);

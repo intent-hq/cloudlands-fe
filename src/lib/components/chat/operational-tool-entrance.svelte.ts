@@ -55,3 +55,22 @@ export function createToolEntranceReservations(
     return pending.has(item.key) ? { ...item, estimatedHeight: 1 } : item;
   };
 }
+
+/** Apply content entrance motion once per persistent key. */
+export function createContentEntranceAction(animatedKeys: Set<string>) {
+  return (node: HTMLElement, params: { animate: boolean; key: string }) => {
+    if (!params.animate || animatedKeys.has(params.key)) return {};
+    animatedKeys.add(params.key);
+    node.classList.add('content-block--animate-in');
+    function onEnd() {
+      node.classList.remove('content-block--animate-in');
+      node.removeEventListener('animationend', onEnd);
+    }
+    node.addEventListener('animationend', onEnd);
+    return {
+      destroy() {
+        node.removeEventListener('animationend', onEnd);
+      },
+    };
+  };
+}

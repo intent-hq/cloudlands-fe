@@ -207,7 +207,7 @@ describe('direct message seek pagination ownership', () => {
         await settle();
         expect(mock.getConversation.mock.calls).toEqual([
           [AGENT, 5, undefined, 'm-500', undefined, WS],
-          [AGENT, 5, direction === 'older' ? 'before-498' : 'after-502', undefined, undefined, WS],
+          [AGENT, 50, direction === 'older' ? 'before-498' : 'after-502', undefined, undefined, WS],
         ]);
         expect(run.tail()?.map((m) => m.id)).toEqual(rows(995).map((m) => m.id));
         expect(run.history()?.messages.map((m) => m.id)).toEqual(

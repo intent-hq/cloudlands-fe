@@ -5,7 +5,7 @@
  * Simulates the full flow from daemon deltas → ChatTranscriptReconciler → StreamingMessageContent.
  */
 import { cleanup, screen, waitFor } from '@testing-library/svelte';
-import { render } from './operational-renderer-test';
+import { fireEvent, render } from './operational-renderer-test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatTranscriptReconciler } from '$lib/client/live/live-chat-client';
 import { warmImport } from '../../../../test/warm-import';
@@ -21,7 +21,9 @@ vi.mock('$lib/components/markdown/MarkdownViewer.svelte', async () => ({
 
 // Mock the store to enable thinking blocks
 const storeState = vi.hoisted(() => ({
-  current: { userPreferences: { showReasoningBlocks: true } } as Record<string, unknown>,
+  current: {
+    userPreferences: { showReasoningBlocks: true, collapseToolRuns: false },
+  } as Record<string, unknown>,
 }));
 
 vi.mock('$store/renderer/store', async () => {
@@ -31,7 +33,9 @@ vi.mock('$store/renderer/store', async () => {
 });
 
 afterEach(() => {
-  storeState.current = { userPreferences: { showReasoningBlocks: true } };
+  storeState.current = {
+    userPreferences: { showReasoningBlocks: true, collapseToolRuns: false },
+  };
   cleanup();
 });
 
@@ -113,7 +117,7 @@ describe('ThinkingBlock — live streaming integration', () => {
     expect(updatedButton.getAttribute('aria-expanded')).toBe('true');
   });
 
-  it('thinking block stays expanded while accumulating, collapses when text starts', async () => {
+  it('keeps full-transcript thinking expanded when text starts and allows manual collapse', async () => {
     const StreamingMessageContent = (await import('../StreamingMessageContent.svelte')).default;
     const reconciler = new ChatTranscriptReconciler();
 
@@ -163,18 +167,21 @@ describe('ThinkingBlock — live streaming integration', () => {
     transcript = reconciler.transcript();
     rerender({ content: transcript.messages[0].contentBlocks || [], isStreaming: true });
 
-    // Completed headingless thinking collapses into its disclosure when the
-    // answer starts (intent-hq/intent#3753: never re-typed to inline prose).
+    // Full transcript keeps authored reasoning visible after the answer starts.
     await waitFor(() => {
       const toggle = screen.getByRole('button', { name: 'Reasoning' });
-      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
     });
+    expect(screen.getAllByTestId('markdown-viewer').map((viewer) => viewer.textContent)).toEqual([
+      'Reasoning...',
+      'Answer: 42.',
+    ]);
 
-    // Wait for collapse transition to complete
-    await new Promise((r) => setTimeout(r, 300));
-
-    // Only the text block viewer stays visible (thinking collapsed)
-    const viewers = screen.getAllByTestId('markdown-viewer');
-    expect(viewers.map((viewer) => viewer.textContent)).toEqual(['Answer: 42.']);
+    await fireEvent.click(screen.getByRole('button', { name: 'Reasoning' }));
+    await waitFor(() => {
+      expect(screen.getAllByTestId('markdown-viewer').map((viewer) => viewer.textContent)).toEqual([
+        'Answer: 42.',
+      ]);
+    });
   });
 });

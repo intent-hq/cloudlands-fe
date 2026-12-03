@@ -1,9 +1,10 @@
 <script lang="ts">
   import { provideOperationalPanel } from '../operational-panel.svelte';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { ContentBlock } from '$shared/types';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
+  import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import StreamingMessageContent from '../StreamingMessageContent.svelte';
   import MessageContent from '../MessageContent.svelte';
 
@@ -19,6 +20,7 @@
     contentOverride,
     documentScroll = false,
     horizontallyClipped = false,
+    fullTranscript = true,
   }: {
     live?: boolean;
     nestedResult?: boolean;
@@ -31,6 +33,7 @@
     contentOverride?: ContentBlock[];
     documentScroll?: boolean;
     horizontallyClipped?: boolean;
+    fullTranscript?: boolean;
   } = $props();
   let scrollRoot = $state<HTMLElement>();
   const panel = provideOperationalPanel(() => (documentScroll ? undefined : scrollRoot));
@@ -44,6 +47,11 @@
     };
   }
   const dispose = startRootStoreLifecycle(store, { startSagas: () => [] });
+  store.dispatch(setCollapseToolRuns(!untrack(() => fullTranscript)));
+  $effect(() => {
+    const raw = fullTranscript;
+    untrack(() => store.dispatch(setCollapseToolRuns(!raw)));
+  });
   onDestroy(dispose);
   const content = $derived.by(() =>
     Array.from({ length: messages }, (_, message) => {

@@ -9,8 +9,12 @@
   import PanelLayout from '$lib/components/layout/panel-system/PanelLayout.svelte';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
-  import { previousUserMessageLoadSaga } from '$store/renderer/slices/chat-state/sagas/chat-scrollback-saga';
+  import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { startChatFixtureSagas } from '../../../../test/chat-fixture-sagas';
+  import {
+    chatScrollbackSaga,
+    previousUserMessageLoadSaga,
+  } from '$store/renderer/slices/chat-state/sagas/chat-scrollback-saga';
   import {
     addMessage,
     bulkUpsertSessions,
@@ -34,15 +38,6 @@
   const workspaceId = 'message-navigator-integration';
   const agentId = 'message-navigator-agent';
   const timestamp = '2026-08-16T04:00:00.000Z';
-  // The draft saga answers the composer's draft restore. Without it the draft gate
-  // stays up until its 5 s fallback, then the composer shrinks and every row pinned to
-  // the bottom drops by the gate's height, under whatever the test is pointing at.
-  const disposeStore = startRootStoreLifecycle(store, {
-    startSagas: (target) => [
-      target.runSaga(previousUserMessageLoadSaga),
-      ...startChatFixtureSagas(target),
-    ],
-  });
   let {
     theme = 'light',
     messages: fixtureMessages,
@@ -54,6 +49,8 @@
     deferPages = false,
     discardSnapshot = false,
     retired = false,
+    fullScrollbackSaga = false,
+    condensed = false,
   }: {
     theme?: 'light' | 'dark';
     messages?: AgentMessage[];
@@ -67,7 +64,15 @@
     deferPages?: boolean;
     discardSnapshot?: boolean;
     retired?: boolean;
+    fullScrollbackSaga?: boolean;
+    condensed?: boolean;
   } = $props();
+  const disposeStore = startRootStoreLifecycle(store, {
+    startSagas: (target) => [
+      target.runSaga(fullScrollbackSaga ? chatScrollbackSaga : previousUserMessageLoadSaga),
+      ...startChatFixtureSagas(target),
+    ],
+  });
 
   $effect(() => {
     const root = document.documentElement;
@@ -172,6 +177,7 @@
       updatedAt: timestamp,
     } as never),
   );
+  store.dispatch(setCollapseToolRuns(condensed));
   store.dispatch(bulkUpsertSessions([session], { preserveExplicitRuntimeFlags: false }));
   if (discardSnapshot) {
     store.dispatch(
@@ -240,6 +246,7 @@
   let pageResponses = $state(0);
   let panelMounted = $state(true);
   let pageRequests = $state<string[]>([]);
+  let pageBudgets = $state<number[]>([]);
   const pendingPages: (() => void)[] = [];
   const originalGetConversation = appClient.agents.getConversation;
   if (conversationPages.length > 0) {
@@ -254,12 +261,13 @@
       if (
         requestedAgentId !== agentId ||
         requestedWorkspaceId !== workspaceId ||
-        limit !== 5 ||
+        (limit !== 5 && !(fullScrollbackSaga && limit === 50)) ||
         ordinal !== undefined
       )
         throw new Error('Unexpected conversation request');
       const pageIndex = pageRequests.length;
       pageRequests = [...pageRequests, token ?? anchor ?? 'unanchored'];
+      pageBudgets = [...pageBudgets, limit];
       if (deferPages) await new Promise<void>((resolve) => pendingPages.push(resolve));
       pageResponses++;
       const page = conversationPages[pageIndex];
@@ -293,6 +301,7 @@
   <span class="sr-only" data-testid="navigation-state">{JSON.stringify($navigationState$)}</span>
   <span class="sr-only" data-testid="page-responses">{pageResponses}</span>
   <span class="sr-only" data-testid="page-requests">{JSON.stringify(pageRequests)}</span>
+  <span class="sr-only" data-testid="page-budgets">{JSON.stringify(pageBudgets)}</span>
   <button class="sr-only" data-testid="release-page" onclick={() => pendingPages.shift()?.()}
     >Release page</button
   >

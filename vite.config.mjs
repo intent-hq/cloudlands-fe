@@ -644,7 +644,9 @@ export default defineConfig(({ command, mode, isPreview }, testOverrides = {}) =
       'process.env.INTENT_BUILD_TARGET': JSON.stringify(isWebBuild ? 'web' : 'electron'),
       // Never compile production web credentials into versioned static JS.
       // /runtime-config.js is loaded before the application bootstrap instead.
-      'process.env.VITE_INTENTD_WS_URL': JSON.stringify(isProductionWebBuild ? '' : browserWsUrl),
+      'import.meta.env.VITE_INTENTD_WS_URL': JSON.stringify(
+        isProductionWebBuild ? '' : browserWsUrl,
+      ),
       ...webDefines,
       __APP_VERSION__: JSON.stringify(packageJson.version),
       __DEV_GIT_BRANCH__: JSON.stringify(

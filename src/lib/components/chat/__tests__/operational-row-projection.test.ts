@@ -23,7 +23,7 @@ describe('reasoning row projection', () => {
   });
 });
 
-import { createWindowItemProjector } from '../operational-window-items';
+import { createWindowItemProjector, projectGroupHeaders } from '../operational-window-items';
 let projectWindowItems: ReturnType<typeof createWindowItemProjector>;
 beforeEach(() => {
   projectWindowItems = createWindowItemProjector();
@@ -32,6 +32,25 @@ import { groupContentBlocks, type ContentBlockGroup } from '$lib/utils/messagePa
 import type { ContentBlock } from '$shared/types';
 
 describe('canonical renderer rows', () => {
+  it('changes headerless wrapper kind without changing canonical identity or source paths', () => {
+    const group: ContentBlockGroup = {
+      type: 'content_group',
+      name: 'Work',
+      isStreaming: false,
+      children: [{ type: 'tool_use', id: 'inspect', name: 'inspect', input: {} }],
+    };
+    const raw = projectWindowItems([group], 'message', () => true);
+    const collapsed = projectGroupHeaders(raw, false);
+    expect(raw[0].kind).toBe('group');
+    expect(collapsed[0]).toEqual({ ...raw[0], kind: 'content' });
+    expect(collapsed[0].block).toBe(group);
+    expect(projectGroupHeaders(raw, true)).toBe(raw);
+    const reopened = projectWindowItems([group], 'message', () => true);
+    expect(reopened[0].key).toBe(collapsed[0].key);
+    expect(reopened[0].navigation).toEqual(collapsed[0].navigation);
+    expect(reopened[0].kind).toBe('group');
+  });
+
   it('continues an unanchored streaming tag after a closed same-name group is prepended', () => {
     const initial = projectWindowItems(
       groupContentBlocks([{ type: 'text', text: '<group:Work>' }], true),

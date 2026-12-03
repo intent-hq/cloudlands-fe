@@ -22,13 +22,18 @@ for (const scenario of [
     await expect(button).toHaveCount(0);
     await wheelUntilScrolled(viewport, { deltaY: -1400 });
     await expect(button).toBeVisible();
-    const [buttonBox, viewportBox, composerBox] = await Promise.all([
+    const [buttonBox, inputBox] = await Promise.all([
       button.boundingBox(),
-      viewport.boundingBox(),
-      page.getByTestId('chat-composer-shell').boundingBox(),
+      page.getByTestId('message-input').boundingBox(),
     ]);
-    if (!buttonBox || !viewportBox || !composerBox) throw new Error('Missing chat geometry');
-    expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(composerBox.y);
+    if (!buttonBox || !inputBox) throw new Error('Missing chat geometry');
+    // The latest control shares the watch-pill row above the prompt's right edge.
+    expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(inputBox.y);
+    expect(inputBox.y - (buttonBox.y + buttonBox.height)).toBeLessThanOrEqual(16);
+    expect(
+      Math.abs(buttonBox.x + buttonBox.width - (inputBox.x + inputBox.width)),
+    ).toBeLessThanOrEqual(1);
+    await expect(button).toBeInViewport();
     await testInfo.attach('scrolled-up', {
       body: await page.screenshot(),
       contentType: 'image/png',

@@ -130,6 +130,7 @@ vi.mock(
   async (importOriginal) =>
     (await import('./mocks/chat-panel-render-scaffold')).withReal(importOriginal, {
       selectChatAuroraEnabled: false,
+      selectCollapseToolRuns: false,
     }),
 );
 vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) =>

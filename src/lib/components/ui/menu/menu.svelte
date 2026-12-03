@@ -3,7 +3,7 @@
   import { DropdownMenu as MenuPrimitive } from 'bits-ui';
   import { setContext } from 'svelte';
   import { pushEscapeLayer } from '$lib/utils/escapeLayers';
-  import { provideStaticOverlay } from '../static-overlay-context.svelte';
+  import { provideStaticOverlay } from '$lib/contexts/static-overlay-context.svelte';
 
   let {
     open = $bindable(false),

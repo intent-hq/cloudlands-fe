@@ -24,6 +24,32 @@ function rect(top: number): DOMRect {
 }
 
 describe('collection pattern', () => {
+  it('keeps passive rows resident and leaves keys and nested drafts with their owner', async () => {
+    const view = render(CollectionStateHarness, { props: { count: 205, passive: true } });
+    const list = within(view.container).getByRole('list', { name: 'Passive collection' });
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows).toHaveLength(205);
+    expect(rows.every((row) => !row.hasAttribute('tabindex'))).toBe(true);
+    expect(list.hasAttribute('data-virtualized')).toBe(false);
+
+    const input = within(rows[1]).getByRole('textbox', { name: 'Edit Row 1' });
+    input.focus();
+    await fireEvent.input(input, { target: { value: 'Draft stays here' } });
+    for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' ', 'r']) {
+      expect(await fireEvent.keyDown(rows[1], { key })).toBe(true);
+      expect(await fireEvent.keyDown(input, { key })).toBe(true);
+    }
+    expect(document.activeElement).toBe(input);
+    await fireEvent.pointerMove(rows[1]);
+    expect(list.querySelector('[data-highlighted], [data-proximity-highlight]')).toBeNull();
+
+    await view.rerender({ count: 205, passive: true, prepend: true });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(206);
+    expect(within(list).getByRole('textbox', { name: 'Edit Row 1' })).toBe(input);
+    expect((input as HTMLInputElement).value).toBe('Draft stays here');
+    expect(document.activeElement).toBe(input);
+  });
+
   it('merges contiguous selections and toggles selection by keyboard', async () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
       const index = Number(this.getAttribute('data-list-index') ?? 0);

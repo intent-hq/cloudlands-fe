@@ -6,6 +6,10 @@
   // eslint-disable-next-line themis/forbidden-component-import -- CT fixture runs only the two navigation watchers it needs.
   import { watchRightmostColumnRequests } from '$store/renderer/slices/panel-layout/sagas/panel-layout-saga';
   import { setSubscriptionSnapshot } from '$store/renderer/slices/agent-subscription-ui/agent-subscription-ui-slice';
+  import { backgroundHooksUpdated } from '$store/renderer/slices/background-hooks/background-hooks-slice';
+  import { prMonitorsUpdated } from '$store/renderer/slices/pr-monitor/pr-monitor-slice';
+  import { scriptMonitorsUpdated } from '$store/renderer/slices/script-monitor/script-monitor-slice';
+  import { agentWorkersUpdated } from '$store/renderer/slices/agent-workers/agent-workers-slice';
   import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
   import { faComment } from '@fortawesome/free-solid-svg-icons';
   import type {
@@ -78,6 +82,7 @@
     fullTranscript = true,
     queueMessages,
     transcriptReady = false,
+    emptySubscriptions = false,
   }: {
     theme?: 'light' | 'dark';
     zoom?: number;
@@ -104,6 +109,8 @@
     fullTranscript?: boolean;
     queueMessages?: QueuedMessage[];
     transcriptReady?: boolean;
+    /** Authoritative empty snapshot, rather than the initial loading state. */
+    emptySubscriptions?: boolean;
     failureRecovery?: {
       state: 'failed' | 'queued' | 'attempting' | 'recovered' | 'retired';
       error: string;
@@ -786,6 +793,38 @@
     }),
   );
   store.dispatch(setRestoreStatus(workspaceId, 'restored'));
+  if (untrack(() => emptySubscriptions)) {
+    store.dispatch(
+      setSubscriptionSnapshot(workspaceId, agentId, {
+        subscriptions: [],
+        delegationGroups: [],
+        agentStatuses: {},
+        waitingState: 'idle',
+      }),
+    );
+    store.dispatch(backgroundHooksUpdated(workspaceId, []));
+    store.dispatch(prMonitorsUpdated(workspaceId, []));
+    store.dispatch(
+      scriptMonitorsUpdated(workspaceId, { monitors: [], scripts: [], status: 'ready' }),
+    );
+    store.dispatch(
+      agentWorkersUpdated(workspaceId, agentId, {
+        status: 'ready',
+        snapshot: {
+          workspaceId,
+          agentId,
+          provider: 'codex',
+          acpSessionId: null,
+          connectionGeneration: null,
+          support: { status: 'supported' },
+          continuity: 'continuous',
+          asOf: new Date(timestamp).getTime(),
+          truncated: false,
+          workers: [],
+        },
+      }),
+    );
+  }
   if (watchedFixture) {
     store.dispatch(openWorkspaceTab(workspaceId));
     store.dispatch(

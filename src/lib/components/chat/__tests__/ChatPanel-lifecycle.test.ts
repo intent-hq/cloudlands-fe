@@ -91,6 +91,7 @@ const mocks = vi.hoisted(() => {
     agentHistoryMessages: mutableReadable<unknown[]>([]),
     agentSession: mutableReadable<unknown>(null),
     agentSessionIsStreaming: mutableReadable(false),
+    collapseToolRuns: mutableReadable(false),
     pendingProposalRecovery: mutableReadable<
       | Record<
           string,
@@ -211,7 +212,9 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (i
     select: () => false,
   }),
   selectAgentMessages: Object.assign(() => mocks.agentMessages, { select: () => [] }),
-  selectAgentHistoryMessages: Object.assign(() => mocks.agentHistoryMessages, { select: () => [] }),
+  selectAgentHistoryMessages: Object.assign(() => mocks.agentHistoryMessages, {
+    select: () => mocks.agentHistoryMessages.get(),
+  }),
 }));
 vi.mock('$store/renderer/slices/agent-queue/agent-queue-selectors', async (importOriginal) =>
   (await import('./mocks/chat-panel-render-scaffold')).agentQueueSelectors(importOriginal),
@@ -231,6 +234,17 @@ vi.mock(
       selectWorkspaceTasksInitialized: mocks.selector(false),
     }),
 );
+// These lifecycle cases exercise individual transcript rows and ordinal spacers.
+// Keep their full-transcript mode explicit as condensed view is now the default.
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) =>
+    (await import('./mocks/chat-panel-render-scaffold')).withRealSelectors(importOriginal, {
+      selectCollapseToolRuns: Object.assign(() => mocks.collapseToolRuns, {
+        select: () => mocks.collapseToolRuns.get(),
+      }),
+    }),
+);
 vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', async (importOriginal) => ({
   ...(await (
     await import('./mocks/chat-panel-render-scaffold')
@@ -239,6 +253,10 @@ vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', async (importO
     scrollbackOlderBlocked: false,
     scrollbackGapBlocked: false,
     scrollbackDiscardEpoch: 0,
+    get fetchingOlderHistory() {
+      return mocks.fetchingOlderHistory.get();
+    },
+    fetchingGapFill: false,
   }),
   selectAwaitingSwitchBackSnapshot: Object.assign(() => mocks.awaitingSwitchBackSnapshot, {
     select: () => false,
@@ -848,6 +866,7 @@ beforeEach(() => {
     return action;
   });
   mocks.agentMessages.set([]);
+  mocks.collapseToolRuns.set(false);
   mocks.agentHistoryMessages.set([]);
   mocks.agentSession.set(null);
   mocks.agentSessionIsStreaming.set(false);
@@ -1091,6 +1110,75 @@ describe('ChatPanel mounted lifecycle', () => {
       } else {
         expect(scrollToBottomUtil).not.toHaveBeenCalled();
       }
+    },
+  );
+
+  it.each([false, true])(
+    'keeps newly reacquired bottom follow when a reader prepend frame settles (condensed=%s)',
+    async (condensed) => {
+      mocks.draftGet.mockResolvedValue(null);
+      mocks.collapseToolRuns.set(condensed);
+      mocks.agentMessages.set([
+        {
+          id: 'latest',
+          role: 'assistant',
+          content: 'latest',
+          timestamp: '2026-01-01T00:01:00.000Z',
+        },
+      ]);
+      render(ChatPanel, {
+        props: {
+          workspace: workspace('workspace-a'),
+          agentId: 'agent-a',
+          isActive: true,
+          isPanelFocused: true,
+        },
+      });
+      await tick();
+      await tick();
+      flushFrame();
+      await tick();
+      const viewport = screen.getByTestId('chat-transcript-scroll-viewport');
+      let prefix = 0;
+      Object.defineProperties(viewport, {
+        clientHeight: { configurable: true, value: 600 },
+        scrollHeight: { configurable: true, get: () => 1200 + prefix },
+      });
+      viewport.getBoundingClientRect = () =>
+        ({ top: 0, bottom: 600, left: 0, right: 100, width: 100, height: 600 }) as DOMRect;
+      const measureReply = () => {
+        const source = viewport.querySelector<HTMLElement>('[data-message-id="latest"]');
+        expect(source).not.toBeNull();
+        source!.getBoundingClientRect = () => {
+          const top = 20 + prefix - viewport.scrollTop;
+          return { top, bottom: top + 40, left: 0, right: 100, width: 100, height: 40 } as DOMRect;
+        };
+      };
+      viewport.scrollTop = 0;
+      measureReply();
+      mocks.followBottomOptions?.onFollowChange?.(false);
+      await tick();
+
+      flushSync(() =>
+        mocks.agentHistoryMessages.set([
+          { id: 'older', role: 'user', content: 'older', timestamp: '2026-01-01T00:00:00.000Z' },
+        ]),
+      );
+      prefix = 72;
+      measureReply();
+      await tick();
+      await tick();
+      // The history pre-effect captured a reader anchor, but user input gives
+      // ownership back to the follower before that deferred frame runs.
+      viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
+      mocks.followBottomOptions?.onFollowChange?.(true);
+      await tick();
+      const bottom = viewport.scrollTop;
+      flushFrame();
+      await tick();
+
+      expect(viewport.scrollTop).toBe(bottom);
+      expect(mocks.followBottomOptions?.follow).toBe(true);
     },
   );
 
@@ -2687,48 +2775,57 @@ describe('ChatPanel mounted lifecycle', () => {
     expect(bubble.isConnected).toBe(false);
   });
 
-  it('hands the immediate staged row to delayed transcript content without repeating animation or losing focus', async () => {
-    mocks.draftGet.mockResolvedValue(null);
-    mocks.draftClear.mockResolvedValue({ ok: true });
-    const finish = deferred<void>();
-    mocks.animateMessageSend.mockImplementation(
-      async ({ launchBubble }: { launchBubble?: HTMLElement | null }) => {
-        await finish.promise;
-        launchBubble?.remove();
-      },
-    );
-    const view = render(ChatPanel, {
-      props: { workspace: workspace('workspace-a'), agentId: 'agent-a' },
-    });
-    await tick();
-    const editor = screen.getByTestId('mock-rich-input-editor');
-    editor.focus();
-    await fireEvent.input(editor, { target: { value: 'delayed optimistic row' } });
-    (screen.getByTestId('mock-input-submit') as HTMLButtonElement).click();
+  it.each([false, true])(
+    'hands the staged row to delayed transcript content without duplicate content or focus loss (condensed=%s)',
+    async (condensed) => {
+      mocks.collapseToolRuns.set(condensed);
+      mocks.draftGet.mockResolvedValue(null);
+      mocks.draftClear.mockResolvedValue({ ok: true });
+      const finish = deferred<void>();
+      mocks.animateMessageSend.mockImplementation(
+        async ({ launchBubble }: { launchBubble?: HTMLElement | null }) => {
+          await finish.promise;
+          launchBubble?.remove();
+        },
+      );
+      const view = render(ChatPanel, {
+        props: { workspace: workspace('workspace-a'), agentId: 'agent-a' },
+      });
+      await tick();
+      const editor = screen.getByTestId('mock-rich-input-editor');
+      editor.focus();
+      await fireEvent.input(editor, { target: { value: 'delayed optimistic row' } });
+      (screen.getByTestId('mock-input-submit') as HTMLButtonElement).click();
 
-    await vi.advanceTimersByTimeAsync(2500);
-    const appMessageId = latestSentAppMessageId();
-    mocks.agentMessages.set([optimisticUserMessage(appMessageId, 'delayed optimistic row')]);
-    await tick();
-    await Promise.resolve();
-    await tick();
+      await vi.advanceTimersByTimeAsync(2500);
+      const appMessageId = latestSentAppMessageId();
+      mocks.agentMessages.set([optimisticUserMessage(appMessageId, 'delayed optimistic row')]);
+      await tick();
+      await Promise.resolve();
+      await tick();
 
-    expect(mocks.animateMessageSend).toHaveBeenCalledOnce();
-    expect(
-      view.container.querySelectorAll(`[data-send-app-message-id="${appMessageId}"]`),
-    ).toHaveLength(1);
-    expect(document.activeElement).toBe(editor);
-    finish.resolve();
-    await Promise.resolve();
-    await tick();
+      expect(mocks.animateMessageSend).toHaveBeenCalledOnce();
+      expect(
+        view.container.querySelectorAll(`[data-send-app-message-id="${appMessageId}"]`),
+      ).toHaveLength(1);
+      expect(
+        view.container
+          .querySelector<HTMLElement>(`[data-send-app-message-id="${appMessageId}"]`)
+          ?.getAttribute('aria-hidden'),
+      ).toBe('true');
+      expect(document.activeElement).toBe(editor);
+      finish.resolve();
+      await Promise.resolve();
+      await tick();
 
-    const row = view.container.querySelector<HTMLElement>(
-      `[data-send-app-message-id="${appMessageId}"]`,
-    );
-    expect(row?.classList.contains('invisible')).toBe(false);
-    expect(document.querySelector('[data-message-send-transition]')).toBeNull();
-    expect(document.activeElement).toBe(editor);
-  });
+      const row = view.container.querySelector<HTMLElement>(
+        `[data-send-app-message-id="${appMessageId}"]`,
+      );
+      expect(row?.getAttribute('aria-hidden')).not.toBe('true');
+      expect(document.querySelector('[data-message-send-transition]')).toBeNull();
+      expect(document.activeElement).toBe(editor);
+    },
+  );
 
   it('aborts an active handoff on destroy and removes its launch bubble', async () => {
     mocks.draftGet.mockResolvedValue(null);
@@ -5640,8 +5737,8 @@ describe('ChatPanel mounted lifecycle', () => {
     ).not.toBeNull();
 
     // Switch agents; the new agent's fetching flag is false.
-    await view.rerender({ workspace: workspace('workspace-a'), agentId: 'agent-b' });
     mocks.fetchingOlderHistory.set(false);
+    await view.rerender({ workspace: workspace('workspace-a'), agentId: 'agent-b' });
     await tick();
 
     // Hidden IMMEDIATELY — no quiet-window timer needed.

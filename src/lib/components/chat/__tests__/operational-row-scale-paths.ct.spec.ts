@@ -170,9 +170,6 @@ test('two-message forced history remains anchored after 200-message prepend', as
     },
   });
   const viewport = host.getByTestId('chat-transcript-scroll-viewport');
-  const disclosure = host.getByTestId('response-group-disclosure');
-  if ((await disclosure.getAttribute('aria-expanded')) !== 'true') await disclosure.click();
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
   await expect
     .poll(() => viewport.evaluate((node) => node.scrollHeight - node.clientHeight))
     .toBeGreaterThan(400);

@@ -14,8 +14,8 @@ interface ComposedTranscriptGroup extends MessageGroup<AgentMessage> {
    * keys. Present only when history rows are rendered: keyed by origin + day
    * so tail turn keys survive history prepends (a positional groupIndex
    * would shift on every prepended page and churn LazyTurn height caches).
-   * Absent for the tail-only transcript so keys match the historical
-   * `group-${groupIndex}` scheme exactly.
+   * Absent for the tail-only transcript; the renderer supplies calendar-day
+   * fallbacks before indexing its flat turn list.
    */
   groupKey?: string;
 }
@@ -114,8 +114,8 @@ export function dropTailResidentRows(
  * the window side first (see `dropTailResidentRows`). The result is always
  * ONE contiguous run of rows:
  *
- * - No window rows → the tail-only grouping used today (no group keys): the
- *   default path is byte-identical to the pre-scrollback UI.
+ * - No window rows → tail-only date groups; the renderer supplies stable
+ *   calendar-day keys before indexing turns.
  * - Attached window → one seamless list; a turn MAY stitch across the
  *   junction (same-day rows merge into one group, exactly as if the
  *   transcript had never been windowed).

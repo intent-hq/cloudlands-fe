@@ -25,6 +25,7 @@
   import { handleLink } from '$features/navigation/link-handler';
   import { Button } from '$lib/components/ui/button';
   import { m } from '$shared/paraglide/messages.js';
+  import { formatTime } from '$lib/i18n/format';
   import {
     getPrMonitorWakeChipLabel,
     getPrMonitorWakeUrl,
@@ -37,6 +38,7 @@
     SUBSCRIPTION_ICON_BUTTON_CLASS,
     SUBSCRIPTION_ICON_CLASS,
     SUBSCRIPTION_LEADING_COLUMN_CLASS,
+    WAKE_INLINE_DISCLOSURE_ROW_CLASS,
   } from './subscription-disclosure';
 
   interface Props {
@@ -45,6 +47,9 @@
     controlsId: string;
     workspace?: Workspace | null;
     ontoggle: () => void;
+    subtle?: boolean;
+    plain?: boolean;
+    timestamp?: string;
     /** Pinned controls return to the source instead of navigating or expanding. */
     onPinnedActivate?: () => void;
   }
@@ -55,6 +60,9 @@
     controlsId,
     workspace = null,
     ontoggle,
+    subtle = false,
+    plain = false,
+    timestamp,
     onPinnedActivate,
   }: Props = $props();
   let hookNameOverflow = $state(false);
@@ -63,8 +71,23 @@
       ? `${workspace.repositoryOwner}/${workspace.repositoryName}`
       : undefined,
   );
+  const scriptResultLabel = $derived.by(() => {
+    if (presentation.kind !== 'script') return undefined;
+    switch (presentation.attribution.result?.outcome) {
+      case 'succeeded':
+        return m.chat_toolCall_success_label();
+      case 'failed':
+        return m.agentOverview_hierarchyGraph_statusFailed_label();
+      case 'cancelled':
+        return m.workspace_taskStatus_cancelled_label();
+      case 'interrupted':
+        return m.chat_interruptionNotice_label();
+    }
+    return undefined;
+  });
   const statusLabel = $derived.by(() => {
     if (presentation.kind === 'script') {
+      if (scriptResultLabel) return scriptResultLabel;
       switch (presentation.attribution.reason) {
         case 'finished':
           return m.chat_scriptMonitor_finished_description();
@@ -85,6 +108,14 @@
     }
     return m.chat_hookWakeAttribution_wokeAgent_after();
   });
+  const inlineStatus = $derived(
+    presentation.kind === 'script'
+      ? (scriptResultLabel ??
+          (presentation.attribution.reason === 'finished'
+            ? m.events_activity_partFinished_label().trim()
+            : statusLabel))
+      : '',
+  );
 
   function openPr(event: MouseEvent) {
     if (presentation.kind !== 'pr') return;
@@ -107,35 +138,68 @@
   }
 </script>
 
+{#snippet wakeIcon()}
+  <Fa
+    icon={presentation.kind === 'hook'
+      ? faBolt
+      : presentation.kind === 'script'
+        ? faTerminal
+        : presentation.kind === 'pr' && isMergeRequest(presentation.attribution)
+          ? faGitlab
+          : faCodePullRequest}
+    size={subtle ? 14 : 16}
+    class="{subtle ? 'size-3.5! shrink-0' : CHAT_OPERATIONAL_ICON_CLASS} {SUBSCRIPTION_ICON_CLASS}"
+  />
+{/snippet}
+
 <!-- svelte-ignore a11y_click_events_have_key_events (keyboard toggle lives on the chevron button) -->
 <!-- svelte-ignore a11y_no_static_element_interactions (row is an enlarged hit-target for the chevron toggle) -->
 <div
-  class="{SUBSCRIPTION_DISCLOSURE_ROW_CLASS} cursor-pointer"
+  class="{plain
+    ? 'type-caption flex min-h-7 min-w-0 items-center gap-2 px-3 text-muted-foreground'
+    : subtle
+      ? WAKE_INLINE_DISCLOSURE_ROW_CLASS
+      : SUBSCRIPTION_DISCLOSURE_ROW_CLASS} cursor-pointer"
   data-testid="automated-wake-header"
   data-wake-kind={presentation.kind}
   data-wake-state={presentation.state}
   onclick={handleRowClick}
 >
-  <span class={SUBSCRIPTION_LEADING_COLUMN_CLASS} aria-hidden="true">
-    <Fa
-      icon={presentation.kind === 'hook'
-        ? faBolt
-        : presentation.kind === 'script'
-          ? faTerminal
-          : presentation.kind === 'pr' && isMergeRequest(presentation.attribution)
-            ? faGitlab
-            : faCodePullRequest}
-      size={16}
-      class="{CHAT_OPERATIONAL_ICON_CLASS} {SUBSCRIPTION_ICON_CLASS}"
-    />
-  </span>
+  {#if !plain}<span class={SUBSCRIPTION_LEADING_COLUMN_CLASS}>
+      {#if subtle}
+        <Button
+          type="button"
+          variant="plain"
+          size="icon-xs"
+          iconOnly
+          class="h-6 w-6 shrink-0 text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-expanded={onPinnedActivate ? undefined : expanded}
+          aria-controls={onPinnedActivate ? undefined : controlsId}
+          aria-label={onPinnedActivate
+            ? m.chat_stickyMessageHeader_scrollToPrevious_title()
+            : expanded
+              ? m.chat_agentSubscriptions_collapseWatches_ariaLabel()
+              : m.chat_agentSubscriptions_expandWatches_ariaLabel()}
+          onclick={onPinnedActivate ?? ontoggle}
+          data-testid="automated-wake-toggle"
+        >
+          {@render wakeIcon()}
+        </Button>
+      {:else}
+        <span aria-hidden="true">{@render wakeIcon()}</span>
+      {/if}
+    </span>{/if}
   <span
-    class="grid min-w-0 flex-1 grid-cols-[minmax(4rem,max-content)_minmax(0,1fr)] items-baseline gap-1 overflow-hidden whitespace-nowrap text-left"
+    class="{subtle
+      ? 'flex gap-2'
+      : 'grid grid-cols-[minmax(4rem,max-content)_minmax(0,1fr)] gap-1'} min-w-0 flex-1 items-baseline overflow-hidden whitespace-nowrap text-left"
     data-testid="automated-wake-text-lane"
   >
     {#if presentation.kind === 'hook'}
       <span
-        class="min-w-0 max-w-full truncate text-muted-foreground"
+        class="{subtle && !plain
+          ? 'font-medium'
+          : ''} min-w-0 max-w-full truncate text-muted-foreground"
         use:observeOverflow={(overflow) => (hookNameOverflow = overflow)}
         title={presentation.attribution.rawName !== presentation.attribution.displayName
           ? presentation.attribution.rawName
@@ -148,7 +212,7 @@
       </span>
     {:else if presentation.kind === 'script'}
       <span
-        class="min-w-0 truncate text-muted-foreground"
+        class="{subtle && !plain ? 'font-medium' : ''} min-w-0 truncate text-muted-foreground"
         use:truncatedTitle={presentation.attribution.scriptName}
         >{presentation.attribution.scriptName}</span
       >
@@ -157,7 +221,9 @@
       <Button
         type="button"
         variant="plain"
-        class="type-body h-auto! min-w-0 max-w-full justify-start overflow-hidden whitespace-nowrap p-0! text-left font-inherit text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        class="{subtle
+          ? 'type-caption font-medium'
+          : 'type-body font-normal'} h-auto! min-w-0 max-w-full justify-start overflow-hidden whitespace-nowrap p-0! text-left font-inherit text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         data-testid="pr-monitor-wake-chip"
         aria-label={monitorAccessibleLabel(chipLabel, presentation.attribution)}
         disabled={!onPinnedActivate && !getPrMonitorWakeUrl(presentation.attribution)}
@@ -173,36 +239,53 @@
         </span>
       </Button>
     {/if}
-    <span
-      class="type-body min-w-0 truncate whitespace-nowrap font-normal text-muted-foreground"
-      data-testid="wake-status"
-      use:truncatedTitle={statusLabel}
-    >
-      {statusLabel}
-    </span>
+    {#if !subtle || inlineStatus}
+      {#if subtle}<span class="shrink-0" aria-hidden="true">·</span>{/if}
+      <span
+        class="{subtle
+          ? 'type-caption max-w-[50%] shrink-0'
+          : 'type-body'} min-w-0 truncate whitespace-nowrap font-normal {presentation.kind ===
+          'script' && presentation.attribution.result?.outcome === 'failed'
+          ? 'text-danger'
+          : 'text-muted-foreground'}"
+        data-testid="wake-status"
+        use:truncatedTitle={statusLabel}
+      >
+        {subtle ? inlineStatus : statusLabel}
+      </span>
+    {:else}
+      <span class="sr-only" data-testid="wake-status">{statusLabel}</span>
+    {/if}
   </span>
-  <Button
-    type="button"
-    variant="ghost-light"
-    size="icon-xs"
-    iconOnly
-    class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded {SUBSCRIPTION_ICON_BUTTON_CLASS} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    aria-expanded={onPinnedActivate ? undefined : expanded}
-    aria-controls={onPinnedActivate ? undefined : controlsId}
-    aria-label={onPinnedActivate
-      ? m.chat_stickyMessageHeader_scrollToPrevious_title()
-      : expanded
-        ? m.chat_agentSubscriptions_collapseWatches_ariaLabel()
-        : m.chat_agentSubscriptions_expandWatches_ariaLabel()}
-    onclick={onPinnedActivate ?? ontoggle}
-    data-testid="automated-wake-toggle"
-  >
-    <Fa
-      icon={faChevronDown}
-      size={16}
-      class="{SUBSCRIPTION_CHEVRON_SIZE_CLASS} {SUBSCRIPTION_CHEVRON_CLASS} {expanded
-        ? ''
-        : 'rotate-90'}"
-    />
-  </Button>
+  {#if plain && timestamp}
+    <time class="shrink-0 tabular-nums text-subtle" datetime={timestamp}
+      >{formatTime(timestamp)}</time
+    >
+  {/if}
+  {#if !subtle || plain}<Button
+      type="button"
+      variant="ghost-light"
+      size="icon-xs"
+      iconOnly
+      class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded {SUBSCRIPTION_ICON_BUTTON_CLASS} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      aria-expanded={onPinnedActivate ? undefined : expanded}
+      aria-controls={onPinnedActivate ? undefined : controlsId}
+      aria-label={onPinnedActivate
+        ? m.chat_stickyMessageHeader_scrollToPrevious_title()
+        : expanded
+          ? m.chat_agentSubscriptions_collapseWatches_ariaLabel()
+          : m.chat_agentSubscriptions_expandWatches_ariaLabel()}
+      onclick={onPinnedActivate ?? ontoggle}
+      data-testid="automated-wake-toggle"
+    >
+      <Fa
+        icon={faChevronDown}
+        size={16}
+        class="{SUBSCRIPTION_CHEVRON_SIZE_CLASS} {SUBSCRIPTION_CHEVRON_CLASS} {expanded
+          ? ''
+          : plain
+            ? '-rotate-90'
+            : 'rotate-90'}"
+      />
+    </Button>{/if}
 </div>

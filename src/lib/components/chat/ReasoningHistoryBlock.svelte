@@ -67,7 +67,7 @@
       {/if}
       {#if item.body}
         <div
-          class="reasoning-history-body {OPERATIONAL_EXPANDED_CONTENT_CLASS} pb-2 type-caption text-muted-foreground [&_.markdown-content]:text-sm [&_.markdown-content]:leading-relaxed [&_.markdown-content]:text-muted-foreground"
+          class="reasoning-history-body {OPERATIONAL_EXPANDED_CONTENT_CLASS} pb-2 type-body text-muted-foreground [&_.markdown-content]:[font-size:inherit] [&_.markdown-content]:leading-relaxed [&_.markdown-content]:text-muted-foreground"
           data-reasoning-history-body
         >
           <MarkdownViewer

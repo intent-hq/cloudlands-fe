@@ -73,12 +73,14 @@
   } from '$store/renderer/slices/desktop-control/desktop-control-slice';
   import { request as desktopRequest } from '$features/desktop/renderer/desktop-test-fixtures';
   import { m } from '$shared/paraglide/messages.js';
+  import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 
   let {
     theme = 'light',
     zoom = 1,
     width = 720,
     height = 640,
+    fullTranscript = true,
     chief = false,
     streaming = false,
     interruptedTurnEnd = false,
@@ -112,6 +114,7 @@
     zoom?: number;
     width?: number;
     height?: number;
+    fullTranscript?: boolean;
     chief?: boolean;
     streaming?: boolean;
     /** When `streaming` turns off, end the turn with a §7.2 interrupt terminal that names no row. */
@@ -144,6 +147,14 @@
     /** `guidance`: macOS setup notice left after a request expired; `request`: consent card. */
     desktopNotice?: 'guidance' | 'request';
   } = $props();
+
+  // This fixture exercises the composer recovery surface in full transcript.
+  // The live request fixture covers condensed questions at their source row.
+  store.dispatch(setCollapseToolRuns(!untrack(() => fullTranscript)));
+  $effect(() => {
+    const raw = fullTranscript;
+    untrack(() => store.dispatch(setCollapseToolRuns(!raw)));
+  });
 
   $effect(() => {
     const root = document.documentElement;

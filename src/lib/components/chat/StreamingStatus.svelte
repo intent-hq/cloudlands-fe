@@ -33,6 +33,8 @@
     isStreaming?: boolean;
     /** Whether processing (waiting for response) */
     isProcessing?: boolean;
+    /** Hide the normal loading row when the shared Working indicator is already visible. */
+    showThinking?: boolean;
     /** When the last streaming chunk was received (timestamp in ms) */
     lastChunkTime?: number | null;
     /** Whether we've received the first real chunk (distinct from lastChunkTime which is set on 'start') */
@@ -121,6 +123,7 @@
   let {
     isStreaming = false,
     isProcessing = false,
+    showThinking = true,
     lastChunkTime = null,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     receivedFirstChunk = false,
@@ -194,7 +197,7 @@
   let stalledEvent = $derived(
     turnActive && !queueWait ? getActiveStalledEvent(statusEvents, lastChunkTime) : null,
   );
-  let thinkingVisible = $derived(turnActive && !stalledEvent && !startLine);
+  let thinkingVisible = $derived(showThinking && turnActive && !stalledEvent && !startLine);
   let queueWaitMessage = $derived(
     queueWait
       ? queueWait.reason === 'memory-budget'

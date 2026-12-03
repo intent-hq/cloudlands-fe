@@ -201,13 +201,16 @@ test('does not move an intentionally unlocked viewport during disclosure changes
   const component = await mount(DisclosureMotionPreparationHost);
   const transcript = component.getByTestId('disclosure-transcript');
   const anchor = component.getByTestId('disclosure-visible-anchor');
-  await unlockAt(transcript, 420);
+  await unlockAt(transcript, 300);
   const beforeTop = await transcript.evaluate((node) => node.scrollTop);
   const beforeAnchor = await anchor.evaluate((node) => node.getBoundingClientRect().top);
 
   await component.getByTestId('response-group-disclosure').dispatchEvent('click');
   await component.getByTestId('one-shot-summary-toggle').dispatchEvent('click');
   await component.getByTestId('event-subscriptions-summary').dispatchEvent('click');
+  expect(
+    await transcript.evaluate((node) => node.scrollHeight - node.clientHeight),
+  ).toBeGreaterThanOrEqual(beforeTop);
   await expect.poll(() => transcript.evaluate((node) => node.scrollTop)).toBeCloseTo(beforeTop, 1);
   expect(await anchor.evaluate((node) => node.getBoundingClientRect().top)).toBeCloseTo(
     beforeAnchor,

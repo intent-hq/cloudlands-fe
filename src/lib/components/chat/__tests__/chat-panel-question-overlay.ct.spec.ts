@@ -9,13 +9,13 @@ for (const { width, height, reducedMotion, theme = 'light' } of [
   { width: 720, height: 640, reducedMotion: 'no-preference' as const },
   { width: 720, height: 640, reducedMotion: 'reduce' as const, theme: 'dark' as const },
 ]) {
-  test(`centers a single-boundary question and keeps collapsed actions inline inside ${width}x${height} in ${theme} with ${reducedMotion} motion`, async ({
+  test(`full transcript centers a single-boundary question and keeps collapsed actions inline inside ${width}x${height} in ${theme} with ${reducedMotion} motion`, async ({
     mount,
     page,
   }, info) => {
     await page.emulateMedia({ reducedMotion });
     const component = await mount(ChatPanelComposerGeometryHost, {
-      props: { width, height, theme, questions: true },
+      props: { width, height, theme, questions: true, fullTranscript: true },
     });
     const card = component.getByTestId('question-wizard-card');
     const composer = component.getByTestId('question-composer-input');

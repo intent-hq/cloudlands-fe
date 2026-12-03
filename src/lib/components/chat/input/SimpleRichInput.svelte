@@ -201,6 +201,8 @@
     tooltipPortalTarget?: Element | string;
     /** Host tools replace the default attach/enhance/mic group; Send stays canonical. */
     composerActions?: Snippet;
+    /** Quiet status beside the model picker, such as who else is typing. */
+    footerStatus?: Snippet;
     /** Hosts may render the existing attachment collection as a single compact row. */
     renderAttachments?: Snippet<[ContextItem[]]>;
     /** A host can replace selected attachment tiles without hiding ordinary context items. */
@@ -301,6 +303,7 @@
     actionBarEndClassName = 'pr-1.5!',
     tooltipPortalTarget,
     composerActions,
+    footerStatus,
     renderAttachments,
     renderCustomAttachments,
     customContextAttachmentIds = [],
@@ -1959,6 +1962,7 @@
         onInsertMention={(mention) => tiptap?.insertMention(mention)}
         renderTrigger={false}
       />
+      {#if footerStatus}{@render footerStatus()}{/if}
     </div>
 
     <div class="flex min-w-0 shrink-0 items-center gap-1.5" data-chat-input-submit-actions>

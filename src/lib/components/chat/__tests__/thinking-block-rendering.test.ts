@@ -40,6 +40,21 @@ const storeState = vi.hoisted(() => ({
 }));
 storeState.current = baseState();
 
+// This suite verifies individual reasoning rows in the full transcript.
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => {
+    const original = await importOriginal<Record<string, unknown>>();
+    return {
+      ...original,
+      selectCollapseToolRuns: Object.assign(
+        () => ({ subscribe: (run: (value: boolean) => void) => (run(false), () => {}) }),
+        { select: () => false },
+      ),
+    };
+  },
+);
+
 vi.mock('$store/renderer/store', async () => {
   const { createAppStoreMockModule } =
     await import('$store/renderer/utils/test-helpers/store-mock');
@@ -53,6 +68,8 @@ afterEach(() => {
 
 warmImport(() => import('../StreamingMessageContent.svelte'));
 warmImport(() => import('../MessageContent.svelte'));
+warmImport(() => import('../ThinkingBlock.svelte'));
+warmImport(() => import('../ResponseGroup.svelte'));
 
 /** Daemon-shaped thinking block (PROTOCOL §7.1). */
 function thinking(id: string, text: string): ContentBlock {
@@ -82,7 +99,9 @@ describe('thinking blocks — StreamingMessageContent', () => {
       it(`keeps explicit titles and paired tools once in order in ${rendererName} ${layout}`, async () => {
         const view = await renderer(titleToolHistory(layout, true), false);
         if (layout === 'nested')
-          await fireEvent.click(screen.getByTestId('response-group-disclosure'));
+          expect(
+            screen.getByTestId('response-group-disclosure').getAttribute('aria-expanded'),
+          ).toBe('true');
         const thinkingBlocks = [
           ...view.container.querySelectorAll('[data-message-content-block="thinking"]'),
         ];
@@ -187,10 +206,15 @@ describe('thinking blocks — StreamingMessageContent', () => {
     expect(screen.getByRole('button').getAttribute('aria-expanded')).toBe('true');
   });
 
-  it('renders a restored headingless block as a collapsed reasoning disclosure', async () => {
+  it('renders restored headingless reasoning expanded and allows manual collapse', async () => {
     await renderStreaming([thinking('msg_1:0', 'Checking the schema first')], false);
 
     const toggle = screen.getByRole('button', { name: 'Reasoning' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('markdown-viewer').textContent).toContain(
+      'Checking the schema first',
+    );
+    await fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(document.body.textContent).not.toContain('Checking the schema first');
 
@@ -234,12 +258,22 @@ describe('thinking blocks — StreamingMessageContent', () => {
     ['MessageContent', renderStatic],
     ['StreamingMessageContent', (content: ContentBlock[]) => renderStreaming(content, false)],
   ])(
-    'renders persisted standalone headingless reasoning as collapsed disclosures in %s',
+    'renders persisted standalone headingless reasoning expanded and allows collapse in %s',
     async (_, renderPersistedMessage) => {
       await renderPersistedMessage(persistedStandaloneMessage.contentBlocks ?? []);
 
       const disclosures = screen.getAllByRole('button', { name: 'Reasoning' });
       expect(disclosures).toHaveLength(2);
+      expect(disclosures.every((btn) => btn.getAttribute('aria-expanded') === 'true')).toBe(true);
+      expect(document.body.textContent).toContain(
+        'I am checking the saved theme preference before changing the interface.',
+      );
+      expect(document.body.textContent).toContain(
+        'The saved preference and system fallback use separate paths.',
+      );
+      for (const disclosure of disclosures) {
+        await fireEvent.click(disclosure);
+      }
       expect(disclosures.every((btn) => btn.getAttribute('aria-expanded') === 'false')).toBe(true);
       expect(document.querySelectorAll('[data-message-content-block="thinking"]')).toHaveLength(2);
       expect(document.querySelectorAll('[data-tool-use-id]')).toHaveLength(1);
@@ -303,7 +337,7 @@ describe('thinking blocks — StreamingMessageContent', () => {
     ['MessageContent', renderMessage],
     ['StreamingMessageContent', renderStreaming],
   ])(
-    'transitions standalone active reasoning to a collapsed disclosure in %s',
+    'keeps standalone reasoning expanded on completion and allows collapse in %s',
     async (_, renderer) => {
       const content = [thinking('standalone-lifecycle:0', 'I am checking the active theme path.')];
       const view = await renderer(content, true);
@@ -316,6 +350,9 @@ describe('thinking blocks — StreamingMessageContent', () => {
       await view.rerender({ content, isStreaming: false });
 
       const toggle = screen.getByRole('button', { name: 'Reasoning' });
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      expect(screen.getByText('I am checking the active theme path.')).toBeTruthy();
+      await fireEvent.click(toggle);
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
       expect(document.body.textContent).not.toContain('I am checking the active theme path.');
 
@@ -339,7 +376,9 @@ describe('thinking blocks — StreamingMessageContent', () => {
       'text',
     ]);
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Reasoning' }));
+    expect(screen.getByRole('button', { name: 'Reasoning' }).getAttribute('aria-expanded')).toBe(
+      'true',
+    );
     const renderedText = document.body.textContent ?? '';
     expect(renderedText.indexOf('First I reason')).toBeGreaterThanOrEqual(0);
     expect(renderedText.indexOf('First I reason')).toBeLessThan(
@@ -365,7 +404,39 @@ describe('thinking blocks — StreamingMessageContent', () => {
 
     await view.rerender({ content, isStreaming: false });
     expect(screen.getByRole('button').textContent?.trim()).toBe('Considering task restoration');
+    expect(screen.getByTestId('markdown-viewer').textContent).toBe('Inspect saved state.');
+    await fireEvent.click(screen.getByRole('button'));
     expect(screen.queryByTestId('markdown-viewer')).toBeNull();
+
+    view.unmount();
+    const ThinkingBlock = (await import('../ThinkingBlock.svelte')).default;
+    const saved = { expanded: false, userToggled: false, searchOwnsExpansion: false };
+    const policy = render(ThinkingBlock, {
+      props: {
+        content: 'Considering task restoration\n\nInspect saved state.',
+        saved,
+        forceExpanded: false,
+      },
+    });
+    const disclosure = screen.getByTestId('reasoning-disclosure');
+    await fireEvent.click(disclosure);
+    await fireEvent.click(disclosure);
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    await policy.rerender({ forceExpanded: true });
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('markdown-viewer').textContent).toBe('Inspect saved state.');
+    await fireEvent.click(disclosure);
+    await policy.rerender({ forceExpanded: true });
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    policy.unmount();
+    render(ThinkingBlock, {
+      props: {
+        content: 'Considering task restoration\n\nInspect saved state.',
+        saved,
+        forceExpanded: true,
+      },
+    });
+    expect(screen.getByTestId('reasoning-disclosure').getAttribute('aria-expanded')).toBe('false');
   });
 
   it.each([
@@ -386,6 +457,8 @@ describe('thinking blocks — StreamingMessageContent', () => {
           child.getAttribute('data-message-content-block'),
         );
 
+      expect(groupDisclosure.getAttribute('aria-expanded')).toBe('true');
+      await fireEvent.click(groupDisclosure);
       expect(groupDisclosure.getAttribute('aria-expanded')).toBe('false');
       expect(screen.getByTestId('response-group-name').textContent).toBe('Working');
       expect(visibleChildTypes()).toEqual(['text', 'thinking']);
@@ -443,7 +516,35 @@ describe('thinking blocks — StreamingMessageContent', () => {
       expect(visibleChildTypes()).toEqual(['text', 'thinking', 'tool_use', 'text', 'thinking']);
 
       await view.rerender({ content: [...withAnswer, latestThought], isStreaming: false });
+      expect(groupDisclosure.getAttribute('aria-expanded')).toBe('false');
       expect(visibleChildTypes()).toEqual([]);
+      await fireEvent.click(groupDisclosure);
+      expect(groupDisclosure.getAttribute('aria-expanded')).toBe('true');
+      expect(visibleChildTypes()).toEqual(['text', 'thinking', 'tool_use', 'text', 'thinking']);
+      await fireEvent.click(groupDisclosure);
+      expect(groupDisclosure.getAttribute('aria-expanded')).toBe('false');
+      expect(visibleChildTypes()).toEqual([]);
+
+      view.unmount();
+      const ResponseGroup = (await import('../ResponseGroup.svelte')).default;
+      const saved = { expanded: false };
+      const policy = render(ResponseGroup, {
+        props: { name: 'Working', saved, forceExpanded: false },
+      });
+      const disclosure = screen.getByTestId('response-group-disclosure');
+      await fireEvent.click(disclosure);
+      await fireEvent.click(disclosure);
+      expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+      await policy.rerender({ forceExpanded: true });
+      expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+      await fireEvent.click(disclosure);
+      await policy.rerender({ forceExpanded: true });
+      expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+      policy.unmount();
+      render(ResponseGroup, { props: { name: 'Working', saved, forceExpanded: true } });
+      expect(screen.getByTestId('response-group-disclosure').getAttribute('aria-expanded')).toBe(
+        'false',
+      );
     },
   );
 
@@ -536,7 +637,9 @@ describe('thinking blocks — StreamingMessageContent', () => {
     );
 
     expect(screen.getByTestId('response-group-name').textContent).toBe('Model-derived group title');
-    await fireEvent.click(screen.getByTestId('response-group-disclosure'));
+    expect(screen.getByTestId('response-group-disclosure').getAttribute('aria-expanded')).toBe(
+      'true',
+    );
     const responseGroup = screen.getByTestId('response-group');
     expect(responseGroup.textContent?.match(/Group description prose\./g)).toHaveLength(1);
     expect(
@@ -601,8 +704,7 @@ describe('thinking blocks — StreamingMessageContent', () => {
         'Model-provided group title',
       );
       expect(screen.getAllByRole('button')).toHaveLength(1);
-
-      await fireEvent.click(disclosure);
+      expect(disclosure.getAttribute('aria-expanded')).toBe('true');
 
       const responseGroup = screen.getByTestId('response-group');
       expect(responseGroup.textContent?.match(/Model-provided group title/g)).toHaveLength(1);
@@ -684,6 +786,8 @@ describe('thinking blocks — StreamingMessageContent', () => {
     ] as ContentBlock[];
     await view.rerender({ content: groupContent, isStreaming: true });
 
+    expect(groupDisclosure.getAttribute('aria-expanded')).toBe('true');
+    await fireEvent.click(groupDisclosure);
     expect(groupDisclosure.getAttribute('aria-expanded')).toBe('false');
     expect(screen.getByTestId('response-group-name').textContent).toBe('Reasoning');
     expect(visibleChildTypes()).toEqual([
@@ -766,6 +870,14 @@ describe('thinking blocks — StreamingMessageContent', () => {
     await view.rerender({ content: completedContent, isStreaming: false });
 
     groupDisclosure = screen.getByTestId('response-group-disclosure');
+    expect(groupDisclosure.getAttribute('aria-expanded')).toBe('false');
+    expect(visibleChildTypes()).toEqual([]);
+    expect(document.body.textContent).toContain('Workspace inspection complete.');
+    expect(document.body.textContent).not.toContain('Then I will read the current spec');
+    await fireEvent.click(groupDisclosure);
+    expect(groupDisclosure.getAttribute('aria-expanded')).toBe('true');
+    expect(document.body.textContent).toContain('Then I will read the current spec');
+    await fireEvent.click(groupDisclosure);
     expect(groupDisclosure.getAttribute('aria-expanded')).toBe('false');
     expect(screen.getByTestId('response-group-name').textContent).toBe('Reasoning');
     expect(document.body.textContent).toContain('Workspace inspection complete.');
@@ -914,7 +1026,7 @@ describe('thinking blocks — StreamingMessageContent', () => {
     ]);
 
     const groupDisclosure = screen.getByTestId('response-group-disclosure');
-    await fireEvent.click(groupDisclosure);
+    expect(groupDisclosure.getAttribute('aria-expanded')).toBe('true');
     const responseGroup = screen.getByTestId('response-group');
     expect(
       responseGroup.querySelectorAll('[data-testid="response-group-disclosure"]'),
@@ -956,7 +1068,9 @@ describe('thinking blocks — StreamingMessageContent', () => {
       { type: 'text', id: 'msg_1:2', text: '</group:Prepping>' },
     ]);
 
-    await fireEvent.click(screen.getByTestId('response-group-disclosure'));
+    expect(screen.getByTestId('response-group-disclosure').getAttribute('aria-expanded')).toBe(
+      'true',
+    );
     const responseGroup = screen.getByTestId('response-group');
     expect(
       [...responseGroup.querySelectorAll('[data-testid="reasoning-history-title"]')].map((title) =>
@@ -996,7 +1110,9 @@ describe('thinking blocks — StreamingMessageContent', () => {
       { type: 'text', id: 'boundary:3', text: '</group:Prepping>' },
     ]);
 
-    await fireEvent.click(screen.getByTestId('response-group-disclosure'));
+    expect(screen.getByTestId('response-group-disclosure').getAttribute('aria-expanded')).toBe(
+      'true',
+    );
     const group = screen.getByTestId('response-group');
     const sections = [...group.querySelectorAll('[data-reasoning-section]')];
     expect(sections).toHaveLength(2);
@@ -1031,7 +1147,7 @@ describe('thinking blocks — StreamingMessageContent', () => {
 
     const toggle = screen.getByRole('button');
     expect(toggle.textContent?.trim()).toBe('Considering task restoration');
-    await fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByTestId('markdown-viewer').textContent).toBe('Inspect saved state.');
   });
 
@@ -1047,8 +1163,7 @@ describe('thinking blocks — StreamingMessageContent', () => {
 
     expect(document.querySelector('.content-block--thinking')).not.toBeNull();
     const toggle = screen.getByRole('button', { name: 'Reasoning' });
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    await fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
     expect(document.body.textContent).toContain('Hidden reasoning');
     expect(
       [...document.querySelectorAll('.content-block--text')].some((block) =>
@@ -1079,15 +1194,15 @@ describe('thinking blocks — StreamingMessageContent', () => {
     );
 
     expect(document.querySelector('.content-block--thinking')).not.toBeNull();
-    await fireEvent.click(screen.getByRole('button'));
+    expect(screen.getByRole('button').getAttribute('aria-expanded')).toBe('true');
     expect(document.body.textContent).toContain('legacy hidden reasoning');
     expect(document.body.textContent).toContain('Visible answer');
   });
 
   it('only flags the truly last block of a streaming message as streaming inside a group', async () => {
     // Streaming message whose last top-level block is an unclosed <group:…>
-    // containing [thinking, tool_use, thinking, text]. Open the group to inspect
-    // all children: only the final text must still receive streaming state.
+    // containing [thinking, tool_use, thinking, text]. In the full transcript
+    // all children are visible; only the final text receives streaming state.
     await renderStreaming(
       [
         { type: 'text', id: 'msg_1:0', text: '<group:Working>' },
@@ -1099,7 +1214,9 @@ describe('thinking blocks — StreamingMessageContent', () => {
       true,
     );
 
-    await fireEvent.click(screen.getByTestId('response-group-disclosure'));
+    expect(screen.getByTestId('response-group-disclosure').getAttribute('aria-expanded')).toBe(
+      'true',
+    );
 
     const thinkingRows = document.querySelectorAll('.content-block--thinking');
     expect(thinkingRows).toHaveLength(2);
@@ -1107,7 +1224,7 @@ describe('thinking blocks — StreamingMessageContent', () => {
       expect(
         row.querySelector('[data-operational-leading]')?.hasAttribute('data-streaming-pulse'),
       ).toBe(false);
-      expect(row.querySelector('[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false');
+      expect(row.querySelector('[aria-expanded]')?.getAttribute('aria-expanded')).toBe('true');
     }
 
     const streamingViewers = [
@@ -1211,7 +1328,7 @@ describe('thinking blocks — StreamingMessageContent', () => {
     );
 
     expect(document.querySelector('.content-block--thinking')).not.toBeNull();
-    await fireEvent.click(screen.getByRole('button'));
+    expect(screen.getByRole('button').getAttribute('aria-expanded')).toBe('true');
     expect(document.body.textContent).toContain('legacy visible reasoning');
   });
 });

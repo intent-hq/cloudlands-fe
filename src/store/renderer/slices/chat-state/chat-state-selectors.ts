@@ -165,6 +165,11 @@ export const selectFetchingGapFill = store.createSelector(
   (state, agentId: string): boolean => getAgentChatState(state, agentId).fetchingGapFill,
 );
 
+/** A failed or stalled gap page needs an explicit retry. */
+export const selectScrollbackGapBlocked = store.createSelector(
+  (state, agentId: string): boolean => getAgentChatState(state, agentId).scrollbackGapBlocked,
+);
+
 /** True while an `aroundIndex` far-flick seek fetch is in flight. */
 export const selectFetchingHistorySeek = store.createSelector(
   (state, agentId: string): boolean => getAgentChatState(state, agentId).fetchingHistorySeek,

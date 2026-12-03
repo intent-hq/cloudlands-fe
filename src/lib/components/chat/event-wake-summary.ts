@@ -10,8 +10,12 @@ import { extractAllContent, type AgentMessage, type QueuedMessage } from '$share
 import { getHookWakeAttribution } from '$lib/utils/hook-wake-attribution';
 import { getPrMonitorWakeAttribution } from '$lib/utils/pr-monitor-wake-attribution';
 import { isUserAuthoredMetadata } from '$lib/utils/message-authorship';
+import { TASK_STATUS_LABELS } from '$lib/components/workspace/utils/task-status-display';
+import { formatInteger } from '$lib/i18n/format';
+import { getActivityLabel } from '$features/events/activity-labels';
+import { WorkspaceEventType, type WorkspaceEvent } from '$features/events/types';
 
-export type AutomaticMessageKind =
+type AutomaticMessageKind =
   'workspace' | 'agent' | 'chief' | 'hook' | 'pr' | 'script' | 'archive' | 'system';
 
 function metadataCandidates(message: AgentMessage): unknown[] {
@@ -73,7 +77,11 @@ function isExplicitHumanMetadata(metadata: unknown): boolean {
   );
 }
 
-/** Classify input provenance independently of the condensed/full transcript preference. */
+/**
+ * Classify input provenance independently of the condensed/full transcript preference.
+ * @internal Exported so classification tests can verify exact source categories and
+ * metadata precedence; production consumers use isAutomaticMessage below.
+ */
 export function getAutomaticMessageKind(
   message?: AgentMessage | null,
 ): AutomaticMessageKind | null {
@@ -105,7 +113,7 @@ function hasFailureFields(value: unknown): boolean {
   )
     return true;
   if (
-    [fields.reason, fields.status].some(
+    [fields.reason, fields.status, fields.outcome].some(
       (state) => typeof state === 'string' && FAILURE_STATE.test(state.trim()),
     )
   )
@@ -123,6 +131,13 @@ export function hasAutomaticMessageFailure(message?: AgentMessage | null): boole
   if (!isAutomaticMessage(message) || !message) return false;
   return metadataCandidates(message).some((metadata) => {
     if (hasFailureFields(metadata)) return true;
+    if (
+      metadata &&
+      typeof metadata === 'object' &&
+      'result' in metadata &&
+      hasFailureFields(metadata.result)
+    )
+      return true;
     if (!metadata || typeof metadata !== 'object' || !('events' in metadata)) return false;
     return (
       Array.isArray(metadata.events) &&
@@ -179,6 +194,173 @@ export function parseLegacyEventLine(rawSummary: string): {
   return { agentId, agentName };
 }
 
+/** Presentation only: original events and report payloads stay in the transcript. */
+export function getAgentEventWakeSummary(message?: AgentMessage | null): {
+  agentName?: string;
+  bookkeeping: boolean;
+} | null {
+  if (!message || !isAutomaticMessage(message)) return null;
+  const text = extractAllContent(message).trim();
+  const header =
+    /^\[WORKSPACE EVENTS\]\s+Child agent\s+.+?\s+\(agent-[a-f0-9-]+\)\s+(completed|reported)\.(?=\s|$)/i.exec(
+      text,
+    );
+  const legacyName = header ? parseLegacyEventLine(header[0]).agentName : undefined;
+  const candidates = metadataCandidates(message).filter(
+    (value): value is Record<string, unknown> =>
+      value !== null &&
+      typeof value === 'object' &&
+      'type' in value &&
+      value.type === 'event_notification',
+  );
+  const metadata =
+    candidates.find((value) => Array.isArray(value.events) && value.events.length > 0) ??
+    candidates[0];
+  if (metadata) {
+    const rawEvents = Array.isArray(metadata.events) ? metadata.events : [];
+    const events = rawEvents.filter(
+      (value): value is Record<string, unknown> =>
+        value !== null && typeof value === 'object' && !Array.isArray(value),
+    );
+    if (events.length !== rawEvents.length) return null;
+    const types = events.length
+      ? events.map((event) => event.type)
+      : Array.isArray(metadata.eventTypes)
+        ? metadata.eventTypes
+        : [];
+    if (
+      !types.length ||
+      types.some((type) => typeof type !== 'string' || !type.startsWith('agent:'))
+    )
+      return null;
+    const data = events.map((event) =>
+      event.data !== null && typeof event.data === 'object' && !Array.isArray(event.data)
+        ? (event.data as Record<string, unknown>)
+        : {},
+    );
+    const names = [
+      ...new Set(
+        data
+          .map((value) => firstNonEmptyString(value.agentName, value.name))
+          .filter((name): name is string => !!name && !looksLikeAgentId(name))
+          .map((name) => name.trim()),
+      ),
+    ];
+    const agentName =
+      names.reduce(
+        (first, second) =>
+          first ? m.chat_eventWakeup_summaryJoin_label({ first, second }) : second,
+        '',
+      ) || legacyName;
+    return {
+      agentName,
+      bookkeeping:
+        types.every((type) => type === 'agent:idle' || type === 'agent:completed') &&
+        !/\bReport:\s*\S/i.test(text) &&
+        !data.some(
+          (value) =>
+            hasFailureFields(value) ||
+            firstNonEmptyString(value.completionReport, value.report, value.lastResponseSummary),
+        ),
+    };
+  }
+  if (!header) return null;
+  const tail = text.slice(header[0].length).trim();
+  return {
+    agentName: legacyName,
+    bookkeeping:
+      header[1].toLowerCase() === 'completed' &&
+      (!tail ||
+        /^(?:NOTE: this wake consumed your one-shot watch\b|\[SYSTEM NOTE\] This message was queued at\b)/.test(
+          tail,
+        )),
+  };
+}
+
+const knownEventTypes = new Set<string>(Object.values(WorkspaceEventType));
+
+/** Describe the delivered event, independently of its report or subsequent live state. */
+export function getEventWakeSummary(message: AgentMessage): string | undefined {
+  const kind = getAutomaticMessageKind(message);
+  const candidates = metadataCandidates(message).filter(
+    (value): value is Record<string, unknown> =>
+      value !== null && typeof value === 'object' && !Array.isArray(value),
+  );
+  if (kind === 'agent' || kind === 'chief') {
+    const metadata = candidates.find((value) => metadataKind(value) === kind);
+    const name = firstNonEmptyString(metadata?.fromAgentName, metadata?.agentName, metadata?.name);
+    return name && !looksLikeAgentId(name)
+      ? m.events_activity_nameSentMessage_label({ name })
+      : m.events_activity_agentSentMessage_label();
+  }
+  if (kind !== 'workspace') return undefined;
+  const metadata =
+    candidates.find(
+      (value) =>
+        value.type === 'event_notification' &&
+        Array.isArray(value.events) &&
+        value.events.length > 0,
+    ) ?? candidates.find((value) => value.type === 'event_notification');
+  const legacyAgent = getAgentEventWakeSummary(message);
+  const events =
+    Array.isArray(metadata?.events) && metadata.events.length > 0
+      ? metadata.events
+      : Array.isArray(metadata?.eventTypes)
+        ? metadata.eventTypes.map((type) => ({ type, data: { agentName: legacyAgent?.agentName } }))
+        : [];
+  if (events.length >= 5)
+    return m.chat_eventWakeup_eventCount_many({ count: formatInteger(events.length) });
+  const labels = events.flatMap((event: unknown): string[] => {
+    if (!event || typeof event !== 'object' || !('type' in event)) return [];
+    const type = event.type;
+    if (typeof type !== 'string') return [];
+    const data: Record<string, unknown> =
+      'data' in event && event.data && typeof event.data === 'object' && !Array.isArray(event.data)
+        ? { ...event.data }
+        : {};
+    const task = getTaskEventPresentation(type, data);
+    if (task) return [task.summary];
+    if (type.startsWith('agent:')) {
+      for (const field of ['name', 'agentName'] as const)
+        if (typeof data[field] === 'string' && looksLikeAgentId(data[field])) delete data[field];
+    }
+    const activityType = type === 'agent:reportToParent' ? 'agent:message' : type;
+    if (!knownEventTypes.has(activityType)) return categorizeEventTypes([type]);
+    const name = firstNonEmptyString(data.agentName, data.name);
+    if (name && type === 'agent:idle') return [m.events_activity_nameFinished_label({ name })];
+    if (name && type === 'agent:completed')
+      return [m.events_activity_nameCompleted_label({ name })];
+    if (name && type === 'agent:failed') return [m.events_activity_nameFailed_label({ name })];
+    if (name && (type === 'agent:reportToParent' || type === 'agent:message'))
+      return [m.events_activity_nameSentMessage_label({ name })];
+    return [
+      getActivityLabel({
+        id: '',
+        workspaceId: '',
+        timestamp: '',
+        type: activityType as WorkspaceEvent['type'],
+        actor: { type: 'system', ...(type.startsWith('agent:') && name ? { name } : {}) },
+        data,
+      }),
+    ];
+  });
+  if (labels.length)
+    return [...new Set(labels)].reduce((first, second) =>
+      m.chat_eventWakeup_summaryJoin_label({ first, second }),
+    );
+  const legacyHeader =
+    /^\[WORKSPACE EVENTS\]\s+Child agent\s+.+?\s+\(agent-[a-f0-9-]+\)\s+(completed|reported)\./i.exec(
+      extractAllContent(message).trim(),
+    );
+  if (legacyAgent && legacyHeader) {
+    const name = legacyAgent.agentName ?? m.chat_shared_agentName_fallback();
+    return legacyHeader[1].toLowerCase() === 'reported'
+      ? m.events_activity_nameSentMessage_label({ name })
+      : m.events_activity_nameCompleted_label({ name });
+  }
+  return m.chat_eventWakeup_subscriptionUpdate_label();
+}
+
 /** Ordered mapping of non-agent event-type prefixes to human category labels. */
 const EVENT_CATEGORY_LABELS: ReadonlyArray<readonly [prefix: string, label: () => string]> = [
   ['file:', () => m.chat_eventWake_category_fileChanges()],
@@ -199,4 +381,98 @@ export function categorizeEventTypes(types: string[]): string[] {
   return EVENT_CATEGORY_LABELS.filter(([prefix]) => types.some((t) => t.startsWith(prefix))).map(
     ([, label]) => label(),
   );
+}
+
+export interface TaskEventPresentation {
+  tasks: Array<{
+    title: string;
+    noteId?: string;
+    status?: string;
+    previousStatus?: string;
+  }>;
+  removedCount: number;
+  summary: string;
+  workspaceId?: string;
+}
+
+function taskStatusLabel(value: unknown): string | undefined {
+  return typeof value === 'string' && Object.hasOwn(TASK_STATUS_LABELS, value)
+    ? TASK_STATUS_LABELS[value as keyof typeof TASK_STATUS_LABELS]
+    : undefined;
+}
+
+/** Task pushes are current snapshots; only status-change events establish a transition. */
+export function getTaskEventPresentation(
+  type: string,
+  data: Record<string, unknown>,
+): TaskEventPresentation | null {
+  const workspaceId = firstNonEmptyString(data.workspaceId);
+  if (type === 'task:updated') {
+    const tasks = (Array.isArray(data.tasks) ? data.tasks : []).flatMap((value: unknown) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
+      const task = value as Record<string, unknown>;
+      const title = firstNonEmptyString(task.title);
+      return title
+        ? [{ title, noteId: firstNonEmptyString(task.id), status: taskStatusLabel(task.status) }]
+        : [];
+    });
+    const removedCount = new Set(
+      (Array.isArray(data.removedIds) ? data.removedIds : []).filter(
+        (id): id is string => typeof id === 'string' && id.trim().length > 0,
+      ),
+    ).size;
+    if (!tasks.length && !removedCount) return null;
+    return {
+      tasks,
+      removedCount,
+      workspaceId,
+      summary:
+        tasks.length === 1
+          ? m.chat_taskEvent_updated_one({ title: tasks[0].title })
+          : tasks.length
+            ? m.chat_taskEvent_updated_many({ count: formatInteger(tasks.length) })
+            : removedCount === 1
+              ? m.chat_taskEvent_removed_one()
+              : m.chat_taskEvent_removed_many({ count: formatInteger(removedCount) }),
+    };
+  }
+  if (type === 'task:status-changed') {
+    const title = firstNonEmptyString(data.noteTitle, data.taskName);
+    if (!title) return null;
+    return {
+      tasks: [
+        {
+          title,
+          noteId: firstNonEmptyString(data.noteId),
+          status: taskStatusLabel(data.newStatus),
+          previousStatus: taskStatusLabel(data.previousStatus),
+        },
+      ],
+      removedCount: 0,
+      workspaceId,
+      summary: m.chat_taskEvent_updated_one({ title }),
+    };
+  }
+  return null;
+}
+
+/** Use the delivered payload, never a task's newer live state, to name its trigger. */
+export function getTaskEventWakeSummary(message: AgentMessage): string | undefined {
+  for (const candidate of metadataCandidates(message)) {
+    if (
+      !candidate ||
+      typeof candidate !== 'object' ||
+      !('events' in candidate) ||
+      !('type' in candidate) ||
+      candidate.type !== 'event_notification'
+    )
+      continue;
+    if (!Array.isArray(candidate.events) || candidate.events.length !== 1) continue;
+    const event = candidate.events[0];
+    if (!event || typeof event !== 'object' || typeof event.type !== 'string') continue;
+    if (!event.data || typeof event.data !== 'object' || Array.isArray(event.data)) continue;
+    const task = getTaskEventPresentation(event.type, event.data);
+    if (task) return task.summary;
+  }
+  return undefined;
 }

@@ -1,0 +1,470 @@
+import { describe, expect, it } from 'vitest';
+import type { AgentMessage } from '$shared/types';
+import {
+  groupLiveRequestSections,
+  projectLiveRequestTimeline,
+  type LiveRequestTimelineEntry,
+} from './live-request-timeline';
+
+// Failure cases: automatic input mistaken for a human; authored output lost or
+// reassigned; notices swallowed; live appends remounting content; pagination joins
+// or splits stealing identities; unloaded history crossed; source objects mutated;
+// prose or source failures incorrectly becoming semantic request lifecycle state.
+const message = (
+  id: string,
+  role: AgentMessage['role'] = 'assistant',
+  metadata?: AgentMessage['metadata'],
+): AgentMessage => ({
+  id,
+  role,
+  timestamp: '2026-11-06T00:00:00Z',
+  contentBlocks: [{ type: 'text', text: id }],
+  ...(metadata ? { metadata } : {}),
+});
+const human = (id: string) => message(id, 'user');
+const wake = (id: string) => message(id, 'user', { type: 'hook_wake', hookId: id });
+
+function sources(entry: LiveRequestTimelineEntry): AgentMessage[] {
+  if (entry.kind === 'request' || entry.kind === 'notice') return [entry.message];
+  if (entry.kind === 'reply') return entry.messages;
+  return entry.sections.flatMap((section) => [section.input, ...section.messages]);
+}
+
+function previousKeys(entries: LiveRequestTimelineEntry[]): Map<string, string> {
+  return new Map(entries.flatMap((entry) => sources(entry).map((row) => [row.id, entry.id])));
+}
+
+describe('live request layout sections', () => {
+  function sectionKeys(sections: ReturnType<typeof groupLiveRequestSections>) {
+    return new Map(
+      sections.flatMap((section) => section.entries.map((entry) => [entry.id, section.id])),
+    );
+  }
+
+  it('bounds each human prompt without folding or reordering its chronological entries', () => {
+    const input = [
+      message('leading', 'system'),
+      human('u1'),
+      message('a1'),
+      wake('w1'),
+      message('update'),
+      human('u2'),
+      message('a2'),
+    ];
+    const entries = projectLiveRequestTimeline(input);
+    const sections = groupLiveRequestSections(entries);
+    expect(sections.map((section) => section.entries.map((entry) => entry.kind))).toEqual([
+      ['notice'],
+      ['request', 'reply', 'updates'],
+      ['request', 'reply'],
+    ]);
+    expect(sections.flatMap((section) => section.entries)).toEqual(entries);
+    expect(sections.flatMap((section) => section.entries).flatMap(sources)).toEqual(input);
+  });
+
+  it('keeps an earlier section mounted when another human request arrives', () => {
+    const initialEntries = projectLiveRequestTimeline([human('u1'), message('a1')]);
+    const initial = groupLiveRequestSections(initialEntries);
+    const nextEntries = [
+      ...initialEntries,
+      ...projectLiveRequestTimeline([human('u2'), message('a2')]),
+    ];
+    const next = groupLiveRequestSections(nextEntries, sectionKeys(initial));
+    expect(next).toHaveLength(2);
+    expect(next[0].id).toBe(initial[0].id);
+    expect(next[0].entries[1]).toBe(initialEntries[1]);
+    expect(next[1].id).not.toBe(initial[0].id);
+  });
+
+  it('retains a resident leading reply when paging discovers its earlier human prompt', () => {
+    const resident = message('resident-answer');
+    const initialEntries = projectLiveRequestTimeline([resident]);
+    const initial = groupLiveRequestSections(initialEntries);
+    const input = [human('older-human'), message('older-work'), resident];
+    const joinedEntries = projectLiveRequestTimeline(input, {
+      previousEntryKeys: previousKeys(initialEntries),
+    });
+    const joined = groupLiveRequestSections(joinedEntries, sectionKeys(initial));
+    expect(joined).toHaveLength(1);
+    expect(joined[0].id).toBe(initial[0].id);
+    expect(joined[0].entries.flatMap(sources)).toEqual(input);
+    expect(joined[0].entries.at(-1)?.id).toBe(initialEntries[0].id);
+  });
+
+  it('preserves both resident sections when older requests are prepended repeatedly', () => {
+    const initialEntries = projectLiveRequestTimeline([
+      message('resident-leading'),
+      human('resident-human'),
+      message('resident-result'),
+    ]);
+    const initial = groupLiveRequestSections(initialEntries);
+    const joinedEntries = [
+      ...projectLiveRequestTimeline([human('older-human'), message('older-result')]),
+      ...initialEntries,
+    ];
+    const joined = groupLiveRequestSections(joinedEntries, sectionKeys(initial));
+    expect(joined.map((section) => section.id)).toEqual(initial.map((section) => section.id));
+    const prepended = groupLiveRequestSections(
+      [
+        ...projectLiveRequestTimeline([human('oldest'), message('oldest-result')]),
+        ...joinedEntries,
+      ],
+      sectionKeys(joined),
+    );
+    expect(prepended.slice(1).map((section) => section.id)).toEqual(
+      initial.map((section) => section.id),
+    );
+    expect(new Set(prepended.map((section) => section.id)).size).toBe(prepended.length);
+  });
+
+  it('keeps the latest resident section key when a discovered human splits an assistant run', () => {
+    const before = message('before');
+    const tail = message('tail');
+    const initialEntries = projectLiveRequestTimeline([before, tail]);
+    const initial = groupLiveRequestSections(initialEntries);
+    const input = [before, human('discovered-human'), tail];
+    const splitEntries = projectLiveRequestTimeline(input, {
+      previousEntryKeys: previousKeys(initialEntries),
+    });
+    const split = groupLiveRequestSections(splitEntries, sectionKeys(initial));
+    expect(split).toHaveLength(2);
+    expect(split.at(-1)?.id).toBe(initial[0].id);
+    expect(new Set(split.map((section) => section.id)).size).toBe(2);
+    expect(split.flatMap((section) => section.entries).flatMap(sources)).toEqual(input);
+  });
+});
+
+describe('live request timeline', () => {
+  // Failure cases: automatic interruptions before an answer; thinking/tool output
+  // mistaken for an answer; normal wake replies stolen; history boundaries crossed.
+  it('keeps the first authored answer with the human after automatic interruptions', () => {
+    const input = [human('request'), wake('first'), wake('second'), message('answer')];
+    const entries = projectLiveRequestTimeline(input);
+    expect(entries.map((entry) => entry.kind)).toEqual(['request', 'updates', 'reply']);
+    expect(entries[1]).toMatchObject({ sections: [{ messages: [] }, { messages: [] }] });
+    expect(entries[2]).toMatchObject({ input: input[0], messages: [input[3]] });
+    expect(entries.flatMap(sources)).toEqual(input);
+    const gap = projectLiveRequestTimeline(input, { historyGapBeforeMessageId: 'second' });
+    expect(gap.at(-1)).toMatchObject({ kind: 'updates', sections: [{ messages: [input[3]] }] });
+  });
+
+  it('keeps a later wake response grouped after the human already has an answer', () => {
+    const input = [human('request'), message('answer'), wake('update'), message('wake-answer')];
+    const entries = projectLiveRequestTimeline(input);
+    expect(entries[1]).toMatchObject({ kind: 'reply', input: input[0], messages: [input[1]] });
+    expect(entries[2]).toMatchObject({ kind: 'updates', sections: [{ messages: [input[3]] }] });
+    expect(entries.flatMap(sources)).toEqual(input);
+  });
+
+  it('does not count thinking and tool activity as the human answer', () => {
+    const thinking = {
+      ...message('thinking'),
+      contentBlocks: [{ type: 'thinking' as const, text: 'Working' }],
+    };
+    const input = [
+      human('request'),
+      thinking,
+      message('tool', 'tool'),
+      wake('update'),
+      message('answer'),
+    ];
+    const entries = projectLiveRequestTimeline(input);
+    expect(entries.at(-1)).toMatchObject({ kind: 'reply', input: input[0], messages: [input[4]] });
+    expect(entries.flatMap(sources)).toEqual(input);
+  });
+
+  it('projects empty history without inventing a request', () => {
+    expect(projectLiveRequestTimeline([])).toEqual([]);
+  });
+
+  it('keeps human anchors and direct assistant runs as chronological siblings', () => {
+    const input = [human('u1'), message('a1'), message('a2'), human('u2'), message('a3')];
+    const entries = projectLiveRequestTimeline(input);
+    expect(entries.map((entry) => entry.kind)).toEqual(['request', 'reply', 'request', 'reply']);
+    expect(entries[1]).toMatchObject({ input: input[0], messages: input.slice(1, 3) });
+    expect(entries[3]).toMatchObject({ input: input[3], messages: [input[4]] });
+    expect(entries.flatMap(sources)).toEqual(input);
+  });
+
+  it('keeps an unanswered human request visible across consecutive automatic inputs', () => {
+    const input = [
+      human('old'),
+      message('answer'),
+      human('current'),
+      wake('w1'),
+      message('late'),
+      wake('w2'),
+    ];
+    const entries = projectLiveRequestTimeline(input);
+    expect(entries.map((entry) => entry.kind)).toEqual([
+      'request',
+      'reply',
+      'request',
+      'updates',
+      'reply',
+      'updates',
+    ]);
+    expect(entries[3]).toMatchObject({
+      sections: [{ input: input[3], messages: [] }],
+    });
+    expect(entries[3]).not.toHaveProperty('requestId');
+    expect(entries.flatMap(sources)).toEqual(input);
+  });
+
+  it.each([
+    'event_notification',
+    'agent_message',
+    'chief_message',
+    'hook_wake',
+    'pr_monitor_wake',
+    'script_monitor_wake',
+    'workspace_archive_wake',
+  ])('uses canonical structured recognition for %s', (type) => {
+    const input = message('automatic', 'user', { type });
+    expect(projectLiveRequestTimeline([input])[0]).toMatchObject({
+      kind: 'updates',
+      sections: [{ input }],
+    });
+  });
+
+  it('recognizes block metadata, system provenance and supported legacy source prefixes', () => {
+    const block = human('block');
+    block.contentBlocks = [
+      { type: 'text', text: 'event', messageMetadata: { type: 'event_notification' } },
+    ];
+    const legacy = human('legacy');
+    legacy.contentBlocks = [{ type: 'text', text: '[WORKSPACE EVENTS] changed' }];
+    const input = [block, message('system-source', 'user', { source: 'system' }), legacy];
+    const [entry] = projectLiveRequestTimeline(input);
+    expect(entry.kind).toBe('updates');
+    expect(sources(entry)).toEqual(input);
+  });
+
+  it('honors explicit human provenance over retained automatic block metadata', () => {
+    const input = human('typed');
+    input.metadata = { fromPrincipalId: 'person' };
+    input.contentBlocks = [{ type: 'text', text: 'typed', messageMetadata: { type: 'hook_wake' } }];
+    expect(projectLiveRequestTimeline([input])[0]).toMatchObject({
+      kind: 'request',
+      message: input,
+    });
+  });
+
+  it('keeps every system and error notice in place, breaking update and reply runs', () => {
+    const input = [
+      wake('w1'),
+      message('a1'),
+      message('attention', 'system'),
+      message('a2'),
+      message('rehome', 'system', { type: 'provider_rehomed' }),
+      wake('w2'),
+      message('error', 'error'),
+    ];
+    const entries = projectLiveRequestTimeline(input);
+    expect(entries.map((entry) => entry.kind)).toEqual([
+      'updates',
+      'notice',
+      'reply',
+      'notice',
+      'updates',
+      'notice',
+    ]);
+    expect(entries[2]).toMatchObject({ input: null, messages: [input[3]] });
+    expect(entries.flatMap(sources)).toEqual(input);
+  });
+
+  it('retains orphan output and tool rows exactly once in order', () => {
+    const input = [
+      message('tool', 'tool'),
+      message('orphan'),
+      human('u'),
+      message('a'),
+      message('result', 'tool'),
+      wake('w'),
+      message('wake-result', 'tool'),
+    ];
+    const entries = projectLiveRequestTimeline(input);
+    expect(entries[0]).toMatchObject({ kind: 'reply', input: null, messages: input.slice(0, 2) });
+    expect(entries.flatMap(sources)).toEqual(input);
+    expect(new Set(entries.map((entry) => entry.id)).size).toBe(entries.length);
+  });
+
+  it('keeps live reply and update identities stable as content appends and settles', () => {
+    const streaming = { ...message('a'), isStreaming: true };
+    const first = projectLiveRequestTimeline([human('u'), streaming]);
+    expect(first[1]).toMatchObject({ kind: 'reply', isStreaming: true });
+    const second = projectLiveRequestTimeline([
+      human('u'),
+      message('a'),
+      message('more'),
+      wake('w'),
+    ]);
+    expect(second[1].id).toBe(first[1].id);
+    expect(second[1]).not.toHaveProperty('isStreaming', true);
+    const third = projectLiveRequestTimeline([
+      human('u'),
+      message('a'),
+      message('more'),
+      wake('w'),
+      message('wa'),
+      wake('next'),
+    ]);
+    expect(third[2].id).toBe(second[2].id);
+    expect(sources(third[2]).map((row) => row.id)).toEqual(['w', 'wa', 'next']);
+  });
+
+  it('does not absorb a mid-reply wake or infer lifecycle from failure fields or prose', () => {
+    const input = [
+      human('u'),
+      message('partial'),
+      message('failed', 'user', { type: 'hook_wake', reason: 'failed', exitCode: 1 }),
+      message('Done. Waiting on you. Everything resolved.'),
+    ];
+    const entries = projectLiveRequestTimeline(input);
+    expect(entries.map((entry) => entry.kind)).toEqual(['request', 'reply', 'updates']);
+    expect(entries.flatMap(sources)).toEqual(input);
+    for (const entry of entries) {
+      expect(entry).not.toHaveProperty('status');
+      expect(entry).not.toHaveProperty('disposition');
+      expect(entry).not.toHaveProperty('requestId');
+    }
+  });
+
+  it('treats the loaded-history gap as a hard boundary even between assistant rows', () => {
+    const input = [human('u'), message('a1'), message('a2'), wake('w1'), message('wa')];
+    const entries = projectLiveRequestTimeline(input, { historyGapBeforeMessageId: 'a2' });
+    expect(entries.map((entry) => entry.kind)).toEqual(['request', 'reply', 'reply', 'updates']);
+    expect(entries[2]).toMatchObject({ input: null, messages: [input[2]] });
+    expect(entries.flatMap(sources)).toEqual(input);
+    const wakes = projectLiveRequestTimeline([wake('w1'), wake('w2')], {
+      historyGapBeforeMessageId: 'w2',
+    });
+    expect(wakes.map((entry) => entry.kind)).toEqual(['updates', 'updates']);
+  });
+
+  it('keeps the resident reply identity when earlier history extends the same run', () => {
+    const resident = projectLiveRequestTimeline([message('a2')]);
+    const joined = projectLiveRequestTimeline([human('u'), message('a1'), message('a2')], {
+      previousEntryKeys: previousKeys(resident),
+    });
+    expect(joined[1].id).toBe(resident[0].id);
+    expect(sources(joined[1]).map((row) => row.id)).toEqual(['a1', 'a2']);
+  });
+
+  it('keeps the latest resident update group identity when a history gap joins', () => {
+    const input = [wake('w1'), message('a1'), wake('w2'), message('a2')];
+    const split = projectLiveRequestTimeline(input, { historyGapBeforeMessageId: 'w2' });
+    const joined = projectLiveRequestTimeline(input, { previousEntryKeys: previousKeys(split) });
+    expect(joined).toHaveLength(1);
+    expect(joined[0].id).toBe(split[1].id);
+    expect(sources(joined[0])).toEqual(input);
+  });
+
+  it('gives only the latest piece the resident key when a boundary splits a run', () => {
+    const input = [message('a1'), message('a2')];
+    const resident = projectLiveRequestTimeline(input);
+    const split = projectLiveRequestTimeline([input[0], human('newly-loaded'), input[1]], {
+      previousEntryKeys: previousKeys(resident),
+    });
+    expect(split[2].id).toBe(resident[0].id);
+    expect(new Set(split.map((entry) => entry.id)).size).toBe(split.length);
+    expect(split[0].id).not.toBe(split[2].id);
+  });
+
+  it('never mutates source messages, frozen input arrays or previous key maps', () => {
+    const row = Object.freeze(message('a'));
+    const input = Object.freeze([Object.freeze(human('u')), row]);
+    const keys = new Map([['a', 'resident']]);
+    const result = projectLiveRequestTimeline(input, { previousEntryKeys: keys });
+    expect(result[1].id).toBe('resident');
+    expect(sources(result[1])[0]).toBe(row);
+    expect([...keys]).toEqual([['a', 'resident']]);
+  });
+
+  it('promotes an explicit assistant action out of updates and keeps its continuation together', () => {
+    const input = [
+      message('u', 'system'),
+      wake('w1'),
+      message('quiet'),
+      message('question'),
+      message('continued'),
+      message('result', 'tool'),
+      wake('w2'),
+      message('later'),
+    ];
+    const entries = projectLiveRequestTimeline(input, {
+      promotedMessageIds: new Set(['question']),
+    });
+    expect(entries.map((entry) => entry.kind)).toEqual(['notice', 'updates', 'reply', 'updates']);
+    expect(entries[1]).toMatchObject({ sections: [{ input: input[1], messages: [input[2]] }] });
+    expect(entries[2]).toMatchObject({ input: null, messages: input.slice(3, 6) });
+    expect(entries[3]).toMatchObject({ sections: [{ input: input[6], messages: [input[7]] }] });
+    expect(entries.flatMap(sources)).toEqual(input);
+    expect(entries[2]).not.toHaveProperty('requestId');
+    expect(entries[2]).not.toHaveProperty('status');
+  });
+
+  it('promotes automatic source rows to notices without styling them as human requests', () => {
+    const input = [wake('w1'), message('quiet'), wake('action'), message('answer'), wake('w2')];
+    const entries = projectLiveRequestTimeline(input, { promotedMessageIds: new Set(['action']) });
+    expect(entries.map((entry) => entry.kind)).toEqual(['updates', 'notice', 'reply', 'updates']);
+    expect(entries[1]).toMatchObject({ message: input[2] });
+    expect(entries[2]).toMatchObject({ input: null, messages: [input[3]] });
+    expect(entries.flatMap(sources)).toEqual(input);
+  });
+
+  it('keeps separate explicit actions visible even inside an existing assistant run', () => {
+    const input = [
+      human('u'),
+      message('a'),
+      message('proposal'),
+      message('question'),
+      message('continued'),
+    ];
+    const entries = projectLiveRequestTimeline(input, {
+      promotedMessageIds: new Set(['proposal', 'question']),
+    });
+    expect(entries.map((entry) => entry.kind)).toEqual(['request', 'reply', 'reply', 'reply']);
+    expect(entries[1]).toMatchObject({ messages: [input[1]] });
+    expect(entries[2]).toMatchObject({ input: null, messages: [input[2]] });
+    expect(entries[3]).toMatchObject({ input: null, messages: input.slice(3) });
+    expect(entries.flatMap(sources)).toEqual(input);
+  });
+
+  it('requires an exact explicit promotion id and does not change ordinary requests or notices', () => {
+    const input = [
+      human('u'),
+      message('attention', 'system'),
+      wake('w'),
+      message('Please decide. Done.'),
+    ];
+    const plain = projectLiveRequestTimeline(input);
+    const promotedMessageIds = new Set(['u', 'attention', 'unknown']);
+    expect(projectLiveRequestTimeline(input, { promotedMessageIds })).toEqual(plain);
+    expect([...promotedMessageIds]).toEqual(['u', 'attention', 'unknown']);
+    expect(projectLiveRequestTimeline(input, { promotedMessageIds: new Set() })).toEqual(plain);
+  });
+
+  it('retains every source with distinct resident keys as explicit promotions split and rejoin updates', () => {
+    const input = [
+      wake('w1'),
+      message('quiet'),
+      message('question'),
+      message('continued'),
+      wake('w2'),
+    ];
+    const quiet = projectLiveRequestTimeline(input);
+    const promoted = projectLiveRequestTimeline(input, {
+      promotedMessageIds: new Set(['question']),
+      previousEntryKeys: previousKeys(quiet),
+    });
+    expect(promoted.map((entry) => entry.kind)).toEqual(['updates', 'reply', 'updates']);
+    expect(new Set(promoted.map((entry) => entry.id)).size).toBe(promoted.length);
+    expect(promoted.at(-1)?.id).toBe(quiet[0].id);
+    expect(promoted.flatMap(sources)).toEqual(input);
+    const joined = projectLiveRequestTimeline(input, { previousEntryKeys: previousKeys(promoted) });
+    expect(joined).toHaveLength(1);
+    expect(joined[0].id).toBe(promoted.at(-1)?.id);
+    expect(joined.flatMap(sources)).toEqual(input);
+  });
+});

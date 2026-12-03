@@ -18,6 +18,7 @@ vi.mock(
       typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
     >()),
     selectShowReasoningBlocks: () => readable(true),
+    selectCollapseToolRuns: () => readable(false),
   }),
 );
 

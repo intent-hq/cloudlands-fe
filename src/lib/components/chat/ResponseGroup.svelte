@@ -20,20 +20,22 @@
   import { faArrowsInLineVertical, faArrowsOutLineVertical } from '$lib/icons/phosphor-icons';
   import {
     OPERATIONAL_GROUP_CONTENT_CLASS,
+    REQUEST_OPERATIONAL_GUTTER_CLASS,
     CHAT_OPERATIONAL_ICON_CLASS,
     getOperationalGroupContentSpacingClass,
     OPERATIONAL_PRIMARY_CLASS,
     OPERATIONAL_SECONDARY_CLASS,
   } from './operational-disclosure-row';
   import ChatOperationalRow from './ChatOperationalRow.svelte';
+  import WorkActivitySummary from './WorkActivitySummary.svelte';
+  import WorkActivityPreview from './WorkActivityPreview.svelte';
   import { safeDisclosureTransition } from './disclosure-motion';
-  import { formatCompactDuration, formatInteger } from '$lib/i18n/format';
+  import { formatSalientDuration, formatInteger } from '$lib/i18n/format';
   import type { CollapsedRunCounts } from '$lib/utils/messageParser';
-  import { classifyTool } from '$lib/utils/tool-classifier';
-  import { buildToolDisplayModel } from './tool-display-model';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
 
   interface Props {
+    summaryContent?: Snippet<[string]>;
     headerAdmitted?: boolean;
     headerHeight?: number;
     saved?: {
@@ -48,12 +50,18 @@
     isTerminal?: boolean;
     /** True when the owning message is the conversation's final assistant message. */
     isLastConversationMessage?: boolean;
-    children: Snippet;
+    children?: Snippet;
+    /** Share this disclosure with source messages rendered by the response owner. */
+    externalContent?: boolean;
+    externalDetailsId?: string;
+    contentElement?: HTMLElement;
+    onExpandedChange?: (expanded: boolean) => void;
     blocks?: ContentBlock[];
     reasoningPhase?: boolean;
     /** Counts for a collapsed run of tool calls and thinking steps; replaces the name. */
     collapsedRun?: CollapsedRunCounts;
     turnActivity?: boolean;
+    wakeActivity?: { preview?: string };
     activityStartedAt?: number;
     activityDurationMs?: number;
     forceExpanded?: boolean;
@@ -63,6 +71,7 @@
   }
 
   let {
+    summaryContent,
     headerAdmitted = true,
     headerHeight = 28,
     saved,
@@ -71,10 +80,15 @@
     isTerminal: isTerminalProp = false,
     isLastConversationMessage = false,
     children,
+    externalContent = false,
+    externalDetailsId,
+    contentElement,
+    onExpandedChange,
     blocks,
     reasoningPhase = false,
     collapsedRun,
     turnActivity = false,
+    wakeActivity,
     activityStartedAt,
     activityDurationMs,
     forceExpanded = false,
@@ -84,13 +98,18 @@
   }: Props = $props();
 
   const hasPreview = $derived((blocks?.length ?? 0) > 0);
+  const ordinaryWork = $derived(turnActivity && !wakeActivity);
   // A collapsed tool run is a summary by design: it never auto-expands as the
   // final group of a message.
   const isTerminal = $derived(isTerminalProp && !collapsedRun && !turnActivity);
   // svelte-ignore state_referenced_locally -- intentional initial seed; the streaming-edge effect below manages transitions.
   let isExpanded = $state(
-    (forceExpanded || saved?.expanded) ??
-      ((isStreaming && !hasPreview) || (!isStreaming && isTerminal && isLastConversationMessage)),
+    (saved?.override === 'collapsed' && !saved?.searchOwnsExpansion
+      ? false
+      : forceExpanded || saved?.expanded) ??
+      (!turnActivity &&
+        ((isStreaming && !hasPreview) ||
+          (!isStreaming && isTerminal && isLastConversationMessage))),
   );
   let isClosing = $state(false);
   let isInitialized = false;
@@ -136,36 +155,18 @@
         ? Math.max(0, activityDurationMs)
         : finalElapsed,
   );
-  const elapsedLabel = $derived(elapsed === undefined ? '' : formatCompactDuration(elapsed));
-  const currentStep = $derived.by(() => {
-    if (!turnActivity) return '';
-    for (let index = (blocks?.length ?? 0) - 1; index >= 0; index--) {
-      const block = blocks![index];
-      if (block.type === 'tool_use' && block.name) {
-        const display = classifyTool(block.name, block.input ?? {});
-        if (display.hidden) continue;
-        return buildToolDisplayModel({
-          toolName: block.name,
-          display,
-          input: block.input ?? {},
-          result: null,
-          toolState: isStreaming ? 'running' : 'completed',
-        }).sentence;
-      }
-      if (block.type === 'text' || block.type === 'thinking') {
-        const text = getContentBlockText(block).trim();
-        if (text) return text.split('\n').find((line) => line.trim()) ?? '';
-      }
-    }
-    return '';
-  });
+  const elapsedLabel = $derived(
+    elapsed === undefined ? '' : formatSalientDuration(elapsed, { rounding: 'nearest' }),
+  );
+  const workedLabel = $derived(typeof elapsed === 'number' && elapsed >= 1000 ? elapsedLabel : '');
   let contentEl: HTMLElement | undefined = $state();
   // An outro can be reversed after the other branch replaces its row window.
   // A fresh identity prevents Svelte from reviving a retired child attachment.
   const childLifetime = $derived({ expanded: isExpanded });
   let triggerEl: HTMLButtonElement | null = $state(null);
   const instanceId = $props.id();
-  const detailsId = `response-group-details-${instanceId}`;
+  const detailsId = $derived(externalDetailsId ?? `response-group-details-${instanceId}`);
+  const wakePreviewId = `${instanceId}-wake-preview`;
   // svelte-ignore state_referenced_locally -- search ownership survives disposable row mounts.
   let searchOwnsExpansion = saved?.searchOwnsExpansion ?? false;
   // svelte-ignore state_referenced_locally -- retained state seeds this disposable group.
@@ -179,6 +180,10 @@
       saved.searchOwnsExpansion = searchOwnsExpansion;
       saved.override = disclosureOverride;
     }
+    if (!nextExpanded && (contentElement ?? contentEl)?.contains(document.activeElement)) {
+      triggerEl?.focus({ preventScroll: true });
+    }
+    onExpandedChange?.(nextExpanded);
     if (nextExpanded) {
       isClosing = false;
       isExpanded = true;
@@ -186,7 +191,6 @@
     }
 
     if (!isExpanded) return;
-    if (contentEl?.contains(document.activeElement)) triggerEl?.focus({ preventScroll: true });
     isClosing = true;
   }
 
@@ -215,12 +219,23 @@
     }, 800);
   }
 
+  // svelte-ignore state_referenced_locally -- same-policy remounts retain the reader's choice.
+  let previousForceExpanded = forceExpanded;
+
   $effect(() => {
     const currentlyStreaming = isStreaming;
     const currentlyTerminal = isTerminal;
     const currentlyHasPreview = hasPreview;
-    if (forceExpanded) {
+    const requestedExpansion = forceExpanded && !previousForceExpanded;
+    previousForceExpanded = forceExpanded;
+    if (requestedExpansion) {
+      clearCollapseTimer();
+      searchOwnsExpansion = false;
+      disclosureOverride = 'automatic';
       setExpanded(true);
+    }
+    if (forceExpanded) {
+      if (!searchOwnsExpansion && disclosureOverride !== 'collapsed') setExpanded(true);
       return;
     }
     if (turnActivity) return;
@@ -335,9 +350,15 @@
   }
   const displayName = $derived(
     turnActivity
-      ? isStreaming
-        ? m.chat_turnActivity_working_label()
-        : m.chat_turnActivity_worked_label()
+      ? wakeActivity
+        ? isExpanded
+          ? m.workspace_activityPreview_showLess_label()
+          : m.workspace_activityPreview_showMore_label()
+        : isStreaming
+          ? m.chat_turnActivity_working_label()
+          : workedLabel
+            ? m.chat_turnActivity_workedFor_label()
+            : m.chat_turnActivity_worked_label()
       : collapsedRun
         ? collapsedRunLabel(collapsedRun)
         : reasoningPhase
@@ -349,7 +370,13 @@
   );
   const accessibleSummary = $derived(
     turnActivity
-      ? [displayName, elapsedLabel, currentStep].filter(Boolean).join(' · ')
+      ? [
+          displayName,
+          wakeActivity && isStreaming ? m.chat_turnActivity_working_label() : '',
+          elapsedLabel,
+        ]
+          .filter(Boolean)
+          .join(' ')
       : textSnippet
         ? `${displayName}: ${textSnippet}`
         : displayName,
@@ -380,8 +407,8 @@
 
 {#snippet leading()}
   <span class="flex" data-response-group-disclosure-icon>
-    {#if turnActivity && isStreaming}
-      <IntentMarkLoader size={16} />
+    {#if wakeActivity}
+      {#if isStreaming}<IntentMarkLoader size={16} />{/if}
     {:else}<Fa
         icon={isExpanded ? faArrowsOutLineVertical : faArrowsInLineVertical}
         size={16}
@@ -391,18 +418,29 @@
 {/snippet}
 
 {#snippet summary()}
-  {#if turnActivity}
-    <span class="block font-normal {OPERATIONAL_PRIMARY_CLASS}" data-testid="response-group-name">
-      {displayName}{#if elapsedLabel}<span
-          class="ml-2 tabular-nums"
-          data-testid="turn-activity-duration">{elapsedLabel}</span
-        >{/if}
+  {#if summaryContent}
+    {@render summaryContent(typeof elapsed === 'number' && elapsed >= 1000 ? elapsedLabel : '')}
+  {:else if turnActivity && wakeActivity}
+    <span
+      class="type-caption flex w-full min-w-0 items-baseline gap-2 pl-2 text-secondary-foreground"
+    >
+      {#if !isExpanded && wakeActivity.preview}
+        <span id={wakePreviewId} class="min-w-0 truncate" data-testid="wake-reply-preview">
+          <InlineMarkdownSnippet content={wakeActivity.preview} maxVisibleCharacters={160} />
+        </span>
+      {/if}
+      <span class="shrink-0 text-muted-foreground">{displayName}</span>
+      <span class="ml-auto shrink-0 text-muted-foreground">
+        {#if elapsedLabel}<span class="tabular-nums" data-testid="turn-activity-duration"
+            >{elapsedLabel}</span
+          >{/if}
+      </span>
     </span>
-    {#if currentStep && !isExpanded}
-      <span class="block truncate text-muted-foreground" data-testid="turn-activity-step"
-        ><InlineMarkdownSnippet content={currentStep} /></span
-      >
-    {/if}
+  {:else if turnActivity}
+    <WorkActivitySummary label={displayName} durationLabel={workedLabel} expanded={isExpanded} />
+    <span class="sr-only" data-testid="response-group-name">
+      {displayName}{#if workedLabel}{' '}{workedLabel}{/if}
+    </span>
   {:else}<span class="font-normal {OPERATIONAL_PRIMARY_CLASS}" data-testid="response-group-name"
       >{displayName}</span
     >{#if textSnippet && !isExpanded && (!isStreaming || !hasPreview)}<InlineMarkdownSnippet
@@ -421,10 +459,14 @@
           aria-hidden="true"
         ></span>{/if}
       {#key childLifetime}
-        {@render children()}
+        {@render children?.()}
       {/key}
     </div>
   </CylinderScroller>
+{/snippet}
+
+{#snippet workPreview()}
+  <WorkActivityPreview {blocks} {isStreaming} />
 {/snippet}
 
 {#snippet details()}
@@ -436,30 +478,47 @@
           aria-hidden="true"
         ></span>{/if}
       {#key childLifetime}
-        {@render children()}
+        {@render children?.()}
       {/key}
     </div>
   </CylinderScroller>
 {/snippet}
 
+{#if headerAdmitted && turnActivity && !wakeActivity && isStreaming}
+  <span role="status" aria-label={m.ui_spinner_loading_ariaLabel()} class="sr-only">
+    {m.chat_turnActivity_working_label()}
+  </span>
+{/if}
+
 <ChatOperationalRow
   {headerAdmitted}
   {headerHeight}
-  {leading}
+  leading={turnActivity && !wakeActivity ? undefined : leading}
   {summary}
-  preview={!turnActivity && !isExpanded && isStreaming && hasPreview ? preview : undefined}
-  details={isExpanded ? details : undefined}
+  preview={!isExpanded && isStreaming && hasPreview
+    ? ordinaryWork
+      ? workPreview
+      : !turnActivity
+        ? preview
+        : undefined
+    : undefined}
+  details={!externalContent && isExpanded ? details : undefined}
   interactive
   showChevron={false}
   expanded={isExpanded}
   controls={detailsId}
-  ariaLabel={accessibleSummary}
+  ariaLabel={summaryContent ? undefined : accessibleSummary}
+  triggerClass={summaryContent
+    ? 'min-h-0 focus-visible:no-underline'
+    : ordinaryWork
+      ? 'min-h-7 min-w-7 w-fit justify-self-start'
+      : undefined}
+  ariaDescribedby={wakeActivity && !isExpanded && wakeActivity.preview ? wakePreviewId : undefined}
   title={turnActivity ? '' : accessibleSummary}
   summaryTitle={turnActivity ? '' : accessibleSummary}
-  multiline={turnActivity && !!currentStep && !isExpanded}
   onclick={toggle}
   {detailsId}
-  previewClass={`${OPERATIONAL_GROUP_CONTENT_CLASS} pt-[var(--space-2)]`}
+  previewClass={`${OPERATIONAL_GROUP_CONTENT_CLASS} ${ordinaryWork ? 'ps-7 pe-3 pt-1' : 'pt-[var(--space-2)]'}`}
   detailsClass={groupContentClass}
   {previewTransition}
   detailsTransition={safeDisclosureTransition}
@@ -473,7 +532,7 @@
   testId="response-group"
   disclosureTestId="response-group-disclosure"
   summaryTestId="response-group-summary"
-  class={isExpanded ? `${className} mb-3` : className}
+  class={`${className} ${summaryContent ? '[&_[data-operational-disclosure-row]]:h-auto [&_[data-operational-disclosure-row]]:px-0 [&_[data-operational-disclosure-row]]:grid-cols-1 [&_[data-operational-disclosure-row]]:gap-0' : ordinaryWork && externalContent ? REQUEST_OPERATIONAL_GUTTER_CLASS : ''} ${isExpanded && !externalContent ? 'mb-3' : ''}`}
   searchDisclosureId={searchPath ? `group:${searchPath}` : undefined}
   summarySearchPath={searchPath ? `${searchPath}:summary` : undefined}
   onSearchExpand={expandForSearch}
