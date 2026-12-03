@@ -1296,6 +1296,29 @@ describe('agentCreationSaga', () => {
       await task.toPromise();
     });
 
+    it('uses the name, prompt and model the user reviewed in the modal', async () => {
+      mocks.createAgent.mockResolvedValue({ success: true, agent: session(), agentId: AGENT });
+      const { channel, task } = start(specState({ contentLength: 150 * 1024 }));
+      channel.put(
+        tidyUpNotesRequested(WS, {
+          agentName: 'Notes tidy-up 2026-12-02 08:00',
+          prompt: 'Edited tidy-up prompt',
+          model: { providerId: 'codex', modelId: 'gpt-5.5' },
+        }),
+      );
+      await settle();
+
+      expect(mocks.createAgent.mock.calls[0][1]).toMatchObject({
+        name: 'Notes tidy-up 2026-12-02 08:00',
+        nameExplicitlySet: true,
+        provider: 'codex',
+        model: 'gpt-5.5',
+        initialMessage: 'Edited tidy-up prompt',
+      });
+      task.cancel();
+      await task.toPromise();
+    });
+
     it('ignores repeat clicks while a tidy-up agent is still starting', async () => {
       let finish: (value: unknown) => void = () => {};
       mocks.createAgent.mockReturnValue(new Promise((resolve) => (finish = resolve)));

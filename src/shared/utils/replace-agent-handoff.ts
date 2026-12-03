@@ -3,6 +3,27 @@ export interface ReplaceAgentHandoffParams {
   agentName: string;
   /** Specialist id from the session metadata, when known. */
   specialist?: string | null;
+  /** Model the user picked for the replacement; absent keeps the agent's default. */
+  model?: ReplaceAgentModel | null;
+}
+
+export interface ReplaceAgentModel {
+  providerId: string;
+  /** Bare model id; `ws.agent.create` rejects compound `provider:model` ids. */
+  modelId: string;
+}
+
+function createOptionsLiteral({
+  specialist,
+  model,
+}: Pick<ReplaceAgentHandoffParams, 'specialist' | 'model'>): string {
+  const parts = ['topLevel: true'];
+  if (specialist) parts.push(`specialist: ${JSON.stringify(specialist)}`);
+  if (model) {
+    parts.push(`provider: ${JSON.stringify(model.providerId)}`);
+    parts.push(`model: ${JSON.stringify(model.modelId)}`);
+  }
+  return `{ ${parts.join(', ')} }`;
 }
 
 /**
@@ -21,10 +42,9 @@ export interface ReplaceAgentHandoffParams {
 export function buildReplaceAgentHandoffMessage({
   agentName,
   specialist,
+  model,
 }: ReplaceAgentHandoffParams): string {
-  const createOptions = specialist
-    ? `{ topLevel: true, specialist: ${JSON.stringify(specialist)} }`
-    : `{ topLevel: true }`;
+  const createOptions = createOptionsLiteral({ specialist, model });
   const specialistClause = specialist
     ? `and keep the same specialist (${JSON.stringify(specialist)})`
     : `and, if you were created with a specialist, pass that exact same \`specialist\` value in the options`;
@@ -40,4 +60,33 @@ export function buildReplaceAgentHandoffMessage({
 4. Have the replacement re-arm equivalents of your background state — hooks (\`ws.hook.*\`), PR monitors (\`ws.pr.monitor\`), event subscriptions, and agent watches — telling it exactly what each one watches and why. Once the replacement confirms its versions are active, cancel your own (anything left over is auto-cancelled when you retire).
 
 5. Only after you and the replacement MUTUALLY agree the hand-off is complete — and your children and hooks are settled — call \`ws.agent.retire(reason)\` with a short reason to retire yourself.`;
+}
+
+function modelLine(model: ReplaceAgentModel): string {
+  return `Create the replacement on this model: pass \`provider: ${JSON.stringify(model.providerId)}, model: ${JSON.stringify(model.modelId)}\` in the \`ws.agent.create\` options.`;
+}
+
+/**
+ * Re-targets the hand-off text at a new model pick. Unedited text is rebuilt.
+ * Edited text keeps the user's wording: the create options are swapped, or,
+ * when the user rewrote them, a model line is appended, swapped or dropped.
+ */
+export function applyReplaceAgentModel(
+  text: string,
+  params: Omit<ReplaceAgentHandoffParams, 'model'>,
+  from: ReplaceAgentModel | null,
+  to: ReplaceAgentModel | null,
+): string {
+  if (text === buildReplaceAgentHandoffMessage({ ...params, model: from })) {
+    return buildReplaceAgentHandoffMessage({ ...params, model: to });
+  }
+  const specialist = params.specialist;
+  const fromOptions = createOptionsLiteral({ specialist, model: from });
+  if (text.includes(fromOptions)) {
+    return text.split(fromOptions).join(createOptionsLiteral({ specialist, model: to }));
+  }
+  const fromLine = from ? `\n\n${modelLine(from)}` : null;
+  const toLine = to ? `\n\n${modelLine(to)}` : '';
+  if (fromLine && text.includes(fromLine)) return text.split(fromLine).join(toLine);
+  return `${text}${toLine}`;
 }

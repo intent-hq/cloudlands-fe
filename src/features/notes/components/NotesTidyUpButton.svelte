@@ -4,12 +4,11 @@
   import { Button } from '$lib/components/ui/button';
   import { m } from '$shared/paraglide/messages.js';
   import { WorkspaceStatusEnum } from '$shared/types';
-  import { tidyUpNotesRequested } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
   import {
     selectHidesAgentCreationActions,
     selectWorkspaceById,
   } from '$store/renderer/slices/workspace/workspace-selectors';
-  import { store as appStore } from '$store/renderer/store';
+  import NotesTidyUpModal from './NotesTidyUpModal.svelte';
 
   let { workspaceId }: { workspaceId: string } = $props();
 
@@ -19,6 +18,7 @@
   const hidesCreation$ = selectHidesAgentCreationActions(workspaceId$);
   const workspace$ = selectWorkspaceById(workspaceId$);
   const hidden = $derived($hidesCreation$ || $workspace$?.status === WorkspaceStatusEnum.Retired);
+  let modalOpen = $state(false);
 </script>
 
 {#if !hidden}
@@ -26,9 +26,13 @@
     variant="outline"
     size="sm"
     data-testid="note-tidy-up-notes"
-    onclick={() => appStore.dispatch(tidyUpNotesRequested(workspaceId))}
+    onclick={() => (modalOpen = true)}
   >
     <BroomIcon size={14} aria-hidden="true" />
     {m.workspace_notesTidyUp_button_label()}
   </Button>
+{/if}
+
+{#if modalOpen}
+  <NotesTidyUpModal bind:open={modalOpen} {workspaceId} />
 {/if}
