@@ -326,7 +326,7 @@ describe('TipTapEditor slash skills', () => {
     ];
     await view.rerender({ skills: updatedSkills, onUpdate });
     const option = await screen.findByRole('option');
-    expect(option.textContent?.trim()).toBe('summarize');
+    expect(option.getAttribute('aria-label')).toBe('summarize');
 
     await fireEvent.pointerDown(option);
     await fireEvent.click(option);
@@ -416,7 +416,7 @@ describe('TipTapEditor built-in slash commands', () => {
     component.insertText('/g');
     await waitFor(() => expect(screen.getByRole('listbox')).toBeTruthy());
     const options = screen.getAllByRole('option');
-    const names = options.map((option) => option.textContent?.trim());
+    const names = options.map((option) => option.getAttribute('aria-label'));
     // The built-in leads; the same-named skill is hidden (fuzzy skill matches may follow).
     expect(names[0]).toBe('goal');
     expect(names.filter((name) => name === 'goal')).toHaveLength(1);
