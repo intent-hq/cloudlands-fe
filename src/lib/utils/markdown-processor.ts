@@ -292,7 +292,7 @@ export function escapeHtmlTags(content: string): string {
 
   // Extract fenced code blocks first (they can contain backticks)
   // Match: ```lang\ncode\n``` or ```\ncode\n```
-  processedContent = processedContent.replace(FENCED_CODE_REGEX, (match) => {
+  processedContent = processedContent.replace(/```[\s\S]*?```/g, (match) => {
     return protect(match);
   });
 
