@@ -1,0 +1,90 @@
+# Loads every catalog preview's default state in the real /sandbox route and
+# fails on console or page errors (pnpm sandbox:previews), so `make
+# sandbox-shot` keeps working for every preview. sidebar-tabs and
+# changes-summary broke it unnoticed until cloudlands-fe#5333.
+# The merge queue calls this for diffs that reach renderer code; the nightly
+# run catches breaks that arrive through paths the queue filter skips.
+name: Preview Load Check
+
+on:
+  workflow_call:
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  previews:
+    name: Preview load check
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group') }}
+    # Never a self-hosted slot: relies on the GitHub image's Chromium libraries.
+    # One Vite server and four pages fit the free standard runner (4 CPUs).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=4096'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.30.3
+          run_install: false
+          dest: ~/setup-pnpm-${{ runner.name }}
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Cache pnpm store
+        uses: ./.github/actions/pnpm-store-cache
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Generate i18n messages
+        run: pnpm run generate:i18n
+      - name: Generate IPC channels
+        run: pnpm run generate:ipc-channels
+      - name: Resolve playwright version
+        id: playwright
+        run: |
+          set -euo pipefail
+          version="$(pnpm exec playwright --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)"
+          if [ -z "$version" ]; then
+            echo "::error::Could not resolve the top-level playwright version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-root-browsers-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Playwright browsers
+        timeout-minutes: 8
+        run: pnpm exec playwright install chromium
+      - name: Cache Vite dependency optimizer
+        # A cold optimizer discovers dependencies while previews load and
+        # re-optimizes mid-run; a warm one already holds them. Vite validates
+        # the cache itself against the lockfile and config.
+        uses: actions/cache@v6
+        with:
+          path: node_modules/.vite-harness/sandbox
+          key: preview-load-vite-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'vite.config.mjs', 'svelte.config.js') }}
+          restore-keys: preview-load-vite-${{ runner.os }}-
+      - name: Load every preview
+        timeout-minutes: 18
+        run: pnpm --silent sandbox:previews --concurrency 4
+      - name: Upload preview report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: preview-load-report
+          path: .demo-artifacts/sandbox/previews.json
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true

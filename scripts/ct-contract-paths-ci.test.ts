@@ -1,6 +1,7 @@
 // @verify-changed-triggers: .github/workflows/intent-pr.yml, scripts/ct-contract-paths.mjs,
 //   playwright/ct-spec-pattern.mjs, .github/workflows/browser-tests.yml,
-//   .github/workflows/nightly-browser-tests.yml, scripts/browser-test-artifacts.mjs
+//   .github/workflows/nightly-browser-tests.yml, scripts/browser-test-artifacts.mjs,
+//   .github/workflows/preview-load.yml
 // @vitest-environment node
 
 /**
@@ -551,6 +552,56 @@ describe('relevance matchers fail safe when the matcher itself crashes', () => {
     });
     expect(result.status, result.stderr).toBe(0);
     expect(result.output).toBe('portable_fixtures_required=true');
+  });
+});
+
+describe('preview load relevance', () => {
+  const STEP = 'Evaluate preview load relevance';
+
+  function classify(file: string, env: Record<string, string> = {}) {
+    const { root, base } = checkoutWith(file);
+    const output = join(root, 'github-output');
+    writeFileSync(output, '');
+    const result = bash(
+      stepRunBlock(releaseFastPath, STEP),
+      { BASE_SHA: base, GITHUB_OUTPUT: output, ...env },
+      root,
+    );
+    expect(result.status, result.stderr).toBe(0);
+    return readFileSync(output, 'utf8').trim();
+  }
+
+  it.each([
+    ['src/lib/components/workspace/sidebar-tabs.preview.svelte', true],
+    ['src/store/renderer/store.ts', true],
+    ['src/lib/component-catalog/CatalogScene.svelte', true],
+    ['scripts/sandbox/preview-load-baseline.json', true],
+    ['vite.config.mjs', true],
+    ['pnpm-lock.yaml', true],
+    ['.github/workflows/preview-load.yml', true],
+    ['scripts/script-args.mjs', true],
+    ['messages/en.json', true],
+    ['project.inlang/settings.json', true],
+    ['tailwind.config.js', true],
+    ['postcss.config.mjs', true],
+    ['tsconfig.json', true],
+    ['patches/svelte.patch', true],
+    ['.github/actions/pnpm-store-cache/action.yml', true],
+    ['src/main/index.ts', false],
+    ['docs/notes.md', false],
+    ['scripts/release-pr-fast-path.mjs', false],
+  ])('%s -> %s', (file, required) => {
+    expect(classify(file)).toBe(`preview_load_required=${required}`);
+  });
+
+  it('requires the check when the matcher crashes', () => {
+    const root = temporaryDirectory('preview-load-crash-');
+    const bin = join(root, 'crash-bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    expect(classify('docs/notes.md', { PATH: `${bin}:${process.env.PATH ?? ''}` })).toBe(
+      'preview_load_required=true',
+    );
   });
 });
 
@@ -1183,6 +1234,8 @@ describe('CI Gate accepts browser skips only by event or explicit relevance outp
     // covered in scripts/test-ci-event-policy.py.
     RESULT_intent_web_package: 'success',
     INTENT_WEB_PACKAGE_REQUIRED: 'true',
+    RESULT_test_previews: 'skipped',
+    PREVIEW_LOAD_REQUIRED: 'false',
   });
 
   // What a route failure (or fork-PR skip) leaves behind: every job that
@@ -1509,6 +1562,29 @@ describe('CI Gate accepts browser skips only by event or explicit relevance outp
       }
     },
   );
+
+  it('requires the preview load check on relevant queue entries', () => {
+    for (const [outcome, required, expected] of [
+      ['success', 'true', 0],
+      ['skipped', 'false', 0],
+      ['skipped', 'true', 1],
+      ['failure', 'true', 1],
+      ['cancelled', 'true', 1],
+      ['', 'true', 1],
+      ['success', '', 1],
+    ] as const) {
+      const result = runGate({
+        ...results('success'),
+        FAST_PATH: 'false',
+        ROOT_PLAYWRIGHT_REQUIRED: 'true',
+        RESULT_test_previews: outcome,
+        PREVIEW_LOAD_REQUIRED: required,
+      });
+      expect(result.status, `${outcome}/${required}: ${result.stdout}${result.stderr}`).toBe(
+        expected,
+      );
+    }
+  });
 
   it.each(['ROOT_PLAYWRIGHT_REQUIRED', 'ELECTRON_REQUIRED'])(
     'rejects missing %s even when all jobs report success',

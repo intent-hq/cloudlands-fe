@@ -11,7 +11,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 LIGHT = {'route', 'release-fast-path', 'pr-static', 'pr-title', 'docs-pr-scope', 'conflict-markers', 'monorepo-consumer-checks'}
-HEAVY = {'checks', 'build-web', 'test', 'test-integration', 'test-portable-fixtures', 'test-playwright', 'test-electron'}
+HEAVY = {'checks', 'build-web', 'test', 'test-integration', 'test-portable-fixtures', 'test-playwright', 'test-electron', 'test-previews'}
 PR_SUITES = {'checks', 'test'}
 QUEUE_ONLY = HEAVY - PR_SUITES
 # Path-scoped jobs that run on PRs and queue entries alike when relevant.
@@ -40,7 +40,7 @@ def schedule(workflow, event, fork=False, fast='false', relevant='true', route='
     values = {'github.event_name': event, 'github.repository': 'intent-hq/cloudlands-fe',
               'github.event.pull_request.head.repo.full_name': 'outside/fork' if fork else 'intent-hq/cloudlands-fe',
               'needs.release-fast-path.outputs.fast_path': fast}
-    for key in ('root_playwright_required', 'electron_required', 'portable_fixtures_required', 'intent_web_package_required'):
+    for key in ('root_playwright_required', 'electron_required', 'portable_fixtures_required', 'intent_web_package_required', 'preview_load_required'):
         values['needs.release-fast-path.outputs.' + key] = relevant
     results = {}
     # Dependency order, not file order.
@@ -63,7 +63,7 @@ def gate(workflow, event, results, fast='false', relevant='true'):
     values = {'github.event_name': event, **{'needs.'+k+'.result': v for k, v in results.items()}}
     body = re.sub(r'\$\{\{\s*(.*?)\s*\}\}', lambda m: values.get(m[1], ''), step['run'])
     env = {**os.environ, 'FAST_PATH': fast}
-    for key in ('ROOT_PLAYWRIGHT_REQUIRED', 'ELECTRON_REQUIRED', 'PORTABLE_FIXTURES_REQUIRED', 'INTENT_WEB_PACKAGE_REQUIRED'):
+    for key in ('ROOT_PLAYWRIGHT_REQUIRED', 'ELECTRON_REQUIRED', 'PORTABLE_FIXTURES_REQUIRED', 'INTENT_WEB_PACKAGE_REQUIRED', 'PREVIEW_LOAD_REQUIRED'):
         env[key] = relevant
     return subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', body], env=env, capture_output=True).returncode == 0
 

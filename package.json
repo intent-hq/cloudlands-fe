@@ -27,6 +27,7 @@
     "sandbox:load": "node scripts/sandbox/load.mjs",
     "sandbox:shot": "node scripts/sandbox/shot.mjs",
     "sandbox:probe": "node scripts/sandbox/probe.mjs",
+    "sandbox:previews": "node scripts/sandbox/previews.mjs",
     "perf:chat-motion": "node scripts/perf/chat-motion-trace.mjs",
     "perf:text-rebase": "node scripts/perf/text-rebase-bench.mjs",
     "dev:electron": "node scripts/dev-electron.js",

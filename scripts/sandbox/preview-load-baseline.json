@@ -1,0 +1,11 @@
+{
+  "chat-scroll-fade": "console: Multiple Redux stores initialized: [Object, Object]",
+  "diagram-workbench": "console: [ERROR] [MermaidRenderer] Failed to render mermaid diagram: {\"error\":{\"message\":\"Parse error on line 2:\\n...[Missing close --> B[Invalid\\n-----------------------^\\nExpecting 'SQE', 'DOUBLECI…",
+  "discussion-agents": "console: Multiple Redux stores initialized: [Object, Object]",
+  "presence-typing": "console: [ERROR] [AgentQueueReadService] Failed to hydrate agent queue for chat-panel-operational-agent {\"error\":{\"message\":\"Backend bridge unavailable\",\"stack\":\"BackendError: Backend bridge unavaila…",
+  "primary-client-menu": "console: [ERROR] [WorkspaceActionsMenu] [WorkspaceActionsMenu] Failed to resolve path: {\"error\":{\"message\":\"No mock IPC handler registered for channel 'workspace:get'. This build routes legacy render…",
+  "proposal-provider-alert": "console: [ERROR] [BranchSelector] Failed to fetch branches {\"error\":{\"message\":\"Failed to fetch branches\",\"stack\":\"Error: Failed to fetch branches\\n    at fetchBranches (/src/lib/components/workspace…",
+  "recent-agent-switcher": "Scene “recent-agent-switcher” state “mixed” reported an error: Preview capture preparation failed: Preview did not become stable within 5000ms.",
+  "remote-scripts": "console: [ERROR] [TerminalStateMachine] Terminal preview-terminal error: Error: Backend bridge unavailable",
+  "sidebar-native-dismissal": "console: Multiple Redux stores initialized: [Object, Object]"
+}
