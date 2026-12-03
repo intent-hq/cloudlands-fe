@@ -12,7 +12,7 @@
       single: { props: { scenario: 'single' as Scenario } },
       tabs: { props: { scenario: 'tabs' as Scenario } },
     },
-    captureReadiness: { selector: '[data-recent-agent-card]', count: 1 },
+    captureReadiness: { selector: '[data-recent-agent-card]' },
   });
 </script>
 
