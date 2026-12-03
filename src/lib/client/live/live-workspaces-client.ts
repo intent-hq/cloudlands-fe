@@ -84,6 +84,14 @@ const logger = createLogger('LiveWorkspacesClient');
 const DELETE_TIMEOUT_MS = 120_000;
 
 /**
+ * `workspace.retire` of a standalone checkout waits for its remote agents'
+ * machines to confirm their final stops (up to the 90 s machine-removal
+ * budget, PROTOCOL §5.1 Retired workspaces), on top of the archive teardown,
+ * two folder scans and the folder removal, before it answers.
+ */
+const RETIRE_TIMEOUT_MS = 180_000;
+
+/**
  * Transport timeout for `workspace.create` (PROTOCOL §5.1). A worktree or CoW
  * create first refreshes its base with a fetch the daemon bounds at 100s,
  * under a per-repository lock another create may hold; provisioning, the
@@ -511,9 +519,11 @@ export class LiveWorkspacesClient implements WorkspacesClient {
   /** `workspace.retire` (§5.1): delete the folder, keep the rows read-only. */
   async retire(id: string): Promise<WorkspaceRetireResult> {
     try {
-      const result = await backendRequest<{ workspace?: unknown }>('workspace.retire', {
-        workspaceId: id,
-      });
+      const result = await backendRequest<{ workspace?: unknown }>(
+        'workspace.retire',
+        { workspaceId: id },
+        { timeoutMs: RETIRE_TIMEOUT_MS },
+      );
       const raw = result?.workspace;
       return {
         success: true,
@@ -523,10 +533,14 @@ export class LiveWorkspacesClient implements WorkspacesClient {
       };
     } catch (error) {
       const errorCode = extractErrorCode(error);
+      const data = (error as { data?: unknown } | null)?.data;
       return {
         success: false,
         error: mutationErrorMessage(error),
         ...(errorCode ? { errorCode } : {}),
+        ...(errorCode && data && typeof data === 'object'
+          ? { errorData: data as Record<string, unknown> }
+          : {}),
       };
     }
   }

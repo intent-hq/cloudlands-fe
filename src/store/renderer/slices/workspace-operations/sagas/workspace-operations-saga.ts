@@ -104,6 +104,7 @@ import {
 } from '../workspace-operations-selectors';
 import { buildCreateWorkspaceRequestFromProposal } from '../utils/workspace-create-proposal';
 import { outstandingWork, type WorkspaceRemovalKind } from '../outstanding-work';
+import { purgeRefusalReason } from '../utils/purge-refusal';
 
 const logger = createLogger('WorkspaceOperationsSaga');
 export const WORKSPACE_OPERATION_UNDO_DURATION_MS = 15_000;
@@ -469,11 +470,19 @@ function* confirmRetire(): SagaGenerator<void> {
       workspaceId as WorkspaceId,
     );
     if (!result.ok) {
-      notify.error(
-        result.errorCode === 'retire-unsupported'
-          ? m.workspace_ops_purgeUnsupported_error()
-          : m.workspace_ops_purgeFailed_error(),
-      );
+      const reason = purgeRefusalReason(result.errorCode, result.errorData);
+      if (result.errorCode === 'retire-unsupported') {
+        notify.error(m.workspace_ops_purgeUnsupported_error());
+      } else if (reason) {
+        notify.error(
+          m.workspace_ops_purgeRefused_error({
+            title: workspace?.title || m.workspace_ops_space_fallback(),
+          }),
+          { description: reason },
+        );
+      } else {
+        notify.error(m.workspace_ops_purgeFailed_error());
+      }
       return;
     }
     yield* applyWorkspaceChanges(workspaceId, {
@@ -864,6 +873,7 @@ function* bulkRetire(): SagaGenerator<void> {
     }
     let retiredCount = 0;
     let failCount = 0;
+    const refusals: string[] = [];
     for (const workspace of targets) {
       if (!current()) return;
       try {
@@ -871,6 +881,15 @@ function* bulkRetire(): SagaGenerator<void> {
         if (!current()) return;
         if (!result.ok) {
           failCount++;
+          const reason = purgeRefusalReason(result.errorCode, result.errorData);
+          if (reason) {
+            refusals.push(
+              m.workspace_ops_purgeRefusedLine_description({
+                title: workspace.title || m.workspace_ops_space_fallback(),
+                reason,
+              }),
+            );
+          }
           continue;
         }
         retiredCount++;
@@ -894,11 +913,22 @@ function* bulkRetire(): SagaGenerator<void> {
       );
     }
     if (failCount > 0) {
-      notify.error(
+      const count =
         failCount === 1
           ? m.workspace_ops_purgeFailedCount_one({ count: failCount })
-          : m.workspace_ops_purgeFailedCount_many({ count: failCount }),
-      );
+          : m.workspace_ops_purgeFailedCount_many({ count: failCount });
+      if (refusals.length > 0) {
+        // The first reason only: a toast clamps its description to three lines.
+        const more = refusals.length - 1;
+        notify.error(count, {
+          description:
+            more > 0
+              ? m.workspace_ops_purgeRefusedMore_description({ line: refusals[0], count: more })
+              : refusals[0],
+        });
+      } else {
+        notify.error(count);
+      }
     }
   } finally {
     // An obsolete admission may settle its own lock, never a replacement store's.
