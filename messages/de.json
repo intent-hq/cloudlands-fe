@@ -8680,6 +8680,7 @@
   "remoteMachines_order_saveFailed_error": "Die Runner-Reihenfolge konnte nicht gespeichert werden. Versuche es erneut.",
   "remoteMachines_order_stale_info": "Die Runner-Reihenfolge wurde anderswo geändert. Die Liste zeigt jetzt die neueste Reihenfolge.",
   "remoteMachines_strategy_label": "Reihenfolge der Runner verwenden",
+  "remoteMachines_strategy_description": "Wenn aktiviert, probiert Intent die Runner von oben nach unten aus. Andernfalls wählt es Runner nach verfügbarer Kapazität aus.",
   "remoteMachines_strategy_order_label": "Erster verfügbarer in Reihenfolge",
   "remoteMachines_strategy_leastBusy_label": "Am wenigsten ausgelastet",
   "remoteMachines_strategy_order_description": "Neue Agenten starten auf dem ersten Runner dieser Liste, der sie aufnehmen kann.",

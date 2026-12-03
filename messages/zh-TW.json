@@ -8680,6 +8680,7 @@
   "remoteMachines_order_saveFailed_error": "無法儲存執行器順序。請再試一次。",
   "remoteMachines_order_stale_info": "執行器順序已在其他地方變更，清單現在顯示最新順序。",
   "remoteMachines_strategy_label": "使用執行器順序",
+  "remoteMachines_strategy_description": "啟用後，Intent 會由上而下依序嘗試執行器。否則，會依可用容量選擇執行器。",
   "remoteMachines_strategy_order_label": "依順序第一個可用的",
   "remoteMachines_strategy_leastBusy_label": "最空閒的",
   "remoteMachines_strategy_order_description": "新代理程式會在此清單中第一個可以接收它們的執行器上啟動。",

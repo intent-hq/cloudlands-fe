@@ -8680,6 +8680,7 @@
   "remoteMachines_order_saveFailed_error": "No se pudo guardar el orden de los runners. Inténtalo de nuevo.",
   "remoteMachines_order_stale_info": "El orden de los runners cambió en otro lugar, así que la lista muestra ahora el orden más reciente.",
   "remoteMachines_strategy_label": "Usar el orden de los ejecutores",
+  "remoteMachines_strategy_description": "Si está activado, Intent prueba los ejecutores de arriba abajo. De lo contrario, los elige según la capacidad disponible.",
   "remoteMachines_strategy_order_label": "Primero disponible en orden",
   "remoteMachines_strategy_leastBusy_label": "Menos ocupado",
   "remoteMachines_strategy_order_description": "Los agentes nuevos se inician en el primer runner de esta lista que pueda aceptarlos.",

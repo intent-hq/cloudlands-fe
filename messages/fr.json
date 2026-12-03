@@ -8680,6 +8680,7 @@
   "remoteMachines_order_saveFailed_error": "Impossible d’enregistrer l’ordre des runners. Réessayez.",
   "remoteMachines_order_stale_info": "L’ordre des runners a changé ailleurs ; la liste affiche maintenant l’ordre le plus récent.",
   "remoteMachines_strategy_label": "Utiliser l’ordre des runners",
+  "remoteMachines_strategy_description": "Lorsque l’option est activée, Intent essaie les runners de haut en bas. Sinon, il les choisit selon la capacité disponible.",
   "remoteMachines_strategy_order_label": "Premier disponible dans l’ordre",
   "remoteMachines_strategy_leastBusy_label": "Le moins occupé",
   "remoteMachines_strategy_order_description": "Les nouveaux agents démarrent sur le premier runner de cette liste qui peut les accepter.",
