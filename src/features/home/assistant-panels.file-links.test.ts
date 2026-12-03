@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
+import { AgentStatus } from '$shared/types';
+import { notify } from '$lib/components/patterns/notify';
 import { openTab } from '$store/renderer/slices/panel-layout/panel-layout-slice';
 
 // intent-hq/intent#8644: file links in Assistant chat open in the Assistant's
@@ -9,6 +11,7 @@ import { openTab } from '$store/renderer/slices/panel-layout/panel-layout-slice'
 const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
   getWorkspace: vi.fn(),
+  getAgent: vi.fn(),
 }));
 
 vi.mock('$lib/components/patterns/notify', () => ({ notify: { error: vi.fn() } }));
@@ -17,7 +20,9 @@ vi.mock('$store/renderer/store', async () => {
     await import('$store/renderer/utils/test-helpers/store-mock');
   return createAppStoreMockModule({ state: () => ({}), dispatch: mocks.dispatch });
 });
-vi.mock('$lib/client', () => ({ appClient: { workspaces: { get: mocks.getWorkspace } } }));
+vi.mock('$lib/client', () => ({
+  appClient: { workspaces: { get: mocks.getWorkspace }, agents: { get: mocks.getAgent } },
+}));
 vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
   ...(await importOriginal<
     typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
@@ -97,5 +102,81 @@ describe('Assistant file links', () => {
     expect(openedTabs()).toEqual([
       expect.objectContaining({ filePath: 'docs/README.md', workspaceId: 'ws-2' }),
     ]);
+  });
+
+  it('opens long-form agent links (including trailing slash) via parseIntentLink', async () => {
+    mocks.getAgent.mockResolvedValue({
+      id: 'agent-2',
+      name: 'Astra',
+      workspaceId: 'ws-2',
+      status: AgentStatus.Idle,
+    });
+
+    expect(
+      await showAssistantContent('intent://local/ws-2/agent/agent-2/', {
+        layoutId: 'assistant-thread-1',
+      }),
+    ).toBe(true);
+
+    expect(mocks.getAgent).toHaveBeenCalledWith('agent-2', 'ws-2');
+    expect(openedTabs()).toEqual([
+      expect.objectContaining({
+        type: 'agent',
+        agentId: 'agent-2',
+        workspaceId: 'ws-2',
+        title: 'Astra',
+      }),
+    ]);
+  });
+
+  it('opens short-form agent links in Assistant chat', async () => {
+    mocks.getAgent.mockResolvedValue({
+      id: 'agent-chief-1',
+      name: 'Chief',
+      workspaceId: CHIEF_WORKSPACE_ID,
+      status: AgentStatus.Idle,
+    });
+
+    expect(
+      await showAssistantContent('intent://local/agent/agent-chief-1', {
+        layoutId: 'assistant-thread-1',
+      }),
+    ).toBe(true);
+
+    expect(mocks.getAgent).toHaveBeenCalledWith('agent-chief-1', undefined);
+    expect(openedTabs()).toEqual([
+      expect.objectContaining({
+        type: 'agent',
+        agentId: 'agent-chief-1',
+        workspaceId: CHIEF_WORKSPACE_ID,
+      }),
+    ]);
+  });
+
+  it('shows not-found and opens no tab for a deleted agent', async () => {
+    mocks.getAgent.mockResolvedValue({
+      id: 'agent-gone',
+      name: 'Gone',
+      workspaceId: 'ws-2',
+      status: AgentStatus.Deleted,
+    });
+
+    expect(
+      await showAssistantContent('intent://local/ws-2/agent/agent-gone', {
+        layoutId: 'assistant-thread-1',
+      }),
+    ).toBe(true);
+
+    expect(notify.error).toHaveBeenCalledTimes(1);
+    expect(openedTabs()).toEqual([]);
+  });
+
+  it('returns false for invalid reserved workspace agent links', async () => {
+    expect(
+      await showAssistantContent('intent://local/new/agent/agent-1', {
+        layoutId: 'assistant-thread-1',
+      }),
+    ).toBe(false);
+    expect(mocks.getAgent).not.toHaveBeenCalled();
   });
 });

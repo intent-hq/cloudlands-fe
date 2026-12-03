@@ -1,4 +1,5 @@
 import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
+import { AgentStatus } from '$shared/types';
 import { appClient } from '$lib/client';
 import { isAuthUrl } from '$shared/utils/link-helpers';
 import { parseIntentLink } from '$lib/utils/workspaces-link-handler';
@@ -156,7 +157,6 @@ async function openAssistantContent(
   url: string,
   options: AssistantContentOptions,
 ): Promise<boolean> {
-  const agentMatch = /^intent:\/\/local\/([^/?#]+)\/agent\/([^/?#]+)$/.exec(url);
   const info = url.startsWith('intent://') ? parseIntentLink(url) : null;
   // intent:// workspace links share parseIntentLink's rules (reserved IDs,
   // trailing slash, decoding); /workspace/{id} routes keep their own match.
@@ -167,9 +167,8 @@ async function openAssistantContent(
   const browserLink = /^https?:\/\//.test(url) && !isAuthUrl(url);
   if (
     !workspaceMatch &&
-    !agentMatch &&
     !browserLink &&
-    !(info?.valid && ['file', 'message', 'note', 'task'].includes(info.type))
+    !(info?.valid && ['agent', 'file', 'message', 'note', 'task'].includes(info.type))
   )
     return false;
   if (workspaceMatch && [CHIEF_WORKSPACE_ID, 'new'].includes(workspaceMatch[1])) return false;
@@ -202,8 +201,6 @@ async function openAssistantContent(
     );
     return true;
   }
-  if (agentMatch)
-    return showAssistantAgent(agentMatch[1], agentMatch[2], options, layoutId, request);
   if (browserLink) {
     const { resolveBrowserLinkForOpen } = await import('$lib/utils/browser-link-open');
     const resolved = await resolveBrowserLinkForOpen(url);
@@ -224,6 +221,9 @@ async function openAssistantContent(
   }
   if (!info?.valid) return false;
   const targetWorkspaceId = info.workspaceId ?? CHIEF_WORKSPACE_ID;
+  if (info.type === 'agent') {
+    return showAssistantAgent(targetWorkspaceId, info.resourceId, options, layoutId, request);
+  }
   if (info.type === 'file') {
     const workspace = await appClient.workspaces.get(targetWorkspaceId);
     if (!isCurrentOpenRequest(layoutId, request)) return true;
@@ -305,17 +305,22 @@ async function showAssistantAgent(
   request: OpenRequest,
   messageId?: string,
 ): Promise<boolean> {
-  const agent = await appClient.agents.get(
-    agentId,
-    workspaceId === CHIEF_WORKSPACE_ID ? undefined : workspaceId,
-  );
-  if (workspaceId === CHIEF_WORKSPACE_ID && agent) workspaceId = String(agent.workspaceId);
+  const agent = await appClient.agents
+    .get(agentId, workspaceId === CHIEF_WORKSPACE_ID ? undefined : workspaceId)
+    .catch(() => null);
+  if (!isCurrentOpenRequest(layoutId, request)) return true;
+  if (!agent || agent.status === AgentStatus.Deleted) {
+    notify.error(m.ui_linkHandler_notFound_title());
+    return true;
+  }
+  if (workspaceId === CHIEF_WORKSPACE_ID && agent.workspaceId) {
+    workspaceId = String(agent.workspaceId);
+  }
   const workspace =
     workspaceId === CHIEF_WORKSPACE_ID ? null : await appClient.workspaces.get(workspaceId);
   if (!isCurrentOpenRequest(layoutId, request)) return true;
   if (
     (!workspace && workspaceId !== CHIEF_WORKSPACE_ID) ||
-    !agent ||
     String(agent.workspaceId) !== workspaceId
   ) {
     notify.error(m.ui_linkHandler_notFound_title());

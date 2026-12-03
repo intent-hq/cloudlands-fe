@@ -11,6 +11,7 @@ import type { GithubLinkDefaultAction, LinkHandlerOptions } from '$shared/utils/
 import type { ResolvedBrowserLinkTarget } from '$lib/utils/browser-link-open';
 import type { Workspace } from '$shared/types';
 import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
+import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
 import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
 import { setWorkspaceInitializerPendingGitHubPrefill } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
 
@@ -375,6 +376,78 @@ describe('handleLink – devspace://terminal routing', () => {
       openInAdjacentPanel: true,
       openInNewAdjacentPanel: true,
     });
+  });
+
+  it.each([
+    'intent://local/__chief__/agent/chief-1',
+    'intent://local/__chief__/agent/chief-1/message/msg-1',
+  ])(
+    'skips workspace activation when opening a __chief__ link from a Home preview (%s)',
+    async (url) => {
+      gotoMock.mockClear();
+      handleIntentLinkMock.mockClear();
+
+      expect(
+        await handleLink(url, {
+          workspaceId: TEST_WORKSPACE_ID,
+          openInWorkspace: true,
+        }),
+      ).toBe(true);
+
+      expect(gotoMock).not.toHaveBeenCalled();
+      expect(handleIntentLinkMock).toHaveBeenCalledWith(url, {
+        workspaceId: CHIEF_WORKSPACE_ID,
+        sourcePanelId: undefined,
+        openInAdjacentPanel: false,
+        openInNewAdjacentPanel: false,
+      });
+    },
+  );
+
+  it('dispatches openAgentTabRequested for devspace://agent/{id}', async () => {
+    const result = await handleLink('devspace://agent/agent%20123', {
+      workspaceId: TEST_WORKSPACE_ID,
+      sourcePanelId: 'panel-chat',
+    });
+
+    expect(result).toBe(true);
+    expect(reduxDispatchMock).toHaveBeenCalledWith(
+      openAgentTabRequested(TEST_WORKSPACE_ID, {
+        agentId: 'agent 123',
+        openInAdjacentPanel: false,
+        sourcePanelId: 'panel-chat',
+      }),
+    );
+  });
+
+  it('opens devspace://agent/{id} in an adjacent panel on Cmd/Ctrl+Click', async () => {
+    const result = await handleLink('devspace://agent/agent-123', {
+      workspaceId: TEST_WORKSPACE_ID,
+      sourcePanelId: 'panel-chat',
+      modifiers: { metaKey: true, ctrlKey: true },
+    });
+
+    expect(result).toBe(true);
+    expect(reduxDispatchMock).toHaveBeenCalledWith(
+      openAgentTabRequested(TEST_WORKSPACE_ID, {
+        agentId: 'agent-123',
+        openInAdjacentPanel: true,
+        sourcePanelId: 'panel-chat',
+      }),
+    );
+  });
+
+  it.each(['devspace://agent/..', 'devspace://agent/a%2Fb'])(
+    'rejects invalid devspace agent link %s',
+    async (url) => {
+      expect(await handleLink(url, { workspaceId: TEST_WORKSPACE_ID })).toBe(false);
+      expect(reduxDispatchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('returns false for devspace://agent/{id} without a workspaceId', async () => {
+    expect(await handleLink('devspace://agent/agent-123', {})).toBe(false);
+    expect(reduxDispatchMock).not.toHaveBeenCalled();
   });
 });
 
