@@ -1,4 +1,6 @@
 // @vitest-environment node
+// The type-information guard reads every ratcheted rule's source and its local imports.
+// @verify-changed-triggers: eslint-rules/**/*.js, scripts/**/*.{js,mjs}
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -197,5 +199,64 @@ describe('ratchet lint global setup', () => {
 
     await teardown();
     expect(fs.existsSync(root)).toBe(false);
+  });
+});
+
+// The shared lint parses without a TypeScript program. A rule that reads parser
+// services would then fail, or with optional chaining count differently from
+// `pnpm lint` without any test noticing.
+const typeAwareRead = /\b(?:parserServices|getParserServices|getTypeChecker)\b/;
+const localImport = /(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.{1,2}\/[^'"]+)['"]/g;
+
+/** Package-relative files reachable from `entry` through relative imports that read types. */
+function typeAwareSources(entry, root) {
+  const seen = new Set();
+  const readers = [];
+  const visit = (file) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const source = fs.readFileSync(file, 'utf8');
+    if (typeAwareRead.test(source)) readers.push(path.relative(root, file));
+    for (const [, specifier] of source.matchAll(localImport)) {
+      visit(path.resolve(path.dirname(file), specifier));
+    }
+  };
+  visit(entry);
+  return readers;
+}
+
+function ruleSource(ruleId, root) {
+  const name = ruleId.replace(/^intent\//, '');
+  const candidates = [`eslint-rules/${name}.js`, `eslint-rules/design-system/${name}.js`]
+    .map((file) => path.join(root, file))
+    .filter((file) => fs.existsSync(file));
+  expect(candidates, `${ruleId} source file`).toHaveLength(1);
+  return candidates[0];
+}
+
+describe('ratcheted rules without type information', () => {
+  it('finds a parser-services read in an imported helper', () => {
+    const root = makeDir();
+    fs.mkdirSync(path.join(root, 'lib'));
+    fs.writeFileSync(path.join(root, 'rule.js'), "import { check } from './lib/helper.js';\n");
+    fs.writeFileSync(
+      path.join(root, 'lib/helper.js'),
+      "import { ESLintUtils } from '@typescript-eslint/utils';\n" +
+        'export const check = (context) => ESLintUtils.getParserServices(context);\n',
+    );
+    expect(typeAwareSources(path.join(root, 'rule.js'), root)).toEqual(['lib/helper.js']);
+  });
+
+  it('never reads parser services in a ratcheted rule or anything it imports', () => {
+    const root = process.cwd();
+    const readers = Object.fromEntries(
+      ratchetedRuleIds
+        .map((ruleId) => [ruleId, typeAwareSources(ruleSource(ruleId, root), root)])
+        .filter(([, files]) => files.length),
+    );
+    expect(
+      readers,
+      'the shared ratchet lint has no TypeScript program; lint this rule in its own suite with lintRuleFromRepoConfig instead',
+    ).toEqual({});
   });
 });
