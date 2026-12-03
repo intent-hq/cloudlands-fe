@@ -64,8 +64,25 @@ export interface LineageRow {
   depth: number;
 }
 
-function byCreatedAt(a: Workspace, b: Workspace): number {
-  return a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+/** `createdAt` as epoch ms; a missing or unparseable time sorts last. */
+function createdAtTime(createdAt: string | undefined): number {
+  const time = Date.parse(createdAt ?? '');
+  return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time;
+}
+
+/**
+ * Lineage order, oldest first: compares `createdAt` as a time (so precision and offsets do
+ * not matter), puts a missing or invalid time last, and breaks ties by id. Shared by Related
+ * and Home's Lineage view so both list a family the same way.
+ */
+export function compareByCreatedAt(
+  a: Pick<Workspace, 'id' | 'createdAt'>,
+  b: Pick<Workspace, 'id' | 'createdAt'>,
+): number {
+  const left = createdAtTime(a.createdAt);
+  const right = createdAtTime(b.createdAt);
+  if (left !== right) return left < right ? -1 : 1;
+  return a.id.localeCompare(b.id);
 }
 
 /** Visible workspaces other than `selfId` that name `parentId` as parent, oldest first. */
@@ -82,7 +99,7 @@ function visibleChildrenOf(
         workspace.id !== parentId &&
         isLineageVisible(workspace),
     )
-    .sort(byCreatedAt);
+    .sort(compareByCreatedAt);
 }
 
 /**
@@ -105,7 +122,7 @@ export function buildLineageRows(
   const children = visibleChildrenOf(currentId, currentId, workspaces);
   if (parentId && isLineageVisible(parent)) {
     const generation = [current, ...visibleChildrenOf(parentId, currentId, workspaces)].sort(
-      byCreatedAt,
+      compareByCreatedAt,
     );
     return [
       { workspace: parent, role: 'parent', depth: 0 },
