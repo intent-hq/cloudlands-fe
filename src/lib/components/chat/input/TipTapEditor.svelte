@@ -2025,7 +2025,7 @@
         trapFocus={false}
         onOpenAutoFocus={preserveEditorFocus}
         onCloseAutoFocus={preserveEditorFocus}
-        class="z-(--layer-popover) w-72 max-w-full"
+        class="z-(--layer-popover) w-96 max-w-full"
         data-testid="slash-skill-menu"
       >
         <SlashSkillSuggestionList
