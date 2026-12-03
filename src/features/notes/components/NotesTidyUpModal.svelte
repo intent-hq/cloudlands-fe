@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { readable } from 'svelte/store';
   import ModelPicker from '$lib/components/chat/input/ModelPicker.svelte';
   import { FormDialog } from '$lib/components/patterns/confirm';
   import * as Accordion from '$lib/components/ui/accordion';
@@ -28,11 +29,12 @@
   // prompt and the name the agent gets are the same.
   // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
   const wsId = workspaceId;
-  const snapshot = appStore.state;
-  const spec = selectNoteById.select(snapshot, wsId, SPEC_NOTE_ID);
+  const spec = selectNoteById.select(appStore.state, wsId, SPEC_NOTE_ID);
   const agentName = formatNotesTidyUpAgentName(new Date());
-  const defaultProvider = selectEffectiveDefaultProviderId.select(snapshot, wsId);
-  const defaultModel = selectContextSelectedModel.select(snapshot, wsId) || undefined;
+  // Live, so the trigger and the started agent agree if the catalog loads late.
+  const wsId$ = readable(wsId);
+  const defaultProvider$ = selectEffectiveDefaultProviderId(wsId$);
+  const defaultModel$ = selectContextSelectedModel(wsId$);
 
   let text = $state(
     buildNotesTidyUpPrompt({
@@ -47,7 +49,7 @@
 
   function handleModelChange(model: string, next?: { providerId: string; modelId: string }) {
     const modelId = next?.modelId || model;
-    pick = modelId ? { providerId: next?.providerId || defaultProvider, modelId } : null;
+    pick = modelId ? { providerId: next?.providerId || $defaultProvider$, modelId } : null;
   }
 
   function close() {
@@ -61,8 +63,10 @@
       tidyUpNotesRequested(wsId, {
         agentName,
         prompt: text,
-        provider: pick?.providerId,
-        model: pick?.modelId,
+        model: pick ?? {
+          providerId: $defaultProvider$,
+          modelId: $defaultModel$ || undefined,
+        },
       }),
     );
   }
@@ -85,8 +89,8 @@
   <div class="flex flex-col gap-3">
     <ModelPicker
       workspaceId={wsId}
-      selectedModel={pick?.modelId ?? defaultModel}
-      providerId={pick?.providerId ?? defaultProvider}
+      selectedModel={pick?.modelId ?? ($defaultModel$ || undefined)}
+      providerId={pick?.providerId ?? $defaultProvider$}
       onModelChange={handleModelChange}
       variant="outline"
       size="sm"

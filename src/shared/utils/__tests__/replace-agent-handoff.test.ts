@@ -123,4 +123,28 @@ describe('replacement model', () => {
     expect(result).toContain('ws.agent.create("A", kickoffMessage, { topLevel: true })');
     expect(result).not.toContain('provider:');
   });
+
+  it('appends a model line when the user rewrote the create call', () => {
+    const params = { agentName: 'A' };
+    const edited = 'Hand off to a new agent with ws.agent.create("A", msg, {topLevel:true}).';
+
+    const result = applyReplaceAgentModel(edited, params, null, model);
+
+    expect(result.startsWith(edited)).toBe(true);
+    expect(result).toContain('provider: "codex"');
+    expect(result).toContain('model: "gpt-5.5"');
+  });
+
+  it('swaps or drops that appended model line on the next pick', () => {
+    const params = { agentName: 'A' };
+    const edited = 'Hand off with your own create call.';
+    const withCodex = applyReplaceAgentModel(edited, params, null, model);
+    const next = { providerId: 'claude-code', modelId: 'opus' };
+
+    const swapped = applyReplaceAgentModel(withCodex, params, model, next);
+    expect(swapped).toContain('model: "opus"');
+    expect(swapped).not.toContain('gpt-5.5');
+
+    expect(applyReplaceAgentModel(swapped, params, next, null)).toBe(edited);
+  });
 });

@@ -436,9 +436,10 @@ function* tidyUpNotes(action: ReturnType<typeof tidyUpNotesRequested>): SagaGene
       size: noteSize(spec),
     });
   }
-  const provider = overrides.provider || (yield* selectEffectiveDefaultProviderId.effect(wsId));
-  const model = overrides.provider
-    ? overrides.model || undefined
+  const provider =
+    overrides.model?.providerId || (yield* selectEffectiveDefaultProviderId.effect(wsId));
+  const model = overrides.model?.providerId
+    ? overrides.model.modelId || undefined
     : (yield* selectContextSelectedModel.effect(wsId)) || undefined;
   try {
     const result = yield* call([agentFactory, agentFactory.createAgent], workspace, {

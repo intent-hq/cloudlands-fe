@@ -1301,8 +1301,7 @@ describe('agentCreationSaga', () => {
         tidyUpNotesRequested(WS, {
           agentName: 'Notes tidy-up 2026-12-02 08:00',
           prompt: 'Edited tidy-up prompt',
-          provider: 'codex',
-          model: 'gpt-5.5',
+          model: { providerId: 'codex', modelId: 'gpt-5.5' },
         }),
       );
       await settle();

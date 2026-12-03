@@ -62,9 +62,14 @@ export function buildReplaceAgentHandoffMessage({
 5. Only after you and the replacement MUTUALLY agree the hand-off is complete — and your children and hooks are settled — call \`ws.agent.retire(reason)\` with a short reason to retire yourself.`;
 }
 
+function modelLine(model: ReplaceAgentModel): string {
+  return `Create the replacement on this model: pass \`provider: ${JSON.stringify(model.providerId)}, model: ${JSON.stringify(model.modelId)}\` in the \`ws.agent.create\` options.`;
+}
+
 /**
- * Re-targets the hand-off text at a new model pick. Unedited text is rebuilt;
- * edited text keeps the user's wording and swaps only the create options.
+ * Re-targets the hand-off text at a new model pick. Unedited text is rebuilt.
+ * Edited text keeps the user's wording: the create options are swapped, or,
+ * when the user rewrote them, a model line is appended, swapped or dropped.
  */
 export function applyReplaceAgentModel(
   text: string,
@@ -76,7 +81,12 @@ export function applyReplaceAgentModel(
     return buildReplaceAgentHandoffMessage({ ...params, model: to });
   }
   const specialist = params.specialist;
-  return text
-    .split(createOptionsLiteral({ specialist, model: from }))
-    .join(createOptionsLiteral({ specialist, model: to }));
+  const fromOptions = createOptionsLiteral({ specialist, model: from });
+  if (text.includes(fromOptions)) {
+    return text.split(fromOptions).join(createOptionsLiteral({ specialist, model: to }));
+  }
+  const fromLine = from ? `\n\n${modelLine(from)}` : null;
+  const toLine = to ? `\n\n${modelLine(to)}` : '';
+  if (fromLine && text.includes(fromLine)) return text.split(fromLine).join(toLine);
+  return `${text}${toLine}`;
 }

@@ -9,9 +9,10 @@
  * (Cancel button, Escape) never invokes onSend.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { m } from '$shared/paraglide/messages.js';
 import { buildReplaceAgentHandoffMessage } from '$shared/utils/replace-agent-handoff';
+import { store } from '$store/renderer/store';
 import { warmImport } from '../../../../test/warm-import';
 
 // Pre-warm the component module graph so the cold dynamic import is not
@@ -37,6 +38,10 @@ function getTextarea(): HTMLTextAreaElement {
 }
 
 describe('ReplaceAgentModal', () => {
+  beforeEach(() => {
+    store.init();
+  });
+
   it('pre-fills the textarea with the built hand-off instruction', async () => {
     await renderModal();
 
@@ -48,6 +53,25 @@ describe('ReplaceAgentModal', () => {
       buildReplaceAgentHandoffMessage({
         agentName: 'Backend Coordinator',
         specialist: 'implementor',
+      }),
+    );
+  });
+
+  it("names the agent's current model so the replacement does not fall back to the default", async () => {
+    await renderModal({
+      workspaceId: 'ws-replace',
+      agent: { workspaceId: 'ws-replace', model: 'gpt-5.5', provider: 'codex' },
+    });
+
+    await screen.findByRole('dialog', { name: m.modals_replaceAgent_title() });
+    await fireEvent.click(
+      screen.getByRole('button', { name: m.modals_replaceAgent_instruction_ariaLabel() }),
+    );
+    expect(getTextarea().value).toBe(
+      buildReplaceAgentHandoffMessage({
+        agentName: 'Backend Coordinator',
+        specialist: 'implementor',
+        model: { providerId: 'codex', modelId: 'gpt-5.5' },
       }),
     );
   });

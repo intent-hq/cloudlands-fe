@@ -482,9 +482,8 @@ export interface TidyUpNotesOverrides {
   /** Fixed name the reviewed prompt already contains. */
   agentName?: string;
   prompt?: string;
-  provider?: string;
-  /** Bare model id for `provider`. */
-  model?: string;
+  /** Bare model id with its provider; absent uses the workspace default. */
+  model?: { providerId: string; modelId?: string };
 }
 export const tidyUpNotesRequested = createAction<[wsId: string, overrides?: TidyUpNotesOverrides]>(
   'workspaceAgents/tidyUpNotesRequested',

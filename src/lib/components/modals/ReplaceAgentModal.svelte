@@ -13,12 +13,15 @@
    * Uses the canonical dialog primitive for focus trapping, focus
    * restoration, Escape handling, and outside dismissal.
    */
+  import { agentMachineLocation } from '$features/remote-machines/agent-location';
   import ModelPicker from '$lib/components/chat/input/ModelPicker.svelte';
   import { FormDialog } from '$lib/components/patterns/confirm';
   import * as Accordion from '$lib/components/ui/accordion';
   import { Textarea } from '$lib/components/ui/textarea';
   import { m } from '$shared/paraglide/messages.js';
   import type { AgentSession } from '$shared/types/agent-session';
+  import { selectResolvedProviderCatalogEntry } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
+  import { store as appStore } from '$store/renderer/store';
   import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
   import {
     applyReplaceAgentModel,
@@ -64,19 +67,32 @@
   const current = agent?.model ? splitLegacyCompoundId(agent.model) : null;
   const currentModel = current?.modelId || null;
   // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
+  const rawProvider = agent?.provider || agent?.metadata?.provider || current?.providerId || '';
+  // The picker reports catalog ids; a session may still carry a legacy alias.
   const currentProvider =
-    agent?.provider || agent?.metadata?.provider || current?.providerId || null;
+    selectResolvedProviderCatalogEntry.select(appStore.state, rawProvider, workspaceId || undefined)
+      ?.id ||
+    rawProvider ||
+    null;
+  // A remote agent's replacement may not start from this machine's catalog.
   // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
-  let text = $state(buildReplaceAgentHandoffMessage({ agentName, specialist }));
-  // Null keeps the current model, so the hand-off text names no model.
-  let pick = $state<ReplaceAgentModel | null>(null);
+  const showPicker = !!workspaceId && agentMachineLocation(agent) === null;
+  // A top-level agent created without a model gets the workspace default, not
+  // the sponsor's, so the hand-off names the current model from the start.
+  const initialModel: ReplaceAgentModel | null =
+    showPicker && currentModel && currentProvider
+      ? { providerId: currentProvider, modelId: currentModel }
+      : null;
+  // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
+  let text = $state(
+    buildReplaceAgentHandoffMessage({ agentName, specialist, model: initialModel }),
+  );
+  let pick = $state<ReplaceAgentModel | null>(initialModel);
 
   function handleModelChange(model: string, next?: { providerId: string; modelId: string }) {
     const modelId = next?.modelId || model;
-    const providerId = next?.providerId || currentProvider || '';
-    const sameAsCurrent =
-      !modelId || (modelId === currentModel && providerId === (currentProvider || providerId));
-    const nextPick = sameAsCurrent || !providerId ? null : { providerId, modelId };
+    const providerId = next?.providerId || currentProvider;
+    const nextPick = modelId && providerId ? { providerId, modelId } : initialModel;
     text = applyReplaceAgentModel(text, { agentName, specialist }, pick, nextPick);
     pick = nextPick;
   }
@@ -111,10 +127,10 @@
   onCancel={close}
 >
   <div class="flex flex-col gap-3">
-    {#if workspaceId}
+    {#if showPicker}
       <ModelPicker
         {workspaceId}
-        selectedModel={pick?.modelId ?? currentModel ?? undefined}
+        selectedModel={pick?.modelId ?? undefined}
         providerId={pick?.providerId ?? currentProvider ?? undefined}
         onModelChange={handleModelChange}
         variant="outline"
