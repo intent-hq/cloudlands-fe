@@ -76,6 +76,27 @@ describe('SlashSkillSuggestionList', () => {
     expect(onSelect).toHaveBeenCalledWith(items[1]);
   });
 
+  it('scrolls the newly selected option into view on arrow keys', async () => {
+    const scrolled: Element[] = [];
+    const scrollIntoView = vi
+      .spyOn(HTMLElement.prototype, 'scrollIntoView')
+      .mockImplementation(function (this: HTMLElement) {
+        scrolled.push(this);
+      });
+    try {
+      render(SlashSkillSuggestionList, { props: { items, onSelect: vi.fn() } });
+      const listbox = screen.getByRole('listbox');
+      const options = screen.getAllByRole('option');
+
+      await fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+      await vi.waitFor(() => expect(scrolled.at(-1)).toBe(options[1]));
+      await fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+      await vi.waitFor(() => expect(scrolled.at(-1)).toBe(options[0]));
+    } finally {
+      scrollIntoView.mockRestore();
+    }
+  });
+
   it('supports pointer highlighting and selection without moving focus', async () => {
     const onSelect = vi.fn();
     render(SlashSkillSuggestionList, { props: { items, onSelect } });

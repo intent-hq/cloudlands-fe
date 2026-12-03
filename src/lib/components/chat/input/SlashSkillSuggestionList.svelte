@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import type { SkillInfo } from '$store/renderer/slices/skills/skills-types';
   import { m } from '$shared/paraglide/messages.js';
@@ -75,7 +76,8 @@
     onActiveOptionChange?.(selectedOptionId);
   });
 
-  function scrollToSelected() {
+  async function scrollToSelected() {
+    await tick();
     listElement
       ?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
       ?.scrollIntoView?.({ block: 'nearest' });
@@ -84,7 +86,7 @@
   function moveSelection(delta: number) {
     if (entries.length === 0) return;
     selectedIndex = (selectedIndex + delta + entries.length) % entries.length;
-    scrollToSelected();
+    void scrollToSelected();
   }
 
   function selectItem(index: number) {
