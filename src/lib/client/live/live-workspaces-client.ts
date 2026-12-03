@@ -86,9 +86,10 @@ const DELETE_TIMEOUT_MS = 120_000;
 /**
  * `workspace.retire` of a standalone checkout waits for its remote agents'
  * machines to confirm their final stops (up to the 90 s machine-removal
- * budget, PROTOCOL §5.1 Retired workspaces) before it answers.
+ * budget, PROTOCOL §5.1 Retired workspaces), on top of the archive teardown,
+ * two folder scans and the folder removal, before it answers.
  */
-const RETIRE_TIMEOUT_MS = 120_000;
+const RETIRE_TIMEOUT_MS = 180_000;
 
 /**
  * Transport timeout for `workspace.create` (PROTOCOL §5.1). A worktree or CoW

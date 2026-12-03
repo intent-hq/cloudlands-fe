@@ -1230,7 +1230,7 @@ describe('LiveWorkspacesClient update/archive/unarchive (PROTOCOL §5.1, fake tr
     expect(mockedRequest).toHaveBeenCalledWith(
       'workspace.retire',
       { workspaceId: '55555555-5555-4555-8555-555555555555' },
-      { timeoutMs: 120_000 },
+      { timeoutMs: 180_000 },
     );
     expect(result.success).toBe(true);
     expect(result.workspace).toMatchObject({
