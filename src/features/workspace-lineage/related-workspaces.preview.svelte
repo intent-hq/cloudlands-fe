@@ -45,10 +45,7 @@
     removeWorkspaceEntity,
     setWorkspaceEntity,
   } from '$store/renderer/slices/workspace/workspace-slice';
-  import {
-    hydrateWorkspaceSidebarUi,
-    revealSidebarTabRequested,
-  } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
+  import { hydrateWorkspaceSidebarUi } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
   import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
 
   let { scenario = 'parent-children', width = 320 }: Props = $props();
@@ -166,12 +163,10 @@
   untrack(() => {
     admitLegacyPrincipal('owner', { workspaceLineage: 1 });
     for (const workspace of rows) store.dispatch(setWorkspaceEntity(workspace));
-    if (scenario === 'opened-from-related') {
-      store.dispatch(hydrateWorkspaceSidebarUi(currentId, { selectedTabIds: ['context'] }));
-      store.dispatch(revealSidebarTabRequested(currentId, 'related'));
-    } else {
-      store.dispatch(hydrateWorkspaceSidebarUi(currentId, { selectedTabIds: ['related'] }));
-    }
+    // Previews run no sagas: show the result of revealSidebarTabRequested on a saved Context pane.
+    const selectedTabIds =
+      scenario === 'opened-from-related' ? ['context', 'related'] : ['related'];
+    store.dispatch(hydrateWorkspaceSidebarUi(currentId, { selectedTabIds }));
   });
 
   /** Resolve the first match of `selector` once the sidebar section has rendered it. */
