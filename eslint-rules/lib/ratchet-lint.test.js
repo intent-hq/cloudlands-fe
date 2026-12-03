@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { matchesTrigger, readTriggerHeader } from '../../scripts/verify-changed-triggers.mjs';
 import ratchetLintGlobalSetup from './ratchet-lint-global-setup.js';
 import {
   RATCHET_LINT_DIR_KEY,
@@ -208,21 +209,34 @@ describe('ratchet lint global setup', () => {
 const typeAwareRead = /\b(?:parserServices|getParserServices|getTypeChecker)\b/;
 const localImport = /(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.{1,2}\/[^'"]+)['"]/g;
 
-/** Package-relative files reachable from `entry` through relative imports that read types. */
-function typeAwareSources(entry, root) {
-  const seen = new Set();
+/**
+ * Package-relative files reachable from `entry` through relative imports (`visited`),
+ * and those among them that read types (`readers`).
+ */
+function walkLocalImports(entry, root) {
+  const visited = [];
   const readers = [];
-  const visit = (file) => {
-    if (seen.has(file)) return;
-    seen.add(file);
-    const source = fs.readFileSync(file, 'utf8');
-    if (typeAwareRead.test(source)) readers.push(path.relative(root, file));
-    for (const [, specifier] of source.matchAll(localImport)) {
-      visit(path.resolve(path.dirname(file), specifier));
+  const visit = (file, importer, specifier) => {
+    const relative = path.relative(root, file);
+    if (visited.includes(relative)) return;
+    let source;
+    try {
+      source = fs.readFileSync(file, 'utf8');
+    } catch (error) {
+      if (!importer) throw error;
+      throw new Error(
+        `${path.relative(root, importer)} imports '${specifier}', which the type-information guard cannot resolve; use a relative path with its extension`,
+        { cause: error },
+      );
+    }
+    visited.push(relative);
+    if (typeAwareRead.test(source)) readers.push(relative);
+    for (const [, next] of source.matchAll(localImport)) {
+      visit(path.resolve(path.dirname(file), next), file, next);
     }
   };
   visit(entry);
-  return readers;
+  return { visited, readers };
 }
 
 function ruleSource(ruleId, root) {
@@ -244,19 +258,41 @@ describe('ratcheted rules without type information', () => {
       "import { ESLintUtils } from '@typescript-eslint/utils';\n" +
         'export const check = (context) => ESLintUtils.getParserServices(context);\n',
     );
-    expect(typeAwareSources(path.join(root, 'rule.js'), root)).toEqual(['lib/helper.js']);
+    expect(walkLocalImports(path.join(root, 'rule.js'), root).readers).toEqual(['lib/helper.js']);
   });
 
+  it('names the importer of a path it cannot follow', () => {
+    const root = makeDir();
+    fs.writeFileSync(path.join(root, 'rule.js'), "import { check } from './lib/helper';\n");
+    expect(() => walkLocalImports(path.join(root, 'rule.js'), root)).toThrow(
+      /rule\.js imports '\.\/lib\/helper'/,
+    );
+  });
+
+  const root = process.cwd();
+  const walks = ratchetedRuleIds.map((ruleId) => [
+    ruleId,
+    walkLocalImports(ruleSource(ruleId, root), root),
+  ]);
+
   it('never reads parser services in a ratcheted rule or anything it imports', () => {
-    const root = process.cwd();
     const readers = Object.fromEntries(
-      ratchetedRuleIds
-        .map((ruleId) => [ruleId, typeAwareSources(ruleSource(ruleId, root), root)])
-        .filter(([, files]) => files.length),
+      walks.filter(([, { readers }]) => readers.length).map(([id, { readers }]) => [id, readers]),
     );
     expect(
       readers,
       'the shared ratchet lint has no TypeScript program; lint this rule in its own suite with lintRuleFromRepoConfig instead',
     ).toEqual({});
+  });
+
+  // Otherwise verify:changed would skip this suite when an unlisted file it scans changes.
+  it('lists every file it scans in its own trigger header', () => {
+    const suite = 'eslint-rules/lib/ratchet-lint.test.js';
+    const header = readTriggerHeader(fs.readFileSync(path.join(root, suite), 'utf8'), suite);
+    const scanned = [...new Set(walks.flatMap(([, { visited }]) => visited))];
+    expect(
+      scanned.filter((file) => !header.triggers.some((trigger) => matchesTrigger(trigger, file))),
+      `add these paths to the @verify-changed-triggers header of ${suite}`,
+    ).toEqual([]);
   });
 });
