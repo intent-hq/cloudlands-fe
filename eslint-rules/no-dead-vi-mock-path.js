@@ -21,20 +21,9 @@ import { fileURLToPath } from 'node:url';
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // svelte.config.js kit.alias entries that map `$name/` to `src/name/`.
 const SOURCE_ALIASES = ['lib', 'store', 'features', 'shared'];
-const EXTENSIONS = [
-  '.ts',
-  '.js',
-  '.svelte',
-  '.svelte.ts',
-  '.svelte.js',
-  '.tsx',
-  '.jsx',
-  '.mts',
-  '.mjs',
-  '.cts',
-  '.cjs',
-  '.json',
-];
+// vitest.config.ts resolve.extensions. It leaves out '.svelte', so an extensionless
+// specifier never reaches a component or a `.svelte.ts` rune module.
+const EXTENSIONS = ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json'];
 // Package-relative, extensionless; a trailing `/` covers a whole generated directory.
 const GENERATED = ['src/shared/paraglide/', 'src/main/build-config.generated', 'src/preload/index'];
 const METHODS = new Set(['mock', 'doMock', 'unmock', 'doUnmock']);

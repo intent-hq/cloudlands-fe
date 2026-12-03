@@ -175,6 +175,18 @@ tester.run('no-dead-vi-mock-path', rule, {
       errors: [dead('mock', '../Widget.ts')],
     },
     {
+      name: 'a Svelte component without its extension',
+      filename,
+      code: "vi.mock('../Widget');",
+      errors: [dead('mock', '../Widget')],
+    },
+    {
+      name: 'a rune module without its .svelte suffix',
+      filename,
+      code: "vi.mock('../store');",
+      errors: [dead('mock', '../store')],
+    },
+    {
       name: 'an import() specifier',
       filename,
       code: "vi.mock(import('../gone'), () => ({}));",

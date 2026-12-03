@@ -201,7 +201,7 @@ describe('HUD subscription (mock backend, real store)', () => {
     expect(usage?.rateSamples[23]).toEqual({ hour: 23, tokens: 195 });
 
     // The daemon ONLINE signal comes from the daemon-health slice (the
-    // middleware's 10s poll) — the HUD adds no system.status fetch of its own.
+    // daemon-health saga's poll) — the HUD adds no system.status fetch of its own.
     expect(backend.requests.filter((r) => r.method === 'system.status')).toEqual([]);
   });
 
@@ -219,7 +219,7 @@ describe('HUD subscription (mock backend, real store)', () => {
       remoteHostname: null,
     });
 
-    // The middleware's poll result folds into daemon-health → the HUD view.
+    // The daemon-health saga's poll result folds into daemon-health → the HUD view.
     appStore.dispatch(connectionStatusChanged('connected'));
     appStore.dispatch(
       systemStatusSuccess(
@@ -1141,7 +1141,7 @@ describe('HUD subscription (mock backend, real store)', () => {
 
     expect(backend.subscribes).toHaveLength(2);
     expect(backend.requests.filter((r) => r.method === 'stats.getUsage')).toHaveLength(2);
-    // No HUD-owned system.status refetch — the daemon-health middleware's
+    // No HUD-owned system.status refetch — the daemon-health saga's
     // poll is the single source for the ONLINE/version/uptime signal.
     expect(backend.requests.filter((r) => r.method === 'system.status')).toEqual([]);
   });
