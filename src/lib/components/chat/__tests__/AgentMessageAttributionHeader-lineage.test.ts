@@ -22,7 +22,11 @@ const timestamp = '2026-12-03T12:00:00.000Z';
 let counter = 0;
 
 /** A lineage attribution from a fresh workspace id, optionally known to the store. */
-function lineage({ liveTitle, sender = SENDER }: { liveTitle?: string; sender?: string } = {}) {
+function lineage({
+  liveTitle,
+  sender = SENDER,
+  senderVerified = true,
+}: { liveTitle?: string; sender?: string; senderVerified?: boolean } = {}) {
   counter += 1;
   const workspaceId = `amber-falcon-${counter}`;
   if (liveTitle) {
@@ -46,6 +50,7 @@ function lineage({ liveTitle, sender = SENDER }: { liveTitle?: string; sender?: 
     fromAgentId: sender,
     fromAgentName: `Builder, workspace ${workspaceId} "Fix login"`,
     fromWorkspaceId: workspaceId,
+    ...(senderVerified ? { senderVerified: true } : {}),
   });
   if (attribution?.kind !== 'lineage') throw new Error('fixture must parse');
   return { attribution, workspaceId };
@@ -192,6 +197,24 @@ describe('AgentMessageAttributionHeader for a sender in another workspace', () =
   it('shows a plain sender when the daemon does not verify lineage senders', async () => {
     admitLegacyPrincipal('owner', {});
     const { attribution } = lineage({ liveTitle: 'Fix login redirect loop' });
+    render(AgentMessageAttributionHeader, {
+      attribution,
+      conversationWorkspaceId: VIEWING,
+      expanded: false,
+      controlsId: 'body',
+      ontoggle: vi.fn(),
+    });
+
+    expect(screen.queryByText('Fix login redirect loop')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: /Builder/ }));
+    expect(handleLinkMock).not.toHaveBeenCalled();
+  });
+
+  it('shows a plain sender for a message stored before the daemon marked verified senders', async () => {
+    const { attribution } = lineage({
+      liveTitle: 'Fix login redirect loop',
+      senderVerified: false,
+    });
     render(AgentMessageAttributionHeader, {
       attribution,
       conversationWorkspaceId: VIEWING,

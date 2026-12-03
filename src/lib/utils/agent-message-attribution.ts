@@ -52,6 +52,11 @@ interface LineageMessageAttribution extends BaseMessageAttribution {
   fromWorkspaceId: string;
   /** Workspace title the daemon stamped at send time, when the sender name carries it. */
   stampedWorkspaceTitle?: string;
+  /**
+   * The daemon's per-message `senderVerified: true` marker: only `ws.crossWorkspace.send`
+   * stamps it, and rows stored by older daemons never carry it.
+   */
+  senderVerified: boolean;
 }
 
 export type AgentMessageAttribution =
@@ -134,6 +139,7 @@ export function getAgentMessageAttribution(metadata: unknown): AgentMessageAttri
       rawName,
       fromWorkspaceId,
       ...(stampedWorkspaceTitle ? { stampedWorkspaceTitle } : {}),
+      senderVerified: md.senderVerified === true,
     };
   }
 
@@ -147,7 +153,8 @@ export function getAgentMessageAttribution(metadata: unknown): AgentMessageAttri
 
 /**
  * Accept a lineage attribution only when the daemon verifies lineage senders
- * (`lineageSenderVerified`) and the rest of the client agrees: without that
+ * (`lineageSenderVerified`), the row carries the daemon's `senderVerified: true`
+ * marker (absent on rows stored before the fix), and the rest of the client agrees: without that
  * capability metadata is caller-influenced, so a same-workspace message could
  * claim `lineage_message`. Lineage also needs the viewed conversation's workspace to
  * differ from `fromWorkspaceId`, and a sender agent known to the store to
@@ -157,7 +164,7 @@ export function getAgentMessageAttribution(metadata: unknown): AgentMessageAttri
 export function confirmLineageAttribution(
   attribution: AgentMessageAttribution,
   context: {
-    senderVerified: boolean;
+    lineageSenderVerified: boolean;
     conversationWorkspaceId: string | null | undefined;
     senderAgentWorkspaceId: string | null | undefined;
   },
@@ -165,7 +172,8 @@ export function confirmLineageAttribution(
   if (attribution.kind !== 'lineage') return attribution;
   const { conversationWorkspaceId, senderAgentWorkspaceId } = context;
   const confirmed =
-    context.senderVerified &&
+    context.lineageSenderVerified &&
+    attribution.senderVerified &&
     !!conversationWorkspaceId &&
     conversationWorkspaceId !== attribution.fromWorkspaceId &&
     (!senderAgentWorkspaceId || senderAgentWorkspaceId === attribution.fromWorkspaceId);

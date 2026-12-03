@@ -97,7 +97,7 @@
   const lineageSenderVerified$ = selectLineageSenderVerified();
   const shown = $derived(
     confirmLineageAttribution(attribution, {
-      senderVerified: $lineageSenderVerified$,
+      lineageSenderVerified: $lineageSenderVerified$,
       conversationWorkspaceId: conversationWorkspaceId ?? workspaceId,
       senderAgentWorkspaceId: $senderSession$?.workspaceId,
     }),

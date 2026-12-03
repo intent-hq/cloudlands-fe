@@ -88,6 +88,7 @@ function lineageMetadata(overrides: Record<string, unknown> = {}) {
     fromAgentId: SENDER,
     fromAgentName: 'Builder, workspace amber-falcon "Fix login"',
     fromWorkspaceId: 'amber-falcon',
+    senderVerified: true,
     ...overrides,
   };
 }
@@ -101,6 +102,7 @@ describe('getAgentMessageAttribution for messages from another workspace', () =>
       rawName: 'Builder, workspace amber-falcon "Fix login"',
       fromWorkspaceId: 'amber-falcon',
       stampedWorkspaceTitle: 'Fix login',
+      senderVerified: true,
     });
   });
 
@@ -225,14 +227,14 @@ describe('confirmLineageAttribution', () => {
   it('keeps a genuine message from another workspace', () => {
     expect(
       confirmLineageAttribution(genuine, {
-        senderVerified: true,
+        lineageSenderVerified: true,
         conversationWorkspaceId: 'quiet-otter',
         senderAgentWorkspaceId: undefined,
       }),
     ).toBe(genuine);
     expect(
       confirmLineageAttribution(genuine, {
-        senderVerified: true,
+        lineageSenderVerified: true,
         conversationWorkspaceId: 'quiet-otter',
         senderAgentWorkspaceId: 'amber-falcon',
       }),
@@ -242,7 +244,7 @@ describe('confirmLineageAttribution', () => {
   it('treats a same-workspace message claiming lineage as a plain agent message', () => {
     expect(
       confirmLineageAttribution(genuine, {
-        senderVerified: true,
+        lineageSenderVerified: true,
         conversationWorkspaceId: 'amber-falcon',
         senderAgentWorkspaceId: undefined,
       }),
@@ -252,17 +254,38 @@ describe('confirmLineageAttribution', () => {
   it('treats a known sender from a different workspace than claimed as a plain agent message', () => {
     expect(
       confirmLineageAttribution(genuine, {
-        senderVerified: true,
+        lineageSenderVerified: true,
         conversationWorkspaceId: 'quiet-otter',
         senderAgentWorkspaceId: 'quiet-otter',
       }),
     ).toEqual(plain);
   });
 
+  it.each([
+    { senderVerified: undefined },
+    { senderVerified: false },
+    { senderVerified: 'true' },
+    { senderVerified: 1 },
+  ])(
+    'treats a message without the daemon sender marker as plain (%o), even with the capability',
+    (marker) => {
+      const unmarked = getAgentMessageAttribution(lineageMetadata(marker));
+      if (unmarked?.kind !== 'lineage') throw new Error('fixture must parse');
+      expect(unmarked.senderVerified).toBe(false);
+      expect(
+        confirmLineageAttribution(unmarked, {
+          lineageSenderVerified: true,
+          conversationWorkspaceId: 'quiet-otter',
+          senderAgentWorkspaceId: 'amber-falcon',
+        }),
+      ).toEqual(plain);
+    },
+  );
+
   it('treats a genuine message as plain without the daemon verifying lineage senders', () => {
     expect(
       confirmLineageAttribution(genuine, {
-        senderVerified: false,
+        lineageSenderVerified: false,
         conversationWorkspaceId: 'quiet-otter',
         senderAgentWorkspaceId: 'amber-falcon',
       }),
@@ -272,7 +295,7 @@ describe('confirmLineageAttribution', () => {
   it('cannot confirm lineage without the conversation workspace', () => {
     expect(
       confirmLineageAttribution(genuine, {
-        senderVerified: true,
+        lineageSenderVerified: true,
         conversationWorkspaceId: undefined,
         senderAgentWorkspaceId: undefined,
       }),
@@ -288,7 +311,7 @@ describe('confirmLineageAttribution', () => {
     if (!agent) throw new Error('fixture must parse');
     expect(
       confirmLineageAttribution(agent, {
-        senderVerified: true,
+        lineageSenderVerified: true,
         conversationWorkspaceId: undefined,
         senderAgentWorkspaceId: undefined,
       }),
