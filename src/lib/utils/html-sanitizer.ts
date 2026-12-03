@@ -396,6 +396,7 @@ export function sanitizeMarkdownHTML(
         'data-status',
         'data-delegated-agent-id', // Task list attributes
         'data-question',
+        'start', // <ol start>: "2." after a block that splits a list stays 2
         'data-options',
         'data-selected', // Choice block attributes (V1 and V2)
         'type',

@@ -23,7 +23,7 @@ import type { SuggestedPrompt } from '$shared/types';
 import type { ContentBlock } from '$shared/types/content-block';
 import type { VideoSource } from '$shared/types/content-block';
 import { splitWorkspaceVideoMarkdown } from './workspace-file-video';
-import { scanMessageFences } from './message-fences';
+import { scanMessageFences, type MessageFence } from './message-fences';
 import { parseIncrementalDiagramJson } from './incrementalDiagramJson';
 import {
   promptVisibleText,
@@ -152,6 +152,31 @@ const SPECIAL_BLOCK_PATTERNS = {
 // Separate branches for backtick vs tilde fences to prevent mismatched fence types.
 const COMBINED_SPECIAL_REGEX =
   /(<augment_code_snippet\s+path="[^"]+"(?:\s+mode="[^"]+")?\s*>\s*(`{4,})\w*\s*\n[\s\S]*?\n\s*\2\s*<\/augment_code_snippet>|(`{4,})\w*\s+path=[^\s]+(?:\s+mode=[^\s\n]+)?\s*\n[\s\S]*?^`{4,}\s*$|(`{3,})\w*\s+path=[^\s]+(?:\s+mode=[^\s\n]+)?\s*\n[\s\S]*?^`{3,}\s*$|(?:`{3,}diff\n[\s\S]*?^`{3,}\s*$|~{3,}diff\n[\s\S]*?^~{3,}\s*$)|<COMMIT_MESSAGE>[\s\S]*?<\/COMMIT_MESSAGE>|(?:`{3,}(?:diagram|ws-block:diagram)\s*\n[\s\S]*?^`{3,}\s*$|~{3,}(?:diagram|ws-block:diagram)\s*\n[\s\S]*?^~{3,}\s*$)|(?:`{3,}ws-block:patch\s*\n[\s\S]*?^`{3,}\s*$|~{3,}ws-block:patch\s*\n[\s\S]*?^~{3,}\s*$)|(?:`{3,}ws-block:reference\s*\n[\s\S]*?^`{3,}\s*$|~{3,}ws-block:reference\s*\n[\s\S]*?^~{3,}\s*$)|(?:`{3,}ws-block:cli\s*\n[\s\S]*?^`{3,}\s*$|~{3,}ws-block:cli\s*\n[\s\S]*?^~{3,}\s*$)|(?:`{3,}ws-block:agent_action\s*\n[\s\S]*?^`{3,}\s*$|~{3,}ws-block:agent_action\s*\n[\s\S]*?^~{3,}\s*$)|`{3,}workspace\s*\n[\s\S]*?^`{3,}\s*$|^@@@workspace[ \t]*\n[\s\S]*?^@@@[ \t]*$|(?:`{3,}nav-link\s*\n[\s\S]*?^`{3,}\s*$|~{3,}nav-link\s*\n[\s\S]*?^~{3,}\s*$)|(?:`{3,}mermaid\s*\n[\s\S]*?^`{3,}\s*$|~{3,}mermaid\s*\n[\s\S]*?^~{3,}\s*$)|<agent_digest>[\s\S]*?<\/agent_digest>|<<<DETECTED_SCRIPTS>>>[\s\S]*?<<<\/DETECTED_SCRIPTS>>>)/gm;
+
+/** Intent block fences that may sit indented inside a list item. */
+const INDENTABLE_SPECIAL_FENCES = new Set([
+  'ws-block:cli',
+  'ws-block:reference',
+  'ws-block:patch',
+  'ws-block:agent_action',
+  'nav-link',
+]);
+
+/**
+ * Parse an Intent block fence indented under a list item (`1. Run:\n\n   ```ws-block:cli`).
+ * COMBINED_SPECIAL_REGEX needs the closing fence at column 0, so these fell through to a
+ * plain code block showing raw JSON. Top-level fences return null and stay on that path.
+ */
+function parseIndentedSpecialFence(content: string, fence: MessageFence): ParsedContent | null {
+  if (!fence.closed) return null;
+  const opening = content.slice(fence.start).match(/^( +)(`{3,}|~{3,})/);
+  if (!opening) return null;
+  // CommonMark strips up to the opening fence's indentation from each content line.
+  const dedent = new RegExp(`^ {0,${opening[1].length}}`, 'gm');
+  const body = fence.source.replace(dedent, '');
+  const marker = opening[2];
+  return parseSpecialBlock(`${marker}${fence.language}\n${body}${marker}`);
+}
 
 const WORKSPACE_LINK_PREFIX = 'intent://local/workspace/';
 const LOCAL_BACKEND_ID = 'local';
@@ -878,6 +903,11 @@ export function parseAgentMessage(
           },
         },
       });
+      continue;
+    }
+    if (INDENTABLE_SPECIAL_FENCES.has(fence.language)) {
+      const indented = parseIndentedSpecialFence(content, fence);
+      if (indented) specialBlocks.push({ start: fence.start, end: fence.end, block: indented });
       continue;
     }
     if (!['mermaid', 'diagram', 'ws-block:diagram'].includes(fence.language)) continue;
