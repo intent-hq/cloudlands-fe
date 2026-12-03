@@ -69,11 +69,13 @@
   // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
   const rawProvider = agent?.provider || agent?.metadata?.provider || current?.providerId || '';
   // The picker reports catalog ids; a session may still carry a legacy alias.
-  const currentProvider =
-    selectResolvedProviderCatalogEntry.select(appStore.state, rawProvider, workspaceId || undefined)
-      ?.id ||
-    rawProvider ||
-    null;
+  const currentProvider = rawProvider
+    ? selectResolvedProviderCatalogEntry.select(
+        appStore.state,
+        rawProvider,
+        workspaceId || undefined,
+      )?.id || rawProvider
+    : null;
   // A remote agent's replacement may not start from this machine's catalog.
   // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
   const showPicker = !!workspaceId && agentMachineLocation(agent) === null;
