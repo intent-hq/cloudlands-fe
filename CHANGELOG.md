@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.418.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.417.0...v2.418.0) (2026-12-03)
+
+
+### 🚀 Features
+
+* list a remote agent's machine models in Replace Agent ([#5348](https://github.com/intent-hq/cloudlands-fe/issues/5348)) ([c4132c1](https://github.com/intent-hq/cloudlands-fe/commit/c4132c1cf2bb57a0747e67f0287769a821593965))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.345 ([#5355](https://github.com/intent-hq/cloudlands-fe/issues/5355)) ([6aa72a2](https://github.com/intent-hq/cloudlands-fe/commit/6aa72a2da45c40d93a63a2717dd6ccade969bde3))
+
 ## [2.417.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.416.0...v2.417.0) (2026-12-03)
 
 
