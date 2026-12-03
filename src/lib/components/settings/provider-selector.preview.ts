@@ -158,6 +158,7 @@ export function setupProviderDisablePreview(
   appStore.dispatch(
     loadEnabledProvidersFromStorage({ codex: true, 'claude-code': true, auggie: auggieEnabled }),
   );
+  setHostEnabledProviders(['codex', 'claude-code', ...(auggieEnabled ? ['auggie'] : [])]);
   if (status !== 'pending')
     appStore.dispatch(
       checkSingleProviderSuccess('auggie', {
@@ -233,6 +234,7 @@ export function setupCursorProviderPreview(
       cursor: enabled,
     }),
   );
+  setHostEnabledProviders(['codex', 'claude-code', ...(enabled ? ['cursor'] : [])]);
   appStore.dispatch(checkSingleProviderSuccess('cursor', cursorPreviewStatus(status)));
   return () => {
     appStore.dispatch(checkSingleProviderSuccess('cursor', previousStatus ?? { available: false }));
@@ -278,6 +280,7 @@ function setupDshProviderPreview(
       dsh: enabled,
     }),
   );
+  setHostEnabledProviders(['codex', 'claude-code', ...(enabled ? ['dsh'] : [])]);
   appStore.dispatch(checkSingleProviderSuccess('dsh', dshPreviewStatus(status)));
   return () => {
     appStore.dispatch(checkSingleProviderSuccess('dsh', previousStatus ?? { available: false }));

@@ -43,6 +43,7 @@
   import { providerModelsLoaded } from '$store/renderer/slices/provider-models/provider-models-slice';
   import { selectProviderModelsClearEpoch } from '$store/renderer/slices/provider-models/provider-models-selectors';
   import { setupModelPickerPreviewHandler } from '../../../test/catalog-preview-ipc';
+  import { setHostEnabledProviders } from '../../../test/fixtures/host-enabled-providers';
   import {
     hydrateDefaultProvider,
     setAvailableModels,
@@ -124,6 +125,8 @@
     appStore.dispatch(
       checkSingleProviderSuccess('auggie', { available: true, authenticated: true }),
     );
+    // The host's list decides what is on; the model preview's restore resets it.
+    setHostEnabledProviders([...(appStore.state.hostExecution.enabledProviderIds ?? []), 'auggie']);
     appStore.dispatch(hydrateDefaultProvider('auggie'));
     appStore.dispatch(
       providerModelsLoaded(
