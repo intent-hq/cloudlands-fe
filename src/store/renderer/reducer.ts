@@ -88,6 +88,7 @@ import { autoUpdateReducer } from './slices/auto-update/auto-update-slice';
 import { sidebarNavReducer } from './slices/sidebar-nav/sidebar-nav-slice';
 import { scriptsReducer } from './slices/scripts/scripts-slice';
 import { statsReducer } from './slices/stats/stats-slice';
+import { storageReducer } from './slices/storage/storage-slice';
 import { backgroundHooksReducer } from './slices/background-hooks/background-hooks-slice';
 import { scriptMonitorReducer } from './slices/script-monitor/script-monitor-slice';
 import { agentWorkersReducer } from './slices/agent-workers/agent-workers-slice';
@@ -228,6 +229,7 @@ export const reducers = {
   sidebarNav: sidebarNavReducer,
   scripts: scriptsReducer,
   stats: statsReducer,
+  storage: storageReducer,
   backgroundHooks: backgroundHooksReducer,
   prMonitor: prMonitorReducer,
   scriptMonitor: scriptMonitorReducer,

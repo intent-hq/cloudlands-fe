@@ -193,6 +193,11 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_sidebar_setup_label(),
   },
   {
+    id: 'storage',
+    tab: 'storage',
+    title: () => m.settings_sidebar_storage_label(),
+  },
+  {
     id: 'labs',
     tab: 'advanced',
     title: () => m.settings_section_labs(),

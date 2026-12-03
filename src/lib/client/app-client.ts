@@ -2529,6 +2529,147 @@ export interface StatsClient {
   ): Promise<UsageStatsResult>;
 }
 
+/** Mounted volume snapshot returned by `storage.status` (PROTOCOL §5.61). */
+export interface StorageVolumeSnapshot {
+  mountPoint?: string;
+  availableBytes: number;
+  totalBytes: number;
+  usedBytes: number;
+  sampledAt: string;
+}
+
+/** Disk consumption rate and exhaustion prediction (`storage.status`, §5.61). */
+export interface StorageRateSummary {
+  consumptionBytesPerSec: number;
+  windowHours: number;
+  sampleCount: number;
+  predictedTimeToFullSecs: number | null;
+}
+
+/** One persisted disk-space time-series point (`storage.status`, §5.61). */
+export interface StorageDiskSample {
+  sampledAt: string;
+  availableBytes: number;
+  totalBytes: number;
+  consumptionBytesPerSec: number | null;
+}
+
+/** Reclaimable bytes aggregated by category (`storage.status`, §5.61). */
+export interface StorageCategoryTotal {
+  category: string;
+  bytes: number;
+  count: number;
+}
+
+export type StorageItemCategory =
+  | 'orphaned_trash'
+  | 'agent_tmp'
+  | 'os_temp'
+  | 'repo_cache'
+  | 'tool_outputs'
+  | 'daemon_script_output'
+  | 'daemon_agent_logs'
+  | 'daemon_old_logs'
+  | 'build_artifact'
+  | 'archived_workspace'
+  | 'orphaned_workspace';
+
+/** One prioritized reclaimable item (`storage.status`, §5.61). */
+export interface StorageReclaimableItem {
+  id: string;
+  tier: number;
+  category: StorageItemCategory | string;
+  label: string;
+  path: string;
+  bytes: number;
+  fileCount: number;
+  idleDays: number;
+  workspaceId: string | null;
+  workspaceTitle: string | null;
+  artifactType: string | null;
+  autoEligible: boolean;
+  reason: string;
+}
+
+/** Cached storage scan snapshot (`storage.status`, §5.61). */
+export interface StorageInventorySnapshot {
+  scannedAt: string | null;
+  scanDurationMs: number | null;
+  scanning: boolean;
+  totalReclaimableBytes: number;
+  activeWorkspacesBytes: number;
+  protectedDirtyCount: number;
+  protectedTrackedCount: number;
+  byCategory: StorageCategoryTotal[];
+  items: StorageReclaimableItem[];
+}
+
+/** Audit log entry for a completed deletion (`storage.status`, §5.61). */
+export interface StorageCleanupLogEntry {
+  id: string;
+  deletedAt: string;
+  path: string;
+  category: string;
+  tier: number;
+  bytesFreed: number;
+  trigger: 'manual' | 'auto_low_space' | 'auto_predicted' | string;
+}
+
+/** Full reply of `storage.status` (PROTOCOL §5.61). */
+export interface StorageStatusResponse {
+  volume: StorageVolumeSnapshot | null;
+  rate: StorageRateSummary;
+  history: StorageDiskSample[];
+  inventory: StorageInventorySnapshot;
+  recentCleanups: StorageCleanupLogEntry[];
+}
+
+/** Reply of `storage.scan` (PROTOCOL §5.61). */
+export interface StorageScanResponse {
+  scanning: boolean;
+  started: boolean;
+}
+
+/** One deleted (or dry-run planned) storage item. */
+export interface StorageCleanupItemResult {
+  id: string;
+  path: string;
+  bytesFreed: number;
+}
+
+/** One item that could not be deleted. */
+export interface StorageCleanupFailure {
+  id: string;
+  path: string;
+  error: string;
+}
+
+/** Reply of `storage.delete` (PROTOCOL §5.61). */
+export interface StorageDeleteResponse {
+  deleted: StorageCleanupItemResult[];
+  failed: StorageCleanupFailure[];
+  totalBytesFreed: number;
+}
+
+/** Reply of `storage.runCleanup` (PROTOCOL §5.61). */
+export interface StorageRunCleanupResponse {
+  dryRun: boolean;
+  deleted: StorageCleanupItemResult[];
+  totalBytesFreed: number;
+  remainingAvailableBytes: number | null;
+}
+
+/** Daemon-global storage monitoring and cleanup client (PROTOCOL §5.61). */
+export interface StorageClient {
+  status(rangeHours?: number): Promise<StorageStatusResponse>;
+  scan(force?: boolean): Promise<StorageScanResponse>;
+  delete(itemIds: string[]): Promise<StorageDeleteResponse>;
+  runCleanup(options?: {
+    dryRun?: boolean;
+    includeArchivedWorkspaces?: boolean;
+  }): Promise<StorageRunCleanupResponse>;
+}
+
 /** Optional domain-vocabulary hints for `voice.transcribe` (PROTOCOL §5.41). */
 export interface VoiceTranscribeContext {
   /** Free-form style/context hint (OpenAI prompt; ignored by ElevenLabs). */
@@ -2992,6 +3133,7 @@ export interface AppClient {
   models: ModelsClient;
   providers: ProvidersClient;
   stats: StatsClient;
+  storage: StorageClient;
   voice: VoiceClient;
   browser: BrowserClient;
   integrations: IntegrationsClient;

@@ -58,6 +58,14 @@ const paths = {
     'workspace.autoArchiveIdleAfterDays',
     'workspace.purgeArchivedAfterDays',
   ],
+  storage: [
+    'storage.autoCleanupEnabled',
+    'storage.lowSpaceThresholdGb',
+    'storage.targetFreeSpaceGb',
+    'storage.predictHorizonHours',
+    'storage.idleArtifactAgeHours',
+    'storage.autoCleanupIncludeArchivedWorkspaces',
+  ],
 } satisfies Partial<Record<SettingsFormKind, string[]>>;
 
 function isValue(value: unknown): value is SettingsFormValue {

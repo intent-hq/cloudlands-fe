@@ -11,6 +11,7 @@ export type SettingsTab =
   | 'mobile'
   | 'collaboration'
   | 'setup'
+  | 'storage'
   | 'advanced'
   | 'input'
   | 'passkeys'

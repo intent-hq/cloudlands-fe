@@ -107,6 +107,16 @@ const APP_UI_TARGETS: AppUiTarget[] = [
     description: 'Remote access and Intent Mobile pairing.',
   }),
   settingsTarget({
+    id: 'storage',
+    tab: 'storage',
+    hashAliases: ['storage', 'disk-cleanup'],
+    scrollSelector: '#storage',
+    highlightSelector: '[data-highlight-id="storage"]',
+    label: 'Settings: Storage',
+    route: '/settings?tab=storage#storage',
+    description: 'Disk usage monitoring, consumption rate, and prioritized cleanup.',
+  }),
+  settingsTarget({
     id: 'guest-sessions',
     tab: 'collaboration',
     hashAliases: ['collaboration', 'guest-sessions', 'sharing'],

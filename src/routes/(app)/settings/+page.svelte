@@ -17,6 +17,7 @@
   import VoiceSettings from '$lib/components/settings/VoiceSettings.svelte';
   import AutocompleteSettings from '$lib/components/settings/AutocompleteSettings.svelte';
   import GitWorkspaceSettings from '$lib/components/settings/GitWorkspaceSettings.svelte';
+  import StorageSettings from '$features/settings/StorageSettings.svelte';
   import OpenInAppsSettings from '$lib/components/settings/OpenInAppsSettings.svelte';
   import LanguageSettings from '$lib/components/settings/LanguageSettings.svelte';
   import GitHubLinkSettings from '$lib/components/settings/GitHubLinkSettings.svelte';
@@ -544,6 +545,10 @@
   {:else if id === 'git-workspace'}
     <div id="git-workspace" data-highlight-id="git-workspace" use:highlightTarget>
       <GitWorkspaceSettings bind:this={gitWorkspaceSettingsRef} />
+    </div>
+  {:else if id === 'storage'}
+    <div id="storage" data-highlight-id="storage" use:highlightTarget>
+      <StorageSettings />
     </div>
   {:else if id === 'theme'}
     <AppearanceSettingsSection bind:this={appearanceSectionRef} {show} />
