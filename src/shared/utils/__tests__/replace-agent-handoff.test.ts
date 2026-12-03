@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { applyReplaceAgentModel, buildReplaceAgentHandoffMessage } from '../replace-agent-handoff';
+import type { AgentSession } from '$shared/types/agent-session';
+import {
+  applyReplaceAgentModel,
+  buildReplaceAgentHandoffMessage,
+  replaceAgentPlacement,
+} from '../replace-agent-handoff';
 
 describe('buildReplaceAgentHandoffMessage', () => {
   it('interpolates the exact agent name and specialist into the create call', () => {
@@ -146,5 +151,55 @@ describe('replacement model', () => {
     expect(swapped).not.toContain('gpt-5.5');
 
     expect(applyReplaceAgentModel(swapped, params, next, null)).toBe(edited);
+  });
+});
+
+describe('replacement placement', () => {
+  const model = { providerId: 'codex', modelId: 'gpt-5.5' };
+  const agent = (fields: Partial<AgentSession>) => fields as AgentSession;
+
+  it('keeps an agent on another machine on that machine', () => {
+    expect(
+      replaceAgentPlacement(
+        agent({ nodeId: 'node-1', placement: { target: 'remote', checkout: 'isolated' } }),
+      ),
+    ).toEqual({ target: 'remote', nodeId: 'node-1' });
+  });
+
+  it('starts a cloud agent in a new sandbox from the same entry', () => {
+    expect(
+      replaceAgentPlacement(
+        agent({
+          nodeId: 'sandbox-1',
+          placement: { target: 'e2b', checkout: 'isolated', cloudMachineId: 'e2b' },
+        }),
+      ),
+    ).toEqual({ target: 'cloud', cloudMachineId: 'e2b' });
+  });
+
+  it('names no placement for a local agent or an unbound remote one', () => {
+    expect(
+      replaceAgentPlacement(agent({ placement: { target: 'local', checkout: 'shared' } })),
+    ).toBeNull();
+    expect(replaceAgentPlacement(agent({}))).toBeNull();
+    expect(
+      replaceAgentPlacement(agent({ placement: { target: 'remote', checkout: 'isolated' } })),
+    ).toBeNull();
+  });
+
+  it('adds the placement to the create options and keeps it across model picks', () => {
+    const params = { agentName: 'A', placement: { target: 'remote' as const, nodeId: 'node-1' } };
+    const text = buildReplaceAgentHandoffMessage({ ...params, model });
+
+    expect(text).toContain(
+      '{ topLevel: true, provider: "codex", model: "gpt-5.5", placement: { target: "remote", nodeId: "node-1" } }',
+    );
+    const next = applyReplaceAgentModel(`${text} Extra.`, params, model, {
+      providerId: 'codex',
+      modelId: 'gpt-5.5-mini',
+    });
+    expect(next).toContain(
+      'model: "gpt-5.5-mini", placement: { target: "remote", nodeId: "node-1" } }',
+    );
   });
 });

@@ -2,6 +2,17 @@
   import { definePreview } from '$lib/component-catalog/preview-definition';
   import { setupPreviewProviders } from '$lib/components/settings/provider-selector.preview';
   import { setupModelPickerPreviewHandler } from '../../../test/catalog-preview-ipc';
+  import {
+    setupStartOnPreview,
+    startOnPreviewMachine,
+  } from '$lib/components/workspace/initializer/start-on.preview-fixtures';
+
+  function setupRemoteMachine() {
+    return setupStartOnPreview(
+      [startOnPreviewMachine('d-studio', 'Mac Studio', 'connected', ['gpt-5.5', 'gpt-5.5-mini'])],
+      { remoteBackend: false },
+    );
+  }
 
   function setupPickerModels() {
     const restoreProviders = setupPreviewProviders();
@@ -16,7 +27,7 @@
   }
 
   interface Props {
-    modal?: 'tidy-up' | 'replace-agent';
+    modal?: 'tidy-up' | 'replace-agent' | 'replace-agent-remote';
   }
 
   export const preview = definePreview<Props>({
@@ -26,6 +37,7 @@
     states: {
       'tidy-up': { props: { modal: 'tidy-up' } },
       'replace-agent': { props: { modal: 'replace-agent' } },
+      'replace-agent-remote': { props: { modal: 'replace-agent-remote' } },
     },
   });
 </script>
@@ -45,7 +57,18 @@
   import NotesTidyUpModal from './NotesTidyUpModal.svelte';
 
   let { modal = 'tidy-up' }: Props = $props();
-  const previewAgent = { model: 'gpt-5.5', provider: 'codex' } as AgentSession;
+  const remote = untrack(() => modal === 'replace-agent-remote');
+  const previewAgent = (
+    remote
+      ? {
+          model: 'gpt-5.5',
+          provider: 'codex',
+          nodeId: 'd-studio',
+          nodeName: 'Mac Studio',
+          placement: { target: 'remote', checkout: 'isolated' },
+        }
+      : { model: 'gpt-5.5', provider: 'codex' }
+  ) as AgentSession;
   const workspaceId = 'agent-start-modals-preview';
   const timestamp = '2026-12-02T00:00:00.000Z';
 
@@ -68,6 +91,7 @@
     );
   });
   onDestroy(setupPickerModels());
+  if (remote) onDestroy(setupRemoteMachine());
   onDestroy(() => store.dispatch(removeWorkspaceEntity(workspaceId)));
 </script>
 

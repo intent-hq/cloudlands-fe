@@ -26,6 +26,7 @@
   import {
     applyReplaceAgentModel,
     buildReplaceAgentHandoffMessage,
+    replaceAgentPlacement,
     type ReplaceAgentModel,
   } from '$shared/utils/replace-agent-handoff';
 
@@ -76,9 +77,13 @@
         workspaceId || undefined,
       )?.id || rawProvider
     : null;
-  // A remote agent's replacement may not start from this machine's catalog.
+  // A remote agent's replacement stays on its machine (or cloud entry), so the
+  // picker lists that machine's models; without a known place, no picker.
   // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
-  const showPicker = !!workspaceId && agentMachineLocation(agent) === null;
+  const placement = replaceAgentPlacement(agent);
+  const machineId = placement?.target === 'remote' ? placement.nodeId : undefined;
+  // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
+  const showPicker = !!workspaceId && (agentMachineLocation(agent) === null || !!placement);
   // A top-level agent created without a model gets the workspace default, not
   // the sponsor's, so the hand-off names the current model from the start.
   const initialModel: ReplaceAgentModel | null =
@@ -87,7 +92,7 @@
       : null;
   // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
   let text = $state(
-    buildReplaceAgentHandoffMessage({ agentName, specialist, model: initialModel }),
+    buildReplaceAgentHandoffMessage({ agentName, specialist, placement, model: initialModel }),
   );
   let pick = $state<ReplaceAgentModel | null>(initialModel);
 
@@ -95,7 +100,7 @@
     const modelId = next?.modelId || model;
     const providerId = next?.providerId || currentProvider;
     const nextPick = modelId && providerId ? { providerId, modelId } : initialModel;
-    text = applyReplaceAgentModel(text, { agentName, specialist }, pick, nextPick);
+    text = applyReplaceAgentModel(text, { agentName, specialist, placement }, pick, nextPick);
     pick = nextPick;
   }
 
@@ -130,8 +135,10 @@
 >
   <div class="flex flex-col gap-3">
     {#if showPicker}
+      <!-- A machine's list uses the backend catalog, as Start On does. -->
       <ModelPicker
-        {workspaceId}
+        workspaceId={machineId ? undefined : workspaceId}
+        {machineId}
         selectedModel={pick?.modelId ?? undefined}
         providerId={pick?.providerId ?? currentProvider ?? undefined}
         onModelChange={handleModelChange}

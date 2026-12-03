@@ -76,6 +76,27 @@ describe('ReplaceAgentModal', () => {
     );
   });
 
+  it("keeps a remote agent's replacement on its machine, on its current model", async () => {
+    await renderModal({
+      workspaceId: 'ws-replace',
+      agent: {
+        workspaceId: 'ws-replace',
+        model: 'gpt-5.5',
+        provider: 'codex',
+        nodeId: 'node-1',
+        placement: { target: 'remote', checkout: 'isolated' },
+      },
+    });
+
+    await screen.findByRole('dialog', { name: m.modals_replaceAgent_title() });
+    await fireEvent.click(
+      screen.getByRole('button', { name: m.modals_replaceAgent_instruction_ariaLabel() }),
+    );
+    expect(getTextarea().value).toContain(
+      'provider: "codex", model: "gpt-5.5", placement: { target: "remote", nodeId: "node-1" } }',
+    );
+  });
+
   it('sends the edited text exactly once and closes the modal', async () => {
     const onSend = vi.fn();
     await renderModal({ onSend });

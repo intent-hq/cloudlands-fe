@@ -1,3 +1,6 @@
+import { isCloudTarget } from '$shared/types/agent-node';
+import type { AgentSession } from '$shared/types/agent-session';
+
 export interface ReplaceAgentHandoffParams {
   /** Exact current name of the agent being replaced. */
   agentName: string;
@@ -5,6 +8,28 @@ export interface ReplaceAgentHandoffParams {
   specialist?: string | null;
   /** Model the user picked for the replacement; absent keeps the agent's default. */
   model?: ReplaceAgentModel | null;
+  /** Where the replacement starts; absent lets the backend place it. */
+  placement?: ReplaceAgentPlacement | null;
+}
+
+export type ReplaceAgentPlacement =
+  { target: 'remote'; nodeId: string } | { target: 'cloud'; cloudMachineId: string };
+
+/**
+ * Keeps a remote agent's replacement where its models were listed: the same
+ * machine, or a new sandbox from the same cloud entry. Null for a local agent.
+ */
+export function replaceAgentPlacement(
+  agent: AgentSession | null | undefined,
+): ReplaceAgentPlacement | null {
+  const placement = agent?.placement;
+  if (placement?.target === 'remote') {
+    const nodeId = agent?.nodeId || placement.nodeId;
+    return nodeId ? { target: 'remote', nodeId } : null;
+  }
+  if (isCloudTarget(placement?.target) && placement?.cloudMachineId)
+    return { target: 'cloud', cloudMachineId: placement.cloudMachineId };
+  return null;
 }
 
 export interface ReplaceAgentModel {
@@ -16,13 +41,20 @@ export interface ReplaceAgentModel {
 function createOptionsLiteral({
   specialist,
   model,
-}: Pick<ReplaceAgentHandoffParams, 'specialist' | 'model'>): string {
+  placement,
+}: Pick<ReplaceAgentHandoffParams, 'specialist' | 'model' | 'placement'>): string {
   const parts = ['topLevel: true'];
   if (specialist) parts.push(`specialist: ${JSON.stringify(specialist)}`);
   if (model) {
     parts.push(`provider: ${JSON.stringify(model.providerId)}`);
     parts.push(`model: ${JSON.stringify(model.modelId)}`);
   }
+  if (placement?.target === 'remote')
+    parts.push(`placement: { target: "remote", nodeId: ${JSON.stringify(placement.nodeId)} }`);
+  if (placement?.target === 'cloud')
+    parts.push(
+      `placement: { target: "cloud", cloudMachineId: ${JSON.stringify(placement.cloudMachineId)} }`,
+    );
   return `{ ${parts.join(', ')} }`;
 }
 
@@ -43,8 +75,9 @@ export function buildReplaceAgentHandoffMessage({
   agentName,
   specialist,
   model,
+  placement,
 }: ReplaceAgentHandoffParams): string {
-  const createOptions = createOptionsLiteral({ specialist, model });
+  const createOptions = createOptionsLiteral({ specialist, model, placement });
   const specialistClause = specialist
     ? `and keep the same specialist (${JSON.stringify(specialist)})`
     : `and, if you were created with a specialist, pass that exact same \`specialist\` value in the options`;
@@ -80,10 +113,10 @@ export function applyReplaceAgentModel(
   if (text === buildReplaceAgentHandoffMessage({ ...params, model: from })) {
     return buildReplaceAgentHandoffMessage({ ...params, model: to });
   }
-  const specialist = params.specialist;
-  const fromOptions = createOptionsLiteral({ specialist, model: from });
+  const { specialist, placement } = params;
+  const fromOptions = createOptionsLiteral({ specialist, placement, model: from });
   if (text.includes(fromOptions)) {
-    return text.split(fromOptions).join(createOptionsLiteral({ specialist, model: to }));
+    return text.split(fromOptions).join(createOptionsLiteral({ specialist, placement, model: to }));
   }
   const fromLine = from ? `\n\n${modelLine(from)}` : null;
   const toLine = to ? `\n\n${modelLine(to)}` : '';
