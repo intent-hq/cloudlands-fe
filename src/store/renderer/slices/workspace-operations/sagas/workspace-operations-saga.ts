@@ -116,6 +116,22 @@ export const WORKSPACE_OPERATION_UNDO_DURATION_MS = 15_000;
 export const WORKSPACE_DELETION_TOMBSTONE_TTL_MS = 60_000;
 type RemoveRepoResponse = { success: boolean; data?: { removed: boolean }; error?: string };
 
+/**
+ * The reason a `workspace.retire` refusal gives (PROTOCOL §5.1 Retired
+ * workspaces: `workspace <id> cannot be retired[ yet]: <reason>`), as a
+ * sentence, or `null` for any other failure.
+ */
+export function purgeRefusalReason(error: string | undefined): string | null {
+  const match = /^workspace \S+ cannot be retired(?: yet)?: ([\s\S]+)$/.exec(error ?? '');
+  const reason = match?.[1]?.trim();
+  if (!reason) return null;
+  const sentence = reason.charAt(0).toUpperCase() + reason.slice(1);
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
+/** Refusal lines a bulk purge lists under its failure count. */
+const BULK_PURGE_REASONS_SHOWN = 3;
+
 async function getToast() {
   const { notify } = await import('$lib/components/patterns/notify');
   return notify;
@@ -469,10 +485,16 @@ function* confirmRetire(): SagaGenerator<void> {
       workspaceId as WorkspaceId,
     );
     if (!result.ok) {
+      const reason = purgeRefusalReason(result.error);
       notify.error(
         result.errorCode === 'retire-unsupported'
           ? m.workspace_ops_purgeUnsupported_error()
-          : m.workspace_ops_purgeFailed_error(),
+          : reason
+            ? m.workspace_ops_purgeRefused_error({
+                title: workspace?.title || m.workspace_ops_space_fallback(),
+                reason,
+              })
+            : m.workspace_ops_purgeFailed_error(),
       );
       return;
     }
@@ -864,6 +886,7 @@ function* bulkRetire(): SagaGenerator<void> {
     }
     let retiredCount = 0;
     let failCount = 0;
+    const refusals: string[] = [];
     for (const workspace of targets) {
       if (!current()) return;
       try {
@@ -871,6 +894,16 @@ function* bulkRetire(): SagaGenerator<void> {
         if (!current()) return;
         if (!result.ok) {
           failCount++;
+          const reason =
+            result.errorCode === 'retire-unsupported' ? null : purgeRefusalReason(result.error);
+          if (reason) {
+            refusals.push(
+              m.workspace_ops_purgeRefused_error({
+                title: workspace.title || m.workspace_ops_space_fallback(),
+                reason,
+              }),
+            );
+          }
           continue;
         }
         retiredCount++;
@@ -894,11 +927,17 @@ function* bulkRetire(): SagaGenerator<void> {
       );
     }
     if (failCount > 0) {
-      notify.error(
+      const count =
         failCount === 1
           ? m.workspace_ops_purgeFailedCount_one({ count: failCount })
-          : m.workspace_ops_purgeFailedCount_many({ count: failCount }),
-      );
+          : m.workspace_ops_purgeFailedCount_many({ count: failCount });
+      if (refusals.length > 0) {
+        notify.error(count, {
+          description: refusals.slice(0, BULK_PURGE_REASONS_SHOWN).join('\n'),
+        });
+      } else {
+        notify.error(count);
+      }
     }
   } finally {
     // An obsolete admission may settle its own lock, never a replacement store's.

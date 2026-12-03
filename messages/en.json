@@ -2822,6 +2822,7 @@
   "workspace_ops_purgeFailedCount_many": "Couldn't purge {count} workspace folders",
   "workspace_ops_noFoldersToPurge_message": "No archived workspace folders to purge",
   "workspace_ops_purgeFailed_error": "Couldn't purge this workspace's folder.",
+  "workspace_ops_purgeRefused_error": "Couldn't purge {title}: {reason}",
   "workspace_ops_purgeUnsupported_error": "This workspace's folder can't be purged because it is not a separate checkout.",
   "workspace_purged_badge_label": "Workspace purged",
   "workspace_purged_badge_tooltip": "This workspace's folder was deleted to free disk space. Conversations, notes, tasks and the git branch are kept.",

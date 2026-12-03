@@ -160,6 +160,28 @@ describe('workspace retire saga', () => {
     run.task.cancel();
   });
 
+  it('shows the reason the daemon refused the purge', async () => {
+    mocks.retire.mockResolvedValue({
+      ok: false,
+      error:
+        'workspace ws-1 cannot be retired yet: 1 remote agent on Mac Studio (offline) has not confirmed stopping and saving work, which is pushed into this folder. They were asked to stop. Retry when the machine is online, or remove the machine.',
+      errorCode: 'invalid-params',
+    });
+    const run = harness([workspace('ws-1')]);
+    run.send(requestRetireWorkspace('ws-1'));
+    run.send(confirmRetireWorkspace());
+    await settle();
+    expect(mocks.notify.error).toHaveBeenCalledWith(
+      m.workspace_ops_purgeRefused_error({
+        title: 'Title ws-1',
+        reason:
+          '1 remote agent on Mac Studio (offline) has not confirmed stopping and saving work, which is pushed into this folder. They were asked to stop. Retry when the machine is online, or remove the machine.',
+      }),
+    );
+    expect(run.row('ws-1')?.status).toBe(WorkspaceStatusEnum.Active);
+    run.task.cancel();
+  });
+
   it('reports a generic failure for any other retire error', async () => {
     mocks.retire.mockResolvedValue({ ok: false, error: 'boom' });
     const run = harness([workspace('ws-1')]);
@@ -351,6 +373,35 @@ describe('bulk retire saga', () => {
       m.workspace_ops_purgeFailedCount_many({ count: 2 }),
     );
     expect(run.state().workspaceOperations.bulkOperationInFlight).toBe(false);
+    run.task.cancel();
+  });
+
+  it('lists the refusal reasons under the bulk failure count', async () => {
+    mocks.retire.mockImplementation(async (id: string) =>
+      id === 'ws-work'
+        ? {
+            ok: false,
+            error:
+              'workspace ws-work cannot be retired: its folder is its own repository and still holds work no remote has (unpushed commits); push or discard it first',
+            errorCode: 'invalid-params',
+          }
+        : Promise.reject(new Error('offline')),
+    );
+    const run = harness([archivedRow('ws-work'), archivedRow('ws-down')]);
+    run.send(openBulkRetireConfirm({ workspaceIds: ['ws-work', 'ws-down'] }));
+    run.send(confirmBulkRetire());
+    await settle();
+
+    expect(mocks.notify.error).toHaveBeenCalledExactlyOnceWith(
+      m.workspace_ops_purgeFailedCount_many({ count: 2 }),
+      {
+        description: m.workspace_ops_purgeRefused_error({
+          title: 'Title ws-work',
+          reason:
+            'Its folder is its own repository and still holds work no remote has (unpushed commits); push or discard it first.',
+        }),
+      },
+    );
     run.task.cancel();
   });
 

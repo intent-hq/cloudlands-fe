@@ -2822,6 +2822,7 @@
   "workspace_ops_purgeFailedCount_many": "Ordner von {count} Arbeitsbereichen konnten nicht bereinigt werden",
   "workspace_ops_noFoldersToPurge_message": "Keine archivierten Arbeitsbereichsordner zum Bereinigen",
   "workspace_ops_purgeFailed_error": "Der Ordner dieses Arbeitsbereichs konnte nicht bereinigt werden.",
+  "workspace_ops_purgeRefused_error": "{title} konnte nicht bereinigt werden: {reason}",
   "workspace_ops_purgeUnsupported_error": "Der Ordner dieses Arbeitsbereichs kann nicht bereinigt werden, da er kein separater Checkout ist.",
   "workspace_purged_badge_label": "Arbeitsbereich bereinigt",
   "workspace_purged_badge_tooltip": "Der Ordner dieses Arbeitsbereichs wurde gelöscht, um Speicherplatz freizugeben. Unterhaltungen, Notizen, Aufgaben und der Git-Branch bleiben erhalten.",
