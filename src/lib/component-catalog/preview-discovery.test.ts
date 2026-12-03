@@ -130,4 +130,25 @@ describe('preview discovery', () => {
 
     uninstall();
   });
+
+  it('exposes each preview default state to browser automation', async () => {
+    const unregister = registerPreviewLoader('default-state-probe', async () => ({
+      default: component,
+      preview: {
+        id: 'default-state-probe',
+        title: 'Default state probe',
+        defaultState: 'populated',
+        states: { empty: { props: {} }, populated: { props: {} } },
+      },
+    }));
+    const uninstall = installPreviewBrowserApi(window);
+
+    await expect(window.__INTENT_PREVIEW__?.defaultState('default-state-probe')).resolves.toBe(
+      'populated',
+    );
+    await expect(window.__INTENT_PREVIEW__?.defaultState('missing-preview')).resolves.toBeNull();
+
+    uninstall();
+    unregister();
+  });
 });

@@ -92,6 +92,7 @@ export interface ActivePreview {
 interface PreviewBrowserApi {
   list: () => string[];
   states: (slug: string) => Promise<string[]>;
+  defaultState: (slug: string) => Promise<string | null>;
   current: () => ActivePreview | null;
   probe: (options?: GeometryProbeOptions) => ActivePreviewGeometry | null;
 }
@@ -112,6 +113,7 @@ export function installPreviewBrowserApi(target: Window): () => void {
       const loaded = await loadPreview(slug);
       return loaded ? Object.keys(loaded.definition.states) : [];
     },
+    defaultState: async (slug) => (await loadPreview(slug))?.definition.defaultState ?? null,
     current: () => activePreview,
     probe: (options) => {
       if (!activePreview) return null;
