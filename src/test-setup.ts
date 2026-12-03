@@ -79,9 +79,9 @@ if (typeof window !== 'undefined') {
   if (typeof Element.prototype.animate !== 'function') {
     Element.prototype.animate = function (
       _keyframes: Keyframe[] | PropertyIndexedKeyframes | null,
-      options?: number | KeyframeAnimationOptions,
+      _options?: number | KeyframeAnimationOptions,
     ): Animation {
-      const duration = typeof options === 'number' ? options : (options?.duration ?? 0);
+      const liveWindow = globalThis.window;
       const animation = {
         currentTime: 0,
         effect: null,
@@ -97,7 +97,7 @@ if (typeof window !== 'undefined') {
         replaceState: 'active' as AnimationReplaceState,
         startTime: 0,
         timeline: null,
-        cancel: vi.fn(),
+        cancel: vi.fn(() => clearTimeout(finishTimer)),
         commitStyles: vi.fn(),
         finish: vi.fn(),
         pause: vi.fn(),
@@ -110,15 +110,13 @@ if (typeof window !== 'undefined') {
         dispatchEvent: vi.fn(() => true),
       } as unknown as Animation;
 
-      // Immediately call onfinish to complete the transition synchronously
-      setTimeout(
-        () => {
-          if (animation.onfinish) {
-            animation.onfinish.call(animation, new Event('finish') as AnimationPlaybackEvent);
-          }
-        },
-        typeof duration === 'number' ? 0 : 0,
-      );
+      // Finish on the next macrotask. Drop the finish once Vitest has torn down this file's
+      // jsdom: Svelte's transition events would then be Node's Event class, which jsdom's
+      // dispatchEvent rejects as an unhandled error (cloudlands-fe#5296 CI flake).
+      const finishTimer = setTimeout(() => {
+        if (globalThis.window !== liveWindow) return;
+        animation.onfinish?.call(animation, new Event('finish') as AnimationPlaybackEvent);
+      }, 0);
 
       return animation;
     };
