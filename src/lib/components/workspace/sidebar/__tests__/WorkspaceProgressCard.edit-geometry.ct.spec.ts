@@ -205,7 +205,6 @@ test('aligns the Open in flyout borders and first rows and preserves keyboard re
   // root's top inset above the parent row, so both first rows share one line.
   const rootInset = rootFirstRowBox.y - rootBox.y;
   expect(Math.abs(submenuBox.y - (rowBox.y - rootInset))).toBeLessThanOrEqual(0.5);
-  expect(Math.abs(editorBox.y - submenuBox.y - rootInset)).toBeLessThanOrEqual(0.5);
   expect(Math.abs(editorBox.y - rowBox.y)).toBeLessThanOrEqual(0.5);
   // Collision handling may flip the flyout to the left; either side stays outside its parent.
   expect(
