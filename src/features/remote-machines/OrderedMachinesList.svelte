@@ -54,8 +54,8 @@
     footer?: Snippet;
   } = $props();
 
-  const showHandles = $derived(owner && rows.length > 1);
-  const canReorder = $derived(showHandles && strategy !== 'leastBusy' && !strategySaving);
+  const showHandles = $derived(owner && rows.length > 1 && strategy !== 'leastBusy');
+  const canReorder = $derived(showHandles && !strategySaving);
   let draggedId = $state<string | null>(null);
   let dragOverId = $state<string | null>(null);
   let dragOverPosition = $state<'before' | 'after' | null>(null);
