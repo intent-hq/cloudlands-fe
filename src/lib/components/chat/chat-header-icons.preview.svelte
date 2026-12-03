@@ -19,7 +19,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { store } from '$store/renderer/store';
-  import { startPreviewStore } from '$lib/component-catalog/preview-store';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import TaskProgressControl from '$lib/components/chat/TaskProgressControl.svelte';
   import BrowserTabsMenu from '$lib/components/chat/BrowserTabsMenu.svelte';
   import ChatMessageNavigator from '$lib/components/chat/ChatMessageNavigator.svelte';

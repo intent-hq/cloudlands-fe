@@ -14,7 +14,7 @@
   import PrMonitorWakeAttributionHeader from '$lib/components/chat/PrMonitorWakeAttributionHeader.svelte';
   import { m } from '$shared/paraglide/messages.js';
   import { store } from '$store/renderer/store';
-  import { startPreviewStore } from '$lib/component-catalog/preview-store';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import { backgroundHooksUpdated } from '$store/renderer/slices/background-hooks/background-hooks-slice';
   import { prMonitorsUpdated } from '$store/renderer/slices/pr-monitor/pr-monitor-slice';
   import {

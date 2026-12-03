@@ -90,7 +90,7 @@
   import WorkspaceLayout from './WorkspaceLayout.svelte';
   import MultiSelectTabbedSidebar from './MultiSelectTabbedSidebar.svelte';
   import { store } from '$store/renderer/store';
-  import { startPreviewStore } from '$lib/component-catalog/preview-store';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import {
     setWorkspaceEntity,
     removeWorkspaceEntity,

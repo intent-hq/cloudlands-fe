@@ -118,7 +118,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { store } from '$store/renderer/store';
-  import { startPreviewStore } from '$lib/component-catalog/preview-store';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
   import {
     removeWorkspaceEntity,

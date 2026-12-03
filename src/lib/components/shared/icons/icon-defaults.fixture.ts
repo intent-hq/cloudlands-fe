@@ -1,7 +1,7 @@
 import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { catalogNow } from '$lib/component-catalog/catalog-clock';
 import { store } from '$store/renderer/store';
-import { startPreviewStore } from '$lib/component-catalog/preview-store';
+import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
 import { fetchEditorsSuccess } from '$store/renderer/slices/external-editors/external-editors-slice';
 
 export function initializeIconPreview() {

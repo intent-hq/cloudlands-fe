@@ -22,7 +22,7 @@
   import CreateAgentSection from '../../workspace/CreateAgentSection.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import { store } from '$store/renderer/store';
-  import { startPreviewStore } from '$lib/component-catalog/preview-store';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import { selectHidesAgentCreationActions } from '$store/renderer/slices/workspace/workspace-selectors';
   import { createAgentRequested } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
   import {

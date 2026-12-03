@@ -14,7 +14,7 @@
   import { Button } from '$lib/components/ui/button';
   import ExpandableFileSearch from '$lib/components/workspace/sidebar/ExpandableFileSearch.svelte';
   import VirtualizedFileTree from './VirtualizedFileTree.svelte';
-  import { startPreviewStore } from '$lib/component-catalog/preview-store';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import { store } from '$store/renderer/store';
   import type { FlattenedFileNode } from '$store/renderer/slices/file-explorer/file-explorer-types';
   import type { FileNode } from '$shared/types';

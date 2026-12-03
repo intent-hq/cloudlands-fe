@@ -7,9 +7,9 @@ import {
   _resetRendererStoreBridge,
   getRendererStore,
   isRendererStore,
-} from '$store/renderer/renderer-store-bridge';
-import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
-import { startPreviewStore } from './preview-store';
+} from './renderer-store-bridge';
+import { startRootStoreLifecycle } from './root-store-lifecycle';
+import { startPreviewStore } from './preview-store-lifecycle';
 
 const srcRoot = path.resolve(__dirname, '../..');
 const stops: Array<() => void> = [];
@@ -66,10 +66,7 @@ describe('startPreviewStore', () => {
   });
 });
 
-const rootOwners = new Set([
-  'routes/RootAppProviders.svelte',
-  'lib/component-catalog/preview-store.ts',
-]);
+const rootOwners = new Set(['routes/RootAppProviders.svelte']);
 
 function isHarness(relativeFile: string): boolean {
   return (

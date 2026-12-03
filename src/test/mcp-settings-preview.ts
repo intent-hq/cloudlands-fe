@@ -1,6 +1,6 @@
 import { appClient } from '$lib/client';
 import type { McpServerConfig } from '$lib/components/settings/mcp/types';
-import { startPreviewStore } from '$lib/component-catalog/preview-store';
+import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
 import { store } from '$store/renderer/store';
 import { mcpSettingsSaga } from '$store/renderer/slices/mcp-settings/sagas/mcp-settings-saga';
 import type { McpServerRuntimeStatus } from '$store/renderer/slices/mcp-settings/mcp-settings-types';

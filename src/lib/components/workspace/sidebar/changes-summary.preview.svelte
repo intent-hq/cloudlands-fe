@@ -37,7 +37,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import MultiSelectTabbedSidebar from '../MultiSelectTabbedSidebar.svelte';
-  import { startPreviewStore } from '$lib/component-catalog/preview-store';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import { store } from '$store/renderer/store';
   import {
     setWorkspaceEntity,

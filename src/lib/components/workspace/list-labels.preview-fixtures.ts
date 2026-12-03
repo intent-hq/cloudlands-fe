@@ -6,7 +6,7 @@ import {
   setWorkspaceEntity,
   removeWorkspaceEntity,
 } from '$store/renderer/slices/workspace/workspace-slice';
-import { startPreviewStore } from '$lib/component-catalog/preview-store';
+import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
 import {
   clearPanelLayout,
   initializeLayout,

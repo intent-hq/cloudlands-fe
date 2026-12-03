@@ -1,6 +1,6 @@
 import { store } from '$store/renderer/store';
 import { isRendererStore } from '$store/renderer/renderer-store-bridge';
-import { startPreviewStore } from '$lib/component-catalog/preview-store';
+import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
 import { appClient } from '$lib/client';
 import { startChatFixtureSagas } from '../../test/chat-fixture-sagas';
 import { setupHomeIntegrationsFixtures } from './home-integrations-browser-fixtures';

@@ -1,8 +1,8 @@
 import type { Store } from '@themislib/themis/svelte-store';
 
-import type { AppSagaCancel } from '$store/renderer/sagas';
-import { isRendererStore } from '$store/renderer/renderer-store-bridge';
-import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+import type { AppSagaCancel } from './sagas';
+import { isRendererStore } from './renderer-store-bridge';
+import { startRootStoreLifecycle } from './root-store-lifecycle';
 
 /**
  * Starts a preview's sagas on the app store. The catalog route already owns the

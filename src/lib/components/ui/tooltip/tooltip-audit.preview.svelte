@@ -31,7 +31,7 @@
   import type { PanelTab } from '$store/renderer/slices/panel-layout/panel-layout-types';
   import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
   import { store } from '$store/renderer/store';
-  import { startPreviewStore } from '$lib/component-catalog/preview-store';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
 
   let { showStatus = false }: { showStatus?: boolean } = $props();
   let label = $state('dev bro');

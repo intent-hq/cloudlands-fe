@@ -27,7 +27,7 @@
   import TerminalTabType from '$features/layout/tab-types/TerminalTabType.svelte';
   import { createPanelHeaderContext } from '$lib/components/layout/panel-system/panel-header-context.svelte';
   import * as Menu from '$lib/components/ui/menu';
-  import { startPreviewStore } from '$lib/component-catalog/preview-store';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import { store } from '$store/renderer/store';
   import { selectWorkspaceScriptOperations } from '$store/renderer/slices/scripts/scripts-selectors';
   import { scriptOutputSnapshotReceived } from '$store/renderer/slices/scripts/scripts-slice';
