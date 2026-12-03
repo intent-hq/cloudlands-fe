@@ -40,7 +40,7 @@ import {
 // Track initialization state
 let isMonacoInitialized = false;
 let initializationPromise: Promise<void> | null = null;
-let workersConfigured = false;
+let workersPromise: Promise<void> | null = null;
 
 // Worker instances (loaded lazily)
 type WorkerModule = { default: new () => Worker };
@@ -78,16 +78,19 @@ export { monaco };
  * }
  * ```
  */
-export async function configureMonacoWorkers(): Promise<void> {
+export function configureMonacoWorkers(): Promise<void> {
   if (typeof window === 'undefined') {
-    return;
+    return Promise.resolve();
   }
 
-  // Skip if already configured
-  if (workersConfigured) {
-    return;
-  }
+  workersPromise ??= installMonacoWorkers().catch((error) => {
+    workersPromise = null;
+    throw error;
+  });
+  return workersPromise;
+}
 
+async function installMonacoWorkers(): Promise<void> {
   try {
     // Import all Monaco workers using Vite's ?worker suffix (NOT ?worker&inline)
     // This tells Vite to bundle these as separate worker files that load on demand
@@ -143,7 +146,6 @@ export async function configureMonacoWorkers(): Promise<void> {
       globalAPI: false,
     };
 
-    workersConfigured = true;
     logger.info('[Monaco] Workers configured successfully (lazy loaded)');
 
     // Set up console.error filter for Monaco internal errors (only in development)
@@ -191,8 +193,13 @@ function setupMonacoErrorFilter(): void {
  * Ensure Monaco is fully initialized before use
  */
 export async function ensureMonacoInitialized(): Promise<void> {
+  // Editors wait here, so routes without the app layout (the /sandbox catalog) get
+  // real workers too. Monaco's own fallback cannot find its worker once Vite
+  // pre-bundles monaco-editor. A failure is already logged; the editor still works.
+  await configureMonacoWorkers().catch(() => {});
+
   if (isMonacoInitialized) {
-    return Promise.resolve();
+    return;
   }
 
   if (initializationPromise) {
