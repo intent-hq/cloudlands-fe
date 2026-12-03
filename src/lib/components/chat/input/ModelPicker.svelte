@@ -603,8 +603,8 @@
   // machine (PROTOCOL nodes.md "Switching a remote agent's model"): the picker
   // then lists only the machine's reported providers and models. Older
   // backends refuse every change (`remote-model-change-unsupported`), so the
-  // picker stays locked and names the machine, as it does with the Labs flag
-  // off (no machine report to list) and for a revoked machine.
+  // picker stays locked and names the machine, as it does without remote
+  // machines (no machine report to list) and for a revoked machine.
   const remoteNodeId$ = writable('');
   const remoteMachine$ = selectRemoteMachine(remoteNodeId$);
   const remoteMachinesVisible$ = selectRemoteMachinesVisible();

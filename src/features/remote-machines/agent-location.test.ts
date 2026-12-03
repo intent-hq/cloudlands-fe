@@ -60,7 +60,7 @@ describe('agentMachineLocation', () => {
     ).toBe(null);
   });
 
-  it('names the machine and platform from the agent alone (Labs flag off)', () => {
+  it('names the machine and platform from the agent alone', () => {
     expect(agentMachineLocation(remoteAgent())).toEqual({
       nodeId: 'node-mac',
       name: 'Mac mini',

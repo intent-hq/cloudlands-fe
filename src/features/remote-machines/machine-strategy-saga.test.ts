@@ -27,7 +27,6 @@ import {
 } from '../../test/mocks/backend-transport.mock';
 import type { MachineOrderRow } from '$shared/types/remote-machines';
 import { store } from '$store/renderer/store';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 import { routeDaemonEventsNotification } from '$features/events/daemon-events-bridge.client';
 import { remoteMachinesSaga } from './remote-machines-saga';
@@ -90,7 +89,6 @@ const strategyEvent = (data: Record<string, unknown>) =>
 beforeEach(() => {
   store.init();
   store.dispatch(backendReconnected());
-  store.dispatch(setLabsRemoteAgentsEnabled(true));
   (window as unknown as { electronAPI: unknown }).electronAPI = { invoke: vi.fn() };
 });
 

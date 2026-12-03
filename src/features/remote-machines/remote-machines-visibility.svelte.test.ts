@@ -1,14 +1,12 @@
 /**
  * @vitest-environment jsdom
  *
- * Remote machines show only while the Labs flag is on AND the current backend
- * advertises `remoteMachines: 1`. Turning the flag off hides every surface
- * without revoking anything.
+ * Remote machines show while the current backend advertises `remoteMachines: 1`,
+ * with no Labs switch.
  */
 import { render } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { store } from '$store/renderer/store';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 import type { ExecutorBackend, RemoteMachine } from '$shared/types/remote-machines';
 import RemoteMachinesSection from './RemoteMachinesSection.svelte';
@@ -41,8 +39,7 @@ const BACKEND: ExecutorBackend = {
   runningAgents: 0,
 };
 
-function seed(labs: boolean, supported: boolean) {
-  store.dispatch(setLabsRemoteAgentsEnabled(labs));
+function seed(supported: boolean) {
   store.dispatch(
     remoteMachinesLoaded({
       supported,
@@ -76,29 +73,19 @@ beforeEach(() => {
 });
 
 describe.each([
-  { labs: true, supported: true, visible: true },
-  { labs: true, supported: false, visible: false },
-  { labs: false, supported: true, visible: false },
-  { labs: false, supported: false, visible: false },
-])('labs $labs × remoteMachines $supported', ({ labs, supported, visible }) => {
+  { supported: true, visible: true },
+  { supported: false, visible: false },
+])('remoteMachines $supported', ({ supported, visible }) => {
   it(`is ${visible ? 'visible' : 'hidden'}`, () => {
-    seed(labs, supported);
+    seed(supported);
     expect(selectRemoteMachinesVisible.select(store.state)).toBe(visible);
     const machines = render(RemoteMachinesSection);
     expect(machines.queryByText('Studio Mac') !== null).toBe(visible);
   });
 });
 
-it('hides on flag off without dropping the saved machines (nothing is revoked)', () => {
-  seed(true, true);
-  store.dispatch(setLabsRemoteAgentsEnabled(false));
-  expect(selectRemoteMachinesVisible.select(store.state)).toBe(false);
-  expect(store.state.remoteMachines.machines['d-mac']).toBeDefined();
-});
-
 describe('machine too old for remote scripts', () => {
   function seedScripts(remoteScripts: boolean, nodeProtocol?: number) {
-    store.dispatch(setLabsRemoteAgentsEnabled(true));
     store.dispatch(principalContextChanged('ctx'));
     const { invalidation, presentationVersion } = store.state.principal;
     const snapshot = parsePrincipalSnapshot(
@@ -139,9 +126,8 @@ describe('machine too old for remote scripts', () => {
 });
 
 describe('selectRemoteMachinesVisible on an orchestrator', () => {
-  it('shows with the Labs flag off: agents run only on its machines', () => {
-    seed(false, true);
-    expect(selectRemoteMachinesVisible.select(store.state)).toBe(false);
+  it('shows: agents run only on its machines', () => {
+    seed(true);
     admitLegacyPrincipal('owner', {}, 'orchestrator');
     expect(selectRemoteMachinesVisible.select(store.state)).toBe(true);
   });

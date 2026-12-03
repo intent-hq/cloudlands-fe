@@ -66,7 +66,6 @@ export async function prepareNodeRequest(
   method: string,
   input: unknown,
   request: Request,
-  remoteEnabled: () => boolean,
   observeCapabilities: () => Promise<unknown>,
 ): Promise<unknown> {
   const params = object(input);
@@ -79,7 +78,6 @@ export async function prepareNodeRequest(
           method,
           { ...params, tasks: undefined, ...entry },
           request,
-          remoteEnabled,
           observeCapabilities,
         ),
       );
@@ -89,7 +87,7 @@ export async function prepareNodeRequest(
     const { placement: _placement, ...rest } = params;
     return { ...rest, tasks };
   }
-  const client = new NodeExecutionClient(request, remoteEnabled, observeCapabilities);
+  const client = new NodeExecutionClient(request, observeCapabilities);
   if (method === 'workspace.update') {
     if (params.defaultAgentPlacement != null)
       await client.preparePlacement(
@@ -112,10 +110,7 @@ export async function prepareNodeRequest(
       creation.placement,
       observeCapabilities,
     );
-    if (remoteInitial) {
-      if (!remoteEnabled()) throw new Error(m.agent_placement_labsRequired());
-      return input;
-    }
+    if (remoteInitial) return input;
   }
   let placement = creation.placement;
   let capabilities = await client.capabilities();
@@ -176,44 +171,13 @@ export async function prepareNodeRequest(
     return input;
   }
   const checked = placement == null ? undefined : AgentPlacementRequestSchema.parse(placement);
-  if (
-    !remoteEnabled() &&
-    (checked?.target === 'remote' || isCloudTarget(checked?.target) || checked?.exclusive === true)
-  )
-    throw new Error(m.agent_placement_labsRequired());
   if (readDefaults) capabilities = await client.capabilities();
   if (checked) assertPlacementSupported(checked, capabilities);
   else if (!capabilities.agentNodes) throw new Error(m.agent_placement_unavailable());
   // Omitted placement follows the documented head default, without a human launch prompt.
   // Known remote intent remains explicit and must never be converted to a local fallback.
-  if (
-    !remoteEnabled() &&
-    (checked?.target === 'remote' || isCloudTarget(checked?.target) || checked?.exclusive === true)
-  )
-    throw new Error(m.agent_placement_labsRequired());
   if (!checked) return input;
   if (creation.isolation !== undefined) throw new Error(m.agent_placement_incompatibleIsolation());
   const resolved = { ...creation, placement: checked };
   return key ? { ...params, [key]: resolved } : resolved;
-}
-
-/** Synchronous final check; call directly before transport dispatch. */
-export function assertRemoteRequestEnabled(method: string, input: unknown, enabled: boolean): void {
-  if (enabled) return;
-  const params = object(input);
-  const key = nestedKey(method);
-  const creation = key ? object(params[key]) : params;
-  const placements = Array.isArray(creation.tasks)
-    ? creation.tasks.map((task) => object(task).placement ?? creation.placement)
-    : [creation.placement];
-  placements.push(params.defaultAgentPlacement);
-  if (
-    placements.some(
-      (placement) =>
-        object(placement).target === 'remote' ||
-        isCloudTarget(object(placement).target) ||
-        object(placement).exclusive === true,
-    )
-  )
-    throw new Error(m.agent_placement_labsRequired());
 }

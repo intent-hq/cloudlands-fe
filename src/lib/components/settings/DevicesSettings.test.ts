@@ -99,10 +99,7 @@ async function switchTo(deviceName = 'Studio Mac') {
 import MobileSettings from '$features/settings/MobileSettings.svelte';
 import { websocketApiSaga } from '$store/renderer/slices/websocket-api/sagas/websocket-api-saga';
 import { principalReceived } from '$store/renderer/slices/principal/principal-slice';
-import {
-  setLabsMultiplayerEnabled,
-  setLabsRemoteAgentsEnabled,
-} from '$store/renderer/slices/user-preferences/user-preferences-slice';
+import { setLabsMultiplayerEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
 import { selectCollaborationCapabilities } from '$store/renderer/slices/principal/principal-selectors';
 
@@ -1376,7 +1373,6 @@ describe('DevicesSettings', () => {
     });
 
     it('hides the version for an up-to-date machine made available to the backend', () => {
-      store.dispatch(setLabsRemoteAgentsEnabled(true));
       store.dispatch(
         remoteMachinesLoaded({
           supported: true,

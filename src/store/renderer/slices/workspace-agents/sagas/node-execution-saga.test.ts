@@ -19,7 +19,6 @@ import {
 import { store } from '$store/renderer/store';
 import { bulkUpsertSessions, removeSession } from '../../agent-session/agent-session-slice';
 import { connectionStatusChanged } from '../../daemon-health/daemon-health-slice';
-import { setLabsRemoteAgentsEnabled } from '../../user-preferences/user-preferences-slice';
 import { AgentId, WorkspaceId } from '$shared/types/branded-ids';
 import { AgentStatus, type AgentSession } from '$shared/types';
 import { nodeExecutionSaga } from './node-execution-saga';
@@ -38,7 +37,6 @@ function start() {
 }
 beforeEach(() => {
   store.init();
-  store.dispatch(setLabsRemoteAgentsEnabled(false));
   store.dispatch(
     bulkUpsertSessions([
       {
@@ -72,7 +70,7 @@ afterEach(() => {
 });
 describe('node execution actions', () => {
   it.each(['merged', 'conflict', 'blocked'] as const)(
-    'merges an existing remote checkpoint with Labs off: %s',
+    'merges an existing remote checkpoint: %s',
     async (status) => {
       const backend = installMockBackend();
       backend.onRequest('client.hello', () => ({ server: { capabilities: { agentNodes: 1 } } }));

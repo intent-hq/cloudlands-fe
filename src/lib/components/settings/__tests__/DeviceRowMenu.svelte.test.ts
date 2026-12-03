@@ -11,7 +11,6 @@ import { m } from '$shared/paraglide/messages.js';
 import type { ConnectionRecord } from '$shared/types/connections';
 import type { RemoteMachine } from '$shared/types/remote-machines';
 import { store } from '$store/renderer/store';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
 import { connectionsListReceived } from '$store/renderer/slices/connections/connections-slice';
@@ -44,7 +43,6 @@ const STOP_LABEL = /^Stop letting .+ run agents on this computer$/;
 beforeEach(() => {
   store.init();
   store.dispatch(backendReconnected());
-  store.dispatch(setLabsRemoteAgentsEnabled(true));
   // Saved here: a machine this app has no connection to is listed under Nodes.
   store.dispatch(
     connectionsListReceived({ connections: [DEVICE], activeId: 'local', windowBackendId: 'local' }),

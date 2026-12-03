@@ -6,6 +6,26 @@ import { connectionsReducer, initialState } from './connections-slice';
 import type { ConnectionsState } from './connections-types';
 import { initialState as guestSessions } from '../guest-sessions/guest-sessions-slice';
 import { settingsEventsReducer } from '../settings-events/settings-events-slice';
+import {
+  remoteMachinesLoaded,
+  remoteMachinesRefreshRequested,
+} from '$features/remote-machines/remote-machines-slice';
+
+/**
+ * Stands in for the remote-machines saga: a refresh resolves to a backend
+ * without `remoteMachines: 1`, so a node refusal settles at once.
+ */
+export function answerRemoteMachinesRefresh(action: any, dispatch: (action: any) => unknown) {
+  if (action?.type !== remoteMachinesRefreshRequested.type) return;
+  dispatch(
+    remoteMachinesLoaded({
+      supported: false,
+      machines: [],
+      localFingerprint: null,
+      executorBackends: null,
+    }),
+  );
+}
 
 /** Component tests use the production reducer/watchers; only the transport is mocked. */
 export function createConnectionsHarness(
@@ -30,6 +50,7 @@ export function createConnectionsHarness(
       forms = settingsEventsReducer(forms, action);
       store.emitState();
       channel.put(action);
+      answerRemoteMachinesRefresh(action, store.dispatch);
       return action;
     },
   });

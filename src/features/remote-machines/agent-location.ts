@@ -5,8 +5,8 @@
  * picker. Local agents have no location.
  *
  * The agent's own fields (`nodeName`, `placement.os/arch`, `nodeState`) are
- * enough to show where existing work runs, so badges show with the Labs flag
- * off. `remoteMachines.list` (loaded only while the flag is on) adds the
+ * enough to show where existing work runs, so badges show without the machine
+ * list. `remoteMachines.list` (when the backend has it) adds the
  * platform when the placement omits it and is the only source of "access
  * revoked": the agent's `nodeState` only says `offline`.
  */

@@ -77,7 +77,7 @@ describe('startOnVisible', () => {
       true,
     );
   });
-  it('hides with the Labs flag off or an older backend', () => {
+  it('hides without remote machines or on an older backend', () => {
     expect(
       startOnVisible({ remoteMachinesVisible: false, supported: true, machines: usable }),
     ).toBe(false);

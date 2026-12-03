@@ -217,8 +217,8 @@ export function startOnModelMachineId(
 }
 
 /**
- * The row shows only while the remote-machine surfaces are on (Labs flag and
- * `remoteMachines`), the backend accepts an initial-agent placement, and at
+ * The row shows only while the remote-machine surfaces are on
+ * (`remoteMachines`), the backend accepts an initial-agent placement, and at
  * least one other machine can take the agent.
  */
 export function startOnVisible({

@@ -20,7 +20,6 @@ import {
   nodeCapabilitiesReceived,
   agentHubActionRequested,
 } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { m } from '$shared/paraglide/messages.js';
 import { systemStatusSuccess } from '$store/renderer/slices/daemon-health/daemon-health-slice';
 import { selectDaemonConnectionGeneration } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
@@ -113,7 +112,6 @@ async function openContextMenu() {
 describe('AgentCard legacy sandbox retirement and hub management', () => {
   beforeEach(() => {
     appStore.init();
-    appStore.dispatch(setLabsRemoteAgentsEnabled(false));
     appStore.dispatch(
       nodeCapabilitiesReceived(appStore.state.daemonHealth.connectionGeneration, {
         agentNodes: false,

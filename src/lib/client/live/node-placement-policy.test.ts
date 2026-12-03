@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { prepareNodeRequest as prepareWithCapabilities } from './node-placement-policy';
 function prepareNodeRequest(
-  ...args: [string, unknown, (method: string, params?: unknown) => Promise<unknown>, () => boolean]
+  ...args: [string, unknown, (method: string, params?: unknown) => Promise<unknown>]
 ) {
   return prepareWithCapabilities(...args, () => args[2]('client.hello', {}));
 }
@@ -21,27 +21,33 @@ describe('creation boundary policy', () => {
   it('localizes retired, incompatible and unavailable-specialist errors', async () => {
     setLocale('fr', { reload: false });
     await expect(
-      prepareNodeRequest('agent.create', { isolation: 'cow' }, fixture(), () => false),
+      prepareNodeRequest('agent.create', { isolation: 'cow' }, fixture()),
     ).rejects.toThrow('L’isolation CoW par agent n’est plus disponible.');
     await expect(
       prepareNodeRequest(
         'agent.create',
         { isolation: 'worktree', placement: { target: 'local', checkout: 'shared' } },
         fixture(),
-        () => false,
       ),
     ).rejects.toThrow('Le placement ne peut pas être combiné');
     const request = vi.fn(async () => ({ server: { capabilities } }));
     await expect(
-      prepareNodeRequest('agent.create', { specialist: 'missing' }, request, () => false),
+      prepareNodeRequest('agent.create', { specialist: 'missing' }, request),
     ).rejects.toThrow('Le spécialiste sélectionné est indisponible.');
   });
-  it('rejects an inherited remote workspace default with Labs off', async () => {
+  it('resolves an inherited remote workspace default', async () => {
     const request = fixture({ target: 'remote', checkout: 'isolated' });
     await expect(
-      prepareNodeRequest('agent.create', { workspaceId: 'ws' }, request, () => false),
-    ).rejects.toThrow();
-    expect(request.mock.calls.map(([method]) => method)).toEqual(['client.hello', 'workspace.get']);
+      prepareNodeRequest('agent.create', { workspaceId: 'ws' }, request),
+    ).resolves.toEqual({
+      workspaceId: 'ws',
+      placement: { target: 'remote', checkout: 'isolated' },
+    });
+    expect(request.mock.calls.map(([method]) => method)).toEqual([
+      'client.hello',
+      'workspace.get',
+      'client.hello',
+    ]);
   });
   it('retains local isolated defaults and applies whole-object specialist precedence', async () => {
     const request = fixture(
@@ -53,7 +59,6 @@ describe('creation boundary policy', () => {
         'agent.create',
         { workspaceId: 'ws', workspacePath: '/project/checkout', specialistId: 'builder' },
         request,
-        () => false,
       ),
     ).toEqual({
       workspaceId: 'ws',
@@ -66,7 +71,7 @@ describe('creation boundary policy', () => {
   it('explicit local overrides a remote default without reading it', async () => {
     const request = fixture({ target: 'remote', checkout: 'isolated' });
     const input = { workspaceId: 'ws', placement: { target: 'local', checkout: 'shared' } };
-    expect(await prepareNodeRequest('agent.create', input, request, () => false)).toEqual(input);
+    expect(await prepareNodeRequest('agent.create', input, request)).toEqual(input);
     expect(request).toHaveBeenCalledTimes(1);
   });
   it('preserves workspace checkoutMode cow when guarding its initial agent', async () => {
@@ -74,47 +79,32 @@ describe('creation boundary policy', () => {
       checkoutMode: 'cow',
       initialAgent: { placement: { target: 'local', checkout: 'isolated' } },
     };
-    expect(await prepareNodeRequest('workspace.create', input, fixture(), () => false)).toEqual(
-      input,
-    );
+    expect(await prepareNodeRequest('workspace.create', input, fixture())).toEqual(input);
   });
-  it('rejects a stale remote workspace default write and allows clearing it', async () => {
+  it('accepts a remote workspace default write and allows clearing it', async () => {
     const request = fixture();
-    await expect(
-      prepareNodeRequest(
-        'workspace.update',
-        { defaultAgentPlacement: { target: 'remote', checkout: 'isolated' } },
-        request,
-        () => false,
-      ),
-    ).rejects.toThrow();
+    const remote = { defaultAgentPlacement: { target: 'remote', checkout: 'isolated' } };
+    expect(await prepareNodeRequest('workspace.update', remote, request)).toBe(remote);
     expect(
-      await prepareNodeRequest(
-        'workspace.update',
-        { defaultAgentPlacement: null },
-        request,
-        () => false,
-      ),
+      await prepareNodeRequest('workspace.update', { defaultAgentPlacement: null }, request),
     ).toEqual({ defaultAgentPlacement: null });
-    expect(request).not.toHaveBeenCalled();
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['client.hello']);
   });
   it('rejects retired per-agent CoW before any request', async () => {
     const request = fixture();
     await expect(
-      prepareNodeRequest('agent.delegate', { isolation: 'cow' }, request, () => true),
+      prepareNodeRequest('agent.delegate', { isolation: 'cow' }, request),
     ).rejects.toThrow();
     expect(request).not.toHaveBeenCalled();
   });
   it('leaves task-only delegation to the documented head defaults', async () => {
     const input = { workspaceId: 'ws', taskNoteId: 'task' };
-    await expect(
-      prepareNodeRequest('agent.delegate', input, fixture(), () => false),
-    ).resolves.toEqual(input);
+    await expect(prepareNodeRequest('agent.delegate', input, fixture())).resolves.toEqual(input);
   });
   it('keeps ordinary creation compatible with an older daemon', async () => {
     const input = { workspaceId: 'ws' };
     const request = vi.fn(async () => ({ server: { capabilities: {} } }));
-    expect(await prepareNodeRequest('agent.create', input, request, () => false)).toBe(input);
+    expect(await prepareNodeRequest('agent.create', input, request)).toBe(input);
   });
   it.each([
     { target: 'local', checkout: 'shared' },
@@ -122,7 +112,7 @@ describe('creation boundary policy', () => {
   ])('leaves task-only specialist and workspace resolution to the daemon: %j', async (defaults) => {
     const request = fixture(defaults, { target: 'remote', checkout: 'isolated' });
     const input = { workspaceId: 'ws', taskNoteId: 'task' };
-    expect(await prepareNodeRequest('agent.delegate', input, request, () => true)).toBe(input);
+    expect(await prepareNodeRequest('agent.delegate', input, request)).toBe(input);
     expect(request.mock.calls.map(([method]) => method)).toEqual(['client.hello']);
   });
   it('keeps omission per batch task while resolving explicit specialist and task overrides', async () => {
@@ -140,7 +130,7 @@ describe('creation boundary policy', () => {
         { taskNoteId: 'explicit', placement: { target: 'local', checkout: 'worktree' } },
       ],
     };
-    expect(await prepareNodeRequest('agent.delegate', input, request, () => true)).toEqual({
+    expect(await prepareNodeRequest('agent.delegate', input, request)).toEqual({
       ...input,
       tasks: [
         { taskNoteId: 'implicit-string' },
@@ -156,27 +146,13 @@ describe('creation boundary policy', () => {
     expect(request.mock.calls.filter(([method]) => method === 'specialist.get')).toHaveLength(1);
     expect(request.mock.calls.some(([method]) => method === 'workspace.get')).toBe(false);
   });
-  it('rejects a remote specialist with Labs off without replacing its isolation', async () => {
-    const request = fixture(
-      { target: 'local', checkout: 'shared' },
-      { target: 'remote', checkout: 'isolated', exclusive: true, nodeId: 'n' },
-    );
-    await expect(
-      prepareNodeRequest(
-        'agent.create',
-        { workspaceId: 'ws', specialist: 'builder' },
-        request,
-        () => false,
-      ),
-    ).rejects.toThrow(/Labs/);
-  });
   it('does not silently continue with an unknown selected specialist', async () => {
     const request = fixture();
     request.mockImplementation(async (method) =>
       method === 'client.hello' ? { server: { capabilities } } : {},
     );
     await expect(
-      prepareNodeRequest('agent.create', { specialist: 'missing' }, request, () => false),
+      prepareNodeRequest('agent.create', { specialist: 'missing' }, request),
     ).rejects.toThrow(/specialist/);
   });
   it('pins the default read before a later workspace change', async () => {
@@ -187,35 +163,14 @@ describe('creation boundary policy', () => {
       calls++;
       return { server: { capabilities } };
     });
-    expect(
-      await prepareNodeRequest('agent.create', { workspaceId: 'ws' }, request, () => false),
-    ).toMatchObject({ placement: { target: 'local', checkout: 'isolated' } });
+    expect(await prepareNodeRequest('agent.create', { workspaceId: 'ws' }, request)).toMatchObject({
+      placement: { target: 'local', checkout: 'isolated' },
+    });
     expect(calls).toBe(2);
   });
-  it.each([undefined, { target: 'remote', checkout: 'isolated' }])(
-    'rechecks Labs after default reads without prompting: %s',
-    async (placement) => {
-      let enabled = true;
-      const request = vi.fn(async (method: string) => {
-        if (method === 'workspace.get') {
-          enabled = false;
-          return { workspace: { defaultAgentPlacement: placement } };
-        }
-        return { server: { capabilities } };
-      });
-      const result = prepareNodeRequest(
-        'agent.create',
-        { workspaceId: 'ws' },
-        request,
-        () => enabled,
-      );
-      if (placement) await expect(result).rejects.toThrow(/Labs/);
-      else await expect(result).resolves.toEqual({ workspaceId: 'ws' });
-    },
-  );
-  it('lets Labs-on unresolved placement use the documented inherited path', async () => {
+  it('lets unresolved placement use the documented inherited path', async () => {
     const input = { workspaceId: 'ws' };
-    expect(await prepareNodeRequest('agent.create', input, fixture(), () => true)).toBe(input);
+    expect(await prepareNodeRequest('agent.create', input, fixture())).toBe(input);
   });
   it('old daemon rejects new workspace placement configuration', async () => {
     const request = vi.fn(async (method: string) =>
@@ -224,7 +179,7 @@ describe('creation boundary policy', () => {
         : { workspace: { defaultAgentPlacement: { target: 'local', checkout: 'isolated' } } },
     );
     await expect(
-      prepareNodeRequest('agent.create', { workspaceId: 'ws' }, request, () => false),
+      prepareNodeRequest('agent.create', { workspaceId: 'ws' }, request),
     ).rejects.toThrow();
   });
   it('per-task local placement wins over the remote call default', async () => {
@@ -235,7 +190,6 @@ describe('creation boundary policy', () => {
         tasks: [{ taskNoteId: 'task', placement: { target: 'local', checkout: 'worktree' } }],
       },
       fixture(),
-      () => false,
     );
     expect(result).toEqual({
       tasks: [{ taskNoteId: 'task', placement: { target: 'local', checkout: 'worktree' } }],
@@ -243,9 +197,9 @@ describe('creation boundary policy', () => {
   });
   it('wakeOrCreate preserves the new branch default and wake identity without prompting', async () => {
     const input = { workspaceId: 'ws', name: 'existing-remote', create: { name: 'new' } };
-    await expect(
-      prepareNodeRequest('agent.wakeOrCreate', input, fixture(), () => false),
-    ).resolves.toEqual(input);
+    await expect(prepareNodeRequest('agent.wakeOrCreate', input, fixture())).resolves.toEqual(
+      input,
+    );
   });
   it('rechecks capability after reading a local isolated default', async () => {
     let calls = 0;
@@ -255,14 +209,14 @@ describe('creation boundary policy', () => {
       return { server: { capabilities: ++calls === 1 ? capabilities : { agentNodes: 1 } } };
     });
     await expect(
-      prepareNodeRequest('agent.create', { workspaceId: 'ws' }, request, () => false),
+      prepareNodeRequest('agent.create', { workspaceId: 'ws' }, request),
     ).rejects.toThrow(/unavailable/);
   });
   it('does not insert an absent wakeOrCreate creation branch', async () => {
     const input = { taskNoteId: 'task', contextMessage: 'Continue' };
-    await expect(
-      prepareNodeRequest('agent.wakeOrCreate', input, fixture(), () => false),
-    ).resolves.toEqual(input);
+    await expect(prepareNodeRequest('agent.wakeOrCreate', input, fixture())).resolves.toEqual(
+      input,
+    );
   });
   it('resolves a supplied project path instead of the conflicting user specialist', async () => {
     const request = vi.fn(async (method: string, params?: unknown) => {
@@ -283,7 +237,7 @@ describe('creation boundary policy', () => {
       workspacePath: '/project/checkout',
       specialistId: 'builder',
     };
-    expect(await prepareNodeRequest('agent.create', input, request, () => false)).toEqual({
+    expect(await prepareNodeRequest('agent.create', input, request)).toEqual({
       ...input,
       placement: { target: 'local', checkout: 'isolated' },
     });
@@ -325,7 +279,7 @@ describe('creation boundary policy', () => {
         throw new Error(`Unexpected ${method}`);
       });
       const input = { workspaceId: 'ws', taskNoteId: 'task', specialist: 'builder' };
-      expect(await prepareNodeRequest('agent.delegate', input, request, () => false)).toEqual({
+      expect(await prepareNodeRequest('agent.delegate', input, request)).toEqual({
         ...input,
         placement: { target: 'local', checkout: 'isolated' },
       });
@@ -348,7 +302,7 @@ describe('creation boundary policy', () => {
         { taskNoteId: 'two' },
       ],
     };
-    expect(await prepareNodeRequest('agent.delegate', input, request, () => false)).toEqual({
+    expect(await prepareNodeRequest('agent.delegate', input, request)).toEqual({
       workspaceId: 'ws',
       specialist: 'builder',
       tasks: [
@@ -376,7 +330,6 @@ describe('creation boundary policy', () => {
         'agent.create',
         { workspaceId: 'ws', specialistId: 'builder' },
         request,
-        () => false,
       ),
     ).toMatchObject({ placement: { target: 'local', checkout: 'isolated' } });
     expect(request.mock.calls.filter(([method]) => method === 'workspace.get')).toHaveLength(1);
@@ -393,22 +346,12 @@ describe('remote initial agent (daemon-to-daemon placement subset)', () => {
   }
   it('passes workspace.create through unchanged on a backend advertising remoteInitialAgent', async () => {
     const request = d2d({ remoteMachines: 1, remoteInitialAgent: 1 });
-    expect(await prepareNodeRequest('workspace.create', input, request, () => true)).toEqual(input);
+    expect(await prepareNodeRequest('workspace.create', input, request)).toEqual(input);
     expect(request.mock.calls.every(([method]) => method === 'client.hello')).toBe(true);
-  });
-  it('requires the Labs flag', async () => {
-    await expect(
-      prepareNodeRequest(
-        'workspace.create',
-        input,
-        d2d({ remoteMachines: 1, remoteInitialAgent: 1 }),
-        () => false,
-      ),
-    ).rejects.toThrow('Enable Remote agents in Labs');
   });
   it('refuses a backend that would ignore the placement', async () => {
     await expect(
-      prepareNodeRequest('workspace.create', input, d2d({ remoteMachines: 1 }), () => true),
+      prepareNodeRequest('workspace.create', input, d2d({ remoteMachines: 1 })),
     ).rejects.toThrow('unavailable');
   });
   // Regression (cloudlands-fe v2.371.0): a proposal stamped by an agent on the
@@ -421,16 +364,6 @@ describe('remote initial agent (daemon-to-daemon placement subset)', () => {
         'workspace.create',
         local,
         d2d({ remoteMachines: 1, remoteInitialAgent: 1 }),
-        () => true,
-      ),
-    ).toEqual(local);
-    // It runs on the host, so the Labs flag is not needed.
-    expect(
-      await prepareNodeRequest(
-        'workspace.create',
-        local,
-        d2d({ remoteMachines: 1, remoteInitialAgent: 1 }),
-        () => false,
       ),
     ).toEqual(local);
   });
@@ -441,7 +374,6 @@ describe('remote initial agent (daemon-to-daemon placement subset)', () => {
         'workspace.create',
         { initialAgent: { placement: { target: 'local' } } },
         d2d({ remoteMachines: 1 }),
-        () => true,
       ),
     ).rejects.toThrow('unavailable');
   });
@@ -454,12 +386,7 @@ describe('remote initial agent (daemon-to-daemon placement subset)', () => {
       { target: 'remote', checkout: 'shared' },
     ])
       await expect(
-        prepareNodeRequest(
-          'workspace.create',
-          { initialAgent: { placement } },
-          request,
-          () => true,
-        ),
+        prepareNodeRequest('workspace.create', { initialAgent: { placement } }, request),
       ).rejects.toThrow();
   });
   it('names an E2B entry only to a backend that keeps entries', async () => {
@@ -469,16 +396,11 @@ describe('remote initial agent (daemon-to-daemon placement subset)', () => {
       },
     };
     const caps = { remoteMachines: 1, remoteInitialAgent: 1, cloudMachines: 1 };
-    await expect(
-      prepareNodeRequest('workspace.create', named, d2d(caps), () => true),
-    ).rejects.toThrow('unavailable');
+    await expect(prepareNodeRequest('workspace.create', named, d2d(caps))).rejects.toThrow(
+      'unavailable',
+    );
     expect(
-      await prepareNodeRequest(
-        'workspace.create',
-        named,
-        d2d({ ...caps, cloudMachineEntries: 1 }),
-        () => true,
-      ),
+      await prepareNodeRequest('workspace.create', named, d2d({ ...caps, cloudMachineEntries: 1 })),
     ).toEqual(named);
   });
 });

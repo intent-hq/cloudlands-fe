@@ -44,6 +44,7 @@ import { initialState as initialGuestState } from '../../guest-sessions/guest-se
 import { selectIsConnecting, selectIsOpeningConnection } from '../connections-selectors';
 import type { StoreState } from '../../../types';
 import { connectionsSaga } from './connections-saga';
+import { answerRemoteMachinesRefresh } from '../connections.test-helpers';
 import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 
 const LOCAL: ConnectionRecord = {
@@ -82,6 +83,7 @@ function start() {
     dispatched.push(action);
     state = { ...state, connections: connectionsReducer(state.connections, action) };
     channel.put(action);
+    answerRemoteMachinesRefresh(action, dispatch);
     return action;
   };
   const task = runSaga({ channel, dispatch, getState: () => state }, connectionsSaga);
@@ -210,7 +212,6 @@ describe('connectionsSaga', () => {
   });
 
   it.each([
-    ['labs-off', 'To add GPU rig, turn on Remote agents in Settings → Labs.'],
     ['backend-unsupported', "can't run agents on runners, so GPU rig wasn't added"],
   ] as const)(
     'shows the %s refusal when main refuses a node before saving',
@@ -279,10 +280,10 @@ describe('connectionsSaga', () => {
       connectionWorkflowRequested('modal', { kind: 'connect', enableSync: false, params }),
     );
     expect(run.getState().connections.status).toBe('connecting');
-    // Labs Remote agents is off in this harness: a node would be refused before saving.
+    // This harness's backend lacks remote machines: a node would be refused before saving.
     expect(invoke).toHaveBeenCalledWith(CONNECTION_CHANNELS.ADD, {
       ...params,
-      refuseNode: 'labs-off',
+      refuseNode: 'backend-unsupported',
     });
     releaseAdd({ connection: REMOTE, switched: false });
     await vi.waitFor(() => expect(run.getState().connections.openingIds).toEqual([REMOTE.id]));

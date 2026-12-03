@@ -47,7 +47,6 @@ const mocks = vi.hoisted(() => {
     /** The backend's auggie `models.list`; an orchestrator's is empty. */
     backendModels: ['fable-5', 'opus4.6', 'user-picked-model'],
     remote: {
-      labs: true,
       supported: true,
       initialAgentPlacement: true,
       machines: {} as Record<string, unknown>,
@@ -110,7 +109,6 @@ vi.mock('$store/renderer/store', async () => {
       userPreferences: {
         ...userPreferences,
         ...(mocks.principalState.userPreferences as object | undefined),
-        labsRemoteAgentsEnabled: mocks.remote.labs,
       },
       connections: {
         ...connections,
@@ -477,7 +475,6 @@ describe('New Workspace → Start On', () => {
     mocks.compactFormState$.set(null);
     mocks.lastSubmittedAgent$.set(null);
     mocks.agentByRepo = {};
-    mocks.remote.labs = true;
     mocks.remote.supported = true;
     mocks.remote.initialAgentPlacement = true;
     mocks.remote.machines = { [MACHINE.id]: MACHINE };
@@ -494,7 +491,7 @@ describe('New Workspace → Start On', () => {
       'the only machine is unreachable',
       () => (mocks.remote.machines = { [MACHINE.id]: { ...MACHINE, state: 'unreachable' } }),
     ],
-    ['the Labs flag is off', () => (mocks.remote.labs = false)],
+    ['the backend has no remote machines', () => (mocks.remote.supported = false)],
     ['the backend predates remoteInitialAgent', () => (mocks.remote.initialAgentPlacement = false)],
   ])('is hidden and sends no placement when %s', async (_case, arrange) => {
     arrange();

@@ -39,7 +39,6 @@ import {
   selectGithubLinkDefaultAction,
   selectHasCompletedProviderSetup,
   selectLabsSettingsVisible,
-  selectLabsRemoteAgentsEnabled,
   selectLabsPlainFolderWorkspacesEnabled,
   selectLabsTabGroupsEnabled,
   selectLabsSshMachineSetupEnabled,
@@ -76,7 +75,6 @@ import {
   setHasCompletedProviderSetup,
   providerSetupHydrated,
   setLabsSettingsVisible,
-  setLabsRemoteAgentsEnabled,
   setLabsPlainFolderWorkspacesEnabled,
   setLabsTabGroupsEnabled,
   setLabsSshMachineSetupEnabled,
@@ -98,7 +96,6 @@ import {
   toggleCollapseIntermediateOutput,
   toggleForceSendSteers,
   toggleLabsSettingsVisibility,
-  toggleLabsRemoteAgents,
   toggleLabsPlainFolderWorkspaces,
   toggleLabsTabGroups,
   toggleLabsSshMachineSetup,
@@ -129,7 +126,6 @@ const MENU_BAR_AUTO_HIDE_STORAGE_KEY = 'appearance:menuBarAutoHide';
 const REDUCE_MOTION_ON_BATTERY_STORAGE_KEY = 'appearance:reduceMotionOnBattery';
 const PAUSE_ANIMATIONS_WHEN_UNFOCUSED_STORAGE_KEY = 'appearance:pauseAnimationsWhenUnfocused';
 const LABS_SETTINGS_VISIBLE_STORAGE_KEY = 'labs:settingsVisible';
-const LABS_REMOTE_AGENTS_STORAGE_KEY = 'labs:remoteAgentsEnabled';
 const LABS_PLAIN_FOLDER_WORKSPACES_STORAGE_KEY = 'labs:plainFolderWorkspacesEnabled';
 const LABS_TAB_GROUPS_STORAGE_KEY = 'labs:tabGroupsEnabled';
 const LABS_SSH_MACHINE_SETUP_STORAGE_KEY = 'labs:sshMachineSetupEnabled';
@@ -354,12 +350,6 @@ const PREFERENCES: readonly PersistedPreference[] = [
     setLabsSettingsVisible,
     [setLabsSettingsVisible, toggleLabsSettingsVisibility],
     selectLabsSettingsVisible.effect,
-  ),
-  booleanPreference(
-    LABS_REMOTE_AGENTS_STORAGE_KEY,
-    setLabsRemoteAgentsEnabled,
-    [setLabsRemoteAgentsEnabled, toggleLabsRemoteAgents],
-    selectLabsRemoteAgentsEnabled.effect,
   ),
   booleanPreference(
     LABS_PLAIN_FOLDER_WORKSPACES_STORAGE_KEY,

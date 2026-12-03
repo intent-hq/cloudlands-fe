@@ -16,7 +16,7 @@ import { backendRequest } from './backend-transport';
 import { LiveWorkspacesClient } from './live-workspaces-client';
 import { prepareNodeRequest as prepareWithCapabilities } from './node-placement-policy';
 function prepareNodeRequest(
-  ...args: [string, unknown, (method: string, params?: unknown) => Promise<unknown>, () => boolean]
+  ...args: [string, unknown, (method: string, params?: unknown) => Promise<unknown>]
 ) {
   return prepareWithCapabilities(...args, () => args[2]('client.hello', {}));
 }
@@ -95,10 +95,10 @@ describe('workspace placement default compatibility', () => {
     async (placement) => {
       const input = { workspaceId };
       await expect(
-        prepareNodeRequest('agent.create', input, capabilityRequest(placement), () => true),
+        prepareNodeRequest('agent.create', input, capabilityRequest(placement)),
       ).resolves.toEqual({ ...input, placement });
       await expect(
-        prepareNodeRequest('agent.create', input, capabilityRequest(placement, null), () => true),
+        prepareNodeRequest('agent.create', input, capabilityRequest(placement, null)),
       ).rejects.toThrow(/unavailable/);
     },
   );

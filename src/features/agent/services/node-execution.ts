@@ -3,7 +3,6 @@ import { z } from 'zod';
 import {
   AgentPlacementSchema,
   AgentPlacementRequestSchema,
-  isCloudTarget,
   type AgentPlacementRequest,
 } from '$shared/types/agent-node';
 
@@ -50,7 +49,6 @@ export type HubMergeResult = z.infer<typeof hubMergeResult>;
 export class NodeExecutionClient {
   constructor(
     private readonly request: (method: string, params?: unknown) => Promise<unknown>,
-    private readonly remoteEnabled: () => boolean,
     private readonly observeCapabilities: () => Promise<unknown>,
   ) {}
 
@@ -76,19 +74,7 @@ export class NodeExecutionClient {
 
   async preparePlacement(input: AgentPlacementRequest): Promise<AgentPlacementRequest> {
     const placement = AgentPlacementRequestSchema.parse(input);
-    const checkLabs = () => {
-      if (
-        (placement.target === 'remote' ||
-          isCloudTarget(placement.target) ||
-          placement.exclusive === true) &&
-        !this.remoteEnabled()
-      ) {
-        throw new Error(m.agent_placement_labsRequired());
-      }
-    };
-    checkLabs();
     const capabilities = await this.capabilities();
-    checkLabs();
     assertPlacementSupported(placement, capabilities);
     return placement;
   }
