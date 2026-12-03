@@ -315,7 +315,7 @@ describe('notesWriteSaga', () => {
       'note.updateMetadata',
       expect.objectContaining({ workspaceId: WS, noteId: 'spec', title: 'Plan' }),
     );
-    expect(run.getState().byWorkspaceId[WS]?.notes.map.spec?.title).toBe('Spec');
+    expect(run.getState().byWorkspaceId[WS]?.notes.map[NoteId('spec')]?.title).toBe('Spec');
     expect(notify.error).toHaveBeenCalledTimes(1);
     run.task.cancel();
     await run.task.toPromise();
@@ -331,7 +331,7 @@ describe('notesWriteSaga', () => {
     run.channel.put(request);
     await vi.waitFor(() => expect(run.actions).toContainEqual(request.success(true)));
 
-    expect(run.getState().byWorkspaceId[WS]?.notes.map.spec?.title).toBe('Plan');
+    expect(run.getState().byWorkspaceId[WS]?.notes.map[NoteId('spec')]?.title).toBe('Plan');
     expect(notify.error).not.toHaveBeenCalled();
     run.task.cancel();
     await run.task.toPromise();

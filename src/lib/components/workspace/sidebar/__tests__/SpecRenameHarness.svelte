@@ -21,7 +21,7 @@
   import NotesPanel from '../NotesPanel.svelte';
 
   let {
-    workspaceId = 'spec-rename-ws',
+    workspaceId = 'spec-rename',
     specTitle = 'Spec',
   }: { workspaceId?: string; specTitle?: string } = $props();
 
@@ -86,9 +86,9 @@
 </script>
 
 <Toast />
-<section class="flex w-[720px] flex-col gap-4 bg-background p-4 text-foreground" data-spec-rename>
+<section class="flex w-180 flex-col gap-4 bg-background p-4 text-foreground" data-spec-rename>
   {#if ready}
-    <div class="w-[640px] overflow-hidden rounded-lg border border-border bg-card" data-tab-bar>
+    <div class="w-160 overflow-hidden rounded-lg border border-border bg-card" data-tab-bar>
       <PanelTabBar
         tabs={[
           {
@@ -111,7 +111,7 @@
         onClosePanel={() => {}}
       />
     </div>
-    <div class="w-[300px] rounded-lg border border-border bg-sidebar px-3 py-2" data-sidebar>
+    <div class="w-75 rounded-lg border border-border bg-sidebar px-3 py-2" data-sidebar>
       <NotesPanel notes={$notes$} defaultCollapsed={false} {workspaceId} flush />
     </div>
     <div data-chat>

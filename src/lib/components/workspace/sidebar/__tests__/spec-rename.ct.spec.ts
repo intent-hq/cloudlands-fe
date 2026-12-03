@@ -16,10 +16,10 @@ const skipped = {
 
 const sidebar = (page: Page) => page.locator('[data-sidebar]');
 const tabBar = (page: Page) => page.locator('[data-tab-bar]');
-const specRow = (page: Page) => sidebar(page).locator('[data-slot="list-item"]').first();
+const specRow = (page: Page) => sidebar(page).locator('[data-note-id="spec"]');
 
 async function renameSpecFromSidebar(page: Page, title: string) {
-  await specRow(page).getByText('Spec', { exact: true }).dblclick();
+  await specRow(page).getByRole('button', { name: 'Spec', exact: true }).dblclick();
   const input = sidebar(page).getByRole('textbox');
   await expect(input).toBeFocused();
   await input.fill(title);
@@ -27,7 +27,9 @@ async function renameSpecFromSidebar(page: Page, title: string) {
 }
 
 async function taskProgressTooltip(page: Page) {
-  return specRow(page).locator('[title]').first().getAttribute('title');
+  return specRow(page)
+    .getByTitle(/complete/)
+    .getAttribute('title');
 }
 
 test('renames the spec from the sidebar and shows the new title everywhere', async ({
@@ -35,7 +37,7 @@ test('renames the spec from the sidebar and shows the new title everywhere', asy
   page,
 }) => {
   await mount(Harness, {
-    props: { workspaceId: 'spec-rename-applied' },
+    props: { workspaceId: 'spec-applied' },
     hooksConfig: { mockBackend: { 'note.updateMetadata': applied } },
   });
   await expect(tabBar(page).getByText('Spec', { exact: true }).first()).toBeVisible();
@@ -61,7 +63,7 @@ test('rolls back the title and shows an error when the daemon skips the rename',
   page,
 }) => {
   await mount(Harness, {
-    props: { workspaceId: 'spec-rename-skipped' },
+    props: { workspaceId: 'spec-skipped' },
     hooksConfig: { mockBackend: { 'note.updateMetadata': skipped } },
   });
 
@@ -92,7 +94,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.evaluate(() => document.documentElement.classList.add('dark'));
     }
     await mount(Harness, {
-      props: { workspaceId: `spec-rename-shot-${theme}`, specTitle: 'Plan' },
+      props: { workspaceId: `spec-${theme}`, specTitle: 'Plan' },
     });
     await expect(sidebar(page)).toBeVisible();
     await saveShot(page, info, `spec-renamed-${theme}`);

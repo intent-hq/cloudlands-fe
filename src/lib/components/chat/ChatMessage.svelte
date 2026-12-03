@@ -608,7 +608,6 @@
         regex: /^\[Currently viewing: Spec\](?:\n```[^\n]*\n[\s\S]*?\n```)?\n*/,
         type: 'spec' as const,
         icon: faClipboard,
-        label: getSpecLabel(),
       },
       {
         // Selected text with source file and code block
@@ -687,8 +686,8 @@
           let line: number | undefined;
           let noteId: string | undefined;
 
-          if ('label' in pattern && pattern.label) {
-            label = pattern.label;
+          if (pattern.type === 'spec') {
+            label = getSpecLabel();
           } else if (pattern.type === 'selection') {
             // For selections with source, match[1] is source, match[2] is text
             // For selections without source, match[1] is text

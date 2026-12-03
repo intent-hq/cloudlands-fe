@@ -1,7 +1,7 @@
 import { m } from '$shared/paraglide/messages.js';
 
 /** Title the daemon seeds on a new workspace's root note. */
-export const DEFAULT_SPEC_TITLE = 'Spec';
+const DEFAULT_SPEC_TITLE = 'Spec';
 
 /** The spec note's display title: its stored title, or "Spec" when empty. */
 export function specDisplayTitle(title: string | null | undefined): string {
