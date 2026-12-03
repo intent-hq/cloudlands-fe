@@ -665,6 +665,7 @@ async function startPersistenceOwner(options: { versions?: boolean } = {}) {
 describe('NoteWithComments task conversion regression', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    versionHistory.props = null;
     mockUpdateNoteContent.mockReset();
     mockHasPendingNoteContent.mockReset().mockReturnValue(false);
     mockFlushNoteContent.mockReset().mockResolvedValue(undefined);
@@ -1243,6 +1244,15 @@ describe('NoteWithComments task conversion regression', () => {
       await owner.stop();
       wire.mockRestore();
     }
+  });
+
+  it('does not mount version history while it is closed', async () => {
+    replaceNotes([createNote('spec', 'A', 'note A', { rev: 4 })]);
+    const view = await renderInitializedNote('spec', 'note A');
+    const editor = (view.container.querySelector('.ProseMirror') as any).editor;
+    await waitFor(() => expect(editor.getText()).toBe('note A'));
+    expect(versionHistory.props).toBeNull();
+    expect(view.container.querySelector('#version-history-content')).toBeNull();
   });
 
   // Regression (PR #2404 review): a save the user's typing produced was still
