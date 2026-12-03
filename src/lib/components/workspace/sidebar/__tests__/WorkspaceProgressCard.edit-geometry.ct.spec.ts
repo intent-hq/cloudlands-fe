@@ -190,6 +190,7 @@ test('aligns the Open in flyout borders and first rows and preserves keyboard re
   });
   const root = await openWorkspaceActionsMenu(component, page);
   const rootBox = await settledBoundingBox(root);
+  const rootFirstRowBox = await settledBoundingBox(root.getByRole('menuitem').first());
   const parent = root.getByRole('menuitem', { name: 'Open in...', exact: true });
   await parent.focus();
   await page.keyboard.press('ArrowRight');
@@ -200,7 +201,11 @@ test('aligns the Open in flyout borders and first rows and preserves keyboard re
   const rowBox = await settledBoundingBox(parent);
   const editorBox = await settledBoundingBox(editor);
   const submenuBox = await settledBoundingBox(submenu);
-  expect(Math.abs(submenuBox.y - rootBox.y)).toBeLessThanOrEqual(0.5);
+  // "Open in..." need not be the root's first row: the flyout's border sits the
+  // root's top inset above the parent row, so both first rows share one line.
+  const rootInset = rootFirstRowBox.y - rootBox.y;
+  expect(Math.abs(submenuBox.y - (rowBox.y - rootInset))).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(editorBox.y - submenuBox.y - rootInset)).toBeLessThanOrEqual(0.5);
   expect(Math.abs(editorBox.y - rowBox.y)).toBeLessThanOrEqual(0.5);
   // Collision handling may flip the flyout to the left; either side stays outside its parent.
   expect(
