@@ -61,15 +61,12 @@ vi.mock('$lib/store/redux-dispatch-bridge', () => ({
   getReduxStore: () => ({ dispatch: mocks.dispatch, getState: mocks.getState }),
 }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mocks.getState(),
     dispatch: mocks.dispatch,
-    get state() {
-      return mocks.getState();
-    },
-    createSelector: vi.fn((fn) => ({ select: fn })),
-  },
-}));
+  }),
+);
 
 vi.mock('$lib/client', () => ({
   appClient: {

@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // FAKE transport only: no terminal RPC ever reaches the user's real daemon.
 // `runMutation` and the base64 encode/decode helpers stay real so the asserted
 // wire method + params and the response-folding paths are exercised end-to-end.
-vi.mock('./backend-transport', () => {
+vi.mock('./backend-transport', async () => {
   const onBackendNotification = vi.fn();
-  return {
+  return (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
     backendRequest: vi.fn(),
     backendSubscribe: vi.fn(() => Promise.resolve({ subscriptionId: 'sub-term-1' })),
     backendUnsubscribe: vi.fn(() => Promise.resolve()),
@@ -13,7 +13,7 @@ vi.mock('./backend-transport', () => {
     // RESUB-1: subscribeEvents() installs a reconnect listener; these tests
     // do not exercise reconnect so the mock is a no-op disposer.
     onBackendReconnected: vi.fn(() => () => {}),
-  };
+  });
 });
 
 import {

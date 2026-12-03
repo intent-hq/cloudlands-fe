@@ -69,9 +69,15 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   >()),
   selectWorkspaceById: { select: () => ({ id: 'workspace-1' }) },
 }));
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-slice', () => ({
-  restoreAgentSessionRequested: () => ({ promise: Promise.resolve(undefined) }),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-slice')
+    >()),
+    restoreAgentSessionRequested: () => ({ promise: Promise.resolve(undefined) }),
+  }),
+);
 vi.mock('$store/renderer/store', async () => {
   const { createAppStoreMockModule } =
     await import('$store/renderer/utils/test-helpers/store-mock');

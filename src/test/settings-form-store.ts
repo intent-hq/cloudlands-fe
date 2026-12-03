@@ -1,54 +1,44 @@
 import { runSaga, stdChannel } from 'redux-saga';
 import { settingsEventsReducer } from '$store/renderer/slices/settings-events/settings-events-slice';
 
-/** Isolated component harness: production form reducer and workflow saga. */
-export function createSettingsFormTestStore() {
+type SharedStore = { dispatch: (action: any) => unknown; emitState: () => void };
+
+/**
+ * Production form reducer and workflow saga for a test's shared app store mock:
+ *
+ *   const parts = createSettingsFormStoreParts();
+ *   const store = createAppStoreMock(parts);
+ *   return { store: Object.assign(store, parts.members(store)) };
+ */
+export function createSettingsFormStoreParts() {
   const initial = () => ({ settingsEvents: settingsEventsReducer(undefined, { type: '@@init' }) });
   let state = initial();
   const channel = stdChannel();
-  const listeners = new Set<() => void>();
   const actions: { type: string }[] = [];
-  const store = {
-    get state() {
-      return state;
-    },
-    actions,
-    init() {
-      state = initial();
-      actions.length = 0;
-      listeners.forEach((notify) => notify());
-    },
+  let emitState = () => {};
+  return {
+    state: () => state,
     dispatch(action: { type: string }) {
       actions.push(action);
       state = { settingsEvents: settingsEventsReducer(state.settingsEvents, action as never) };
       channel.put(action);
-      listeners.forEach((notify) => notify());
+      emitState();
       return action;
     },
-    createSelector<T, A extends unknown[]>(
-      select: (state: ReturnType<typeof initial>, ...args: A) => T,
-    ) {
-      return Object.assign(
-        (...args: A) => ({
-          subscribe(run: (value: T) => void) {
-            const update = () => run(select(state, ...args));
-            update();
-            listeners.add(update);
-            return () => listeners.delete(update);
-          },
-        }),
-        {
-          select,
-          effect: function* (...args: A) {
-            return select(state, ...args);
-          },
+    members(store: SharedStore) {
+      emitState = store.emitState;
+      return {
+        actions,
+        init() {
+          state = initial();
+          actions.length = 0;
+          emitState();
         },
-      );
-    },
-    runSaga(saga: () => Generator) {
-      const task = runSaga({ channel, dispatch: store.dispatch, getState: () => state }, saga);
-      return () => task.cancel();
+        runSaga(saga: () => Generator) {
+          const task = runSaga({ channel, dispatch: store.dispatch, getState: () => state }, saga);
+          return () => task.cancel();
+        },
+      };
     },
   };
-  return store;
 }

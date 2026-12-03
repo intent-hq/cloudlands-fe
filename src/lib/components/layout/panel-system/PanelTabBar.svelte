@@ -21,6 +21,7 @@
     faFile,
     faCrosshairs,
     faCopy,
+    faLink,
     faFolderOpen,
     faArrowUpRightFromSquare,
     faExpand,
@@ -70,6 +71,7 @@
   } from './panel-drag';
 
   import { isSpecNote } from '$shared/constants/notes';
+  import { agentUrl } from '$shared/constants/intent-links';
 
   import { selectNoteById } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
   import PanelHeaderAgentAvatar from './PanelHeaderAgentAvatar.svelte';
@@ -424,6 +426,14 @@
         onClick: () => handleLocateInSidebar(tab),
       });
     }
+    if (tab.type === 'agent' && tab.agentId) {
+      items.push({
+        id: 'copy-agent-link',
+        label: m.layout_panelTabBar_copyLink_label(),
+        icon: faLink,
+        onClick: () => void copyAgentLink(tab),
+      });
+    }
     const pathActions =
       tab.type === 'file' || tab.type === 'diff'
         ? {
@@ -687,6 +697,21 @@
       return `${workspaceRoot}/.workspace/agents/${tab.agentId}.json`;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Copy the canonical intent:// link for an agent tab to the clipboard
+   */
+  async function copyAgentLink(tab: PanelTab) {
+    if (!tab.agentId) return;
+    const url = agentUrl(tab.agentId, tab.workspaceId ?? workspaceId);
+    try {
+      await writeTextToClipboard(url);
+      notify.success(m.layout_panelTabBar_linkCopied_label());
+    } catch (error) {
+      logger.error('Failed to copy agent link', error, { url });
+      notify.error(m.layout_panelTabBar_copyLinkFailed_error());
     }
   }
 

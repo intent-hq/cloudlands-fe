@@ -43,7 +43,11 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 vi.mock('$shared/generated/ipc-client', () => ({ invoke: mocks.invoke }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.backendRequest }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+  }),
+);
 vi.mock('$lib/utils/navigation.client', () => ({ navigateToRoute: mocks.navigateToRoute }));
 vi.mock('$features/layout/panel-layout-adapter', () => ({
   getPanelLayoutManager: mocks.getPanelLayoutManager,

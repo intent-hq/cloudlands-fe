@@ -7,8 +7,11 @@ import { store as appStore } from '$store/renderer/store';
 import { pdfPreviewSaga } from '$store/renderer/slices/pdf-preview/sagas/pdf-preview-saga';
 
 vi.mock('$store/renderer/store', async () => {
-  const { createPdfTestStore } = await import('../__tests__/pdf-test-store');
-  return { store: createPdfTestStore() };
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
+  const { createPdfStoreParts } = await import('../__tests__/pdf-test-store');
+  const parts = createPdfStoreParts();
+  const store = createAppStoreMock(parts);
+  return { store: Object.assign(store, parts.members(store)) };
 });
 
 vi.mock('../services/read-pdf', async (original) => ({

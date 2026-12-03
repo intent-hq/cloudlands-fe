@@ -139,11 +139,26 @@ export function startSplashGate(
   };
 }
 
+/**
+ * Removes the faded splash even when `transitionend` never fires: a page that
+ * paints no frames (hidden tab, covered window) never runs the 150 ms fade, and
+ * the splash then covered the mounted app. @internal Exported for tests.
+ */
+export const SPLASH_REMOVE_FALLBACK_MS = 1_000;
+
 /** Fade out and remove the static splash element once its transition completes. */
 export function dismissSplashElement(splash: HTMLElement | null): void {
   if (!splash) return;
   splash.classList.add('mounted');
-  splash.addEventListener('transitionend', () => splash.remove(), { once: true });
+  let removed = false;
+  const remove = () => {
+    if (removed) return;
+    removed = true;
+    clearTimeout(fallback);
+    splash.remove();
+  };
+  const fallback = setTimeout(remove, SPLASH_REMOVE_FALLBACK_MS);
+  splash.addEventListener('transitionend', remove, { once: true });
 }
 
 /**

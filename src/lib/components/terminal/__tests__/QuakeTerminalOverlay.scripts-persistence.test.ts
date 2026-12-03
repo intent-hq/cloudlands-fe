@@ -13,7 +13,6 @@ import { tick } from 'svelte';
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
-import { get } from 'svelte/store';
 import type { WorkspaceId } from '$shared/types/branded-ids';
 import type { ScriptWithState } from '$features/scripts/types';
 
@@ -24,63 +23,37 @@ vi.mock('$features/workspace-home/workspace-home-selectors', async () => {
 });
 
 vi.mock('$store/renderer/store', async () => {
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const { scriptsReducer } = await import('$store/renderer/slices/scripts/scripts-slice');
   const { terminalsReducer } = await import('$store/renderer/slices/terminals/terminals-slice');
   let scriptsState = scriptsReducer(undefined, { type: '@@INIT' });
   let terminalsState = terminalsReducer(undefined, { type: '@@INIT' });
   let currentTabId: string | null = null;
-  const subscribers = new Set<() => void>();
-  const resolveSelectorArg = (arg: any) =>
-    arg && typeof arg.subscribe === 'function' ? get(arg) : arg;
-  const store: any = {
-    get state() {
-      return {
-        tabState: { currentTabId },
-        scripts: scriptsState,
-        terminals: terminalsState,
-      };
-    },
+  const store = createAppStoreMock({
+    state: () => ({
+      tabState: { currentTabId },
+      scripts: scriptsState,
+      terminals: terminalsState,
+    }),
     dispatch: (action: any) => {
       scriptsState = scriptsReducer(scriptsState, action);
       terminalsState = terminalsReducer(terminalsState, action);
-      for (const notify of subscribers) notify();
+      store.emitState();
       return action;
     },
-    createSelector: (fn: (state: any, ...args: any[]) => any) =>
-      Object.assign(
-        (...args: any[]) => ({
-          subscribe: (listener: (v: any) => void) => {
-            const notify = () => listener(fn(store.state, ...args.map(resolveSelectorArg)));
-            const argUnsubscribers = args
-              .filter((arg) => arg && typeof arg.subscribe === 'function')
-              .map((arg) => arg.subscribe(notify));
-            notify();
-            subscribers.add(notify);
-            return () => {
-              for (const unsubscribe of argUnsubscribers) unsubscribe();
-              subscribers.delete(notify);
-            };
-          },
-        }),
-        { select: fn },
-      ),
-    getReadableState: () => ({
-      subscribe: (listener: (v: any) => void) => {
-        listener(store.state);
-        return () => {};
+  });
+  return {
+    store: Object.assign(store, {
+      __setCurrentTab: (id: string | null) => {
+        currentTabId = id;
+      },
+      __reset: () => {
+        scriptsState = scriptsReducer(undefined, { type: '@@INIT' });
+        terminalsState = terminalsReducer(undefined, { type: '@@INIT' });
+        currentTabId = null;
       },
     }),
-    __setCurrentTab: (id: string | null) => {
-      currentTabId = id;
-    },
-    __reset: () => {
-      scriptsState = scriptsReducer(undefined, { type: '@@INIT' });
-      terminalsState = terminalsReducer(undefined, { type: '@@INIT' });
-      currentTabId = null;
-      subscribers.clear();
-    },
   };
-  return { store };
 });
 
 vi.mock('../Terminal.svelte', async () => ({

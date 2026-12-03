@@ -5,7 +5,11 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('./backend-transport', () => ({ backendRequest: vi.fn() }));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 
 import {
   InvalidUtf8Error,

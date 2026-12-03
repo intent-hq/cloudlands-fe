@@ -1,7 +1,5 @@
 <script lang="ts">
   import type { NodeViewProps } from '@tiptap/core';
-  import Fa from 'svelte-fa';
-  import { faExpand } from '@fortawesome/free-solid-svg-icons';
   import { NodeViewWrapper } from '$lib/utils/tiptap/svelte-node-view';
   import MediaUnavailable from '$lib/components/ui/MediaUnavailable.svelte';
   import VideoActionsMenu from '$lib/components/ui/VideoActionsMenu.svelte';
@@ -12,9 +10,8 @@
     workspaceAssetVideoSource,
   } from '$lib/utils/workspace-file-image';
   import { m } from '$shared/paraglide/messages.js';
-  import { Button } from '$lib/components/ui/button';
 
-  let { node, selected, editor, extension }: NodeViewProps = $props();
+  let { node, selected, editor, extension, getPos }: NodeViewProps = $props();
 
   let videoUrl = $derived<string>(node.attrs.src ?? '');
   let videoName = $derived<string>(node.attrs.name || m.chat_videoBlock_fromAgent_label());
@@ -30,12 +27,32 @@
     workspaceFile?.workspaceId ?? intentFile?.workspaceId ?? configuredWorkspaceId,
   );
 
-  function openLightbox(event: MouseEvent) {
+  function openLightbox(event: MouseEvent | KeyboardEvent) {
     event.preventDefault();
     event.stopPropagation();
+    // Editable notes refocus through ProseMirror on close; a DOM focus would drop the selection.
     openerElement =
-      event.currentTarget instanceof HTMLElement ? event.currentTarget : editor.view.dom;
+      !editor.isEditable && event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
     lightboxOpen = true;
+  }
+
+  function handleVideoClick(event: MouseEvent) {
+    const modified = event.shiftKey || event.metaKey || event.ctrlKey || event.altKey;
+    // Modifier clicks extend or change the editor selection instead.
+    if (editor.isEditable && modified) return;
+    openLightbox(event);
+  }
+
+  function handleVideoKeydown(event: KeyboardEvent) {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    openLightbox(event);
+  }
+
+  // Leave the video selected in an editable note so Delete acts on it.
+  function reselectVideo() {
+    if (!editor.isEditable) return;
+    const pos = getPos();
+    if (typeof pos === 'number') editor.chain().setNodeSelection(pos).focus().run();
   }
 </script>
 
@@ -52,31 +69,42 @@
         <VideoActionsMenu {videoUrl} {videoName} {mimeType} sourceKind="workspace" />
       </div>
     {:else}
-      <!-- svelte-ignore a11y_media_has_caption (workspace video has no captions field) -->
-      <video
-        src={videoUrl}
-        controls
-        preload="metadata"
-        playsinline
-        class="markdown-video max-w-full rounded-md"
-        aria-label={videoName}
-        onerror={() => (failedVideoUrl = videoUrl)}
+      <!-- ProseMirror still selects the video on mousedown; the click opens the player. -->
+      <span
+        role="button"
+        tabindex="0"
         draggable="true"
-      ></video>
+        data-drag-handle
+        class="relative block cursor-pointer"
+        aria-label={m.chat_videoBlock_play_ariaLabel({ name: videoName })}
+        onclick={handleVideoClick}
+        onkeydown={handleVideoKeydown}
+      >
+        <!-- svelte-ignore a11y_media_has_caption (a muted still preview; the lightbox plays it) -->
+        <video
+          src={videoUrl}
+          preload="metadata"
+          muted
+          playsinline
+          tabindex="-1"
+          aria-hidden="true"
+          class="markdown-video pointer-events-none block max-w-full rounded-md"
+          onerror={() => (failedVideoUrl = videoUrl)}
+        ></video>
+        <span class="absolute inset-0 flex items-center justify-center" aria-hidden="true">
+          <span
+            class="flex size-11 shrink-0 items-center justify-center rounded-full bg-black/60 text-white shadow-(--elevation-raised) transition-colors group-hover:bg-black/75 motion-reduce:transition-none forced-colors:border"
+          >
+            <svg viewBox="0 0 20 20" class="ml-0.5 size-5" fill="currentColor">
+              <path d="m7 5 7 5-7 5V5Z" />
+            </svg>
+          </span>
+        </span>
+      </span>
       <div
         class="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
         contenteditable="false"
       >
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          class="flex h-7 w-7 items-center justify-center rounded-md bg-black/60 text-white hover:bg-black/75 focus-visible:ring-2 focus-visible:ring-ring"
-          onclick={openLightbox}
-          aria-label={m.chat_videoBlock_play_ariaLabel({ name: videoName })}
-        >
-          <Fa icon={faExpand} size="sm" />
-        </Button>
         <VideoActionsMenu {videoUrl} {videoName} {mimeType} sourceKind="workspace" />
       </div>
     {/if}
@@ -90,6 +118,7 @@
   {mimeType}
   sourceKind="workspace"
   {openerElement}
+  onClose={reselectVideo}
 />
 
 <style>

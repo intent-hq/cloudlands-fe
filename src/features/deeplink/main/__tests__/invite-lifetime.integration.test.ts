@@ -37,7 +37,11 @@ vi.mock('../../../../main/invite-window', () => ({
   getInviteWindow: () => state.parent,
   focusInviteWindow: () => state.focusWindow(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({ electronAPI: () => state.api }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    electronAPI: () => state.api,
+  }),
+);
 vi.mock('../../../backend/main/backend.ipc', () => ({
   captureLocalIdentityConnection: () => ({
     supported: false,

@@ -1,8 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
+import {
+  openPanel,
+  setChiefActiveAgentId,
+} from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
+import { setActiveAgentId } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
 import {
   openWorkspaceFile,
   openWorkspaceNote,
 } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
+import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
+import { AgentStatus } from '$shared/types';
 import { notify } from '$lib/components/patterns/notify';
 
 const mocks = vi.hoisted(() => ({
@@ -12,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   show: vi.fn(),
   openMessage: vi.fn(),
   getWorkspace: vi.fn(),
+  getAgent: vi.fn(),
 }));
 
 vi.mock('$lib/components/patterns/notify', () => ({ notify: { error: vi.fn() } }));
@@ -26,19 +35,31 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   >()),
   selectCurrentWorkspace: { select: () => ({ id: 'globally-active-workspace' }) },
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.backendRequest }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+  }),
+);
 vi.mock('./navigation.client', () => ({ navigateToRoute: mocks.navigateToRoute }));
 vi.mock('./show-workspace', () => ({ openAndShowWorkspace: mocks.show }));
 vi.mock('./open-message', () => ({ openMessage: mocks.openMessage }));
-vi.mock('$lib/client', () => ({ appClient: { workspaces: { get: mocks.getWorkspace } } }));
+vi.mock('$lib/client', () => ({
+  appClient: { workspaces: { get: mocks.getWorkspace }, agents: { get: mocks.getAgent } },
+}));
 
 import { handleIntentLink } from './workspaces-link-handler';
 
 describe('handleIntentLink panel navigation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.history.replaceState({}, '', '/');
     mocks.show.mockResolvedValue(true);
     mocks.backendRequest.mockResolvedValue({ note: { id: 'spec', title: 'Spec' } });
+    mocks.getAgent.mockImplementation(async (agentId: string, workspaceId?: string) => ({
+      id: agentId,
+      workspaceId: workspaceId ?? CHIEF_WORKSPACE_ID,
+      status: AgentStatus.Idle,
+    }));
   });
 
   it('checks and opens a short note link in the owning chat workspace', async () => {
@@ -280,4 +301,136 @@ describe('handleIntentLink panel navigation', () => {
       expect(mocks.dispatch).not.toHaveBeenCalled();
     },
   );
+
+  it('opens a same-workspace short-form agent link in the owning workspace', async () => {
+    await handleIntentLink('intent://local/agent/agent-1', {
+      workspaceId: 'owning-workspace',
+      sourcePanelId: 'panel-chat',
+      openInAdjacentPanel: true,
+    });
+
+    expect(mocks.getAgent).toHaveBeenCalledWith('agent-1', 'owning-workspace');
+    expect(mocks.dispatch).toHaveBeenCalledWith(
+      openAgentTabRequested('owning-workspace', {
+        agentId: 'agent-1',
+        openInAdjacentPanel: true,
+        sourcePanelId: 'panel-chat',
+      }),
+    );
+    expect(mocks.show).not.toHaveBeenCalled();
+  });
+
+  it('navigates cross-workspace via ?agent= deep link for another workspace agent', async () => {
+    await handleIntentLink('intent://local/other-workspace/agent/agent-2', {
+      workspaceId: 'owning-workspace',
+    });
+
+    expect(mocks.getAgent).toHaveBeenCalledWith('agent-2', 'other-workspace');
+    expect(mocks.show).toHaveBeenCalledWith('other-workspace', { query: { agent: 'agent-2' } });
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('focuses the Assistant thread for a __chief__ agent link and navigates to / when elsewhere', async () => {
+    window.history.replaceState({}, '', '/workspace/owning-workspace');
+    await handleIntentLink('intent://local/__chief__/agent/agent-chief-1', {
+      workspaceId: 'owning-workspace',
+    });
+
+    expect(mocks.getAgent).toHaveBeenCalledWith('agent-chief-1', undefined);
+    expect(mocks.dispatch).toHaveBeenCalledWith(setChiefActiveAgentId('agent-chief-1'));
+    expect(mocks.dispatch).toHaveBeenCalledWith(
+      setActiveAgentId(CHIEF_WORKSPACE_ID, 'agent-chief-1'),
+    );
+    expect(mocks.dispatch).toHaveBeenCalledWith(openPanel('chief'));
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith('/');
+    expect(mocks.show).not.toHaveBeenCalled();
+  });
+
+  it('does not re-navigate to / when already on / for a __chief__ agent link', async () => {
+    window.history.replaceState({}, '', '/');
+    await handleIntentLink('intent://local/__chief__/agent/agent-chief-1', {
+      workspaceId: 'owning-workspace',
+    });
+
+    expect(mocks.dispatch).toHaveBeenCalledWith(setChiefActiveAgentId('agent-chief-1'));
+    expect(mocks.navigateToRoute).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: 'completed', agent: { id: 'a1', workspaceId: 'ws-1', status: AgentStatus.Completed } },
+    {
+      label: 'retired',
+      agent: { id: 'a1', workspaceId: 'ws-1', status: AgentStatus.Idle, retiredAt: '2026-01-01' },
+    },
+  ])('allows $label agents to open so their transcripts remain inspectable', async ({ agent }) => {
+    mocks.getAgent.mockResolvedValueOnce(agent);
+    await handleIntentLink('intent://local/ws-1/agent/a1', { workspaceId: 'ws-1' });
+
+    expect(notify.error).not.toHaveBeenCalled();
+    expect(mocks.dispatch).toHaveBeenCalledWith(
+      openAgentTabRequested('ws-1', {
+        agentId: 'a1',
+        openInAdjacentPanel: false,
+        sourcePanelId: undefined,
+      }),
+    );
+  });
+
+  it.each([
+    { reason: 'missing', outcome: null },
+    { reason: 'rejected', outcome: 'reject' as const },
+    {
+      reason: 'deleted',
+      outcome: { id: 'a1', workspaceId: 'ws-1', status: AgentStatus.Deleted },
+    },
+    {
+      reason: 'wrong-workspace',
+      outcome: { id: 'a1', workspaceId: 'other-ws', status: AgentStatus.Idle },
+    },
+  ])('shows Agent not found for a $reason agent link without navigating', async ({ outcome }) => {
+    if (outcome === 'reject') mocks.getAgent.mockRejectedValueOnce(new Error('not found'));
+    else mocks.getAgent.mockResolvedValueOnce(outcome);
+
+    await handleIntentLink('intent://local/ws-1/agent/a1', { workspaceId: 'ws-1' });
+
+    expect(notify.error).toHaveBeenCalledWith('Not Found', { description: 'Agent not found' });
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+    expect(mocks.show).not.toHaveBeenCalled();
+  });
+
+  it('shows not-found for short-form agent or message links with no open workspace', async () => {
+    await handleIntentLink('intent://local/agent/a1');
+    await handleIntentLink('intent://local/agent/a1/message/m1');
+
+    expect(mocks.getAgent).not.toHaveBeenCalled();
+    expect(mocks.openMessage).not.toHaveBeenCalled();
+    expect(notify.error).toHaveBeenCalledTimes(2);
+  });
+
+  it('resolves short-form message links against the current workspace after verifying the agent', async () => {
+    await handleIntentLink('intent://local/agent/agent-1/message/msg-1', {
+      workspaceId: 'owning-workspace',
+    });
+
+    expect(mocks.getAgent).toHaveBeenCalledWith('agent-1', 'owning-workspace');
+    expect(mocks.openMessage).toHaveBeenCalledWith({
+      workspaceId: 'owning-workspace',
+      agentId: 'agent-1',
+      messageId: 'msg-1',
+    });
+  });
+
+  it('rejects a message link when the target agent is deleted or missing', async () => {
+    mocks.getAgent.mockResolvedValueOnce({
+      id: 'agent-1',
+      workspaceId: 'owning-workspace',
+      status: AgentStatus.Deleted,
+    });
+    await handleIntentLink('intent://local/owning-workspace/agent/agent-1/message/msg-1', {
+      workspaceId: 'owning-workspace',
+    });
+
+    expect(notify.error).toHaveBeenCalledWith('Not Found', { description: 'Agent not found' });
+    expect(mocks.openMessage).not.toHaveBeenCalled();
+  });
 });

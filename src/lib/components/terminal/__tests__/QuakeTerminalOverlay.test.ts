@@ -69,35 +69,32 @@ vi.mock('$features/workspace-home/workspace-home-selectors', () => ({
 vi.mock('$lib/client', () => ({ appClient: { scripts: { get: mockGet } } }));
 
 vi.mock('$store/renderer/store', async () => {
-  const { get } = await import('svelte/store');
+  const { createAppStoreMockModule } =
+    await import('$store/renderer/utils/test-helpers/store-mock');
   const { scriptsReducer, emptyWorkspaceState } =
     await import('$store/renderer/slices/scripts/scripts-slice');
   let scripts = scriptsReducer(undefined, { type: '@@init' });
-  const store: any = {
-    get state() {
-      return {
-        principal: {
-          snapshot: remoteScripts.supported ? { capabilities: { remoteScripts: 1 } } : null,
-        },
-        remoteMachines: {
-          machines: { 'node-mac': { id: 'node-mac', name: 'Mac Studio', state: 'connected' } },
-        },
-        scripts: {
-          byWorkspaceId: Object.fromEntries(
-            ['ws-1', 'ws-a', 'ws-b'].map((id) => [
-              id,
-              {
-                ...emptyWorkspaceState,
-                ...scripts.byWorkspaceId[id],
-                scripts: Object.fromEntries(
-                  scriptEntries.value.map((script) => [script.id, script]),
-                ),
-              },
-            ]),
-          ),
-        },
-      };
-    },
+  return createAppStoreMockModule({
+    state: () => ({
+      principal: {
+        snapshot: remoteScripts.supported ? { capabilities: { remoteScripts: 1 } } : null,
+      },
+      remoteMachines: {
+        machines: { 'node-mac': { id: 'node-mac', name: 'Mac Studio', state: 'connected' } },
+      },
+      scripts: {
+        byWorkspaceId: Object.fromEntries(
+          ['ws-1', 'ws-a', 'ws-b'].map((id) => [
+            id,
+            {
+              ...emptyWorkspaceState,
+              ...scripts.byWorkspaceId[id],
+              scripts: Object.fromEntries(scriptEntries.value.map((script) => [script.id, script])),
+            },
+          ]),
+        ),
+      },
+    }),
     dispatch: (action: any) => {
       mockDispatch(action);
       scripts = scriptsReducer(scripts, action);
@@ -157,18 +154,7 @@ vi.mock('$store/renderer/store', async () => {
         );
       }
     },
-    createSelector: (fn: (state: any, ...args: any[]) => any) =>
-      Object.assign(
-        (...args: any[]) => ({
-          subscribe: (listener: (value: any) => void) => {
-            listener(fn(store.state, ...args.map((arg) => (arg?.subscribe ? get(arg) : arg))));
-            return () => {};
-          },
-        }),
-        { select: fn },
-      ),
-  };
-  return { store };
+  });
 });
 
 vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOriginal) => {
@@ -234,7 +220,8 @@ vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOri
   };
 });
 
-vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/terminals/terminals-slice')>()),
   openTerminalOverlay: (...payload: any[]) => ({ type: 'terminals/open', payload }),
   closeTerminalOverlay: (...payload: any[]) => ({ type: 'terminals/close', payload }),
   selectTerminal: (...payload: any[]) => ({ type: 'terminals/select', payload }),

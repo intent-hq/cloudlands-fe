@@ -58,8 +58,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('$store/renderer/store', async () => {
-  const { createGuestWorkflowTestStore } = await import('../../../test/guest-workflow-store');
-  return { store: createGuestWorkflowTestStore() };
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
+  const { createGuestWorkflowStoreParts } = await import('../../../test/guest-workflow-store');
+  const parts = createGuestWorkflowStoreParts();
+  const store = createAppStoreMock(parts);
+  return { store: Object.assign(store, parts.members(store)) };
 });
 
 vi.mock('$features/collaboration-auth/renderer/collaboration-auth.client', () => ({
@@ -94,7 +97,11 @@ import { IPC_CHANNELS } from '$shared/ipc-registry';
 import type { RemoveAllHostedGuestsResult } from '$store/renderer/slices/guest-sessions/guest-sessions-types';
 
 const transport = vi.hoisted(() => ({ request: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: transport.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: transport.request,
+  }),
+);
 vi.mock('$features/workspace/navigate-away-if-viewing', () => ({
   closeWorkspaceTabAndNavigateAway: vi.fn(),
   navigateAwayIfViewing: vi.fn(),

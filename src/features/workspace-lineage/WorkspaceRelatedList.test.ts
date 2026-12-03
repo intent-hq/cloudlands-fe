@@ -70,4 +70,37 @@ describe('WorkspaceRelatedList', () => {
     expect(ids()).toEqual([]);
     expect(view.container.querySelector('[data-related-workspaces-empty]')).toBeTruthy();
   });
+
+  it('lists siblings after the children; a sibling opens and an archived one keeps its pill', async () => {
+    const onOpen = vi.fn();
+    const family = buildLineageRows('current', [
+      ws('parent', 'Plan lineage'),
+      ws('current', 'Lineage frontend', { parentWorkspaceId: 'parent' }),
+      ws('child', 'Related section', { parentWorkspaceId: 'current' }),
+      ws('sib', 'Daemon lineage', {
+        parentWorkspaceId: 'parent',
+        createdAt: '2026-11-02T00:00:00Z',
+      }),
+      ws('old-sib', 'Mockup', {
+        parentWorkspaceId: 'parent',
+        status: WorkspaceStatus.Archived,
+        createdAt: '2026-11-03T00:00:00Z',
+      }),
+    ]);
+    const view = render(WorkspaceRelatedList, { rows: family, onOpen });
+    const shown = [...view.container.querySelectorAll('[data-related-workspace]')].map((row) => [
+      row.getAttribute('data-related-workspace'),
+      row.getAttribute('data-related-role'),
+      row.getAttribute('data-related-depth'),
+    ]);
+    expect(shown.map(([id]) => id)).toEqual(['parent', 'current', 'child', 'sib', 'old-sib']);
+    expect(shown.slice(3).every(([, role, depth]) => role === 'sibling' && depth === '1')).toBe(
+      true,
+    );
+    const oldSib = view.container.querySelector('[data-related-workspace="old-sib"]');
+    expect(oldSib?.querySelector('[data-related-workspace-archived]')).toBeTruthy();
+
+    await fireEvent.click(view.getByRole('option', { name: /Daemon lineage/ }));
+    expect(onOpen).toHaveBeenCalledWith('sib');
+  });
 });

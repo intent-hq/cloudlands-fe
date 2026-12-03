@@ -7,14 +7,11 @@ const handleLinkMock = vi.hoisted(() => vi.fn());
 const dispatchMock = vi.hoisted(() => vi.fn());
 vi.mock('$store/renderer/store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('$store/renderer/store')>();
-  const store = new Proxy(actual.store, {
-    get(target, key) {
-      if (key === 'dispatch') return dispatchMock;
-      const value = Reflect.get(target, key, target);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-  return { ...actual, store };
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
+  return {
+    ...actual,
+    store: createAppStoreMock({ state: () => actual.store.state, dispatch: dispatchMock }),
+  };
 });
 vi.mock('$features/navigation/link-handler', () => ({ handleLink: handleLinkMock }));
 vi.mock('$lib/utils/store-note-title-lookup', () => ({

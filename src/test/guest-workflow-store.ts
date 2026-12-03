@@ -18,8 +18,16 @@ import {
   initialState as workspace,
 } from '$store/renderer/slices/workspace/workspace-slice';
 
-/** Component tests exercise production reducers and root-owned workflow sagas. */
-export function createGuestWorkflowTestStore() {
+type SharedStore = { dispatch: (action: any) => unknown; emitState: () => void };
+
+/**
+ * Production reducers and root-owned workflow sagas for a test's shared app store mock:
+ *
+ *   const parts = createGuestWorkflowStoreParts();
+ *   const store = createAppStoreMock(parts);
+ *   return { store: Object.assign(store, parts.members(store)) };
+ */
+export function createGuestWorkflowStoreParts() {
   const freshState = () => ({
     guestSessions,
     settingsEvents: { forms: createCollection<SettingsForm, 'formId'>('formId') },
@@ -29,15 +37,14 @@ export function createGuestWorkflowTestStore() {
   });
   let state = freshState();
   const channel = stdChannel();
-  const listeners = new Set<() => void>();
-  const store = {
-    get state() {
-      return state;
-    },
-    init() {
-      state = freshState();
-      listeners.forEach((notify) => notify());
-    },
+  const sagaListeners = new Set<() => void>();
+  let emitState = () => {};
+  const notify = () => {
+    emitState();
+    sagaListeners.forEach((listener) => listener());
+  };
+  return {
+    state: () => state,
     dispatch(action: { type: string }) {
       state = {
         ...state,
@@ -49,48 +56,36 @@ export function createGuestWorkflowTestStore() {
         workspace: workspaceReducer(state.workspace, action as never),
       };
       channel.put(action);
-      listeners.forEach((notify) => notify());
+      notify();
       return action;
     },
-    createSelector<T, A extends unknown[]>(
-      select: (state: ReturnType<typeof freshState>, ...args: A) => T,
-    ) {
-      return Object.assign(
-        (...args: A) => ({
-          subscribe(run: (value: T) => void) {
-            const update = () => run(select(state, ...args));
-            update();
-            listeners.add(update);
-            return () => listeners.delete(update);
-          },
-        }),
-        {
-          select,
-          effect: function* (...args: A) {
-            return select(state, ...args);
-          },
+    members(store: SharedStore) {
+      emitState = store.emitState;
+      return {
+        init() {
+          state = freshState();
+          notify();
         },
-      );
-    },
-    runSaga(saga: () => Generator) {
-      const reduxStore = {
-        getState: () => state,
-        subscribe(notify: () => void) {
-          listeners.add(notify);
-          return () => listeners.delete(notify);
+        runSaga(saga: () => Generator) {
+          const reduxStore = {
+            getState: () => state,
+            subscribe(listener: () => void) {
+              sagaListeners.add(listener);
+              return () => sagaListeners.delete(listener);
+            },
+          };
+          const task = runSaga(
+            {
+              channel,
+              dispatch: store.dispatch,
+              getState: reduxStore.getState,
+              context: { reduxStore },
+            },
+            saga,
+          );
+          return () => task.cancel();
         },
       };
-      const task = runSaga(
-        {
-          channel,
-          dispatch: store.dispatch,
-          getState: reduxStore.getState,
-          context: { reduxStore },
-        },
-        saga,
-      );
-      return () => task.cancel();
     },
   };
-  return store;
 }

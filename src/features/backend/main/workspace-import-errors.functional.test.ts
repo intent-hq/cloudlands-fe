@@ -21,7 +21,11 @@ import { workspaceTransferSaga } from '../../../store/renderer/slices/workspace-
 import type { WorkspaceTransferState } from '../../../store/renderer/slices/workspace-transfer/workspace-transfer-types';
 
 vi.mock('$lib/utils/navigation.client', () => ({ navigateToRoute: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: vi.fn() }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 vi.mock('$lib/components/patterns/notify', () => ({ notify: { warning: vi.fn() } }));
 vi.mock('svelte-fa', async () => ({
   default: (await import('../../../lib/components/workspace/sidebar/__tests__/mocks/Fa.svelte'))

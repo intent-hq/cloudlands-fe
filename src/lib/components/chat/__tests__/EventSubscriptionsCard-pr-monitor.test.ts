@@ -4,16 +4,18 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { tick } from 'svelte';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  capturePrMonitorSession: vi.fn(),
-  onMonitorReconnected: vi.fn(() => () => {}),
-  prMonitorBackendId: vi.fn(() => undefined),
-  backendRequest: vi.fn(),
-  backendSubscribe: vi.fn(),
-  backendUnsubscribe: vi.fn().mockResolvedValue(undefined),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    capturePrMonitorSession: vi.fn(),
+    onMonitorReconnected: vi.fn(() => () => {}),
+    prMonitorBackendId: vi.fn(() => undefined),
+    backendRequest: vi.fn(),
+    backendSubscribe: vi.fn(),
+    backendUnsubscribe: vi.fn().mockResolvedValue(undefined),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('../AgentSubscriptions.svelte', async () => ({
   default: (await import('./mocks/MockAgentEventSection.svelte')).default,
 }));

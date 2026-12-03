@@ -55,11 +55,13 @@ vi.mock(
     openWorkspaceNote: (...args: unknown[]) => ({ type: 'test/openWorkspaceNote', args }),
   }),
 );
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/electron-bridge', () => ({
   invoke: vi.fn(async () => ({})),
   listenSync: vi.fn(() => () => {}),

@@ -28,7 +28,11 @@ import { acceptWorkflowObserverSaga } from './accept-workflow-observer-saga';
 import { acceptWorkflowReducer } from '../accept-workflow-slice';
 
 const request = vi.hoisted(() => vi.fn());
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: request,
+  }),
+);
 const tasks: Task[] = [];
 const workspace = (id: string, myRole = 'owner') => ({ id, myRole, baseRef: 'main' }) as Workspace;
 const commit = (hash: string, isPushed = true) => ({ hash, isPushed }) as CommitInfo;

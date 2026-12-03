@@ -31,6 +31,8 @@
     navigationEnabled?: boolean;
     /** Plain-folder workspace: no git, so Changes, branch and PRs hide. */
     plainFolder?: boolean;
+    /** Seeds a browser tab; without one (and without shells) Browsers hides. */
+    browserTab?: boolean;
   }
 
   export const preview = definePreview<Props>({
@@ -64,8 +66,13 @@
       'long-files': { props: { collapsed: true, extraFiles: 200 } },
       'short-collapsed': { props: { collapsed: true, height: 360, items: 200 } },
       'empty-collapsed': { props: { collapsed: true, items: 0 } },
-      'shell-empty': { props: { initialSection: 'shell', scriptsState: 'empty' } },
-      'shell-loading': { props: { initialSection: 'shell', scriptsState: 'loading' } },
+      'no-browsers-or-shells': {
+        props: { browserTab: false, scriptsState: 'empty', initialSections: ['shell', 'files'] },
+      },
+      'shell-empty': { props: { initialSection: 'shell', scriptsState: 'empty', terminals: 1 } },
+      'shell-loading': {
+        props: { initialSection: 'shell', scriptsState: 'loading' },
+      },
       'shell-retry': { props: { initialSection: 'shell', scriptsState: 'retry' } },
       'reveal-nested-note': {
         props: {
@@ -159,6 +166,7 @@
     initialSections,
     extraFiles = 0,
     scriptsState = 'ready',
+    browserTab = true,
     navigationEnabled = false,
     plainFolder = false,
   }: Props = $props();
@@ -340,14 +348,18 @@
                 noteId: 'spec',
                 closable: true,
               },
-              {
-                id: 'sidebar-preview-browser',
-                type: 'browser',
-                title: 'Design reference',
-                workspaceId,
-                browserUrl: 'https://intentapp.dev',
-                closable: true,
-              },
+              ...(browserTab
+                ? [
+                    {
+                      id: 'sidebar-preview-browser',
+                      type: 'browser' as const,
+                      title: 'Design reference',
+                      workspaceId,
+                      browserUrl: 'https://intentapp.dev',
+                      closable: true,
+                    },
+                  ]
+                : []),
             ],
             activeTabId: 'sidebar-preview-note-tab',
           },

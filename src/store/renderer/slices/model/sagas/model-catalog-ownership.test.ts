@@ -8,11 +8,13 @@ import {
 import { hostExecutionInvalidated } from '../../host-execution/host-execution-slice';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/client', async () => {
   const { LiveModelsClient } = await import('$lib/client/live/live-models-client');
   const { LiveProvidersClient } = await import('$lib/client/live/live-providers-client');

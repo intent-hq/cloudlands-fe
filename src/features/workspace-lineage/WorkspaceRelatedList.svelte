@@ -1,6 +1,7 @@
 <!--
   The sidebar's Related section body (workspace lineage): the parent, the current workspace
-  indented, then its children indented again; without a parent the current one is the root.
+  indented, then its children indented again, then its siblings at its own level; without a
+  parent the current one is the root.
   Tree lines sit on a fixed column grid: one cell per depth, the status icon centred in its
   own cell, every line through a cell centre, so lines meet the icons. Rows open their
   workspace; the current one is bold and shaded and does nothing. Archived and purged rows

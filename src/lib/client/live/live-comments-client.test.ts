@@ -10,21 +10,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 let notifyHandler: ((n: { method: string; params?: unknown }) => void) | null = null;
 let reconnectHandler: (() => void) | null = null;
 
-vi.mock('./backend-transport', () => ({
-  backendRequest: vi.fn(),
-  onBackendNotification: vi.fn((handler: (n: { method: string; params?: unknown }) => void) => {
-    notifyHandler = handler;
-    return () => {
-      notifyHandler = null;
-    };
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    onBackendNotification: vi.fn((handler: (n: { method: string; params?: unknown }) => void) => {
+      notifyHandler = handler;
+      return () => {
+        notifyHandler = null;
+      };
+    }),
+    onBackendReconnected: vi.fn((handler: () => void) => {
+      reconnectHandler = handler;
+      return () => {
+        reconnectHandler = null;
+      };
+    }),
   }),
-  onBackendReconnected: vi.fn((handler: () => void) => {
-    reconnectHandler = handler;
-    return () => {
-      reconnectHandler = null;
-    };
-  }),
-}));
+);
 
 vi.mock('./live-support', async (importActual) => {
   const actual = await importActual<typeof import('./live-support')>();

@@ -49,9 +49,9 @@ vi.mock('$lib/utils/platform-capabilities', () => ({
   hasCapability: vi.fn(() => true),
 }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: { state: {}, dispatch: vi.fn() },
-}));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule(),
+);
 
 vi.mock('$features/workspace/utils/workspace-tab-navigation', () => ({
   closeActiveTabCascade: vi.fn(() => 'panel'),

@@ -45,13 +45,15 @@ const wire = vi.hoisted(() => ({
   hydrate: vi.fn(),
   listeners: new Set<(n: { method: string; params: unknown }) => void>(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: wire.request,
-  onBackendNotification: (fn: (n: { method: string; params: unknown }) => void) => {
-    wire.listeners.add(fn);
-    return () => wire.listeners.delete(fn);
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: wire.request,
+    onBackendNotification: (fn: (n: { method: string; params: unknown }) => void) => {
+      wire.listeners.add(fn);
+      return () => wire.listeners.delete(fn);
+    },
+  }),
+);
 vi.mock('$app/navigation', async (importOriginal) => {
   const { landingNavigation } =
     await import('$store/renderer/utils/test-helpers/landing-navigation');

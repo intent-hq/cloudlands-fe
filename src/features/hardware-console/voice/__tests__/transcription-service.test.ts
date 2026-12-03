@@ -49,20 +49,15 @@ function baseState(): MockVoiceState {
 let mockState: MockVoiceState = baseState();
 const dispatched: { type: string; payload?: unknown }[] = [];
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
-    get state() {
-      return mockState;
-    },
-    dispatch: vi.fn((action: { type: string }) => {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mockState,
+    dispatch: (action: { type: string }) => {
       dispatched.push(action);
       return action;
-    }),
-    createSelector: (selector: (state: MockVoiceState) => unknown) => ({
-      select: (state: MockVoiceState) => selector(state),
-    }),
-  },
-}));
+    },
+  }),
+);
 
 const toastError = vi.fn();
 const toastWarning = vi.fn();

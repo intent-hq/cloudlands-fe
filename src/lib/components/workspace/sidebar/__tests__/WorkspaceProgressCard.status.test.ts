@@ -174,7 +174,10 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/guest-sessions/guest-sessions-slice', () => ({
+vi.mock('$store/renderer/slices/guest-sessions/guest-sessions-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/guest-sessions/guest-sessions-slice')
+  >()),
   guestLeaveConfirmed: vi.fn((confirmation: unknown) => ({
     type: 'guestSessions/leaveConfirmed',
     payload: [confirmation],
@@ -284,7 +287,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOrigina
   })),
 }));
 
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-slice', () => ({
+vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace-notes/workspace-notes-slice')
+  >()),
   fetchReadyTasks: vi.fn((...args: unknown[]) => ({
     type: 'workspaceNotes/fetchReadyTasks',
     payload: args,
@@ -302,17 +308,24 @@ vi.mock('$store/renderer/slices/ui-layout/ui-layout-selectors', async (importOri
   selectSidebarSide: mocks.selector(() => 'left'),
 }));
 
-vi.mock('$store/renderer/slices/ui-layout/ui-layout-slice', () => ({
+vi.mock('$store/renderer/slices/ui-layout/ui-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/ui-layout/ui-layout-slice')>()),
   toggleSidebar: vi.fn(() => ({ type: 'uiLayout/toggleSidebar' })),
   toggleSidebarSide: vi.fn(() => ({ type: 'uiLayout/toggleSidebarSide' })),
 }));
 
-vi.mock('$store/renderer/slices/workspace-transfer/workspace-transfer-slice', () => ({
-  openTransferModal: vi.fn((payload: { workspaceId: string; workspaceTitle: string }) => ({
-    type: 'workspaceTransfer/openTransferModal',
-    payload,
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-transfer/workspace-transfer-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-transfer/workspace-transfer-slice')
+    >()),
+    openTransferModal: vi.fn((payload: { workspaceId: string; workspaceTitle: string }) => ({
+      type: 'workspaceTransfer/openTransferModal',
+      payload,
+    })),
+  }),
+);
 
 vi.mock(
   '$store/renderer/slices/workspace-operations/workspace-operations-slice',

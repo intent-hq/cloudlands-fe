@@ -21,16 +21,18 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const { backendRequestMock } = vi.hoisted(() => ({
   backendRequestMock: vi.fn(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: backendRequestMock,
-  backendSubscribe: vi.fn(async () => ({})),
-  backendUnsubscribe: vi.fn(async () => {}),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-  detectLiveStateCapability: vi.fn(async () => false),
-  isBackendAvailable: () => true,
-  BackendError: class BackendError extends Error {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: backendRequestMock,
+    backendSubscribe: vi.fn(async () => ({})),
+    backendUnsubscribe: vi.fn(async () => {}),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+    detectLiveStateCapability: vi.fn(async () => false),
+    isBackendAvailable: () => true,
+    BackendError: class BackendError extends Error {},
+  }),
+);
 
 import { store as appStore } from '$store/renderer/store';
 import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';

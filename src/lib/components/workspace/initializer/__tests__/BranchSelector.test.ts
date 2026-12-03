@@ -117,12 +117,18 @@ vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOri
   };
 });
 
-vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-slice', () => ({
-  setWorkspaceInitializerBranchForRepo: (repoPath: string, branch: string) => ({
-    type: 'workspaceInitializer/setBranchForRepo',
-    payload: [repoPath, branch],
+vi.mock(
+  '$store/renderer/slices/workspace-initializer/workspace-initializer-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-slice')
+    >()),
+    setWorkspaceInitializerBranchForRepo: (repoPath: string, branch: string) => ({
+      type: 'workspaceInitializer/setBranchForRepo',
+      payload: [repoPath, branch],
+    }),
   }),
-}));
+);
 
 // Debug toggles (branch caching, form persistence, simulated delays) default
 // off; tests opt in via `debugFlags`.

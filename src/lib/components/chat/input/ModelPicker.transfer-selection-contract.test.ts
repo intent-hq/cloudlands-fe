@@ -41,9 +41,11 @@ vi.mock('$features/agent/reasoning-effort', () => ({
   reconcileAgentReasoningEffort: vi.fn(async () => true),
 }));
 vi.unmock('$lib/electron-bridge');
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 vi.mock('$lib/utils/workspace-navigation', () => ({ navigateToSettings: vi.fn() }));
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { error: vi.fn(), info: vi.fn(), warning: vi.fn(), success: vi.fn() },

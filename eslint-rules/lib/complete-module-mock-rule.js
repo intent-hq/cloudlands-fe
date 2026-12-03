@@ -36,10 +36,19 @@ import { suppressedLines } from './disable-directives.js';
  * such as `$app/navigation`, or a RegExp over such paths; `$lib/`, `$store/` and
  * relative paths are resolved before comparison.
  *
- * `autofix: true` lets `eslint --fix` rewrite an arrow factory whose returns are all
- * object literals into `async (importOriginal) => ({ ...(await importOriginal()), ... })`
- * (typed with `typeof import(<path>)` in TypeScript). Turn it on only for modules that
- * load under test: the fix makes the real module load.
+ * `autofix` lets `eslint --fix` rewrite an arrow factory whose returns are all object
+ * literals:
+ *
+ * - `true` spreads the real module first:
+ *   `async (importOriginal) => ({ ...(await importOriginal()), ... })` (typed with
+ *   `typeof import(<path>)` in TypeScript). Use it only for modules that load under
+ *   test: the fix makes the real module load.
+ * - `{ module, factory }` passes each object to a shared fake instead:
+ *   `async () => (await import('<module, relative to the test>')).<factory>({ ... })`.
+ *   `module` is package-relative without extension, and `factory` must be one of
+ *   `completeFactories`. Use it when the real module's exports must not reach the mock.
+ *   The fix adds no `importOriginal` call, but keeps any the factory already makes (for
+ *   example to reuse an error class), so the real module may still load.
  */
 export function createCompleteModuleMockRule({
   ruleName,
@@ -54,6 +63,12 @@ export function createCompleteModuleMockRule({
   autofix = false,
 }) {
   const factories = new Set(completeFactories);
+  if (autofix && autofix !== true && !factories.has(autofix.factory)) {
+    throw new Error(
+      `${ruleName}: autofix.factory ${autofix.factory} must be one of completeFactories, ` +
+        'or the fixed factory is still reported',
+    );
+  }
   const names = new Set(completeNames);
   const propertyFactories = new Map(
     Object.entries(completeProperties).map(([key, list]) => [key, new Set(list)]),
@@ -309,21 +324,14 @@ export function createCompleteModuleMockRule({
           .map((statement) => statement.argument);
       }
 
-      // Spreads the real module first into every object an arrow factory returns.
+      // Completes every object an arrow factory returns, by `autofix` mode.
       function fixer(mock, module) {
         const factory = unwrap(mock.arguments[1]);
-        // `async` would break a declared return type, and a typed parameter may not be generic.
+        // `async` would break a declared return type.
         if (
           factory?.type !== 'ArrowFunctionExpression' ||
           factory.typeParameters ||
           factory.returnType
-        ) {
-          return null;
-        }
-        const [param] = factory.params;
-        if (
-          factory.params.length > 1 ||
-          (param && (param.type !== 'Identifier' || param.typeAnnotation))
         ) {
           return null;
         }
@@ -340,6 +348,52 @@ export function createCompleteModuleMockRule({
                 property.type === 'SpreadElement' && isComplete(property.argument, factory, module),
             ),
           )
+        ) {
+          return null;
+        }
+        return autofix === true
+          ? spreadFixer(mock, factory, objects)
+          : fakeFixer(factory, objects, autofix);
+      }
+
+      // Passes every returned object to the shared fake `factory` exported by `module`.
+      function fakeFixer(factory, objects, { module, factory: fakeFactory }) {
+        if (file.startsWith('<') || file.startsWith('..') || path.isAbsolute(file)) return null;
+        let specifier = path.posix.relative(path.posix.dirname(file), module);
+        if (!specifier.startsWith('.')) specifier = `./${specifier}`;
+        const callee = `(await import('${specifier}')).${fakeFactory}`;
+
+        return (fix) => {
+          const fixes = [];
+          if (!factory.async) fixes.push(fix.insertTextBefore(factory, 'async '));
+          for (const object of objects) {
+            const call = `${callee}(${sourceCode.getText(object)})`;
+            const open = sourceCode.getTokenBefore(object);
+            const close = sourceCode.getTokenAfter(object);
+            // The parentheses an expression body needs around an object literal go too.
+            if (
+              object === factory.body &&
+              open.value === '(' &&
+              close.value === ')' &&
+              sourceCode.getCommentsBefore(object).length === 0 &&
+              sourceCode.getCommentsAfter(object).length === 0
+            ) {
+              fixes.push(fix.replaceTextRange([open.range[0], close.range[1]], call));
+            } else {
+              fixes.push(fix.replaceText(object, call));
+            }
+          }
+          return fixes;
+        };
+      }
+
+      // Spreads the real module first into every returned object.
+      function spreadFixer(mock, factory, objects) {
+        // A typed parameter may not be generic.
+        const [param] = factory.params;
+        if (
+          factory.params.length > 1 ||
+          (param && (param.type !== 'Identifier' || param.typeAnnotation))
         ) {
           return null;
         }

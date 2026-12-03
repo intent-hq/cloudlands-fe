@@ -6,18 +6,20 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   listeners: new Set<(notification: { method: string; params?: unknown }) => void>(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.request,
-  backendSubscribe: async () => ({ subscriptionId: 'fast-mode-test' }),
-  backendUnsubscribe: async () => {},
-  onBackendNotification: (
-    listener: (notification: { method: string; params?: unknown }) => void,
-  ) => {
-    mocks.listeners.add(listener);
-    return () => mocks.listeners.delete(listener);
-  },
-  onBackendReconnected: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+    backendSubscribe: async () => ({ subscriptionId: 'fast-mode-test' }),
+    backendUnsubscribe: async () => {},
+    onBackendNotification: (
+      listener: (notification: { method: string; params?: unknown }) => void,
+    ) => {
+      mocks.listeners.add(listener);
+      return () => mocks.listeners.delete(listener);
+    },
+    onBackendReconnected: () => () => {},
+  }),
+);
 vi.mock('$lib/electron-bridge', () => ({
   invoke: async () => ({
     success: true,

@@ -20,16 +20,18 @@ vi.mock('$features/setup-scripts', async (importOriginal) => ({
   recordLastUsedSetupScript: recordLastUsedMock,
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: backendRequestMock,
-  backendSubscribe: vi.fn(async () => ({ subscriptionId: 'sub-1' })),
-  backendUnsubscribe: vi.fn(async () => {}),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-  detectLiveStateCapability: vi.fn(async () => false),
-  isBackendAvailable: () => true,
-  BackendError: class BackendError extends Error {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: backendRequestMock,
+    backendSubscribe: vi.fn(async () => ({ subscriptionId: 'sub-1' })),
+    backendUnsubscribe: vi.fn(async () => {}),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+    detectLiveStateCapability: vi.fn(async () => false),
+    isBackendAvailable: () => true,
+    BackendError: class BackendError extends Error {},
+  }),
+);
 
 // Mock selectors
 vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({

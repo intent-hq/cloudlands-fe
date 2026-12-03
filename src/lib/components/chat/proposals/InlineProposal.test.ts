@@ -98,13 +98,19 @@ vi.mock(
     selectProposalResult: vi.fn(() => readable(() => null)),
   }),
 );
-vi.mock('$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-slice', () => ({
-  agentScopedProposalKey: (agentId: string, proposalId: string) => `${agentId}::${proposalId}`,
-  applyProposalRequested: (request: unknown) => ({
-    type: 'proposalLifecycle/applyProposalRequested',
-    payload: [request],
+vi.mock(
+  '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-slice')
+    >()),
+    agentScopedProposalKey: (agentId: string, proposalId: string) => `${agentId}::${proposalId}`,
+    applyProposalRequested: (request: unknown) => ({
+      type: 'proposalLifecycle/applyProposalRequested',
+      payload: [request],
+    }),
   }),
-}));
+);
 vi.mock('$store/renderer/slices/connections/connections-selectors', async (importOriginal) => ({
   ...(await importOriginal<
     typeof import('$store/renderer/slices/connections/connections-selectors')
@@ -131,9 +137,15 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-slice', async (impor
     return { type: 'agent/resolve', payload: args, promise: Promise.resolve() };
   },
 }));
-vi.mock('$store/renderer/slices/workspace-operations/workspace-operations-slice', () => ({
-  applyWorkspaceProposal: actionMocks.applyWorkspace,
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-operations/workspace-operations-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-operations/workspace-operations-slice')
+    >()),
+    applyWorkspaceProposal: actionMocks.applyWorkspace,
+  }),
+);
 vi.mock('./proposal-draft-storage', () => ({
   loadProposalDraft: actionMocks.loadDraft,
   saveProposalDraft: actionMocks.saveDraft,
@@ -147,16 +159,11 @@ vi.mock('./specialist-proposal-actions', () => ({
   applySpecialistProposal: actionMocks.applySpecialist,
   undoSpecialistProposal: actionMocks.undoSpecialist,
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
     dispatch: actionMocks.dispatch,
-    state: {},
-    createSelector: vi.fn((fn) => ({
-      select: fn,
-      withStore: () => () => ({ subscribe: () => () => {} }),
-    })),
-  },
-}));
+  }),
+);
 vi.mock('$app/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$app/navigation')>()),
   goto: actionMocks.goto,

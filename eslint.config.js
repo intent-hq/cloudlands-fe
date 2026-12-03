@@ -873,8 +873,9 @@ export default [
   },
   // A hand-written backend-transport vi.mock factory lists only the exports its test
   // needed; adding readBackendHello broke 19 of them (cloudlands-fe#5090). Tests build
-  // the module with createBackendTransportFake (src/test/mocks/backend-transport-fake.ts).
-  // The baseline maps today's files to their factory counts and may only shrink.
+  // the module with createBackendTransportFake (src/test/mocks/backend-transport-fake.ts;
+  // `eslint --fix` wraps the factory's object in it). No file is baselined; the ratchet
+  // keeps it that way.
   {
     files: [
       'src/**/*.{test,spec}.{js,ts}',

@@ -73,7 +73,8 @@ vi.mock(
     selectDiscussionUnread: () => readable({ count: 0, firstSequence: null }),
   }),
 );
-vi.mock('$store/renderer/slices/tab-state/tab-state-slice', () => ({
+vi.mock('$store/renderer/slices/tab-state/tab-state-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/tab-state/tab-state-slice')>()),
   startDrag: () => ({ type: 'tabState/startDrag' }),
   endDrag: () => ({ type: 'tabState/endDrag' }),
 }));
@@ -361,6 +362,43 @@ describe('traditional tab context commands', () => {
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Copy Absolute Path' }));
     expect(writeText).toHaveBeenCalledExactlyOnceWith('/remote/file.ts');
     writeText.mockRestore();
+  });
+
+  it('copies the canonical agent link from an agent tab context menu without selecting it', async () => {
+    const onTabClick = vi.fn();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    const { container } = renderHeader('note', {
+      showTabStrip: true,
+      onTabClick,
+      tabs: [
+        tab('note'),
+        {
+          id: 'target',
+          type: 'agent',
+          title: 'Astra',
+          agentId: 'agent-two',
+          workspaceId: 'ws-custom',
+          closable: true,
+        },
+      ],
+    });
+    await fireEvent.contextMenu(container.querySelector('[data-tab-id="target"]')!);
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy link' }));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('intent://local/ws-custom/agent/agent-two');
+    expect(onTabClick).not.toHaveBeenCalled();
+    writeText.mockRestore();
+  });
+
+  it('omits Copy link from non-agent tab context menus', async () => {
+    const noteTab = tab('note');
+    const { container } = renderHeader('note', {
+      showTabStrip: true,
+      tabs: [noteTab],
+      activeTabId: noteTab.id,
+    });
+    await fireEvent.contextMenu(container.querySelector(`[data-tab-id="${noteTab.id}"]`)!);
+    await screen.findByRole('menu');
+    expect(screen.queryByRole('menuitem', { name: 'Copy link' })).toBeNull();
   });
 });
 

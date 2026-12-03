@@ -6,9 +6,11 @@ const mocks = vi.hoisted(() => ({ backendRequest: vi.fn() }));
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { error: vi.fn(), warning: vi.fn() },
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.backendRequest,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+  }),
+);
 
 import { appClient } from '$lib/client';
 import type { MutationResult } from '$lib/client';

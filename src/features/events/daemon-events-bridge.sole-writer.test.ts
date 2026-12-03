@@ -29,17 +29,19 @@ vi.mock('svelte', async (importOriginal) => ({
 const { capturedHandlers } = vi.hoisted(() => ({
   capturedHandlers: [] as Array<(n: { method: string; params?: unknown }) => void>,
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  onBackendNotification: (handler: (n: { method: string; params?: unknown }) => void) => {
-    capturedHandlers.push(handler);
-    return () => {
-      const idx = capturedHandlers.indexOf(handler);
-      if (idx >= 0) capturedHandlers.splice(idx, 1);
-    };
-  },
-  onBackendReconnected: () => () => {},
-  backendRequest: () => Promise.resolve({ subscriptionId: 'sub-1' }),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    onBackendNotification: (handler: (n: { method: string; params?: unknown }) => void) => {
+      capturedHandlers.push(handler);
+      return () => {
+        const idx = capturedHandlers.indexOf(handler);
+        if (idx >= 0) capturedHandlers.splice(idx, 1);
+      };
+    },
+    onBackendReconnected: () => () => {},
+    backendRequest: () => Promise.resolve({ subscriptionId: 'sub-1' }),
+  }),
+);
 
 import { store as appStore } from '$store/renderer/store';
 import { agentStreamSaga } from '$store/renderer/slices/agent-session/sagas/agent-stream-saga';

@@ -12,17 +12,19 @@ const transport = vi.hoisted(() => ({
   reconnectHandlers: new Set<() => void>(),
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: transport.request,
-  onBackendNotification: (handler: (n: { method: string; params: unknown }) => void) => {
-    transport.notificationHandlers.add(handler);
-    return () => transport.notificationHandlers.delete(handler);
-  },
-  onBackendReconnected: (handler: () => void) => {
-    transport.reconnectHandlers.add(handler);
-    return () => transport.reconnectHandlers.delete(handler);
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: transport.request,
+    onBackendNotification: (handler: (n: { method: string; params: unknown }) => void) => {
+      transport.notificationHandlers.add(handler);
+      return () => transport.notificationHandlers.delete(handler);
+    },
+    onBackendReconnected: (handler: () => void) => {
+      transport.reconnectHandlers.add(handler);
+      return () => transport.reconnectHandlers.delete(handler);
+    },
+  }),
+);
 
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';

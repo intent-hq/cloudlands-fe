@@ -12,7 +12,11 @@ import HostMembershipSettingsHost from './HostMembershipSettingsHost.svelte';
 import type { LiveClient } from '$shared/types/browser-clients';
 
 const wire = vi.hoisted(() => ({ request: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: wire.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: wire.request,
+  }),
+);
 const owner = {
   principalId: 'owner',
   hostRole: 'owner' as const,

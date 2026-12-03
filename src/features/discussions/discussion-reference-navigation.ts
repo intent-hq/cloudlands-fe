@@ -16,7 +16,7 @@ export async function openDiscussionReference(
 ) {
   const target = parseDiscussionReference(reference.url, reference.label, workspaceId);
   if (!target) return;
-  if (target.kind === 'agent') {
+  if (target.kind === 'agent' || target.kind === 'message') {
     const agent = selectAllWorkspaceAgents
       .select(store.state, workspaceId)
       .find(
@@ -27,14 +27,16 @@ export async function openDiscussionReference(
       notify.error(m.workspace_discussion_reference_missing());
       return;
     }
-    store.dispatch(
-      openAgentTabRequested(workspaceId, {
-        agentId: agent.id,
-        sourcePanelId,
-        openInAdjacentPanel: true,
-      }),
-    );
-    return;
+    if (target.kind === 'agent') {
+      store.dispatch(
+        openAgentTabRequested(workspaceId, {
+          agentId: agent.id,
+          sourcePanelId,
+          openInAdjacentPanel: true,
+        }),
+      );
+      return;
+    }
   }
   await handleLink(target.url, {
     workspaceId: WorkspaceId(workspaceId),

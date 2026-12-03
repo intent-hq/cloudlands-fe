@@ -11,21 +11,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 let notifyHandlers: Array<(n: { method: string; params?: unknown }) => void> = [];
 let reconnectHandlers: Array<() => void> = [];
 
-vi.mock('./backend-transport', () => ({
-  backendRequest: vi.fn(),
-  onBackendNotification: vi.fn((handler: (n: { method: string; params?: unknown }) => void) => {
-    notifyHandlers.push(handler);
-    return () => {
-      notifyHandlers = notifyHandlers.filter((h) => h !== handler);
-    };
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    onBackendNotification: vi.fn((handler: (n: { method: string; params?: unknown }) => void) => {
+      notifyHandlers.push(handler);
+      return () => {
+        notifyHandlers = notifyHandlers.filter((h) => h !== handler);
+      };
+    }),
+    onBackendReconnected: vi.fn((handler: () => void) => {
+      reconnectHandlers.push(handler);
+      return () => {
+        reconnectHandlers = reconnectHandlers.filter((h) => h !== handler);
+      };
+    }),
   }),
-  onBackendReconnected: vi.fn((handler: () => void) => {
-    reconnectHandlers.push(handler);
-    return () => {
-      reconnectHandlers = reconnectHandlers.filter((h) => h !== handler);
-    };
-  }),
-}));
+);
 
 vi.mock('./live-support', async (importActual) => {
   const actual = await importActual<typeof import('./live-support')>();

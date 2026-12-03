@@ -10,18 +10,12 @@ const mock = vi.hoisted(() => ({
 vi.mock('$lib/client', () => ({
   appClient: { agents: { getConversation: mock.getConversation }, chat: {} },
 }));
-vi.mock('$store/renderer/store', async () => {
-  const { store } = await import('$store/renderer/configured-store');
-  return {
-    store: {
-      createSelector: store.createSelector.bind(store),
-      get state() {
-        return mock.state;
-      },
-      dispatch: mock.dispatch,
-    },
-  };
-});
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mock.state,
+    dispatch: mock.dispatch,
+  }),
+);
 import {
   agentSessionReducer,
   initialState as sessionsInitial,
