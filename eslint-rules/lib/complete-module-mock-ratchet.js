@@ -6,10 +6,10 @@ import { expect, it } from 'vitest';
 import {
   baselineCounts,
   findBaselineGrowth,
-  lintRuleFromRepoConfig,
   loadBaseline,
   readComparisonBaseline,
 } from './baseline-ratchet.js';
+import { RATCHET_LINT_TIMEOUT, ratchetLintCounts } from './ratchet-lint.js';
 
 /**
  * The shared ratchet checks for a complete-module mock rule with a counted per-file
@@ -19,7 +19,11 @@ import {
  * hand-written factory) is reported in every test-file scope the rule must cover.
  * Call inside a `describe`.
  */
-export function describeCompleteModuleMockRatchet({ ruleName, probeCode, timeout = 240_000 }) {
+export function describeCompleteModuleMockRatchet({
+  ruleName,
+  probeCode,
+  timeout = RATCHET_LINT_TIMEOUT,
+}) {
   const root = process.cwd();
   const ruleId = `intent/${ruleName}`;
   const baselineTree = loadBaseline({ cwd: root, rules: [ruleName] });
@@ -80,7 +84,7 @@ export function describeCompleteModuleMockRatchet({ ruleName, probeCode, timeout
   it(
     'matches today’s hand-written factories exactly: no stale count, no new one',
     async () => {
-      const { [ruleId]: current } = await lintRuleFromRepoConfig({ cwd: root, ruleIds: ruleId });
+      const { [ruleId]: current } = await ratchetLintCounts(ruleId);
       const stale = Object.fromEntries(
         Object.entries(baseline)
           .filter(([file, count]) => (current[file] ?? 0) < count)

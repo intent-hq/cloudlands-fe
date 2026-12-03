@@ -1,0 +1,182 @@
+// @vitest-environment node
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import ratchetLintGlobalSetup from './ratchet-lint-global-setup.js';
+import {
+  RATCHET_LINT_DIR_KEY,
+  ratchetLintCounts,
+  ratchetedRuleIds,
+  sharedLintPaths,
+} from './ratchet-lint.js';
+
+const cwd = '/repo';
+const [ruleA, ruleB] = ratchetedRuleIds;
+
+const tmpDirs = [];
+afterEach(() => {
+  for (const dir of tmpDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function makeDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ratchet-lint-'));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+function countingLint(result = { [ruleA]: { 'src/a.ts': 2 }, [ruleB]: {} }) {
+  const calls = [];
+  const lint = async (options) => {
+    calls.push(options);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return result;
+  };
+  return { calls, lint };
+}
+
+describe('ratchetLintCounts with a shared run directory', () => {
+  it('lints every ratcheted rule once for concurrent callers and returns each its own rule', async () => {
+    const dir = makeDir();
+    const { calls, lint } = countingLint();
+
+    const results = await Promise.all([
+      ratchetLintCounts(ruleA, { cwd, dir, lint, pollMs: 5 }),
+      ratchetLintCounts(ruleB, { cwd, dir, lint, pollMs: 5 }),
+      ratchetLintCounts([ruleA, ruleB], { cwd, dir, lint, pollMs: 5 }),
+    ]);
+
+    expect(calls).toEqual([{ cwd, ruleIds: ratchetedRuleIds }]);
+    expect(results).toEqual([
+      { [ruleA]: { 'src/a.ts': 2 } },
+      { [ruleB]: {} },
+      { [ruleA]: { 'src/a.ts': 2 }, [ruleB]: {} },
+    ]);
+    expect(await ratchetLintCounts(ruleA, { cwd, dir, lint, pollMs: 5 })).toEqual({
+      [ruleA]: { 'src/a.ts': 2 },
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('gives every caller the leader’s lint failure instead of leaving them waiting', async () => {
+    const dir = makeDir();
+    let calls = 0;
+    const lint = async () => {
+      calls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      throw new Error('eslint.config.js: Unexpected token');
+    };
+
+    const results = await Promise.allSettled([
+      ratchetLintCounts(ruleA, { cwd, dir, lint, pollMs: 5 }),
+      ratchetLintCounts(ruleB, { cwd, dir, lint, pollMs: 5 }),
+    ]);
+
+    expect(calls).toBe(1);
+    for (const result of results) {
+      expect(result.status).toBe('rejected');
+      expect(result.reason.message).toContain('eslint.config.js: Unexpected token');
+    }
+  });
+
+  it('waits for a live leader’s result without linting again', async () => {
+    const dir = makeDir();
+    const { lock, result } = sharedLintPaths(dir, cwd);
+    fs.writeFileSync(lock, String(process.pid));
+    const { calls, lint } = countingLint();
+
+    const pending = ratchetLintCounts(ruleA, { cwd, dir, lint, pollMs: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    fs.writeFileSync(result, JSON.stringify({ counts: { [ruleA]: { 'src/b.ts': 1 } } }));
+
+    await expect(pending).resolves.toEqual({ [ruleA]: { 'src/b.ts': 1 } });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('treats a lock whose pid is not written yet as held', async () => {
+    const dir = makeDir();
+    const { lock, result } = sharedLintPaths(dir, cwd);
+    fs.writeFileSync(lock, '');
+    const { calls, lint } = countingLint();
+
+    const pending = ratchetLintCounts(ruleA, { cwd, dir, lint, pollMs: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    fs.writeFileSync(result, JSON.stringify({ counts: { [ruleA]: {} } }));
+
+    await expect(pending).resolves.toEqual({ [ruleA]: {} });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('takes over a lock left by a leader that exited without a result', async () => {
+    const dir = makeDir();
+    const { pid } = spawnSync(process.execPath, ['-e', '']);
+    fs.writeFileSync(sharedLintPaths(dir, cwd).lock, String(pid));
+    const { calls, lint } = countingLint();
+
+    await expect(ratchetLintCounts(ruleA, { cwd, dir, lint, pollMs: 5 })).resolves.toEqual({
+      [ruleA]: { 'src/a.ts': 2 },
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('keeps results for different package roots apart', async () => {
+    const dir = makeDir();
+    expect(sharedLintPaths(dir, '/repo-a').result).not.toBe(sharedLintPaths(dir, '/repo-b').result);
+  });
+});
+
+describe('ratchetLintCounts without a shared run directory', () => {
+  it('lints only the requested rules', async () => {
+    const { calls, lint } = countingLint({ [ruleA]: { 'src/a.ts': 1 } });
+    await expect(ratchetLintCounts(ruleA, { cwd, dir: undefined, lint })).resolves.toEqual({
+      [ruleA]: { 'src/a.ts': 1 },
+    });
+    expect(calls).toEqual([{ cwd, ruleIds: [ruleA] }]);
+  });
+});
+
+describe('ratchetLintCounts rule registry', () => {
+  // The shared pass lints only registered rules; an unregistered one would read as
+  // zero offenders and pass every ratchet.
+  it('rejects a rule the shared lint does not cover', async () => {
+    const { calls, lint } = countingLint();
+    for (const dir of [makeDir(), undefined]) {
+      await expect(
+        ratchetLintCounts('intent/not-ratcheted', { cwd, dir, lint, pollMs: 5 }),
+      ).rejects.toThrow(/intent\/not-ratcheted.*ratchetedRuleIds/);
+    }
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe('ratchet lint global setup', () => {
+  function fakeProject() {
+    const provided = {};
+    const reruns = [];
+    return {
+      provided,
+      reruns,
+      provide: (key, value) => {
+        provided[key] = value;
+      },
+      onTestsRerun: (cb) => reruns.push(cb),
+    };
+  }
+
+  it('provides a fresh run directory, clears it on a watch rerun and removes it on teardown', async () => {
+    const project = fakeProject();
+    const teardown = ratchetLintGlobalSetup(project);
+    const dir = project.provided[RATCHET_LINT_DIR_KEY];
+    tmpDirs.push(dir);
+
+    expect(fs.readdirSync(dir)).toEqual([]);
+    fs.writeFileSync(path.join(dir, 'stale.json'), '{}');
+    for (const rerun of project.reruns) await rerun();
+    expect(project.provided[RATCHET_LINT_DIR_KEY]).toBe(dir);
+    expect(fs.readdirSync(dir)).toEqual([]);
+
+    await teardown();
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+});
