@@ -10,7 +10,7 @@ import { buildLineageRows, canStartFromWorkspace, type LineageRow } from './work
 const NO_ROWS: LineageRow[] = [];
 
 /**
- * The Related tree for a workspace (parent, current, children) from the rows the store holds;
+ * The Related tree for a workspace (parent, current, children, siblings) from the rows the store holds;
  * empty without the `workspaceLineage` capability or when the workspace has no relatives.
  * Rows deleted optimistically are left out like deleted ones.
  */

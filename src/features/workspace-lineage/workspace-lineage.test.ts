@@ -75,7 +75,7 @@ describe('buildLineageRows', () => {
   const current = ws('current', { parentWorkspaceId: 'parent' });
   const older = ws('older', { parentWorkspaceId: 'current' }, 2);
   const newer = ws('newer', { parentWorkspaceId: 'current' }, 3);
-  const unrelated = ws('unrelated', { parentWorkspaceId: 'parent' });
+  const unrelated = ws('unrelated', { parentWorkspaceId: 'elsewhere' });
 
   it('lists the parent, then the current workspace, then its children oldest first', () => {
     expect(shape(buildLineageRows('current', [newer, unrelated, current, parent, older]))).toEqual([
@@ -140,6 +140,78 @@ describe('buildLineageRows', () => {
   it('ignores a workspace that names itself as parent', () => {
     expect(buildLineageRows('self', [ws('self', { parentWorkspaceId: 'self' })])).toEqual([]);
   });
+
+  describe('siblings', () => {
+    const elder = ws('elder', { parentWorkspaceId: 'parent' }, 1);
+    const younger = ws('younger', { parentWorkspaceId: 'parent' }, 4);
+
+    it('lists siblings after the children, at the current level, oldest first', () => {
+      expect(
+        shape(buildLineageRows('current', [younger, newer, current, parent, elder, older])),
+      ).toEqual([
+        ['parent', 'parent', 0],
+        ['current', 'current', 1],
+        ['older', 'child', 2],
+        ['newer', 'child', 2],
+        ['elder', 'sibling', 1],
+        ['younger', 'sibling', 1],
+      ]);
+    });
+
+    it("does not list a sibling's own children", () => {
+      const niece = ws('niece', { parentWorkspaceId: 'elder' }, 5);
+      expect(shape(buildLineageRows('current', [parent, current, elder, niece]))).toEqual([
+        ['parent', 'parent', 0],
+        ['current', 'current', 1],
+        ['elder', 'sibling', 1],
+      ]);
+    });
+
+    it('hides deleted siblings and keeps archived and retired ones', () => {
+      const deleted = ws('deleted', {
+        parentWorkspaceId: 'parent',
+        status: WorkspaceStatus.Deleted,
+      });
+      const deleting = ws('deleting', {
+        parentWorkspaceId: 'parent',
+        pendingDeleteAt: '2026-12-01T00:00:00Z',
+      });
+      const archived = ws(
+        'archived',
+        { parentWorkspaceId: 'parent', status: WorkspaceStatus.Archived },
+        2,
+      );
+      const retired = ws(
+        'retired',
+        { parentWorkspaceId: 'parent', status: WorkspaceStatus.Retired },
+        3,
+      );
+      expect(
+        shape(buildLineageRows('current', [parent, current, deleted, deleting, archived, retired])),
+      ).toEqual([
+        ['parent', 'parent', 0],
+        ['current', 'current', 1],
+        ['archived', 'sibling', 1],
+        ['retired', 'sibling', 1],
+      ]);
+    });
+
+    it('hides siblings when the parent is hidden', () => {
+      const deletedParent = ws('parent', { status: WorkspaceStatus.Deleted });
+      expect(shape(buildLineageRows('current', [deletedParent, current, older, elder]))).toEqual([
+        ['current', 'current', 0],
+        ['older', 'child', 1],
+      ]);
+      expect(buildLineageRows('current', [deletedParent, current, elder])).toEqual([]);
+      expect(buildLineageRows('current', [current, elder])).toEqual([]);
+    });
+
+    it('has no siblings without a parent id', () => {
+      const orphanA = ws('current');
+      const orphanB = ws('other');
+      expect(buildLineageRows('current', [orphanA, orphanB])).toEqual([]);
+    });
+  });
 });
 
 describe('filterLineageRows', () => {
@@ -172,6 +244,19 @@ describe('filterLineageRows', () => {
   it('returns nothing when no title matches', () => {
     expect(filterLineageRows(rows, 'zzz')).toEqual([]);
   });
+
+  it('keeps the parent of a matching sibling', () => {
+    const withSibling = buildLineageRows('current', [
+      ws('parent', { title: 'Parent work' }),
+      ws('current', { title: 'Current work', parentWorkspaceId: 'parent' }),
+      ws('a', { title: 'Fix login', parentWorkspaceId: 'current' }, 2),
+      ws('s', { title: 'Sibling docs', parentWorkspaceId: 'parent' }, 3),
+    ]);
+    expect(filterLineageRows(withSibling, 'sibling').map((row) => row.workspace.id)).toEqual([
+      'parent',
+      's',
+    ]);
+  });
 });
 
 describe('lineageGutters', () => {
@@ -201,6 +286,22 @@ describe('lineageGutters', () => {
     const rows = buildLineageRows('current', [ws('current'), ...family.slice(2)]);
     expect(gutter(rows)).toEqual([
       ['', false, true],
+      ['tee', true, false],
+      ['elbow', true, false],
+    ]);
+  });
+
+  it('carries the parent line past the children down to the siblings', () => {
+    const rows = buildLineageRows('current', [
+      ...family,
+      ws('s1', { parentWorkspaceId: 'parent' }, 4),
+      ws('s2', { parentWorkspaceId: 'parent' }, 5),
+    ]);
+    expect(gutter(rows)).toEqual([
+      ['', false, true],
+      ['tee', true, true],
+      ['pipe tee', true, false],
+      ['pipe elbow', true, false],
       ['tee', true, false],
       ['elbow', true, false],
     ]);
