@@ -117,6 +117,22 @@
   const savedSelection = $derived(
     orderSelectedTabs(normalizeSelectedTabs($selected$, availability)),
   );
+  // An open Browsers or Shells section that empties stays closed when content returns. A section
+  // that was never available keeps its saved selection, so slow startup loads do not drop it.
+  let seenAvailable = new Set<TabId>();
+  let seenWorkspaceId = '';
+  $effect(() => {
+    if (seenWorkspaceId !== workspaceId) {
+      seenWorkspaceId = workspaceId;
+      seenAvailable = new Set();
+    }
+    const available = new Set(availableTabs.map(({ id }) => id));
+    const emptied = (['browser', 'shell'] as const).some(
+      (id) => seenAvailable.has(id) && !available.has(id) && $selected$.includes(id),
+    );
+    seenAvailable = available;
+    if (emptied) selectSections(savedSelection);
+  });
   // Hidden icons leave only the collapsed rail; the expanded sidebar keeps every section tab.
   const tabs = $derived(
     orientation === 'vertical'

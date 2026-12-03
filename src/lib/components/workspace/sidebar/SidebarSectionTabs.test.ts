@@ -344,6 +344,45 @@ describe('content-gated sections', () => {
     },
   );
 
+  it('drops an open Browsers section from the saved selection when it empties', async () => {
+    live.selected.set(['browser', 'files']);
+    live.hasBrowserTabs.set(true);
+    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    expect(tab(view, 'browser')).not.toBeNull();
+    live.dispatch.mockClear();
+
+    live.hasBrowserTabs.set(false);
+    await waitFor(() =>
+      expect(live.dispatch.mock.calls).toEqual([
+        [setMultiSelectSidebarSelectedTabs('workspace', ['files'])],
+      ]),
+    );
+  });
+
+  it('drops an open Shells section from the saved selection when it empties', async () => {
+    live.selected.set(['shell']);
+    live.terminals.set([{ id: 'terminal-1' }]);
+    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    expect(tab(view, 'shell')).not.toBeNull();
+    live.dispatch.mockClear();
+
+    live.terminals.set([]);
+    await waitFor(() =>
+      expect(live.dispatch.mock.calls).toEqual([
+        [setMultiSelectSidebarSelectedTabs('workspace', ['agents'])],
+      ]),
+    );
+  });
+
+  it('keeps a saved Browsers selection that has not loaded yet', async () => {
+    live.selected.set(['browser']);
+    render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    live.dispatch.mockClear();
+    live.scripts.set([{ id: 'build', runtime: { status: 'exited' } }]);
+    await Promise.resolve();
+    expect(live.dispatch).not.toHaveBeenCalled();
+  });
+
   it('reads browser tabs from the panel layout the sidebar serves', async () => {
     const { get } = await import('svelte/store');
     render(SidebarSectionTabs, {
