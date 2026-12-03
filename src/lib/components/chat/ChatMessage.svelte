@@ -163,8 +163,6 @@
     return workspace?.id ? String(workspace.id) : routeWorkspaceId;
   }
 
-  // Read lazily: only messages with a spec pill subscribe, so a rename updates them.
-  const spec$ = selectSpec(readable(getOwningWorkspaceId() ?? ''));
   function getSpecLabel(): string {
     return specDisplayTitle(getOwningWorkspaceId() ? $spec$?.title : undefined);
   }
@@ -365,6 +363,9 @@
     suppressAutomatedWakeTopSpacing = false,
     isLastConversationMessage = false,
   }: Props = $props();
+
+  // Only messages with a spec pill read this, so a spec rename updates them.
+  const spec$ = selectSpec(readable(getOwningWorkspaceId() ?? ''));
 
   // Per-message Redux subscription. Must be called at component-init time
   // (top of <script>) per src/store/renderer/AGENTS.md §5. The selector short-circuits
