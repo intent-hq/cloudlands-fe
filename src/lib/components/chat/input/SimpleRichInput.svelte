@@ -408,6 +408,12 @@
   const skills$ = selectSkills(workspaceIdStore);
   const skillsLoading$ = selectSkillsLoading(workspaceIdStore);
   const skillsError$ = selectSkillsError(workspaceIdStore);
+  // Workspace hydration loads skills only for workspaces with a folder; the
+  // Assistant has none, so its composer loads the user's global skills itself.
+  const assistantComposer = $derived(workspace?.id === CHIEF_WORKSPACE_ID);
+  $effect(() => {
+    if (assistantComposer) appStore.dispatch(loadSkillsRequested(CHIEF_WORKSPACE_ID));
+  });
 
   // A remote agent's `/` menu lists its machine's skills (PROTOCOL §5.34).
   const skillsAgentIdStore = writable(agentId ?? '');
