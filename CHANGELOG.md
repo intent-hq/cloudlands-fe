@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.425.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.424.1...v2.425.0) (2026-12-04)
+
+
+### 🚀 Features
+
+* add a runner order switch ([#5382](https://github.com/intent-hq/cloudlands-fe/issues/5382)) ([82f7125](https://github.com/intent-hq/cloudlands-fe/commit/82f712536bb8647608dc1c5d86b03acc7abcde38))
+
 ## [2.424.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.424.0...v2.424.1) (2026-12-04)
 
 
