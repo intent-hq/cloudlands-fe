@@ -322,42 +322,24 @@ describe('content-gated sections', () => {
     view.container.querySelector(`[data-sidebar-section-tab="${tabId}"]`);
 
   it.each(['horizontal', 'vertical'] as const)(
-    'shows Browsers only while the workspace has a browser tab (%s)',
+    'always shows Browsers and marks it in use while the workspace has a browser tab (%s)',
     async (orientation) => {
       live.selected.set(['browser']);
       const view = render(SidebarSectionTabs, {
         props: { workspaceId: 'workspace', orientation },
       });
-      expect(tab(view, 'browser')).toBeNull();
-      expect(tab(view, 'agents')?.getAttribute('aria-selected')).toBe('true');
+      expect(view.getByRole('tab', { name: 'Browsers' }).getAttribute('aria-selected')).toBe(
+        'true',
+      );
 
       live.hasBrowserTabs.set(true);
-      await waitFor(() =>
-        expect(view.getByRole('tab', { name: 'Browsers' }).getAttribute('aria-selected')).toBe(
-          'true',
-        ),
-      );
-      expect(view.container.querySelector('[data-sidebar-tab-in-use-dot]')).toBeNull();
+      await waitFor(() => expect(view.getByRole('tab', { name: 'Browsers (in use)' })).toBeTruthy());
 
       live.hasBrowserTabs.set(false);
-      await waitFor(() => expect(tab(view, 'browser')).toBeNull());
+      await waitFor(() => expect(view.getByRole('tab', { name: 'Browsers' })).toBeTruthy());
+      expect(live.dispatch).not.toHaveBeenCalled();
     },
   );
-
-  it('drops an open Browsers section from the saved selection when it empties', async () => {
-    live.selected.set(['browser', 'files']);
-    live.hasBrowserTabs.set(true);
-    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
-    expect(tab(view, 'browser')).not.toBeNull();
-    live.dispatch.mockClear();
-
-    live.hasBrowserTabs.set(false);
-    await waitFor(() =>
-      expect(live.dispatch.mock.calls).toEqual([
-        [setMultiSelectSidebarSelectedTabs('workspace', ['files'])],
-      ]),
-    );
-  });
 
   it('drops an open Shells section from the saved selection when it empties', async () => {
     live.selected.set(['shell']);
@@ -374,7 +356,7 @@ describe('content-gated sections', () => {
     );
   });
 
-  it('keeps a saved Browsers selection that has not loaded yet', async () => {
+  it('keeps a saved Browsers selection while scripts load', async () => {
     live.selected.set(['browser']);
     render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
     live.dispatch.mockClear();
@@ -389,19 +371,6 @@ describe('content-gated sections', () => {
       props: { workspaceId: 'workspace', panelLayoutId: 'compact-layout' },
     });
     expect(get(live.browserLayoutId.current!)).toBe('compact-layout');
-  });
-
-  it('shows Browsers for a running script that serves a page', async () => {
-    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
-    expect(tab(view, 'browser')).toBeNull();
-    live.scripts.set([
-      {
-        id: 'dev',
-        name: 'dev',
-        runtime: { status: 'running', detectedUrl: 'http://localhost:5173' },
-      } as never,
-    ]);
-    await waitFor(() => expect(tab(view, 'browser')).not.toBeNull());
   });
 
   it.each(['horizontal', 'vertical'] as const)(

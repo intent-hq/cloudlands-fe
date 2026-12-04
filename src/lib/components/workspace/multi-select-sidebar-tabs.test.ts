@@ -7,7 +7,7 @@ import {
 import { selectMultiSelectSidebarSelectedTabIds } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
 import type { StoreState } from '$store/renderer/types';
 
-const withContent = { browsers: true, shells: true };
+const withContent = { shells: true };
 
 describe('multi-select sidebar tabs', () => {
   it('keeps valid selections and migrates the old overview to agents', () => {
@@ -30,12 +30,9 @@ describe('multi-select sidebar tabs', () => {
     expect([...normalizeSelectedTabs(['shell', 'files'], collaborator)]).toEqual(['files']);
   });
 
-  it('keeps Browsers and Shells only while they have something to show', () => {
-    expect([...normalizeSelectedTabs(['browser', 'shell'])]).toEqual(['agents']);
-    expect([...normalizeSelectedTabs(['browser', 'files'], { shells: true })]).toEqual(['files']);
-    expect([...normalizeSelectedTabs(['browser', 'shell'], { browsers: true })]).toEqual([
-      'browser',
-    ]);
+  it('always keeps Browsers and keeps Shells only while it has something to show', () => {
+    expect([...normalizeSelectedTabs(['browser', 'shell'])]).toEqual(['browser']);
+    expect([...normalizeSelectedTabs(['shell', 'files'])]).toEqual(['files']);
     expect([...normalizeSelectedTabs(['shell'], { shells: true })]).toEqual(['shell']);
   });
 

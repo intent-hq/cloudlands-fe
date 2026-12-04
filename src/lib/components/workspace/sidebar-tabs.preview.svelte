@@ -31,7 +31,7 @@
     navigationEnabled?: boolean;
     /** Plain-folder workspace: no git, so Changes, branch and PRs hide. */
     plainFolder?: boolean;
-    /** Seeds a browser tab; without one (and without shells) Browsers hides. */
+    /** Seeds a browser tab, which marks Browsers in use. */
     browserTab?: boolean;
   }
 
@@ -66,7 +66,7 @@
       'long-files': { props: { collapsed: true, extraFiles: 200 } },
       'short-collapsed': { props: { collapsed: true, height: 360, items: 200 } },
       'empty-collapsed': { props: { collapsed: true, items: 0 } },
-      'no-browsers-or-shells': {
+      'no-browser-tabs-or-shells': {
         props: { browserTab: false, scriptsState: 'empty', initialSections: ['shell', 'files'] },
       },
       'shell-empty': { props: { initialSection: 'shell', scriptsState: 'empty', terminals: 1 } },

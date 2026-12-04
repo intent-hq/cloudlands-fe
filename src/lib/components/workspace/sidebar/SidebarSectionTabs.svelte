@@ -53,7 +53,6 @@
     selectWorkspaceScriptsConfirmedEmpty,
   } from '$store/renderer/slices/scripts/scripts-selectors';
   import { isLiveScriptStatus } from '$features/scripts/utils/script-status';
-  import { getRunningScriptBrowserTarget } from '$features/scripts/utils/running-script-browser-target';
   import { m } from '$shared/paraglide/messages.js';
   import { getSidebarFlyout } from './sidebar-flyout-context';
   import { selectWorkspaceHasLineage } from '$features/workspace-lineage/workspace-lineage-selectors';
@@ -108,7 +107,6 @@
     plainFolder: $plainFolder$,
     people: showPeople,
     related: $showRelated$,
-    browsers: $hasBrowserTabs$ || !!getRunningScriptBrowserTarget($scripts$),
     shells: hasTerminals || !$scriptsConfirmedEmpty$,
   });
   const availableTabs = $derived(
@@ -117,7 +115,7 @@
   const savedSelection = $derived(
     orderSelectedTabs(normalizeSelectedTabs($selected$, availability)),
   );
-  // An open Browsers or Shells section that empties stays closed when content returns. A section
+  // An open Shells section that empties stays closed when content returns. A section
   // that was never available keeps its saved selection, so slow startup loads do not drop it.
   let seenAvailable = new Set<TabId>();
   let seenWorkspaceId = '';
@@ -127,9 +125,8 @@
       seenAvailable = new Set();
     }
     const available = new Set(availableTabs.map(({ id }) => id));
-    const emptied = (['browser', 'shell'] as const).some(
-      (id) => seenAvailable.has(id) && !available.has(id) && $selected$.includes(id),
-    );
+    const emptied =
+      seenAvailable.has('shell') && !available.has('shell') && $selected$.includes('shell');
     seenAvailable = available;
     if (emptied) selectSections(savedSelection);
   });
@@ -245,7 +242,8 @@
   {#snippet children()}
     {#snippet trigger(tab: SectionTab)}
       {@const unread = tab.id === 'agents' && $unread$}
-      {@const inUse = tab.id === 'shell' && shellInUse}
+      {@const inUse =
+        (tab.id === 'browser' && $hasBrowserTabs$) || (tab.id === 'shell' && shellInUse)}
       <Tabs.Trigger
         value={tab.id}
         aria-label={unread
