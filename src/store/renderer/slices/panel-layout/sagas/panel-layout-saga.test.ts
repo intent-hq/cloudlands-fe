@@ -438,7 +438,7 @@ function startRestoreSaga(
       };
     }
     if (action.type === setWorkspaceEntities.type) {
-      const [workspaces] = action.payload;
+      const [workspaces] = action.payload as [Workspace[]];
       state = {
         ...state,
         workspace: { ...state.workspace, workspaces: createCollection('id', workspaces) },
