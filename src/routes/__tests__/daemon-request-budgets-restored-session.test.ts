@@ -118,6 +118,8 @@ const STARTUP_BUDGETS: DaemonRequestBudgets = {
   'remoteMachines.order': 1,
   'executor.list': 1,
   'cloudMachines.list': 1,
+  // One local Whisper model read once the daemon advertises localWhisper.
+  'voice.whisperModels.list': 1,
 };
 
 const SETTLED_LAYOUT = new Set(['restored', 'empty', 'invalid']);

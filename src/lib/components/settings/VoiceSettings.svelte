@@ -8,6 +8,8 @@
   import { m } from '$shared/paraglide/messages.js';
   import ElevenLabsIcon from '$lib/components/icons/ElevenLabsIcon.svelte';
   import OpenAIIcon from '$lib/components/icons/OpenAIIcon.svelte';
+  import VoiceWhisperProvider from './VoiceWhisperProvider.svelte';
+  import { selectLocalWhisperSupported } from '$store/renderer/slices/principal/principal-selectors';
   import { store as appStore } from '$store/renderer/store';
   import {
     addVoiceVocabularyTerm,
@@ -17,8 +19,11 @@
     changeVoiceOpenAiModel,
     changeVoiceFalModel,
     changeVoiceProvider,
+    changeVoiceWhisperModel,
     changeVoiceWorkspaceVocabularyMaxTerms,
     clearVoiceKey,
+    deleteVoiceWhisperModel,
+    downloadVoiceWhisperModel,
     initializeVoiceSettings,
     removeVoiceVocabularyTerm,
     saveVoiceKey,
@@ -39,18 +44,22 @@
     selectVoiceSettingsError,
     selectVoiceSettingsIsLoading,
     selectVoiceVocabulary,
+    selectVoiceWhisperBusyModel,
+    selectVoiceWhisperModel,
+    selectVoiceWhisperModelList,
     selectVoiceWorkspaceVocabularyMaxTerms,
   } from '$store/renderer/slices/voice-settings/voice-settings-selectors';
   import type { VoiceInputDevice } from '$store/renderer/slices/voice-settings/voice-settings-types';
   import {
     VOICE_LANGUAGE_AUTO,
     VOICE_LANGUAGES,
+    VOICE_KEY_PROVIDERS,
     VOICE_OPENAI_MODELS,
     VOICE_FAL_MODELS,
-    VOICE_PROVIDERS,
     VOICE_VOCABULARY_TERM_MAX_LENGTH,
     VOICE_WORKSPACE_VOCABULARY_MAX_TERMS_MAX,
     VOICE_WORKSPACE_VOCABULARY_MAX_TERMS_MIN,
+    type VoiceKeyProvider,
     type VoiceOpenAiModel,
     type VoiceFalModel,
     type VoiceProvider,
@@ -59,19 +68,19 @@
   import { isMacPlatform } from '$lib/utils/shortcuts';
 
   // Provider display names are brand names — not translated.
-  const PROVIDER_LABELS: Record<VoiceProvider, string> = {
+  const PROVIDER_LABELS: Record<VoiceKeyProvider, string> = {
     elevenlabs: 'ElevenLabs',
     openai: 'OpenAI',
     fal: 'fal.ai',
   };
   // i18n-ignore (API key formats)
-  const KEY_PLACEHOLDERS: Record<VoiceProvider, string> = {
+  const KEY_PLACEHOLDERS: Record<VoiceKeyProvider, string> = {
     elevenlabs: 'sk_...',
     openai: 'sk-...',
     fal: '',
   };
   // Per-provider row descriptions (getters so strings re-evaluate on locale change).
-  const PROVIDER_DESCRIPTIONS: Record<VoiceProvider, () => string> = {
+  const PROVIDER_DESCRIPTIONS: Record<VoiceKeyProvider, () => string> = {
     elevenlabs: () => m.settings_voice_elevenlabs_description(),
     openai: () => m.settings_voice_openai_description(),
     fal: () => m.settings_voice_fal_description(),
@@ -95,6 +104,10 @@
   const workspaceVocabularyMaxTerms$ = selectVoiceWorkspaceVocabularyMaxTerms();
   const inputDeviceId$ = selectVoiceInputDeviceId();
   const inputDevices$ = selectVoiceInputDevices();
+  const localWhisperSupported$ = selectLocalWhisperSupported();
+  const whisperModels$ = selectVoiceWhisperModelList();
+  const whisperModel$ = selectVoiceWhisperModel();
+  const whisperBusyModel$ = selectVoiceWhisperBusyModel();
 
   // Language names localized to the active UI locale via Intl.DisplayNames —
   // no name table; unknown codes fall back to the raw tag. One instance per
@@ -146,7 +159,7 @@
 
   // Paste-key flow (mirrors LinearAuthConnection): one provider's input open
   // at a time. Draft state is ephemeral component-local UI state.
-  let keyInputFor = $state<VoiceProvider | null>(null);
+  let keyInputFor = $state<VoiceKeyProvider | null>(null);
   let apiKeyDraft = $state('');
 
   // Vocabulary editor drafts — ephemeral component-local UI state.
@@ -193,7 +206,7 @@
     appStore.dispatch(changeVoiceOpenAiModel(next as VoiceOpenAiModel));
   }
 
-  function handleShowKeyInput(target: VoiceProvider) {
+  function handleShowKeyInput(target: VoiceKeyProvider) {
     apiKeyDraft = '';
     keyInputFor = target;
     appStore.dispatch(setVoiceSettingsError(null));
@@ -204,7 +217,7 @@
     apiKeyDraft = '';
   }
 
-  function handleSubmitApiKey(target: VoiceProvider) {
+  function handleSubmitApiKey(target: VoiceKeyProvider) {
     const key = apiKeyDraft.trim();
     if (!key) return;
     appStore.dispatch(saveVoiceKey(target, key));
@@ -212,7 +225,7 @@
     apiKeyDraft = '';
   }
 
-  function handleClearApiKey(target: VoiceProvider) {
+  function handleClearApiKey(target: VoiceKeyProvider) {
     appStore.dispatch(clearVoiceKey(target));
   }
 
@@ -282,7 +295,7 @@
     <p class="type-body text-subtle">{m.settings_voice_unavailable()}</p>
   {:else}
     <div class="space-y-6">
-      {#each VOICE_PROVIDERS.filter((provider) => provider !== 'fal' || $falModel$ !== undefined) as target (target)}
+      {#each VOICE_KEY_PROVIDERS.filter((provider) => provider !== 'fal' || $falModel$ !== undefined) as target (target)}
         {@const isDefault = $engine$ === 'daemon' && $provider$ === target}
         <div class="space-y-3">
           <div class="flex items-start justify-between gap-4">
@@ -437,6 +450,19 @@
           {/if}
         </div>
       {/each}
+
+      {#if $localWhisperSupported$ && $whisperModels$ !== null && $whisperModel$ !== null}
+        <VoiceWhisperProvider
+          models={$whisperModels$}
+          selected={$whisperModel$}
+          isDefault={$engine$ === 'daemon' && $provider$ === 'whisper'}
+          busyModel={$whisperBusyModel$}
+          onSetDefault={() => handleSetProviderDefault('whisper')}
+          onSelectModel={(model) => appStore.dispatch(changeVoiceWhisperModel(model))}
+          onDownload={(model) => appStore.dispatch(downloadVoiceWhisperModel(model))}
+          onDelete={(model) => appStore.dispatch(deleteVoiceWhisperModel(model))}
+        />
+      {/if}
 
       {#if showOsRow}
         {@const isOsDefault = $engine$ === 'os'}

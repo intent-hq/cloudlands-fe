@@ -1,4 +1,5 @@
 import { resolveEffectiveVoiceEngine } from '$features/voice/effective-voice-engine';
+import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { store } from '../../store';
 import { selectIsCollaboratorOnlyClient } from '../workspace/workspace-selectors';
 
@@ -20,6 +21,24 @@ export const selectVoiceOsEngineAvailable = store.createSelector(
 
 export const selectVoiceKeyConfigured = store.createSelector(
   (state) => state.voiceSettings.keyConfigured,
+);
+
+export const selectVoiceWhisperModels = store.createSelector(
+  (state) => state.voiceSettings.whisperModels,
+);
+
+/** The local Whisper models in daemon order; `null` until loaded or without the capability. */
+export const selectVoiceWhisperModelList = store.createSelector((state) => {
+  const models = selectVoiceWhisperModels.select(state);
+  return models === null ? null : getItems(models);
+});
+
+export const selectVoiceWhisperModel = store.createSelector(
+  (state) => state.voiceSettings.whisperModel,
+);
+
+export const selectVoiceWhisperBusyModel = store.createSelector(
+  (state) => state.voiceSettings.whisperBusyModel,
 );
 
 export const selectVoiceVocabulary = store.createSelector(

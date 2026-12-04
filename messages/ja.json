@@ -9690,5 +9690,18 @@
   "workspace_lineage_related_noMatch_label": "一致するワークスペースはありません",
   "workspace_lineage_related_archived_label": "アーカイブ済み",
   "home_lineage_view": "系譜ビュー",
-  "home_lineage_noMatch_description": "親または子を持つワークスペースで、これらのフィルターに一致するものはありません。"
+  "home_lineage_noMatch_description": "親または子を持つワークスペースで、これらのフィルターに一致するものはありません。",
+  "hardwareConsole_voice_whisperModelMissing_error": "ローカル Whisper モデルがダウンロードされていません。設定でダウンロードしてください。",
+  "settings_voice_whisper_label": "ローカル Whisper",
+  "settings_voice_whisper_description": "Intent を実行しているコンピューター上で API キーなしで文字起こしするため、音声はそのマシンから出ません。",
+  "settings_voice_whisper_model_ariaLabel": "ローカル Whisper モデル",
+  "settings_voice_whisper_englishModel": "{name}（英語）",
+  "settings_voice_whisper_downloaded_ariaLabel": "ダウンロード済み",
+  "settings_voice_whisper_download": "ダウンロード",
+  "settings_voice_whisper_delete": "削除",
+  "settings_voice_whisper_downloading": "ダウンロード中 {percent}",
+  "settings_voice_whisper_downloadError": "ダウンロードに失敗しました: {error}",
+  "settings_voice_whisper_loadFailed_error": "ローカル Whisper モデルを読み込めませんでした。",
+  "settings_voice_whisper_downloadFailed_error": "モデルのダウンロードを開始できませんでした。",
+  "settings_voice_whisper_deleteFailed_error": "モデルを削除できませんでした。"
 }

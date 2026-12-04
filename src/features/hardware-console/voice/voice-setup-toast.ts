@@ -1,7 +1,7 @@
 /**
  * Actionable "voice transcription is not configured" toast, shown when a
  * dictation trigger is gated because the effective engine is `unavailable`
- * (daemon selected, provider key missing, no OS engine — see
+ * (daemon selected, provider key or Whisper model missing, no OS engine — see
  * $features/voice/effective-voice-engine). The Open Settings action jumps
  * to Settings → Connections scrolled to the Voice dictation section, where
  * the key can be added or the engine switched.
@@ -55,10 +55,15 @@ export function voiceSettingsToastAction(): { label: string; onClick: () => void
  * gesture synchronously; the toast lib import settles on its own).
  */
 export function showVoiceSetupToast(): void {
-  void getToast().then((notify) => {
-    notify.error(m.hardwareConsole_voice_noKey_error(), {
-      id: VOICE_SETUP_TOAST_ID,
-      action: voiceSettingsToastAction(),
-    });
+  void Promise.all([getToast(), import('$store/renderer/store')]).then(([notify, { store }]) => {
+    // Local Whisper is gated by a missing model, not a missing key.
+    const provider = (store.state as { voiceSettings?: { provider?: string } }).voiceSettings
+      ?.provider;
+    notify.error(
+      provider === 'whisper'
+        ? m.hardwareConsole_voice_whisperModelMissing_error()
+        : m.hardwareConsole_voice_noKey_error(),
+      { id: VOICE_SETUP_TOAST_ID, action: voiceSettingsToastAction() },
+    );
   });
 }

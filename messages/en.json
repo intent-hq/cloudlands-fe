@@ -9690,5 +9690,18 @@
   "workspace_lineage_related_noMatch_label": "No matching workspaces",
   "workspace_lineage_related_archived_label": "Archived",
   "home_lineage_view": "Lineage view",
-  "home_lineage_noMatch_description": "No workspace with a parent or children matches these filters."
+  "home_lineage_noMatch_description": "No workspace with a parent or children matches these filters.",
+  "hardwareConsole_voice_whisperModelMissing_error": "The local Whisper model isn't downloaded. Download it in Settings.",
+  "settings_voice_whisper_label": "Local Whisper",
+  "settings_voice_whisper_description": "Transcribes on the computer running Intent, with no API key, so audio stays on that machine.",
+  "settings_voice_whisper_model_ariaLabel": "Local Whisper model",
+  "settings_voice_whisper_englishModel": "{name} (English)",
+  "settings_voice_whisper_downloaded_ariaLabel": "Downloaded",
+  "settings_voice_whisper_download": "Download",
+  "settings_voice_whisper_delete": "Delete",
+  "settings_voice_whisper_downloading": "Downloading {percent}",
+  "settings_voice_whisper_downloadError": "Download failed: {error}",
+  "settings_voice_whisper_loadFailed_error": "Couldn't load the local Whisper models.",
+  "settings_voice_whisper_downloadFailed_error": "Couldn't start the model download.",
+  "settings_voice_whisper_deleteFailed_error": "Couldn't delete the model."
 }

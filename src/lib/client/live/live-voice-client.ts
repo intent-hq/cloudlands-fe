@@ -14,7 +14,11 @@ import type {
   AppClient,
   VoiceClient,
   VoiceTranscribeContext,
+  VoiceTranscribeProvider,
   VoiceTranscribeResult,
+  VoiceWhisperModelId,
+  VoiceWhisperModelsClient,
+  VoiceWhisperModelsListResult,
   VoiceWorkspaceVocabularyResult,
 } from '../app-client';
 import { backendRequest } from './backend-transport';
@@ -50,12 +54,32 @@ export async function blobToBase64(blob: Blob): Promise<string> {
   return btoa(binary);
 }
 
+/** Local Whisper model management (`voice.whisperModels.*`, PROTOCOL §5.41). */
+class LiveVoiceWhisperModelsClient implements VoiceWhisperModelsClient {
+  list(): Promise<VoiceWhisperModelsListResult> {
+    return backendRequest<VoiceWhisperModelsListResult>('voice.whisperModels.list', {});
+  }
+
+  download(model: VoiceWhisperModelId): Promise<{ state: 'downloading' | 'ready' }> {
+    return backendRequest<{ state: 'downloading' | 'ready' }>('voice.whisperModels.download', {
+      model,
+    });
+  }
+
+  delete(model: VoiceWhisperModelId): Promise<{ deleted: boolean }> {
+    return backendRequest<{ deleted: boolean }>('voice.whisperModels.delete', { model });
+  }
+}
+
 export class LiveVoiceClient implements VoiceClient {
+  readonly whisperModels: VoiceWhisperModelsClient = new LiveVoiceWhisperModelsClient();
+
   async transcribe(
     audio: Blob,
     mimeType: string,
     context?: VoiceTranscribeContext,
     workspaceId?: string,
+    provider?: VoiceTranscribeProvider,
   ): Promise<VoiceTranscribeResult> {
     const params: Record<string, unknown> = {
       audio: await blobToBase64(audio),
@@ -71,6 +95,10 @@ export class LiveVoiceClient implements VoiceClient {
     if (typeof workspaceId === 'string' && workspaceId.trim().length > 0) {
       params.workspaceId = workspaceId;
     }
+    // Pin the provider the caller chose the audio format for (§5.41), so a
+    // settings change in another window cannot route WAV or WebM to the
+    // wrong engine.
+    if (provider !== undefined) params.provider = provider;
     return backendRequest<VoiceTranscribeResult>('voice.transcribe', params, {
       timeoutMs: VOICE_TRANSCRIBE_TIMEOUT_MS,
     });

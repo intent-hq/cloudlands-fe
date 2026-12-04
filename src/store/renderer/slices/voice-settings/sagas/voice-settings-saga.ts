@@ -2,6 +2,7 @@ import { buffers, END, eventChannel, type EventChannel } from 'redux-saga';
 import {
   all,
   call,
+  delay,
   fork,
   join,
   put,
@@ -27,6 +28,9 @@ import {
 import { followSharedPreference } from '$store/renderer/utils/shared-preference-saga';
 import {
   clearVoiceApiKey,
+  deleteWhisperModel,
+  downloadWhisperModel,
+  listWhisperModels,
   loadVoiceSettings,
   saveVoiceApiKey,
   setVoiceLanguage,
@@ -34,8 +38,11 @@ import {
   setVoiceFalModel,
   setVoiceProvider,
   setVoiceVocabulary,
+  setVoiceWhisperModel,
   setVoiceWorkspaceVocabularyMaxTerms,
 } from '$features/voice/voice-settings-service';
+import { principalReceived } from '../../principal/principal-slice';
+import { selectLocalWhisperSupported } from '../../principal/principal-selectors';
 import { resetWorkspaceVocabularyCache } from '$features/voice/workspace-vocabulary-service';
 import { createLogger } from '$lib/utils/client-logger';
 import { m } from '$shared/paraglide/messages.js';
@@ -47,9 +54,13 @@ import {
   changeVoiceOpenAiModel,
   changeVoiceFalModel,
   changeVoiceProvider,
+  changeVoiceWhisperModel,
   changeVoiceWorkspaceVocabularyMaxTerms,
   clearVoiceKey,
+  deleteVoiceWhisperModel,
+  downloadVoiceWhisperModel,
   initializeVoiceSettings,
+  refreshVoiceWhisperModels,
   removeVoiceVocabularyTerm,
   saveVoiceKey,
   setVoiceBusyProvider,
@@ -65,6 +76,10 @@ import {
   setVoiceSettingsError,
   setVoiceSettingsSnapshot,
   setVoiceVocabularyValue,
+  setVoiceWhisperBusyModel,
+  setVoiceWhisperModelPending,
+  setVoiceWhisperModels,
+  setVoiceWhisperModelValue,
   setVoiceWorkspaceVocabularyMaxTermsValue,
 } from '../voice-settings-slice';
 import {
@@ -76,10 +91,22 @@ import {
   selectVoiceOsEngineAvailable,
   selectVoiceProvider,
   selectVoiceVocabulary,
+  selectVoiceWhisperModel,
+  selectVoiceWhisperModelList,
+  selectVoiceWhisperModels,
   selectVoiceWorkspaceVocabularyMaxTerms,
 } from '../voice-settings-selectors';
 
 const logger = createLogger('VoiceSettingsSaga');
+
+/** How often `voice.whisperModels.list` is re-read while a model downloads. */
+const WHISPER_DOWNLOAD_POLL_MS = 1_000;
+
+/** Longest wait between list retries after failures during a download. */
+const WHISPER_POLL_BACKOFF_MAX_MS = 8_000;
+
+/** Consecutive failed list reads tolerated during a download before giving up. */
+const WHISPER_POLL_MAX_FAILURES = 6;
 
 type VocabularySnapshot = { previous: string[] | null };
 
@@ -141,6 +168,121 @@ function* initializeVoiceSettingsWorker(): SagaGenerator<void> {
     yield* put(setVoiceSettingsError(m.settings_voice_loadFailed_error()));
     logger.error('initialize error', error);
   }
+  yield* put(refreshVoiceWhisperModels());
+}
+
+/**
+ * Read the local Whisper models, then keep re-reading about once a second
+ * while any model is downloading (the daemon reports progress only through
+ * `list`). `takeLatest` cancels a running poll when a new refresh starts, so
+ * at most one loop runs. Without the capability the list is cleared and no
+ * request is sent.
+ */
+function* refreshWhisperModelsWorker(): SagaGenerator<void> {
+  let failures = 0;
+  for (;;) {
+    if (!(yield* selectLocalWhisperSupported.effect())) {
+      if ((yield* selectVoiceWhisperModels.effect()) !== null) {
+        yield* put(setVoiceWhisperModels(null));
+      }
+      return;
+    }
+    let result;
+    try {
+      result = yield* call(listWhisperModels);
+      // A malformed reply must fail here, inside the guard: an error thrown
+      // later escapes the worker and restarts the whole saga tree.
+      if (!Array.isArray(result?.models)) {
+        // i18n-ignore (log-only; the panel shows the localized load error)
+        throw new Error('voice.whisperModels.list returned no models array');
+      }
+    } catch (error) {
+      logger.error('whisper model list error', error);
+      // A download still runs on the daemon: retry with a bounded backoff so
+      // the stale "downloading" row does not outlive it.
+      const known = yield* selectVoiceWhisperModelList.effect();
+      failures += 1;
+      if (
+        failures < WHISPER_POLL_MAX_FAILURES &&
+        known?.some((model) => model.state === 'downloading')
+      ) {
+        yield* delay(
+          Math.min(WHISPER_DOWNLOAD_POLL_MS * 2 ** failures, WHISPER_POLL_BACKOFF_MAX_MS),
+        );
+        continue;
+      }
+      yield* put(setVoiceSettingsError(m.settings_voice_whisper_loadFailed_error()));
+      return;
+    }
+    failures = 0;
+    yield* put(setVoiceWhisperModels(result));
+    if (!result.models.some((model) => model.state === 'downloading')) return;
+    yield* delay(WHISPER_DOWNLOAD_POLL_MS);
+  }
+}
+
+/** The capability arrives with the principal snapshot, possibly after the first read. */
+function* followLocalWhisperCapability(): SagaGenerator<void> {
+  const supported = yield* selectLocalWhisperSupported.effect();
+  const loaded = (yield* selectVoiceWhisperModels.effect()) !== null;
+  if (supported !== loaded) yield* put(refreshVoiceWhisperModels());
+}
+
+function* downloadWhisperModelWorker(
+  action: ReturnType<typeof downloadVoiceWhisperModel>,
+): SagaGenerator<void> {
+  const [model] = action.payload;
+  yield* put(setVoiceSettingsError(null));
+  yield* put(setVoiceWhisperBusyModel(model));
+  try {
+    yield* call(downloadWhisperModel, model);
+  } catch (error) {
+    yield* put(setVoiceSettingsError(m.settings_voice_whisper_downloadFailed_error()));
+    logger.error('whisper model download error', error);
+  } finally {
+    yield* put(setVoiceWhisperBusyModel(null));
+  }
+  yield* put(refreshVoiceWhisperModels());
+}
+
+function* deleteWhisperModelWorker(
+  action: ReturnType<typeof deleteVoiceWhisperModel>,
+): SagaGenerator<void> {
+  const [model] = action.payload;
+  yield* put(setVoiceSettingsError(null));
+  yield* put(setVoiceWhisperBusyModel(model));
+  try {
+    yield* call(deleteWhisperModel, model);
+  } catch (error) {
+    yield* put(setVoiceSettingsError(m.settings_voice_whisper_deleteFailed_error()));
+    logger.error('whisper model delete error', error);
+  } finally {
+    yield* put(setVoiceWhisperBusyModel(null));
+  }
+  yield* put(refreshVoiceWhisperModels());
+}
+
+function* changeVoiceWhisperModelWorker(
+  action: ReturnType<typeof changeVoiceWhisperModel>,
+): SagaGenerator<void> {
+  const [model] = action.payload;
+  const previous = yield* selectVoiceWhisperModel.effect();
+  if (previous === null || model === previous) return;
+  yield* put(setVoiceSettingsError(null));
+  yield* put(setVoiceWhisperModelValue(model));
+  // A list read that started before the write would carry the old selection.
+  yield* put(setVoiceWhisperModelPending(true));
+  try {
+    yield* call(setVoiceWhisperModel, model);
+  } catch (error) {
+    yield* put(setVoiceWhisperModelValue(previous));
+    yield* put(setVoiceSettingsError(m.settings_voice_modelSaveFailed_error()));
+    logger.error('whisper model change error', error);
+    return;
+  } finally {
+    yield* put(setVoiceWhisperModelPending(false));
+  }
+  yield* put(refreshVoiceWhisperModels());
 }
 
 function* requestOsSpeechAuthorizationWorker(): SagaGenerator<void> {
@@ -362,6 +504,11 @@ export function* voiceSettingsSaga(): SagaGenerator<void> {
     takeEvery(changeVoiceOpenAiModel, changeVoiceOpenAiModelWorker),
     takeEvery(changeVoiceFalModel, changeVoiceFalModelWorker),
     takeEvery(changeVoiceLanguage, changeVoiceLanguageWorker),
+    takeLatest(refreshVoiceWhisperModels, refreshWhisperModelsWorker),
+    takeEvery(principalReceived, followLocalWhisperCapability),
+    takeEvery(downloadVoiceWhisperModel, downloadWhisperModelWorker),
+    takeEvery(deleteVoiceWhisperModel, deleteWhisperModelWorker),
+    takeEvery(changeVoiceWhisperModel, changeVoiceWhisperModelWorker),
     takeEvery(saveVoiceKey, saveVoiceKeyWorker),
     takeEvery(clearVoiceKey, clearVoiceKeyWorker),
     takeEvery(

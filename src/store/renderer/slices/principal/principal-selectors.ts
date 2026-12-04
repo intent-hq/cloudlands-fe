@@ -174,6 +174,16 @@ export const selectAgentSteerSupported = store.createSelector(
 );
 
 /**
+ * The connected daemon runs local Whisper transcription
+ * (`server.capabilities.localWhisper === 1`): the `whisper` voice provider
+ * and `voice.whisperModels.*`. False while the principal snapshot is not
+ * ready and on older daemons, which hide the option entirely.
+ */
+export const selectLocalWhisperSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.localWhisper === 1,
+);
+
+/**
  * The connected daemon retries a remote agent's failed setup
  * (`server.capabilities.remoteSetupRetry === 1`, `agent.retrySetup`). False
  * while the principal snapshot is not ready.

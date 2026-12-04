@@ -9690,5 +9690,18 @@
   "workspace_lineage_related_noMatch_label": "Keine passenden Arbeitsbereiche",
   "workspace_lineage_related_archived_label": "Archiviert",
   "home_lineage_view": "Abstammungsansicht",
-  "home_lineage_noMatch_description": "Kein Arbeitsbereich mit übergeordnetem oder untergeordneten Arbeitsbereichen passt zu diesen Filtern."
+  "home_lineage_noMatch_description": "Kein Arbeitsbereich mit übergeordnetem oder untergeordneten Arbeitsbereichen passt zu diesen Filtern.",
+  "hardwareConsole_voice_whisperModelMissing_error": "Das lokale Whisper-Modell ist nicht heruntergeladen. Lade es in den Einstellungen herunter.",
+  "settings_voice_whisper_label": "Lokales Whisper",
+  "settings_voice_whisper_description": "Transkribiert auf dem Computer, auf dem Intent läuft, ohne API-Schlüssel, sodass Audio auf diesem Gerät bleibt.",
+  "settings_voice_whisper_model_ariaLabel": "Lokales Whisper-Modell",
+  "settings_voice_whisper_englishModel": "{name} (Englisch)",
+  "settings_voice_whisper_downloaded_ariaLabel": "Heruntergeladen",
+  "settings_voice_whisper_download": "Herunterladen",
+  "settings_voice_whisper_delete": "Löschen",
+  "settings_voice_whisper_downloading": "Wird heruntergeladen: {percent}",
+  "settings_voice_whisper_downloadError": "Download fehlgeschlagen: {error}",
+  "settings_voice_whisper_loadFailed_error": "Die lokalen Whisper-Modelle konnten nicht geladen werden.",
+  "settings_voice_whisper_downloadFailed_error": "Der Modell-Download konnte nicht gestartet werden.",
+  "settings_voice_whisper_deleteFailed_error": "Das Modell konnte nicht gelöscht werden."
 }

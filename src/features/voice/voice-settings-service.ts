@@ -17,24 +17,42 @@
  * resolves provider + key server-side at `voice.transcribe` time (§5.41).
  */
 import { appClient } from '$lib/client';
+import type {
+  VoiceWhisperModel,
+  VoiceWhisperModelId,
+  VoiceWhisperModelsListResult,
+} from '$lib/client';
 import { VOICE_VOCABULARY_TERM_MAX_LENGTH } from './voice-settings-constants';
 
 export { VOICE_VOCABULARY_TERM_MAX_LENGTH };
 
-/** Transcription providers supported by `voice.transcribe` (§5.41). */
-export type VoiceProvider = 'elevenlabs' | 'openai' | 'fal';
+/**
+ * Transcription providers supported by `voice.transcribe` (§5.41). `whisper`
+ * runs on the daemon host and exists only with `server.capabilities.localWhisper`.
+ */
+export type VoiceProvider = 'elevenlabs' | 'openai' | 'fal' | 'whisper';
 
-export const VOICE_PROVIDERS: readonly VoiceProvider[] = ['elevenlabs', 'openai', 'fal'];
+/** Cloud providers configured with an API key. */
+export type VoiceKeyProvider = Exclude<VoiceProvider, 'whisper'>;
+
+export const VOICE_KEY_PROVIDERS: readonly VoiceKeyProvider[] = ['elevenlabs', 'openai', 'fal'];
+
+const VOICE_PROVIDERS: readonly VoiceProvider[] = [...VOICE_KEY_PROVIDERS, 'whisper'];
+
+export type { VoiceWhisperModel, VoiceWhisperModelId, VoiceWhisperModelsListResult };
 
 /** Daemon settings path selecting the default transcription provider (§5.12). */
 export const VOICE_PROVIDER_SETTING_PATH = 'voice.provider';
 
 /** Sensitive daemon settings paths whose secret values back the provider API keys (§5.12). */
-export const VOICE_API_KEY_SETTING_PATHS: Record<VoiceProvider, string> = {
+export const VOICE_API_KEY_SETTING_PATHS: Record<VoiceKeyProvider, string> = {
   elevenlabs: 'voice.elevenlabs.apiKey',
   openai: 'voice.openai.apiKey',
   fal: 'voice.fal.apiKey',
 };
+
+/** Non-secret daemon settings path selecting the local Whisper model (§5.12, default `base`). */
+const VOICE_WHISPER_MODEL_SETTING_PATH = 'voice.whisper.model';
 
 /** Non-secret daemon settings path selecting the OpenAI transcription model (§5.12). */
 export const VOICE_OPENAI_MODEL_SETTING_PATH = 'voice.openai.model';
@@ -137,7 +155,7 @@ export const VOICE_FAL_MODELS = [
   'fal-ai/wizper',
 ] as const;
 export type VoiceFalModel = (typeof VOICE_FAL_MODELS)[number];
-export type VoiceKeyConfiguration = Record<Exclude<VoiceProvider, 'fal'>, boolean> & {
+export type VoiceKeyConfiguration = Record<Exclude<VoiceKeyProvider, 'fal'>, boolean> & {
   fal?: boolean;
 };
 
@@ -357,7 +375,7 @@ export async function setVoiceWorkspaceVocabularyMaxTerms(maxTerms: number): Pro
  * Store a pasted API key through the daemon secrets-file path. Whitespace-only
  * keys are rejected locally; daemon errors propagate to the caller.
  */
-export async function saveVoiceApiKey(provider: VoiceProvider, apiKey: string): Promise<void> {
+export async function saveVoiceApiKey(provider: VoiceKeyProvider, apiKey: string): Promise<void> {
   const key = apiKey.trim();
   if (!key) {
     // i18n-ignore (guard against programmer error; the panel disables Save for empty drafts)
@@ -373,11 +391,40 @@ export async function saveVoiceApiKey(provider: VoiceProvider, apiKey: string): 
  * still fall back to the provider's environment variable (§5.41 key
  * resolution) — that fallback is invisible to settings reads.
  */
-export async function clearVoiceApiKey(provider: VoiceProvider): Promise<void> {
+export async function clearVoiceApiKey(provider: VoiceKeyProvider): Promise<void> {
   const path = VOICE_API_KEY_SETTING_PATHS[provider];
   const applied = await appClient.settings.reset(path);
   if (applied === null) {
     // i18n-ignore (Error.message carries the wire path; the panel maps it to a localized message)
     throw new Error(`settings.reset failed for ${path}`);
   }
+}
+
+/**
+ * Persist the local Whisper model selection. Throws when the daemon rejects
+ * the change or silently drops the path so the panel can roll back.
+ */
+export async function setVoiceWhisperModel(model: VoiceWhisperModelId): Promise<void> {
+  const applied = await appClient.settings.update([
+    { path: VOICE_WHISPER_MODEL_SETTING_PATH, value: model },
+  ]);
+  if (!applied.some((change) => change.path === VOICE_WHISPER_MODEL_SETTING_PATH)) {
+    // i18n-ignore (Error.message carries the wire path; the panel maps it to a localized message)
+    throw new Error(`settings.update did not apply ${VOICE_WHISPER_MODEL_SETTING_PATH}`);
+  }
+}
+
+/** `voice.whisperModels.list` (§5.41): every curated model with its download state. */
+export function listWhisperModels(): Promise<VoiceWhisperModelsListResult> {
+  return appClient.voice.whisperModels.list();
+}
+
+/** `voice.whisperModels.download` (§5.41): starts a background download. */
+export async function downloadWhisperModel(model: VoiceWhisperModelId): Promise<void> {
+  await appClient.voice.whisperModels.download(model);
+}
+
+/** `voice.whisperModels.delete` (§5.41): deletes the file or cancels a running download. */
+export async function deleteWhisperModel(model: VoiceWhisperModelId): Promise<void> {
+  await appClient.voice.whisperModels.delete(model);
 }
