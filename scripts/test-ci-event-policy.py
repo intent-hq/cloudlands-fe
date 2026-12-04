@@ -36,10 +36,11 @@ def evaluate(expression, values, success=True):
     return bool((explicit or success) and eval(compile(tree, '<condition>', 'eval'), {'__builtins__': {}}))
 
 
-def schedule(workflow, event, fork=False, fast='false', relevant='true', route='success'):
+def schedule(workflow, event, fork=False, fast='false', relevant='true', route='success', dependency='false'):
     values = {'github.event_name': event, 'github.repository': 'intent-hq/cloudlands-fe',
               'github.event.pull_request.head.repo.full_name': 'outside/fork' if fork else 'intent-hq/cloudlands-fe',
-              'needs.release-fast-path.outputs.fast_path': fast}
+              'needs.release-fast-path.outputs.fast_path': fast,
+              'needs.release-fast-path.outputs.dependency_changed': dependency}
     for key in ('root_playwright_required', 'electron_required', 'portable_fixtures_required', 'intent_web_package_required', 'preview_load_required'):
         values['needs.release-fast-path.outputs.' + key] = relevant
     results = {}
@@ -58,11 +59,11 @@ def schedule(workflow, event, fork=False, fast='false', relevant='true', route='
     return results
 
 
-def gate(workflow, event, results, fast='false', relevant='true'):
+def gate(workflow, event, results, fast='false', relevant='true', dependency='false'):
     step = next(s for s in workflow['jobs']['gate']['steps'] if s.get('name') == 'Check results')
     values = {'github.event_name': event, **{'needs.'+k+'.result': v for k, v in results.items()}}
     body = re.sub(r'\$\{\{\s*(.*?)\s*\}\}', lambda m: values.get(m[1], ''), step['run'])
-    env = {**os.environ, 'FAST_PATH': fast}
+    env = {**os.environ, 'FAST_PATH': fast, 'DEPENDENCY_CHANGED': dependency}
     for key in ('ROOT_PLAYWRIGHT_REQUIRED', 'ELECTRON_REQUIRED', 'PORTABLE_FIXTURES_REQUIRED', 'INTENT_WEB_PACKAGE_REQUIRED', 'PREVIEW_LOAD_REQUIRED'):
         env[key] = relevant
     return subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', body], env=env, capture_output=True).returncode == 0
@@ -96,6 +97,28 @@ class EventPolicy(unittest.TestCase):
         for job in PR_SUITES | BOTH_EVENTS:
             self.assertEqual(results[job], 'skipped', job)
         self.assertTrue(gate(self.workflow, 'pull_request', results, fast='true'))
+
+    def test_dependency_pr_runs_root_playwright_and_gate_requires_it(self):
+        # cloudlands-fe#5337: a dependency update broke a root spec that only
+        # the queue ran, and the queue passed by luck.
+        results = schedule(self.workflow, 'pull_request', dependency='true')
+        self.assertEqual({n for n, r in results.items() if r == 'success'},
+                         LIGHT | PR_SUITES | BOTH_EVENTS | {'test-playwright', 'gate'})
+        self.assertTrue(gate(self.workflow, 'pull_request', results, dependency='true'))
+        for outcome in ('skipped', 'failure', 'cancelled', ''):
+            with self.subTest(outcome=outcome):
+                self.assertFalse(gate(self.workflow, 'pull_request', {**results, 'test-playwright': outcome}, dependency='true'))
+        code_only = schedule(self.workflow, 'pull_request')
+        self.assertEqual(code_only['test-playwright'], 'skipped')
+        self.assertTrue(gate(self.workflow, 'pull_request', code_only))
+        # A missing classification never excuses the skip.
+        self.assertFalse(gate(self.workflow, 'pull_request', code_only, dependency=''))
+        release = schedule(self.workflow, 'pull_request', fast='true', dependency='true')
+        self.assertEqual(release['test-playwright'], 'skipped')
+        self.assertTrue(gate(self.workflow, 'pull_request', release, fast='true', dependency='true'))
+        self.assertEqual(schedule(self.workflow, 'pull_request', fork=True, dependency='true')['test-playwright'], 'skipped')
+        for job in QUEUE_ONLY - {'test-playwright'}:
+            self.assertEqual(results[job], 'skipped', job)
 
     def test_component_tests_run_nightly_not_on_prs_or_in_the_queue(self):
         jobs = self.workflow['jobs']
