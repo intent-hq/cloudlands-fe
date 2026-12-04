@@ -28,7 +28,6 @@ import { confirm } from '$lib/components/patterns/confirm';
 import { notify } from '$lib/components/patterns/notify';
 import { store } from '$store/renderer/store';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
-import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
 import { principalReceived } from '$store/renderer/slices/principal/principal-slice';
 import {
   executorBackendRevoked,
@@ -120,11 +119,11 @@ function unexposeReply(reply: unknown): RemoteMachineUnexposeResult {
 }
 
 /**
- * Read the list again when the backend first reports it is an orchestrator:
- * the reconnect refresh may run before the hello says so.
+ * Read the list once a principal is read and it is not loaded yet: the first
+ * connect dispatches no `backendReconnected`, and the reconnect refresh may run
+ * before the hello (an orchestrator's included) is known.
  */
-function* refreshOnOrchestrator(): SagaGenerator<void> {
-  if (!selectIsOrchestratorBackend.select(store.state)) return;
+function* refreshOnPrincipal(): SagaGenerator<void> {
   if (store.state.remoteMachines.supported) return;
   yield* call(refresh);
 }
@@ -535,7 +534,7 @@ function* announceRemoval(action: ReturnType<typeof remoteMachineRemoved>): Saga
 
 export function* remoteMachinesSaga(): SagaGenerator<void> {
   yield* takeLatest([remoteMachinesRefreshRequested, backendReconnected], refresh);
-  yield* takeLatest(principalReceived, refreshOnOrchestrator);
+  yield* takeLatest(principalReceived, refreshOnPrincipal);
   yield* takeEvery(remoteMachineExposeRequested, expose);
   yield* takeEvery(remoteMachineUnexposeRequested, unexpose);
   yield* takeEvery(executorRevokeRequested, revokeExecutor);
