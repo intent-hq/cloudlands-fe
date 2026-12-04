@@ -10,6 +10,8 @@ type MonacoEnvironmentLike = {
 describe('monaco-workers under Vitest', () => {
   afterEach(() => {
     delete (globalThis as { MonacoEnvironment?: unknown }).MonacoEnvironment;
+    vi.doUnmock('monaco-editor');
+    vi.resetModules();
   });
 
   it('configures the worker environment without a module resolution error', async () => {
