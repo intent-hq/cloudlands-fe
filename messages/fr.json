@@ -3687,6 +3687,7 @@
   "layout_workspaceTabGroup_rename_label": "Renommer le groupe",
   "layout_workspaceTabGroup_ungroup_label": "Dissocier",
   "layout_workspaceTabGroup_unnamed_label": "Groupe {color}",
+  "layout_workspaceTabStrip_closeArchived_label": "Fermer tous les archivés",
   "layout_workspaceTabStrip_close_ariaLabel": "Fermer {name}",
   "layout_workspaceTabStrip_loading_ariaLabel": "Chargement de l’espace de travail {workspaceId}",
   "layout_workspaceTabStrip_openSpaces_ariaLabel": "Espaces ouverts",

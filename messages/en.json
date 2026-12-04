@@ -3687,6 +3687,7 @@
   "layout_workspaceTabGroup_rename_label": "Rename group",
   "layout_workspaceTabGroup_ungroup_label": "Ungroup",
   "layout_workspaceTabGroup_unnamed_label": "{color} group",
+  "layout_workspaceTabStrip_closeArchived_label": "Close all archived",
   "layout_workspaceTabStrip_close_ariaLabel": "Close {name}",
   "layout_workspaceTabStrip_loading_ariaLabel": "Loading workspace {workspaceId}",
   "layout_workspaceTabStrip_openSpaces_ariaLabel": "Open workspaces",

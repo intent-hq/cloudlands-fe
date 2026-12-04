@@ -1,4 +1,9 @@
-import { faArrowRight, faLayerGroup, faXmark } from '@fortawesome/free-solid-svg-icons';
+import {
+  faArrowRight,
+  faCircleXmark,
+  faLayerGroup,
+  faXmark,
+} from '@fortawesome/free-solid-svg-icons';
 import type { SidebarMenuEntry } from '$lib/components/ui/sidebar-context-menu/types';
 import { createWorkspaceMicroKeyMenu } from '$features/hardware-console/assignment/workspace-key-menu';
 import { m } from '$shared/paraglide/messages.js';
@@ -7,6 +12,7 @@ import {
   createWorkspacePeopleItems,
   joinWorkspaceMenuSections,
 } from '$features/workspace/menu/workspace-menu';
+import { isArchivedOrPurged } from '$features/home/home-model';
 import { store as appStore } from '$store/renderer/store';
 import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
 
@@ -50,6 +56,16 @@ export function buildWorkspaceTabContextMenu({
         disabled: closeRight.length === 0,
         onClick: () => onCloseTabs(closeRight),
       },
+      ...(getArchivedWorkspaceTabIds(order).length > 0
+        ? [
+            {
+              id: 'close-archived',
+              label: m.layout_workspaceTabStrip_closeArchived_label(),
+              icon: faCircleXmark,
+              onClick: () => onCloseTabs(getArchivedWorkspaceTabIds(order)),
+            },
+          ]
+        : []),
     ],
     organize: createWorkspaceMicroKeyMenu(workspaceId, {
       connected: microConnected,
@@ -57,6 +73,13 @@ export function buildWorkspaceTabContextMenu({
     }),
     people: workspace ? createWorkspacePeopleItems(workspace, { onClose: onDismiss }) : [],
     lifecycle: workspace ? createWorkspaceLifecycleItems(workspace, { onClose: onDismiss }) : [],
+  });
+}
+
+function getArchivedWorkspaceTabIds(order: string[]): string[] {
+  return order.filter((id) => {
+    const workspace = selectWorkspaceById.select(appStore.state, id);
+    return workspace ? isArchivedOrPurged(workspace) : false;
   });
 }
 

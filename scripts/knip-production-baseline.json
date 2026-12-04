@@ -395,7 +395,6 @@
     ],
     "src/features/home/home-model.ts": [
       "hasRetiredWorkspaces",
-      "isArchivedOrPurged",
       "shouldReloadRetiredWorkspaces"
     ],
     "src/features/home/home-workspaces-persistence.ts": [

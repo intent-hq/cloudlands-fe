@@ -3687,6 +3687,7 @@
   "layout_workspaceTabGroup_rename_label": "重命名分组",
   "layout_workspaceTabGroup_ungroup_label": "取消分组",
   "layout_workspaceTabGroup_unnamed_label": "{color}分组",
+  "layout_workspaceTabStrip_closeArchived_label": "关闭所有已归档",
   "layout_workspaceTabStrip_close_ariaLabel": "关闭 {name}",
   "layout_workspaceTabStrip_loading_ariaLabel": "正在加载工作区 {workspaceId}",
   "layout_workspaceTabStrip_openSpaces_ariaLabel": "已打开的空间",
