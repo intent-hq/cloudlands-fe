@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.422.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.422.2...v2.422.3) (2026-12-04)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** load global skills for the Assistant's slash menu ([#5377](https://github.com/intent-hq/cloudlands-fe/issues/5377)) ([156e6f6](https://github.com/intent-hq/cloudlands-fe/commit/156e6f6cdeaaade2fd388683b665e882f621bc22))
+* **editor:** configure Monaco workers before any editor is created ([#5388](https://github.com/intent-hq/cloudlands-fe/issues/5388)) ([f66ee47](https://github.com/intent-hq/cloudlands-fe/commit/f66ee4779c3564274ec8b9501e29d04ec59f8a76))
+
 ## [2.422.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.422.1...v2.422.2) (2026-12-04)
 
 
