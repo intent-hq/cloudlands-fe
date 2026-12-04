@@ -29,13 +29,26 @@ export function openHomeWorkspaceFromEvent(
  * opens the workspace in a background tab. A Cmd/Ctrl-click elsewhere on the row stays
  * multi-select.
  */
-export function isHomeBackgroundOpen(event: MouseEvent): boolean {
+function isHomeBackgroundOpen(event: MouseEvent): boolean {
   if (isNestedControl(event)) return false;
   if (event.button === 1) return true;
   if (event.button !== 0 || event.shiftKey || event.altKey || !isCmdClickModifier({ event })) {
     return false;
   }
   return event.target instanceof Element && !!event.target.closest('[data-home-workspace-title]');
+}
+
+/** Opens `id` in a background tab when {@link isHomeBackgroundOpen}; true when it did. */
+export function openHomeWorkspaceInBackgroundFromEvent(
+  event: MouseEvent,
+  id: string,
+  onopen: (id: string) => void,
+): boolean {
+  if (!isHomeBackgroundOpen(event)) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  onopen(id);
+  return true;
 }
 
 /** How far (px) the second press may land from the first and still count as a double-click. */

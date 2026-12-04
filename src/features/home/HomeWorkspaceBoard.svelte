@@ -18,7 +18,6 @@
     ontoggleselect,
     onrangeselect,
     onopen,
-    onopenbackground,
     doubleClick,
     oncontextmenu,
     archived = false,
@@ -37,7 +36,6 @@
     ontoggleselect: (id: string) => void;
     onrangeselect: (id: string) => void;
     onopen: (id: string) => void;
-    onopenbackground: (id: string) => void;
     /** Home's double-click opener; card clicks arm it. */
     doubleClick: HomeDoubleClickOpener;
     oncontextmenu?: (event: MouseEvent | KeyboardEvent, workspace: Workspace) => void;
@@ -194,7 +192,6 @@
       {ontoggleselect}
       {onrangeselect}
       {onopen}
-      {onopenbackground}
       {doubleClick}
       {oncontextmenu}
       draggable={canDrag(workspace)}

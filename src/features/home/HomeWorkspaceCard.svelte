@@ -19,10 +19,12 @@
   import type { Workspace } from '$shared/types';
   import { m } from '$shared/paraglide/messages.js';
   import {
-    isHomeBackgroundOpen,
     openHomeWorkspaceFromEvent,
+    openHomeWorkspaceInBackgroundFromEvent,
     type HomeDoubleClickOpener,
   } from './home-workspace-opening';
+  import { store } from '$store/renderer/store';
+  import { restoreWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
   import { isHomeRangeClick, isHomeSelectionToggle } from './home-multi-select';
 
   let {
@@ -35,7 +37,6 @@
     ontoggleselect,
     onrangeselect,
     onopen,
-    onopenbackground,
     doubleClick,
     oncontextmenu,
     draggable = false,
@@ -53,8 +54,6 @@
     ontoggleselect: (id: string) => void;
     onrangeselect: (id: string) => void;
     onopen: (id: string) => void;
-    /** Opens the workspace tab without leaving Home. */
-    onopenbackground: (id: string) => void;
     /** Home's double-click opener; card clicks arm it. */
     doubleClick: HomeDoubleClickOpener;
     oncontextmenu?: (event: MouseEvent | KeyboardEvent, workspace: Workspace) => void;
@@ -66,6 +65,7 @@
     class?: string;
   } = $props();
 
+  const openInBackground = (id: string) => store.dispatch(restoreWorkspaceTab(id));
   const displayTitle = $derived(
     workspace.title.trim() ? workspace.title : m.workspace_links_untitled_label(),
   );
@@ -92,18 +92,14 @@
   onmousedown={(event) => {
     if (isHomeRangeClick(event) || event.button === 1) event.preventDefault();
   }}
-  onauxclick={(event) => {
-    if (event.button === 1 && isHomeBackgroundOpen(event)) onopenbackground(workspace.id);
-  }}
+  onauxclick={(event) =>
+    openHomeWorkspaceInBackgroundFromEvent(event, workspace.id, openInBackground)}
   onclick={(event) => {
     if (suppressClick?.active) {
       event.preventDefault();
       return;
     }
-    if (isHomeBackgroundOpen(event)) {
-      onopenbackground(workspace.id);
-      return;
-    }
+    if (openHomeWorkspaceInBackgroundFromEvent(event, workspace.id, openInBackground)) return;
     doubleClick.arm(event, workspace.id);
     if (isHomeSelectionToggle(event)) ontoggleselect(workspace.id);
     else if (isHomeRangeClick(event)) onrangeselect(workspace.id);
