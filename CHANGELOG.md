@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.424.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.424.0...v2.424.1) (2026-12-04)
+
+
+### 🐛 Bug Fixes
+
+* **sidebar:** stop hiding empty sections; put related workspaces behind Labs ([#5401](https://github.com/intent-hq/cloudlands-fe/issues/5401)) ([3ce97c5](https://github.com/intent-hq/cloudlands-fe/commit/3ce97c5a37c2824a09b8c403a3b2f3a21008df06))
+
 ## [2.424.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.423.0...v2.424.0) (2026-12-04)
 
 
