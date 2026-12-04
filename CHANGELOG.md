@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.424.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.423.0...v2.424.0) (2026-12-04)
+
+
+### 🚀 Features
+
+* **notes:** rename the spec and show its real title ([#5389](https://github.com/intent-hq/cloudlands-fe/issues/5389)) ([97009fd](https://github.com/intent-hq/cloudlands-fe/commit/97009fd74b318247fcf66cf6b1379b24acd44ebe))
+* **voice:** add Local Whisper dictation ([#5362](https://github.com/intent-hq/cloudlands-fe/issues/5362)) ([e6ac485](https://github.com/intent-hq/cloudlands-fe/commit/e6ac485d2c07036d06dee4640077a0dccc71f4c6))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.353 ([#5399](https://github.com/intent-hq/cloudlands-fe/issues/5399)) ([7918233](https://github.com/intent-hq/cloudlands-fe/commit/7918233844620cf4c9f74ea6e49ad6e884775732))
+
 ## [2.423.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.422.3...v2.423.0) (2026-12-04)
 
 
