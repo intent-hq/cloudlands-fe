@@ -22,8 +22,6 @@
     selectAllTabs,
     selectFocusedPanelId,
   } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
-  import { selectTerminalsForWorkspace } from '$store/renderer/slices/terminals/terminals-selectors';
-  import { selectWorkspaceScriptsConfirmedEmpty } from '$store/renderer/slices/scripts/scripts-selectors';
   import OpenComboButton from '$features/external-editors/components/OpenComboButton.svelte';
   import NotesTidyUpModal from '$features/notes/components/NotesTidyUpModal.svelte';
   import {
@@ -330,16 +328,12 @@
   const selectedTabIds = selectMultiSelectSidebarSelectedTabIds(workspaceIdStore);
   const panelLayoutIdStore = writable(panelLayoutId);
   $effect(() => panelLayoutIdStore.set(panelLayoutId));
-  // Shells, like Related, shows only while it has something to list.
-  const terminals$ = selectTerminalsForWorkspace(workspaceIdStore);
-  const scriptsConfirmedEmpty$ = selectWorkspaceScriptsConfirmedEmpty(workspaceIdStore);
   const tabAvailability = $derived({
     collaborator: isCollaborator,
     canOperateScripts: !!$scriptContext$,
     plainFolder,
     people: showPeople,
     related: showRelated,
-    shells: (!isCollaborator && $terminals$.length > 0) || !$scriptsConfirmedEmpty$,
   });
   const selectedTabs = $derived(normalizeSelectedTabs($selectedTabIds, tabAvailability));
   let agentSearchQuery = $state('');

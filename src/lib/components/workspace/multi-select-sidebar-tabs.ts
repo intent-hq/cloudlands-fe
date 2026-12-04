@@ -122,7 +122,7 @@ export const HIDEABLE_TAB_IDS: ReadonlySet<TabId> = new Set<TabId>([
 const GIT_ONLY_TAB_IDS: ReadonlySet<TabId> = new Set<TabId>(['changes']);
 
 /**
- * What the workspace has to show. People, Related and Shells show only with content,
+ * What the workspace has to show. People and Related show only with content,
  * like Changes only outside plain folders and owner-only sections only for owners.
  */
 export interface SidebarTabAvailability {
@@ -131,13 +131,11 @@ export interface SidebarTabAvailability {
   plainFolder?: boolean;
   people?: boolean;
   related?: boolean;
-  shells?: boolean;
 }
 
 const CONTENT_GATES: Partial<Record<TabId, keyof SidebarTabAvailability>> = {
   people: 'people',
   related: 'related',
-  shell: 'shells',
 };
 
 export function isSidebarTabAvailable(tabId: TabId, availability: SidebarTabAvailability): boolean {

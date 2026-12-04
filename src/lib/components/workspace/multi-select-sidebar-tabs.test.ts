@@ -7,15 +7,13 @@ import {
 import { selectMultiSelectSidebarSelectedTabIds } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
 import type { StoreState } from '$store/renderer/types';
 
-const withContent = { shells: true };
-
 describe('multi-select sidebar tabs', () => {
   it('keeps valid selections and migrates the old overview to agents', () => {
     expect([...normalizeSelectedTabs(['unknown', 'changes', 'files'])]).toEqual([
       'changes',
       'files',
     ]);
-    expect([...normalizeSelectedTabs(['browser', 'shell'], withContent)]).toEqual([
+    expect([...normalizeSelectedTabs(['browser', 'shell'])]).toEqual([
       'browser',
       'shell',
     ]);
@@ -25,15 +23,9 @@ describe('multi-select sidebar tabs', () => {
   });
 
   it('drops persisted browser and shell selections for collaborators (multiplayer w3)', () => {
-    const collaborator = { ...withContent, collaborator: true };
+    const collaborator = { collaborator: true };
     expect([...normalizeSelectedTabs(['browser', 'shell'], collaborator)]).toEqual(['agents']);
     expect([...normalizeSelectedTabs(['shell', 'files'], collaborator)]).toEqual(['files']);
-  });
-
-  it('always keeps Browsers and keeps Shells only while it has something to show', () => {
-    expect([...normalizeSelectedTabs(['browser', 'shell'])]).toEqual(['browser']);
-    expect([...normalizeSelectedTabs(['shell', 'files'])]).toEqual(['files']);
-    expect([...normalizeSelectedTabs(['shell'], { shells: true })]).toEqual(['shell']);
   });
 
   it('allows People for collaborators and drops it when sharing is unavailable', () => {
@@ -69,7 +61,7 @@ describe('multi-select sidebar tabs', () => {
 });
 
 it('keeps a Manager saved-script Shell selection while still stripping Browser', () => {
-  const manager = { ...withContent, collaborator: true };
+  const manager = { collaborator: true };
   expect([...normalizeSelectedTabs(['shell'], { ...manager, canOperateScripts: true })]).toEqual([
     'shell',
   ]);
