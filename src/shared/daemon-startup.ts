@@ -42,6 +42,8 @@ const snapshotSchema = z
     progress: progress.optional(),
     estimatedRemainingMs: count.optional(),
     finalizingStep: z.enum(['anchors', 'committing', 'services']).optional(),
+    // Unknown or misplaced steps from a newer daemon fall back to generic preparing UI.
+    preparingStep: z.enum(['recoveringDatabase', 'migratingDatabase']).optional().catch(undefined),
     failure: z.object({ code: z.string().min(1), message: z.string().min(1) }).optional(),
   })
   .refine((s) => {

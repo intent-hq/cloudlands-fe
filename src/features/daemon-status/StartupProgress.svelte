@@ -13,6 +13,8 @@
 
   // The protocol's progress counters reset this long after the last change.
   const UNCHANGED_AFTER_MS = 30_000;
+  // A named preparing step has no counters, so its work age is its duration.
+  const SLOW_STEP_AFTER_MS = 20_000;
 
   let { state }: { state: DaemonStartupState } = $props();
   const failed = $derived(state.state === 'failed' || state.snapshot?.phase === 'failed');
@@ -21,6 +23,10 @@
   const finalizing = $derived(snapshot?.phase === 'finalizing' || snapshot?.phase === 'ready');
   const unchanged = $derived(indexing && (snapshot?.progressAgeMs ?? 0) >= UNCHANGED_AFTER_MS);
   const estimate = $derived(indexing && !unchanged ? snapshot?.estimatedRemainingMs : undefined);
+  const step = $derived(snapshot?.phase === 'preparing' ? snapshot.preparingStep : undefined);
+  const slowStep = $derived(
+    step !== undefined && (snapshot?.progressAgeMs ?? 0) >= SLOW_STEP_AFTER_MS,
+  );
   const progress = $derived(indexing ? snapshot?.progress : undefined);
   const fraction = $derived(
     progress && progress.totalNotes > 0 ? progress.completedNotes / progress.totalNotes : null,
@@ -54,13 +60,13 @@
       {m.daemonStartup_failed_description()}
     </p>
   {:else}
-    {#if fraction !== null}
+    {#if fraction !== null || step}
       <RecoveryProgress class="mt-4" value={fraction} labelledby="daemon-startup-title" />
     {/if}
-    {#if !snapshot || indexing || finalizing}
+    {#if !snapshot || indexing || finalizing || step}
       <div
         id="daemon-startup-description"
-        class="{fraction !== null
+        class="{fraction !== null || step
           ? 'mt-3'
           : 'mt-2'} flex flex-col items-center gap-0.5 text-sm text-muted-foreground tabular-nums"
       >
@@ -88,6 +94,17 @@
           </p>
         {:else if finalizing}
           <p>{m.daemonStartup_finalizing_description()}</p>
+        {:else if step}
+          <p class="text-foreground" data-testid="daemon-startup-step">
+            {step === 'recoveringDatabase'
+              ? m.daemonStartup_recoveringDatabase_label()
+              : m.daemonStartup_migratingDatabase_label()}
+          </p>
+          {#if slowStep}
+            <p class="text-balance" data-testid="daemon-startup-slow-step">
+              {m.daemonStartup_slowStep_description()}
+            </p>
+          {/if}
         {/if}
       </div>
     {/if}
