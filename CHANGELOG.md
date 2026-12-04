@@ -4,6 +4,20 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.423.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.422.3...v2.423.0) (2026-12-04)
+
+
+### 🚀 Features
+
+* add fal.ai dictation settings ([#5373](https://github.com/intent-hq/cloudlands-fe/issues/5373)) ([3818208](https://github.com/intent-hq/cloudlands-fe/commit/38182081ac35cf7c81e96c17ae83a5ef3bd8ffd7))
+* **startup:** show the daemon's named startup step ([#5392](https://github.com/intent-hq/cloudlands-fe/issues/5392)) ([b3382c3](https://github.com/intent-hq/cloudlands-fe/commit/b3382c33cf4f2bcf32c2bcf66717d03f779bb344))
+* **tabs:** add Close all archived to the workspace tab menu ([#5394](https://github.com/intent-hq/cloudlands-fe/issues/5394)) ([263af92](https://github.com/intent-hq/cloudlands-fe/commit/263af928826137e7b7bc6e93495bb7ad4a89aeac))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.351 ([#5397](https://github.com/intent-hq/cloudlands-fe/issues/5397)) ([a8f8f69](https://github.com/intent-hq/cloudlands-fe/commit/a8f8f699129913086189e166fcd3b0f6ae785bc5))
+
 ## [2.422.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.422.2...v2.422.3) (2026-12-04)
 
 
