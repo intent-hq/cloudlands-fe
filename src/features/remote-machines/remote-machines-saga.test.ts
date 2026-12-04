@@ -405,6 +405,50 @@ describe('remote machines saga — orchestrator', () => {
   });
 });
 
+// The first connect moves the generation without `backendReconnected`, so the
+// principal read is the only signal that a backend is up (New Workspace's Runner
+// row stayed hidden after startup once the Labs flag stopped triggering a read).
+describe('remote machines saga — first connect', () => {
+  it('loads the machines of a regular backend once its principal is read', async () => {
+    const mock = backend({ remoteMachines: 1, remoteInitialAgent: 1 });
+    invoke.mockResolvedValue(null);
+    start();
+    admitLegacyPrincipal('owner');
+    channel.put({ type: 'principal/received' });
+    await vi.waitFor(() => expect(store.state.remoteMachines.supported).toBe(true));
+    expect(store.state.remoteMachines.initialAgentPlacement).toBe(true);
+    expect(Object.keys(store.state.remoteMachines.machines)).toEqual(['d-mac']);
+    const lists = mock.requests.filter((r) => r.method === 'remoteMachines.list').length;
+    channel.put({ type: 'principal/received' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mock.requests.filter((r) => r.method === 'remoteMachines.list')).toHaveLength(lists);
+  });
+
+  it('does not read again while the reconnect read is still running', async () => {
+    const mock = backend({ remoteMachines: 1 });
+    invoke.mockResolvedValue(null);
+    start();
+    admitLegacyPrincipal('owner');
+    dispatch(backendReconnected());
+    channel.put({ type: 'principal/received' });
+    await vi.waitFor(() => expect(store.state.remoteMachines.supported).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mock.requests.filter((r) => r.method === 'remoteMachines.list')).toHaveLength(1);
+  });
+
+  it('reads once per connection on a backend without remote machines', async () => {
+    const mock = backend({});
+    invoke.mockResolvedValue(null);
+    start();
+    admitLegacyPrincipal('owner');
+    channel.put({ type: 'principal/received' });
+    await vi.waitFor(() => expect(mock.requests.map((r) => r.method)).toContain('executor.list'));
+    channel.put({ type: 'principal/received' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mock.requests.filter((r) => r.method === 'executor.list')).toHaveLength(1);
+  });
+});
+
 describe('a runner that became an orchestrator', () => {
   it('says it was removed from the runners', async () => {
     start();
