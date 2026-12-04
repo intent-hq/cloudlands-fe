@@ -19,6 +19,7 @@
   import { buildHomeListGroups } from './home-workspace-labels';
   import {
     createHomeDoubleClickOpener,
+    isHomeBackgroundOpen,
     openHomeWorkspaceFromEvent,
   } from './home-workspace-opening';
   import { createHomeBulkMenu, createHomeWorkspaceMenu } from './home-workspace-menu';
@@ -60,6 +61,7 @@
     selectKnownReposLoaded,
   } from '$store/renderer/slices/known-repos/known-repos-selectors';
   import { loadKnownRepos } from '$store/renderer/slices/known-repos/known-repos-slice';
+  import { restoreWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
   import {
     openPanel,
     closePanel,
@@ -154,10 +156,19 @@
     updateView({ selectedId: id });
     openWorkspace(id);
   }
+  function openWorkspaceInBackground(id: string) {
+    store.dispatch(restoreWorkspaceTab(id));
+  }
   const doubleClick = createHomeDoubleClickOpener(openSelectedWorkspace);
   function activateListRow(event: MouseEvent | KeyboardEvent, id: string) {
     if (event instanceof KeyboardEvent) {
       openHomeWorkspaceFromEvent(event, id, openWorkspace);
+      return;
+    }
+    if (isHomeBackgroundOpen(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      openWorkspaceInBackground(id);
       return;
     }
     doubleClick.arm(event, id);
@@ -473,6 +484,7 @@
     ontoggleselect: selection.toggle,
     onrangeselect: selection.range,
     onopen: openWorkspace,
+    onopenbackground: openWorkspaceInBackground,
     doubleClick,
     oncontextmenu: showWorkspaceMenu,
   });

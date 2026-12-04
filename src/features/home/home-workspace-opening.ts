@@ -24,6 +24,20 @@ export function openHomeWorkspaceFromEvent(
   return true;
 }
 
+/**
+ * A middle click on a row, or a Cmd/Ctrl-click on its title (`data-home-workspace-title`),
+ * opens the workspace in a background tab. A Cmd/Ctrl-click elsewhere on the row stays
+ * multi-select.
+ */
+export function isHomeBackgroundOpen(event: MouseEvent): boolean {
+  if (isNestedControl(event)) return false;
+  if (event.button === 1) return true;
+  if (event.button !== 0 || event.shiftKey || event.altKey || !isCmdClickModifier({ event })) {
+    return false;
+  }
+  return event.target instanceof Element && !!event.target.closest('[data-home-workspace-title]');
+}
+
 /** How far (px) the second press may land from the first and still count as a double-click. */
 const DOUBLE_CLICK_SLOP_PX = 16;
 /**

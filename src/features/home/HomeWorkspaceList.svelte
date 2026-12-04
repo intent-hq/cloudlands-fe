@@ -65,7 +65,7 @@
     showRepository: boolean;
     showRepositoryOwner: boolean;
     menu: (workspace: Workspace) => SidebarMenuEntry[];
-    /** Row click or keyboard activation; Home decides whether it opens or selects. */
+    /** Row click, middle click or keyboard activation; Home decides whether it opens or selects. */
     onopen: (event: MouseEvent | KeyboardEvent, id: string) => void;
     /** Context menu request; `option` anchors the keyboard (ContextMenu, Shift+F10) case. */
     onmenu: (event: MouseEvent | KeyboardEvent, workspace: Workspace, option?: HTMLElement) => void;
@@ -145,8 +145,11 @@
     class="home-list-row h-12 items-center border-b border-border px-3 py-1"
     data-home-workspace={item.id}
     onclick={(event) => onopen(event, item.id)}
+    onauxclick={(event) => {
+      if (event.button === 1) onopen(event, item.id);
+    }}
     onmousedown={(event) => {
-      if (isHomeRangeClick(event)) event.preventDefault();
+      if (isHomeRangeClick(event) || event.button === 1) event.preventDefault();
     }}
     oncontextmenu={(event) => onmenu(event, item)}
   >
@@ -194,6 +197,7 @@
             ><Tooltip.Trigger
               >{#snippet child({ props: homeTooltipProps })}<span
                   {...homeTooltipProps}
+                  data-home-workspace-title
                   class="home-row-title truncate font-medium">{displayTitle}</span
                 >{/snippet}</Tooltip.Trigger
             ><Tooltip.Content>{displayTitle}</Tooltip.Content></Tooltip.Root

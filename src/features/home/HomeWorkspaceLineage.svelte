@@ -25,6 +25,7 @@
     ontoggleselect,
     onrangeselect,
     onopen,
+    onopenbackground,
     doubleClick,
     oncontextmenu,
   }: {
@@ -40,6 +41,7 @@
     ontoggleselect: (id: string) => void;
     onrangeselect: (id: string) => void;
     onopen: (id: string) => void;
+    onopenbackground: (id: string) => void;
     doubleClick: HomeDoubleClickOpener;
     oncontextmenu?: (event: MouseEvent | KeyboardEvent, workspace: Workspace) => void;
   } = $props();
@@ -248,6 +250,7 @@
             {ontoggleselect}
             {onrangeselect}
             {onopen}
+            {onopenbackground}
             {doubleClick}
             {oncontextmenu}
             suppressClick={panClick}
