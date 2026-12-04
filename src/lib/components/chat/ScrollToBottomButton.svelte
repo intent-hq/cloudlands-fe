@@ -8,15 +8,17 @@
     onclick: () => void;
     disabled?: boolean;
     floating?: boolean;
+    /** Smaller floating button that shares the condensed watch tray row. */
+    compact?: boolean;
   }
 
-  let { onclick, disabled = false, floating = false }: Props = $props();
+  let { onclick, disabled = false, floating = false, compact = false }: Props = $props();
   const label = $derived(m.chat_chatPanel_scrollToBottom_tooltip());
 </script>
 
 <Button
   variant={floating ? 'floating' : 'ghost-light'}
-  size="icon-sm"
+  size={floating && !compact ? 'icon' : 'icon-sm'}
   class={floating ? 'rounded-full' : undefined}
   data-testid={floating ? 'chat-floating-scroll-to-bottom-button' : 'chat-scroll-to-bottom-button'}
   {onclick}

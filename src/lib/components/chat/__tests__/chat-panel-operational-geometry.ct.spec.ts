@@ -31,10 +31,7 @@ for (const theme of ['light', 'dark'] as const) {
           await unlockFollow();
           const message = component.locator(`[data-message-id="${messageId}"]`);
           await message.evaluate((node) => node.scrollIntoView({ block: 'center' }));
-          await expect(message.getByTestId('response-group-disclosure')).toHaveAttribute(
-            'aria-expanded',
-            'true',
-          );
+          await message.getByTestId('response-group-disclosure').click();
           await message.evaluate((node) => node.scrollIntoView({ block: 'center' }));
           const rows = message.locator('[data-chat-operational-row]');
           // The expanded group's child rows join through the operational row
@@ -86,10 +83,6 @@ for (const theme of ['light', 'dark'] as const) {
             // Measure relative to the message container: expanding can toggle
             // the transcript scrollbar, which shifts absolute coordinates.
             const staticRow = message.getByTestId('reasoning-tool-call').first();
-            const reasoningTrigger = staticRow.getByTestId('reasoning-disclosure');
-            await expect(reasoningTrigger).toHaveAttribute('aria-expanded', 'true');
-            await reasoningTrigger.click();
-            await expect(reasoningTrigger).toHaveAttribute('aria-expanded', 'false');
             const measureRow = () =>
               staticRow.evaluate((element) => {
                 const row = element.querySelector('[data-operational-disclosure-row]')!;
@@ -98,7 +91,7 @@ for (const theme of ['light', 'dark'] as const) {
                 return [box.left - host.left, box.right - host.left, box.height];
               });
             const beforeExpansion = await measureRow();
-            await reasoningTrigger.click();
+            await staticRow.getByTestId('reasoning-disclosure').click();
             await expect(staticRow.locator('[data-operational-expanded-content]')).toBeVisible();
             const afterExpansion = await measureRow();
             expect(afterExpansion).toEqual(beforeExpansion);

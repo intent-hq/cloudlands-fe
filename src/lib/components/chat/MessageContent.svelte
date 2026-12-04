@@ -21,7 +21,10 @@
   import { isHydrationPending, mergeHydratedContent } from './block-hydration';
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
-  import { selectCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+  import {
+    selectCollapseIntermediateOutput,
+    selectCollapseToolRuns,
+  } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { groupMessageBlocks } from './operational-run-collapse';
   import {
     prepareMessageBlocks,
@@ -113,8 +116,6 @@
     messageId?: string;
     /** True when this message is the conversation's final assistant message. */
     isLastConversationMessage?: boolean;
-    activityStartedAt?: number;
-    activityDurationMs?: number;
   }
 
   let {
@@ -126,8 +127,6 @@
     agentId,
     messageId,
     isLastConversationMessage = false,
-    activityStartedAt,
-    activityDurationMs,
   }: Props = $props();
   const responseActivity = getResponseActivityContext();
   const proseInsetClass = $derived(
@@ -196,12 +195,15 @@
 
   // Group content blocks by <group:Name> tags at the ContentBlock level.
   const collapseToolRuns$ = selectCollapseToolRuns();
+  const collapseIntermediateOutput$ = selectCollapseIntermediateOutput();
   const sharedResponse = $derived(role === 'assistant' && responseActivity?.enabled);
   const groupedBlocks = $derived(
     groupMessageBlocks(
       blocks,
       isStreaming,
-      role === 'assistant' && $collapseToolRuns$ && !sharedResponse,
+      (role === 'assistant' || !$collapseIntermediateOutput$) &&
+        $collapseToolRuns$ &&
+        !sharedResponse,
     ),
   );
   const answerLeaves = $derived(
@@ -730,7 +732,7 @@
       />
     {:else}
       <ThinkingBlock
-        forceExpanded={!$collapseToolRuns$ || !!sharedResponse}
+        forceExpanded={($collapseIntermediateOutput$ && !$collapseToolRuns$) || !!sharedResponse}
         {searchPath}
         saved={operationalPanel.state(rowKey, () => ({}))}
         {allowFileMedia}
@@ -849,10 +851,7 @@
         searchPath={chatSearchBlockPath(blockIndex)}
         reasoningPhase={group.isReasoningPhase}
         collapsedRun={group.collapsedRun}
-        turnActivity={group.turnActivity}
-        {activityStartedAt}
-        {activityDurationMs}
-        forceExpanded={!$collapseToolRuns$ || (role === 'assistant' && !group.turnActivity)}
+        forceExpanded={($collapseIntermediateOutput$ && !$collapseToolRuns$) || !!sharedResponse}
         adjacentOperationalRow={isAdjacentOperationalClusterRow(
           groupedBlocks,
           blockIndex,
@@ -914,7 +913,7 @@
 
 <div
   class="flex flex-col gap-0 {sharedResponse && proseInset === 'message'
-    ? `${REQUEST_OPERATIONAL_GUTTER_CLASS} [&_[data-operational-disclosure-row]]:opacity-60 [&_[data-reasoning-expanded-body]]:opacity-60`
+    ? REQUEST_OPERATIONAL_GUTTER_CLASS
     : ''}"
   style="contain: layout style paint;"
   data-operational-stack

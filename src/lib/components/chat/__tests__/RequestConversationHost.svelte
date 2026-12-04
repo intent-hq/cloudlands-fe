@@ -8,7 +8,7 @@
   import { followBottom } from '$lib/utils/smartScroll';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
-  import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import { setCollapseIntermediateOutput } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { provideOperationalPanel } from '../operational-panel.svelte';
   import RequestConversation from '../RequestConversation.svelte';
   import RequestWatchingTray from '../RequestWatchingTray.svelte';
@@ -38,7 +38,7 @@
     ? startRootStoreLifecycle(store, { startSagas: () => [] })
     : () => {};
   onDestroy(dispose);
-  store.dispatch(setCollapseToolRuns(true));
+  store.dispatch(setCollapseIntermediateOutput(true));
   let viewport: HTMLDivElement | undefined = $state();
   let conversation: RequestConversation | undefined = $state();
   let importantBelow = $state(false);

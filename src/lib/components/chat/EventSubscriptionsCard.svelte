@@ -42,10 +42,9 @@
     faTriangleExclamation,
   } from '@fortawesome/free-solid-svg-icons';
   import type { AgentMessage, Workspace } from '$shared/types';
-  import AutomaticEventDetail from './AutomaticEventDetail.svelte';
+  import AutomaticInputDetails from './AutomaticInputDetails.svelte';
   import UpdateSourceAvatar from './UpdateSourceAvatar.svelte';
   import WatchPill from './WatchPill.svelte';
-  import WatchDetailsCard from './WatchDetailsCard.svelte';
   import { automaticInputRow } from './automatic-input-row';
   import { hasAutomaticMessageFailure } from './event-wake-summary';
   import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution';
@@ -215,8 +214,9 @@
   const workersIncomplete$ = selectAgentWorkersIncomplete(workspaceIdStore, agentIdStore);
   const workerCount = $derived($workerRows$.length);
   const workersFailed = $derived(!isolatedPreview && isActive && $workerEntry$.status === 'failed');
+  // The full transcript card reports load failures inside each row.
   const needsAttention = $derived(
-    attention || scriptsFailed || workersFailed || hooksFailed || prsFailed,
+    grouped && (attention || scriptsFailed || workersFailed || hooksFailed || prsFailed),
   );
   // A truncated view with no rows left still needs its "may not be listed" note.
   const workersTruncated = $derived(
@@ -263,7 +263,7 @@
       : $agentSubscriptionLane$.visible || hasHooks || hasPrs || hasScripts || hasWorkers,
   );
   const hasSubscriptions = $derived(
-    hasEventSubscriptions || pendingCount > 0 || historyCount > 0 || needsAttention,
+    hasEventSubscriptions || (grouped && (pendingCount > 0 || historyCount > 0)) || needsAttention,
   );
   const totalCount = $derived(
     isolatedPreview
@@ -322,7 +322,7 @@
     if (tray) {
       if (needsAttention) return m.chat_eventSubscriptions_needsAttention_label();
       if (totalCount > 0) return m.chat_request_watching_label();
-      if (pendingCount > 0) return m.chat_failureRecovery_queued_label();
+      if (pendingCount > 0) return m.chat_watchTray_updates_label();
       return m.chat_eventSubscriptions_eventsHeading_label();
     }
     if (grouped) {
@@ -369,6 +369,15 @@
   let trayCategory = $state<string | null>(null);
   const countLabel = (count: number, suffix = '') =>
     count > 0 ? formatInteger(count) + suffix : undefined;
+  const titleFor = (
+    count: number,
+    one: (inputs: { count: string }) => string,
+    many: (inputs: { count: string }) => string,
+    suffix = '',
+  ) =>
+    count > 0
+      ? (count === 1 && !suffix ? one : many)({ count: formatInteger(count) + suffix })
+      : undefined;
   const trayCategories = $derived.by((): WatchTrayCategory[] => {
     if (isolatedPreview)
       return [
@@ -392,6 +401,11 @@
             (monitor) => monitor.state === 'active' && reviewMonitorTrayStatus(monitor).attention,
           ),
         visible: hasPrs || prsFailed,
+        title: titleFor(
+          storedPrCount || prCount,
+          m.chat_watchTray_prsTitle_one,
+          m.chat_watchTray_prsTitle_many,
+        ),
         content: prRows,
       },
       {
@@ -400,6 +414,11 @@
         count: countLabel(storedHookCount || hookCount),
         attention: hooksFailed || storedHooks.some((hook) => !!hook.lastError),
         visible: hasHooks || hooksFailed,
+        title: titleFor(
+          storedHookCount || hookCount,
+          m.chat_watchTray_hooksTitle_one,
+          m.chat_watchTray_hooksTitle_many,
+        ),
         content: hookRows,
       },
       {
@@ -408,6 +427,12 @@
         count: countLabel(scriptCount, $scriptPage$.nextCursor ? '+' : ''),
         attention: scriptsFailed,
         visible: hasScripts,
+        title: titleFor(
+          scriptCount,
+          m.chat_watchTray_scriptsTitle_one,
+          m.chat_watchTray_scriptsTitle_many,
+          $scriptPage$.nextCursor ? '+' : '',
+        ),
         content: scriptRows,
       },
       {
@@ -416,6 +441,12 @@
         count: countLabel($agentSubscriptionLane$.count + workerCount, workersPartial ? '+' : ''),
         attention: workersFailed,
         visible: $agentSubscriptionLane$.visible || hasWorkers,
+        title: titleFor(
+          $agentSubscriptionLane$.count + workerCount,
+          m.chat_agentSubscriptions_waitingForAgents_one,
+          m.chat_agentSubscriptions_waitingForAgents_many,
+          workersPartial ? '+' : '',
+        ),
         content: agentRows,
       },
       ...queueAndHistory(),
@@ -425,10 +456,15 @@
     return [
       {
         id: 'queued',
-        label: m.chat_failureRecovery_queued_label(),
+        label: m.chat_watchTray_updates_label(),
         count: countLabel(pendingCount),
         attention: attention || !!pendingMessages?.some(hasAutomaticMessageFailure),
         visible: pendingCount > 0,
+        title: titleFor(
+          pendingCount,
+          m.chat_watchTray_queuedTitle_one,
+          m.chat_watchTray_queuedTitle_many,
+        ),
         content: queuedRows,
       },
       {
@@ -436,6 +472,11 @@
         label: m.chat_eventSubscriptions_eventsHeading_label(),
         count: countLabel(historyCount),
         visible: historyCount > 0,
+        title: titleFor(
+          historyCount,
+          m.chat_watchTray_eventsTitle_one,
+          m.chat_watchTray_eventsTitle_many,
+        ),
         content: historyRows,
       },
     ];
@@ -443,6 +484,10 @@
 
   $effect(() => {
     visible = hasSubscriptions;
+    // The parent's reset would run after this mount report; clear on unmount instead.
+    return () => {
+      visible = false;
+    };
   });
 
   function loadDisclosure() {
@@ -498,12 +543,12 @@
 </script>
 
 {#snippet subscriptionContents(expanded: boolean)}
-  {#if pendingCount > 0}
+  {#if grouped && pendingCount > 0}
     <div class="min-w-0 max-w-full" data-testid="event-subscriptions-pending">
       {@render pendingContent?.()}
     </div>
   {/if}
-  {#if historyCount > 0 && expanded}
+  {#if grouped && historyCount > 0 && expanded}
     <div class="min-w-0 max-w-full" data-testid="event-subscriptions-history">
       {@render historyContent?.()}
     </div>
@@ -670,9 +715,7 @@
           />{/if}
       {/snippet}
       {#snippet children()}
-        <WatchDetailsCard title={row.title}>
-          <AutomaticEventDetail {message} {workspace} ownsMessageIdentity={false} />
-        </WatchDetailsCard>
+        <AutomaticInputDetails {message} {workspace} />
       {/snippet}
     </WatchPill>
   {/each}

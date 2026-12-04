@@ -26,6 +26,7 @@
     updateMeta,
     activitySticky = true,
     hideTraceOnlyControl = false,
+    peek = false,
     triggerContent,
   }: {
     replyId: string;
@@ -46,21 +47,10 @@
     updateMeta?: Snippet<[string]>;
     activitySticky?: boolean;
     hideTraceOnlyControl?: boolean;
+    /** Hold the live work to its peek, for an update row's collapsed preview. */
+    peek?: boolean;
     triggerContent?: Snippet;
   } = $props();
-
-  function measurePrompt(node: HTMLElement) {
-    const prompt = node
-      .closest('[data-live-request-section]')
-      ?.querySelector<HTMLElement>('[data-request-prompt]');
-    if (!prompt) return;
-    const update = () =>
-      node.style.setProperty('--request-prompt-height', `${prompt.offsetHeight}px`);
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(prompt);
-    return { destroy: () => observer.disconnect() };
-  }
 </script>
 
 {#snippet absorbedTrace()}
@@ -82,7 +72,7 @@
   </ListView>
 {/snippet}
 
-<div data-request-reply={replyId} class="min-w-0" use:measurePrompt>
+<div data-request-reply={replyId} class="min-w-0">
   <ConversationResponse
     {reasoningAsText}
     responseKey={replyId}
@@ -92,6 +82,7 @@
     {activitySticky}
     {hideTraceOnlyControl}
     showLiveToolPreview={false}
+    {peek}
     foldProgressText
     summaryContent={updateMeta}
     traceContent={triggerContent ?? (absorbedWakes.length > 0 ? absorbedTrace : undefined)}
@@ -108,6 +99,7 @@
           data-message-role={message.role}
           data-message-index={messageIndex?.(message.id)}
           data-turn-number={turnNumber?.(message.id)}
+          data-response-answer-message={message.id === view.answerMessageId ? '' : undefined}
           hidden={!visibleMessageIds?.has(message.id) && !view.isMessageVisible(message.id)}
           class="min-w-0"
         >

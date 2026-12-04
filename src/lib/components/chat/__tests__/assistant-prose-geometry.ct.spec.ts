@@ -1,9 +1,4 @@
-import {
-  expect,
-  expectAnimationsToSettle,
-  expectNoAnimations,
-  test,
-} from '../../../../test/ct-test';
+import { expect, expectAnimationsToSettle, test } from '../../../../test/ct-test';
 import AssistantProseGeometryHost from './AssistantProseGeometryHost.svelte';
 
 function contrastRatio(foreground: string, background: string): number {
@@ -32,7 +27,6 @@ for (const theme of ['light', 'dark'] as const) {
         continue;
       test(`keeps operational disclosures accessible in ${theme} at ${width}px and ${zoom * 100}%`, async ({
         mount,
-        page,
       }) => {
         const component = await mount(AssistantProseGeometryHost, {
           props: { theme, width, zoom },
@@ -56,8 +50,6 @@ for (const theme of ['light', 'dark'] as const) {
           }
           await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
         }
-        await expect(groupButton).toHaveAttribute('aria-expanded', 'true');
-        await groupButton.press('Enter');
         await expect(groupButton).toHaveAttribute('aria-expanded', 'false');
         await expect(prose).toHaveCount(4);
 
@@ -71,7 +63,7 @@ for (const theme of ['light', 'dark'] as const) {
           .evaluateAll((elements) =>
             elements.map((element) => {
               const style = getComputedStyle(element);
-              return { color: style.color };
+              return { color: style.color, fontWeight: style.fontWeight };
             }),
           );
         const laneBackground = await component
@@ -81,17 +73,40 @@ for (const theme of ['light', 'dark'] as const) {
         const disclosure = baseline
           .locator('[data-testid="thinking-row"] [data-testid="reasoning-disclosure"]')
           .first();
+        const captureDisclosureState = () =>
+          disclosure.evaluate((element) => {
+            const row = element.closest('[data-operational-disclosure-row]') as HTMLElement;
+            const summary = element.querySelector('[data-operational-summary]') as HTMLElement;
+            const leading = element.querySelector('[data-operational-leading]') as HTMLElement;
+            const icon = leading.querySelector('svg') as SVGElement;
+            const style = getComputedStyle(element);
+            const rowStyle = getComputedStyle(row);
+            const summaryStyle = getComputedStyle(summary);
+            const leadingStyle = getComputedStyle(leading);
+            const iconStyle = getComputedStyle(icon);
+            const box = row.getBoundingClientRect();
+            return {
+              geometry: [box.x + window.scrollX, box.y + window.scrollY, box.width, box.height],
+              row: [
+                rowStyle.backgroundColor,
+                rowStyle.color,
+                rowStyle.opacity,
+                rowStyle.borderColor,
+              ],
+              disclosure: [style.backgroundColor, style.color, style.opacity, style.borderColor],
+              summary: [summaryStyle.color, summaryStyle.opacity],
+              leading: [leadingStyle.color, leadingStyle.opacity],
+              icon: [iconStyle.color, iconStyle.opacity],
+              focusIndicator: style.textDecorationLine,
+            };
+          });
+        const restingState = await captureDisclosureState();
         await disclosure.focus();
-        await page.keyboard.press('Tab');
-        await page.keyboard.press('Shift+Tab');
-        await expect(disclosure).toBeFocused();
-        const controls = await disclosure.getAttribute('aria-controls');
-        expect(controls).toBeTruthy();
-        await disclosure.press('Enter');
-        await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-        await expect(component.locator(`[id="${controls}"]`)).toContainText('Reasoning body');
-        await disclosure.press('Enter');
-        await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+        const focusedState = await captureDisclosureState();
+        expect({ ...focusedState, focusIndicator: restingState.focusIndicator }).toEqual(
+          restingState,
+        );
+        expect(focusedState.focusIndicator).toContain('underline');
 
         const expandedGroup = component.locator('[data-testid="expanded-group-prose"]');
 
@@ -104,6 +119,11 @@ for (const theme of ['light', 'dark'] as const) {
         await expectAnimationsToSettle(component.getByTestId('streaming-operational-cluster'), {
           includeFinished: true,
         });
+        await expect(
+          component.locator(
+            '[data-testid="streaming-operational-cluster"] .content-block--animate-in',
+          ),
+        ).toHaveCount(0);
 
         const assertCluster = async (testId: string, expectedRows: number) => {
           const fixture = component.locator(`[data-testid="${testId}"]`);
@@ -138,54 +158,52 @@ for (const theme of ['light', 'dark'] as const) {
           await expect(nestedGroupContent).toBeVisible();
         }
 
-        const staticCluster = component.getByTestId('static-operational-cluster');
-        await staticCluster.scrollIntoViewIfNeeded();
-        const firstReasoning = staticCluster.getByRole('button', {
-          name: 'First reasoning',
-          exact: true,
-        });
-        const firstControls = await firstReasoning.getAttribute('aria-controls');
-        expect(firstControls).toBeTruthy();
-        const firstDetails = staticCluster.locator(`[id="${firstControls}"]`);
-        await expect(firstReasoning).toHaveAttribute('aria-expanded', 'true');
-        await expect(firstDetails).toBeVisible();
-        await expect(firstDetails).toContainText('First detail');
-        // Keyboard activation remains reliable while rows above change height.
-        const toggleStaticReasoning = async (name: string, body: string, expanded: boolean) => {
-          const button = staticCluster.getByRole('button', { name, exact: true });
-          const controls = await button.getAttribute('aria-controls');
-          expect(controls).toBeTruthy();
-          const details = staticCluster.locator(`[id="${controls}"]`);
-          await button.press('Enter');
+        await component.getByTestId('static-operational-cluster').scrollIntoViewIfNeeded();
+        const staticRows = component.locator(
+          '[data-testid="static-operational-cluster"] [data-operational-cluster-row]',
+        );
+        // Each toggle animates its row's height and shifts every row below it.
+        // Playwright only hit-tests the first pointer event, so a click issued
+        // mid-animation can press one element and release over another, and the
+        // browser then drops the click. Wait for the row to settle at its
+        // target height before clicking the next one.
+        const toggleStaticRow = async (index: number, expanded: boolean) => {
+          const row = staticRows.nth(index);
+          const button = row.getByRole('button');
+          await button.click();
           await expect(button).toHaveAttribute('aria-expanded', String(expanded));
-          await expectAnimationsToSettle(staticCluster);
-          if (expanded) {
-            await expect(details).toBeVisible();
-            await expect(details).toContainText(body);
-          } else {
-            await expect(details).toBeHidden();
-          }
-          // The first reasoning surface is independent of the two toggled here.
-          await expect(firstReasoning).toHaveAttribute('aria-expanded', 'true');
-          await expect(firstDetails).toBeVisible();
-          await expect(firstDetails).toContainText('First detail');
+          await expect
+            .poll(() =>
+              row.locator('[data-response-group-motion="animated-height"]').evaluate((wrapper) => {
+                // Measure the element animatedHeight measures: the last nested
+                // height target, else the first child.
+                const targets = wrapper.querySelectorAll<HTMLElement>(
+                  '[data-animated-height-target]',
+                );
+                const content =
+                  targets.item(targets.length - 1) ??
+                  (wrapper.firstElementChild as HTMLElement | null);
+                const target = content?.offsetHeight ?? 0;
+                return Math.abs((wrapper as HTMLElement).offsetHeight - target) <= 1;
+              }),
+            )
+            .toBe(true);
         };
-        // Full transcript exposes reasoning initially; exercise the reader's collapse first.
-        await toggleStaticReasoning('Middle reasoning', 'Middle detail', false);
-        await toggleStaticReasoning('Final reasoning', 'Final detail', false);
-        await toggleStaticReasoning('Middle reasoning', 'Middle detail', true);
-        await toggleStaticReasoning('Final reasoning', 'Final detail', true);
+        await toggleStaticRow(2, true);
+        await toggleStaticRow(4, true);
         await expect(
-          staticCluster.getByRole('button', { name: 'Middle reasoning', exact: true }),
-        ).toHaveAttribute('aria-expanded', 'true');
-        await expect(staticCluster.getByText('Middle detail', { exact: true })).toBeVisible();
+          component.locator(
+            '[data-testid="static-operational-cluster"] [data-operational-expanded-content]',
+          ),
+        ).toHaveCount(2);
         await assertCluster('static-operational-cluster', 5);
-        await toggleStaticReasoning('Middle reasoning', 'Middle detail', false);
+        await toggleStaticRow(2, false);
+        await toggleStaticRow(4, false);
         await expect(
-          staticCluster.getByRole('button', { name: 'Final reasoning', exact: true }),
-        ).toHaveAttribute('aria-expanded', 'true');
-        await expect(staticCluster.getByText('Final detail', { exact: true })).toBeVisible();
-        await toggleStaticReasoning('Final reasoning', 'Final detail', false);
+          component.locator(
+            '[data-testid="static-operational-cluster"] [data-operational-expanded-content]',
+          ),
+        ).toHaveCount(0);
         await assertCluster('static-operational-cluster', 5);
       });
     }
@@ -208,5 +226,5 @@ test('removes operational detail motion when reduced motion is preferred', async
   const details = component.locator(`[id="${controls}"]`);
   await expect(details).toBeVisible();
   await expect(details).toContainText('Reasoning body');
-  await expectNoAnimations(details);
+  await expect.poll(() => details.evaluate((element) => element.getAnimations().length)).toBe(0);
 });

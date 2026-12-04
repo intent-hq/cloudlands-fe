@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { openAssistantAgentFromEvent } from '$lib/utils/assistant-agent-link';
   /**
    * AgentMessageAttributionHeader
    *
@@ -19,12 +18,10 @@
     selectAgentProvider,
     selectAgentSession,
   } from '$store/renderer/slices/agent-session/agent-session-selectors';
-  import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
   import { selectPendingCount } from '$store/renderer/slices/permission/permission-selectors';
-  import { store as appStore } from '$store/renderer/store';
   import { m } from '$shared/paraglide/messages.js';
   import { getWorkspaceRouteContext } from '$lib/utils/workspace-route-context';
-  import { handleLink } from '$features/navigation/link-handler';
+  import { openMessageSender } from './open-message-sender';
   import {
     SUBSCRIPTION_CHEVRON_CLASS,
     SUBSCRIPTION_CHEVRON_SIZE_CLASS,
@@ -42,6 +39,8 @@
     subtle?: boolean;
     /** Pinned controls return to the source instead of navigating or expanding. */
     onPinnedActivate?: () => void;
+    /** While pinned, the sender still opens its agent; the rest returns to the source. */
+    senderNavigates?: boolean;
     /** Explicit identity fallback for isolated surfaces before the sender session is available. */
     specialist?: string | null;
     /** Optional class name */
@@ -55,6 +54,7 @@
     ontoggle,
     subtle = false,
     onPinnedActivate,
+    senderNavigates = false,
     specialist = null,
     class: className = '',
   }: Props = $props();
@@ -87,29 +87,13 @@
   );
 
   function handleClick(e: MouseEvent) {
-    e.preventDefault();
-    e.stopPropagation();
-
-    if (onPinnedActivate) {
+    if (onPinnedActivate && !senderNavigates) {
+      e.preventDefault();
+      e.stopPropagation();
       onPinnedActivate();
       return;
     }
-
-    // Get source panel ID for same-panel navigation
-    const panelElement = (e.currentTarget as HTMLElement | null)?.closest('[data-panel-id]');
-    const sourcePanelId = panelElement?.getAttribute('data-panel-id') ?? undefined;
-    const openInAdjacentPanel = e.metaKey || e.ctrlKey;
-
-    if (workspaceId) {
-      if (openAssistantAgentFromEvent(e, workspaceId, attribution.fromAgentId)) return;
-      appStore.dispatch(
-        openAgentTabRequested(workspaceId, {
-          agentId: attribution.fromAgentId,
-          sourcePanelId,
-          openInAdjacentPanel,
-        }),
-      );
-    }
+    void openMessageSender(e, attribution, workspaceId);
   }
 
   function handleToggle(event: MouseEvent) {
@@ -119,10 +103,7 @@
   }
 
   async function handleSourceClick(event: MouseEvent) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (attribution.kind !== 'chief' || !attribution.sourceUrl) return;
-    await handleLink(attribution.sourceUrl, { workspaceId, event });
+    await openMessageSender(event, attribution, workspaceId);
   }
 </script>
 
@@ -137,7 +118,7 @@
   data-testid="agent-message-disclosure-header"
   onclick={onPinnedActivate ? () => onPinnedActivate?.() : undefined}
 >
-  {#if attribution.kind === 'chief' && attribution.sourceUrl && !onPinnedActivate}
+  {#if attribution.kind === 'chief' && attribution.sourceUrl && (!onPinnedActivate || senderNavigates)}
     <a
       class="flex min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded text-left font-[inherit] text-muted-foreground no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       style="max-width: calc(100% - 2.5rem);"
@@ -208,7 +189,7 @@
       style="max-width: calc(100% - 2.5rem);"
       onclick={handleClick}
       ondblclick={(event) => event.stopPropagation()}
-      title={onPinnedActivate
+      title={onPinnedActivate && !senderNavigates
         ? m.chat_stickyMessageHeader_scrollToPrevious_title()
         : m.chat_msgAttribution_openAgent_title({ name: displayName })}
       data-testid="agent-message-attribution"

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentMessage } from '$shared/types';
-import { getAgentEventWakeSummary, getEventWakeSummary } from '../event-wake-summary';
+import {
+  collapseAgentEventsForTitle,
+  getAgentEventWakeSummary,
+  getEventWakeSummary,
+} from '../event-wake-summary';
 import {
   formatScriptMonitorWakeSummary,
   getAutomatedWakePresentation,
@@ -112,6 +116,60 @@ describe('delivered event descriptions', () => {
   });
 });
 
+describe('one title per agent in a wake', () => {
+  type Event = { type: string; data: Record<string, unknown> };
+  const wake = (...events: Event[]) =>
+    getEventWakeSummary(message('Agent update.', { type: 'event_notification', events }));
+  const designer = { agentId: 'agent-designer', agentName: 'Visual redesign' };
+  const reviewer = { agentId: 'agent-reviewer', agentName: 'Review' };
+  const report = (data: Record<string, unknown>) => ({
+    type: 'agent:reportToParent',
+    data: { ...data, report: 'Done.' },
+  });
+  const idle = (data: Record<string, unknown>) => ({
+    type: 'agent:idle',
+    data: { ...data, completionReport: 'Done.' },
+  });
+
+  it('names a report and its idle bookkeeping once, as the report', () => {
+    expect(wake(report(designer), idle(designer))).toBe(wake(report(designer)));
+    expect(wake(idle(designer), report(designer))).toBe(wake(report(designer)));
+  });
+
+  it('lets a failure outrank the report from the same agent', () => {
+    const failed = { type: 'agent:failed', data: designer };
+    expect(wake(report(designer), failed, idle(designer))).toBe(wake(failed));
+  });
+
+  it('matches agents by name when the payload has no id', () => {
+    const named = { agentName: 'Visual redesign' };
+    expect(wake(report(named), idle(named))).toBe(wake(report(named)));
+  });
+
+  it('keeps each agent and unrelated events in delivery order', () => {
+    const both = wake(report(designer), idle(designer), report(reviewer), idle(reviewer));
+    expect(both).not.toBe(wake(report(designer)));
+    expect(both).toContain(wake(report(designer))!);
+    expect(both).toContain(wake(report(reviewer))!);
+    expect(both!.indexOf(wake(report(designer))!)).toBeLessThan(
+      both!.indexOf(wake(report(reviewer))!),
+    );
+    const task = { type: 'task:status-changed', data: { noteTitle: 'Ship the redesign' } };
+    const mixed = wake(task, report(designer), idle(designer));
+    expect(mixed).toContain(wake(task)!);
+    expect(mixed).toContain(wake(report(designer))!);
+    expect(mixed).not.toContain(wake(idle(designer))!);
+  });
+
+  it('does not merge agents it cannot identify', () => {
+    const anonymous = [report({}), idle({})];
+    expect(collapseAgentEventsForTitle(anonymous)).toEqual(anonymous);
+    const idShaped = { agentName: 'agent-838bf4fd-584d-43a9-9fcc-89e136744b35' };
+    const unnamed = [report(idShaped), idle(idShaped)];
+    expect(collapseAgentEventsForTitle(unnamed)).toEqual(unnamed);
+  });
+});
+
 describe('localized script summary parts', () => {
   // Failure emphasis must target the reported outcome, never a matching word
   // or placeholder-like character in a human-chosen script name.
@@ -202,17 +260,19 @@ describe('automated wake presentation', () => {
     });
     expect(getAgentEventWakeSummary(report)).toEqual({
       agentName: 'Review conversation',
+      agentId,
       bookkeeping: false,
     });
     expect(getAgentEventWakeSummary(message(raw))).toEqual({
       agentName: 'Review conversation',
+      agentId,
       bookkeeping: false,
     });
     expect(
       getAgentEventWakeSummary(
         message(raw, { type: 'event_notification', eventTypes: ['agent:completed'] }),
       ),
-    ).toEqual({ agentName: 'Review conversation', bookkeeping: false });
+    ).toEqual({ agentName: 'Review conversation', agentId, bookkeeping: false });
     const bookkeepingText = `[WORKSPACE EVENTS] Child agent Review conversation (${agentId}) completed. NOTE: this wake consumed your one-shot watch on this agent — the watch is now retired.`;
     const bookkeeping = message(bookkeepingText);
     bookkeeping.contentBlocks = [
@@ -228,10 +288,12 @@ describe('automated wake presentation', () => {
     ];
     expect(getAgentEventWakeSummary(bookkeeping)).toEqual({
       agentName: 'Review conversation',
+      agentId,
       bookkeeping: true,
     });
     expect(getAgentEventWakeSummary(message(bookkeepingText))).toEqual({
       agentName: 'Review conversation',
+      agentId,
       bookkeeping: true,
     });
     expect(getAgentEventWakeSummary({ ...report, role: 'assistant' })).toBeNull();
@@ -259,7 +321,7 @@ describe('automated wake presentation', () => {
           ],
         }),
       ),
-    ).toEqual({ agentName: 'Review conversation', bookkeeping: false });
+    ).toEqual({ agentName: 'Review conversation', agentId, bookkeeping: false });
     expect(report.contentBlocks).toEqual([{ type: 'text', text: raw }]);
     expect(bookkeeping.contentBlocks?.[0].text).toBe(bookkeepingText);
   });

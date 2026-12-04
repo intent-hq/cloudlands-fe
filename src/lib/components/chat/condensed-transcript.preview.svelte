@@ -1,12 +1,14 @@
 <script module lang="ts">
   import { definePreview } from '$lib/component-catalog/preview-definition';
   interface Props {
-    live?: boolean;
-    phase?: 'opening' | 'next' | 'complete';
     raw?: boolean;
+    /** Full transcript with tool runs grouped, as main's classic view. */
+    groupToolRuns?: boolean;
+    /** Live work stops on its in-flight tool call. */
+    workEndsInTool?: boolean;
+    /** Live work arrives as several provider messages. */
+    workSplit?: boolean;
     width?: number;
-    theme?: 'light' | 'dark';
-    events?: boolean;
     taskEvents?: boolean;
     continuations?: boolean;
     workDurationMs?: number;
@@ -17,22 +19,35 @@
     notificationPhase?: 'pending' | 'working';
     olderUpdates?: boolean;
     coalescedUpdates?: boolean;
+    /** A long update list to scroll. */
+    manyUpdates?: boolean;
     updatesExpanded?: boolean;
+    /** Open the update list without opening an update. */
+    updatesListOpen?: boolean;
     interruptedRequest?: boolean;
+    /** A delegated agent: the parent's brief starts the transcript. */
+    delegated?: boolean;
+    /** A child agent's markdown report arrives as an update; the reply may still stream. */
+    agentReport?: boolean | 'streaming';
+    /** Scroll this far above the live end so transcript text passes under the watch tray. */
+    scrolledBack?: number;
+    /** Scroll this far down from the top instead. */
+    scrolledDown?: number;
+    /** Scroll an opened update's header this far past the top. */
+    scrolledIntoUpdate?: number;
+    height?: number;
   }
   export const preview = definePreview<Props>({
     id: 'condensed-transcript',
     title: 'Condensed transcript',
-    defaultState: 'completed',
+    defaultState: 'three-minute-work',
     states: {
-      completed: { props: {} },
-      live: { props: { live: true } },
-      'next-step': { props: { live: true, phase: 'next' } },
-      'full-transcript': { props: { raw: true } },
-      'narrow-dark': { props: { width: 300, theme: 'dark' } },
-      events: { props: { events: true } },
+      'full-transcript': { props: { workDurationMs: 180_000, workToolCount: 6, raw: true } },
+      narrow: { props: { workDurationMs: 180_000, workToolCount: 6, width: 300 } },
+      events: { props: {} },
+      'events-scrolled': { props: { scrolledBack: 48, height: 420 } },
       'task-updates': { props: { taskEvents: true } },
-      'events-full-transcript': { props: { events: true, raw: true } },
+      'events-full-transcript': { props: { raw: true } },
       'one-response': { props: { continuations: true } },
       'one-response-full': { props: { continuations: true, raw: true } },
       'quick-work': { props: { workDurationMs: 8_000, workToolCount: 2 } },
@@ -44,6 +59,37 @@
       'longer-work': { props: { workDurationMs: 600_000, workToolCount: 18 } },
       'reasoning-only-work': { props: { workDurationMs: 30_000, workToolCount: 0 } },
       'working-work': { props: { workDurationMs: 125_000, workToolCount: 4, workLive: true } },
+      'working-work-classic': {
+        props: {
+          workDurationMs: 125_000,
+          workToolCount: 4,
+          workLive: true,
+          workEndsInTool: true,
+          raw: true,
+          groupToolRuns: true,
+        },
+      },
+      'working-work-split': {
+        props: { workDurationMs: 125_000, workToolCount: 4, workLive: true, workSplit: true },
+      },
+      'working-work-split-open': {
+        props: {
+          workDurationMs: 125_000,
+          workToolCount: 4,
+          workLive: true,
+          workSplit: true,
+          workExpanded: true,
+        },
+      },
+      'working-work-open': {
+        props: { workDurationMs: 125_000, workToolCount: 4, workLive: true, workExpanded: true },
+      },
+      'working-work-tool': {
+        props: { workDurationMs: 125_000, workToolCount: 4, workLive: true, workEndsInTool: true },
+      },
+      'streaming-notification-tool': {
+        props: { notificationPhase: 'working', workEndsInTool: true },
+      },
       'working-reasoning': { props: { workDurationMs: 125_000, workToolCount: 0, workLive: true } },
       'interrupted-work': {
         props: { workDurationMs: 56_000, workToolCount: 4, workInterrupted: true },
@@ -54,6 +100,27 @@
       'interrupted-request': { props: { interruptedRequest: true, updatesExpanded: true } },
       'coalesced-updates': { props: { coalescedUpdates: true } },
       'older-updates': { props: { olderUpdates: true } },
+      'many-updates-open': { props: { manyUpdates: true, updatesListOpen: true } },
+      'coalesced-updates-open': { props: { coalescedUpdates: true, updatesListOpen: true } },
+      'older-updates-open': { props: { olderUpdates: true, updatesListOpen: true } },
+      'streaming-notification-open': {
+        props: { notificationPhase: 'working', updatesListOpen: true },
+      },
+      'delegated-request': { props: { delegated: true } },
+      'delegated-request-pinned': { props: { delegated: true, scrolledDown: 480 } },
+      'delegated-request-update': {
+        props: { delegated: true, updatesExpanded: true, scrolledIntoUpdate: 120 },
+      },
+      'delegated-request-full': { props: { delegated: true, raw: true } },
+      'agent-report': { props: { agentReport: true } },
+      'agent-report-open': { props: { agentReport: true, updatesExpanded: true, height: 1240 } },
+      'agent-report-streaming': { props: { agentReport: 'streaming', updatesListOpen: true } },
+      'agent-report-streaming-open': {
+        props: { agentReport: 'streaming', updatesExpanded: true, height: 1240 },
+      },
+      'pending-notification-open': {
+        props: { notificationPhase: 'pending', updatesListOpen: true },
+      },
     },
   });
 </script>
@@ -63,7 +130,6 @@
   import { appClient } from '$lib/client';
   import { store } from '$store/renderer/store';
   import { selectAgentQueueMessages } from '$store/renderer/slices/agent-queue/agent-queue-selectors';
-  import CondensedTranscriptHost from './__tests__/CondensedTranscriptHost.svelte';
   import ChatPanelOperationalGeometryHost from './__tests__/ChatPanelOperationalGeometryHost.svelte';
   import {
     condensedEventHistory,
@@ -76,9 +142,12 @@
     createNotificationWorkHistory,
     createOlderUpdateHistory,
     createCoalescedUpdateHistory,
+    createManyUpdatesHistory,
+    createDelegatedRequestHistory,
+    delegatedParentAgentId,
   } from './condensed-transcript.preview-fixtures';
+  import { createAgentReportHistory } from './condensed-agent-report.preview-fixtures';
   let {
-    events = false,
     taskEvents = false,
     continuations = false,
     workDurationMs,
@@ -89,18 +158,77 @@
     notificationPhase,
     olderUpdates = false,
     coalescedUpdates = false,
+    manyUpdates = false,
     updatesExpanded = false,
+    updatesListOpen = false,
     interruptedRequest = false,
-    ...props
+    delegated = false,
+    agentReport = false,
+    raw = false,
+    groupToolRuns = false,
+    workEndsInTool = false,
+    workSplit = false,
+    width,
+    scrolledBack,
+    scrolledDown,
+    scrolledIntoUpdate,
+    height = 740,
   }: Props = $props();
+  function scrollBack(node: HTMLElement) {
+    const offset = scrolledBack;
+    const down = scrolledDown;
+    const intoUpdate = scrolledIntoUpdate;
+    if (!offset && down === undefined && intoUpdate === undefined) return;
+    let frames = 0;
+    let handle = requestAnimationFrame(function settle() {
+      const viewport = node.querySelector<HTMLElement>(
+        '[data-testid="chat-transcript-scroll-viewport"]',
+      );
+      // Hold the offset while the transcript finishes hydrating and anchoring to its end.
+      const waiting =
+        intoUpdate !== undefined &&
+        !node.querySelector('[data-testid="request-background-toggle"][aria-expanded="true"]');
+      if (viewport && !waiting && viewport.scrollHeight > viewport.clientHeight) {
+        const opened = viewport.querySelector<HTMLElement>(
+          '[data-testid="request-background-toggle"][aria-expanded="true"]',
+        );
+        // The header sticks, so measure its item, which scrolls with the transcript.
+        const item = opened?.closest('header')?.parentElement;
+        const target =
+          intoUpdate !== undefined && item
+            ? viewport.scrollTop +
+              item.getBoundingClientRect().top -
+              viewport.getBoundingClientRect().top +
+              intoUpdate
+            : (down ?? viewport.scrollHeight - viewport.clientHeight - (offset ?? 0));
+        if (Math.abs(viewport.scrollTop - target) > 1) {
+          // An upward wheel detaches the transcript from its live end, as a reader would.
+          viewport.dispatchEvent(
+            new WheelEvent('wheel', { deltaY: -(offset ?? 100), bubbles: true }),
+          );
+          viewport.scrollTop = target;
+        }
+        frames++;
+      }
+      if (frames < (intoUpdate === undefined ? 30 : 90)) handle = requestAnimationFrame(settle);
+    });
+    return { destroy: () => cancelAnimationFrame(handle) };
+  }
   let previewWidth = $state(560);
   function expandWork(node: HTMLElement) {
-    if (!workExpanded && !updatesExpanded) return;
+    if (!workExpanded && !updatesExpanded && !updatesListOpen) return;
     const expand = () => {
-      if (updatesExpanded) {
-        const trigger = node.querySelector<HTMLButtonElement>(
-          '[data-testid="request-background-toggle"]',
+      if (updatesExpanded || updatesListOpen) {
+        const list = node.querySelector<HTMLButtonElement>(
+          '[data-testid="request-background-more-toggle"]',
         );
+        if (!list) return false;
+        if (list.getAttribute('aria-expanded') !== 'true') list.click();
+        if (updatesListOpen) return true;
+        // The newest update opens, as a reader reaching for the latest result would.
+        const trigger = [
+          ...node.querySelectorAll<HTMLButtonElement>('[data-testid="request-background-toggle"]'),
+        ].at(-1);
         if (!trigger) return false;
         if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
         return true;
@@ -153,13 +281,19 @@
             contentBlocks: [{ type: 'text' as const, text: 'Your real workspaces are open now.' }],
           },
         ]
-      : coalescedUpdates
-        ? createCoalescedUpdateHistory()
-        : olderUpdates
-          ? createOlderUpdateHistory()
-          : notificationPhase
-            ? createNotificationWorkHistory(notificationPhase === 'pending')
-            : undefined,
+      : agentReport
+        ? createAgentReportHistory(agentReport === 'streaming' ? 'streaming' : 'settled')
+        : delegated
+          ? createDelegatedRequestHistory()
+          : manyUpdates
+            ? createManyUpdatesHistory()
+            : coalescedUpdates
+              ? createCoalescedUpdateHistory()
+              : olderUpdates
+                ? createOlderUpdateHistory()
+                : notificationPhase
+                  ? createNotificationWorkHistory(notificationPhase === 'pending', workEndsInTool)
+                  : undefined,
   );
   const workHistory = $derived(
     workDurationMs === undefined
@@ -167,7 +301,7 @@
       : workInterrupted
         ? createInterruptedWorkHistory(workDurationMs, workToolCount)
         : workLive
-          ? createLiveWorkHistory(workToolCount)
+          ? createLiveWorkHistory(workToolCount, workEndsInTool, workSplit)
           : createCompletedWorkHistory(workDurationMs, workToolCount),
   );
   const previousGetQueue = appClient.agents.getQueue;
@@ -180,29 +314,37 @@
   });
 </script>
 
-{#if events || taskEvents || continuations || workHistory || notificationHistory}
-  <div use:expandWork bind:clientWidth={previewWidth} class="w-full min-w-0 max-w-full">
-    <ChatPanelOperationalGeometryHost
-      width={props.width ?? previewWidth}
-      height={740}
-      transcriptReady
-      initializeStore={false}
-      fullTranscript={props.raw ?? false}
-      liveMessages={notificationHistory ?? (workLive ? workHistory : undefined)}
-      liveStreaming={olderUpdates || coalescedUpdates || interruptedRequest
-        ? false
-        : workLive || notificationHistory
-          ? true
-          : undefined}
-      cardSeamMessages={notificationHistory ??
-        (taskEvents
-          ? taskEventHistory
-          : (workHistory ?? (continuations ? condensedResponseHistory : condensedEventHistory)))}
-      queueMessages={taskEvents || continuations || workHistory || notificationHistory
-        ? []
-        : condensedEventQueue}
-    />
-  </div>
-{:else}
-  <CondensedTranscriptHost {...props} initializeStore={false} />
-{/if}
+<div
+  use:expandWork
+  use:scrollBack
+  bind:clientWidth={previewWidth}
+  class="w-full min-w-0 max-w-full"
+>
+  <ChatPanelOperationalGeometryHost
+    width={width ?? previewWidth}
+    parentAgentId={delegated ? delegatedParentAgentId : undefined}
+    {height}
+    transcriptReady
+    initializeStore={false}
+    fullTranscript={raw}
+    collapseToolRuns={groupToolRuns}
+    liveMessages={notificationHistory ?? (workLive ? workHistory : undefined)}
+    liveStreaming={olderUpdates ||
+    coalescedUpdates ||
+    manyUpdates ||
+    interruptedRequest ||
+    delegated ||
+    agentReport === true
+      ? false
+      : workLive || notificationHistory
+        ? true
+        : undefined}
+    cardSeamMessages={notificationHistory ??
+      (taskEvents
+        ? taskEventHistory
+        : (workHistory ?? (continuations ? condensedResponseHistory : condensedEventHistory)))}
+    queueMessages={taskEvents || continuations || workHistory || notificationHistory
+      ? []
+      : condensedEventQueue}
+  />
+</div>

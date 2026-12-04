@@ -39,10 +39,12 @@ test('condensed Working owns one loading announcement before and during the repl
   await component.update({ props: { liveMessages: [question, answer] } });
   const answerSource = component.locator('[data-message-id="single-loader-answer"]');
   await expect(answerSource).toHaveCount(1);
-  await expect(answerSource.getByText('I am checking the implementation.')).toBeHidden();
-  await expect(component.getByTestId('work-activity-preview')).toContainText(
-    'I am checking the implementation.',
-  );
+  // Collapsed, one continuous work clip peeks at the newest live work.
+  const clip = component.locator('[data-live-work-clip]');
+  await expect(clip).toHaveCount(1);
+  await expect(clip).toHaveAttribute('data-clipped', '');
+  await expect(clip).toContainText('I am checking the implementation.');
+  const originalClip = await clip.elementHandle();
   await expect(working).toHaveAccessibleName(/^Working/);
   await expect(component.getByRole('status', { name: 'Loading', exact: true })).toHaveCount(1);
   await expect(secondaryLoading).toHaveCount(0);
@@ -50,7 +52,10 @@ test('condensed Working owns one loading announcement before and during the repl
   await working.click();
   await expect(working).toHaveAttribute('aria-expanded', 'true');
   await expect(answerSource.getByText('I am checking the implementation.')).toBeVisible();
-  await expect(component.getByTestId('work-activity-preview')).toHaveCount(0);
+  // Opened, the same clip stays mounted and unclipped.
+  await expect(clip).toHaveCount(1);
+  await expect(clip).not.toHaveAttribute('data-clipped');
+  expect(await originalClip!.evaluate((node) => node.isConnected)).toBe(true);
   await expect(answerSource).toHaveCount(1);
   await expect(secondaryLoading).toHaveCount(0);
   await info.attach('condensed-single-loader.png', {
@@ -130,21 +135,22 @@ for (const renderer of ['streaming', 'retained'] as const) {
     const working = component.getByTestId('response-group-disclosure');
     const originalWorking = await working.elementHandle();
     const latest = component.locator('[data-tool-use-id="preview-latest"]');
-    const workPreview = component.getByTestId('work-activity-preview');
+    const workPreview = component.locator('[data-live-work-clip]');
     const writtenSource = component.locator('[data-message-id="tool-preview-written"]');
     await expect(working).toHaveAttribute('aria-expanded', 'false');
     await expect(writtenSource).toHaveCount(1);
-    await expect(writtenSource.getByText('Checking the implementation.')).toBeHidden();
-    await expect(latest).toBeHidden();
+    // Collapsed, the work clip keeps the newest row in view.
+    await expect(workPreview).toHaveAttribute('data-clipped', '');
+    await expect(latest).toBeInViewport();
     await expect(workPreview).toContainText('latest.ts');
     await expect(workPreview).toContainText('Keep the original source available.');
-    await expect(workPreview).not.toContainText('Plan the conversation update.');
-    await expect(component.locator('[data-tool-use-id]')).toHaveCount(0);
     await expect(component.locator('[data-streaming-typing-row]')).toHaveCount(0);
     await expect(component.getByRole('status', { name: 'Loading', exact: true })).toHaveCount(1);
     await working.click();
     await expect(working).toHaveAttribute('aria-expanded', 'true');
-    await expect(workPreview).toHaveCount(0);
+    // Opened, the same clip stays mounted, unclipped, with every work row readable.
+    await expect(workPreview).toHaveCount(1);
+    await expect(workPreview).not.toHaveAttribute('data-clipped');
     await expect(writtenSource.getByText('Checking the implementation.')).toBeVisible();
     await expect(writtenSource).toHaveCount(1);
     await expect(latest).toBeVisible();
@@ -174,9 +180,10 @@ for (const renderer of ['streaming', 'retained'] as const) {
     });
     await working.click();
     await expect(working).toHaveAttribute('aria-expanded', 'false');
-    await expect(latest).toBeHidden();
+    // Closed again, the same clip peeks at the newest work row.
+    await expect(workPreview).toHaveAttribute('data-clipped', '');
+    await expect(latest).toBeInViewport();
     await expect(workPreview).toContainText('latest.ts');
-    await expect(workPreview).not.toContainText('Latest result is paired.');
 
     const finished: AgentMessage = {
       id: 'tool-preview-finished',
@@ -197,10 +204,11 @@ for (const renderer of ['streaming', 'retained'] as const) {
     await component.update({
       props: { liveMessages: messages(completedTool), liveStreaming: true },
     });
-    await expect(latest).toBeHidden();
+    // Live and closed, the clip peeks at the newest work row.
+    await expect(workPreview).toHaveAttribute('data-clipped', '');
+    await expect(latest).toBeInViewport();
     await working.focus();
     await component.update({ props: { liveStreaming: false } });
-    await expect(workPreview).toHaveCount(0);
     expect(await originalWorking!.evaluate((node) => node.isConnected)).toBe(true);
     await expect(working).toBeFocused();
     await expect(working).toHaveAttribute('aria-expanded', 'false');
@@ -215,7 +223,7 @@ for (const renderer of ['streaming', 'retained'] as const) {
     await component.update({
       props: { liveMessages: messages(completedTool), liveStreaming: true },
     });
-    await expect(writtenSource.getByText('Checking the implementation.')).toBeHidden();
+    await expect(workPreview).toHaveAttribute('data-clipped', '');
     const liveSources = messages(completedTool);
     const interruptedSources = liveSources.map((message, index) =>
       index === liveSources.length - 1
@@ -235,7 +243,6 @@ for (const renderer of ['streaming', 'retained'] as const) {
     await component.update({
       props: { liveMessages: interruptedSources, liveStreaming: false },
     });
-    await expect(workPreview).toHaveCount(0);
     await expect(writtenSource.getByText('Checking the implementation.')).toBeHidden();
     await expect(component.getByTestId('stopped-indicator')).toBeVisible();
     await expect(component.getByRole('status', { name: 'Loading', exact: true })).toHaveCount(0);
@@ -250,6 +257,14 @@ for (const renderer of ['streaming', 'retained'] as const) {
     await working.press('Space');
     await expect(writtenSource.getByText('Checking the implementation.')).toBeHidden();
     await component.update({ props: { fullTranscript: true } });
+    // Full transcript follows main: finished tool groups start closed.
+    const fullTranscriptTools = component
+      .locator('[data-message-id="tool-preview-tools"]')
+      .getByTestId('response-group-disclosure');
+    await expect(fullTranscriptTools).toBeVisible();
+    await expect(fullTranscriptTools).toHaveAttribute('aria-expanded', 'false');
+    await fullTranscriptTools.press('Enter');
+    await expect(fullTranscriptTools).toHaveAttribute('aria-expanded', 'true');
     await expect(component.locator('[data-tool-use-id]')).toHaveCount(2);
     await expect(writtenSource.getByText('Checking the implementation.')).toBeVisible();
   });

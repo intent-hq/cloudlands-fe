@@ -53,6 +53,7 @@ export function createMessageSendLaunchBubble(
   origin: MessageSendOrigin,
   text: string,
   ownerId?: string,
+  surfaceClass = USER_MESSAGE_SURFACE_CLASS,
 ): HTMLElement | null {
   if (prefersReducedMotion()) return null;
   const bubble = document.createElement('div');
@@ -60,7 +61,7 @@ export function createMessageSendLaunchBubble(
   bubble.dataset.messageSendTransition = 'true';
   if (ownerId) bubble.dataset.messageSendOwner = ownerId;
   bubble.setAttribute('aria-hidden', 'true');
-  bubble.className = USER_MESSAGE_SURFACE_CLASS;
+  bubble.className = surfaceClass;
   body.className = USER_MESSAGE_TEXT_CLASS;
   body.textContent = text;
   bubble.append(body);

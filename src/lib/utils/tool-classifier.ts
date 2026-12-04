@@ -795,10 +795,16 @@ function extractResultMetadata(result: any): ResultMetadata | null {
 /**
  * Classify a tool and extract display information
  */
+export interface ClassifyToolOptions {
+  /** Show the command inside a complete `sh -c` wrapper (condensed transcript). */
+  peelShell?: boolean;
+}
+
 export function classifyTool(
   toolName: string | undefined | null,
   input: Record<string, any>,
   result?: any,
+  options: ClassifyToolOptions = {},
 ): ToolDisplay {
   // Guard against null/undefined tool names (can happen with malformed content blocks)
   toolName = toolName || '';
@@ -810,7 +816,7 @@ export function classifyTool(
   const resultMetadata = extractResultMetadata(result);
 
   // Classify the tool, then attach mcpSource if detected
-  const display = classifyToolInner(toolName, input, result, resultMetadata);
+  const display = classifyToolInner(toolName, input, result, resultMetadata, options);
   if (mcpSource) display.mcpSource = mcpSource;
   return display;
 }
@@ -823,6 +829,7 @@ function classifyToolInner(
   input: Record<string, any>,
   result: any,
   resultMetadata: ResultMetadata | null,
+  options: ClassifyToolOptions,
 ): ToolDisplay {
   // Deferred tool-loading calls: the harness loads deferred MCP tool schemas via a
   // ToolSearch call whose query is a raw `select:mcp__...` selector, not a
@@ -1079,7 +1086,11 @@ function classifyToolInner(
     name === 'read_terminal' ||
     hasCommand
   ) {
-    return terminalDisplay(name, input);
+    return terminalDisplay(
+      name,
+      input,
+      options.peelShell ? shellCommandSummary : (command) => command,
+    );
   }
 
   // Prose ACP titles used as tool names (spaces / "sub-agent-x:" colon prefix).
@@ -1363,7 +1374,11 @@ function shellCommandSummary(command: string): string {
   return command;
 }
 
-function terminalDisplay(name: string, input: Record<string, any>): ToolDisplay {
+function terminalDisplay(
+  name: string,
+  input: Record<string, any>,
+  summarizeCommand: (command: string) => string,
+): ToolDisplay {
   let verb: string = m.chat_toolClassifier_run_label();
   let subject: string | null = null;
 
@@ -1406,7 +1421,7 @@ function terminalDisplay(name: string, input: Record<string, any>): ToolDisplay 
     subject = 'processes';
   } else if (input.command) {
     // Prefer description as subject if available, otherwise use command (first line only)
-    const cmd = shellCommandSummary(safeStr(input.command));
+    const cmd = summarizeCommand(safeStr(input.command));
     if (input.description) {
       // Claude-style: the description already begins with its own verb
       // (e.g. "List open issues on intent-hq/monorepo"), so drop the duplicative "Run".
@@ -1452,9 +1467,9 @@ function terminalDisplay(name: string, input: Record<string, any>): ToolDisplay 
           subject = rest;
         } else if (titleVerb === 'launch') {
           verb = m.chat_toolClassifier_launch_label();
-          subject = truncate(shellCommandSummary(rest).split('\n')[0], 80);
+          subject = truncate(summarizeCommand(rest).split('\n')[0], 80);
         } else {
-          subject = truncate(shellCommandSummary(rest).split('\n')[0], 80);
+          subject = truncate(summarizeCommand(rest).split('\n')[0], 80);
         }
       }
     }
@@ -1463,7 +1478,7 @@ function terminalDisplay(name: string, input: Record<string, any>): ToolDisplay 
     // e.g., name = "run `cd experimental/amelia && npx vitest ...`"
     const backtickMatch = name.match(/^(?:run|launch)\s+`(.+)`\s*$/);
     if (backtickMatch) {
-      subject = truncate(shellCommandSummary(backtickMatch[1]).split('\n')[0], 80);
+      subject = truncate(summarizeCommand(backtickMatch[1]).split('\n')[0], 80);
     }
   }
 

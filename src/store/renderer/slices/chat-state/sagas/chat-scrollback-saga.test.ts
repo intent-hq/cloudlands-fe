@@ -178,7 +178,7 @@ function harness(condensed = false) {
       getState: () => ({
         agentSessions,
         chatState,
-        userPreferences: { collapseToolRuns: condensed },
+        userPreferences: { collapseIntermediateOutput: condensed },
       }),
     },
     chatScrollbackSaga,

@@ -134,10 +134,10 @@
     messageId?: string;
     /** True when this message is the conversation's final assistant message. */
     isLastConversationMessage?: boolean;
-    activityStartedAt?: number;
-    activityDurationMs?: number;
     /** Row metadata: the turn window and stop state drive the "Worked for" fold. */
     metadata?: MessageMetadata;
+    /** False in the condensed transcript, whose Worked row already summarizes the work. */
+    foldTurn?: boolean;
     onSetupScriptGenerated?: (script: {
       name: string;
       description: string;
@@ -156,9 +156,8 @@
     agentId,
     messageId,
     isLastConversationMessage = false,
-    activityStartedAt,
-    activityDurationMs,
     metadata,
+    foldTurn = true,
     onSetupScriptGenerated,
   }: Props = $props();
   const responseActivity = getResponseActivityContext();
@@ -241,12 +240,15 @@
 
   // Group content blocks by <group:Name> tags at the ContentBlock level.
   const collapseToolRuns$ = selectCollapseToolRuns();
+  const collapseIntermediateOutput$ = selectCollapseIntermediateOutput();
   const sharedResponse = $derived(role === 'assistant' && responseActivity?.enabled);
   let groupedBlocks = $derived(
     groupMessageBlocks(
       blocks,
       isStreaming,
-      role === 'assistant' && $collapseToolRuns$ && !sharedResponse,
+      (role === 'assistant' || !$collapseIntermediateOutput$) &&
+        $collapseToolRuns$ &&
+        !sharedResponse,
     ),
   );
   const answerLeaves = $derived(
@@ -277,11 +279,14 @@
       : responseLeaves.has(block);
   }
 
-  const collapseIntermediateOutput$ = selectCollapseIntermediateOutput();
   const turnFold = $derived(
     deriveTurnFold(groupedBlocks, {
       // A condensed response already summarizes its work, so it never folds a message again.
-      enabled: $collapseIntermediateOutput$ && role === 'assistant' && !responseActivity?.enabled,
+      enabled:
+        $collapseIntermediateOutput$ &&
+        foldTurn &&
+        role === 'assistant' &&
+        !responseActivity?.enabled,
       isStreaming,
       metadata,
     }),
@@ -895,7 +900,7 @@
       />
     {:else}
       <ThinkingBlock
-        forceExpanded={!$collapseToolRuns$ || !!sharedResponse}
+        forceExpanded={($collapseIntermediateOutput$ && !$collapseToolRuns$) || !!sharedResponse}
         {searchPath}
         saved={operationalPanel.state(rowKey, () => ({}))}
         {allowFileMedia}
@@ -1034,10 +1039,7 @@
         searchPath={chatSearchBlockPath(blockIndex)}
         reasoningPhase={group.isReasoningPhase}
         collapsedRun={group.collapsedRun}
-        turnActivity={group.turnActivity}
-        {activityStartedAt}
-        {activityDurationMs}
-        forceExpanded={!$collapseToolRuns$ || (role === 'assistant' && !group.turnActivity)}
+        forceExpanded={($collapseIntermediateOutput$ && !$collapseToolRuns$) || !!sharedResponse}
         adjacentOperationalRow={isAdjacentOperationalClusterRow(
           groupedBlocks,
           blockIndex,
@@ -1105,7 +1107,7 @@
 
 <div
   class="relative flex flex-col gap-0 {sharedResponse && proseInset === 'message'
-    ? `${REQUEST_OPERATIONAL_GUTTER_CLASS} [&_[data-operational-disclosure-row]]:opacity-60 [&_[data-reasoning-expanded-body]]:opacity-60`
+    ? REQUEST_OPERATIONAL_GUTTER_CLASS
     : ''}"
   class:streaming={isStreaming}
   style="contain: layout style paint;"

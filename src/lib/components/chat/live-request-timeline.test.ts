@@ -173,6 +173,45 @@ describe('live request timeline', () => {
     expect(entries.flatMap(sources)).toEqual(input);
   });
 
+  it("makes every parent message a request in a sub-agent's chat, and nothing else", () => {
+    const from = (id: string, fromAgentId: string, type = 'agent_message') =>
+      message(id, 'user', { type, fromAgentId, fromAgentName: fromAgentId });
+    const history = [
+      from('brief', 'parent'),
+      message('a1'),
+      wake('hook'),
+      message('a2'),
+      from('follow-up', 'parent'),
+      message('a3'),
+      from('peer', 'sibling'),
+      message('a4'),
+      from('child', 'child'),
+      from('chief', 'parent', 'chief_message'),
+      message('a5'),
+    ];
+    const entries = projectLiveRequestTimeline(history, { parentAgentId: 'parent' });
+    expect(entries.map((entry) => [entry.kind, ...sources(entry).map((row) => row.id)])).toEqual([
+      ['request', 'brief'],
+      ['reply', 'a1'],
+      ['updates', 'hook', 'a2'],
+      ['request', 'follow-up'],
+      ['reply', 'a3'],
+      ['updates', 'peer', 'a4', 'child'],
+      ['request', 'chief'],
+      ['reply', 'a5'],
+    ]);
+    expect(entries.filter((entry) => entry.kind === 'request')).toEqual(
+      entries.filter((entry) => entry.kind === 'request' && entry.fromAgent),
+    );
+    expect(entries[1]).toMatchObject({ input: { id: 'brief' } });
+    // Without a parent (a top-level agent) every agent message stays an update.
+    expect(projectLiveRequestTimeline(history).map((entry) => entry.kind)).toEqual(['updates']);
+    // A human request carries no agent flag.
+    expect(
+      projectLiveRequestTimeline([human('u')], { parentAgentId: 'parent' })[0],
+    ).not.toHaveProperty('fromAgent');
+  });
+
   it('projects empty history without inventing a request', () => {
     expect(projectLiveRequestTimeline([])).toEqual([]);
   });

@@ -9,7 +9,7 @@
   import PanelLayout from '$lib/components/layout/panel-system/PanelLayout.svelte';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
-  import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import { setCollapseIntermediateOutput } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { startChatFixtureSagas } from '../../../../test/chat-fixture-sagas';
   import {
     chatScrollbackSaga,
@@ -177,7 +177,8 @@
       updatedAt: timestamp,
     } as never),
   );
-  store.dispatch(setCollapseToolRuns(condensed));
+  // Condensed history is gated by Collapse intermediate output; the default view stays main's.
+  if (condensed) store.dispatch(setCollapseIntermediateOutput(true));
   store.dispatch(bulkUpsertSessions([session], { preserveExplicitRuntimeFlags: false }));
   if (discardSnapshot) {
     store.dispatch(

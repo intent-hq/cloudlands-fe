@@ -9,6 +9,7 @@
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { classifyTool, isContextEngineTool } from '$lib/utils/tool-classifier';
+  import { selectCollapseIntermediateOutput } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import ContextEngineToolCall from './ContextEngineToolCall.svelte';
   import { noteUrl } from '$shared/constants/intent-links';
   import { handleIntentLink } from '$lib/utils/workspaces-link-handler';
@@ -140,7 +141,11 @@
 
   // PERF: Classify tool - memoized with $derived
   // Pass result to extract metadata (e.g., note title) for better display
-  const baseToolDisplay = $derived(classifyTool(toolUse.name, toolUse.input || {}, result));
+  // The condensed view summarizes wrapped shell commands and marks every terminal row.
+  const condensed$ = selectCollapseIntermediateOutput();
+  const baseToolDisplay = $derived(
+    classifyTool(toolUse.name, toolUse.input || {}, result, { peelShell: $condensed$ }),
+  );
 
   // Enhance tool display with parsed result data for task updates and delegate-task
   // This gives us better header text like "Mark spec done" instead of "Update task"
@@ -183,7 +188,7 @@
     }),
   );
   const leadingIcon = $derived.by(() => {
-    if (toolDisplay.category === 'terminal') return faTerminal;
+    if ($condensed$ && toolDisplay.category === 'terminal') return faTerminal;
     const action = toolUse.input?.action ?? toolUse.input?.method;
     const actions = Array.isArray(toolUse.input?.actions)
       ? toolUse.input.actions

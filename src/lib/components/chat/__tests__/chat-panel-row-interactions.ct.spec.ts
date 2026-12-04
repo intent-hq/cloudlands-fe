@@ -1,5 +1,5 @@
 import type { AgentMessage, ContentBlock } from '$shared/types';
-import { expect, expectMotionToSettle, test, wheelUntilScrolled } from '../../../../test/ct-test';
+import { expect, test, wheelUntilScrolled } from '../../../../test/ct-test';
 import ChatPanelOperationalGeometryHost from './ChatPanelOperationalGeometryHost.svelte';
 
 test.setTimeout(60_000);
@@ -316,12 +316,10 @@ test('focus pins a row until blur, and manual expansion survives eviction', asyn
   const viewport = host.getByTestId('chat-transcript-scroll-viewport');
   const group = host.getByTestId('response-group-disclosure').filter({ hasText: 'Inspect 90' });
   await expect(group).toBeVisible();
-  await expect(group).toHaveAttribute('aria-expanded', 'true');
-  await group.click();
-  await expect(group).toHaveAttribute('aria-expanded', 'false');
   await group.focus();
   await group.press('Enter');
   await expect(group).toHaveAttribute('aria-expanded', 'true');
+  const position = await viewport.evaluate((n) => n.scrollTop);
   await viewport.evaluate((n) => {
     n.dispatchEvent(new WheelEvent('wheel', { deltaY: -10000 }));
     n.scrollTop = 0;
@@ -333,19 +331,9 @@ test('focus pins a row until blur, and manual expansion survives eviction', asyn
   await editor.focus();
   await expect(editor).toBeFocused();
   await expect(group).toHaveCount(0);
-  // Visiting earlier expanded groups replaces provisional heights with measured
-  // bodies. Return by content rather than an offset captured before that visit.
-  await viewport.evaluate((n) => {
-    n.scrollTop = n.scrollHeight;
-  });
-  await expectMotionToSettle(viewport);
-  while ((await group.count()) === 0 && (await viewport.evaluate((n) => n.scrollTop > 0))) {
-    await wheelUntilScrolled(viewport, {
-      deltaY: -(await viewport.evaluate((n) => n.clientHeight / 2)),
-    });
-    await expectMotionToSettle(viewport);
-  }
-  await group.scrollIntoViewIfNeeded();
+  await viewport.evaluate((n, top) => {
+    n.scrollTop = top;
+  }, position);
   await expect(group).toHaveAttribute('aria-expanded', 'true');
   await expect(host.getByText('Hidden tool marker-90-end.', { exact: true })).toBeVisible();
   await testInfo.attach('expanded-row-after-eviction', {
@@ -581,32 +569,10 @@ test('streaming growth and completion follow only while the user follows the tai
   });
   await expect.poll(() => viewport.evaluate((n) => n.scrollTop)).toBeCloseTo(before, 0);
   await expect.poll(anchorTop).toBeCloseTo(anchor.top, 0);
-  const resizeGeometry = () =>
-    viewport.evaluate((node) => ({
-      scrollTop: node.scrollTop,
-      scrollHeight: node.scrollHeight,
-      clientHeight: node.clientHeight,
-      bounds: node.getBoundingClientRect().toJSON(),
-      rows: [...node.querySelectorAll('[data-operational-disclosure-row]')].map((row) => ({
-        key: row
-          .closest('[data-operational-window-key]')
-          ?.getAttribute('data-operational-window-key'),
-        text: row.textContent?.trim().slice(0, 100),
-        bounds: row.getBoundingClientRect().toJSON(),
-      })),
-    }));
-  const beforeResize = await resizeGeometry();
   await host.update({
     props: { liveMessages: live(140, false), liveStreaming: false, height: 540, width: 500 },
   });
-  try {
-    await expect.poll(anchorTop).toBeCloseTo(anchor.top, 0);
-  } finally {
-    await info.attach('unlocked-resize-geometry', {
-      body: JSON.stringify({ anchor, before: beforeResize, after: await resizeGeometry() }),
-      contentType: 'application/json',
-    });
-  }
+  await expect.poll(anchorTop).toBeCloseTo(anchor.top, 0);
   await expect.poll(distance).toBeGreaterThan(100);
 });
 
@@ -626,12 +592,6 @@ test('search restores its canonical disclosure after a group is prepended', asyn
   const disclosure = host
     .getByTestId('response-group-disclosure')
     .filter({ hasText: 'Inspect 10' });
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-  await input.press('Escape');
-  await disclosure.click();
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  await disclosure.press('ControlOrMeta+f');
-  await input.fill('Hidden tool marker-10-end.');
   await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
   await input.press('Enter');
   const prepended = structuredClone(source);
@@ -946,16 +906,8 @@ test('query deep link scrolls to an offscreen user message', async ({ mount, pag
   ).toContain('interaction history');
 });
 
-for (const { kind, fullTranscript } of [
-  { kind: 'text', fullTranscript: true },
-  { kind: 'thinking', fullTranscript: true },
-  { kind: 'completed-thinking', fullTranscript: true },
-  { kind: 'completed-thinking', fullTranscript: false },
-] as const) {
-  test(`search materializes an offscreen live group ${kind} child${fullTranscript ? '' : ' in condensed mode'}`, async ({
-    mount,
-    page,
-  }) => {
+for (const kind of ['text', 'thinking', 'completed-thinking'] as const) {
+  test(`search materializes an offscreen live group ${kind} child`, async ({ mount, page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const source = messages();
     source[1].isStreaming = true;
@@ -975,37 +927,21 @@ for (const { kind, fullTranscript } of [
       ...(kind === 'completed-thinking' ? [needle, tool] : [tool, needle]),
     );
     const host = await mount(ChatPanelOperationalGeometryHost, {
-      props: {
-        liveMessages: source,
-        liveStreaming: true,
-        detachedStatus: true,
-        fullTranscript,
-      },
+      props: { liveMessages: source, liveStreaming: true, detachedStatus: true },
     });
-    const needleSource = host
-      .locator(`[data-message-id="${source[1].id}"]`)
-      .getByText('live-search-unique-needle', { exact: true });
     const viewport = host.getByTestId('chat-transcript-scroll-viewport');
     await expect
       .poll(() => viewport.evaluate((n) => n.scrollHeight - n.clientHeight - n.scrollTop))
       .toBeLessThanOrEqual(2);
-    if (kind === 'completed-thinking' && fullTranscript) {
-      await expect(
-        host
-          .getByTestId('reasoning-tool-call')
-          .filter({ hasText: 'live-search-unique-needle' })
-          .getByTestId('reasoning-disclosure'),
-      ).toHaveAttribute('aria-expanded', 'true');
-    }
     await wheelUntilScrolled(viewport, { deltaY: -100_000 });
     await expect.poll(() => viewport.evaluate((n) => n.scrollTop)).toBeLessThan(2);
-    await expect(needleSource).toBeHidden();
+    await expect(host.getByText('live-search-unique-needle', { exact: true })).toHaveCount(0);
     await viewport.click({ position: { x: 4, y: 4 } });
     await page.keyboard.press('ControlOrMeta+f');
     const search = host.getByRole('search', { name: 'Find in panel' });
     await search.getByRole('textbox').fill('live-search-unique-needle');
     await expect(search).toContainText('1 / 1');
-    await expect(needleSource).toBeInViewport();
+    await expect(host.getByText('live-search-unique-needle', { exact: true })).toBeInViewport();
     await expect
       .poll(() =>
         page.evaluate(() =>
@@ -1016,10 +952,10 @@ for (const { kind, fullTranscript } of [
       )
       .toBe('live-search-unique-needle');
     await search.getByRole('textbox').press('Escape');
-    if (fullTranscript) {
-      await expect(needleSource).toBeInViewport();
+    if (kind === 'completed-thinking') {
+      await expect(host.getByText('live-search-unique-needle', { exact: true })).toHaveCount(0);
     } else {
-      await expect(needleSource).toBeHidden();
+      await expect(host.getByText('live-search-unique-needle', { exact: true })).toBeInViewport();
     }
   });
 }

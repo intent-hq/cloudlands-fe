@@ -5,7 +5,6 @@
   import { followBottom } from '$lib/utils/smartScroll';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
-  import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import StreamingMessageContent from '../StreamingMessageContent.svelte';
 
   let {
@@ -21,7 +20,6 @@
   } = $props();
 
   const disposeStore = startRootStoreLifecycle(store, { startSagas: () => [] });
-  store.dispatch(setCollapseToolRuns(false));
   const originalAnimations = debugConfig.get('enableComponentTransitions');
   debugConfig.set('enableComponentTransitions', true);
   onDestroy(() => {

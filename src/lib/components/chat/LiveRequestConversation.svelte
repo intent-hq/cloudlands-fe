@@ -35,10 +35,6 @@
   } from './automated-wake-presentation';
   import RequestBackgroundGroup from './RequestBackgroundGroup.svelte';
   import RequestReply from './RequestReply.svelte';
-  import CylinderScroller from './CylinderScroller.svelte';
-  import WorkActivityPreview from './WorkActivityPreview.svelte';
-  import { getResponseActivity } from './response-activity';
-  import { PINNED_PROMPT_BAND_CLASS } from './user-message-surface';
   import {
     groupLiveRequestSections,
     type LiveRequestTimelineEntry,
@@ -239,7 +235,7 @@
   });
 </script>
 
-{#snippet updateReply(section: LiveRequestUpdateSection)}
+{#snippet updateReply(section: LiveRequestUpdateSection, peek = false)}
   {#if section.messages.length === 0 && section.id !== streamingUpdateId}
     {@render messageContent(section.input, false, null)}
   {:else}
@@ -251,6 +247,7 @@
       messages={section.messages}
       input={section.input}
       isStreaming={section.id === streamingUpdateId}
+      {peek}
       {streamingStartedAt}
       {agentId}
       {workspaceId}
@@ -277,11 +274,10 @@
   {#if historyGap && historyGapBeforeMessageId === firstId(entry)}{@render historyGap()}{/if}
   {#if entry.kind === 'request'}
     <div
-      class="message-nav-target sticky top-0 z-30 min-w-0 py-2 {PINNED_PROMPT_BAND_CLASS}"
+      class="message-nav-target min-w-0 py-2"
       class:invisible={hiddenAppMessageIds?.has(String(entry.message.appMessageId ?? ''))}
       aria-hidden={hiddenAppMessageIds?.has(String(entry.message.appMessageId ?? '')) || undefined}
       data-request-prompt
-      data-request-prompt-sticky
       data-message-id={entry.message.id}
       data-message-role="user"
       data-message-index={messageIndex?.(entry.message.id)}
@@ -338,25 +334,17 @@
     <RequestBackgroundGroup {group} streamingId={streamingUpdateId}>
       {#snippet streamingPreview(wake)}
         {@const section = sections.find((candidate) => candidate.id === wake.id)!}
-        {@const work = getResponseActivity(section.messages, {
-          workspaceId,
-          reasoningAsText,
-          isStreaming: true,
-          previewLatestTool: false,
-          foldProgressText: true,
-        })}
-        {#if work.activityBlocks.length > 0}
-          <CylinderScroller isActive constrained>
-            <WorkActivityPreview blocks={work.activityBlocks} constrained={false} isStreaming />
-          </CylinderScroller>
-        {/if}
+        <!-- The reply's own work surface, held to its peek. -->
+        {#if section.messages.length > 0}{@render updateReply(section, true)}{/if}
       {/snippet}
       {#snippet collapsedIcon(wake)}
         {@const script = getScriptMonitorWakeSummary(wake.message)}
         {@const presentation = getAutomatedWakePresentation(wake.message)}
-        {@const fromAgent = getAgentMessageAttribution(wake.message.metadata)}
-        {#if fromAgent && !hasAutomaticMessageFailure(wake.message)}
-          <UpdateSourceAvatar agentId={fromAgent.fromAgentId} />
+        {@const sourceAgentId =
+          getAgentMessageAttribution(wake.message.metadata)?.fromAgentId ??
+          getAgentEventWakeSummary(wake.message)?.agentId}
+        {#if sourceAgentId && !hasAutomaticMessageFailure(wake.message)}
+          <UpdateSourceAvatar agentId={sourceAgentId} />
         {:else}
           <span
             class="inline-flex items-center justify-center {script?.status === 'failed' ||
@@ -394,9 +382,9 @@
       {#snippet afterTrigger(wake)}
         {#if afterMessage}{@render afterMessage(wake.message.id)}{/if}
       {/snippet}
-      {#snippet resultContent(wake)}
+      {#snippet resultContent(wake, peek)}
         {@const section = sections.find((candidate) => candidate.id === wake.id)!}
-        {@render updateReply(section)}
+        {@render updateReply(section, peek)}
       {/snippet}
     </RequestBackgroundGroup>
   {:else}
@@ -415,7 +403,8 @@
 <div class="min-w-0 space-y-6" data-live-request-conversation>
   <!-- Keep resident sources mounted when a new request arrives or history joins. -->
   {#each sections as section (section.id)}
-    <div class="min-w-0 space-y-3" data-live-request-section={section.id}>
+    <!-- A turn for the pinned prompt copy: it shows while this section's prompt is scrolled away. -->
+    <div class="min-w-0 space-y-3" data-live-request-section={section.id} data-conversation-turn>
       {#each section.entries as entry (entryMountKey(entry))}{@render renderEntry(entry)}{/each}
     </div>
   {/each}

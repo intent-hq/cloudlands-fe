@@ -52,6 +52,9 @@
   import { store as appStore } from '$store/renderer/store';
   import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
   import { findSourcePanelId } from '$lib/utils/workspace-navigation';
+  import MarkdownViewer from '$lib/components/markdown/MarkdownViewer.svelte';
+  import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
+  import { canOpenAgentPath } from './agent-path-actions';
 
   interface EventData {
     type: string;
@@ -116,6 +119,8 @@
   const detailsId = `${componentId}-event-wakeup-details`;
   let detailsOpen = $state(false);
   const bodyOnly = isInsideOpenedUpdateBody();
+  // Task summaries and task details belong to the condensed conversation only.
+  const condensedLayout = $derived(subtle || integrated || bodyOnly);
 
   // Bridge immutable Redux snapshots into local rune state so the derived
   // labels re-resolve agent names when a session lands after the banner
@@ -140,7 +145,7 @@
   }
 
   function localizedActivityLabel(type: string, data: Record<string, unknown>): string {
-    const task = getTaskEventPresentation(type, data);
+    const task = condensedLayout ? getTaskEventPresentation(type, data) : null;
     if (task) return task.summary;
     const name = resolveAgentName(data);
     if (type === 'agent:idle' && advisoryWake) return advisoryActivityLabel(name, advisoryWake);
@@ -354,7 +359,9 @@
           datetime,
           timestamp: timestamp || undefined,
           summary,
-          taskEvent: getTaskEventPresentation(event.type, data) ?? undefined,
+          taskEvent: condensedLayout
+            ? (getTaskEventPresentation(event.type, data) ?? undefined)
+            : undefined,
           actorName:
             event.type === 'task:status-changed' &&
             (event.actor?.type === 'user' || event.actor?.type === 'agent') &&
@@ -466,11 +473,39 @@
       (event) => !usesHeaderAgentIdentity(event) || !!event.summary || !!event.timestamp,
     ),
   );
+  // An opened update shows each authored report once: the daemon repeats a report on
+  // the report event and on the idle event that follows it.
+  const bodyEventDetails = $derived.by((): EventDetail[] => {
+    if (!bodyOnly) return displayEventDetails;
+    const shown = new Set<string>();
+    return displayEventDetails.filter((event) => {
+      if (event.taskEvent) return true;
+      const report = event.summary?.trim();
+      if (!report || shown.has(report)) return false;
+      shown.add(report);
+      return true;
+    });
+  });
   const displayLegacyEventTypes = $derived(
     legacyEventTypes.filter(
       (type) => !(showAgentCards && agentEvents.length > 0 && isAgentIdentityEvent(type)),
     ),
   );
+
+  function openReportFile(
+    agentId: string | undefined,
+    path: string,
+    options?: { line?: number; openInAdjacentPanel?: boolean; sourcePanelId?: string },
+  ) {
+    if (!workspace?.id || !canOpenAgentPath(appStore.state, agentId)) return;
+    appStore.dispatch(
+      openWorkspaceFile(String(workspace.id), path, {
+        line: options?.line,
+        openInAdjacentPanel: options?.openInAdjacentPanel ?? false,
+        sourcePanelId: options?.sourcePanelId,
+      }),
+    );
+  }
 
   function openAgent(event: MouseEvent, agentId: string) {
     event.stopPropagation();
@@ -642,9 +677,9 @@
               data-testid="event-wakeup-details"
               transition:safeSubscriptionSlide
             >
-              {#if displayEventDetails.length > 0}
-                <ol class="min-w-0 space-y-2">
-                  {#each displayEventDetails as event (event.key)}
+              {#if bodyEventDetails.length > 0}
+                <ol class="min-w-0 {bodyOnly ? 'space-y-4' : 'space-y-2'}">
+                  {#each bodyEventDetails as event (event.key)}
                     <li
                       class="min-w-0 overflow-hidden"
                       data-testid="event-wakeup-detail"
@@ -693,7 +728,21 @@
                             {event.timestamp}
                           </time>
                         {/if}
-                        {#if event.summary}
+                        {#if event.summary && bodyOnly}
+                          <!-- Authored reports read like the agent's own reply. -->
+                          <div class="min-w-0 max-w-full" data-testid="event-wakeup-report">
+                            <MarkdownViewer
+                              content={event.summary}
+                              workspaceId={workspace?.id ? String(workspace.id) : undefined}
+                              allowFileMedia={canOpenAgentPath(rendererState, event.agentId)}
+                              canOpenFile={() => canOpenAgentPath(appStore.state, event.agentId)}
+                              taskBlockRenderMode="content"
+                              chatImageThumbnails
+                              onFileClick={(path, options) =>
+                                openReportFile(event.agentId, path, options)}
+                            />
+                          </div>
+                        {:else if event.summary}
                           <p
                             class="type-body {bodyOnly
                               ? ''

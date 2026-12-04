@@ -70,24 +70,19 @@ test('contains expanded long tool content, follows bottom, and preserves compose
   mount,
 }) => {
   const component = await mount(ChatPanelOperationalGeometryHost, {
-    props: { theme: 'dark', zoom: 2, width: 360, fullTranscript: true },
+    props: { theme: 'dark', zoom: 2, width: 360 },
   });
   const transcript = component.getByTestId('chat-transcript-inner');
   const viewport = component.getByTestId('chat-transcript-scroll-viewport');
   await viewport.evaluate((node) => node.dispatchEvent(new WheelEvent('wheel', { deltaY: -20 })));
   const finished = component.locator('[data-message-id="assistant-finished"]');
   await finished.evaluate((node) => node.scrollIntoView({ block: 'center' }));
-  await expect(finished.getByTestId('response-group-disclosure')).toHaveAttribute(
-    'aria-expanded',
-    'true',
-  );
+  await finished.getByTestId('response-group-disclosure').click();
   await finished.evaluate((node) => node.scrollIntoView({ block: 'center' }));
   const longTool = component.locator('[data-tool-use-id="finished-long"]');
-  const toolDisclosure = longTool.getByTestId('tool-call-disclosure');
-  if ((await toolDisclosure.getAttribute('aria-expanded')) !== 'true') {
-    await toolDisclosure.evaluate((element) => (element as HTMLElement).click());
-  }
-  await expect(toolDisclosure).toHaveAttribute('aria-expanded', 'true');
+  await longTool
+    .getByTestId('tool-call-disclosure')
+    .evaluate((element) => (element as HTMLElement).click());
   // Wheel-up above paused following; resume through downward user input.
   await wheelUntilScrolled(viewport, { deltaY: 100_000, position: { x: 2, y: 100 } });
   await expect

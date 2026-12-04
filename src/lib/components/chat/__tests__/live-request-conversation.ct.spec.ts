@@ -4,8 +4,8 @@ import type { AgentMessage } from '$shared/types';
 import { QUESTION_RESOURCE_MIME_TYPE } from '$shared/types/question-resource';
 import ChatViewportFillHost from './ChatViewportFillHost.svelte';
 
-// Two or more updates fold into a stack led by the newest; open it to reach older rows.
-async function openUpdateStack(root: Locator) {
+// Updates collapse into one summary row; its per-update rows exist only once it opens.
+async function openUpdates(root: Locator) {
   const more = root.getByTestId('request-background-more-toggle');
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await more.press('Enter');
@@ -172,6 +172,10 @@ test('a generated script update keeps identifiers in its original details and ne
     props: { liveMessages: messages, condensed: true, height: 900 },
   });
   const toggle = component.getByTestId('request-background-toggle');
+  // A single update still collapses into the summary row; its own row appears once that opens.
+  await expect(toggle).toHaveCount(0);
+  await expect(component.getByTestId('request-background-more-toggle')).toContainText(scriptName);
+  await openUpdates(component);
   await expect(toggle).toContainText(scriptName);
   await expect(toggle).toHaveAccessibleName(/Verify visible conversation turns.*failed/);
   await expect(toggle.getByTestId('request-background-source')).toContainText(scriptName);
@@ -218,7 +222,7 @@ test('a generated script update keeps identifiers in its original details and ne
   await expect(
     component
       .locator('[data-request-background-update="update-script-wake"]')
-      .getByTestId('request-background-trigger'),
+      .locator('[data-message-role="event"]'),
   ).toBeVisible();
   await expect(scriptWork).toHaveCount(0);
   await expect(toggle).not.toContainText('0s');
@@ -315,10 +319,14 @@ test('PR updates retain their delivered cause and original source independently 
   });
   await component.getByTestId('request-background-more-toggle').press('Enter');
   const toggles = component.getByTestId('request-background-toggle');
-  // Consecutive deliveries for #232 share a source row, while each run retains its own trace.
-  await expect(toggles).toHaveCount(4);
+  // Every delivery keeps its own row, including consecutive ones for #232.
+  await expect(toggles).toHaveCount(5);
   const groupedRow = component.locator('[data-request-background-update="update-pr-same-checks"]');
   const grouped = groupedRow.getByTestId('request-background-toggle');
+  const commentRow = component.locator('[data-request-background-update="update-pr-comment"]');
+  await expect(commentRow.getByTestId('request-background-source')).toHaveText(
+    '#232 got a new comment',
+  );
   await expect(grouped).toHaveAccessibleName(new RegExp(`${repo}.*232`));
   await expect(grouped.getByTestId('request-background-source')).toHaveText(
     '#232 checks completed',
@@ -338,14 +346,15 @@ test('PR updates retain their delivered cause and original source independently 
     },
   });
   expect(await originalGroup!.evaluate((node) => node.isConnected)).toBe(true);
+  // A newer reply never relabels either delivered cause.
   await expect(grouped.getByTestId('request-background-source')).toHaveText(
     '#232 checks completed',
   );
+  await expect(commentRow.getByTestId('request-background-source')).toHaveText(
+    '#232 got a new comment',
+  );
   for (const source of sources) {
-    const row =
-      source.number === 232
-        ? groupedRow
-        : component.locator(`[data-request-background-update="update-${source.id}"]`);
+    const row = component.locator(`[data-request-background-update="update-${source.id}"]`);
     const toggle = row.getByTestId('request-background-toggle');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await toggle.press('Enter');
@@ -393,6 +402,9 @@ test('an unnamed system trigger retains its original card alongside its own resu
     props: { liveMessages: messages, condensed: true, height: 900 },
   });
   const toggle = component.getByTestId('request-background-toggle');
+  // The summary row names the trigger; the update's own row appears once it opens.
+  await expect(component.getByTestId('request-background-more-toggle')).toContainText(triggerTitle);
+  await openUpdates(component);
   await expect(toggle.getByTestId('request-background-source')).toHaveText(triggerTitle);
   await expect(toggle).not.toContainText('1 update');
   const original = await toggle.elementHandle();
@@ -440,7 +452,9 @@ test('an unnamed system trigger retains its original card alongside its own resu
   await toggle.press('Space');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(toggle).toBeFocused();
-  await expect(component.getByTestId('request-background-trigger')).toHaveCount(0);
+  await expect(
+    component.locator('[data-request-background-update] [data-message-role="event"]'),
+  ).toHaveCount(0);
 });
 
 test('a system interruption remains an announcement while identical authored text keeps its message role', async ({
@@ -593,16 +607,18 @@ test('a tall earlier prompt cannot cover a later turn answer while scrolling', a
       viewport.evaluate((node) => Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop)),
     )
     .toBeLessThan(3);
-  const latest = component.locator('[data-request-prompt][data-message-id="short-next-human"]');
-  await expect(latest).toBeInViewport();
+  // The pinned prompt overlay names the current request once its inline prompt scrolls away.
+  const latest = component.getByTestId('pinned-user-prompt');
+  await expect(latest).toBeVisible();
+  await expect(latest).toContainText('Explain the next result.');
   // A bounding box alone misses text covered by an older sticky bubble. The
   // first readable text line below the current prompt must receive the hit.
   const answerProbe = async () =>
     component.locator('[data-message-id="short-next-result"]').evaluate((node) => {
       const viewport = node.closest('[data-testid="chat-transcript-scroll-viewport"]')!;
       const clip = viewport.getBoundingClientRect();
-      const prompt = viewport
-        .querySelector('[data-request-prompt][data-message-id="short-next-human"]')!
+      const prompt = document
+        .querySelector('[data-testid="pinned-user-prompt"]')!
         .getBoundingClientRect();
       // Plain prose can be one preformatted paragraph taller than the viewport.
       // Use a real visible text line rather than requiring the entire block to fit.
@@ -667,11 +683,12 @@ test('the actual chat panel uses the request layout from ordinary live messages'
   const secondRow = component.locator('[data-request-background-update="update-live-wake-two"]');
   const first = firstRow.getByTestId('request-background-toggle');
   const second = secondRow.getByTestId('request-background-toggle');
-  // Two updates fold into a stack led by the newest; opening it lists both, oldest first.
-  await expect(updates).toHaveCount(1);
-  await expect(first).toHaveCount(0);
-  await expect(second).toHaveAttribute('aria-expanded', 'false');
-  await openUpdateStack(component);
+  // Two updates collapse into one summary row led by the latest title; opening it lists both, oldest first.
+  await expect(updates).toHaveCount(0);
+  await expect(component.getByTestId('request-background-more-toggle')).toContainText(
+    'Second check',
+  );
+  await openUpdates(component);
   await expect(updates).toHaveCount(2);
   await expect(component.getByTestId('request-background-source')).toHaveText([
     'First check',
@@ -699,8 +716,8 @@ test('the actual chat panel uses the request layout from ordinary live messages'
   await first.press('Enter');
   await expect(first).toHaveAttribute('aria-expanded', 'true');
   await expect(first).toBeFocused();
-  await expect(firstRow.getByTestId('request-background-trigger')).toBeVisible();
-  await expect(secondRow.getByTestId('request-background-trigger')).toHaveCount(0);
+  await expect(firstRow.locator('[data-message-role="event"]')).toBeVisible();
+  await expect(secondRow.locator('[data-message-role="event"]')).toHaveCount(0);
   await expect(second).toHaveAttribute('aria-expanded', 'false');
   await expect(firstRow.getByText('First original update body.', { exact: true })).toBeVisible();
   await expect(firstRow.getByText('Second original update body.', { exact: true })).toHaveCount(0);
@@ -718,7 +735,7 @@ test('the actual chat panel uses the request layout from ordinary live messages'
     await expect(result.getByRole('heading', { name: title, exact: true })).toBeVisible();
     await expect(result.locator(`[data-message-id="${replyId}"]`)).toHaveCount(1);
     await expect(result.locator(`[data-message-id="${otherId}"]`)).toHaveCount(0);
-    await expect(row.getByTestId('request-background-trigger')).toBeVisible();
+    await expect(row.locator('[data-message-role="event"]')).toBeVisible();
   }
   await expect(component.getByText('First original update body.', { exact: true })).toBeVisible();
   await expect(component.getByText('Second original update body.', { exact: true })).toBeVisible();
@@ -732,8 +749,8 @@ test('the actual chat panel uses the request layout from ordinary live messages'
   await expect(first).toHaveAttribute('aria-expanded', 'false');
   await expect(first).toBeFocused();
   await expect(second).toHaveAttribute('aria-expanded', 'true');
-  await expect(firstRow.getByTestId('request-background-trigger')).toHaveCount(0);
-  await expect(secondRow.getByTestId('request-background-trigger')).toBeVisible();
+  await expect(firstRow.locator('[data-message-role="event"]')).toHaveCount(0);
+  await expect(secondRow.locator('[data-message-role="event"]')).toBeVisible();
   await expect(secondRow.getByText('Second original update body.', { exact: true })).toBeVisible();
   expect(await originalFirst!.evaluate((node) => node.isConnected)).toBe(true);
   expect(await originalSecond!.evaluate((node) => node.isConnected)).toBe(true);
@@ -777,16 +794,19 @@ test('current prose and tool details stay inside the collapsed work trace', asyn
     .locator('[data-message-id="current-live-work"]')
     .getByText('I am checking the current layout.', { exact: true });
   await expect(work).toHaveAttribute('aria-expanded', 'false');
-  await expect(prose).toBeHidden();
+  // Collapsed, one continuous work clip peeks at the newest live row.
+  const clip = component.locator('[data-live-work-clip]');
   const tool = component.locator('[data-tool-use-id="current-layout-tool"]');
-  await expect(tool).toBeHidden();
+  await expect(clip).toHaveAttribute('data-clipped', '');
+  await expect(tool).toBeInViewport();
   await work.focus();
   await work.press('Enter');
+  // Opened, the same clip stays mounted and unclipped with the prose and tool readable.
+  await expect(clip).not.toHaveAttribute('data-clipped');
   await expect(prose).toBeVisible();
   await expect(tool).toBeVisible();
   await work.press('Space');
-  await expect(prose).toBeHidden();
-  await expect(tool).toBeHidden();
+  await expect(clip).toHaveAttribute('data-clipped', '');
   await expect(work).toBeFocused();
 });
 
@@ -813,19 +833,22 @@ test('the live work clock retains its canonical start time across renderer remou
   const prose = component
     .locator('[data-message-id="timed-live-reply"]')
     .getByText('The live reply remains readable.', { exact: true });
+  // Collapsed, the live work clip peeks at the reply; opened, the same clip is unclipped.
+  const clip = component.locator('[data-live-work-clip]');
   await expect(work).toHaveAccessibleName(/Working [23]m/);
   await expect(work).toHaveAttribute('aria-expanded', 'false');
-  await expect(prose).toBeHidden();
+  await expect(clip).toHaveAttribute('data-clipped', '');
   await component.update({ props: { condensed: false } });
   await expect(component.locator('[data-live-request-conversation]')).toHaveCount(0);
   await component.update({ props: { condensed: true } });
   await expect(work).toHaveAccessibleName(/Working [23]m/);
   await expect(work).toHaveAttribute('aria-expanded', 'false');
-  await expect(prose).toBeHidden();
+  await expect(clip).toHaveAttribute('data-clipped', '');
   await work.press('Enter');
+  await expect(clip).not.toHaveAttribute('data-clipped');
   await expect(prose).toBeVisible();
   await work.press('Space');
-  await expect(prose).toBeHidden();
+  await expect(clip).toHaveAttribute('data-clipped', '');
   await expect(work).toBeFocused();
 });
 
@@ -844,8 +867,10 @@ test('live append retains the same quiet group and full-transcript mode restores
   const second = component
     .locator('[data-request-background-update="update-live-wake-two"]')
     .getByTestId('request-background-toggle');
-  // The older update stays folded under the newest.
+  // Both updates start collapsed into the summary row.
   await expect(first).toHaveCount(0);
+  await openUpdates(component);
+  await expect(first).toHaveAttribute('aria-expanded', 'false');
   await second.press('Enter');
   await expect(second).toHaveAttribute('aria-expanded', 'true');
   const original = await second.elementHandle();
@@ -869,14 +894,18 @@ test('live append retains the same quiet group and full-transcript mode restores
     props: { liveMessages: pending, streamingStartedAt: startedAt },
   });
   await expect(third).toHaveAttribute('aria-busy', 'true');
-  // The closed first update stays folded; the opened second one is not busy.
-  await expect(first).toHaveCount(0);
+  // The open list keeps every row; only the live third update is busy.
+  await expect(first).toHaveAttribute('aria-expanded', 'false');
+  await expect(first).not.toHaveAttribute('aria-busy', 'true');
   await expect(second).not.toHaveAttribute('aria-busy', 'true');
   await expect(
     component.locator('[data-testid="request-background-toggle"][aria-busy="true"]'),
   ).toHaveCount(1);
   await expect(loading).toHaveCount(1);
-  await expect(thirdRow.getByTestId('request-background-streaming-preview')).toBeHidden();
+  // Before its reply arrives, the running update's live peek holds no reply text.
+  await expect(thirdRow.getByTestId('request-background-streaming-preview')).not.toContainText(
+    'Third original update body.',
+  );
   const originalThird = await third.elementHandle();
   await third.press('Enter');
   await expect(third).toBeFocused();
@@ -891,17 +920,19 @@ test('live append retains the same quiet group and full-transcript mode restores
   await third.press('Space');
   await expect(third).toHaveAttribute('aria-expanded', 'false');
   await expect(loading).toHaveCount(1);
-  await expect(component.locator('[data-message-id="live-wake-three"]')).toHaveCount(0);
+  // Closed but still running, the row keeps its live peek in place of the opened body.
+  await expect(thirdRow.getByTestId('request-background-streaming-preview')).toBeVisible();
+  await expect(thirdRow.getByTestId('request-background-result')).toHaveCount(0);
   const thirdReply: AgentMessage = {
     ...message('live-update-three', 'assistant', 'Third original update body.'),
     isStreaming: true,
   };
   const appended = [...pending, thirdReply];
   await component.update({ props: { liveMessages: appended } });
-  await expect(thirdRow.getByTestId('work-activity-preview')).toContainText(
+  await expect(thirdRow.locator('[data-live-work-clip]')).toContainText(
     'Third original update body.',
   );
-  await expect(component.locator('[data-message-id="live-update-three"]')).toHaveCount(0);
+  await expect(thirdRow.getByTestId('request-background-result')).toHaveCount(0);
   await expect(loading).toHaveCount(1);
   await third.press('Enter');
   await expect(streamingPreview).toHaveCount(0);
@@ -912,18 +943,22 @@ test('live append retains the same quiet group and full-transcript mode restores
   await third.press('Space');
   await expect(third).toBeFocused();
   await expect(loading).toHaveCount(1);
-  await expect(component.locator('[data-message-id="live-update-three"]')).toHaveCount(0);
+  await expect(thirdRow.getByTestId('request-background-result')).toHaveCount(0);
+  await expect(thirdRow.getByTestId('request-background-streaming-preview')).toContainText(
+    'Third original update body.',
+  );
   expect(await originalThird!.evaluate((node) => node.isConnected)).toBe(true);
-  // The folded stack shows the opened update and the newest one.
-  await expect(updates).toHaveCount(2);
+  // The open list still shows every update, oldest first.
+  await expect(updates).toHaveCount(3);
   await expect(component.getByTestId('request-background-source')).toHaveText([
+    'First check',
     'Second check',
     'Third check',
   ]);
   await expect(second).not.toContainText('Third original update body.');
   expect(await original!.evaluate((node) => node.isConnected)).toBe(true);
   await expect(second).toHaveAttribute('aria-expanded', 'true');
-  await expect(first).toHaveCount(0);
+  await expect(first).toHaveAttribute('aria-expanded', 'false');
   await expect(group).toHaveAttribute('data-request-background-group', originalGroup!);
   await info.attach('three-update-card.png', {
     body: await component.screenshot(),
@@ -946,35 +981,31 @@ test('live append retains the same quiet group and full-transcript mode restores
   const fourth = fourthRow.getByTestId('request-background-toggle');
   const originalFourth = await fourth.elementHandle();
   await expect(fourth).toHaveAttribute('aria-busy', 'true');
-  await expect(third).toBeHidden();
+  await expect(third).toHaveAttribute('aria-expanded', 'false');
   await expect(second).not.toHaveAttribute('aria-busy', 'true');
   await expect(
     component.locator('[data-testid="request-background-toggle"][aria-busy="true"]'),
   ).toHaveCount(1);
   await expect(thirdRow.getByTestId('request-background-streaming-preview')).toHaveCount(0);
-  await expect(fourthRow.getByTestId('request-background-streaming-preview')).toBeHidden();
+  // Before its reply arrives, the running update's live peek holds no reply text.
+  await expect(fourthRow.getByTestId('request-background-streaming-preview')).not.toContainText(
+    'Fourth original update body.',
+  );
   await expect(loading).toHaveCount(1);
   const fourthReply: AgentMessage = {
     ...message('live-update-four', 'assistant', 'Fourth original update body.'),
     isStreaming: true,
   };
   await component.update({ props: { liveMessages: [...fourthPending, fourthReply] } });
-  await expect(fourthRow.getByTestId('work-activity-preview')).toContainText(
+  await expect(fourthRow.locator('[data-live-work-clip]')).toContainText(
     'Fourth original update body.',
   );
-  await expect(component.locator('[data-message-id="live-update-four"]')).toHaveCount(0);
+  await expect(fourthRow.getByTestId('request-background-result')).toHaveCount(0);
   await expect(loading).toHaveCount(1);
-  await expect(component.getByTestId('request-background-source')).toHaveText([
-    'Second check',
-    'Fourth check',
-  ]);
+  // A new update joins the open list without folding it.
   const more = component.getByTestId('request-background-more-toggle');
-  await expect(more).toHaveAttribute('aria-expanded', 'false');
-  await expect(first).toBeHidden();
-  expect(await original!.evaluate((node) => node.isConnected)).toBe(true);
-  await more.press('Enter');
   await expect(more).toHaveAttribute('aria-expanded', 'true');
-  await expect(more).toBeFocused();
+  expect(await original!.evaluate((node) => node.isConnected)).toBe(true);
   await expect(component.getByTestId('request-background-source')).toHaveText([
     'First check',
     'Second check',
@@ -1065,22 +1096,23 @@ test('opening an original live update reveals its owning disclosure', async ({ m
   const second = component
     .locator('[data-request-background-update="update-live-wake-two"]')
     .getByTestId('request-background-toggle');
-  // The older update starts folded under the newest.
+  // The reader opens the update list and the second update.
   await expect(first).toHaveCount(0);
+  await openUpdates(component);
   await second.press('Enter');
   await second.press('ControlOrMeta+f');
   const findBar = component.getByRole('search', { name: 'Find in panel' });
   const input = findBar.getByRole('textbox');
   await input.fill('The first check is ready.');
   await expect(first).toHaveAttribute('aria-expanded', 'true');
-  await expect(firstRow.getByTestId('request-background-trigger')).toBeVisible();
+  await expect(firstRow.locator('[data-message-role="event"]')).toBeVisible();
   await expect(firstRow.getByTestId('automated-wake-details')).toContainText(
     'The first check is ready.',
   );
   await input.press('Escape');
-  // Closing search restores the folded stack.
-  await expect(first).toHaveCount(0);
-  await expect(firstRow.getByTestId('request-background-trigger')).toHaveCount(0);
+  // Closing search restores only what search opened; the reader's list stays open.
+  await expect(first).toHaveAttribute('aria-expanded', 'false');
+  await expect(firstRow.locator('[data-message-role="event"]')).toHaveCount(0);
   await expect(second).toHaveAttribute('aria-expanded', 'true');
 
   await second.press('ControlOrMeta+f');
@@ -1091,7 +1123,7 @@ test('opening an original live update reveals its owning disclosure', async ({ m
   await findBar.getByRole('textbox').press('Escape');
   await expect(first).toHaveAttribute('aria-expanded', 'true');
   await expect(second).toHaveAttribute('aria-expanded', 'true');
-  await expect(firstRow.getByTestId('request-background-trigger')).toBeVisible();
+  await expect(firstRow.locator('[data-message-role="event"]')).toBeVisible();
   await first.press('Space');
 
   await component.update({ props: { openMessageId: 'live-update-one' } });
@@ -1229,17 +1261,8 @@ test('an authoritative pending question stays outside quiet groups with one reac
   await expect(
     component.locator('[data-request-background-group] [data-question-wizard]'),
   ).toHaveCount(0);
-  // The quiet updates stay folded and closed beside the pending question.
-  await expect(
-    component
-      .locator('[data-request-background-update="update-live-wake-two"]')
-      .getByTestId('request-background-toggle'),
-  ).toHaveAttribute('aria-expanded', 'false');
-  await expect(
-    component
-      .locator('[data-request-background-update="update-live-wake-one"]')
-      .getByTestId('request-background-toggle'),
-  ).toHaveCount(0);
+  // The quiet updates stay collapsed in their summary row beside the pending question.
+  await expect(component.getByTestId('request-background-toggle')).toHaveCount(0);
   await expect(component.getByTestId('request-background-more-toggle')).toHaveAttribute(
     'aria-expanded',
     'false',

@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/experimental-ct-svelte';
 import { expect, test, wheelUntilScrolled } from '../../../../test/ct-test';
 import ChatPanelOperationalGeometryHost from './ChatPanelOperationalGeometryHost.svelte';
 import { condensedResponseHistory } from '../condensed-transcript.preview-fixtures';
@@ -5,6 +6,14 @@ import { condensedResponseHistory } from '../condensed-transcript.preview-fixtur
 // A reply's own work disclosure controls its response body; authored groups inside the body do not.
 const REPLY_WORK_DISCLOSURE =
   '[data-testid="response-group-disclosure"][aria-controls^="conversation-response-"]';
+
+// Updates collapse into one summary row; its per-update rows exist only once it opens.
+async function openAllUpdates(root: Locator) {
+  const rows = root.getByTestId('request-background-more-toggle');
+  await expect(rows.first()).toBeVisible();
+  for (const row of await rows.all())
+    if ((await row.getAttribute('aria-expanded')) === 'false') await row.press('Enter');
+}
 
 test('independent update rows keep the direct reply mounted while sources fold and grow', async ({
   mount,
@@ -30,24 +39,23 @@ test('independent update rows keep the direct reply mounted while sources fold a
   const reviewUpdate = reviewRow.getByTestId('request-background-toggle');
   const answer = component.getByText('The change is ready; checks are running.', { exact: true });
   const more = component.getByTestId('request-background-more-toggle');
-  // Two updates fold into a stack led by the newest; opening it lists both.
-  await expect(component.getByTestId('request-background-toggle')).toHaveCount(1);
-  await expect(reviewUpdate).toHaveAttribute('aria-expanded', 'false');
-  await expect(updates).toHaveCount(0);
+  // Both updates collapse into one summary row; opening it lists them oldest first.
+  await expect(component.getByTestId('request-background-toggle')).toHaveCount(0);
+  await expect(more).toContainText('2 updates');
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await more.press('Enter');
   await expect(more).toHaveAttribute('aria-expanded', 'true');
   await expect(more).toBeFocused();
-  await expect(component.getByTestId('request-background-toggle')).toHaveCount(2);
+  await expect(component.getByTestId('request-background-source')).toHaveText([/Build/, /#42/]);
   await expect(updates).toHaveAttribute('aria-expanded', 'false');
-  await expect(updates.getByTestId('request-background-source')).toHaveText(/Build/);
+  await expect(reviewUpdate).toHaveAttribute('aria-expanded', 'false');
   await expect(answer).toBeVisible();
   const original = await answer.elementHandle();
   const originalGroup = await component.locator('[data-request-background-group]').elementHandle();
   const build = component.locator('[data-request-reply="update-response-hook"]');
   const review = component.locator('[data-request-reply="update-response-review"]');
   await expect(build).toHaveCount(0);
-  await expect(buildRow.getByTestId('request-background-trigger')).toHaveCount(0);
+  await expect(buildRow.locator('[data-message-role="event"]')).toHaveCount(0);
   await updates.focus();
   await updates.press('Enter');
   await expect(build.locator('[data-message-id="response-progress"]')).toBeVisible();
@@ -63,7 +71,7 @@ test('independent update rows keep the direct reply mounted while sources fold a
     'All checks passed.',
   );
   await expect(review).toHaveCount(0);
-  await expect(buildRow.getByTestId('request-background-trigger')).toBeVisible();
+  await expect(buildRow.locator('[data-message-role="event"]')).toBeVisible();
   await expect(build.getByTestId('response-group-disclosure')).toHaveCount(0);
   await page.evaluate(() =>
     window.dispatchEvent(
@@ -100,8 +108,8 @@ test('independent update rows keep the direct reply mounted while sources fold a
   await expect(updates).toHaveAttribute('aria-expanded', 'false');
   await expect(updates).toBeFocused();
   await expect(component.locator('[data-message-id="response-progress"]')).toHaveCount(0);
-  await expect(buildRow.getByTestId('request-background-trigger')).toHaveCount(0);
-  await expect(reviewRow.getByTestId('request-background-trigger')).toBeVisible();
+  await expect(buildRow.locator('[data-message-role="event"]')).toHaveCount(0);
+  await expect(reviewRow.locator('[data-message-role="event"]')).toBeVisible();
   await expect(answer).toBeVisible();
   expect(await original!.evaluate((node) => node.isConnected)).toBe(true);
   const nextWake = {
@@ -110,12 +118,11 @@ test('independent update rows keep the direct reply mounted while sources fold a
     timestamp: '2026-10-22T00:03:00.000Z',
   };
   await component.update({ props: { liveMessages: [...condensedResponseHistory, nextWake] } });
-  // A new update folds the stack again: the newest plus the update the reader opened.
-  await expect(more).toHaveAttribute('aria-expanded', 'false');
-  await expect(updates).toHaveCount(0);
-  // The focused Build row folded away, so focus moves to the stack button.
-  await expect(more).toBeFocused();
-  await expect(component.getByTestId('request-background-toggle')).toHaveCount(2);
+  // A new update joins the open list without folding it or moving the reader's focus.
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await expect(component.getByTestId('request-background-toggle')).toHaveCount(3);
+  await expect(updates).toBeFocused();
+  await expect(updates).toHaveAttribute('aria-expanded', 'false');
   await expect(reviewUpdate).toHaveAttribute('aria-expanded', 'true');
   expect(await originalGroup!.evaluate((node) => node.isConnected)).toBe(true);
   expect(await original!.evaluate((node) => node.isConnected)).toBe(true);
@@ -128,7 +135,7 @@ test('independent update rows keep the direct reply mounted while sources fold a
   await expect(nextRow).toHaveAccessibleName(/Trigger.*Build/);
   await expect(component.locator('[data-message-id="next-build-wake"]')).toHaveCount(1);
   await expect(nextRow.getByTestId('request-background-result')).toHaveCount(0);
-  await expect(nextRow.getByTestId('request-background-trigger')).toBeVisible();
+  await expect(nextRow.locator('[data-message-role="event"]')).toBeVisible();
   await expect(nextRow.getByTestId('response-group-disclosure')).toHaveCount(0);
   await expect(nextRow.getByTestId('automated-wake-toggle')).toHaveCount(0);
   await expect(nextRow.getByTestId('automated-wake-details')).toContainText('Build completed.');
@@ -151,18 +158,10 @@ test('independent update rows keep the direct reply mounted while sources fold a
   await component.update({
     props: { liveMessages: [...condensedResponseHistory, nextWake, fourthWake] },
   });
-  await expect(updates).toBeHidden();
-  // Four updates fold into a stack: the newest row plus the one the user opened.
-  await expect(component.locator('[data-testid="request-background-toggle"]:visible')).toHaveCount(
-    2,
-  );
-  await expect(reviewUpdate).toBeVisible();
-  await expect(more).toHaveAttribute('aria-expanded', 'false');
-  await more.focus();
-  await more.press('Enter');
-  await expect(more).toBeFocused();
+  // Every update keeps its own row in the open list, oldest first.
   await expect(more).toHaveAttribute('aria-expanded', 'true');
   await expect(component.getByTestId('request-background-toggle')).toHaveCount(4);
+  await expect(reviewUpdate).toHaveAttribute('aria-expanded', 'true');
   await expect(updates).toBeVisible();
   await expect(updates.getByTestId('request-background-source')).toHaveText(/Build/);
   await expect(updates).toHaveAttribute('aria-expanded', 'false');
@@ -241,15 +240,11 @@ test('background groups stop at visible human requests and retain independent di
     'The change is ready; checks are running.',
   );
   await expect(component.getByTestId('request-status')).toHaveCount(0);
-  // The first turn's two updates fold into a stack; the later turn's runs share one row.
-  await expect(component.getByTestId('request-background-toggle')).toHaveCount(2);
-  const olderStack = component
-    .locator('[data-request-background-group="updates-response-hook"]')
-    .getByTestId('request-background-more-toggle');
-  await expect(olderStack).toHaveAttribute('aria-expanded', 'false');
-  await olderStack.press('Enter');
-  await expect(olderStack).toHaveAttribute('aria-expanded', 'true');
-  await expect(component.getByTestId('request-background-toggle')).toHaveCount(3);
+  // Each turn's updates collapse into their own summary row; opened, every run keeps its own row.
+  await expect(component.locator('[data-request-background-group]')).toHaveCount(2);
+  await expect(component.getByTestId('request-background-toggle')).toHaveCount(0);
+  await openAllUpdates(component);
+  await expect(component.getByTestId('request-background-toggle')).toHaveCount(4);
   const older = component
     .locator(
       '[data-request-background-group="updates-response-hook"] [data-request-background-update="update-response-hook"]',
@@ -296,8 +291,9 @@ test('background groups stop at visible human requests and retain independent di
   await older.click();
   await expect(current).toHaveAttribute('aria-expanded', 'true');
   await expect(component.locator('[data-message-id="response-hook"]')).toHaveCount(0);
-  await expect(component.locator('[data-message-id="next-first-wake"]')).toBeVisible();
-  // Both consecutive build runs share the open source row.
+  // Consecutive build runs keep separate rows: only the opened later run shows its source.
+  await expect(component.locator('[data-message-id="next-second-wake"]')).toBeVisible();
+  await expect(component.locator('[data-message-id="next-first-wake"]')).toHaveCount(0);
   await expect(component.locator('[data-message-id="next-final-answer"]')).toContainText(
     'The follow-up is ready.',
   );
@@ -345,7 +341,10 @@ for (const navigation of ['deep-link', 'search'] as const) {
     const buildUpdate = component
       .locator('[data-request-background-update="update-response-hook"]')
       .getByTestId('request-background-toggle');
-    await expect(updates).toHaveAttribute('aria-expanded', 'false');
+    const more = component.getByTestId('request-background-more-toggle');
+    // The updates start collapsed into their summary row.
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await expect(updates).toHaveCount(0);
     if (navigation === 'search') {
       await component
         .getByTestId('chat-transcript-scroll-viewport')
@@ -370,16 +369,13 @@ for (const navigation of ['deep-link', 'search'] as const) {
     }
     const wake = component.locator('[data-message-id="response-review"]');
     await expect(updates).toHaveAttribute('aria-expanded', 'true');
-    await expect(row.getByTestId('request-background-trigger')).toBeVisible();
+    await expect(row.locator('[data-message-role="event"]')).toBeVisible();
     await expect(wake.getByText('Review completed.', { exact: true })).toBeVisible();
     await expect(wake).toHaveCount(1);
-    // The reveal opens only the matching newest card; the older update stays folded.
-    const more = component.getByTestId('request-background-more-toggle');
-    await expect(more).toHaveAttribute('aria-expanded', 'false');
-    await expect(buildUpdate).toHaveCount(0);
-    await expect(component.locator('[data-request-reply="update-response-hook"]')).toHaveCount(0);
-    await more.press('Enter');
+    // The reveal opens the summary and only the matching update; the build update stays closed.
+    await expect(more).toHaveAttribute('aria-expanded', 'true');
     await expect(buildUpdate).toHaveAttribute('aria-expanded', 'false');
+    await expect(component.locator('[data-request-reply="update-response-hook"]')).toHaveCount(0);
     await buildUpdate.press('Enter');
     await expect(component.locator('[data-request-reply="update-response-hook"]')).toContainText(
       'The build passed; review is still running.',
@@ -394,6 +390,8 @@ for (const navigation of ['deep-link', 'search'] as const) {
     if (navigation === 'search') {
       const query = component.getByRole('search', { name: 'Find in panel' }).getByRole('textbox');
       await query.fill('');
+      // The reader opened Build inside the list, so the list stays open; search's own reveal closes.
+      await expect(more).toHaveAttribute('aria-expanded', 'true');
       await expect(updates).toHaveAttribute('aria-expanded', 'false');
       await expect(buildUpdate).toHaveAttribute('aria-expanded', 'true');
       await updates.click();
@@ -407,7 +405,7 @@ for (const navigation of ['deep-link', 'search'] as const) {
     await updates.press('Space');
     await expect(updates).toBeFocused();
     await expect(wake).toHaveCount(0);
-    await expect(row.getByTestId('request-background-trigger')).toHaveCount(0);
+    await expect(row.locator('[data-message-role="event"]')).toHaveCount(0);
     await expect(
       component.getByText('The change is ready; checks are running.', { exact: true }),
     ).toBeVisible();

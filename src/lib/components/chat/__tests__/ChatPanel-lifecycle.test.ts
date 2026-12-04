@@ -92,6 +92,7 @@ const mocks = vi.hoisted(() => {
     agentSession: mutableReadable<unknown>(null),
     agentSessionIsStreaming: mutableReadable(false),
     collapseToolRuns: mutableReadable(false),
+    collapseIntermediateOutput: mutableReadable(false),
     pendingProposalRecovery: mutableReadable<
       | Record<
           string,
@@ -242,6 +243,9 @@ vi.mock(
     (await import('./mocks/chat-panel-render-scaffold')).withRealSelectors(importOriginal, {
       selectCollapseToolRuns: Object.assign(() => mocks.collapseToolRuns, {
         select: () => mocks.collapseToolRuns.get(),
+      }),
+      selectCollapseIntermediateOutput: Object.assign(() => mocks.collapseIntermediateOutput, {
+        select: () => mocks.collapseIntermediateOutput.get(),
       }),
     }),
 );
@@ -867,6 +871,7 @@ beforeEach(() => {
   });
   mocks.agentMessages.set([]);
   mocks.collapseToolRuns.set(false);
+  mocks.collapseIntermediateOutput.set(false);
   mocks.agentHistoryMessages.set([]);
   mocks.agentSession.set(null);
   mocks.agentSessionIsStreaming.set(false);
@@ -1113,11 +1118,13 @@ describe('ChatPanel mounted lifecycle', () => {
     },
   );
 
-  it.each([false, true])(
+  // The condensed view owns this follow-over-anchor rule; the default view keeps main's restore.
+  it.each([true])(
     'keeps newly reacquired bottom follow when a reader prepend frame settles (condensed=%s)',
     async (condensed) => {
       mocks.draftGet.mockResolvedValue(null);
       mocks.collapseToolRuns.set(condensed);
+      mocks.collapseIntermediateOutput.set(condensed);
       mocks.agentMessages.set([
         {
           id: 'latest',

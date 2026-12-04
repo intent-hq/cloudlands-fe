@@ -3,6 +3,7 @@
   import { untrack, type Snippet } from 'svelte';
   import type { AgentMessage, ContentBlock } from '$shared/types';
   import ResponseGroup from './ResponseGroup.svelte';
+  import LiveWorkClip from './LiveWorkClip.svelte';
   import type { ResponseActivity } from './response-activity';
   import {
     provideResponseActivity,
@@ -10,6 +11,7 @@
   } from './response-activity-context';
   import { useOperationalPanel } from './operational-panel.svelte';
   import { animatedHeight } from '$lib/motion';
+  import { turnWindowDurationMs } from './turn-fold';
 
   let {
     responseKey,
@@ -27,6 +29,7 @@
     activitySticky = true,
     hideTraceOnlyControl = false,
     showLiveToolPreview = true,
+    peek = false,
     traceContent,
     summaryContent,
     onCollapse,
@@ -47,6 +50,8 @@
     activitySticky?: boolean;
     hideTraceOnlyControl?: boolean;
     showLiveToolPreview?: boolean;
+    /** Hold the work to its peek, for a host that owns the disclosure (an update row). */
+    peek?: boolean;
     traceContent?: Snippet;
     summaryContent?: Snippet<[string]>;
     onCollapse?: (header: HTMLElement) => void;
@@ -71,6 +76,18 @@
   const hasActivity = $derived(
     activityBlocks.length > 0 || isStreaming || traceContent !== undefined,
   );
+  // Collapsed live work rolls its real rows through the cylinder, as a streaming tool group does.
+  // Live work is one surface: collapsed, it peeks at its newest rows; expanded, it opens in place.
+  const liveSurface = $derived(
+    enabled &&
+      isStreaming &&
+      !eventsCollapsed &&
+      !flatInUpdate &&
+      !wakeMessage &&
+      !summaryContent &&
+      activityBlocks.length > 0,
+  );
+  const livePreview = $derived(liveSurface && !expanded);
   const view: ResponseActivityContext = {
     get flushProse() {
       return !!summaryContent;
@@ -82,7 +99,7 @@
       return reasoningAsText;
     },
     get expanded() {
-      return expanded && !eventsCollapsed;
+      return (expanded || livePreview) && !eventsCollapsed;
     },
     get answerMessageId() {
       return activity.answerMessageId;
@@ -92,14 +109,28 @@
     },
     isMessageVisible(messageId) {
       return (
-        !enabled || (expanded && !eventsCollapsed) || activity.visibleMessageIds.has(messageId)
+        !enabled ||
+        ((expanded || livePreview) && !eventsCollapsed) ||
+        activity.visibleMessageIds.has(messageId)
       );
     },
   };
   provideResponseActivity(view);
 
   // This input and these source messages span only one uninterrupted stretch of work.
+  // The daemon's turn windows are authoritative; rows from older daemons fall back
+  // to the gaps between message timestamps.
   const completedDuration = $derived.by(() => {
+    const completed = messages.filter(
+      (message) => message.role === 'assistant' && !(isStreaming && message.id === liveMessageId),
+    );
+    const windows = new Map<string, number>();
+    for (const message of completed) {
+      const window = turnWindowDurationMs(message.metadata);
+      if (window !== undefined)
+        windows.set(`${message.metadata?.turnStartedAt}|${message.metadata?.turnEndedAt}`, window);
+    }
+    if (windows.size > 0) return [...windows.values()].reduce((sum, window) => sum + window, 0);
     let start = input ? new Date(input.timestamp).getTime() : NaN;
     let duration = 0;
     let known = false;
@@ -192,6 +223,21 @@
   }
 </script>
 
+{#snippet workRows()}
+  <!-- Shown work hangs from a guide one step in from the Worked label, as a tool group's rows do. -->
+  <div class="flow-root" class:work-surface={view.expanded} class:work-reveal={revealing}>
+    <!-- An opened update's own input is its content: it keeps the body edge, not the work guide. -->
+    {#if traceContent}<div
+        hidden={!view.expanded}
+        data-response-trace={flatInUpdate ? 'update' : ''}
+        class:update-input={flatInUpdate}
+      >
+        {@render traceContent()}
+      </div>{/if}
+    {@render children(view, messages)}
+  </div>
+{/snippet}
+
 <div data-response-activity-id={enabled ? responseKey : undefined} class="min-w-0">
   {#if enabled && hasActivity && !flatInUpdate}
     <div
@@ -207,12 +253,12 @@
           ? 'bg-transparent pt-1 pb-4'
           : activitySticky && expanded
             ? 'sticky z-40 bg-linear-to-b from-background from-75% to-transparent pt-1 pb-2.5'
-            : expanded
+            : expanded || livePreview
               ? 'bg-transparent pt-1 pb-2.5'
               : 'bg-transparent pt-1 pb-4'}
       style:top={wakeMessage || !activitySticky || !expanded
         ? undefined
-        : 'var(--request-prompt-height, max(0px, calc(var(--chat-pinned-prompt-height, 0px) - var(--space-2))))'}
+        : 'max(0px, calc(var(--chat-pinned-prompt-height, 0px) - var(--space-2)))'}
     >
       {#if wakeMessage}{@render children(view, [wakeMessage])}{/if}
       <ResponseGroup
@@ -232,10 +278,11 @@
         externalDetailsId={detailsId}
         {contentElement}
         onExpandedChange={(value) => {
-          if (value && !expanded) revealWork();
+          // Live work is already on screen as the peek; its clip eases open instead.
+          if (value && !expanded && !liveSurface) revealWork();
           if (value !== expanded) {
             if (!value && headerElement) onCollapse?.(headerElement);
-            animateResponseChange?.();
+            if (!liveSurface) animateResponseChange?.();
           }
           expanded = value;
         }}
@@ -245,15 +292,66 @@
     <div hidden={eventsCollapsed}>{@render children(view, [wakeMessage])}</div>
   {/if}
   <div id={detailsId} bind:this={contentElement} use:animateBody={enabled}>
-    <!-- Work rows sit one step in from the Worked label so they read as its contents. -->
-    <div class="flow-root [&_[data-response-work-row]]:ps-4" class:work-reveal={revealing}>
-      {#if traceContent}<div hidden={!view.expanded}>{@render traceContent()}</div>{/if}
-      {@render children(view, messages)}
-    </div>
+    <LiveWorkClip clipped={peek || livePreview} onSettled={() => panel.refreshGeometry()}>
+      {@render workRows()}
+    </LiveWorkClip>
   </div>
 </div>
 
 <style>
+  /*
+   * Shown work hangs from a guide at the operational icon center and clears it as a
+   * group's child rows do. Whole work messages hang (notes, footers, groups); in the
+   * answer's message only its work rows do, so the answer keeps the prose edge.
+   */
+  .work-surface
+    > :global(:is([data-message-id]:not([data-response-answer-message]), [data-response-trace=''])),
+  .work-surface > :global([data-response-answer-message] [data-response-work-row]) {
+    position: relative;
+    padding-inline-start: 1.625rem;
+    color: hsl(var(--muted-foreground));
+  }
+
+  .work-surface
+    > :global(
+      :is([data-message-id]:not([data-response-answer-message]), [data-response-trace=''])::before
+    ),
+  .work-surface > :global([data-response-answer-message] [data-response-work-row]::before) {
+    position: absolute;
+    inset-block: 0;
+    left: calc(0.75rem + 0.625rem);
+    width: 1px;
+    background: hsl(var(--border));
+    content: '';
+    pointer-events: none;
+    transform: translateX(-50%);
+  }
+
+  /* The surface's guide is the only one: groups inside the work draw none of their own. */
+  .work-surface :global([data-operational-expanded-guide]) {
+    display: none;
+  }
+
+  /* Hanging work shares one muted tone, prose included, streaming or settled. */
+  .work-surface
+    > :global(
+      :is([data-message-id]:not([data-response-answer-message]), [data-response-trace=''])
+        :is(.markdown-viewer, .markdown-content, .streaming-text)
+    ),
+  .work-surface
+    > :global(
+      [data-response-answer-message]
+        [data-response-work-row]
+        :is(.markdown-viewer, .markdown-content, .streaming-text)
+    ) {
+    color: hsl(var(--muted-foreground));
+  }
+
+  /* The update's input sits one block gap above its reply, as markdown blocks do. */
+  .update-input:not(:last-child) {
+    margin-bottom: 0.75rem;
+  }
+
   .work-reveal :global([data-response-work-row]) {
     animation: work-reveal var(--spring-slow) var(--spring-slow-ease) both;
   }

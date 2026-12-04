@@ -3,6 +3,7 @@
   type Props = {
     kind: 'attention' | 'queued' | 'history' | 'hooks' | 'scripts' | 'agents' | 'workers' | 'pr';
     edge?: boolean;
+    messageKind?: 'script' | 'hook' | 'agent' | 'pr';
   };
   export const preview = definePreview<Props>({
     id: 'watch-cards',
@@ -11,6 +12,10 @@
     states: {
       attention: { props: { kind: 'attention' } },
       queued: { props: { kind: 'queued' } },
+      'queued-script': { props: { kind: 'queued', messageKind: 'script' } },
+      'queued-hook': { props: { kind: 'queued', messageKind: 'hook' } },
+      'queued-agent': { props: { kind: 'queued', messageKind: 'agent' } },
+      'queued-pr': { props: { kind: 'queued', messageKind: 'pr' } },
       history: { props: { kind: 'history' } },
       hooks: { props: { kind: 'hooks' } },
       scripts: { props: { kind: 'scripts' } },
@@ -42,12 +47,14 @@
   import WatchPill from './WatchPill.svelte';
   import WatchDetailsCard from './WatchDetailsCard.svelte';
   import AutomaticEventDetail from './AutomaticEventDetail.svelte';
+  import AutomaticInputDetails from './AutomaticInputDetails.svelte';
+  import { automaticInputRow } from './automatic-input-row';
   import BackgroundHooksRow from './BackgroundHooksRow.svelte';
   import MonitoredScriptsRow from './MonitoredScriptsRow.svelte';
   import AgentSubscriptions from './AgentSubscriptions.svelte';
   import AgentWorkersRow from './AgentWorkersRow.svelte';
   import PrPreview from './pr-monitors.preview.svelte';
-  let { kind, edge = false }: Props = $props();
+  let { kind, edge = false, messageKind }: Props = $props();
   provideStaticOverlay(() => true);
   const previewAgents = $derived(
     Array.from({ length: edge ? 8 : 1 }, (_, index) => ({
@@ -91,11 +98,87 @@
       },
     ],
   };
+  const popupMessage: AgentMessage = $derived.by(() => {
+    const base = { id: 'queued-detail-preview', role: 'user' as const, timestamp };
+    if (messageKind === 'agent')
+      return {
+        ...base,
+        metadata: {
+          type: 'agent_message',
+          fromAgentId: 'reviewer',
+          fromAgentName: 'Conversation design lead',
+        },
+        contentBlocks: [
+          {
+            type: 'text',
+            text: [
+              '[MESSAGE FROM AGENT Conversation design lead (reviewer)]',
+              '',
+              '### Review ready',
+              '',
+              'All source details remain available. This example is part of the authored handoff:',
+              '',
+              '```javascript',
+              'await ws.note.read("spec");',
+              '```',
+            ].join('\n'),
+          },
+        ],
+      };
+    if (messageKind === 'hook')
+      return {
+        ...base,
+        metadata: {
+          type: 'hook_wake',
+          hookId: 'release-hook',
+          hookName: 'Wait for the release',
+          reason: 'dispatched',
+          hookStillActive: true,
+        },
+        contentBlocks: [
+          {
+            type: 'text',
+            text: '[Background hook "Wait for the release"] Inspect ws.hook.get("release-hook"). Result: {"dispatch":true}.',
+          },
+        ],
+      };
+    if (messageKind === 'pr')
+      return {
+        ...base,
+        metadata: { type: 'pr_monitor_wake', repo: 'intent-hq/intent', prNumber: 1207 },
+        contentBlocks: [
+          {
+            type: 'text',
+            text: '[PR monitor intent-hq/intent#1207] Read ws.pr.snapshot(1207). Result: {"transport":"review-envelope"}.',
+          },
+        ],
+      };
+    return {
+      ...base,
+      metadata: {
+        type: 'script_monitor_wake',
+        source: 'system',
+        scriptId: 'build',
+        scriptName: 'Check update heading controls',
+        workspaceId,
+        monitorId: 'build-monitor',
+        runId: 'build-run',
+        reason: 'finished',
+        result: { outcome: 'succeeded', exitCode: 0, stoppedAt: timestamp },
+      },
+      contentBlocks: [
+        {
+          type: 'text',
+          text: 'Script Check update heading controls (build) run build-run: finished. Monitoring ended. Read available output with ws.script.output("build"), verifying status.runId before and after the read against this run. Missing or changed identity means this run’s output is unavailable. Only an accepted monitor on an active run justifies waiting again. Result: {"outcome":"succeeded","exitCode":0}.',
+        },
+      ],
+    };
+  });
   const label = $derived(
     kind === 'attention'
       ? m.chat_eventSubscriptions_needsAttention_label()
       : kind === 'queued'
-        ? m.chat_failureRecovery_queued_label()
+        ? m.chat_watchTray_updates_label()
         : kind === 'agents'
           ? edge
             ? m.chat_agentSubscriptions_waitingForAgents_many({ count: '8' })
@@ -208,7 +291,13 @@
 </script>
 
 <div class="w-full min-w-0 bg-background p-4 text-foreground" use:openCard>
-  {#if kind === 'pr'}<PrPreview details longTitle={edge} />
+  {#if messageKind}
+    <WatchPill label={automaticInputRow(popupMessage).title} watchId="queued-detail-preview">
+      {#snippet children()}
+        <AutomaticInputDetails message={popupMessage} />
+      {/snippet}
+    </WatchPill>
+  {:else if kind === 'pr'}<PrPreview details longTitle={edge} />
   {:else if kind === 'hooks'}<BackgroundHooksRow
       {workspaceId}
       {agentId}
@@ -236,7 +325,7 @@
               ? m.chat_watchDetails_notice_label()
               : label}
           subtitle={kind === 'queued'
-            ? m.chat_failureRecovery_queued_label()
+            ? m.chat_watchTray_updates_label()
             : kind === 'attention'
               ? m.chat_eventSubscriptions_needsAttention_label()
               : undefined}

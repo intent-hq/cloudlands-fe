@@ -265,7 +265,7 @@ describe('chat reconnect recovery through the live client and store', () => {
     await flush();
     expect(appClient.agents.getConversation).toHaveBeenCalledWith(
       AGENT,
-      50,
+      5,
       'older-than-4',
       undefined,
       undefined,

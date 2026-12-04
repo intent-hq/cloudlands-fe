@@ -88,6 +88,7 @@
     emptySubscriptions = false,
     collapseToolRuns = false,
     collapseIntermediateOutput = false,
+    parentAgentId,
   }: {
     theme?: 'light' | 'dark';
     zoom?: number;
@@ -116,8 +117,11 @@
     transcriptReady?: boolean;
     /** Authoritative empty snapshot, rather than the initial loading state. */
     emptySubscriptions?: boolean;
-    /** Forces condensed mode regardless of `fullTranscript`. */
+    /** Groups tool runs in the full transcript. */
     collapseToolRuns?: boolean;
+    /** Makes the agent a sub-agent of this parent. */
+    parentAgentId?: string;
+    /** Forces condensed mode regardless of `fullTranscript`. */
     collapseIntermediateOutput?: boolean;
     failureRecovery?: {
       state: 'failed' | 'queued' | 'attempting' | 'recovered' | 'retired';
@@ -154,17 +158,25 @@
   const stopFixtureSagas = ownsStore ? [] : startChatFixtureSagas(store);
   const transcriptHydration$ = selectTranscriptHydration(agentId);
   const transcriptSnapshot$ = selectTranscriptSnapshotMeta(agentId);
-  store.dispatch(setCollapseToolRuns(untrack(() => collapseToolRuns || !fullTranscript)));
+  // The full transcript keeps tool runs ungrouped unless a fixture asks for them;
+  // the condensed view keeps the app's default grouping.
+  const applyTranscriptMode = (condensed: boolean, groupToolRuns: boolean) => {
+    // Like main, only opt in: the full transcript keeps the app's default tool-run grouping.
+    if (groupToolRuns || condensed) store.dispatch(setCollapseToolRuns(true));
+    store.dispatch(setCollapseIntermediateOutput(condensed));
+  };
+  untrack(() =>
+    applyTranscriptMode(collapseIntermediateOutput || !fullTranscript, collapseToolRuns),
+  );
   $effect(() => {
-    const condensed = collapseToolRuns || !fullTranscript;
-    untrack(() => store.dispatch(setCollapseToolRuns(condensed)));
+    const condensed = collapseIntermediateOutput || !fullTranscript;
+    const groupToolRuns = collapseToolRuns;
+    untrack(() => applyTranscriptMode(condensed, groupToolRuns));
   });
   $effect(() => {
     const queue = queueMessages;
     if (queue) untrack(() => store.dispatch(replaceAgentQueue(agentId, queue, workspaceId)));
   });
-  if (untrack(() => collapseIntermediateOutput))
-    store.dispatch(setCollapseIntermediateOutput(true));
 
   const operationalContent = (prefix: string, includeStreamingThinking = false) =>
     [
@@ -698,6 +710,7 @@
               : {}),
           }
         : undefined,
+    ...(untrack(() => parentAgentId) ? { parentAgentId: untrack(() => parentAgentId) } : {}),
     messages,
     createdAt: timestamp,
     updatedAt: timestamp,

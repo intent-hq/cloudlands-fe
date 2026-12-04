@@ -39,6 +39,12 @@ test('quiet updates open independently while the meaningful reply stays visible'
   const typecheck = component.locator('[data-request-background-update="quiet-typecheck"]');
   const first = review.getByTestId('request-background-toggle');
   const second = typecheck.getByTestId('request-background-toggle');
+  // Both updates collapse into one summary row; opening it lists each with its own disclosure.
+  const summary = component.getByTestId('request-background-more-toggle');
+  await expect(component.getByTestId('request-background-toggle')).toHaveCount(0);
+  await expect(summary).toContainText('2 updates');
+  await summary.press('Enter');
+  await expect(summary).toHaveAttribute('aria-expanded', 'true');
   await expect(component.getByTestId('request-background-toggle')).toHaveCount(2);
   await expect(first).toHaveAttribute('aria-expanded', 'false');
   await expect(second).toHaveAttribute('aria-expanded', 'false');
@@ -56,8 +62,8 @@ test('quiet updates open independently while the meaningful reply stays visible'
   await first.focus();
   await first.press('Enter');
   await expect(first).toHaveAttribute('aria-expanded', 'true');
-  await expect(review.getByTestId('request-background-trigger')).toBeVisible();
-  await expect(typecheck.getByTestId('request-background-trigger')).toHaveCount(0);
+  await expect(review.locator('[data-message-role="event"]')).toBeVisible();
+  await expect(typecheck.locator('[data-message-role="event"]')).toHaveCount(0);
   await expect(second).toHaveAttribute('aria-expanded', 'false');
   await expect(component.locator('[data-message-id="quiet-review"]')).toHaveCount(1);
   await expect(typecheck).not.toHaveAttribute('data-request-background-item', '');
@@ -66,7 +72,7 @@ test('quiet updates open independently while the meaningful reply stays visible'
   await expect(first).toHaveAttribute('aria-expanded', 'true');
   await expect(second).toHaveAttribute('aria-expanded', 'true');
   await expect(component.locator('[data-request-background-item]')).toHaveCount(2);
-  await expect(typecheck.getByTestId('request-background-trigger')).toBeVisible();
+  await expect(typecheck.locator('[data-message-role="event"]')).toBeVisible();
   await expect(
     component
       .locator('[data-message-id="quiet-typecheck"]')
@@ -75,8 +81,8 @@ test('quiet updates open independently while the meaningful reply stays visible'
   await first.press('Space');
   await expect(first).toHaveAttribute('aria-expanded', 'false');
   await expect(first).toBeFocused();
-  await expect(review.getByTestId('request-background-trigger')).toHaveCount(0);
-  await expect(typecheck.getByTestId('request-background-trigger')).toBeVisible();
+  await expect(review.locator('[data-message-role="event"]')).toHaveCount(0);
+  await expect(typecheck.locator('[data-message-role="event"]')).toBeVisible();
   await expect(second).toHaveAttribute('aria-expanded', 'true');
   const originalSecond = await second.elementHandle();
   const appended = structuredClone(presentation);
@@ -107,7 +113,7 @@ test('quiet updates open independently while the meaningful reply stays visible'
   await expect(nextToggle).toHaveAttribute('aria-expanded', 'false');
   await nextToggle.press('Enter');
   await expect(nextToggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(next.getByTestId('request-background-trigger')).toBeVisible();
+  await expect(next.locator('[data-message-role="event"]')).toBeVisible();
   await expect(
     component
       .locator('[data-message-id="next-quiet"]')
@@ -191,7 +197,9 @@ test('absorbed wake-ups are visible only in their reply work trace', async ({ mo
   const answer = source.getByText('I’ll restart your app once both land.', { exact: false });
   await expect(reply).toBeVisible();
   await expect(source).toHaveCount(1);
-  await expect(answer).toBeHidden();
+  // The streaming reply's work stays in the clipped live peek until its trace opens.
+  const clip = reply.locator('[data-live-work-clip]');
+  await expect(clip).toHaveAttribute('data-clipped', '');
   const originalReply = await reply.elementHandle();
   const original = await source.elementHandle();
   const withWake = structuredClone(presentation);
@@ -201,17 +209,20 @@ test('absorbed wake-ups are visible only in their reply work trace', async ({ mo
   expect(await original!.evaluate((node) => node.isConnected)).toBe(true);
   await expect(reply).toHaveCount(1);
   await expect(source).toHaveCount(1);
-  await expect(answer).toBeHidden();
-  await expect(reply.locator('[data-request-absorbed-wake]')).toBeHidden();
+  await expect(clip).toHaveAttribute('data-clipped', '');
+  // The absorbed wake lives only in this reply's work trace (the clipped live peek),
+  // never as a separate update row.
+  await expect(clip.locator('[data-request-absorbed-wake]')).toHaveCount(1);
   await expect(component.getByTestId('request-background-toggle')).toHaveCount(0);
   const trace = reply.getByTestId('response-group-disclosure').first();
   await trace.click();
   await expect(reply.locator('[data-request-absorbed-wake]')).toBeVisible();
+  await expect(clip).not.toHaveAttribute('data-clipped');
   await expect(answer).toBeVisible();
   await expect(answer).toHaveCount(1);
   await trace.click();
-  await expect(reply.locator('[data-request-absorbed-wake]')).toBeHidden();
-  await expect(answer).toBeHidden();
+  await expect(clip).toHaveAttribute('data-clipped', '');
+  await expect(clip.locator('[data-request-absorbed-wake]')).toHaveCount(1);
 });
 
 test('narrow decisions remain readable and keyboard reachable in the dark theme', async ({

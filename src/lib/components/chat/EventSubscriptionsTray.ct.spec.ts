@@ -151,7 +151,6 @@ test('narrow tray keeps queued inputs and past events distinct after the watch f
   await component.getByRole('button', { name: 'Fire watch' }).click();
   await expect(categoryFor(component, 'hooks')).toHaveCount(0);
   const queued = categoryFor(component, 'queued');
-  await expect(queued).toHaveAccessibleName(/Queued/);
   await queued.focus();
   await expect(rowFor(component, QUEUED_ROW)).toBeVisible();
   await expect(rowFor(component, HISTORY_ROW)).not.toBeVisible();

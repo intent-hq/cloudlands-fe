@@ -23,9 +23,17 @@
     surface?: 'user' | 'subscription';
     workspace?: Workspace | null;
     onActivate: () => void;
+    /** The agent sender's name opens that agent instead of returning to the source. */
+    senderNavigates?: boolean;
   }
 
-  let { message, surface = 'user', workspace = null, onActivate }: Props = $props();
+  let {
+    message,
+    surface = 'user',
+    workspace = null,
+    onActivate,
+    senderNavigates = false,
+  }: Props = $props();
   const eventWake = $derived(isEventWakeMessage(message));
   const attribution = $derived(getAgentMessageAttribution(message.metadata));
   const wake = $derived(getAutomatedWakePresentation(message));
@@ -87,6 +95,7 @@
           controlsId=""
           ontoggle={onActivate}
           onPinnedActivate={onActivate}
+          {senderNavigates}
         />
       {/key}
     {:else if wake}

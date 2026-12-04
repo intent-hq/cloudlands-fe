@@ -50,10 +50,11 @@ test('condensed loading fills the viewport with request reading surfaces instead
   await expect(component.locator('[data-request-prompt][data-message-id="m-384"]')).toBeVisible();
   await expect(component.locator('[data-message-id="m-385"]')).toContainText('Message 385.');
   const latestUpdates = component.locator('[data-request-background-group]').last();
-  // Seven updates fold into the notification stack: only the newest shows.
-  await expect(latestUpdates.getByTestId('request-background-toggle')).toHaveCount(1);
+  // Seven updates collapse into one summary row; their rows exist only once it opens.
+  await expect(latestUpdates.getByTestId('request-background-toggle')).toHaveCount(0);
   const more = latestUpdates.getByTestId('request-background-more-toggle');
   await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await expect(more).toContainText('7 updates');
   for (const [index, request] of result.requests.entries()) {
     expect(request.nextToken).toBe(`before-${395 - 50 * index}`);
   }
@@ -73,7 +74,7 @@ test('condensed loading fills the viewport with request reading surfaces instead
   await more.press('Space');
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await expect(more).toBeFocused();
-  await expect(latestUpdates.getByTestId('request-background-toggle')).toHaveCount(1);
+  await expect(latestUpdates.getByTestId('request-background-toggle')).toHaveCount(0);
   await info.attach('condensed-filled-viewport.png', {
     body: await component.screenshot(),
     contentType: 'image/png',

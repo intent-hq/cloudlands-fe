@@ -144,9 +144,6 @@ for (const renderer of ['message', 'streaming'] as const) {
         .locator('[data-message-content-block="thinking"]')
         .nth(previousHasBody ? 0 : 1);
       const disclosure = bodyBlock.getByRole('button');
-      await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-      await disclosure.click();
-      await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
       await disclosure.focus();
       await page.keyboard.press('Enter');
       await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
@@ -194,7 +191,6 @@ for (const renderer of ['message', 'streaming'] as const) {
         await verify(stage);
       }
       const toggle = component.getByTestId('reasoning-disclosure').first();
-      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await expect(component).not.toContainText(growthBody.split('\n\n')[0]);

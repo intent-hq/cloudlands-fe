@@ -20,6 +20,7 @@
     activitySticky = true,
     hideTraceOnlyControl = false,
     showLiveToolPreview = true,
+    peek = false,
     foldProgressText = false,
     traceContent,
     summaryContent,
@@ -38,6 +39,7 @@
     activitySticky?: boolean;
     hideTraceOnlyControl?: boolean;
     showLiveToolPreview?: boolean;
+    peek?: boolean;
     foldProgressText?: boolean;
     traceContent?: Snippet;
     summaryContent?: Snippet<[string]>;
@@ -78,6 +80,7 @@
     {activitySticky}
     {hideTraceOnlyControl}
     {showLiveToolPreview}
+    {peek}
     traceContent={segment === segments[0] ? traceContent : undefined}
     {onCollapse}
     {summaryContent}

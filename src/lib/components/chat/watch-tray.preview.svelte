@@ -345,7 +345,7 @@
   {/key}
   <div class="relative">
     <div class="absolute bottom-full right-0 mb-3">
-      <ScrollToBottomButton floating onclick={() => {}} />
+      <ScrollToBottomButton floating compact onclick={() => {}} />
     </div>
     <div
       class="h-24 rounded-(--panel-shell-radius) border border-border bg-background [--panel-shell-radius:calc(var(--radius-large)*1.5)]"

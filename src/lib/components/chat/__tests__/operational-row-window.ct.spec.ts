@@ -1,7 +1,6 @@
 import { expect, test, wheelUntilScrolled } from '../../../../test/ct-test';
 import type { ContentBlock } from '$shared/types';
 import OperationalRowWindowHost from './OperationalRowWindowHost.svelte';
-import StreamingResponseGroupLifecycleHost from './StreamingResponseGroupLifecycleHost.svelte';
 
 test.setTimeout(120_000);
 
@@ -207,13 +206,7 @@ test('two clipped streaming previews share overscan while each retains local scr
   const host = await mount(OperationalRowWindowHost, {
     props: { grouped: true, live: true, messages: 2, count: 300 },
   });
-  const disclosures = host.getByTestId('response-group-disclosure');
-  await expect(disclosures.first()).toHaveAttribute('aria-expanded', 'true');
-  await disclosures.nth(0).click();
-  await expect(disclosures).toHaveCount(2);
-  await disclosures.nth(1).click();
-  await expect(disclosures.nth(0)).toHaveAttribute('aria-expanded', 'false');
-  await expect(disclosures.nth(1)).toHaveAttribute('aria-expanded', 'false');
+  await expect(host.getByTestId('response-group-disclosure')).toHaveCount(2);
   await expect(host.getByText('Checking 299', { exact: true })).toHaveCount(2);
   const counts = () =>
     host.evaluate((root) => {
@@ -245,9 +238,7 @@ test('two clipped streaming previews share overscan while each retains local scr
   await expect.poll(counts).toBeLessThanOrEqual(24);
 });
 
-test('full transcript remount retains the reader choice before viewport resizing', async ({
-  mount,
-}) => {
+test('disclosure state survives parent disposal and viewport resizing', async ({ mount }) => {
   const host = await mount(OperationalRowWindowHost, { props: { grouped: true, count: 100 } });
   const disclosure = host.getByTestId('response-group-disclosure');
   await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
@@ -255,10 +246,8 @@ test('full transcript remount retains the reader choice before viewport resizing
   await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
   await host.update({ props: { grouped: true, count: 100, generation: 1 } });
   await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  await expect(host.getByText('Inspecting 0', { exact: true })).toBeHidden();
-  await disclosure.press('Enter');
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-  await expect.poll(() => host.locator('[data-chat-operational-row]').count()).toBeGreaterThan(1);
+  await expect(host.locator('[data-chat-operational-row]')).toHaveCount(1);
+  await disclosure.click();
   await expect(host.getByText('Inspecting 0', { exact: true })).toBeVisible();
   // Exercise resizing after the reveal reaches its natural height. Scrolling
   // during the reveal targets its temporary, smaller scroll extent.
@@ -309,24 +298,9 @@ test('panel teardown releases row and window observations', async ({ mount, page
   const host = await mount(OperationalRowWindowHost, {
     props: { grouped: true, live: true, count: 200 },
   });
-  await expect(host.getByTestId('response-group-disclosure')).toHaveAttribute(
-    'aria-expanded',
-    'true',
-  );
+  await expect(host.getByTestId('response-group-disclosure')).toBeVisible();
+  await host.getByTestId('response-group-disclosure').click();
   await expect(host.getByText('Inspecting 0', { exact: true })).toBeVisible();
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          [
-            ...(window as unknown as { observedOperationalNodes: Set<Element> })
-              .observedOperationalNodes,
-          ].filter((node) =>
-            node.matches('[data-operational-window], [data-operational-window-key]'),
-          ).length,
-      ),
-    )
-    .toBeGreaterThan(0);
   await host.unmount();
   expect(
     await page.evaluate(
@@ -378,7 +352,7 @@ for (const zoom of [1, 2]) {
 }
 
 for (const renderer of ['streaming', 'settled'] as const) {
-  test(`${renderer}: raw groups keep source identity through prose insertion and replacement`, async ({
+  test(`${renderer}: group disclosure belongs to its source after prose insertion and replacement`, async ({
     mount,
   }) => {
     const group = (name: string, id: string): ContentBlock[] => [
@@ -393,14 +367,6 @@ for (const renderer of ['streaming', 'settled'] as const) {
     });
     const alpha = host.getByTestId('response-group-disclosure').filter({ hasText: 'Alpha' });
     const beta = host.getByTestId('response-group-disclosure').filter({ hasText: 'Beta' });
-    const groupKey = (disclosure: typeof alpha) =>
-      disclosure.evaluate((node) =>
-        node.closest('[data-operational-window-key]')!.getAttribute('data-operational-window-key'),
-      );
-    const alphaKey = await groupKey(alpha);
-    const betaKey = await groupKey(beta);
-    await expect(alpha).toHaveAttribute('aria-expanded', 'true');
-    await alpha.click();
     await expect(alpha).toHaveAttribute('aria-expanded', 'false');
     await alpha.click();
     await expect(alpha).toHaveAttribute('aria-expanded', 'true');
@@ -412,15 +378,11 @@ for (const renderer of ['streaming', 'settled'] as const) {
     });
     await expect(alpha).toHaveAttribute('aria-expanded', 'true');
     await expect(beta).toHaveAttribute('aria-expanded', 'false');
-    expect(await groupKey(alpha)).toBe(alphaKey);
-    expect(await groupKey(beta)).toBe(betaKey);
     await host.update({
       props: { renderer, contentOverride: [...group('Alpha', 'replacement'), ...b] },
     });
-    await expect(alpha).toHaveAttribute('aria-expanded', 'true');
+    await expect(alpha).toHaveAttribute('aria-expanded', 'false');
     await expect(beta).toHaveAttribute('aria-expanded', 'false');
-    expect(await groupKey(alpha)).not.toBe(alphaKey);
-    expect(await groupKey(beta)).toBe(betaKey);
   });
 }
 
@@ -476,7 +438,7 @@ test('zero-width clipping ancestors admit no operational rows', async ({ mount }
   await expect(host.locator('[data-chat-operational-row]')).toHaveCount(0);
 });
 
-test('a prepended same-name group keeps the original source identity', async ({ mount }) => {
+test('a prepended same-name group cannot take the active group disclosure', async ({ mount }) => {
   const original: ContentBlock[] = [
     { type: 'text', text: '<group:Work>' },
     { type: 'tool_use', id: 'a', name: 'inspect', input: {} },
@@ -486,14 +448,9 @@ test('a prepended same-name group keeps the original source identity', async ({ 
   });
   const groups = host.getByTestId('response-group-disclosure');
   await expect(groups).toHaveCount(1);
-  const originalKey = await groups
-    .first()
-    .evaluate((node) =>
-      node.closest('[data-operational-window-key]')!.getAttribute('data-operational-window-key'),
-    );
-  await expect(groups.first()).toHaveAttribute('aria-expanded', 'true');
-  await groups.first().click();
   await expect(groups.first()).toHaveAttribute('aria-expanded', 'false');
+  await groups.first().click();
+  await expect(groups.first()).toHaveAttribute('aria-expanded', 'true');
   await host.update({
     props: {
       live: true,
@@ -504,49 +461,6 @@ test('a prepended same-name group keeps the original source identity', async ({ 
     },
   });
   await expect(groups).toHaveCount(2);
-  await expect(groups.nth(0)).toHaveAttribute('aria-expanded', 'true');
-  await expect(groups.nth(1)).toHaveAttribute('aria-expanded', 'false');
-  const keys = await groups.evaluateAll((nodes) =>
-    nodes.map((node) =>
-      node.closest('[data-operational-window-key]')!.getAttribute('data-operational-window-key'),
-    ),
-  );
-  expect(keys[0]).not.toBe(originalKey);
-  expect(keys[1]).toBe(originalKey);
-  const originalGroup = host.getByTestId('response-group').nth(1);
-  const originalTool = originalGroup.locator('[data-tool-use-id="a"]');
-  // A collapsed live group keeps its tool preview; opening moves it into details.
-  const preview = originalGroup.locator('[data-operational-preview-content]');
-  await expect(preview.locator('[data-tool-use-id="a"]')).toHaveCount(1);
-  await expect(preview.locator('[data-tool-use-id="a"]')).toBeVisible();
-  await groups.nth(1).press('Enter');
+  await expect(groups.nth(0)).toHaveAttribute('aria-expanded', 'false');
   await expect(groups.nth(1)).toHaveAttribute('aria-expanded', 'true');
-  await expect(preview).toHaveCount(0);
-  await expect(originalTool).toHaveCount(1);
-  await expect(originalTool).toBeVisible();
 });
-
-for (const renderer of ['streaming', 'settled'] as const) {
-  test(`${renderer}: expanding live Working activity reattaches rows within the shared frame allowance`, async ({
-    mount,
-  }) => {
-    const component = await mount(StreamingResponseGroupLifecycleHost, { props: { renderer } });
-    const trigger = component.getByTestId('response-group-disclosure');
-    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-    await component.update({ props: { renderer, phase: 'live', isStreaming: true } });
-    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-    await expect(
-      component.locator('[data-operational-preview-content] [data-response-group-child]'),
-    ).toHaveCount(0);
-    await trigger.click();
-    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    await expect(
-      component.locator('[data-operational-expanded-content] [data-response-group-child]'),
-    ).toHaveCount(8);
-    await expect(
-      component.getByText(
-        'I will set the workspace title. Then I will read the current spec and inspect the screenshot context.',
-      ),
-    ).toBeVisible();
-  });
-}

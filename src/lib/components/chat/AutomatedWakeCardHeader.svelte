@@ -49,6 +49,8 @@
     ontoggle: () => void;
     subtle?: boolean;
     plain?: boolean;
+    /** Condensed hosts name a finished script's result instead of its delivery. */
+    resultStatus?: boolean;
     timestamp?: string;
     /** Pinned controls return to the source instead of navigating or expanding. */
     onPinnedActivate?: () => void;
@@ -62,6 +64,7 @@
     ontoggle,
     subtle = false,
     plain = false,
+    resultStatus = false,
     timestamp,
     onPinnedActivate,
   }: Props = $props();
@@ -87,7 +90,8 @@
   });
   const statusLabel = $derived.by(() => {
     if (presentation.kind === 'script') {
-      if (scriptResultLabel) return scriptResultLabel;
+      // The full transcript card keeps its delivery status; condensed rows name the result.
+      if (scriptResultLabel && (subtle || plain || resultStatus)) return scriptResultLabel;
       switch (presentation.attribution.reason) {
         case 'finished':
           return m.chat_scriptMonitor_finished_description();
@@ -244,8 +248,11 @@
       <span
         class="{subtle
           ? 'type-caption max-w-1/2 shrink-0'
-          : 'type-body'} min-w-0 truncate whitespace-nowrap font-normal {presentation.kind ===
-          'script' && presentation.attribution.result?.outcome === 'failed'
+          : 'type-body'} min-w-0 truncate whitespace-nowrap font-normal {(subtle ||
+          plain ||
+          resultStatus) &&
+        presentation.kind === 'script' &&
+        presentation.attribution.result?.outcome === 'failed'
           ? 'text-danger'
           : 'text-muted-foreground'}"
         data-testid="wake-status"

@@ -1,5 +1,6 @@
 import type { AgentMessage } from '$shared/types';
-import { isAutomaticMessage } from './event-wake-summary';
+import { getAutomaticMessageKind } from './event-wake-summary';
+import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution';
 import { getAnswerBoundary } from './answer-selection';
 import { prepareMessageBlocks } from './prepare-message-blocks';
 import { groupMessageBlocks } from './operational-run-collapse';
@@ -11,7 +12,13 @@ export interface LiveRequestUpdateSection {
 }
 
 export type LiveRequestTimelineEntry =
-  | { kind: 'request'; id: string; message: AgentMessage }
+  | {
+      kind: 'request';
+      id: string;
+      message: AgentMessage;
+      /** Sent by the viewed agent's parent; rendered like a human request. */
+      fromAgent?: true;
+    }
   | {
       kind: 'reply';
       id: string;
@@ -70,6 +77,8 @@ export interface LiveRequestTimelineOptions {
   historyGapBeforeMessageId?: string | null;
   /** Source message id -> previous top-level entry id, for resident content. */
   previousEntryKeys?: ReadonlyMap<string, string>;
+  /** The viewed sub-agent's parent: its messages are requests, not updates. */
+  parentAgentId?: string | null;
 }
 
 function entrySources(entry: LiveRequestTimelineEntry): AgentMessage[] {
@@ -96,7 +105,13 @@ export function projectLiveRequestTimeline(
 
   for (const message of messages) {
     const promoted = options.promotedMessageIds?.has(message.id) === true;
-    const automatic = isAutomaticMessage(message);
+    const automaticKind = getAutomaticMessageKind(message);
+    // A sub-agent works for its parent: the parent's brief and follow-ups are its requests.
+    const fromParent =
+      !!options.parentAgentId &&
+      (automaticKind === 'agent' || automaticKind === 'chief') &&
+      getAgentMessageAttribution(message.metadata)?.fromAgentId === options.parentAgentId;
+    const automatic = automaticKind !== null && !fromParent;
     if (promoted || message.id === options.historyGapBeforeMessageId) {
       reply = null;
       updates = null;
@@ -125,7 +140,12 @@ export function projectLiveRequestTimeline(
       section = null;
       input = message;
       unansweredHuman = message;
-      entries.push({ kind: 'request', id: `request-${message.id}`, message });
+      entries.push({
+        kind: 'request',
+        id: `request-${message.id}`,
+        message,
+        ...(fromParent ? { fromAgent: true as const } : {}),
+      });
     } else if (message.role === 'assistant' || message.role === 'tool') {
       // Interrupting automatic deliveries do not answer the human. Keep their
       // first authored response visible, even when the provider restarts after

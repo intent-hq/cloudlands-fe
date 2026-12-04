@@ -12,7 +12,10 @@
   import RequestReply from './RequestReply.svelte';
   import RequestBackgroundGroup from './RequestBackgroundGroup.svelte';
   import { useOperationalPanel } from './operational-panel.svelte';
-  import { USER_MESSAGE_SURFACE_CLASS, USER_MESSAGE_TEXT_CLASS } from './user-message-surface';
+  import {
+    REQUEST_USER_MESSAGE_SURFACE_CLASS,
+    USER_MESSAGE_TEXT_CLASS,
+  } from './user-message-surface';
   import { searchDisclosureEvents } from './chat-search-disclosure';
   import {
     projectRequestConversation,
@@ -232,7 +235,7 @@
             {@render updateBadge(request)}
           </Button>
         {:else}
-          <div class={USER_MESSAGE_SURFACE_CLASS} data-request-prompt tabindex="-1">
+          <div class={REQUEST_USER_MESSAGE_SURFACE_CLASS} data-request-prompt tabindex="-1">
             <div class="{USER_MESSAGE_TEXT_CLASS} {active ? '' : 'pr-8'}">
               <MarkdownViewer content={getPresentedUserMessageText(request.prompt)} />
             </div>

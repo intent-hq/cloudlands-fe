@@ -123,7 +123,7 @@ vi.mock(
     const { withRealSelectors, stub } = await import('./mocks/chat-panel-render-scaffold');
     return withRealSelectors(importOriginal, {
       ...stub({ selectChatAuroraEnabled: false }),
-      selectCollapseToolRuns: Object.assign(() => readable(layout.condensed), {
+      selectCollapseIntermediateOutput: Object.assign(() => readable(layout.condensed), {
         select: () => layout.condensed,
       }),
     });
@@ -486,7 +486,16 @@ describe('turn-boundary divider placement (rendered ChatPanel)', () => {
         ],
         anchorId,
       );
+      // Two updates fold into a stack led by the newest; open it to reach the older one.
+      expect(
+        container.querySelector('[data-request-background-update="update-wake-1"]'),
+      ).toBeNull();
+      await fireEvent.click(
+        container.querySelector('[data-testid="request-background-more-toggle"]')!,
+      );
+      await tick();
       const row = container.querySelector('[data-request-background-update="update-wake-1"]')!;
+      expect(row).not.toBeNull();
       await fireEvent.click(row.querySelector('[data-testid="request-background-toggle"]')!);
       await tick();
       // Opening the update reveals its original event and unread marker

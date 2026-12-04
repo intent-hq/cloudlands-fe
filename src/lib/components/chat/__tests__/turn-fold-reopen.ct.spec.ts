@@ -2,9 +2,9 @@ import type { AgentMessage, ContentBlock } from '$shared/types';
 import { clickAndSettle, expect, test } from '../../../../test/ct-test';
 import ChatPanelOperationalGeometryHost from './ChatPanelOperationalGeometryHost.svelte';
 
-// The "Worked for" fold animates its work open. Tool rows inside it render only
-// once the operational window admits them, so they must come back every time
-// the fold opens, not only the first time.
+// The condensed "Worked for" row animates its work open. Tool rows inside it
+// render only once the operational window admits them, so they must come back
+// every time the row opens, not only the first time.
 
 test.setTimeout(120_000);
 
@@ -34,7 +34,8 @@ const messages: AgentMessage[] = [
   {
     id: 'finished-response',
     role: 'assistant',
-    timestamp: '2026-12-02T10:03:12.000Z',
+    // Rows stamped when the turn started used to read as "Worked for 0s".
+    timestamp: '2026-12-02T10:00:00.400Z',
     streamingComplete: true,
     metadata: {
       turnStartedAt: '2026-12-02T10:00:00.000Z',
@@ -50,7 +51,7 @@ const messages: AgentMessage[] = [
   } as AgentMessage,
 ];
 
-test('tool rows come back each time the fold reopens', async ({ mount, page }) => {
+test('tool rows come back each time the Worked row reopens', async ({ mount, page }) => {
   await page.setViewportSize({ width: 1000, height: 900 });
   const host = await mount(ChatPanelOperationalGeometryHost, {
     props: {
@@ -60,11 +61,13 @@ test('tool rows come back each time the fold reopens', async ({ mount, page }) =
       cardSeamMessages: messages,
     },
   });
-  const message = host.locator('[data-message-id="finished-response"]');
-  const fold = message.getByTestId('turn-fold-disclosure');
+  const message = host.locator('[data-response-activity-id]');
+  const fold = message.getByTestId('response-group-disclosure');
   // A drawn tool row has its disclosure header; an unadmitted one is only a spacer.
   const toolRows = message.locator('[data-tool-entry] [data-operational-disclosure-row]');
   await expect(fold).toBeVisible();
+  // The daemon's turn window, not the gap between message timestamps, sets the duration.
+  await expect(fold).toHaveAccessibleName(/^Worked for 3\s?m/);
   await expect(toolRows).toHaveCount(0);
 
   for (const round of [1, 2, 3]) {

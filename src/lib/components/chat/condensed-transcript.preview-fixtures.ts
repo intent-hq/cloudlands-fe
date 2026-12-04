@@ -46,12 +46,59 @@ export function createCompletedWorkHistory(durationMs: number, toolCount: number
   ];
 }
 
-export function createLiveWorkHistory(toolCount: number): AgentMessage[] {
+/**
+ * `endsInTool` stops on the in-flight tool call, so a grouped run is still streaming.
+ * `split` delivers the turn as a settled provider message, a progress note and a live one.
+ */
+export function createLiveWorkHistory(
+  toolCount: number,
+  endsInTool = false,
+  split = false,
+): AgentMessage[] {
   const [question, answer] = createCompletedWorkHistory(125_000, toolCount);
   const startedAt = catalogNow() - 125_000;
   question.timestamp = new Date(startedAt).toISOString();
   answer.timestamp = new Date(startedAt).toISOString();
   answer.metadata = { ...answer.metadata, firstChunkTime: startedAt };
+  if (split) {
+    const settled = (answer.contentBlocks ?? []).slice(0, -1);
+    return [
+      question,
+      { ...answer, id: 'working-settled', contentBlocks: settled },
+      {
+        ...answer,
+        id: 'working-note',
+        contentBlocks: [
+          { type: 'text', text: 'Plan: one mockup page per direction with a shared base.' },
+        ],
+      },
+      {
+        ...answer,
+        id: 'working-live',
+        isStreaming: true,
+        contentBlocks: [
+          {
+            type: 'tool_use',
+            id: 'working-live-save',
+            name: 'str_replace_editor',
+            input: { command: 'create', path: 'mockups/r10.html', file_text: '<html></html>' },
+          },
+          {
+            type: 'tool_result',
+            id: 'working-live-save-result',
+            tool_use_id: 'working-live-save',
+            output: 'Created.',
+          },
+          {
+            type: 'tool_use',
+            id: 'working-current-tool',
+            name: 'bash',
+            input: { command: 'pnpm build' },
+          },
+        ],
+      },
+    ];
+  }
   return [
     question,
     {
@@ -82,10 +129,14 @@ export function createLiveWorkHistory(toolCount: number): AgentMessage[] {
               },
             ]
           : []),
-        {
-          type: 'text',
-          text: 'I’ll trace the settings changes back to the existing notification rules and check the updated interface.',
-        },
+        ...(endsInTool
+          ? []
+          : [
+              {
+                type: 'text' as const,
+                text: 'I’ll trace the settings changes back to the existing notification rules and check the updated interface.',
+              },
+            ]),
       ],
     },
   ];
@@ -323,8 +374,11 @@ export const condensedNextResponse: AgentMessage[] = [
   },
 ];
 
-export function createNotificationWorkHistory(pending: boolean): AgentMessage[] {
-  const [, work] = createLiveWorkHistory(4);
+export function createNotificationWorkHistory(
+  pending: boolean,
+  endsInTool = false,
+): AgentMessage[] {
+  const [, work] = createLiveWorkHistory(4, endsInTool);
   const trigger: AgentMessage = {
     ...condensedResponseHistory.at(-2)!,
     metadata: {
@@ -411,5 +465,171 @@ export function createCoalescedUpdateHistory(): AgentMessage[] {
         contentBlocks: [{ type: 'text', text: 'Response to update ' + (index + 1) }],
       },
     ]),
+  ];
+}
+
+/** A sub-agent's transcript: parent messages are requests; other inputs stay updates. */
+export const delegatedParentAgentId = 'daily-coordinator';
+
+export function createDelegatedRequestHistory(): AgentMessage[] {
+  const parent = {
+    type: 'agent_message',
+    fromAgentId: delegatedParentAgentId,
+    fromAgentName: 'L1 Coordination of the daily work',
+  };
+  const header = '[MESSAGE FROM AGENT L1 Coordination of the daily work (daily-coordinator)]\n\n';
+  const [, work] = createCompletedWorkHistory(180_000, 6);
+  const at = (seconds: number) => new Date(Date.parse(timestamp) + seconds * 1000).toISOString();
+  const text = (value: string) => [{ type: 'text' as const, text: value }];
+  const reply = (id: string, seconds: number, value: string): AgentMessage => ({
+    id,
+    role: 'assistant',
+    timestamp: at(seconds),
+    contentBlocks: text(value),
+  });
+  return [
+    {
+      id: 'delegated-brief',
+      role: 'user',
+      timestamp: at(0),
+      metadata: parent,
+      contentBlocks: text(
+        header +
+          [
+            'Summarize the overnight support tickets by product area, and flag anything that blocks a customer.',
+            'Work through these in order:',
+            [
+              '1. Group duplicate reports of the same problem into one item and link every ticket in it, including the ones that were closed overnight.',
+              '2. Draft replies for the three oldest open tickets. Keep each reply under 120 words and match the tone of the existing thread.',
+              '3. Note any ticket that mentions billing, data loss, or a security concern at the top of the summary.',
+              '4. Check the ticket view below against the current queue before you post anything.',
+              '5. Post the summary to the support channel and report back with the link.',
+            ].join('\n'),
+            '![Ticket view](/favicon.png)',
+            'Keep the summary short enough to read on a phone.',
+          ].join('\n\n'),
+      ),
+    },
+    { ...work, id: 'delegated-work', timestamp: at(180) },
+    {
+      id: 'delegated-hook',
+      role: 'user',
+      timestamp: at(200),
+      metadata: { type: 'hook_wake', hookId: 'ticket-sync', hookName: 'Ticket sync' },
+      contentBlocks: text('Ticket sync finished. 4 new tickets.'),
+    },
+    reply(
+      'delegated-hook-reply',
+      210,
+      [
+        'The four new tickets are in the summary.',
+        'Two of them report the same failed renewal for one customer, a day apart. The newer ticket has the clearer description, so it stays open and the older one now links to it.',
+        'One is a locked account after a password reset. It blocks the customer, so it is at the top of the summary with its owner.',
+        'The last one is a feature request. It is listed under product feedback and does not need a reply today.',
+        'The summary now covers every ticket opened since midnight.',
+      ].join('\n\n'),
+    ),
+    {
+      id: 'delegated-follow-up-1',
+      role: 'user',
+      timestamp: at(240),
+      metadata: parent,
+      contentBlocks: text(header + 'Also include tickets tagged billing.'),
+    },
+    reply('delegated-follow-up-1-reply', 260, 'Billing tickets are now in the summary.'),
+    {
+      id: 'delegated-peer-report',
+      role: 'user',
+      timestamp: at(280),
+      metadata: {
+        type: 'agent_message',
+        fromAgentId: 'billing-helper',
+        fromAgentName: 'Billing audit',
+      },
+      contentBlocks: text('Two billing tickets are duplicates.'),
+    },
+    reply('delegated-peer-report-reply', 290, 'Merged the duplicate billing tickets.'),
+    {
+      id: 'delegated-follow-up-2',
+      role: 'user',
+      timestamp: at(300),
+      metadata: parent,
+      contentBlocks: text(header + 'Send the drafts to the support lead.'),
+    },
+    reply('delegated-follow-up-2-reply', 320, 'The drafts are with the support lead.'),
+    {
+      id: 'delegated-human',
+      role: 'user',
+      timestamp: at(340),
+      contentBlocks: text('Which of these tickets block a customer right now?'),
+    },
+    reply(
+      'delegated-human-reply',
+      360,
+      'Two tickets block customers: the failed renewal and a locked account after a password reset.',
+    ),
+  ];
+}
+
+/** A long update list; one update carries a long reply to read inside. */
+export function createManyUpdatesHistory(count = 31): AgentMessage[] {
+  const longReply = Array.from(
+    { length: 12 },
+    (_, index) =>
+      `Paragraph ${index + 1}: the reviewer checked the mockups against the shared base and noted spacing, contrast and copy for the next pass.`,
+  ).join('\n\n');
+  return [
+    condensedEventHistory[0],
+    {
+      id: 'many-updates-answer',
+      role: 'assistant',
+      timestamp,
+      contentBlocks: [{ type: 'text', text: 'The prototypes are out for review.' }],
+    },
+    ...Array.from({ length: count }, (_, index): AgentMessage[] => [
+      {
+        id: 'many-trigger-' + index,
+        role: 'user',
+        timestamp,
+        metadata: {
+          type: 'agent_message',
+          fromAgentId: 'many-reviewer-' + (index % 3),
+          fromAgentName: ['RP Prototype design reviewer', 'Copy reviewer', 'Contrast check'][
+            index % 3
+          ],
+        },
+        contentBlocks: [{ type: 'text', text: 'Review ' + (index + 1) }],
+      },
+      {
+        id: 'many-reply-' + index,
+        role: 'assistant',
+        timestamp,
+        contentBlocks: [
+          { type: 'text', text: index === 15 ? longReply : 'Noted review ' + (index + 1) + '.' },
+        ],
+      },
+    ]).flat(),
+    // A later request follows the list, so its end can scroll past the pinned copy.
+    {
+      id: 'many-updates-next-question',
+      role: 'user',
+      timestamp,
+      contentBlocks: [{ type: 'text', text: 'Summarize what the reviewers asked for.' }],
+    },
+    {
+      id: 'many-updates-next-answer',
+      role: 'assistant',
+      timestamp,
+      contentBlocks: [
+        {
+          type: 'text',
+          text: Array.from(
+            { length: 30 },
+            (_, index) =>
+              `${index + 1}. Tighten spacing, raise contrast and shorten copy on mockup ${index + 1}.`,
+          ).join('\n'),
+        },
+      ],
+    },
   ];
 }

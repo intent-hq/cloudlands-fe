@@ -25,7 +25,8 @@ const expectedTitles = [
 
 async function openGroup(fixture: Locator): Promise<Locator> {
   const disclosure = fixture.getByTestId('response-group-disclosure');
-  if ((await disclosure.getAttribute('aria-expanded')) === 'false') await disclosure.click();
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  await disclosure.click();
   await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
   return disclosure;
 }
@@ -130,7 +131,8 @@ test('preserves nested content through streaming completion and remount in both 
   for (const renderer of rendererIds) {
     const fixture = component.getByTestId(`${renderer}-titled`);
     const disclosure = fixture.getByTestId('response-group-disclosure');
-    await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    await disclosure.click();
     await assertExpandedFixture(fixture, true);
   }
 
@@ -158,8 +160,6 @@ test('search reveal restores automatic state but preserves manual disclosure sta
     const fixture = component.getByTestId(`${renderer}-titled`);
     const group = fixture.locator('[data-chat-search-disclosure-id^="group:"]');
     const disclosure = fixture.getByTestId('response-group-disclosure');
-    await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-    await disclosure.click();
     await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
     await group.evaluate((element) => element.dispatchEvent(new CustomEvent('chatsearchexpand')));
     await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
@@ -284,7 +284,7 @@ for (const renderer of rendererIds) {
     };
     await component.update({ props: completed });
     const toggle = component.getByTestId('response-group-disclosure');
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await verify();
     await toggle.focus();
     await page.keyboard.press('Enter');
@@ -338,9 +338,7 @@ for (const renderer of rendererIds) {
         await verify(stage);
       }
       const toggle = component.getByTestId('response-group-disclosure');
-      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await toggle.click();
-      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await expect(component.locator('[data-reasoning-history-body]')).toHaveCount(0);
       await toggle.click();
       await verify('completed');

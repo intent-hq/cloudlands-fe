@@ -40,7 +40,8 @@ export interface TurnFoldInput {
   metadata: TurnWindow | null | undefined;
 }
 
-function turnDurationMs(metadata: TurnWindow | null | undefined): number | undefined {
+/** Turn length from the daemon's turn window (PROTOCOL §7.4); absent on older rows. */
+export function turnWindowDurationMs(metadata: TurnWindow | null | undefined): number | undefined {
   const start = Date.parse(metadata?.turnStartedAt ?? '');
   const end = Date.parse(metadata?.turnEndedAt ?? '');
   return Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : undefined;
@@ -85,7 +86,7 @@ export function deriveTurnFold(
   for (let index = 0; index < replyStart; index++) {
     if (!getProposalFromBlock(blocks[index])) hidden.add(index);
   }
-  return { hidden, durationMs: turnDurationMs(metadata) };
+  return { hidden, durationMs: turnWindowDurationMs(metadata) };
 }
 
 function hasText(block: ContentBlock): boolean {

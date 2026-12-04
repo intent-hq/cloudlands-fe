@@ -207,9 +207,7 @@ describe('chat search and renderer parity for Claude updates shown as text', () 
         reasoningAsText: true,
       });
 
-      expect(matches.map((match) => match.disclosurePath)).toEqual(
-        collapseToolRuns ? [['group:b:0'], [], []] : [[], [], []],
-      );
+      expect(matches.map((match) => match.disclosurePath)).toEqual([[], [], []]);
       const located: Array<string | null> = [];
       for (const match of matches) {
         for (const disclosureId of match.disclosurePath) {

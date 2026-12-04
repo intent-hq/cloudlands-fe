@@ -696,8 +696,8 @@ describe('chatSubscribeSaga (fake seam, real store)', () => {
           ...page(15),
         ]);
         expect(vi.mocked(appClient.agents.getConversation).mock.calls).toEqual([
-          [agentId, 50, 'before-15', undefined, undefined, WS],
-          [agentId, 50, 'before-10', undefined, undefined, WS],
+          [agentId, 5, 'before-15', undefined, undefined, WS],
+          [agentId, 5, 'before-10', undefined, undefined, WS],
         ]);
         if (trigger === 'discard replay') {
           const epoch = selectChatAgentState.select(appStore.state, agentId).scrollbackDiscardEpoch;

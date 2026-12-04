@@ -59,7 +59,6 @@ export const spinnerMetadata = parseUiComponentMetadata({
     'src/lib/components/chat/TaskProgressControl.svelte',
     'src/lib/components/chat/ThinkingBlock.svelte',
     'src/lib/components/chat/ToolStatusIcon.svelte',
-    'src/lib/components/chat/WorkActivityPreview.svelte',
     'src/lib/components/chat/input/ContextPickerButton.svelte',
     'src/lib/components/chat/input/ModelPicker.svelte',
     'src/lib/components/chat/input/ModelPickerProviderNotice.svelte',

@@ -6,7 +6,6 @@ import {
   pauseClock,
 } from '../../../../test/ct-test';
 import type { Locator, MountResult } from '@playwright/experimental-ct-svelte';
-import CondensedTranscriptHost from './CondensedTranscriptHost.svelte';
 import ChatPanelOperationalGeometryHost from './ChatPanelOperationalGeometryHost.svelte';
 import CondensedHistoryGapHost from './CondensedHistoryGapHost.svelte';
 import type { AgentMessage } from '$shared/types';
@@ -29,8 +28,15 @@ function backgroundToggle(root: Locator, messageId: string) {
   return backgroundRow(root, messageId).getByTestId('request-background-toggle');
 }
 
-// Two or more updates fold into a stack led by the newest; open it to reach older rows.
-async function openUpdateStack(root: Locator) {
+// Updates collapse into one summary row; its per-update rows exist only once it opens.
+async function openAllUpdates(root: Locator) {
+  const rows = root.getByTestId('request-background-more-toggle');
+  await expect(rows.first()).toBeVisible();
+  for (const row of await rows.all())
+    if ((await row.getAttribute('aria-expanded')) === 'false') await row.press('Enter');
+}
+
+async function openUpdates(root: Locator) {
   const more = root.getByTestId('request-background-more-toggle');
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await more.press('Enter');
@@ -146,11 +152,10 @@ test('the request and Worked stay pinned with expanded details at panel zoom', a
     })
     .toBeLessThanOrEqual(16);
   await wheelUntilScrolled(viewport, { deltaY: 600 });
-  await expect(component.getByTestId('pinned-user-prompt')).toHaveCount(0);
-  const prompt = component.locator(
-    '[data-request-prompt][data-message-id="sticky-worked-question"]',
-  );
-  await expect(prompt).toBeInViewport();
+  // Like main, the pinned prompt overlay names the request once its inline prompt scrolls away.
+  const prompt = component.getByTestId('pinned-user-prompt');
+  await expect(prompt).toBeVisible();
+  await expect(prompt).toContainText('Review the full implementation and explain the result.');
   await expect(worked).toBeInViewport();
   await expect
     .poll(async () => {
@@ -425,7 +430,7 @@ test('condensed history gap joins chronological replies while keeping wake secti
     hooksConfig: { mockBackend: { 'agent.getQueue': { success: true, queue: [] } } },
   });
   await expect(component.getByTestId('chat-history-forward-edge')).toHaveCount(0);
-  await expect(backgroundToggle(component, 'gap-tail-input')).toHaveAccessibleName(/Hook/);
+  await expect(component.getByTestId('request-background-more-toggle')).toContainText('Hook');
   await expect
     .poll(() =>
       component.evaluate(
@@ -434,8 +439,10 @@ test('condensed history gap joins chronological replies while keeping wake secti
     )
     .toBe(2);
   const updates = backgroundToggle(component, 'gap-tail-input');
-  await expect(component.getByTestId('request-background-toggle')).toHaveCount(1);
-  await expect(updates).toHaveAccessibleName(/Hook/);
+  const summary = component.getByTestId('request-background-more-toggle');
+  // Both joined updates collapse into one summary row led by the latest title.
+  await expect(component.getByTestId('request-background-toggle')).toHaveCount(0);
+  await expect(summary).toContainText('2 updates');
   await expect(component.locator('[data-message-id="gap-earlier-answer"]')).toBeVisible();
   await expect(component.locator('[data-message-id="gap-middle-answer"]')).toHaveCount(0);
   const requests = await component.evaluate((root) =>
@@ -461,13 +468,13 @@ test('condensed history gap joins chronological replies while keeping wake secti
   ]);
   // A resident DOM row can still sit outside the transcript viewport while
   // page anchoring settles. Verify readable content before capturing it.
-  await updates.scrollIntoViewIfNeeded();
-  await expect(updates).toBeInViewport();
+  await summary.scrollIntoViewIfNeeded();
+  await expect(summary).toBeInViewport();
   await info.attach('joined-history-response.png', {
     body: await component.screenshot(),
     contentType: 'image/png',
   });
-  await openUpdateStack(component);
+  await openUpdates(component);
   await expect(component.getByTestId('request-background-toggle')).toHaveCount(2);
   await backgroundToggle(component, 'gap-middle-input').press('Enter');
   await updates.press('Space');
@@ -539,17 +546,17 @@ test('condensed history gap stays joined when an unloaded prefix cursor stops ad
   ]);
   await expect(component.getByTestId('chat-history-forward-edge')).toHaveCount(0);
   const updates = backgroundToggle(component, 'gap-tail-input');
-  // Both joined updates fold into one stack led by the newest.
+  // Both joined updates collapse into one summary row led by the latest title.
   await expect(component.locator('[data-request-background-group]')).toHaveCount(1);
-  await expect(component.getByTestId('request-background-toggle')).toHaveCount(1);
+  await expect(component.getByTestId('request-background-toggle')).toHaveCount(0);
+  await expect(updates).toHaveCount(0);
   await expect(component.getByTestId('request-background-more-toggle')).toHaveAttribute(
     'aria-expanded',
     'false',
   );
-  await expect(updates).toHaveAttribute('aria-expanded', 'false');
   await expect(component.locator('[data-message-id="gap-earlier-answer"]')).toBeVisible();
   await expect(component.locator('[data-message-id="gap-middle-answer"]')).toHaveCount(0);
-  await expect(updates).toHaveAccessibleName(/Hook/);
+  await expect(component.getByTestId('request-background-more-toggle')).toContainText('Hook');
   await pauseClock(page);
   await component.update({ props: { height: 820 } });
   await page.clock.runFor(1500);
@@ -631,6 +638,8 @@ test('condensed history gap preserves a real human boundary found while loading'
   await expect(component.locator('[data-message-id="gap-earlier-answer"]')).toBeVisible();
   await expect(component.locator('[data-message-id="gap-middle-answer"]')).toBeVisible();
   const updates = backgroundToggle(component, 'gap-tail-input');
+  await expect(updates).toHaveCount(0);
+  await openUpdates(component);
   await expect(updates).toHaveAttribute('aria-expanded', 'false');
   await expect(updates).toHaveAccessibleName(/Hook/);
   await updates.click();
@@ -825,12 +834,12 @@ test('wake boundaries split work durations and keep only the newest stretch work
     },
   });
   const response = component.locator('[data-request-reply="reply-response-initial"]');
-  await expect(component.getByTestId('request-background-toggle')).toHaveCount(1);
+  await expect(component.getByTestId('request-background-toggle')).toHaveCount(0);
+  await openUpdates(component);
+  await expect(component.getByTestId('request-background-toggle')).toHaveCount(2);
   await expect(backgroundToggle(component, 'response-review')).toHaveAccessibleName(
     /intent-hq\/intent.*42/,
   );
-  await openUpdateStack(component);
-  await expect(component.getByTestId('request-background-toggle')).toHaveCount(2);
   await backgroundToggle(component, 'response-hook').press('Enter');
   await backgroundToggle(component, 'response-review').press('Space');
   const worked = response.getByTestId('response-group-disclosure').first();
@@ -939,7 +948,10 @@ test('wake boundaries split work durations and keep only the newest stretch work
   await expect(component.getByTestId('turn-activity-duration')).toHaveCount(0);
   await expect(component.getByText('The change is ready; checks are running.')).toBeVisible();
   await expect(component.getByText('The build passed; review is still running.')).toBeVisible();
-  await expect(component.locator('[data-conversation-role="event"]')).toHaveCount(2);
+  // The full transcript matches main: both wakes render as automated wake cards.
+  await expect(
+    component.locator('[data-testid="user-message-surface"][data-automated-wake-card]'),
+  ).toHaveCount(2);
   await info.attach('source-transcript.png', {
     body: await component.screenshot(),
     contentType: 'image/png',
@@ -1043,130 +1055,6 @@ for (const navigation of ['search', 'deep-link'] as const) {
   });
 }
 
-for (const renderer of ['streaming', 'settled'] as const) {
-  test(`${renderer}: reveal working details without losing the answer or keyboard focus`, async ({
-    mount,
-    page,
-  }, info) => {
-    const component = await mount(CondensedTranscriptHost, { props: { renderer } });
-    const activity = component.getByTestId('response-group-disclosure');
-    await expect(activity).toHaveAttribute('aria-expanded', 'false');
-    await expect(component.getByText('Both changes are ready to review.')).toBeVisible();
-    await expect(component.getByText('I found the existing implementation.')).toBeHidden();
-    await expect(component.locator('[data-tool-use-id]')).toHaveCount(0);
-    await info.attach('condensed.png', {
-      body: await component.screenshot(),
-      contentType: 'image/png',
-    });
-
-    await activity.focus();
-    await page.keyboard.press('Enter');
-    await expect(activity).toHaveAttribute('aria-expanded', 'true');
-    await expect(component.getByText('I found the existing implementation.')).toBeVisible();
-    await expect(component.locator('[data-tool-use-id]')).toHaveCount(2);
-    await expect(component.getByText('Both changes are ready to review.')).toBeVisible();
-    await info.attach('details.png', {
-      body: await component.screenshot(),
-      contentType: 'image/png',
-    });
-    await page.keyboard.press('Space');
-    await expect(activity).toHaveAttribute('aria-expanded', 'false');
-    await expect(activity).toBeFocused();
-  });
-}
-
-test('an earlier grouped answer stays expanded below its activity', async ({ mount }, info) => {
-  const component = await mount(CondensedTranscriptHost, {
-    props: {
-      latest: false,
-      contentOverride: [
-        { type: 'text', text: '<group:Working>Read the source.' },
-        { type: 'tool_use', id: 'grouped-read', name: 'view', input: { path: 'src/source.ts' } },
-        { type: 'text', text: '</group><group:Result>Both answer parts stay visible.' },
-        { type: 'text', text: 'The second part is ready too.</group>' },
-      ],
-    },
-  });
-  await expect(component.getByText('Both answer parts stay visible.')).toBeVisible();
-  await expect(component.getByText('The second part is ready too.')).toBeVisible();
-  await expect(component.getByTestId('response-group-disclosure').first()).toHaveAttribute(
-    'aria-expanded',
-    'false',
-  );
-  await info.attach('grouped-answer.png', {
-    body: await component.screenshot(),
-    contentType: 'image/png',
-  });
-});
-
-test('live duration stays on one line and retains a manually opened disclosure at completion', async ({
-  mount,
-  page,
-}, info) => {
-  await page.clock.install();
-  const component = await mount(CondensedTranscriptHost, { props: { live: true } });
-  const activity = component.getByTestId('response-group-disclosure');
-  await expect(activity).toHaveAttribute('aria-expanded', 'false');
-  await expect(activity).toHaveAccessibleName(/^Working\s*[\d\shms]*$/);
-  await pauseClock(page);
-  const elapsed = component.getByTestId('turn-activity-duration');
-  const duration = await elapsed.innerText();
-  await page.clock.fastForward(2000);
-  await expect(elapsed).not.toHaveText(duration);
-  // Let disclosure motion and completion render before the final timer baseline.
-  await page.clock.resume();
-  await component.update({ props: { live: true, phase: 'next' } });
-  await expect(activity).toHaveAccessibleName(/^Working\s*[\d\shms]*$/);
-  await expect(activity).toHaveAttribute('aria-expanded', 'false');
-  await activity.click();
-  await component.update({ props: { live: false, phase: 'complete' } });
-  await expect(activity).toHaveAttribute('aria-expanded', 'true');
-  await expect(component.getByText('Both changes are ready to review.')).toBeVisible();
-  await pauseClock(page);
-  const finalDuration = await elapsed.innerText();
-  await page.clock.fastForward(3000);
-  await expect(elapsed).toHaveText(finalDuration);
-  await info.attach('live-completed.png', {
-    body: await component.screenshot(),
-    contentType: 'image/png',
-  });
-});
-
-test('full transcript restores intermediate narration and survives a renderer remount', async ({
-  mount,
-}, info) => {
-  const component = await mount(CondensedTranscriptHost);
-  await component.update({ props: { raw: true } });
-  await expect(component.locator('[data-tool-use-id]')).toHaveCount(2);
-  await expect(component.getByText('I found the existing implementation.')).toBeVisible();
-  await expect(component.getByTestId('turn-activity-step')).toHaveCount(0);
-  await component.update({ props: { raw: true, generation: 1 } });
-  await expect(component.getByText('I found the existing implementation.')).toBeVisible();
-  await info.attach('full-transcript.png', {
-    body: await component.screenshot(),
-    contentType: 'image/png',
-  });
-});
-
-test('a narrow dark conversation keeps its activity control and answer usable', async ({
-  mount,
-  page,
-}, info) => {
-  await page.evaluate(() => document.documentElement.classList.add('dark'));
-  const component = await mount(CondensedTranscriptHost, { props: { theme: 'dark', width: 300 } });
-  const activity = component.getByTestId('response-group-disclosure');
-  await expect(activity).toBeInViewport();
-  await expect(component.getByText('Both changes are ready to review.')).toBeVisible();
-  const overflows = await component.evaluate((root) => root.scrollWidth > root.clientWidth);
-  expect(overflows).toBe(false);
-  await activity.click();
-  await expect(component.getByText('I found the existing implementation.')).toBeVisible();
-  await info.attach('narrow-dark.png', {
-    body: await component.screenshot(),
-    contentType: 'image/png',
-  });
-});
-
 test('automatic history stays inline while pending events use the pinned row', async ({
   mount,
   page,
@@ -1195,12 +1083,12 @@ test('automatic history stays inline while pending events use the pinned row', a
   await expect(component.locator('[data-request-reply="reply-answer"]')).toContainText(
     'The change is ready.',
   );
+  await expect(component.getByText('Keep my draft in the queue.')).toBeVisible();
+  const transcript = component.getByTestId('chat-transcript-scroll-viewport');
+  await openUpdates(transcript);
   await expect(backgroundToggle(component, 'agent-update')).toHaveAccessibleName(
     /Reviewer.*Review is complete\./,
   );
-  await expect(component.getByText('Keep my draft in the queue.')).toBeVisible();
-  const transcript = component.getByTestId('chat-transcript-scroll-viewport');
-  await openUpdateStack(transcript);
   for (const id of ['hook-update', 'pr-update', 'agent-update']) {
     await backgroundToggle(transcript, id).press('Enter');
   }
@@ -1267,8 +1155,24 @@ test('full transcript keeps automatic inputs visibly distinct from human prompts
       cardSeamMessages: eventHistory,
     },
   });
-  await expect(component.locator('[data-conversation-role="event"]')).toHaveCount(3);
-  await expect(component.locator('[data-conversation-role="user"]')).toHaveCount(1);
+  // With the condensed setting off the transcript matches main: automated wakes
+  // render as wake cards, the agent report names its sender, the human prompt has neither.
+  const surface = (id: string) =>
+    component.locator(`[data-message-id="${id}"]`).getByTestId('user-message-surface');
+  for (const id of ['hook-update', 'pr-update'])
+    await expect(surface(id)).toHaveAttribute('data-automated-wake-card', '');
+  await expect(
+    component
+      .locator('[data-message-id="agent-update"]')
+      .getByTestId('agent-message-disclosure-header'),
+  ).toHaveCount(1);
+  await expect(surface('human-request')).toBeVisible();
+  await expect(surface('human-request')).not.toHaveAttribute('data-automated-wake-card');
+  await expect(
+    component
+      .locator('[data-message-id="human-request"]')
+      .getByTestId('agent-message-disclosure-header'),
+  ).toHaveCount(0);
   await info.attach('expanded-events.png', {
     body: await component.screenshot(),
     contentType: 'image/png',
@@ -1353,7 +1257,7 @@ for (const navigation of ['search', 'deep-link', 'deep-link-without-query'] as c
       await expect(message).toHaveCount(0);
       // Clearing search restores the folded stack; the reader opens it to reach the update.
       await expect(events).toHaveCount(0);
-      await openUpdateStack(transcript);
+      await openUpdates(transcript);
       await expect(events).toHaveAttribute('aria-expanded', 'false');
       await events.click();
       await expect(
@@ -1407,14 +1311,15 @@ test('delivered failures remain discoverable in background updates without an em
     },
   });
   const events = backgroundToggle(component, 'failed-worker');
-  await expect(events).toHaveAttribute('aria-expanded', 'false');
-  // The first authored answer separates the three earlier deliveries from
-  // this later failure: the earlier three fold into a stack, the failure stands alone.
+  // The first authored answer separates the three earlier deliveries from this later
+  // failure. Each group collapses into its own summary row.
+  const summaries = component.getByTestId('request-background-more-toggle');
   await expect(component.locator('[data-request-background-group]')).toHaveCount(2);
-  await expect(component.getByTestId('request-background-toggle')).toHaveCount(2);
-  await expect(component.getByTestId('request-background-more-toggle')).toHaveCount(1);
-  await openUpdateStack(component);
+  await expect(summaries).toHaveCount(2);
+  await expect(component.getByTestId('request-background-toggle')).toHaveCount(0);
+  await openAllUpdates(component);
   await expect(component.getByTestId('request-background-toggle')).toHaveCount(4);
+  await expect(events).toHaveAttribute('aria-expanded', 'false');
   await expect(events).toHaveAccessibleName(/Build verifier/);
   await events.click();
   const wake = component

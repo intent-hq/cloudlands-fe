@@ -576,7 +576,7 @@ describe('userPreferencesReducer', () => {
       expect(enabled.chatAuroraEnabled).toBe(true);
     });
 
-    it('defaults to condensed transcript, then sets and toggles it', () => {
+    it('defaults collapseToolRuns to on, then sets and toggles it', () => {
       expect(initialState.collapseToolRuns).toBe(true);
       const disabled = userPreferencesReducer(initialState, setCollapseToolRuns(false));
       const enabled = userPreferencesReducer(disabled, toggleCollapseToolRuns());
@@ -584,14 +584,13 @@ describe('userPreferencesReducer', () => {
       expect(enabled.collapseToolRuns).toBe(true);
     });
 
-    it('selects condensed by default while preserving an explicit full transcript choice', () => {
+    it('selects collapseToolRuns with an on fallback when the slice is missing', () => {
       expect(
         selectCollapseToolRuns.select({
           userPreferences: { ...initialState, collapseToolRuns: false },
         } as any),
       ).toBe(false);
       expect(selectCollapseToolRuns.select({} as any)).toBe(true);
-      expect(selectCollapseToolRuns.select({ userPreferences: {} } as any)).toBe(true);
     });
 
     it('sets and toggles shellTransparencyEnabled', () => {

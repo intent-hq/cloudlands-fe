@@ -236,7 +236,6 @@
   import ChatDraftLoadingGate from './ChatDraftLoadingGate.svelte';
   import SimpleRichInput from './input/SimpleRichInput.svelte';
   import ChatMessage from './ChatMessage.svelte';
-  import ConversationResponse from './ConversationResponse.svelte';
   import RequestConversation from './RequestConversation.svelte';
   import LiveRequestConversation from './LiveRequestConversation.svelte';
   import { projectLiveRequestTimeline } from './live-request-timeline';
@@ -261,6 +260,7 @@
   import { notify } from '$lib/components/patterns/notify';
   import { m } from '$shared/paraglide/messages.js';
   import { isDelegatedBackgroundTaskSession } from '$shared/utils/agent-session-metadata';
+  import { agentDelegationParentOf } from '$shared/utils/agent-scope';
   import { getAgentStopReasonTimestamp } from '$shared/utils/agent-attention';
   import { createAppMessageId } from '$shared/utils/app-message-id';
   import { projectFailureTranscript } from './failure-transcript';
@@ -437,7 +437,7 @@
   import { fillChatViewport } from './chat-viewport-fill';
   import { captureChatReadingAnchor } from './chat-scroll-anchor';
   import PinnedTurnPrompt from './PinnedTurnPrompt.svelte';
-  import { PINNED_PROMPT_BAND_CLASS } from './user-message-surface';
+  import { REQUEST_USER_MESSAGE_SURFACE_CLASS } from './user-message-surface';
   import {
     attachPinnedPromptMessage,
     trackPinnedPrompt,
@@ -1214,6 +1214,7 @@
       origin,
       text,
       `${workspace?.id ?? 'workspace'}:${agentId}:${instanceId}`,
+      $collapseIntermediateOutput$ ? REQUEST_USER_MESSAGE_SURFACE_CLASS : undefined,
     );
     sendTransitions.add(key, { origin, launchBubble, followBottom: options.followBottom });
     return userAppMessageId;
@@ -1289,13 +1290,8 @@
   // The pinned-prompt overlay host subtracts it so the overlay lane occupies
   // the same horizontal box as the conversation column.
   let scrollbarGutterWidth = $state(0);
+  /** Reported by the keyed utility card, which clears it when it unmounts. */
   let hasVisibleTranscriptUtility = $state(false);
-
-  $effect(() => {
-    workspace?.id;
-    agentId;
-    hasVisibleTranscriptUtility = false;
-  });
 
   $effect(() => {
     if (containerHeight > 0) {
@@ -1791,10 +1787,9 @@
   // LazyTurn virtualization while searching.
   // Everything search needs to prepare blocks exactly like the rendered rows.
   const chatSearchOptions: ChatSearchOptions = $derived({
-    // Shared responses retain the raw paths of each original source message.
-    collapseToolRuns: false,
-    // The condensed response owns its work summary, so the per-message fold steps aside.
-    collapseIntermediateOutput: $collapseIntermediateOutput$ && !$collapseToolRuns$,
+    // Condensed responses retain the raw paths of each original source message and
+    // own their work summary, so neither tool-run grouping nor the per-message fold apply.
+    collapseToolRuns: $collapseToolRuns$ && !$collapseIntermediateOutput$,
     workspaceId: workspace?.id ? String(workspace.id) : undefined,
     reasoningAsText,
   });
@@ -2045,7 +2040,7 @@
     current: () => boolean,
     searchOwned = false,
   ) {
-    if (!$collapseToolRuns$ || !current()) return;
+    if (!$collapseIntermediateOutput$ || !current()) return;
     const message = [...$agentHistoryMessages$, ...$agentMessages$].find(
       (message) => message.id === messageId,
     );
@@ -2073,7 +2068,10 @@
     const index = untrack(() => currentSearchIndex);
     const isShowing = untrack(() => showSearch);
     const matches = untrack(() => allSearchMatches);
-    const container = untrack(() => panelElement ?? undefined);
+    // The condensed view renders reply sources outside the scroll viewport's rows.
+    const container = untrack(() =>
+      $collapseIntermediateOutput$ ? (panelElement ?? undefined) : scrollContainer,
+    );
     // Clearing highlights restores search-owned disclosures without taking the
     // viewport from an unrelated navigation or disabling follow-bottom.
     const getContainer =
@@ -2487,16 +2485,6 @@
    */
   function isAutomatedMessage(message: AgentMessage): boolean {
     return isAutomatedChatMessage(message);
-  }
-  function completedTurnDuration(
-    message: AgentMessage,
-    input?: AgentMessage | null,
-  ): number | undefined {
-    if (typeof message.metadata?.duration_ms === 'number') return message.metadata.duration_ms;
-    if (!input) return undefined;
-    const start = new Date(input.timestamp).getTime();
-    const end = new Date(message.timestamp).getTime();
-    return Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : undefined;
   }
 
   // Initialize input history from existing chat messages
@@ -3192,7 +3180,7 @@
     )
       return;
     if (
-      $collapseToolRuns$ &&
+      $collapseIntermediateOutput$ &&
       (historyScrollDirection === 'newer' || $agentHistoryMessages$.length >= HISTORY_SEGMENT_MAX)
     )
       return;
@@ -3233,7 +3221,7 @@
     if (shouldFollowBottom) return;
     // Scroll/settle delivery can be caused by passive fill itself. Only
     // actual older input may continue through the resident-window cap.
-    if ($collapseToolRuns$ && historyScrollDirection !== 'older') return;
+    if ($collapseIntermediateOutput$ && historyScrollDirection !== 'older') return;
     const request = shouldRequestOlderHistory({
       scrollTop: container.scrollTop,
       threshold: SCROLLBACK_TOP_THRESHOLD_PX,
@@ -3322,7 +3310,7 @@
    */
   function seekTargetOrdinalAt(scrollTop: number): number | null {
     // Raw ordinals have no pixel mapping when many rows share one Worked line.
-    if ($collapseToolRuns$) return null;
+    if ($collapseIntermediateOutput$) return null;
     if ($historySeekUnsupported$ || !workspace?.id || !agentId) return null;
     const total = $transcriptSnapshotMeta$?.totalMessages ?? 0;
     if (total <= 0) return null;
@@ -3448,7 +3436,7 @@
 
   function maybeCollapseHistorySegmentAtTail(): boolean {
     if (!isActive || scrollbackNavigationHold) return false;
-    if ($collapseToolRuns$ && historyScrollDirection === 'older') return false;
+    if ($collapseIntermediateOutput$ && historyScrollDirection === 'older') return false;
     if ($fetchingOlderHistory$ || $fetchingGapFill$) return false;
     if ($fetchingHistorySeek$ || seekLandingPending) return false;
     if (!viewportAtEndOfDetachedWindow()) return false;
@@ -3482,7 +3470,7 @@
       !agentId
     )
       return false;
-    if ($collapseToolRuns$ && shouldFollowBottom) return false;
+    if ($collapseIntermediateOutput$ && shouldFollowBottom) return false;
     if ($fetchingHistorySeek$ || seekLandingPending) return false;
     if ($fetchingOlderHistory$ || $fetchingGapFill$) return false;
     // The end of the conversation is not a seek target: show the live tail.
@@ -3521,7 +3509,9 @@
       if (maybeCollapseHistorySegmentAtTail()) return;
       if (
         viewportOverlapsBelowSpacer() ||
-        ($collapseToolRuns$ && historyScrollDirection !== 'older' && viewportNearHistoryGap())
+        ($collapseIntermediateOutput$ &&
+          historyScrollDirection !== 'older' &&
+          viewportNearHistoryGap())
       ) {
         requestHistoryGapFill();
         return;
@@ -3593,12 +3583,12 @@
       }
       const split = currentUnloadedSplit();
       const rowHeight = spacerRowHeightEma ?? VIRTUAL_ROW_HEIGHT_MIN_PX;
-      const above = $collapseToolRuns$ ? 0 : Math.round(split.above * rowHeight);
-      const below = $collapseToolRuns$ ? 0 : Math.round(split.below * rowHeight);
+      const above = $collapseIntermediateOutput$ ? 0 : Math.round(split.above * rowHeight);
+      const below = $collapseIntermediateOutput$ ? 0 : Math.round(split.below * rowHeight);
       virtualSpacerHeight = above;
       virtualSpacerBelowHeight = below;
       tick().then(() => {
-        if (!isCurrent() || !scrollContainer || $collapseToolRuns$) return;
+        if (!isCurrent() || !scrollContainer || $collapseIntermediateOutput$) return;
         scrollContainer.scrollTop = Math.max(
           0,
           Math.round(
@@ -3726,7 +3716,7 @@
 
   function scheduleSpacerReconcile() {
     if (spacerReconcileTimer !== null) clearTimeout(spacerReconcileTimer);
-    if (!isActive || $collapseToolRuns$) {
+    if (!isActive || $collapseIntermediateOutput$) {
       spacerReconcileTimer = null;
       return;
     }
@@ -3738,8 +3728,9 @@
   }
 
   function runSpacerReconcile(force: boolean) {
-    if ($collapseToolRuns$) return;
-    if (!isActive || isComponentDestroyed || $initialHistoryPending$) return;
+    // A timer can fire after teardown; read no store until the panel is known to be live.
+    if (!isActive || isComponentDestroyed || $collapseIntermediateOutput$) return;
+    if ($initialHistoryPending$) return;
     const container = scrollContainer;
     if (!container) return;
     // A seek in flight / landing owns the spacers — its settle handler sizes
@@ -3824,7 +3815,7 @@
           isComponentDestroyed ||
           scrollContainer !== container ||
           navigationId !== scrollNavigationId ||
-          $collapseToolRuns$
+          $collapseIntermediateOutput$
         )
           return;
         // Wait for the resized spacer to reach layout before compensating.
@@ -3843,7 +3834,7 @@
   // only re-arms off external inputs.
   $effect(() => {
     if (!isActive) return;
-    const condensed = $collapseToolRuns$;
+    const condensed = $collapseIntermediateOutput$;
     void ($agentHistoryMessages$.length + $agentMessages$.length);
     void $transcriptSnapshotMeta$?.totalMessages;
     if ($initialHistoryPending$) return;
@@ -3885,7 +3876,7 @@
   let restatedHistoryFirstId: string | undefined;
   let restatedHistoryLastId: string | undefined;
   $effect.pre(() => {
-    if ($collapseToolRuns$) return;
+    if ($collapseIntermediateOutput$) return;
     const historyLength = $agentHistoryMessages$.length;
     const firstId = $agentHistoryMessages$[0]?.id;
     const lastId = $agentHistoryMessages$[historyLength - 1]?.id;
@@ -3995,7 +3986,7 @@
     if (!isActive || !container) return;
     scrollBurstSamples = [];
     const onScroll = () => {
-      if ($collapseToolRuns$ && scrollbarDragLastTop !== null) {
+      if ($collapseIntermediateOutput$ && scrollbarDragLastTop !== null) {
         if (container.scrollTop !== scrollbarDragLastTop)
           historyScrollDirection = container.scrollTop < scrollbarDragLastTop ? 'older' : 'newer';
         scrollbarDragLastTop = container.scrollTop;
@@ -4013,7 +4004,11 @@
       // A sentinel may already intersect while an older walk owns the
       // window. Re-evaluate after forward scrolling; another intersection
       // edge is not guaranteed when the reader reverses direction.
-      if ($collapseToolRuns$ && historyScrollDirection === 'newer' && viewportNearHistoryGap()) {
+      if (
+        $collapseIntermediateOutput$ &&
+        historyScrollDirection === 'newer' &&
+        viewportNearHistoryGap()
+      ) {
         requestHistoryGapFill();
         return;
       }
@@ -4162,7 +4157,9 @@
               // Below intent handled; the chain (and its indicator) stops.
             } else if (
               viewportOverlapsBelowSpacer() ||
-              ($collapseToolRuns$ && historyScrollDirection !== 'older' && viewportNearHistoryGap())
+              ($collapseIntermediateOutput$ &&
+                historyScrollDirection !== 'older' &&
+                viewportNearHistoryGap())
             ) {
               requestHistoryGapFill();
             } else {
@@ -4186,7 +4183,12 @@
     if (scrollbackNavigationHold) return;
     // A cap-pruned gap can be visible while the reader is loading older
     // responses. Its visibility must not reverse that walk automatically.
-    if (trigger === 'automatic' && $collapseToolRuns$ && historyScrollDirection === 'older') return;
+    if (
+      trigger === 'automatic' &&
+      $collapseIntermediateOutput$ &&
+      historyScrollDirection === 'older'
+    )
+      return;
     if (!isActive || !workspace?.id || !agentId) return;
     if ($fetchingGapFill$ || $fetchingOlderHistory$ || !$historySegmentMeta$.detachedFromTail)
       return;
@@ -4246,7 +4248,10 @@
             return;
           if (maybeDispatchSettledSeek()) return;
           if (maybeCollapseHistorySegmentAtTail()) return;
-          if (viewportOverlapsBelowSpacer() || ($collapseToolRuns$ && viewportNearHistoryGap()))
+          if (
+            viewportOverlapsBelowSpacer() ||
+            ($collapseIntermediateOutput$ && viewportNearHistoryGap())
+          )
             requestHistoryGapFill();
         });
       });
@@ -4260,11 +4265,16 @@
     const sentinel = historyGapSentinel;
     const root = scrollContainer;
     if (!isActive || !sentinel || !root) return;
+    const condensed = $collapseIntermediateOutput$;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) requestHistoryGapFill();
+        if (entries.some((entry) => entry.isIntersecting))
+          requestHistoryGapFill(condensed ? 'automatic' : 'explicit');
       },
-      { root, rootMargin: `0px 0px ${SCROLLBACK_TOP_THRESHOLD_PX}px 0px` },
+      {
+        root,
+        rootMargin: condensed ? `0px 0px ${SCROLLBACK_TOP_THRESHOLD_PX}px 0px` : '160px 0px',
+      },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
@@ -4307,7 +4317,7 @@
       ? null
       : captureChatReadingAnchor(
           container,
-          untrack(() => $collapseToolRuns$ && !requestPresentation),
+          untrack(() => $collapseIntermediateOutput$ && !requestPresentation),
         );
     const navigationId = scrollNavigationId;
     const isCurrent = () =>
@@ -4328,7 +4338,12 @@
       // rendering would otherwise paint shifted until the next frame.
       if (anchor) restoreScrollAnchor(container, anchor);
       requestAnimationFrame(() => {
-        if (!isCurrent() || !anchor || (shouldFollowBottom && !showSearch)) return;
+        if (
+          !isCurrent() ||
+          !anchor ||
+          ($collapseIntermediateOutput$ && shouldFollowBottom && !showSearch)
+        )
+          return;
         restoreScrollAnchor(container, anchor);
       });
     });
@@ -5112,7 +5127,7 @@
     ]),
   );
   const inlinePendingQuestionMessageId = $derived(
-    $collapseToolRuns$ &&
+    $collapseIntermediateOutput$ &&
       !requestPresentation &&
       pendingQuestions &&
       groupedMessages.some((group) =>
@@ -5128,6 +5143,7 @@
         .filter((message) => !failureTranscript.collapsedMessageIds.has(message.id)),
       {
         promotedMessageIds: livePromotedMessageIds,
+        parentAgentId: $agentSession$ ? agentDelegationParentOf($agentSession$) : null,
         previousEntryKeys:
           previousLiveTimelineOwner === agentId ? previousLiveTimelineKeys : undefined,
       },
@@ -5146,15 +5162,24 @@
     );
     return entries;
   });
+  const liveAgentRequestIds = $derived(
+    new Set(
+      liveTimeline.flatMap((entry) =>
+        entry.kind === 'request' && entry.fromAgent ? [entry.message.id] : [],
+      ),
+    ),
+  );
   const conversationTurnIndex = $derived.by(() => {
     const indexed = indexConversationTurns(groupedMessages, {
-      humanResponse: $collapseToolRuns$,
+      humanResponse: $collapseIntermediateOutput$,
       previousResponseKeys:
-        $collapseToolRuns$ && previousResponseOwner === agentId ? previousResponseKeys : undefined,
+        $collapseIntermediateOutput$ && previousResponseOwner === agentId
+          ? previousResponseKeys
+          : undefined,
       keepMessageId: newMessagesDividerAnchorId,
     });
     previousResponseOwner = agentId;
-    previousResponseKeys = $collapseToolRuns$ ? indexed.turnKeyByMessageId : undefined;
+    previousResponseKeys = $collapseIntermediateOutput$ ? indexed.turnKeyByMessageId : undefined;
     return indexed;
   });
   // Responses have one keyed parent across date buckets and history segments.
@@ -5164,7 +5189,7 @@
       indexedGroup.turns.map((turn, turnIndex) => ({
         kind: 'turn' as const,
         key: getConversationTurnKey(turn, indexedGroup.group.groupKey, groupIndex, turnIndex, {
-          humanResponse: $collapseToolRuns$,
+          humanResponse: $collapseIntermediateOutput$,
         }),
         indexedGroup,
         groupIndex,
@@ -5191,7 +5216,7 @@
     );
   });
   const sharedResponseIsWorking = $derived(
-    $collapseToolRuns$ &&
+    $collapseIntermediateOutput$ &&
       lastConversationTurn !== null &&
       $agentSessionIsStreaming$ &&
       !pendingStatusMessageId,
@@ -5207,7 +5232,7 @@
   });
 
   const showEndOfListStreamingStatus = $derived(
-    $collapseToolRuns$ && !requestPresentation
+    $collapseIntermediateOutput$ && !requestPresentation
       ? $agentMessages$.length > 0 &&
           shouldShowPendingAssistantStatus({
             isStreaming: $agentSessionIsStreaming$,
@@ -5246,7 +5271,7 @@
   const messageIdToTurnKey = $derived(conversationTurnIndex.turnKeyByMessageId);
   const messageIdToResponseKey = $derived.by(() => {
     const keys = new Map<string, { activity: string; events?: string; history?: string }>();
-    if ($collapseToolRuns$ && !requestPresentation) {
+    if ($collapseIntermediateOutput$ && !requestPresentation) {
       const cutoff = liveTimeline.findLastIndex((entry) => entry.kind === 'request');
       let historyId = `leading-${liveTimeline[0]?.id}`;
       for (const [index, entry] of liveTimeline.entries()) {
@@ -5685,7 +5710,7 @@
   let scrollbarDragLastTop: number | null = null;
   $effect(() => {
     void agentId;
-    void $collapseToolRuns$;
+    void $collapseIntermediateOutput$;
     historyScrollDirection = null;
     scrollbarDragLastTop = null;
   });
@@ -6550,8 +6575,12 @@
         if (!current()) return;
         const split = currentUnloadedSplit();
         const rowHeight = spacerRowHeightEma ?? VIRTUAL_ROW_HEIGHT_MIN_PX;
-        virtualSpacerHeight = $collapseToolRuns$ ? 0 : Math.round(split.above * rowHeight);
-        virtualSpacerBelowHeight = $collapseToolRuns$ ? 0 : Math.round(split.below * rowHeight);
+        virtualSpacerHeight = $collapseIntermediateOutput$
+          ? 0
+          : Math.round(split.above * rowHeight);
+        virtualSpacerBelowHeight = $collapseIntermediateOutput$
+          ? 0
+          : Math.round(split.below * rowHeight);
         await tick();
       }
       if (!current()) return;
@@ -6588,7 +6617,7 @@
       cancelPreviousMessageLoad?.();
     };
     const directHistoryScroll = (up: boolean, target: EventTarget | null, allowChain = true) => {
-      if (!$collapseToolRuns$) return;
+      if (!$collapseIntermediateOutput$) return;
       // A nested transcript control can consume this input without moving
       // the outer viewport. Do not turn that into an outer history walk.
       for (
@@ -7584,13 +7613,14 @@
     !requestPresentation &&
       !!workspace?.id &&
       showTranscriptUtilityCard &&
-      $collapseToolRuns$ &&
+      $collapseIntermediateOutput$ &&
       hasVisibleTranscriptUtility
       ? 44
       : 0,
   );
-  function transcriptBottomFade(fade: number) {
-    return `linear-gradient(to bottom, #000 calc(100% - ${fade}px), rgb(0 0 0 / 0.7) calc(100% - ${fade * 0.6}px), rgb(0 0 0 / 0.3) calc(100% - ${fade * 0.3}px), transparent)`;
+  /** Clear the band under the watch tray, then fade the transcript in above it. */
+  function transcriptBottomFade(overlay: number, fade: number) {
+    return `linear-gradient(to top, transparent ${overlay}px, rgb(0 0 0 / 0.3) ${overlay + fade * 0.3}px, rgb(0 0 0 / 0.7) ${overlay + fade * 0.6}px, #000 ${overlay + fade}px)`;
   }
 
   export function scrollToBottom() {
@@ -7819,7 +7849,7 @@
   bind:clientHeight={panelHeight}
   class="chat-panel-container group/panel flex flex-col h-full w-full min-w-0 relative z-20"
   class:chief-chat-panel={isChiefWorkspace}
-  class:request-chat-panel={$collapseToolRuns$}
+  class:request-chat-panel={$collapseIntermediateOutput$}
   role="region"
   aria-label={agentName}
   data-agent-model={agentModel}
@@ -7925,22 +7955,21 @@
            retained state from the pre-switch transcript (trackPinnedPrompt only
            clears it on a later animation frame after the turns unmount), so it
            would otherwise paint stale message content above the skeleton. -->
-      {#if pinnedPrompt && !deferTranscriptReveal && !$collapseToolRuns$}
-        <div class="relative py-2 {PINNED_PROMPT_BAND_CLASS}">
-          <!-- Share the transcript inset so the pinned bubble aligns with its source. -->
-          <ChatContentLane
-            operational
-            data-testid="pinned-prompt-overlay-lane"
-            chief={isChiefWorkspace}
-          >
-            <PinnedTurnPrompt
-              message={pinnedPrompt.message}
-              surface={pinnedPrompt.surface}
-              {workspace}
-              onActivate={handlePinnedPromptClick}
-            />
-          </ChatContentLane>
-        </div>
+      {#if pinnedPrompt && !deferTranscriptReveal}
+        <!-- Share the transcript inset so the pinned bubble aligns with its source. -->
+        <ChatContentLane
+          operational
+          data-testid="pinned-prompt-overlay-lane"
+          chief={isChiefWorkspace}
+        >
+          <PinnedTurnPrompt
+            message={pinnedPrompt.message}
+            surface={pinnedPrompt.surface}
+            {workspace}
+            senderNavigates={$collapseIntermediateOutput$}
+            onActivate={handlePinnedPromptClick}
+          />
+        </ChatContentLane>
       {/if}
     </div>
     <!-- followBottom, native anchoring, and the LazyTurn ledger own scroll compensation. -->
@@ -7950,7 +7979,7 @@
       use:fillChatViewport={{
         enabled:
           isActive &&
-          !(requestPresentation && $collapseToolRuns$) &&
+          !(requestPresentation && $collapseIntermediateOutput$) &&
           !!$transcriptSnapshotMeta$ &&
           !isFirstHydrationLoading &&
           !$awaitingSwitchBackSnapshot$ &&
@@ -7963,7 +7992,7 @@
         requestOlder: requestViewportFill,
       }}
       use:trackPinnedPrompt={{
-        enabled: isActive && containerHeight >= 400 && !$collapseToolRuns$,
+        enabled: isActive && containerHeight >= 400,
         onChange: setPinnedPrompt,
       }}
       use:followBottom={{
@@ -7976,7 +8005,7 @@
         follow:
           shouldFollowBottom &&
           !showSearch &&
-          ((requestPresentation && $collapseToolRuns$) ||
+          ((requestPresentation && $collapseIntermediateOutput$) ||
             $agentMessages$.length > 0 ||
             pendingConversationMessages.length > 0),
         threshold: 100,
@@ -7990,9 +8019,11 @@
       class:agent-font-monospace={$isAgentMonospace}
       style="scrollbar-gutter: stable;"
       style:padding-bottom="calc(var(--chat-composer-gap) + {composerOverlayPx}px)"
-      style:mask-image={distanceFromBottom > SCROLL_BOTTOM_BUTTON_EPSILON
-        ? transcriptBottomFade(composerOverlayPx + Math.min(56, distanceFromBottom))
-        : undefined}
+      style:mask-image={distanceFromBottom <= SCROLL_BOTTOM_BUTTON_EPSILON
+        ? undefined
+        : $collapseIntermediateOutput$
+          ? transcriptBottomFade(composerOverlayPx, Math.min(56, distanceFromBottom))
+          : `linear-gradient(to bottom, black calc(100% - ${Math.min(40, distanceFromBottom)}px), transparent)`}
       style:--chat-pinned-prompt-height="{pinnedPromptHeight}px"
       style:--chat-transcript-viewport-height="{containerHeight}px"
       data-testid="chat-transcript-scroll-viewport"
@@ -8059,7 +8090,7 @@
           </a>
         {/if}
 
-        {#if requestPresentation && $collapseToolRuns$}
+        {#if requestPresentation && $collapseIntermediateOutput$}
           <RequestConversation
             {reasoningAsText}
             bind:this={requestConversation}
@@ -8196,9 +8227,6 @@
                         {workspace}
                         ownPrincipalId={$presenceOwnPrincipalId$}
                         isStreaming={isCurrentlyStreaming}
-                        activityStartedAt={isCurrentlyStreaming
-                          ? ($chatStreamingStartTime$ ?? undefined)
-                          : undefined}
                         isLastConversationMessage={isLastMessage}
                         backendSessionId={auggieSessionId}
                       />
@@ -8450,7 +8478,7 @@
                    spacers must not transition: the global reduced-motion
                    duration otherwise animates their default transition-property
                    of all, briefly exposing an old extent to scroll compensation. -->
-              {#if !$collapseToolRuns$ && virtualSpacerHeight > 0}
+              {#if !$collapseIntermediateOutput$ && virtualSpacerHeight > 0}
                 <div
                   class="transition-none"
                   style="height: {virtualSpacerHeight}px;"
@@ -8513,7 +8541,7 @@
                   <span>{m.chat_chatPanel_loadingOlderMessages_label()}</span>
                 </div>
               {/if}
-              {#if $collapseToolRuns$}
+              {#if $collapseIntermediateOutput$}
                 <LiveRequestConversation
                   {reasoningAsText}
                   entries={liveTimeline}
@@ -8589,14 +8617,10 @@
                                 ownPrincipalId={$presenceOwnPrincipalId$}
                                 isStreaming={streaming}
                                 expandAutomatic={false}
-                                subtleAutomatic={isAutomaticMessage(message)}
+                                agentRequest={liveAgentRequestIds.has(message.id)}
+                                subtleAutomatic={isAutomaticMessage(message) &&
+                                  !liveAgentRequestIds.has(message.id)}
                                 suppressAutomatedWakeTopSpacing
-                                activityStartedAt={streaming
-                                  ? ($chatStreamingStartTime$ ?? undefined)
-                                  : undefined}
-                                activityDurationMs={!streaming
-                                  ? completedTurnDuration(message, input)
-                                  : undefined}
                                 isLastConversationMessage={!transcriptDetached &&
                                   message.id ===
                                     groupedMessages
@@ -8674,9 +8698,7 @@
                     nextTurn?.userMessage ?? undefined,
                   )}
                   {@const nextTurnHasUserMessage = Boolean(
-                    nextTurn?.userMessage &&
-                    !nextTurnIsEventNotification &&
-                    (!$collapseToolRuns$ || !isAutomaticMessage(nextTurn.userMessage)),
+                    nextTurn?.userMessage && !nextTurnIsEventNotification,
                   )}
                   {@const currentIsChatCard = isChatCardMessage(turn.userMessage)}
                   {@const nextIsChatCard = isChatCardMessage(nextTurn?.userMessage)}
@@ -8764,23 +8786,16 @@
                     turnLastRenderedMessageId,
                     !isLastTurnInConversation,
                   )}
-                  <div
-                    class="conversation-turn"
-                    class:hidden={$collapseToolRuns$ &&
-                      isAutomaticMessage(turn.userMessage) &&
-                      !hasTurnBody}
-                    data-conversation-turn
-                  >
+                  <div class="conversation-turn" data-conversation-turn>
                     <!-- Event wakeup banner - shown when agent is woken by a subscription -->
                     <!-- Also detect [WORKSPACE EVENTS] messages as a fallback in case metadata is missing -->
-                    {#if turn.userMessage && isEventNotification && !$collapseToolRuns$}
+                    {#if turn.userMessage && isEventNotification}
                       {@const message = turn.userMessage}
                       {@const globalIndex = getMessageIndex(message.id)}
                       {@const messageText = extractAllContent(message)}
                       <!-- Source wake-up row remains owned by this transcript turn. -->
                       <div
                         data-message-id={message.id}
-                        data-conversation-role="event"
                         data-pinnable-user-prompt
                         data-pinned-prompt-id={message.id}
                         data-message-index={globalIndex}
@@ -8812,7 +8827,6 @@
                           }}
                           {messageText}
                           asDivider={true}
-                          subtle
                           compact={isCompactMode}
                           suppressTopGap={batchedSeamBefore || cardSpacingOwnedBefore}
                           showAgentCards={!isDelegatedBackgroundTaskAgent}
@@ -8823,7 +8837,7 @@
                     {/if}
                     <!-- User message source row; the independent overlay never moves this node. -->
                     <!-- Also skip messages starting with [WORKSPACE EVENTS] as a fallback in case metadata is missing -->
-                    {#if turn.userMessage && !isEventNotification && (!$collapseToolRuns$ || !isAutomaticMessage(turn.userMessage))}
+                    {#if turn.userMessage && !isEventNotification}
                       {@const message = turn.userMessage}
                       {@const globalIndex = getMessageIndex(message.id)}
                       <!-- Outer div stays always mounted: it carries the nav/
@@ -8834,7 +8848,7 @@
                            goes through LazyTurn. -->
                       <div
                         data-message-id={message.id}
-                        data-message-role={isAutomaticMessage(message) ? 'event' : 'user'}
+                        data-message-role="user"
                         data-pinned-prompt-id={message.id}
                         data-send-app-message-id={message.appMessageId}
                         aria-hidden={pendingSendMessageIds.has(
@@ -8868,13 +8882,11 @@
                           {#snippet children()}
                             <ChatMessage
                               {agentId}
-                              expandAutomatic={!$collapseToolRuns$}
-                              subtleAutomatic={isAutomaticMessage(message)}
                               messageId={message.id}
                               ownsMessageIdentity={false}
                               {workspace}
                               ownPrincipalId={$presenceOwnPrincipalId$}
-                              onEditSubmit={isRetiredSession || isAutomaticMessage(message)
+                              onEditSubmit={isRetiredSession
                                 ? undefined
                                 : (newText, model, blocks) =>
                                     handleEditMessage(message.id, newText, model, blocks)}
@@ -8937,205 +8949,157 @@
 
                     <!-- Assistant output and historical notices in transcript order -->
                     <!-- PERF: Key by message.id for efficient updates during streaming -->
-                    <ConversationResponse
-                      {reasoningAsText}
-                      responseKey={turnKey}
-                      messages={turn.bodyMessages}
-                      input={turn.userMessage}
-                      enabled={$collapseToolRuns$}
-                      isStreaming={isLastTurnInConversation &&
-                        $agentSessionIsStreaming$ &&
-                        !pendingStatusMessageId}
-                      liveMessageId={isLastTurnInConversation
-                        ? turn.assistantMessages.at(-1)?.id
-                        : undefined}
-                      streamingStartedAt={isLastTurnInConversation
-                        ? ($chatStreamingStartTime$ ?? undefined)
-                        : undefined}
-                      workspaceId={workspace.id}
-                      onCollapse={preserveCollapsedResponse}
-                    >
-                      {#snippet children(response, responseMessages)}
-                        {#each responseMessages as message (message.id)}
-                          {@const bodyIndex = turn.bodyMessages.indexOf(message)}
-                          {@const isLastTurn = isLastTurnInConversation}
-                          {@const isLastAssistant =
-                            message.role === 'assistant' &&
-                            message.id ===
-                              turn.assistantMessages[turn.assistantMessages.length - 1]?.id}
-                          {@const isLastMessage = isLastTurn && isLastAssistant}
-                          {@const isCurrentlyStreaming =
-                            isLastMessage && $agentSessionIsStreaming$ && !pendingStatusMessageId}
-                          {@const compactPreviousMessageBoundary =
-                            hasOperationalAssistantMessageBoundary(
-                              turn.bodyMessages[bodyIndex - 1],
-                              message,
-                              reasoningAsText,
-                            )}
-                          {@const compactNextMessageBoundary =
-                            hasOperationalAssistantMessageBoundary(
-                              message,
-                              turn.bodyMessages[bodyIndex + 1],
-                              reasoningAsText,
-                            )}
-                          {@const turnNumber = getMessageTurnNumber(message.id)}
-                          {@const globalIndex = getMessageIndex(message.id)}
-                          {@const sourceInput =
-                            turn.bodyMessages
-                              .slice(0, bodyIndex)
-                              .findLast((source) => source.role === 'user') ?? turn.userMessage}
-                          {#if !failureTranscript.collapsedMessageIds.has(message.id) && (response.isMessageVisible(message.id) || (isLastMessage && (isCurrentlyStreaming || turnFailureError || $chatModelUnavailable$)))}
-                            <LazyTurn
-                              turnKey={message.id}
-                              {isActive}
-                              scrollRoot={scrollContainer}
-                              heightCache={lazyTurnHeightCache}
-                              hydrationController={messageHydrationPolicy}
-                              hydrated={hydratedMessageIds.has(message.id)}
-                              forceVisible={isMessageForceVisible(message.id)}
+                    {#each turn.bodyMessages as message, bodyIndex (message.id)}
+                      {@const isLastTurn = isLastTurnInConversation}
+                      {@const isLastAssistant =
+                        message.role === 'assistant' &&
+                        message.id ===
+                          turn.assistantMessages[turn.assistantMessages.length - 1]?.id}
+                      {@const isLastMessage = isLastTurn && isLastAssistant}
+                      {@const isCurrentlyStreaming =
+                        isLastMessage && $agentSessionIsStreaming$ && !pendingStatusMessageId}
+                      {@const compactPreviousMessageBoundary =
+                        hasOperationalAssistantMessageBoundary(
+                          turn.bodyMessages[bodyIndex - 1],
+                          message,
+                          reasoningAsText,
+                        )}
+                      {@const compactNextMessageBoundary = hasOperationalAssistantMessageBoundary(
+                        message,
+                        turn.bodyMessages[bodyIndex + 1],
+                        reasoningAsText,
+                      )}
+                      {@const turnNumber = getMessageTurnNumber(message.id)}
+                      {@const globalIndex = getMessageIndex(message.id)}
+                      {#if !failureTranscript.collapsedMessageIds.has(message.id)}
+                        <LazyTurn
+                          turnKey={message.id}
+                          {isActive}
+                          scrollRoot={scrollContainer}
+                          heightCache={lazyTurnHeightCache}
+                          hydrationController={messageHydrationPolicy}
+                          hydrated={hydratedMessageIds.has(message.id)}
+                          forceVisible={isMessageForceVisible(message.id)}
+                        >
+                          {#snippet children()}
+                            <div
+                              data-message-id={message.id}
+                              data-message-role={message.role}
+                              data-message-index={globalIndex}
+                              data-turn-number={turnNumber}
+                              class="message-nav-target"
+                              data-operational-message-seam={compactPreviousMessageBoundary
+                                ? 'true'
+                                : undefined}
                             >
-                              {#snippet children()}
-                                <div
-                                  data-message-id={message.id}
-                                  data-message-role={isAutomaticMessage(message)
-                                    ? 'event'
-                                    : message.role}
-                                  data-message-index={globalIndex}
-                                  data-turn-number={turnNumber}
-                                  class="message-nav-target"
-                                  data-operational-message-seam={compactPreviousMessageBoundary
-                                    ? 'true'
-                                    : undefined}
-                                >
-                                  {#if failureTranscript.runsByAnchor.has(message.id)}
-                                    <TurnFailureNotice
-                                      records={failureTranscript.runsByAnchor.get(message.id)
-                                        ?.records}
-                                    />
-                                  {:else if isAutomaticMessage(message)}
-                                    <AutomaticEventDetail
-                                      {message}
-                                      {workspace}
-                                      ownsMessageIdentity={false}
-                                      expandAutomatic={false}
-                                      subtle
-                                    />
-                                  {:else}
-                                    <ChatMessage
-                                      {agentId}
-                                      messageId={message.id}
-                                      ownsMessageIdentity={false}
-                                      {workspace}
-                                      ownPrincipalId={$presenceOwnPrincipalId$}
-                                      isStreaming={isCurrentlyStreaming}
-                                      activityStartedAt={isCurrentlyStreaming
-                                        ? ($chatStreamingStartTime$ ?? undefined)
-                                        : undefined}
-                                      activityDurationMs={!isCurrentlyStreaming
-                                        ? completedTurnDuration(message, turn.userMessage)
-                                        : undefined}
-                                      isLastConversationMessage={isLastMessage}
-                                      onEditSubmit={isRetiredSession || message.role !== 'assistant'
-                                        ? undefined
-                                        : (newText, model, blocks) =>
-                                            handleEditMessage(message.id, newText, model, blocks)}
-                                      onScrollToPrevious={() =>
-                                        scrollToPreviousUserMessage(message.id)}
-                                      previousMessageLoading={previousMessageLoadingId ===
-                                        message.id}
-                                      onRegenerate={isRetiredSession || message.role !== 'assistant'
-                                        ? undefined
-                                        : () => handleRegenerateFromMessage(message.id)}
-                                      backendSessionId={auggieSessionId}
-                                      suppressCoordinationStoppedIndicator={sourceInput
-                                        ? isAutomatedMessage(sourceInput)
-                                        : false}
-                                    />
-                                  {/if}
-                                </div>
-                                <!-- Show streaming status while streaming or when there's an error/modelUnavailable -->
-                                {#if !recoveryAtEnd && !pendingStatusMessageId && ((isCurrentlyStreaming && ($agentIsResponding$ || $agentSessionIsStreaming$)) || (isLastMessage && (turnFailureError || $chatModelUnavailable$)))}
-                                  <div
-                                    class={sharedResponseIsWorking
-                                      ? ''
-                                      : isCompactMode
-                                        ? 'mb-2'
-                                        : 'mb-16'}
-                                  >
-                                    <StreamingStatus
-                                      showThinking={!sharedResponseIsWorking}
-                                      isStreaming={$agentSessionIsStreaming$}
-                                      isProcessing={$agentIsResponding$}
-                                      processQueueHint={$agentSession$?.processQueueHint}
-                                      lastChunkTime={$chatLastChunkTime$}
-                                      receivedFirstChunk={$chatReceivedFirstChunk$}
-                                      streamingContentLength={$chatStreamingContent$?.length ?? 0}
-                                      error={turnFailureError}
-                                      recoveryState={failureTranscript.current.state}
-                                      authGuidance={chatAuthGuidance}
-                                      onRunLogin={chatRunLogin}
-                                      sessionCorrupted={effectiveSessionCorrupted}
-                                      failedAt={effectiveFailedAt}
-                                      modelUnavailable={$chatModelUnavailable$}
-                                      {quotaExceeded}
-                                      {quotaRetryProviders}
-                                      {hasPendingPermission}
-                                      startLine={cloudPhaseLine ? cloudStartLine : null}
-                                      onRetry={gatedRetry}
-                                      onRetryWithModel={gatedRetryWithModel}
-                                      onRetryWithProvider={gatedRetryWithProvider}
-                                      onStop={handleStop}
-                                      onStalledRetry={gatedStalledRetry}
-                                      statusEvents={$chatStatusEvents$}
-                                      streamingStartTime={$chatStreamingStartTime$}
-                                    />
-                                  </div>
-                                {/if}
-                                <!-- Show file changes after each assistant turn -->
-                                {#if message.role === 'assistant'}
-                                  <div
-                                    class="w-full"
-                                    class:mb-1={!compactNextMessageBoundary &&
-                                      !(isLastAssistant && compactOperationalTurnBoundary) &&
-                                      !(
-                                        isLastAssistant &&
-                                        (nextTurnHasUserMessage ||
-                                          nextIsChatCard ||
-                                          (isLastTurn && pendingConversationMessages.length > 0))
-                                      )}
-                                    data-after-assistant-message={message.id}
-                                  >
-                                    <ChatFileChangesSummary
-                                      workspaceId={workspace.id}
-                                      {message}
-                                      isStreaming={isCurrentlyStreaming}
-                                      {agentId}
-                                      {turnNumber}
-                                    />
-                                  </div>
-                                  <!-- Show auto-commit status after the last assistant message of each turn -->
-                                  {#if isLastAssistant}
-                                    <AutoCommitStatus
-                                      status={autoCommitStatuses[
-                                        globalTurnIndexMap.get(turnKey) ?? 0
-                                      ]}
-                                      workspaceId={workspace.id}
-                                    />
-                                  {/if}
-                                {/if}
-                              {/snippet}
-                            </LazyTurn>
-                          {/if}
-                          {@render newMessagesDividerAfter(message.id, dividerAtTurnBoundary)}
-                        {/each}
-                      {/snippet}
-                    </ConversationResponse>
+                              {#if failureTranscript.runsByAnchor.has(message.id)}
+                                <TurnFailureNotice
+                                  records={failureTranscript.runsByAnchor.get(message.id)?.records}
+                                />
+                              {:else}
+                                <ChatMessage
+                                  {agentId}
+                                  messageId={message.id}
+                                  ownsMessageIdentity={false}
+                                  {workspace}
+                                  ownPrincipalId={$presenceOwnPrincipalId$}
+                                  isStreaming={isCurrentlyStreaming}
+                                  isLastConversationMessage={isLastMessage}
+                                  onEditSubmit={isRetiredSession || message.role !== 'assistant'
+                                    ? undefined
+                                    : (newText, model, blocks) =>
+                                        handleEditMessage(message.id, newText, model, blocks)}
+                                  onScrollToPrevious={() => scrollToPreviousUserMessage(message.id)}
+                                  previousMessageLoading={previousMessageLoadingId === message.id}
+                                  onRegenerate={isRetiredSession || message.role !== 'assistant'
+                                    ? undefined
+                                    : () => handleRegenerateFromMessage(message.id)}
+                                  backendSessionId={auggieSessionId}
+                                  suppressCoordinationStoppedIndicator={turn.userMessage
+                                    ? isAutomatedMessage(turn.userMessage)
+                                    : false}
+                                />
+                              {/if}
+                            </div>
+                            <!-- Show streaming status while streaming or when there's an error/modelUnavailable -->
+                            {#if !recoveryAtEnd && !pendingStatusMessageId && ((isCurrentlyStreaming && ($agentIsResponding$ || $agentSessionIsStreaming$)) || (isLastMessage && (turnFailureError || $chatModelUnavailable$)))}
+                              <div
+                                class={sharedResponseIsWorking
+                                  ? ''
+                                  : isCompactMode
+                                    ? 'mb-2'
+                                    : 'mb-16'}
+                              >
+                                <StreamingStatus
+                                  showThinking={!sharedResponseIsWorking}
+                                  isStreaming={$agentSessionIsStreaming$}
+                                  isProcessing={$agentIsResponding$}
+                                  processQueueHint={$agentSession$?.processQueueHint}
+                                  lastChunkTime={$chatLastChunkTime$}
+                                  receivedFirstChunk={$chatReceivedFirstChunk$}
+                                  streamingContentLength={$chatStreamingContent$?.length ?? 0}
+                                  error={turnFailureError}
+                                  recoveryState={failureTranscript.current.state}
+                                  authGuidance={chatAuthGuidance}
+                                  onRunLogin={chatRunLogin}
+                                  sessionCorrupted={effectiveSessionCorrupted}
+                                  failedAt={effectiveFailedAt}
+                                  modelUnavailable={$chatModelUnavailable$}
+                                  {quotaExceeded}
+                                  {quotaRetryProviders}
+                                  {hasPendingPermission}
+                                  startLine={cloudPhaseLine ? cloudStartLine : null}
+                                  onRetry={gatedRetry}
+                                  onRetryWithModel={gatedRetryWithModel}
+                                  onRetryWithProvider={gatedRetryWithProvider}
+                                  onStop={handleStop}
+                                  onStalledRetry={gatedStalledRetry}
+                                  statusEvents={$chatStatusEvents$}
+                                  streamingStartTime={$chatStreamingStartTime$}
+                                />
+                              </div>
+                            {/if}
+                            <!-- Show file changes after each assistant turn -->
+                            {#if message.role === 'assistant'}
+                              <div
+                                class="w-full"
+                                class:mb-1={!compactNextMessageBoundary &&
+                                  !(isLastAssistant && compactOperationalTurnBoundary) &&
+                                  !(
+                                    isLastAssistant &&
+                                    (nextTurnHasUserMessage ||
+                                      nextIsChatCard ||
+                                      (isLastTurn && pendingConversationMessages.length > 0))
+                                  )}
+                                data-after-assistant-message={message.id}
+                              >
+                                <ChatFileChangesSummary
+                                  workspaceId={workspace.id}
+                                  {message}
+                                  isStreaming={isCurrentlyStreaming}
+                                  {agentId}
+                                  {turnNumber}
+                                />
+                              </div>
+                              <!-- Show auto-commit status after the last assistant message of each turn -->
+                              {#if isLastAssistant}
+                                <AutoCommitStatus
+                                  status={autoCommitStatuses[globalTurnIndexMap.get(turnKey) ?? 0]}
+                                  workspaceId={workspace.id}
+                                />
+                              {/if}
+                            {/if}
+                          {/snippet}
+                        </LazyTurn>
+                      {/if}
+                      {@render newMessagesDividerAfter(message.id, dividerAtTurnBoundary)}
+                    {/each}
                   </div>
                   <!-- Editorial rhythm between turns (not after the last one).
                        Must stay the negation of dividerDefersToTurnBoundary's
                        hasFollowingTurn input so a deferred divider always follows
                        a spacer. -->
-                  {#if !isLastTurnInConversation && !($collapseToolRuns$ && isAutomaticMessage(turn.userMessage) && !hasTurnBody)}
+                  {#if !isLastTurnInConversation}
                     <ConversationTurnGap
                       currentIsEventNotification={isEventNotification}
                       currentHasAssistantMessages={turn.assistantMessages.length > 0}
@@ -9187,7 +9151,7 @@
                     </Button>
                   {/if}
                 </div>
-                {#if !$collapseToolRuns$ && virtualSpacerBelowHeight > 0}
+                {#if !$collapseIntermediateOutput$ && virtualSpacerBelowHeight > 0}
                   <div
                     bind:this={belowSpacerEl}
                     class="transition-none"
@@ -9197,7 +9161,7 @@
                   ></div>
                 {/if}
               {/if}
-              {#if !transcriptDetached && (showEndOfListStreamingStatus || recoveryAtEnd) && !pendingStatusMessageId}
+              {#if !(transcriptDetached && $collapseIntermediateOutput$) && (showEndOfListStreamingStatus || recoveryAtEnd) && !pendingStatusMessageId}
                 <div
                   class={sharedResponseIsWorking
                     ? ''
@@ -9443,15 +9407,13 @@
              preventing stale utility UI from leaking across switches.
              Hidden until transcript hydration settles; the workspace-task
              task progress is routed to the panel header instead. -->
-          {#if workspace?.id && showTranscriptUtilityCard && !$collapseToolRuns$}
+          {#if workspace?.id && showTranscriptUtilityCard && !$collapseIntermediateOutput$}
             {#key `${workspace.id}::${agentId}`}
               <EventSubscriptionsCard
                 workspaceId={workspace.id}
                 {agentId}
                 {isActive}
                 compact={isCompactMode}
-                pendingCount={pendingAutomaticMessages.length}
-                pendingContent={pendingAutomaticContent}
                 bind:visible={hasVisibleTranscriptUtility}
               />
             {/key}
@@ -9462,7 +9424,19 @@
         <div class={CHAT_SCROLL_END_MARKER_CLASS} data-testid="chat-scroll-end-marker"></div>
       </ChatContentLane>
     </div>
-    {#if isActive && requestPresentation && $collapseToolRuns$ && requestImportantBelow && !deferTranscriptReveal}
+    <!-- A detached transcript never holds the live end, so the way back to
+         it stays available even at the bottom of the window. -->
+    {#if isActive && !$collapseIntermediateOutput$ && showJumpToLatest && !deferTranscriptReveal}
+      <div
+        class="pointer-events-none absolute inset-x-0 bottom-3 z-40 flex justify-center"
+        style:margin-bottom="var(--chat-composer-gap)"
+        style:padding-inline-end="{scrollbarGutterWidth}px"
+      >
+        <div class="pointer-events-auto">
+          <ScrollToBottomButton floating onclick={scrollToBottom} />
+        </div>
+      </div>
+    {:else if isActive && requestPresentation && $collapseIntermediateOutput$ && requestImportantBelow && !deferTranscriptReveal}
       <div
         class="pointer-events-none absolute inset-x-0 bottom-3 z-40 flex justify-center"
         style:margin-bottom="var(--chat-composer-gap)"
@@ -9486,7 +9460,8 @@
   <!-- Message Input with Aurora Background -->
   <div
     bind:this={composerElement}
-    class="conversation-composer relative z-20 w-full pointer-events-none"
+    class="conversation-composer relative z-10 w-full pointer-events-none"
+    style:z-index={$collapseIntermediateOutput$ ? 20 : undefined}
     class:input-flash={showInputFlash}
     data-streaming={$agentSessionIsStreaming$}
     data-testid="chat-composer-shell"
@@ -9526,13 +9501,13 @@
           data-testid="chat-composer-controls-inner"
           onfocusout={flushPendingDraftWrite}
         >
-          {#if requestPresentation && $collapseToolRuns$}
+          {#if requestPresentation && $collapseIntermediateOutput$}
             <RequestWatchingTray
               presentation={requestPresentation}
               onJump={(id) => void requestConversation?.jumpToRequest(id)}
               onWatch={onRequestWatch}
             />
-          {:else if workspace?.id && showTranscriptUtilityCard && $collapseToolRuns$}
+          {:else if workspace?.id && showTranscriptUtilityCard && $collapseIntermediateOutput$}
             {#key `${workspace.id}::${agentId}`}
               <div class:regular-chat-content-inset={!isChiefWorkspace}>
                 <EventSubscriptionsCard
@@ -9617,12 +9592,18 @@
                   <!-- A detached transcript never holds the live end, so the way back
                        to it stays available even at the bottom of the window. It shares
                        the watch tray row, at its end. -->
-                  {#if isActive && !(requestPresentation && $collapseToolRuns$) && showJumpToLatest && !deferTranscriptReveal}
+                  {#if isActive && $collapseIntermediateOutput$ && !requestPresentation && showJumpToLatest && !deferTranscriptReveal}
                     <div
                       class="jump-to-latest-slot pointer-events-auto absolute bottom-full right-0 z-20 mb-3"
                     >
-                      <ScrollToBottomButton floating onclick={scrollToBottom} />
+                      <ScrollToBottomButton floating compact onclick={scrollToBottom} />
                     </div>
+                  {:else if workspace && agentId && !$collapseIntermediateOutput$}
+                    <PresenceTypingIndicator
+                      workspaceId={workspace.id}
+                      {agentId}
+                      class="pointer-events-none absolute inset-x-0 bottom-full mb-1 bg-background"
+                    />
                   {/if}
                   {#if goalCommandError}
                     <InputMessage
@@ -9665,7 +9646,7 @@
                     providerId={inputProviderId}
                   >
                     {#snippet footerStatus()}
-                      {#if workspace && agentId}
+                      {#if workspace && agentId && $collapseIntermediateOutput$}
                         <PresenceTypingIndicator
                           workspaceId={workspace.id}
                           {agentId}

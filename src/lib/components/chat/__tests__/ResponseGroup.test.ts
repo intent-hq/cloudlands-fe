@@ -1321,7 +1321,7 @@ describe('MessageContent - top-level response rows', () => {
   );
 
   it.each(renderers)(
-    'keeps full-transcript group details visible when an orphan result follows through %s',
+    'treats an orphan result as a later visible terminal row through %s',
     async (_name, loadComponent) => {
       vi.useFakeTimers();
       try {
@@ -1344,15 +1344,13 @@ describe('MessageContent - top-level response rows', () => {
           props: { content: streamingContent, isStreaming: true },
         });
         const disclosure = container.querySelector('[data-testid="response-group-disclosure"]')!;
-        expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+        await fireEvent.click(disclosure);
 
         await rerender({ content: completedContent, isStreaming: false });
         await vi.advanceTimersByTimeAsync(799);
         expect(disclosure.getAttribute('aria-expanded')).toBe('true');
         await vi.advanceTimersByTimeAsync(1);
-        expect(disclosure.getAttribute('aria-expanded')).toBe('true');
-        expect(container.textContent).toContain('Earlier detail');
-        expect(container.textContent?.match(/orphan-output/g)).toHaveLength(1);
+        expect(disclosure.getAttribute('aria-expanded')).toBe('false');
       } finally {
         vi.useRealTimers();
       }
@@ -1390,7 +1388,7 @@ describe('MessageContent - top-level response rows', () => {
           props: { content: streamingContent, isStreaming: true },
         });
         const disclosure = container.querySelector('[data-testid="response-group-disclosure"]')!;
-        expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+        await fireEvent.click(disclosure);
 
         await rerender({ content: completedContent, isStreaming: false });
         await vi.advanceTimersByTimeAsync(800);
@@ -1409,46 +1407,57 @@ describe('MessageContent - top-level response rows', () => {
     ] as ContentBlock[];
 
     const { container } = render(MessageContent, { props: { content } });
-    expect(container.querySelectorAll('[data-message-content-block="tool_result"]')).toHaveLength(
-      2,
-    );
-    expect(container.textContent?.match(/first/g)).toHaveLength(1);
-    expect(container.textContent?.match(/second/g)).toHaveLength(1);
+    expect(container.querySelectorAll('.border.border-border').length).toBe(2);
   });
 
-  it.each(renderers)(
-    'keeps grouped prose, reasoning and tools visible in source order through %s full transcript',
-    async (_name, loadComponent) => {
-      const Component = (await loadComponent()).default;
-      const content: ContentBlock[] = [
-        { type: 'text', text: '<group:Plan>' },
-        { type: 'text', text: 'Grouped detail' },
-        { type: 'thinking', text: 'Nested reasoning' },
-        { type: 'tool_use', id: 'nested-tool', name: 'view', input: { path: 'src/example.ts' } },
-        { type: 'text', text: '</group:Plan>\nFollowing prose' },
-      ];
-      const { container } = render(Component, { props: { content, isStreaming: true } });
-      const disclosure = container.querySelector('[data-testid="response-group-disclosure"]')!;
-      expect(disclosure.getAttribute('aria-expanded')).toBe('true');
-      const details = container.querySelector('[data-response-group-content]')!;
-      expect(details).not.toBeNull();
-      expect(details.textContent).toContain('Grouped detail');
-      expect(details.textContent).toContain('Nested reasoning');
-      expect(details.querySelector('[data-tool-use-id="nested-tool"]')).not.toBeNull();
-      expect(
-        [...details.querySelectorAll('[data-response-group-child]')].map((node) =>
-          node.getAttribute('data-message-content-block'),
-        ),
-      ).toEqual(['text', 'thinking', 'tool_use']);
-      expect(container.textContent).toContain('Following prose');
-    },
-  );
+  it('keeps adjacent operational seams and aligns nested prose with the group header text', async () => {
+    const MessageContent = (await import('../MessageContent.svelte')).default;
+    const StreamingMessageContent = (await import('../StreamingMessageContent.svelte')).default;
+    const content: ContentBlock[] = [
+      { type: 'text', text: '<group:Plan>' },
+      { type: 'text', text: 'Grouped detail' },
+      { type: 'thinking', text: 'Nested reasoning' },
+      { type: 'tool_use', id: 'nested-tool', name: 'view', input: { path: 'src/example.ts' } },
+      { type: 'text', text: '</group:Plan>\nFollowing prose' },
+    ];
+
+    const { container } = render(MessageContent, { props: { content } });
+    const button = container.querySelector('button')!;
+    const group = button.closest('[data-testid="response-group"]');
+    await fireEvent.click(button);
+    await waitFor(() => expect(group?.querySelector('[data-response-group-content]')).toBeTruthy());
+    const groupContent = group?.querySelector('[data-response-group-content]');
+    expect(groupContent?.querySelector('[data-operational-expanded-guide]')).toBeTruthy();
+    const proseChild = groupContent?.querySelector('[data-message-content-block="text"]');
+    const operationalChild = groupContent?.querySelector('[data-message-content-block="thinking"]');
+    const toolChild = groupContent?.querySelector('[data-message-content-block="tool_use"]');
+    // Prose, reasoning and tools stay inside the opened group in source order.
+    expect(proseChild).toBeTruthy();
+    expect(operationalChild).toBeTruthy();
+    expect(toolChild).toBeTruthy();
+    expect(
+      proseChild!.compareDocumentPosition(toolChild!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const streaming = render(StreamingMessageContent, {
+      props: { content, isStreaming: true },
+    });
+    await fireEvent.click(
+      streaming.container.querySelector('[data-testid="response-group-disclosure"]')!,
+    );
+    const streamingChild = await waitFor(() => {
+      const child = streaming.container.querySelector('[data-message-content-block="thinking"]');
+      expect(child).toBeTruthy();
+      return child;
+    });
+    expect(streamingChild).toBeTruthy();
+  });
 
   it.each([
     ['MessageContent', () => import('../MessageContent.svelte')],
     ['StreamingMessageContent', () => import('../StreamingMessageContent.svelte')],
   ] as const)(
-    'shows all %s group details immediately in a full streaming transcript',
+    'renders all collapsed %s preview children with normal group spacing',
     async (_name, loadComponent) => {
       const Component = (await loadComponent()).default;
       const content: ContentBlock[] = [
@@ -1456,18 +1465,26 @@ describe('MessageContent - top-level response rows', () => {
         { type: 'text', text: 'Group description' },
         { type: 'tool_use', id: 'group-tool', name: 'view', input: { path: 'src/example.ts' } },
       ];
-      const { container } = render(Component, { props: { content, isStreaming: true } });
-      expect(
-        container
-          .querySelector('[data-testid="response-group-disclosure"]')
-          ?.getAttribute('aria-expanded'),
-      ).toBe('true');
-      expect(container.querySelector('[data-operational-preview-content]')).toBeNull();
-      const details = container.querySelector('[data-response-group-content]')!;
-      expect(details).not.toBeNull();
-      expect(details.textContent).toContain('Group description');
-      expect(details.querySelectorAll('[data-response-group-child]')).toHaveLength(2);
-      expect(details.querySelector('[data-tool-use-id="group-tool"]')).not.toBeNull();
+
+      const { container } = render(Component, {
+        props: { content, isStreaming: true },
+      });
+
+      const preview = container.querySelector('[data-operational-preview-content]')!;
+      expect(preview).not.toBeNull();
+      expect(preview.querySelectorAll('[data-response-group-child]')).toHaveLength(2);
+      expect(preview.querySelector('[data-message-content-block="text"]')).not.toBeNull();
+      const previewChild = preview.querySelector('[data-message-content-block="tool_use"]')!;
+      expect(previewChild).not.toBeNull();
+
+      await fireEvent.click(container.querySelector('[data-testid="response-group-disclosure"]')!);
+      const details = await waitFor(() => {
+        const node = container.querySelector('[data-operational-expanded-content]');
+        expect(node).toBeTruthy();
+        return node!;
+      });
+      const detailsChild = details.querySelector('[data-message-content-block="tool_use"]')!;
+      expect(detailsChild).not.toBeNull();
     },
   );
 
@@ -1507,7 +1524,7 @@ describe('MessageContent - top-level response rows', () => {
     ['MessageContent', () => import('../MessageContent.svelte')],
     ['StreamingMessageContent', () => import('../StreamingMessageContent.svelte')],
   ] as const)(
-    'keeps historical group answers expanded in %s full transcript',
+    'keeps a terminal group collapsed on a completed %s history mount',
     async (_name, loadComponent) => {
       const Component = (await loadComponent()).default;
       const content = [
@@ -1520,8 +1537,7 @@ describe('MessageContent - top-level response rows', () => {
         container
           .querySelector('[data-testid="response-group-disclosure"]')
           ?.getAttribute('aria-expanded'),
-      ).toBe('true');
-      expect(container.textContent).toContain('Historical detail');
+      ).toBe('false');
     },
   );
 
@@ -1552,7 +1568,7 @@ describe('MessageContent - top-level response rows', () => {
     ['MessageContent', () => import('../MessageContent.svelte')],
     ['StreamingMessageContent', () => import('../StreamingMessageContent.svelte')],
   ] as const)(
-    'keeps completed %s group details visible when later full-transcript content follows',
+    'collapses a completed %s group when later visible content follows',
     async (_name, loadComponent) => {
       vi.useFakeTimers();
       try {
@@ -1572,9 +1588,7 @@ describe('MessageContent - top-level response rows', () => {
 
         await rerender({ content: completedContent, isStreaming: false });
         await vi.advanceTimersByTimeAsync(800);
-        expect(btn.getAttribute('aria-expanded')).toBe('true');
-        expect(container.textContent).toContain('Earlier detail');
-        expect(container.textContent).toContain('Following prose');
+        expect(btn.getAttribute('aria-expanded')).toBe('false');
       } finally {
         vi.useRealTimers();
       }

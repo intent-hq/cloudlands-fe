@@ -229,9 +229,8 @@ describe('ChatMessage image lightbox', () => {
     expect(frame!.style.aspectRatio).toBe('1440 / 900');
   });
 
-  it('renders protocol-shaped image content returned by an agent tool', async () => {
+  it('renders protocol-shaped image content returned by an agent tool', () => {
     render(ChatMessage, { props: { message: createAssistantMessageWithToolImage() } });
-    await fireEvent.click(screen.getByTestId('response-group-disclosure'));
 
     const image = screen.getByRole('img', { name: 'Attached image 1' });
     expect(image.getAttribute('src')).toBe(`data:${mockImageMimeType};base64,${mockImageData}`);

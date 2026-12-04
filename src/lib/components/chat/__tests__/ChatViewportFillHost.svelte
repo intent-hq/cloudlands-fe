@@ -52,7 +52,7 @@
   import { emitMockIpcEvent } from '$shared/ipc-mock-router';
   import { IPC_CHANNELS } from '$shared/ipc-registry';
   import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
-  import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import { setCollapseIntermediateOutput } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import type { RequestConversationPresentation } from '../request-conversation';
 
   let {
@@ -351,10 +351,10 @@
     ],
   });
   admitLegacyPrincipal();
-  store.dispatch(setCollapseToolRuns(untrack(() => condensed)));
+  store.dispatch(setCollapseIntermediateOutput(untrack(() => condensed)));
   $effect(() => {
     const next = condensed;
-    untrack(() => store.dispatch(setCollapseToolRuns(next)));
+    untrack(() => store.dispatch(setCollapseIntermediateOutput(next)));
   });
   store.dispatch(setWorkspaceEntity(workspace));
   store.dispatch(backgroundHooksUpdated(workspace.id, []));

@@ -7,8 +7,8 @@ import { condensedResponseHistory } from '../condensed-transcript.preview-fixtur
 const REPLY_WORK_DISCLOSURE =
   '[data-testid="response-group-disclosure"][aria-controls^="conversation-response-"]';
 
-// Two or more updates fold into a stack led by the newest; open it to reach older rows.
-async function openUpdateStack(root: Locator) {
+// Updates collapse into one summary row; its per-update rows exist only once it opens.
+async function openUpdates(root: Locator) {
   const more = root.getByTestId('request-background-more-toggle');
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await more.press('Enter');
@@ -54,10 +54,13 @@ test('a system recovery wake keeps the first answer with the request and its sou
   const updates = updateRow.getByTestId('request-background-toggle');
   const wake = component.locator('[data-message-id="recovery-wake"]');
   const frame = component.locator(':scope > div').last();
+  // A single update still collapses into the summary row; its own row appears once that opens.
+  await expect(updates).toHaveCount(0);
+  await openUpdates(component);
   await expect(updates).toHaveAttribute('aria-expanded', 'false');
   await expect(updates.getByTestId('request-background-source')).toHaveText(/\S/);
   await expect(wake).toHaveCount(0);
-  await expect(updateRow.getByTestId('request-background-trigger')).toHaveCount(0);
+  await expect(updateRow.locator('[data-message-role="event"]')).toHaveCount(0);
   const answer = component.locator('[data-request-reply="reply-recovery-answer"]');
   await expect(answer).toContainText('Recovery confirmed. The preview is ready.');
   await info.attach('recovery-row-collapsed.png', {
@@ -68,7 +71,7 @@ test('a system recovery wake keeps the first answer with the request and its sou
   await updates.press('Enter');
   await expect(updateRow.getByTestId('request-background-result')).toHaveCount(0);
   await expect(answer).toBeVisible();
-  await expect(updateRow.getByTestId('request-background-trigger')).toBeVisible();
+  await expect(updateRow.locator('[data-message-role="event"]')).toBeVisible();
   await expect(updateRow.getByTestId('response-group-disclosure')).toHaveCount(0);
   const toggle = wake.getByTestId('automated-wake-toggle');
   const details = wake.getByTestId('automated-wake-details');
@@ -83,7 +86,7 @@ test('a system recovery wake keeps the first answer with the request and its sou
   await updates.press('Space');
   await expect(updates).toBeFocused();
   await expect(wake).toHaveCount(0);
-  await expect(updateRow.getByTestId('request-background-trigger')).toHaveCount(0);
+  await expect(updateRow.locator('[data-message-role="event"]')).toHaveCount(0);
   await page.evaluate(() =>
     window.dispatchEvent(
       new CustomEvent('chat:open-message', {
@@ -103,10 +106,9 @@ test('a system recovery wake keeps the first answer with the request and its sou
   });
   await component.update({ props: { fullTranscript: true } });
   await expect(updates).toHaveCount(0);
-  await expect(toggle).toBeVisible();
-  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
-  await expect(wake.getByTestId('automated-wake-details')).toHaveText(recoveryText);
+  // The full transcript matches main: the recovery notice reads inline, with no disclosure.
   await expect(wake).toHaveCount(1);
+  await expect(wake.getByText(recoveryText, { exact: true })).toBeVisible();
   await expect(component.locator('[data-message-id="recovery-answer"]')).toContainText(
     'Recovery confirmed. The preview is ready.',
   );
@@ -133,10 +135,10 @@ test('independent update rows retain each original interval and work trace', asy
   const reviewRow = transcript.locator('[data-request-background-update="update-response-review"]');
   const updates = reviewRow.getByTestId('request-background-toggle');
   const buildUpdate = buildRow.getByTestId('request-background-toggle');
-  await expect(transcript.getByTestId('request-background-toggle')).toHaveCount(1);
-  await expect(updates).toHaveAttribute('aria-expanded', 'false');
+  await expect(transcript.getByTestId('request-background-toggle')).toHaveCount(0);
   await expect(buildUpdate).toHaveCount(0);
-  await openUpdateStack(transcript);
+  await openUpdates(transcript);
+  await expect(updates).toHaveAttribute('aria-expanded', 'false');
   await expect(transcript.getByTestId('request-background-toggle')).toHaveCount(2);
   await expect(buildUpdate).toHaveAttribute('aria-expanded', 'false');
   await expect(transcript.locator('[data-request-background-item]')).toHaveCount(0);
@@ -208,7 +210,7 @@ test('independent update rows retain each original interval and work trace', asy
   // Folding the ordinary turn leaves the update card's trace and source in place.
   await expect(reviewTrace).toBeVisible();
   const wake = transcript.locator('[data-message-id="response-review"]');
-  await expect(reviewRow.getByTestId('request-background-trigger')).toBeVisible();
+  await expect(reviewRow.locator('[data-message-role="event"]')).toBeVisible();
   // The opened card shows the review source body directly under its header.
   await expect(wake.getByTestId('automated-wake-toggle')).toHaveCount(0);
   await expect(wake.getByTestId('automated-wake-details')).toBeVisible();
@@ -217,8 +219,8 @@ test('independent update rows retain each original interval and work trace', asy
   await updates.click();
   await expect(updates).toHaveAttribute('aria-expanded', 'false');
   await expect(transcript.locator('[data-message-id="response-review"]')).toHaveCount(0);
-  await expect(reviewRow.getByTestId('request-background-trigger')).toHaveCount(0);
-  await expect(buildRow.getByTestId('request-background-trigger')).toBeVisible();
+  await expect(reviewRow.locator('[data-message-role="event"]')).toHaveCount(0);
+  await expect(buildRow.locator('[data-message-role="event"]')).toBeVisible();
   await expect(buildUpdate).toHaveAttribute('aria-expanded', 'true');
   await expect(build.locator('[data-message-id="response-progress"]')).toBeVisible();
   await expect(
@@ -282,9 +284,9 @@ test('wake sources disclose independently inside one rail without reassigning th
   });
   const transcript = component.getByTestId('chat-transcript-scroll-viewport');
   const updates = transcript.getByTestId('request-background-toggle');
-  // Three updates fold into one stack led by the newest; opening it lists all three.
-  await expect(updates).toHaveCount(1);
-  await openUpdateStack(transcript);
+  // Three updates collapse into one summary row; opening it lists all three.
+  await expect(updates).toHaveCount(0);
+  await openUpdates(transcript);
   await expect(updates).toHaveCount(3);
   const buildUpdateRow = transcript.locator(
     '[data-request-background-update="update-response-hook"]',
@@ -349,8 +351,8 @@ test('wake sources disclose independently inside one rail without reassigning th
   ]) {
     await expect(transcript.locator(`[data-message-id="${messageId}"]`)).toHaveCount(1);
   }
-  await expect(buildUpdateRow.getByTestId('request-background-trigger')).toBeVisible();
-  await expect(reviewUpdateRow.getByTestId('request-background-trigger')).toBeVisible();
+  await expect(buildUpdateRow.locator('[data-message-role="event"]')).toBeVisible();
+  await expect(reviewUpdateRow.locator('[data-message-role="event"]')).toBeVisible();
   const buildSource = rail.locator('[data-message-id="response-hook"]');
   const reviewSource = rail.locator('[data-message-id="response-review"]');
   const buildDetails = buildSource.getByTestId('automated-wake-details');
@@ -445,14 +447,14 @@ test('a batched wake retains structured reports beside its original reply and wo
   const reviewRow = component.locator('[data-request-background-update="update-response-review"]');
   const updates = updateRow.getByTestId('request-background-toggle');
   await expect(updates).toHaveCount(0);
-  await openUpdateStack(component);
+  await openUpdates(component);
   await expect(updates).toHaveAttribute('aria-expanded', 'false');
   await updates.click();
   const wake = component.locator('[data-message-id="response-hook"]');
   const section = component.locator('[data-request-reply="update-response-hook"]');
   const review = component.locator('[data-request-reply="update-response-review"]');
   await reviewRow.getByTestId('request-background-toggle').press('Enter');
-  await expect(updateRow.getByTestId('request-background-trigger')).toBeVisible();
+  await expect(updateRow.locator('[data-message-role="event"]')).toBeVisible();
   // Both opened cards show their reply's work trace directly.
   await expect(section.locator(REPLY_WORK_DISCLOSURE)).toHaveCount(0);
   await expect(section.locator('[data-tool-use-id="batched-read"]')).toBeVisible();

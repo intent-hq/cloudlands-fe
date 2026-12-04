@@ -28,7 +28,6 @@
   } from './operational-disclosure-row';
   import ChatOperationalRow from './ChatOperationalRow.svelte';
   import WorkActivitySummary from './WorkActivitySummary.svelte';
-  import WorkActivityPreview from './WorkActivityPreview.svelte';
   import { safeDisclosureTransition } from './disclosure-motion';
   import { formatSalientDuration, formatInteger } from '$lib/i18n/format';
   import type { CollapsedRunCounts } from '$lib/utils/messageParser';
@@ -472,10 +471,6 @@
   </CylinderScroller>
 {/snippet}
 
-{#snippet workPreview()}
-  <WorkActivityPreview {blocks} {isStreaming} />
-{/snippet}
-
 {#snippet details()}
   <CylinderScroller isActive={isStreaming} constrained={false}>
     <div class="relative flex flex-col gap-0" data-response-group-content>
@@ -502,13 +497,7 @@
   {headerHeight}
   leading={turnActivity && !wakeActivity ? undefined : leading}
   {summary}
-  preview={!isExpanded && isStreaming && hasPreview
-    ? ordinaryWork
-      ? workPreview
-      : !turnActivity
-        ? preview
-        : undefined
-    : undefined}
+  preview={!isExpanded && isStreaming && hasPreview && !turnActivity ? preview : undefined}
   details={!externalContent && isExpanded ? details : undefined}
   interactive
   showChevron={false}
@@ -525,7 +514,7 @@
   summaryTitle={turnActivity ? '' : accessibleSummary}
   onclick={toggle}
   {detailsId}
-  previewClass={`${OPERATIONAL_GROUP_CONTENT_CLASS} ${ordinaryWork ? 'ps-7 pe-3 pt-1' : 'pt-[var(--space-2)]'}`}
+  previewClass={`${OPERATIONAL_GROUP_CONTENT_CLASS} pt-[var(--space-2)]`}
   detailsClass={groupContentClass}
   {previewTransition}
   detailsTransition={safeDisclosureTransition}

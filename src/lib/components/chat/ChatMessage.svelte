@@ -11,8 +11,8 @@
     faCodeCompare,
     faNoteSticky,
     faClipboard,
-    faPause,
     faCircleExclamation,
+    faSquare,
     faUser,
     faTerminal,
     faPlay,
@@ -77,6 +77,7 @@
   import { readPickedMentionTokens } from '$lib/services/mentions/registry';
   import { noteUrl } from '$shared/constants/intent-links';
   import {
+    REQUEST_USER_MESSAGE_SURFACE_CLASS,
     USER_MESSAGE_SURFACE_CLASS,
     USER_MESSAGE_TEXT_CLASS,
     type AssistantProseInset,
@@ -96,6 +97,8 @@
   import type { ContentBlock } from '$shared/types/content-block';
   import { isInsideOpenedUpdateBody } from './opened-update-context';
   import AgentMessageAttributionHeader from './AgentMessageAttributionHeader.svelte';
+  import UpdateSourceAvatar from './UpdateSourceAvatar.svelte';
+  import { openMessageSender } from './open-message-sender';
   import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution';
   import {
     getCollaboratorSenderAttribution,
@@ -284,9 +287,9 @@
     proseInset?: AssistantProseInset;
     /** Use compact system/status rows inside the request conversation. */
     requestLayout?: boolean;
-    activityStartedAt?: number;
-    activityDurationMs?: number;
     expandAutomatic?: boolean;
+    /** An agent's brief that starts the conversation: rendered as its request prompt. */
+    agentRequest?: boolean;
     /** Keep historical wake summaries below the answer's visual hierarchy. */
     subtleAutomatic?: boolean;
     animationDelay?: number;
@@ -357,9 +360,8 @@
     isStreaming = false,
     proseInset = true,
     requestLayout = false,
-    activityStartedAt,
-    activityDurationMs,
     expandAutomatic = false,
+    agentRequest = false,
     subtleAutomatic = false,
     animationDelay: _animationDelay = 0,
     hideToolCalls = false,
@@ -517,8 +519,15 @@
 
   // Sender attribution for agent-to-agent messages (metadata-first, null when
   // metadata is absent or malformed so plain user messages render unchanged).
+  // An agent request names its sender like a human author instead of a disclosure card.
+  const requestSender = $derived(
+    agentRequest && role === 'user' ? getAgentMessageAttribution(message?.metadata) : null,
+  );
+  const requestSenderName = $derived(
+    requestSender?.kind === 'chief' ? m.layout_chiefCard_title() : requestSender?.displayName,
+  );
   let agentAttribution = $derived(
-    role === 'user' ? getAgentMessageAttribution(message?.metadata) : null,
+    role === 'user' && !agentRequest ? getAgentMessageAttribution(message?.metadata) : null,
   );
   let isAgentMessageExpanded = $state(false);
   // Inside an opened update card the card header already names the sender.
@@ -534,6 +543,11 @@
   // classifier, including the protocol's legacy text prefixes.
   let automatedWakePresentation = $derived(
     role === 'user' ? getAutomatedWakePresentation(message) : null,
+  );
+  // Automatic inputs keep the full transcript's chat cards unless a condensed host owns them.
+  const condensedHost = $derived(requestLayout || subtleAutomatic || expandAutomatic || bodyOnly);
+  const condensedAutomatic = $derived(
+    condensedHost && !agentRequest && isAutomaticMessage(message),
   );
   const genericAutomaticWake = $derived(
     subtleAutomatic &&
@@ -1906,15 +1920,11 @@
   <!-- Agent Q&A is wizard-only: question-only turns render no bubble -->{:else}
   <div
     bind:this={messageElement}
-    class="{role === 'user' && !isAutomaticMessage(message)
+    class="{role === 'user' && !condensedAutomatic
       ? 'user-message'
       : 'relative assistant-message'} group group/message transition-transform duration-spring-moderate ease-spring-moderate motion-reduce:transition-none"
     data-message-id={ownsMessageIdentity ? message?.id : undefined}
-    data-message-role={ownsMessageIdentity
-      ? isAutomaticMessage(message)
-        ? 'event'
-        : role
-      : undefined}
+    data-message-role={ownsMessageIdentity ? (condensedAutomatic ? 'event' : role) : undefined}
     inert={readOnly}
   >
     {#if role === 'user'}
@@ -1939,7 +1949,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           data-testid="user-message-surface"
-          data-conversation-role={isAutomaticMessage(message) ? 'event' : 'user'}
+          data-conversation-role={condensedAutomatic ? 'event' : 'user'}
           data-automated-wake-card={hasWakeDisclosure ? '' : undefined}
           data-external-spacing-owner={automatedWakePresentation && !suppressAutomatedWakeTopSpacing
             ? 'automated-wake-card'
@@ -1950,11 +1960,13 @@
               ? `relative ${suppressAutomatedWakeTopSpacing || subtleAutomatic ? 'mt-0' : SUBSCRIPTION_IN_THREAD_CARD_SPACING_CLASS} ${SUBSCRIPTION_CARD_CONTAINMENT_CLASS} ${subtleAutomatic ? '' : SUBSCRIPTION_CARD_SURFACE_CLASS}`
               : genericAutomaticWake
                 ? `relative ${SUBSCRIPTION_CARD_CONTAINMENT_CLASS}`
-                : isAutomaticMessage(message)
+                : condensedAutomatic
                   ? 'relative min-w-0 px-2 py-1 text-muted-foreground'
                   : parsedMessage.editedCaptures
                     ? 'relative overflow-hidden rounded-(--radius-large) border border-border bg-surface-2 shadow-none p-2 text-card-foreground'
-                    : USER_MESSAGE_SURFACE_CLASS} {onEditSubmit &&
+                    : requestLayout
+                      ? REQUEST_USER_MESSAGE_SURFACE_CLASS
+                      : USER_MESSAGE_SURFACE_CLASS} {onEditSubmit &&
           !agentAttribution &&
           !automatedWakePresentation
             ? 'cursor-pointer'
@@ -2009,6 +2021,7 @@
                   controlsId={automatedWakeBodyId}
                   subtle={subtleAutomatic}
                   plain={requestLayout}
+                  resultStatus={condensedHost}
                   timestamp={requestLayout ? String(message.timestamp) : undefined}
                   {workspace}
                   ontoggle={() => {
@@ -2042,9 +2055,44 @@
                 </Button>
               {/if}
             </div>
-          {:else if isAutomaticMessage(message) && !bodyOnly}
+          {:else if condensedAutomatic && !bodyOnly}
             <div class="type-body text-muted-foreground">
               {m.chat_eventSubscriptions_eventsHeading_label()}
+            </div>
+          {/if}
+
+          {#if requestSender && !isSticky}
+            <div
+              class="type-caption mb-1 flex min-w-0 items-center gap-1.5 text-subtle"
+              data-testid="request-agent-sender"
+            >
+              <span class="shrink-0" aria-hidden="true"
+                ><UpdateSourceAvatar agentId={requestSender.fromAgentId} /></span
+              >
+              {#if requestSender.kind === 'chief' && !requestSender.sourceUrl}
+                <span class="truncate" use:truncatedTitle={requestSenderName}
+                  >{requestSenderName}</span
+                >
+              {:else}
+                <Button
+                  type="button"
+                  variant="plain"
+                  class="type-caption h-auto! min-w-0 cursor-pointer rounded p-0 text-subtle hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  title={m.chat_msgAttribution_openAgent_title({ name: requestSenderName ?? '' })}
+                  onclick={(event) => {
+                    const wsId = getOwningWorkspaceId();
+                    void openMessageSender(
+                      event,
+                      requestSender,
+                      wsId ? WorkspaceId(wsId) : undefined,
+                    );
+                  }}
+                  ondblclick={(event) => event.stopPropagation()}
+                  data-testid="request-agent-sender-link"
+                >
+                  <span class="truncate">{requestSenderName}</span>
+                </Button>
+              {/if}
             </div>
           {/if}
 
@@ -2121,7 +2169,7 @@
             >
               {#snippet messageImagePreviews()}
                 {#if captureCards.length && !isSticky}
-                  <div class="mb-3 flex min-w-0 flex-wrap gap-2">
+                  <div class="mb-3 flex min-w-0 flex-wrap gap-2" data-message-attachments>
                     {#each captureCards as capture (capture.id)}
                       <EditedCaptureCard
                         compact
@@ -2152,6 +2200,7 @@
                 {#if ordinaryImageBlocks.length > 0 && !isSticky}
                   <div
                     class="flex flex-wrap gap-1.5 {parsedMessage.editedCaptures ? 'mb-3' : 'mt-2'}"
+                    data-message-attachments
                   >
                     {#each ordinaryImageBlocks as imageBlock, i (i)}
                       {@const src = imageBlockSrc(imageBlock)}
@@ -2200,10 +2249,12 @@
                          file is gone: neutral placeholder tile instead of a
                          broken img. -->
                           <div
-                            class="flex w-full h-full items-center justify-center rounded border border-border bg-muted/50 text-muted-foreground"
+                            class={requestLayout
+                              ? 'flex w-full h-full items-center justify-center rounded border border-border bg-muted/50 text-muted-foreground'
+                              : 'w-full h-full rounded border border-border bg-muted/50'}
                             data-testid="chat-message-image-placeholder"
                           >
-                            <Fa icon={faImage} size={14} />
+                            {#if requestLayout}<Fa icon={faImage} size={14} />{/if}
                           </div>
                         {/if}
                       </Button>
@@ -2215,6 +2266,7 @@
                 {#if ordinaryFileBlocks.length > 0 && !isSticky}
                   <div
                     class="flex flex-wrap gap-1.5 {parsedMessage.editedCaptures ? 'mb-3' : 'mt-2'}"
+                    data-message-attachments
                   >
                     {#each ordinaryFileBlocks as fileBlock, i (i)}
                       {@const secondary = fileChipSecondaryText(fileBlock)}
@@ -2254,11 +2306,12 @@
               {/snippet}
               {#if parsedMessage.editedCaptures}{@render messageImagePreviews()}{/if}
               <div
-                class="type-body select-text text-pretty {requestLayout && subtleAutomatic
+                class="type-body select-text text-pretty {(requestLayout || bodyOnly) &&
+                subtleAutomatic
                   ? 'font-normal text-muted-foreground'
                   : agentAttribution || automatedWakePresentation
                     ? 'font-medium text-foreground'
-                    : isAutomaticMessage(message)
+                    : condensedAutomatic
                       ? 'font-normal text-muted-foreground'
                       : parsedMessage.editedCaptures
                         ? 'px-2 type-body font-normal text-card-foreground selection:bg-primary selection:text-primary-foreground'
@@ -2266,7 +2319,7 @@
                   ? ''
                   : isSticky
                     ? 'line-clamp-2'
-                    : automatedWakePresentation || isAutomaticMessage(message)
+                    : automatedWakePresentation || condensedAutomatic
                       ? 'max-w-full [overflow-wrap:anywhere]'
                       : 'line-clamp-6'} {isSticky ||
                 (onEditSubmit && !agentAttribution && !automatedWakePresentation)
@@ -2331,7 +2384,7 @@
                   <!-- Render text with inline @mentions as chips -->
                   {#each parsedMessage.segments as segment, i (i)}
                     {#if segment.type === 'text'}
-                      {#if !automatedWakePresentation && !agentAttribution && classifyMarkdownContent(segment.content, false) === 'static'}
+                      {#if !automatedWakePresentation && (!agentAttribution || bodyOnly) && classifyMarkdownContent(segment.content, false) === 'static'}
                         <MarkdownViewer
                           content={segment.content}
                           className={parsedMessage.segments.length > 1
@@ -2474,22 +2527,24 @@
           {agentId}
           messageId={message?.id ?? messageId}
           {isLastConversationMessage}
-          activityStartedAt={activityStartedAt ?? message.metadata?.firstChunkTime}
-          activityDurationMs={activityDurationMs ?? message.metadata?.duration_ms}
           metadata={message?.metadata}
+          foldTurn={!requestLayout}
         />
         {#if cutBlockIds.length > 0}
           {@render fullMessageAction()}
         {/if}
 
         {#snippet stoppedIndicatorLeading()}
-          <span
-            class={requestLayout
-              ? 'inline-flex text-muted-foreground opacity-60'
-              : 'inline-flex text-subtle opacity-50'}
-          >
-            <Fa icon={faPause} class={CHAT_OPERATIONAL_ICON_CLASS} />
-          </span>
+          {#if requestLayout}
+            <span
+              class="{CHAT_OPERATIONAL_ICON_CLASS} inline-flex items-center justify-center text-muted-foreground opacity-60"
+              aria-hidden="true"
+            >
+              <span class="size-2 rounded-xs bg-current"></span>
+            </span>
+          {:else}
+            <Fa icon={faSquare} class="{CHAT_OPERATIONAL_ICON_CLASS} text-subtle opacity-50" />
+          {/if}
         {/snippet}
         {#snippet stoppedIndicatorSummary()}
           <span

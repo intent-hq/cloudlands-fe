@@ -197,6 +197,7 @@ export function parseLegacyEventLine(rawSummary: string): {
 /** Presentation only: original events and report payloads stay in the transcript. */
 export function getAgentEventWakeSummary(message?: AgentMessage | null): {
   agentName?: string;
+  agentId?: string;
   bookkeeping: boolean;
 } | null {
   if (!message || !isAutomaticMessage(message)) return null;
@@ -206,6 +207,7 @@ export function getAgentEventWakeSummary(message?: AgentMessage | null): {
       text,
     );
   const legacyName = header ? parseLegacyEventLine(header[0]).agentName : undefined;
+  const legacyId = header ? /\((agent-[a-f0-9-]+)\)/i.exec(header[0])?.[1] : undefined;
   const candidates = metadataCandidates(message).filter(
     (value): value is Record<string, unknown> =>
       value !== null &&
@@ -252,8 +254,14 @@ export function getAgentEventWakeSummary(message?: AgentMessage | null): {
           first ? m.chat_eventWakeup_summaryJoin_label({ first, second }) : second,
         '',
       ) || legacyName;
+    const agentIds = [
+      ...new Set(data.map((value) => firstNonEmptyString(value.agentId)?.trim()).filter(Boolean)),
+    ];
+    // Event data names the agent when present; the legacy header still identifies it otherwise.
+    const agentId = agentIds.length === 1 ? agentIds[0] : agentIds.length ? undefined : legacyId;
     return {
       agentName,
+      ...(agentId ? { agentId } : {}),
       bookkeeping:
         types.every((type) => type === 'agent:idle' || type === 'agent:completed') &&
         !/\bReport:\s*\S/i.test(text) &&
@@ -268,6 +276,7 @@ export function getAgentEventWakeSummary(message?: AgentMessage | null): {
   const tail = text.slice(header[0].length).trim();
   return {
     agentName: legacyName,
+    agentId: legacyId,
     bookkeeping:
       header[1].toLowerCase() === 'completed' &&
       (!tail ||
@@ -278,6 +287,48 @@ export function getAgentEventWakeSummary(message?: AgentMessage | null): {
 }
 
 const knownEventTypes = new Set<string>(Object.values(WorkspaceEventType));
+
+/** How much each agent event tells the reader; the highest one names the agent's update. */
+const AGENT_EVENT_TITLE_RANK: Readonly<Record<string, number>> = {
+  'agent:idle': 1,
+  'agent:completed': 2,
+  'agent:message': 3,
+  'agent:reportToParent': 3,
+  'agent:failed': 4,
+};
+
+/**
+ * Keep one title event per agent: a report plus its idle bookkeeping reads as one
+ * "sent a message", not "sent a message & finished". Other events pass through in order.
+ * @internal Exported for the title tests.
+ */
+export function collapseAgentEventsForTitle(events: readonly unknown[]): unknown[] {
+  const identity = (event: unknown): string | undefined => {
+    if (!event || typeof event !== 'object' || !('type' in event)) return undefined;
+    if (typeof event.type !== 'string' || !Object.hasOwn(AGENT_EVENT_TITLE_RANK, event.type))
+      return undefined;
+    const data =
+      'data' in event && event.data && typeof event.data === 'object' && !Array.isArray(event.data)
+        ? (event.data as Record<string, unknown>)
+        : {};
+    const agentId = firstNonEmptyString(data.agentId)?.trim();
+    if (agentId) return `id:${agentId}`;
+    const name = firstNonEmptyString(data.agentName, data.name)?.trim();
+    return name && !looksLikeAgentId(name) ? `name:${name}` : undefined;
+  };
+  const rank = (event: unknown) => AGENT_EVENT_TITLE_RANK[(event as { type: string }).type];
+  const chosen = new Map<string, unknown>();
+  for (const event of events) {
+    const key = identity(event);
+    if (!key) continue;
+    const current = chosen.get(key);
+    if (current === undefined || rank(event) > rank(current)) chosen.set(key, event);
+  }
+  return events.filter((event) => {
+    const key = identity(event);
+    return !key || chosen.get(key) === event;
+  });
+}
 
 /** Describe the delivered event, independently of its report or subsequent live state. */
 export function getEventWakeSummary(message: AgentMessage): string | undefined {
@@ -310,7 +361,7 @@ export function getEventWakeSummary(message: AgentMessage): string | undefined {
         : [];
   if (events.length >= 5)
     return m.chat_eventWakeup_eventCount_many({ count: formatInteger(events.length) });
-  const labels = events.flatMap((event: unknown): string[] => {
+  const labels = collapseAgentEventsForTitle(events).flatMap((event: unknown): string[] => {
     if (!event || typeof event !== 'object' || !('type' in event)) return [];
     const type = event.type;
     if (typeof type !== 'string') return [];

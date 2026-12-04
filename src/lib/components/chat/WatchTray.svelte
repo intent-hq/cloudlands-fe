@@ -10,6 +10,8 @@
     attention?: boolean;
     /** Hidden categories keep their content mounted so its live subscriptions stay open. */
     visible: boolean;
+    /** Leads the open list, e.g. "Waiting for 3 agents". */
+    title?: string;
     content: Snippet;
   }
 </script>
@@ -36,6 +38,8 @@
   } = $props();
 
   const CLOSE_DELAY_MS = 200;
+  /** The category row fades over this length at an edge with more categories beyond it. */
+  const EDGE_FADE_PX = 48;
   const componentId = $props.id();
   const panelId = (id: string) => `watch-tray-${componentId}-${id}`;
 
@@ -102,7 +106,10 @@
     const update = () => {
       fullWidth = slot.offsetWidth;
       railWidth = rail.offsetWidth;
-      contentWidth = toolbar.offsetWidth;
+      // The tray's border sits outside the row, so add it to avoid a false overflow fade.
+      const tray = trayElement ? getComputedStyle(trayElement) : null;
+      const frame = tray ? parseFloat(tray.borderLeftWidth) + parseFloat(tray.borderRightWidth) : 0;
+      contentWidth = Math.ceil(toolbar.getBoundingClientRect().width + frame);
       listHeight = list.offsetHeight;
     };
     const observer = new ResizeObserver(update);
@@ -164,8 +171,11 @@
     if (!button || !viewport) return;
     const view = viewport.getBoundingClientRect();
     const box = button.getBoundingClientRect();
-    if (box.left < view.left) viewport.scrollLeft -= view.left - box.left;
-    else if (box.right > view.right) viewport.scrollLeft += box.right - view.right;
+    // Clear the edge fade too; the scroll range clamps the first and last category.
+    if (box.left < view.left + EDGE_FADE_PX)
+      viewport.scrollLeft -= view.left + EDGE_FADE_PX - box.left;
+    else if (box.right > view.right - EDGE_FADE_PX)
+      viewport.scrollLeft += box.right - (view.right - EDGE_FADE_PX);
   }
 
   function categoryButton(id: string | null) {
@@ -278,10 +288,8 @@
   <!-- The count shares the label's baseline; the pair is centered in the pill. -->
   <span class="inline-flex items-baseline gap-1.5">
     <span>{category.label}</span>
-    {#if category.count}<span
-        class="text-[0.6875rem] font-medium tabular-nums {category.attention
-          ? 'text-muted-foreground'
-          : 'text-subtle'}">{category.count}</span
+    {#if category.count}<span class="text-[0.6875rem] font-medium tabular-nums opacity-60"
+        >{category.count}</span
       >{/if}
     {#if category.attention}<span
         class="mb-0.5 size-1.5 shrink-0 self-baseline rounded-full bg-current"
@@ -350,6 +358,14 @@
               data-testid="watch-tray-panel"
               data-watch-category={category.id}
             >
+              {#if category.title}
+                <p
+                  class="type-body truncate px-3 pt-1.5 pb-1 font-normal text-muted-foreground"
+                  data-testid="watch-tray-panel-title"
+                >
+                  {category.title}
+                </p>
+              {/if}
               {@render category.content()}
             </div>
           {/each}
@@ -362,6 +378,7 @@
         ? 'border-border'
         : 'border-transparent'}"
       scrollbarXClasses="hidden"
+      fadeSize="{EDGE_FADE_PX}px"
     >
       <div
         bind:this={toolbarElement}
@@ -382,8 +399,8 @@
             class="type-body h-7 shrink-0 items-center gap-1.5 rounded-full px-3 font-normal transition-colors duration-spring-fast focus-visible:ring-1 focus-visible:ring-inset motion-reduce:transition-none {active
               ? 'surface-inverse'
               : category.attention
-                ? 'text-foreground hover:bg-muted'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'}"
+                ? 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                : 'text-muted-foreground/60 hover:bg-muted hover:text-foreground'}"
             tabindex={rovingId === category.id ? 0 : -1}
             aria-expanded={active}
             aria-controls={panelId(category.id)}

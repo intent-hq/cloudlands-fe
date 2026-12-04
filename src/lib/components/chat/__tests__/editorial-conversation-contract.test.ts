@@ -42,9 +42,11 @@ describe('editorial conversation presentation contract', () => {
     expect(message).toContain('ownsMessageIdentity = true');
     expect(message).toContain('data-message-id={ownsMessageIdentity ? message?.id : undefined}');
     expect(message).toMatch(
-      /data-message-role=\{ownsMessageIdentity\s*\? isAutomaticMessage\(message\)\s*\? 'event'\s*: role\s*: undefined\}/,
+      // Automatic inputs read as events only in the condensed view; the default view keeps main's roles.
+      /data-message-role=\{ownsMessageIdentity\s*\? \(?condensedAutomatic\s*\? 'event'\s*: role\)?\s*: undefined\}/,
     );
-    expect(panel.match(/ownsMessageIdentity=\{false\}/g)).toHaveLength(7);
+    // Main's five transcript sites plus the condensed request transcript's original-message row.
+    expect(panel.match(/ownsMessageIdentity=\{false\}/g)).toHaveLength(6);
     expect(panel.match(/message=\{pendingMessage\}[\s\S]{0,120}ownsMessageIdentity/g)).toBeNull();
   });
 
@@ -180,7 +182,11 @@ describe('editorial conversation presentation contract', () => {
       .map((binding) => binding.trim())
       .filter((binding) => binding && !binding.startsWith('type '))
       .sort();
-    expect(surfaceBindings).toEqual(['USER_MESSAGE_SURFACE_CLASS', 'USER_MESSAGE_TEXT_CLASS']);
+    expect(surfaceBindings).toEqual([
+      'REQUEST_USER_MESSAGE_SURFACE_CLASS',
+      'USER_MESSAGE_SURFACE_CLASS',
+      'USER_MESSAGE_TEXT_CLASS',
+    ]);
     expect(message).toContain(': USER_MESSAGE_SURFACE_CLASS}');
     expect(message).not.toContain('rounded-lg border border-border/60 bg-accent/40');
     expect(message).toContain(': USER_MESSAGE_TEXT_CLASS}');

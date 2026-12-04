@@ -14,6 +14,7 @@
     OPERATIONAL_EXPANDED_CONTENT_CLASS,
   } from './operational-disclosure-row';
   import ChatOperationalRow from './ChatOperationalRow.svelte';
+  import { getResponseActivityContext } from './response-activity-context';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import ShimmerOverlay from '$lib/components/ui/ShimmerOverlay.svelte';
 
@@ -45,6 +46,10 @@
     adjacentOperationalRow = false,
     forceExpanded = false,
   }: Props = $props();
+  // Condensed responses read reasoning at body size; elsewhere it keeps captions, as on main.
+  // The shared response context marks condensed replies without reaching for the store.
+  const responseActivity = getResponseActivityContext();
+  const condensed = $derived(!!responseActivity?.enabled);
 
   // Auto-expand while streaming, collapse when done
   // svelte-ignore state_referenced_locally -- retained state seeds this disposable row.
@@ -201,7 +206,9 @@
     summaryTitle={toggleLabel}
     onclick={toggle}
     onkeydown={handleDisclosureKeydown}
-    detailsClass="{OPERATIONAL_EXPANDED_CONTENT_CLASS} pb-2 type-body text-muted-foreground [&_.markdown-content]:[font-size:inherit] [&_.markdown-content]:leading-relaxed [&_.markdown-content]:text-muted-foreground"
+    detailsClass="{OPERATIONAL_EXPANDED_CONTENT_CLASS} pb-2 {condensed
+      ? 'type-body [&_.markdown-content]:[font-size:inherit]'
+      : 'type-caption [&_.markdown-content]:text-sm'} text-muted-foreground [&_.markdown-content]:leading-relaxed [&_.markdown-content]:text-muted-foreground"
     {adjacentOperationalRow}
     streaming={isStreaming}
     testId="reasoning-tool-call"
