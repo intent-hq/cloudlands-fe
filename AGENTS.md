@@ -738,7 +738,8 @@ is roughly 10× the cost of a jsdom test and the CT job is sharded and time-boxe
   `pnpm run test:ct:changed-repeat`; run all four shards locally with
   `pnpm run test:ct:full` (about 2h15m; see [Where to look](#where-to-look)).
   Merge-queue entries touching root Playwright or Electron lifetime test/harness/config
-  paths run those suites; both also run nightly. `pnpm ct:failures <run-id>` lists
+  paths run those suites; both also run nightly. PRs that change `package.json` or
+  `pnpm-lock.yaml` also run the root Playwright suite before queueing. `pnpm ct:failures <run-id>` lists
   failed/flaky cases, and `nightly-browser-report.yml` files or updates `intent-hq/intent`
   issues for nightly failures: [Nightly browser-test reporting](../../docs/fe/DEVELOPER_GUIDE.md#nightly-browser-test-reporting) ([on GitHub](https://github.com/intent-hq/intent/blob/main/docs/fe/DEVELOPER_GUIDE.md#nightly-browser-test-reporting)).
 - For permitted settled-state or reduced-motion assertions, check "no animation is

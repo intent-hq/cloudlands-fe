@@ -32,6 +32,7 @@ const SPEC_PATTERN_PATH = 'playwright/ct-spec-pattern.mjs';
 const ROOT_PLAYWRIGHT_OUTPUT = 'needs.release-fast-path.outputs.root_playwright_required';
 const FAST_PATH_OUTPUT = 'needs.release-fast-path.outputs.fast_path';
 const ELECTRON_OUTPUT = 'needs.release-fast-path.outputs.electron_required';
+const DEPENDENCY_OUTPUT = 'needs.release-fast-path.outputs.dependency_changed';
 
 const workflow = readFileSync(resolve(WORKFLOW_PATH), 'utf-8');
 const workflowLines = workflow.split('\n');
@@ -356,6 +357,7 @@ type Context = {
   cancelled?: boolean;
   failed?: boolean;
   electronRequired?: string;
+  dependencyChanged?: string;
   suite?: string;
   fork?: boolean;
   shard?: number;
@@ -373,6 +375,7 @@ function evaluateCondition(expression: string, context: Context): boolean {
     'needs.route.result': context.route,
     'needs.route.outputs.linux_burst': context.linuxBurst ?? 'false',
     [ELECTRON_OUTPUT]: context.electronRequired ?? 'false',
+    [DEPENDENCY_OUTPUT]: context.dependencyChanged ?? 'false',
     'inputs.suite': context.suite ?? '',
     'github.event.pull_request.head.repo.full_name': context.fork
       ? 'someone/fork'
@@ -395,7 +398,76 @@ function evaluateCondition(expression: string, context: Context): boolean {
   return Boolean(new Function(`return (${source});`)());
 }
 
-describe('test-playwright runs on merge_group when root_playwright_required is true', () => {
+describe(`${WORKFLOW_PATH} detects dependency changes in release-fast-path`, () => {
+  const STEP_NAME = 'Evaluate dependency change';
+
+  it('exposes the step result as the dependency_changed job output', () => {
+    const output = jobOutputs(releaseFastPath).find((text) =>
+      text.trim().startsWith('dependency_changed:'),
+    );
+    const stepId = /steps\.([\w-]+)\.outputs\.dependency_changed/.exec(output ?? '')?.[1];
+    expect(stepId).toBeDefined();
+    const step = releaseFastPath.indexOf(`      - name: ${STEP_NAME}`);
+    expect(step).toBeGreaterThan(-1);
+    expect(releaseFastPath[step + 1]).toBe(`        id: ${stepId}`);
+  });
+
+  const runStep = (root: string, env: Record<string, string>) => {
+    const output = join(root, 'github-output');
+    writeFileSync(output, '');
+    const result = bash(
+      stepRunBlock(releaseFastPath, STEP_NAME),
+      { GITHUB_OUTPUT: output, ...env },
+      root,
+    );
+    return { ...result, output: readFileSync(output, 'utf8').trim() };
+  };
+
+  it.each([
+    ['package.json', true],
+    ['pnpm-lock.yaml', true],
+    ['src/features/agent/view.svelte', false],
+    ['test/agent-avatar.spec.ts', false],
+    ['playwright.config.ts', false],
+    ['packages/nested/package.json', false],
+    ['package.json.bak', false],
+    ['.github/workflows/intent-pr.yml', false],
+  ])('classifies %s as dependency_changed=%s', (file, changed) => {
+    const { root, base } = checkoutWith(file);
+    const result = runStep(root, { BASE_SHA: base });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout, 'classified by the matcher, not its fallback').not.toContain(
+      '(fail-safe)',
+    );
+    expect(result.output).toBe(`dependency_changed=${changed}`);
+  });
+
+  it('reports a change when the lockfile is deleted', () => {
+    const { root, base } = checkoutDeleting('pnpm-lock.yaml');
+    const result = runStep(root, { BASE_SHA: base });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output).toBe('dependency_changed=true');
+  });
+
+  it('reports a change when git diff fails (fail-safe)', () => {
+    const { root } = checkoutWith('src/features/agent/view.svelte');
+    const result = runStep(root, { BASE_SHA: '0000000000000000000000000000000000000000' });
+    expect(result.status).toBe(0);
+    expect(result.output).toBe('dependency_changed=true');
+  });
+
+  it('reports a change when the matcher crashes (fail-safe)', () => {
+    const { root, base } = checkoutWith('src/features/agent/view.svelte');
+    const bin = join(root, 'crash-bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const result = runStep(root, { BASE_SHA: base, PATH: `${bin}:${process.env.PATH ?? ''}` });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output).toBe('dependency_changed=true');
+  });
+});
+
+describe('test-playwright runs on root-relevant merge_group entries and dependency PRs', () => {
   const condition = jobField(testPlaywright, 'if');
 
   it('depends on release-fast-path and route', () => {
@@ -404,8 +476,9 @@ describe('test-playwright runs on merge_group when root_playwright_required is t
     expect(needs).toContain('route');
   });
 
-  it('is keyed on root_playwright_required', () => {
+  it('is keyed on root_playwright_required and dependency_changed', () => {
     expect(condition).toContain(ROOT_PLAYWRIGHT_OUTPUT);
+    expect(condition).toContain(DEPENDENCY_OUTPUT);
   });
 
   const ok: Context = {
@@ -449,6 +522,36 @@ describe('test-playwright runs on merge_group when root_playwright_required is t
     [
       'root-relevant pull_request',
       { event: 'pull_request', rootPlaywrightRequired: 'true' },
+      false,
+    ],
+    [
+      'dependency pull_request',
+      { event: 'pull_request', rootPlaywrightRequired: 'true', dependencyChanged: 'true' },
+      true,
+    ],
+    [
+      'release-shaped dependency pull_request',
+      { event: 'pull_request', dependencyChanged: 'true', fastPath: 'true' },
+      false,
+    ],
+    [
+      'dependency pull_request whose route failed',
+      { event: 'pull_request', dependencyChanged: 'true', route: 'failure' },
+      false,
+    ],
+    [
+      'fork dependency pull_request (route skipped)',
+      { event: 'pull_request', dependencyChanged: 'true', route: 'skipped', fork: true },
+      false,
+    ],
+    [
+      'cancelled dependency pull_request',
+      { event: 'pull_request', dependencyChanged: 'true', cancelled: true },
+      false,
+    ],
+    [
+      'pull_request with empty dependency output',
+      { event: 'pull_request', dependencyChanged: '' },
       false,
     ],
   ])('%s → runs=%s', (_name, overrides, expected) => {
@@ -833,8 +936,11 @@ describe('shared browser jobs and nightly routing', () => {
       ]) {
         for (const fork of [false, true]) {
           const value = { ...context, suite, event, fork };
+          // Only the root suite runs on same-repo PRs (dependency updates).
           expect(evaluateCondition(jobField(lines, 'if'), value)).toBe(
-            ['schedule', 'workflow_dispatch'].includes(event) || event === 'merge_group',
+            ['schedule', 'workflow_dispatch'].includes(event) ||
+              event === 'merge_group' ||
+              (suite === 'root' && event === 'pull_request' && !fork),
           );
           expect(evaluateCondition(jobField(lines, 'if'), { ...value, cancelled: true })).toBe(
             false,
@@ -1248,7 +1354,47 @@ describe('CI Gate accepts browser skips only by event or explicit relevance outp
   };
 
   const runGate = (env: Record<string, string>) =>
-    bash(script, { ROOT_PLAYWRIGHT_REQUIRED: '', ELECTRON_REQUIRED: 'false', ...env }, tmpdir());
+    bash(
+      script,
+      {
+        ROOT_PLAYWRIGHT_REQUIRED: '',
+        ELECTRON_REQUIRED: 'false',
+        DEPENDENCY_CHANGED: 'false',
+        ...env,
+      },
+      tmpdir(),
+    );
+
+  it.each<[string, Record<string, string>, number]>([
+    ['dependency PR, root passed', { RESULT_test_playwright: 'success' }, 0],
+    ['dependency PR, root failed', { RESULT_test_playwright: 'failure' }, 1],
+    ['dependency PR, root cancelled', { RESULT_test_playwright: 'cancelled' }, 1],
+    ['dependency PR, root skipped', { RESULT_test_playwright: 'skipped' }, 1],
+    ['dependency PR, root missing', { RESULT_test_playwright: '' }, 1],
+    [
+      'release-shaped dependency PR, root skipped',
+      { RESULT_test_playwright: 'skipped', FAST_PATH: 'true' },
+      0,
+    ],
+    [
+      'code-only PR, root skipped',
+      { RESULT_test_playwright: 'skipped', DEPENDENCY_CHANGED: 'false' },
+      0,
+    ],
+    [
+      'PR with missing dependency classification',
+      { RESULT_test_playwright: 'skipped', DEPENDENCY_CHANGED: '' },
+      1,
+    ],
+  ])('%s → gate exit %i', (_name, overrides, expected) => {
+    const result = runGate({
+      ...results('success', 'pull_request'),
+      FAST_PATH: 'false',
+      DEPENDENCY_CHANGED: 'true',
+      ...overrides,
+    });
+    expect(result.status, result.stdout + result.stderr).toBe(expected);
+  });
 
   it.each(['pull_request', 'merge_group'])(
     'requires native fixture success on relevant %s diffs',

@@ -6,7 +6,8 @@ on:
   # PRs run metadata, static consumer contracts, the CI policy test, type/lint,
   # unit tests and repeated runs of any changed component test spec. The merge queue reruns type/lint and unit tests on the
   # merged tree and adds build, integration and relevant browser/native suites
-  # (browser suites also run nightly/manually). Release-shaped diffs retain the
+  # (browser suites also run nightly/manually). PRs that change package.json or
+  # pnpm-lock.yaml also run the root Playwright suite. Release-shaped diffs retain the
   # existing fast path; CI Gate rejects all other unexpected skips.
   merge_group:
 
@@ -487,6 +488,7 @@ jobs:
     outputs:
       fast_path: ${{ steps.decide.outputs.fast_path }}
       root_playwright_required: ${{ steps.root-playwright.outputs.root_playwright_required }}
+      dependency_changed: ${{ steps.dependency.outputs.dependency_changed }}
       electron_required: ${{ steps.electron.outputs.electron_required }}
       portable_fixtures_required: ${{ steps.portable-fixtures.outputs.portable_fixtures_required }}
       intent_web_package_required: ${{ steps.intent-web-package.outputs.intent_web_package_required }}
@@ -573,6 +575,35 @@ jobs:
             *)
               echo "relevance matcher exited $match_status — requiring the root Playwright suite (fail-safe)"
               echo "root_playwright_required=true" | tee -a "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+      - name: Evaluate dependency change
+        id: dependency
+        run: |
+          set -euo pipefail
+          # A dependency update can change runtime behaviour no unit test sees:
+          # cloudlands-fe#5337 (an npm group bump) made a root spec flaky, the
+          # queue run passed by luck, and the flake later ejected #5354. So a
+          # PR that changes the root manifest or lockfile also runs the root
+          # Playwright suite before it queues. Fail-safe: a broken check
+          # runs the suite, never skips it.
+          changed_paths=$(mktemp)
+          trap 'rm -f "$changed_paths"' EXIT
+          if ! git diff --name-only -z --no-renames --diff-filter=ACMD "$BASE_SHA" HEAD > "$changed_paths"; then
+            echo "git diff failed — treating the diff as a dependency change (fail-safe)"
+            echo "dependency_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Matcher contract: exit 0 = match, exit 3 = no match, else crashed.
+          match_status=0
+          node -e 'const fs = require("node:fs"); const paths = fs.readFileSync(process.argv[1], "utf8").split("\0"); const pattern = new RegExp(process.argv[2]); process.exit(paths.some(path => pattern.test(path)) ? 0 : 3);' "$changed_paths" '^(package\.json|pnpm-lock\.yaml)$' || match_status=$?
+          case "$match_status" in
+            0) echo "dependency_changed=true" | tee -a "$GITHUB_OUTPUT" ;;
+            3) echo "dependency_changed=false" | tee -a "$GITHUB_OUTPUT" ;;
+            *)
+              echo "dependency matcher exited $match_status — treating the diff as a dependency change (fail-safe)"
+              echo "dependency_changed=true" | tee -a "$GITHUB_OUTPUT"
               ;;
           esac
 
@@ -1201,10 +1232,13 @@ jobs:
   # Browser suites run selectively in the merge queue; nightly-browser-tests.yml
   # runs all of them, including the component tests (suite: ct), which run
   # only there and on manual dispatch — never on PRs or in the merge queue.
+  # The root suite also runs on PRs that change package.json or
+  # pnpm-lock.yaml (dependency_changed), so a dependency update is checked
+  # before it queues (cloudlands-fe#5337). Other PRs skip it as before.
   # Keep route as a direct guard so failed routing and fork PRs stay fail-safe.
   test-playwright:
     needs: [route, release-fast-path]
-    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.release-fast-path.outputs.root_playwright_required == 'true' && needs.route.result == 'success' && needs.release-fast-path.outputs.fast_path != 'true' }}
+    if: ${{ !cancelled() && ((github.event_name == 'merge_group' && needs.release-fast-path.outputs.root_playwright_required == 'true') || (github.event_name == 'pull_request' && needs.release-fast-path.outputs.dependency_changed == 'true')) && needs.route.result == 'success' && needs.release-fast-path.outputs.fast_path != 'true' }}
     permissions:
       contents: read
     uses: ./.github/workflows/browser-tests.yml
@@ -1326,6 +1360,7 @@ jobs:
           PORTABLE_FIXTURES_REQUIRED: ${{ needs.release-fast-path.outputs.portable_fixtures_required }}
           INTENT_WEB_PACKAGE_REQUIRED: ${{ needs.release-fast-path.outputs.intent_web_package_required }}
           ROOT_PLAYWRIGHT_REQUIRED: ${{ needs.release-fast-path.outputs.root_playwright_required }}
+          DEPENDENCY_CHANGED: ${{ needs.release-fast-path.outputs.dependency_changed }}
           ELECTRON_REQUIRED: ${{ needs.release-fast-path.outputs.electron_required }}
           PREVIEW_LOAD_REQUIRED: ${{ needs.release-fast-path.outputs.preview_load_required }}
         run: |
@@ -1389,10 +1424,24 @@ jobs:
               exit 1
             fi
           fi
+          # Browser classification must be present even when a job reports success.
+          check_browser() {
+            if [ "$3" != "true" ] && [ "$3" != "false" ]; then
+              echo "$1 relevance output '$3' is missing or invalid"
+              exit 1
+            fi
+            if [ "$2" = "success" ]; then return 0; fi
+            if [ "$2" = "skipped" ] && { [ "$FAST_PATH" = "true" ] || [ "$3" = "false" ]; }; then
+              echo "$1 skipped via release fast path or irrelevant diff — accepted"
+              return 0
+            fi
+            echo "$1 result '$2' not acceptable (required='$3', fast_path='$FAST_PATH')"
+            exit 1
+          }
           # PRs run the Linux policy job, static consumer contracts, type/lint
-          # and unit tests before queueing. Type/lint and unit tests may skip
-          # only via the release-PR fast path; the remaining heavy jobs are
-          # queue-only. Failed/missing results are never intentional skips.
+          # and unit tests before queueing (plus root Playwright on dependency
+          # PRs). Type/lint and unit tests may skip only via the release-PR
+          # fast path; the remaining heavy jobs are queue-only. Failed/missing results are never intentional skips.
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             check_pr_meta "pr-static" "${{ needs.pr-static.result }}"
             check_pr_meta "monorepo-consumer-checks" "${{ needs.monorepo-consumer-checks.result }}"
@@ -1400,7 +1449,8 @@ jobs:
             check_heavy "test" "${{ needs.test.result }}"
             case "${{ needs.build-web.result }}" in success|skipped) ;; *) exit 1 ;; esac
             case "${{ needs.test-portable-fixtures.result }}" in success|skipped) ;; *) exit 1 ;; esac
-            case "${{ needs.test-playwright.result }}" in success|skipped) ;; *) exit 1 ;; esac
+            # Dependency PRs must pass the root suite; other PRs skip it.
+            check_browser "test-playwright" "${{ needs.test-playwright.result }}" "$DEPENDENCY_CHANGED"
             case "${{ needs.test-electron.result }}" in success|skipped) ;; *) exit 1 ;; esac
             case "${{ needs.test-previews.result }}" in success|skipped) ;; *) exit 1 ;; esac
             case "${{ needs.test-integration.result }}" in success|skipped) ;; *) exit 1 ;; esac
@@ -1426,20 +1476,6 @@ jobs:
             fi
           fi
           check_heavy "test-integration" "${{ needs.test-integration.result }}"
-          # Queue classification must be present even when a job reports success.
-          check_browser() {
-            if [ "$3" != "true" ] && [ "$3" != "false" ]; then
-              echo "$1 relevance output '$3' is missing or invalid"
-              exit 1
-            fi
-            if [ "$2" = "success" ]; then return 0; fi
-            if [ "$2" = "skipped" ] && { [ "$FAST_PATH" = "true" ] || [ "$3" = "false" ]; }; then
-              echo "$1 skipped via release fast path or irrelevant diff — accepted"
-              return 0
-            fi
-            echo "$1 result '$2' not acceptable (required='$3', fast_path='$FAST_PATH')"
-            exit 1
-          }
           check_browser "test-playwright" "${{ needs.test-playwright.result }}" "$ROOT_PLAYWRIGHT_REQUIRED"
           check_browser "test-electron" "${{ needs.test-electron.result }}" "$ELECTRON_REQUIRED"
           check_browser "test-previews" "${{ needs.test-previews.result }}" "$PREVIEW_LOAD_REQUIRED"
