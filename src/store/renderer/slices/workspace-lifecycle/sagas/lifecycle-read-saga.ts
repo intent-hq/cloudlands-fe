@@ -209,6 +209,7 @@ import {
   refreshWorkspaceMembershipRequested,
   replaceWorkspaceList,
   removeWorkspaceEntity,
+  setWorkspaceEntities,
   setWorkspaceEntity,
   setWorkspaceHasLoaded,
   updateWorkspaceEntity,
@@ -281,6 +282,7 @@ function scriptsReadContext(action: { type: string; payload: [string, ...unknown
 
 type WorkspaceProjectionAction = ReturnType<
   | typeof setWorkspaceEntity
+  | typeof setWorkspaceEntities
   | typeof updateWorkspaceEntity
   | typeof bulkUpdateWorkspaceEntities
   | typeof removeWorkspaceEntity
@@ -303,6 +305,7 @@ function* refreshWorkspaces(): SagaGenerator<void> {
   const changes = yield* actionChannel(
     [
       setWorkspaceEntity,
+      setWorkspaceEntities,
       updateWorkspaceEntity,
       bulkUpdateWorkspaceEntities,
       removeWorkspaceEntity,
@@ -330,6 +333,8 @@ function* refreshWorkspaces(): SagaGenerator<void> {
       } else if (action.type === setWorkspaceEntity.type) {
         const row = action.payload[0] as Workspace;
         rows.set(row.id, row);
+      } else if (action.type === setWorkspaceEntities.type) {
+        for (const row of action.payload[0] as Workspace[]) rows.set(row.id, row);
       } else if (action.type === updateWorkspaceEntity.type) {
         const [id, patch] = action.payload as [string, Partial<Workspace>];
         const row = rows.get(id);

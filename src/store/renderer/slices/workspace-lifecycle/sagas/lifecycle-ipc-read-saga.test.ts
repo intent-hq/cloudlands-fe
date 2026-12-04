@@ -29,6 +29,7 @@ import { prStatusRefreshCompleted } from '../../pr-status/pr-status-slice';
 import { initialState as initialSidebarNavState } from '../../sidebar-nav/sidebar-nav-slice';
 import {
   initialState as initialWorkspaceState,
+  setWorkspaceEntities,
   setWorkspaceEntity,
   workspaceReducer,
 } from '../../workspace/workspace-slice';
@@ -450,6 +451,35 @@ describe('lifecycleIpcReadSaga', () => {
       await stop(run.task);
     },
   );
+
+  it('dispatches worktree-dependent hydration as soon as a bulk upsert resolves the path', async () => {
+    const run = start(state([]));
+    run.channel.put(workspaceMounted(WS));
+    await settle();
+    run.actions.length = 0;
+
+    await vi.advanceTimersByTimeAsync(WORKSPACE_HYDRATION_IDLE_FALLBACK_MS);
+    await settle();
+    expect(
+      run.actions.filter((action) => action.type === 'skills/loadSkillsRequested'),
+    ).toHaveLength(0);
+    // No timer advance: the bulk upsert itself must wake the path wait.
+    run.send(
+      setWorkspaceEntities([
+        workspace('other', '/repo/worktrees/other'),
+        workspace(WS, '/repo/worktrees/late'),
+      ]),
+    );
+    await settle();
+
+    expect(
+      run.actions.filter((action) => action.type === 'skills/loadSkillsRequested'),
+    ).toHaveLength(1);
+    expect(
+      run.actions.filter((action) => action.type === 'fileExplorer/hydrateFileExplorerRequested'),
+    ).toHaveLength(1);
+    await stop(run.task);
+  });
 
   it('drops unresolved worktree hydration when unmounted before the path resolves', async () => {
     const run = start(state([]));

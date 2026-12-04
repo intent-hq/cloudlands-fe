@@ -63,7 +63,11 @@ import {
   selectWorkspaceSavedScriptContext,
   selectWorkspaceManagementDenied,
 } from '../../workspace/workspace-selectors';
-import { setWorkspaceEntity, setWorkspaceHasLoaded } from '../../workspace/workspace-slice';
+import {
+  setWorkspaceEntities,
+  setWorkspaceEntity,
+  setWorkspaceHasLoaded,
+} from '../../workspace/workspace-slice';
 import {
   selectSpec,
   selectWorkspaceNotesState,
@@ -1256,7 +1260,17 @@ function* reconcileWorkspaceEntityArrived(
   action: ReturnType<typeof setWorkspaceEntity>,
 ): SagaGenerator<void> {
   const [workspace] = action.payload;
-  const wsId = String(workspace.id);
+  yield* call(reconcileArrivedWorkspace, String(workspace.id));
+}
+
+function* reconcileWorkspaceEntitiesArrived(
+  action: ReturnType<typeof setWorkspaceEntities>,
+): SagaGenerator<void> {
+  for (const workspace of action.payload[0])
+    yield* call(reconcileArrivedWorkspace, String(workspace.id));
+}
+
+function* reconcileArrivedWorkspace(wsId: string): SagaGenerator<void> {
   if (restoredWorkspaceIds.has(wsId)) yield* call(stripOwnerOnlyTabsForCollaborator, wsId);
   yield* call(reconcileEmptyRestoredLayout, wsId);
 }
@@ -1445,6 +1459,7 @@ export function* panelLayoutSaga(options?: {
     yield* takeEvery(bootstrapNewWorkspaceLayout, handleNewWorkspaceBootstrap);
     yield* takeEvery(setAgents, reconcileAgentsFromSnapshot);
     yield* takeEvery(setWorkspaceEntity, reconcileWorkspaceEntityArrived);
+    yield* takeEvery(setWorkspaceEntities, reconcileWorkspaceEntitiesArrived);
     yield* takeEveryFromSelector(selectWorkspaceEntities, reconcileWorkspaceListLoaded);
     yield* takeEvery(
       [setWorkspaceHasLoaded, principalReceived, hostMembershipChanged],

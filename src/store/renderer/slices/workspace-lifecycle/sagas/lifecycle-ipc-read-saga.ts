@@ -81,7 +81,7 @@ import {
 } from '../../workspace-notes/workspace-notes-slice';
 import { selectActiveBackendId } from '../../../utils/backend-storage-namespace';
 import { selectWorkspaceById } from '../../workspace/workspace-selectors';
-import { setWorkspaceEntity } from '../../workspace/workspace-slice';
+import { setWorkspaceEntities, setWorkspaceEntity } from '../../workspace/workspace-slice';
 import {
   backendReconnected,
   workspaceHydrationBranchRequested,
@@ -260,14 +260,16 @@ function isWorkspaceEntityResolution(
   action: ObservedHydrationAction,
   workspaceId: string,
 ): boolean {
-  if (action.type !== setWorkspaceEntity.type || !Array.isArray(action.payload)) return false;
-  const workspace = action.payload[0];
-  return (
+  if (!Array.isArray(action.payload)) return false;
+  const isTarget = (workspace: unknown) =>
     workspace != null &&
     typeof workspace === 'object' &&
     'id' in workspace &&
-    workspace.id === workspaceId
-  );
+    workspace.id === workspaceId;
+  if (action.type === setWorkspaceEntity.type) return isTarget(action.payload[0]);
+  if (action.type !== setWorkspaceEntities.type) return false;
+  const workspaces: unknown = action.payload[0];
+  return Array.isArray(workspaces) && workspaces.some(isTarget);
 }
 
 function isHydrationPathWaitInvalidated(

@@ -127,6 +127,7 @@ import {
   updateWorkspaceEntity,
   bulkUpdateWorkspaceEntities,
   workspaceReducer,
+  setWorkspaceEntities,
   setWorkspaceEntity,
   setWorkspaceHasLoaded,
 } from '../../workspace/workspace-slice';
@@ -434,6 +435,13 @@ function startRestoreSaga(
             ? { ...state.workspace.detailHydrated, [workspace.id]: true }
             : state.workspace.detailHydrated,
         },
+      };
+    }
+    if (action.type === setWorkspaceEntities.type) {
+      const [workspaces] = action.payload as [Workspace[]];
+      state = {
+        ...state,
+        workspace: { ...state.workspace, workspaces: createCollection('id', workspaces) },
       };
     }
     if (action.type === replaceWorkspaceList.type) {
@@ -1848,32 +1856,36 @@ describe('panelLayoutSaga', () => {
     // Layout restore can win the startup race against `workspace.list`: the
     // role is unknown, so the persisted owner-only tabs mount. The record
     // arriving afterwards — by itself or with the list load — must strip them.
-    it('strips owner-only tabs when the collaborator record arrives after the restore', async () => {
-      const run = startRestoreSaga(mixedLayout, [], emptyWorkspaceState, undefined, {
-        workspaceListLoaded: false,
-      });
-      await settle();
-      const restored = run.getState().panelLayout.byWorkspaceId[WS_1];
-      expect(restored.restoreStatus).toBe('restored');
-      expect(ownerOnlyTabs(restored)).toEqual([
-        terminalTab.id,
-        ownedBrowserTab.id,
-        plainBrowserTab.id,
-      ]);
-      expect(run.dispatch.mock.calls.map(([a]) => a.type)).not.toContain(destroyTabsByType.type);
+    it.each([
+      ['alone', (row: Workspace) => setWorkspaceEntity(row)],
+      ['in a bulk upsert', (row: Workspace) => setWorkspaceEntities([row])],
+    ])(
+      'strips owner-only tabs when the collaborator record arrives %s after the restore',
+      async (_, upsert) => {
+        const run = startRestoreSaga(mixedLayout, [], emptyWorkspaceState, undefined, {
+          workspaceListLoaded: false,
+        });
+        await settle();
+        const restored = run.getState().panelLayout.byWorkspaceId[WS_1];
+        expect(restored.restoreStatus).toBe('restored');
+        expect(ownerOnlyTabs(restored)).toEqual([
+          terminalTab.id,
+          ownedBrowserTab.id,
+          plainBrowserTab.id,
+        ]);
+        expect(run.dispatch.mock.calls.map(([a]) => a.type)).not.toContain(destroyTabsByType.type);
 
-      run.dispatch(
-        setWorkspaceEntity({ id: WS_1, myRole: 'collaborator' } as unknown as Workspace),
-      );
-      await settle();
+        run.dispatch(upsert({ id: WS_1, myRole: 'collaborator' } as unknown as Workspace));
+        await settle();
 
-      const ws = run.getState().panelLayout.byWorkspaceId[WS_1];
-      expect(ownerOnlyTabs(ws)).toEqual([]);
-      expect(Object.values(ws.panels).flatMap((p) => p.tabs.map((t) => t.id))).toEqual([tab.id]);
-      expect(getItems(ws.hiddenTabs)).toEqual([]);
-      expect(ws.recentlyClosed).toEqual([]);
-      await cancelSaga(run.task);
-    });
+        const ws = run.getState().panelLayout.byWorkspaceId[WS_1];
+        expect(ownerOnlyTabs(ws)).toEqual([]);
+        expect(Object.values(ws.panels).flatMap((p) => p.tabs.map((t) => t.id))).toEqual([tab.id]);
+        expect(getItems(ws.hiddenTabs)).toEqual([]);
+        expect(ws.recentlyClosed).toEqual([]);
+        await cancelSaga(run.task);
+      },
+    );
 
     it('strips owner-only tabs when the workspace list loads after the restore', async () => {
       const run = startRestoreSaga(mixedLayout, [], emptyWorkspaceState, undefined, {

@@ -68,6 +68,7 @@ import {
   removeWorkspaceEntity,
   replaceWorkspaceList,
   resetWorkspaceState,
+  setWorkspaceEntities,
   setWorkspaceEntity,
 } from '../../workspace/workspace-slice';
 import { hydrateAgentsRequested, setAgents } from '../../workspace-agents/workspace-agents-slice';
@@ -125,6 +126,7 @@ export const HUD_GRID_FILTER_STORAGE_KEY = 'hudGridFilter';
 const QUESTION_HOLD_DISPLAY_STATUSES = new Set(['failed', 'blocked', 'needs_attention']);
 const HUD_WORKSPACE_CHANGE_ACTIONS = [
   replaceWorkspaceList,
+  setWorkspaceEntities,
   setWorkspaceEntity,
   bulkUpdateWorkspaceEntities,
   beginWorkspaceTitleMutation,

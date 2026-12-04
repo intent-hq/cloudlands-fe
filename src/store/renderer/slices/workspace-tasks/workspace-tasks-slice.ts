@@ -14,6 +14,7 @@ import { createWorkspaceScopedHelpers } from '../../utils/workspace-scoped';
 import {
   removeWorkspaceEntity,
   replaceWorkspaceList,
+  setWorkspaceEntities,
   setWorkspaceEntity,
 } from '../workspace/workspace-slice';
 import type { WorkspaceTasksState, WorkspaceTasksWorkspaceState } from './workspace-tasks-types';
@@ -299,4 +300,7 @@ workspaceTasksReducer.with(replaceWorkspaceList, (state, { payload: [workspaces]
 );
 workspaceTasksReducer.with(setWorkspaceEntity, (state, { payload: [workspace] }) =>
   seedStatsFromListRow(state, workspace),
+);
+workspaceTasksReducer.with(setWorkspaceEntities, (state, { payload: [workspaces] }) =>
+  workspaces.reduce(seedStatsFromListRow, state),
 );

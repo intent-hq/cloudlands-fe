@@ -88,7 +88,7 @@ const DUPLICATE_WATCHER_EXCEPTIONS = [
     rationale: 'layout persistence and specialized panel effects are independent',
   },
   {
-    pattern: /workspace-slice\.ts#(?:setWorkspaceEntity|setWorkspaceHasLoaded)$/,
+    pattern: /workspace-slice\.ts#(?:setWorkspaceEntit(?:y|ies)|setWorkspaceHasLoaded)$/,
     rationale: 'key-pin persistence and deferred first-open layout seeding are independent',
   },
   {
