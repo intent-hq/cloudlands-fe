@@ -9,16 +9,14 @@
 import { eventChannel, type EventChannel } from 'redux-saga';
 import {
   call,
-  cancel,
   delay,
-  fork,
   put,
+  race,
   take,
   takeEvery,
   takeLatest,
   type SagaGenerator,
 } from 'typed-redux-saga';
-import type { Task } from 'redux-saga';
 import { appClient } from '$lib/client';
 import {
   backendSubscribe,
@@ -237,25 +235,15 @@ function* watchLiveStorageEvents(): SagaGenerator<void> {
   }
 }
 
-function* watchStoragePageLifecycle(): SagaGenerator<void> {
-  let listenerTask: Task | null = null;
-  while (true) {
-    const action = yield* take([storagePageOpened, storagePageClosed]);
-    if (action.type === storagePageOpened.type) {
-      if (!listenerTask) {
-        listenerTask = (yield* fork(watchLiveStorageEvents)) as unknown as Task;
-      } else {
-        yield* put(storageStatusRequested(store.state.storage.rangeHours));
-      }
-    } else if (action.type === storagePageClosed.type && listenerTask) {
-      yield* cancel(listenerTask);
-      listenerTask = null;
-    }
-  }
+function* handleStoragePageOpened(): SagaGenerator<void> {
+  yield* race({
+    closed: take(storagePageClosed),
+    live: call(watchLiveStorageEvents),
+  });
 }
 
 export function* storageSaga(): SagaGenerator<void> {
-  yield* fork(watchStoragePageLifecycle);
+  yield* takeLatest(storagePageOpened, handleStoragePageOpened);
   yield* takeLatest(storageStatusRequested, handleStatusRequested);
   yield* takeLatest(storageRangeChanged, handleRangeChanged);
   yield* takeLatest(storageScanRequested, handleScanRequested);
