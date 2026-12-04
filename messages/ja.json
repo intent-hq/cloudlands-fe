@@ -8624,6 +8624,8 @@
   "settings_labs_plainFolders_description": "新しいワークスペースを Git なしのプレーンフォルダーとして作成します。オフにしても既存のプレーンフォルダーのワークスペースは引き続き動作します。",
   "settings_labs_tabGroups_label": "タブグループ",
   "settings_labs_tabGroups_description": "ワークスペースのタブを名前と色の付いたグループにまとめます。オフにするとグループは保持されたまま非表示になります。",
+  "settings_labs_relatedWorkspaces_label": "関連ワークスペース",
+  "settings_labs_relatedWorkspaces_description": "親または子を持つワークスペースのサイドバーに「関連」セクション、ホームに「系譜」ビュー、「これから新しいワークスペース」を表示します。オフにしても親子のリンクは保持されます。",
   "settings_labs_browserPagesInMain_label": "メインプロセスのブラウザーページ",
   "settings_labs_browserPagesInMain_description": "ブラウザタブを、ウィンドウ間を移動しても状態を保つネイティブページとして実行し、任意のタブを専用のフルスクリーンウィンドウで開けるようにします。Intent を再起動すると適用されます。",
   "tabWindow_openInOwnWindow_label": "専用ウィンドウで開く",

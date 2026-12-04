@@ -8624,6 +8624,8 @@
   "settings_labs_plainFolders_description": "새 작업 공간을 Git 없는 일반 폴더로 만듭니다. 꺼도 기존 일반 폴더 작업 공간은 계속 작동합니다.",
   "settings_labs_tabGroups_label": "탭 그룹",
   "settings_labs_tabGroups_description": "작업 공간 탭을 이름과 색이 있는 그룹으로 묶습니다. 끄면 그룹은 유지되지만 숨겨집니다.",
+  "settings_labs_relatedWorkspaces_label": "관련 워크스페이스",
+  "settings_labs_relatedWorkspaces_description": "부모나 자식이 있는 워크스페이스의 사이드바에 관련 섹션, 홈의 계보 보기, 이 워크스페이스에서 새로 만들기를 표시합니다. 꺼도 부모 연결은 유지됩니다.",
   "settings_labs_browserPagesInMain_label": "메인 프로세스의 브라우저 페이지",
   "settings_labs_browserPagesInMain_description": "브라우저 탭을 창 사이를 이동해도 상태가 유지되는 네이티브 페이지로 실행하고, 어떤 탭이든 전용 전체 화면 창에서 열 수 있게 합니다. Intent를 다시 시작하면 적용됩니다.",
   "tabWindow_openInOwnWindow_label": "전용 창에서 열기",

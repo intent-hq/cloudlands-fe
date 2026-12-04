@@ -8624,6 +8624,8 @@
   "settings_labs_plainFolders_description": "Créez de nouveaux espaces de travail sous forme de dossiers simples sans Git. Les espaces existants continuent de fonctionner lorsque cette option est désactivée.",
   "settings_labs_tabGroups_label": "Groupes d’onglets",
   "settings_labs_tabGroups_description": "Regroupez les onglets des espaces de travail dans des groupes nommés et colorés. Vos groupes sont conservés mais masqués lorsque cette option est désactivée.",
+  "settings_labs_relatedWorkspaces_label": "Espaces de travail liés",
+  "settings_labs_relatedWorkspaces_description": "Affiche une section Liés dans la barre latérale pour les espaces de travail ayant un parent ou des enfants, la vue Lignée dans l’accueil et Nouvel espace de travail à partir de celui-ci. Les liens sont conservés lorsque cette option est désactivée.",
   "settings_labs_browserPagesInMain_label": "Pages du navigateur dans le processus principal",
   "settings_labs_browserPagesInMain_description": "Exécuter les onglets du navigateur comme des pages natives qui gardent leur état quand elles changent de fenêtre, et ouvrir n'importe quel onglet dans sa propre fenêtre plein écran. S'applique après le redémarrage d'Intent.",
   "tabWindow_openInOwnWindow_label": "Ouvrir dans sa propre fenêtre",

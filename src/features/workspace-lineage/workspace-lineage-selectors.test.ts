@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { store } from '$store/renderer/store';
+import { setLabsRelatedWorkspacesEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import {
   replaceWorkspaceList,
   setWorkspaceEntity,
@@ -39,6 +40,7 @@ describe('a workspace whose only relative is a purged parent', () => {
   beforeEach(() => {
     store.init();
     admitLegacyPrincipal('owner', { workspaceLineage: 1 });
+    store.dispatch(setLabsRelatedWorkspacesEnabled(true));
     // The live list leaves retired rows out, so the parent row is not loaded yet.
     store.dispatch(replaceWorkspaceList([ws('child', { parentWorkspaceId: 'purged-parent' })]));
   });

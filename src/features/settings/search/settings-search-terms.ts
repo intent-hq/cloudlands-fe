@@ -524,6 +524,8 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
     m.settings_labs_plainFolders_description(),
     m.settings_labs_tabGroups_label(),
     m.settings_labs_tabGroups_description(),
+    m.settings_labs_relatedWorkspaces_label(),
+    m.settings_labs_relatedWorkspaces_description(),
     m.settings_labs_browserPagesInMain_label(),
     m.settings_labs_browserPagesInMain_description(),
     m.settings_labs_intentApps_label(),

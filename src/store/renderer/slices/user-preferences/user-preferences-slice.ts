@@ -90,6 +90,8 @@ export type UserPreferencesState = {
   /** Offers plain-folder (git-optional) creation only; existing plain-folder workspaces keep working when off. */
   labsPlainFolderWorkspacesEnabled: boolean;
   labsTabGroupsEnabled: boolean;
+  /** Labs: the Related sidebar section, Home Lineage view and "New workspace from this". */
+  labsRelatedWorkspacesEnabled: boolean;
   /** Labs: Set up a new machine over SSH (desktop app only). */
   labsSshMachineSetupEnabled: boolean;
   /**
@@ -179,6 +181,7 @@ export const initialState: UserPreferencesStoreState = {
   labsMultiplayerEnabled: true,
   labsPlainFolderWorkspacesEnabled: false,
   labsTabGroupsEnabled: false,
+  labsRelatedWorkspacesEnabled: false,
   labsSshMachineSetupEnabled: false,
   nativeReviewEnabled: false,
   preferencesHydrated: false,
@@ -521,6 +524,17 @@ export const setLabsTabGroupsEnabled = labsTabGroupsPreference.setAction;
 
 export const toggleLabsTabGroups = labsTabGroupsPreference.toggleAction;
 
+const labsRelatedWorkspacesPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'labsRelatedWorkspacesEnabled',
+  setActionName: 'setLabsRelatedWorkspacesEnabled',
+  toggleActionName: 'toggleLabsRelatedWorkspaces',
+});
+
+export const setLabsRelatedWorkspacesEnabled = labsRelatedWorkspacesPreference.setAction;
+
+export const toggleLabsRelatedWorkspaces = labsRelatedWorkspacesPreference.toggleAction;
+
 const labsSshMachineSetupPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
   field: 'labsSshMachineSetupEnabled',
@@ -668,6 +682,7 @@ labsSettingsVisibilityPreference.register(userPreferencesReducer);
 labsMultiplayerPreference.register(userPreferencesReducer);
 labsPlainFolderWorkspacesPreference.register(userPreferencesReducer);
 labsTabGroupsPreference.register(userPreferencesReducer);
+labsRelatedWorkspacesPreference.register(userPreferencesReducer);
 labsSshMachineSetupPreference.register(userPreferencesReducer);
 nativeReviewPreference.register(userPreferencesReducer);
 userPreferencesReducer.with(setUpdateChannel, (state, { payload: [channel] }) => ({

@@ -431,6 +431,7 @@
   import HomeNewLabelHost from './HomeNewLabelHost.svelte';
   import { homeIntegrationsFixtures } from './home-integrations-fixtures';
   import { store } from '$store/renderer/store';
+  import { setLabsRelatedWorkspacesEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { startHomePreviewFixtures } from './home-preview-lifecycle';
   import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
   import {
@@ -609,6 +610,9 @@
           : scenario.startsWith('lineage') || scenario === 'row-menu'
             ? { workspaceLineage: 1 }
             : {},
+    );
+    store.dispatch(
+      setLabsRelatedWorkspacesEnabled(scenario.startsWith('lineage') || scenario === 'row-menu'),
     );
     store.dispatch(
       scenario === 'auto-archive'

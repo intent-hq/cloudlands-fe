@@ -41,6 +41,7 @@
   import MultiSelectTabbedSidebar from '$lib/components/workspace/MultiSelectTabbedSidebar.svelte';
   import { WorkspaceStatus, type Workspace } from '$shared/types';
   import { store } from '$store/renderer/store';
+  import { setLabsRelatedWorkspacesEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import {
     removeWorkspaceEntity,
     setWorkspaceEntity,
@@ -163,6 +164,7 @@
   const rows = untrack(() => fixture(scenario));
   untrack(() => {
     admitLegacyPrincipal('owner', { workspaceLineage: 1 });
+    store.dispatch(setLabsRelatedWorkspacesEnabled(true));
     for (const workspace of rows) store.dispatch(setWorkspaceEntity(workspace));
     // Previews run no sagas: show the result of revealSidebarTabRequested on a saved Context pane.
     const selectedTabIds =

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { store } from '$store/renderer/store';
+import { setLabsRelatedWorkspacesEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { replaceWorkspaceList } from '$store/renderer/slices/workspace/workspace-slice';
 import { WORKSPACE_PREFILL_KEY } from '$store/renderer/slices/deep-links/utils/deep-link-workspace';
 import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
@@ -50,6 +51,7 @@ describe('Home workspace menu: New workspace from this', () => {
 
   it('opens New Workspace with the parent chip and repository, not the parent branch', () => {
     admitLegacyPrincipal('owner', { workspaceLineage: 1 });
+    store.dispatch(setLabsRelatedWorkspacesEnabled(true));
     const action = item(menuFor(), 'new-workspace-from-this');
     expect(action).toBeDefined();
     action!.onClick();
@@ -65,6 +67,7 @@ describe('Home workspace menu: New workspace from this', () => {
 
   it('is offered on archived workspaces too (an archived parent stays a parent)', () => {
     admitLegacyPrincipal('owner', { workspaceLineage: 1 });
+    store.dispatch(setLabsRelatedWorkspacesEnabled(true));
     expect(
       item(menuFor({ status: WorkspaceStatus.Archived }), 'new-workspace-from-this'),
     ).toBeDefined();

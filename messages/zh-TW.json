@@ -8624,6 +8624,8 @@
   "settings_labs_plainFolders_description": "將新工作區建立為不使用 Git 的一般資料夾。關閉後，現有的一般資料夾工作區仍可正常運作。",
   "settings_labs_tabGroups_label": "分頁群組",
   "settings_labs_tabGroups_description": "將工作區分頁歸入具名稱和顏色的群組。關閉後，群組會保留但隱藏。",
+  "settings_labs_relatedWorkspaces_label": "相關工作區",
+  "settings_labs_relatedWorkspaces_description": "為有父工作區或子工作區的工作區在側邊欄中顯示「相關」區段，在首頁顯示「譜系」檢視，並提供「從此新建工作區」。關閉後，父子連結會保留。",
   "settings_labs_browserPagesInMain_label": "主程序中的瀏覽器頁面",
   "settings_labs_browserPagesInMain_description": "將瀏覽器分頁作為原生頁面執行，在視窗之間移動時保留狀態，並可將任何分頁在獨立的全螢幕視窗中開啟。重新啟動 Intent 後生效。",
   "tabWindow_openInOwnWindow_label": "在獨立視窗中開啟",

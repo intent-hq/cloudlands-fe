@@ -259,6 +259,18 @@ const APP_SETTING_DEFINITIONS: readonly AppSettingDefinition[] = [
     apply: { kind: 'redux-action', action: 'userPreferences/setLabsTabGroupsEnabled' },
   },
   {
+    path: 'labs.relatedWorkspaces',
+    label: 'Related workspaces (Labs)',
+    description:
+      'Show a Related section in the workspace sidebar for workspaces with a parent or children, the Lineage view on Home, and New workspace from this. Parent links are kept while disabled.',
+    category: 'labs',
+    type: 'boolean',
+    source: 'local-storage',
+    storageKey: 'labs:relatedWorkspacesEnabled',
+    defaultValue: false,
+    apply: { kind: 'redux-action', action: 'userPreferences/setLabsRelatedWorkspacesEnabled' },
+  },
+  {
     path: 'labs.sshMachineSetup',
     label: 'SSH machine setup (Labs)',
     description:

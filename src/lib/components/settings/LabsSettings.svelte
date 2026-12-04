@@ -7,11 +7,13 @@
     setLabsPlainFolderWorkspacesEnabled,
     setLabsSshMachineSetupEnabled,
     setLabsTabGroupsEnabled,
+    setLabsRelatedWorkspacesEnabled,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import {
     selectLabsPlainFolderWorkspacesEnabled,
     selectLabsSshMachineSetupEnabled,
     selectLabsTabGroupsEnabled,
+    selectLabsRelatedWorkspacesEnabled,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { browserViewsLab } from '$lib/components/browser/main-owned-browser-page';
   import { setBrowserViewsLabRequested } from '$store/renderer/slices/browser-views-lab/browser-views-lab-slice';
@@ -21,6 +23,7 @@
   const sshMachineSetup$ = selectLabsSshMachineSetupEnabled();
   const plainFolders$ = selectLabsPlainFolderWorkspacesEnabled();
   const tabGroups$ = selectLabsTabGroupsEnabled();
+  const relatedWorkspaces$ = selectLabsRelatedWorkspacesEnabled();
   const desktop = isElectronPlatform();
   const browserPagesLab$ = browserViewsLab;
   const intentAppsLab$ = selectIntentAppsLabEnabled();
@@ -65,6 +68,17 @@
               get: () => $tabGroups$,
               set: (enabled) => {
                 appStore.dispatch(setLabsTabGroupsEnabled(enabled));
+              },
+            },
+            {
+              kind: 'switch',
+              id: 'labs-related-workspaces',
+              size: 'sm',
+              label: m.settings_labs_relatedWorkspaces_label(),
+              description: m.settings_labs_relatedWorkspaces_description(),
+              get: () => $relatedWorkspaces$,
+              set: (enabled) => {
+                appStore.dispatch(setLabsRelatedWorkspacesEnabled(enabled));
               },
             },
             {

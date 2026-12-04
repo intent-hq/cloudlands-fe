@@ -254,6 +254,7 @@ export const mockUserPreferences: UserPreferencesState = {
   labsMultiplayerEnabled: true,
   labsPlainFolderWorkspacesEnabled: false,
   labsTabGroupsEnabled: false,
+  labsRelatedWorkspacesEnabled: false,
   labsSshMachineSetupEnabled: false,
   nativeReviewEnabled: false,
   preferencesHydrated: true,
