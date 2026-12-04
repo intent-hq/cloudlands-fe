@@ -56,12 +56,17 @@ import { selectSpecialists } from '../../specialists/specialists-selectors';
 import { rememberWorkspaceInitializerRecentSpecialist } from '../../workspace-initializer/workspace-initializer-slice';
 import {
   bulkUpdateWorkspaceEntities,
+  isWorkspaceUpsertNoop,
   markWorkspacePendingDeletion,
   removeWorkspaceEntity,
   setWorkspaceEntity,
   updateWorkspaceEntity,
 } from '../../workspace/workspace-slice';
-import { selectWorkspaceById, selectWorkspaceItems } from '../../workspace/workspace-selectors';
+import {
+  selectWorkspaceById,
+  selectWorkspaceItems,
+  selectWorkspaceSliceState,
+} from '../../workspace/workspace-selectors';
 import { workspaceDeleted } from '../../workspace-lifecycle/workspace-lifecycle-slice';
 import { workspaceClient } from '../../workspace/utils/workspace.client';
 import {
@@ -563,8 +568,13 @@ function* loadRetiredWorkspaces(
       } else rows.delete(journaled.payload[0] as string);
     };
     for (const journaled of yield* flush(changes)) record(journaled);
+    // Every surface activation re-reads this list: skip rows already stored as
+    // served, since each dispatch re-runs every selector channel.
+    const current = yield* selectWorkspaceSliceState.effect();
     for (const row of rows.values()) {
-      if (row.status === WorkspaceStatusEnum.Retired) yield* put(setWorkspaceEntity(row));
+      if (row.status !== WorkspaceStatusEnum.Retired || isWorkspaceUpsertNoop(current, row))
+        continue;
+      yield* put(setWorkspaceEntity(row));
     }
   } catch (error) {
     logger.warn('workspace.list { includeRetired } failed', { error });

@@ -1,6 +1,6 @@
 import type { PullRequestInfo, Workspace, WorkspaceDiffSummary } from '$shared/types';
 import { WorkspaceStatusEnum } from '$shared/types';
-import { shallowEqual } from 'fast-equals';
+import { deepEqual, shallowEqual } from 'fast-equals';
 import {
   backendReconnected,
   workspaceDeleted,
@@ -384,6 +384,44 @@ function mergeWorkspaceEnrichment(
   };
 }
 
+/**
+ * Plain entity upserts carry per-workspace `workspace.update`-style
+ * projections whose `pullRequests` is the unmerged stored list (§6.9) — union
+ * it with the current pool instead of replacing. An authoritative
+ * `workspace.get` read (`detailRead`) is applied as served.
+ */
+function mergeWorkspaceUpsert(
+  state: WorkspaceState,
+  workspace: Workspace,
+  detailRead: boolean,
+): { existing: Workspace | undefined; merged: Workspace } {
+  const existing = getWorkspaceById(state.workspaces, workspace.id);
+  const merged = applyPendingWorkspaceTitle(
+    state,
+    mergeWorkspaceEnrichment(existing, workspace, detailRead ? 'detail' : 'union'),
+  );
+  return { existing, merged };
+}
+
+/**
+ * True when a plain `setWorkspaceEntity(workspace)` would leave the stored row
+ * as it is, so a caller re-applying a bulk read can skip the dispatch. An
+ * absent key and an `undefined` one count as equal.
+ */
+export function isWorkspaceUpsertNoop(state: WorkspaceState, workspace: Workspace): boolean {
+  if (state.pendingDeletions[workspace.id] || workspace.pendingDeleteAt) return false;
+  const pushed = state.pushedTaskStats[workspace.id];
+  const { existing, merged } = mergeWorkspaceUpsert(
+    state,
+    pushed ? { ...workspace, taskStats: pushed } : workspace,
+    false,
+  );
+  if (!existing) return false;
+  return Object.entries(merged).every(([key, value]) =>
+    deepEqual(value, existing[key as keyof Workspace]),
+  );
+}
+
 function mergeLocalWorkspaceUpdate(existing: Workspace, changes: Partial<Workspace>): Workspace {
   const merged: Workspace = {
     ...existing,
@@ -651,16 +689,8 @@ workspaceReducer.with(setWorkspaceEntity, (state, { payload: [workspace, options
   workspace = state.pushedTaskStats[workspace.id]
     ? { ...workspace, taskStats: state.pushedTaskStats[workspace.id] }
     : workspace;
-  const existing = getWorkspaceById(state.workspaces, workspace.id);
   const detailRead = options?.detailRead === true;
-  // Plain entity upserts carry per-workspace `workspace.update`-style
-  // projections whose `pullRequests` is the unmerged stored list (§6.9) —
-  // union it with the current pool instead of replacing. An authoritative
-  // `workspace.get` read (`detailRead`) is applied as served.
-  const merged = applyPendingWorkspaceTitle(
-    state,
-    mergeWorkspaceEnrichment(existing, workspace, detailRead ? 'detail' : 'union'),
-  );
+  const { existing, merged } = mergeWorkspaceUpsert(state, workspace, detailRead);
   // `upsertItem` shallow-merges over the stored item, so a field the detail
   // read omits would survive it; a detail read replaces the row outright.
   const workspaces = !existing
