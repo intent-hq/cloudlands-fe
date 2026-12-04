@@ -9690,5 +9690,18 @@
   "workspace_lineage_related_noMatch_label": "Aucun espace de travail correspondant",
   "workspace_lineage_related_archived_label": "Archivé",
   "home_lineage_view": "Vue de filiation",
-  "home_lineage_noMatch_description": "Aucun espace de travail avec un parent ou des enfants ne correspond à ces filtres."
+  "home_lineage_noMatch_description": "Aucun espace de travail avec un parent ou des enfants ne correspond à ces filtres.",
+  "hardwareConsole_voice_whisperModelMissing_error": "Le modèle Whisper local n'est pas téléchargé. Téléchargez-le dans les Réglages.",
+  "settings_voice_whisper_label": "Whisper local",
+  "settings_voice_whisper_description": "Transcrit sur l'ordinateur qui exécute Intent, sans clé d'API, donc l'audio reste sur cette machine.",
+  "settings_voice_whisper_model_ariaLabel": "Modèle Whisper local",
+  "settings_voice_whisper_englishModel": "{name} (anglais)",
+  "settings_voice_whisper_downloaded_ariaLabel": "Téléchargé",
+  "settings_voice_whisper_download": "Télécharger",
+  "settings_voice_whisper_delete": "Supprimer",
+  "settings_voice_whisper_downloading": "Téléchargement {percent}",
+  "settings_voice_whisper_downloadError": "Échec du téléchargement : {error}",
+  "settings_voice_whisper_loadFailed_error": "Impossible de charger les modèles Whisper locaux.",
+  "settings_voice_whisper_downloadFailed_error": "Impossible de lancer le téléchargement du modèle.",
+  "settings_voice_whisper_deleteFailed_error": "Impossible de supprimer le modèle."
 }

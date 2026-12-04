@@ -9690,5 +9690,18 @@
   "workspace_lineage_related_noMatch_label": "沒有符合的工作區",
   "workspace_lineage_related_archived_label": "已封存",
   "home_lineage_view": "譜系檢視",
-  "home_lineage_noMatch_description": "沒有具有父項或子項的工作區符合這些篩選條件。"
+  "home_lineage_noMatch_description": "沒有具有父項或子項的工作區符合這些篩選條件。",
+  "hardwareConsole_voice_whisperModelMissing_error": "尚未下載本機 Whisper 模型。請在設定中下載。",
+  "settings_voice_whisper_label": "本機 Whisper",
+  "settings_voice_whisper_description": "在執行 Intent 的電腦上轉錄，不需 API 金鑰，音訊不會離開該裝置。",
+  "settings_voice_whisper_model_ariaLabel": "本機 Whisper 模型",
+  "settings_voice_whisper_englishModel": "{name}（英文）",
+  "settings_voice_whisper_downloaded_ariaLabel": "已下載",
+  "settings_voice_whisper_download": "下載",
+  "settings_voice_whisper_delete": "刪除",
+  "settings_voice_whisper_downloading": "正在下載 {percent}",
+  "settings_voice_whisper_downloadError": "下載失敗：{error}",
+  "settings_voice_whisper_loadFailed_error": "無法載入本機 Whisper 模型。",
+  "settings_voice_whisper_downloadFailed_error": "無法開始下載模型。",
+  "settings_voice_whisper_deleteFailed_error": "無法刪除模型。"
 }

@@ -2532,11 +2532,14 @@ export interface VoiceTranscribeContext {
   keyterms?: string[];
 }
 
+/** Transcription providers `voice.transcribe` accepts per call (PROTOCOL §5.41). */
+export type VoiceTranscribeProvider = 'elevenlabs' | 'openai' | 'fal' | 'whisper';
+
 /** `voice.transcribe` result (PROTOCOL §5.41). */
 export interface VoiceTranscribeResult {
   text: string;
   /** The provider that actually served the request. */
-  provider: 'elevenlabs' | 'openai';
+  provider: VoiceTranscribeProvider;
   /** Transcribed audio duration in ms; always present, `null` when unknown. */
   durationMs: number | null;
 }
@@ -2545,6 +2548,40 @@ export interface VoiceTranscribeResult {
 export interface VoiceWorkspaceVocabularyResult {
   /** The auto-derived workspace terms only (user `voice.vocabulary` not merged in). */
   terms: string[];
+}
+
+/** Local Whisper model ids accepted by `voice.whisper.model` (PROTOCOL §5.41). */
+export type VoiceWhisperModelId =
+  'tiny' | 'base' | 'base.en' | 'small' | 'small.en' | 'large-v3-turbo-q5_0';
+
+/** Download state of one local Whisper model (PROTOCOL §5.41). */
+export type VoiceWhisperModelState = 'absent' | 'downloading' | 'ready';
+
+/** One row of `voice.whisperModels.list` (PROTOCOL §5.41). */
+export interface VoiceWhisperModel {
+  id: VoiceWhisperModelId;
+  sizeBytes: number;
+  englishOnly: boolean;
+  state: VoiceWhisperModelState;
+  downloadedBytes: number;
+  /** Last failed download; cleared by the next download or delete. */
+  error: string | null;
+}
+
+/** `voice.whisperModels.list` result (PROTOCOL §5.41). */
+export interface VoiceWhisperModelsListResult {
+  models: VoiceWhisperModel[];
+  /** The `voice.whisper.model` setting. */
+  selected: VoiceWhisperModelId;
+}
+
+export interface VoiceWhisperModelsClient {
+  /** `voice.whisperModels.list`: every curated model with its download state. */
+  list(): Promise<VoiceWhisperModelsListResult>;
+  /** `voice.whisperModels.download`: starts a background download (idempotent); poll `list` for progress. */
+  download(model: VoiceWhisperModelId): Promise<{ state: 'downloading' | 'ready' }>;
+  /** `voice.whisperModels.delete`: deletes the file and cancels a running download. */
+  delete(model: VoiceWhisperModelId): Promise<{ deleted: boolean }>;
 }
 
 export interface VoiceClient {
@@ -2556,12 +2593,15 @@ export interface VoiceClient {
    * (tolerant server-side: a stale/unknown id is never an error).
    * THROWS on transport/daemon errors — including the descriptive
    * no-API-key `-32603` — so callers surface them explicitly.
+   * `provider` pins the provider the audio format was chosen for; without
+   * it the daemon uses its `voice.provider` setting.
    */
   transcribe(
     audio: Blob,
     mimeType: string,
     context?: VoiceTranscribeContext,
     workspaceId?: string,
+    provider?: VoiceTranscribeProvider,
   ): Promise<VoiceTranscribeResult>;
   /**
    * A workspace's auto-derived vocabulary (`voice.getWorkspaceVocabulary`,
@@ -2570,6 +2610,11 @@ export interface VoiceClient {
    * an unknown id is the standard not-found `-32602`.
    */
   getWorkspaceVocabulary(workspaceId: string): Promise<VoiceWorkspaceVocabularyResult>;
+  /**
+   * Local Whisper model management (PROTOCOL §5.41), OwnerOnly. Gate every
+   * call on `server.capabilities.localWhisper`; older daemons lack the methods.
+   */
+  readonly whisperModels: VoiceWhisperModelsClient;
 }
 
 export interface BrowserClient {

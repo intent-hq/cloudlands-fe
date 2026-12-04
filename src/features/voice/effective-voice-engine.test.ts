@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { createCollection } from '@themislib/themis/utils/collections/collection-utils';
+import type { VoiceWhisperModel } from './voice-settings-service';
 import {
   resolveEffectiveVoiceEngine,
   type EffectiveVoiceEngineInputs,
@@ -11,6 +13,8 @@ function inputs(overrides: Partial<EffectiveVoiceEngineInputs> = {}): EffectiveV
     osEngineAvailable: false,
     provider: 'elevenlabs',
     keyConfigured: { elevenlabs: false, openai: false },
+    whisperModels: null,
+    whisperModel: null,
     ...overrides,
   };
 }
@@ -59,5 +63,58 @@ describe('resolveEffectiveVoiceEngine', () => {
 
   it('never gates on unsettled state: daemon while the initial read is loading', () => {
     expect(resolveEffectiveVoiceEngine(inputs({ isLoading: true }))).toBe('daemon');
+  });
+});
+
+function whisperModel(
+  id: VoiceWhisperModel['id'],
+  state: VoiceWhisperModel['state'],
+): VoiceWhisperModel {
+  return {
+    id,
+    sizeBytes: 147_951_465,
+    englishOnly: id.endsWith('.en'),
+    state,
+    downloadedBytes: state === 'ready' ? 147_951_465 : 0,
+    error: null,
+  };
+}
+
+describe('local Whisper configuration', () => {
+  const whisper = (models: VoiceWhisperModel[] | null, selected: VoiceWhisperModel['id'] | null) =>
+    inputs({
+      provider: 'whisper',
+      whisperModels: models === null ? null : createCollection('id', models),
+      whisperModel: selected,
+    });
+
+  it('is configured only when the SELECTED model is ready', () => {
+    const models = [whisperModel('tiny', 'ready'), whisperModel('base', 'absent')];
+    expect(resolveEffectiveVoiceEngine(whisper(models, 'tiny'))).toBe('daemon');
+    expect(resolveEffectiveVoiceEngine(whisper(models, 'base'))).toBe('unavailable');
+  });
+
+  it('treats a downloading model as not configured', () => {
+    expect(
+      resolveEffectiveVoiceEngine(whisper([whisperModel('base', 'downloading')], 'base')),
+    ).toBe('unavailable');
+  });
+
+  it('ignores cloud API keys for whisper', () => {
+    const resolved = resolveEffectiveVoiceEngine({
+      ...whisper([whisperModel('base', 'absent')], 'base'),
+      keyConfigured: { elevenlabs: true, openai: true },
+    });
+    expect(resolved).toBe('unavailable');
+  });
+
+  it('a missing model behaves like a missing key: OS fallback, else unavailable', () => {
+    const missing = whisper([whisperModel('base', 'absent')], 'base');
+    expect(resolveEffectiveVoiceEngine({ ...missing, osEngineAvailable: true })).toBe('os');
+    expect(resolveEffectiveVoiceEngine(missing)).toBe('unavailable');
+  });
+
+  it('never gates before the model list has loaded', () => {
+    expect(resolveEffectiveVoiceEngine(whisper(null, null))).toBe('daemon');
   });
 });

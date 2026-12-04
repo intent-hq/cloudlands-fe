@@ -9690,5 +9690,18 @@
   "workspace_lineage_related_noMatch_label": "No hay espacios de trabajo coincidentes",
   "workspace_lineage_related_archived_label": "Archivado",
   "home_lineage_view": "Vista de linaje",
-  "home_lineage_noMatch_description": "Ningún espacio de trabajo con padre o hijos coincide con estos filtros."
+  "home_lineage_noMatch_description": "Ningún espacio de trabajo con padre o hijos coincide con estos filtros.",
+  "hardwareConsole_voice_whisperModelMissing_error": "El modelo local de Whisper no está descargado. Descárgalo en Configuración.",
+  "settings_voice_whisper_label": "Whisper local",
+  "settings_voice_whisper_description": "Transcribe en el ordenador que ejecuta Intent, sin clave de API, así que el audio se queda en esa máquina.",
+  "settings_voice_whisper_model_ariaLabel": "Modelo local de Whisper",
+  "settings_voice_whisper_englishModel": "{name} (inglés)",
+  "settings_voice_whisper_downloaded_ariaLabel": "Descargado",
+  "settings_voice_whisper_download": "Descargar",
+  "settings_voice_whisper_delete": "Eliminar",
+  "settings_voice_whisper_downloading": "Descargando {percent}",
+  "settings_voice_whisper_downloadError": "Error en la descarga: {error}",
+  "settings_voice_whisper_loadFailed_error": "No se pudieron cargar los modelos locales de Whisper.",
+  "settings_voice_whisper_downloadFailed_error": "No se pudo iniciar la descarga del modelo.",
+  "settings_voice_whisper_deleteFailed_error": "No se pudo eliminar el modelo."
 }

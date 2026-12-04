@@ -1,13 +1,17 @@
 import type {
   VoiceFalModel,
   VoiceKeyConfiguration,
+  VoiceKeyProvider,
   VoiceOpenAiModel,
   VoiceProvider,
+  VoiceWhisperModelId,
+  VoiceWhisperModelsListResult,
 } from '$features/voice/voice-settings-service';
 import { VOICE_VOCABULARY_TERM_MAX_LENGTH } from '$features/voice/voice-settings-constants';
 import type { VoiceEngine } from '$features/voice/voice-engine-preference';
 import { createAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
+import { createCollection } from '@themislib/themis/utils/collections/collection-utils';
 import type { VoiceInputDevice, VoiceSettingsSliceState } from './voice-settings-types';
 
 export const initialState: VoiceSettingsSliceState = {
@@ -17,6 +21,10 @@ export const initialState: VoiceSettingsSliceState = {
   osEngineAvailable: false,
   provider: 'elevenlabs',
   keyConfigured: { elevenlabs: false, openai: false },
+  whisperModels: null,
+  whisperModel: null,
+  whisperModelPending: false,
+  whisperBusyModel: null,
   vocabulary: null,
   openaiModel: null,
   language: null,
@@ -52,10 +60,51 @@ export const setVoiceOsEngineAvailable = createAction<[available: boolean]>(
 
 /** Trigger: store a pasted API key under the provider's secrets-file path */
 export const saveVoiceKey =
-  createAction<[provider: VoiceProvider, apiKey: string]>('voiceSettings/saveKey');
+  createAction<[provider: VoiceKeyProvider, apiKey: string]>('voiceSettings/saveKey');
 
 /** Trigger: clear a stored API key (`settings.reset` deletes the secrets-file entry) */
-export const clearVoiceKey = createAction<[provider: VoiceProvider]>('voiceSettings/clearKey');
+export const clearVoiceKey = createAction<[provider: VoiceKeyProvider]>('voiceSettings/clearKey');
+
+/**
+ * Trigger: re-read `voice.whisperModels.list` (capability-gated). The saga
+ * keeps polling about once a second while any model is downloading.
+ */
+export const refreshVoiceWhisperModels = createAction('voiceSettings/refreshWhisperModels');
+
+/** Hydrate the local Whisper model list (`null` clears it: no capability or a failed read) */
+export const setVoiceWhisperModels = createAction<[result: VoiceWhisperModelsListResult | null]>(
+  'voiceSettings/setWhisperModels',
+);
+
+/** Trigger: persist the local Whisper model through `settings.update` */
+export const changeVoiceWhisperModel = createAction<[model: VoiceWhisperModelId]>(
+  'voiceSettings/changeWhisperModel',
+);
+
+/** Set the selected Whisper model directly (optimistic apply or rollback) */
+export const setVoiceWhisperModelValue = createAction<[model: VoiceWhisperModelId | null]>(
+  'voiceSettings/setWhisperModelValue',
+);
+
+/** Mark a `voice.whisper.model` write as in flight */
+export const setVoiceWhisperModelPending = createAction<[pending: boolean]>(
+  'voiceSettings/setWhisperModelPending',
+);
+
+/** Trigger: start downloading a local Whisper model */
+export const downloadVoiceWhisperModel = createAction<[model: VoiceWhisperModelId]>(
+  'voiceSettings/downloadWhisperModel',
+);
+
+/** Trigger: delete a local Whisper model (also cancels a running download) */
+export const deleteVoiceWhisperModel = createAction<[model: VoiceWhisperModelId]>(
+  'voiceSettings/deleteWhisperModel',
+);
+
+/** Set the Whisper model with an in-flight download/delete request */
+export const setVoiceWhisperBusyModel = createAction<[model: VoiceWhisperModelId | null]>(
+  'voiceSettings/setWhisperBusyModel',
+);
 
 /**
  * Trigger + optimistic reducer: append a vocabulary term. Trimmed; blank,
@@ -157,12 +206,12 @@ export const setVoiceInputDevices = createAction<[devices: VoiceInputDevice[]]>(
 );
 
 /** Set one provider's key-configured flag */
-export const setVoiceKeyConfigured = createAction<[provider: VoiceProvider, configured: boolean]>(
-  'voiceSettings/setKeyConfigured',
-);
+export const setVoiceKeyConfigured = createAction<
+  [provider: VoiceKeyProvider, configured: boolean]
+>('voiceSettings/setKeyConfigured');
 
 /** Set the provider with an in-flight key operation */
-export const setVoiceBusyProvider = createAction<[provider: VoiceProvider | null]>(
+export const setVoiceBusyProvider = createAction<[provider: VoiceKeyProvider | null]>(
   'voiceSettings/setBusyProvider',
 );
 
@@ -246,6 +295,23 @@ voiceSettingsReducer.with(setVoiceKeyConfigured, (state, { payload: [provider, c
 voiceSettingsReducer.with(setVoiceBusyProvider, (state, { payload: [provider] }) => ({
   ...state,
   busyProvider: provider,
+}));
+voiceSettingsReducer.with(setVoiceWhisperModels, (state, { payload: [result] }) => ({
+  ...state,
+  whisperModels: result ? createCollection('id', result.models) : null,
+  whisperModel: state.whisperModelPending ? state.whisperModel : (result?.selected ?? null),
+}));
+voiceSettingsReducer.with(setVoiceWhisperModelPending, (state, { payload: [pending] }) => ({
+  ...state,
+  whisperModelPending: pending,
+}));
+voiceSettingsReducer.with(setVoiceWhisperModelValue, (state, { payload: [model] }) => ({
+  ...state,
+  whisperModel: model,
+}));
+voiceSettingsReducer.with(setVoiceWhisperBusyModel, (state, { payload: [model] }) => ({
+  ...state,
+  whisperBusyModel: model,
 }));
 voiceSettingsReducer.with(setVoiceSettingsError, (state, { payload: [error] }) => ({
   ...state,

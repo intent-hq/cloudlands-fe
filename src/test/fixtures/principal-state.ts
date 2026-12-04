@@ -44,6 +44,7 @@ export function admitLegacyPrincipal(
     remoteScripts?: 1;
     workspaceLineage?: 1;
     lineageSenderVerified?: 1;
+    localWhisper?: 1;
   } = {},
   daemonMode?: DaemonMode,
 ): void {

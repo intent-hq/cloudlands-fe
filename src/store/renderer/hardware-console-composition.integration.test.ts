@@ -244,7 +244,13 @@ describe('hardware-console production composition', () => {
     });
     expect(invoke).toHaveBeenCalledWith(IPC_CHANNELS.BACKEND.REQUEST, {
       method: 'voice.transcribe',
-      params: { audio: 'AQID', mimeType: 'audio/webm', workspaceId: 'ws-1' },
+      // The provider the app chose the audio format for is pinned per call (§5.41).
+      params: {
+        audio: 'AQID',
+        mimeType: 'audio/webm',
+        workspaceId: 'ws-1',
+        provider: 'elevenlabs',
+      },
       timeoutMs: 120_000,
     });
     await vi.waitFor(() => expect(input.value).toContain('Transcribed composition prompt'));
