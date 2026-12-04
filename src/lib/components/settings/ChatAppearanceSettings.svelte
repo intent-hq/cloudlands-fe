@@ -60,6 +60,7 @@
       size="sm"
       class="mb-auto"
       checked={$collapseToolRuns}
+      disabled={$collapseIntermediateOutput}
       onCheckedChange={(enabled) => appStore.dispatch(setCollapseToolRuns(enabled))}
       ariaLabel={m.settings_appearance_collapseToolRuns_label()}
     />

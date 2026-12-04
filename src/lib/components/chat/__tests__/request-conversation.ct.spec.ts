@@ -50,9 +50,13 @@ test('quiet updates open independently while the meaningful reply stays visible'
   await expect(second).toHaveAttribute('aria-expanded', 'false');
   await expect(first).toHaveAccessibleName(/Export agent/);
   await expect(second).toHaveAccessibleName(/Export agent/);
-  await expect(first.getByTestId('request-background-source')).toHaveText('Export agent · message');
-  await expect(second.getByTestId('request-background-source')).toHaveText(
-    'Export agent · message',
+  // One sender: the summary names it, so each row shows the update's own first line.
+  await expect(component.getByTestId('request-background-sender')).toHaveCount(0);
+  await expect(first.getByTestId('request-background-preview')).toHaveText(
+    'Review fixes in, 49 checks pass. Waiting on its type check.',
+  );
+  await expect(second.getByTestId('request-background-preview')).toHaveText(
+    'Export agent is waiting on its type check',
   );
   await expect(
     component.getByText('The split button is done and already merged into your app.'),

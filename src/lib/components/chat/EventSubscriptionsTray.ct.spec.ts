@@ -15,10 +15,11 @@ const rowFor = (component: Locator, id: string) =>
 const detailsFor = (page: Page, id: string) =>
   page.locator(`[data-testid="watch-pill-details"][data-watch-id="${id}"]`);
 
-/** Focus opens a category; a category that already holds focus opens with Enter. */
+/** Focus alone never opens a category; Enter (or a click) does. */
 async function openCategory(component: Locator, id: string) {
   const category = categoryFor(component, id);
   await category.focus();
+  await expect(category).toBeFocused();
   if ((await category.getAttribute('aria-expanded')) !== 'true') await category.press('Enter');
   await expectOpen(component, id);
 }
@@ -84,7 +85,8 @@ for (const scenario of [
       if (!visible) continue;
       const category = categoryFor(component, id);
       await category.focus();
-      await expectOpen(component, id);
+      await expect(category).toHaveAttribute('aria-expanded', 'false');
+      await openCategory(component, id);
       await page.keyboard.press('Escape');
       await expect(category).toHaveAttribute('aria-expanded', 'false');
       await expect(category).toBeFocused();
@@ -106,8 +108,7 @@ test('rows open their detail card and keyboard focus returns through the tray', 
   await expect(component.getByTestId('watch-tray')).not.toContainText('Expired timer');
   await expect(component.getByTestId('watch-tray')).not.toContainText('Another conversation');
   await expect(watch).not.toBeVisible();
-  await hooks.focus();
-  await expectOpen(component, 'hooks');
+  await openCategory(component, 'hooks');
   await page.keyboard.press('ArrowUp');
   await expect(watch).toBeFocused();
   await page.keyboard.press('Enter');
@@ -140,6 +141,11 @@ test('clicking a category pins its list and clicking again closes it', async ({ 
   await categoryFor(component, 'history').click();
   await expect(categoryFor(component, 'history')).toHaveAttribute('aria-expanded', 'false');
   await expect(panelFor(component, 'history')).not.toBeVisible();
+  await queued.click();
+  await expectOpen(component, 'queued');
+  await component.getByRole('textbox', { name: 'Message draft' }).click();
+  await expect(queued).toHaveAttribute('aria-expanded', 'false');
+  await expect(panelFor(component, 'queued')).not.toBeVisible();
 });
 
 test('narrow tray keeps queued inputs and past events distinct after the watch fires', async ({
@@ -150,12 +156,15 @@ test('narrow tray keeps queued inputs and past events distinct after the watch f
   const component = await mount(Host, { props: { queued: true } });
   await component.getByRole('button', { name: 'Fire watch' }).click();
   await expect(categoryFor(component, 'hooks')).toHaveCount(0);
-  const queued = categoryFor(component, 'queued');
-  await queued.focus();
+  await openCategory(component, 'queued');
   await expect(rowFor(component, QUEUED_ROW)).toBeVisible();
   await expect(rowFor(component, HISTORY_ROW)).not.toBeVisible();
   await page.keyboard.press('ArrowRight');
-  await expect(categoryFor(component, 'history')).toBeFocused();
+  const history = categoryFor(component, 'history');
+  await expect(history).toBeFocused();
+  await expect(history).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Enter');
+  await expectOpen(component, 'history');
   await expect(rowFor(component, HISTORY_ROW)).toBeVisible();
   await expect(rowFor(component, QUEUED_ROW)).not.toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -206,7 +215,7 @@ test('mixed watches and queued inputs retain keyboard management and the draft',
   await page.keyboard.press('Escape');
   await expect(queued).toBeFocused();
   const history = categoryFor(component, 'history');
-  await history.focus();
+  await openCategory(component, 'history');
   await rowFor(component, HISTORY_ROW).click();
   await expect(detailsFor(page, HISTORY_ROW)).toContainText('Previous release result');
   await page.keyboard.press('Escape');
@@ -230,12 +239,12 @@ test('tray follows authoritative attention, watch, queued and history transition
   await expect(categoryFor(component, 'hooks')).toBeVisible();
   await component.getByRole('button', { name: 'Fire watch', exact: true }).click();
   await expect(categoryFor(component, 'hooks')).toHaveCount(0);
-  await queued.focus();
+  await openCategory(component, 'queued');
   await expect(rowFor(component, QUEUED_ROW)).toBeVisible();
   await page.keyboard.press('Escape');
   await component.getByRole('button', { name: 'Clear queued input', exact: true }).click();
   await expect(queued).toHaveCount(0);
-  await categoryFor(component, 'history').focus();
+  await openCategory(component, 'history');
   await expect(rowFor(component, HISTORY_ROW)).toBeVisible();
   await page.keyboard.press('Escape');
   await component.getByRole('button', { name: 'Clear history', exact: true }).click();
@@ -265,7 +274,9 @@ for (const theme of ['light', 'dark'] as const) {
       const category = categories.nth(index);
       await expect(category).toBeFocused();
       await expect(category).toBeInViewport();
-      await expect(category).toHaveAttribute('aria-expanded', 'true');
+      await expect(category).toHaveAttribute('aria-expanded', 'false');
+      await page.keyboard.press('Enter');
+      await expectOpen(component, (await category.getAttribute('data-watch-category')) ?? '');
       await info.attach(`watch-tray-${theme}-${index}.png`, {
         body: await component.screenshot(),
         contentType: 'image/png',

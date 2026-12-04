@@ -1,14 +1,17 @@
 import type { AgentMessage } from '$shared/types';
 import { getAutomaticMessageKind } from './event-wake-summary';
 import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution';
-import { getAnswerBoundary } from './answer-selection';
-import { prepareMessageBlocks } from './prepare-message-blocks';
+import { getAnswerBoundary, selectTurnAnswer } from './answer-selection';
+import { prepareMessageBlocks, suggestedPromptsFromBlocks } from './prepare-message-blocks';
 import { groupMessageBlocks } from './operational-run-collapse';
+import type { RenderContentBlock } from '$lib/utils/messageParser';
 
 export interface LiveRequestUpdateSection {
   id: string;
   input: AgentMessage;
   messages: AgentMessage[];
+  /** The reply renders below the updates row; this section keeps only its trigger. */
+  replySurfaced?: true;
 }
 
 export type LiveRequestTimelineEntry =
@@ -26,6 +29,8 @@ export type LiveRequestTimelineEntry =
       input: AgentMessage | null;
       messages: AgentMessage[];
       isStreaming?: boolean;
+      /** Update section whose settled reply was lifted out of the updates row. */
+      surfacedFrom?: string;
     }
   | {
       kind: 'updates';
@@ -222,4 +227,190 @@ export function projectLiveRequestTimeline(
   }
 
   return entries;
+}
+
+export interface UpdateReplyClass {
+  /** Has a written answer or rich output, not only tool calls. */
+  written: boolean;
+  /** A short "no change / still waiting / already handled" note. */
+  noChange: boolean;
+  /** Images, files or a direct question: shown even mid-request. */
+  standout: boolean;
+}
+
+interface MessageAnswerFacts {
+  text: string;
+  rich: boolean;
+  chips: boolean;
+}
+
+const RICH_ANSWER_TYPES = new Set(['image', 'video', 'audio', 'file', 'nav-link']);
+const MARKDOWN_MEDIA = /!\[[^\]]*\]\([^)\s]+\)|\]\(intent:\/\/local\/file\//;
+const ADDRESSES_USER =
+  /\b(you|your|should i|shall i|want me|prefer|which|okay to|ok to|approve|permission)\b/i;
+const NO_CHANGE =
+  /(no change|nothing changed|still (running|waiting|in progress|pending|active|green|open)|already (covered|handled|verified|restored|included|published|fixed|done|recorded|merged|in place)|delayed (notice|update|notification)|earlier (run|notice|result|failure|check)|monitor(ing)? (continues|remains|is still)|(remains?|stays?) (green|active|open|mergeable|running)|nothing (needs|for you|to do|new)|no (further|new|action)|superseded|predates|duplicate|stale (notice|wake|event)|waiting (on|for))/i;
+const BOOKKEEPING_OPENER =
+  /^(waiting|still waiting|noted|ok|okay|got it|acknowledged|watching|no action|nothing to do|continuing|standing by)\b/i;
+const NO_CHANGE_MAX_LENGTH = 300;
+
+const answerFactsCache = [
+  new WeakMap<AgentMessage, MessageAnswerFacts>(),
+  new WeakMap<AgentMessage, MessageAnswerFacts>(),
+];
+
+function answerFacts(message: AgentMessage, reasoningAsText: boolean): MessageAnswerFacts {
+  const cache = answerFactsCache[reasoningAsText ? 1 : 0];
+  const cached = cache.get(message);
+  if (cached && !message.isStreaming) return cached;
+  const content = message.contentBlocks ?? [];
+  const blocks = groupMessageBlocks(
+    prepareMessageBlocks(content, { role: message.role, isStreaming: false, reasoningAsText }),
+    false,
+    false,
+  );
+  const texts: string[] = [];
+  let rich = false;
+  const visit = (items: readonly RenderContentBlock[]) => {
+    for (const block of items) {
+      if (block.type === 'content_group') {
+        if (!block.isReasoningPhase) visit(block.children);
+      } else if (block.type === 'text') texts.push(block.text ?? block.content ?? '');
+      else if (RICH_ANSWER_TYPES.has(block.type)) rich = true;
+    }
+  };
+  visit(selectTurnAnswer(blocks).answer);
+  const text = texts.join('\n\n').trim();
+  const facts = {
+    text,
+    rich: rich || MARKDOWN_MEDIA.test(text),
+    chips: suggestedPromptsFromBlocks(content, reasoningAsText).length > 0,
+  };
+  cache.set(message, facts);
+  return facts;
+}
+
+function asksUser(text: string): boolean {
+  const prose = text.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
+  return prose.split('\n').some((line) => {
+    const trimmed = line.replace(/[*_)\]]+$/, '').trim();
+    return trimmed.endsWith('?') && ADDRESSES_USER.test(trimmed);
+  });
+}
+
+/**
+ * Presentation heuristic for one reply: is it worth showing outside the
+ * updates row? English prose markers only; any rich output, question or
+ * suggested-prompt chips always count as substantive.
+ */
+export function classifyUpdateReply(
+  messages: readonly AgentMessage[],
+  options: { reasoningAsText?: boolean } = {},
+): UpdateReplyClass {
+  let text = '';
+  let rich = false;
+  let chips = false;
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    const facts = answerFacts(message, !!options.reasoningAsText);
+    rich ||= facts.rich;
+    if (facts.text || facts.rich) {
+      text = facts.text;
+      chips = facts.chips;
+    }
+  }
+  const written = rich || text.length > 0;
+  const question = written && asksUser(text);
+  return {
+    written,
+    noChange:
+      written &&
+      !rich &&
+      !question &&
+      !chips &&
+      text.length < NO_CHANGE_MAX_LENGTH &&
+      (NO_CHANGE.test(text) || BOOKKEEPING_OPENER.test(text)),
+    standout: rich || question,
+  };
+}
+
+export interface SurfaceUpdateRepliesOptions {
+  /** The agent is producing output; the tail update's reply has not settled. */
+  streaming?: boolean;
+  reasoningAsText?: boolean;
+}
+
+type ReplyCandidate = { cls: UpdateReplyClass; section?: LiveRequestUpdateSection };
+
+/**
+ * Condensed view: lift each request's closing answer, and any reply with
+ * images, files or a question to the user, out of the updates fold. The
+ * closing answer is the last written reply, or the last substantive one when
+ * the request ends on a no-change note. Replies still streaming stay in the
+ * row's live peek. The trigger stays in the row; entries are never mutated.
+ */
+export function surfaceUpdateReplies(
+  entries: readonly LiveRequestTimelineEntry[],
+  options: SurfaceUpdateRepliesOptions = {},
+): LiveRequestTimelineEntry[] {
+  const tail = entries.at(-1);
+  const liveSectionId =
+    options.streaming && tail?.kind === 'updates' && !tail.pendingInput
+      ? tail.sections.at(-1)?.id
+      : undefined;
+  const surfaced = new Set<string>();
+  let scope: ReplyCandidate[] = [];
+  const closeScope = () => {
+    const written = scope.filter((candidate) => candidate.cls.written);
+    let closing = written.at(-1);
+    if (closing?.cls.noChange) closing = written.findLast((candidate) => !candidate.cls.noChange);
+    if (closing?.section) surfaced.add(closing.section.id);
+    scope = [];
+  };
+  const classify = (messages: readonly AgentMessage[]) =>
+    classifyUpdateReply(messages, { reasoningAsText: options.reasoningAsText });
+
+  for (const entry of entries) {
+    if (entry.kind === 'request') closeScope();
+    else if (entry.kind === 'reply') {
+      if (!entry.isStreaming && entry.messages.length > 0)
+        scope.push({ cls: classify(entry.messages) });
+    } else if (entry.kind === 'updates') {
+      for (const section of entry.sections) {
+        if (
+          section.id === liveSectionId ||
+          section.messages.length === 0 ||
+          section.messages.some((message) => message.isStreaming)
+        )
+          continue;
+        const cls = classify(section.messages);
+        if (cls.standout) surfaced.add(section.id);
+        scope.push({ cls, section });
+      }
+    }
+  }
+  closeScope();
+  if (surfaced.size === 0) return [...entries];
+
+  return entries.flatMap((entry): LiveRequestTimelineEntry[] => {
+    if (entry.kind !== 'updates' || !entry.sections.some((s) => surfaced.has(s.id))) return [entry];
+    const lifted = entry.sections.filter((section) => surfaced.has(section.id));
+    return [
+      {
+        ...entry,
+        sections: entry.sections.map((section) =>
+          surfaced.has(section.id)
+            ? { ...section, messages: [], replySurfaced: true as const }
+            : section,
+        ),
+      },
+      ...lifted.map((section): LiveRequestTimelineEntry => ({
+        kind: 'reply',
+        id: `surfaced-${section.id}`,
+        input: section.input,
+        messages: section.messages,
+        surfacedFrom: section.id,
+      })),
+    ];
+  });
 }

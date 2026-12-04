@@ -21,6 +21,12 @@
     coalescedUpdates?: boolean;
     /** A long update list to scroll. */
     manyUpdates?: boolean;
+    /** An earlier update's closing answer surfaces while a newer update streams. */
+    surfacedStreaming?: boolean;
+    /** A group with exactly one update. */
+    singleUpdate?: boolean;
+    /** Two agents' reports interleaved, or one of every update kind. */
+    mixedUpdates?: 'senders' | 'kinds';
     updatesExpanded?: boolean;
     /** Open the update list without opening an update. */
     updatesListOpen?: boolean;
@@ -36,6 +42,10 @@
     /** Scroll an opened update's header this far past the top. */
     scrolledIntoUpdate?: number;
     height?: number;
+    /** The reader's own prompt runs long, with paragraphs and a list. */
+    longPrompt?: boolean;
+    /** Open the clamped prompts. */
+    promptsOpen?: boolean;
   }
   export const preview = definePreview<Props>({
     id: 'condensed-transcript',
@@ -53,6 +63,19 @@
       'quick-work': { props: { workDurationMs: 8_000, workToolCount: 2 } },
       'one-minute-work': { props: { workDurationMs: 60_000, workToolCount: 4 } },
       'three-minute-work': { props: { workDurationMs: 180_000, workToolCount: 6 } },
+      'expanded-work-pinned': {
+        props: {
+          workDurationMs: 600_000,
+          workToolCount: 18,
+          workExpanded: true,
+          scrolledDown: 320,
+          height: 640,
+        },
+      },
+      'long-prompt': { props: { workDurationMs: 180_000, workToolCount: 6, longPrompt: true } },
+      'long-prompt-open': {
+        props: { workDurationMs: 180_000, workToolCount: 6, longPrompt: true, promptsOpen: true },
+      },
       'expanded-work': {
         props: { workDurationMs: 600_000, workToolCount: 18, workExpanded: true },
       },
@@ -101,12 +124,20 @@
       'coalesced-updates': { props: { coalescedUpdates: true } },
       'older-updates': { props: { olderUpdates: true } },
       'many-updates-open': { props: { manyUpdates: true, updatesListOpen: true } },
+      'surfaced-streaming': { props: { surfacedStreaming: true } },
+      'single-update': { props: { singleUpdate: true } },
+      'single-update-open': { props: { singleUpdate: true, updatesListOpen: true } },
+      'mixed-senders': { props: { mixedUpdates: 'senders' } },
+      'mixed-senders-open': { props: { mixedUpdates: 'senders', updatesListOpen: true } },
+      'update-kinds-open': { props: { mixedUpdates: 'kinds', updatesListOpen: true } },
       'coalesced-updates-open': { props: { coalescedUpdates: true, updatesListOpen: true } },
       'older-updates-open': { props: { olderUpdates: true, updatesListOpen: true } },
       'streaming-notification-open': {
         props: { notificationPhase: 'working', updatesListOpen: true },
       },
       'delegated-request': { props: { delegated: true } },
+      'delegated-brief': { props: { delegated: true, scrolledDown: 0 } },
+      'delegated-brief-open': { props: { delegated: true, scrolledDown: 0, promptsOpen: true } },
       'delegated-request-pinned': { props: { delegated: true, scrolledDown: 480 } },
       'delegated-request-update': {
         props: { delegated: true, updatesExpanded: true, scrolledIntoUpdate: 120 },
@@ -142,11 +173,18 @@
     createNotificationWorkHistory,
     createOlderUpdateHistory,
     createCoalescedUpdateHistory,
+    createSurfacedStreamingHistory,
+    createSingleUpdateHistory,
     createManyUpdatesHistory,
     createDelegatedRequestHistory,
     delegatedParentAgentId,
+    withLongPrompt,
   } from './condensed-transcript.preview-fixtures';
   import { createAgentReportHistory } from './condensed-agent-report.preview-fixtures';
+  import {
+    createMixedSenderUpdateHistory,
+    createUpdateKindsHistory,
+  } from './update-group-readability.preview-fixtures';
   let {
     taskEvents = false,
     continuations = false,
@@ -159,6 +197,9 @@
     olderUpdates = false,
     coalescedUpdates = false,
     manyUpdates = false,
+    surfacedStreaming = false,
+    singleUpdate = false,
+    mixedUpdates,
     updatesExpanded = false,
     updatesListOpen = false,
     interruptedRequest = false,
@@ -173,7 +214,25 @@
     scrolledDown,
     scrolledIntoUpdate,
     height = 740,
+    longPrompt = false,
+    promptsOpen = false,
   }: Props = $props();
+  function openPrompts(node: HTMLElement) {
+    if (!promptsOpen) return;
+    const open = () => {
+      const toggles = node.querySelectorAll<HTMLButtonElement>(
+        '[data-testid="message-clamp-toggle"][aria-expanded="false"]',
+      );
+      toggles.forEach((toggle) => toggle.click());
+      return toggles.length > 0;
+    };
+    if (open()) return;
+    const observer = new MutationObserver(() => {
+      if (open()) observer.disconnect();
+    });
+    observer.observe(node, { childList: true, subtree: true });
+    return { destroy: () => observer.disconnect() };
+  }
   function scrollBack(node: HTMLElement) {
     const offset = scrolledBack;
     const down = scrolledDown;
@@ -283,17 +342,28 @@
         ]
       : agentReport
         ? createAgentReportHistory(agentReport === 'streaming' ? 'streaming' : 'settled')
-        : delegated
-          ? createDelegatedRequestHistory()
-          : manyUpdates
-            ? createManyUpdatesHistory()
-            : coalescedUpdates
-              ? createCoalescedUpdateHistory()
-              : olderUpdates
-                ? createOlderUpdateHistory()
-                : notificationPhase
-                  ? createNotificationWorkHistory(notificationPhase === 'pending', workEndsInTool)
-                  : undefined,
+        : mixedUpdates
+          ? mixedUpdates === 'senders'
+            ? createMixedSenderUpdateHistory()
+            : createUpdateKindsHistory()
+          : delegated
+            ? createDelegatedRequestHistory()
+            : surfacedStreaming
+              ? createSurfacedStreamingHistory()
+              : singleUpdate
+                ? createSingleUpdateHistory()
+                : manyUpdates
+                  ? createManyUpdatesHistory()
+                  : coalescedUpdates
+                    ? createCoalescedUpdateHistory()
+                    : olderUpdates
+                      ? createOlderUpdateHistory()
+                      : notificationPhase
+                        ? createNotificationWorkHistory(
+                            notificationPhase === 'pending',
+                            workEndsInTool,
+                          )
+                        : undefined,
   );
   const workHistory = $derived(
     workDurationMs === undefined
@@ -302,7 +372,9 @@
         ? createInterruptedWorkHistory(workDurationMs, workToolCount)
         : workLive
           ? createLiveWorkHistory(workToolCount, workEndsInTool, workSplit)
-          : createCompletedWorkHistory(workDurationMs, workToolCount),
+          : longPrompt
+            ? withLongPrompt(createCompletedWorkHistory(workDurationMs, workToolCount))
+            : createCompletedWorkHistory(workDurationMs, workToolCount),
   );
   const previousGetQueue = appClient.agents.getQueue;
   appClient.agents.getQueue = async (agentId, workspaceId) =>
@@ -316,6 +388,7 @@
 
 <div
   use:expandWork
+  use:openPrompts
   use:scrollBack
   bind:clientWidth={previewWidth}
   class="w-full min-w-0 max-w-full"
@@ -332,6 +405,8 @@
     liveStreaming={olderUpdates ||
     coalescedUpdates ||
     manyUpdates ||
+    singleUpdate ||
+    !!mixedUpdates ||
     interruptedRequest ||
     delegated ||
     agentReport === true

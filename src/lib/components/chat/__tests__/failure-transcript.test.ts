@@ -42,4 +42,40 @@ describe('failure transcript projection', () => {
     expect(result.history.map((run) => run.anchorMessageId)).toEqual(['first', 'second']);
     expect(result.collapsedMessageIds.has('partial')).toBe(false);
   });
+  it('folds failures whose reply only repeats the notice into one run and hides the copies', () => {
+    const reason = 'Failed to refresh OAuth token: another process is refreshing it';
+    const echo = (id: string, seq: number, text = reason): AgentMessage => ({
+      id,
+      seq,
+      role: 'assistant',
+      timestamp: '2026-10-07T06:00:00Z',
+      contentBlocks: [{ type: 'text', text }],
+    });
+    const wrapped = (id: string, seq: number): AgentMessage => ({
+      ...notice(id, seq),
+      contentBlocks: [
+        {
+          type: 'text',
+          text: `internal error: session/prompt failed: ${reason}: {"errorKind":"server_error"}`,
+          meta: { kind: 'turn-failure' },
+        },
+      ],
+    });
+    const result = project(
+      [echo('echo-1', 1), wrapped('fail-1', 2), echo('echo-2', 3), wrapped('fail-2', 4)],
+      [],
+    );
+    expect(result.history.map((run) => run.records.map((r) => r.messageId))).toEqual([
+      ['fail-1', 'fail-2'],
+    ]);
+    expect([...result.collapsedMessageIds].sort()).toEqual(['echo-1', 'echo-2', 'fail-2']);
+
+    // A reply that says anything else stays, and still separates the runs.
+    const distinct = project(
+      [wrapped('fail-1', 1), echo('reply', 2, 'Checking the sandbox'), wrapped('fail-2', 3)],
+      [],
+    );
+    expect(distinct.history.map((run) => run.anchorMessageId)).toEqual(['fail-1', 'fail-2']);
+    expect(distinct.collapsedMessageIds.has('reply')).toBe(false);
+  });
 });

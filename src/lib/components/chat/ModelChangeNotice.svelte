@@ -20,7 +20,15 @@
   import { faArrowRightArrowLeft } from '@fortawesome/free-solid-svg-icons';
   import { m } from '$shared/paraglide/messages.js';
   import { providerRefBaseId } from '$shared/provider-profiles';
-  import { formatModelChangeLabel, type ModelChangeNoticeInfo } from './model-change-notice';
+  import {
+    formatModelChangeLabel,
+    formatModelSwitchedToLabel,
+    type ModelChangeNoticeInfo,
+  } from './model-change-notice';
+  import Fa from 'svelte-fa';
+  import ChatOperationalRow from './ChatOperationalRow.svelte';
+  import { CHAT_OPERATIONAL_ICON_CLASS } from './operational-disclosure-row';
+  import { selectCollapseIntermediateOutput } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 
   interface Props {
     workspaceId?: string;
@@ -67,6 +75,8 @@
     toStore(() => notice.to ?? ''),
     toStore(() => workspaceId),
   );
+  // The condensed view reads the switch as a quiet row, like its other notices.
+  const condensed$ = selectCollapseIntermediateOutput();
   const label = $derived.by(() => {
     // Keep mounted transcript rows current when discovery or hydration supplies names.
     void $fromName$;
@@ -79,10 +89,29 @@
     void $catalogEntries$;
     void $fromBaseName$;
     void $toBaseName$;
-    return formatModelChangeLabel(notice, fallbackText, workspaceId);
+    return $condensed$
+      ? formatModelSwitchedToLabel(notice, fallbackText, workspaceId)
+      : formatModelChangeLabel(notice, fallbackText, workspaceId);
   });
 </script>
 
-<ChatInlineDivider icon={faArrowRightArrowLeft} class="model-change-notice">
-  <span class="min-w-0 break-words">{label}</span>
-</ChatInlineDivider>
+{#if $condensed$}
+  <div class="model-change-notice min-w-0" data-chat-notice>
+    {#snippet leading()}
+      <span class="inline-flex text-muted-foreground opacity-60">
+        <Fa icon={faArrowRightArrowLeft} class={CHAT_OPERATIONAL_ICON_CLASS} />
+      </span>
+    {/snippet}
+    {#snippet summary()}
+      <span
+        class="type-body block min-w-0 whitespace-normal break-words font-normal text-muted-foreground"
+        data-chat-notice-label>{label}</span
+      >
+    {/snippet}
+    <ChatOperationalRow {leading} {summary} multiline />
+  </div>
+{:else}
+  <ChatInlineDivider icon={faArrowRightArrowLeft} class="model-change-notice">
+    <span class="min-w-0 break-words">{label}</span>
+  </ChatInlineDivider>
+{/if}

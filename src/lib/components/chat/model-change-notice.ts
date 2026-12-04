@@ -147,3 +147,35 @@ export function formatModelChangeLabel(
     ? m.chat_modelChangeNotice_switched_label({ from: fromLabel, to: toLabel })
     : fallbackText;
 }
+
+/**
+ * The condensed view's notice names only the model now in use, by its display
+ * name ("Switched to Opus 5.5"). Provider and model ids stay out of the
+ * transcript; a side with no catalog name falls back to the full label.
+ */
+export function formatModelSwitchedToLabel(
+  notice: ModelChangeNoticeInfo,
+  fallbackText: string,
+  workspaceId?: string,
+): string {
+  const providerRef = notice.toProvider;
+  if (!providerRef) return formatModelChangeLabel(notice, fallbackText, workspaceId);
+  const state = appStore.state;
+  const baseId = providerRefBaseId(providerRef);
+  if (!notice.to) {
+    const provider = selectProviderDisplayName.select(state, baseId, workspaceId);
+    return provider
+      ? m.chat_modelChangeNotice_switchedTo_label({
+          to: m.chat_modelChangeNotice_profileDefaultModel_label({ provider }),
+        })
+      : formatModelChangeLabel(notice, fallbackText, workspaceId);
+  }
+  const name =
+    selectModelDisplayName.select(state, providerRef, notice.to, workspaceId) ??
+    (baseId !== providerRef
+      ? selectModelDisplayName.select(state, baseId, notice.to, workspaceId)
+      : undefined);
+  return name
+    ? m.chat_modelChangeNotice_switchedTo_label({ to: name })
+    : formatModelChangeLabel(notice, fallbackText, workspaceId);
+}

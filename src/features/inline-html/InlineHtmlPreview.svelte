@@ -73,6 +73,8 @@
   let documentHtml = $state('');
   let channel = $state('');
   let ready = $state(false);
+  // The frame stays behind the skeleton until it reports its height.
+  let sized = $state(false);
   let runtimeError = $state('');
   let contentHeight = $state(INLINE_HTML_MIN_HEIGHT);
   let sourceHeightLimit = $state(SOURCE_MAX_HEIGHT);
@@ -107,12 +109,12 @@
           ? 'empty'
           : runtimeError
             ? 'error'
-            : ready
+            : ready && sized
               ? 'ready'
               : 'loading',
   );
   const loading = $derived(
-    isStreaming || storageStatus === 'loading' || (runnable && !ready && !runtimeError),
+    isStreaming || storageStatus === 'loading' || (runnable && !(ready && sized) && !runtimeError),
   );
   const actions = $derived(
     defineActions([
@@ -250,6 +252,7 @@
         previousSource = currentSource;
       }
       ready = false;
+      sized = false;
       runtimeError = '';
       layoutWarning = '';
       contentHeight = INLINE_HTML_MIN_HEIGHT;
@@ -292,6 +295,7 @@
         data.height >= 0
       ) {
         contentHeight = Math.min(INLINE_HTML_MAX_HEIGHT, Math.ceil(data.height));
+        sized = true;
       } else if (data.type === 'ready') {
         ready = true;
         sendTheme();
@@ -390,8 +394,8 @@
           referrerpolicy="no-referrer"
           src={`/inline-html-sandbox.html#${channel}`}
           class="block w-full border-0"
-          class:preview-hidden={showSource || !ready}
-          aria-hidden={showSource || !ready}
+          class:preview-hidden={showSource || !ready || !sized}
+          aria-hidden={showSource || !ready || !sized}
           style:height={`${height}px`}
         ></iframe>
       {/key}

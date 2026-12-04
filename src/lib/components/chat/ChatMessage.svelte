@@ -25,7 +25,7 @@
   import { folderSidebarTarget } from '$lib/services/mentions/chip';
   import { locateItemInSidebarRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
   import { Button } from '$lib/components/ui/button';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import StreamingMessageContent from './StreamingMessageContent.svelte';
   import { getResponseActivityContext } from './response-activity-context';
 
@@ -40,6 +40,9 @@
   import DiscussionRequestNotice from './DiscussionRequestNotice.svelte';
   import BlockerReportNotice from './BlockerReportNotice.svelte';
   import TurnFailureNotice from './TurnFailureNotice.svelte';
+  import BrowserErrorNotice from './BrowserErrorNotice.svelte';
+  import { selectCollapseIntermediateOutput } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+  import { browserConnectErrorPort } from './failure-text';
   import { getModelChangeNotice } from './model-change-notice';
   import { getEffortChangeNotice } from './effort-change-notice';
   import { getAttentionNotice } from './attention-notice';
@@ -122,9 +125,14 @@
     splitScreenTokens,
   } from '$lib/utils/dock-evidence-display';
   import EditedCaptureCard from './EditedCaptureCard.svelte';
+  import {
+    browserReadsWorkspaceImage,
+    browserWorkspaceImage,
+  } from '$lib/actions/browser-workspace-image';
   import AutomatedWakeCardHeader from './AutomatedWakeCardHeader.svelte';
   import { getAutomatedWakePresentation } from './automated-wake-presentation';
   import { searchDisclosureEvents } from './chat-search-disclosure';
+  import { messageClamp } from './message-clamp';
   import { isAutomaticMessage } from './event-wake-summary';
   import {
     safeSubscriptionSlide,
@@ -436,6 +444,14 @@
   );
   // Daemon-persisted model-change transcript row (metadata type "model_changed")
   let modelChangeNotice = $derived(getModelChangeNotice(message));
+  // The condensed view reads an app tab error sent as a message as a notice, not a bubble.
+  const condensedTranscript$ = selectCollapseIntermediateOutput();
+  const browserErrorPort = $derived.by(() => {
+    if (!$condensedTranscript$ || role !== 'user' || !message) return null;
+    const blocks = message.contentBlocks ?? [];
+    if (blocks.length === 0 || blocks.some((block) => block.type !== 'text')) return null;
+    return browserConnectErrorPort(extractAllContent(message));
+  });
   let effortChangeNotice = $derived(getEffortChangeNotice(message));
 
   let questionsDismissedNotice = $derived(getQuestionsDismissedNotice(message));
@@ -580,6 +596,40 @@
     }
   });
   let automatedWakeBodyId = $derived(`automated-wake-body-${message?.id ?? 'pending'}`);
+
+  // Condensed prompts and briefs clamp by rendered height, markdown included, with a visible toggle.
+  const clampBody = $derived(
+    requestLayout &&
+      !isSticky &&
+      !agentAttribution &&
+      !automatedWakePresentation &&
+      !condensedAutomatic,
+  );
+  let clampOverflows = $state(false);
+  let clampExpanded = $state(false);
+  const clampCollapsed = $derived(clampBody && clampOverflows && !clampExpanded);
+  let clampBodyId = $derived(`message-clamp-body-${message?.id ?? 'pending'}`);
+
+  async function toggleClamp(event: MouseEvent) {
+    event.stopPropagation();
+    if (!clampExpanded) {
+      clampExpanded = true;
+      return;
+    }
+    // Folding from deep in a long prompt keeps the toggle under the pointer instead of
+    // dropping the reader somewhere further down the transcript.
+    const toggle = event.currentTarget as HTMLElement;
+    const body = document.getElementById(clampBodyId);
+    const scroller = toggle.closest<HTMLElement>('[data-testid="chat-transcript-scroll-viewport"]');
+    const before = toggle.getBoundingClientRect().top;
+    const bodyAbove =
+      !!body &&
+      !!scroller &&
+      body.getBoundingClientRect().top < scroller.getBoundingClientRect().top;
+    clampExpanded = false;
+    await tick();
+    if (bodyAbove && scroller) scroller.scrollTop += toggle.getBoundingClientRect().top - before;
+  }
 
   // Human author identity (multiplayer w2): shown only once the workspace has
   // more than one member, on plain human rows — agent-to-agent sends and
@@ -1916,6 +1966,10 @@
     notice={providerFailoverNotice}
     fallbackText={extractAllContent(message) || undefined}
   />
+{:else if browserErrorPort !== null && message}
+  <div data-message-id={ownsMessageIdentity ? message.id : undefined}>
+    <BrowserErrorNotice port={browserErrorPort} text={extractAllContent(message)} />
+  </div>
 {:else if questionOnlyTurn && !shouldShowStoppedIndicator && !finishReasonNoticeLabel}
   <!-- Agent Q&A is wizard-only: question-only turns render no bubble -->{:else}
   <div
@@ -2242,7 +2296,15 @@
                               number: formatInteger(i + 1),
                             })}
                             class="w-full h-full rounded border border-border object-cover hover:opacity-90 transition-opacity"
-                            onerror={() => handleReferenceImageError(imageBlock, src)}
+                            use:browserWorkspaceImage={{
+                              source: src,
+                              onError: () => handleReferenceImageError(imageBlock, src),
+                            }}
+                            onerror={() => {
+                              // Web renderers read the bytes over the daemon instead.
+                              if (!browserReadsWorkspaceImage(src))
+                                handleReferenceImageError(imageBlock, src);
+                            }}
                           />
                         {:else}
                           <!-- Reference still resolving, failed to load, or its
@@ -2321,10 +2383,19 @@
                     ? 'line-clamp-2'
                     : automatedWakePresentation || condensedAutomatic
                       ? 'max-w-full [overflow-wrap:anywhere]'
-                      : 'line-clamp-6'} {isSticky ||
+                      : clampBody
+                        ? 'transition-[max-height] duration-spring-moderate ease-spring-moderate motion-reduce:transition-none data-message-clamped:[mask-image:linear-gradient(to_bottom,#000_calc(100%-2lh),transparent)]'
+                        : 'line-clamp-6'} {isSticky ||
+                clampCollapsed ||
                 (onEditSubmit && !agentAttribution && !automatedWakePresentation)
                   ? 'cursor-pointer'
                   : 'cursor-text'}"
+                id={clampBody ? clampBodyId : undefined}
+                use:messageClamp={{
+                  enabled: clampBody,
+                  expanded: clampExpanded,
+                  onOverflowChange: (overflows) => (clampOverflows = overflows),
+                }}
                 data-expanded={agentAttribution
                   ? isAgentMessageExpanded
                   : hasWakeDisclosure
@@ -2335,6 +2406,12 @@
                     e.preventDefault();
                     e.stopPropagation();
                     onStickyClick();
+                    return;
+                  }
+                  // A clamped prompt opens first; selecting its text does not.
+                  if (clampCollapsed) {
+                    e.stopPropagation();
+                    if (window.getSelection()?.isCollapsed !== false) clampExpanded = true;
                     return;
                   }
                   if (onEditSubmit && !agentAttribution && !automatedWakePresentation) {
@@ -2491,6 +2568,21 @@
                   {/each}
                 {/if}
               </div>
+              {#if clampBody && clampOverflows}
+                <Button
+                  type="button"
+                  variant="plain"
+                  class="type-body mt-1 h-auto! cursor-pointer rounded-xs p-0 text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  aria-expanded={clampExpanded}
+                  aria-controls={clampBodyId}
+                  data-testid="message-clamp-toggle"
+                  onclick={toggleClamp}
+                  ondblclick={(event) => event.stopPropagation()}
+                  >{clampExpanded
+                    ? m.chat_chatMessage_showLess_label()
+                    : m.chat_chatMessage_showMore_label()}</Button
+                >
+              {/if}
               {#if !parsedMessage.editedCaptures}{@render messageImagePreviews()}{/if}
               {#if cutBlockIds.length > 0}
                 {@render fullMessageAction()}
@@ -2560,7 +2652,10 @@
           />
         {/snippet}
         {#snippet finishReasonSummary()}
-          <span class="font-medium text-subtle">{finishReasonNoticeLabel}</span>
+          <!-- Stop reasons wrap: the reason is the part the reader needs. -->
+          <span class="block whitespace-normal break-words font-medium text-subtle"
+            >{finishReasonNoticeLabel}</span
+          >
         {/snippet}
 
         <!-- Stopped indicator for interrupted messages -->
@@ -2580,6 +2675,7 @@
           <ChatOperationalRow
             leading={finishReasonLeading}
             summary={finishReasonSummary}
+            multiline
             class={requestLayout
               ? `${REQUEST_OPERATIONAL_GUTTER_CLASS} mt-2 [[data-operational-stack-empty]+&]:mt-0`
               : TRAILING_STATUS_ROW_CLASS}

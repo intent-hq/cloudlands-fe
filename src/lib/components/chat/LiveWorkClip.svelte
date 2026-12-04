@@ -21,6 +21,8 @@
   let content = $state<HTMLElement | null>(null);
   let applied = untrack(() => clipped);
   let overflowing = $state(false);
+  // The top fade grows with what the peek hides, so a nearly-fitting peek stays crisp.
+  let hiddenAbove = $state(0);
   let run = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -81,7 +83,8 @@
     const node = box;
     const inner = content;
     const measure = () => {
-      overflowing = inner.offsetHeight > node.clientHeight + 1;
+      hiddenAbove = Math.max(0, inner.offsetHeight - node.clientHeight);
+      overflowing = hiddenAbove > 1;
     };
     const observer = new ResizeObserver(measure);
     observer.observe(node);
@@ -102,6 +105,7 @@
   style:max-height={untrack(() => clipped) ? PEEK_HEIGHT : undefined}
   data-clipped={untrack(() => clipped) ? '' : undefined}
   data-overflowing={overflowing || undefined}
+  style:--live-work-clip-fade="{Math.min(24, hiddenAbove)}px"
   data-live-work-clip
 >
   <div bind:this={content} class="min-w-0">
@@ -123,6 +127,6 @@
   }
 
   .live-work-clip[data-clipped][data-overflowing] {
-    mask-image: linear-gradient(to bottom, transparent 0, black 1.5rem);
+    mask-image: linear-gradient(to bottom, transparent 0, black var(--live-work-clip-fade, 1.5rem));
   }
 </style>

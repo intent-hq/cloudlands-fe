@@ -12,6 +12,7 @@
   import { useOperationalPanel } from './operational-panel.svelte';
   import { animatedHeight } from '$lib/motion';
   import { turnWindowDurationMs } from './turn-fold';
+  import { PINNED_PROMPT_BAND_CLASS } from './user-message-surface';
 
   let {
     responseKey,
@@ -32,6 +33,7 @@
     peek = false,
     traceContent,
     summaryContent,
+    activityDetail,
     onCollapse,
     children,
   }: {
@@ -54,6 +56,7 @@
     peek?: boolean;
     traceContent?: Snippet;
     summaryContent?: Snippet<[string]>;
+    activityDetail?: string;
     onCollapse?: (header: HTMLElement) => void;
     children: Snippet<[ResponseActivityContext, AgentMessage[]]>;
   } = $props();
@@ -225,7 +228,12 @@
 
 {#snippet workRows()}
   <!-- Shown work hangs from a guide one step in from the Worked label, as a tool group's rows do. -->
-  <div class="flow-root" class:work-surface={view.expanded} class:work-reveal={revealing}>
+  <div
+    class="flow-root"
+    class:work-surface={view.expanded}
+    class:flush-prose={view.flushProse}
+    class:work-reveal={revealing}
+  >
     <!-- An opened update's own input is its content: it keeps the body edge, not the work guide. -->
     {#if traceContent}<div
         hidden={!view.expanded}
@@ -252,7 +260,7 @@
         : wakeMessage
           ? 'bg-transparent pt-1 pb-4'
           : activitySticky && expanded
-            ? 'sticky z-40 bg-linear-to-b from-background from-75% to-transparent pt-1 pb-2.5'
+            ? `sticky z-40 pt-1 pb-2.5 ${PINNED_PROMPT_BAND_CLASS}`
             : expanded || livePreview
               ? 'bg-transparent pt-1 pb-2.5'
               : 'bg-transparent pt-1 pb-4'}
@@ -263,6 +271,7 @@
       {#if wakeMessage}{@render children(view, [wakeMessage])}{/if}
       <ResponseGroup
         {summaryContent}
+        {activityDetail}
         name=""
         turnActivity
         wakeActivity={wakeMessage
@@ -325,6 +334,23 @@
     content: '';
     pointer-events: none;
     transform: translateX(-50%);
+  }
+
+  /* Flush prose (an update's reply) still clears the guide, as inset prose does elsewhere. */
+  .work-surface.flush-prose
+    > :global(
+      [data-message-id]:not([data-response-answer-message])
+        [data-response-work-row][data-message-content-block='text']
+    ) {
+    padding-inline-start: 0.75rem;
+  }
+
+  /* In the answer's message the text row itself hangs, so its inset adds to the hang. */
+  .work-surface.flush-prose
+    > :global(
+      [data-response-answer-message] [data-response-work-row][data-message-content-block='text']
+    ) {
+    padding-inline-start: calc(1.625rem + 0.75rem);
   }
 
   /* The surface's guide is the only one: groups inside the work draw none of their own. */

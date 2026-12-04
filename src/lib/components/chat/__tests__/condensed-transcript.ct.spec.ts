@@ -28,14 +28,6 @@ function backgroundToggle(root: Locator, messageId: string) {
   return backgroundRow(root, messageId).getByTestId('request-background-toggle');
 }
 
-// Updates collapse into one summary row; its per-update rows exist only once it opens.
-async function openAllUpdates(root: Locator) {
-  const rows = root.getByTestId('request-background-more-toggle');
-  await expect(rows.first()).toBeVisible();
-  for (const row of await rows.all())
-    if ((await row.getAttribute('aria-expanded')) === 'false') await row.press('Enter');
-}
-
 async function openUpdates(root: Locator) {
   const more = root.getByTestId('request-background-more-toggle');
   await expect(more).toHaveAttribute('aria-expanded', 'false');
@@ -491,9 +483,13 @@ test('condensed history gap joins chronological replies while keeping wake secti
   await expect(tailItem.locator('[data-message-id="gap-tail-input"]')).toHaveCount(1);
   await expect(middleItem.locator('[data-message-id="gap-middle-answer"]')).toBeVisible();
   await expect(tailItem.getByTestId('request-background-trigger').locator('time')).toBeVisible();
-  // The opened tail card shows its reply's work trace directly.
+  // The tail's closing answer sits below the row with its work behind its own disclosure.
+  const tailAnswer = component.locator('[data-request-reply="surfaced-update-gap-tail-input"]');
   await expect(tailItem.getByTestId('response-group-disclosure')).toHaveCount(0);
-  await expect(tailItem.locator('[data-tool-use-id="gap-last-tool"]')).toBeVisible();
+  await expect(tailItem.locator('[data-tool-use-id="gap-last-tool"]')).toHaveCount(0);
+  await expect(tailAnswer.locator('[data-message-id="gap-final-answer"]')).toBeVisible();
+  await tailAnswer.locator(REPLY_WORK_DISCLOSURE).click();
+  await expect(tailAnswer.locator('[data-tool-use-id="gap-last-tool"]')).toBeVisible();
   await expect(component.locator('[data-message-id="gap-earlier-answer"]')).toBeVisible();
   await expect(component.locator('[data-message-id="gap-middle-answer"]')).toBeVisible();
   await expect(component.locator('[data-message-id="gap-final-answer"]')).toContainText(
@@ -637,12 +633,14 @@ test('condensed history gap preserves a real human boundary found while loading'
   ).toBeVisible();
   await expect(component.locator('[data-message-id="gap-earlier-answer"]')).toBeVisible();
   await expect(component.locator('[data-message-id="gap-middle-answer"]')).toBeVisible();
-  const updates = backgroundToggle(component, 'gap-tail-input');
-  await expect(updates).toHaveCount(0);
-  await openUpdates(component);
+  // A single update has no row of its own; its summary row opens the body directly.
+  await expect(backgroundToggle(component, 'gap-tail-input')).toHaveCount(0);
+  const updates = component.getByTestId('request-background-more-toggle');
   await expect(updates).toHaveAttribute('aria-expanded', 'false');
   await expect(updates).toHaveAccessibleName(/Hook/);
   await updates.click();
+  await expect(updates).toHaveAttribute('aria-expanded', 'true');
+  await expect(component.locator('[data-message-id="gap-tail-input"]')).toHaveCount(1);
   await expect(component.locator('[data-message-id="gap-final-answer"]')).toContainText(
     'The latest answer is ready.',
   );
@@ -843,16 +841,19 @@ test('wake boundaries split work durations and keep only the newest stretch work
   await backgroundToggle(component, 'response-hook').press('Enter');
   await backgroundToggle(component, 'response-review').press('Space');
   const worked = response.getByTestId('response-group-disclosure').first();
-  const followup = component.locator('[data-request-reply="update-response-review"]');
-  await expect(component.getByTestId('turn-activity-duration')).toHaveCount(1);
+  // The review's closing answer is surfaced below the updates row with its own work duration.
+  const followup = component.locator('[data-request-reply="surfaced-update-response-review"]');
+  const liveFollowup = component.locator('[data-request-reply="update-response-review"]');
+  await expect(component.getByTestId('turn-activity-duration')).toHaveCount(2);
+  await expect(followup.getByTestId('turn-activity-duration')).toBeVisible();
   await expect(worked).toHaveAttribute('aria-expanded', 'false');
   await expect(response.getByTestId('turn-activity-duration')).toHaveText('30s');
   await expect(component.getByText('All checks passed. Ready for your review.')).toBeVisible();
   await expect(component.getByText('The change is ready; checks are running.')).toBeVisible();
   await expect(component.locator('[data-message-id="response-progress"]')).toBeVisible();
   await expect(response.locator('[data-tool-use-id]')).toHaveCount(0);
-  // The opened update card shows its reply's work trace directly, without a nested disclosure.
-  await expect(followup.locator(REPLY_WORK_DISCLOSURE)).toHaveCount(0);
+  await expect(followup.locator('[data-tool-use-id="final-read"]')).toHaveCount(0);
+  await followup.locator(REPLY_WORK_DISCLOSURE).click();
   await expect(followup.locator('[data-tool-use-id="final-read"]')).toBeVisible();
   await info.attach('one-response.png', {
     body: await component.screenshot(),
@@ -889,9 +890,11 @@ test('wake boundaries split work durations and keep only the newest stretch work
   await component.update({
     props: { liveMessages: [...condensedResponseHistory, continuation], liveStreaming: true },
   });
+  // While the review's reply streams again it returns to its opened row as the live peek.
   await expect(component.getByTestId('turn-activity-duration')).toHaveCount(1);
+  await expect(followup).toHaveCount(0);
   await expect(worked).toHaveAttribute('aria-expanded', 'false');
-  const followupAnswer = followup
+  const followupAnswer = liveFollowup
     .locator('[data-message-id="response-final"]')
     .getByText('All checks passed. Ready for your review.', { exact: true });
   await expect(
@@ -899,8 +902,8 @@ test('wake boundaries split work durations and keep only the newest stretch work
   ).toBeVisible();
   await expect(worked).toHaveAttribute('aria-label', /^Worked/);
   // The live continuation stays in the opened card with its trace shown directly.
-  await expect(followup.locator(REPLY_WORK_DISCLOSURE)).toHaveCount(0);
-  await expect(followup.locator('[data-tool-use-id="followup-tool"]')).toBeVisible();
+  await expect(liveFollowup.locator(REPLY_WORK_DISCLOSURE)).toHaveCount(0);
+  await expect(liveFollowup.locator('[data-tool-use-id="followup-tool"]')).toBeVisible();
   await expect(followupAnswer).toBeVisible();
   const completedHistory = [
     ...condensedResponseHistory,
@@ -916,10 +919,18 @@ test('wake boundaries split work durations and keep only the newest stretch work
   ];
   await component.update({ props: { liveMessages: completedHistory, liveStreaming: false } });
   await expect(worked).toHaveAttribute('aria-expanded', 'false');
-  await expect(followup.locator(REPLY_WORK_DISCLOSURE)).toHaveCount(0);
+  // Once settled, the whole reply is surfaced again as the request's closing answer.
+  await expect(liveFollowup).toHaveCount(0);
   await expect(followup.getByText('Follow-up checks are complete.')).toBeVisible();
+  // The reader's open Worked section stays open; earlier text and tools are part of the work.
+  const followupWork = followup.locator(REPLY_WORK_DISCLOSURE);
+  await expect(followupWork).toHaveAttribute('aria-expanded', 'true');
+  // Work rows mount as they scroll into view.
+  await followupWork.scrollIntoViewIfNeeded();
   await expect(followup.locator('[data-tool-use-id="followup-tool"]')).toBeVisible();
-  await expect(followupAnswer).toBeVisible();
+  await expect(
+    followup.getByText('All checks passed. Ready for your review.', { exact: true }),
+  ).toBeVisible();
   await info.attach('continued-response.png', {
     body: await component.screenshot(),
     contentType: 'image/png',
@@ -942,7 +953,8 @@ test('wake boundaries split work durations and keep only the newest stretch work
     'aria-expanded',
     'true',
   );
-  await expect(component.getByTestId('turn-activity-duration')).toHaveCount(2);
+  // The earlier response, its surfaced closing answer and the next response each keep a duration.
+  await expect(component.getByTestId('turn-activity-duration')).toHaveCount(3);
   await expect(component.getByText('The result includes both changes.')).toBeVisible();
   await component.update({ props: { fullTranscript: true } });
   await expect(component.getByTestId('turn-activity-duration')).toHaveCount(0);
@@ -1310,15 +1322,17 @@ test('delivered failures remain discoverable in background updates without an em
       ],
     },
   });
-  const events = backgroundToggle(component, 'failed-worker');
   // The first authored answer separates the three earlier deliveries from this later
   // failure. Each group collapses into its own summary row.
   const summaries = component.getByTestId('request-background-more-toggle');
   await expect(component.locator('[data-request-background-group]')).toHaveCount(2);
   await expect(summaries).toHaveCount(2);
   await expect(component.getByTestId('request-background-toggle')).toHaveCount(0);
-  await openAllUpdates(component);
-  await expect(component.getByTestId('request-background-toggle')).toHaveCount(4);
+  await summaries.first().press('Enter');
+  await expect(component.getByTestId('request-background-toggle')).toHaveCount(3);
+  // The later failure is a single update: its summary row is its only disclosure.
+  await expect(backgroundToggle(component, 'failed-worker')).toHaveCount(0);
+  const events = summaries.last();
   await expect(events).toHaveAttribute('aria-expanded', 'false');
   await expect(events).toHaveAccessibleName(/Build verifier/);
   await events.click();
@@ -1331,7 +1345,7 @@ test('delivered failures remain discoverable in background updates without an em
   // The card header is the only header: it names the failed worker, with no nested disclosure.
   await expect(wake.getByTestId('event-wakeup-summary')).toHaveCount(0);
   await expect(events).toHaveAttribute('aria-expanded', 'true');
-  await expect(events).toHaveAccessibleName(/Build verifier.*failed/i);
+  await expect(events).toHaveAccessibleName(/Build verifier.*fail/i);
   await expect(events).toBeFocused();
   await expect(events).toBeInViewport();
   await expect(component.getByTestId('event-subscriptions-card')).toBeHidden();

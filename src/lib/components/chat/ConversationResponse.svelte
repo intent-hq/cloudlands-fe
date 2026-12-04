@@ -24,6 +24,7 @@
     foldProgressText = false,
     traceContent,
     summaryContent,
+    activityDetail,
     onCollapse,
     children,
   }: {
@@ -43,6 +44,7 @@
     foldProgressText?: boolean;
     traceContent?: Snippet;
     summaryContent?: Snippet<[string]>;
+    activityDetail?: string;
     onCollapse?: (header: HTMLElement) => void;
     children: Snippet<[ResponseActivityContext, AgentMessage[]]>;
   } = $props();
@@ -84,6 +86,7 @@
     traceContent={segment === segments[0] ? traceContent : undefined}
     {onCollapse}
     {summaryContent}
+    {activityDetail}
     {children}
   />
 {/snippet}

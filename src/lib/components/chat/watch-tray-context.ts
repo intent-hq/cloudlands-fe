@@ -8,6 +8,8 @@ import { getContext, setContext } from 'svelte';
 export interface WatchTrayContext {
   anchor: () => HTMLElement | null;
   detailOpenChange: (watchId: string, open: boolean) => void;
+  /** Close the tray, e.g. after a row navigated to something in the transcript. */
+  close: () => void;
 }
 
 const key = Symbol('watch-tray');

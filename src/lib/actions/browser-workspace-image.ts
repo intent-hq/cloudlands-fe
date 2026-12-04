@@ -7,6 +7,11 @@ interface Options {
   onError?: () => void;
 }
 
+/** Whether a web renderer reads this source over the daemon (its native load fails). */
+export function browserReadsWorkspaceImage(source: string): boolean {
+  return !isElectronPlatform() && browserWorkspaceImageSource(source) !== null;
+}
+
 /** Keep src canonical; a disposable srcset supplies decoded bytes in web renderers. */
 export function browserWorkspaceImage(image: HTMLImageElement, input: string | Options) {
   let controller: AbortController | undefined;

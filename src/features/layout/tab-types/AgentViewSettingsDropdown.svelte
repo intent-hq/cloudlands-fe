@@ -96,6 +96,7 @@
     indicator="switch"
     icon={faArrowsInLineVertical}
     checked={$collapseToolRuns}
+    disabled={$collapseIntermediateOutput}
     closeOnSelect={false}
     onCheckedChange={(enabled) => appStore.dispatch(setCollapseToolRuns(enabled))}
   >

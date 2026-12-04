@@ -27,6 +27,7 @@
     getEventWakeSummary,
     getTaskEventWakeSummary,
     isEventWakeMessage,
+    getUpdateRowPresentation,
   } from './event-wake-summary';
   import {
     formatScriptMonitorWakeSummary,
@@ -34,6 +35,8 @@
     getScriptMonitorWakeSummary,
   } from './automated-wake-presentation';
   import RequestBackgroundGroup from './RequestBackgroundGroup.svelte';
+  import { safeDisclosureTransition } from './disclosure-motion';
+  import { useOperationalPanel } from './operational-panel.svelte';
   import RequestReply from './RequestReply.svelte';
   import {
     groupLiveRequestSections,
@@ -79,9 +82,13 @@
     hiddenAppMessageIds?: ReadonlySet<string>;
   } = $props();
 
+  // A lifted update reply sits below its row; the live tail is the row itself.
+  const liveTail = $derived(
+    entries.findLast((entry) => entry.kind !== 'reply' || !entry.surfacedFrom),
+  );
   // Own the response while the provider has not emitted its first source yet.
   const displayEntries = $derived.by((): readonly LiveRequestTimelineEntry[] => {
-    const last = entries.at(-1);
+    const last = liveTail;
     const pendingInput =
       last?.kind === 'request'
         ? last.message
@@ -111,6 +118,30 @@
   }
   const mountedSectionKeys = new Map<string, string>();
   const sections = $derived(groupLiveRequestSections(displayEntries, mountedSectionKeys));
+
+  // While an update streams and earlier answers from its row have surfaced below
+  // the row, its live peek follows them: the request stays in time order and the
+  // settled answer later surfaces where the peek was.
+  const openUpdateRows: Record<string, boolean> = $state({});
+  const livePeekTail = $derived.by(() => {
+    if (!streamingUpdateId) return null;
+    const index = displayEntries.findIndex(
+      (entry) =>
+        entry.kind === 'updates' &&
+        entry.sections.some((section) => section.id === streamingUpdateId),
+    );
+    const updates = displayEntries[index];
+    if (updates?.kind !== 'updates') return null;
+    const ids = new Set(updates.sections.map((section) => section.id));
+    let after: LiveRequestTimelineEntry | undefined;
+    for (const entry of displayEntries.slice(index + 1)) {
+      if (entry.kind !== 'reply' || !entry.surfacedFrom || !ids.has(entry.surfacedFrom)) break;
+      after = entry;
+    }
+    const section = updates.sections.find((candidate) => candidate.id === streamingUpdateId);
+    if (!after || !section || section.messages.length === 0) return null;
+    return { rowId: updates.id, afterKey: entryMountKey(after), section };
+  });
   $effect(() => {
     const replyKeys = new Map<string, string>();
     mountedSectionKeys.clear();
@@ -223,16 +254,54 @@
   }
 
   function isSummaryVisible(section: LiveRequestUpdateSection) {
-    return section.messages.length > 0 || !getAgentEventWakeSummary(section.input)?.bookkeeping;
+    return (
+      !!section.replySurfaced ||
+      section.messages.length > 0 ||
+      !getAgentEventWakeSummary(section.input)?.bookkeeping
+    );
   }
 
   const streamingUpdateId = $derived.by(() => {
     if (!isStreaming) return undefined;
     // A delivered input starts a new owner even before its first assistant chunk.
     // The historical last assistant ID and source streaming flags can still be stale.
-    const tail = entries.at(-1);
+    const tail = liveTail;
     return tail?.kind === 'updates' && !tail.pendingInput ? tail.sections.at(-1)?.id : undefined;
   });
+
+  // A reply that just left the live peek eases in below the row; history mounts still.
+  let lastStreamingUpdateId: string | undefined;
+  let settledUpdateId: string | undefined;
+  let settledAt = -Infinity;
+  $effect.pre(() => {
+    const current = streamingUpdateId;
+    if (lastStreamingUpdateId && lastStreamingUpdateId !== current) {
+      settledUpdateId = lastStreamingUpdateId;
+      settledAt = performance.now();
+    }
+    lastStreamingUpdateId = current;
+  });
+  const justSettled = () => performance.now() - settledAt < 1000;
+  const panel = useOperationalPanel();
+  // Rows measured mid-motion stay unmounted until the panel re-reads its geometry.
+  // A tail that settles is already on screen: its answer takes its place without growing in.
+  let tailSectionId: string | undefined;
+  $effect(() => {
+    if (livePeekTail) tailSectionId = livePeekTail.section.id;
+  });
+
+  function surfaceIn(node: Element, sectionId: string) {
+    if (sectionId === tailSectionId) return { duration: 0 };
+    return sectionId === settledUpdateId && justSettled()
+      ? safeDisclosureTransition(node, { tier: 'moderate' })
+      : { duration: 0 };
+  }
+  // A closing answer replaced by a newer one folds back as the newer one arrives.
+  function surfaceOut(node: Element) {
+    return justSettled()
+      ? safeDisclosureTransition(node, { tier: 'moderate' }, { direction: 'out' })
+      : { duration: 0 };
+  }
 </script>
 
 {#snippet updateReply(section: LiveRequestUpdateSection, peek = false)}
@@ -288,6 +357,30 @@
       {@render messageContent(entry.message, false, null)}
     </div>
     {#if afterMessage}{@render afterMessage(entry.message.id)}{/if}
+  {:else if entry.kind === 'reply' && entry.surfacedFrom}
+    {@const sectionId = entry.surfacedFrom}
+    <div
+      class="min-w-0"
+      in:surfaceIn|global={sectionId}
+      out:surfaceOut
+      onintroend={() => panel.refreshGeometry()}
+      data-surfaced-update-reply
+    >
+      <RequestReply
+        {reasoningAsText}
+        replyId={entry.id}
+        messages={entry.messages}
+        input={entry.input}
+        {agentId}
+        {workspaceId}
+        {messageContent}
+        {afterMessage}
+        {onCollapse}
+        {messageIndex}
+        {turnNumber}
+        {visibleMessageIds}
+      />
+    </div>
   {:else if entry.kind === 'reply'}
     <RequestReply
       {reasoningAsText}
@@ -331,7 +424,12 @@
       })),
       latestStatus: latestSummary?.text ?? '',
     }}
-    <RequestBackgroundGroup {group} streamingId={streamingUpdateId}>
+    <RequestBackgroundGroup
+      {group}
+      streamingId={streamingUpdateId}
+      previewElsewhere={livePeekTail?.rowId === entry.id}
+      onOpenChange={(value) => (openUpdateRows[entry.id] = value)}
+    >
       {#snippet streamingPreview(wake)}
         {@const section = sections.find((candidate) => candidate.id === wake.id)!}
         <!-- The reply's own work surface, held to its peek. -->
@@ -405,7 +503,32 @@
   {#each sections as section (section.id)}
     <!-- A turn for the pinned prompt copy: it shows while this section's prompt is scrolled away. -->
     <div class="min-w-0 space-y-3" data-live-request-section={section.id} data-conversation-turn>
-      {#each section.entries as entry (entryMountKey(entry))}{@render renderEntry(entry)}{/each}
+      {#each section.entries as entry (entryMountKey(entry))}
+        {@render renderEntry(entry)}
+        {#if livePeekTail && livePeekTail.afterKey === entryMountKey(entry) && !openUpdateRows[livePeekTail.rowId]}
+          <!-- Its own Working row names the update it answers; settled, it is the surfaced answer. -->
+          <div class="min-w-0" data-request-live-tail>
+            <RequestReply
+              {reasoningAsText}
+              replyId={'surfaced-' + livePeekTail.section.id}
+              messages={livePeekTail.section.messages}
+              input={livePeekTail.section.input}
+              isStreaming
+              {streamingStartedAt}
+              {agentId}
+              {workspaceId}
+              {messageContent}
+              {afterMessage}
+              {onCollapse}
+              {messageIndex}
+              {turnNumber}
+              {visibleMessageIds}
+              activityDetail={getUpdateRowPresentation(livePeekTail.section.input).sender ??
+                source(livePeekTail.section.input)}
+            />
+          </div>
+        {/if}
+      {/each}
     </div>
   {/each}
 </div>

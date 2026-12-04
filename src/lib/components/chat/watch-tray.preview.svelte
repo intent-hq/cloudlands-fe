@@ -1,6 +1,6 @@
 <script module lang="ts">
   import { definePreview } from '$lib/component-catalog/preview-definition';
-  type Category = 'prs' | 'hooks' | 'scripts' | 'agents' | 'queued' | 'history';
+  type Category = 'prs' | 'hooks' | 'scripts' | 'agents' | 'proposals' | 'queued' | 'history';
   type Props = {
     open?: Category;
     manyAgents?: boolean;
@@ -8,6 +8,8 @@
     only?: Category;
     /** Only these categories, like a live chat watching one hook and many agents. */
     pair?: boolean;
+    /** Pending proposals lead the tray. */
+    withProposals?: boolean;
   };
   export const preview = definePreview<Props>({
     id: 'watch-tray',
@@ -21,6 +23,8 @@
       agents: { props: { open: 'agents' } },
       queued: { props: { open: 'queued' } },
       events: { props: { open: 'history' } },
+      proposals: { props: { open: 'proposals', withProposals: true } },
+      'proposals-closed': { props: { withProposals: true } },
       'agents-many': { props: { open: 'agents', manyAgents: true } },
       attention: { props: { open: 'prs', attention: true } },
       'attention-closed': { props: { attention: true } },
@@ -48,7 +52,14 @@
   import EventSubscriptionsCard from './EventSubscriptionsCard.svelte';
   import ScrollToBottomButton from './ScrollToBottomButton.svelte';
 
-  let { open, manyAgents = false, attention = false, only, pair = false }: Props = $props();
+  let {
+    open,
+    manyAgents = false,
+    attention = false,
+    only,
+    pair = false,
+    withProposals = false,
+  }: Props = $props();
 
   const has = (category: Category) =>
     pair ? category === 'hooks' || category === 'agents' : !only || only === category;
@@ -308,6 +319,11 @@
     },
   ];
 
+  const proposals = [
+    { key: 'tray-proposal-lint', title: 'Lint intent links' },
+    { key: 'tray-proposal-docs', title: 'Update the assistant app guide for the watch tray' },
+  ];
+
   function openCategory(node: HTMLElement, category: Category | undefined) {
     if (!category) return;
     const observer = new MutationObserver(tryOpen);
@@ -325,9 +341,11 @@
   }
 </script>
 
-<div class="flex min-h-120 w-full min-w-0 flex-col justify-end bg-background p-4 text-foreground">
+<div
+  class="watch-tray-dock flex min-h-120 w-full min-w-0 flex-col justify-end bg-background p-4 text-foreground"
+>
   {#key workspaceId}
-    <div class="pb-2" use:openCategory={open}>
+    <div use:openCategory={open}>
       <EventSubscriptionsCard
         {workspaceId}
         {agentId}
@@ -340,15 +358,28 @@
         historyCount={has('history') ? historyMessages.length : 0}
         historyMessages={has('history') ? historyMessages : []}
         {attention}
+        proposals={withProposals ? proposals : []}
       />
     </div>
   {/key}
   <div class="relative">
-    <div class="absolute bottom-full right-0 mb-3">
+    <!-- Like ChatPanel, the jump button steps aside while the tray is joined. -->
+    <div class="jump-slot absolute bottom-full right-0 mb-3">
       <ScrollToBottomButton floating compact onclick={() => {}} />
     </div>
     <div
-      class="h-24 rounded-(--panel-shell-radius) border border-border bg-background [--panel-shell-radius:calc(var(--radius-large)*1.5)]"
+      class="rich-input-container h-24 rounded-(--radius-large) border border-border bg-surface-2"
     ></div>
   </div>
 </div>
+
+<style>
+  .jump-slot {
+    transition: opacity var(--spring-fast-exit) var(--spring-fast-ease) var(--spring-slow);
+  }
+
+  .watch-tray-dock:has(:global([data-testid='watch-tray'][data-widened='true'])) .jump-slot {
+    opacity: 0;
+    transition-delay: 0s;
+  }
+</style>

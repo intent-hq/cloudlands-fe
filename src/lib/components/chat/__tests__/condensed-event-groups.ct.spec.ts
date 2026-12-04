@@ -53,7 +53,9 @@ test('independent update rows keep the direct reply mounted while sources fold a
   const original = await answer.elementHandle();
   const originalGroup = await component.locator('[data-request-background-group]').elementHandle();
   const build = component.locator('[data-request-reply="update-response-hook"]');
-  const review = component.locator('[data-request-reply="update-response-review"]');
+  // The request's closing answer sits below the updates row, outside the fold.
+  const review = component.locator('[data-request-reply="surfaced-update-response-review"]');
+  await expect(review).toContainText('All checks passed. Ready for your review.');
   await expect(build).toHaveCount(0);
   await expect(buildRow.locator('[data-message-role="event"]')).toHaveCount(0);
   await updates.focus();
@@ -70,7 +72,7 @@ test('independent update rows keep the direct reply mounted while sources fold a
   await expect(buildRow.getByTestId('request-background-result')).not.toContainText(
     'All checks passed.',
   );
-  await expect(review).toHaveCount(0);
+  await expect(review).toBeVisible();
   await expect(buildRow.locator('[data-message-role="event"]')).toBeVisible();
   await expect(build.getByTestId('response-group-disclosure')).toHaveCount(0);
   await page.evaluate(() =>
@@ -92,12 +94,13 @@ test('independent update rows keep the direct reply mounted while sources fold a
   await expect(buildSource.getByTestId('automated-wake-toggle')).toHaveCount(0);
   await reviewUpdate.press('Enter');
   await expect(updates).toHaveAttribute('aria-expanded', 'true');
-  await expect(reviewRow.getByTestId('request-background-result')).toContainText(
-    'All checks passed. Ready for your review.',
-  );
-  // The opened card shows its reply's work trace directly, without a nested disclosure.
+  // The opened row keeps only its trigger; the answer it produced stays surfaced below.
+  await expect(reviewRow.locator('[data-message-role="event"]')).toBeVisible();
+  await expect(reviewRow.getByTestId('request-background-result')).toHaveCount(0);
+  await expect(review).toContainText('All checks passed. Ready for your review.');
+  // The surfaced answer keeps its work trace behind its own Worked disclosure.
   const reviewTrace = review.locator('[data-tool-use-id="final-read"]');
-  await expect(review.locator(REPLY_WORK_DISCLOSURE)).toHaveCount(0);
+  await review.locator(REPLY_WORK_DISCLOSURE).click();
   await expect(reviewTrace).toBeVisible();
   await info.attach('background-open.png', {
     body: await component.screenshot(),
@@ -180,7 +183,7 @@ test('independent update rows keep the direct reply mounted while sources fold a
   await component.update({ props: { fullTranscript: false } });
   await expect(updates).toHaveAttribute('aria-expanded', 'true');
   await expect(reviewUpdate).toHaveAttribute('aria-expanded', 'true');
-  await expect(reviewTrace).toBeVisible();
+  await expect(review).toContainText('All checks passed. Ready for your review.');
   await expect(component.locator('[data-message-id="response-hook"]')).toHaveCount(1);
   await expect(component.locator('[data-message-id="response-review"]')).toHaveCount(1);
   await expect(buildRow.getByTestId('request-background-result')).not.toContainText(
@@ -380,8 +383,13 @@ for (const navigation of ['deep-link', 'search'] as const) {
     await expect(component.locator('[data-request-reply="update-response-hook"]')).toContainText(
       'The build passed; review is still running.',
     );
-    const review = component.locator('[data-request-reply="update-response-review"]');
-    await expect(review.locator(REPLY_WORK_DISCLOSURE)).toHaveCount(0);
+    // The closing answer is surfaced below the row with its work behind its own disclosure.
+    const review = component.locator('[data-request-reply="surfaced-update-response-review"]');
+    await expect(review).toContainText('All checks passed. Ready for your review.');
+    await expect(row.getByTestId('request-background-result')).toHaveCount(0);
+    await review.locator(REPLY_WORK_DISCLOSURE).click();
+    // Work rows mount as they scroll into the narrow panel's view.
+    await review.getByText('Confirm the last check.').scrollIntoViewIfNeeded();
     await expect(review.locator('[data-tool-use-id="final-read"]')).toBeVisible();
     await info.attach(`${navigation}-background-source.png`, {
       body: await component.screenshot(),

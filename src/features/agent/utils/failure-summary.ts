@@ -7,6 +7,8 @@ export interface FailureRecord {
   messageId: string;
   reason: string;
   timestamp: AgentMessage['timestamp'];
+  /** The provider's copy of this failure saved as a reply just before the notice. */
+  echoMessageId?: string;
 }
 
 interface FailureHistoryRun {
@@ -49,6 +51,30 @@ export interface FailureSummaryInput {
   queue: readonly QueuedMessage[];
 }
 
+function textOnly(message: AgentMessage): string | null {
+  const blocks = message.contentBlocks ?? [];
+  if (blocks.length === 0 || blocks.some((block) => block.type !== 'text')) return null;
+  const text = blocks
+    .map((block) => (block.type === 'text' ? block.text : ''))
+    .join('')
+    .trim();
+  return text || null;
+}
+
+/**
+ * A provider that fails a turn often saves the error as a plain reply, and the
+ * daemon's failure notice follows with the same text inside its transport
+ * wrapper. Only an all-text reply immediately followed by that notice counts.
+ */
+function isFailureEcho(message: AgentMessage, next: AgentMessage | undefined): boolean {
+  if (message.role !== 'assistant' || !next || next.seq !== (message.seq ?? NaN) + 1) return false;
+  if (next.agentId && message.agentId && next.agentId !== message.agentId) return false;
+  const notice = getAttentionNotice(next);
+  if (notice?.kind !== 'turn-failure') return false;
+  const text = textOnly(message);
+  return text !== null && notice.reason.includes(text);
+}
+
 /**
  * Pure display projection. Does not schedule retries, grant permissions, or change messages.
  * Persisted notices have no turn/submission ID. Keep history in place and separate from
@@ -59,7 +85,14 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
   const seen = new Set<string>();
   let previous: AgentMessage | undefined;
   let run: FailureHistoryRun | undefined;
-  for (const message of input.messages) {
+  let echo: AgentMessage | undefined;
+  const isContiguous = (before: AgentMessage | undefined, after: AgentMessage) =>
+    before?.seq !== undefined &&
+    after.seq !== undefined &&
+    Number.isSafeInteger(before.seq) &&
+    Number.isSafeInteger(after.seq) &&
+    after.seq === before.seq + 1;
+  for (const [index, message] of input.messages.entries()) {
     if (message.agentId && message.agentId !== input.agentId) {
       previous = undefined;
       run = undefined;
@@ -72,16 +105,20 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
       run = undefined;
     }
     const notice = getAttentionNotice(message);
+    if (isFailureEcho(message, input.messages[index + 1])) {
+      // The reply only repeats the next notice's failure: it belongs to that notice.
+      if (!isContiguous(previous, message)) run = undefined;
+      echo = message;
+      previous = message;
+      continue;
+    }
+    const echoMessageId = echo?.id;
+    echo = undefined;
     if (notice?.kind !== 'turn-failure') {
       run = undefined;
     } else {
       // Missing rows may contain a request or partial work. Never bridge their gap.
-      const contiguous =
-        previous?.seq !== undefined &&
-        message.seq !== undefined &&
-        Number.isSafeInteger(previous.seq) &&
-        Number.isSafeInteger(message.seq) &&
-        message.seq === previous.seq + 1;
+      const contiguous = isContiguous(previous, message);
       if (!run || !contiguous) {
         run = {
           key: JSON.stringify([input.agentId, 'notice', message.id]),
@@ -96,6 +133,7 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
         messageId: message.id,
         reason: notice.reason,
         timestamp: message.timestamp,
+        ...(echoMessageId ? { echoMessageId } : {}),
       });
       run.recordedFailureCount += 1;
     }

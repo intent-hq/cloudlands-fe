@@ -44,6 +44,8 @@
   import CodeBlock from '$lib/components/editor/CodeBlock.svelte';
   import InlineHtmlBlock from '$features/inline-html/InlineHtmlBlock.svelte';
   import MarkdownViewer from '$lib/components/markdown/MarkdownViewer.svelte';
+  import ProviderErrorReply from './ProviderErrorReply.svelte';
+  import { parseProviderErrorText } from './failure-text';
   import AugmentCodeSnippet from '$lib/components/editor/AugmentCodeSnippet.svelte';
   import ChatDiffViewer from './ChatDiffViewer.svelte';
   import { PatchBlockContent } from '$features/file-tracking/components/diff';
@@ -565,8 +567,16 @@
   {:else if block.type === 'text' && renderedBlockText(block)}
     {@const blockText = renderedBlockText(block)}
     {@const parsedContent = parsedContentMap.get(parsedKey) || []}
+    {@const providerError =
+      role === 'assistant' && !isStreaming ? parseProviderErrorText(blockText) : null}
     <div class="w-full" in:fly={{ axis: 'y', distance: 10, tier: 'moderate' }}>
-      {#if isStreaming}
+      {#if providerError}
+        <ProviderErrorReply
+          error={providerError}
+          {workspaceId}
+          class={nested || !proseInset ? '' : proseInsetClass}
+        />
+      {:else if isStreaming}
         <!-- During streaming, use simple text display to avoid expensive markdown processing -->
         <div
           class="streaming-text whitespace-pre-wrap {nested || !proseInset ? '' : proseInsetClass}"

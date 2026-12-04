@@ -27,6 +27,7 @@
     activitySticky = true,
     hideTraceOnlyControl = false,
     peek = false,
+    activityDetail,
     triggerContent,
   }: {
     replyId: string;
@@ -49,6 +50,8 @@
     hideTraceOnlyControl?: boolean;
     /** Hold the live work to its peek, for an update row's collapsed preview. */
     peek?: boolean;
+    /** Names what live work answers in its Working row (a running update's sender). */
+    activityDetail?: string;
     triggerContent?: Snippet;
   } = $props();
 </script>
@@ -85,6 +88,7 @@
     {peek}
     foldProgressText
     summaryContent={updateMeta}
+    {activityDetail}
     traceContent={triggerContent ?? (absorbedWakes.length > 0 ? absorbedTrace : undefined)}
     {workspaceId}
     {isStreaming}

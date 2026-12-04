@@ -8,12 +8,22 @@ import { m } from '$shared/paraglide/messages.js';
 import { looksLikeAgentId } from '$shared/utils/agent-name-utils';
 import { extractAllContent, type AgentMessage, type QueuedMessage } from '$shared/types';
 import { getHookWakeAttribution } from '$lib/utils/hook-wake-attribution';
-import { getPrMonitorWakeAttribution } from '$lib/utils/pr-monitor-wake-attribution';
+import {
+  getPrMonitorWakeAttribution,
+  getPrMonitorWakeChipLabel,
+} from '$lib/utils/pr-monitor-wake-attribution';
+import { getPrMonitorWakeSummary } from '$lib/utils/pr-monitor-wake-summary';
+import { getUserMessagePreviewText } from '$lib/utils/user-message-presentation';
 import { isUserAuthoredMetadata } from '$lib/utils/message-authorship';
 import { TASK_STATUS_LABELS } from '$lib/components/workspace/utils/task-status-display';
 import { formatInteger } from '$lib/i18n/format';
 import { getActivityLabel } from '$features/events/activity-labels';
 import { WorkspaceEventType, type WorkspaceEvent } from '$features/events/types';
+import {
+  getAutomatedWakePresentation,
+  getScriptMonitorWakeSummary,
+  type ScriptMonitorWakeSummary,
+} from './automated-wake-presentation';
 
 type AutomaticMessageKind =
   'workspace' | 'agent' | 'chief' | 'hook' | 'pr' | 'script' | 'archive' | 'system';
@@ -526,4 +536,164 @@ export function getTaskEventWakeSummary(message: AgentMessage): string | undefin
     if (task) return task.summary;
   }
   return undefined;
+}
+
+const WRAPPING_QUOTES = /^(["“”'‘’«»])(.+)(["“”'‘’«»])$/s;
+
+/** A label the sender wrapped in quotes reads the same as an unquoted one. */
+export function unwrapQuotes(value: string): string {
+  const trimmed = value.trim();
+  const match = WRAPPING_QUOTES.exec(trimmed);
+  return match && !/["“”]/.test(match[2]) ? match[2].trim() : trimmed;
+}
+
+/**
+ * The first line a reader would quote from a message: markdown markers, images and
+ * a lone section heading ("## Summary") are dropped so the line carries content.
+ * @internal Exported for the preview tests.
+ */
+export function firstReadableLine(text: string): string | undefined {
+  const lines = text.split(/\r?\n/).flatMap((raw) => {
+    const line = raw
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)+/, '')
+      .replace(/\*\*|__|`/g, '')
+      .replace(/^Report:\s*/i, '')
+      .trim();
+    return line ? [{ line, heading: /^\s*#{1,6}\s/.test(raw) }] : [];
+  });
+  // A short heading only names the section that follows it.
+  const first =
+    lines.find(({ line, heading }) => !heading || line.split(/\s+/).length > 2) ?? lines[0];
+  return first ? unwrapQuotes(first.line).slice(0, 240) : undefined;
+}
+
+/** "A", "A, B", or "A, B +2": the newest senders first, the rest as a count. */
+export function formatUpdateSenders(senders: readonly string[], limit = 2): string {
+  const unique = [...new Set(senders.map((sender) => sender.trim()).filter(Boolean))];
+  const shown = unique.slice(0, limit).join(', ');
+  const rest = unique.length - limit;
+  return rest > 0 ? `${shown} +${formatInteger(rest)}` : shown;
+}
+
+function capitalize(value: string): string {
+  return value ? value.charAt(0).toLocaleUpperCase() + value.slice(1) : value;
+}
+
+function eventNotificationMetadata(message: AgentMessage): Record<string, unknown> | undefined {
+  const candidates = metadataCandidates(message).filter(
+    (value): value is Record<string, unknown> =>
+      value !== null &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      (value as Record<string, unknown>).type === 'event_notification',
+  );
+  return (
+    candidates.find((value) => Array.isArray(value.events) && value.events.length > 0) ??
+    candidates[0]
+  );
+}
+
+function eventReport(
+  message: AgentMessage,
+  metadata?: Record<string, unknown>,
+): string | undefined {
+  const events = Array.isArray(metadata?.events) ? metadata.events : [];
+  for (const event of [...events].reverse()) {
+    if (!event || typeof event !== 'object' || !('data' in event)) continue;
+    const data = event.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
+    const fields = data as Record<string, unknown>;
+    const report = firstNonEmptyString(
+      fields.completionReport,
+      fields.report,
+      fields.lastResponseSummary,
+    );
+    if (report) return report;
+  }
+  const legacy = /\bReport:\s*([\s\S]+?)(?:\s+NOTE: this wake consumed\b|$)/.exec(
+    extractAllContent(message),
+  );
+  return legacy?.[1];
+}
+
+const SCRIPT_STATUS_LABELS: Readonly<Record<ScriptMonitorWakeSummary['status'], () => string>> = {
+  succeeded: m.chat_request_scriptUpdate_succeeded_description,
+  failed: m.chat_request_scriptUpdate_failed_description,
+  cancelled: m.chat_request_scriptUpdate_cancelled_description,
+  interrupted: m.chat_request_scriptUpdate_interrupted_description,
+  finished: m.chat_request_scriptUpdate_finished_description,
+  'ttl-expired': m.chat_request_scriptUpdate_expired_description,
+  'output-match': m.chat_request_scriptUpdate_matched_description,
+  'line-count': m.chat_request_scriptUpdate_counted_description,
+};
+
+export interface UpdateRowPresentation {
+  /** Who or what sent the update: an agent, hook, script, PR title or "Events". */
+  sender?: string;
+  /** What the update said, in one line. */
+  preview?: string;
+}
+
+/** Presentation only: names an update's sender and its first readable line. */
+export function getUpdateRowPresentation(message: AgentMessage): UpdateRowPresentation {
+  const kind = getAutomaticMessageKind(message);
+  const clean = (value?: string) => (value?.trim() ? unwrapQuotes(value) : undefined);
+  if (kind === 'agent' || kind === 'chief') {
+    const metadata = metadataCandidates(message).find(
+      (value): value is Record<string, unknown> => metadataKind(value) === kind,
+    );
+    const name = firstNonEmptyString(metadata?.fromAgentName, metadata?.agentName, metadata?.name);
+    return {
+      sender: name && !looksLikeAgentId(name) ? clean(name) : undefined,
+      preview: firstReadableLine(getUserMessagePreviewText(message)),
+    };
+  }
+  const wake = getAutomatedWakePresentation(message);
+  if (wake?.kind === 'hook')
+    return {
+      sender: clean(wake.attribution.displayName),
+      preview: firstReadableLine(wake.bodyText),
+    };
+  if (wake?.kind === 'script') {
+    const status = getScriptMonitorWakeSummary(message)?.status;
+    return {
+      sender: clean(wake.attribution.scriptName),
+      preview: status ? capitalize(SCRIPT_STATUS_LABELS[status]()) : undefined,
+    };
+  }
+  if (wake?.kind === 'pr') {
+    const body = wake.bodyText;
+    const title = /^(?:[1-9][0-9]* changes? detected on )?"([^"\n]+)"/.exec(body)?.[1];
+    return {
+      sender: clean(title) ?? getPrMonitorWakeChipLabel(wake.attribution),
+      preview: title
+        ? getPrMonitorWakeSummary(wake.attribution, body)
+        : (firstReadableLine(body) ?? getPrMonitorWakeSummary(wake.attribution, body)),
+    };
+  }
+  if (kind !== 'workspace') return {};
+  const metadata = eventNotificationMetadata(message);
+  const agent = getAgentEventWakeSummary(message);
+  const report = eventReport(message, metadata);
+  const events = Array.isArray(metadata?.events) ? metadata.events : [];
+  const types = events
+    .map((event: unknown) =>
+      event && typeof event === 'object' && 'type' in event ? event.type : undefined,
+    )
+    .filter((type): type is string => typeof type === 'string');
+  const categories = categorizeEventTypes(types);
+  return {
+    sender: clean(agent?.agentName) ?? m.chat_eventSubscriptions_eventsHeading_label(),
+    preview:
+      (report ? firstReadableLine(report) : undefined) ??
+      (types.length >= 5 && categories.length
+        ? capitalize(
+            categories.reduce((first, second) =>
+              m.chat_eventWakeup_summaryJoin_label({ first, second }),
+            ),
+          )
+        : (getTaskEventWakeSummary(message) ?? getEventWakeSummary(message))),
+  };
 }

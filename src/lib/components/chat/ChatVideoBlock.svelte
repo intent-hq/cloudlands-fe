@@ -8,6 +8,7 @@
   import MediaUnavailable from '$lib/components/ui/MediaUnavailable.svelte';
   import { Button } from '$lib/components/ui/button';
   import { parseWorkspaceFileImageUrl } from '$lib/utils/image-actions';
+  import { isInCondensedTranscript } from '$lib/utils/condensed-transcript';
 
   interface Props {
     source: VideoSource;
@@ -34,6 +35,8 @@
   let frameReady = $state(false);
   let frameUnavailable = $state(false);
   let triggerRef: HTMLButtonElement | null = $state(null);
+  let root = $state<HTMLDivElement>();
+  const condensed = $derived(root ? isInCondensedTranscript(root) : false);
 
   const videoUrl = $derived(
     source.kind === 'inline' ? `data:${source.mimeType};base64,${source.data}` : source.url,
@@ -64,13 +67,36 @@
   }
 </script>
 
+{#snippet videoMenu(inlineTrigger = false)}
+  <VideoActionsMenu
+    {videoUrl}
+    videoName={name}
+    sourceKind={source.kind}
+    mimeType={source.mimeType}
+    {inlineTrigger}
+  />
+{/snippet}
+
 <div
+  bind:this={root}
   class="my-2 min-w-0 max-w-2xl"
   style:height={compactPreview ? '100%' : undefined}
   data-chat-video
 >
   {#if blocked}
     <MediaUnavailable {name} reason="load-failed" />
+  {:else if frameUnavailable && condensed}
+    <!-- The menu joins the row's own actions, styled like them. -->
+    <MediaUnavailable
+      {name}
+      reason="load-failed"
+      path={workspaceFile?.path}
+      workspaceId={workspaceFile?.workspaceId}
+    >
+      {#snippet trailing()}
+        {@render videoMenu(true)}
+      {/snippet}
+    </MediaUnavailable>
   {:else if frameUnavailable}
     <div class="flex items-center gap-2">
       <MediaUnavailable

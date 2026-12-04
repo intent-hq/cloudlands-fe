@@ -74,13 +74,16 @@ test('internal lifecycle notices stay out of compact summaries while reports and
     props: { liveMessages: initial, condensed: true, height: 900 },
   });
   const toggle = component.getByTestId('request-background-toggle');
-  await expect(toggle).toBeHidden();
+  // A single update has no row of its own; its summary row is its only disclosure.
+  const summary = component.getByTestId('request-background-more-toggle');
+  await expect(summary).toBeHidden();
   await component.update({ props: { openMessageId: bookkeeping.id } });
-  await expect(toggle).toHaveCount(1);
-  await expect(toggle).toBeVisible();
+  await expect(summary).toBeVisible();
+  await expect(summary).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle).toHaveCount(0);
   await expect(component.locator(`[data-message-id="${bookkeeping.id}"]`)).toHaveCount(1);
-  await toggle.click();
-  await expect(toggle).toBeHidden();
+  await summary.click();
+  await expect(summary).toBeHidden();
   const report = message(
     'useful-agent-report',
     'user',
@@ -118,10 +121,18 @@ test('internal lifecycle notices stay out of compact summaries while reports and
   );
   const messages = [...initial, report, script];
   await component.update({ props: { liveMessages: messages, openMessageId: undefined } });
+  // The two useful updates list under their summary; the bookkeeping notice stays out.
+  await expect(summary).toContainText('2 updates');
+  await openUpdates(component);
   await expect(toggle).toHaveCount(2);
-  await expect(component.getByTestId('request-background-source')).toHaveText([
-    /Review conversation.*finished/,
-    /Refresh synced frontend dependencies.*finished successfully/,
+  // Mixed senders: each row names its sender beside the update's own first line.
+  await expect(component.getByTestId('request-background-sender')).toHaveText([
+    'Review conversation',
+    'Refresh synced frontend dependencies',
+  ]);
+  await expect(component.getByTestId('request-background-preview')).toHaveText([
+    'Search and scrolling are verified.',
+    'Finished successfully',
   ]);
   for (const button of await toggle.all()) {
     await expect(button).not.toContainText('[WORKSPACE EVENTS]');
@@ -171,26 +182,20 @@ test('a generated script update keeps identifiers in its original details and ne
   const component = await mount(ChatViewportFillHost, {
     props: { liveMessages: messages, condensed: true, height: 900 },
   });
-  const toggle = component.getByTestId('request-background-toggle');
-  // A single update still collapses into the summary row; its own row appears once that opens.
-  await expect(toggle).toHaveCount(0);
-  await expect(component.getByTestId('request-background-more-toggle')).toContainText(scriptName);
-  await openUpdates(component);
+  // A single update has no row of its own: the summary row names the script and opens its body.
+  await expect(component.getByTestId('request-background-toggle')).toHaveCount(0);
+  const toggle = component.getByTestId('request-background-more-toggle');
   await expect(toggle).toContainText(scriptName);
-  await expect(toggle).toHaveAccessibleName(/Verify visible conversation turns.*failed/);
-  await expect(toggle.getByTestId('request-background-source')).toContainText(scriptName);
-  await expect(toggle.getByTestId('request-background-source')).toContainText(/failed/);
-  await expect(toggle.locator('[data-script-monitor-status="failed"]')).toBeVisible();
-  await expect(toggle.getByTestId('request-background-preview')).toHaveCount(0);
+  await expect(toggle).toHaveAccessibleName(/Verify visible conversation turns.*fail/i);
   for (const id of [scriptId, runId, monitorId]) await expect(toggle).not.toContainText(id);
   await toggle.focus();
   await toggle.press('Enter');
   const original = component.locator('[data-message-id="script-wake"]');
-  // The opened card shows the raw source body directly; its header keeps the failed status.
+  // The opened body shows the raw source directly; the summary keeps the failed status.
   await expect(original.getByTestId('automated-wake-toggle')).toHaveCount(0);
   await expect(original.getByTestId('automated-wake-details')).toBeVisible();
   await expect(original.getByTestId('automated-wake-details')).toHaveText(raw);
-  await expect(toggle).toHaveAccessibleName(/Verify visible conversation turns.*failed/);
+  await expect(toggle).toHaveAccessibleName(/Verify visible conversation turns.*fail/i);
   await expect(toggle).toBeFocused();
   const scriptWork = component
     .locator('[data-request-reply="update-script-wake"]')
@@ -208,40 +213,30 @@ test('a generated script update keeps identifiers in its original details and ne
     },
   });
   await expect(toggle).not.toContainText(authored);
-  await expect(toggle.getByTestId('request-background-source')).toContainText(scriptName);
-  await expect(toggle.getByTestId('request-background-source')).toContainText(/failed/);
-  await expect(toggle.locator('[data-script-monitor-status="failed"]')).toBeVisible();
-  await expect(toggle).toHaveAccessibleName(/Verify visible conversation turns.*failed/);
-  await expect(toggle.getByTestId('request-background-preview')).toHaveCount(0);
+  await expect(toggle).toHaveAccessibleName(/Verify visible conversation turns.*fail/i);
   await expect(toggle).toBeFocused();
   await info.attach('descriptive-script-wake-collapsed.png', {
     body: await component.screenshot(),
     contentType: 'image/png',
   });
   await toggle.press('Enter');
-  await expect(
-    component
-      .locator('[data-request-background-update="update-script-wake"]')
-      .locator('[data-message-role="event"]'),
-  ).toBeVisible();
+  await expect(original.getByTestId('automated-wake-details')).toBeVisible();
   await expect(scriptWork).toHaveCount(0);
   await expect(toggle).not.toContainText('0s');
   await component.update({ props: { openMessageId: 'script-wake' } });
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  // The opened card shows the reply directly; it has no nested work disclosure.
+  // The opened body shows the source directly; it has no nested work disclosure.
   await expect(scriptWork).toHaveCount(0);
-  await expect(component.locator('[data-message-id="script-authored-result"]')).toBeVisible();
   await expect(original.getByTestId('automated-wake-toggle')).toHaveCount(0);
-  await expect(original.getByTestId('automated-wake-details')).toBeVisible();
   await expect(original.getByTestId('automated-wake-details')).toHaveText(raw);
-  await expect(component.locator('[data-message-id="script-authored-result"]')).toContainText(
-    authored,
-  );
-  const result = component.getByRole('region', { name: `Result ${scriptName}`, exact: true });
-  await expect(result.getByRole('heading', { name: scriptName, exact: true })).toBeVisible();
-  await expect(result.locator('[data-message-id="script-authored-result"]')).toContainText(
-    authored,
-  );
+  // The authored result is the request's closing answer, surfaced below the update it answers.
+  const scriptRow = component.locator('[data-request-background-update="update-script-wake"]');
+  await expect(scriptRow.getByTestId('request-background-result')).toHaveCount(0);
+  await expect(
+    component
+      .locator('[data-request-reply="surfaced-update-script-wake"]')
+      .locator('[data-message-id="script-authored-result"]'),
+  ).toContainText(authored);
 });
 
 test('PR updates retain their delivered cause and original source independently of later replies', async ({
@@ -324,11 +319,11 @@ test('PR updates retain their delivered cause and original source independently 
   const groupedRow = component.locator('[data-request-background-update="update-pr-same-checks"]');
   const grouped = groupedRow.getByTestId('request-background-toggle');
   const commentRow = component.locator('[data-request-background-update="update-pr-comment"]');
-  await expect(commentRow.getByTestId('request-background-source')).toHaveText(
+  await expect(commentRow.getByTestId('request-background-preview')).toHaveText(
     '#232 got a new comment',
   );
   await expect(grouped).toHaveAccessibleName(new RegExp(`${repo}.*232`));
-  await expect(grouped.getByTestId('request-background-source')).toHaveText(
+  await expect(grouped.getByTestId('request-background-preview')).toHaveText(
     '#232 checks completed',
   );
   const originalGroup = await grouped.elementHandle();
@@ -347,10 +342,10 @@ test('PR updates retain their delivered cause and original source independently 
   });
   expect(await originalGroup!.evaluate((node) => node.isConnected)).toBe(true);
   // A newer reply never relabels either delivered cause.
-  await expect(grouped.getByTestId('request-background-source')).toHaveText(
+  await expect(grouped.getByTestId('request-background-preview')).toHaveText(
     '#232 checks completed',
   );
-  await expect(commentRow.getByTestId('request-background-source')).toHaveText(
+  await expect(commentRow.getByTestId('request-background-preview')).toHaveText(
     '#232 got a new comment',
   );
   for (const source of sources) {
@@ -359,9 +354,14 @@ test('PR updates retain their delivered cause and original source independently 
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await toggle.press('Enter');
     await expect(toggle).toBeFocused();
-    const run = row.locator(`[data-request-reply="update-${source.id}"]`);
+    // The last reply closes the request, so it sits below the updates instead of in its row.
+    const closing = source === sources.at(-1);
+    const run = closing
+      ? component.locator(`[data-request-reply="surfaced-update-${source.id}"]`)
+      : row.locator(`[data-request-reply="update-${source.id}"]`);
     // The opened card shows the reply and its cause directly, without a nested work disclosure.
-    await expect(run.getByTestId('response-group-disclosure')).toHaveCount(0);
+    if (!closing) await expect(run.getByTestId('response-group-disclosure')).toHaveCount(0);
+    else await expect(row.getByTestId('request-background-result')).toHaveCount(0);
     await expect(run.locator(`[data-message-id="${source.id}-reply"]`)).toBeVisible();
     const originalSource = row.locator(`[data-message-id="${source.id}"]`);
     // The opened card shows the delivered cause directly under its header.
@@ -401,12 +401,11 @@ test('an unnamed system trigger retains its original card alongside its own resu
   const component = await mount(ChatViewportFillHost, {
     props: { liveMessages: messages, condensed: true, height: 900 },
   });
-  const toggle = component.getByTestId('request-background-toggle');
-  // The summary row names the trigger; the update's own row appears once it opens.
-  await expect(component.getByTestId('request-background-more-toggle')).toContainText(triggerTitle);
-  await openUpdates(component);
-  await expect(toggle.getByTestId('request-background-source')).toHaveText(triggerTitle);
-  await expect(toggle).not.toContainText('1 update');
+  // A single update has no row of its own: the summary row names the trigger and opens its body.
+  await expect(component.getByTestId('request-background-toggle')).toHaveCount(0);
+  const toggle = component.getByTestId('request-background-more-toggle');
+  await expect(toggle.getByTestId('turn-activity-detail')).toHaveText(triggerTitle);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   const original = await toggle.elementHandle();
   await info.attach('trigger-result-collapsed.png', {
     body: await component.screenshot(),
@@ -415,7 +414,7 @@ test('an unnamed system trigger retains its original card alongside its own resu
   await toggle.focus();
   await toggle.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(toggle.getByTestId('request-background-source')).toHaveText(triggerTitle);
+  await expect(toggle.getByTestId('turn-activity-detail')).toHaveText(triggerTitle);
   await expect(component.locator('[data-request-reply="update-trigger-permission"]')).toHaveCount(
     0,
   );
@@ -433,18 +432,17 @@ test('an unnamed system trigger retains its original card alongside its own resu
       ],
     },
   });
-  await expect(component.getByTestId('request-background-result')).toContainText(
-    'The live conversation is open.',
-  );
+  // The result is the request's closing answer, surfaced below the row; the row keeps its trigger.
+  await expect(component.getByTestId('request-background-result')).toHaveCount(0);
   await expect(component.locator('[data-message-id="trigger-permission"]')).toContainText(
     triggerText,
   );
-  const result = component.getByRole('region', { name: `Result ${triggerTitle}`, exact: true });
-  await expect(result.getByRole('heading', { name: triggerTitle, exact: true })).toBeVisible();
-  await expect(result.locator('[data-message-id="trigger-result"]')).toContainText(
-    'The live conversation is open.',
-  );
-  await expect(toggle.getByTestId('request-background-source')).toHaveText(triggerTitle);
+  await expect(
+    component
+      .locator('[data-request-reply="surfaced-update-trigger-permission"]')
+      .locator('[data-message-id="trigger-result"]'),
+  ).toContainText('The live conversation is open.');
+  await expect(toggle.getByTestId('turn-activity-detail')).toHaveText(triggerTitle);
   await info.attach('trigger-result-expanded.png', {
     body: await component.screenshot(),
     contentType: 'image/png',
@@ -690,20 +688,26 @@ test('the actual chat panel uses the request layout from ordinary live messages'
   );
   await openUpdates(component);
   await expect(updates).toHaveCount(2);
+  // Rows lead with their sender; the update's own first line follows.
   await expect(component.getByTestId('request-background-source')).toHaveText([
-    'First check',
-    'Second check',
+    /^First check\b/,
+    /^Second check\b/,
   ]);
   await expect(first).toHaveAttribute('aria-expanded', 'false');
   await expect(second).toHaveAttribute('aria-expanded', 'false');
   await expect(first).toHaveAccessibleName(/First check/);
   await expect(second).toHaveAccessibleName(/Second check/);
-  await expect(first.getByTestId('request-background-source')).toHaveText('First check');
-  await expect(second.getByTestId('request-background-source')).toHaveText('Second check');
+  await expect(first.getByTestId('request-background-source')).toHaveText(/^First check\b/);
+  await expect(second.getByTestId('request-background-source')).toHaveText(/^Second check\b/);
   await expect(component.getByText('First original update body.', { exact: true })).toBeHidden();
-  await expect(component.locator('[data-message-id="live-update-two"]')).toBeHidden();
+  // The second reply closes the request, so it stays readable below the folded rows.
+  const closingAnswer = component.locator('[data-request-reply="surfaced-update-live-wake-two"]');
+  await expect(closingAnswer.locator('[data-message-id="live-update-two"]')).toBeVisible();
   await expect(first).not.toContainText('Second original update body.');
-  await expect(component.getByTestId('request-background-preview')).toHaveCount(0);
+  await expect(component.getByTestId('request-background-preview')).toHaveText([
+    'The first check is ready.',
+    'The second check is ready.',
+  ]);
   await expect(component.getByTestId('request-status')).toHaveCount(0);
   const originalFirst = await first.elementHandle();
   const originalSecond = await second.elementHandle();
@@ -727,16 +731,15 @@ test('the actual chat panel uses the request layout from ordinary live messages'
   await expect(first).toHaveAttribute('aria-expanded', 'true');
   await expect(second).toHaveAttribute('aria-expanded', 'true');
   await expect(second).toBeFocused();
-  for (const [row, title, replyId, otherId] of [
-    [firstRow, 'First check', 'live-update-one', 'live-update-two'],
-    [secondRow, 'Second check', 'live-update-two', 'live-update-one'],
-  ] as const) {
-    const result = component.getByRole('region', { name: `Result ${title}`, exact: true });
-    await expect(result.getByRole('heading', { name: title, exact: true })).toBeVisible();
-    await expect(result.locator(`[data-message-id="${replyId}"]`)).toHaveCount(1);
-    await expect(result.locator(`[data-message-id="${otherId}"]`)).toHaveCount(0);
+  // The first update keeps its own reply; the closing reply stays surfaced below the rows.
+  const firstResult = component.getByRole('region', { name: /^Result First check\b/ });
+  await expect(firstResult.getByRole('heading', { name: /^First check\b/ })).toBeVisible();
+  await expect(firstResult.locator('[data-message-id="live-update-one"]')).toHaveCount(1);
+  await expect(firstResult.locator('[data-message-id="live-update-two"]')).toHaveCount(0);
+  await expect(secondRow.getByTestId('request-background-result')).toHaveCount(0);
+  await expect(closingAnswer.locator('[data-message-id="live-update-two"]')).toHaveCount(1);
+  for (const row of [firstRow, secondRow])
     await expect(row.locator('[data-message-role="event"]')).toBeVisible();
-  }
   await expect(component.getByText('First original update body.', { exact: true })).toBeVisible();
   await expect(component.getByText('Second original update body.', { exact: true })).toBeVisible();
   await expect(component.locator('[data-message-id="live-wake-one"]')).toHaveCount(1);
@@ -751,7 +754,9 @@ test('the actual chat panel uses the request layout from ordinary live messages'
   await expect(second).toHaveAttribute('aria-expanded', 'true');
   await expect(firstRow.locator('[data-message-role="event"]')).toHaveCount(0);
   await expect(secondRow.locator('[data-message-role="event"]')).toBeVisible();
-  await expect(secondRow.getByText('Second original update body.', { exact: true })).toBeVisible();
+  await expect(
+    closingAnswer.getByText('Second original update body.', { exact: true }),
+  ).toBeVisible();
   expect(await originalFirst!.evaluate((node) => node.isConnected)).toBe(true);
   expect(await originalSecond!.evaluate((node) => node.isConnected)).toBe(true);
 });
@@ -950,10 +955,11 @@ test('live append retains the same quiet group and full-transcript mode restores
   expect(await originalThird!.evaluate((node) => node.isConnected)).toBe(true);
   // The open list still shows every update, oldest first.
   await expect(updates).toHaveCount(3);
+  // Rows lead with their sender; the update's own first line follows.
   await expect(component.getByTestId('request-background-source')).toHaveText([
-    'First check',
-    'Second check',
-    'Third check',
+    /^First check\b/,
+    /^Second check\b/,
+    /^Third check\b/,
   ]);
   await expect(second).not.toContainText('Third original update body.');
   expect(await original!.evaluate((node) => node.isConnected)).toBe(true);
@@ -1006,11 +1012,12 @@ test('live append retains the same quiet group and full-transcript mode restores
   const more = component.getByTestId('request-background-more-toggle');
   await expect(more).toHaveAttribute('aria-expanded', 'true');
   expect(await original!.evaluate((node) => node.isConnected)).toBe(true);
+  // Rows lead with their sender; the update's own first line follows.
   await expect(component.getByTestId('request-background-source')).toHaveText([
-    'First check',
-    'Second check',
-    'Third check',
-    'Fourth check',
+    /^First check\b/,
+    /^Second check\b/,
+    /^Third check\b/,
+    /^Fourth check\b/,
   ]);
   await expect(first).toBeVisible();
   await expect(first).toHaveAttribute('aria-expanded', 'false');

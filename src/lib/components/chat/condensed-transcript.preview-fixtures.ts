@@ -633,3 +633,117 @@ export function createManyUpdatesHistory(count = 31): AgentMessage[] {
     },
   ];
 }
+
+/** The reader's first prompt replaced by a long, markdown-shaped brief. */
+export function withLongPrompt(history: AgentMessage[]): AgentMessage[] {
+  const text = [
+    'Redesign the conversation view so long agent work reads as one answer instead of a wall of tool output.',
+    'Keep these constraints:',
+    [
+      '- The setting-off view stays identical to main, row for row.',
+      '- Worked rows fold every tool call, reasoning block and intermediate message into one line with a duration.',
+      '- Opening a Worked row shows the work in place, without moving the reply below it.',
+      '- Updates from hooks, PR monitors and other agents collect into one row above the reply.',
+    ].join('\n'),
+    'When you are done, capture before and after screenshots in both themes at 720 and 380 pixels wide, and post them in the task note with a short summary of what changed.',
+    'If anything in the existing tests contradicts this, stop and ask before changing the test.',
+  ].join('\n\n');
+  const [question, ...rest] = history;
+  return [{ ...question, contentBlocks: [{ type: 'text', text }] }, ...rest];
+}
+
+/**
+ * A request whose earlier update already answered it (that closing answer
+ * surfaces) while a newer update from the same agent is still streaming.
+ */
+export function createSurfacedStreamingHistory(): AgentMessage[] {
+  const from = {
+    type: 'agent_message',
+    fromAgentId: 'page-builder',
+    fromAgentName: 'Page build',
+  };
+  return [
+    {
+      id: 'surfaced-question',
+      role: 'user',
+      timestamp,
+      contentBlocks: [{ type: 'text', text: 'Order the sections top to bottom.' }],
+    },
+    {
+      id: 'surfaced-ack',
+      role: 'assistant',
+      timestamp,
+      contentBlocks: [{ type: 'text', text: 'I asked the page builder to reorder them.' }],
+    },
+    {
+      id: 'surfaced-trigger-done',
+      role: 'user',
+      timestamp,
+      metadata: from,
+      contentBlocks: [{ type: 'text', text: 'Ordering finished.' }],
+    },
+    {
+      id: 'surfaced-closing-answer',
+      role: 'assistant',
+      timestamp,
+      contentBlocks: [
+        {
+          type: 'text',
+          text: 'The top-to-bottom ordering is done: hero, film strip, pricing, then the footer.',
+        },
+      ],
+    },
+    {
+      id: 'surfaced-trigger-live',
+      role: 'user',
+      timestamp,
+      metadata: from,
+      contentBlocks: [{ type: 'text', text: 'Film strip build started.' }],
+    },
+    {
+      id: 'surfaced-live-reply',
+      role: 'assistant',
+      timestamp,
+      isStreaming: true,
+      contentBlocks: [
+        { type: 'text', text: 'The page builder is rendering the film strip next.' },
+        {
+          type: 'tool_use',
+          id: 'surfaced-live-save',
+          name: 'str_replace_editor',
+          input: { command: 'create', path: 'scripts/film.mjs', file_text: 'export {};' },
+        },
+      ],
+    },
+  ];
+}
+
+/** One update with a written reply. */
+export function createSingleUpdateHistory(): AgentMessage[] {
+  return [
+    condensedEventHistory[0],
+    {
+      id: 'single-answer',
+      role: 'assistant',
+      timestamp,
+      contentBlocks: [{ type: 'text', text: 'I am watching the build.' }],
+    },
+    {
+      id: 'single-trigger',
+      role: 'user',
+      timestamp,
+      metadata: {
+        type: 'agent_message',
+        fromAgentId: 'single-reviewer',
+        fromAgentName: 'RP Prototype design reviewer',
+      },
+      contentBlocks: [{ type: 'text', text: 'Spacing review is attached.' }],
+    },
+    {
+      id: 'single-reply',
+      role: 'assistant',
+      timestamp,
+      contentBlocks: [{ type: 'text', text: 'Noted the spacing review.' }],
+    },
+  ];
+}

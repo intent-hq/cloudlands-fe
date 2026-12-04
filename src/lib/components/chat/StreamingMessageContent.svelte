@@ -41,6 +41,8 @@
   import type { DiagramPrimitive } from '$shared/types/notes-primitives';
   import ToolCall from './ToolCall.svelte';
   import MarkdownViewer from '$lib/components/markdown/MarkdownViewer.svelte';
+  import ProviderErrorReply from './ProviderErrorReply.svelte';
+  import { parseProviderErrorText } from './failure-text';
   import CodeBlock from '$lib/components/editor/CodeBlock.svelte';
   import InlineHtmlBlock from '$features/inline-html/InlineHtmlBlock.svelte';
   import AugmentCodeSnippet from '$lib/components/editor/AugmentCodeSnippet.svelte';
@@ -734,50 +736,60 @@
       blocks: [],
       setupScript: null,
     }}
-    <div class="w-full">
-      <!-- Show setup script card if present (unless hidden) -->
-      {#if parsedResult.setupScript && !hideSetupScripts}
-        <SetupScriptCard
-          name={parsedResult.setupScript.name}
-          description={parsedResult.setupScript.description}
-          content={parsedResult.setupScript.content}
-          onUseScript={onSetupScriptGenerated}
-        />
-      {/if}
-      {#if parsedResult.blocks.length > 0}
-        {#each parsedResult.blocks as renderBlock, parsedBlockIndex (`${parsedKey}-parsed-${parsedBlockIndex}`)}
-          {@render renderParsedContentBlock(
-            renderBlock as ParsedContent,
-            isLastBlock && parsedBlockIndex === parsedResult.blocks.length - 1,
-            !nested,
-            block.media,
-            block.id ?? parsedKey,
-          )}
-        {/each}
-      {:else}
-        <!-- Only render fallback if text has content after stripping suggested prompts -->
-        <!-- (suggested prompts are rendered separately; empty blocks should be hidden) -->
-        {@const cleanedText = parseSuggestedPrompts(textContent).cleanedContent}
-        {#if cleanedText.trim()}
-          <div
-            class={nested || !proseInset ? undefined : proseInsetClass}
-            data-assistant-prose={nested ? undefined : 'streaming-plain'}
-          >
-            <MarkdownViewer
-              {allowFileMedia}
-              canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
-              content={cleanedText}
-              isStreaming={isStreaming && isLastBlock}
-              {workspaceId}
-              taskBlockRenderMode="content"
-              chatImageThumbnails
-              media={block.media}
-              onFileClick={(path, options) => handleOpenFile({ path, ...options })}
-            />
-          </div>
+    {@const providerError =
+      role === 'assistant' && !isStreaming ? parseProviderErrorText(textContent) : null}
+    {#if providerError}
+      <ProviderErrorReply
+        error={providerError}
+        {workspaceId}
+        class={nested || !proseInset ? '' : proseInsetClass}
+      />
+    {:else}
+      <div class="w-full">
+        <!-- Show setup script card if present (unless hidden) -->
+        {#if parsedResult.setupScript && !hideSetupScripts}
+          <SetupScriptCard
+            name={parsedResult.setupScript.name}
+            description={parsedResult.setupScript.description}
+            content={parsedResult.setupScript.content}
+            onUseScript={onSetupScriptGenerated}
+          />
         {/if}
-      {/if}
-    </div>
+        {#if parsedResult.blocks.length > 0}
+          {#each parsedResult.blocks as renderBlock, parsedBlockIndex (`${parsedKey}-parsed-${parsedBlockIndex}`)}
+            {@render renderParsedContentBlock(
+              renderBlock as ParsedContent,
+              isLastBlock && parsedBlockIndex === parsedResult.blocks.length - 1,
+              !nested,
+              block.media,
+              block.id ?? parsedKey,
+            )}
+          {/each}
+        {:else}
+          <!-- Only render fallback if text has content after stripping suggested prompts -->
+          <!-- (suggested prompts are rendered separately; empty blocks should be hidden) -->
+          {@const cleanedText = parseSuggestedPrompts(textContent).cleanedContent}
+          {#if cleanedText.trim()}
+            <div
+              class={nested || !proseInset ? undefined : proseInsetClass}
+              data-assistant-prose={nested ? undefined : 'streaming-plain'}
+            >
+              <MarkdownViewer
+                {allowFileMedia}
+                canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
+                content={cleanedText}
+                isStreaming={isStreaming && isLastBlock}
+                {workspaceId}
+                taskBlockRenderMode="content"
+                chatImageThumbnails
+                media={block.media}
+                onFileClick={(path, options) => handleOpenFile({ path, ...options })}
+              />
+            </div>
+          {/if}
+        {/if}
+      </div>
+    {/if}
   {:else if block.type === 'tool_use'}
     {@const toolBlock = block as ToolUseBlock}
     {@const toolResultBlock = findToolResult(toolResultsMap, toolBlock)}

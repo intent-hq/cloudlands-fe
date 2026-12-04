@@ -35,6 +35,8 @@
 
   interface Props {
     summaryContent?: Snippet<[string]>;
+    /** Names what live work answers, after its elapsed time (a running update's sender). */
+    activityDetail?: string;
     headerAdmitted?: boolean;
     headerHeight?: number;
     saved?: {
@@ -71,6 +73,7 @@
 
   let {
     summaryContent,
+    activityDetail = '',
     headerAdmitted = true,
     headerHeight = 28,
     saved,
@@ -347,6 +350,23 @@
       thinking: thinkingLabel,
     });
   }
+  // Work resumed after a failure, interruption or model switch has no saved
+  // duration. Name what the row holds instead of a bare "Worked".
+  const untimedWorkLabel = $derived.by(() => {
+    if (!turnActivity || wakeActivity || isStreaming || workedLabel) return '';
+    const counts: CollapsedRunCounts = { tools: 0, thinking: 0 };
+    const visit = (list: readonly ContentBlock[] | undefined) => {
+      for (const block of list ?? []) {
+        if (block.type === 'tool_use') counts.tools += 1;
+        else if (block.type === 'thinking' && getContentBlockText(block).trim())
+          counts.thinking += 1;
+        else if ((block as { type: string }).type === 'content_group')
+          visit((block as { children?: ContentBlock[] }).children);
+      }
+    };
+    visit(blocks);
+    return counts.tools + counts.thinking > 0 ? collapsedRunLabel(counts) : '';
+  });
   const displayName = $derived(
     turnActivity
       ? wakeActivity
@@ -357,7 +377,7 @@
           ? m.chat_turnActivity_working_label()
           : workedLabel
             ? m.chat_turnActivity_workedFor_label()
-            : m.chat_turnActivity_worked_label()
+            : untimedWorkLabel || m.chat_turnActivity_worked_label()
       : collapsedRun
         ? collapsedRunLabel(collapsedRun)
         : reasoningPhase
@@ -373,6 +393,7 @@
           displayName,
           wakeActivity && isStreaming ? m.chat_turnActivity_working_label() : '',
           elapsedLabel,
+          activityDetail,
         ]
           .filter(Boolean)
           .join(' ')
@@ -421,6 +442,14 @@
   </span>
 {/snippet}
 
+<!-- Live work that names its source carries the in-flight mark the updates row would show. -->
+{#snippet liveMark()}
+  <span
+    class="-ms-0.5 flex size-4 shrink-0 items-center justify-center opacity-60 transition-opacity duration-spring-fast group-hover/work-summary:opacity-100 motion-reduce:transition-none"
+    ><IntentMarkLoader size={14} /></span
+  >
+{/snippet}
+
 {#snippet summary()}
   {#if summaryContent}
     {@render summaryContent(typeof elapsed === 'number' && elapsed >= 1000 ? elapsedLabel : '')}
@@ -441,9 +470,15 @@
       </span>
     </span>
   {:else if turnActivity}
-    <WorkActivitySummary label={displayName} durationLabel={workedLabel} expanded={isExpanded} />
+    <WorkActivitySummary
+      label={displayName}
+      durationLabel={workedLabel}
+      detail={activityDetail}
+      expanded={isExpanded}
+      leading={activityDetail && isStreaming ? liveMark : undefined}
+    />
     <span class="sr-only" data-testid="response-group-name">
-      {displayName}{#if workedLabel}{' '}{workedLabel}{/if}
+      {displayName}{#if workedLabel}{' '}{workedLabel}{/if}{#if activityDetail}{', '}{activityDetail}{/if}
     </span>
   {:else}<span
       class="font-normal {OPERATIONAL_PRIMARY_CLASS}"

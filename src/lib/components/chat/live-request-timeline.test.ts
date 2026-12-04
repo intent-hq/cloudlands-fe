@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentMessage } from '$shared/types';
 import {
+  classifyUpdateReply,
   groupLiveRequestSections,
   projectLiveRequestTimeline,
+  surfaceUpdateReplies,
   type LiveRequestTimelineEntry,
 } from './live-request-timeline';
 
@@ -505,5 +507,219 @@ describe('live request timeline', () => {
     expect(joined).toHaveLength(1);
     expect(joined[0].id).toBe(promoted.at(-1)?.id);
     expect(joined.flatMap(sources)).toEqual(input);
+  });
+});
+
+// Failure cases: the closing answer stays folded; a no-change note is surfaced over
+// the real result; bookkeeping-only requests surface anything; a streaming reply is
+// lifted mid-stream; a new update folds the previous answer before it settles; a
+// request borrows another request's answer; the trigger leaves its row; a reply
+// is shown twice; source entries are mutated.
+describe('surfacing update replies', () => {
+  const say = (id: string, text: string, extra: Partial<AgentMessage> = {}): AgentMessage => ({
+    ...message(id),
+    contentBlocks: [{ type: 'text', text }],
+    ...extra,
+  });
+  const toolOnly = (id: string): AgentMessage => ({
+    ...message(id),
+    contentBlocks: [{ type: 'tool_use', id: `${id}-tool`, name: 'Bash', input: {} }],
+  });
+  const chips = '\n\n<!-- suggested-prompts\nShip it|Merge the PR now\n-->';
+
+  function shape(entries: LiveRequestTimelineEntry[]) {
+    return entries.map((entry) => {
+      if (entry.kind === 'reply')
+        return `${entry.surfacedFrom ? 'surfaced' : 'reply'}:${entry.messages.map((m) => m.id).join(',')}`;
+      if (entry.kind === 'updates')
+        return `updates:${entry.sections
+          .map(
+            (s) =>
+              `${s.input.id}${s.replySurfaced ? '^' : `(${s.messages.map((m) => m.id).join(',')})`}`,
+          )
+          .join(',')}`;
+      return `${entry.kind}:${entry.message.id}`;
+    });
+  }
+  const surface = (input: AgentMessage[], streaming = false) =>
+    shape(surfaceUpdateReplies(projectLiveRequestTimeline(input), { streaming }));
+
+  it('classifies written, no-change and standout replies', () => {
+    expect(classifyUpdateReply([toolOnly('t')])).toEqual({
+      written: false,
+      noChange: false,
+      standout: false,
+    });
+    expect(classifyUpdateReply([say('a', 'No change; monitoring continues.')])).toMatchObject({
+      written: true,
+      noChange: true,
+    });
+    expect(classifyUpdateReply([say('a', 'Noted.')]).noChange).toBe(true);
+    expect(classifyUpdateReply([say('a', 'Merged #1206.')]).noChange).toBe(false);
+    expect(classifyUpdateReply([say('a', 'Should I merge it now?')]).standout).toBe(true);
+    expect(classifyUpdateReply([say('a', '## What changed?')]).standout).toBe(false);
+    expect(classifyUpdateReply([say('a', '```\nwant you?\n```')]).standout).toBe(false);
+    expect(
+      classifyUpdateReply([say('a', 'Before:\n![before](intent://local/file/a.png)')]),
+    ).toMatchObject({ standout: true, noChange: false });
+    expect(
+      classifyUpdateReply([
+        { ...message('a'), contentBlocks: [{ type: 'image', data: 'x', mimeType: 'image/png' }] },
+      ]),
+    ).toMatchObject({ written: true, standout: true });
+    // Chips hand back to the user, so the reply is never a no-change note.
+    expect(classifyUpdateReply([say('a', `No further action needed.${chips}`)]).noChange).toBe(
+      false,
+    );
+    // A long write-up that mentions "no change" is not bookkeeping.
+    expect(
+      classifyUpdateReply([say('a', `${'The rollout finished. '.repeat(20)}No change to the API.`)])
+        .noChange,
+    ).toBe(false);
+  });
+
+  it('lifts the closing answer below its updates row and keeps the trigger listed', () => {
+    const input = [
+      human('u'),
+      say('a', 'Started the build.'),
+      wake('w1'),
+      say('r1', 'Build is green and PR #12 is ready.'),
+    ];
+    expect(surface(input)).toEqual(['request:u', 'reply:a', 'updates:w1^', 'surfaced:r1']);
+  });
+
+  it('keeps a trailing no-change note folded and surfaces the earlier result', () => {
+    const input = [
+      human('u'),
+      say('a', 'Watching CI.'),
+      wake('w1'),
+      say('r1', 'CI passed; the PR is ready for review.'),
+      wake('w2'),
+      say('r2', 'Still green, no change.'),
+    ];
+    expect(surface(input)).toEqual(['request:u', 'reply:a', 'updates:w1^,w2(r2)', 'surfaced:r1']);
+  });
+
+  it('surfaces image and question replies mid-request, in order', () => {
+    const input = [
+      human('u'),
+      say('a', 'On it.'),
+      wake('w1'),
+      say('r1', 'Before/after:\n![after](intent://local/file/after.png)'),
+      wake('w2'),
+      say('r2', 'Want me to open the PR?'),
+      wake('w3'),
+      say('r3', 'Status update on the rollout so far.'),
+      wake('w4'),
+      say('r4', 'The PR is open and all checks pass.'),
+    ];
+    expect(surface(input)).toEqual([
+      'request:u',
+      'reply:a',
+      'updates:w1^,w2^,w3(r3),w4^',
+      'surfaced:r1',
+      'surfaced:r2',
+      'surfaced:r4',
+    ]);
+  });
+
+  it('keeps bookkeeping-only and tool-only update replies folded', () => {
+    const input = [
+      human('u'),
+      say('a', 'Started.'),
+      wake('w1'),
+      say('r1', 'Noted.'),
+      wake('w2'),
+      toolOnly('r2'),
+      wake('w3'),
+      say('r3', 'Still running.'),
+    ];
+    expect(surface(input)).toEqual(['request:u', 'reply:a', 'updates:w1(r1),w2(r2),w3(r3)']);
+  });
+
+  it('leaves everything folded when the direct reply is the closing answer', () => {
+    const input = [
+      human('u'),
+      say('a', 'The migration is done and verified on staging.'),
+      wake('w1'),
+      say('r1', 'No change; monitoring continues.'),
+      wake('w2'),
+      toolOnly('r2'),
+    ];
+    expect(surface(input)).toEqual(['request:u', 'reply:a', 'updates:w1(r1),w2(r2)']);
+  });
+
+  it('keeps a tool-only follow-up from folding the closing answer', () => {
+    const input = [
+      human('u'),
+      say('a', 'Deploying.'),
+      wake('w1'),
+      say('r1', 'Deployed v2.1 to production.'),
+      wake('w2'),
+      toolOnly('r2'),
+    ];
+    expect(surface(input)).toEqual(['request:u', 'reply:a', 'updates:w1^,w2(r2)', 'surfaced:r1']);
+  });
+
+  it('chooses one closing answer per request', () => {
+    const input = [
+      human('u1'),
+      say('a1', 'Started the report.'),
+      wake('w1'),
+      say('r1', 'First request finished: the report is attached.'),
+      human('u2'),
+      say('a2', 'Second request answered directly.'),
+      wake('w2'),
+      say('r2', 'Earlier result already handled.'),
+    ];
+    expect(surface(input)).toEqual([
+      'request:u1',
+      'reply:a1',
+      'updates:w1^',
+      'surfaced:r1',
+      'request:u2',
+      'reply:a2',
+      'updates:w2(r2)',
+    ]);
+  });
+
+  it('holds a streaming reply in the row and keeps the previous answer until it settles', () => {
+    const settled = [
+      human('u'),
+      say('a', 'Watching.'),
+      wake('w1'),
+      say('r1', 'The PR is ready for review.'),
+    ];
+    const live = [...settled, wake('w2'), say('r2', 'Checking the new CI run')];
+    expect(surface(live, true)).toEqual([
+      'request:u',
+      'reply:a',
+      'updates:w1^,w2(r2)',
+      'surfaced:r1',
+    ]);
+    const flagged = [...settled, wake('w2'), say('r2', 'Merged.', { isStreaming: true })];
+    expect(surface(flagged)).toEqual(['request:u', 'reply:a', 'updates:w1^,w2(r2)', 'surfaced:r1']);
+    // Settled and substantive: the newer reply becomes the closing answer.
+    expect(surface([...settled, wake('w2'), say('r2', 'Merged #12 as approved.')])).toEqual([
+      'request:u',
+      'reply:a',
+      'updates:w1(r1),w2^',
+      'surfaced:r2',
+    ]);
+  });
+
+  it('never mutates source entries and keeps lifted keys distinct', () => {
+    const entries = projectLiveRequestTimeline([
+      human('u'),
+      say('a', 'Shipping.'),
+      wake('w1'),
+      say('r1', 'Shipped in v2.4.'),
+    ]);
+    const before = structuredClone(entries);
+    const surfaced = surfaceUpdateReplies(entries);
+    expect(entries).toEqual(before);
+    expect(new Set(surfaced.map((entry) => entry.id)).size).toBe(surfaced.length);
+    const updates = surfaced.find((entry) => entry.kind === 'updates');
+    expect(updates?.id).toBe(entries[2].id);
   });
 });

@@ -238,7 +238,7 @@
   import ChatMessage from './ChatMessage.svelte';
   import RequestConversation from './RequestConversation.svelte';
   import LiveRequestConversation from './LiveRequestConversation.svelte';
-  import { projectLiveRequestTimeline } from './live-request-timeline';
+  import { projectLiveRequestTimeline, surfaceUpdateReplies } from './live-request-timeline';
   import RequestWatchingTray from './RequestWatchingTray.svelte';
   import type {
     RequestChoiceSelection,
@@ -295,6 +295,7 @@
   import {
     derivePendingProposalRecoveryState,
     pendingProposalLocalIdResolver,
+    selectPendingProposalTitles,
   } from './proposals/pending-proposal-recovery';
   import {
     classifyPendingProposalRefs,
@@ -1318,7 +1319,12 @@
     if (lastMessage?.role === 'user' || showingPendingUserMessage) {
       return [];
     }
-    const lastAssistantMessage = [...$agentMessages$].reverse().find((m) => m.role === 'assistant');
+    // A closing answer lifted above a later no-change note keeps its prompts.
+    const liveTail = liveTimeline.at(-1);
+    const lastAssistantMessage =
+      ($collapseIntermediateOutput$ && liveTail?.kind === 'reply' && liveTail.surfacedFrom
+        ? liveTail.messages.findLast((m) => m.role === 'assistant')
+        : undefined) ?? [...$agentMessages$].reverse().find((m) => m.role === 'assistant');
     if (!lastAssistantMessage) {
       return [];
     }
@@ -5136,6 +5142,9 @@
       ? pendingQuestions.messageId
       : null,
   );
+  const liveTimelineStreaming = $derived(
+    !transcriptDetached && $agentSessionIsStreaming$ && !pendingStatusMessageId,
+  );
   const liveTimeline = $derived.by(() => {
     const entries = projectLiveRequestTimeline(
       groupedMessages
@@ -5160,7 +5169,8 @@
         return sources.map((message) => [message.id, entry.id] as const);
       }),
     );
-    return entries;
+    // Keys come from the unlifted timeline: a lifted reply keeps its updates row's identity.
+    return surfaceUpdateReplies(entries, { streaming: liveTimelineStreaming, reasoningAsText });
   });
   const liveAgentRequestIds = $derived(
     new Set(
@@ -5346,6 +5356,25 @@
       null
     );
   }
+
+  // The condensed view lists pending proposals in the composer watch tray
+  // instead of floating a pill over the transcript.
+  const proposalsInTray = $derived(
+    $collapseIntermediateOutput$ &&
+      !requestPresentation &&
+      !!workspace?.id &&
+      showTranscriptUtilityCard,
+  );
+  const trayProposalKey = (ref: PendingProposalRef) => `${ref.messageId}:${ref.proposalId}`;
+  const trayProposalTitles$ = $derived(
+    selectPendingProposalTitles(agentId, proposalsInTray ? openPendingProposalRefs : []),
+  );
+  const trayProposals = $derived(
+    (proposalsInTray ? openPendingProposalRefs : []).map((ref, index) => ({
+      key: trayProposalKey(ref),
+      title: $trayProposalTitles$[index] || m.chat_watchTray_proposalFallback_label(),
+    })),
+  );
 
   // Watch pending turns against the transcript viewport. The persistent
   // LazyTurn shell survives content hydration changes, so observation does
@@ -6181,6 +6210,15 @@
       offscreenPendingProposalMessageId = null;
       return;
     }
+    await showPendingProposal(ref);
+  }
+
+  function revealTrayProposal(key: string): void {
+    const ref = openPendingProposalRefs.find((candidate) => trayProposalKey(candidate) === key);
+    if (ref) void showPendingProposal(ref);
+  }
+
+  async function showPendingProposal(ref: PendingProposalRef): Promise<void> {
     const getContainer = beginScrollNavigation();
     const outcome = await revealPendingProposal(ref, getContainer);
     if (outcome === 'shown' || outcome === 'cancelled') return;
@@ -8027,6 +8065,7 @@
       style:--chat-pinned-prompt-height="{pinnedPromptHeight}px"
       style:--chat-transcript-viewport-height="{containerHeight}px"
       data-testid="chat-transcript-scroll-viewport"
+      data-condensed-transcript={$collapseIntermediateOutput$ ? '' : undefined}
       data-message-controls-root
     >
       <!-- Indeterminate transcript skeleton rows — shared by the first-hydration
@@ -8547,9 +8586,7 @@
                   entries={liveTimeline}
                   {agentId}
                   workspaceId={workspace.id}
-                  isStreaming={!transcriptDetached &&
-                    $agentSessionIsStreaming$ &&
-                    !pendingStatusMessageId}
+                  isStreaming={liveTimelineStreaming}
                   streamingStartedAt={$chatStreamingStartTime$ ?? undefined}
                   liveMessageId={groupedMessages
                     .flatMap((group) => group.messages)
@@ -8575,6 +8612,7 @@
                       {#snippet children()}
                         {#if failureTranscript.runsByAnchor.has(message.id)}
                           <TurnFailureNotice
+                            condensed
                             records={failureTranscript.runsByAnchor.get(message.id)?.records}
                           />
                         {:else}
@@ -9496,8 +9534,10 @@
         composer
         operational
       >
+        <!-- The condensed watch tray joins the composer while open (WatchTray styles). -->
         <div
           class="pointer-events-auto w-full min-w-0"
+          class:watch-tray-dock={$collapseIntermediateOutput$}
           data-testid="chat-composer-controls-inner"
           onfocusout={flushPendingDraftWrite}
         >
@@ -9523,6 +9563,8 @@
                   pendingMessages={pendingAutomaticMessages}
                   {workspace}
                   reserveEnd={isActive && showJumpToLatest && !deferTranscriptReveal}
+                  proposals={trayProposals}
+                  onRevealProposal={revealTrayProposal}
                   bind:visible={hasVisibleTranscriptUtility}
                 />
               </div>
@@ -9549,7 +9591,7 @@
               </Button>
             </div>
           {:else}
-            {#if offscreenPendingProposalMessageId}
+            {#if offscreenPendingProposalMessageId && !proposalsInTray}
               <div
                 class="flex w-full justify-center px-4 pb-2"
                 data-testid="pending-proposal-chip-slot"
@@ -9682,15 +9724,17 @@
     container: chat-panel / inline-size;
   }
 
-  /* The open watch tray spans the composer width, so the jump button steps aside. */
+  /* The open watch tray spans the composer width, so the jump button steps aside
+     at once and returns only after the tray has shrunk back (--spring-slow). */
   .composer-prompt-layer:has(:global([data-testid='watch-tray'][data-widened='true']))
     .jump-to-latest-slot {
     opacity: 0;
     pointer-events: none;
+    transition-delay: 0s;
   }
 
   .jump-to-latest-slot {
-    transition: opacity var(--spring-fast-exit) var(--spring-fast-ease);
+    transition: opacity var(--spring-fast-exit) var(--spring-fast-ease) var(--spring-slow);
   }
 
   @container style(--motion-reduced: 1) {
@@ -9719,10 +9763,6 @@
     .workspace-setup-card-alignment {
       margin-left: 1.5rem;
     }
-  }
-
-  .request-chat-panel :global(.chat-content-measure) {
-    max-width: 52rem;
   }
 
   /* Keep style invalidation local without paint-containing sticky descendants. */

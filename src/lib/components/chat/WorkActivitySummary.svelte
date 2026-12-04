@@ -9,6 +9,7 @@
     detail = '',
     expanded = false,
     status,
+    leading,
   }: {
     label: string;
     durationLabel?: string;
@@ -16,6 +17,8 @@
     detail?: string;
     expanded?: boolean;
     status?: Snippet;
+    /** Rendered before the label, e.g. a live loader. */
+    leading?: Snippet;
   } = $props();
   const DIMMED =
     'opacity-60 transition-opacity duration-spring-fast group-hover/work-summary:opacity-100 motion-reduce:transition-none';
@@ -27,11 +30,12 @@
   class="group/work-summary inline-flex max-w-full items-center gap-1.5 align-middle text-muted-foreground"
   aria-hidden="true"
 >
+  {@render leading?.()}
   <span class="min-w-0 truncate {DIMMED}"
     ><span class={detail ? 'font-medium' : undefined}>{label}</span>{#if durationLabel}{' '}<span
         class="tabular-nums"
         data-testid="turn-activity-duration">{durationLabel}</span
-      >{/if}{#if detail}{' '}<span data-testid="turn-activity-detail">{detail}</span>{/if}</span
+      >{/if}{#if detail}{' · '}<span data-testid="turn-activity-detail">{detail}</span>{/if}</span
   >
   {@render status?.()}
   <Fa

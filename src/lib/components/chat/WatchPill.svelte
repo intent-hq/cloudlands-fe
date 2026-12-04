@@ -26,6 +26,7 @@
     onOpenChange,
     attention = false,
     disabled = false,
+    closesTray = false,
     onclick,
     leading,
     trailing,
@@ -42,6 +43,8 @@
     onOpenChange?: (open: boolean) => void;
     attention?: boolean;
     disabled?: boolean;
+    /** In the tray, clicking the row closes the tray (the row navigates elsewhere). */
+    closesTray?: boolean;
     onclick?: HTMLButtonAttributes['onclick'];
     leading?: Snippet;
     trailing?: Snippet;
@@ -69,7 +72,9 @@
       variant="plain"
       size="sm"
       wrapContent={false}
-      class="type-body h-8 w-full min-w-0 shrink-0 justify-start gap-2 rounded-md px-2 text-left font-normal text-foreground transition-colors duration-spring-fast hover:bg-muted focus-visible:ring-1 focus-visible:ring-inset data-[state=open]:bg-muted motion-reduce:transition-none"
+      class="type-body h-8 w-full min-w-0 shrink-0 justify-start gap-2 rounded-md text-left font-normal text-foreground transition-colors duration-spring-fast hover:bg-muted focus-visible:ring-1 focus-visible:ring-inset data-[state=open]:bg-muted motion-reduce:transition-none {leading
+        ? 'px-2'
+        : 'px-3'}"
       aria-label={ariaLabel}
       data-testid="watch-tray-row"
       data-watch-id={watchId}
@@ -146,5 +151,12 @@
     </Popover.Content>
   </Popover.Root>
 {:else}
-  {@render trigger({ onclick })}
+  {@render trigger({
+    onclick: closesTray
+      ? (event: MouseEvent & { currentTarget: EventTarget & HTMLButtonElement }) => {
+          tray?.close();
+          onclick?.(event);
+        }
+      : onclick,
+  })}
 {/if}

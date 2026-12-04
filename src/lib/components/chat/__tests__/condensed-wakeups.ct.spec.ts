@@ -51,14 +51,13 @@ test('a system recovery wake keeps the first answer with the request and its sou
     },
   });
   const updateRow = component.locator('[data-request-background-update="update-recovery-wake"]');
-  const updates = updateRow.getByTestId('request-background-toggle');
+  // A single update has no row of its own: its summary row is the only disclosure.
+  const updates = component.getByTestId('request-background-more-toggle');
   const wake = component.locator('[data-message-id="recovery-wake"]');
   const frame = component.locator(':scope > div').last();
-  // A single update still collapses into the summary row; its own row appears once that opens.
-  await expect(updates).toHaveCount(0);
-  await openUpdates(component);
+  await expect(updateRow.getByTestId('request-background-toggle')).toHaveCount(0);
   await expect(updates).toHaveAttribute('aria-expanded', 'false');
-  await expect(updates.getByTestId('request-background-source')).toHaveText(/\S/);
+  await expect(updates.getByTestId('turn-activity-detail')).toHaveText(/\S/);
   await expect(wake).toHaveCount(0);
   await expect(updateRow.locator('[data-message-role="event"]')).toHaveCount(0);
   const answer = component.locator('[data-request-reply="reply-recovery-answer"]');
@@ -147,7 +146,8 @@ test('independent update rows retain each original interval and work trace', asy
   await updates.press('Enter');
   const initial = transcript.locator('[data-request-reply="reply-response-initial"]');
   const build = transcript.locator('[data-request-reply="update-response-hook"]');
-  const review = transcript.locator('[data-request-reply="update-response-review"]');
+  // The review's reply is the request's closing answer, surfaced below the updates row.
+  const review = transcript.locator('[data-request-reply="surfaced-update-response-review"]');
   const initialToggle = initial.getByTestId('response-group-disclosure').first();
   const reviewTrace = review.locator('[data-tool-use-id="final-read"]');
   await expect(transcript.getByTestId('wake-reply-preview')).toHaveCount(0);
@@ -157,17 +157,16 @@ test('independent update rows retain each original interval and work trace', asy
   await expect(buildRow.getByTestId('request-background-result')).not.toContainText(
     'All checks passed.',
   );
-  await expect(reviewRow.getByTestId('request-background-result')).toContainText(
-    'All checks passed. Ready for your review.',
-  );
+  await expect(reviewRow.getByTestId('request-background-result')).toHaveCount(0);
   await expect(build.locator(REPLY_WORK_DISCLOSURE)).toHaveCount(0);
   await expect(build.locator('[data-message-id="response-progress"]')).toBeVisible();
   await expect(review.locator('[data-message-id="response-final"]')).toContainText(
     'All checks passed. Ready for your review.',
   );
   await expect(initialToggle).toHaveAttribute('aria-expanded', 'false');
-  // An opened update card shows its reply's work trace directly; only ordinary turns keep Worked.
-  await expect(review.locator(REPLY_WORK_DISCLOSURE)).toHaveCount(0);
+  // An opened update card shows its reply's work trace directly; the surfaced answer keeps Worked.
+  await expect(reviewTrace).toHaveCount(0);
+  await review.locator(REPLY_WORK_DISCLOSURE).click();
   await expect(reviewTrace).toBeVisible();
   await expect(initial.getByTestId('turn-activity-duration')).toHaveText('30s');
   // Expanded update headers carry only their time; per-update durations are not shown.
@@ -452,13 +451,15 @@ test('a batched wake retains structured reports beside its original reply and wo
   await updates.click();
   const wake = component.locator('[data-message-id="response-hook"]');
   const section = component.locator('[data-request-reply="update-response-hook"]');
-  const review = component.locator('[data-request-reply="update-response-review"]');
+  const review = component.locator('[data-request-reply="surfaced-update-response-review"]');
   await reviewRow.getByTestId('request-background-toggle').press('Enter');
   await expect(updateRow.locator('[data-message-role="event"]')).toBeVisible();
-  // Both opened cards show their reply's work trace directly.
+  // The opened card shows its reply's work trace directly; the closing answer surfaced below
+  // the row keeps its trace behind its own Worked disclosure.
   await expect(section.locator(REPLY_WORK_DISCLOSURE)).toHaveCount(0);
   await expect(section.locator('[data-tool-use-id="batched-read"]')).toBeVisible();
-  await expect(review.locator(REPLY_WORK_DISCLOSURE)).toHaveCount(0);
+  await expect(reviewRow.getByTestId('request-background-result')).toHaveCount(0);
+  await review.locator(REPLY_WORK_DISCLOSURE).click();
   await expect(review.locator('[data-tool-use-id="final-read"]')).toBeVisible();
   await expect(section.locator('[data-tool-use-id="final-read"]')).toHaveCount(0);
   // The card header names the sender; the opened card lists each structured report directly.

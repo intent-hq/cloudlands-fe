@@ -1354,7 +1354,7 @@
               >
                 <Fa icon={faCodeBranch} class="size-3.5" />
               </span>
-              <div class="min-w-0 flex-1">
+              <div class="@container/project min-w-0 flex-1">
                 <span
                   id={`${metadataIdPrefix}-project-label`}
                   class={workspacePickerStyles.metadataLabel}
@@ -1362,7 +1362,11 @@
                 >
                   {m.chat_proposalCard_project_label()}
                 </span>
-                <div class="flex min-w-0 items-center gap-1">
+                <!-- A narrow card stacks the branch under the repo so neither truncates. -->
+                <div
+                  class="flex min-w-0 items-center gap-1 @max-[16rem]/project:flex-col @max-[16rem]/project:items-start @max-[16rem]/project:gap-0.5 @max-[16rem]/project:*:max-w-full"
+                  data-testid="proposal-project-line"
+                >
                   {#if isSiblingWorkspaceCreate}
                     <span
                       class="type-body min-w-0 truncate font-normal text-foreground"
@@ -1384,12 +1388,15 @@
                       />
                     </div>
                   {/if}
-                  <span class="type-body shrink-0 text-muted-foreground" aria-hidden="true">/</span>
+                  <span
+                    class="type-body shrink-0 text-muted-foreground @max-[16rem]/project:hidden"
+                    aria-hidden="true">/</span
+                  >
                   <div
                     bind:this={branchRowElement}
-                    class={branchNeedsAttention
-                      ? 'min-w-0 max-w-[50%] rounded-md ring-1 ring-warning/30 focus:outline-none'
-                      : 'min-w-0 max-w-[50%] focus:outline-none'}
+                    class="min-w-0 max-w-[50%] focus:outline-none @max-[16rem]/project:max-w-full {branchNeedsAttention
+                      ? 'rounded-md ring-1 ring-warning/30'
+                      : ''}"
                     data-testid="proposal-branch-picker"
                     data-branch-warning={branchNeedsAttention ? 'true' : undefined}
                     tabindex="-1"
