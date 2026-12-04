@@ -41,6 +41,7 @@ import {
   requestUnarchiveWorkspace,
 } from '../workspace-operations-slice';
 import { workspaceOperationsSaga } from './workspace-operations-saga';
+import { workspaceListRead } from '../../workspace-lifecycle/workspace-list-read';
 
 const R = '11111111-1111-4111-8111-111111111111';
 const S = '22222222-2222-4222-8222-222222222222';
@@ -165,6 +166,31 @@ describe('repeated retired reads', () => {
     expect(run.upserts()).toBe(3);
     expect(run.row(S)?.title).toBe('renamed');
     expect(run.row(R)?.status).toBe(WorkspaceStatusEnum.Retired);
+    run.task.cancel();
+  });
+
+  // A list refresh rebuilds the store from its own rows plus the entity
+  // upserts it journals in flight; the plain list never carries retired rows,
+  // so a skipped row would be dropped by that refresh.
+  it('dispatches every row while a workspace list read is in flight', async () => {
+    const lists = scriptedLists();
+    const run = harness([]);
+    const load = async (rows: unknown[]) => {
+      run.dispatch(loadRetiredWorkspacesRequested());
+      await settle();
+      lists[lists.length - 1](rows);
+      await settle();
+    };
+    await load([wire(R, 'Retired'), wire(S, 'Retired')]);
+    expect(run.upserts()).toBe(2);
+
+    workspaceListRead.begin('ctx');
+    try {
+      await load([wire(R, 'Retired'), wire(S, 'Retired')]);
+    } finally {
+      workspaceListRead.end('ctx');
+    }
+    expect(run.upserts()).toBe(4);
     run.task.cancel();
   });
 });

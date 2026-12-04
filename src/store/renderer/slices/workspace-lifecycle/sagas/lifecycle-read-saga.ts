@@ -1,3 +1,4 @@
+import { workspaceListRead } from '../workspace-list-read';
 import {
   selectAllWorkspaceScriptEntries,
   selectScriptListPageState,
@@ -286,13 +287,10 @@ type WorkspaceProjectionAction = ReturnType<
   | typeof workspaceDeleted
 >;
 
-/** Admission of the list read in flight; it journals events, so it satisfies ensure. */
-let workspaceListReadContext: string | null = null;
-
 function* ensureWorkspacesLoadedWorker(): SagaGenerator<void> {
   const context = yield* selectPrincipalActionContext.effect();
   // Principal acceptance requests the list once an admission exists.
-  if (context === null || workspaceListReadContext === context) return;
+  if (context === null || workspaceListRead.current() === context) return;
   if (yield* selectWorkspaceListCurrentForAdmission.effect(context)) return;
   yield* put(loadWorkspacesRequested());
 }
@@ -301,7 +299,7 @@ function* refreshWorkspaces(): SagaGenerator<void> {
   const dispatch = store.dispatch;
   const backendId = yield* selectActiveBackendId();
   const context = yield* selectPrincipalActionContext.effect();
-  workspaceListReadContext = context;
+  workspaceListRead.begin(context);
   const changes = yield* actionChannel(
     [
       setWorkspaceEntity,
@@ -355,7 +353,7 @@ function* refreshWorkspaces(): SagaGenerator<void> {
       return;
     yield* put(loadRecencyData({ lastViewedAt: recentViews }));
   } finally {
-    if (workspaceListReadContext === context) workspaceListReadContext = null;
+    workspaceListRead.end(context);
     changes.close();
   }
 }

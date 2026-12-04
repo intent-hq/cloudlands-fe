@@ -68,6 +68,7 @@ import {
   selectWorkspaceSliceState,
 } from '../../workspace/workspace-selectors';
 import { workspaceDeleted } from '../../workspace-lifecycle/workspace-lifecycle-slice';
+import { workspaceListRead } from '../../workspace-lifecycle/workspace-list-read';
 import { workspaceClient } from '../../workspace/utils/workspace.client';
 import {
   applyWorkspaceProposal,
@@ -569,11 +570,13 @@ function* loadRetiredWorkspaces(
     };
     for (const journaled of yield* flush(changes)) record(journaled);
     // Every surface activation re-reads this list: skip rows already stored as
-    // served, since each dispatch re-runs every selector channel.
+    // served, since each dispatch re-runs every selector channel. An in-flight
+    // list read rebuilds rows from what it journals, so it must see them all.
     const current = yield* selectWorkspaceSliceState.effect();
+    const skipUnchanged = workspaceListRead.current() === null;
     for (const row of rows.values()) {
-      if (row.status !== WorkspaceStatusEnum.Retired || isWorkspaceUpsertNoop(current, row))
-        continue;
+      if (row.status !== WorkspaceStatusEnum.Retired) continue;
+      if (skipUnchanged && isWorkspaceUpsertNoop(current, row)) continue;
       yield* put(setWorkspaceEntity(row));
     }
   } catch (error) {
