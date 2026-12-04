@@ -13,10 +13,7 @@ describe('multi-select sidebar tabs', () => {
       'changes',
       'files',
     ]);
-    expect([...normalizeSelectedTabs(['browser', 'shell'])]).toEqual([
-      'browser',
-      'shell',
-    ]);
+    expect([...normalizeSelectedTabs(['browser', 'shell'])]).toEqual(['browser', 'shell']);
     expect([...normalizeSelectedTabs(['unknown'])]).toEqual(['agents']);
     expect([...normalizeSelectedTabs(['overview'])]).toEqual(['agents']);
     expect([...normalizeSelectedTabs([])]).toEqual(['agents']);

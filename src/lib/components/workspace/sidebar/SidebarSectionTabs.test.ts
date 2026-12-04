@@ -326,7 +326,9 @@ describe('Browsers and Shells sections', () => {
       );
 
       live.hasBrowserTabs.set(true);
-      await waitFor(() => expect(view.getByRole('tab', { name: 'Browsers (in use)' })).toBeTruthy());
+      await waitFor(() =>
+        expect(view.getByRole('tab', { name: 'Browsers (in use)' })).toBeTruthy(),
+      );
 
       live.hasBrowserTabs.set(false);
       await waitFor(() => expect(view.getByRole('tab', { name: 'Browsers' })).toBeTruthy());
