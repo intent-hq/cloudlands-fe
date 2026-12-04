@@ -106,6 +106,7 @@
   import { WorkspaceStatusEnum } from '$shared/types';
   import { m } from '$shared/paraglide/messages.js';
   import { store as appStore } from '$store/renderer/store';
+  import { provideMountStager } from '$lib/utils/staged-mount.svelte';
 
   const logger = createLogger('workspace-page');
 
@@ -115,6 +116,16 @@
   }
 
   let { workspaceId, active = true }: Props = $props();
+
+  // Opening a workspace that is not retained mounts this whole surface. Stage
+  // it so the switch commits the skeleton shell first and the panels, the
+  // sidebar and each tab's content mount in later tasks. Creation surfaces
+  // ('new', optimistic ids) keep their synchronous crossfade.
+  const mountStager = provideMountStager(
+    untrack(() => workspaceId !== 'new' && !workspaceId.startsWith('optimistic-')),
+  );
+  const panelsMountGate = mountStager.gate();
+  const sidebarMountGate = mountStager.gate();
   const surfaceWorkspaceId = $derived(
     workspaceId && workspaceId !== 'new' ? WorkspaceId(workspaceId) : null,
   );
@@ -801,19 +812,23 @@
         ? 'animation: slideInFromLeft 500ms cubic-bezier(0.16, 1, 0.3, 1) 200ms forwards; opacity: 0;'
         : ''}
     >
-      <MultiSelectTabbedSidebar
-        {active}
-        workspaceId={$workspace?.id || workspaceId}
-        {panelLayoutId}
-        onCreateNote={isRetired ? undefined : handleCreateNote}
-        onCreateFile={isRetired ? undefined : handleCreateFile}
-        onFileRenamed={handleFileRenamed}
-        isNewWorkspaceSession={$isNewWorkspaceSession$}
-        onCreateAgent={hidesCreateActions ? undefined : handleCreateAgent}
-        onCreateAgentWithSpecialist={hidesCreateActions
-          ? undefined
-          : handleCreateAgentWithSpecialist}
-      />
+      {#if !sidebarMountGate.ready}
+        <SidebarSkeleton />
+      {:else}
+        <MultiSelectTabbedSidebar
+          {active}
+          workspaceId={$workspace?.id || workspaceId}
+          {panelLayoutId}
+          onCreateNote={isRetired ? undefined : handleCreateNote}
+          onCreateFile={isRetired ? undefined : handleCreateFile}
+          onFileRenamed={handleFileRenamed}
+          isNewWorkspaceSession={$isNewWorkspaceSession$}
+          onCreateAgent={hidesCreateActions ? undefined : handleCreateAgent}
+          onCreateAgentWithSpecialist={hidesCreateActions
+            ? undefined
+            : handleCreateAgentWithSpecialist}
+        />
+      {/if}
     </div>
   {/if}
 {/snippet}
@@ -859,19 +874,23 @@
             : ''}
         >
           {#snippet panels()}
-            <!-- Panel-based layout when using TabbedSidebar -->
-            <PanelLayout
-              workspaceId={$workspace?.id || workspaceId}
-              layoutId={panelLayoutId}
-              {active}
-              onCreateAgent={hidesCreateActions
-                ? undefined
-                : (panelId) => handleCreateAgent(undefined, panelId)}
-              onCreateAgentWithSpecialist={hidesCreateActions
-                ? undefined
-                : handleCreateAgentWithSpecialist}
-              onCreateNote={isRetired ? undefined : handleCreateNote}
-            />
+            {#if !panelsMountGate.ready}
+              <ContentSkeleton panelCount={1} layoutRoot={$panelLayoutRoot$} />
+            {:else}
+              <!-- Panel-based layout when using TabbedSidebar -->
+              <PanelLayout
+                workspaceId={$workspace?.id || workspaceId}
+                layoutId={panelLayoutId}
+                {active}
+                onCreateAgent={hidesCreateActions
+                  ? undefined
+                  : (panelId) => handleCreateAgent(undefined, panelId)}
+                onCreateAgentWithSpecialist={hidesCreateActions
+                  ? undefined
+                  : handleCreateAgentWithSpecialist}
+                onCreateNote={isRetired ? undefined : handleCreateNote}
+              />
+            {/if}
           {/snippet}
           {#if isRetired}
             <div class="flex h-full w-full flex-col">

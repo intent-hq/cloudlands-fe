@@ -527,6 +527,10 @@ import {
   providerCatalogReducer,
 } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
 import { MOCK_PROVIDER_CATALOG } from '../../../../test/fixtures/provider-catalog.fixture';
+import {
+  immediateMountStageScheduler,
+  setMountStageScheduler,
+} from '$lib/utils/staged-mount.svelte';
 
 type Frame = { id: number; callback: FrameRequestCallback };
 let frames: Frame[];
@@ -752,7 +756,11 @@ async function settleSearchHighlight() {
   }
 }
 
+let restoreMountStageScheduler: () => void = () => {};
+
 beforeEach(() => {
+  // Ownership counts assume evicted surfaces leave in the switch itself.
+  restoreMountStageScheduler = setMountStageScheduler(immediateMountStageScheduler);
   resetScaffold();
   frames = [];
   nextFrameId = 1;
@@ -894,6 +902,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  restoreMountStageScheduler();
   draftDriver?.stop();
   draftDriver = undefined;
   clearAllChatInterestLeases();
