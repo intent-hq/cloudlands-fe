@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LiveStorageClient } from './live-storage-client';
 
-const backendRequestMock = vi.fn();
+const backendRequestMock = vi.hoisted(() => vi.fn());
 
-vi.mock('./backend-transport', () => ({
-  backendRequest: (...args: unknown[]) => backendRequestMock(...args),
-}));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: backendRequestMock,
+  }),
+);
 
 describe('LiveStorageClient wire contract', () => {
   const client = new LiveStorageClient();
@@ -13,7 +15,12 @@ describe('LiveStorageClient wire contract', () => {
   it('sends storage.status with optional rangeHours', async () => {
     backendRequestMock.mockResolvedValueOnce({
       volume: null,
-      rate: { consumptionBytesPerSec: 0, windowHours: 1, sampleCount: 0, predictedTimeToFullSecs: null },
+      rate: {
+        consumptionBytesPerSec: 0,
+        windowHours: 1,
+        sampleCount: 0,
+        predictedTimeToFullSecs: null,
+      },
       history: [],
       inventory: {
         scannedAt: null,

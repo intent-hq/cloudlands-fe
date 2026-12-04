@@ -20,7 +20,12 @@ import {
 } from 'typed-redux-saga';
 import type { Task } from 'redux-saga';
 import { appClient } from '$lib/client';
-import { resolveBackendTransport } from '$lib/client/live/backend-transport-factory';
+import {
+  backendSubscribe,
+  backendUnsubscribe,
+  onBackendNotification,
+  onBackendReconnected,
+} from '$lib/client/live/backend-transport';
 import { notify } from '$lib/components/patterns/notify';
 import { formatBytesBinary } from '$lib/i18n/format';
 import { m } from '$shared/paraglide/messages.js';
@@ -41,26 +46,34 @@ import {
   type StorageRangeHours,
 } from '../storage-slice';
 
+const STORAGE_EVENT_TYPES = ['storage:updated', 'storage:cleanup-completed'] as const;
+const MAX_DELETE_BATCH = 100;
+
+type StorageChannelSignal = 'event' | 'reconnected';
+
 function errorMessage(err: unknown): string {
   if (err instanceof Error && err.message) return err.message;
   return String(err);
 }
 
-function createStorageEventsChannel(): EventChannel<string> {
-  return eventChannel<string>((emit) => {
-    const transport = resolveBackendTransport();
-    const unlisten = transport.onNotification((raw: unknown) => {
+function createStorageEventsChannel(): EventChannel<StorageChannelSignal> {
+  return eventChannel<StorageChannelSignal>((emit) => {
+    const unlistenNotification = onBackendNotification((raw) => {
       const msg = raw as {
         method?: string;
         params?: { event?: { type?: string }; type?: string };
       };
       const eventType = msg?.params?.event?.type ?? msg?.params?.type;
       if (eventType === 'storage:updated' || eventType === 'storage:cleanup-completed') {
-        emit(eventType);
+        emit('event');
       }
     });
+    const unlistenReconnect = onBackendReconnected(() => {
+      emit('reconnected');
+    });
     return () => {
-      unlisten();
+      unlistenNotification();
+      unlistenReconnect();
     };
   });
 }
@@ -86,7 +99,9 @@ function* handleRangeChanged(action: ReturnType<typeof storageRangeChanged>): Sa
   yield* call(fetchStorageStatus, rangeHours);
 }
 
-function* handleScanRequested(action: ReturnType<typeof storageScanRequested>): SagaGenerator<void> {
+function* handleScanRequested(
+  action: ReturnType<typeof storageScanRequested>,
+): SagaGenerator<void> {
   const [force = true] = action.payload;
   try {
     const res = yield* call(() => appClient.storage.scan(force));
@@ -105,16 +120,27 @@ function* handleDeleteRequested(
 ): SagaGenerator<void> {
   const [itemIds] = action.payload;
   try {
-    const res = yield* call(() => appClient.storage.delete(itemIds));
-    if (res.deleted.length > 0) {
+    let totalDeleted = 0;
+    let totalBytesFreed = 0;
+    let firstFailure: string | null = null;
+    for (let offset = 0; offset < itemIds.length; offset += MAX_DELETE_BATCH) {
+      const batch = itemIds.slice(offset, offset + MAX_DELETE_BATCH);
+      const res = yield* call(() => appClient.storage.delete(batch));
+      totalDeleted += res.deleted.length;
+      totalBytesFreed += res.totalBytesFreed;
+      if (!firstFailure && res.failed.length > 0) {
+        firstFailure = res.failed[0].error || m.settings_storage_delete_failed();
+      }
+    }
+    if (totalDeleted > 0) {
       notify.success(
         m.settings_storage_delete_success({
-          size: formatBytesBinary(res.totalBytesFreed),
+          size: formatBytesBinary(totalBytesFreed),
         }),
       );
     }
-    if (res.failed.length > 0) {
-      notify.error(res.failed[0].error || m.settings_storage_delete_failed());
+    if (firstFailure) {
+      notify.error(firstFailure);
     }
     yield* call(fetchStorageStatus, store.state.storage.rangeHours);
   } catch (err) {
@@ -152,17 +178,42 @@ function* handleRunCleanupRequested(
   }
 }
 
-function* watchLiveStorageEvents(): SagaGenerator<void> {
+async function subscribeStorageEvents(): Promise<string | null> {
+  try {
+    const res = await backendSubscribe({ eventTypes: [...STORAGE_EVENT_TYPES] });
+    return res?.subscriptionId ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function unsubscribeStorageEvents(subscriptionId: string | null): Promise<void> {
+  if (!subscriptionId) return;
+  try {
+    await backendUnsubscribe(subscriptionId);
+  } catch {
+    // Best-effort teardown on close.
+  }
+}
+
+function* watchLiveStorageEvents(initialSubId: string | null): SagaGenerator<void> {
+  let subscriptionId = initialSubId;
   const channel = yield* call(createStorageEventsChannel);
   try {
     while (true) {
-      yield* take(channel);
+      const signal = yield* take(channel);
+      if (signal === 'reconnected') {
+        subscriptionId = yield* call(subscribeStorageEvents);
+        yield* put(storageStatusRequested(store.state.storage.rangeHours));
+        continue;
+      }
       // Coalesce bursty updates briefly before re-fetching.
       yield* delay(250);
       yield* put(storageStatusRequested(store.state.storage.rangeHours));
     }
   } finally {
     channel.close();
+    yield* call(unsubscribeStorageEvents, subscriptionId);
   }
 }
 
@@ -171,10 +222,13 @@ function* watchStoragePageLifecycle(): SagaGenerator<void> {
   while (true) {
     const action = yield* take([storagePageOpened, storagePageClosed]);
     if (action.type === storagePageOpened.type) {
-      yield* put(storageStatusRequested(store.state.storage.rangeHours));
       if (!listenerTask) {
-        listenerTask = (yield* fork(watchLiveStorageEvents)) as unknown as Task;
+        // Subscribe before the initial `storage.status` load so a triggered
+        // background scan's completion event cannot race ahead of registration.
+        const subId = yield* call(subscribeStorageEvents);
+        listenerTask = (yield* fork(watchLiveStorageEvents, subId)) as unknown as Task;
       }
+      yield* put(storageStatusRequested(store.state.storage.rangeHours));
     } else if (action.type === storagePageClosed.type && listenerTask) {
       yield* cancel(listenerTask);
       listenerTask = null;

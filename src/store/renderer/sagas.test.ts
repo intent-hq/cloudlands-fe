@@ -150,6 +150,7 @@ describe('renderer app saga registry', () => {
       'nodesSaga',
       'cloudMachinesSaga',
       'machineSetupSaga',
+      'storageSaga',
       'fileContentPruneSaga',
       'terminalCreationSaga',
       'terminalPersistenceSaga',
