@@ -9,6 +9,7 @@ import { createAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
 import {
   addItem,
+  addItems,
   createCollection,
   getItem,
   type Collection,
@@ -723,12 +724,33 @@ function applyWorkspaceEntity(
 workspaceReducer.with(setWorkspaceEntity, (state, { payload: [workspace, options] }) =>
   applyWorkspaceEntity(state, workspace, options),
 );
-workspaceReducer.with(setWorkspaceEntities, (state, { payload: [workspaces] }) =>
-  workspaces.reduce<WorkspaceState>(
-    (next, workspace) => applyWorkspaceEntity(next, workspace),
-    state,
-  ),
-);
+workspaceReducer.with(setWorkspaceEntities, (state, { payload: [workspaces] }) => {
+  const fold = (start: WorkspaceState, rows: Workspace[]) =>
+    rows.reduce<WorkspaceState>((next, workspace) => applyWorkspaceEntity(next, workspace), start);
+  // Rows not yet stored are added in one `addItems` (each `addItem` copies the
+  // whole collection). Merging them against the starting state matches the
+  // per-row fold: only the collection changes between rows, and a new row's
+  // merge reads nothing from it but its own absent entry. Duplicate IDs take
+  // the plain fold so a later row merges over an earlier one.
+  if (new Set(workspaces.map((workspace) => workspace.id)).size !== workspaces.length)
+    return fold(state, workspaces);
+  const added: Workspace[] = [];
+  const rest: Workspace[] = [];
+  for (const workspace of workspaces) {
+    const fresh =
+      !state.pendingDeletions[workspace.id] &&
+      !workspace.pendingDeleteAt &&
+      !getWorkspaceById(state.workspaces, workspace.id);
+    (fresh ? added : rest).push(workspace);
+  }
+  if (added.length === 0) return fold(state, rest);
+  const merged = added.map((workspace) => {
+    const pushed = state.pushedTaskStats[workspace.id];
+    const row = pushed ? { ...workspace, taskStats: pushed } : workspace;
+    return mergeWorkspaceUpsert(state, row, false).merged;
+  });
+  return fold({ ...state, workspaces: addItems(state.workspaces, merged) }, rest);
+});
 workspaceReducer.with(workspacePullRequestsRefreshed, (state, { payload: [wsId, served] }) => {
   if (state.pendingDeletions[wsId]) return state;
   const existing = getWorkspaceById(state.workspaces, wsId);

@@ -74,6 +74,7 @@ function seeded(): Slices {
     hudDisplayStatusChanged('contradicted', 'working' as never),
     pendingScopeActivated(scope('a1', 'demoted'), {}, { myRole: 'owner', canManage: true }),
     pendingScopeActivated(scope('a2', 'kept'), {}, { myRole: 'owner', canManage: true }),
+    pendingScopeActivated(scope('a3', 'visible-then-deleted'), {}, { myRole: 'owner' }),
   ] as AnyAction[];
   for (const action of seed) state = reduce(state, action);
   return state;
@@ -91,21 +92,44 @@ const batch: Workspace[] = [
 ];
 
 describe('setWorkspaceEntities', () => {
+  const asSingles = (rows: Workspace[]) =>
+    rows.reduce((state, workspace) => reduce(state, setWorkspaceEntity(workspace)), seeded());
+
   it('produces the same store as one setWorkspaceEntity per row', () => {
-    const single = batch.reduce(
-      (state, workspace) => reduce(state, setWorkspaceEntity(workspace)),
-      seeded(),
-    );
     const bulk = reduce(seeded(), setWorkspaceEntities(batch));
-    expect(bulk).toEqual(single);
+    expect(bulk).toEqual(asSingles(batch));
+    // New rows keep their batch order after the stored ones.
+    expect(bulk.workspace.workspaces.ids.slice(-5)).toEqual([
+      'new',
+      'contradicted',
+      'pushed',
+      'demoted',
+      'kept',
+    ]);
     // Guard that the fixtures exercise every branch the comparison relies on.
     expect(bulk.workspace.workspaces.map['new' as never]).toBeDefined();
     expect(bulk.workspace.workspaces.map['visible-then-deleted' as never]).toBeUndefined();
     expect(bulk.workspace.invalidatedDeletions['pending-delete']).toBe('tok');
+    expect(bulk.workspaceTasks).not.toEqual(seeded().workspaceTasks);
     expect(bulk.hud.displayStatusByWorkspaceId.existing).toBeUndefined();
     expect(bulk.hud.displayStatusOverridesContradicted.contradicted).toBe(true);
     expect(bulk.pendingSubmissions.byAgentId.a1).toBeUndefined();
+    expect(bulk.pendingSubmissions.byAgentId.a3).toBeUndefined();
     expect(bulk.pendingSubmissions.byAgentId.a2?.participationRights?.myRole).toBe('collaborator');
+  });
+
+  it('adds several new rows in order', () => {
+    const rows = [row('n1'), row('n2'), row('n3')];
+    const bulk = reduce(seeded(), setWorkspaceEntities(rows));
+    expect(bulk).toEqual(asSingles(rows));
+    expect(bulk.workspace.workspaces.ids.slice(-3)).toEqual(['n1', 'n2', 'n3']);
+  });
+
+  it('merges a repeated row over its earlier copy, as single upserts would', () => {
+    const rows = [...batch, row('new', { title: 'again' }), row('existing', { title: 'twice' })];
+    const bulk = reduce(seeded(), setWorkspaceEntities(rows));
+    expect(bulk).toEqual(asSingles(rows));
+    expect(bulk.workspace.workspaces.map['new' as never]?.title).toBe('again');
   });
 
   it('leaves every slice untouched for an empty batch', () => {
