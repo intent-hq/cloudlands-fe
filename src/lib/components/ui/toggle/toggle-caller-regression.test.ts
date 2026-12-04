@@ -110,6 +110,7 @@ describe('B2 caller metadata regression', () => {
         'src/lib/components/workspace/initializer/RepoAndBranchPicker.svelte',
       ],
       switch: [
+        'src/features/remote-machines/MachineStrategyPicker.svelte',
         'src/features/settings/sections/AnimationsSettingsSection.svelte',
         'src/features/settings/sections/UpdatesSettingsSection.svelte',
         'src/lib/component-catalog/ChatPolishGeometryControls.svelte',
