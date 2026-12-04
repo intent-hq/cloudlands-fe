@@ -41,6 +41,7 @@ import {
   requestUnarchiveWorkspace,
 } from '../workspace-operations-slice';
 import { workspaceOperationsSaga } from './workspace-operations-saga';
+import { workspaceListRead } from '../../workspace-lifecycle/workspace-list-read';
 
 const R = '11111111-1111-4111-8111-111111111111';
 const S = '22222222-2222-4222-8222-222222222222';
@@ -64,13 +65,16 @@ function harness(seed: Workspace[]) {
   for (const row of seed) workspace = workspaceReducer(workspace, setWorkspaceEntity(row));
   store.dispose();
   store.init(withLegacyPrincipal({ workspace, workspaceOperations: operationsInitialState }));
+  const dispatched: string[] = [];
   const dispatch = (action: { type: string }) => {
+    dispatched.push(action.type);
     store.dispatch(action as never);
     channel.put(action);
   };
   const task = runSaga({ channel, dispatch, getState: () => store.state }, workspaceOperationsSaga);
   const row = (id: string) => getItem(store.state.workspace.workspaces, id as Workspace['id']);
-  return { dispatch, task, row };
+  const upserts = () => dispatched.filter((type) => type === setWorkspaceEntity.type).length;
+  return { dispatch, task, row, upserts };
 }
 
 /** Each workspace.list call gets its own deferred response, in call order. */
@@ -129,6 +133,64 @@ describe('overlapping retired reads through the real client', () => {
     await settle();
     expect(run.row(R)).toBeUndefined();
     expect(run.row(S)?.status).toBe(WorkspaceStatusEnum.Retired);
+    run.task.cancel();
+  });
+});
+
+describe('repeated retired reads', () => {
+  afterEach(() => {
+    store.dispose();
+    resetMockBackend();
+  });
+
+  // Every surface activation reloads the retired list; re-upserting rows the
+  // store already holds ran every selector channel once per row (a multi-second
+  // main-thread stall with hundreds of retired workspaces).
+  it('dispatches only rows that are new or changed', async () => {
+    const lists = scriptedLists();
+    const run = harness([]);
+    const load = async (rows: unknown[]) => {
+      run.dispatch(loadRetiredWorkspacesRequested());
+      await settle();
+      lists[lists.length - 1](rows);
+      await settle();
+    };
+
+    await load([wire(R, 'Retired'), wire(S, 'Retired')]);
+    expect(run.upserts()).toBe(2);
+
+    await load([wire(R, 'Retired'), wire(S, 'Retired')]);
+    expect(run.upserts()).toBe(2);
+
+    await load([wire(R, 'Retired'), { ...wire(S, 'Retired'), title: 'renamed' }]);
+    expect(run.upserts()).toBe(3);
+    expect(run.row(S)?.title).toBe('renamed');
+    expect(run.row(R)?.status).toBe(WorkspaceStatusEnum.Retired);
+    run.task.cancel();
+  });
+
+  // A list refresh rebuilds the store from its own rows plus the entity
+  // upserts it journals in flight; the plain list never carries retired rows,
+  // so a skipped row would be dropped by that refresh.
+  it('dispatches every row while a workspace list read is in flight', async () => {
+    const lists = scriptedLists();
+    const run = harness([]);
+    const load = async (rows: unknown[]) => {
+      run.dispatch(loadRetiredWorkspacesRequested());
+      await settle();
+      lists[lists.length - 1](rows);
+      await settle();
+    };
+    await load([wire(R, 'Retired'), wire(S, 'Retired')]);
+    expect(run.upserts()).toBe(2);
+
+    workspaceListRead.begin('ctx');
+    try {
+      await load([wire(R, 'Retired'), wire(S, 'Retired')]);
+    } finally {
+      workspaceListRead.end('ctx');
+    }
+    expect(run.upserts()).toBe(4);
     run.task.cancel();
   });
 });
