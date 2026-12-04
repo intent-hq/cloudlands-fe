@@ -42,6 +42,5 @@ export class LiveStorageClient implements StorageClient {
 }
 
 const _interfaceCheck: AppClient['storage'] | undefined = undefined as
-  | LiveStorageClient
-  | undefined;
+  LiveStorageClient | undefined;
 void _interfaceCheck;

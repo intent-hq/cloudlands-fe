@@ -2,12 +2,7 @@
   import type { StorageDiskSample } from '$lib/client/app-client';
   import type { StorageRangeHours } from '$store/renderer/slices/storage/storage-slice';
   import { Button } from '$lib/components/ui/button';
-  import {
-    formatBytesBinary,
-    formatDateTime,
-    formatShortDate,
-    formatTime,
-  } from '$lib/i18n/format';
+  import { formatBytesBinary, formatDateTime, formatShortDate, formatTime } from '$lib/i18n/format';
   import { m } from '$shared/paraglide/messages.js';
   import {
     buildDualAxisChartModel,
@@ -28,10 +23,30 @@
   let svgEl = $state<SVGSVGElement | null>(null);
 
   const rangeOptions: readonly { hours: StorageRangeHours; get label(): string }[] = [
-    { hours: 6, get label() { return m.settings_storage_range_6h(); } },
-    { hours: 24, get label() { return m.settings_storage_range_24h(); } },
-    { hours: 168, get label() { return m.settings_storage_range_7d(); } },
-    { hours: 720, get label() { return m.settings_storage_range_30d(); } },
+    {
+      hours: 6,
+      get label() {
+        return m.settings_storage_range_6h();
+      },
+    },
+    {
+      hours: 24,
+      get label() {
+        return m.settings_storage_range_24h();
+      },
+    },
+    {
+      hours: 168,
+      get label() {
+        return m.settings_storage_range_7d();
+      },
+    },
+    {
+      hours: 720,
+      get label() {
+        return m.settings_storage_range_30d();
+      },
+    },
   ];
 
   const model = $derived(
@@ -41,9 +56,7 @@
     }),
   );
 
-  const activePoint = $derived(
-    hoverIndex !== null ? (model.points[hoverIndex] ?? null) : null,
-  );
+  const activePoint = $derived(hoverIndex !== null ? (model.points[hoverIndex] ?? null) : null);
 
   function formatRatePerHour(bytesPerHour: number): string {
     const abs = Math.abs(bytesPerHour);
@@ -96,7 +109,11 @@
       </div>
     </div>
 
-    <div class="flex items-center gap-1" role="group" aria-label={m.settings_storage_chart_range_ariaLabel()}>
+    <div
+      class="flex items-center gap-1"
+      role="group"
+      aria-label={m.settings_storage_chart_range_ariaLabel()}
+    >
       {#each rangeOptions as option (option.hours)}
         <Button
           variant={rangeHours === option.hours ? 'secondary' : 'ghost'}
@@ -111,7 +128,9 @@
   </div>
 
   {#if activePoint}
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-muted/50 px-3 py-1.5 type-caption text-foreground">
+    <div
+      class="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-muted/50 px-3 py-1.5 type-caption text-foreground"
+    >
       <span class="text-muted-foreground">{formatDateTime(new Date(activePoint.timestampMs))}</span>
       <span class="type-caption font-medium!">
         {m.settings_storage_chart_available_readout({
@@ -129,7 +148,9 @@
   {/if}
 
   {#if model.points.length === 0}
-    <div class="flex h-44 items-center justify-center rounded-lg border border-dashed border-border type-caption text-muted-foreground">
+    <div
+      class="flex h-44 items-center justify-center rounded-lg border border-dashed border-border type-caption text-muted-foreground"
+    >
       {m.settings_storage_chart_empty()}
     </div>
   {:else}
@@ -218,12 +239,7 @@
           stroke-dasharray="4 4"
           stroke-opacity="0.8"
         />
-        <text
-          x={model.plotLeft + 6}
-          y={model.thresholdY - 5}
-          fill="var(--danger)"
-          font-size="10"
-        >
+        <text x={model.plotLeft + 6} y={model.thresholdY - 5} fill="var(--danger)" font-size="10">
           {m.settings_storage_chart_threshold_label({
             size: formatBytesBinary(lowSpaceThresholdBytes),
           })}
@@ -260,12 +276,7 @@
 
       <!-- Single point fallback marker -->
       {#if model.points.length === 1}
-        <circle
-          cx={model.points[0].x}
-          cy={model.points[0].spaceY}
-          r="4"
-          fill="var(--primary)"
-        />
+        <circle cx={model.points[0].x} cy={model.points[0].spaceY} r="4" fill="var(--primary)" />
       {/if}
 
       <!-- Hover crosshair & markers -->

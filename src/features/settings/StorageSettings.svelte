@@ -121,10 +121,9 @@
   function saveSetting(path: string, value: SettingsFormValue) {
     appStore.dispatch(settingsFormDraftChanged(identity, path, value));
     appStore.dispatch(
-      settingsFormSaveRequested(
-        { ...identity, requestId: crypto.randomUUID(), resource: path },
-        [{ path, value }],
-      ),
+      settingsFormSaveRequested({ ...identity, requestId: crypto.randomUUID(), resource: path }, [
+        { path, value },
+      ]),
     );
   }
 
@@ -374,9 +373,7 @@
       destructive: true,
     });
     if (!ok) return;
-    appStore.dispatch(
-      storageRunCleanupRequested({ includeArchivedWorkspaces }),
-    );
+    appStore.dispatch(storageRunCleanupRequested({ includeArchivedWorkspaces }));
   }
 </script>
 
@@ -394,12 +391,7 @@
       </div>
 
       <div class="flex items-center gap-2">
-        <Button
-          variant="secondary"
-          size="compact"
-          disabled={$scanning$}
-          onclick={handleScan}
-        >
+        <Button variant="secondary" size="compact" disabled={$scanning$} onclick={handleScan}>
           {#if $scanning$}
             <IntentMarkLoader class="size-3.5" />
           {:else}
@@ -437,10 +429,7 @@
             {formatBytesBinary(volume.availableBytes)}
           </span>
           <div class="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-            <div
-              class="h-full rounded-full bg-primary"
-              style={`width: ${usedPercent}%`}
-            ></div>
+            <div class="h-full rounded-full bg-primary" style={`width: ${usedPercent}%`}></div>
           </div>
           <span class="type-caption text-muted-foreground">
             {m.settings_storage_card_volumeTotal({
@@ -524,11 +513,7 @@
       </div>
 
       {#if selectedIds.size > 0}
-        <Button
-          variant="destructive"
-          size="compact"
-          onclick={handleDeleteSelected}
-        >
+        <Button variant="destructive" size="compact" onclick={handleDeleteSelected}>
           <TrashIcon class="size-3.5" />
           {m.settings_storage_deleteSelected_withSize({
             count: formatInteger(selectedIds.size),
@@ -578,7 +563,9 @@
         {m.settings_storage_scanning_label()}
       </div>
     {:else if filteredItems.length === 0}
-      <div class="rounded-lg border border-dashed border-border py-8 text-center type-caption text-muted-foreground">
+      <div
+        class="rounded-lg border border-dashed border-border py-8 text-center type-caption text-muted-foreground"
+      >
         {m.settings_storage_list_empty()}
       </div>
     {:else}
