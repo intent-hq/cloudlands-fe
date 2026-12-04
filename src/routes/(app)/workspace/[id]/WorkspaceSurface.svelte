@@ -126,6 +126,9 @@
   );
   const panelsMountGate = mountStager.gate();
   const sidebarMountGate = mountStager.gate();
+  // A surface that loses focus mid-staging (switched away, or evicted) yields
+  // the queue to the workspace now on screen.
+  $effect.pre(() => mountStager.setActive(active));
   const surfaceWorkspaceId = $derived(
     workspaceId && workspaceId !== 'new' ? WorkspaceId(workspaceId) : null,
   );

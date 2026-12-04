@@ -29,6 +29,8 @@ export interface MountGate {
 interface QueueEntry {
   open: () => void;
   cancelled: boolean;
+  /** Gates belong to a stager; plain queued tasks have no owner. */
+  owner?: MountStager;
 }
 
 /** @internal Test seam: how queued stages are scheduled. */
@@ -58,14 +60,25 @@ function postTask(fn: () => void): void {
   setTimeout(fn, 0);
 }
 
+// Electron stops producing frames while the window is hidden; do not let a
+// surface opened then wait on a frame that will not come.
+const HIDDEN_FRAME_FALLBACK_MS = 100;
+
 const browserMountStageScheduler: MountStageScheduler = {
   afterNextFrame(fn) {
     if (typeof requestAnimationFrame !== 'function') {
       setTimeout(fn, 0);
       return;
     }
+    let done = false;
+    const run = () => {
+      if (done) return;
+      done = true;
+      fn();
+    };
     // rAF runs before the frame paints; the posted task runs after it.
-    requestAnimationFrame(() => postTask(fn));
+    requestAnimationFrame(() => postTask(run));
+    setTimeout(run, HIDDEN_FRAME_FALLBACK_MS);
   },
   nextTask: postTask,
 };
@@ -79,23 +92,44 @@ export const immediateMountStageScheduler: MountStageScheduler = {
 let scheduler: MountStageScheduler = browserMountStageScheduler;
 let queue: QueueEntry[] = [];
 let running = false;
+// Bumped when the scheduler is replaced so a loop scheduled against the old
+// one stops instead of draining the new queue.
+let loopGeneration = 0;
 
 /** @internal Test seam: replace the scheduler; returns a restore function. */
 export function setMountStageScheduler(next: MountStageScheduler): () => void {
   const previous = scheduler;
-  scheduler = next;
-  queue = [];
-  running = false;
-  return () => {
-    scheduler = previous;
+  const reset = (to: MountStageScheduler) => {
+    scheduler = to;
     queue = [];
     running = false;
+    loopGeneration += 1;
   };
+  reset(next);
+  return () => reset(previous);
 }
 
-function drainOne(): void {
-  let entry = queue.shift();
-  while (entry?.cancelled) entry = queue.shift();
+// Gates of the active workspace go first, then plain tasks (such as tearing
+// down an evicted surface, which cancels that surface's gates), then gates of
+// inactive surfaces. FIFO within each rank.
+function rank(entry: QueueEntry): number {
+  if (!entry.owner) return 1;
+  return entry.owner.active ? 0 : 2;
+}
+
+function takeNext(): QueueEntry | undefined {
+  queue = queue.filter((entry) => !entry.cancelled);
+  if (queue.length === 0) return undefined;
+  let best = 0;
+  for (let index = 1; index < queue.length && rank(queue[best]) > 0; index++) {
+    if (rank(queue[index]) < rank(queue[best])) best = index;
+  }
+  return queue.splice(best, 1)[0];
+}
+
+function drainOne(generation: number): void {
+  if (generation !== loopGeneration) return;
+  const entry = takeNext();
   if (!entry) {
     running = false;
     return;
@@ -103,10 +137,13 @@ function drainOne(): void {
   try {
     entry.open();
   } finally {
-    if (queue.some((candidate) => !candidate.cancelled)) scheduler.nextTask(drainOne);
-    else {
-      queue = [];
-      running = false;
+    if (generation === loopGeneration) {
+      if (queue.some((candidate) => !candidate.cancelled)) {
+        scheduler.nextTask(() => drainOne(generation));
+      } else {
+        queue = [];
+        running = false;
+      }
     }
   }
 }
@@ -115,7 +152,8 @@ function enqueue(entry: QueueEntry): void {
   queue.push(entry);
   if (running) return;
   running = true;
-  scheduler.afterNextFrame(drainOne);
+  const generation = loopGeneration;
+  scheduler.afterNextFrame(() => drainOne(generation));
 }
 
 /**
@@ -136,6 +174,7 @@ export class MountStager {
   #settled = false;
   #destroyed = false;
   #entries = new Set<QueueEntry>();
+  #active = true;
 
   constructor(enabled = true) {
     this.#settled = !enabled;
@@ -143,6 +182,15 @@ export class MountStager {
 
   get settled(): boolean {
     return this.#settled;
+  }
+
+  /** Whether the owning subtree is visible; inactive stagers yield the queue. */
+  get active(): boolean {
+    return this.#active;
+  }
+
+  setActive(active: boolean): void {
+    this.#active = active;
   }
 
   /**
@@ -155,6 +203,7 @@ export class MountStager {
     this.#pending += 1;
     const entry: QueueEntry = {
       cancelled: false,
+      owner: this,
       open: () => {
         this.#entries.delete(entry);
         state.ready = true;
@@ -173,6 +222,7 @@ export class MountStager {
   #queueSettleCheck(): void {
     const check: QueueEntry = {
       cancelled: false,
+      owner: this,
       open: () => {
         this.#entries.delete(check);
         if (this.#pending === 0) this.#settled = true;

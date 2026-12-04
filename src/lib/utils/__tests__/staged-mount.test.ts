@@ -109,4 +109,41 @@ describe('staged mount', () => {
     expect(order).toEqual(['evict']);
     expect(stager.settled).toBe(true);
   });
+
+  it('lets the active surface go before inactive surfaces, with plain tasks in between', () => {
+    const order: string[] = [];
+    const leaving = new MountStager();
+    const leavingGate = leaving.gate();
+    const arriving = new MountStager();
+    const arrivingGate = arriving.gate();
+    queueStagedTask(() => order.push('evict'));
+    leaving.setActive(false);
+
+    clock.step();
+    expect(arrivingGate.ready).toBe(true);
+    expect(leavingGate.ready).toBe(false);
+    // The arriving stager's settle check also outranks the rest.
+    clock.step();
+    expect(arriving.settled).toBe(true);
+    clock.step();
+    expect(order).toEqual(['evict']);
+    expect(leavingGate.ready).toBe(false);
+    clock.step();
+    expect(leavingGate.ready).toBe(true);
+  });
+
+  it('stops a loop scheduled against a replaced scheduler', () => {
+    const stager = new MountStager();
+    const gate = stager.gate();
+    const staleFrames = clock.frames;
+    const next = manualScheduler();
+    const restoreNext = setMountStageScheduler(next.scheduler);
+    try {
+      staleFrames.shift()!();
+      expect(gate.ready).toBe(false);
+      expect(next.idle).toBe(true);
+    } finally {
+      restoreNext();
+    }
+  });
 });

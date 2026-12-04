@@ -6,6 +6,7 @@ import {
   setMountStageScheduler,
 } from '$lib/utils/staged-mount.svelte';
 import RetentionHarness from './RetainedWorkspaceSurfaces.test.svelte';
+import StagedSurfaceHarness from './__tests__/mocks/StagedSurfaceHarness.svelte';
 import {
   createWorkspaceSurfaceRetentionState,
   reconcileWorkspaceSurfaces,
@@ -328,5 +329,37 @@ describe('deferred eviction of retained workspace surfaces', () => {
     const contentA = view.container.querySelector('[data-workspace-content="workspace-a"]');
     await view.rerender({ ...input('workspace-b'), openWorkspaceIds: ['workspace-b'] });
     expect(contentA?.isConnected).toBe(false);
+  });
+
+  it('releases an evicting surface at once when its tab closes before the teardown task', async () => {
+    manualScheduler();
+    const view = render(RetentionHarness, { props: input('workspace-a') });
+    await view.rerender(input('workspace-b'));
+    const contentA = view.container.querySelector('[data-workspace-content="workspace-a"]');
+    await view.rerender(input('workspace-c'));
+    expect(contentA?.isConnected).toBe(true);
+
+    await view.rerender({
+      ...input('workspace-c'),
+      openWorkspaceIds: workspaceIds.filter((id) => id !== 'workspace-a'),
+    });
+    expect(contentA?.isConnected).toBe(false);
+  });
+
+  it('never mounts the staged sections of a surface evicted mid-staging, and stages the visible one first', async () => {
+    const stages = manualScheduler();
+    const mounted: string[] = [];
+    const props = (activeWorkspaceId: string) => ({ ...input(activeWorkspaceId), mounted });
+    const view = render(StagedSurfaceHarness, { props: props('workspace-a') });
+    // Three cold switches before any stage runs: A is evicted by the cap.
+    await view.rerender(props('workspace-b'));
+    await view.rerender(props('workspace-c'));
+
+    stages.drain();
+    expect(mounted.slice(0, 2)).toEqual(['workspace-c:0', 'workspace-c:1']);
+    expect(mounted.filter((entry) => entry.startsWith('workspace-a'))).toEqual([]);
+    expect(view.container.querySelector('[data-staged-probe="workspace-a"]')).toBeNull();
+    // The retained background surface still finishes once the visible one is done.
+    expect(mounted).toContain('workspace-b:1');
   });
 });

@@ -84,11 +84,18 @@
       workspaceEntityIds,
       browserWorkspaceIds,
     });
-    if (next === current) return;
-    const nextGenerations = new Set(next.surfaces.map((surface) => surface.generation));
-    const dropped = current.surfaces.filter((surface) => !nextGenerations.has(surface.generation));
-    retention = next;
-    untrack(() => deferEviction(dropped));
+    if (next !== current) {
+      const nextGenerations = new Set(next.surfaces.map((surface) => surface.generation));
+      const dropped = current.surfaces.filter(
+        (surface) => !nextGenerations.has(surface.generation),
+      );
+      retention = next;
+      untrack(() => deferEviction(dropped));
+    } else if (untrack(() => evictingSurfaces.length) > 0) {
+      // Closing a lingering workspace's tab or deleting it leaves retention
+      // unchanged; release its surface now instead of at the queued teardown.
+      untrack(() => deferEviction([]));
+    }
   });
 
   // Release focus before a workspace switch flips `inert` on the deactivating
