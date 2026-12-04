@@ -29,7 +29,6 @@ import {
   scriptWorkflowFinished,
   scriptsReducer,
   setScriptsData,
-  setScriptsInitialized,
   startScriptRequested,
   stopScriptRequested,
   updateScriptDefinitionRequested,
