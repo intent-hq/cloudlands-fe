@@ -127,10 +127,12 @@ export async function runMutation(
       : backendRequest(method, params));
     const echo = extractContentEcho(result);
     const noteRev = extractNoteRev(result) ?? echo?.rev;
+    const skipped = extractSkipped(result);
     return {
       success: true,
       ...(noteRev !== undefined ? { noteRev } : {}),
       ...(echo !== undefined ? { newContent: echo.newContent } : {}),
+      ...(skipped ? { skipped } : {}),
     };
   } catch (error) {
     const conflict = extractConflict(error);
@@ -140,6 +142,13 @@ export async function runMutation(
     }
     return { success: false, error: mutationErrorMessage(error) };
   }
+}
+
+function extractSkipped(result: unknown): { reason?: string } | undefined {
+  if (!result || typeof result !== 'object') return undefined;
+  const record = result as { skipped?: unknown; reason?: unknown };
+  if (record.skipped !== true) return undefined;
+  return typeof record.reason === 'string' ? { reason: record.reason } : {};
 }
 
 /**

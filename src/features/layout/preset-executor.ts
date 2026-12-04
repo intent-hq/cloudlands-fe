@@ -22,6 +22,8 @@ import { m } from '$shared/paraglide/messages.js';
 import type { PanelLayoutManager } from './panel-layout-adapter';
 import { calculateTiling } from './tiling-utils';
 import { store as appStore } from '$store/renderer/store';
+import { selectSpec } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
+import { specDisplayTitle } from '$lib/notes/spec-title';
 
 const logger = createLogger('PresetExecutor');
 
@@ -102,7 +104,7 @@ async function applyPlanningPreset(
     layoutManager.openTab(
       {
         type: 'note',
-        title: m.layout_shared_spec_title(),
+        title: specDisplayTitle(selectSpec.select(appStore.state, workspaceId)?.title),
         noteId: 'spec',
         closable: true,
         workspaceId,

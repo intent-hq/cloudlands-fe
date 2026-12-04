@@ -95,6 +95,7 @@ vi.mock(
       typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
     >()),
     selectNoteById: { select: () => null },
+    selectAllNotes: () => readable([]),
   }),
 );
 vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({

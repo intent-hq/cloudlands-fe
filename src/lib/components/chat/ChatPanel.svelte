@@ -126,6 +126,7 @@
     releaseChatInterestLease,
   } from '$features/agent/utils/chat-interest-leases';
   import { selectNoteById } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
+  import { specDisplayTitle } from '$lib/notes/spec-title';
   import {
     selectWorkspaceTasks,
     selectWorkspaceTasksInitialized,
@@ -2549,7 +2550,7 @@
       return {
         type: isSpec ? 'spec' : 'note',
         noteId,
-        title: note?.title || (isSpec ? m.chat_shared_spec_label() : undefined),
+        title: isSpec ? specDisplayTitle(note?.title) : note?.title || undefined,
         kind: isSpec ? 'spec' : 'note',
       };
     }
@@ -2625,8 +2626,12 @@
             panelId,
             tabId: tab.id,
             type: isSpec ? 'spec' : 'note',
-            label:
-              tab.title || (isSpec ? m.chat_shared_spec_label() : m.chat_shared_note_fallback()),
+            label: isSpec
+              ? specDisplayTitle(
+                  selectNoteById.select(appStore.state, tab.workspaceId ?? workspace.id, tab.noteId)
+                    ?.title ?? tab.title,
+                )
+              : tab.title || m.chat_shared_note_fallback(),
             noteId: tab.noteId,
             checked: false,
             isActive: isActiveTab,

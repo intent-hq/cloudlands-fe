@@ -71,9 +71,13 @@
   } from './panel-drag';
 
   import { isSpecNote } from '$shared/constants/notes';
+  import { specDisplayTitle } from '$lib/notes/spec-title';
   import { agentUrl } from '$shared/constants/intent-links';
 
-  import { selectNoteById } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
+  import {
+    selectAllNotes,
+    selectNoteById,
+  } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
   import PanelHeaderAgentAvatar from './PanelHeaderAgentAvatar.svelte';
   import DiscussionUnreadBadge from '$features/discussions/components/DiscussionUnreadBadge.svelte';
   import BrowserFavicon from './BrowserFavicon.svelte';
@@ -269,6 +273,8 @@
   // state, specialist, and delegation info all derive from this store so the
   // UI updates when agents rename or their session metadata changes.
   const workspaceAgents$ = selectAllWorkspaceAgents(workspaceIdStore);
+  // Subscribing keeps note tab titles current when a note is renamed elsewhere.
+  const workspaceNotes$ = selectAllNotes(workspaceIdStore);
 
   function openBrowserOwner(tab: PanelTab, event: MouseEvent) {
     if (!tab.ownerAgentId) return;
@@ -287,16 +293,13 @@
   function getTabTitle(tab: PanelTab): string {
     // For note tabs, look up the title from the notes store
     if (tab.type === 'note' && tab.noteId) {
-      // Special case for spec note
-      if (isSpecNote(tab.noteId)) {
-        return m.chat_shared_spec_label();
-      }
-      // Look up the note from the store
+      void $workspaceNotes$;
       const note = selectNoteById.select(
         appStore.state,
         tab.workspaceId ?? workspaceId,
         tab.noteId,
       );
+      if (isSpecNote(tab.noteId)) return specDisplayTitle(note?.title);
       if (note) {
         return note.title || m.layout_panelLayout_untitled_fallback();
       }
@@ -1250,13 +1253,8 @@
   /**
    * Check if a tab can be renamed.
    * Notes, agents, and files can be renamed.
-   * Spec notes cannot be renamed.
    */
   function isTabRenameable(tab: PanelTab): boolean {
-    // Spec notes cannot be renamed
-    if (tab.type === 'note' && tab.noteId && isSpecNote(tab.noteId)) {
-      return false;
-    }
     // A truncated note read (§5.2) is render-only, title included
     if (
       tab.type === 'note' &&

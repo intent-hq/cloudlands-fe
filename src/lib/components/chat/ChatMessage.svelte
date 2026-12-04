@@ -24,6 +24,7 @@
   import { locateItemInSidebarRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
   import { Button } from '$lib/components/ui/button';
   import { onDestroy } from 'svelte';
+  import { readable } from 'svelte/store';
   import StreamingMessageContent from './StreamingMessageContent.svelte';
   import MessageActions from './MessageActions.svelte';
   import SimpleRichInput from './input/SimpleRichInput.svelte';
@@ -53,7 +54,11 @@
   import ProviderIcon from '$features/context/components/ContextProviderIcon.svelte';
   import type { ContextProvider } from '$features/context/types';
   import { handleLink } from '$features/navigation/link-handler';
-  import { selectAllNotes } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
+  import {
+    selectAllNotes,
+    selectSpec,
+  } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
+  import { specDisplayTitle } from '$lib/notes/spec-title';
   import { selectAgentMessageById } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
@@ -156,6 +161,10 @@
 
   function getOwningWorkspaceId(): string | undefined {
     return workspace?.id ? String(workspace.id) : routeWorkspaceId;
+  }
+
+  function getSpecLabel(): string {
+    return specDisplayTitle(getOwningWorkspaceId() ? $spec$?.title : undefined);
   }
 
   function getPanelOptions(event?: MouseEvent, line?: number) {
@@ -354,6 +363,9 @@
     suppressAutomatedWakeTopSpacing = false,
     isLastConversationMessage = false,
   }: Props = $props();
+
+  // Only messages with a spec pill read this, so a spec rename updates them.
+  const spec$ = selectSpec(readable(getOwningWorkspaceId() ?? ''));
 
   // Per-message Redux subscription. Must be called at component-init time
   // (top of <script>) per src/store/renderer/AGENTS.md §5. The selector short-circuits
@@ -597,7 +609,6 @@
         regex: /^\[Currently viewing: Spec\](?:\n```[^\n]*\n[\s\S]*?\n```)?\n*/,
         type: 'spec' as const,
         icon: faClipboard,
-        label: 'Spec',
       },
       {
         // Selected text with source file and code block
@@ -676,8 +687,8 @@
           let line: number | undefined;
           let noteId: string | undefined;
 
-          if ('label' in pattern && pattern.label) {
-            label = pattern.label;
+          if (pattern.type === 'spec') {
+            label = getSpecLabel();
           } else if (pattern.type === 'selection') {
             // For selections with source, match[1] is source, match[2] is text
             // For selections without source, match[1] is text
@@ -907,7 +918,7 @@
       else if (refType === 'spec') {
         pills.push({
           type: 'spec',
-          label: m.chat_shared_spec_label(),
+          label: getSpecLabel(),
           icon: faClipboard,
           content: ref.content || ref.description,
         });
@@ -1581,7 +1592,9 @@
         : new Map<string, number>();
 
     // Start with parsed context items (from text patterns)
-    const contextItemsForEdit: ContextItem[] = [...parsed.contextItems];
+    const contextItemsForEdit: ContextItem[] = parsed.contextItems.map((item) =>
+      item.metadata?.kind === 'spec' ? { ...item, label: getSpecLabel() } : item,
+    );
 
     // Extract image blocks from contentBlocks and add as context items
     if (message?.contentBlocks && Array.isArray(message.contentBlocks)) {
