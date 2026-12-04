@@ -8624,6 +8624,8 @@
   "settings_labs_plainFolders_description": "将新工作区创建为不使用 Git 的普通文件夹。关闭后，现有的普通文件夹工作区仍可正常使用。",
   "settings_labs_tabGroups_label": "标签页分组",
   "settings_labs_tabGroups_description": "将工作区标签页归入带名称和颜色的分组。关闭后，分组会保留但隐藏。",
+  "settings_labs_relatedWorkspaces_label": "相关工作区",
+  "settings_labs_relatedWorkspaces_description": "为有父工作区或子工作区的工作区在侧边栏中显示“相关”部分，在主页显示“谱系”视图，并提供“从此新建工作区”。关闭后，父子关联会保留。",
   "settings_labs_browserPagesInMain_label": "主进程中的浏览器页面",
   "settings_labs_browserPagesInMain_description": "将浏览器标签页作为原生页面运行，在窗口之间移动时保留状态，并可将任意标签页在单独的全屏窗口中打开。重启 Intent 后生效。",
   "tabWindow_openInOwnWindow_label": "在单独窗口中打开",

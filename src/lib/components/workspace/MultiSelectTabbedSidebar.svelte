@@ -21,14 +21,7 @@
     selectActiveTab,
     selectAllTabs,
     selectFocusedPanelId,
-    selectWorkspaceHasBrowserTabs,
   } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
-  import { selectTerminalsForWorkspace } from '$store/renderer/slices/terminals/terminals-selectors';
-  import {
-    selectWorkspaceScriptEntries,
-    selectWorkspaceScriptsConfirmedEmpty,
-  } from '$store/renderer/slices/scripts/scripts-selectors';
-  import { getRunningScriptBrowserTarget } from '$features/scripts/utils/running-script-browser-target';
   import OpenComboButton from '$features/external-editors/components/OpenComboButton.svelte';
   import NotesTidyUpModal from '$features/notes/components/NotesTidyUpModal.svelte';
   import {
@@ -335,19 +328,12 @@
   const selectedTabIds = selectMultiSelectSidebarSelectedTabIds(workspaceIdStore);
   const panelLayoutIdStore = writable(panelLayoutId);
   $effect(() => panelLayoutIdStore.set(panelLayoutId));
-  // Browsers and Shells, like Related, show only while they have something to list.
-  const hasBrowserTabs$ = selectWorkspaceHasBrowserTabs(panelLayoutIdStore);
-  const terminals$ = selectTerminalsForWorkspace(workspaceIdStore);
-  const scripts$ = selectWorkspaceScriptEntries(workspaceIdStore);
-  const scriptsConfirmedEmpty$ = selectWorkspaceScriptsConfirmedEmpty(workspaceIdStore);
   const tabAvailability = $derived({
     collaborator: isCollaborator,
     canOperateScripts: !!$scriptContext$,
     plainFolder,
     people: showPeople,
     related: showRelated,
-    browsers: $hasBrowserTabs$ || !!getRunningScriptBrowserTarget($scripts$),
-    shells: (!isCollaborator && $terminals$.length > 0) || !$scriptsConfirmedEmpty$,
   });
   const selectedTabs = $derived(normalizeSelectedTabs($selectedTabIds, tabAvailability));
   let agentSearchQuery = $state('');

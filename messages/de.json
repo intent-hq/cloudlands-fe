@@ -8624,6 +8624,8 @@
   "settings_labs_plainFolders_description": "Neue Arbeitsbereiche als einfache Ordner ohne Git erstellen. Bestehende Arbeitsbereiche in einfachen Ordnern funktionieren weiter, wenn dies ausgeschaltet ist.",
   "settings_labs_tabGroups_label": "Tab-Gruppen",
   "settings_labs_tabGroups_description": "Arbeitsbereich-Tabs in benannte, farbige Gruppen ordnen. Deine Gruppen bleiben erhalten, sind aber ausgeblendet, wenn dies ausgeschaltet ist.",
+  "settings_labs_relatedWorkspaces_label": "Verwandte Arbeitsbereiche",
+  "settings_labs_relatedWorkspaces_description": "Zeigt in der Seitenleiste einen Abschnitt „Verwandt“ für Arbeitsbereiche mit übergeordnetem oder untergeordneten Arbeitsbereichen, die Ansicht „Abstammung“ auf der Startseite und „Neuer Arbeitsbereich hieraus“. Verknüpfungen bleiben erhalten, wenn dies ausgeschaltet ist.",
   "settings_labs_browserPagesInMain_label": "Browserseiten im Hauptprozess",
   "settings_labs_browserPagesInMain_description": "Browser-Tabs als native Seiten ausführen, die ihren Zustand behalten, wenn sie zwischen Fenstern wechseln, und jeden Tab in einem eigenen Vollbildfenster öffnen können. Gilt nach einem Neustart von Intent.",
   "tabWindow_openInOwnWindow_label": "In eigenem Fenster öffnen",

@@ -124,6 +124,10 @@ export const selectLabsTabGroupsEnabled = store.createSelector((state) => {
   return state.userPreferences?.labsTabGroupsEnabled === true;
 });
 
+export const selectLabsRelatedWorkspacesEnabled = store.createSelector((state) => {
+  return state.userPreferences?.labsRelatedWorkspacesEnabled === true;
+});
+
 /** Labs: Set up a new machine over SSH. Off hides only the SSH install method. */
 export const selectLabsSshMachineSetupEnabled = store.createSelector((state) => {
   return state.userPreferences?.labsSshMachineSetupEnabled === true;

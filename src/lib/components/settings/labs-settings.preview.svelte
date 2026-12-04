@@ -19,16 +19,18 @@
   import {
     setLabsPlainFolderWorkspacesEnabled,
     setLabsTabGroupsEnabled,
+    setLabsRelatedWorkspacesEnabled,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import LabsSettings from './LabsSettings.svelte';
 
-  type Lab = 'plainFolders' | 'tabGroups';
+  type Lab = 'plainFolders' | 'tabGroups' | 'relatedWorkspaces';
 
   let { enabled = [], desktop = false }: { enabled?: Lab[]; desktop?: boolean } = $props();
 
   const setters = {
     plainFolders: setLabsPlainFolderWorkspacesEnabled,
     tabGroups: setLabsTabGroupsEnabled,
+    relatedWorkspaces: setLabsRelatedWorkspacesEnabled,
   } as const;
   const previousPreferences = appStore.state.userPreferences;
   const previousApi = window.electronAPI;
@@ -52,6 +54,9 @@
       setLabsPlainFolderWorkspacesEnabled(previousPreferences.labsPlainFolderWorkspacesEnabled),
     );
     appStore.dispatch(setLabsTabGroupsEnabled(previousPreferences.labsTabGroupsEnabled));
+    appStore.dispatch(
+      setLabsRelatedWorkspacesEnabled(previousPreferences.labsRelatedWorkspacesEnabled),
+    );
     if (desktop) {
       window.electronAPI = previousApi;
     }

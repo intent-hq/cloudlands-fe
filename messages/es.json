@@ -8624,6 +8624,8 @@
   "settings_labs_plainFolders_description": "Crea nuevos espacios de trabajo como carpetas simples sin Git. Los existentes siguen funcionando cuando esto está desactivado.",
   "settings_labs_tabGroups_label": "Grupos de pestañas",
   "settings_labs_tabGroups_description": "Agrupa las pestañas de espacios de trabajo en grupos con nombre y color. Tus grupos se conservan, pero se ocultan cuando esto está desactivado.",
+  "settings_labs_relatedWorkspaces_label": "Espacios de trabajo relacionados",
+  "settings_labs_relatedWorkspaces_description": "Muestra una sección Relacionados en la barra lateral para espacios de trabajo con un padre o hijos, la vista Linaje en Inicio y Nuevo espacio de trabajo a partir de este. Los vínculos se conservan cuando esta opción está desactivada.",
   "settings_labs_browserPagesInMain_label": "Páginas del navegador en el proceso principal",
   "settings_labs_browserPagesInMain_description": "Ejecutar las pestañas del navegador como páginas nativas que conservan su estado al moverse entre ventanas, y abrir cualquier pestaña en su propia ventana a pantalla completa. Se aplica después de reiniciar Intent.",
   "tabWindow_openInOwnWindow_label": "Abrir en su propia ventana",

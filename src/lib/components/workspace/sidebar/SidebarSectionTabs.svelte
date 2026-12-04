@@ -48,12 +48,8 @@
   } from '../multi-select-sidebar-tabs';
   import { selectWorkspaceHasBrowserTabs } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
   import { selectTerminalsForWorkspace } from '$store/renderer/slices/terminals/terminals-selectors';
-  import {
-    selectWorkspaceScriptEntries,
-    selectWorkspaceScriptsConfirmedEmpty,
-  } from '$store/renderer/slices/scripts/scripts-selectors';
+  import { selectWorkspaceScriptEntries } from '$store/renderer/slices/scripts/scripts-selectors';
   import { isLiveScriptStatus } from '$features/scripts/utils/script-status';
-  import { getRunningScriptBrowserTarget } from '$features/scripts/utils/running-script-browser-target';
   import { m } from '$shared/paraglide/messages.js';
   import { getSidebarFlyout } from './sidebar-flyout-context';
   import { selectWorkspaceHasLineage } from '$features/workspace-lineage/workspace-lineage-selectors';
@@ -95,7 +91,6 @@
   const hasBrowserTabs$ = selectWorkspaceHasBrowserTabs(panelLayoutId$);
   const terminals$ = selectTerminalsForWorkspace(workspaceId$);
   const scripts$ = selectWorkspaceScriptEntries(workspaceId$);
-  const scriptsConfirmedEmpty$ = selectWorkspaceScriptsConfirmedEmpty(workspaceId$);
   const hasTerminals = $derived(!$collaborator$ && $terminals$.length > 0);
   const shellInUse = $derived(
     hasTerminals || $scripts$.some((script) => isLiveScriptStatus(script.runtime.status)),
@@ -108,8 +103,6 @@
     plainFolder: $plainFolder$,
     people: showPeople,
     related: $showRelated$,
-    browsers: $hasBrowserTabs$ || !!getRunningScriptBrowserTarget($scripts$),
-    shells: hasTerminals || !$scriptsConfirmedEmpty$,
   });
   const availableTabs = $derived(
     TAB_DEFINITIONS.filter(({ id }) => isSidebarTabAvailable(id, availability)),
@@ -117,22 +110,6 @@
   const savedSelection = $derived(
     orderSelectedTabs(normalizeSelectedTabs($selected$, availability)),
   );
-  // An open Browsers or Shells section that empties stays closed when content returns. A section
-  // that was never available keeps its saved selection, so slow startup loads do not drop it.
-  let seenAvailable = new Set<TabId>();
-  let seenWorkspaceId = '';
-  $effect(() => {
-    if (seenWorkspaceId !== workspaceId) {
-      seenWorkspaceId = workspaceId;
-      seenAvailable = new Set();
-    }
-    const available = new Set(availableTabs.map(({ id }) => id));
-    const emptied = (['browser', 'shell'] as const).some(
-      (id) => seenAvailable.has(id) && !available.has(id) && $selected$.includes(id),
-    );
-    seenAvailable = available;
-    if (emptied) selectSections(savedSelection);
-  });
   // Hidden icons leave only the collapsed rail; the expanded sidebar keeps every section tab.
   const tabs = $derived(
     orientation === 'vertical'
@@ -245,7 +222,8 @@
   {#snippet children()}
     {#snippet trigger(tab: SectionTab)}
       {@const unread = tab.id === 'agents' && $unread$}
-      {@const inUse = tab.id === 'shell' && shellInUse}
+      {@const inUse =
+        (tab.id === 'browser' && $hasBrowserTabs$) || (tab.id === 'shell' && shellInUse)}
       <Tabs.Trigger
         value={tab.id}
         aria-label={unread

@@ -8624,6 +8624,8 @@
   "settings_labs_plainFolders_description": "Create new workspaces as plain folders without Git, with existing ones still working when this is off.",
   "settings_labs_tabGroups_label": "Tab groups",
   "settings_labs_tabGroups_description": "Group workspace tabs into named, colored groups, which are kept but hidden when this is off.",
+  "settings_labs_relatedWorkspaces_label": "Related workspaces",
+  "settings_labs_relatedWorkspaces_description": "Show a Related section in the sidebar for workspaces with a parent or children, the Lineage view on Home, and New workspace from this. Parent links are kept when this is off.",
   "settings_labs_browserPagesInMain_label": "Browser pages in the main process",
   "settings_labs_browserPagesInMain_description": "Run browser tabs as native pages that keep their state when they move between windows, and let any tab open in a full-screen window of its own. Applies after you restart Intent.",
   "tabWindow_openInOwnWindow_label": "Open in Own Window",

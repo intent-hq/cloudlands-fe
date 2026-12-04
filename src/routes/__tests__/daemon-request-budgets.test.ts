@@ -305,6 +305,9 @@ describe('daemon request budgets', () => {
       await import('$lib/components/workspace/MultiSelectTabbedSidebar.svelte');
     const { selectWorkspaceLineageRows } =
       await import('$features/workspace-lineage/workspace-lineage-selectors');
+    const { setLabsRelatedWorkspacesEnabled } =
+      await import('$store/renderer/slices/user-preferences/user-preferences-slice');
+    store.dispatch(setLabsRelatedWorkspacesEnabled(true));
     counter.reset();
     const retained = [2, 3].map(
       (n) => render(Sidebar, { props: { workspaceId: workspaceId(n), active: false } }).unmount,
