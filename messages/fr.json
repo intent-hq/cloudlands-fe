@@ -1,4 +1,6 @@
 {
+  "settings_voice_fal_description": "Transcription dans le cloud via fal.ai. Nécessite une clé API fal.ai.",
+  "settings_voice_fal_model_ariaLabel": "Modèle de transcription fal.ai",
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "acceptChanges_backgroundGit_commitFailed_error": "Échec de la validation",
   "acceptChanges_backgroundGit_commitMessageRequired_error": "Le message de commit est requis",

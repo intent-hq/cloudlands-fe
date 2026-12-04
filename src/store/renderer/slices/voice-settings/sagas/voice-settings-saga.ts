@@ -31,6 +31,7 @@ import {
   saveVoiceApiKey,
   setVoiceLanguage,
   setVoiceOpenAiModel,
+  setVoiceFalModel,
   setVoiceProvider,
   setVoiceVocabulary,
   setVoiceWorkspaceVocabularyMaxTerms,
@@ -44,6 +45,7 @@ import {
   changeVoiceInputDevice,
   changeVoiceLanguage,
   changeVoiceOpenAiModel,
+  changeVoiceFalModel,
   changeVoiceProvider,
   changeVoiceWorkspaceVocabularyMaxTerms,
   clearVoiceKey,
@@ -57,6 +59,7 @@ import {
   setVoiceKeyConfigured,
   setVoiceLanguageValue,
   setVoiceOpenAiModelValue,
+  setVoiceFalModelValue,
   setVoiceOsEngineAvailable,
   setVoiceProviderValue,
   setVoiceSettingsError,
@@ -69,6 +72,7 @@ import {
   selectVoiceInputDeviceId,
   selectVoiceLanguage,
   selectVoiceOpenAiModel,
+  selectVoiceFalModel,
   selectVoiceOsEngineAvailable,
   selectVoiceProvider,
   selectVoiceVocabulary,
@@ -119,6 +123,7 @@ function* initializeVoiceSettingsWorker(): SagaGenerator<void> {
         snapshot.openaiModel,
         snapshot.language,
         snapshot.workspaceVocabularyMaxTerms,
+        snapshot.falModel,
       ),
     );
   } catch (error) {
@@ -204,6 +209,23 @@ function* changeVoiceOpenAiModelWorker(
     yield* put(setVoiceOpenAiModelValue(previous));
     yield* put(setVoiceSettingsError(m.settings_voice_modelSaveFailed_error()));
     logger.error('openai model change error', error);
+  }
+}
+
+function* changeVoiceFalModelWorker(
+  action: ReturnType<typeof changeVoiceFalModel>,
+): SagaGenerator<void> {
+  const [model] = action.payload;
+  const previous = yield* selectVoiceFalModel.effect();
+  if (previous === undefined || model === previous) return;
+  yield* put(setVoiceSettingsError(null));
+  yield* put(setVoiceFalModelValue(model));
+  try {
+    yield* call(setVoiceFalModel, model);
+  } catch (error) {
+    yield* put(setVoiceFalModelValue(previous));
+    yield* put(setVoiceSettingsError(m.settings_voice_modelSaveFailed_error()));
+    logger.error('fal model change error', error);
   }
 }
 
@@ -338,6 +360,7 @@ export function* voiceSettingsSaga(): SagaGenerator<void> {
     takeEvery(changeVoiceEngine, changeVoiceEngineWorker),
     takeEvery(changeVoiceInputDevice, changeVoiceInputDeviceWorker),
     takeEvery(changeVoiceOpenAiModel, changeVoiceOpenAiModelWorker),
+    takeEvery(changeVoiceFalModel, changeVoiceFalModelWorker),
     takeEvery(changeVoiceLanguage, changeVoiceLanguageWorker),
     takeEvery(saveVoiceKey, saveVoiceKeyWorker),
     takeEvery(clearVoiceKey, clearVoiceKeyWorker),

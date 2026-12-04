@@ -22,9 +22,9 @@ import { VOICE_VOCABULARY_TERM_MAX_LENGTH } from './voice-settings-constants';
 export { VOICE_VOCABULARY_TERM_MAX_LENGTH };
 
 /** Transcription providers supported by `voice.transcribe` (§5.41). */
-export type VoiceProvider = 'elevenlabs' | 'openai';
+export type VoiceProvider = 'elevenlabs' | 'openai' | 'fal';
 
-export const VOICE_PROVIDERS: readonly VoiceProvider[] = ['elevenlabs', 'openai'];
+export const VOICE_PROVIDERS: readonly VoiceProvider[] = ['elevenlabs', 'openai', 'fal'];
 
 /** Daemon settings path selecting the default transcription provider (§5.12). */
 export const VOICE_PROVIDER_SETTING_PATH = 'voice.provider';
@@ -33,6 +33,7 @@ export const VOICE_PROVIDER_SETTING_PATH = 'voice.provider';
 export const VOICE_API_KEY_SETTING_PATHS: Record<VoiceProvider, string> = {
   elevenlabs: 'voice.elevenlabs.apiKey',
   openai: 'voice.openai.apiKey',
+  fal: 'voice.fal.apiKey',
 };
 
 /** Non-secret daemon settings path selecting the OpenAI transcription model (§5.12). */
@@ -126,17 +127,32 @@ export function isVoiceWorkspaceVocabularyMaxTerms(value: unknown): value is num
   );
 }
 
+const VOICE_FAL_MODEL_SETTING_PATH = 'voice.fal.model';
+export const VOICE_FAL_MODELS = [
+  'fal-ai/elevenlabs/speech-to-text/scribe-v2',
+  'fal-ai/cohere-transcribe',
+  'fal-ai/elevenlabs/speech-to-text',
+  'fal-ai/speech-to-text',
+  'fal-ai/speech-to-text/turbo',
+  'fal-ai/wizper',
+] as const;
+export type VoiceFalModel = (typeof VOICE_FAL_MODELS)[number];
+export type VoiceKeyConfiguration = Record<Exclude<VoiceProvider, 'fal'>, boolean> & {
+  fal?: boolean;
+};
+
 export interface VoiceSettingsSnapshot {
   /** Whether the connected daemon exposes the voice settings catalog (`voice.provider` is a known setting). */
   available: boolean;
   /** Selected provider; the daemon default (`elevenlabs`) when unset. */
   provider: VoiceProvider;
   /** Presence of a stored key per provider (redacted placeholder ⇒ configured). */
-  keyConfigured: Record<VoiceProvider, boolean>;
+  keyConfigured: VoiceKeyConfiguration;
   /** Vocabulary terms biased into every transcription; `null` when the daemon predates the setting. */
   vocabulary: string[] | null;
   /** OpenAI transcription model; `null` when the daemon's catalog lacks the setting. */
   openaiModel: VoiceOpenAiModel | null;
+  falModel?: VoiceFalModel;
   /**
    * Language hint (ISO-639-1); `""` = auto-detect (unset). `null` when the
    * daemon's catalog lacks `voice.language` (pre-setting daemon — hide the
@@ -153,7 +169,7 @@ export interface VoiceSettingsSnapshot {
 }
 
 function isVoiceProvider(value: unknown): value is VoiceProvider {
-  return value === 'elevenlabs' || value === 'openai';
+  return VOICE_PROVIDERS.includes(value as VoiceProvider);
 }
 
 function isVoiceOpenAiModel(value: unknown): value is VoiceOpenAiModel {
@@ -184,6 +200,8 @@ export async function loadVoiceSettings(): Promise<VoiceSettingsSnapshot> {
     openaiEntry,
     vocabularyEntry,
     openaiModelEntry,
+    falModelEntry,
+    falKeyEntry,
     languageEntry,
     workspaceVocabularyMaxTermsEntry,
   ] = await Promise.all([
@@ -192,6 +210,8 @@ export async function loadVoiceSettings(): Promise<VoiceSettingsSnapshot> {
     appClient.settings.get(VOICE_API_KEY_SETTING_PATHS.openai),
     appClient.settings.get(VOICE_VOCABULARY_SETTING_PATH),
     appClient.settings.get(VOICE_OPENAI_MODEL_SETTING_PATH),
+    appClient.settings.get(VOICE_FAL_MODEL_SETTING_PATH),
+    appClient.settings.get(VOICE_API_KEY_SETTING_PATHS.fal),
     appClient.settings.get(VOICE_LANGUAGE_SETTING_PATH),
     appClient.settings.get(VOICE_WORKSPACE_VOCABULARY_MAX_TERMS_SETTING_PATH),
   ]);
@@ -201,7 +221,14 @@ export async function loadVoiceSettings(): Promise<VoiceSettingsSnapshot> {
     keyConfigured: {
       elevenlabs: isConfigured(elevenlabsEntry?.value),
       openai: isConfigured(openaiEntry?.value),
+      ...(falKeyEntry ? { fal: isConfigured(falKeyEntry.value) } : {}),
     },
+    ...(falModelEntry && falKeyEntry
+      ? {
+          falModel:
+            VOICE_FAL_MODELS.find((model) => model === falModelEntry.value) ?? VOICE_FAL_MODELS[0],
+        }
+      : {}),
     vocabulary: parseVocabulary(vocabularyEntry?.value),
     // `null` entry ⇒ setting absent from the catalog (older daemon) ⇒ hide the
     // selector. A present entry with an unset/unknown value folds to the
@@ -262,6 +289,16 @@ export async function setVoiceOpenAiModel(model: VoiceOpenAiModel): Promise<void
   if (!applied.some((change) => change.path === VOICE_OPENAI_MODEL_SETTING_PATH)) {
     // i18n-ignore (Error.message carries the wire path; the panel maps it to a localized message)
     throw new Error(`settings.update did not apply ${VOICE_OPENAI_MODEL_SETTING_PATH}`);
+  }
+}
+
+export async function setVoiceFalModel(model: VoiceFalModel): Promise<void> {
+  const applied = await appClient.settings.update([
+    { path: VOICE_FAL_MODEL_SETTING_PATH, value: model },
+  ]);
+  if (!applied.some((change) => change.path === VOICE_FAL_MODEL_SETTING_PATH)) {
+    // i18n-ignore (Error.message carries the wire path; the panel maps it to a localized message)
+    throw new Error(`settings.update did not apply ${VOICE_FAL_MODEL_SETTING_PATH}`);
   }
 }
 

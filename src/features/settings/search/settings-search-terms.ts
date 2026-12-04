@@ -402,6 +402,7 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
   voice: () => [
     m.settings_voice_default_label(),
     m.settings_voice_elevenlabs_description(),
+    m.settings_voice_fal_description(),
     m.settings_voice_inputDevice_label(),
     m.settings_voice_language_label(),
     m.settings_voice_model_label(),

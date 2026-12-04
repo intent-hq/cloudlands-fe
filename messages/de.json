@@ -1,4 +1,6 @@
 {
+  "settings_voice_fal_description": "Cloud-Transkription über fal.ai. Erfordert einen fal.ai-API-Schlüssel.",
+  "settings_voice_fal_model_ariaLabel": "fal.ai-Transkriptionsmodell",
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "acceptChanges_backgroundGit_commitFailed_error": "Committen fehlgeschlagen",
   "acceptChanges_backgroundGit_commitMessageRequired_error": "Commit-Nachricht ist erforderlich",
