@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.422.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.422.0...v2.422.1) (2026-12-04)
+
+
+### 🐛 Bug Fixes
+
+* **workspace:** skip unchanged rows when reloading retired workspaces ([#5383](https://github.com/intent-hq/cloudlands-fe/issues/5383)) ([8b1a281](https://github.com/intent-hq/cloudlands-fe/commit/8b1a2819a448e13d1836a1ac591774328f7e43f3))
+
 ## [2.422.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.421.0...v2.422.0) (2026-12-04)
 
 
