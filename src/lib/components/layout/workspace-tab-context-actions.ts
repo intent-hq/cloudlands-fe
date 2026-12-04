@@ -1,18 +1,18 @@
 import {
   faArrowRight,
-  faBoxArchive,
+  faCircleXmark,
   faLayerGroup,
   faXmark,
 } from '@fortawesome/free-solid-svg-icons';
 import type { SidebarMenuEntry } from '$lib/components/ui/sidebar-context-menu/types';
 import { createWorkspaceMicroKeyMenu } from '$features/hardware-console/assignment/workspace-key-menu';
 import { m } from '$shared/paraglide/messages.js';
-import { WorkspaceStatus } from '$shared/types';
 import {
   createWorkspaceLifecycleItems,
   createWorkspacePeopleItems,
   joinWorkspaceMenuSections,
 } from '$features/workspace/menu/workspace-menu';
+import { isArchivedOrPurged } from '$features/home/home-model';
 import { store as appStore } from '$store/renderer/store';
 import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
 
@@ -37,9 +37,6 @@ export function buildWorkspaceTabContextMenu({
 }: WorkspaceTabContextMenuOptions): SidebarMenuEntry[] {
   const closeOthers = getWorkspaceTabBulkCloseIds(order, workspaceId, 'others');
   const closeRight = getWorkspaceTabBulkCloseIds(order, workspaceId, 'right');
-  const closeArchived = order.filter(
-    (id) => selectWorkspaceById.select(appStore.state, id)?.status === WorkspaceStatus.Archived,
-  );
   const workspace = selectWorkspaceById.select(appStore.state, workspaceId);
   return joinWorkspaceMenuSections({
     open: [
@@ -59,13 +56,13 @@ export function buildWorkspaceTabContextMenu({
         disabled: closeRight.length === 0,
         onClick: () => onCloseTabs(closeRight),
       },
-      ...(closeArchived.length > 0
+      ...(getArchivedWorkspaceTabIds(order).length > 0
         ? [
             {
               id: 'close-archived',
               label: m.layout_workspaceTabStrip_closeArchived_label(),
-              icon: faBoxArchive,
-              onClick: () => onCloseTabs(closeArchived),
+              icon: faCircleXmark,
+              onClick: () => onCloseTabs(getArchivedWorkspaceTabIds(order)),
             },
           ]
         : []),
@@ -76,6 +73,13 @@ export function buildWorkspaceTabContextMenu({
     }),
     people: workspace ? createWorkspacePeopleItems(workspace, { onClose: onDismiss }) : [],
     lifecycle: workspace ? createWorkspaceLifecycleItems(workspace, { onClose: onDismiss }) : [],
+  });
+}
+
+function getArchivedWorkspaceTabIds(order: string[]): string[] {
+  return order.filter((id) => {
+    const workspace = selectWorkspaceById.select(appStore.state, id);
+    return workspace ? isArchivedOrPurged(workspace) : false;
   });
 }
 
