@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.422.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.421.0...v2.422.0) (2026-12-04)
+
+
+### 🚀 Features
+
+* **daemon-status:** redesign startup and update recovery screens ([#5380](https://github.com/intent-hq/cloudlands-fe/issues/5380)) ([9b0ca76](https://github.com/intent-hq/cloudlands-fe/commit/9b0ca76b1b51a1ce2de0b7094fec555a0195e209))
+* render interactive HTML visuals in notes ([#5375](https://github.com/intent-hq/cloudlands-fe/issues/5375)) ([ea48239](https://github.com/intent-hq/cloudlands-fe/commit/ea48239901e563c629617abb7d6cde12062368cc))
+
+
+### 🐛 Bug Fixes
+
+* **remote-machines:** load the runner list on every first connect ([#5384](https://github.com/intent-hq/cloudlands-fe/issues/5384)) ([38ef46c](https://github.com/intent-hq/cloudlands-fe/commit/38ef46c93b080bcbcbdf3b3e990594d0b27ec7fe))
+
 ## [2.421.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.420.4...v2.421.0) (2026-12-03)
 
 
