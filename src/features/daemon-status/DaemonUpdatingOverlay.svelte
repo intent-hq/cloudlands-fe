@@ -27,8 +27,8 @@
     selectDaemonUpdateDisconnectedAt,
     selectDaemonStartup,
   } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
-  import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import DaemonRecoveryFrame from './DaemonRecoveryFrame.svelte';
+  import RecoveryBricks from './RecoveryBricks.svelte';
   import { m } from '$shared/paraglide/messages.js';
 
   const health$ = selectDaemonHealth();
@@ -94,19 +94,18 @@
     descriptionId="daemon-updating-description"
     testId="daemon-updating-overlay"
   >
-    <h2 id="daemon-updating-title" class="type-title text-foreground">
+    <RecoveryBricks class="mb-3" />
+    <h2 id="daemon-updating-title" class="type-title text-center text-foreground">
       {m.daemonStatus_updatingOverlay_title_label()}
     </h2>
 
-    <p id="daemon-updating-description" class="mt-2 text-sm text-muted-foreground">
+    <p
+      id="daemon-updating-description"
+      class="mt-2 text-center text-sm text-muted-foreground"
+      data-testid="daemon-updating-countdown"
+      data-seconds={seconds}
+    >
       {m.daemonStatus_updatingOverlay_restarting_description()}
-    </p>
-
-    <p class="mt-3 flex items-start gap-2 text-sm text-muted-foreground">
-      <span class="first-line-icon"><IntentMarkLoader size={14} /></span>
-      <span data-testid="daemon-updating-countdown" data-seconds={seconds}>
-        {m.daemonStatus_updatingOverlay_countdown_label({ seconds })}
-      </span>
     </p>
   </DaemonRecoveryFrame>
 {/if}

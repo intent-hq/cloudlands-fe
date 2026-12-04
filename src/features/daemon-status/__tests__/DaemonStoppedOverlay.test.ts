@@ -865,7 +865,7 @@ describe('DaemonStoppedOverlay', () => {
       expect(screen.queryByText('Switch to Local')).toBeNull();
       const openButtons = screen.getAllByTestId('daemon-stopped-open-backend');
       expect(openButtons.map((button) => button.textContent?.trim())).toEqual([
-        expect.stringContaining('This machine (local)'),
+        expect.stringContaining('This computer'),
         expect.stringContaining('Other Mac'),
       ]);
       await fireEvent.click(openButtons[0]);
