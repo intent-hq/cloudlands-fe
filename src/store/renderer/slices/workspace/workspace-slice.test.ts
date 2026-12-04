@@ -1256,7 +1256,7 @@ describe('workspace selectors', () => {
 });
 
 describe('isWorkspaceUpsertNoop', () => {
-  const stored = makeWorkspace({ id: 'ws-1', worktreePath: '/w/ws-1' });
+  const stored = makeWorkspace({ id: 'ws-1' as WorkspaceId, worktreePath: '/w/ws-1' });
   const seeded = workspaceReducer(initialState, setWorkspaceEntity(stored));
   /** The contract: a no-op verdict means the reducer leaves the row as it is. */
   const verdict = (state: typeof initialState, row: Workspace) => {
