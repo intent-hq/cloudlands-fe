@@ -61,6 +61,37 @@ describe('StartupProgress', () => {
     expect(heading(view)).toBe(finalizingHeading);
   });
 
+  it('names a slow preparing step with an indeterminate bar and a later reassurance', async () => {
+    const view = render(StartupProgress, {
+      state: starting({ ...preparing, preparingStep: 'recoveringDatabase', progressAgeMs: 1000 }),
+    });
+    const title = view.getByRole('heading').textContent;
+    const recovering = view.getByTestId('daemon-startup-step').textContent;
+    expect(view.getByRole('progressbar').hasAttribute('aria-valuenow')).toBe(false);
+    expect(view.queryByTestId('daemon-startup-slow-step')).toBeNull();
+    expect(view.queryByTestId('daemon-startup-estimate')).toBeNull();
+
+    await view.rerender({
+      state: starting({ ...preparing, preparingStep: 'migratingDatabase', progressAgeMs: 19_999 }),
+    });
+    expect(view.getByRole('heading').textContent).toBe(title);
+    expect(view.getByTestId('daemon-startup-step').textContent).not.toBe(recovering);
+    expect(view.queryByTestId('daemon-startup-slow-step')).toBeNull();
+
+    await view.rerender({
+      state: starting({ ...preparing, preparingStep: 'migratingDatabase', progressAgeMs: 20_000 }),
+    });
+    expect(view.getByTestId('daemon-startup-slow-step')).toBeTruthy();
+    expect(view.container.textContent).not.toMatch(/%/);
+
+    // A cached step is not current once status is unavailable.
+    await view.rerender({
+      state: starting({ ...preparing, preparingStep: 'migratingDatabase' }, false),
+    });
+    expect(view.queryByTestId('daemon-startup-step')).toBeNull();
+    expect(view.queryByRole('progressbar')).toBeNull();
+  });
+
   it('shows indexing counts and the estimate, and hides the estimate once progress stalls', async () => {
     const view = render(StartupProgress, { state: starting(indexing) });
     const notes = view.getByTestId('daemon-startup-notes').textContent ?? '';

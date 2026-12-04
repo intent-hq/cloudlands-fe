@@ -42,6 +42,8 @@ const snapshotSchema = z
     progress: progress.optional(),
     estimatedRemainingMs: count.optional(),
     finalizingStep: z.enum(['anchors', 'committing', 'services']).optional(),
+    // An unknown step from a newer daemon is dropped; a step outside preparing is stripped below.
+    preparingStep: z.enum(['recoveringDatabase', 'migratingDatabase']).optional().catch(undefined),
     failure: z.object({ code: z.string().min(1), message: z.string().min(1) }).optional(),
   })
   .refine((s) => {
@@ -79,7 +81,11 @@ export type StartupReply =
 /** A valid schema-1 snapshot, or `null` for anything else. */
 export function parseStartupSnapshot(value: unknown): StartupSnapshot | null {
   const result = snapshotSchema.safeParse(value);
-  return result.success ? result.data : null;
+  if (!result.success) return null;
+  const snapshot = result.data;
+  return snapshot.phase === 'preparing' || snapshot.preparingStep === undefined
+    ? snapshot
+    : { ...snapshot, preparingStep: undefined };
 }
 
 /** Clamp a daemon retry hint to the protocol's 1-30s window. */

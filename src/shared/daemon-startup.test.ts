@@ -51,6 +51,23 @@ describe('parseStartupSnapshot', () => {
     expect(parseStartupSnapshot(failedSnapshot)).toMatchObject({ phase: 'failed' });
   });
 
+  it('reads a named preparing step and drops an unknown one without rejecting the snapshot', () => {
+    expect(
+      parseStartupSnapshot({ ...preparing, preparingStep: 'migratingDatabase' }),
+    ).toMatchObject({ phase: 'preparing', preparingStep: 'migratingDatabase' });
+    const newer = parseStartupSnapshot({ ...preparing, preparingStep: 'compactingDatabase' });
+    expect(newer).toMatchObject({ phase: 'preparing' });
+    expect(newer?.preparingStep).toBeUndefined();
+    const misplaced = parseStartupSnapshot({
+      ...preparing,
+      phase: 'finalizing',
+      finalizingStep: 'services',
+      preparingStep: 'migratingDatabase',
+    });
+    expect(misplaced).toMatchObject({ phase: 'finalizing' });
+    expect(misplaced?.preparingStep).toBeUndefined();
+  });
+
   it.each([
     ['an unknown schema', { ...preparing, startupStatus: 2 }],
     ['a terminal phase with a retry delay', { ...preparing, phase: 'ready' }],

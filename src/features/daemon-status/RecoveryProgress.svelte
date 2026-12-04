@@ -2,19 +2,20 @@
 <script lang="ts">
   /**
    * Copy-dialog progress bar for the daemon recovery screens: a framed track
-   * whose known fraction fills whole segments.
+   * whose known fraction fills whole segments. A `null` value is work with no
+   * measurable fraction: a short run of segments sweeps the track instead.
    */
   let {
     value,
     labelledby,
     class: className = '',
   }: {
-    value: number;
+    value: number | null;
     labelledby: string;
     class?: string;
   } = $props();
 
-  const fraction = $derived(Math.min(1, Math.max(0, value)));
+  const fraction = $derived(value === null ? null : Math.min(1, Math.max(0, value)));
 </script>
 
 <div
@@ -23,10 +24,14 @@
   aria-labelledby={labelledby}
   aria-valuemin={0}
   aria-valuemax={100}
-  aria-valuenow={Math.round(fraction * 100)}
+  aria-valuenow={fraction === null ? undefined : Math.round(fraction * 100)}
 >
   <div class="lane">
-    <div class="segments fill" style:--fraction={fraction}></div>
+    {#if fraction === null}
+      <div class="segments sweep"></div>
+    {:else}
+      <div class="segments fill" style:--fraction={fraction}></div>
+    {/if}
   </div>
 </div>
 
@@ -63,5 +68,26 @@
     width: max(var(--segment), calc(var(--fraction) * 100%));
     width: max(var(--segment), round(up, calc(var(--fraction) * 100%), var(--pitch)));
     transition: width var(--spring-slow) var(--ease-spring-slow);
+  }
+
+  .sweep {
+    left: 0;
+    width: calc(var(--pitch) * 4 - var(--gap));
+    animation: sweep 1.6s ease-in-out infinite alternate;
+  }
+
+  @keyframes sweep {
+    to {
+      left: calc(100% - var(--pitch) * 4 + var(--gap));
+    }
+  }
+
+  /* Frozen at the edge it would read as a small fill; show a dim full track instead. */
+  @container style(--motion-reduced: 1) {
+    .sweep {
+      animation: none;
+      width: 100%;
+      opacity: 0.35;
+    }
   }
 </style>

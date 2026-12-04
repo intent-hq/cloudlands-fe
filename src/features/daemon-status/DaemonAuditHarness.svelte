@@ -42,6 +42,8 @@
       startupPhase === 'daemon-starting' ||
       startupPhase === 'daemon-preparing' ||
       startupPhase === 'daemon-finalizing' ||
+      startupPhase === 'daemon-recovering' ||
+      startupPhase === 'daemon-migrating' ||
       state === 'daemon-start-failed'
     ) {
       const transport = { mode: 'external-uds' as const, target: '/tmp/startup-preview.sock' };
@@ -56,19 +58,33 @@
       const snapshot =
         startupPhase === 'daemon-preparing'
           ? { ...base, phase: 'preparing' as const }
-          : startupPhase === 'daemon-finalizing'
-            ? { ...base, phase: 'finalizing' as const, finalizingStep: 'services' as const }
-            : {
+          : startupPhase === 'daemon-recovering'
+            ? {
                 ...base,
-                phase: 'indexing' as const,
-                estimatedRemainingMs: 142_000,
-                progress: {
-                  completedNotes: 420_000,
-                  totalNotes: 1_824_000,
-                  processedSourceBytes: 40_000_000,
-                  totalSourceBytes: 116_000_000,
-                },
-              };
+                phase: 'preparing' as const,
+                preparingStep: 'recoveringDatabase' as const,
+                progressAgeMs: 3_000,
+              }
+            : startupPhase === 'daemon-migrating'
+              ? {
+                  ...base,
+                  phase: 'preparing' as const,
+                  preparingStep: 'migratingDatabase' as const,
+                  progressAgeMs: 45_000,
+                }
+              : startupPhase === 'daemon-finalizing'
+                ? { ...base, phase: 'finalizing' as const, finalizingStep: 'services' as const }
+                : {
+                    ...base,
+                    phase: 'indexing' as const,
+                    estimatedRemainingMs: 142_000,
+                    progress: {
+                      completedNotes: 420_000,
+                      totalNotes: 1_824_000,
+                      processedSourceBytes: 40_000_000,
+                      totalSourceBytes: 116_000_000,
+                    },
+                  };
       store.dispatch(
         connectionStatusChanged(
           state === 'daemon-start-failed' ? 'disconnected' : 'connecting',

@@ -7,6 +7,8 @@ for (const state of [
   'daemon-starting',
   'daemon-preparing-machines',
   'daemon-finalizing',
+  'daemon-recovering',
+  'daemon-migrating',
   'daemon-start-failed',
   'sidecar-launching',
   'external',
@@ -36,6 +38,16 @@ for (const state of [
       await expect(page.getByTestId('daemon-startup-progress')).toBeVisible();
       await expect(page.getByTestId('daemon-stopped-spawn-sidecar')).toHaveCount(0);
       await expect(page.getByTestId('daemon-stopped-retrying')).toHaveCount(0);
+      const named = state === 'daemon-recovering' || state === 'daemon-migrating';
+      // A named step is indeterminate: a bar with no value, never a percentage.
+      await expect(page.getByTestId('daemon-startup-step')).toHaveCount(named ? 1 : 0);
+      if (named) {
+        await expect(page.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
+        await expect(page.getByTestId('daemon-startup-progress')).not.toContainText('%');
+      }
+      await expect(page.getByTestId('daemon-startup-slow-step')).toHaveCount(
+        state === 'daemon-migrating' ? 1 : 0,
+      );
     } else if (state === 'sidecar-launching') {
       await expect(page.getByTestId('daemon-sidecar-launching')).toBeVisible();
       await expect(page.getByTestId('daemon-stopped-spawn-sidecar')).toHaveCount(0);

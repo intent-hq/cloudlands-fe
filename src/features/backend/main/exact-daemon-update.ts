@@ -1,6 +1,6 @@
 import { compareToPinnedVersion } from '$shared/intentd-version-compare';
 import type { UpdateBackendResult } from '$shared/types/connections';
-import { classifyStartupReply } from '$shared/daemon-startup';
+import { classifyStartupReply, type StartupSnapshot } from '$shared/daemon-startup';
 import type { JsonRpcClient } from './json-rpc-client';
 import { JsonRpcError } from './json-rpc-errors';
 
@@ -18,6 +18,11 @@ interface UpdateStatus {
 // back; give the restored daemon this long to report the install outcome.
 const STARTUP_FAILURE_GRACE_MS = 2 * 60_000;
 const UPDATE_DEADLINE_MS = 12 * 60_000;
+// A restarted daemon that keeps answering with live startup status (a long
+// migration or WAL replay) is waited for past the base deadline, until it
+// stops answering for this long, up to the hard cap.
+const LIVE_STARTUP_GRACE_MS = 2 * 60_000;
+const UPDATE_HARD_DEADLINE_MS = 60 * 60_000;
 
 /** Main supplies the bundle pin. An absent capability never falls back to a channel update. */
 export async function updateDaemonToPin(
@@ -49,7 +54,13 @@ export async function updateDaemonToPin(
   if (!acceptanceError && (accepted?.ok !== true || accepted.targetVersion !== targetVersion)) {
     throw new Error('Daemon did not acknowledge the exact update target'); // i18n-ignore (wire contract failure)
   }
-  const deadline = Date.now() + UPDATE_DEADLINE_MS;
+  const started = Date.now();
+  const hardDeadline = started + UPDATE_HARD_DEADLINE_MS;
+  let deadline = started + UPDATE_DEADLINE_MS;
+  const stillStarting = (snapshot: StartupSnapshot | null | undefined) => {
+    if (!snapshot || snapshot.phase === 'ready' || snapshot.phase === 'failed') return;
+    deadline = Math.min(hardDeadline, Math.max(deadline, Date.now() + LIVE_STARTUP_GRACE_MS));
+  };
   // Sleep in short slices so a replaced connection or the deadline is noticed
   // promptly even during a long daemon-requested retry delay.
   const pause = async (ms: number) => {
@@ -70,6 +81,7 @@ export async function updateDaemonToPin(
     if (startupState?.state === 'starting') {
       // A fresh attempt (retry or rollback) supersedes an earlier failure.
       startupFailure = undefined;
+      if (startupState.available) stillStarting(startupState.snapshot);
       markPending();
       await pause(1000);
       continue;
@@ -94,6 +106,7 @@ export async function updateDaemonToPin(
         if (startup?.kind === 'not-ready') {
           // The restarted daemon is reachable but still starting; keep waiting.
           startupFailure = undefined;
+          stillStarting(startup.snapshot);
           markPending();
           await pause(startup.retryAfterMs);
           continue;
