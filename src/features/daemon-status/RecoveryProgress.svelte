@@ -82,9 +82,12 @@
     }
   }
 
+  /* Frozen at the edge it would read as a small fill; show a dim full track instead. */
   @container style(--motion-reduced: 1) {
     .sweep {
       animation: none;
+      width: 100%;
+      opacity: 0.35;
     }
   }
 </style>

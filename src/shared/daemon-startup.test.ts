@@ -58,6 +58,14 @@ describe('parseStartupSnapshot', () => {
     const newer = parseStartupSnapshot({ ...preparing, preparingStep: 'compactingDatabase' });
     expect(newer).toMatchObject({ phase: 'preparing' });
     expect(newer?.preparingStep).toBeUndefined();
+    const misplaced = parseStartupSnapshot({
+      ...preparing,
+      phase: 'finalizing',
+      finalizingStep: 'services',
+      preparingStep: 'migratingDatabase',
+    });
+    expect(misplaced).toMatchObject({ phase: 'finalizing' });
+    expect(misplaced?.preparingStep).toBeUndefined();
   });
 
   it.each([
