@@ -191,6 +191,39 @@ export class MockAppClient implements Omit<AppClient, MigratedDomain> {
     }),
   };
 
+  readonly storage: AppClient['storage'] = {
+    status: async () => ({
+      volume: null,
+      rate: {
+        consumptionBytesPerSec: 0,
+        windowHours: 1,
+        sampleCount: 0,
+        predictedTimeToFullSecs: null,
+      },
+      history: [],
+      inventory: {
+        scannedAt: null,
+        scanDurationMs: null,
+        scanning: false,
+        totalReclaimableBytes: 0,
+        activeWorkspacesBytes: 0,
+        protectedDirtyCount: 0,
+        protectedTrackedCount: 0,
+        byCategory: [],
+        items: [],
+      },
+      recentCleanups: [],
+    }),
+    scan: async () => ({ scanning: false, started: false }),
+    delete: async () => ({ deleted: [], failed: [], totalBytesFreed: 0 }),
+    runCleanup: async (opts) => ({
+      dryRun: opts?.dryRun ?? false,
+      deleted: [],
+      totalBytesFreed: 0,
+      remainingAvailableBytes: null,
+    }),
+  };
+
   readonly browser: AppClient['browser'] = {
     recentUrls: async (workspaceId) =>
       workspaceId === String(fx.MOCK_WORKSPACE_ID) ? fx.mockRecentUrls : [],
