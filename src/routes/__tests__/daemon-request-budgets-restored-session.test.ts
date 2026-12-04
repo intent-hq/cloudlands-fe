@@ -113,6 +113,11 @@ const STARTUP_BUDGETS: DaemonRequestBudgets = {
   'settings.update': 1,
   'specialist.list': 3,
   'system.capabilities': 2,
+  // Runners and cloud entries: one snapshot per connection (New Workspace's Runner row).
+  'remoteMachines.list': 1,
+  'remoteMachines.order': 1,
+  'executor.list': 1,
+  'cloudMachines.list': 1,
 };
 
 const SETTLED_LAYOUT = new Set(['restored', 'empty', 'invalid']);
