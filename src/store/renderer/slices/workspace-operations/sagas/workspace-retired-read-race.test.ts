@@ -32,6 +32,7 @@ import {
 import { WorkspaceStatusEnum, type Workspace } from '$shared/types';
 import {
   initialState as workspaceInitialState,
+  setWorkspaceEntities,
   setWorkspaceEntity,
   workspaceReducer,
 } from '../../workspace/workspace-slice';
@@ -65,16 +66,32 @@ function harness(seed: Workspace[]) {
   for (const row of seed) workspace = workspaceReducer(workspace, setWorkspaceEntity(row));
   store.dispose();
   store.init(withLegacyPrincipal({ workspace, workspaceOperations: operationsInitialState }));
-  const dispatched: string[] = [];
-  const dispatch = (action: { type: string }) => {
-    dispatched.push(action.type);
+  const dispatched: Array<{ type: string; payload?: unknown }> = [];
+  const dispatch = (action: { type: string; payload?: unknown }) => {
+    dispatched.push(action);
     store.dispatch(action as never);
     channel.put(action);
   };
   const task = runSaga({ channel, dispatch, getState: () => store.state }, workspaceOperationsSaga);
   const row = (id: string) => getItem(store.state.workspace.workspaces, id as Workspace['id']);
-  const upserts = () => dispatched.filter((type) => type === setWorkspaceEntity.type).length;
-  return { dispatch, task, row, upserts };
+  const entityActions = () =>
+    dispatched.filter(
+      (action) =>
+        action.type === setWorkspaceEntity.type || action.type === setWorkspaceEntities.type,
+    );
+  /** Rows upserted, whether one per action or in a bulk action. */
+  const upserts = () =>
+    entityActions().reduce(
+      (count, action) =>
+        count +
+        (action.type === setWorkspaceEntities.type
+          ? (action.payload as [Workspace[]])[0].length
+          : 1),
+      0,
+    );
+  /** Store updates the retired load made for its rows. */
+  const entityDispatches = () => entityActions().length;
+  return { dispatch, task, row, upserts, entityDispatches };
 }
 
 /** Each workspace.list call gets its own deferred response, in call order. */
@@ -141,6 +158,38 @@ describe('repeated retired reads', () => {
   afterEach(() => {
     store.dispose();
     resetMockBackend();
+  });
+
+  // One upsert per row ran every selector channel N times on the first load
+  // after startup or a reconnect, freezing the renderer for seconds.
+  it('applies a first load of many rows in one store update', async () => {
+    const lists = scriptedLists();
+    const run = harness([]);
+    const ids = Array.from(
+      { length: 50 },
+      (_, i) => `33333333-3333-4333-8333-${String(i).padStart(12, '0')}`,
+    );
+    run.dispatch(loadRetiredWorkspacesRequested());
+    await settle();
+    lists[0](ids.map((id) => wire(id, 'Retired')));
+    await settle();
+    expect(run.entityDispatches()).toBe(1);
+    expect(run.upserts()).toBe(50);
+    for (const id of ids) expect(run.row(id)?.status).toBe(WorkspaceStatusEnum.Retired);
+    run.task.cancel();
+  });
+
+  it('dispatches nothing when every row is already stored as served', async () => {
+    const lists = scriptedLists();
+    const run = harness([]);
+    for (let i = 0; i < 2; i += 1) {
+      run.dispatch(loadRetiredWorkspacesRequested());
+      await settle();
+      lists[i]([wire(R, 'Retired'), wire(S, 'Retired')]);
+      await settle();
+    }
+    expect(run.entityDispatches()).toBe(1);
+    run.task.cancel();
   });
 
   // Every surface activation reloads the retired list; re-upserting rows the

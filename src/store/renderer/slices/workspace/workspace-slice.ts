@@ -164,6 +164,15 @@ export const setWorkspaceEntity = createAction<
   [workspace: Workspace, options?: WorkspaceEntityUpsertOptions]
 >('workspace/setWorkspaceEntity');
 
+/**
+ * Store many full workspace entities in one store update, each applied exactly
+ * as a plain `setWorkspaceEntity(workspace)` would be, in order. Every consumer
+ * of `setWorkspaceEntity` must handle this action too.
+ */
+export const setWorkspaceEntities = createAction<[workspaces: Workspace[]]>(
+  'workspace/setWorkspaceEntities',
+);
+
 /** Merge partial changes into an existing workspace entity. No-op if workspace not found. */
 export const updateWorkspaceEntity = createAction<[wsId: string, changes: Partial<Workspace>]>(
   'workspace/updateWorkspaceEntity',
@@ -668,7 +677,11 @@ workspaceReducer.with(clearPendingCreation, (state, { payload: [wsId] }) => {
   if (next === state.pendingCreations) return state;
   return { ...state, pendingCreations: next };
 });
-workspaceReducer.with(setWorkspaceEntity, (state, { payload: [workspace, options] }) => {
+function applyWorkspaceEntity(
+  state: WorkspaceState,
+  workspace: Workspace,
+  options?: WorkspaceEntityUpsertOptions,
+): WorkspaceState {
   if (state.pendingDeletions[workspace.id])
     return workspace.canManage === false
       ? {
@@ -706,7 +719,16 @@ workspaceReducer.with(setWorkspaceEntity, (state, { payload: [workspace, options
         ? { ...state.detailHydrated, [workspace.id]: true }
         : state.detailHydrated,
   };
-});
+}
+workspaceReducer.with(setWorkspaceEntity, (state, { payload: [workspace, options] }) =>
+  applyWorkspaceEntity(state, workspace, options),
+);
+workspaceReducer.with(setWorkspaceEntities, (state, { payload: [workspaces] }) =>
+  workspaces.reduce<WorkspaceState>(
+    (next, workspace) => applyWorkspaceEntity(next, workspace),
+    state,
+  ),
+);
 workspaceReducer.with(workspacePullRequestsRefreshed, (state, { payload: [wsId, served] }) => {
   if (state.pendingDeletions[wsId]) return state;
   const existing = getWorkspaceById(state.workspaces, wsId);

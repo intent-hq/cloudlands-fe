@@ -59,6 +59,7 @@ import {
   isWorkspaceUpsertNoop,
   markWorkspacePendingDeletion,
   removeWorkspaceEntity,
+  setWorkspaceEntities,
   setWorkspaceEntity,
   updateWorkspaceEntity,
 } from '../../workspace/workspace-slice';
@@ -510,6 +511,7 @@ function* confirmRetire(): SagaGenerator<void> {
 
 type RetiredReadJournalAction = ReturnType<
   | typeof setWorkspaceEntity
+  | typeof setWorkspaceEntities
   | typeof updateWorkspaceEntity
   | typeof bulkUpdateWorkspaceEntities
   | typeof removeWorkspaceEntity
@@ -540,6 +542,7 @@ function* loadRetiredWorkspaces(
   const changes = yield* actionChannel(
     [
       setWorkspaceEntity,
+      setWorkspaceEntities,
       updateWorkspaceEntity,
       bulkUpdateWorkspaceEntities,
       removeWorkspaceEntity,
@@ -562,6 +565,8 @@ function* loadRetiredWorkspaces(
       } else if (journaled.type === setWorkspaceEntity.type) {
         const row = journaled.payload[0] as Workspace;
         rows.set(row.id, row);
+      } else if (journaled.type === setWorkspaceEntities.type) {
+        for (const row of journaled.payload[0] as Workspace[]) rows.set(row.id, row);
       } else if (journaled.type === updateWorkspaceEntity.type) {
         const [id, patch] = journaled.payload as [string, Partial<Workspace>];
         const row = rows.get(id);
@@ -572,13 +577,16 @@ function* loadRetiredWorkspaces(
     // Every surface activation re-reads this list: skip rows already stored as
     // served, since each dispatch re-runs every selector channel. An in-flight
     // list read rebuilds rows from what it journals, so it must see them all.
+    // The rest land in one store update: one dispatch per row stalled the first
+    // load after startup or a reconnect.
     const current = yield* selectWorkspaceSliceState.effect();
     const skipUnchanged = workspaceListRead.current() === null;
-    for (const row of rows.values()) {
-      if (row.status !== WorkspaceStatusEnum.Retired) continue;
-      if (skipUnchanged && isWorkspaceUpsertNoop(current, row)) continue;
-      yield* put(setWorkspaceEntity(row));
-    }
+    const upserts = [...rows.values()].filter(
+      (row) =>
+        row.status === WorkspaceStatusEnum.Retired &&
+        !(skipUnchanged && isWorkspaceUpsertNoop(current, row)),
+    );
+    if (upserts.length > 0) yield* put(setWorkspaceEntities(upserts));
   } catch (error) {
     logger.warn('workspace.list { includeRetired } failed', { error });
     if (options?.quiet || (yield* stale())) return;
