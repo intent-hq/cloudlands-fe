@@ -1,7 +1,13 @@
-import { faArrowRight, faLayerGroup, faXmark } from '@fortawesome/free-solid-svg-icons';
+import {
+  faArrowRight,
+  faBoxArchive,
+  faLayerGroup,
+  faXmark,
+} from '@fortawesome/free-solid-svg-icons';
 import type { SidebarMenuEntry } from '$lib/components/ui/sidebar-context-menu/types';
 import { createWorkspaceMicroKeyMenu } from '$features/hardware-console/assignment/workspace-key-menu';
 import { m } from '$shared/paraglide/messages.js';
+import { WorkspaceStatus } from '$shared/types';
 import {
   createWorkspaceLifecycleItems,
   createWorkspacePeopleItems,
@@ -31,6 +37,9 @@ export function buildWorkspaceTabContextMenu({
 }: WorkspaceTabContextMenuOptions): SidebarMenuEntry[] {
   const closeOthers = getWorkspaceTabBulkCloseIds(order, workspaceId, 'others');
   const closeRight = getWorkspaceTabBulkCloseIds(order, workspaceId, 'right');
+  const closeArchived = order.filter(
+    (id) => selectWorkspaceById.select(appStore.state, id)?.status === WorkspaceStatus.Archived,
+  );
   const workspace = selectWorkspaceById.select(appStore.state, workspaceId);
   return joinWorkspaceMenuSections({
     open: [
@@ -50,6 +59,16 @@ export function buildWorkspaceTabContextMenu({
         disabled: closeRight.length === 0,
         onClick: () => onCloseTabs(closeRight),
       },
+      ...(closeArchived.length > 0
+        ? [
+            {
+              id: 'close-archived',
+              label: m.layout_workspaceTabStrip_closeArchived_label(),
+              icon: faBoxArchive,
+              onClick: () => onCloseTabs(closeArchived),
+            },
+          ]
+        : []),
     ],
     organize: createWorkspaceMicroKeyMenu(workspaceId, {
       connected: microConnected,

@@ -60,6 +60,31 @@ describe('workspace tab context actions', () => {
     );
     expect(disabled).toEqual(['close-others', 'close-right']);
   });
+
+  it('closes every archived tab, including the target, for Close all archived', () => {
+    store.dispatch(
+      replaceWorkspaceList([
+        createMockWorkspace({ id: WorkspaceId('first'), status: WorkspaceStatus.Archived }),
+        createMockWorkspace({ id: WorkspaceId('middle'), status: WorkspaceStatus.Archived }),
+        createMockWorkspace({ id: WorkspaceId('last') }),
+      ]),
+    );
+    const { entries, ids, handlers } = menu();
+    expect(ids).toEqual(['close', '-', 'close-others', 'close-right', 'close-archived']);
+    const item = entries.find((entry) => 'id' in entry && entry.id === 'close-archived');
+    (item as SidebarMenuItem).onClick();
+    expect(handlers.onCloseTabs).toHaveBeenCalledWith(['first', 'middle']);
+  });
+
+  it('omits Close all archived when no open tab is archived', () => {
+    store.dispatch(
+      replaceWorkspaceList([
+        createMockWorkspace({ id: WorkspaceId('first') }),
+        createMockWorkspace({ id: WorkspaceId('elsewhere'), status: WorkspaceStatus.Archived }),
+      ]),
+    );
+    expect(menu().ids).not.toContain('close-archived');
+  });
 });
 
 describe('workspace tab hardware assignment', () => {

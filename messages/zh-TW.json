@@ -3687,6 +3687,7 @@
   "layout_workspaceTabGroup_rename_label": "重新命名群組",
   "layout_workspaceTabGroup_ungroup_label": "取消群組",
   "layout_workspaceTabGroup_unnamed_label": "{color}群組",
+  "layout_workspaceTabStrip_closeArchived_label": "關閉所有已封存",
   "layout_workspaceTabStrip_close_ariaLabel": "關閉 {name}",
   "layout_workspaceTabStrip_loading_ariaLabel": "正在載入工作區 {workspaceId}",
   "layout_workspaceTabStrip_openSpaces_ariaLabel": "已開啟的空間",

@@ -3687,6 +3687,7 @@
   "layout_workspaceTabGroup_rename_label": "그룹 이름 바꾸기",
   "layout_workspaceTabGroup_ungroup_label": "그룹 해제",
   "layout_workspaceTabGroup_unnamed_label": "{color} 그룹",
+  "layout_workspaceTabStrip_closeArchived_label": "보관된 항목 모두 닫기",
   "layout_workspaceTabStrip_close_ariaLabel": "{name} 닫기",
   "layout_workspaceTabStrip_loading_ariaLabel": "워크스페이스 {workspaceId} 불러오는 중",
   "layout_workspaceTabStrip_openSpaces_ariaLabel": "열린 스페이스",
