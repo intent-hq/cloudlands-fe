@@ -423,6 +423,30 @@ describe('remote machines saga — first connect', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(mock.requests.filter((r) => r.method === 'remoteMachines.list')).toHaveLength(lists);
   });
+
+  it('does not read again while the reconnect read is still running', async () => {
+    const mock = backend({ remoteMachines: 1 });
+    invoke.mockResolvedValue(null);
+    start();
+    admitLegacyPrincipal('owner');
+    dispatch(backendReconnected());
+    channel.put({ type: 'principal/received' });
+    await vi.waitFor(() => expect(store.state.remoteMachines.supported).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mock.requests.filter((r) => r.method === 'remoteMachines.list')).toHaveLength(1);
+  });
+
+  it('reads once per connection on a backend without remote machines', async () => {
+    const mock = backend({});
+    invoke.mockResolvedValue(null);
+    start();
+    admitLegacyPrincipal('owner');
+    channel.put({ type: 'principal/received' });
+    await vi.waitFor(() => expect(mock.requests.map((r) => r.method)).toContain('executor.list'));
+    channel.put({ type: 'principal/received' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mock.requests.filter((r) => r.method === 'executor.list')).toHaveLength(1);
+  });
 });
 
 describe('a runner that became an orchestrator', () => {

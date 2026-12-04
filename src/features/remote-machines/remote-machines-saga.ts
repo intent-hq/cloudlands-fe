@@ -119,12 +119,18 @@ function unexposeReply(reply: unknown): RemoteMachineUnexposeResult {
 }
 
 /**
- * Read the list once a principal is read and it is not loaded yet: the first
- * connect dispatches no `backendReconnected`, and the reconnect refresh may run
- * before the hello (an orchestrator's included) is known.
+ * The connection generation whose snapshot is being read, or was read with a
+ * known capability snapshot (supported or not); null otherwise.
+ */
+let snapshotGeneration: number | null = null;
+
+/**
+ * Read the list once a principal is read, unless this connection's snapshot is
+ * already read or being read: the first connect dispatches no
+ * `backendReconnected`, and a read that never saw the hello is read again.
  */
 function* refreshOnPrincipal(): SagaGenerator<void> {
-  if (store.state.remoteMachines.supported) return;
+  if (snapshotGeneration === generation()) return;
   yield* call(refresh);
 }
 
@@ -233,7 +239,10 @@ async function readLocalFingerprint(): Promise<string | null> {
 }
 
 /** A snapshot read against one connection generation. */
-function* readSnapshot(): SagaGenerator<Parameters<typeof remoteMachinesLoaded>[0]> {
+function* readSnapshot(): SagaGenerator<{
+  snapshot: Parameters<typeof remoteMachinesLoaded>[0];
+  known: boolean;
+}> {
   let known = yield* call(readSupported);
   for (let attempt = 0; known === null && attempt < CAPABILITY_RETRIES; attempt += 1) {
     yield* delay(CAPABILITY_RETRY_MS);
@@ -259,16 +268,19 @@ function* readSnapshot(): SagaGenerator<Parameters<typeof remoteMachinesLoaded>[
   }
   const executorBackends = yield* call(readExecutorBackends);
   return {
-    supported,
-    initialAgentPlacement,
-    claimInvites,
-    machineOrder,
-    order,
-    machineStrategy,
-    strategy: machineStrategy ? strategy : null,
-    machines,
-    localFingerprint,
-    executorBackends,
+    snapshot: {
+      supported,
+      initialAgentPlacement,
+      claimInvites,
+      machineOrder,
+      order,
+      machineStrategy,
+      strategy: machineStrategy ? strategy : null,
+      machines,
+      localFingerprint,
+      executorBackends,
+    },
+    known: known !== null,
   };
 }
 
@@ -280,13 +292,20 @@ function* readSnapshot(): SagaGenerator<Parameters<typeof remoteMachinesLoaded>[
 const SNAPSHOT_ATTEMPTS = 3;
 
 function* refresh(): SagaGenerator<void> {
-  for (let attempt = 0; attempt < SNAPSHOT_ATTEMPTS; attempt += 1) {
-    const started = generation();
-    const snapshot = yield* call(readSnapshot);
-    if (started === generation()) {
-      yield* put(remoteMachinesLoaded(snapshot));
-      return;
+  let read = false;
+  try {
+    for (let attempt = 0; attempt < SNAPSHOT_ATTEMPTS; attempt += 1) {
+      const started = generation();
+      snapshotGeneration = started;
+      const { snapshot, known } = yield* call(readSnapshot);
+      if (started === generation()) {
+        yield* put(remoteMachinesLoaded(snapshot));
+        read = known;
+        return;
+      }
     }
+  } finally {
+    if (!read) snapshotGeneration = null;
   }
 }
 
@@ -533,6 +552,7 @@ function* announceRemoval(action: ReturnType<typeof remoteMachineRemoved>): Saga
 }
 
 export function* remoteMachinesSaga(): SagaGenerator<void> {
+  snapshotGeneration = null;
   yield* takeLatest([remoteMachinesRefreshRequested, backendReconnected], refresh);
   yield* takeLatest(principalReceived, refreshOnPrincipal);
   yield* takeEvery(remoteMachineExposeRequested, expose);
