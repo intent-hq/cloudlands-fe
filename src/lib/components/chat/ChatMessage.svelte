@@ -1592,7 +1592,9 @@
         : new Map<string, number>();
 
     // Start with parsed context items (from text patterns)
-    const contextItemsForEdit: ContextItem[] = [...parsed.contextItems];
+    const contextItemsForEdit: ContextItem[] = parsed.contextItems.map((item) =>
+      item.metadata?.kind === 'spec' ? { ...item, label: getSpecLabel() } : item,
+    );
 
     // Extract image blocks from contentBlocks and add as context items
     if (message?.contentBlocks && Array.isArray(message.contentBlocks)) {

@@ -115,7 +115,7 @@
       <NotesPanel notes={$notes$} defaultCollapsed={false} {workspaceId} flush />
     </div>
     <div data-chat>
-      <ChatMessage {message} {workspace} />
+      <ChatMessage {message} {workspace} onEditSubmit={() => {}} />
     </div>
   {/if}
 </section>

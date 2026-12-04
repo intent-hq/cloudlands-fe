@@ -56,6 +56,12 @@ test('renames the spec from the sidebar and shows the new title everywhere', asy
   await specRow(page).click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Delete' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.locator('[data-chat]').getByText('Please review the plan.').dblclick();
+  const editor = page.locator('[data-chat]');
+  await expect(editor.getByText('Plan', { exact: true })).toBeVisible();
+  await expect(editor.getByText('Spec', { exact: true })).toHaveCount(0);
 });
 
 test('rolls back the title and shows an error when the daemon skips the rename', async ({
