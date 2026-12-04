@@ -178,12 +178,23 @@ function* handleRunCleanupRequested(
   }
 }
 
-async function subscribeStorageEvents(): Promise<string | null> {
+interface StorageSubscriptionLease {
+  closed: boolean;
+  subscriptionId: string | null;
+}
+
+async function acquireStorageSubscription(lease: StorageSubscriptionLease): Promise<void> {
   try {
     const res = await backendSubscribe({ eventTypes: [...STORAGE_EVENT_TYPES] });
-    return res?.subscriptionId ?? null;
+    const subId = res?.subscriptionId ?? null;
+    if (!subId) return;
+    if (lease.closed) {
+      await unsubscribeStorageEvents(subId);
+      return;
+    }
+    lease.subscriptionId = subId;
   } catch {
-    return null;
+    // Offline or mock transport — fall back cleanly to manual status reads.
   }
 }
 
@@ -196,14 +207,20 @@ async function unsubscribeStorageEvents(subscriptionId: string | null): Promise<
   }
 }
 
-function* watchLiveStorageEvents(initialSubId: string | null): SagaGenerator<void> {
-  let subscriptionId = initialSubId;
+function* watchLiveStorageEvents(): SagaGenerator<void> {
+  const lease: StorageSubscriptionLease = { closed: false, subscriptionId: null };
   const channel = yield* call(createStorageEventsChannel);
   try {
+    // Subscribe before loading initial status so a triggered background scan's
+    // completion event cannot race ahead of registration; runs inside the
+    // forked task so `storagePageClosed` can cancel at any point without leak.
+    yield* call(acquireStorageSubscription, lease);
+    yield* put(storageStatusRequested(store.state.storage.rangeHours));
     while (true) {
       const signal = yield* take(channel);
       if (signal === 'reconnected') {
-        subscriptionId = yield* call(subscribeStorageEvents);
+        lease.subscriptionId = null;
+        yield* call(acquireStorageSubscription, lease);
         yield* put(storageStatusRequested(store.state.storage.rangeHours));
         continue;
       }
@@ -212,8 +229,11 @@ function* watchLiveStorageEvents(initialSubId: string | null): SagaGenerator<voi
       yield* put(storageStatusRequested(store.state.storage.rangeHours));
     }
   } finally {
+    lease.closed = true;
+    const activeSubId = lease.subscriptionId;
+    lease.subscriptionId = null;
     channel.close();
-    yield* call(unsubscribeStorageEvents, subscriptionId);
+    yield* call(unsubscribeStorageEvents, activeSubId);
   }
 }
 
@@ -223,12 +243,10 @@ function* watchStoragePageLifecycle(): SagaGenerator<void> {
     const action = yield* take([storagePageOpened, storagePageClosed]);
     if (action.type === storagePageOpened.type) {
       if (!listenerTask) {
-        // Subscribe before the initial `storage.status` load so a triggered
-        // background scan's completion event cannot race ahead of registration.
-        const subId = yield* call(subscribeStorageEvents);
-        listenerTask = (yield* fork(watchLiveStorageEvents, subId)) as unknown as Task;
+        listenerTask = (yield* fork(watchLiveStorageEvents)) as unknown as Task;
+      } else {
+        yield* put(storageStatusRequested(store.state.storage.rangeHours));
       }
-      yield* put(storageStatusRequested(store.state.storage.rangeHours));
     } else if (action.type === storagePageClosed.type && listenerTask) {
       yield* cancel(listenerTask);
       listenerTask = null;

@@ -40,7 +40,7 @@ export interface ChartPoint {
   rateY: number | null;
 }
 
-export interface ChartTick {
+interface ChartTick {
   value: number;
   pos: number;
 }
@@ -112,7 +112,9 @@ export function buildDualAxisChartModel(
       ? parsed[parsed.length - 1].timestampMs
       : minTime + 60_000;
 
-  const xScale = scaleTime().domain([new Date(minTime), new Date(maxTime)]).range([plotLeft, plotRight]);
+  const xScale = scaleTime()
+    .domain([new Date(minTime), new Date(maxTime)])
+    .range([plotLeft, plotRight]);
 
   const availValues = parsed.map((p) => p.sample.availableBytes);
   const thresholdBytes =
@@ -134,9 +136,7 @@ export function buildDualAxisChartModel(
     .nice(4)
     .range([plotBottom, plotTop]);
 
-  const rateValues = parsed
-    .map((p) => p.rateBytesPerHour)
-    .filter((v): v is number => v !== null);
+  const rateValues = parsed.map((p) => p.rateBytesPerHour).filter((v): v is number => v !== null);
   const maxAbsRate = rateValues.reduce(
     (acc, v) => Math.max(acc, Math.abs(v)),
     256 * 1024 * 1024, // 256 MiB/h minimum visual span
@@ -193,7 +193,8 @@ export function buildDualAxisChartModel(
     points,
     spaceLinePath: points.length >= 2 ? (spaceLineGen(points) ?? '') : '',
     spaceAreaPath: points.length >= 2 ? (spaceAreaGen(points) ?? '') : '',
-    rateLinePath: points.filter((p) => p.rateY !== null).length >= 2 ? (rateLineGen(points) ?? '') : '',
+    rateLinePath:
+      points.filter((p) => p.rateY !== null).length >= 2 ? (rateLineGen(points) ?? '') : '',
     leftTicks: spaceScale.ticks(4).map((value) => ({ value, pos: spaceScale(value) })),
     rightTicks: rateScale.ticks(4).map((value) => ({ value, pos: rateScale(value) })),
     xTicks: xScale.ticks(5).map((d) => ({ value: d.getTime(), pos: xScale(d) })),

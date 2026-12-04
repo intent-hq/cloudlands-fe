@@ -21,7 +21,7 @@ export type StorageState = {
   status: StorageStatusResponse | null;
 };
 
-export const initialState: StorageState = {
+const initialState: StorageState = {
   rangeHours: 24,
   loading: false,
   scanning: false,
@@ -33,23 +33,20 @@ export const initialState: StorageState = {
 
 export const storagePageOpened = createAction<[]>('storage/pageOpened');
 export const storagePageClosed = createAction<[]>('storage/pageClosed');
-export const storageStatusRequested = createAction<[rangeHours?: StorageRangeHours]>(
-  'storage/statusRequested',
-);
-export const storageRangeChanged = createAction<[rangeHours: StorageRangeHours]>(
-  'storage/rangeChanged',
-);
+export const storageStatusRequested =
+  createAction<[rangeHours?: StorageRangeHours]>('storage/statusRequested');
+export const storageRangeChanged =
+  createAction<[rangeHours: StorageRangeHours]>('storage/rangeChanged');
 export const storageScanRequested = createAction<[force?: boolean]>('storage/scanRequested');
-export const storageDeleteRequested = createAction<[itemIds: string[]]>(
-  'storage/deleteRequested',
-);
+export const storageDeleteRequested = createAction<[itemIds: string[]]>('storage/deleteRequested');
 export const storageRunCleanupRequested = createAction<
   [options?: { includeArchivedWorkspaces?: boolean }]
 >('storage/runCleanupRequested');
 
-export const storageStatusLoaded = createAction<
-  [rangeHours: StorageRangeHours, status: StorageStatusResponse]
->('storage/statusLoaded');
+export const storageStatusLoaded =
+  createAction<[rangeHours: StorageRangeHours, status: StorageStatusResponse]>(
+    'storage/statusLoaded',
+  );
 export const storageStatusFailed = createAction<[error: string]>('storage/statusFailed');
 export const storageScanSettled = createAction<[scanning: boolean]>('storage/scanSettled');
 export const storageDeleteSettled = createAction<[itemIds: string[]]>('storage/deleteSettled');
