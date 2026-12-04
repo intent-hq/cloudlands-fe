@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.422.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.422.1...v2.422.2) (2026-12-04)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.350 ([#5393](https://github.com/intent-hq/cloudlands-fe/issues/5393)) ([5e3f94e](https://github.com/intent-hq/cloudlands-fe/commit/5e3f94ec4b9319d1667e180fc9845148ec91174f))
+
+
+### ⚡ Performance
+
+* **workspace:** save first-load retired workspaces in one store update ([#5385](https://github.com/intent-hq/cloudlands-fe/issues/5385)) ([e7b0066](https://github.com/intent-hq/cloudlands-fe/commit/e7b00666e896d5294a7e035d5cbc9d4be56cc62a))
+* **workspace:** stage the first mount of a workspace surface ([#5386](https://github.com/intent-hq/cloudlands-fe/issues/5386)) ([b7f1d93](https://github.com/intent-hq/cloudlands-fe/commit/b7f1d93e3725c8e7fbe5438ca3583c11e55b1db6))
+
 ## [2.422.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.422.0...v2.422.1) (2026-12-04)
 
 
