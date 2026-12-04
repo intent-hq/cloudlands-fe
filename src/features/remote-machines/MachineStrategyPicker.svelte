@@ -36,7 +36,6 @@
     id="machine-strategy-field"
     label={m.remoteMachines_strategy_label()}
     description={m.remoteMachines_strategy_description()}
-    class="[&_[id=machine-strategy-field-description]]:text-balance"
     busy={saving}
   >
     <Switch
