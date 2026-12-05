@@ -38,26 +38,6 @@ export interface McpInstallOption {
 // so it re-evaluates with the active locale on each render.
 export const primaryMcpOptions: McpInstallOption[] = [
   {
-    label: 'Context7',
-    get description() {
-      return m.settings_mcp_preset_context7_description();
-    },
-    iconName: 'context7',
-    type: 'http',
-    url: 'https://mcp.context7.com/mcp',
-    authType: 'none',
-  },
-  {
-    label: 'Playwright',
-    get description() {
-      return m.settings_mcp_preset_playwright_description();
-    },
-    iconName: 'playwright',
-    command: 'npx',
-    args: ['-y', '@playwright/mcp@latest'],
-    userInput: [],
-  },
-  {
     label: 'Linear',
     get description() {
       return m.settings_mcp_preset_linear_description();
@@ -78,16 +58,6 @@ export const primaryMcpOptions: McpInstallOption[] = [
     authType: 'oauth',
   },
   {
-    label: 'Atlassian',
-    get description() {
-      return m.settings_mcp_preset_atlassian_description();
-    },
-    iconName: 'atlassian',
-    type: 'http',
-    url: 'https://mcp.atlassian.com/v2/mcp',
-    authType: 'oauth',
-  },
-  {
     label: 'Sentry',
     get description() {
       return m.settings_mcp_preset_sentry_description();
@@ -95,6 +65,16 @@ export const primaryMcpOptions: McpInstallOption[] = [
     iconName: 'sentry',
     type: 'http',
     url: 'https://mcp.sentry.dev/mcp',
+    authType: 'oauth',
+  },
+  {
+    label: 'Atlassian',
+    get description() {
+      return m.settings_mcp_preset_atlassian_description();
+    },
+    iconName: 'atlassian',
+    type: 'http',
+    url: 'https://mcp.atlassian.com/v2/mcp',
     authType: 'oauth',
   },
   {
@@ -117,10 +97,6 @@ export const primaryMcpOptions: McpInstallOption[] = [
     url: 'https://mcp.vercel.com/',
     authType: 'oauth',
   },
-];
-
-// Additional presets shown when the user expands "More".
-export const moreMcpOptions: McpInstallOption[] = [
   {
     label: 'Cloudflare',
     get description() {
@@ -132,13 +108,27 @@ export const moreMcpOptions: McpInstallOption[] = [
     authType: 'oauth',
   },
   {
-    label: 'Exa',
+    label: 'Playwright',
     get description() {
-      return m.settings_mcp_preset_exa_description();
+      return m.settings_mcp_preset_playwright_description();
     },
-    iconName: 'exa',
+    iconName: 'playwright',
+    command: 'npx',
+    args: ['-y', '@playwright/mcp@latest'],
+    userInput: [],
+  },
+];
+
+// Additional presets shown when the user expands "More".
+export const moreMcpOptions: McpInstallOption[] = [
+  {
+    label: 'Context7',
+    get description() {
+      return m.settings_mcp_preset_context7_description();
+    },
+    iconName: 'context7',
     type: 'http',
-    url: 'https://mcp.exa.ai/mcp',
+    url: 'https://mcp.context7.com/mcp',
     authType: 'none',
   },
   {
@@ -150,6 +140,16 @@ export const moreMcpOptions: McpInstallOption[] = [
     type: 'http',
     url: 'https://mcp.posthog.com/mcp',
     authType: 'oauth',
+  },
+  {
+    label: 'Exa',
+    get description() {
+      return m.settings_mcp_preset_exa_description();
+    },
+    iconName: 'exa',
+    type: 'http',
+    url: 'https://mcp.exa.ai/mcp',
+    authType: 'none',
   },
   {
     label: 'Neon',

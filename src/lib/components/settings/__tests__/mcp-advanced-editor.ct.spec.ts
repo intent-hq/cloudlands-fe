@@ -262,14 +262,14 @@ test('Quick Install shows 8 primary presets, reveals the rest under More, and in
 
   const primaryGrid = root.getByTestId('mcp-primary-presets');
   const expectedPrimary = [
-    'Context7',
-    'Playwright',
     'Linear',
     'Notion',
-    'Atlassian',
     'Sentry',
+    'Atlassian',
     'Supabase',
     'Vercel',
+    'Cloudflare',
+    'Playwright',
   ];
   for (const name of expectedPrimary) {
     await expect(
@@ -291,7 +291,10 @@ test('Quick Install shows 8 primary presets, reveals the rest under More, and in
   await expect(moreToggle).toHaveText('Less');
   const moreGrid = root.getByTestId('mcp-more-presets');
   await expect(
-    moreGrid.getByRole('button', { name: 'Install Cloudflare', exact: true }),
+    moreGrid.getByRole('button', { name: 'Install Context7', exact: true }),
+  ).toBeVisible();
+  await expect(
+    moreGrid.getByRole('button', { name: 'Install PostHog', exact: true }),
   ).toBeVisible();
   await expect(moreGrid.getByRole('button', { name: 'Install Exa', exact: true })).toBeVisible();
   await expect(moreGrid.getByRole('button', { name: 'Install Redis', exact: true })).toBeVisible();
