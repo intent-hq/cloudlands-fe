@@ -80,6 +80,7 @@
   "chat_toolDetails_noteCount_many": ["fr"],
   "chat_toolDetails_noteCount_one": ["fr"],
   "chat_toolDetails_pr_badge": ["zh-CN", "zh-TW", "ja", "ko", "de", "fr", "es"],
+  "chat_turnFailure_count_label": ["de", "es", "fr"],
   "chat_watchTray_agents_label": ["fr"],
   "chat_watchTray_hooks_label": ["de", "es", "fr"],
   "chat_watchTray_prs_label": ["de"],
