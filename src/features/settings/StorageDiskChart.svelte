@@ -58,6 +58,28 @@
 
   const activePoint = $derived(hoverIndex !== null ? (model.points[hoverIndex] ?? null) : null);
 
+  const visibleXTicks = $derived.by(() => {
+    const seen = new Set<string>();
+    const ticks: { value: number; pos: number; label: string }[] = [];
+    for (const tick of model.xTicks) {
+      const label = formatXTick(tick.value);
+      if (seen.has(label)) continue;
+      seen.add(label);
+      ticks.push({ value: tick.value, pos: tick.pos, label });
+    }
+    return ticks;
+  });
+
+  const tooltipStyle = $derived.by(() => {
+    if (!activePoint) return '';
+    const xPct = (activePoint.x / model.dimensions.width) * 100;
+    const yPct = Math.min(82, Math.max(18, (activePoint.spaceY / model.dimensions.height) * 100));
+    if (xPct > 55) {
+      return `left: calc(${xPct}% - 12px); top: ${yPct}%; transform: translate(-100%, -50%);`;
+    }
+    return `left: calc(${xPct}% + 12px); top: ${yPct}%; transform: translate(0, -50%);`;
+  });
+
   function formatRatePerHour(bytesPerHour: number): string {
     const abs = Math.abs(bytesPerHour);
     if (abs < 1024 * 1024) {
@@ -127,26 +149,6 @@
     </div>
   </div>
 
-  {#if activePoint}
-    <div
-      class="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-muted/50 px-3 py-1.5 type-caption text-foreground"
-    >
-      <span class="text-muted-foreground">{formatDateTime(new Date(activePoint.timestampMs))}</span>
-      <span class="type-caption font-medium!">
-        {m.settings_storage_chart_available_readout({
-          size: formatBytesBinary(activePoint.availableBytes),
-        })}
-      </span>
-      {#if activePoint.rateBytesPerHour !== null}
-        <span class="text-muted-foreground">
-          {m.settings_storage_chart_rate_readout({
-            rate: formatRatePerHour(activePoint.rateBytesPerHour),
-          })}
-        </span>
-      {/if}
-    </div>
-  {/if}
-
   {#if model.points.length === 0}
     <div
       class="flex h-44 items-center justify-center rounded-lg border border-dashed border-border type-caption text-muted-foreground"
@@ -154,161 +156,198 @@
       {m.settings_storage_chart_empty()}
     </div>
   {:else}
-    <svg
-      bind:this={svgEl}
-      viewBox={`0 0 ${model.dimensions.width} ${model.dimensions.height}`}
-      class="h-auto w-full select-none overflow-visible"
-      role="img"
-      aria-label={m.settings_storage_chart_ariaLabel()}
-      onpointermove={handlePointerMove}
-      onpointerleave={handlePointerLeave}
-    >
-      <!-- Horizontal gridlines aligned with left (disk space) ticks -->
-      {#each model.leftTicks as tick (tick.value)}
-        <line
-          x1={model.plotLeft}
-          x2={model.plotRight}
-          y1={tick.pos}
-          y2={tick.pos}
-          stroke="var(--border)"
-          stroke-width="1"
-          stroke-opacity="0.6"
-        />
-        <text
-          x={model.plotLeft - 8}
-          y={tick.pos}
-          text-anchor="end"
-          dominant-baseline="middle"
-          fill="var(--muted-foreground)"
-          font-size="11"
-        >
-          {formatBytesBinary(Math.max(0, tick.value))}
-        </text>
-      {/each}
+    <div class="relative">
+      <svg
+        bind:this={svgEl}
+        viewBox={`0 0 ${model.dimensions.width} ${model.dimensions.height}`}
+        class="h-auto w-full select-none overflow-visible"
+        role="img"
+        aria-label={m.settings_storage_chart_ariaLabel()}
+        onpointermove={handlePointerMove}
+        onpointerleave={handlePointerLeave}
+      >
+        <!-- Horizontal gridlines aligned with left (disk space) ticks -->
+        {#each model.leftTicks as tick (tick.value)}
+          <line
+            x1={model.plotLeft}
+            x2={model.plotRight}
+            y1={tick.pos}
+            y2={tick.pos}
+            stroke="hsl(var(--border))"
+            stroke-width="1"
+            stroke-opacity="0.7"
+          />
+          <text
+            x={model.plotLeft - 8}
+            y={tick.pos}
+            text-anchor="end"
+            dominant-baseline="middle"
+            fill="hsl(var(--muted-foreground))"
+            font-size="11"
+          >
+            {formatBytesBinary(Math.max(0, tick.value))}
+          </text>
+        {/each}
 
-      <!-- Right Y-axis ticks (consumption rate / hour) -->
-      {#each model.rightTicks as tick (tick.value)}
-        <text
-          x={model.plotRight + 8}
-          y={tick.pos}
-          text-anchor="start"
-          dominant-baseline="middle"
-          fill="var(--muted-foreground)"
-          font-size="11"
-        >
-          {formatRatePerHour(tick.value)}
-        </text>
-      {/each}
+        <!-- Right Y-axis ticks (consumption rate / hour) -->
+        {#each model.rightTicks as tick (tick.value)}
+          <text
+            x={model.plotRight + 8}
+            y={tick.pos}
+            text-anchor="start"
+            dominant-baseline="middle"
+            fill="hsl(var(--muted-foreground))"
+            font-size="11"
+          >
+            {formatRatePerHour(tick.value)}
+          </text>
+        {/each}
 
-      <!-- X-axis time ticks -->
-      {#each model.xTicks as tick (tick.value)}
-        <text
-          x={tick.pos}
-          y={model.plotBottom + 16}
-          text-anchor="middle"
-          fill="var(--muted-foreground)"
-          font-size="11"
-        >
-          {formatXTick(tick.value)}
-        </text>
-      {/each}
+        <!-- X-axis time ticks -->
+        {#each visibleXTicks as tick (tick.value)}
+          <text
+            x={tick.pos}
+            y={model.plotBottom + 16}
+            text-anchor="middle"
+            fill="hsl(var(--muted-foreground))"
+            font-size="11"
+          >
+            {tick.label}
+          </text>
+        {/each}
 
-      <!-- Zero consumption-rate reference line -->
-      {#if model.zeroRateY !== null}
-        <line
-          x1={model.plotLeft}
-          x2={model.plotRight}
-          y1={model.zeroRateY}
-          y2={model.zeroRateY}
-          stroke="var(--muted-foreground)"
-          stroke-width="1"
-          stroke-dasharray="2 3"
-          stroke-opacity="0.4"
-        />
-      {/if}
-
-      <!-- Low-space trigger threshold line -->
-      {#if model.thresholdY !== null && lowSpaceThresholdBytes !== null}
-        <line
-          x1={model.plotLeft}
-          x2={model.plotRight}
-          y1={model.thresholdY}
-          y2={model.thresholdY}
-          stroke="var(--danger)"
-          stroke-width="1.25"
-          stroke-dasharray="4 4"
-          stroke-opacity="0.8"
-        />
-        <text x={model.plotLeft + 6} y={model.thresholdY - 5} fill="var(--danger)" font-size="10">
-          {m.settings_storage_chart_threshold_label({
-            size: formatBytesBinary(lowSpaceThresholdBytes),
-          })}
-        </text>
-      {/if}
-
-      <!-- Available disk space area + line (Left axis) -->
-      {#if model.spaceAreaPath}
-        <path d={model.spaceAreaPath} fill="var(--primary)" fill-opacity="0.1" />
-      {/if}
-      {#if model.spaceLinePath}
-        <path
-          d={model.spaceLinePath}
-          fill="none"
-          stroke="var(--primary)"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      {/if}
-
-      <!-- Consumption rate line (Right axis) -->
-      {#if model.rateLinePath}
-        <path
-          d={model.rateLinePath}
-          fill="none"
-          stroke="var(--warning)"
-          stroke-width="1.75"
-          stroke-dasharray="5 3"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      {/if}
-
-      <!-- Single point fallback marker -->
-      {#if model.points.length === 1}
-        <circle cx={model.points[0].x} cy={model.points[0].spaceY} r="4" fill="var(--primary)" />
-      {/if}
-
-      <!-- Hover crosshair & markers -->
-      {#if activePoint}
-        <line
-          x1={activePoint.x}
-          x2={activePoint.x}
-          y1={model.plotTop}
-          y2={model.plotBottom}
-          stroke="var(--foreground)"
-          stroke-width="1"
-          stroke-opacity="0.3"
-        />
-        <circle
-          cx={activePoint.x}
-          cy={activePoint.spaceY}
-          r="4"
-          fill="var(--primary)"
-          stroke="var(--card)"
-          stroke-width="1.5"
-        />
-        {#if activePoint.rateY !== null}
-          <circle
-            cx={activePoint.x}
-            cy={activePoint.rateY}
-            r="3.5"
-            fill="var(--warning)"
-            stroke="var(--card)"
-            stroke-width="1.5"
+        <!-- Zero consumption-rate reference line -->
+        {#if model.zeroRateY !== null}
+          <line
+            x1={model.plotLeft}
+            x2={model.plotRight}
+            y1={model.zeroRateY}
+            y2={model.zeroRateY}
+            stroke="hsl(var(--muted-foreground))"
+            stroke-width="1"
+            stroke-dasharray="2 3"
+            stroke-opacity="0.4"
           />
         {/if}
+
+        <!-- Low-space trigger threshold line -->
+        {#if model.thresholdY !== null && lowSpaceThresholdBytes !== null}
+          <line
+            x1={model.plotLeft}
+            x2={model.plotRight}
+            y1={model.thresholdY}
+            y2={model.thresholdY}
+            stroke="hsl(var(--danger))"
+            stroke-width="1.25"
+            stroke-dasharray="4 4"
+            stroke-opacity="0.8"
+          />
+          <text
+            x={model.plotLeft + 6}
+            y={model.thresholdY - 5}
+            fill="hsl(var(--danger))"
+            font-size="10"
+          >
+            {m.settings_storage_chart_threshold_label({
+              size: formatBytesBinary(lowSpaceThresholdBytes),
+            })}
+          </text>
+        {/if}
+
+        <!-- Available disk space area + line (Left axis) -->
+        {#if model.spaceAreaPath}
+          <path d={model.spaceAreaPath} fill="hsl(var(--primary))" fill-opacity="0.1" />
+        {/if}
+        {#if model.spaceLinePath}
+          <path
+            d={model.spaceLinePath}
+            fill="none"
+            stroke="hsl(var(--primary))"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        {/if}
+
+        <!-- Consumption rate line (Right axis) -->
+        {#if model.rateLinePath}
+          <path
+            d={model.rateLinePath}
+            fill="none"
+            stroke="hsl(var(--warning))"
+            stroke-width="1.75"
+            stroke-dasharray="5 3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        {/if}
+
+        <!-- Single point fallback marker -->
+        {#if model.points.length === 1}
+          <circle
+            cx={model.points[0].x}
+            cy={model.points[0].spaceY}
+            r="4"
+            fill="hsl(var(--primary))"
+          />
+        {/if}
+
+        <!-- Hover crosshair & markers -->
+        {#if activePoint}
+          <line
+            x1={activePoint.x}
+            x2={activePoint.x}
+            y1={model.plotTop}
+            y2={model.plotBottom}
+            stroke="hsl(var(--foreground))"
+            stroke-width="1"
+            stroke-opacity="0.3"
+          />
+          <circle
+            cx={activePoint.x}
+            cy={activePoint.spaceY}
+            r="4"
+            fill="hsl(var(--primary))"
+            stroke="hsl(var(--card))"
+            stroke-width="1.5"
+          />
+          {#if activePoint.rateY !== null}
+            <circle
+              cx={activePoint.x}
+              cy={activePoint.rateY}
+              r="3.5"
+              fill="hsl(var(--warning))"
+              stroke="hsl(var(--card))"
+              stroke-width="1.5"
+            />
+          {/if}
+        {/if}
+      </svg>
+
+      {#if activePoint}
+        <div
+          class="pointer-events-none absolute z-10 flex w-max max-w-60 flex-col gap-0.5 rounded-lg border border-border bg-popover px-2.5 py-1.5 type-caption text-popover-foreground shadow-md"
+          style={tooltipStyle}
+        >
+          <span class="text-muted-foreground">
+            {formatDateTime(new Date(activePoint.timestampMs))}
+          </span>
+          <span class="inline-flex items-center gap-1.5 font-medium! text-foreground">
+            <span class="inline-block h-2 w-2 shrink-0 rounded-full bg-primary"></span>
+            {m.settings_storage_chart_available_readout({
+              size: formatBytesBinary(activePoint.availableBytes),
+            })}
+          </span>
+          {#if activePoint.rateBytesPerHour !== null}
+            <span class="inline-flex items-center gap-1.5 text-muted-foreground">
+              <span class="inline-block h-2 w-2 shrink-0 rounded-full bg-warning"></span>
+              {m.settings_storage_chart_rate_readout({
+                rate: formatRatePerHour(activePoint.rateBytesPerHour),
+              })}
+            </span>
+          {/if}
+        </div>
       {/if}
-    </svg>
+    </div>
   {/if}
 </div>
