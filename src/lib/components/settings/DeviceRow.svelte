@@ -104,6 +104,7 @@
     onOpenPanel: (panel: Exclude<DevicePanelMode, null>) => void;
     onClosePanel: () => void;
     onRequestRemove: (device: ConnectionRecord) => void;
+    onRequestTransferTo?: (device: ConnectionRecord) => void;
     /** Briefly highlighted after it was added. */
     highlighted?: boolean;
     /** First row of a list without the local row on top (no divider above). */
@@ -120,6 +121,7 @@
     onOpenPanel,
     onClosePanel,
     onRequestRemove,
+    onRequestTransferTo,
     highlighted = false,
     first = false,
     last = false,
@@ -421,71 +423,72 @@
     $remoteFailures$[device.id] || !exposedMachine ? device.id : exposedMachine.id,
   );
   const remoteFailure = $derived($remoteFailures$[remoteFailureKey] ?? null);
-  const rowActions = $derived.by((): ActionDefinition[] => [
-    ...(canSwitchTo
-      ? [
-          {
-            id: 'switchTo',
-            label: m.settings_devices_switchTo_label(),
-            icon: faArrowRightArrowLeft,
-            disabled: $openWorkflow$?.phase === 'running',
-          },
-        ]
-      : []),
-    ...(canUpdateDaemon
-      ? [
-          {
-            id: 'update',
-            label: daemonUpdating
-              ? m.settings_devices_updating_label()
-              : m.layout_daemonStatus_update_action(),
-            icon: faArrowsRotate,
-            disabled: daemonUpdating,
-          },
-        ]
-      : []),
-    ...(canExpose
-      ? [
-          {
-            id: 'expose',
-            label: exposing
-              ? m.remoteMachines_exposing_label()
-              : m.remoteMachines_exposeAction_label({ backend: $backendLabel$ }),
-            icon: faServer,
-            disabled: exposing,
-          },
-        ]
-      : []),
-    ...(exposedMachine
-      ? [
-          {
-            id: 'unexpose',
-            label: m.remoteMachines_unexposeAction_label({ backend: $backendLabel$ }),
-            icon: faLinkSlash,
-            disabled: unexposing,
-          },
-        ]
-      : []),
-    { id: 'edit', label: m.settings_devices_edit_label(), icon: faPen },
-    ...(!device.isLocal
-      ? [
-          {
-            id: 'remove',
-            label: m.settings_devices_remove_label(),
-            icon: faTrash,
-            destructive: true,
-          },
-        ]
-      : []),
-    ...hostsWithAccess.map((backend): ActionDefinition => ({
-      id: `revoke:${backend.credentialId}`,
-      label: m.remoteMachines_revokeAccess_label({ host: backend.backendName }),
-      icon: faLinkSlash,
-      destructive: true,
-      disabled: $remoteOperations$[backend.credentialId] === 'revoking',
-    })),
-    ...(order?.actions ?? []),
-  ]);
+  const rowActions = $derived.by((): ActionDefinition[] => {
+    const items: ActionDefinition[] = [];
+    if (canSwitchTo) {
+      items.push({
+        id: 'switchTo',
+        label: m.settings_devices_switchTo_label(),
+        icon: faArrowRightArrowLeft,
+        disabled: $openWorkflow$?.phase === 'running',
+      });
+    }
+    if (canSwitchTo && onRequestTransferTo && !device.displayOnly) {
+      items.push({
+        id: 'transferMachines',
+        label: m.machineTransfer_rowAction_label(),
+        icon: faArrowRightArrowLeft,
+      });
+    }
+    if (canUpdateDaemon) {
+      items.push({
+        id: 'update',
+        label: daemonUpdating
+          ? m.settings_devices_updating_label()
+          : m.layout_daemonStatus_update_action(),
+        icon: faArrowsRotate,
+        disabled: daemonUpdating,
+      });
+    }
+    if (canExpose) {
+      items.push({
+        id: 'expose',
+        label: exposing
+          ? m.remoteMachines_exposing_label()
+          : m.remoteMachines_exposeAction_label({ backend: $backendLabel$ }),
+        icon: faServer,
+        disabled: exposing,
+      });
+    }
+    if (exposedMachine) {
+      items.push({
+        id: 'unexpose',
+        label: m.remoteMachines_unexposeAction_label({ backend: $backendLabel$ }),
+        icon: faLinkSlash,
+        disabled: unexposing,
+      });
+    }
+    items.push({ id: 'edit', label: m.settings_devices_edit_label(), icon: faPen });
+    if (!device.isLocal) {
+      items.push({
+        id: 'remove',
+        label: m.settings_devices_remove_label(),
+        icon: faTrash,
+        destructive: true,
+      });
+    }
+    for (const backend of hostsWithAccess) {
+      items.push({
+        id: `revoke:${backend.credentialId}`,
+        label: m.remoteMachines_revokeAccess_label({ host: backend.backendName }),
+        icon: faLinkSlash,
+        destructive: true,
+        disabled: $remoteOperations$[backend.credentialId] === 'revoking',
+      });
+    }
+    if (order?.actions) items.push(...order.actions);
+    return items;
+  });
 
   function resetPanel() {
     name = device.label;
@@ -557,31 +560,18 @@
 
   function handleRowAction(id: string) {
     if (order?.onAction(id)) return;
-    switch (id) {
-      case 'switchTo':
-        switchToHost();
-        break;
-      case 'update':
-        void requestDaemonUpdate();
-        break;
-      case 'expose':
-        appStore.dispatch(remoteMachineExposeRequested(device.id));
-        break;
-      case 'unexpose':
-        if (exposedMachine)
-          appStore.dispatch(remoteMachineUnexposeRequested(exposedMachine.id, device.id));
-        break;
-      case 'edit':
-        if (panelMode === 'edit') closePanel();
-        else onOpenPanel('edit');
-        break;
-      case 'remove':
-        onRequestRemove(device);
-        break;
-      default:
-        if (id.startsWith('revoke:'))
-          appStore.dispatch(executorRevokeRequested(id.slice('revoke:'.length)));
-    }
+    if (id === 'switchTo') switchToHost();
+    else if (id === 'transferMachines') onRequestTransferTo?.(device);
+    else if (id === 'update') void requestDaemonUpdate();
+    else if (id === 'expose') appStore.dispatch(remoteMachineExposeRequested(device.id));
+    else if (id === 'unexpose' && exposedMachine)
+      appStore.dispatch(remoteMachineUnexposeRequested(exposedMachine.id, device.id));
+    else if (id === 'edit') {
+      if (panelMode === 'edit') closePanel();
+      else onOpenPanel('edit');
+    } else if (id === 'remove') onRequestRemove(device);
+    else if (id.startsWith('revoke:'))
+      appStore.dispatch(executorRevokeRequested(id.slice('revoke:'.length)));
   }
 
   function accentLabel(value: Exclude<ConnectionAccent, null>): string {

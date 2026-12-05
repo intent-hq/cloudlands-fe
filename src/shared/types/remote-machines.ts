@@ -182,6 +182,105 @@ export type RemoteMachineUnexposeResult =
     }
   | RemoteMachineFailure;
 
+export type MachineTransferFailureCode =
+  | 'unsupported-source'
+  | 'unsupported-target'
+  | 'same-machine'
+  | 'not-owner'
+  | 'target-not-connected'
+  | 'failed';
+
+export interface MachineTransferRequest {
+  targetConnectionId: string;
+  includeRunners?: boolean;
+  includeHosts?: boolean;
+}
+
+export interface MachineTransferPreviewRunner {
+  id: string;
+  name: string;
+  status: 'preview' | 'skipped-self' | 'revoked';
+}
+
+export interface MachineTransferPreviewCloud {
+  id: string;
+  name: string;
+  provider: string;
+}
+
+export interface MachineTransferPreviewHost {
+  id: string;
+  label: string;
+  host: string;
+  port: number;
+  tcAddress?: string;
+  daemonMode?: 'regular' | 'node' | 'orchestrator';
+}
+
+export type MachineTransferPreviewResult =
+  | {
+      success: true;
+      sourceName: string;
+      targetName: string;
+      runners: MachineTransferPreviewRunner[];
+      cloudEntries: MachineTransferPreviewCloud[];
+      savedHosts: MachineTransferPreviewHost[];
+      strategy: MachineStrategy;
+      hasOrder: boolean;
+    }
+  | {
+      success: false;
+      code: MachineTransferFailureCode;
+      message?: string;
+    };
+
+export type MachineTransferItemStatus =
+  | 'copied'
+  | 'already-present'
+  | 'skipped-self'
+  | 'update-required'
+  | 'unreachable'
+  | 'revoked'
+  | 'failed';
+
+export interface MachineTransferRunnerOutcome {
+  id: string;
+  name: string;
+  status: MachineTransferItemStatus;
+  error?: string;
+}
+
+export interface MachineTransferCloudOutcome {
+  id: string;
+  name: string;
+  provider: string;
+  status: MachineTransferItemStatus;
+  error?: string;
+}
+
+export interface MachineTransferHostOutcome {
+  identity: string;
+  label: string;
+  status: MachineTransferItemStatus;
+  error?: string;
+}
+
+export type MachineTransferRunResult =
+  | {
+      success: true;
+      targetName: string;
+      runners: MachineTransferRunnerOutcome[];
+      cloudEntries: MachineTransferCloudOutcome[];
+      orderApplied: boolean;
+      strategyApplied: boolean;
+      savedHosts: MachineTransferHostOutcome[];
+    }
+  | {
+      success: false;
+      code: MachineTransferFailureCode;
+      message?: string;
+    };
+
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0;

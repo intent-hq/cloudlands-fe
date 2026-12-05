@@ -37,6 +37,15 @@ export const selectRemoteMachinesVisible = store.createSelector(
   (state) => state.remoteMachines?.supported === true,
 );
 
+/** Copy-only machine transfer shows while the backend advertises `machineTransfer: 1`. */
+export const selectMachineTransferSupported = store.createSelector(
+  (state) =>
+    state.remoteMachines?.supported === true && state.remoteMachines?.machineTransfer === true,
+);
+
+/** Active machine transfer preview/run state. */
+export const selectMachineTransfer = store.createSelector((state) => state.remoteMachines.transfer);
+
 /**
  * Remote-ready marks and the Default's "Use on remote machines" option: only
  * with remote machines visible and a backend that stores the choice. Never on

@@ -162,6 +162,7 @@ import {
   type LocalBackendFacts,
   type RelayDeps,
 } from './assistant-backend-relay';
+import { createSavedHostsSync } from './saved-hosts-sync';
 import { openBackendWorkspace, readBackendWorkspaceCards } from './assistant-workspace-cards';
 import {
   requestDesktopPermissions,
@@ -1701,12 +1702,31 @@ function scheduleBackendsReport(targets?: JsonRpcClient[]): void {
 }
 
 let backendsReportSubscribed = false;
+const savedHostsSync = createSavedHostsSync({
+  store: connectionsStore,
+  getLocalClient: () => backendClients.get(LOCAL_CONNECTION_ID),
+  broadcastConnectionsChanged: () => broadcastConnectionsChanged(),
+  logger: {
+    debug: (msg, meta) => logger.debug(msg, meta),
+    info: (msg, meta) => logger.info(msg, meta),
+    warn: (msg, meta) => logger.warn(msg, meta),
+  },
+});
+
 /** Re-report on every saved-connection change and backend status change. */
 function ensureBackendsReportSubscriptions(): void {
   if (backendsReportSubscribed) return;
   backendsReportSubscribed = true;
-  connectionsStore.onConnectionsMutated(() => scheduleBackendsReport());
-  backendStatusForwarder.on('status', () => scheduleBackendsReport());
+  connectionsStore.onConnectionsMutated(() => {
+    scheduleBackendsReport();
+    savedHostsSync.scheduleMirrorToLocalDaemon();
+  });
+  backendStatusForwarder.on('status', (id: string, status: string) => {
+    scheduleBackendsReport();
+    if (id === LOCAL_CONNECTION_ID && status === 'connected') {
+      void savedHostsSync.reconcileWithLocalDaemon();
+    }
+  });
 }
 
 /** Return a live pooled client by connection id, without creating one. */
@@ -2329,6 +2349,7 @@ function createAdditionalBackendClient(
     if (backendClients.get(id) !== instance) return;
     broadcast(BACKEND.NOTIFICATION, notification, id);
     backendNotificationForwarder.emit('notification', id, notification);
+    if (id === LOCAL_CONNECTION_ID) savedHostsSync.handleLocalNotification(notification);
     if (poolLifecycle && poolLifecycle.phase !== 'active') return;
     if (backendClients.get(id) !== instance) return;
     // Whichever subscription carries it, a provider enablement change re-reads
