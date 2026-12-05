@@ -120,7 +120,9 @@ export function browserConnectErrorPort(text: string): string | null {
   const trimmed = text.trim();
   const PORT = '__PORT__';
   const templates = [
+    // i18n-ignore: matches the English error text pasted from any locale
     'Cannot connect to localhost:__PORT__. The server may not be running.',
+    // i18n-ignore: matches the English error text pasted from any locale
     'Cannot connect to localhost. The server may not be running.',
     m.browser_embedded_localhostRefusedPort_error({ port: PORT }),
     m.browser_embedded_localhostRefused_error(),

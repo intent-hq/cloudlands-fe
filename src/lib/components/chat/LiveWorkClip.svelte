@@ -15,7 +15,9 @@
     children,
   }: { clipped: boolean; onSettled?: () => void; children: Snippet } = $props();
 
-  const PEEK_HEIGHT = 'min(var(--cylinder-max-height, 100px), 40vh)';
+  /** Matches CylinderScroller's default cap. */
+  const PEEK_PX = 100;
+  const PEEK_HEIGHT = `min(${PEEK_PX}px, 40vh)`;
   const MOTION = ['transition-[height]', 'duration-spring-slow', 'ease-spring-slow'];
   let box = $state<HTMLElement | null>(null);
   let content = $state<HTMLElement | null>(null);
@@ -26,7 +28,7 @@
   let cancelMotion: (() => void) | undefined;
 
   function peekPixels(): number {
-    return Math.min(100, window.innerHeight * 0.4);
+    return Math.min(PEEK_PX, window.innerHeight * 0.4);
   }
 
   function settle(node: HTMLElement) {

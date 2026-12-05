@@ -227,6 +227,7 @@ export function projectLiveRequestTimeline(
   return entries;
 }
 
+/** @internal */
 export interface UpdateReplyClass {
   /** Has a written answer or rich output, not only tool calls. */
   written: boolean;
@@ -297,6 +298,7 @@ function asksUser(text: string): boolean {
 }
 
 /**
+ * @internal
  * Presentation heuristic for one reply: is it worth showing outside the
  * updates row? English prose markers only; any rich output, question or
  * suggested-prompt chips always count as substantive.

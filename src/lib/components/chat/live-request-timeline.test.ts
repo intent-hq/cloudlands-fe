@@ -643,7 +643,7 @@ describe('surfacing update replies', () => {
       human('u'),
       say('a', 'Deploying.'),
       wake('w1'),
-      say('r1', 'Deployed v2.1 to production.'),
+      say('r1', 'Deployed the billing fix to production.'),
       wake('w2'),
       toolOnly('r2'),
     ];
@@ -702,7 +702,7 @@ describe('surfacing update replies', () => {
       human('u'),
       say('a', 'Shipping.'),
       wake('w1'),
-      say('r1', 'Shipped in v2.4.'),
+      say('r1', 'Shipped in the latest release.'),
     ]);
     const before = structuredClone(entries);
     const surfaced = surfaceUpdateReplies(entries);

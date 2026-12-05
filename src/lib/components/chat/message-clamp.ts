@@ -1,9 +1,9 @@
 import { prefersReducedMotion } from '$lib/utils/reduced-motion';
 
 /** Lines a clamped message keeps visible. */
-export const MESSAGE_CLAMP_LINES = 6;
+const MESSAGE_CLAMP_LINES = 6;
 /** A message clamps only when it runs past this many lines, so a toggle never hides a line or two. */
-export const MESSAGE_CLAMP_THRESHOLD_LINES = 9;
+const MESSAGE_CLAMP_THRESHOLD_LINES = 9;
 
 export interface MessageClampOptions {
   enabled: boolean;

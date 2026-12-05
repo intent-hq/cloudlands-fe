@@ -91,6 +91,7 @@ export function isStandaloneToolResult(
  * `tool_use.id` or `tool_use.toolCallId` resolves. Results without an id
  * reference stay unpaired; there is no position-based attribution.
  */
+/** @internal */
 export function buildToolResultsMap(blocks: readonly ContentBlock[]): Map<string, ContentBlock> {
   return classifyToolResults(blocks).resultsMap;
 }

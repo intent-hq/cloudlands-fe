@@ -136,7 +136,13 @@
 
 <!-- i18n-ignore (snippet parameter type annotation, not UI text) -->
 {#snippet inlineTriggerButton({ props }: { props: Record<string, unknown> })}
-  <Button {...props} variant="ghost" size="icon-compact" active={open}>
+  <Button
+    {...props}
+    variant="ghost"
+    size="icon-compact"
+    active={open}
+    aria-label={m.ui_videoActionsMenu_trigger_ariaLabel()}
+  >
     <KebabIcon class="size-3.5" />
   </Button>
 {/snippet}

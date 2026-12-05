@@ -541,6 +541,7 @@ export function getTaskEventWakeSummary(message: AgentMessage): string | undefin
 const WRAPPING_QUOTES = /^(["“”'‘’«»])(.+)(["“”'‘’«»])$/s;
 
 /** A label the sender wrapped in quotes reads the same as an unquoted one. */
+/** @internal */
 export function unwrapQuotes(value: string): string {
   const trimmed = value.trim();
   const match = WRAPPING_QUOTES.exec(trimmed);
