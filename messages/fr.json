@@ -5565,7 +5565,7 @@
   "settings_mcp_preset_sequentialThinking_description": "Réfléchissez aux problèmes complexes étape par étape.",
   "settings_mcp_preset_snowflake_configInput_description": "Chemin vers votre fichier YAML de configuration MCP Snowflake",
   "settings_mcp_preset_snowflake_configInput_label": "Chemin du fichier de configuration du service",
-  "settings_mcp_preset_snowflake_description": "Cortex AI, gestion d'objets, orchestration SQL.",
+  "settings_mcp_preset_snowflake_description": "Cortex AI, SQL et objets de données.",
   "settings_mcp_preset_supabase_description": "Bases Postgres, auth et journaux.",
   "settings_mcp_preset_vercel_description": "Déploiements, projets et journaux.",
   "settings_mcp_restartButton": "Redémarrer",

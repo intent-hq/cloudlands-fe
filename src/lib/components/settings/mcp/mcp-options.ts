@@ -68,16 +68,6 @@ export const primaryMcpOptions: McpInstallOption[] = [
     authType: 'oauth',
   },
   {
-    label: 'Atlassian',
-    get description() {
-      return m.settings_mcp_preset_atlassian_description();
-    },
-    iconName: 'atlassian',
-    type: 'http',
-    url: 'https://mcp.atlassian.com/v2/mcp',
-    authType: 'oauth',
-  },
-  {
     label: 'Supabase',
     get description() {
       return m.settings_mcp_preset_supabase_description();
@@ -108,6 +98,28 @@ export const primaryMcpOptions: McpInstallOption[] = [
     authType: 'oauth',
   },
   {
+    label: 'Snowflake',
+    get description() {
+      return m.settings_mcp_preset_snowflake_description();
+    },
+    iconName: 'snowflake',
+    command: 'uvx',
+    args: ['snowflake-labs-mcp', '--service-config-file'],
+    userInput: [
+      {
+        get label() {
+          return m.settings_mcp_preset_snowflake_configInput_label();
+        },
+        get description() {
+          return m.settings_mcp_preset_snowflake_configInput_description();
+        },
+        placeholder: '/path/to/config.yaml',
+        correspondingArg: '--service-config-file',
+        type: 'argument',
+      },
+    ],
+  },
+  {
     label: 'Playwright',
     get description() {
       return m.settings_mcp_preset_playwright_description();
@@ -121,6 +133,16 @@ export const primaryMcpOptions: McpInstallOption[] = [
 
 // Additional presets shown when the user expands "More".
 export const moreMcpOptions: McpInstallOption[] = [
+  {
+    label: 'Atlassian',
+    get description() {
+      return m.settings_mcp_preset_atlassian_description();
+    },
+    iconName: 'atlassian',
+    type: 'http',
+    url: 'https://mcp.atlassian.com/v2/mcp',
+    authType: 'oauth',
+  },
   {
     label: 'Context7',
     get description() {
@@ -231,28 +253,6 @@ export const moreMcpOptions: McpInstallOption[] = [
         },
         placeholder: 'rediss://<USERNAME>:<PASSWORD>@<HOST>:<PORT>',
         correspondingArg: '--url',
-        type: 'argument',
-      },
-    ],
-  },
-  {
-    label: 'Snowflake',
-    get description() {
-      return m.settings_mcp_preset_snowflake_description();
-    },
-    iconName: 'snowflake',
-    command: 'uvx',
-    args: ['snowflake-labs-mcp', '--service-config-file'],
-    userInput: [
-      {
-        get label() {
-          return m.settings_mcp_preset_snowflake_configInput_label();
-        },
-        get description() {
-          return m.settings_mcp_preset_snowflake_configInput_description();
-        },
-        placeholder: '/path/to/config.yaml',
-        correspondingArg: '--service-config-file',
         type: 'argument',
       },
     ],

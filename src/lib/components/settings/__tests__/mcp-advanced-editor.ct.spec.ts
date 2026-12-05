@@ -265,10 +265,10 @@ test('Quick Install shows 8 primary presets, reveals the rest under More, and in
     'Linear',
     'Notion',
     'Sentry',
-    'Atlassian',
     'Supabase',
     'Vercel',
     'Cloudflare',
+    'Snowflake',
     'Playwright',
   ];
   for (const name of expectedPrimary) {
@@ -290,6 +290,9 @@ test('Quick Install shows 8 primary presets, reveals the rest under More, and in
   await expect(moreToggle).toHaveAttribute('aria-expanded', 'true');
   await expect(moreToggle).toHaveText('Less');
   const moreGrid = root.getByTestId('mcp-more-presets');
+  await expect(
+    moreGrid.getByRole('button', { name: 'Install Atlassian', exact: true }),
+  ).toBeVisible();
   await expect(
     moreGrid.getByRole('button', { name: 'Install Context7', exact: true }),
   ).toBeVisible();
