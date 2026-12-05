@@ -6843,12 +6843,14 @@ describe('ModelPicker named provider profiles (§5.54)', () => {
     expect(screen.queryByTestId('model-picker-profile-loading')).toBeNull();
   });
 
-  it('labels the original configuration Default once its provider has profiles', async () => {
+  it('leaves the original configuration unlabeled once its provider has profiles', async () => {
     mockCatalogProfiles.current = [WORK];
     render(ModelPicker, { props: { selectedModel: 'gpt-5', providerId: 'codex', portal: false } });
-    await waitFor(() =>
-      expect(screen.getByTestId('model-picker-profile').textContent).toBe('Default'),
-    );
+    await waitFor(() => expect(screen.getByRole('button').textContent).toMatch(/GPT-5/));
+    expect(screen.queryByTestId('model-picker-profile')).toBeNull();
+    const accessible =
+      screen.getByRole('button').querySelector('[aria-label]')?.getAttribute('aria-label') ?? '';
+    expect(accessible).not.toMatch(/Default|Codex/);
   });
 
   it('asks for a replacement instead of switching accounts when the profile was removed', async () => {
