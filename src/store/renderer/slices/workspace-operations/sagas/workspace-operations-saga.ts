@@ -45,6 +45,7 @@ import {
   removeRepo,
 } from '../../known-repos/known-repos-slice';
 import { restoreWorkspaceTab } from '../../tab-state/tab-state-slice';
+import { bootstrapNewWorkspaceLayout } from '../../panel-layout/panel-layout-slice';
 import {
   proposalApplyStarted,
   proposalApplySucceeded,
@@ -1041,6 +1042,17 @@ function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGener
       rememberWorkspaceInitializerRecentSpecialist(request.initialAgent?.specialist ?? null),
     );
     yield* put(setWorkspaceEntity(result.data.workspace));
+    // Seed the same layout as a workspace created from the initializer, so
+    // its Spec opens on first write instead of as an empty pane.
+    yield* put(
+      bootstrapNewWorkspaceLayout(
+        result.data.workspace.id,
+        result.data.initialAgent?.id ?? null,
+        request.initialAgent?.name ?? m.workspace_fileChanges_agent_label(),
+        undefined,
+        result.data.workspace.contextLinks ?? request.contextLinks ?? [],
+      ),
+    );
     // Show the new workspace in the tab strip without focusing it: the user
     // stays in the conversation that proposed it.
     yield* put(restoreWorkspaceTab(result.data.workspace.id));

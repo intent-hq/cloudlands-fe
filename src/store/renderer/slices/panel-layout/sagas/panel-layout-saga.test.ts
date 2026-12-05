@@ -2316,7 +2316,7 @@ describe('panelLayoutSaga', () => {
         Object.values(run.getState().panelLayout.byWorkspaceId[WS_1].panels).flatMap(
           (panel: any) => panel.tabs,
         );
-      const loadSpec = (run: ReturnType<typeof startRestoreSaga>, content = '') =>
+      const loadSpec = (run: ReturnType<typeof startRestoreSaga>, content = '# Plan') =>
         run.dispatch(loadWorkspaceNotesSucceeded([WS_1], { [WS_1]: [specNote(content)] }));
       function expectPair(run: ReturnType<typeof startRestoreSaga>, agentId: string) {
         const workspace = run.getState().panelLayout.byWorkspaceId[WS_1];
@@ -2329,16 +2329,23 @@ describe('panelLayoutSaga', () => {
         expect(panels.every((panel: any) => panel.activeTabId === panel.tabs[0].id)).toBe(true);
       }
 
-      it.each(['', '# Existing plan'])(
-        'opens an existing spec even with content %j',
-        async (content) => {
-          const run = startRestoreSaga(undefined, [child, first, coordinator]);
-          await settle();
-          loadSpec(run, content);
-          expectPair(run, 'coordinator');
-          await cancelSaga(run.task);
-        },
-      );
+      it('opens an existing spec that has content', async () => {
+        const run = startRestoreSaga(undefined, [child, first, coordinator]);
+        await settle();
+        loadSpec(run, '# Existing plan');
+        expectPair(run, 'coordinator');
+        await cancelSaga(run.task);
+      });
+
+      it.each(['', '  \n'])('opens only the agent when the spec is empty (%j)', async (content) => {
+        const run = startRestoreSaga(undefined, [child, first, coordinator]);
+        await settle();
+        loadSpec(run, content);
+        expect(tabs(run)).toEqual([
+          expect.objectContaining({ type: 'agent', agentId: 'coordinator' }),
+        ]);
+        await cancelSaga(run.task);
+      });
 
       it('uses the first top-level agent without requiring chat history', async () => {
         const run = startRestoreSaga(undefined, [child, first, agent('later', 'Later')]);

@@ -1514,6 +1514,25 @@ describe('workspaceOperationsSaga', () => {
     await run.task.toPromise();
   });
 
+  it('defers an applied proposal workspace Spec until its first write', async () => {
+    mocks.create.mockResolvedValueOnce({
+      ok: true,
+      data: { workspace: workspace('ws-deferred-spec'), initialAgent: { id: 'agent-created' } },
+    });
+    const run = harness([]);
+    run.send(applyWorkspaceProposal({ proposal: createProposal('create-deferred-spec') }));
+    await settle();
+    const layout = run.state().panelLayout.byWorkspaceId['ws-deferred-spec'];
+    expect(layout?.newWorkspaceLifecycle).toMatchObject({
+      revealSpecOnFirstWrite: true,
+      spec: { state: 'deferred' },
+    });
+    const tabs = Object.values(layout?.panels ?? {}).flatMap((panel) => panel.tabs);
+    expect(tabs).toEqual([expect.objectContaining({ type: 'agent', agentId: 'agent-created' })]);
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
   it('records the applied specialist as recently used only after a successful create', async () => {
     mocks.create
       .mockResolvedValueOnce({ ok: false, error: 'cannot resolve base ref' })

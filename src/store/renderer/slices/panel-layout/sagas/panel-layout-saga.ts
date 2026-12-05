@@ -648,7 +648,8 @@ function* reconcileExistingWorkspaceDefaults(
   // Mark complete before dispatching: persistence and load notifications may
   // re-enter reconciliation, and later note creation is not a first open.
   pendingExistingWorkspaceDefaults.set(wsId, null);
-  if (spec) {
+  // The daemon seeds an empty spec in every workspace; only a written one opens.
+  if (spec && spec.content.trim().length > 0) {
     yield* put(
       openTabInAdjacentOrSplit(
         wsId,
