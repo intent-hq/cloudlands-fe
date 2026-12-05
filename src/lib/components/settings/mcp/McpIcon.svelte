@@ -15,8 +15,8 @@
     faGlobe,
   } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
-  import LinearIcon from '$lib/components/icons/LinearIcon.svelte';
   import SentryIcon from '$lib/components/icons/SentryIcon.svelte';
+  import linearDark from '../../../../assets/logos/linear-dark.svg?url';
 
   interface Props {
     iconName: string;
@@ -122,7 +122,7 @@
   style="width: {size}px; height: {size}px;"
 >
   {#if normalizedIcon === 'linear'}
-    <LinearIcon {size} />
+    <img src={linearDark} alt={label} class="w-full h-full object-contain dark:invert" />
   {:else if normalizedIcon === 'sentry'}
     <SentryIcon {size} class="text-foreground" />
   {:else if inlineSvg}
