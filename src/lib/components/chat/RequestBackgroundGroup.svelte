@@ -101,6 +101,11 @@
   // One update needs no inner list: opening the row shows its body, named by the row.
   const single = $derived(listed.length === 1);
   const streamingWake = $derived(listed.find((wake) => wake.id === streamingId));
+  // The summary's leading loader sets two columns for what nests under it: guides sit
+  // under the mark's center and nested text starts at the summary label.
+  const summaryMarked = $derived(
+    !!streamingWake && !failed(streamingWake) && (open || !previewElsewhere),
+  );
   const anyFailure = $derived(listed.some(failed));
   const countLabel = $derived(
     listed.length === 1
@@ -309,9 +314,7 @@
         label={countLabel}
         detail={senders}
         expanded={open}
-        leading={streamingWake && !failed(streamingWake) && (open || !previewElsewhere)
-          ? summaryStatus
-          : undefined}
+        leading={summaryMarked ? summaryStatus : undefined}
       />
     </Button>
   </div>
@@ -335,7 +338,9 @@
   {#if open}
     <div
       id={listId}
-      class="min-w-0"
+      class={summaryMarked
+        ? 'min-w-0 [--chat-operational-leading-gap:0.25rem] [--chat-operational-row-inline-padding:0.5rem]'
+        : 'min-w-0'}
       transition:safeDisclosureTransition
       onintroend={() => panel.refreshGeometry()}
     >
@@ -474,9 +479,12 @@
               <!-- Nested sender lines keep the body size inside an opened update. -->
               <div
                 class:single-update-body={single}
+                class:marked={summaryMarked}
                 class="min-w-0 space-y-2 pt-1 pb-3 pr-3 {single
                   ? 'pl-3'
-                  : 'pl-10'} [&_[data-testid=agent-message-disclosure-header]]:[--text-caption-line-height:var(--text-body-line-height)] [&_[data-testid=agent-message-disclosure-header]]:[--text-caption-size:var(--text-body-size)]"
+                  : summaryMarked
+                    ? 'pl-8'
+                    : 'pl-10'} [&_[data-testid=agent-message-disclosure-header]]:[--text-caption-line-height:var(--text-body-line-height)] [&_[data-testid=agent-message-disclosure-header]]:[--text-caption-size:var(--text-body-size)]"
                 transition:bodyTransition
                 onintroend={() => panel.refreshGeometry()}
               >
@@ -539,5 +547,15 @@
         :is(.markdown-viewer, .markdown-content, .streaming-text)
     ) {
     color: hsl(var(--muted-foreground));
+  }
+
+  /* Under a loader-led summary: guide under the mark's center, text at the label. */
+  .single-update-body.marked :global(:is([data-response-trace='update'], [data-update-input])) {
+    padding-inline-start: 1.25rem;
+  }
+
+  .single-update-body.marked
+    :global(:is([data-response-trace='update'], [data-update-input])::before) {
+    left: 0.375rem;
   }
 </style>

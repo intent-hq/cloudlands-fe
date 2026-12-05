@@ -232,6 +232,7 @@
     class="flow-root"
     class:work-surface={view.expanded}
     class:flush-prose={view.flushProse}
+    class:marked={!!activityDetail && isStreaming}
     class:work-reveal={revealing}
   >
     <!-- An opened update's own input is its content: it keeps the body edge, not the work guide. -->
@@ -351,6 +352,24 @@
       [data-response-answer-message] [data-response-work-row][data-message-content-block='text']
     ) {
     padding-inline-start: calc(1.625rem + 0.75rem);
+  }
+
+  /*
+   * A Working row led by its live mark sets two columns: the guide sits under the
+   * mark's center and hung prose starts at the row's label.
+   */
+  .work-surface.marked
+    > :global(:is([data-message-id]:not([data-response-answer-message]), [data-response-trace=''])),
+  .work-surface.marked > :global([data-response-answer-message] [data-response-work-row]) {
+    padding-inline-start: 1.25rem;
+  }
+
+  .work-surface.marked
+    > :global(
+      :is([data-message-id]:not([data-response-answer-message]), [data-response-trace=''])::before
+    ),
+  .work-surface.marked > :global([data-response-answer-message] [data-response-work-row]::before) {
+    left: calc(0.75rem + 0.375rem);
   }
 
   /* The surface's guide is the only one: groups inside the work draw none of their own. */
