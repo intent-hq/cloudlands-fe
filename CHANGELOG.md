@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.427.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.427.0...v2.427.1) (2026-12-05)
+
+
+### 🐛 Bug Fixes
+
+* **model-picker:** hide the Default profile label on the trigger ([#5416](https://github.com/intent-hq/cloudlands-fe/issues/5416)) ([a850098](https://github.com/intent-hq/cloudlands-fe/commit/a850098c961b68858ca3393754e15906c443ae35))
+
 ## [2.427.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.426.3...v2.427.0) (2026-12-05)
 
 
