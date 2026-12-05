@@ -2060,7 +2060,8 @@
   );
   const triggerLabel = $derived(currentModelLabel);
   // The selection's configuration (§5.54): its profile name next to the model
-  // once its base provider has profiles (`Default` for the original one).
+  // once its base provider has profiles. The original configuration stays bare
+  // unless the user renamed it.
   const triggerProfileParts = $derived.by(() => {
     const ref = triggerProviderId;
     if (!ref || $hidesProfileNames$) return undefined;
@@ -2079,7 +2080,9 @@
     triggerProfileParts?.kind === 'missing' && !$providerProfilesLoaded$,
   );
   const triggerProfileName = $derived(
-    triggerProfileParts && !triggerProfileLoading
+    triggerProfileParts &&
+      !(triggerProfileParts.kind === 'default' && !triggerProfileParts.name) &&
+      !triggerProfileLoading
       ? providerRefProfileName(triggerProfileParts)
       : undefined,
   );
