@@ -2081,8 +2081,8 @@
   );
   const triggerProfileName = $derived(
     triggerProfileParts &&
-    !(triggerProfileParts.kind === 'default' && !triggerProfileParts.name) &&
-    !triggerProfileLoading
+      !(triggerProfileParts.kind === 'default' && !triggerProfileParts.name) &&
+      !triggerProfileLoading
       ? providerRefProfileName(triggerProfileParts)
       : undefined,
   );
