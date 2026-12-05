@@ -120,14 +120,14 @@ export const primaryMcpOptions: McpInstallOption[] = [
     ],
   },
   {
-    label: 'Playwright',
+    label: 'PostHog',
     get description() {
-      return m.settings_mcp_preset_playwright_description();
+      return m.settings_mcp_preset_posthog_description();
     },
-    iconName: 'playwright',
-    command: 'npx',
-    args: ['-y', '@playwright/mcp@latest'],
-    userInput: [],
+    iconName: 'posthog',
+    type: 'http',
+    url: 'https://mcp.posthog.com/mcp',
+    authType: 'oauth',
   },
 ];
 
@@ -154,16 +154,6 @@ export const moreMcpOptions: McpInstallOption[] = [
     authType: 'none',
   },
   {
-    label: 'PostHog',
-    get description() {
-      return m.settings_mcp_preset_posthog_description();
-    },
-    iconName: 'posthog',
-    type: 'http',
-    url: 'https://mcp.posthog.com/mcp',
-    authType: 'oauth',
-  },
-  {
     label: 'Exa',
     get description() {
       return m.settings_mcp_preset_exa_description();
@@ -172,6 +162,16 @@ export const moreMcpOptions: McpInstallOption[] = [
     type: 'http',
     url: 'https://mcp.exa.ai/mcp',
     authType: 'none',
+  },
+  {
+    label: 'Playwright',
+    get description() {
+      return m.settings_mcp_preset_playwright_description();
+    },
+    iconName: 'playwright',
+    command: 'npx',
+    args: ['-y', '@playwright/mcp@latest'],
+    userInput: [],
   },
   {
     label: 'Neon',

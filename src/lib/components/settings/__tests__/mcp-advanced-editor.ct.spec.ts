@@ -269,7 +269,7 @@ test('Quick Install shows 8 primary presets, reveals the rest under More, and in
     'Vercel',
     'Cloudflare',
     'Snowflake',
-    'Playwright',
+    'PostHog',
   ];
   for (const name of expectedPrimary) {
     await expect(
@@ -297,7 +297,7 @@ test('Quick Install shows 8 primary presets, reveals the rest under More, and in
     moreGrid.getByRole('button', { name: 'Install Context7', exact: true }),
   ).toBeVisible();
   await expect(
-    moreGrid.getByRole('button', { name: 'Install PostHog', exact: true }),
+    moreGrid.getByRole('button', { name: 'Install Playwright', exact: true }),
   ).toBeVisible();
   await expect(moreGrid.getByRole('button', { name: 'Install Exa', exact: true })).toBeVisible();
   await expect(moreGrid.getByRole('button', { name: 'Install Redis', exact: true })).toBeVisible();
