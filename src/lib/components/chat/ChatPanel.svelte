@@ -2829,12 +2829,19 @@
   // Transcript reveal deferral: keep the indeterminate skeleton up until the
   // resubscribe snapshot applies (or the saga-owned bounded recovery clears
   // the gate). Utility-footer reads populate independently after reveal.
-  const deferTranscriptReveal = $derived(
+  const switchBackRevealPending = $derived(
     shouldDeferTranscriptReveal({
       awaitingSwitchBackSnapshot: $awaitingSwitchBackSnapshot$,
       transcriptHydratedOnce: $transcriptHydratedOnce$,
       hasPendingInitialPrompt: Boolean(pendingInitialPrompt),
     }),
+  );
+  // The agent whose transcript this instance showed when it was hidden. A
+  // same-instance return keeps that painted transcript instead of swapping in
+  // the skeleton (text → blank → text); the snapshot then updates it in place.
+  let retainedTranscriptAgentId = $state<string | null>(null);
+  const deferTranscriptReveal = $derived(
+    switchBackRevealPending && retainedTranscriptAgentId !== agentId,
   );
 
   // Share the focused chat's suggestions with the hardware joystick ring, which
@@ -4418,6 +4425,8 @@
       if (active === wasActiveForReturn) return;
       wasActiveForReturn = active;
       if (!active) {
+        retainedTranscriptAgentId =
+          !deferTranscriptReveal && $agentMessages$.length > 0 ? agentId || null : null;
         deactivatedAt = performance.now();
         // Kept current by handleBottomStateChange while the user scrolled;
         // the hidden container itself no longer reports its position.
@@ -4458,13 +4467,14 @@
     });
   });
 
-  // Reveal: the transcript (not the skeleton) is rendered again.
+  // Reveal: the switch-back snapshot has landed (a retained transcript stays
+  // painted meanwhile, so land on fresh rows, not on its stale tail).
   $effect(() => {
     void returnLandingEpoch;
     const container = scrollContainer;
     if (
       !isActive ||
-      deferTranscriptReveal ||
+      switchBackRevealPending ||
       !container ||
       $agentMessages$.length === 0 ||
       returnLandingRevealed
@@ -4561,7 +4571,7 @@
       seek: $fetchingHistorySeek$ || seekLandingPending,
     };
     const busy =
-      deferTranscriptReveal ||
+      switchBackRevealPending ||
       fetching.older ||
       fetching.gap ||
       fetching.seek ||
