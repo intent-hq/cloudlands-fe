@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.427.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.426.3...v2.427.0) (2026-12-05)
+
+
+### 🚀 Features
+
+* **mcp:** revise Quick Install to 8 primary presets with More toggle ([#5414](https://github.com/intent-hq/cloudlands-fe/issues/5414)) ([8ee9df8](https://github.com/intent-hq/cloudlands-fe/commit/8ee9df86073a40b04099b149debd47cf20cf92a2))
+
 ## [2.426.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.426.2...v2.426.3) (2026-12-05)
 
 
