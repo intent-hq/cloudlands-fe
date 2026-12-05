@@ -52,6 +52,8 @@ const mockCatalogProfiles = vi.hoisted(() => ({
     remoteIncompatibility?: { reason: string; keys: string[] };
   }[],
 }));
+// Catalog `defaultNames`: a renamed original configuration by base provider id.
+const mockCatalogDefaultNames = vi.hoisted(() => ({ current: {} as Record<string, string> }));
 const mockDaemonAppOwned = vi.hoisted(() => ({ current: true }));
 // providerSettings slice state (profile sign-in statuses, §5.54).
 const mockProviderSettingsState = vi.hoisted(() => ({ current: undefined as unknown }));
@@ -139,6 +141,7 @@ vi.mock('$store/renderer/store', async () => {
       providerCatalog: {
         ...providerCatalog,
         profiles: createCollection('id', mockCatalogProfiles.current),
+        defaultNames: mockCatalogDefaultNames.current,
         byWorkspaceId: Object.fromEntries(
           ['ws-1', 'A', 'B']
             .filter((workspaceId) => !mockPendingWorkspaceCatalogs.current.includes(workspaceId))
@@ -537,6 +540,7 @@ afterEach(() => {
   providerEntriesOverride$.set(null);
   listedProviderIdsOverride$.set(null);
   mockCatalogProfiles.current = [];
+  mockCatalogDefaultNames.current = {};
   mockDaemonAppOwned.current = true;
   mockProviderSettingsState.current = undefined;
 });
@@ -6851,6 +6855,15 @@ describe('ModelPicker named provider profiles (§5.54)', () => {
     const accessible =
       screen.getByRole('button').querySelector('[aria-label]')?.getAttribute('aria-label') ?? '';
     expect(accessible).not.toMatch(/Default|Codex/);
+  });
+
+  it('shows a renamed original configuration by its name', async () => {
+    mockCatalogProfiles.current = [WORK];
+    mockCatalogDefaultNames.current = { codex: 'Main' };
+    render(ModelPicker, { props: { selectedModel: 'gpt-5', providerId: 'codex', portal: false } });
+    await waitFor(() =>
+      expect(screen.getByTestId('model-picker-profile').textContent).toBe('Main'),
+    );
   });
 
   it('asks for a replacement instead of switching accounts when the profile was removed', async () => {
