@@ -52,9 +52,7 @@
     isStreaming = false,
     streamingStartedAt,
     liveMessageId,
-    historyGapBeforeMessageId,
     messageContent,
-    historyGap,
     afterMessage,
     requestAnchor,
     onCollapse,
@@ -70,9 +68,7 @@
     isStreaming?: boolean;
     streamingStartedAt?: number;
     liveMessageId?: string;
-    historyGapBeforeMessageId?: string | null;
     messageContent: Snippet<[AgentMessage, boolean, AgentMessage | null]>;
-    historyGap?: Snippet;
     afterMessage?: Snippet<[string]>;
     requestAnchor?: Action<HTMLDivElement, AgentMessage>;
     onCollapse?: (header: HTMLElement) => void;
@@ -160,12 +156,6 @@
 
   function anchor(node: HTMLDivElement, message: AgentMessage) {
     return requestAnchor?.(node, message);
-  }
-
-  function firstId(entry: LiveRequestTimelineEntry) {
-    if (entry.kind === 'reply') return entry.messages[0]?.id;
-    if (entry.kind === 'updates') return entry.sections[0]?.input.id;
-    return entry.message.id;
   }
 
   function publicText(blocks: readonly RenderContentBlock[]): string {
@@ -340,7 +330,6 @@
 {/snippet}
 
 {#snippet renderEntry(entry: LiveRequestTimelineEntry)}
-  {#if historyGap && historyGapBeforeMessageId === firstId(entry)}{@render historyGap()}{/if}
   {#if entry.kind === 'request'}
     <div
       class="message-nav-target min-w-0 py-2"

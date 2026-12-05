@@ -9786,6 +9786,5 @@
   "home_lineage_view": "谱系视图",
   "home_lineage_noMatch_description": "没有带父级或子级的工作区符合这些筛选条件。",
   "chat_failureRecovery_recorded_one": "1 条失败记录",
-  "chat_failureRecovery_recorded_many": "{count} 条失败记录",
-  "chat_failureRecovery_queued_label": "已排队"
+  "chat_failureRecovery_recorded_many": "{count} 条失败记录"
 }

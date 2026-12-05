@@ -9786,6 +9786,5 @@
   "home_lineage_view": "Vue de filiation",
   "home_lineage_noMatch_description": "Aucun espace de travail avec un parent ou des enfants ne correspond à ces filtres.",
   "chat_failureRecovery_recorded_one": "1 échec enregistré",
-  "chat_failureRecovery_recorded_many": "{count} échecs enregistrés",
-  "chat_failureRecovery_queued_label": "En attente"
+  "chat_failureRecovery_recorded_many": "{count} échecs enregistrés"
 }

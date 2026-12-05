@@ -9786,6 +9786,5 @@
   "home_lineage_view": "Lineage view",
   "home_lineage_noMatch_description": "No workspace with a parent or children matches these filters.",
   "chat_failureRecovery_recorded_one": "1 recorded failure",
-  "chat_failureRecovery_recorded_many": "{count} recorded failures",
-  "chat_failureRecovery_queued_label": "Queued"
+  "chat_failureRecovery_recorded_many": "{count} recorded failures"
 }

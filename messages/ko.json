@@ -9786,6 +9786,5 @@
   "home_lineage_view": "계보 보기",
   "home_lineage_noMatch_description": "상위 또는 하위 워크스페이스가 있는 워크스페이스 중 이 필터와 일치하는 항목이 없습니다.",
   "chat_failureRecovery_recorded_one": "기록된 실패 1건",
-  "chat_failureRecovery_recorded_many": "기록된 실패 {count}건",
-  "chat_failureRecovery_queued_label": "대기 중"
+  "chat_failureRecovery_recorded_many": "기록된 실패 {count}건"
 }

@@ -23,15 +23,14 @@
   let overflowing = $state(false);
   // The top fade grows with what the peek hides, so a nearly-fitting peek stays crisp.
   let hiddenAbove = $state(0);
-  let run = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelMotion: (() => void) | undefined;
 
   function peekPixels(): number {
     return Math.min(100, window.innerHeight * 0.4);
   }
 
   function settle(node: HTMLElement) {
-    clearTimeout(timer);
+    cancelMotion?.();
     node.classList.remove(...MOTION);
     node.style.height = '';
     node.style.maxHeight = applied ? PEEK_HEIGHT : '';
@@ -49,7 +48,7 @@
     if (clip) node.dataset.clipped = '';
     const natural = inner.getBoundingClientRect().height;
     const to = clip ? Math.min(natural, peekPixels()) : natural;
-    const current = ++run;
+    cancelMotion?.();
     if (prefersReducedMotion() || Math.abs(to - from) < 1) {
       settle(node);
       return;
@@ -59,16 +58,16 @@
     void node.offsetHeight;
     node.classList.add(...MOTION);
     node.style.height = `${to}px`;
-    const done = () => {
-      if (current !== run) return;
-      node.removeEventListener('transitionend', onEnd);
-      settle(node);
-    };
     const onEnd = (event: TransitionEvent) => {
-      if (event.target === node && event.propertyName === 'height') done();
+      if (event.target === node && event.propertyName === 'height') settle(node);
     };
+    const timer = setTimeout(() => settle(node), spring.slow.settleMs + 100);
     node.addEventListener('transitionend', onEnd);
-    timer = setTimeout(done, spring.slow.settleMs + 100);
+    cancelMotion = () => {
+      cancelMotion = undefined;
+      clearTimeout(timer);
+      node.removeEventListener('transitionend', onEnd);
+    };
   }
 
   $effect(() => {
@@ -93,10 +92,7 @@
     return () => observer.disconnect();
   });
 
-  onDestroy(() => {
-    run++;
-    clearTimeout(timer);
-  });
+  onDestroy(() => cancelMotion?.());
 </script>
 
 <div

@@ -9786,6 +9786,5 @@
   "home_lineage_view": "Vista de linaje",
   "home_lineage_noMatch_description": "Ningún espacio de trabajo con padre o hijos coincide con estos filtros.",
   "chat_failureRecovery_recorded_one": "1 fallo registrado",
-  "chat_failureRecovery_recorded_many": "{count} fallos registrados",
-  "chat_failureRecovery_queued_label": "En cola"
+  "chat_failureRecovery_recorded_many": "{count} fallos registrados"
 }

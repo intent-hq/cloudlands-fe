@@ -9786,6 +9786,5 @@
   "home_lineage_view": "Abstammungsansicht",
   "home_lineage_noMatch_description": "Kein Arbeitsbereich mit übergeordnetem oder untergeordneten Arbeitsbereichen passt zu diesen Filtern.",
   "chat_failureRecovery_recorded_one": "1 aufgezeichneter Fehler",
-  "chat_failureRecovery_recorded_many": "{count} aufgezeichnete Fehler",
-  "chat_failureRecovery_queued_label": "In der Warteschlange"
+  "chat_failureRecovery_recorded_many": "{count} aufgezeichnete Fehler"
 }

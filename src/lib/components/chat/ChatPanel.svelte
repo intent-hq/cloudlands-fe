@@ -1320,9 +1320,9 @@
       return [];
     }
     // A closing answer lifted above a later no-change note keeps its prompts.
-    const liveTail = liveTimeline.at(-1);
+    const liveTail = $collapseIntermediateOutput$ ? liveTimeline.at(-1) : undefined;
     const lastAssistantMessage =
-      ($collapseIntermediateOutput$ && liveTail?.kind === 'reply' && liveTail.surfacedFrom
+      (liveTail?.kind === 'reply' && liveTail.surfacedFrom
         ? liveTail.messages.findLast((m) => m.role === 'assistant')
         : undefined) ?? [...$agentMessages$].reverse().find((m) => m.role === 'assistant');
     if (!lastAssistantMessage) {
@@ -8654,7 +8654,6 @@
                                 {workspace}
                                 ownPrincipalId={$presenceOwnPrincipalId$}
                                 isStreaming={streaming}
-                                expandAutomatic={false}
                                 agentRequest={liveAgentRequestIds.has(message.id)}
                                 subtleAutomatic={isAutomaticMessage(message) &&
                                   !liveAgentRequestIds.has(message.id)}

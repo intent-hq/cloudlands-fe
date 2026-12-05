@@ -9786,6 +9786,5 @@
   "home_lineage_view": "譜系檢視",
   "home_lineage_noMatch_description": "沒有具有父項或子項的工作區符合這些篩選條件。",
   "chat_failureRecovery_recorded_one": "1 筆失敗記錄",
-  "chat_failureRecovery_recorded_many": "{count} 筆失敗記錄",
-  "chat_failureRecovery_queued_label": "已排入佇列"
+  "chat_failureRecovery_recorded_many": "{count} 筆失敗記錄"
 }

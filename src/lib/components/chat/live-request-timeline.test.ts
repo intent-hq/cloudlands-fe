@@ -138,7 +138,7 @@ describe('live request layout sections', () => {
 
 describe('live request timeline', () => {
   // Failure cases: automatic interruptions before an answer; thinking/tool output
-  // mistaken for an answer; normal wake replies stolen; history boundaries crossed.
+  // mistaken for an answer; normal wake replies stolen; resident identities lost.
   it('keeps the first authored answer with the human after automatic interruptions', () => {
     const input = [human('request'), wake('first'), wake('second'), message('answer')];
     const entries = projectLiveRequestTimeline(input);
@@ -146,8 +146,6 @@ describe('live request timeline', () => {
     expect(entries[1]).toMatchObject({ sections: [{ messages: [] }, { messages: [] }] });
     expect(entries[2]).toMatchObject({ input: input[0], messages: [input[3]] });
     expect(entries.flatMap(sources)).toEqual(input);
-    const gap = projectLiveRequestTimeline(input, { historyGapBeforeMessageId: 'second' });
-    expect(gap.at(-1)).toMatchObject({ kind: 'updates', sections: [{ messages: [input[3]] }] });
   });
 
   it('keeps a later wake response grouped after the human already has an answer', () => {
@@ -371,18 +369,6 @@ describe('live request timeline', () => {
     }
   });
 
-  it('treats the loaded-history gap as a hard boundary even between assistant rows', () => {
-    const input = [human('u'), message('a1'), message('a2'), wake('w1'), message('wa')];
-    const entries = projectLiveRequestTimeline(input, { historyGapBeforeMessageId: 'a2' });
-    expect(entries.map((entry) => entry.kind)).toEqual(['request', 'reply', 'reply', 'updates']);
-    expect(entries[2]).toMatchObject({ input: null, messages: [input[2]] });
-    expect(entries.flatMap(sources)).toEqual(input);
-    const wakes = projectLiveRequestTimeline([wake('w1'), wake('w2')], {
-      historyGapBeforeMessageId: 'w2',
-    });
-    expect(wakes.map((entry) => entry.kind)).toEqual(['updates', 'updates']);
-  });
-
   it('keeps the resident reply identity when earlier history extends the same run', () => {
     const resident = projectLiveRequestTimeline([message('a2')]);
     const joined = projectLiveRequestTimeline([human('u'), message('a1'), message('a2')], {
@@ -392,9 +378,12 @@ describe('live request timeline', () => {
     expect(sources(joined[1]).map((row) => row.id)).toEqual(['a1', 'a2']);
   });
 
-  it('keeps the latest resident update group identity when a history gap joins', () => {
+  it('keeps the latest resident update group identity when separate runs join', () => {
     const input = [wake('w1'), message('a1'), wake('w2'), message('a2')];
-    const split = projectLiveRequestTimeline(input, { historyGapBeforeMessageId: 'w2' });
+    const split = [
+      ...projectLiveRequestTimeline(input.slice(0, 2)),
+      ...projectLiveRequestTimeline(input.slice(2)),
+    ];
     const joined = projectLiveRequestTimeline(input, { previousEntryKeys: previousKeys(split) });
     expect(joined).toHaveLength(1);
     expect(joined[0].id).toBe(split[1].id);

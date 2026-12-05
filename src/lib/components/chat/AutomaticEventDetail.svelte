@@ -10,13 +10,11 @@
     message,
     workspace,
     ownsMessageIdentity = true,
-    expandAutomatic = true,
     subtle = false,
   }: {
     message: AgentMessage;
     workspace?: Workspace | null;
     ownsMessageIdentity?: boolean;
-    expandAutomatic?: boolean;
     subtle?: boolean;
   } = $props();
   const noticeText = $derived(extractAllContent(message));
@@ -79,7 +77,7 @@
       {message}
       {workspace}
       ownsMessageIdentity={false}
-      {expandAutomatic}
+      expandAutomatic
       subtleAutomatic={subtle}
       suppressAutomatedWakeTopSpacing
     />

@@ -9786,6 +9786,5 @@
   "home_lineage_view": "系譜ビュー",
   "home_lineage_noMatch_description": "親または子を持つワークスペースで、これらのフィルターに一致するものはありません。",
   "chat_failureRecovery_recorded_one": "記録された失敗：1 件",
-  "chat_failureRecovery_recorded_many": "記録された失敗：{count} 件",
-  "chat_failureRecovery_queued_label": "待機中"
+  "chat_failureRecovery_recorded_many": "記録された失敗：{count} 件"
 }

@@ -78,8 +78,6 @@ export function groupLiveRequestSections(
 export interface LiveRequestTimelineOptions {
   /** Explicit pending-action source ids supplied by authoritative lifecycle state. */
   promotedMessageIds?: ReadonlySet<string>;
-  /** Do not combine output across this unloaded-history boundary. */
-  historyGapBeforeMessageId?: string | null;
   /** Source message id -> previous top-level entry id, for resident content. */
   previousEntryKeys?: ReadonlyMap<string, string>;
   /** The viewed sub-agent's parent: its messages are requests, not updates. */
@@ -117,7 +115,7 @@ export function projectLiveRequestTimeline(
       (automaticKind === 'agent' || automaticKind === 'chief') &&
       getAgentMessageAttribution(message.metadata)?.fromAgentId === options.parentAgentId;
     const automatic = automaticKind !== null && !fromParent;
-    if (promoted || message.id === options.historyGapBeforeMessageId) {
+    if (promoted) {
       reply = null;
       updates = null;
       section = null;
