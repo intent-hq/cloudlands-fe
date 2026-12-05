@@ -1,17 +1,13 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import type { AgentMessage } from '$shared/types';
-  import { ListView } from '$lib/components/patterns/collection';
   import ConversationResponse from './ConversationResponse.svelte';
   import MessageContent from './MessageContent.svelte';
-  import type { RequestWakePresentation } from './request-conversation';
-  import { formatTime } from '$lib/i18n/format';
 
   let {
     replyId,
     messages,
     input,
-    absorbedWakes = [],
     isStreaming = false,
     streamingStartedAt,
     workspaceId,
@@ -33,7 +29,6 @@
     replyId: string;
     messages: readonly AgentMessage[];
     input: AgentMessage | null;
-    absorbedWakes?: readonly Extract<RequestWakePresentation, { state: 'absorbed' }>[];
     isStreaming?: boolean;
     streamingStartedAt?: number;
     workspaceId?: string;
@@ -56,25 +51,6 @@
   } = $props();
 </script>
 
-{#snippet absorbedTrace()}
-  <ListView
-    interaction="passive"
-    items={absorbedWakes}
-    getKey={(wake) => wake.id}
-    class="mb-3 space-y-2 text-muted-foreground"
-  >
-    {#snippet row({ item: wake })}
-      <div data-request-absorbed-wake data-message-id={wake.message.id}>
-        <div class="type-caption flex flex-wrap items-baseline gap-x-2">
-          <span>{wake.source}</span>
-          <time datetime={wake.timestamp}>{formatTime(wake.timestamp)}</time>
-        </div>
-        <p class="type-body">{wake.summary}</p>
-      </div>
-    {/snippet}
-  </ListView>
-{/snippet}
-
 <div data-request-reply={replyId} class="min-w-0">
   <ConversationResponse
     {reasoningAsText}
@@ -89,7 +65,7 @@
     foldProgressText
     summaryContent={updateMeta}
     {activityDetail}
-    traceContent={triggerContent ?? (absorbedWakes.length > 0 ? absorbedTrace : undefined)}
+    traceContent={triggerContent}
     {workspaceId}
     {isStreaming}
     streamingStartedAt={isStreaming ? streamingStartedAt : undefined}

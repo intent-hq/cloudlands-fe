@@ -53,7 +53,6 @@
   import { IPC_CHANNELS } from '$shared/ipc-registry';
   import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
   import { setCollapseIntermediateOutput } from '$store/renderer/slices/user-preferences/user-preferences-slice';
-  import type { RequestConversationPresentation } from '../request-conversation';
 
   let {
     progressive,
@@ -75,7 +74,6 @@
     lastSeen,
     advanceSeenTo,
     condensed = false,
-    requestPresentation,
     liveMessages,
     openMessageId,
     pendingQuestionMessageId,
@@ -107,7 +105,6 @@
       | 'long-response'
       | 'seek';
     condensed?: boolean;
-    requestPresentation?: RequestConversationPresentation;
     liveMessages?: AgentMessage[];
     openMessageId?: string;
     pendingQuestionMessageId?: string;
@@ -598,13 +595,7 @@
       following = isFollowingBottom(target);
   }}
 >
-  <ChatPanel
-    {workspace}
-    agentId={agent}
-    isActive={active}
-    isPanelFocused={focused}
-    {requestPresentation}
-  />
+  <ChatPanel {workspace} agentId={agent} isActive={active} isPanelFocused={focused} />
 </div>
 <output data-testid="requests">{JSON.stringify({ requests, maxInFlight, inFlight })}</output>
 {#if captureFollowupActions}

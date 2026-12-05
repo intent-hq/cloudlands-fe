@@ -236,15 +236,8 @@
   import ChatDraftLoadingGate from './ChatDraftLoadingGate.svelte';
   import SimpleRichInput from './input/SimpleRichInput.svelte';
   import ChatMessage from './ChatMessage.svelte';
-  import RequestConversation from './RequestConversation.svelte';
   import LiveRequestConversation from './LiveRequestConversation.svelte';
   import { projectLiveRequestTimeline, surfaceUpdateReplies } from './live-request-timeline';
-  import RequestWatchingTray from './RequestWatchingTray.svelte';
-  import type {
-    RequestChoiceSelection,
-    RequestConversationPresentation,
-  } from './request-conversation';
-  import { getResponseActivityKey } from './response-activity';
   import ScrollToBottomButton from './ScrollToBottomButton.svelte';
   import NewMessagesDivider from './NewMessagesDivider.svelte';
   import {
@@ -577,11 +570,6 @@
   interface Props {
     workspace: Workspace;
     agentId: string;
-    /** Explicit renderer inputs; never derive request ownership or importance from prose. */
-    requestPresentation?: RequestConversationPresentation;
-    onRequestChoice?: (selection: RequestChoiceSelection) => void | Promise<void>;
-    onRequestRead?: (requestId: string) => void;
-    onRequestWatch?: (watchId: string) => void;
     /** Layout identity used to target this viewer when an agent is open in multiple panes. */
     tabId?: string;
     agentName?: string;
@@ -616,10 +604,6 @@
   let {
     workspace,
     agentId,
-    requestPresentation,
-    onRequestChoice,
-    onRequestRead,
-    onRequestWatch,
     tabId,
     agentName = 'Chat',
     agentModel = undefined,
@@ -640,9 +624,6 @@
     onNavigationStateChange,
     onTaskProgressChange,
   }: Props = $props();
-
-  let requestConversation: RequestConversation | undefined = $state();
-  let requestImportantBelow = $state(false);
 
   // True when this panel is rendering the Chief workspace, which opens directly
   // into its composer instead of showing the regular-agent welcome.
@@ -4323,7 +4304,7 @@
       ? null
       : captureChatReadingAnchor(
           container,
-          untrack(() => $collapseIntermediateOutput$ && !requestPresentation),
+          untrack(() => $collapseIntermediateOutput$),
         );
     const navigationId = scrollNavigationId;
     const isCurrent = () =>
@@ -5134,7 +5115,6 @@
   );
   const inlinePendingQuestionMessageId = $derived(
     $collapseIntermediateOutput$ &&
-      !requestPresentation &&
       pendingQuestions &&
       groupedMessages.some((group) =>
         group.messages.some((message) => message.id === pendingQuestions.messageId),
@@ -5242,7 +5222,7 @@
   });
 
   const showEndOfListStreamingStatus = $derived(
-    $collapseIntermediateOutput$ && !requestPresentation
+    $collapseIntermediateOutput$
       ? $agentMessages$.length > 0 &&
           shouldShowPendingAssistantStatus({
             isStreaming: $agentSessionIsStreaming$,
@@ -5281,7 +5261,7 @@
   const messageIdToTurnKey = $derived(conversationTurnIndex.turnKeyByMessageId);
   const messageIdToResponseKey = $derived.by(() => {
     const keys = new Map<string, { activity: string; events?: string; history?: string }>();
-    if ($collapseIntermediateOutput$ && !requestPresentation) {
+    if ($collapseIntermediateOutput$) {
       const cutoff = liveTimeline.findLastIndex((entry) => entry.kind === 'request');
       let historyId = `leading-${liveTimeline[0]?.id}`;
       for (const [index, entry] of liveTimeline.entries()) {
@@ -5303,21 +5283,6 @@
         }
       }
       return keys;
-    }
-    for (const item of conversationRenderItems) {
-      if (item.kind !== 'turn') continue;
-      let key = item.key;
-      let hasWake = false;
-      for (const message of item.turn.bodyMessages) {
-        if (isAutomaticMessage(message)) {
-          key = getResponseActivityKey(item.key, message.id);
-          hasWake = true;
-        }
-        keys.set(message.id, {
-          activity: `response:${key}`,
-          events: hasWake ? `response-events:${item.key}` : undefined,
-        });
-      }
     }
     return keys;
   });
@@ -5360,10 +5325,7 @@
   // The condensed view lists pending proposals in the composer watch tray
   // instead of floating a pill over the transcript.
   const proposalsInTray = $derived(
-    $collapseIntermediateOutput$ &&
-      !requestPresentation &&
-      !!workspace?.id &&
-      showTranscriptUtilityCard,
+    $collapseIntermediateOutput$ && !!workspace?.id && showTranscriptUtilityCard,
   );
   const trayProposalKey = (ref: PendingProposalRef) => `${ref.messageId}:${ref.proposalId}`;
   const trayProposalTitles$ = $derived(
@@ -7648,8 +7610,7 @@
 
   /** The watch tray floats over the transcript, which scrolls and fades beneath it. */
   const composerOverlayPx = $derived(
-    !requestPresentation &&
-      !!workspace?.id &&
+    !!workspace?.id &&
       showTranscriptUtilityCard &&
       $collapseIntermediateOutput$ &&
       hasVisibleTranscriptUtility
@@ -8017,7 +7978,6 @@
       use:fillChatViewport={{
         enabled:
           isActive &&
-          !(requestPresentation && $collapseIntermediateOutput$) &&
           !!$transcriptSnapshotMeta$ &&
           !isFirstHydrationLoading &&
           !$awaitingSwitchBackSnapshot$ &&
@@ -8043,9 +8003,7 @@
         follow:
           shouldFollowBottom &&
           !showSearch &&
-          ((requestPresentation && $collapseIntermediateOutput$) ||
-            $agentMessages$.length > 0 ||
-            pendingConversationMessages.length > 0),
+          ($agentMessages$.length > 0 || pendingConversationMessages.length > 0),
         threshold: 100,
         layoutNeutralBottomAnchor: true,
         onFollowChange: (f) => {
@@ -8129,22 +8087,7 @@
           </a>
         {/if}
 
-        {#if requestPresentation && $collapseIntermediateOutput$}
-          <RequestConversation
-            {reasoningAsText}
-            bind:this={requestConversation}
-            presentation={requestPresentation}
-            scrollRoot={scrollContainer}
-            {agentId}
-            workspaceId={workspace?.id}
-            onChoice={onRequestChoice}
-            onReadRequest={(requestId) => {
-              shouldFollowBottom = false;
-              onRequestRead?.(requestId);
-            }}
-            onImportantBelowChange={(visible) => (requestImportantBelow = visible)}
-          />
-        {:else if transcriptHydrationFailed && $agentMessages$.length === 0 && pendingConversationMessages.length === 0}
+        {#if transcriptHydrationFailed && $agentMessages$.length === 0 && pendingConversationMessages.length === 0}
           <div class="flex min-h-48 flex-col items-start justify-center gap-3 p-6 text-left">
             <p class="text-sm text-muted-foreground">{m.chat_shared_actionFailed_label()}</p>
             <Button variant="outline" onclick={handleRetryTranscriptHydration}>
@@ -9473,24 +9416,6 @@
           <ScrollToBottomButton floating onclick={scrollToBottom} />
         </div>
       </div>
-    {:else if isActive && requestPresentation && $collapseIntermediateOutput$ && requestImportantBelow && !deferTranscriptReveal}
-      <div
-        class="pointer-events-none absolute inset-x-0 bottom-3 z-40 flex justify-center"
-        style:margin-bottom="var(--chat-composer-gap)"
-        style:padding-inline-end="{scrollbarGutterWidth}px"
-      >
-        <div class="pointer-events-auto">
-          <Button
-            variant="floating"
-            size="sm"
-            class="rounded-full"
-            onclick={() => requestConversation?.jumpToLatestImportant()}
-            data-testid="request-new-below"
-          >
-            {m.chat_request_newBelow_label()}
-          </Button>
-        </div>
-      </div>
     {/if}
   </div>
 
@@ -9540,13 +9465,7 @@
           data-testid="chat-composer-controls-inner"
           onfocusout={flushPendingDraftWrite}
         >
-          {#if requestPresentation && $collapseIntermediateOutput$}
-            <RequestWatchingTray
-              presentation={requestPresentation}
-              onJump={(id) => void requestConversation?.jumpToRequest(id)}
-              onWatch={onRequestWatch}
-            />
-          {:else if workspace?.id && showTranscriptUtilityCard && $collapseIntermediateOutput$}
+          {#if workspace?.id && showTranscriptUtilityCard && $collapseIntermediateOutput$}
             {#key `${workspace.id}::${agentId}`}
               <div class:regular-chat-content-inset={!isChiefWorkspace}>
                 <EventSubscriptionsCard
@@ -9633,7 +9552,7 @@
                   <!-- A detached transcript never holds the live end, so the way back
                        to it stays available even at the bottom of the window. It shares
                        the watch tray row, at its end. -->
-                  {#if isActive && $collapseIntermediateOutput$ && !requestPresentation && showJumpToLatest && !deferTranscriptReveal}
+                  {#if isActive && $collapseIntermediateOutput$ && showJumpToLatest && !deferTranscriptReveal}
                     <div
                       class="jump-to-latest-slot pointer-events-auto absolute bottom-full right-0 z-20 mb-3"
                     >
