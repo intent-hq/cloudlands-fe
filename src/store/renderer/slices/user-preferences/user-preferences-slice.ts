@@ -222,6 +222,11 @@ export const saveAgentRules = createAction('userPreferences/saveAgentRules');
 export const agentRulesLoaded = createAction<[generation: number, content: string]>(
   'userPreferences/agentRulesLoaded',
 );
+
+/** External `settings:changed` hydration for an open, clean global instructions editor. */
+export const hydrateAgentRules = createAction<[content: string]>(
+  'userPreferences/hydrateAgentRules',
+);
 export const agentRulesSaveStarted = createAction<[generation: number]>(
   'userPreferences/agentRulesSaveStarted',
 );
@@ -634,6 +639,27 @@ userPreferencesReducer.with(agentRulesLoaded, (state, { payload: [generation, co
         },
       },
 );
+userPreferencesReducer.with(hydrateAgentRules, (state, { payload: [content] }) => {
+  const editor = state.agentRulesEditor;
+  if (
+    !editor.active ||
+    editor.loading ||
+    editor.saveStatus === 'saving' ||
+    editor.content.trim() !== editor.persistedContent ||
+    editor.content === content
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    agentRulesEditor: {
+      ...editor,
+      content,
+      originalContent: content,
+      persistedContent: content.trim(),
+    },
+  };
+});
 userPreferencesReducer.with(agentRulesSaveStarted, (state, { payload: [generation] }) =>
   !state.agentRulesEditor.active || state.agentRulesEditor.generation !== generation
     ? state

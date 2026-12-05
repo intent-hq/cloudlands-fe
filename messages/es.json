@@ -975,6 +975,7 @@
   "chat_rpcProposal_reject_label": "Rechazar",
   "chat_rpcProposal_running_label": "Ejecutando…",
   "chat_rpcProposal_resolveFailed_error": "No se pudo completar: {error}",
+  "chat_rpcProposal_parameters_label": "Parámetros",
   "chat_proposalCard_providerOff_description": "{provider} está desactivado, así que {agent} no pudo iniciarse. Elige arriba un modelo de otro proveedor, o activa {provider} en Configuración > Proveedores.",
   "chat_proposalCard_providerOffNoAgent_description": "{provider} está desactivado. Elige arriba un modelo de otro proveedor, o activa {provider} en Configuración > Proveedores.",
   "chat_proposalCard_providerOffSettings_label": "Abrir configuración de proveedores",

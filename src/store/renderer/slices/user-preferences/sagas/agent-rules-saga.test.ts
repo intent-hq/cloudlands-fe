@@ -20,6 +20,7 @@ import {
   saveAgentRules,
   undoAgentRulesChanges,
 } from '../user-preferences-slice';
+import { applySettingsChanges } from '$features/settings/settings-hydration-service';
 import { agentRulesSaga } from './agent-rules-saga';
 
 const rule = { enabled: true, content: 'Original instructions', updatedAt: 1750000000000 };
@@ -249,5 +250,48 @@ describe('agent rules persistence through the live wire adapter', () => {
     expect(editor()).toBe(stopped);
     expect(editor()).toMatchObject({ active: false, saveStatus: 'idle' });
     expect(mocks.request).toHaveBeenCalledTimes(3);
+  });
+
+  it('refreshes an open clean editor from external endUserRules changes without clobbering dirty drafts', async () => {
+    const { send, editor } = start();
+    send(agentRulesEditorOpened());
+    await settle();
+    expect(editor().content).toBe(rule.content);
+
+    applySettingsChanges([
+      {
+        path: 'endUserRules',
+        value: {
+          'base-system-prompt': {
+            enabled: true,
+            content: 'Updated from Assistant chat',
+            updatedAt: 1750000001000,
+          },
+        },
+      },
+    ]);
+    await settle();
+    expect(editor()).toMatchObject({
+      content: 'Updated from Assistant chat',
+      originalContent: 'Updated from Assistant chat',
+      persistedContent: 'Updated from Assistant chat',
+    });
+
+    // Unsaved local edits are preserved when an external update arrives.
+    send(agentRulesContentChanged('Local unsaved edit'));
+    applySettingsChanges([
+      {
+        path: 'endUserRules',
+        value: {
+          'base-system-prompt': {
+            enabled: true,
+            content: 'External overwrite attempt',
+            updatedAt: 1750000002000,
+          },
+        },
+      },
+    ]);
+    await settle();
+    expect(editor().content).toBe('Local unsaved edit');
   });
 });

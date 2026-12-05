@@ -140,6 +140,7 @@ export interface RpcCallProposalCall {
   class?: string;
   summary?: string;
   params: unknown;
+  diff?: ProposalDiffPreview;
 }
 
 /** Daemon-held Assistant calls; resolved only with `agent.resolveRpcProposal`. */

@@ -975,6 +975,7 @@
   "chat_rpcProposal_reject_label": "拒否",
   "chat_rpcProposal_running_label": "実行中…",
   "chat_rpcProposal_resolveFailed_error": "完了できませんでした: {error}",
+  "chat_rpcProposal_parameters_label": "パラメーター",
   "chat_proposalCard_providerOff_description": "{provider} が無効になっているため、{agent} を開始できませんでした。上で別のプロバイダーのモデルを選ぶか、設定 > プロバイダーで {provider} を有効にしてください。",
   "chat_proposalCard_providerOffNoAgent_description": "{provider} は無効になっています。上で別のプロバイダーのモデルを選ぶか、設定 > プロバイダーで {provider} を有効にしてください。",
   "chat_proposalCard_providerOffSettings_label": "プロバイダー設定を開く",

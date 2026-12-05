@@ -975,6 +975,7 @@
   "chat_rpcProposal_reject_label": "拒绝",
   "chat_rpcProposal_running_label": "正在运行…",
   "chat_rpcProposal_resolveFailed_error": "无法完成：{error}",
+  "chat_rpcProposal_parameters_label": "参数",
   "chat_proposalCard_providerOff_description": "{provider} 已关闭，因此 {agent} 无法启动。请在上方选择其他提供方的模型，或在 设置 > 提供方 中开启 {provider}。",
   "chat_proposalCard_providerOffNoAgent_description": "{provider} 已关闭。请在上方选择其他提供方的模型，或在 设置 > 提供方 中开启 {provider}。",
   "chat_proposalCard_providerOffSettings_label": "打开提供方设置",

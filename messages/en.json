@@ -973,6 +973,7 @@
   "chat_rpcProposal_reject_label": "Reject",
   "chat_rpcProposal_running_label": "Running…",
   "chat_rpcProposal_resolveFailed_error": "Could not finish: {error}",
+  "chat_rpcProposal_parameters_label": "Parameters",
   "chat_proposalCard_providerOff_description": "{provider} is turned off, so {agent} couldn't start. Pick a model from another provider above, or turn {provider} on in Settings > Providers.",
   "chat_proposalCard_providerOffNoAgent_description": "{provider} is turned off. Pick a model from another provider above, or turn {provider} on in Settings > Providers.",
   "chat_proposalCard_providerOffSettings_label": "Open provider settings",
