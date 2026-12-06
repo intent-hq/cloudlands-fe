@@ -2,17 +2,18 @@ import { runSaga, stdChannel } from 'redux-saga';
 import { describe, expect, it, vi } from 'vitest';
 import {
   parseProviderAuthFlowSnapshot,
+  type ProviderAuthCallbackRelayResult,
   type ProviderAuthFlowSnapshot,
 } from '$shared/provider-auth-flow';
 import {
   checkSingleProviderRequested,
-  ensureProvidersChecked,
   providerLoginTerminalFallbackRequested,
 } from '$store/renderer/slices/agent-availability/agent-availability-slice';
 import {
   providerProfileCheckRequested,
   providerProfileSavedFolderSignInRequested,
   providerProfilesRequested,
+  providerSettingsSessionOpened,
 } from '$store/renderer/slices/provider-settings/provider-settings-slice';
 import { hostExecutionConnectionChanged } from '$store/renderer/slices/host-execution/host-execution-slice';
 import { stashAuthFlowCode } from './auth-flow-code-stash';
@@ -394,7 +395,7 @@ describe('providerAuthFlowSaga', () => {
       isLocal: false,
       deps: {
         // Relay stays pending until stopped or timed out.
-        waitCallbackRelay: vi.fn(() => new Promise(() => {})),
+        waitCallbackRelay: vi.fn(() => new Promise<ProviderAuthCallbackRelayResult>(() => {})),
       },
     });
     try {
@@ -648,11 +649,11 @@ describe('providerAuthFlowSaga', () => {
       isLocal: false,
       deps: {
         isSupported,
-        waitCallbackRelay: vi.fn(() => new Promise(() => {})),
+        waitCallbackRelay: vi.fn(() => new Promise<ProviderAuthCallbackRelayResult>(() => {})),
       },
     });
     try {
-      h.dispatch(ensureProvidersChecked());
+      h.dispatch(providerSettingsSessionOpened('settings'));
       await flush();
       expect(h.getSlice().supported).toBe(true);
       expect(h.getSlice().capabilityKnown).toBe(true);
@@ -675,7 +676,7 @@ describe('providerAuthFlowSaga', () => {
       expect(h.deps.cancelFlow).not.toHaveBeenCalled();
 
       // Next capability check queries the new daemon cleanly.
-      h.dispatch(ensureProvidersChecked());
+      h.dispatch(providerSettingsSessionOpened('settings'));
       await flush();
       expect(h.getSlice().supported).toBe(false);
       expect(h.getSlice().capabilityKnown).toBe(true);

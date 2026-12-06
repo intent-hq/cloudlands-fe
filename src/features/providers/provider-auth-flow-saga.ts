@@ -27,8 +27,6 @@ import { selectIsDaemonLocal } from '$store/renderer/slices/daemon-health/daemon
 import { hostExecutionConnectionChanged } from '$store/renderer/slices/host-execution/host-execution-slice';
 import {
   checkSingleProviderRequested,
-  ensureProvidersChecked,
-  providerAvailabilityPanelOpened,
   providerLoginTerminalFallbackRequested,
 } from '$store/renderer/slices/agent-availability/agent-availability-slice';
 import {
@@ -594,11 +592,7 @@ function* useTerminalWorker() {
 
 export function* providerAuthFlowSaga(deps: ProviderAuthFlowSagaDeps = defaultDeps) {
   yield* all([
-    takeLatest(
-      [providerSettingsSessionOpened, providerAvailabilityPanelOpened, ensureProvidersChecked],
-      refreshCapabilityWorker,
-      deps,
-    ),
+    takeLatest(providerSettingsSessionOpened, refreshCapabilityWorker, deps),
     takeLatest(claudeAuthFlowRequested, runFlowWorker, deps),
     takeLatest(claudeAuthFlowSubmitCodeRequested, submitCodeWorker, deps),
     takeLatest(claudeAuthFlowRetryRequested, retryWorker),
