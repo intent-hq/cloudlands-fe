@@ -35,6 +35,33 @@ describe('activity title display', () => {
     expect(title).not.toContain('`');
   });
 
+  it('uses workspace_api summary instead of raw Antigravity MCP title', () => {
+    const event = toolCallEvent('Run mcp_workspace-mcp_workspace_api');
+    event.data = {
+      title: 'Run mcp_workspace-mcp_workspace_api',
+      toolName: 'workspace_api',
+      input: {
+        code: 'return await ws.workspace.details()',
+        summary: 'Read workspace details',
+        _acpTitle: 'Run mcp_workspace-mcp_workspace_api',
+      },
+    };
+
+    expect(getActivityTitle(event)).toBe('Read workspace details');
+  });
+
+  it('never leaks raw Antigravity MCP titles when summary is absent', () => {
+    const event = toolCallEvent('Run mcp_workspace-mcp_workspace_api');
+    event.data = {
+      title: 'Run mcp_workspace-mcp_workspace_api',
+      toolName: 'Run mcp_workspace-mcp_workspace_api',
+      toolKind: 'other',
+    };
+
+    expect(getActivityTitle(event)).not.toContain('mcp_');
+    expect(getActivityTitle(event)).not.toContain('workspace_api');
+  });
+
   it('shows a compact excerpt for agent messages', () => {
     const event: WorkspaceEvent = {
       ...toolCallEvent(''),

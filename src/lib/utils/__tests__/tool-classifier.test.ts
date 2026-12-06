@@ -1119,6 +1119,54 @@ describe('tool-classifier', () => {
       expect(result.hidden).toBeFalsy();
       expect(result.verb).toBe('Reading spec note');
     });
+
+    it('should prefer summary over Antigravity Run mcp_ _acpTitle', () => {
+      const result = classifyTool('Run mcp_workspace-mcp_workspace_api', {
+        code: 'return await ws.workspace.details()',
+        summary: 'Read workspace details',
+        toolSummary: 'Workspace details',
+        _acpTitle: 'Run mcp_workspace-mcp_workspace_api',
+      });
+
+      expect(result.hidden).toBeFalsy();
+      expect(result.verb).toBe('Read workspace details');
+      expect(result.mcpSource).toBe('workspace-mcp');
+    });
+
+    it('should prefer summary when daemon normalized name to workspace_api but _acpTitle is Antigravity Run mcp_', () => {
+      const result = classifyTool('workspace_api', {
+        code: 'return await ws.workspace.details()',
+        summary: 'Read workspace details',
+        toolSummary: 'Workspace details',
+        _acpTitle: 'Run mcp_workspace-mcp_workspace_api',
+      });
+
+      expect(result.hidden).toBeFalsy();
+      expect(result.verb).toBe('Read workspace details');
+    });
+
+    it('should fall back to toolSummary when workspace_api summary is empty on Antigravity', () => {
+      const result = classifyTool('Run mcp_workspace-mcp_workspace_api', {
+        code: 'return await ws.workspace.details()',
+        summary: '',
+        toolSummary: 'Workspace details',
+        _acpTitle: 'Run mcp_workspace-mcp_workspace_api',
+      });
+
+      expect(result.hidden).toBeFalsy();
+      expect(result.verb).toBe('Workspace details');
+    });
+
+    it('should prefer summary over mixed mcp__workspace-mcp_workspace_api _acpTitle', () => {
+      const result = classifyTool('workspace_api', {
+        code: 'return await ws.workspace.details()',
+        summary: 'Read workspace details',
+        _acpTitle: 'Run mcp__workspace-mcp_workspace_api',
+      });
+
+      expect(result.hidden).toBeFalsy();
+      expect(result.verb).toBe('Read workspace details');
+    });
   });
 
   describe('workspace_api with no usable label (hidden rows)', () => {
@@ -1170,6 +1218,25 @@ describe('tool-classifier', () => {
       expect(result.hidden).toBe(true);
     });
 
+    it('hides Antigravity Run mcp_workspace-mcp_workspace_api while summary is not yet present', () => {
+      const result = classifyTool('Run mcp_workspace-mcp_workspace_api', {
+        _acpTitle: 'Run mcp_workspace-mcp_workspace_api',
+      });
+
+      expect(result.hidden).toBe(true);
+      expect(result.verb).toBe('');
+      expect(result.subject).toBeNull();
+    });
+
+    it('hides Antigravity Run mcp__workspace-mcp_workspace_api when input is empty', () => {
+      const result = classifyTool('Run mcp__workspace-mcp_workspace_api', {
+        _acpTitle: 'Run mcp__workspace-mcp_workspace_api',
+      });
+
+      expect(result.hidden).toBe(true);
+      expect(result.verb).toBe('');
+    });
+
     it('shows the summary once it streams in for the same call shape', () => {
       const result = classifyTool('mcp__workspace-mcp__workspace_api', {
         code: 'return await ws.note.read("spec")',
@@ -1209,6 +1276,17 @@ describe('tool-classifier', () => {
       expect(result.hidden).toBeFalsy();
       expect(result.verb).not.toContain('mcp__');
     });
+
+    it('classifies an Antigravity Run mcp_<server>_<tool> call cleanly instead of as terminal', () => {
+      const result = classifyTool('Run mcp_github_list_issues', {
+        _acpTitle: 'Run mcp_github_list_issues',
+      });
+
+      expect(result.hidden).toBeFalsy();
+      expect(result.category).not.toBe('terminal');
+      expect(result.mcpSource).toBe('github');
+      expect(result.verb.toLowerCase()).not.toContain('mcp_');
+    });
   });
 
   describe('cleanToolName', () => {
@@ -1219,6 +1297,18 @@ describe('tool-classifier', () => {
 
     it('strips the mcp.<server>. prefix', () => {
       expect(cleanToolName('mcp.workspace-mcp.workspace_api')).toBe('workspace_api');
+    });
+
+    it('strips Antigravity Run/Running and mcp_<server>_ prefixes', () => {
+      expect(cleanToolName('mcp_workspace-mcp_workspace_api')).toBe('workspace_api');
+      expect(cleanToolName('Run mcp_workspace-mcp_workspace_api')).toBe('workspace_api');
+      expect(cleanToolName('Running mcp_workspace-mcp_workspace_api')).toBe('workspace_api');
+      expect(cleanToolName('Run mcp_workspace-mcp_workspace_api?')).toBe('workspace_api');
+      expect(cleanToolName('Run mcp_github_list_issues')).toBe('github_list_issues');
+      expect(cleanToolName('Run mcp__workspace-mcp__workspace_api')).toBe('workspace_api');
+      expect(cleanToolName('Run mcp.workspace-mcp.workspace_api')).toBe('workspace_api');
+      expect(extractMcpSource('Run mcp_workspace-mcp_workspace_api')).toBe('workspace-mcp');
+      expect(extractMcpSource('mcp_github_list_issues')).toBe('github');
     });
 
     it('handles empty and nullish names', () => {
@@ -1236,6 +1326,18 @@ describe('tool-classifier', () => {
 
     it('detects mcp. prefixed names', () => {
       expect(isRawMcpName('mcp.workspace-mcp.workspace_api')).toBe(true);
+    });
+
+    it('detects Antigravity mcp_<server>_<tool> and Run-wrapped raw MCP titles', () => {
+      expect(isRawMcpName('mcp_workspace-mcp_workspace_api')).toBe(true);
+      expect(isRawMcpName('Run mcp_workspace-mcp_workspace_api')).toBe(true);
+      expect(isRawMcpName('Running mcp_workspace-mcp_workspace_api')).toBe(true);
+      expect(isRawMcpName('Run mcp_workspace-mcp_workspace_api?')).toBe(true);
+      expect(isRawMcpName('Run mcp__workspace-mcp_workspace_api')).toBe(true);
+      expect(isRawMcpName('Run mcp__workspace-mcp__workspace_api')).toBe(true);
+      expect(isRawMcpName('Run mcp.workspace-mcp.workspace_api')).toBe(true);
+      expect(isRawMcpName('mcp_foo')).toBe(false);
+      expect(isRawMcpName('Run update_steps')).toBe(false);
     });
 
     it('is false for cleaned names and nullish values', () => {
