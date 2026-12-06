@@ -4,8 +4,13 @@
  * The composer gate reads the capability and the two settings from the store.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { AgentSession } from '$shared/types';
+import type { AgentSession, Workspace } from '$shared/types';
 import { store } from '$store/renderer/store';
+import { selectPrincipalActionContext } from '$store/renderer/slices/principal/principal-selectors';
+import {
+  setWorkspaceEntity,
+  setWorkspaceHasLoaded,
+} from '$store/renderer/slices/workspace/workspace-slice';
 import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
 import { resumePromptForSend } from './resume-cost-gate';
 import { resumePromptEnabledHydrated, resumePromptThresholdHydrated } from './resume-cost-slice';
@@ -24,6 +29,29 @@ const session = {
   },
 } as AgentSession;
 
+function admit(
+  role: 'owner' | 'guest',
+  capabilities: Parameters<typeof admitLegacyPrincipal>[1],
+): void {
+  admitLegacyPrincipal(role, capabilities);
+  store.dispatch(
+    setWorkspaceEntity({
+      id: 'ws-1',
+      title: 'Workspace',
+      status: 'active',
+      myRole: role === 'owner' ? 'owner' : 'collaborator',
+      canManage: role === 'owner',
+    } as Workspace),
+  );
+  store.dispatch(
+    Reflect.apply(setWorkspaceHasLoaded, null, [
+      true,
+      'local',
+      selectPrincipalActionContext.select(store.state),
+    ]),
+  );
+}
+
 const gate = () => resumePromptForSend(store.state, 'agent-1', { session, now: NOW });
 
 describe('resumePromptForSend', () => {
@@ -32,22 +60,27 @@ describe('resumePromptForSend', () => {
   });
 
   it('asks on a daemon with agentCompact and the default settings', () => {
-    admitLegacyPrincipal('owner', { agentCompact: 1, agentHandOff: 1 });
+    admit('owner', { agentCompact: 1, agentHandOff: 1 });
     expect(gate()).toMatchObject({ canCompact: true, canHandOff: true, usedTokens: 250_000 });
   });
 
   it('never asks on an older daemon', () => {
-    admitLegacyPrincipal('owner');
+    admit('owner', {});
     expect(gate()).toBeNull();
   });
 
   it('offers no hand-off without agentHandOff', () => {
-    admitLegacyPrincipal('owner', { agentCompact: 1 });
+    admit('owner', { agentCompact: 1 });
     expect(gate()?.canHandOff).toBe(false);
   });
 
+  it('offers compact but no hand-off to a guest who cannot create agents', () => {
+    admit('guest', { agentCompact: 1, agentHandOff: 1 });
+    expect(gate()).toMatchObject({ canCompact: true, canHandOff: false });
+  });
+
   it('follows the prompt settings', () => {
-    admitLegacyPrincipal('owner', { agentCompact: 1, agentHandOff: 1 });
+    admit('owner', { agentCompact: 1, agentHandOff: 1 });
     store.dispatch(resumePromptThresholdHydrated(300_000));
     expect(gate()).toBeNull();
     store.dispatch(resumePromptThresholdHydrated(null));

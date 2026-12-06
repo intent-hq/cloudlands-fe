@@ -10,6 +10,7 @@ import {
   selectAgentCompactSupported,
   selectAgentHandOffSupported,
 } from '$store/renderer/slices/principal/principal-selectors';
+import { selectHidesAgentCreationActions } from '$store/renderer/slices/workspace/workspace-selectors';
 import {
   selectResumePromptEnabled,
   selectResumePromptThresholdTokens,
@@ -26,7 +27,11 @@ export function resumePromptForSend(
   return resumePromptFor({
     session: session ? { ...session, id: agentId } : null,
     compactSupported: selectAgentCompactSupported.select(state),
-    handOffSupported: selectAgentHandOffSupported.select(state),
+    // agent.handOff needs agent-creation rights (owner or guest Manager).
+    handOffSupported:
+      selectAgentHandOffSupported.select(state) &&
+      !!session &&
+      !selectHidesAgentCreationActions.select(state, session.workspaceId),
     enabled: selectResumePromptEnabled.select(state),
     thresholdTokens: selectResumePromptThresholdTokens.select(state),
     responding: selectAgentIsResponding.select(state, agentId),
