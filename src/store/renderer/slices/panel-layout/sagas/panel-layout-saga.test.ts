@@ -2384,7 +2384,7 @@ describe('panelLayoutSaga', () => {
           await settle();
           loadSpec(run, '');
           const panelId = run.getState().panelLayout.byWorkspaceId[WS_1].focusedPanelId;
-          if (edit === 'close all') run.dispatch(closeAllTabs(WS_1, panelId));
+          if (edit === 'close all') run.dispatch(closeAllTabs(WS_1, panelId ?? undefined));
           if (edit === 'resize') run.dispatch(resizePanelLayoutRightEdge(WS_1, 720, 1200, 1200));
           if (edit === 'open and close the spec') {
             run.dispatch(
