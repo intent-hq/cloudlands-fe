@@ -28,6 +28,9 @@
   import { isPlainFolderWorkspace } from '$lib/utils/plain-folder-workspace';
   import { HOME_SET_ASIDE_GROUP } from './home-set-aside';
   import { isHomeRangeClick } from './home-multi-select';
+  import { openHomeWorkspaceInBackgroundFromEvent } from './home-workspace-opening';
+  import { store } from '$store/renderer/store';
+  import { restoreWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
 
   interface HomeListSection {
     id: string;
@@ -76,6 +79,7 @@
   } = $props();
 
   const asideIds = $derived(new Set(aside.map((workspace) => workspace.id)));
+  const openInBackground = (id: string) => store.dispatch(restoreWorkspaceTab(id));
   function isLive(workspace: Workspace): boolean {
     return (
       workspace.status !== WorkspaceStatusEnum.Archived &&
@@ -144,9 +148,13 @@
   <ListRow
     class="home-list-row h-12 items-center border-b border-border px-3 py-1"
     data-home-workspace={item.id}
-    onclick={(event) => onopen(event, item.id)}
+    onclick={(event) => {
+      if (!openHomeWorkspaceInBackgroundFromEvent(event, item.id, openInBackground))
+        onopen(event, item.id);
+    }}
+    onauxclick={(event) => openHomeWorkspaceInBackgroundFromEvent(event, item.id, openInBackground)}
     onmousedown={(event) => {
-      if (isHomeRangeClick(event)) event.preventDefault();
+      if (isHomeRangeClick(event) || event.button === 1) event.preventDefault();
     }}
     oncontextmenu={(event) => onmenu(event, item)}
   >
@@ -194,6 +202,7 @@
             ><Tooltip.Trigger
               >{#snippet child({ props: homeTooltipProps })}<span
                   {...homeTooltipProps}
+                  data-home-workspace-title
                   class="home-row-title truncate font-medium">{displayTitle}</span
                 >{/snippet}</Tooltip.Trigger
             ><Tooltip.Content>{displayTitle}</Tooltip.Content></Tooltip.Root
