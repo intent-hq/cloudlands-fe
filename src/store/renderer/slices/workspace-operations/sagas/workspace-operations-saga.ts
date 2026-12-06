@@ -33,7 +33,7 @@ import { createLogger } from '$lib/utils/client-logger';
 import type { WorkspaceProposalApplyPayload } from '$shared/app-workspace-operations';
 import { WORKSPACE_CHANNELS } from '$shared/ipc/channels';
 import { m } from '$shared/paraglide/messages.js';
-import { WorkspaceStatusEnum, type Workspace } from '$shared/types';
+import { WorkspaceStatusEnum, type ContextLink, type Workspace } from '$shared/types';
 import type { WorkspaceId } from '$shared/types/branded-ids';
 import { isBulkOperationProposal, isWorkspaceCreateProposal } from '$shared/types/proposal';
 import { navigateAwayIfViewing } from '$features/workspace/navigate-away-if-viewing';
@@ -1027,9 +1027,21 @@ function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGener
       origin,
     });
     const result = yield* call([workspaceClient, workspaceClient.create], request);
+    // Seed the same layout as a workspace created from the initializer, so
+    // its Spec opens on first write instead of as an empty pane.
+    const bootstrapLayout = (workspaceId: string, agentId: string | null, links?: ContextLink[]) =>
+      bootstrapNewWorkspaceLayout(
+        workspaceId,
+        agentId,
+        request.initialAgent?.name ?? m.workspace_fileChanges_agent_label(),
+        undefined,
+        links ?? request.contextLinks ?? [],
+      );
     if (!result.ok && result.errorCode === 'launch-failed') {
       // The workspace committed and the daemon resolved the card applied; only
       // its first agent failed to start (PROTOCOL nodes.md "Placement subset").
+      const keptId = result.launchFailure?.workspaceId;
+      if (keptId) yield* put(bootstrapLayout(keptId, null));
       yield* applyLaunchFailedProposal(proposalId, result.launchFailure, result.error);
       return;
     }
@@ -1042,15 +1054,11 @@ function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGener
       rememberWorkspaceInitializerRecentSpecialist(request.initialAgent?.specialist ?? null),
     );
     yield* put(setWorkspaceEntity(result.data.workspace));
-    // Seed the same layout as a workspace created from the initializer, so
-    // its Spec opens on first write instead of as an empty pane.
     yield* put(
-      bootstrapNewWorkspaceLayout(
+      bootstrapLayout(
         result.data.workspace.id,
         result.data.initialAgent?.id ?? null,
-        request.initialAgent?.name ?? m.workspace_fileChanges_agent_label(),
-        undefined,
-        result.data.workspace.contextLinks ?? request.contextLinks ?? [],
+        result.data.workspace.contextLinks,
       ),
     );
     // Show the new workspace in the tab strip without focusing it: the user

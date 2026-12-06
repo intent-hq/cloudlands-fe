@@ -217,6 +217,7 @@ import {
   applyLocalNoteUpdate,
   applyNoteUpdated,
   loadWorkspaceNotesSucceeded,
+  noteMetadataPushed,
   workspaceNotesReducer,
 } from '../../workspace-notes/workspace-notes-slice';
 import {
@@ -2344,6 +2345,29 @@ describe('panelLayoutSaga', () => {
         expect(tabs(run)).toEqual([
           expect.objectContaining({ type: 'agent', agentId: 'coordinator' }),
         ]);
+        await cancelSaga(run.task);
+      });
+
+      it('waits for the notes load before judging a Spec pushed early as empty', async () => {
+        const run = startRestoreSaga(undefined, [coordinator]);
+        await settle();
+        const { content: _content, ...metadata } = specNote('');
+        run.dispatch(noteMetadataPushed(WS_1, metadata));
+        run.dispatch(setAgents(WS_1, [coordinator]));
+        loadSpec(run, '# Written plan');
+        expectPair(run, 'coordinator');
+        await cancelSaga(run.task);
+      });
+
+      it('opens a Spec whose body has not been fetched yet', async () => {
+        const run = startRestoreSaga(undefined, [coordinator]);
+        await settle();
+        run.dispatch(
+          loadWorkspaceNotesSucceeded([WS_1], {
+            [WS_1]: [{ ...specNote(''), contentLength: 42 }],
+          }),
+        );
+        expectPair(run, 'coordinator');
         await cancelSaga(run.task);
       });
 

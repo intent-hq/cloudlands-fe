@@ -1346,6 +1346,12 @@ describe('workspaceOperationsSaga', () => {
     expect(entry).toMatchObject({ status: 'applied', result: { workspaceId: 'ws-kept' } });
     expect(entry?.result?.launchError).toContain('Mac mini went offline');
     expect(mocks.notify.error).not.toHaveBeenCalled();
+    // The kept workspace still defers its Spec; the agent resolves when one starts.
+    expect(run.state().panelLayout.byWorkspaceId['ws-kept']?.newWorkspaceLifecycle).toMatchObject({
+      revealSpecOnFirstWrite: true,
+      initialAgentPending: true,
+      spec: { state: 'deferred' },
+    });
     run.task.cancel();
     await run.task.toPromise();
   });
