@@ -1,27 +1,56 @@
+// @vitest-environment node
 // @ui-invariant
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import {
+  collectDesignTokenAudit,
+  formatDesignTokenAudit,
+  runDesignTokenAudit,
+} from './design-token-audit.mjs';
 
 const script = path.resolve(process.cwd(), 'scripts/design-token-audit.mjs');
 
-function audit(mode: string): string {
-  return execFileSync(process.execPath, [script, mode], { encoding: 'utf8' }).trim();
+let repoAuditPromise: ReturnType<typeof collectDesignTokenAudit> | undefined;
+function getRepoAudit() {
+  repoAuditPromise ??= collectDesignTokenAudit();
+  return repoAuditPromise;
 }
 
 describe('design token audit', () => {
-  it('passes all token ratchets without undefined references', () => {
-    const result = spawnSync(process.execPath, [script, 'check'], { encoding: 'utf8' });
-    expect(result.status).toBe(0);
-    expect(result.stderr).toBe('');
-    expect(audit('undefined')).toBe('');
+  it('passes all token ratchets without undefined references', async () => {
+    const repoAudit = await getRepoAudit();
+    const check = formatDesignTokenAudit('check', repoAudit);
+    expect(check.exitCode).toBe(0);
+    expect(check.stderr).toBe('');
+    expect(formatDesignTokenAudit('undefined', repoAudit).stdout).toBe('');
+
+    const directory = mkdtempSync(path.join(tmpdir(), 'design-token-audit-'));
+    try {
+      writeFileSync(
+        path.join(directory, 'smoke.svelte'),
+        '<style>.ok { --smoke-token: 1px; gap: var(--smoke-token); }</style>',
+      );
+      const cli = spawnSync(process.execPath, [script, 'check'], {
+        encoding: 'utf8',
+        env: { ...process.env, DESIGN_TOKEN_AUDIT_SOURCE_ROOT: directory },
+      });
+      expect(cli.status).toBe(0);
+      expect(cli.stderr).toBe('');
+      expect(cli.stdout).toContain('token audit passed;');
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
-  it('produces deterministic, sorted approved-token and alias inventories', () => {
-    const approved = audit('approved').split('\n');
-    const aliases = audit('aliases').split('\n');
+  it('produces deterministic, sorted approved-token and alias inventories', async () => {
+    const repoAudit = await getRepoAudit();
+    const approvedOutput = formatDesignTokenAudit('approved', repoAudit).stdout;
+    const aliasesOutput = formatDesignTokenAudit('aliases', repoAudit).stdout;
+    const approved = approvedOutput.split('\n');
+    const aliases = aliasesOutput.split('\n');
     expect(new Set(approved).size).toBe(approved.length);
     expect(approved).toContain('--background');
     expect(approved).toContain('--danger');
@@ -34,21 +63,42 @@ describe('design token audit', () => {
     expect(approved).not.toContain('--destructive-foreground');
     expect(approved).not.toContain('--error-foreground');
     expect(aliases.every((line) => line.split('\t').length === 4)).toBe(true);
-    expect(audit('approved')).toBe(audit('approved'));
-    expect(audit('aliases')).toBe(audit('aliases'));
+    expect((await runDesignTokenAudit('approved')).stdout).toBe(approvedOutput);
+    expect(formatDesignTokenAudit('aliases', repoAudit).stdout).toBe(aliasesOutput);
+
+    const sampleAliasToken = aliases[0]?.split('\t')[0];
+    if (sampleAliasToken) {
+      const directory = mkdtempSync(path.join(tmpdir(), 'design-token-audit-'));
+      try {
+        writeFileSync(
+          path.join(directory, 'b.svelte'),
+          `<div style="color: var(${sampleAliasToken})" />`,
+        );
+        writeFileSync(
+          path.join(directory, 'a.svelte'),
+          `<div style="color: var(${sampleAliasToken})" />`,
+        );
+        const first = (await runDesignTokenAudit('aliases', { sourceRoot: directory })).stdout;
+        const second = (await runDesignTokenAudit('aliases', { sourceRoot: directory })).stdout;
+        expect(first).toBe(second);
+        const aliasLine = first
+          .split('\n')
+          .find((line) => line.startsWith(`${sampleAliasToken}\t`));
+        expect(aliasLine).toMatch(/a\.svelte,.*b\.svelte$/);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
   });
 
-  it('recognizes the Sonner height without exempting retired or unknown tokens', () => {
+  it('recognizes the Sonner height without exempting retired or unknown tokens', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'design-token-audit-'));
     try {
       writeFileSync(
         path.join(directory, 'product.svelte'),
         '<div style="height: var(--front-toast-height); width: var(--front-toast-width); font-size: var(--text-body); line-height: var(--text-caption)" />',
       );
-      const output = execFileSync(process.execPath, [script, 'undefined'], {
-        encoding: 'utf8',
-        env: { ...process.env, DESIGN_TOKEN_AUDIT_SOURCE_ROOT: directory },
-      });
+      const { stdout: output } = await runDesignTokenAudit('undefined', { sourceRoot: directory });
       expect(output).not.toContain('--front-toast-height');
       expect(output).toContain('--front-toast-width');
       expect(output).toContain('--text-body');
@@ -58,7 +108,7 @@ describe('design token audit', () => {
     }
   });
 
-  it('keeps rendered note preview custom properties backed by canonical tokens', () => {
+  it('keeps rendered note preview custom properties backed by canonical tokens', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'design-token-audit-'));
     try {
       for (const relativePath of [
@@ -70,27 +120,21 @@ describe('design token audit', () => {
           readFileSync(path.resolve(process.cwd(), relativePath), 'utf8'),
         );
       }
-      const output = execFileSync(process.execPath, [script, 'undefined'], {
-        encoding: 'utf8',
-        env: { ...process.env, DESIGN_TOKEN_AUDIT_SOURCE_ROOT: directory },
-      });
+      const { stdout: output } = await runDesignTokenAudit('undefined', { sourceRoot: directory });
       expect(output.trim()).toBe('');
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
   });
 
-  it('recognizes the Bits UI Select height without exempting other custom properties', () => {
+  it('recognizes the Bits UI Select height without exempting other custom properties', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'design-token-audit-'));
     try {
       writeFileSync(
         path.join(directory, 'product.svelte'),
         '<div style="max-height: var(--bits-select-content-available-height); width: var(--bits-select-content-available-width); height: var(--bits-select-content-available-heigth)" />',
       );
-      const output = execFileSync(process.execPath, [script, 'undefined'], {
-        encoding: 'utf8',
-        env: { ...process.env, DESIGN_TOKEN_AUDIT_SOURCE_ROOT: directory },
-      });
+      const { stdout: output } = await runDesignTokenAudit('undefined', { sourceRoot: directory });
       expect(output).not.toContain('--bits-select-content-available-height');
       expect(output).toContain('--bits-select-content-available-width');
       expect(output).toContain('--bits-select-content-available-heigth');
@@ -99,17 +143,14 @@ describe('design token audit', () => {
     }
   });
 
-  it('recognizes Bits UI menu sizing without exempting other menu properties', () => {
+  it('recognizes Bits UI menu sizing without exempting other menu properties', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'design-token-audit-'));
     try {
       writeFileSync(
         path.join(directory, 'product.svelte'),
         '<div style="width: var(--bits-dropdown-menu-anchor-width); min-width: var(--bits-dropdown-menu-anchor-wdith); max-width: var(--bits-dropdown-menu-content-available-width); max-height: var(--bits-menu-content-available-height); transform-origin: var(--bits-dropdown-menu-content-transform-origin)" />',
       );
-      const output = execFileSync(process.execPath, [script, 'undefined'], {
-        encoding: 'utf8',
-        env: { ...process.env, DESIGN_TOKEN_AUDIT_SOURCE_ROOT: directory },
-      });
+      const { stdout: output } = await runDesignTokenAudit('undefined', { sourceRoot: directory });
       expect(output).not.toContain('--bits-dropdown-menu-content-available-width');
       expect(output).not.toContain('--bits-menu-content-available-height');
       expect(output).not.toContain('--bits-dropdown-menu-anchor-width');
@@ -120,17 +161,14 @@ describe('design token audit', () => {
     }
   });
 
-  it('rejects an allowlisted adapter token outside its owned files', () => {
+  it('rejects an allowlisted adapter token outside its owned files', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'design-token-audit-'));
     try {
       writeFileSync(
         path.join(directory, 'product.svelte'),
         '<div style="color: var(--color-bg)" />',
       );
-      const output = execFileSync(process.execPath, [script, 'undefined'], {
-        encoding: 'utf8',
-        env: { ...process.env, DESIGN_TOKEN_AUDIT_SOURCE_ROOT: directory },
-      });
+      const { stdout: output } = await runDesignTokenAudit('undefined', { sourceRoot: directory });
       expect(output).toContain('--color-bg');
       expect(output).toContain('product.svelte');
       expect(output).toContain('use an approved semantic role');
@@ -139,7 +177,7 @@ describe('design token audit', () => {
     }
   });
 
-  it('recognizes literal runtime custom-property definitions', () => {
+  it('recognizes literal runtime custom-property definitions', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'design-token-audit-'));
     try {
       writeFileSync(
@@ -149,17 +187,14 @@ describe('design token audit', () => {
           "const staticUse = 'var(--runtime-static)';",
         ].join('\n'),
       );
-      const output = execFileSync(process.execPath, [script, 'undefined'], {
-        encoding: 'utf8',
-        env: { ...process.env, DESIGN_TOKEN_AUDIT_SOURCE_ROOT: directory },
-      });
+      const { stdout: output } = await runDesignTokenAudit('undefined', { sourceRoot: directory });
       expect(output.trim()).toBe('');
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
   });
 
-  it('rejects a component-scoped redeclaration of a shared sidebar token', () => {
+  it('rejects a component-scoped redeclaration of a shared sidebar token', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'design-token-audit-'));
     try {
       writeFileSync(
@@ -178,11 +213,8 @@ describe('design token audit', () => {
         path.join(directory, 'shell.ct.spec.ts'),
         "root.style.setProperty('--sidebar', '0 0% 100%');",
       );
-      const result = spawnSync(process.execPath, [script, 'check'], {
-        encoding: 'utf8',
-        env: { ...process.env, DESIGN_TOKEN_AUDIT_SOURCE_ROOT: directory },
-      });
-      expect(result.status).toBe(1);
+      const result = await runDesignTokenAudit('check', { sourceRoot: directory });
+      expect(result.exitCode).toBe(1);
       const lines = result.stderr.trim().split('\n');
       expect(lines).toEqual(
         expect.arrayContaining([
@@ -198,7 +230,7 @@ describe('design token audit', () => {
     }
   });
 
-  it('recognizes Svelte style directive custom-property definitions without exempting other properties', () => {
+  it('recognizes Svelte style directive custom-property definitions without exempting other properties', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'design-token-audit-'));
     try {
       writeFileSync(
@@ -243,10 +275,7 @@ describe('design token audit', () => {
           '</style>',
         ].join('\n'),
       );
-      const output = execFileSync(process.execPath, [script, 'undefined'], {
-        encoding: 'utf8',
-        env: { ...process.env, DESIGN_TOKEN_AUDIT_SOURCE_ROOT: directory },
-      });
+      const { stdout: output } = await runDesignTokenAudit('undefined', { sourceRoot: directory });
       expect(output).not.toContain('--fixture-scale');
       expect(output).not.toContain('--fixture-quoted');
       expect(output).not.toContain('--fixture-inline');
@@ -261,7 +290,7 @@ describe('design token audit', () => {
     }
   });
 
-  it('ignores negative assertions without accepting dynamic definitions or positive assertions', () => {
+  it('ignores negative assertions without accepting dynamic definitions or positive assertions', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'design-token-audit-'));
     try {
       writeFileSync(
@@ -277,10 +306,7 @@ describe('design token audit', () => {
           "expect(source).toContain('var(--asserted-token)');",
         ].join('\n'),
       );
-      const output = execFileSync(process.execPath, [script, 'undefined'], {
-        encoding: 'utf8',
-        env: { ...process.env, DESIGN_TOKEN_AUDIT_SOURCE_ROOT: directory },
-      });
+      const { stdout: output } = await runDesignTokenAudit('undefined', { sourceRoot: directory });
       expect(output).toContain('--runtime-dynamic');
       expect(output).toContain('--runtime-template-dynamic');
       expect(output).toContain('--runtime-offset-unrelated');
@@ -291,7 +317,7 @@ describe('design token audit', () => {
     }
   });
 
-  it('does not let an unterminated utility assertion consume later lines', () => {
+  it('does not let an unterminated utility assertion consume later lines', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'design-token-audit-'));
     try {
       writeFileSync(
@@ -301,10 +327,7 @@ describe('design token audit', () => {
           "const className = 'w-[42px]';",
         ].join('\n'),
       );
-      const output = execFileSync(process.execPath, [script, 'raw'], {
-        encoding: 'utf8',
-        env: { ...process.env, DESIGN_TOKEN_AUDIT_SOURCE_ROOT: directory },
-      });
+      const { stdout: output } = await runDesignTokenAudit('raw', { sourceRoot: directory });
       expect(output).toContain('arbitrary\t1');
       expect(output).toContain('scanner.test.ts\t0\t1');
     } finally {
@@ -345,15 +368,12 @@ describe('design token audit', () => {
     });
   });
 
-  it('reports the file, raw utility, and replacement family when a ratchet grows', () => {
+  it('reports the file, raw utility, and replacement family when a ratchet grows', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'design-token-audit-'));
     try {
       writeFileSync(path.join(directory, 'product.svelte'), 'bg-red-500 '.repeat(903));
-      const result = spawnSync(process.execPath, [script, 'check'], {
-        encoding: 'utf8',
-        env: { ...process.env, DESIGN_TOKEN_AUDIT_SOURCE_ROOT: directory },
-      });
-      expect(result.status).toBe(1);
+      const result = await runDesignTokenAudit('check', { sourceRoot: directory });
+      expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain('product.svelte');
       expect(result.stderr).toContain('bg-red-500');
       expect(result.stderr).toContain('approved semantic color family');
