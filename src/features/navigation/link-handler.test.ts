@@ -1579,6 +1579,27 @@ describe('handleLink – loopback alias links open in the app', () => {
     expect(showLinkActionMenuMock).not.toHaveBeenCalled();
     expect(openBrowserPanelMock).not.toHaveBeenCalled();
   });
+
+  it('falls back to the external browser in a popped-out tab window where LinkActionMenu is not mounted', async () => {
+    const previousPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const url = 'https://claude.ai/oauth/authorize?code=tab-window';
+    window.history.pushState({}, '', '/tab-window/tw-1');
+    try {
+      expect(
+        await handleLink(url, {
+          workspaceId: TEST_WORKSPACE_ID,
+          event: new MouseEvent('mouseup', { clientX: 80, clientY: 60 }),
+          showActionMenuForWebLinks: true,
+        }),
+      ).toBe(true);
+    } finally {
+      window.history.pushState({}, '', previousPath || '/');
+    }
+
+    expect(invokeIpcMock).toHaveBeenCalledExactlyOnceWith('shell:openExternal', { url });
+    expect(showLinkActionMenuMock).not.toHaveBeenCalled();
+    expect(openBrowserPanelMock).not.toHaveBeenCalled();
+  });
 });
 
 describe('openLinkInApp', () => {

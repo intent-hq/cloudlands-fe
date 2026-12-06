@@ -45,6 +45,7 @@ import {
 import { m } from '$shared/paraglide/messages.js';
 import { store as appStore } from '$store/renderer/store';
 import { invoke as invokeIpc } from '../../shared/generated/ipc-client';
+import { isTabWindowRenderer } from '$lib/tab-window/tab-window-renderer';
 import { readLinkSource } from './link-source';
 
 const logger = new Logger('LinkHandler');
@@ -549,6 +550,10 @@ async function openLinkActionMenu(
   { workspaceId, openInWorkspace, sourcePanelId, returnFocusElement }: LinkHandlerOptions,
   assistantLayoutId?: string,
 ): Promise<boolean> {
+  if (isTabWindowRenderer()) {
+    logger.debug('Tab window does not host LinkActionMenu, opening in external browser', { url });
+    return await openInExternalBrowser(url);
+  }
   try {
     const { showLinkActionMenu } = await import('./link-action-menu-state.svelte');
     const targetElement = event.target instanceof HTMLElement ? event.target : null;
