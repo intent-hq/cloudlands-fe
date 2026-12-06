@@ -98,7 +98,6 @@
   // svelte-ignore state_referenced_locally
   const agentIdStore = writable<string | undefined>(agentId);
   const machineIdStore = writable<string | undefined>(undefined);
-  const providerIdStore = writable<string>('');
   $effect(() => {
     agentIdStore.set(agentId);
   });
@@ -106,10 +105,9 @@
   $effect(() => {
     machineIdStore.set($agent$?.nodeId);
   });
-  $effect(() => {
-    const raw = $agent$?.provider;
-    providerIdStore.set(raw ? providerRefBaseId(raw) : '');
-  });
+  const providerIdStore = derived(agent$, (agent) =>
+    agent?.provider ? providerRefBaseId(agent.provider) : '',
+  );
   const machine$ = selectRemoteMachine(machineIdStore);
   const providerEntry$ = selectResolvedProviderCatalogEntry(providerIdStore);
   const providerName = $derived($providerEntry$?.shortName || null);
@@ -120,27 +118,29 @@
   const kind = $derived(agentPlacementNoticeKind($agent$, location));
   const setup = $derived($agent$?.setup);
   const setupEnded = $derived(isRemoteSetupEnded(setup));
+  const cloudStep = $derived($agent$?.cloudStart?.step);
   const failure = $derived(
     location && $agent$?.placementError
       ? placementFailure($agent$.placementError, location.name, providerName)
       : null,
   );
   const startingDescription = $derived(
-    setup?.state === 'running'
-      ? m.remoteAgent_notice_runningSetup_description()
-      : setup?.state === 'pending'
-        ? m.remoteAgent_notice_preparing_description()
-        : setupEnded
-          ? providerName
-            ? m.remoteAgent_notice_startingProvider_description({ provider: providerName })
-            : m.remoteAgent_notice_startingProviderGeneric_description()
-          : m.remoteAgent_notice_starting_description(),
+    cloudStep
+      ? m.remoteAgent_notice_starting_description()
+      : setup?.state === 'running'
+        ? m.remoteAgent_notice_runningSetup_description()
+        : setup?.state === 'pending'
+          ? m.remoteAgent_notice_preparing_description()
+          : setupEnded
+            ? providerName
+              ? m.remoteAgent_notice_startingProvider_description({ provider: providerName })
+              : m.remoteAgent_notice_startingProviderGeneric_description()
+            : m.remoteAgent_notice_starting_description(),
   );
   // The home banner already says the agent's machine is being set up.
   const homeBannerCoversStart = $derived(
     !!location?.nodeId && location.nodeId === homeOpeningNodeId,
   );
-  const cloudStep = $derived($agent$?.cloudStart?.step);
   const cloudStart = $derived(turnError ? null : agentCloudStartFailure($agent$));
   const cloudFailure = $derived(
     cloudStart

@@ -267,6 +267,21 @@ describe('placementFailure', () => {
       updateRequired: false,
       message: 'Claude Code did not start.',
     });
+    expect(
+      placementFailure(
+        {
+          code: 'node-agent-start-failed',
+          detail:
+            'the provider did not start (node-agent-start-failed: request `initialize` timed out)',
+        },
+        'Mac mini',
+        'Claude Code',
+      ),
+    ).toEqual({
+      updateRequired: false,
+      message:
+        'the provider did not start (node-agent-start-failed: request `initialize` timed out)',
+    });
   });
 });
 

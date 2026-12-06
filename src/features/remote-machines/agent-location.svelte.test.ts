@@ -217,6 +217,50 @@ describe('agent placement notice', () => {
       expect(updated).toContain('Starting Claude Code');
       expect(updated).not.toContain('Preparing an isolated copy');
     });
+
+    seed(
+      session({
+        effectiveIsolation: 'pending',
+        status: AgentStatus.Active,
+        provider: 'claude-code',
+        setup: { state: 'failed', exitCode: 1, output: 'setup failed\n' },
+      }),
+    );
+    await waitFor(() => {
+      expect(notice(container)?.dataset.agentPlacementNotice).toBe('starting');
+      const updated = notice(container)?.textContent ?? '';
+      expect(updated).toContain('Starting Claude Code');
+      expect(updated).toContain('Waiting for Claude Code to start there.');
+    });
+
+    // Once isolated, a failed setup switches to the setup-failed notice.
+    seed(
+      session({
+        effectiveIsolation: 'isolated',
+        status: AgentStatus.Active,
+        provider: 'claude-code',
+        setup: { state: 'failed', exitCode: 1, output: 'setup failed\n' },
+      }),
+    );
+    await waitFor(() => {
+      expect(notice(container)?.dataset.agentPlacementNotice).toBe('setup-failed');
+    });
+
+    // A cloud start step takes precedence over stale setup state in both step and description.
+    seed(
+      session({
+        effectiveIsolation: 'pending',
+        status: AgentStatus.Active,
+        provider: 'claude-code',
+        setup: { state: 'completed', exitCode: 0 },
+        cloudStart: { step: 'creating-sandbox' },
+      }),
+    );
+    await waitFor(() => {
+      const updated = notice(container)?.textContent ?? '';
+      expect(updated).not.toContain('Starting Claude Code');
+      expect(updated).not.toContain('Waiting for Claude Code to start there.');
+    });
   });
 
   it('falls back cleanly when the provider name is not in the catalog', () => {

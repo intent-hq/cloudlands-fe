@@ -292,6 +292,10 @@ export function placementFailure(
   if (error.code === 'node-agent-start-failed') {
     const trimmed = message.trim();
     const provider = providerName?.trim();
+    const alreadyNamesStart =
+      /^the provider did not start\b/i.test(trimmed) ||
+      (!!provider && trimmed.toLowerCase().startsWith(`${provider.toLowerCase()} did not start`));
+    if (alreadyNamesStart) return { updateRequired, message: trimmed };
     return {
       updateRequired,
       message: provider
