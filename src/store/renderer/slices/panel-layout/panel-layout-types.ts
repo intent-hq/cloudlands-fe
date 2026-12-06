@@ -197,8 +197,10 @@ export interface WorkspacePanelLayout {
 
 interface NewWorkspacePanelLifecycle {
   /**
-   * Open Spec beside the initial agent when it is first written. Layouts saved
-   * before this key (Coordinator-only reveal) lack it and never auto-reveal.
+   * Open Spec beside the initial agent when it is first written: set for new
+   * workspaces, and for existing ones whose first open here found no written
+   * Spec. Layouts saved before this key (Coordinator-only reveal) lack it and
+   * never auto-reveal.
    */
   revealSpecOnFirstWrite?: boolean;
   initialAgentId: string | null;

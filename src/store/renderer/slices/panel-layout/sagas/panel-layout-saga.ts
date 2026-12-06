@@ -129,6 +129,7 @@ import {
   openTabInNewRootColumn,
   openTabInRightmostColumn,
   openTabInRightmostColumnRequested,
+  deferExistingWorkspaceSpec,
   observeDeferredSpecGeneration,
   panelLayoutScopeMounted,
   panelLayoutScopeUnmounted,
@@ -228,6 +229,7 @@ const PERSIST_ACTIONS = [
   goBackInFocusHistory,
   goForwardInFocusHistory,
   setDeferSpecTab,
+  deferExistingWorkspaceSpec,
   observeDeferredSpecGeneration,
   revealDeferredSpecTab,
   resolveNewWorkspaceInitialAgent,
@@ -648,25 +650,37 @@ function* reconcileExistingWorkspaceDefaults(
   // A Spec seen before the load (a metadata push) has no body yet: wait.
   if (!notes.initialized) return;
   // Mark complete before dispatching: persistence and load notifications may
-  // re-enter reconciliation, and later note creation is not a first open.
+  // re-enter reconciliation.
   pendingExistingWorkspaceDefaults.set(wsId, null);
-  // The daemon seeds an empty spec in every workspace; only a written one opens.
-  if (spec && (spec.content.trim().length > 0 || isNoteContentStale(spec))) {
+  // The daemon seeds an empty spec in every workspace, so an unwritten one
+  // waits and opens beside the agent on first write, as in a new workspace.
+  if (!spec || (spec.content.trim().length === 0 && !isNoteContentStale(spec))) {
+    const current = yield* selectPanelLayoutWorkspace.effect(wsId);
+    const agentPanel = current.panels[previous ?? current.focusedPanelId ?? ''];
+    const agentTab = agentPanel?.tabs.find((tab) => tab.type === 'agent');
     yield* put(
-      openTabInAdjacentOrSplit(
+      deferExistingWorkspaceSpec(
         wsId,
-        {
-          type: 'note',
-          title: specDisplayTitle(spec.title),
-          noteId: String(spec.id),
-          workspaceId: wsId,
-          closable: true,
-        },
-        previous ?? layout.focusedPanelId ?? undefined,
-        { force: true, origin: 'layout-restore' },
+        agentTab?.agentId ?? null,
+        spec ? specGeneration(spec) : null,
       ),
     );
+    return;
   }
+  yield* put(
+    openTabInAdjacentOrSplit(
+      wsId,
+      {
+        type: 'note',
+        title: specDisplayTitle(spec.title),
+        noteId: String(spec.id),
+        workspaceId: wsId,
+        closable: true,
+      },
+      previous ?? layout.focusedPanelId ?? undefined,
+      { force: true, origin: 'layout-restore' },
+    ),
+  );
 }
 
 function* reconcileEmptyRestoredLayout(wsId: string, agents?: AgentSession[]): SagaGenerator<void> {

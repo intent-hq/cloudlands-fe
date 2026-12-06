@@ -871,6 +871,14 @@ export const observeDeferredSpecGeneration = createAction<[wsId: string, generat
   'panelLayout/observeDeferredSpecGeneration',
 );
 
+/**
+ * An existing workspace's first open found no written Spec: reveal it beside
+ * the default agent on first write, as a new workspace does.
+ */
+export const deferExistingWorkspaceSpec = createAction<
+  [wsId: string, initialAgentId: string | null, generation: string | null]
+>('panelLayout/deferExistingWorkspaceSpec');
+
 export const revealDeferredSpecTab = createAction(
   'panelLayout/revealDeferredSpecTab',
   (wsId: string, generation: string, title: string, timestamp?: number) => ({
@@ -4474,6 +4482,22 @@ panelLayoutReducer.with(observeDeferredSpecGeneration, (state, { payload: [wsId,
     },
   });
 });
+panelLayoutReducer.with(
+  deferExistingWorkspaceSpec,
+  (state, { payload: [wsId, initialAgentId, generation] }) => {
+    const ws = getWorkspaceState(state, wsId);
+    if (ws.newWorkspaceLifecycle) return state;
+    return setWorkspaceState(state, wsId, {
+      ...ws,
+      newWorkspaceLifecycle: {
+        revealSpecOnFirstWrite: true,
+        initialAgentId,
+        initialAgentPending: false,
+        spec: { noteId: 'spec', generation, state: 'deferred' },
+      },
+    });
+  },
+);
 panelLayoutReducer.with(revealDeferredSpecTab, (state, { payload }) => {
   const { wsId, generation, title, panelId, tabId, timestamp } = payload;
   let ws = getWorkspaceState(state, wsId);
