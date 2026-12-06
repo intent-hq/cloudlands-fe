@@ -154,6 +154,7 @@ import { agentCreationSaga } from './slices/workspace-agents/sagas/agent-creatio
 import { agentReadSaga } from './slices/workspace-agents/sagas/agent-read-saga';
 import { daemonEventsSaga } from './slices/workspace-events/sagas/daemon-events-saga';
 import { workspaceInitializerSaga } from './slices/workspace-initializer/sagas/workspace-initializer-saga';
+import { setupScriptsSaga } from './slices/setup-scripts/sagas/setup-scripts-saga';
 import { lifecycleIpcReadSaga } from './slices/workspace-lifecycle/sagas/lifecycle-ipc-read-saga';
 import { lifecycleReadSaga } from './slices/workspace-lifecycle/sagas/lifecycle-read-saga';
 import { workspaceNavigationLayoutSaga } from './slices/workspace-navigation/sagas/workspace-navigation-layout-saga';
@@ -251,6 +252,7 @@ export const sagas = [
   providerAvailabilitySaga,
   providerAdapterPreparationSaga,
   setupPromptSaga,
+  setupScriptsSaga,
   backgroundHooksSaga,
   hostOwnerServicesSaga,
   dockConversationSaga,
