@@ -609,14 +609,6 @@ export default {
       if (test?.type === 'UnaryExpression' && test.operator === '!') {
         return isPredicateHelperCall(test.argument) ? test.argument.range[1] : null;
       }
-      if (test?.type === 'BinaryExpression' && ['===', '=='].includes(test.operator)) {
-        const [call, other] = isPredicateHelperCall(test.left)
-          ? [test.left, unwrap(test.right)]
-          : [test.right, unwrap(test.left)];
-        if (isPredicateHelperCall(call) && other?.type === 'Literal' && other.value === false) {
-          return call.range[1];
-        }
-      }
       if (test?.type === 'LogicalExpression' && test.operator === '||') {
         return later(
           mismatchCheckEnd(test.left, localReads),

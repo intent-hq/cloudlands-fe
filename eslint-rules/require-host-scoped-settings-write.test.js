@@ -843,6 +843,31 @@ export function* save(expected: string) {
       errors: [error(12)],
     },
     {
+      name: 'predicate helper with null/bare failure return used with === false or == false exit guard is rejected',
+      filename,
+      code: `
+import { call } from 'typed-redux-saga';
+import { appClient } from '$lib/client';
+import { selectHostAdministrationContext } from '../../principal/principal-selectors';
+function* sameHost(expected: string) {
+  const current = yield* selectHostAdministrationContext.effect();
+  if (!current) return null;
+  if (current !== expected) return;
+  return current === expected;
+}
+export function* save(expected: string) {
+  yield* call([appClient.settings, appClient.settings.get], 'a');
+  if ((yield* sameHost(expected)) === false) return;
+  yield* call([appClient.settings, appClient.settings.update], [{ path: 'a', value: 1 }]);
+}
+export function* saveLoose(expected: string) {
+  yield* call([appClient.settings, appClient.settings.get], 'a');
+  if ((yield* sameHost(expected)) == false) return;
+  yield* call([appClient.settings, appClient.settings.update], [{ path: 'a', value: 1 }]);
+}`,
+      errors: [error(14), error(19)],
+    },
+    {
       name: 'exceeding the per-file baseline count reports the extra write',
       filename,
       options: [{ baseline: { [sourceRelative]: 1 } }],
