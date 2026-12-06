@@ -53,7 +53,7 @@ export interface LinkHandlerOptions {
   modifiers?: ModifierFlags;
   /** Force external browser even for HTTP/HTTPS links */
   forceExternal?: boolean;
-  /** Terminal and script output web links: plain click runs the terminal link default action (the menu by default); Cmd/Ctrl+Click opens in app, or the menu when a default is set. */
+  /** Terminal and script output web links: plain click runs the terminal link default action (the menu by default); Cmd/Ctrl+Click opens in app. */
   showActionMenuForWebLinks?: boolean;
   /** Always show LinkActionMenu for web links (terminal right-click). */
   showLinkChoices?: boolean;

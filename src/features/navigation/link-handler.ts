@@ -157,17 +157,13 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
       }
 
       // Terminals and script output: plain click runs the terminal link default action
-      // (a saved GitHub preference wins for issue/PR links). With "show choices",
-      // Cmd/Ctrl+Click opens in app; with any other action it shows the menu instead.
-      // Right-click (`showLinkChoices`) always shows the menu.
+      // (a saved GitHub preference wins for issue/PR links), Cmd/Ctrl+Click opens in app,
+      // and right-click (`showLinkChoices`) shows the menu.
       if (options.showActionMenuForWebLinks && event) {
         const terminalAction =
           options.terminalLinkDefaultAction ??
           selectTerminalLinkDefaultAction.select(appStore.state);
-        if (
-          options.showLinkChoices ||
-          (terminalAction !== 'show-choices' && isCmdClickModifier(options))
-        ) {
+        if (options.showLinkChoices) {
           return await openLinkActionMenu(url, gitHubRef, event, options, assistantLayoutId);
         }
         if (isCmdClickModifier(options)) {

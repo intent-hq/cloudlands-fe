@@ -300,7 +300,7 @@ test('root terminal shows LinkActionMenu without Open in app for both GitHub and
   await expect(page.getByRole('menuitem', { name: /open in app/i })).toHaveCount(0);
 });
 
-test('terminal link default action runs on plain click; right-click and Cmd/Ctrl+Click show LinkActionMenu', async ({
+test('terminal link default action runs on plain click, Cmd/Ctrl+Click opens in app, and right-click shows LinkActionMenu', async ({
   mount,
   page,
 }) => {
@@ -334,15 +334,21 @@ test('terminal link default action runs on plain click; right-click and Cmd/Ctrl
     .toBe(true);
   await expect(page.getByRole('menu')).toHaveCount(0);
 
-  // Cmd/Ctrl+Click shows every choice.
+  // Cmd/Ctrl+Click opens in the app's browser panel, with no menu.
   const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
   pt = await hoverTerminalLink(page, 0, 14);
   await page.keyboard.down(modifier);
   await page.mouse.click(pt.x, pt.y);
   await page.keyboard.up(modifier);
-  await expect(page.getByRole('menuitem', { name: /open in app/i })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('menu')).toBeHidden();
+  await expect
+    .poll(async () => {
+      const snap = await snapshot(page);
+      return Object.values(snap.layout.panels).some((panel) =>
+        panel.tabs.some((tab) => tab.type === 'browser' && tab.browserUrl === PR_URL),
+      );
+    })
+    .toBe(true);
+  await expect(page.getByRole('menu')).toHaveCount(0);
 
   // Right-click shows every choice.
   pt = await hoverTerminalLink(page, 2, 12);
