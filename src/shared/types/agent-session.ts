@@ -206,7 +206,6 @@ interface ProviderReplacementRequired {
 /** Values accepted by `agent.update { changes: { permissionPolicy } }` (§5.5). */
 export type AgentPermissionPolicy = 'interactive' | 'allow' | 'auto' | 'deny';
 
-/** `goalSetBy` on AgentLite, the session form, and goal results and events. */
 /**
  * Latest context-window occupancy of an agent (`AgentLite.contextUsage`,
  * PROTOCOL `methods/agents.md`). `used` is point-in-time occupancy, not a
@@ -223,6 +222,7 @@ export interface AgentContextUsage {
   cacheLifetimeMs?: number;
 }
 
+/** `goalSetBy` on AgentLite, the session form, and goal results and events. */
 export interface GoalSetBy {
   principalId: string;
   displayName: string | null;

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { isCacheExpired, resumePromptFor, type ResumePromptInputs } from './resume-prompt';
+import {
+  isCacheExpired,
+  isExpiredAboveThreshold,
+  resumePromptFor,
+  type ResumePromptInputs,
+} from './resume-prompt';
 
 const NOW = Date.parse('2026-12-06T12:00:00Z');
 const usage = {
@@ -31,6 +36,17 @@ describe('isCacheExpired', () => {
   it('is false without an expiry', () => {
     expect(isCacheExpired({ ...usage, cacheExpiresAt: undefined }, NOW)).toBe(false);
     expect(isCacheExpired(undefined, NOW)).toBe(false);
+  });
+});
+
+describe('isExpiredAboveThreshold', () => {
+  it('needs both an expired cache and a context at or above the threshold', () => {
+    expect(isExpiredAboveThreshold(usage, 250_000, NOW)).toBe(true);
+    expect(isExpiredAboveThreshold(usage, 250_001, NOW)).toBe(false);
+    expect(isExpiredAboveThreshold(usage, 200_000, Date.parse(usage.cacheExpiresAt) - 1)).toBe(
+      false,
+    );
+    expect(isExpiredAboveThreshold(undefined, 0, NOW)).toBe(false);
   });
 });
 

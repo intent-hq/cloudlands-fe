@@ -8,6 +8,11 @@
    */
   import { onMount } from 'svelte';
   import { SettingsForm, defineSettings } from '$lib/components/patterns/settings';
+  import {
+    RESUME_COST_THRESHOLD_MAX_TOKENS,
+    RESUME_COST_THRESHOLD_MIN_TOKENS,
+    RESUME_PROMPT_DEFAULT_THRESHOLD_TOKENS,
+  } from '$features/resume-cost/resume-cost-types';
   import { m } from '$shared/paraglide/messages.js';
   import { selectCanAdministerHost } from '$store/renderer/slices/principal/principal-selectors';
   import {
@@ -32,10 +37,6 @@
   const AUTO_ENABLED = 'agents.autoCompactEnabled';
   // i18n-ignore (wire setting path)
   const AUTO_THRESHOLD = 'agents.autoCompactThresholdTokens';
-  // Registered bounds (tokens) and the default, shown in thousands.
-  const MIN_K = 10;
-  const MAX_K = 10_000;
-  const DEFAULT_TOKENS = 200_000;
 
   const canEdit$ = selectCanAdministerHost();
   const identity = { formId: crypto.randomUUID(), sessionId: crypto.randomUUID() };
@@ -60,10 +61,21 @@
   const disabled = $derived(!$canEdit$ || !$form$?.loaded);
   const promptEnabled = $derived(value(PROMPT_ENABLED) !== false);
   const autoEnabled = $derived(value(AUTO_ENABLED) === true);
-  const thousands = (path: string) => {
-    const tokens = value(path);
-    return Math.round((typeof tokens === 'number' ? tokens : DEFAULT_TOKENS) / 1_000);
-  };
+  // Thresholds are tokens on the wire and thousands in the field. Bounds and
+  // the default come from the daemon's registry entry when it lists them.
+  const numberOr = (raw: unknown, fallback: number) =>
+    typeof raw === 'number' && Number.isFinite(raw) ? raw : fallback;
+  const bounds = (path: string) => ({
+    min: Math.ceil(numberOr($entries$[path]?.min, RESUME_COST_THRESHOLD_MIN_TOKENS) / 1_000),
+    max: Math.floor(numberOr($entries$[path]?.max, RESUME_COST_THRESHOLD_MAX_TOKENS) / 1_000),
+  });
+  const thousands = (path: string) =>
+    Math.round(
+      numberOr(
+        value(path),
+        numberOr($entries$[path]?.defaultValue, RESUME_PROMPT_DEFAULT_THRESHOLD_TOKENS),
+      ) / 1_000,
+    );
 
   function save(path: string, next: SettingsFormValue) {
     if (!selectCanAdministerHost.select(appStore.state)) return;
@@ -77,7 +89,8 @@
   }
 
   function saveThreshold(path: string, k: number) {
-    if (Number.isFinite(k) && k >= MIN_K && k <= MAX_K) save(path, Math.round(k) * 1_000);
+    const { min, max } = bounds(path);
+    if (Number.isFinite(k) && k >= min && k <= max) save(path, Math.round(k) * 1_000);
   }
 
   const schema = $derived(
@@ -103,8 +116,7 @@
                   id: PROMPT_THRESHOLD,
                   label: m.settings_resumeCost_promptThreshold_label(),
                   description: m.settings_resumeCost_promptThreshold_description(),
-                  min: MIN_K,
-                  max: MAX_K,
+                  ...bounds(PROMPT_THRESHOLD),
                   step: 10,
                   disabled: disabled || !promptEnabled,
                   get: () => thousands(PROMPT_THRESHOLD),
@@ -124,8 +136,7 @@
                   id: AUTO_THRESHOLD,
                   label: m.settings_resumeCost_autoCompactThreshold_label(),
                   description: m.settings_resumeCost_autoCompactThreshold_description(),
-                  min: MIN_K,
-                  max: MAX_K,
+                  ...bounds(AUTO_THRESHOLD),
                   step: 10,
                   disabled: disabled || !autoEnabled,
                   get: () => thousands(AUTO_THRESHOLD),

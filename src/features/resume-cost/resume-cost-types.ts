@@ -3,6 +3,9 @@ import type { DockConversationPrompt } from '$store/renderer/slices/dock-convers
 /** Defaults of `agents.resumePromptEnabled` / `agents.resumePromptThresholdTokens` (PROTOCOL `methods/settings.md`). */
 export const RESUME_PROMPT_DEFAULT_ENABLED = true;
 export const RESUME_PROMPT_DEFAULT_THRESHOLD_TOKENS = 200_000;
+/** Registered bounds of both `*ThresholdTokens` settings; the daemon's entry wins when it lists them. */
+export const RESUME_COST_THRESHOLD_MIN_TOKENS = 10_000;
+export const RESUME_COST_THRESHOLD_MAX_TOKENS = 10_000_000;
 
 /** The user's choice in the resume prompt. `cancel` keeps the draft. */
 export type ResumeChoice = 'handOff' | 'compact' | 'send' | 'cancel';
