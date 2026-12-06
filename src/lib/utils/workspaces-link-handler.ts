@@ -328,6 +328,7 @@ async function navigateToFile(
         ...(info.line !== undefined ? { line: info.line } : {}),
         openInAdjacentPanel: isCrossWorkspace ? false : (options.openInAdjacentPanel ?? false),
         sourcePanelId: isCrossWorkspace ? undefined : options.sourcePanelId,
+        preferDiffIfChanged: true,
       }),
     );
     return;
@@ -343,6 +344,7 @@ async function navigateToFile(
       ...(info.line !== undefined ? { line: info.line } : {}),
       openInAdjacentPanel: options.openInAdjacentPanel ?? false,
       sourcePanelId: options.sourcePanelId,
+      preferDiffIfChanged: true,
     }),
   );
 }

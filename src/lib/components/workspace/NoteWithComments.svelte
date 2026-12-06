@@ -1315,7 +1315,11 @@
         const wsId = workspace?.id;
         if (wsId) {
           appStore.dispatch(
-            openWorkspaceFile(wsId, filePath, { openInAdjacentPanel, sourcePanelId }),
+            openWorkspaceFile(wsId, filePath, {
+              openInAdjacentPanel,
+              sourcePanelId,
+              preferDiffIfChanged: true,
+            }),
           );
         }
       },

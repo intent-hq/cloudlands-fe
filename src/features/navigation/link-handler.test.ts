@@ -622,6 +622,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
           filePathIsLiteral: true,
           line: undefined,
           openInAdjacentPanel: false,
+          preferDiffIfChanged: true,
         }),
       );
       expect(invokeIpcMock).not.toHaveBeenCalled();
@@ -666,6 +667,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
           filePathIsLiteral: true,
           line: undefined,
           openInAdjacentPanel: false,
+          preferDiffIfChanged: true,
         }),
       );
       expect(invokeIpcMock).not.toHaveBeenCalled();
@@ -681,6 +683,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
           filePathIsLiteral: true,
           line: 17,
           openInAdjacentPanel: false,
+          preferDiffIfChanged: true,
         }),
       );
       expect(invokeIpcMock).not.toHaveBeenCalled();
@@ -712,6 +715,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
             filePathIsLiteral: true,
             line,
             openInAdjacentPanel: false,
+            preferDiffIfChanged: true,
           }),
         );
       }
@@ -733,6 +737,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
           filePathIsLiteral: true,
           line: undefined,
           openInAdjacentPanel: false,
+          preferDiffIfChanged: true,
         }),
       );
       expect(invokeIpcMock).not.toHaveBeenCalled();
@@ -747,6 +752,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
   });
@@ -784,6 +790,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
     expect(openBrowserPanelMock).not.toHaveBeenCalled();
@@ -802,6 +809,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
   });
@@ -820,6 +828,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
     expect(reduxDispatchMock).toHaveBeenNthCalledWith(
@@ -828,6 +837,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
   });
@@ -841,6 +851,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
   });
@@ -901,6 +912,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
     expect(openBrowserPanelMock).not.toHaveBeenCalled();
@@ -919,6 +931,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: 42,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
   });
@@ -936,6 +949,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: 17,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
   });
@@ -954,6 +968,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: true,
+        preferDiffIfChanged: true,
       }),
     );
   });
@@ -985,6 +1000,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
         sourcePanelId: 'panel-chat',
       }),
     );
@@ -1094,6 +1110,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
 

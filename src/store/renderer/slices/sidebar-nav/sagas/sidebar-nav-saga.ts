@@ -34,6 +34,7 @@ import {
   MULTISELECT_SIDEBAR_TAB_ORDER_KEY,
   PINNED_WORKSPACES_KEY,
   revealSidebarTabRequested,
+  showSidebarTabRequested,
   setChiefActiveAgentId,
   setMultiSelectSidebarSelectedTabs,
   setSidebarTabHidden,
@@ -249,6 +250,26 @@ function* revealSidebarTab(
   }
 }
 
+function* showSidebarTab(action: ReturnType<typeof showSidebarTabRequested>): SagaGenerator<void> {
+  const [workspaceId, tabId] = action.payload;
+  try {
+    const stored = stringArray(
+      yield* call(
+        getLocalStorageJSON<unknown>,
+        selectedTabsKey(yield* selectActiveBackendId(), workspaceId),
+      ),
+    );
+    const current = stored ?? (yield* selectMultiSelectSidebarSelectedTabIds.effect(workspaceId));
+    if (current.includes(tabId)) return;
+    yield* put(setMultiSelectSidebarSelectedTabs(workspaceId, [tabId]));
+  } catch {
+    const current = yield* selectMultiSelectSidebarSelectedTabIds.effect(workspaceId);
+    if (!current.includes(tabId)) {
+      yield* put(setMultiSelectSidebarSelectedTabs(workspaceId, [tabId]));
+    }
+  }
+}
+
 function* persistWorkspaceNoteOrder(
   action: ReturnType<typeof setWorkspaceNoteOrder>,
 ): SagaGenerator<void> {
@@ -338,6 +359,7 @@ export function* sidebarNavSaga(): SagaGenerator<void> {
   yield* takeEvery(workspaceMounted, hydrateWorkspaceSidebarUiState);
   yield* takeEvery(setMultiSelectSidebarSelectedTabs, handleWorkspaceSelectedTabs);
   yield* takeEvery(revealSidebarTabRequested, revealSidebarTab);
+  yield* takeEvery(showSidebarTabRequested, showSidebarTab);
   yield* takeEvery(setWorkspaceNoteOrder, persistWorkspaceNoteOrder);
   yield* takeEvery(
     [toggleWorkspaceCollapsedNote, setWorkspaceNoteExpanded],

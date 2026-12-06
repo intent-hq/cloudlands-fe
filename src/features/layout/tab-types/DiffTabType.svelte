@@ -193,7 +193,7 @@
   const change: TrackedChange = $derived.by((): TrackedChange => {
     if (tabChange?.commitHash) return tabChange;
     if (diffChange) return diffChange;
-    if (hasBranchBaseContext && tabChange) return tabChange;
+    if (hasBranchBaseContext && tabChange?.stage === ChangeStage.Committed) return tabChange;
     const committedInStore = findCommittedChangeByPath(tab.diffPath ?? null);
     if (committedInStore) return committedInStore;
     const fromCommits = synthesiseCommittedChangeFromCommits(tab.diffPath ?? null);

@@ -332,6 +332,7 @@
                 line: chip.line,
                 openInAdjacentPanel,
                 sourcePanelId,
+                preferDiffIfChanged: true,
               }),
             );
           }
