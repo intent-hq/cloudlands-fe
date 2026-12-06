@@ -12,15 +12,22 @@ import { parseCloudMachineState, type CloudMachineState } from './cloud-machines
  */
 
 export type RemoteMachineState =
-  'connected' | 'disconnected' | 'unreachable' | 'revoked' | 'update-required';
+  'connected' | 'standby' | 'unreachable' | 'revoked' | 'update-required';
 
 const REMOTE_MACHINE_STATES: readonly RemoteMachineState[] = [
   'connected',
-  'disconnected',
+  'standby',
   'unreachable',
   'revoked',
   'update-required',
 ];
+
+function parseRemoteMachineState(value: unknown): RemoteMachineState | null {
+  if (value === 'disconnected') return 'standby';
+  return REMOTE_MACHINE_STATES.includes(value as RemoteMachineState)
+    ? (value as RemoteMachineState)
+    : null;
+}
 
 interface RemoteMachinePlatform {
   os: string;
@@ -86,7 +93,7 @@ export interface RemoteMachine {
   capabilities?: RemoteMachineCapabilities;
   /**
    * Executor-link version negotiated at the machine's last bind, kept while it
-   * is disconnected; absent before the first bind (`remoteScripts: 1` backends).
+   * is on standby; absent before the first bind (`remoteScripts: 1` backends).
    */
   nodeProtocol?: number;
   observedAt?: string;
@@ -251,7 +258,8 @@ function parseCapacity(value: unknown): RemoteMachineCapacity | undefined {
 export function parseRemoteMachine(value: unknown): RemoteMachine | null {
   if (!record(value) || !text(value.id) || !text(value.name) || !text(value.fingerprint))
     return null;
-  if (!REMOTE_MACHINE_STATES.includes(value.state as RemoteMachineState)) return null;
+  const state = parseRemoteMachineState(value.state);
+  if (!state) return null;
   if (!Number.isInteger(value.port) || !text(value.addedAt)) return null;
   const platform =
     record(value.platform) && text(value.platform.os) && text(value.platform.arch)
@@ -276,7 +284,7 @@ export function parseRemoteMachine(value: unknown): RemoteMachine | null {
     port: value.port as number,
     ...(tcAddress ? { tcAddress } : {}),
     fingerprint: value.fingerprint,
-    state: value.state as RemoteMachineState,
+    state,
     runningAgents: count(value.runningAgents),
     ...(capabilities ? { capabilities } : {}),
     ...(nodeProtocol !== undefined ? { nodeProtocol } : {}),

@@ -418,7 +418,7 @@
   const STATUS_LABELS: Record<MachineRailItemStatus, () => string> = {
     connected: () => m.settings_devices_statusConnected_label(),
     connecting: () => m.settings_devices_statusConnecting_label(),
-    disconnected: () => m.settings_devices_statusDisconnected_label(),
+    disconnected: () => m.settings_devices_statusStandby_label(),
   };
 
   function machineName(record: ConnectionRecord | null): string {

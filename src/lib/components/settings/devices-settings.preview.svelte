@@ -280,7 +280,7 @@
                   hosts: ['local.invalid'],
                   port: 5181,
                   fingerprint: 'FP:local',
-                  state: 'disconnected' as const,
+                  state: 'standby' as const,
                   runningAgents: 0,
                   addedAt: '2026-11-01T00:00:00Z',
                 },
