@@ -24,7 +24,6 @@
   import { m } from '$shared/paraglide/messages.js';
   import ResourceIconTile from '$lib/components/shared/ResourceIconTile.svelte';
   import DisclosureIcon from '$lib/components/icons/DisclosureIcon.svelte';
-  import { hasCustomSpecTitle } from '$lib/notes/spec-title';
 
   interface Props {
     item: ContextItem;
@@ -183,14 +182,7 @@
 
     <!-- Content -->
     <div class="flex-1 flex items-baseline gap-2 min-w-0">
-      <div class="min-w-0 flex flex-1 items-center gap-1.5">
-        <span class="type-caption font-normal truncate">{displayTitle()}</span>
-        {#if item.type === 'note' && item.isSpec && hasCustomSpecTitle(item.title)}
-          <span class="type-caption px-1 rounded bg-muted text-muted-foreground font-normal"
-            >{m.workspace_contextItem_spec_label()}</span
-          >
-        {/if}
-      </div>
+      <span class="flex-1 min-w-0 type-caption font-normal truncate">{displayTitle()}</span>
       {#if subtitle()}
         <div class="max-w-[40%] shrink truncate type-caption text-muted-foreground">
           {subtitle()}

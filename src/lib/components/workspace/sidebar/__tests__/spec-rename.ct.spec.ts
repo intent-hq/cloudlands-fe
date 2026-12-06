@@ -47,7 +47,7 @@ test('renames the spec from the sidebar and shows the new title everywhere', asy
   await renameSpecFromSidebar(page, 'Plan');
 
   await expect(specRow(page)).toContainText('Plan');
-  await expect(specRow(page).getByText('Spec', { exact: true })).toBeVisible();
+  await expect(specRow(page)).not.toContainText('Spec');
   await expect(tabBar(page).getByText('Plan', { exact: true }).first()).toBeVisible();
   await expect(page.locator('[data-chat]').getByText('Plan', { exact: true })).toBeVisible();
   expect(await taskProgressTooltip(page)).toBe(progressBefore);

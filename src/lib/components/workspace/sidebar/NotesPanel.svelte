@@ -69,7 +69,6 @@
   import ResourceIconTile from '$lib/components/shared/ResourceIconTile.svelte';
   import { isCmdClickModifier } from '$shared/utils/link-helpers';
   import { getNoteTooltip } from '$features/notes/utils/note-tooltip';
-  import { hasCustomSpecTitle } from '$lib/notes/spec-title';
 
   type PaneOpenEvent = MouseEvent | KeyboardEvent;
 
@@ -168,12 +167,6 @@
     e.preventDefault();
     e.stopPropagation();
     startEditing(note.id, getNoteTitle(note));
-  }
-
-  function getSpecBadge(note: Note): string | undefined {
-    return isSpecNote(note.id) && hasCustomSpecTitle(note.title)
-      ? m.workspace_contextItem_spec_label()
-      : undefined;
   }
 
   // Context menu handlers
@@ -607,7 +600,6 @@
                   iconClass="relative w-(--row-icon-box-regular) text-ghost"
                   title={getNoteTitle(note)}
                   titleClass="cursor-text type-caption font-normal"
-                  badge={getSpecBadge(note)}
                   active={selectedNoteId === note.id}
                   indent={depth}
                   {indentSize}
@@ -672,7 +664,6 @@
                   iconClass="relative w-(--row-icon-box-regular) text-ghost"
                   title={getNoteTitle(note)}
                   titleClass="cursor-text type-caption font-normal"
-                  badge={getSpecBadge(note)}
                   active={selectedNoteId === note.id}
                   indent={depth}
                   {indentSize}
@@ -756,7 +747,6 @@
                   iconClass="relative w-(--row-icon-box-regular)"
                   title={getNoteTitle(note)}
                   titleClass="cursor-text type-caption font-normal"
-                  badge={getSpecBadge(note)}
                   active={selectedNoteId === note.id}
                   indent={depth}
                   {indentSize}
