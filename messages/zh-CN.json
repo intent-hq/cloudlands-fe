@@ -7153,7 +7153,6 @@
   "workspace_compactInitializer_waitingBranchSelection_label": "等待选择分支…",
   "workspace_contextItem_openInBrowser_label": "在浏览器中打开",
   "workspace_contextItem_removeFromContext_label": "从上下文中移除",
-  "workspace_contextItem_spec_label": "规范",
   "workspace_contextPanel_noSearchResults_label": "没有与搜索匹配的上下文。",
   "workspace_contextPicker_addUrl_label": "添加 URL",
   "workspace_contextPicker_closeModal_ariaLabel": "关闭弹窗",

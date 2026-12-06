@@ -7153,7 +7153,6 @@
   "workspace_compactInitializer_waitingBranchSelection_label": "브랜치 선택 대기 중...",
   "workspace_contextItem_openInBrowser_label": "브라우저에서 열기",
   "workspace_contextItem_removeFromContext_label": "컨텍스트에서 제거",
-  "workspace_contextItem_spec_label": "사양",
   "workspace_contextPanel_noSearchResults_label": "검색과 일치하는 컨텍스트가 없습니다.",
   "workspace_contextPicker_addUrl_label": "URL 추가",
   "workspace_contextPicker_closeModal_ariaLabel": "모달 닫기",

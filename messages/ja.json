@@ -7153,7 +7153,6 @@
   "workspace_compactInitializer_waitingBranchSelection_label": "ブランチの選択を待っています...",
   "workspace_contextItem_openInBrowser_label": "ブラウザーで開く",
   "workspace_contextItem_removeFromContext_label": "コンテキストから削除",
-  "workspace_contextItem_spec_label": "仕様",
   "workspace_contextPanel_noSearchResults_label": "検索に一致するコンテキストはありません。",
   "workspace_contextPicker_addUrl_label": "URL を追加",
   "workspace_contextPicker_closeModal_ariaLabel": "モーダルを閉じる",

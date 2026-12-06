@@ -7153,7 +7153,6 @@
   "workspace_compactInitializer_waitingBranchSelection_label": "Warten auf Branch-Auswahl...",
   "workspace_contextItem_openInBrowser_label": "Im Browser öffnen",
   "workspace_contextItem_removeFromContext_label": "Aus dem Kontext entfernen",
-  "workspace_contextItem_spec_label": "SPEC",
   "workspace_contextPanel_noSearchResults_label": "Kein Kontext entspricht Ihrer Suche.",
   "workspace_contextPicker_addUrl_label": "URL hinzufügen",
   "workspace_contextPicker_closeModal_ariaLabel": "Modal schließen",
