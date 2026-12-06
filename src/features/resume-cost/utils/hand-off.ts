@@ -27,6 +27,41 @@ export interface HandOffRequest {
    * instead of starting a second one. One per dialog submit, reused on retry.
    */
   idempotencyKey?: string;
+  /** The draft's images; inline ones are placed as attachment references before the call. */
+  imageBlocks?: HandOffImageBlock[];
+  /** The draft's placed file attachments (references, no bytes). */
+  fileBlocks?: HandOffFileBlock[];
+  /** Notes checked in the composer, delivered by reference as on `agent.sendMessage`. */
+  noteIds?: string[];
+}
+
+type HandOffImageBlock = {
+  type: 'image';
+  data?: string;
+  mimeType?: string;
+  attachmentId?: string;
+  placementFileName?: string;
+};
+type HandOffFileBlock = {
+  type: 'file';
+  attachmentId: string;
+  fileName: string;
+  mimeType?: string;
+  size?: number;
+};
+
+/**
+ * What a hand-off carries from the composer draft to the successor's first
+ * message: its attachments and notes as blocks, and its context (chips,
+ * checked panels and selections, the text an ordinary send passes as
+ * `stdinContext`) appended to the message, since `agent.handOff` has no
+ * slot for it.
+ */
+export interface HandOffCarry {
+  imageBlocks?: HandOffImageBlock[];
+  fileBlocks?: HandOffFileBlock[];
+  noteIds?: string[];
+  contextText?: string;
 }
 
 /** `agent.handOff` result (wire shape). */
@@ -142,10 +177,15 @@ export function buildHandOffKickoff(input: HandOffKickoffInput): string {
   return sections.join('\n\n');
 }
 
-/** The new agent's single first message: the kickoff, then the user's draft. */
-export function composeHandOffMessage(kickoff: string, draft: string): string {
+/** The new agent's single first message: the kickoff, the user's draft, then its context. */
+export function composeHandOffMessage(kickoff: string, draft: string, contextText = ''): string {
   const message = draft.trim();
-  return message ? `${kickoff.trimEnd()}\n\nThe user's new message:\n\n${message}` : kickoff;
+  const context = contextText.trim();
+  return [
+    kickoff.trimEnd(),
+    ...(message ? [`The user's new message:\n\n${message}`] : []),
+    ...(context ? [`Context attached to the user's message:\n\n${context}`] : []),
+  ].join('\n\n');
 }
 
 /**

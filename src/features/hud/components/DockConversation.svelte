@@ -38,6 +38,12 @@
   import ResumeCostPrompt from '$features/resume-cost/components/ResumeCostPrompt.svelte';
   import HandOffAgentModal from '$features/resume-cost/components/HandOffAgentModal.svelte';
   import { selectDockResumePrompt } from '$features/resume-cost/resume-cost-selectors';
+  import type { HandOffCarry } from '$features/resume-cost/utils/hand-off';
+  import { handOffCarryFrom } from '$features/resume-cost/utils/hand-off-carry';
+  import {
+    selectCheckedPanels,
+    selectCheckedSelections,
+  } from '$store/renderer/slices/multi-panel-context/multi-panel-context-selectors';
   import {
     dockResumePromptClosed,
     dockResumePromptResolved,
@@ -270,7 +276,7 @@
     workspaceId: string;
     agent: AgentSession;
     text: string;
-    contextLeftBehind: boolean;
+    carry: HandOffCarry;
   } | null>(null);
   function answerResumePrompt(choice: ResumeChoice): void {
     const held = selectDockResumePrompt.select(appStore.state);
@@ -280,25 +286,32 @@
     }
     appStore.dispatch(dockResumePromptClosed());
     const agent = held && selectAgentSession.select(appStore.state, held.prompt.agentId);
-    if (held && agent)
-      handOff = {
-        workspaceId: held.prompt.workspaceId,
-        agent,
-        text: held.prompt.text,
-        // Context chips are not carried; the dock keeps them (only the text clears).
-        contextLeftBehind: held.prompt.contextItems.length > 0,
-      };
+    if (!held || !agent) return;
+    // The held chips and this workspace's checked panels ride along, as on
+    // an ordinary dock send.
+    const scoped = appStore.state.multiPanelContext.workspaceId === held.prompt.workspaceId;
+    handOff = {
+      workspaceId: held.prompt.workspaceId,
+      agent,
+      text: held.prompt.text,
+      carry: handOffCarryFrom(
+        held.prompt.contextItems as ContextItem[],
+        scoped ? selectCheckedPanels.select(appStore.state) : [],
+        scoped ? selectCheckedSelections.select(appStore.state) : [],
+      ),
+    };
   }
-  // The successor got the draft (the saga opens it as an agent tab; the dock
-  // stays on the retired agent): clear the old agent's draft unless the user
-  // typed since.
+  // The successor got the draft and its chips (the saga opens it as an agent
+  // tab; the dock stays on the retired agent): clear them from the old
+  // agent's composer unless the user typed since.
   function handOffDone(): void {
     const held = handOff;
     handOff = null;
     if (!held) return;
     const draft = selectDockConversationView.select(appStore.state);
-    if (draft.agentId === held.agent.id && draft.draft.trim() === held.text.trim())
-      appStore.dispatch(dockConversationDraftChanged(held.workspaceId, held.agent.id, ''));
+    if (draft.agentId !== held.agent.id || draft.draft.trim() !== held.text.trim()) return;
+    appStore.dispatch(dockConversationDraftChanged(held.workspaceId, held.agent.id, ''));
+    appStore.dispatch(dockConversationContextItemsChanged(held.workspaceId, held.agent.id, []));
   }
 
   function changeDraft(text: string): void {
@@ -387,7 +400,7 @@
     workspaceId={handOff.workspaceId}
     agent={handOff.agent}
     draft={handOff.text}
-    contextLeftBehind={handOff.contextLeftBehind}
+    carry={handOff.carry}
     onDone={handOffDone}
     onCancel={() => (handOff = null)}
   />

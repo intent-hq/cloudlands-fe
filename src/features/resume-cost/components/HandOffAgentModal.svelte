@@ -24,7 +24,7 @@
   import { selectDelegatedCounts } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
   import { store as appStore } from '$store/renderer/store';
   import { agentHandOffRequested, handOffKickoffRequested } from '../resume-cost-slice';
-  import { composeHandOffMessage, type HandOffResult } from '../utils/hand-off';
+  import { composeHandOffMessage, type HandOffCarry, type HandOffResult } from '../utils/hand-off';
 
   interface Props {
     open?: boolean;
@@ -37,8 +37,14 @@
     /** Panel the successor's tab opens in. */
     sourcePanelId?: string;
     /**
-     * The draft had attachments or context, which this hand-off does not
-     * carry: the whole draft stays in the composer, and the modal says so.
+     * The draft's attachments, notes and context, carried into the
+     * successor's first message (the context as text after the draft).
+     */
+    carry?: HandOffCarry;
+    /**
+     * The draft had something this hand-off cannot carry (screen evidence
+     * being prepared): the whole draft stays in the composer, and the modal
+     * says so.
      */
     contextLeftBehind?: boolean;
     /** Prebuilt kickoff (previews and tests); otherwise built from stored data. */
@@ -54,6 +60,7 @@
     agent,
     draft,
     sourcePanelId,
+    carry,
     contextLeftBehind = false,
     kickoff: kickoffProp,
     onDone,
@@ -89,7 +96,9 @@
   let modelId = $state<string | null>(current?.modelId || null);
   let reasoningEffort = $state<string | null>(source.reasoningEffort || null);
   // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
-  let text = $state(kickoffProp !== undefined ? composeHandOffMessage(kickoffProp, draft) : '');
+  let text = $state(
+    kickoffProp !== undefined ? composeHandOffMessage(kickoffProp, draft, carry?.contextText) : '',
+  );
   // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
   let loading = $state(kickoffProp === undefined);
   // One key per dialog: a retry after a lost response replays the first
@@ -104,7 +113,7 @@
     void appStore
       .dispatch(handOffKickoffRequested(workspaceId, source.id))
       .then((kickoff) => {
-        if (live && loading) text = composeHandOffMessage(kickoff, draft);
+        if (live && loading) text = composeHandOffMessage(kickoff, draft, carry?.contextText);
       })
       .catch(() => {
         if (live) error = m.resumeCost_handOff_kickoffFailed_error();
@@ -146,6 +155,9 @@
             ...(reasoningEffort ? { reasoningEffort } : {}),
             ...(placement ? { placement } : {}),
             idempotencyKey,
+            ...(carry?.imageBlocks?.length ? { imageBlocks: carry.imageBlocks } : {}),
+            ...(carry?.fileBlocks?.length ? { fileBlocks: carry.fileBlocks } : {}),
+            ...(carry?.noteIds?.length ? { noteIds: carry.noteIds } : {}),
           },
           sourcePanelId ? { sourcePanelId } : undefined,
         ),

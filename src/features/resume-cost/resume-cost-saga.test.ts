@@ -8,7 +8,22 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ request: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  request: vi.fn(),
+  // Inline images are placed as attachment references before the wire call.
+  toImageReferenceBlocks: vi.fn(
+    async (_wsId: string, blocks: Array<{ attachmentId?: string; mimeType?: string }>) =>
+      blocks.map((block, i) => ({
+        type: 'image' as const,
+        attachmentId: block.attachmentId ?? `placed-${i}`,
+        ...(block.mimeType ? { mimeType: block.mimeType } : {}),
+      })),
+  ),
+}));
+vi.mock('$lib/components/chat/input/image-attachment-placement', () => ({
+  toImageReferenceBlocks: mocks.toImageReferenceBlocks,
+}));
+vi.mock('$lib/components/patterns/notify', () => ({ notify: { warning: vi.fn() } }));
 vi.mock('$lib/client/live/backend-transport', async () =>
   (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
     backendRequest: mocks.request,
@@ -21,7 +36,7 @@ vi.mock('$lib/client/live/backend-transport', async () =>
 
 import { store as appStore } from '$store/renderer/store';
 import { resumeCostSaga } from './resume-cost-saga';
-import { handOffKickoffRequested } from './resume-cost-slice';
+import { agentHandOffRequested, handOffKickoffRequested } from './resume-cost-slice';
 
 const WS = 'ws-resume-cost';
 const AGENT = 'agent-old';
@@ -109,5 +124,61 @@ describe('hand-off kickoff history read', () => {
 
     expect(kickoff).not.toContain('Original request');
     expect(kickoff).toContain('> An older ask');
+  });
+});
+
+describe('hand-off request', () => {
+  it('places inline images before agent.handOff and sends references', async () => {
+    mocks.request.mockImplementation(async (method: string) => {
+      if (method === 'agent.handOff')
+        return {
+          agentId: 'agent-new',
+          agentName: 'New',
+          retired: true,
+          transferred: { prMonitors: 0, watches: 0 },
+        };
+      return {};
+    });
+
+    const outcome = await appStore.dispatch(
+      agentHandOffRequested({
+        workspaceId: WS,
+        fromAgentId: AGENT,
+        message: 'Kickoff',
+        imageBlocks: [
+          { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+          { type: 'image', attachmentId: 'already', mimeType: 'image/jpeg' },
+        ],
+        noteIds: ['note-1'],
+      }),
+    );
+
+    expect(outcome.ok).toBe(true);
+    const handOff = mocks.request.mock.calls.filter(([method]) => method === 'agent.handOff');
+    expect(handOff).toHaveLength(1);
+    expect(handOff[0][1]).toMatchObject({
+      imageBlocks: [
+        { type: 'image', attachmentId: 'placed-0', mimeType: 'image/png' },
+        { type: 'image', attachmentId: 'already', mimeType: 'image/jpeg' },
+      ],
+      noteIds: ['note-1'],
+    });
+    expect(JSON.stringify(handOff[0][1])).not.toContain('aGVsbG8=');
+  });
+
+  it('does not hand off when an image cannot be placed', async () => {
+    mocks.toImageReferenceBlocks.mockRejectedValueOnce(new Error('Image too large'));
+
+    const outcome = await appStore.dispatch(
+      agentHandOffRequested({
+        workspaceId: WS,
+        fromAgentId: AGENT,
+        message: 'Kickoff',
+        imageBlocks: [{ type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' }],
+      }),
+    );
+
+    expect(outcome).toEqual({ ok: false, error: 'Image too large' });
+    expect(mocks.request.mock.calls.some(([method]) => method === 'agent.handOff')).toBe(false);
   });
 });

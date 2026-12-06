@@ -71,6 +71,12 @@ describe('composeHandOffMessage', () => {
     );
   });
 
+  it("adds the draft's context after the draft", () => {
+    expect(composeHandOffMessage('Kickoff', 'Continue', '[Currently viewing file: src/a.ts]')).toBe(
+      "Kickoff\n\nThe user's new message:\n\nContinue\n\nContext attached to the user's message:\n\n[Currently viewing file: src/a.ts]",
+    );
+  });
+
   it('sends the kickoff alone without a draft', () => {
     expect(composeHandOffMessage('Kickoff', '  ')).toBe('Kickoff');
   });
