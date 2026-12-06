@@ -1,0 +1,59 @@
+.markdown-viewer code.is-file-path:not(.code-block code) {
+  cursor: pointer;
+  font-family: var(--font-code);
+  font-size: 0.9em;
+  font-weight: inherit;
+  padding: 0.125rem 0.375rem;
+  background: hsl(var(--muted) / 0.45);
+  color: hsl(var(--foreground));
+  text-decoration: underline;
+  text-decoration-color: hsl(var(--muted-foreground) / 0.45);
+  text-underline-offset: 2px;
+  transition:
+    background-color var(--spring-fast),
+    text-decoration-color var(--spring-fast);
+}
+
+.markdown-viewer code.is-file-path:not(.code-block code):hover,
+.markdown-viewer code.is-file-path:not(.code-block code):focus-visible {
+  background: hsl(var(--muted) / 0.8);
+  text-decoration-color: currentColor;
+}
+
+.markdown-viewer code.is-file-path:not(.code-block code):focus-visible {
+  outline: 1px solid hsl(var(--ring));
+  outline-offset: 1px;
+}
+
+.markdown-viewer [data-file-link-loading='true'] {
+  cursor: progress;
+}
+
+.markdown-viewer [data-file-link-loading='true']::after {
+  content: '';
+  display: inline-block;
+  width: 0.72em;
+  height: 0.72em;
+  margin-left: 0.35em;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 9999px;
+  vertical-align: -0.1em;
+  text-decoration: none;
+  opacity: 0.75;
+  animation: file-link-loading-spin 900ms linear infinite;
+}
+
+@container style(--motion-reduced: 1) {
+  .markdown-viewer [data-file-link-loading='true']::after {
+    animation: none;
+    border-right-color: currentColor;
+    opacity: 0.5;
+  }
+}
+
+@keyframes file-link-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

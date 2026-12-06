@@ -2159,5 +2159,90 @@ describe('workspaceNavigationTabSaga', () => {
         await task.toPromise();
       }
     });
+
+    function createMockLinkElement() {
+      const attrs = new Map<string, string>();
+      return {
+        isConnected: true,
+        setAttribute: (name: string, value: string) => attrs.set(name, value),
+        removeAttribute: (name: string) => {
+          attrs.delete(name);
+        },
+        getAttribute: (name: string) => attrs.get(name) ?? null,
+        hasAttribute: (name: string) => attrs.has(name),
+      };
+    }
+
+    it('marks the clicked file link loading while diff resolution is in flight and clears it once done', async () => {
+      const { registerClickedFileLink } = await import('$features/navigation/pending-file-link');
+      let resolveStatus!: (value: {
+        files: Array<{ path: string; status: GitFileStatus; staged: boolean }>;
+      }) => void;
+      mocks.gitStatus.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStatus = resolve;
+          }),
+      );
+
+      const link = createMockLinkElement();
+      registerClickedFileLink(link, 'ws-1', 'src/slow.ts');
+
+      const channel = stdChannel();
+      const dispatch = vi.fn();
+      const task = runSaga(
+        { channel, dispatch, getState: () => baseState() },
+        workspaceNavigationTabSaga,
+      );
+      try {
+        channel.put(openWorkspaceFile('ws-1', 'src/slow.ts', { preferDiffIfChanged: true }));
+        await vi.waitFor(() => expect(mocks.gitStatus).toHaveBeenCalledTimes(1));
+
+        expect(link.getAttribute('data-file-link-loading')).toBe('true');
+        expect(link.getAttribute('aria-busy')).toBe('true');
+
+        resolveStatus({
+          files: [{ path: 'src/slow.ts', status: GitFileStatus.Modified, staged: false }],
+        });
+        await flush();
+
+        expect(link.hasAttribute('data-file-link-loading')).toBe(false);
+        expect(link.hasAttribute('aria-busy')).toBe(false);
+        expect(dispatch).toHaveBeenCalledWith(showSidebarTabRequested('ws-1', 'changes'));
+      } finally {
+        task.cancel();
+        await task.toPromise();
+      }
+    });
+
+    it('clears a queued clicked link without spinning when a line-specific file link opens synchronously', async () => {
+      const { registerClickedFileLink, startFileLinkLoading } =
+        await import('$features/navigation/pending-file-link');
+
+      const link = createMockLinkElement();
+      registerClickedFileLink(link, 'ws-1', 'src/line.ts:100');
+
+      const channel = stdChannel();
+      const dispatch = vi.fn();
+      const task = runSaga(
+        { channel, dispatch, getState: () => baseState() },
+        workspaceNavigationTabSaga,
+      );
+      try {
+        channel.put(
+          openWorkspaceFile('ws-1', 'src/line.ts', { line: 100, preferDiffIfChanged: true }),
+        );
+        await flush();
+
+        expect(link.hasAttribute('data-file-link-loading')).toBe(false);
+        // Queue entry was consumed so a later lookup cannot attach to this old click.
+        const stop = startFileLinkLoading('ws-1', 'src/line.ts');
+        expect(link.hasAttribute('data-file-link-loading')).toBe(false);
+        stop();
+      } finally {
+        task.cancel();
+        await task.toPromise();
+      }
+    });
   });
 });
