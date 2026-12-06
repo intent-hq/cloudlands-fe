@@ -1,5 +1,6 @@
 import { call, put, select, takeEvery, type SagaGenerator } from 'typed-redux-saga';
 import { isDockRenderer, openDockMessageTarget } from '$features/hud/dock-navigation';
+import { clearClickedFileLink, startFileLinkLoading } from '$features/navigation/pending-file-link';
 
 import { ChangeStage, type TrackedChange } from '$features/file-tracking/types';
 import { listGitRoots, type GitRootRow } from '$features/git-roots/git-roots-service';
@@ -375,26 +376,33 @@ function* openFile(action: ReturnType<typeof openWorkspaceFile>): SagaGenerator<
     line === undefined &&
     !isDockRenderer()
   ) {
-    const resolvedDiff = yield* call(resolveChangedFileDiff, workspaceId, parsed.path);
-    if (resolvedDiff) {
-      yield* put(showSidebarTabRequested(workspaceId, 'changes'));
-      yield* put(
-        openWorkspaceDiff(workspaceId, resolvedDiff.change, {
-          changeId: resolvedDiff.change.id,
-          filePath: resolvedDiff.filePath,
-          forceUpdate: true,
-          openInAdjacentPanel: options.openInAdjacentPanel ?? false,
-          sourcePanelId: options.sourcePanelId,
-          ...(resolvedDiff.branchBaseRef ? { branchBaseRef: resolvedDiff.branchBaseRef } : {}),
-          ...(resolvedDiff.branchBaseCommitSha
-            ? { branchBaseCommitSha: resolvedDiff.branchBaseCommitSha }
-            : {}),
-          ...(resolvedDiff.gitRootId ? { gitRootId: resolvedDiff.gitRootId } : {}),
-          ...(resolvedDiff.gitRootPath ? { gitRootPath: resolvedDiff.gitRootPath } : {}),
-        }),
-      );
-      return;
+    const stopLoading = startFileLinkLoading(workspaceId, parsed.path);
+    try {
+      const resolvedDiff = yield* call(resolveChangedFileDiff, workspaceId, parsed.path);
+      if (resolvedDiff) {
+        yield* put(showSidebarTabRequested(workspaceId, 'changes'));
+        yield* put(
+          openWorkspaceDiff(workspaceId, resolvedDiff.change, {
+            changeId: resolvedDiff.change.id,
+            filePath: resolvedDiff.filePath,
+            forceUpdate: true,
+            openInAdjacentPanel: options.openInAdjacentPanel ?? false,
+            sourcePanelId: options.sourcePanelId,
+            ...(resolvedDiff.branchBaseRef ? { branchBaseRef: resolvedDiff.branchBaseRef } : {}),
+            ...(resolvedDiff.branchBaseCommitSha
+              ? { branchBaseCommitSha: resolvedDiff.branchBaseCommitSha }
+              : {}),
+            ...(resolvedDiff.gitRootId ? { gitRootId: resolvedDiff.gitRootId } : {}),
+            ...(resolvedDiff.gitRootPath ? { gitRootPath: resolvedDiff.gitRootPath } : {}),
+          }),
+        );
+        return;
+      }
+    } finally {
+      stopLoading();
     }
+  } else {
+    clearClickedFileLink(workspaceId, parsed.path);
   }
 
   yield* openWorkspaceTab(

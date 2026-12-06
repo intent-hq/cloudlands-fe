@@ -1,3 +1,5 @@
+import { parseFilePathLineSuffix } from '$shared/utils/link-helpers';
+
 /**
  * File Path Detector
  *
@@ -121,59 +123,68 @@ const NON_FILE_PATTERNS = [
  * - File: path/to/file.ts
  * - typescript/apps/app/app/lib/agents/prompts/query.ts
  */
-const FILE_PATH_REGEX = /^(?:File:\s*)?([./]?[a-zA-Z0-9_\-@./]+\.[a-zA-Z0-9]+)$/;
+const FILE_PATH_REGEX = /^([./]?[a-zA-Z0-9_\-@./]+\.[a-zA-Z0-9]+)$/;
+
+export interface ParsedDetectedFilePath {
+  raw: string;
+  path: string;
+  line?: number;
+  column?: number;
+}
+
+/**
+ * Parse a detected file path (with optional `File:` prefix and trailing line/column suffix).
+ * Returns null if the text is not a recognized file path.
+ */
+export function parseDetectedFilePath(text: string): ParsedDetectedFilePath | null {
+  const trimmed = text.trim();
+
+  if (trimmed.length < 3) return null;
+  if (trimmed.length > 500) return null;
+
+  for (const pattern of NON_FILE_PATTERNS) {
+    if (pattern.test(trimmed)) return null;
+  }
+
+  const candidate = trimmed.replace(/^File:\s*/i, '');
+  if (candidate.length < 3) return null;
+
+  for (const pattern of NON_FILE_PATTERNS) {
+    if (pattern.test(candidate)) return null;
+  }
+
+  const parsed = parseFilePathLineSuffix(candidate);
+  const match = parsed.path.match(FILE_PATH_REGEX);
+  if (!match) return null;
+
+  const basePath = match[1];
+  const lastDot = basePath.lastIndexOf('.');
+  if (lastDot === -1) return null;
+
+  const ext = basePath.slice(lastDot + 1).toLowerCase();
+  if (!FILE_EXTENSIONS.has(ext)) return null;
+
+  return {
+    raw: candidate,
+    path: basePath,
+    ...(parsed.line !== undefined ? { line: parsed.line } : {}),
+    ...(parsed.column !== undefined ? { column: parsed.column } : {}),
+  };
+}
 
 /**
  * Check if text looks like a file path
  */
 export function isFilePath(text: string): boolean {
-  const trimmed = text.trim();
-
-  // Quick rejections
-  if (trimmed.length < 3) return false;
-  if (trimmed.length > 500) return false;
-
-  // Check against non-file patterns
-  for (const pattern of NON_FILE_PATTERNS) {
-    if (pattern.test(trimmed)) return false;
-  }
-
-  // Must match file path pattern
-  const match = trimmed.match(FILE_PATH_REGEX);
-  if (!match) return false;
-
-  const path = match[1];
-
-  // Extract extension
-  const lastDot = path.lastIndexOf('.');
-  if (lastDot === -1) return false;
-
-  const ext = path.slice(lastDot + 1).toLowerCase();
-
-  // Extension must be known (reduces false positives)
-  return FILE_EXTENSIONS.has(ext);
+  return parseDetectedFilePath(text) !== null;
 }
 
 /**
- * Extract file path from text, handling common prefixes
+ * Extract file path from text, handling common prefixes and optional line suffixes
  * Returns null if no valid file path found
  */
 export function extractFilePath(text: string): string | null {
-  const trimmed = text.trim();
-
-  // Handle "File: path/to/file.ts" format
-  const filePrefix = /^File:\s*/i;
-  const withoutPrefix = trimmed.replace(filePrefix, '');
-
-  if (isFilePath(withoutPrefix)) {
-    return withoutPrefix;
-  }
-
-  if (isFilePath(trimmed)) {
-    return trimmed;
-  }
-
-  return null;
+  return parseDetectedFilePath(text)?.raw ?? null;
 }
 
 /**

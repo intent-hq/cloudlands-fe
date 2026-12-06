@@ -806,6 +806,39 @@ code.is-file-path:focus {
   outline-offset: 1px;
 }
 
+.tiptap-editor [data-file-link-loading='true'] {
+  cursor: progress;
+}
+
+.tiptap-editor [data-file-link-loading='true']::after {
+  content: '';
+  display: inline-block;
+  width: 0.72em;
+  height: 0.72em;
+  margin-left: 0.35em;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 9999px;
+  vertical-align: -0.1em;
+  text-decoration: none;
+  opacity: 0.75;
+  animation: tiptap-file-link-loading-spin 900ms linear infinite;
+}
+
+@container style(--motion-reduced: 1) {
+  .tiptap-editor [data-file-link-loading='true']::after {
+    animation: none;
+    border-right-color: currentColor;
+    opacity: 0.5;
+  }
+}
+
+@keyframes tiptap-file-link-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Code blocks */
 .tiptap-editor pre {
   position: relative;
