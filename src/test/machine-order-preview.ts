@@ -63,7 +63,7 @@ const GARAGE: RemoteMachine = {
 /** Idle between launches (connected on demand), with its last report kept. */
 const GARAGE_IDLE: RemoteMachine = {
   ...GARAGE,
-  state: 'disconnected',
+  state: 'standby',
   capabilities: {
     intentdVersion: '0.11.197',
     providers: [
@@ -82,7 +82,7 @@ const CACHE_IDLE: RemoteMachine = {
   name: 'Cache box',
   hosts: ['192.0.2.30'],
   fingerprint: '33:44',
-  state: 'disconnected',
+  state: 'standby',
   capabilities: {
     intentdVersion: '0.11.197',
     providers: [
@@ -97,7 +97,7 @@ const CACHE_IDLE: RemoteMachine = {
  * not even with Node.js. */
 const STUDIO_IDLE: RemoteMachine = {
   ...STUDIO,
-  state: 'disconnected',
+  state: 'standby',
   runningAgents: 0,
   capabilities: {
     intentdVersion: CACHE_IDLE.capabilities?.intentdVersion,

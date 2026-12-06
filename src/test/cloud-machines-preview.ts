@@ -242,7 +242,7 @@ function sandbox(
     port: 5179,
     tcAddress: `tc-${id}`,
     fingerprint: `fp-${id}`,
-    state: state === 'running' ? 'connected' : 'disconnected',
+    state: state === 'running' ? 'connected' : 'standby',
     runningAgents: 1,
     addedAt: '2026-11-06T10:00:00.000Z',
     cloud: {

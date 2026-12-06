@@ -230,7 +230,7 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
     m.settings_devices_retry_label(),
     m.settings_devices_statusConnected_label(),
     m.settings_devices_statusConnecting_label(),
-    m.settings_devices_statusDisconnected_label(),
+    m.settings_devices_statusStandby_label(),
     m.settings_devices_statusNotOpen_label(),
     m.settings_devices_testSuccess_label(),
     m.settings_devices_test_label(),
