@@ -66,16 +66,30 @@ async function returnTo(page: Page, viewport: Locator, path: ReturnPath, unread 
   // eslint-disable-next-line intent/no-wait-for-timeout-in-ct -- quiet period: the time away from the chat.
   await page.waitForTimeout(150);
   await page.evaluate(() => (window as unknown as { chatReturn: Harness }).chatReturn.reactivate());
-  // The switch-back skeleton is up (armed by the panel's own activation).
-  await expect(page.getByTestId('chat-transcript-skeleton')).toBeVisible();
-  // eslint-disable-next-line intent/no-wait-for-timeout-in-ct -- quiet period: the skeleton window before the snapshot lands.
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as unknown as { chatReturn: Harness }).chatReturn.awaitingSkeleton(),
+      ),
+    )
+    .toBe(true);
+  if (SAME_INSTANCE_PATHS.has(path)) {
+    // The retained panel keeps its painted transcript while the gate is armed.
+    await expect(page.getByTestId('chat-transcript-skeleton')).toHaveCount(0);
+    expect(await visibleRows(viewport)).not.toEqual([]);
+  } else {
+    // A remount has nothing painted to keep: the skeleton covers the wait.
+    await expect(page.getByTestId('chat-transcript-skeleton')).toBeVisible();
+  }
+  // eslint-disable-next-line intent/no-wait-for-timeout-in-ct -- quiet period: the gate window before the snapshot lands.
   await page.waitForTimeout(250);
   await page.evaluate(() =>
     (window as unknown as { chatReturn: Harness }).chatReturn.deliverSnapshot(),
   );
   await expect(page.getByTestId('chat-transcript-skeleton')).toHaveCount(0);
-  void viewport;
 }
+
+const SAME_INSTANCE_PATHS: ReadonlySet<ReturnPath> = new Set(['workspace-quick', 'tab-quick']);
 
 const PATHS: ReturnPath[] = [
   'workspace-quick',

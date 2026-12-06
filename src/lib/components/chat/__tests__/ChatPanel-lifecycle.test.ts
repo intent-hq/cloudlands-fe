@@ -5284,6 +5284,53 @@ describe('ChatPanel mounted lifecycle', () => {
     expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
   });
 
+  it('keeps a retained transcript painted when the switch-back gate arms on a same-instance return', async () => {
+    // A hidden (retained) panel already painted this transcript; swapping it
+    // for the skeleton on return flashed text → blank → text.
+    mocks.draftGet.mockResolvedValue(null);
+    mocks.agentMessages.set([
+      { id: 'm1', role: 'assistant', content: 'in flight', timestamp: '2026-01-01T00:00:00.000Z' },
+    ]);
+    const currentWorkspace = workspace('workspace-a');
+    const view = render(ChatPanel, {
+      props: { workspace: currentWorkspace, agentId: 'agent-a', isActive: true },
+    });
+    await tick();
+    expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
+
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-a', isActive: false });
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-a', isActive: true });
+    mocks.awaitingSwitchBackSnapshot.set(true);
+    await tick();
+
+    expect(view.container.querySelector('[data-testid="chat-transcript-skeleton"]')).toBeNull();
+    expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
+
+    mocks.awaitingSwitchBackSnapshot.set(false);
+    await tick();
+    expect(view.container.querySelector('[data-testid="chat-transcript-skeleton"]')).toBeNull();
+    expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
+  });
+
+  it('holds the skeleton on a same-instance return for a different agent', async () => {
+    mocks.draftGet.mockResolvedValue(null);
+    mocks.agentMessages.set([
+      { id: 'm1', role: 'assistant', content: 'hello', timestamp: '2026-01-01T00:00:00.000Z' },
+    ]);
+    const currentWorkspace = workspace('workspace-a');
+    const view = render(ChatPanel, {
+      props: { workspace: currentWorkspace, agentId: 'agent-a', isActive: true },
+    });
+    await tick();
+
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-a', isActive: false });
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-b', isActive: true });
+    mocks.awaitingSwitchBackSnapshot.set(true);
+    await tick();
+
+    expect(view.container.querySelector('[data-testid="chat-transcript-skeleton"]')).not.toBeNull();
+  });
+
   it('reveals the retained transcript when the bounded fallback clears the gate', async () => {
     // The saga-owned fallback (no snapshot within the wait window) clears the
     // same flag — the retained messages must come back rather than a
