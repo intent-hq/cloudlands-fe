@@ -1,6 +1,10 @@
 import { createAction, createAsyncAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
 import type { DockConversationPrompt } from '$store/renderer/slices/dock-conversation/dock-conversation-types';
+import {
+  closeDockConversationRequested,
+  selectDockConversationAgentRequested,
+} from '$store/renderer/slices/dock-conversation/dock-conversation-slice';
 import type { ResumeChoice, ResumeCostState, ResumePromptInfo } from './resume-cost-types';
 import type { HandOffOutcome, HandOffRequest } from './utils/hand-off';
 
@@ -64,3 +68,10 @@ resumeCostReducer.with(dockResumePromptOpened, (state, { payload: [prompt, info]
   dockPrompt: { prompt, info },
 }));
 resumeCostReducer.with(dockResumePromptClosed, (state) => ({ ...state, dockPrompt: null }));
+// A held dock send belongs to its pair: leaving the pair drops it (the draft stays).
+resumeCostReducer.with(selectDockConversationAgentRequested, (state) =>
+  state.dockPrompt ? { ...state, dockPrompt: null } : state,
+);
+resumeCostReducer.with(closeDockConversationRequested, (state) =>
+  state.dockPrompt ? { ...state, dockPrompt: null } : state,
+);
