@@ -188,6 +188,7 @@ export default {
     const childFns = new Map();
     const callEdges = new Map();
     const scopedRoots = new Set();
+    const detachedRoots = new Set();
     const writeCalls = [];
 
     const variableOf = (identifier) => {
@@ -400,25 +401,81 @@ export default {
       return false;
     };
 
-    // A local generator/function helper that synchronously checks a host-context comparison
-    // (e.g. `stillTargets` in workspace-share-saga.ts) without suspending on async effects.
+    const isFalsyReturnArg = (node) => {
+      if (!node) return true;
+      const target = unwrap(node);
+      if (target?.type === 'Literal') {
+        return (
+          target.value === false ||
+          target.value === null ||
+          target.value === '' ||
+          target.value === 0
+        );
+      }
+      return target?.type === 'Identifier' && target.name === 'undefined';
+    };
+
+    // True when `expr` can only evaluate truthy if a fresh host-context read equals a
+    // non-trivial captured context value. Rejects `!==`, non-null checks, and `true || ...`.
+    const expressionProvesHostMatch = (expr, localReads) => {
+      const target = unwrap(expr);
+      if (!target) return false;
+      if (target.type === 'BinaryExpression' && ['===', '=='].includes(target.operator)) {
+        if (isTrivialComparisonTarget(target.left) || isTrivialComparisonTarget(target.right)) {
+          return false;
+        }
+        return (
+          freshContextReadEnd(target.left, localReads) !== null ||
+          freshContextReadEnd(target.right, localReads) !== null
+        );
+      }
+      if (target.type === 'LogicalExpression' && target.operator === '&&') {
+        return (
+          expressionProvesHostMatch(target.left, localReads) ||
+          expressionProvesHostMatch(target.right, localReads)
+        );
+      }
+      if (target.type === 'LogicalExpression' && target.operator === '||') {
+        return (
+          expressionProvesHostMatch(target.left, localReads) &&
+          expressionProvesHostMatch(target.right, localReads)
+        );
+      }
+      if (target.type === 'ConditionalExpression') {
+        const consOk =
+          isFalsyReturnArg(target.consequent) ||
+          expressionProvesHostMatch(target.consequent, localReads);
+        const altOk =
+          isFalsyReturnArg(target.alternate) ||
+          expressionProvesHostMatch(target.alternate, localReads);
+        return (
+          consOk &&
+          altOk &&
+          (expressionProvesHostMatch(target.consequent, localReads) ||
+            expressionProvesHostMatch(target.alternate, localReads))
+        );
+      }
+      return false;
+    };
+
+    // A local generator/function helper whose truthy return paths all synchronously prove
+    // equality with a non-trivial captured host context (e.g. `stillTargets` in
+    // workspace-share-saga.ts) without suspending on async effects.
     const isHostContextPredicateHelper = (fnNode) => {
       if (predicateHelperCache.has(fnNode)) return predicateHelperCache.get(fnNode);
       predicateHelperCache.set(fnNode, false);
-      let hasComparison = false;
       let suspends = false;
+      const returns = [];
+      const reassigned = new Set();
       const visit = (node) => {
         if (node !== fnNode && FUNCTION_TYPES.has(node.type)) return;
         if (isSuspendingNode(node)) {
           suspends = true;
           return;
         }
-        if (
-          node.type === 'BinaryExpression' &&
-          ['===', '!==', '==', '!='].includes(node.operator) &&
-          (isHostContextRead(node.left) || isHostContextRead(node.right))
-        ) {
-          hasComparison = true;
+        if (node.type === 'ReturnStatement') returns.push(node);
+        if (node.type === 'AssignmentExpression' && node.left.type === 'Identifier') {
+          reassigned.add(node.left.name);
         }
         for (const key of sourceCode.visitorKeys[node.type] ?? []) {
           const value = node[key];
@@ -428,7 +485,39 @@ export default {
         }
       };
       visit(fnNode.body);
-      const result = hasComparison && !suspends;
+      if (suspends) return false;
+
+      let result;
+      if (fnNode.body.type !== 'BlockStatement') {
+        result = expressionProvesHostMatch(fnNode.body, new Map());
+      } else {
+        const localReads = new Map();
+        for (const statement of fnNode.body.body) {
+          if (statement.type !== 'VariableDeclaration') continue;
+          for (const decl of statement.declarations) {
+            if (
+              decl.id.type === 'Identifier' &&
+              !reassigned.has(decl.id.name) &&
+              decl.init &&
+              isHostContextRead(decl.init)
+            ) {
+              localReads.set(decl.id.name, decl.init.range[1]);
+            }
+          }
+        }
+        let hasProvingReturn = false;
+        let allReturnsValid = returns.length > 0;
+        for (const ret of returns) {
+          if (isFalsyReturnArg(ret.argument)) continue;
+          if (expressionProvesHostMatch(ret.argument, localReads)) {
+            hasProvingReturn = true;
+          } else {
+            allReturnsValid = false;
+            break;
+          }
+        }
+        result = hasProvingReturn && allReturnsValid;
+      }
       predicateHelperCache.set(fnNode, result);
       return result;
     };
@@ -649,8 +738,25 @@ export default {
       }
       if (target.type === 'ArrayExpression') {
         for (const el of target.elements) collectReferencedFns(el, out);
+        return;
+      }
+      if (target.type === 'ObjectExpression') {
+        const fnProp = target.properties.find(
+          (prop) =>
+            prop.type === 'Property' &&
+            !prop.computed &&
+            prop.key.type === 'Identifier' &&
+            prop.key.name === 'fn',
+        );
+        if (fnProp) collectReferencedFns(fnProp.value, out);
       }
     };
+
+    // Named function declarations and variable-initialized helpers do not execute just
+    // because their enclosing function runs; only explicit references/calls run them.
+    const isNamedHelperDeclaration = (fnNode) =>
+      fnNode.type === 'FunctionDeclaration' ||
+      (fnNode.parent?.type === 'VariableDeclarator' && unwrap(fnNode.parent.init) === fnNode);
 
     return {
       FunctionDeclaration: registerFunction,
@@ -668,6 +774,15 @@ export default {
           return;
         }
 
+        // `spawn(...)` launches a detached task that survives parent cancellation, so it
+        // must not inherit host-scoped lifetime from an enclosing takeLatestFromSelector.
+        if (sagaEffectName(callee) === 'spawn') {
+          const spawned = [];
+          for (const arg of node.arguments) collectReferencedFns(arg, spawned);
+          for (const target of spawned) detachedRoots.add(target);
+          return;
+        }
+
         const caller = enclosingFunction(node);
         if (!caller) return;
         const targets = [];
@@ -678,7 +793,7 @@ export default {
       'Program:exit'() {
         if (!writeCalls.length) return;
 
-        const propagate = (seeds, { skipScopedChildBoundaries = false } = {}) => {
+        const propagate = (seeds, { unscopedPass = false } = {}) => {
           const visited = new Set(seeds);
           const queue = [...seeds];
           while (queue.length) {
@@ -689,7 +804,10 @@ export default {
               queue.push(next);
             }
             for (const next of childFns.get(current) ?? []) {
-              if (skipScopedChildBoundaries && scopedRoots.has(next)) continue;
+              if (unscopedPass && (scopedRoots.has(next) || isNamedHelperDeclaration(next))) {
+                continue;
+              }
+              if (detachedRoots.has(next) && !unscopedPass) continue;
               if (visited.has(next)) continue;
               visited.add(next);
               queue.push(next);
@@ -699,11 +817,14 @@ export default {
         };
 
         const scopedReachable = propagate(scopedRoots);
-        const unscopedRoots = [...allFunctions].filter(
-          (fn) => parentFn.get(fn) === null && !scopedReachable.has(fn),
-        );
+        const unscopedRoots = new Set([
+          ...[...allFunctions].filter(
+            (fn) => parentFn.get(fn) === null && !scopedReachable.has(fn),
+          ),
+          ...detachedRoots,
+        ]);
         const unscopedReachable = propagate(unscopedRoots, {
-          skipScopedChildBoundaries: true,
+          unscopedPass: true,
         });
 
         const isLifetimeScoped = (callNode) => {

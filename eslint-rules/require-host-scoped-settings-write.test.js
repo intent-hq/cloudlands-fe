@@ -54,9 +54,26 @@ function parseTsFile(relativeFile) {
   });
 }
 
+const PATH_ALIASES = [
+  ['$store/', 'src/store/'],
+  ['$features/', 'src/features/'],
+  ['$lib/', 'src/lib/'],
+  ['$shared/', 'src/shared/'],
+];
+
 function resolveImportToRelative(fromFile, specifier) {
-  if (!specifier.startsWith('.')) return null;
-  const base = path.resolve(path.dirname(path.join(root, fromFile)), specifier);
+  let base = null;
+  if (specifier.startsWith('.')) {
+    base = path.resolve(path.dirname(path.join(root, fromFile)), specifier);
+  } else {
+    for (const [prefix, target] of PATH_ALIASES) {
+      if (specifier.startsWith(prefix)) {
+        base = path.join(root, target, specifier.slice(prefix.length));
+        break;
+      }
+    }
+  }
+  if (!base) return null;
   for (const candidate of [base, `${base}.ts`, `${base}.js`, path.join(base, 'index.ts')]) {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
       return path.relative(root, candidate).split(path.sep).join('/');
@@ -236,6 +253,15 @@ describe('require-host-scoped-settings-write parent-scoped sagas', () => {
         `${file} is listed in parentScopedFiles but is also registered directly as an unscoped root saga in ${ROOT_SAGAS_FILE}`,
       ).toBe(false);
     }
+
+    // Ensure path-aliased imports (such as $features/... in sagas.ts) resolve too.
+    expect(rootRegistered.has('src/features/home/home-workspaces-saga.ts')).toBe(true);
+    expect(
+      resolveImportToRelative(
+        ROOT_SAGAS_FILE,
+        '$store/renderer/slices/push-settings/sagas/push-settings-saga',
+      ),
+    ).toBe('src/store/renderer/slices/push-settings/sagas/push-settings-saga.ts');
   });
 });
 
@@ -518,6 +544,48 @@ export function* legacySaga() {
 }`,
     },
     {
+      name: 'nested helper declared inside an outer saga but only called from takeLatestFromSelector',
+      filename,
+      code: `
+import { call } from 'typed-redux-saga';
+import { takeLatestFromSelector } from '@themislib/themis/saga';
+import { appClient } from '$lib/client';
+import { selectHostAdministrationContext } from '../../principal/principal-selectors';
+export function* exampleSaga() {
+  function* saveWorker() {
+    yield* call([appClient.settings, appClient.settings.update], [{ path: 'a', value: 1 }]);
+  }
+  const constWorker = function* () {
+    yield* call([appClient.settings, appClient.settings.update], [{ path: 'b', value: 2 }]);
+  };
+  yield* takeLatestFromSelector(selectHostAdministrationContext, function* ({ payload }) {
+    if (!payload) return;
+    yield* call(saveWorker);
+    yield* call(constWorker);
+  });
+}`,
+    },
+    {
+      name: 'detached spawn worker that guards its own write with a fresh host-context comparison',
+      filename,
+      code: `
+import { call, spawn } from 'typed-redux-saga';
+import { takeLatestFromSelector } from '@themislib/themis/saga';
+import { appClient } from '$lib/client';
+import { selectHostAdministrationContext } from '../../principal/principal-selectors';
+function* detachedSave(hostContext: string) {
+  const bag = yield* call([appClient.settings, appClient.settings.get], 'a');
+  if ((yield* selectHostAdministrationContext.effect()) !== hostContext) return;
+  yield* call([appClient.settings, appClient.settings.update], [{ path: 'a', value: bag }]);
+}
+export function* exampleSaga() {
+  yield* takeLatestFromSelector(selectHostAdministrationContext, function* ({ payload }) {
+    if (!payload) return;
+    yield* spawn(detachedSave, payload);
+  });
+}`,
+    },
+    {
       name: 'reasoned disable comment does not consume the baseline count',
       filename,
       options: [{ baseline: { [sourceRelative]: 1 } }],
@@ -683,6 +751,96 @@ export function* loopWriter(expected: string) {
   }
 }`,
       errors: [error(9)],
+    },
+    {
+      name: 'detached spawn worker inside takeLatestFromSelector does not inherit host-scoped lifetime',
+      filename,
+      code: `
+import { call, spawn } from 'typed-redux-saga';
+import { takeLatestFromSelector } from '@themislib/themis/saga';
+import { appClient } from '$lib/client';
+import { selectHostAdministrationContext } from '../../principal/principal-selectors';
+function* detachedSave() {
+  yield* call([appClient.settings, appClient.settings.update], [{ path: 'a', value: 1 }]);
+}
+export function* exampleSaga() {
+  yield* takeLatestFromSelector(selectHostAdministrationContext, function* ({ payload }) {
+    if (!payload) return;
+    yield* spawn(detachedSave);
+  });
+}`,
+      errors: [error(7)],
+    },
+    {
+      name: 'inline detached spawn callback inside takeLatestFromSelector is rejected',
+      filename,
+      code: `
+import { call, spawn } from 'typed-redux-saga';
+import { takeLatestFromSelector } from '@themislib/themis/saga';
+import { appClient } from '$lib/client';
+import { selectHostAdministrationContext } from '../../principal/principal-selectors';
+export function* exampleSaga() {
+  yield* takeLatestFromSelector(selectHostAdministrationContext, function* ({ payload }) {
+    if (!payload) return;
+    yield* spawn(function* () {
+      yield* call([appClient.settings, appClient.settings.update], [{ path: 'a', value: 1 }]);
+    });
+  });
+}`,
+      errors: [error(10)],
+    },
+    {
+      name: 'predicate helper checking !== null is not a host-context binding',
+      filename,
+      code: `
+import { call } from 'typed-redux-saga';
+import { appClient } from '$lib/client';
+import { selectHostAdministrationContext } from '../../principal/principal-selectors';
+function* canAdminister() {
+  return (yield* selectHostAdministrationContext.effect()) !== null;
+}
+export function* save() {
+  yield* call([appClient.settings, appClient.settings.get], 'a');
+  if (!(yield* canAdminister())) return;
+  yield* call([appClient.settings, appClient.settings.update], [{ path: 'a', value: 1 }]);
+}`,
+      errors: [error(11)],
+    },
+    {
+      name: 'predicate helper returning inverted !== mismatch polarity is rejected',
+      filename,
+      code: `
+import { call } from 'typed-redux-saga';
+import { appClient } from '$lib/client';
+import { selectHostAdministrationContext } from '../../principal/principal-selectors';
+function* hostChanged(expected: string) {
+  return (yield* selectHostAdministrationContext.effect()) !== expected;
+}
+export function* save(expected: string) {
+  yield* call([appClient.settings, appClient.settings.get], 'a');
+  if (yield* hostChanged(expected)) {
+    yield* call([appClient.settings, appClient.settings.update], [{ path: 'a', value: 1 }]);
+  }
+}`,
+      errors: [error(11)],
+    },
+    {
+      name: 'predicate helper that compares host context but returns true unconditionally is rejected',
+      filename,
+      code: `
+import { call } from 'typed-redux-saga';
+import { appClient } from '$lib/client';
+import { selectHostAdministrationContext } from '../../principal/principal-selectors';
+function* leakyCheck(expected: string) {
+  const _matched = (yield* selectHostAdministrationContext.effect()) === expected;
+  return true;
+}
+export function* save(expected: string) {
+  yield* call([appClient.settings, appClient.settings.get], 'a');
+  if (!(yield* leakyCheck(expected))) return;
+  yield* call([appClient.settings, appClient.settings.update], [{ path: 'a', value: 1 }]);
+}`,
+      errors: [error(12)],
     },
     {
       name: 'exceeding the per-file baseline count reports the extra write',
