@@ -42,6 +42,11 @@ import {
 import { setDefaultSpecialistId } from '$store/renderer/slices/specialists/specialists-slice';
 import { hydrateNotificationVolume } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { autoArchiveIdleAfterDaysHydrated } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
+import { hydrateSetupScriptBannerState } from '$store/renderer/slices/setup-scripts/setup-scripts-slice';
+import {
+  readDismissedSetupScriptBannerRepoPaths,
+  SETUP_SCRIPT_BANNER_SETTINGS_PATH,
+} from '$features/setup-scripts/banner-state';
 
 export { BG_MODEL_MIGRATION_MARKER_KEY } from '$store/renderer/slices/background-agent-settings/background-agent-settings-slice';
 
@@ -87,6 +92,12 @@ function applyOne(change: AppliedSettingChange, revision?: number): void {
       } else if (value === null) {
         appStore.dispatch(autoArchiveIdleAfterDaysHydrated(0));
       }
+      return;
+    }
+    case SETUP_SCRIPT_BANNER_SETTINGS_PATH: {
+      appStore.dispatch(
+        hydrateSetupScriptBannerState(readDismissedSetupScriptBannerRepoPaths(value)),
+      );
       return;
     }
     case 'mcp.servers': {

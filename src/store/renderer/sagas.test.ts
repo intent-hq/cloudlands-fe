@@ -94,6 +94,7 @@ describe('renderer app saga registry', () => {
       'providerAvailabilitySaga',
       'providerAdapterPreparationSaga',
       'setupPromptSaga',
+      'setupScriptsSaga',
       'backgroundHooksSaga',
       'hostOwnerServicesSaga',
       'dockConversationSaga',

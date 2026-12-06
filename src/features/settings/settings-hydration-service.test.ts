@@ -313,6 +313,39 @@ describe('settings-hydration-service (boot read + applySettingsChanges)', () => 
     expect(days()).toBe(0);
   });
 
+  it('hydrates setupScriptBanner.state into the setup-scripts slice with normalized repo paths', () => {
+    const setupScripts = () =>
+      (
+        appStore.state as {
+          setupScripts: {
+            bannerStateHydrated: boolean;
+            bannerDismissedByRepoPath: Record<string, true>;
+          };
+        }
+      ).setupScripts;
+
+    applySettingsChanges([
+      {
+        path: 'setupScriptBanner.state',
+        value: {
+          dismissedByRepoPath: {
+            '/Users/alice/repo-a/': true,
+            '/Users/alice/ignored': false,
+          },
+        },
+      },
+    ]);
+
+    expect(setupScripts().bannerStateHydrated).toBe(true);
+    expect(setupScripts().bannerDismissedByRepoPath).toEqual({
+      '/Users/alice/repo-a': true,
+    });
+
+    // Empty object (e.g. after settings.reset) clears stored dismissals.
+    applySettingsChanges([{ path: 'setupScriptBanner.state', value: {} }]);
+    expect(setupScripts().bannerDismissedByRepoPath).toEqual({});
+  });
+
   it('ignores non-string model.defaultReasoningEffort values', () => {
     applySettingsChanges([{ path: 'model.defaultReasoningEffort', value: 'medium' }]);
     applySettingsChanges([

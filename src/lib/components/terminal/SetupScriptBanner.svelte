@@ -27,11 +27,18 @@
   import { Button } from '$lib/components/ui/button';
   import CodeEditor from '$lib/components/editor/CodeEditor.svelte';
 
-  import { dismissSetupScriptBannerGlobally } from '$store/renderer/slices/setup-scripts/setup-scripts-slice';
-  import { selectIsSetupScriptBannerDismissed } from '$store/renderer/slices/setup-scripts/setup-scripts-selectors';
-  import { recordLastUsedSetupScript } from '$features/setup-scripts';
+  import {
+    dismissSetupScriptBannerForRepo,
+    dismissSetupScriptBannerForWorkspace,
+  } from '$store/renderer/slices/setup-scripts/setup-scripts-slice';
+  import {
+    selectIsSetupScriptBannerDismissed,
+    selectIsSetupScriptBannerStateHydrated,
+  } from '$store/renderer/slices/setup-scripts/setup-scripts-selectors';
+  import { recordLastUsedSetupScript, setupScriptBannerTargetKey } from '$features/setup-scripts';
   import { terminalHistoryTracker } from '$features/terminal/terminal-history-tracker';
   import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
+  import { selectCanAdministerHost } from '$store/renderer/slices/principal/principal-selectors';
   import { notify } from '$lib/components/patterns/notify';
   import { createLogger } from '$lib/utils/client-logger';
   import { store as appStore } from '$store/renderer/store';
@@ -56,9 +63,11 @@
   });
   const workspaceById = selectWorkspaceById(workspaceIdStore);
   const isDismissedStore = selectIsSetupScriptBannerDismissed(workspaceIdStore);
+  const isBannerStateHydratedStore = selectIsSetupScriptBannerStateHydrated();
+  const canAdministerHost$ = selectCanAdministerHost();
 
   // State
-  let isOpen = $state(true); // persisted dismissal is owned by setup-scripts Redux state
+  let closedWorkspaceIds = $state<Record<string, true>>({});
   let isExpanded = $state(false);
   let scriptContent = $state('');
   let scriptName = $state(m.terminal_setupBanner_defaultName_label());
@@ -100,16 +109,23 @@
   // Get workspace info
   const workspace = $derived($workspaceById);
   const repoPath = $derived(workspace?.repositoryPath || '');
+  const bannerTargetKey = $derived(setupScriptBannerTargetKey(workspace));
 
+  const isClosed = $derived(closedWorkspaceIds[workspaceId] === true);
   const isDismissed = $derived($isDismissedStore);
+  const isBannerStateReady = $derived(!$canAdministerHost$ || $isBannerStateHydratedStore);
 
   // Should show the banner?
-  // Hide while the setup-script check is pending (avoid flash) and when a non-empty script exists
-  const shouldShow = $derived(isOpen && !isDismissed && repoHasSetupScript === false);
+  // Hide while the setup-script or daemon dismissal check is pending (avoid flash)
+  // and when a non-empty script exists.
+  const shouldShow = $derived(
+    !isClosed && !isDismissed && isBannerStateReady && repoHasSetupScript === false,
+  );
 
   // Check for existing setup script on mount and when workspaceId changes
   $effect(() => {
     const currentWorkspaceId = workspaceId;
+    isExpanded = false;
     repoHasSetupScript = null; // reset to pending on workspaceId change
 
     void (async () => {
@@ -167,14 +183,17 @@
 
   // Functions
   function close() {
-    isOpen = false;
+    closedWorkspaceIds = { ...closedWorkspaceIds, [workspaceId]: true };
     isExpanded = false;
   }
 
   function dismiss() {
-    appStore.dispatch(dismissSetupScriptBannerGlobally());
+    if (bannerTargetKey) {
+      appStore.dispatch(dismissSetupScriptBannerForRepo(bannerTargetKey));
+    } else {
+      appStore.dispatch(dismissSetupScriptBannerForWorkspace(workspaceId));
+    }
     isExpanded = false;
-    isOpen = false;
   }
 
   function handleSave() {
@@ -241,46 +260,44 @@
 {#if shouldShow}
   <!-- Horizontal banner bar at bottom of terminal -->
   <div bind:this={bannerEl} class="setup-script-banner border-t border-border bg-muted/30 shrink-0">
-    <div class="flex items-start gap-3 px-4 py-2">
-      <div class="first-line-icon text-sm text-subtle">
-        <Fa icon={faWandMagicSparkles} class="w-3.5 h-3.5 text-primary-ink/70" />
+    <div class="flex items-center gap-3 px-4 py-2">
+      <div class="flex min-w-0 flex-1 items-start gap-2.5">
+        <div class="first-line-icon text-sm text-subtle">
+          <Fa icon={faWandMagicSparkles} class="w-3.5 h-3.5 text-primary-ink/70" />
+        </div>
+        <p class="text-sm text-subtle min-w-0 flex-1">
+          <span class="text-muted-foreground font-medium"
+            >{m.terminal_setupBanner_headline_label()}</span
+          >
+          {m.terminal_setupBanner_headline_suffix()}
+        </p>
       </div>
-      <p class="text-sm text-subtle flex-1">
-        <span class="text-muted-foreground font-medium"
-          >{m.terminal_setupBanner_headline_label()}</span
+      <div class="flex shrink-0 items-center gap-2">
+        <Button variant="ghost-light" size="compact" type="button" onclick={dismiss}>
+          {m.terminal_setupBanner_dontShowAgain_label()}
+        </Button>
+        {#if isExpanded}
+          <Button variant="outline" size="compact" onclick={() => (isExpanded = false)}>
+            <Fa icon={faChevronRight} size="xs" />
+            {m.terminal_setupBanner_closeEditor_label()}
+          </Button>
+        {:else}
+          <Button variant="outline" size="compact" onclick={handleExpand}>
+            {m.terminal_setupBanner_create_label()}
+            <Fa icon={faChevronRight} size="xs" />
+          </Button>
+        {/if}
+        <Button
+          variant="ghost-light"
+          size="icon-compact"
+          iconOnly
+          type="button"
+          onclick={close}
+          aria-label={m.terminal_setupBanner_close_ariaLabel()}
         >
-        {m.terminal_setupBanner_headline_suffix()}
-      </p>
-      <Button
-        variant="ghost"
-        type="button"
-        class="text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-        onclick={dismiss}
-      >
-        {m.terminal_setupBanner_dontShowAgain_label()}
-      </Button>
-      {#if isExpanded}
-        <Button variant="outline" size="xs" onclick={() => (isExpanded = false)}>
-          <Fa icon={faChevronRight} size="xs" />
-          {m.terminal_setupBanner_closeEditor_label()}
+          <Fa icon={faXmark} size="xs" />
         </Button>
-      {:else}
-        <Button variant="outline" size="xs" onclick={handleExpand}>
-          {m.terminal_setupBanner_create_label()}
-          <Fa icon={faChevronRight} size="xs" />
-        </Button>
-      {/if}
-      <Button
-        variant="ghost"
-        size="icon-compact"
-        iconOnly
-        type="button"
-        class="text-muted-foreground hover:text-muted-foreground transition-colors cursor-pointer"
-        onclick={close}
-        aria-label={m.terminal_setupBanner_close_ariaLabel()}
-      >
-        <Fa icon={faXmark} size="xs" />
-      </Button>
+      </div>
     </div>
   </div>
 {/if}
