@@ -107,4 +107,26 @@ describe('provider-auth-callback.ipc', () => {
       query: 'code=early1&state=st1',
     });
   });
+
+  it('retains a callback arriving between bind and wait until wait consumes it', async () => {
+    const port = await getFreePort();
+    await expect(bindCallbackRelay(port, undefined, 5000)).resolves.toEqual({
+      ok: true,
+      listening: true,
+    });
+
+    // Callback arrives and completes BEFORE waitCallbackRelay is called.
+    const res = await httpGet(port, '/callback?code=fast1&state=st2');
+    expect(res.status).toBe(200);
+
+    await expect(waitCallbackRelay(port)).resolves.toEqual({
+      ok: true,
+      query: 'code=fast1&state=st2',
+    });
+    // Consumed once; a second wait returns stopped.
+    await expect(waitCallbackRelay(port)).resolves.toEqual({
+      ok: false,
+      reason: 'stopped',
+    });
+  });
 });

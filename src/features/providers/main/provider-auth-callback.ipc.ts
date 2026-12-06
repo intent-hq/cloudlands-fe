@@ -33,6 +33,7 @@ interface ActiveRelay {
   server: http.Server;
   finish: (result: ProviderAuthCallbackRelayResult) => void;
   resultPromise: Promise<ProviderAuthCallbackRelayResult>;
+  consumed: boolean;
 }
 
 let activeRelay: ActiveRelay | null = null;
@@ -129,7 +130,7 @@ export function bindCallbackRelay(
         detachSender();
         detachSender = null;
       }
-      if (activeRelay?.server === server) {
+      if (activeRelay?.server === server && activeRelay.consumed) {
         activeRelay = null;
       }
       try {
@@ -141,7 +142,7 @@ export function bindCallbackRelay(
       resolveResult(result);
     };
 
-    activeRelay = { port, server, finish, resultPromise };
+    activeRelay = { port, server, finish, resultPromise, consumed: false };
 
     if (sender) {
       const onGone = () => finish({ ok: false, reason: 'stopped' });
@@ -175,10 +176,16 @@ export function bindCallbackRelay(
 
 /** @internal */
 export function waitCallbackRelay(port: number): Promise<ProviderAuthCallbackRelayResult> {
-  if (!activeRelay || activeRelay.port !== port) {
+  if (!activeRelay || activeRelay.port !== port || activeRelay.consumed) {
     return Promise.resolve({ ok: false, reason: 'stopped' });
   }
-  return activeRelay.resultPromise;
+  const relay = activeRelay;
+  relay.consumed = true;
+  return relay.resultPromise.finally(() => {
+    if (activeRelay === relay) {
+      activeRelay = null;
+    }
+  });
 }
 
 /** @internal */
