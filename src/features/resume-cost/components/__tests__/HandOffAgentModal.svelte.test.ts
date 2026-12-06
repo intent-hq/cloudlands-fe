@@ -140,6 +140,43 @@ describe('HandOffAgentModal', () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
+  it("carries the draft's attachments, notes and context into the first message", async () => {
+    const dispatch = stubDispatch(() => Promise.resolve(outcome));
+    const imageBlocks = [{ type: 'image' as const, data: 'aGVsbG8=', mimeType: 'image/png' }];
+    const fileBlocks = [{ type: 'file' as const, attachmentId: 'file-1', fileName: 'log.txt' }];
+    await renderModal({
+      kickoff: 'Kickoff',
+      draft: 'Continue',
+      carry: {
+        imageBlocks,
+        fileBlocks,
+        noteIds: ['note-1'],
+        contextText: '[Currently viewing file: src/a.ts]',
+      },
+    });
+
+    // The context is part of the editable message.
+    expect(textarea().value).toContain('[Currently viewing file: src/a.ts]');
+    await fireEvent.click(sendButton());
+
+    await waitFor(() =>
+      expect(
+        dispatch.mock.calls.some(
+          ([action]) => (action as unknown as Dispatched).type === agentHandOffRequested.type,
+        ),
+      ).toBe(true),
+    );
+    const sent = dispatch.mock.calls
+      .map(([action]) => action as unknown as Dispatched)
+      .find((action) => action.type === agentHandOffRequested.type)!;
+    expect(sent.payload?.[0]).toMatchObject({
+      message: expect.stringContaining('[Currently viewing file: src/a.ts]'),
+      imageBlocks,
+      fileBlocks,
+      noteIds: ['note-1'],
+    });
+  });
+
   it('says when composer attachments and context stay behind', async () => {
     stubDispatch(() => Promise.resolve(outcome));
     await renderModal({ kickoff: 'Kickoff', contextLeftBehind: true });

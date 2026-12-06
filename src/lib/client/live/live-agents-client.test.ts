@@ -3891,6 +3891,36 @@ describe('resume cost (PROTOCOL methods/agents.md "Resume cost")', () => {
     expect(outcome).toEqual({ ok: true, result });
   });
 
+  it("carries the draft's attachments and notes on the successor's first message", async () => {
+    backend.onRequest('agent.handOff', () => ({
+      agentId: 'agent-new',
+      agentName: 'New',
+      retired: true,
+      transferred: { prMonitors: 0, watches: 0 },
+    }));
+    const imageBlocks = [{ type: 'image' as const, attachmentId: 'img-1', mimeType: 'image/png' }];
+    const fileBlocks = [{ type: 'file' as const, attachmentId: 'file-1', fileName: 'log.txt' }];
+    await new LiveAgentsClient().handOff({
+      workspaceId: 'ws-1',
+      fromAgentId: 'agent-old',
+      message: 'Kickoff',
+      imageBlocks,
+      fileBlocks,
+      noteIds: ['note-1'],
+    });
+    expect(backend.requests[0]).toEqual({
+      method: 'agent.handOff',
+      params: {
+        fromAgentId: 'agent-old',
+        workspaceId: 'ws-1',
+        message: 'Kickoff',
+        imageBlocks,
+        fileBlocks,
+        noteIds: ['note-1'],
+      },
+    });
+  });
+
   it('folds a daemon error into a failed outcome', async () => {
     backend.onRequest('agent.handOff', () => {
       throw new BackendError(

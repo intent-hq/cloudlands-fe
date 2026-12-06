@@ -5,6 +5,10 @@
  */
 import { call, put, takeEvery, takeLatest, type SagaGenerator } from 'typed-redux-saga';
 import { appClient } from '$lib/client';
+import {
+  toImageReferenceBlocks,
+  type WireImageBlock,
+} from '$lib/components/chat/input/image-attachment-placement';
 import type { UserMessageIndexItem } from '$lib/client/app-client';
 import { isUserAuthoredMetadata } from '$lib/utils/message-authorship';
 import type { AgentSession } from '$shared/types';
@@ -192,7 +196,30 @@ function* buildKickoff(action: ReturnType<typeof handOffKickoffRequested>): Saga
 }
 
 function* handOff(action: ReturnType<typeof agentHandOffRequested>): SagaGenerator<void> {
-  const [request, open] = action.payload;
+  const [draftRequest, open] = action.payload;
+  let request = draftRequest;
+  // Inline images go as attachment references, as on an ordinary send; a
+  // placement failure stops the hand-off before anything is created.
+  if (request.imageBlocks?.some((block) => !block.attachmentId)) {
+    try {
+      request = {
+        ...request,
+        imageBlocks: yield* call(
+          toImageReferenceBlocks,
+          request.workspaceId,
+          request.imageBlocks as WireImageBlock[],
+        ),
+      };
+    } catch (error) {
+      yield* put(
+        action.success({
+          ok: false,
+          error: error instanceof Error ? error.message : m.resumeCost_handOff_failed_error(),
+        }),
+      );
+      return;
+    }
+  }
   let outcome: Awaited<ReturnType<typeof appClient.agents.handOff>>;
   try {
     outcome = yield* call([appClient.agents, appClient.agents.handOff], request);

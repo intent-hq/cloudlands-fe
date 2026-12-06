@@ -1263,6 +1263,9 @@ export class LiveAgentsClient implements AgentsClient {
       ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
       ...(request.placement ? { placement: request.placement } : {}),
       ...(request.idempotencyKey ? { idempotencyKey: request.idempotencyKey } : {}),
+      ...(request.imageBlocks?.length ? { imageBlocks: request.imageBlocks } : {}),
+      ...(request.fileBlocks?.length ? { fileBlocks: request.fileBlocks } : {}),
+      ...(request.noteIds?.length ? { noteIds: request.noteIds } : {}),
     };
     try {
       const result = await backendRequest<HandOffResult>('agent.handOff', params);

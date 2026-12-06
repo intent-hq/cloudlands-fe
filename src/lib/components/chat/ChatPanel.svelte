@@ -498,6 +498,7 @@
   import GoalStrip from '$features/conversation-goal/components/GoalStrip.svelte';
   import ResumeCostPrompt from '$features/resume-cost/components/ResumeCostPrompt.svelte';
   import HandOffAgentModal from '$features/resume-cost/components/HandOffAgentModal.svelte';
+  import type { HandOffCarry } from '$features/resume-cost/utils/hand-off';
   import { resumePromptForSend } from '$features/resume-cost/resume-cost-gate';
   import type { ResumeChoice, ResumePromptInfo } from '$features/resume-cost/resume-cost-types';
   import { goalCommandSendRequested } from '$features/conversation-goal/conversation-goal-actions';
@@ -6600,20 +6601,26 @@
     agentId: string;
     text: string;
     source: ChatSendSource;
+    carry: HandOffCarry;
+    cleanup: Parameters<typeof performLocalSendCleanup>[0];
     contextLeftBehind: boolean;
   } | null>(null);
 
-  // Attachments, context chips, inline images and checked panels, selections
-  // or notes: a hand-off carries only the message text.
-  function composerHasContext(): boolean {
-    return (
-      getContextItems().length > 0 ||
-      (inputComponent?.getInlineImageContextItems?.() ?? []).length > 0 ||
-      selectCheckedPanels.select(appStore.state).length > 0 ||
-      selectCheckedSelections.select(appStore.state).length > 0 ||
-      selectCheckedNoteIds.select(appStore.state).length > 0 ||
-      (draftManager.captureDraft()?.attachments.length ?? 0) > 0
-    );
+  // The composer as an ordinary send reads it: attachments and checked notes
+  // ride on the successor's first message, and the context an ordinary send
+  // passes as stdinContext is appended to its text.
+  function readComposerForSend() {
+    return {
+      contextItems: [
+        ...getContextItems(),
+        ...(inputComponent?.getInlineImageContextItems?.() ?? []),
+        ...(inputComponent?.getMentionContextItems?.() ?? []),
+      ],
+      checkedPanels: selectCheckedPanels.select(appStore.state),
+      checkedSelections: selectCheckedSelections.select(appStore.state),
+      noteIds: selectCheckedNoteIds.select(appStore.state),
+      pickedMentions: inputComponent?.getPickedMentionsMetadata?.(),
+    };
   }
 
   function handleResumeChoice(choice: ResumeChoice) {
@@ -6621,20 +6628,40 @@
     resumePrompt = null;
     if (!held || held.agentId !== agentId || choice === 'cancel') return;
     if (choice === 'handOff') {
+      const plan = planChatSend(held.source, held.text, readComposerForSend);
+      const fields = plan.fields as {
+        imageBlocks?: HandOffCarry['imageBlocks'];
+        fileBlocks?: HandOffCarry['fileBlocks'];
+        noteIds?: string[];
+        workspaceContextStr?: string;
+      };
+      // Screen evidence goes through the prepared-send path, which a
+      // hand-off cannot use: that draft stays whole in the composer.
+      const evidence =
+        held.source === 'composer' &&
+        !!draftManager.captureDraft()?.attachments.some((item) => item.screen !== undefined);
       handOffDraft = {
         agentId: held.agentId,
         text: held.text,
         source: held.source,
-        contextLeftBehind: held.source === 'composer' && composerHasContext(),
+        carry: evidence
+          ? {}
+          : {
+              ...(fields.imageBlocks?.length ? { imageBlocks: fields.imageBlocks } : {}),
+              ...(fields.fileBlocks?.length ? { fileBlocks: fields.fileBlocks } : {}),
+              ...(fields.noteIds?.length ? { noteIds: fields.noteIds } : {}),
+              ...(fields.workspaceContextStr ? { contextText: fields.workspaceContextStr } : {}),
+            },
+        cleanup: plan.cleanup,
+        contextLeftBehind: evidence,
       };
       return;
     }
     handleSend(held.text, held.source, choice);
   }
 
-  // The successor got the draft text: clear it, unless the user typed since.
-  // A draft with attachments or context stays whole, since none of that
-  // reached the successor (clearing the text would also drop inline images).
+  // The successor got the draft and its context: clear them as an ordinary
+  // send does, unless the user typed since or part of it stayed behind.
   function handleHandOffDone() {
     const held = handOffDraft;
     handOffDraft = null;
@@ -6643,7 +6670,7 @@
       !held.contextLeftBehind &&
       inputValue.trim() === held.text.trim()
     )
-      void performLocalSendCleanup({ clearInput: true, historyText: held.text });
+      void performLocalSendCleanup(held.cleanup);
   }
 
   // Handle sending messages
@@ -6671,17 +6698,7 @@
 
     // A suggested prompt sends bare and leaves the composer intact; only a
     // composer submit reads (and afterwards clears) the composer's context.
-    const plan = planChatSend(source, text, () => ({
-      contextItems: [
-        ...getContextItems(),
-        ...(inputComponent?.getInlineImageContextItems?.() ?? []),
-        ...(inputComponent?.getMentionContextItems?.() ?? []),
-      ],
-      checkedPanels: selectCheckedPanels.select(appStore.state),
-      checkedSelections: selectCheckedSelections.select(appStore.state),
-      noteIds: selectCheckedNoteIds.select(appStore.state),
-      pickedMentions: inputComponent?.getPickedMentionsMetadata?.(),
-    }));
+    const plan = planChatSend(source, text, readComposerForSend);
     const userAppMessageId = createAppMessageId();
     const animateSend = !$agentIsResponding$ && !plan.hasAttachments;
 
@@ -7437,6 +7454,7 @@
       workspaceId={workspace.id}
       agent={$agentSession$}
       draft={handOffDraft.text}
+      carry={handOffDraft.carry}
       contextLeftBehind={handOffDraft.contextLeftBehind}
       onDone={handleHandOffDone}
       onCancel={() => (handOffDraft = null)}
