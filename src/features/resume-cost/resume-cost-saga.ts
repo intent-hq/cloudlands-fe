@@ -10,11 +10,7 @@ import { isUserAuthoredMetadata } from '$lib/utils/message-authorship';
 import type { AgentSession } from '$shared/types';
 import { m } from '$shared/paraglide/messages.js';
 import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
-import {
-  closeDockConversationRequested,
-  selectDockConversationAgentRequested,
-  sendDockConversationRequested,
-} from '$store/renderer/slices/dock-conversation/dock-conversation-slice';
+import { sendDockConversationRequested } from '$store/renderer/slices/dock-conversation/dock-conversation-slice';
 import {
   agentHandOffRequested,
   dockResumePromptClosed,
@@ -136,11 +132,4 @@ export function* resumeCostSaga(): SagaGenerator<void> {
   yield* takeLatest(handOffKickoffRequested, buildKickoff);
   yield* takeEvery(agentHandOffRequested, handOff);
   yield* takeEvery(dockResumePromptResolved, resolveDockPrompt);
-  // A held dock send belongs to its pair: leaving the pair drops it (the draft stays).
-  yield* takeEvery(
-    [selectDockConversationAgentRequested, closeDockConversationRequested],
-    function* () {
-      if (yield* selectDockResumePrompt.effect()) yield* put(dockResumePromptClosed());
-    },
-  );
 }
