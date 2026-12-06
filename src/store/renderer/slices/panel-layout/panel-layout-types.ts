@@ -203,6 +203,8 @@ interface NewWorkspacePanelLifecycle {
    * never auto-reveal.
    */
   revealSpecOnFirstWrite?: boolean;
+  /** An existing workspace's reveal: any user layout edit cancels it. */
+  cancelOnLayoutEdit?: boolean;
   initialAgentId: string | null;
   initialAgentPending: boolean;
   spec: {

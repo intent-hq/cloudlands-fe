@@ -879,6 +879,11 @@ export const deferExistingWorkspaceSpec = createAction<
   [wsId: string, initialAgentId: string | null, generation: string | null]
 >('panelLayout/deferExistingWorkspaceSpec');
 
+/** A user layout edit cancels an existing workspace's pending Spec reveal. */
+export const cancelDeferredSpecReveal = createAction<[wsId: string]>(
+  'panelLayout/cancelDeferredSpecReveal',
+);
+
 export const revealDeferredSpecTab = createAction(
   'panelLayout/revealDeferredSpecTab',
   (wsId: string, generation: string, title: string, timestamp?: number) => ({
@@ -4491,6 +4496,7 @@ panelLayoutReducer.with(
       ...ws,
       newWorkspaceLifecycle: {
         revealSpecOnFirstWrite: true,
+        cancelOnLayoutEdit: true,
         initialAgentId,
         initialAgentPending: false,
         spec: { noteId: 'spec', generation, state: 'deferred' },
@@ -4498,6 +4504,12 @@ panelLayoutReducer.with(
     });
   },
 );
+panelLayoutReducer.with(cancelDeferredSpecReveal, (state, { payload: [wsId] }) => {
+  const ws = getWorkspaceState(state, wsId);
+  const lifecycle = ws.newWorkspaceLifecycle;
+  if (!lifecycle?.cancelOnLayoutEdit || lifecycle.spec.state !== 'deferred') return state;
+  return setWorkspaceState(state, wsId, { ...ws, newWorkspaceLifecycle: null });
+});
 panelLayoutReducer.with(revealDeferredSpecTab, (state, { payload }) => {
   const { wsId, generation, title, panelId, tabId, timestamp } = payload;
   let ws = getWorkspaceState(state, wsId);

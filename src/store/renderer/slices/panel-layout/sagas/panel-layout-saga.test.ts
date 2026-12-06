@@ -2369,7 +2369,37 @@ describe('panelLayoutSaga', () => {
           spec: { state: 'deferred' },
         });
         await cancelSaga(run.task);
+
+        const relaunched = startRestoreSaga(persisted, [coordinator]);
+        await settle();
+        loadSpec(relaunched, '# Written while closed');
+        expectPair(relaunched, 'coordinator');
+        await cancelSaga(relaunched.task);
       });
+
+      it.each(['close all', 'resize', 'open and close the spec'])(
+        'drops the deferred spec after a user %s',
+        async (edit) => {
+          const run = startRestoreSaga(undefined, [coordinator]);
+          await settle();
+          loadSpec(run, '');
+          const panelId = run.getState().panelLayout.byWorkspaceId[WS_1].focusedPanelId;
+          if (edit === 'close all') run.dispatch(closeAllTabs(WS_1, panelId));
+          if (edit === 'resize') run.dispatch(resizePanelLayoutRightEdge(WS_1, 720, 1200, 1200));
+          if (edit === 'open and close the spec') {
+            run.dispatch(
+              openTab(WS_1, { type: 'note', noteId: 'spec', title: 'Spec', closable: true }),
+            );
+            const spec = tabs(run).find((tab: any) => tab.type === 'note');
+            run.dispatch(closeTab(WS_1, spec.id));
+          }
+          const edited = run.getState().panelLayout.byWorkspaceId[WS_1];
+          expect(edited.newWorkspaceLifecycle).toBeNull();
+          run.dispatch(applyNoteUpdated(WS_1, 'spec', { ...specNote('# Plan'), rev: 1 }));
+          expect(run.getState().panelLayout.byWorkspaceId[WS_1]).toBe(edited);
+          await cancelSaga(run.task);
+        },
+      );
 
       it('waits for the notes load before judging a Spec pushed early as empty', async () => {
         const run = startRestoreSaga(undefined, [coordinator]);

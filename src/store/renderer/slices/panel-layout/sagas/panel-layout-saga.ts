@@ -129,6 +129,7 @@ import {
   openTabInNewRootColumn,
   openTabInRightmostColumn,
   openTabInRightmostColumnRequested,
+  cancelDeferredSpecReveal,
   deferExistingWorkspaceSpec,
   observeDeferredSpecGeneration,
   panelLayoutScopeMounted,
@@ -229,6 +230,7 @@ const PERSIST_ACTIONS = [
   goBackInFocusHistory,
   goForwardInFocusHistory,
   setDeferSpecTab,
+  cancelDeferredSpecReveal,
   deferExistingWorkspaceSpec,
   observeDeferredSpecGeneration,
   revealDeferredSpecTab,
@@ -459,6 +461,8 @@ export function isStoredLayoutValid(value: unknown): value is WorkspacePanelLayo
       if (
         (lifecycle.revealSpecOnFirstWrite !== undefined &&
           typeof lifecycle.revealSpecOnFirstWrite !== 'boolean') ||
+        (lifecycle.cancelOnLayoutEdit !== undefined &&
+          typeof lifecycle.cancelOnLayoutEdit !== 'boolean') ||
         typeof lifecycle.initialAgentPending !== 'boolean' ||
         (lifecycle.initialAgentId !== null && typeof lifecycle.initialAgentId !== 'string') ||
         lifecycle.spec?.noteId !== 'spec' ||
@@ -611,6 +615,9 @@ function* cancelExistingWorkspaceDefaults(action: {
   const layout = yield* selectPanelLayoutWorkspace.effect(wsId);
   if (layout.restoreStatus === 'empty' && !layout.newWorkspaceLifecycle) {
     pendingExistingWorkspaceDefaults.set(wsId, null);
+  }
+  if (layout.newWorkspaceLifecycle?.cancelOnLayoutEdit) {
+    yield* put(cancelDeferredSpecReveal(wsId));
   }
 }
 
