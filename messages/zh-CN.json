@@ -9866,6 +9866,7 @@
   "resumeCost_handOff_description": "新智能体将凭这条消息接手 {name} 的工作。其 PR 监控、监视和任务会转给新智能体，{name} 将不再运行任何轮次直接退役。",
   "resumeCost_handOff_model_label": "模型",
   "resumeCost_handOff_message_ariaLabel": "给新智能体的第一条消息",
+  "resumeCost_handOff_contextLeftBehind_description": "你的草稿会连同附件和上下文留在输入框中。新智能体只会收到这条消息。",
   "resumeCost_handOff_editHint_description": "可按需编辑消息。新智能体会将其作为第一条消息接收。",
   "resumeCost_handOff_loading_placeholder": "正在准备交接消息…",
   "resumeCost_handOff_childrenRunning_description": "此智能体仍有子智能体在运行。新智能体仍会创建，但此智能体会保持活跃，直到监控完子智能体。",

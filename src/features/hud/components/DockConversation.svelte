@@ -270,6 +270,7 @@
     workspaceId: string;
     agent: AgentSession;
     text: string;
+    contextLeftBehind: boolean;
   } | null>(null);
   function answerResumePrompt(choice: ResumeChoice): void {
     const held = selectDockResumePrompt.select(appStore.state);
@@ -280,7 +281,13 @@
     appStore.dispatch(dockResumePromptClosed());
     const agent = held && selectAgentSession.select(appStore.state, held.prompt.agentId);
     if (held && agent)
-      handOff = { workspaceId: held.prompt.workspaceId, agent, text: held.prompt.text };
+      handOff = {
+        workspaceId: held.prompt.workspaceId,
+        agent,
+        text: held.prompt.text,
+        // Context chips are not carried; the dock keeps them (only the text clears).
+        contextLeftBehind: held.prompt.contextItems.length > 0,
+      };
   }
   // The successor got the draft (the saga opens it in the dock): clear the old
   // agent's draft unless the user typed since.
@@ -379,6 +386,7 @@
     workspaceId={handOff.workspaceId}
     agent={handOff.agent}
     draft={handOff.text}
+    contextLeftBehind={handOff.contextLeftBehind}
     onDone={handOffDone}
     onCancel={() => (handOff = null)}
   />

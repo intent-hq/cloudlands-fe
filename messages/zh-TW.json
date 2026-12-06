@@ -9866,6 +9866,7 @@
   "resumeCost_handOff_description": "新智慧體將憑這則訊息接手 {name} 的工作。其 PR 監控、監看和任務會轉給新智慧體，{name} 將不再執行任何回合直接退役。",
   "resumeCost_handOff_model_label": "模型",
   "resumeCost_handOff_message_ariaLabel": "給新智慧體的第一則訊息",
+  "resumeCost_handOff_contextLeftBehind_description": "你的草稿會連同附件和上下文留在輸入框中。新智慧體只會收到這則訊息。",
   "resumeCost_handOff_editHint_description": "可視需要編輯訊息。新智慧體會將其作為第一則訊息接收。",
   "resumeCost_handOff_loading_placeholder": "正在準備交接訊息…",
   "resumeCost_handOff_childrenRunning_description": "此智慧體仍有子智慧體在執行。新智慧體仍會建立，但此智慧體會保持活躍，直到監控完子智慧體。",
