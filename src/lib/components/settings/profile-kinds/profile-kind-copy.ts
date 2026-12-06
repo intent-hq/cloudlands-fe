@@ -27,6 +27,7 @@ const URLS = {
   factoryKeys: 'https://app.factory.ai/settings/api-keys', // i18n-ignore (URL)
   cursorDashboard: 'https://cursor.com/dashboard?tab=integrations', // i18n-ignore (URL)
   deepseekKeys: 'https://platform.deepseek.com/api_keys', // i18n-ignore (URL)
+  googleAiStudioKeys: 'https://aistudio.google.com/app/api-keys', // i18n-ignore (URL)
   auggieAuth: 'https://docs.augmentcode.com/cli/setup-auggie/authentication', // i18n-ignore (URL)
 };
 const SETUP_TOKEN_COMMAND = 'claude setup-token'; // i18n-ignore (CLI command)
@@ -55,6 +56,8 @@ export function kindCardDescription(
       return m.settings_providerProfileKinds_apiKeyCursor_description();
     case 'dsh':
       return m.settings_providerProfileKinds_apiKeyDsh_description();
+    case 'antigravity':
+      return m.settings_providerProfileKinds_apiKeyAntigravity_description();
     default:
       return m.settings_providerProfileKinds_apiKeyClaude_description();
   }
@@ -67,9 +70,18 @@ export function defaultKeyDescription(provider: ProfileProvider, providerName: s
       return m.settings_providers_setApiKeyGrok_description({ provider: providerName });
     case 'cursor':
       return m.settings_providers_setApiKeyCursor_description({ provider: providerName });
+    case 'antigravity':
+      return m.settings_providers_setApiKeyAntigravity_description({ provider: providerName });
     default:
       return m.settings_providers_setApiKey_description({ provider: providerName });
   }
+}
+
+/** Custom endpoint help copy for API-key providers that offer it. */
+export function customEndpointDescription(provider: ProfileProvider): string {
+  return provider === 'antigravity'
+    ? m.settings_providerProfileKinds_customEndpointAntigravity_description()
+    : m.settings_providerProfileKinds_customEndpoint_description();
 }
 
 /** The kind's title: "API key", "Token", or Auggie's "Access token". */
@@ -184,6 +196,17 @@ export function secretGuide(provider: ProfileProvider, kind: SecretKind): Secret
           label: m.settings_providerProfileKinds_deepseekApiKeys_link(),
         },
       };
+    case 'antigravity':
+      return {
+        steps: [
+          m.settings_providerProfileKinds_apiKeyAntigravityStep1_label(),
+          m.settings_providerProfileKinds_apiKeyAntigravityStep2_label(),
+        ],
+        link: {
+          href: URLS.googleAiStudioKeys,
+          label: m.settings_providerProfileKinds_googleAiStudioKeys_link(),
+        },
+      };
     default:
       return {
         steps: [
@@ -224,6 +247,8 @@ export function secretShapeError(provider: ProfileProvider, kind: SecretKind): s
       return m.settings_providerProfileKinds_keyShapeCursor_error();
     case 'dsh':
       return m.settings_providerProfileKinds_keyShapeDsh_error();
+    case 'antigravity':
+      return m.settings_providerProfileKinds_keyShapeAntigravity_error();
     default:
       return m.settings_providerProfileKinds_keyShapeClaude_error();
   }

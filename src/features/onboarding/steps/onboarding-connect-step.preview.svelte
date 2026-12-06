@@ -12,13 +12,14 @@
 
   const SCENES: Scene[] = ['empty', 'invalid', 'valid', 'saving', 'saved', 'saveFailed'];
   const states = Object.fromEntries(
-    (['claude', 'codex', 'grok', 'droid', 'auggie', 'cursor'] as const).flatMap((provider) =>
-      connectKindsFor(provider).flatMap((kind) =>
-        SCENES.map((scene) => [
-          `${provider}-${kind === 'apiKey' ? 'api-key' : 'token'}-${scene.replace('saveFailed', 'save-failed')}`,
-          { props: { provider, kind, scene } },
-        ]),
-      ),
+    (['claude', 'codex', 'grok', 'droid', 'auggie', 'cursor', 'antigravity'] as const).flatMap(
+      (provider) =>
+        connectKindsFor(provider).flatMap((kind) =>
+          SCENES.map((scene) => [
+            `${provider}-${kind === 'apiKey' ? 'api-key' : 'token'}-${scene.replace('saveFailed', 'save-failed')}`,
+            { props: { provider, kind, scene } },
+          ]),
+        ),
     ),
   ) as Record<string, { props: Props }>;
 
@@ -63,6 +64,7 @@
     },
     cursor: { apiKey: 'key_fakefakefakefakefakefakefakefakefake' },
     dsh: { apiKey: 'sk-fakefakefakefakefakefakefake' },
+    antigravity: { apiKey: 'AIzaSyFakeFakeFakeFakeFakeFakeFakeFake' },
   };
   const SETUP_ID = 'preview-connect-setup';
 

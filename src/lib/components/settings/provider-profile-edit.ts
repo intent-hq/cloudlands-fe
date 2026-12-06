@@ -6,14 +6,13 @@
 import type { EnvEntryRead, EnvEntryWrite } from '$shared/provider-profiles';
 import { newRow, rowsFromSaved, type EnvRow } from '$features/settings/profile-env-form';
 import {
+  baseUrlVariableFor,
   savedFolderPath,
   secretKeyFor,
   type ProfileProvider,
   type SpecializedProfileKind,
 } from '$lib/provider-profile-kinds';
 import type { BaseUrlAction } from './profile-kinds/profile-kind-mock';
-
-const BASE_URL_KEY = 'ANTHROPIC_BASE_URL';
 
 const sameKey = (a: string, b: string) => a.toUpperCase() === b.toUpperCase();
 
@@ -27,10 +26,11 @@ export function editScreenFacts(
   kind: SpecializedProfileKind | 'advanced',
   env: readonly EnvEntryRead[],
 ): { secretSaved: boolean; baseUrlSaved: boolean; folder: string } {
+  const baseUrlKey = baseUrlVariableFor(provider);
   return {
     secretSaved:
       kind === 'apiKey' || kind === 'token' ? hasSet(env, secretKeyFor(kind, provider)) : false,
-    baseUrlSaved: kind === 'apiKey' && hasSet(env, BASE_URL_KEY),
+    baseUrlSaved: kind === 'apiKey' && baseUrlKey !== undefined && hasSet(env, baseUrlKey),
     folder: kind === 'differentLogin' ? (savedFolderPath(provider, env) ?? '') : '',
   };
 }
@@ -91,12 +91,13 @@ export function advancedRowsFromEdit(
   if (secret && (edits.replacing || !edits.secretSaved)) {
     rows = withTypedValue(rows, secretKeyFor(kind, provider), secret, newId);
   }
-  if (kind === 'apiKey') {
+  const baseUrlKey = baseUrlVariableFor(provider);
+  if (kind === 'apiKey' && baseUrlKey) {
     const baseUrl = edits.baseUrl.trim();
     if (edits.baseUrlSaved && edits.baseUrlAction === 'remove') {
-      rows = rows.filter((row) => !sameKey(row.key, BASE_URL_KEY));
+      rows = rows.filter((row) => !sameKey(row.key, baseUrlKey));
     } else if (baseUrl && (edits.baseUrlAction === 'replace' || !edits.baseUrlSaved)) {
-      rows = withTypedValue(rows, BASE_URL_KEY, baseUrl, newId);
+      rows = withTypedValue(rows, baseUrlKey, baseUrl, newId);
     }
   }
   return rows;

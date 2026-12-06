@@ -18,7 +18,8 @@ import type {
 } from '$shared/provider-profiles';
 
 /** The providers with profile kinds, named as in the folder path. */
-export type ProfileProvider = 'claude' | 'codex' | 'grok' | 'droid' | 'auggie' | 'cursor' | 'dsh';
+export type ProfileProvider =
+  'claude' | 'codex' | 'grok' | 'droid' | 'auggie' | 'cursor' | 'dsh' | 'antigravity';
 
 export type ProfileKind = 'differentLogin' | 'apiKey' | 'token' | 'advanced';
 
@@ -36,6 +37,7 @@ const BASE_PROVIDER_IDS: Record<ProfileProvider, string> = {
   auggie: 'auggie',
   cursor: 'cursor',
   dsh: 'dsh',
+  antigravity: 'antigravity',
 };
 
 /** Account folders of the providers with a Different login kind. */
@@ -118,6 +120,13 @@ const PROFILE_KIND_TABLE: Record<
   dsh: {
     apiKey: { set: ['DEEPSEEK_API_KEY'], optionalSet: [], unset: [] },
   },
+  antigravity: {
+    apiKey: {
+      set: ['GEMINI_API_KEY'],
+      optionalSet: ['GOOGLE_GEMINI_BASE_URL'],
+      unset: [],
+    },
+  },
 };
 
 const DETECTION_ORDER: readonly SpecializedProfileKind[] = ['differentLogin', 'apiKey', 'token'];
@@ -144,8 +153,16 @@ export function hasProfileKind(provider: ProfileProvider, kind: SpecializedProfi
   return PROFILE_KIND_TABLE[provider][kind] !== undefined;
 }
 
-/** The variable of Claude's optional Custom endpoint (Codex API keys have none). */
-const CLAUDE_BASE_URL = 'ANTHROPIC_BASE_URL';
+/** Optional Custom endpoint variable per API-key provider (Claude and Antigravity). */
+const BASE_URL_VARIABLES: Partial<Record<ProfileProvider, string>> = {
+  claude: 'ANTHROPIC_BASE_URL',
+  antigravity: 'GOOGLE_GEMINI_BASE_URL',
+};
+
+/** The Custom endpoint variable for `provider`'s API key kind, if it supports one. */
+export function baseUrlVariableFor(provider: ProfileProvider): string | undefined {
+  return BASE_URL_VARIABLES[provider];
+}
 
 /** `providers.profiles.*` `baseProviderId` for a provider. */
 export function baseProviderIdFor(provider: ProfileProvider): string {
@@ -397,9 +414,10 @@ export function buildCreatePayload(
       kind: 'set',
       value: savedSecretValue(provider, kind, requireValue(form.apiKey, 'API key')),
     });
+    const baseUrlKey = baseUrlVariableFor(provider);
     const baseUrl = form.baseUrl?.trim();
-    if (baseUrl && provider === 'claude') {
-      set.push({ key: CLAUDE_BASE_URL, kind: 'set', value: baseUrl });
+    if (baseUrl && baseUrlKey) {
+      set.push({ key: baseUrlKey, kind: 'set', value: baseUrl });
     }
   } else {
     set.push({
@@ -462,10 +480,11 @@ export function buildUpdateEnv(
     env.push(secret(folderVariableFor(provider), undefined));
   } else if (kind === 'apiKey') {
     env.push(secret(keys.set[0], edits.apiKey));
-    const savedBaseUrl = provider === 'claude' ? savedKey(CLAUDE_BASE_URL, 'set') : undefined;
-    const baseUrl = provider === 'claude' ? edits.baseUrl : undefined;
-    if (typeof baseUrl === 'string' && baseUrl.trim()) {
-      env.push({ key: savedBaseUrl ?? CLAUDE_BASE_URL, kind: 'set', value: baseUrl.trim() });
+    const baseUrlKey = baseUrlVariableFor(provider);
+    const savedBaseUrl = baseUrlKey ? savedKey(baseUrlKey, 'set') : undefined;
+    const baseUrl = baseUrlKey ? edits.baseUrl : undefined;
+    if (typeof baseUrl === 'string' && baseUrl.trim() && baseUrlKey) {
+      env.push({ key: savedBaseUrl ?? baseUrlKey, kind: 'set', value: baseUrl.trim() });
     } else if (baseUrl === undefined && savedBaseUrl) {
       env.push({ key: savedBaseUrl, kind: 'keep' });
     }
@@ -547,13 +566,14 @@ const SECRET_SHAPES: Record<ProfileProvider, Partial<Record<'apiKey' | 'token', 
   // Cursor documents no prefix: one word of at least 32 characters.
   cursor: { apiKey: /^\S{32,}$/ },
   dsh: { apiKey: /^sk-[A-Za-z0-9]{20,}$/ },
+  antigravity: { apiKey: /^AIza[A-Za-z0-9_-]{20,}$/ },
 };
 
 /**
  * Whether a pasted key or token has its provider's shape. On an orchestrator
  * this is the whole check: it runs no provider, so no test prompt can run.
- * A Claude key for a Custom endpoint may come from any gateway, so it only
- * needs to be one word.
+ * A key for a Custom endpoint (Claude or Antigravity) may come from any
+ * gateway, so it only needs to be one word.
  */
 export function isSecretWellFormed(
   provider: ProfileProvider,
@@ -562,7 +582,7 @@ export function isSecretWellFormed(
   options: { customEndpoint?: boolean } = {},
 ): boolean {
   const trimmed = value.trim();
-  if (provider === 'claude' && kind === 'apiKey' && options.customEndpoint) {
+  if (baseUrlVariableFor(provider) && kind === 'apiKey' && options.customEndpoint) {
     return /^\S+$/.test(trimmed);
   }
   const shape = SECRET_SHAPES[provider][kind];
