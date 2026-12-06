@@ -11,6 +11,7 @@
  * - Cmd+Click (⌘ on Mac, Ctrl on Windows/Linux) → Open in embedded browser panel
  * - Auth/OAuth URLs → Always open in external browser
  * - GitHub issue/PR URLs (plain click) → Configured default action
+ * - Terminal web links (plain click) → Configured terminal default action; right-click → menu
  * - Workspace preview links → Enter the workspace and open its content panel
  * - Intent links (intent://) → Handle internally (navigate to notes/tasks)
  * - File links (file://) → Open in external editor
@@ -25,6 +26,7 @@ import { notify } from '$lib/components/patterns/notify';
 import {
   type GithubLinkDefaultAction,
   type GitHubIssueOrPrRef,
+  type TerminalLinkDefaultAction,
   type LinkHandlerOptions,
   isAuthUrl,
   isCmdClickModifier,
@@ -33,7 +35,10 @@ import {
   parseGitHubIssueOrPrUrl,
 } from '$shared/utils/link-helpers';
 import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
-import { selectGithubLinkDefaultAction } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+import {
+  selectGithubLinkDefaultAction,
+  selectTerminalLinkDefaultAction,
+} from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 import { setWorkspaceInitializerPendingGitHubPrefill } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
 import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
 import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
@@ -151,9 +156,20 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
         return await openInExternalBrowser(url);
       }
 
-      // Terminals and script output show the action menu for all web links on plain click
-      // (still honoring a saved GitHub preference) and open directly in app on Cmd/Ctrl+Click.
+      // Terminals and script output: plain click runs the terminal link default action
+      // (a saved GitHub preference wins for issue/PR links). With the default "show choices",
+      // Cmd/Ctrl+Click opens in app; with any other default it shows the menu instead.
+      // Right-click (`showLinkChoices`) always shows the menu.
       if (options.showActionMenuForWebLinks && event) {
+        const terminalAction =
+          options.terminalLinkDefaultAction ??
+          selectTerminalLinkDefaultAction.select(appStore.state);
+        if (
+          options.showLinkChoices ||
+          (terminalAction !== 'show-choices' && isCmdClickModifier(options))
+        ) {
+          return await openLinkActionMenu(url, gitHubRef, event, options, assistantLayoutId);
+        }
         if (isCmdClickModifier(options)) {
           if (options.workspaceId) {
             return await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId });
@@ -161,7 +177,7 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
           logger.debug('No workspaceId available, opening in external browser', { url });
           return await openInExternalBrowser(url);
         }
-        if (gitHubRef && githubAction) {
+        if (gitHubRef && githubAction && githubAction !== 'show-choices') {
           return await runGithubDefaultAction(
             url,
             gitHubRef,
@@ -170,6 +186,9 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
             options,
             assistantLayoutId,
           );
+        }
+        if (terminalAction !== 'show-choices') {
+          return await runTerminalDefaultAction(url, terminalAction, options, assistantLayoutId);
         }
         return await openLinkActionMenu(url, gitHubRef, event, options, assistantLayoutId);
       }
@@ -536,6 +555,23 @@ async function runGithubDefaultAction(
     case 'show-choices':
       return await openLinkActionMenu(url, gitHubRef, event, options, assistantLayoutId);
   }
+}
+
+async function runTerminalDefaultAction(
+  url: string,
+  action: Exclude<TerminalLinkDefaultAction, 'show-choices'>,
+  options: LinkHandlerOptions,
+  assistantLayoutId?: string,
+): Promise<boolean> {
+  if (action === 'copy-link') {
+    await writeTextToClipboard(url);
+    return true;
+  }
+  // Only the app resolves loopback aliases, and sign-in pages must stay in the system browser.
+  const inApp = isExplicitLoopbackAliasUrl(url) || (action === 'open-in-app' && !isAuthUrl(url));
+  return inApp && options.workspaceId
+    ? await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId })
+    : await openInExternalBrowser(url);
 }
 
 /**

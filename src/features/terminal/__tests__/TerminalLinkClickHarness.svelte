@@ -15,10 +15,16 @@
   import { selectPanelLayoutWorkspace } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
   import { panelLayoutSaga } from '$store/renderer/slices/panel-layout/sagas/panel-layout-saga';
   import { workspaceNavigationTabSaga } from '$store/renderer/slices/workspace-navigation/sagas/workspace-navigation-tab-saga';
-  import { setGithubLinkDefaultAction } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import {
+    setGithubLinkDefaultAction,
+    setTerminalLinkDefaultAction,
+  } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
   import { clearWorkspaceInitializerPendingGitHubPrefill } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
-  import type { GithubLinkDefaultAction } from '$shared/utils/link-helpers';
+  import type {
+    GithubLinkDefaultAction,
+    TerminalLinkDefaultAction,
+  } from '$shared/utils/link-helpers';
   import { installMockElectronBridge } from '../../../test/ct-mock-electron-bridge';
   import { registerMockIpcHandler, unregisterMockIpcHandler } from '$shared/ipc-mock-router';
   import { admitLegacyPrincipal } from '../../../test/fixtures/principal-state';
@@ -29,11 +35,13 @@
     panelId = 'panel-terminal',
     buffer = '',
     githubLinkDefaultAction = 'show-choices',
+    terminalLinkDefaultAction = 'show-choices',
   }: {
     workspaceId?: string;
     panelId?: string;
     buffer?: string;
     githubLinkDefaultAction?: GithubLinkDefaultAction;
+    terminalLinkDefaultAction?: TerminalLinkDefaultAction;
   } = $props();
 
   let terminalHost: HTMLDivElement;
@@ -118,6 +126,7 @@
       );
     }
     store.dispatch(setGithubLinkDefaultAction(githubLinkDefaultAction));
+    store.dispatch(setTerminalLinkDefaultAction(terminalLinkDefaultAction));
     store.dispatch(setShowCreateModal(false));
     store.dispatch(clearWorkspaceInitializerPendingGitHubPrefill());
     store.dispatch(

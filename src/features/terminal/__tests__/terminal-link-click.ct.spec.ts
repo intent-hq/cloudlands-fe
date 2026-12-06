@@ -176,7 +176,7 @@ test('Open in app, Open in browser, Start new workspace, and Open in original wo
   await expect.poll(async () => (await snapshot(page)).pathname).toBe('/workspace/ws-origin');
 });
 
-test('shows LinkActionMenu for OAuth, localhost, and daemon.localhost links, opens in app on Cmd/Ctrl+Click, and ignores right-clicks', async ({
+test('shows LinkActionMenu for OAuth, localhost, and daemon.localhost links and on right-click, and opens in app on Cmd/Ctrl+Click', async ({
   mount,
   page,
 }) => {
@@ -186,12 +186,14 @@ test('shows LinkActionMenu for OAuth, localhost, and daemon.localhost links, ope
   });
   await expect(component).toHaveAttribute('data-ready', 'true');
 
-  // Right-click on PR link does not open LinkActionMenu or external browser.
+  // Right-click on PR link opens LinkActionMenu without opening anything.
   const prPt = await hoverTerminalLink(page, 0, 12);
-  // eslint-disable-next-line intent/no-unarmed-outside-click-in-ct -- no menu is open; asserting right-click does not open one
+  // eslint-disable-next-line intent/no-unarmed-outside-click-in-ct -- no menu is open; this right-click opens LinkActionMenu
   await page.mouse.click(prPt.x, prPt.y, { button: 'right' });
-  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: /PR #5328/i })).toBeVisible();
   expect((await snapshot(page)).external).toHaveLength(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
 
   // Plain click on an OAuth link opens LinkActionMenu with Open in browser, Open in app, Copy link.
   const authPt = await hoverTerminalLink(page, 2, 12);
@@ -297,4 +299,62 @@ test('root terminal shows LinkActionMenu without Open in app for both GitHub and
   await expect(page.getByRole('menuitem', { name: /open in browser/i })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /copy link/i })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /open in app/i })).toHaveCount(0);
+});
+
+test('terminal link default action runs on plain click; right-click and Cmd/Ctrl+Click show LinkActionMenu', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(TerminalLinkClickHarness, {
+    props: {
+      workspaceId: 'ws-terminal',
+      panelId: 'panel-terminal',
+      buffer: TERMINAL_BUFFER,
+      terminalLinkDefaultAction: 'open-in-browser',
+    },
+  });
+  await expect(component).toHaveAttribute('data-ready', 'true');
+
+  // Plain click opens the PR in the system browser with no menu.
+  let pt = await hoverTerminalLink(page, 0, 12);
+  // eslint-disable-next-line intent/no-unarmed-outside-click-in-ct -- no menu is open; asserting plain click skips the menu
+  await page.mouse.click(pt.x, pt.y);
+  await expect.poll(async () => (await snapshot(page)).external).toContainEqual({ url: PR_URL });
+  await expect(page.getByRole('menu')).toHaveCount(0);
+
+  // daemon.localhost resolves only in the app, so "Open in browser" opens it in the browser panel.
+  pt = await hoverTerminalLink(page, 1, 12);
+  // eslint-disable-next-line intent/no-unarmed-outside-click-in-ct -- no menu is open; asserting plain click skips the menu
+  await page.mouse.click(pt.x, pt.y);
+  await expect
+    .poll(async () => {
+      const snap = await snapshot(page);
+      return Object.values(snap.layout.panels).some((panel) =>
+        panel.tabs.some((tab) => tab.type === 'browser' && tab.browserRequestedUrl === DAEMON_URL),
+      );
+    })
+    .toBe(true);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+
+  // Cmd/Ctrl+Click shows every choice.
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+  pt = await hoverTerminalLink(page, 0, 14);
+  await page.keyboard.down(modifier);
+  await page.mouse.click(pt.x, pt.y);
+  await page.keyboard.up(modifier);
+  await expect(page.getByRole('menuitem', { name: /open in app/i })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
+
+  // Right-click shows every choice.
+  pt = await hoverTerminalLink(page, 2, 12);
+  await page.mouse.click(pt.x, pt.y, { button: 'right' });
+  await expect(page.getByRole('menuitem', { name: /open in browser/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /copy link/i })).toBeVisible();
+  await mkdir(artifactDir, { recursive: true });
+  await page.screenshot({ path: resolve(artifactDir, 'right-click-menu-with-default.png') });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
+  expect((await snapshot(page)).external).toEqual([{ url: PR_URL }]);
 });

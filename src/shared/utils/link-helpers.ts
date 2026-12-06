@@ -14,6 +14,19 @@ export function isGithubLinkDefaultAction(value: unknown): value is GithubLinkDe
   return GITHUB_LINK_DEFAULT_ACTIONS.includes(value as GithubLinkDefaultAction);
 }
 
+export const TERMINAL_LINK_DEFAULT_ACTIONS = [
+  'show-choices',
+  'open-in-browser',
+  'open-in-app',
+  'copy-link',
+] as const;
+
+export type TerminalLinkDefaultAction = (typeof TERMINAL_LINK_DEFAULT_ACTIONS)[number];
+
+export function isTerminalLinkDefaultAction(value: unknown): value is TerminalLinkDefaultAction {
+  return TERMINAL_LINK_DEFAULT_ACTIONS.includes(value as TerminalLinkDefaultAction);
+}
+
 /** Modifier key flags extracted from a mouse or keyboard event. */
 interface ModifierFlags {
   metaKey?: boolean;
@@ -40,8 +53,12 @@ export interface LinkHandlerOptions {
   modifiers?: ModifierFlags;
   /** Force external browser even for HTTP/HTTPS links */
   forceExternal?: boolean;
-  /** Open LinkActionMenu on plain click for all http(s) links and open directly in app on Cmd/Ctrl+Click (used by terminals and script output). */
+  /** Terminal and script output web links: plain click runs the terminal link default action (the menu by default); Cmd/Ctrl+Click opens in app, or the menu when a default is set. */
   showActionMenuForWebLinks?: boolean;
+  /** Always show LinkActionMenu for web links (terminal right-click). */
+  showLinkChoices?: boolean;
+  /** Override the persisted plain-click action for terminal web links. */
+  terminalLinkDefaultAction?: TerminalLinkDefaultAction;
   /** Enter the target workspace and show links in its file, note, or browser panel. */
   openInWorkspace?: boolean;
   /** Override the persisted plain-click action for GitHub issue and PR links. */
