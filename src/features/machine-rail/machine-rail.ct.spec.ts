@@ -87,7 +87,7 @@ test('keeps pending, offline, and guest devices usable alongside missing details
   await expect(home).toHaveAttribute('aria-busy', 'true');
   await expect(home.locator('svg')).toBeVisible();
   await expect(
-    component.getByRole('button', { name: 'Build server (disconnected)' }),
+    component.getByRole('button', { name: 'Build server (standby)' }),
   ).toBeVisible();
   await expect(component.getByRole('button', { name: 'Guest host' }).locator('svg')).toBeVisible();
   await testInfo.attach('device-states', {
