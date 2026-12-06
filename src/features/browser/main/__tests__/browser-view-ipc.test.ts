@@ -52,7 +52,14 @@ vi.mock('electron', () => {
 });
 
 vi.mock('../../../../main/local-prefs', () => ({
-  getLocalPref: vi.fn(async (key: string) => mocks.prefs.get(key)),
+  // An Error value stands for a prefs file that cannot be read.
+  getBooleanLocalPref: vi.fn(
+    async (key: string, policy: { default: boolean; onError: boolean }) => {
+      const value = mocks.prefs.get(key);
+      if (value instanceof Error) return policy.onError;
+      return (value as boolean | undefined) ?? policy.default;
+    },
+  ),
   setLocalPref: vi.fn(async (key: string, value: unknown) => mocks.prefs.set(key, value)),
   deleteLocalPref: vi.fn(async (key: string) => mocks.prefs.delete(key)),
 }));
@@ -201,6 +208,23 @@ describe('browser view IPC', () => {
         active: true,
       });
       expect(mocks.prefs.has('browserViewsInMainEnabled')).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('stays off on Intent OS when the prefs file cannot be read, and skips the reset', async () => {
+    vi.stubEnv('INTENT_OS', '1');
+    const unreadable = new Error('malformed');
+    mocks.prefs.set('browserViewsInMainEnabled', unreadable);
+    mocks.prefs.set('browserViewsInMainIntentOsReset', unreadable);
+    try {
+      await register();
+      await expect(invoke(CH.GET_LAB, renderer(fakeWindow()), undefined)).resolves.toEqual({
+        enabled: false,
+        active: false,
+      });
+      expect(mocks.prefs.get('browserViewsInMainIntentOsReset')).toBe(unreadable);
     } finally {
       vi.unstubAllEnvs();
     }
