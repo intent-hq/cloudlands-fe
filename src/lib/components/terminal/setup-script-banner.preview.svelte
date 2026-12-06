@@ -68,9 +68,7 @@
 
 <div class="bg-background p-6 text-foreground">
   <div
-    class="relative border border-border bg-background {narrow
-      ? 'w-[560px]'
-      : 'w-full max-w-[960px]'}"
+    class="relative border border-border bg-background {narrow ? 'max-w-xl' : 'w-full max-w-5xl'}"
   >
     <div class="h-24 bg-background"></div>
     <SetupScriptBanner {workspaceId} />
