@@ -40,10 +40,14 @@ export interface LinkHandlerOptions {
   modifiers?: ModifierFlags;
   /** Force external browser even for HTTP/HTTPS links */
   forceExternal?: boolean;
+  /** Open bare loopback URLs (`localhost`, `127.0.0.1`, `[::1]`) in the workspace browser panel on plain click so remote-daemon dev servers auto-tunnel; auth/OAuth URLs still open externally. */
+  openLoopbackInApp?: boolean;
   /** Enter the target workspace and show links in its file, note, or browser panel. */
   openInWorkspace?: boolean;
   /** Override the persisted plain-click action for GitHub issue and PR links. */
   githubLinkDefaultAction?: GithubLinkDefaultAction;
+  /** Element to restore focus to when a link action menu closes (overrides `event.target`). */
+  returnFocusElement?: HTMLElement | null;
   /** Custom handler for specific link types */
   customHandler?: (url: string) => Promise<boolean> | boolean;
 }
@@ -119,11 +123,16 @@ export function isExplicitLoopbackAliasUrl(url: string): boolean {
   }
 }
 
-/** Detect whether a URL points to GitHub. */
-export function isGitHubUrl(url: string): boolean {
+/**
+ * True when `url` targets a bare loopback host (`localhost`, `127.0.0.1`, or
+ * `[::1]`). Terminals and script output run on the workspace host, so plain
+ * clicks on non-auth bare loopback links open in the workspace browser where
+ * `browser:resolve-url` can tunnel them on remote daemons.
+ */
+export function isBareLoopbackUrl(url: string): boolean {
   try {
-    const { hostname } = new URL(url);
-    return hostname === 'github.com' || hostname.endsWith('.github.com');
+    const host = new URL(url).hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
   } catch {
     return false;
   }

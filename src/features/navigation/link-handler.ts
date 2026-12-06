@@ -26,6 +26,7 @@ import {
   type GitHubIssueOrPrRef,
   type LinkHandlerOptions,
   isAuthUrl,
+  isBareLoopbackUrl,
   isCmdClickModifier,
   isExplicitLoopbackAliasUrl,
   parseFilePathLineSuffix,
@@ -158,6 +159,12 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
       // Explicit forceExternal → external browser
       if (options.forceExternal) {
         return await openInExternalBrowser(url);
+      }
+
+      // Terminal / script-output bare loopback dev servers (localhost, 127.0.0.1, [::1])
+      // resolve through browser:resolve-url so remote-daemon servers auto-tunnel.
+      if (options.workspaceId && options.openLoopbackInApp && isBareLoopbackUrl(url)) {
+        return await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId });
       }
 
       // Home defaults must not override the configured GitHub action.
@@ -504,16 +511,16 @@ async function openLinkActionMenu(
   url: string,
   gitHubRef: GitHubIssueOrPrRef,
   event: MouseEvent | KeyboardEvent,
-  { workspaceId, openInWorkspace, sourcePanelId }: LinkHandlerOptions,
+  { workspaceId, openInWorkspace, sourcePanelId, returnFocusElement }: LinkHandlerOptions,
   assistantLayoutId?: string,
 ): Promise<boolean> {
   try {
     const { showLinkActionMenu } = await import('./link-action-menu-state.svelte');
-    const anchorElement = event.target instanceof HTMLElement ? event.target : null;
+    const targetElement = event.target instanceof HTMLElement ? event.target : null;
     let x = event instanceof MouseEvent ? event.clientX : 0;
     let y = event instanceof MouseEvent ? event.clientY : 0;
-    if (x === 0 && y === 0 && anchorElement) {
-      const rect = anchorElement.getBoundingClientRect();
+    if (x === 0 && y === 0 && targetElement) {
+      const rect = targetElement.getBoundingClientRect();
       x = rect.left;
       y = rect.bottom;
     }
@@ -523,7 +530,7 @@ async function openLinkActionMenu(
       x,
       y,
       workspaceId,
-      anchorElement,
+      anchorElement: returnFocusElement ?? targetElement,
       openInWorkspace: openInWorkspace ?? false,
       sourcePanelId,
       assistantLayoutId,

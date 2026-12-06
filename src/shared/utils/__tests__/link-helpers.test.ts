@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   isAuthUrl,
+  isBareLoopbackUrl,
   isCmdClickModifier,
-  isGitHubUrl,
   parseFilePathLineSuffix,
   parseGitHubIssueOrPrUrl,
 } from '../link-helpers';
@@ -15,10 +15,13 @@ describe('link-helpers', () => {
     expect(isAuthUrl('https://example.com/docs/authentication')).toBe(false);
   });
 
-  it('detects github hosts and subdomains', () => {
-    expect(isGitHubUrl('https://github.com/example-org/example-repo')).toBe(true);
-    expect(isGitHubUrl('https://api.github.com/repos/example-org/example-repo')).toBe(true);
-    expect(isGitHubUrl('https://gitlab.com/example-org/example-repo')).toBe(false);
+  it('detects bare loopback hosts without matching aliases or look-alikes', () => {
+    expect(isBareLoopbackUrl('http://localhost:5173/')).toBe(true);
+    expect(isBareLoopbackUrl('http://127.0.0.1:8080/app')).toBe(true);
+    expect(isBareLoopbackUrl('http://[::1]:3000/')).toBe(true);
+    expect(isBareLoopbackUrl('http://daemon.localhost:5988/')).toBe(false);
+    expect(isBareLoopbackUrl('http://localhost.example.com/')).toBe(false);
+    expect(isBareLoopbackUrl('https://example.com/localhost')).toBe(false);
   });
 
   it('uses metaKey on mac platforms', () => {

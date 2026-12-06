@@ -1261,6 +1261,25 @@ describe('handleLink – flipped http(s) routing and link action menu', () => {
     container.remove();
   });
 
+  it('uses returnFocusElement as the menu anchorElement while keeping click coordinates', async () => {
+    const url = 'https://github.com/acme/widgets/pull/7';
+    const canvas = document.createElement('canvas');
+    const textarea = document.createElement('textarea');
+    const event = new MouseEvent('mouseup', { clientX: 120, clientY: 210 });
+    Object.defineProperty(event, 'target', { value: canvas });
+
+    const result = await handleLink(url, {
+      workspaceId: TEST_WORKSPACE_ID,
+      event,
+      returnFocusElement: textarea,
+    });
+
+    expect(result).toBe(true);
+    expect(showLinkActionMenuMock).toHaveBeenCalledWith(
+      expect.objectContaining({ x: 120, y: 210, anchorElement: textarea }),
+    );
+  });
+
   it('plain click on a GitHub PR link shows the menu with kind pr', async () => {
     const url = 'https://github.com/acme/widgets/pull/7';
     const event = new MouseEvent('click', { clientX: 10, clientY: 20 });
@@ -1460,6 +1479,50 @@ describe('handleLink – loopback alias links open in the app', () => {
       true,
     );
     expect(invokeIpcMock).toHaveBeenCalledWith('shell:openExternal', { url });
+    expect(openBrowserPanelMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['http://localhost:5173/', 'http://127.0.0.1:8080/app', 'http://[::1]:3000/'])(
+    'resolves bare loopback %s into the browser panel when openLoopbackInApp is set',
+    async (url) => {
+      resolveBrowserLinkForOpenMock.mockResolvedValueOnce({ url: tunneledUrl, requestedUrl: url });
+
+      expect(
+        await handleLink(url, {
+          workspaceId: TEST_WORKSPACE_ID,
+          event: new MouseEvent('mouseup'),
+          openLoopbackInApp: true,
+        }),
+      ).toBe(true);
+
+      expect(resolveBrowserLinkForOpenMock).toHaveBeenCalledWith(url);
+      expect(openBrowserPanelMock).toHaveBeenCalledWith(tunneledUrl, undefined, undefined, url);
+      expect(invokeIpcMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps localhost auth URLs, forceExternal, and workspace-less opens external even with openLoopbackInApp', async () => {
+    const authUrl = 'http://localhost:1455/oauth/callback';
+    expect(
+      await handleLink(authUrl, {
+        workspaceId: TEST_WORKSPACE_ID,
+        openLoopbackInApp: true,
+      }),
+    ).toBe(true);
+    expect(invokeIpcMock).toHaveBeenLastCalledWith('shell:openExternal', { url: authUrl });
+
+    const devUrl = 'http://localhost:5173/';
+    expect(
+      await handleLink(devUrl, {
+        workspaceId: TEST_WORKSPACE_ID,
+        forceExternal: true,
+        openLoopbackInApp: true,
+      }),
+    ).toBe(true);
+    expect(invokeIpcMock).toHaveBeenLastCalledWith('shell:openExternal', { url: devUrl });
+
+    expect(await handleLink(devUrl, { openLoopbackInApp: true })).toBe(true);
+    expect(invokeIpcMock).toHaveBeenLastCalledWith('shell:openExternal', { url: devUrl });
     expect(openBrowserPanelMock).not.toHaveBeenCalled();
   });
 });
