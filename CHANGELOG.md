@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.433.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.432.1...v2.433.0) (2026-12-06)
+
+
+### 🚀 Features
+
+* **navigation:** add inline file-link spinner and clickable inline-code file paths ([#5447](https://github.com/intent-hq/cloudlands-fe/issues/5447)) ([70a1a30](https://github.com/intent-hq/cloudlands-fe/commit/70a1a309b712ee76337bb3dda23354acb7486401))
+
 ## [2.432.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.432.0...v2.432.1) (2026-12-06)
 
 
