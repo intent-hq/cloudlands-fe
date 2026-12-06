@@ -4490,6 +4490,7 @@
     void returnLandingEpoch;
     const container = scrollContainer;
     const snapshotPresent = $transcriptSnapshotMeta$ !== undefined;
+    const historyPending = $initialHistoryPending$;
     if (switchBackRevealPending) {
       const retained = untrack(() => pendingReturnLanding?.retained);
       if (retained) retained.gateSeen = true;
@@ -4501,6 +4502,8 @@
       if (!landing) return;
       // Until the gate has armed and cleared (snapshot or bounded timeout).
       if (landing.retained && !landing.retained.gateSeen && !snapshotPresent) return;
+      // Progressive history latches the unread divider only at completion.
+      if (landing.retained && snapshotPresent && historyPending) return;
       returnLandingRevealed = true;
       void tick().then(() => {
         if (
@@ -4510,11 +4513,13 @@
           !returnLandingUserInput
         ) {
           // After the tick the unread divider has latched. Land on it
-          // directly: enabling follow first would snap to the bottom.
+          // directly and without animation: enabling follow first would snap
+          // to the bottom, and a running animation would override the
+          // safety net.
           const anchor = newMessagesDividerAnchorId;
           if (anchor && !hasAppliedNewMessagesEntryScroll && !showSearch) {
             hasAppliedNewMessagesEntryScroll = true;
-            void scrollToNewMessagesDivider(anchor);
+            void scrollToNewMessagesDivider(anchor, { instant: true });
             return;
           }
           shouldFollowBottom = true;
@@ -5751,7 +5756,7 @@
   // (forceRenderAndFindMessage drops it) so streaming growth doesn't yank the
   // viewport down. Falls back to today's scroll-to-bottom if the anchor never
   // renders.
-  async function scrollToNewMessagesDivider(anchorMessageId: string) {
+  async function scrollToNewMessagesDivider(anchorMessageId: string, { instant = false } = {}) {
     const getContainer = beginScrollNavigation();
     const anchorElement = await forceRenderAndFindMessage(anchorMessageId, getContainer);
     if (!getContainer() || !scrollContainer) return;
@@ -5788,7 +5793,7 @@
       scrollContainer.clientHeight,
       scrollContainer.scrollHeight,
     );
-    if (prefersReducedMotion()) {
+    if (instant || prefersReducedMotion()) {
       scrollContainer.scrollTop = entryScrollTop;
     } else {
       smoothScrollToPosition(entryScrollTop, undefined, getContainer);
