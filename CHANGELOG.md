@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.428.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.427.2...v2.428.0) (2026-12-06)
+
+
+### 🚀 Features
+
+* **sidebar:** remove the Spec pill from the renamed root note ([#5420](https://github.com/intent-hq/cloudlands-fe/issues/5420)) ([f0182dc](https://github.com/intent-hq/cloudlands-fe/commit/f0182dceb1e56a91cf1e1015903ac371d7bddfe0))
+
 ## [2.427.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.427.1...v2.427.2) (2026-12-06)
 
 
