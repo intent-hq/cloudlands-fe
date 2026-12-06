@@ -140,6 +140,18 @@ describe('HandOffAgentModal', () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
+  it('says when composer attachments and context stay behind', async () => {
+    stubDispatch(() => Promise.resolve(outcome));
+    await renderModal({ kickoff: 'Kickoff', contextLeftBehind: true });
+    expect(screen.getByText(m.resumeCost_handOff_contextLeftBehind_description())).toBeTruthy();
+  });
+
+  it('says nothing about context when the draft had none', async () => {
+    stubDispatch(() => Promise.resolve(outcome));
+    await renderModal({ kickoff: 'Kickoff' });
+    expect(screen.queryByText(m.resumeCost_handOff_contextLeftBehind_description())).toBeNull();
+  });
+
   it('disables Send for a blank message', async () => {
     const handOff = vi.fn(() => Promise.resolve(outcome));
     stubDispatch(handOff);

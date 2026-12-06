@@ -9827,6 +9827,7 @@
   "resumeCost_handOff_description": "이 메시지로 새 에이전트가 {name}의 작업을 이어받습니다. PR 모니터, 감시, 작업이 새 에이전트로 옮겨지고 {name}은(는) 추가 턴 없이 은퇴합니다.",
   "resumeCost_handOff_model_label": "모델",
   "resumeCost_handOff_message_ariaLabel": "새 에이전트의 첫 메시지",
+  "resumeCost_handOff_contextLeftBehind_description": "초안은 첨부 파일 및 컨텍스트와 함께 입력창에 남습니다. 새 에이전트는 이 메시지만 받습니다.",
   "resumeCost_handOff_editHint_description": "필요하면 메시지를 수정하세요. 새 에이전트가 이를 첫 메시지로 받습니다.",
   "resumeCost_handOff_loading_placeholder": "인계 메시지를 준비하는 중…",
   "resumeCost_handOff_childrenRunning_description": "이 에이전트에 실행 중인 하위 에이전트가 있습니다. 새 에이전트는 그대로 생성되지만 이 에이전트는 하위 에이전트 감시를 마칠 때까지 활성 상태로 남습니다.",

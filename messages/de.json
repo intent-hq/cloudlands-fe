@@ -9827,6 +9827,7 @@
   "resumeCost_handOff_description": "Ein neuer Agent übernimmt von {name} mit dieser Nachricht. PR-Monitore, Beobachtungen und Aufgabe gehen an den neuen Agenten, und {name} wird ohne weiteren Zug in den Ruhestand versetzt.",
   "resumeCost_handOff_model_label": "Modell",
   "resumeCost_handOff_message_ariaLabel": "Erste Nachricht für den neuen Agenten",
+  "resumeCost_handOff_contextLeftBehind_description": "Dein Entwurf bleibt mit seinen Anhängen und seinem Kontext im Eingabefeld. Der neue Agent erhält nur diese Nachricht.",
   "resumeCost_handOff_editHint_description": "Bearbeite die Nachricht nach Bedarf. Der neue Agent erhält sie als erste Nachricht.",
   "resumeCost_handOff_loading_placeholder": "Übergabenachricht wird vorbereitet…",
   "resumeCost_handOff_childrenRunning_description": "Dieser Agent hat noch laufende Unteragenten. Der neue Agent wird trotzdem erstellt, aber dieser Agent bleibt aktiv, um sie weiter zu überwachen.",

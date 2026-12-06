@@ -9827,6 +9827,7 @@
   "resumeCost_handOff_description": "Un agente nuevo toma el relevo de {name} con este mensaje. Sus monitores de PR, vigilancias y tarea pasan al agente nuevo, y {name} se retira sin otro turno.",
   "resumeCost_handOff_model_label": "Modelo",
   "resumeCost_handOff_message_ariaLabel": "Primer mensaje para el agente nuevo",
+  "resumeCost_handOff_contextLeftBehind_description": "Tu borrador se queda en el editor con sus adjuntos y su contexto. El agente nuevo solo recibe este mensaje.",
   "resumeCost_handOff_editHint_description": "Edita el mensaje si lo necesitas. El agente nuevo lo recibe como su primer mensaje.",
   "resumeCost_handOff_loading_placeholder": "Preparando el mensaje de relevo…",
   "resumeCost_handOff_childrenRunning_description": "Este agente tiene agentes hijos en ejecución. El agente nuevo se crea igualmente, pero este agente sigue activo para terminar de supervisarlos.",

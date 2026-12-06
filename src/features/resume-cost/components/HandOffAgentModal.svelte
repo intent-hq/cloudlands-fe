@@ -36,6 +36,11 @@
     draft: string;
     /** Panel the successor's tab opens in. */
     sourcePanelId?: string;
+    /**
+     * The draft had attachments or context, which this hand-off does not
+     * carry: the whole draft stays in the composer, and the modal says so.
+     */
+    contextLeftBehind?: boolean;
     /** Prebuilt kickoff (previews and tests); otherwise built from stored data. */
     kickoff?: string;
     onDone?: (result: HandOffResult) => void;
@@ -49,6 +54,7 @@
     agent,
     draft,
     sourcePanelId,
+    contextLeftBehind = false,
     kickoff: kickoffProp,
     onDone,
     onCancel,
@@ -205,6 +211,9 @@
       class="max-h-72 min-h-48 w-full type-body"
     />
     <p class="type-caption text-muted-foreground">{m.resumeCost_handOff_editHint_description()}</p>
+    {#if contextLeftBehind}
+      <InputMessage>{m.resumeCost_handOff_contextLeftBehind_description()}</InputMessage>
+    {/if}
     {#if error}
       <InputMessage tone="error">{error}</InputMessage>
     {/if}
