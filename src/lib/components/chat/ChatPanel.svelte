@@ -4374,6 +4374,11 @@
     path: 'same-instance' | 'remount';
     restoreTop: number | null;
     awayMs: number | null;
+    /**
+     * A retained transcript stays painted while its closed subscription
+     * reopens: hold the viewport and land only on the fresh snapshot.
+     */
+    retained?: { gateSeen: boolean };
   };
   let pendingReturnLanding: ReturnLanding | null = null;
   let returnLandingRevealed = false;
@@ -4445,13 +4450,24 @@
         hasCachedScroll: deactivatedScroll !== undefined,
       });
       let restoreTop: number | null = null;
+      // The switch-back gate arms only after this effect (and sometimes a
+      // frame later), so detect the reopening subscription the way the
+      // gate does: hydrated before, no current snapshot.
+      const retained =
+        retainedTranscriptAgentId === agentId &&
+        $transcriptHydratedOnce$ &&
+        $transcriptSnapshotMeta$ === undefined
+          ? { gateSeen: false }
+          : undefined;
       if (kind === 'workspace') {
         // Landing rule on every workspace return, divider included: re-arm
         // the entry latch and the one-shot divider entry scroll.
         latchedDividerSessionAgentId = null;
         hasAppliedNewMessagesEntryScroll = false;
         dividerRelatchEpoch += 1;
-        shouldFollowBottom = true;
+        // Follow starts at the landing; following the stale tail now would
+        // snap to rows the divider landing then scrolls away from.
+        shouldFollowBottom = !retained;
       } else if (deactivatedScroll) {
         // Also restores follow when a navigation that dropped it bailed out
         // because the panel went inactive.
@@ -4463,6 +4479,7 @@
         path: 'same-instance',
         restoreTop,
         awayMs: deactivatedAt === null ? null : Math.round(performance.now() - deactivatedAt),
+        retained,
       });
     });
   });
@@ -4472,19 +4489,43 @@
   $effect(() => {
     void returnLandingEpoch;
     const container = scrollContainer;
-    if (
-      !isActive ||
-      switchBackRevealPending ||
-      !container ||
-      $agentMessages$.length === 0 ||
-      returnLandingRevealed
-    )
+    const snapshotPresent = $transcriptSnapshotMeta$ !== undefined;
+    const historyPending = $initialHistoryPending$;
+    if (switchBackRevealPending) {
+      const retained = untrack(() => pendingReturnLanding?.retained);
+      if (retained) retained.gateSeen = true;
       return;
+    }
+    if (!isActive || !container || $agentMessages$.length === 0 || returnLandingRevealed) return;
     untrack(() => {
       const landing = pendingReturnLanding;
       if (!landing) return;
+      // Until the gate has armed and cleared (snapshot or bounded timeout).
+      if (landing.retained && !landing.retained.gateSeen && !snapshotPresent) return;
+      // Progressive history latches the unread divider only at completion.
+      if (landing.retained && snapshotPresent && historyPending) return;
       returnLandingRevealed = true;
-      void tick().then(() => applyReturnLanding(landing, 0));
+      void tick().then(() => {
+        if (
+          landing.retained &&
+          landing.kind === 'workspace' &&
+          pendingReturnLanding === landing &&
+          !returnLandingUserInput
+        ) {
+          // After the tick the unread divider has latched. Land on it
+          // directly and without animation: enabling follow first would snap
+          // to the bottom, and a running animation would override the
+          // safety net.
+          const anchor = newMessagesDividerAnchorId;
+          if (anchor && !hasAppliedNewMessagesEntryScroll && !showSearch) {
+            hasAppliedNewMessagesEntryScroll = true;
+            void scrollToNewMessagesDivider(anchor, { instant: true });
+            return;
+          }
+          shouldFollowBottom = true;
+        }
+        applyReturnLanding(landing, 0);
+      });
       scheduleReturnSafetyNet({
         now: () => performance.now(),
         schedule: (fn, ms) => {
@@ -5715,7 +5756,7 @@
   // (forceRenderAndFindMessage drops it) so streaming growth doesn't yank the
   // viewport down. Falls back to today's scroll-to-bottom if the anchor never
   // renders.
-  async function scrollToNewMessagesDivider(anchorMessageId: string) {
+  async function scrollToNewMessagesDivider(anchorMessageId: string, { instant = false } = {}) {
     const getContainer = beginScrollNavigation();
     const anchorElement = await forceRenderAndFindMessage(anchorMessageId, getContainer);
     if (!getContainer() || !scrollContainer) return;
@@ -5752,7 +5793,7 @@
       scrollContainer.clientHeight,
       scrollContainer.scrollHeight,
     );
-    if (prefersReducedMotion()) {
+    if (instant || prefersReducedMotion()) {
       scrollContainer.scrollTop = entryScrollTop;
     } else {
       smoothScrollToPosition(entryScrollTop, undefined, getContainer);

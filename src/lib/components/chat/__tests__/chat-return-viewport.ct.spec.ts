@@ -142,6 +142,25 @@ for (const path of ['workspace-quick', 'workspace-rebuilt', 'workspace-dropped']
     }) => {
       const { component, viewport } = await openChat(page, mount(ChatReturnHost));
       if (start === 'scrolled') await scrollUp(viewport);
+      // Every frame from leaving to the landing: the newest unread row must
+      // never be on screen (a bottom snap before the jump up to the divider).
+      await viewport.evaluate((node) => {
+        const log: string[][] = [];
+        (window as unknown as { returnFrames: string[][] }).returnFrames = log;
+        const sample = () => {
+          const box = node.getBoundingClientRect();
+          log.push(
+            [...node.querySelectorAll<HTMLElement>('[data-message-id]')]
+              .filter((row) => {
+                const rect = row.getBoundingClientRect();
+                return rect.height > 0 && rect.bottom > box.top + 1 && rect.top < box.bottom - 1;
+              })
+              .map((row) => row.dataset.messageId!),
+          );
+          if (log.length < 600) requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      });
       await returnTo(page, viewport, path, 4);
       const divider = component.locator('[data-new-messages-divider]');
       await expect(divider).toHaveCount(1, { timeout: 1500 });
@@ -150,6 +169,10 @@ for (const path of ['workspace-quick', 'workspace-rebuilt', 'workspace-dropped']
       await page.waitForTimeout(500);
       await expect(divider).toBeInViewport();
       expect(await visibleRows(viewport)).not.toEqual([]);
+      const frames = await page.evaluate(
+        () => (window as unknown as { returnFrames: string[][] }).returnFrames,
+      );
+      expect(frames.filter((rows) => rows.includes('m-1003'))).toEqual([]);
     });
   }
 }
