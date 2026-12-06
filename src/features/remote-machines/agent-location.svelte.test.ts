@@ -13,7 +13,9 @@ import { AgentStatus, type AgentSession } from '$shared/types';
 import { AgentId, WorkspaceId } from '$shared/types/branded-ids';
 import type { RemoteMachine } from '$shared/types/remote-machines';
 import { bulkUpsertSessions } from '$store/renderer/slices/agent-session/agent-session-slice';
+import { providerCatalogLoaded } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
+import { MOCK_PROVIDER_CATALOG } from '../../test/fixtures/provider-catalog.fixture';
 import AgentLocationBadge from './AgentLocationBadge.svelte';
 import AgentPlacementNotice from './AgentPlacementNotice.svelte';
 import { remoteMachinesLoaded } from './remote-machines-slice';
@@ -174,6 +176,81 @@ describe('agent placement notice', () => {
     expect(notice(container)?.textContent).toContain('Earlier output was dropped.');
     await fireEvent.click(getByRole('button', { name: 'Hide output' }));
     expect(queryByRole('log')).toBeNull();
+  });
+
+  it('switches to Starting <provider> once setup finishes while waiting for the provider', async () => {
+    store.dispatch(providerCatalogLoaded(MOCK_PROVIDER_CATALOG));
+    seed(
+      session({
+        effectiveIsolation: 'pending',
+        status: AgentStatus.Active,
+        provider: 'claude-code',
+        setup: {
+          state: 'completed',
+          exitCode: 0,
+          startedAt: '2026-11-02T08:00:05Z',
+          finishedAt: '2026-11-02T08:00:06Z',
+          output: 'Setup script completed in 1s (exit code 0)\n',
+        },
+      }),
+    );
+    const { container, getByRole } = render(AgentPlacementNotice, { agentId: AGENT });
+    const text = notice(container)?.textContent ?? '';
+    expect(notice(container)?.dataset.agentPlacementNotice).toBe('starting');
+    expect(text).toContain('Starting on Mac mini…');
+    expect(text).toContain('Starting Claude Code');
+    expect(text).toContain('Waiting for Claude Code to start there.');
+    expect(text).not.toContain('Preparing an isolated copy');
+    expect(getByRole('button', { name: 'Show output' })).toBeTruthy();
+
+    // Skipped and failed setups also move to the provider-start state while pending.
+    seed(
+      session({
+        effectiveIsolation: 'pending',
+        status: AgentStatus.Active,
+        provider: 'claude-code@work',
+        setup: { state: 'skipped' },
+      }),
+    );
+    await waitFor(() => {
+      const updated = notice(container)?.textContent ?? '';
+      expect(updated).toContain('Starting Claude Code');
+      expect(updated).not.toContain('Preparing an isolated copy');
+    });
+  });
+
+  it('falls back cleanly when the provider name is not in the catalog', () => {
+    seed(
+      session({
+        effectiveIsolation: 'pending',
+        status: AgentStatus.Active,
+        setup: { state: 'completed', exitCode: 0 },
+      }),
+    );
+    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    const text = notice(container)?.textContent ?? '';
+    expect(text).toContain('Starting provider');
+    expect(text).toContain('Waiting for the provider to start there.');
+    expect(text).not.toContain('Preparing an isolated copy');
+  });
+
+  it('names the provider start when node-agent-start-failed arrives', () => {
+    store.dispatch(providerCatalogLoaded(MOCK_PROVIDER_CATALOG));
+    seed(
+      session({
+        status: AgentStatus.Error,
+        provider: 'claude-code',
+        placementError: {
+          code: 'node-agent-start-failed',
+          detail: 'request `initialize` timed out',
+        },
+      }),
+    );
+    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    const text = notice(container)?.textContent ?? '';
+    expect(text).toContain("Couldn't start on Mac mini");
+    expect(text).toContain('Claude Code did not start (request `initialize` timed out)');
+    expect(text).not.toContain('Preparing an isolated copy');
   });
 
   it('shows output that arrives while the log is open, outside the live region', async () => {

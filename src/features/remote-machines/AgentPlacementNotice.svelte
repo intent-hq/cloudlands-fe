@@ -24,10 +24,12 @@
   } from '$lib/components/chat/operational-disclosure-row';
   import { navigateToSettings } from '$lib/utils/workspace-navigation';
   import { m } from '$shared/paraglide/messages.js';
+  import { providerRefBaseId } from '$shared/provider-profiles';
   import {
     selectAgentIsRunning,
     selectAgentSession,
   } from '$store/renderer/slices/agent-session/agent-session-selectors';
+  import { selectResolvedProviderCatalogEntry } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
   import { store as appStore } from '$store/renderer/store';
   import { selectCanRetryRemoteSetup } from '$store/renderer/slices/principal/principal-selectors';
   import {
@@ -35,6 +37,7 @@
     agentCloudWaking,
     agentMachineLocation,
     agentPlacementNoticeKind,
+    isRemoteSetupEnded,
     placementFailure,
   } from './agent-location';
   import RemoteSetupLog from './RemoteSetupLog.svelte';
@@ -95,6 +98,7 @@
   // svelte-ignore state_referenced_locally
   const agentIdStore = writable<string | undefined>(agentId);
   const machineIdStore = writable<string | undefined>(undefined);
+  const providerIdStore = writable<string>('');
   $effect(() => {
     agentIdStore.set(agentId);
   });
@@ -102,16 +106,23 @@
   $effect(() => {
     machineIdStore.set($agent$?.nodeId);
   });
+  $effect(() => {
+    const raw = $agent$?.provider;
+    providerIdStore.set(raw ? providerRefBaseId(raw) : '');
+  });
   const machine$ = selectRemoteMachine(machineIdStore);
+  const providerEntry$ = selectResolvedProviderCatalogEntry(providerIdStore);
+  const providerName = $derived($providerEntry$?.shortName || null);
   const machinesVisible$ = selectRemoteMachinesVisible();
   const backendLabel$ = selectCurrentBackendLabel();
 
   const location = $derived(agentMachineLocation($agent$, $machine$));
   const kind = $derived(agentPlacementNoticeKind($agent$, location));
   const setup = $derived($agent$?.setup);
+  const setupEnded = $derived(isRemoteSetupEnded(setup));
   const failure = $derived(
     location && $agent$?.placementError
-      ? placementFailure($agent$.placementError, location.name)
+      ? placementFailure($agent$.placementError, location.name, providerName)
       : null,
   );
   const startingDescription = $derived(
@@ -119,7 +130,11 @@
       ? m.remoteAgent_notice_runningSetup_description()
       : setup?.state === 'pending'
         ? m.remoteAgent_notice_preparing_description()
-        : m.remoteAgent_notice_starting_description(),
+        : setupEnded
+          ? providerName
+            ? m.remoteAgent_notice_startingProvider_description({ provider: providerName })
+            : m.remoteAgent_notice_startingProviderGeneric_description()
+          : m.remoteAgent_notice_starting_description(),
   );
   // The home banner already says the agent's machine is being set up.
   const homeBannerCoversStart = $derived(
@@ -152,7 +167,11 @@
             ? m.remoteAgent_status_runningSetup()
             : setup?.state === 'pending'
               ? m.remoteAgent_status_preparingCheckout()
-              : null,
+              : setupEnded
+                ? providerName
+                  ? m.remoteAgent_status_startingProvider({ provider: providerName })
+                  : m.remoteAgent_status_startingProviderGeneric()
+                : null,
   );
   const startingTitle = $derived(
     location?.cloud
