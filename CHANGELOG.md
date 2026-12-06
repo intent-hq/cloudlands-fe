@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.431.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.431.2...v2.431.3) (2026-12-06)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** handle Antigravity Run mcp_ tool titles ([#5443](https://github.com/intent-hq/cloudlands-fe/issues/5443)) ([5914975](https://github.com/intent-hq/cloudlands-fe/commit/591497500139ef0cbe4000448253048e14361f99))
+
+
+### ⚡ Performance
+
+* **test:** run design-token-audit tests in-process with single repo scan ([#5442](https://github.com/intent-hq/cloudlands-fe/issues/5442)) ([ea4e2ba](https://github.com/intent-hq/cloudlands-fe/commit/ea4e2ba1ec379f8ab7e0a48f933815ea1f5d3300))
+
 ## [2.431.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.431.1...v2.431.2) (2026-12-06)
 
 
