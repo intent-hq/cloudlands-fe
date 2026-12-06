@@ -30,6 +30,7 @@ describe('link-helpers', () => {
       ['src/a.ts:10:5', { path: 'src/a.ts', line: 10, column: 5 }],
       ['src/a.ts#L10', { path: 'src/a.ts', line: 10 }],
       ['src/a.ts#L10-20', { path: 'src/a.ts', line: 10 }],
+      ['src/a.ts#L10-L20', { path: 'src/a.ts', line: 10 }],
       ['src/a.ts#L10C5', { path: 'src/a.ts', line: 10, column: 5 }],
       ['src/a.ts:L3-7', { path: 'src/a.ts', line: 3 }],
       ['src/a.ts:L3', { path: 'src/a.ts', line: 3 }],

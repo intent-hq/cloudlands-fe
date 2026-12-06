@@ -386,4 +386,91 @@ describe('rendered navigation controls', () => {
     expect(mocks.invoke).not.toHaveBeenCalled();
     expect(mocks.navigateToRoute).not.toHaveBeenCalled();
   });
+
+  it('makes inline-code path:line clickable in chat markdown and opens the file at that line', async () => {
+    const MarkdownViewer = (await import('../MarkdownViewer.svelte')).default;
+    const rawTarget =
+      'packages/cloudlands-fe/src/store/renderer/slices/workspace-navigation/sagas/workspace-navigation-tab-saga.ts:100';
+    const view = render(MarkdownViewer, {
+      props: {
+        content: `Changed file with line:\n\n- \`${rawTarget}\``,
+        workspaceId: 'owning-workspace',
+      },
+    });
+    view.container.setAttribute('data-panel-id', 'panel-chat');
+
+    const codeButton = await screen.findByRole('button', { name: rawTarget });
+    expect(codeButton.tagName).toBe('CODE');
+    expect(codeButton.getAttribute('data-file-path')).toBe(rawTarget);
+
+    expect(await fireEvent.click(codeButton)).toBe(false);
+    await waitFor(() =>
+      expect(mocks.dispatch).toHaveBeenCalledWith({
+        type: 'workspaceNavigation/openWorkspaceFile',
+        payload: [
+          'owning-workspace',
+          'packages/cloudlands-fe/src/store/renderer/slices/workspace-navigation/sagas/workspace-navigation-tab-saga.ts',
+          {
+            filePathIsLiteral: true,
+            line: 100,
+            openInAdjacentPanel: false,
+            preferDiffIfChanged: true,
+            sourcePanelId: 'panel-chat',
+          },
+        ],
+      }),
+    );
+  });
+
+  it('activates inline-code file paths with Enter and respects canOpenFile', async () => {
+    const MarkdownViewer = (await import('../MarkdownViewer.svelte')).default;
+    const onFileClick = vi.fn();
+    const view = render(MarkdownViewer, {
+      props: {
+        content: 'See `src/changed.ts:42` and `npm test`.',
+        workspaceId: 'owning-workspace',
+        onFileClick,
+      },
+    });
+    view.container.setAttribute('data-panel-id', 'panel-chat');
+
+    const codeButton = await screen.findByRole('button', { name: 'src/changed.ts:42' });
+    expect(screen.queryByRole('button', { name: 'npm test' })).toBeNull();
+
+    expect(await fireEvent.keyDown(codeButton, { key: 'Enter' })).toBe(false);
+    expect(onFileClick).toHaveBeenCalledWith('src/changed.ts', {
+      line: 42,
+      openInAdjacentPanel: false,
+      sourcePanelId: 'panel-chat',
+    });
+
+    await view.rerender({
+      content: 'See `src/changed.ts:42` and `npm test`.',
+      workspaceId: 'owning-workspace',
+      canOpenFile: () => false,
+      onFileClick,
+    });
+    expect(screen.queryByRole('button', { name: 'src/changed.ts:42' })).toBeNull();
+  });
+
+  it('registers the clicked link so an inline loading spinner shows while resolving and clears on finish', async () => {
+    const { startFileLinkLoading } = await import('$features/navigation/pending-file-link');
+    const { link } = await renderLink('intent://local/file/src/slow.ts');
+
+    expect(await fireEvent.click(link)).toBe(false);
+    await waitFor(() =>
+      expect(mocks.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'workspaceNavigation/openWorkspaceFile',
+        }),
+      ),
+    );
+
+    const stop = startFileLinkLoading('owning-workspace', 'src/slow.ts');
+    expect(link.getAttribute('data-file-link-loading')).toBe('true');
+    expect(link.getAttribute('aria-busy')).toBe('true');
+    stop();
+    expect(link.hasAttribute('data-file-link-loading')).toBe(false);
+    expect(link.hasAttribute('aria-busy')).toBe(false);
+  });
 });
