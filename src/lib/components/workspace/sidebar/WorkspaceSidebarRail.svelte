@@ -20,11 +20,8 @@
   } = $props();
 </script>
 
-<!-- pt-[9px] plus the frame's 1px border puts the first row on the machine rail's first row. -->
-<div
-  class="flex h-full w-12 min-h-0 flex-col items-center gap-2 pt-[9px]"
-  data-workspace-sidebar-rail
->
+<!-- pt-3 plus the frame's 1px border: the first row is level with the panel tops. -->
+<div class="flex h-full w-12 min-h-0 flex-col items-center gap-2 pt-3" data-workspace-sidebar-rail>
   <div class="flex shrink-0 flex-col items-center gap-2" data-sidebar-rail-header>
     <Button
       variant="ghost"

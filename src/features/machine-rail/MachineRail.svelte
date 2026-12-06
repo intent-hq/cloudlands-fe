@@ -580,7 +580,7 @@
 
 {#if $railShown$}
   <nav
-    class="mr-2 flex w-10 shrink-0 flex-col items-center gap-2 pt-2.5"
+    class="mr-2 flex w-10 shrink-0 flex-col items-center gap-2 pt-[13px]"
     aria-label={m.machineRail_nav_ariaLabel()}
     data-testid="machine-rail"
     bind:this={railNav}
