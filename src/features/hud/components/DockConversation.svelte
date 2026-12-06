@@ -35,6 +35,16 @@
   import { markAgentSeenAtBoundary } from '$features/agent/mark-agent-seen';
   import { getDockConversationNoticeHost } from './DockConversationNotifications.svelte';
   import { ConfirmHost } from '$lib/components/patterns/confirm';
+  import ResumeCostPrompt from '$features/resume-cost/components/ResumeCostPrompt.svelte';
+  import HandOffAgentModal from '$features/resume-cost/components/HandOffAgentModal.svelte';
+  import { selectDockResumePrompt } from '$features/resume-cost/resume-cost-selectors';
+  import {
+    dockResumePromptClosed,
+    dockResumePromptResolved,
+  } from '$features/resume-cost/resume-cost-slice';
+  import type { ResumeChoice } from '$features/resume-cost/resume-cost-types';
+  import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
+  import type { AgentSession } from '$shared/types';
   import {
     closeDockConversationRequested,
     selectDockConversationAgentRequested,
@@ -253,6 +263,36 @@
     return text;
   }
 
+  // Resume cost: the dock saga holds a send for the resume prompt; an answer
+  // resends it (Send anyway / Compact first) or keeps the draft (Cancel).
+  const resumePrompt$ = selectDockResumePrompt();
+  let handOff = $state.raw<{
+    workspaceId: string;
+    agent: AgentSession;
+    text: string;
+  } | null>(null);
+  function answerResumePrompt(choice: ResumeChoice): void {
+    const held = selectDockResumePrompt.select(appStore.state);
+    if (choice !== 'handOff') {
+      appStore.dispatch(dockResumePromptResolved(choice));
+      return;
+    }
+    appStore.dispatch(dockResumePromptClosed());
+    const agent = held && selectAgentSession.select(appStore.state, held.prompt.agentId);
+    if (held && agent)
+      handOff = { workspaceId: held.prompt.workspaceId, agent, text: held.prompt.text };
+  }
+  // The successor got the draft (the saga opens it in the dock): clear the old
+  // agent's draft unless the user typed since.
+  function handOffDone(): void {
+    const held = handOff;
+    handOff = null;
+    if (!held) return;
+    const draft = selectDockConversationView.select(appStore.state);
+    if (draft.agentId === held.agent.id && draft.draft.trim() === held.text.trim())
+      appStore.dispatch(dockConversationDraftChanged(held.workspaceId, held.agent.id, ''));
+  }
+
   function changeDraft(text: string): void {
     const view = selectDockConversationView.select(appStore.state);
     if (view.workspaceId && view.agentId)
@@ -324,6 +364,25 @@
   onOpenWorkspace={openWorkspace}
   onRetryLoad={() => appStore.dispatch(reloadDockConversationRequested())}
 />
+
+{#if $resumePrompt$ && $resumePrompt$.prompt.agentId === $view$.agentId}
+  <ResumeCostPrompt
+    open
+    agentName={selectAgentSession.select(appStore.state, $resumePrompt$.prompt.agentId)?.name ?? ''}
+    info={$resumePrompt$.info}
+    onChoice={answerResumePrompt}
+  />
+{/if}
+{#if handOff}
+  <HandOffAgentModal
+    open
+    workspaceId={handOff.workspaceId}
+    agent={handOff.agent}
+    draft={handOff.text}
+    onDone={handOffDone}
+    onCancel={() => (handOff = null)}
+  />
+{/if}
 
 <!-- Dock-level composer shortcuts. Capture phase so a live capture's Escape is
      consumed before the shell collapses the conversation; the controller skips

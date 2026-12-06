@@ -207,6 +207,22 @@ interface ProviderReplacementRequired {
 export type AgentPermissionPolicy = 'interactive' | 'allow' | 'auto' | 'deny';
 
 /** `goalSetBy` on AgentLite, the session form, and goal results and events. */
+/**
+ * Latest context-window occupancy of an agent (`AgentLite.contextUsage`,
+ * PROTOCOL `methods/agents.md`). `used` is point-in-time occupancy, not a
+ * cumulative counter. `cacheExpiresAt` / `cacheLifetimeMs` come only from
+ * daemons that advertise `agentCompact: 1`.
+ */
+export interface AgentContextUsage {
+  used: number;
+  size: number;
+  /** RFC-3339 receipt time of the report, close to the last model call. */
+  updatedAt: string;
+  /** RFC-3339 time the provider's prompt cache expires (`updatedAt` + lifetime). */
+  cacheExpiresAt?: string;
+  cacheLifetimeMs?: number;
+}
+
 export interface GoalSetBy {
   principalId: string;
   displayName: string | null;
@@ -373,6 +389,20 @@ export interface AgentSession extends AgentNodeFields {
    * turn"). Omitted by older daemons; `agent:updated { steerable }` converges it.
    */
   steerable?: boolean;
+
+  /**
+   * Context-window occupancy from the latest ACP `usage_update`
+   * (`contextUsage`, AgentLite; PROTOCOL `methods/agents.md`). Omitted until
+   * the provider reports one. With `agentCompact: 1` it is persisted and
+   * carries `cacheExpiresAt` (updatedAt + the provider's prompt-cache lifetime).
+   */
+  contextUsage?: AgentContextUsage;
+
+  /**
+   * The adapter advertised a `compact` command (`compactable: true`,
+   * AgentLite; resume cost). Omitted otherwise, never `false`.
+   */
+  compactable?: true;
 
   /**
    * Who wrote the current goal (`goalSetBy`, PROTOCOL `methods/agents.md`

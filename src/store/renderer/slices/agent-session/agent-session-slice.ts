@@ -1171,7 +1171,9 @@ type SessionComparisonSnapshot = Pick<
   | 'effectivePermissionPolicy'
   | 'goal'
   | 'steerable'
+  | 'compactable'
 > & {
+  contextUsageKey: string | undefined;
   messageCount: number;
   wireMessageCount: number | undefined;
   goalSetByPrincipalId: string | undefined;
@@ -1244,6 +1246,9 @@ function toSessionComparisonSnapshot(session: StoredAgentSession): SessionCompar
     goal: session.goal,
     // A handshake flips `steerable` without advancing `updatedAt`.
     steerable: session.steerable,
+    // Context usage and the compact command change without advancing `updatedAt`.
+    compactable: session.compactable,
+    contextUsageKey: session.contextUsage ? JSON.stringify(session.contextUsage) : undefined,
     goalSetByPrincipalId: session.goalSetBy?.principalId,
     goalSetByDisplayName: session.goalSetBy?.displayName,
     goalSetByLogin: session.goalSetBy?.login,
