@@ -226,7 +226,7 @@
   /** Providers signed in with an API key (Set API key or a key profile) instead of a CLI login. */
   const KEY_SIGN_IN_PROVIDERS = new Set(['dsh']);
   /** Providers whose Default configuration takes an API key from Set API key. */
-  const DEFAULT_KEY_PROVIDERS = new Set(['dsh', 'grok', 'cursor']);
+  const DEFAULT_KEY_PROVIDERS = new Set(['dsh', 'grok', 'cursor', 'antigravity']);
 
   function supportsProfiles(providerId: string): boolean {
     return $catalogEntries$.find((p) => p.id === providerId)?.supportsProfiles === true;
