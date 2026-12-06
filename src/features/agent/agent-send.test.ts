@@ -294,9 +294,13 @@ describe('agent-send wire contract (pending agent, first message)', () => {
       },
     ];
 
+    const contextReferences = [{ type: 'file', filePath: 'src/login.ts' }];
+
     await sendMessage(AGENT, 'continue after compacting', workspace(), {
       compactFirst: true,
       fileBlocks,
+      noteIds: ['note-1'],
+      contextReferences,
     });
 
     const calls = backendRequestMock.mock.calls.map((c) => c[0]);
@@ -306,8 +310,64 @@ describe('agent-send wire contract (pending agent, first message)', () => {
     expect(compact[0][1]).toMatchObject({
       agentId: AGENT,
       workspaceId: WS,
-      thenMessage: { content: 'continue after compacting', fileBlocks },
+      // thenMessage takes the same message fields as agent.sendMessage.
+      thenMessage: {
+        content: 'continue after compacting',
+        fileBlocks,
+        noteIds: ['note-1'],
+        contextReferences,
+      },
     });
+  }, 30000);
+
+  it('Compact first falls back to one ordinary agent.sendMessage when the agent turns out busy', async () => {
+    backendRequestMock.mockImplementation(async (method: string) => {
+      if (method === 'agent.get') return { agent: daemonPendingAgent };
+      if (method === 'agent.compact')
+        throw Object.assign(new Error('Invalid params'), {
+          code: -32602,
+          data: { code: 'agent_busy', agentId: AGENT },
+        });
+      if (method === 'agent.sendMessage') return { success: true, queued: true, messageId: 'q-1' };
+      return {};
+    });
+
+    await sendMessage(AGENT, 'continue anyway', workspace(), {
+      compactFirst: true,
+      noteIds: ['note-1'],
+    });
+
+    const methods = backendRequestMock.mock.calls
+      .map(([method]) => method)
+      .filter((method) => method === 'agent.compact' || method === 'agent.sendMessage');
+    expect(methods).toEqual(['agent.compact', 'agent.sendMessage']);
+    const sendCall = backendRequestMock.mock.calls.find((c) => c[0] === 'agent.sendMessage')!;
+    expect(sendCall[1]).toMatchObject({
+      agentId: AGENT,
+      workspaceId: WS,
+      content: 'continue anyway',
+      noteIds: ['note-1'],
+    });
+  }, 30000);
+
+  it('Compact first does not fall back on other refusals', async () => {
+    backendRequestMock.mockImplementation(async (method: string) => {
+      if (method === 'agent.get') return { agent: daemonPendingAgent };
+      if (method === 'agent.compact')
+        throw Object.assign(new Error('Invalid params'), {
+          code: -32602,
+          data: { code: 'no_compact_command' },
+        });
+      return {};
+    });
+
+    await sendMessage(AGENT, 'continue', workspace(), { compactFirst: true }).catch(
+      () => undefined,
+    );
+
+    const methods = backendRequestMock.mock.calls.map(([method]) => method);
+    expect(methods).toContain('agent.compact');
+    expect(methods).not.toContain('agent.sendMessage');
   }, 30000);
 
   it('sends browser element context and its image reference on the protocol wire shape', async () => {
