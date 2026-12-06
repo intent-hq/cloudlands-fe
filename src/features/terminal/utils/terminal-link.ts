@@ -19,8 +19,11 @@ export function handleTerminalLinkClick(
   options: TerminalLinkClickOptions,
 ): Promise<boolean> | void {
   // Xterm fires link activation on any mouseup over a link, including right-clicks
-  // (rightClickSelectsWord) and selection drags across a URL.
-  if (event.button !== 0 || options.hasSelection?.()) {
+  // and selection drags across a URL. A right-click (or Ctrl+Click on macOS) shows
+  // every link action; its word selection (rightClickSelectsWord) is expected.
+  const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
+  const showLinkChoices = event.button === 2 || (isMac && event.button === 0 && event.ctrlKey);
+  if (!showLinkChoices && (event.button !== 0 || options.hasSelection?.())) {
     return;
   }
 
@@ -38,6 +41,7 @@ export function handleTerminalLinkClick(
     sourcePanelId,
     event,
     showActionMenuForWebLinks: true,
+    showLinkChoices,
     returnFocusElement: options.returnFocusElement ?? undefined,
   });
 }

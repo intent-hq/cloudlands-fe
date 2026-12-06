@@ -160,8 +160,8 @@ const APP_UI_TARGETS: AppUiTarget[] = [
     ['open-in', 'Open In', 'External editor/app launch preferences.', 'app-behavior'],
     [
       'github-link-action',
-      'GitHub Links',
-      'GitHub issue and pull request link behavior.',
+      'Links',
+      'Terminal and GitHub link click behavior.',
       'app-behavior',
     ],
     ['agent-features', 'Agent Features', 'Agent feature settings.', 'token-savings'],

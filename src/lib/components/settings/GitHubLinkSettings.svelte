@@ -26,7 +26,7 @@
 
 <SettingsFieldRow
   id="github-link-default-action"
-  label={m.settings_githubLinks_defaultAction_label()}
+  label={m.settings_githubLinks_issuesAndPrs_label()}
   description={m.settings_githubLinks_defaultAction_description()}
 >
   {#snippet control({ labelId, descriptionId })}

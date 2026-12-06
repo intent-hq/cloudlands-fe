@@ -1,7 +1,7 @@
 import type { AppSettingApplyPlan, AppSettingDefinition } from '$shared/app-settings-schema';
 import { m } from '$shared/paraglide/messages.js';
 import type { ProposalActionDetail, SettingsChangeProposal } from '$shared/types/proposal';
-import { isGithubLinkDefaultAction } from '$shared/utils/link-helpers';
+import { isGithubLinkDefaultAction, isTerminalLinkDefaultAction } from '$shared/utils/link-helpers';
 import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
 import { isUpdateChannel } from '$features/auto-update/types';
 import { appClient } from '$lib/client';
@@ -41,6 +41,7 @@ import {
   selectCodeFontFamily,
   selectGroupByRepo,
   selectGithubLinkDefaultAction,
+  selectTerminalLinkDefaultAction,
   selectHasCompletedProviderSetup,
   selectLabsPlainFolderWorkspacesEnabled,
   selectLabsTabGroupsEnabled,
@@ -100,6 +101,7 @@ import {
   setCodeFontFamily,
   setGroupByRepo,
   setGithubLinkDefaultAction,
+  setTerminalLinkDefaultAction,
   setHasCompletedProviderSetup,
   setLabsPlainFolderWorkspacesEnabled,
   setLabsTabGroupsEnabled,
@@ -395,6 +397,8 @@ async function readCurrentSettingValue(
       return selectEditorOrder.select(state);
     case 'githubLinks.defaultAction':
       return selectGithubLinkDefaultAction.select(state);
+    case 'terminalLinks.defaultAction':
+      return selectTerminalLinkDefaultAction.select(state);
     case 'openIn.hiddenEditors':
       return selectHiddenEditorIds.select(state);
     case 'mcp.enableUserServers':
@@ -594,6 +598,10 @@ function dispatchReduxAction(path: string, value: unknown): boolean {
     case 'githubLinks.defaultAction':
       if (!isGithubLinkDefaultAction(value)) return false;
       appStore.dispatch(setGithubLinkDefaultAction(value));
+      return true;
+    case 'terminalLinks.defaultAction':
+      if (!isTerminalLinkDefaultAction(value)) return false;
+      appStore.dispatch(setTerminalLinkDefaultAction(value));
       return true;
     default:
       return false;

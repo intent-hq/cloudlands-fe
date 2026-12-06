@@ -9,7 +9,10 @@ import { createBooleanPreference } from '@themislib/themis/utils/store/boolean-p
 import { isIntentOsRenderer } from '$lib/utils/intent-os-renderer';
 import { SYSTEM_LANGUAGE_PREFERENCE } from '$shared/i18n/locale-matcher';
 import { isChatContentWidth, type ChatContentWidth } from '$shared/chat-content-width';
-import type { GithubLinkDefaultAction } from '$shared/utils/link-helpers';
+import type {
+  GithubLinkDefaultAction,
+  TerminalLinkDefaultAction,
+} from '$shared/utils/link-helpers';
 import type { UpdateChannel } from '$features/auto-update/types';
 import type { AgentRulesEditorState, UserPreferencesStoreState } from './user-preferences-types';
 import {
@@ -119,6 +122,7 @@ export type UserPreferencesState = {
   /** BCP-47 locale tag of an available catalog, or "system" to follow the OS. */
   languagePreference: string;
   githubLinkDefaultAction: GithubLinkDefaultAction;
+  terminalLinkDefaultAction: TerminalLinkDefaultAction;
   shortcutOverrides: ShortcutOverrides;
 };
 
@@ -195,6 +199,7 @@ export const initialState: UserPreferencesStoreState = {
   activityLogPresets: [],
   languagePreference: SYSTEM_LANGUAGE_PREFERENCE,
   githubLinkDefaultAction: 'show-choices',
+  terminalLinkDefaultAction: 'open-in-browser',
   shortcutOverrides: {},
 };
 
@@ -306,6 +311,10 @@ export const setLanguagePreference = createAction<[preference: string]>(
 
 export const setGithubLinkDefaultAction = createAction<[action: GithubLinkDefaultAction]>(
   'userPreferences/setGithubLinkDefaultAction',
+);
+
+export const setTerminalLinkDefaultAction = createAction<[action: TerminalLinkDefaultAction]>(
+  'userPreferences/setTerminalLinkDefaultAction',
 );
 
 export const dockShortcutSettingsReceived = createAction<[snapshot: DockShortcutSettingsSnapshot]>(
@@ -802,6 +811,10 @@ userPreferencesReducer.with(setLanguagePreference, (state, { payload: [preferenc
 userPreferencesReducer.with(setGithubLinkDefaultAction, (state, { payload: [action] }) => ({
   ...state,
   githubLinkDefaultAction: action,
+}));
+userPreferencesReducer.with(setTerminalLinkDefaultAction, (state, { payload: [action] }) => ({
+  ...state,
+  terminalLinkDefaultAction: action,
 }));
 userPreferencesReducer.with(hydrateShortcutOverrides, (state, { payload: [overrides] }) => ({
   ...state,

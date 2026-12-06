@@ -20,6 +20,7 @@ const TEST_WORKTREE_ROOT = '/repo/root';
 
 const preferences = vi.hoisted(() => ({
   githubLinkDefaultAction: 'show-choices' as GithubLinkDefaultAction,
+  terminalLinkDefaultAction: 'show-choices',
 }));
 const showAssistantContentMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 vi.mock('$features/home/assistant-panels', () => ({
