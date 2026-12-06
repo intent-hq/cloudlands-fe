@@ -38,7 +38,7 @@
   import { recordLastUsedSetupScript, setupScriptBannerTargetKey } from '$features/setup-scripts';
   import { terminalHistoryTracker } from '$features/terminal/terminal-history-tracker';
   import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
-  import { selectCanAdministerHost } from '$store/renderer/slices/principal/principal-selectors';
+  import { selectHostAdministrationDenied } from '$store/renderer/slices/principal/principal-selectors';
   import { notify } from '$lib/components/patterns/notify';
   import { createLogger } from '$lib/utils/client-logger';
   import { store as appStore } from '$store/renderer/store';
@@ -64,7 +64,7 @@
   const workspaceById = selectWorkspaceById(workspaceIdStore);
   const isDismissedStore = selectIsSetupScriptBannerDismissed(workspaceIdStore);
   const isBannerStateHydratedStore = selectIsSetupScriptBannerStateHydrated();
-  const canAdministerHost$ = selectCanAdministerHost();
+  const hostAdministrationDenied$ = selectHostAdministrationDenied();
 
   // State
   let closedWorkspaceIds = $state<Record<string, true>>({});
@@ -113,7 +113,7 @@
 
   const isClosed = $derived(closedWorkspaceIds[workspaceId] === true);
   const isDismissed = $derived($isDismissedStore);
-  const isBannerStateReady = $derived(!$canAdministerHost$ || $isBannerStateHydratedStore);
+  const isBannerStateReady = $derived($hostAdministrationDenied$ || $isBannerStateHydratedStore);
 
   // Should show the banner?
   // Hide while the setup-script or daemon dismissal check is pending (avoid flash)

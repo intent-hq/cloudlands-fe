@@ -13,7 +13,7 @@ const {
   mockWorkspace,
   mockDismissed,
   mockBannerStateHydrated,
-  mockCanAdministerHost,
+  mockHostAdministrationDenied,
   mockDispatch,
   recordLastUsedMock,
 } = vi.hoisted(() => ({
@@ -21,7 +21,7 @@ const {
   mockWorkspace: { value: { id: 'ws-test', repositoryPath: '/test/repo' } as any },
   mockDismissed: { value: false },
   mockBannerStateHydrated: { value: true },
-  mockCanAdministerHost: { value: true },
+  mockHostAdministrationDenied: { value: false },
   mockDispatch: vi.fn(),
   recordLastUsedMock: vi.fn(),
 }));
@@ -82,9 +82,9 @@ vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOri
     typeof import('$store/renderer/slices/principal/principal-selectors')
   >()),
   selectPrincipalActionContext: { select: () => null },
-  selectCanAdministerHost: vi.fn(() => ({
+  selectHostAdministrationDenied: vi.fn(() => ({
     subscribe: (fn: (value: boolean) => void) => {
-      fn(mockCanAdministerHost.value);
+      fn(mockHostAdministrationDenied.value);
       return () => {};
     },
   })),
@@ -189,7 +189,7 @@ describe('SetupScriptBanner wire contract', () => {
     mockWorkspace.value = { id: 'ws-test', repositoryPath: '/test/repo' } as any;
     mockDismissed.value = false;
     mockBannerStateHydrated.value = true;
-    mockCanAdministerHost.value = true;
+    mockHostAdministrationDenied.value = false;
     mockHistories.value = [];
   });
 
@@ -386,10 +386,10 @@ describe('SetupScriptBanner wire contract', () => {
     expect(mockDispatch).toHaveBeenCalledWith(dismissSetupScriptBannerForWorkspace('ws-no-path'));
   });
 
-  it('stays hidden while daemon banner dismissal state is still hydrating for host admins', async () => {
+  it('stays hidden while daemon banner dismissal state is still hydrating or principal is loading', async () => {
     backendRequestMock.mockResolvedValue({ setupScript: null });
     mockBannerStateHydrated.value = false;
-    mockCanAdministerHost.value = true;
+    mockHostAdministrationDenied.value = false;
 
     const { container } = render(SetupScriptBanner, { props: { workspaceId: 'ws-test' } });
     await waitFor(() => {
@@ -398,6 +398,17 @@ describe('SetupScriptBanner wire contract', () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
 
     expect(container.querySelector('.setup-script-banner')).toBeNull();
+  });
+
+  it('shows without waiting for owner settings hydration when host administration is denied', async () => {
+    backendRequestMock.mockResolvedValue({ setupScript: null });
+    mockBannerStateHydrated.value = false;
+    mockHostAdministrationDenied.value = true;
+
+    const { container } = render(SetupScriptBanner, { props: { workspaceId: 'ws-test' } });
+    await waitFor(() => {
+      expect(container.querySelector('.setup-script-banner')).toBeTruthy();
+    });
   });
 
   it('scopes session close to the active workspace so switching workspaces can show the banner again', async () => {
