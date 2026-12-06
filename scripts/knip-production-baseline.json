@@ -262,8 +262,7 @@
       "summarizeDefaultFileTrackingExcludes"
     ],
     "src/features/git-roots/git-roots-service.ts": [
-      "foldGitRootEvent",
-      "listGitRoots"
+      "foldGitRootEvent"
     ],
     "src/features/git-tracking/types.ts": [
       "GitCommitSchema",

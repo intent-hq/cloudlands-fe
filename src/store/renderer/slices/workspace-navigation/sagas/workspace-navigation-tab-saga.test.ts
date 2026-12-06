@@ -47,7 +47,10 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   gitStatus: vi.fn(),
   gitCommitsWithBoundary: vi.fn(),
+  gitCommitDetails: vi.fn(),
   gitClientGetStatus: vi.fn(),
+  gitClientGetHistory: vi.fn(),
+  listGitRoots: vi.fn(),
   backendRequest: vi.fn(),
 }));
 vi.mock('$lib/electron-bridge', () => ({ invoke: mocks.invoke }));
@@ -63,13 +66,18 @@ vi.mock('$lib/client', () => ({
     git: {
       status: mocks.gitStatus,
       commitsWithBoundary: mocks.gitCommitsWithBoundary,
+      commitDetails: mocks.gitCommitDetails,
     },
   },
 }));
 vi.mock('$features/git/git.client', () => ({
   gitClient: {
     getStatus: mocks.gitClientGetStatus,
+    getHistory: mocks.gitClientGetHistory,
   },
+}));
+vi.mock('$features/git-roots/git-roots-service', () => ({
+  listGitRoots: mocks.listGitRoots,
 }));
 vi.mock('$lib/client/live/backend-transport', async () =>
   (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
@@ -1469,7 +1477,10 @@ describe('workspaceNavigationTabSaga', () => {
     beforeEach(() => {
       mocks.gitStatus.mockReset();
       mocks.gitCommitsWithBoundary.mockReset();
+      mocks.gitCommitDetails.mockReset();
       mocks.gitClientGetStatus.mockReset();
+      mocks.gitClientGetHistory.mockReset();
+      mocks.listGitRoots.mockReset();
       mocks.backendRequest.mockReset();
       mocks.gitStatus.mockResolvedValue({ files: [] });
       mocks.gitCommitsWithBoundary.mockResolvedValue({
@@ -1477,7 +1488,10 @@ describe('workspaceNavigationTabSaga', () => {
         boundarySha: null,
         nextToken: null,
       });
+      mocks.gitCommitDetails.mockResolvedValue(null);
       mocks.gitClientGetStatus.mockResolvedValue({ ok: true, data: { files: [] } });
+      mocks.gitClientGetHistory.mockResolvedValue({ ok: true, data: { items: [] } });
+      mocks.listGitRoots.mockResolvedValue([]);
       mocks.backendRequest.mockResolvedValue([]);
     });
 
@@ -1593,7 +1607,7 @@ describe('workspaceNavigationTabSaga', () => {
       );
       try {
         channel.put(
-          openWorkspaceFile('ws-1', 'src/committed.ts:42', {
+          openWorkspaceFile('ws-1', 'src/committed.ts', {
             preferDiffIfChanged: true,
             sourcePanelId: 'panel-note',
           }),
@@ -1898,6 +1912,248 @@ describe('workspaceNavigationTabSaga', () => {
             }),
           }),
         );
+      } finally {
+        task.cancel();
+        await task.toPromise();
+      }
+    });
+
+    it('keeps explicit line-targeted links in the file viewer even when the file is changed', async () => {
+      mocks.gitStatus.mockResolvedValue({
+        files: [{ path: 'src/app.ts', status: GitFileStatus.Modified, staged: false }],
+      });
+      const channel = stdChannel();
+      const dispatch = vi.fn();
+      const task = runSaga(
+        { channel, dispatch, getState: () => baseState() },
+        workspaceNavigationTabSaga,
+      );
+      try {
+        channel.put(openWorkspaceFile('ws-1', 'src/app.ts:42', { preferDiffIfChanged: true }));
+        channel.put(
+          openWorkspaceFile('ws-1', 'src/app.ts', {
+            filePathIsLiteral: true,
+            line: 18,
+            preferDiffIfChanged: true,
+          }),
+        );
+        await flush();
+
+        expect(mocks.gitStatus).not.toHaveBeenCalled();
+        expect(mocks.backendRequest).not.toHaveBeenCalled();
+        expect(dispatch).not.toHaveBeenCalledWith(showSidebarTabRequested('ws-1', 'changes'));
+        const fileOpens = dispatch.mock.calls
+          .map(([action]) => action)
+          .filter((action) => action.type === 'panelLayout/openTab');
+        expect(fileOpens).toHaveLength(2);
+        expect(fileOpens[0]?.payload.tab).toMatchObject({
+          type: 'file',
+          filePath: 'src/app.ts',
+          data: expect.objectContaining({ line: 42 }),
+        });
+        expect(fileOpens[1]?.payload.tab).toMatchObject({
+          type: 'file',
+          filePath: 'src/app.ts',
+          data: expect.objectContaining({ line: 18 }),
+        });
+      } finally {
+        task.cancel();
+        await task.toPromise();
+      }
+    });
+
+    it('loads secondary git roots and committed history on demand when Changes has not mounted', async () => {
+      mocks.listGitRoots.mockResolvedValue([
+        {
+          id: 'root-fe',
+          workspaceId: 'ws-1',
+          path: '/repo/ws-1/packages/cloudlands-fe',
+          source: 'auto',
+          registeredCommitSha: 'base-sub-sha',
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        },
+      ]);
+      mocks.gitClientGetStatus.mockResolvedValue({ ok: true, data: { files: [] } });
+      mocks.gitClientGetHistory.mockResolvedValue({
+        ok: true,
+        data: {
+          items: [
+            { hash: 'new-sub-commit', date: '2026-12-06T01:00:00Z', message: 'feat: link' },
+            { hash: 'base-sub-sha', date: '2026-12-05T01:00:00Z', message: 'base' },
+          ],
+        },
+      });
+      mocks.gitCommitDetails.mockResolvedValue({
+        commitHash: 'new-sub-commit',
+        author: 'dev',
+        authorEmail: 'dev@example.com',
+        date: '2026-12-06T01:00:00Z',
+        message: 'feat: link',
+        files: ['src/link.ts'],
+        fileDetails: [{ path: 'src/link.ts', additions: 9, deletions: 2 }],
+      });
+
+      const channel = stdChannel();
+      const dispatch = vi.fn();
+      const task = runSaga(
+        { channel, dispatch, getState: () => baseState() },
+        workspaceNavigationTabSaga,
+      );
+      try {
+        channel.put(
+          openWorkspaceFile('ws-1', 'packages/cloudlands-fe/src/link.ts', {
+            preferDiffIfChanged: true,
+          }),
+        );
+        await flush();
+
+        expect(mocks.listGitRoots).toHaveBeenCalledWith('ws-1');
+        expect(mocks.gitClientGetHistory).toHaveBeenCalledWith('ws-1', 100, {
+          gitRootId: 'root-fe',
+        });
+        expect(mocks.gitCommitDetails).toHaveBeenCalledWith('ws-1', 'new-sub-commit', {
+          gitRootId: 'root-fe',
+        });
+        expect(dispatch).toHaveBeenCalledWith(showSidebarTabRequested('ws-1', 'changes'));
+        expect(dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: openWorkspaceDiff.type,
+            payload: [
+              'ws-1',
+              expect.objectContaining({
+                file: '/repo/ws-1/packages/cloudlands-fe/src/link.ts',
+                relativePath: 'src/link.ts',
+                stage: ChangeStage.Committed,
+                commitHash: 'new-sub-commit',
+                stats: { additions: 9, deletions: 2 },
+              }),
+              expect.objectContaining({
+                gitRootId: 'root-fe',
+                gitRootPath: '/repo/ws-1/packages/cloudlands-fe',
+                filePath: '/repo/ws-1/packages/cloudlands-fe/src/link.ts',
+              }),
+            ],
+          }),
+        );
+      } finally {
+        task.cancel();
+        await task.toPromise();
+      }
+    });
+
+    it('does not match pre-workspace historical commits in a secondary root without a boundary match', async () => {
+      mocks.listGitRoots.mockResolvedValue([
+        {
+          id: 'root-fe',
+          workspaceId: 'ws-1',
+          path: '/repo/ws-1/packages/cloudlands-fe',
+          source: 'auto',
+          registeredCommitSha: 'missing-boundary-sha',
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        },
+      ]);
+      mocks.gitClientGetStatus.mockResolvedValue({ ok: true, data: { files: [] } });
+      mocks.gitClientGetHistory.mockResolvedValue({
+        ok: true,
+        data: {
+          items: [{ hash: 'ancient-commit', date: '2026-01-01T00:00:00Z', message: 'old' }],
+        },
+      });
+      mocks.gitCommitDetails.mockResolvedValue({
+        commitHash: 'ancient-commit',
+        author: 'dev',
+        authorEmail: 'dev@example.com',
+        date: '2026-01-01T00:00:00Z',
+        message: 'old',
+        files: ['src/link.ts'],
+        fileDetails: [{ path: 'src/link.ts', additions: 5, deletions: 1 }],
+      });
+
+      const channel = stdChannel();
+      const dispatch = vi.fn();
+      const task = runSaga(
+        { channel, dispatch, getState: () => baseState() },
+        workspaceNavigationTabSaga,
+      );
+      try {
+        channel.put(
+          openWorkspaceFile('ws-1', 'packages/cloudlands-fe/src/link.ts', {
+            preferDiffIfChanged: true,
+          }),
+        );
+        await flush();
+
+        expect(mocks.gitCommitDetails).not.toHaveBeenCalled();
+        expect(dispatch).not.toHaveBeenCalledWith(showSidebarTabRequested('ws-1', 'changes'));
+        expect(dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'panelLayout/openTab',
+            payload: expect.objectContaining({
+              tab: expect.objectContaining({
+                type: 'file',
+                filePath: 'packages/cloudlands-fe/src/link.ts',
+              }),
+            }),
+          }),
+        );
+      } finally {
+        task.cancel();
+        await task.toPromise();
+      }
+    });
+
+    it('clears stale branch-base metadata when reusing a diff tab for a subsequent working-tree edit', async () => {
+      let panelLayout: PanelLayoutSliceState = {
+        byWorkspaceId: {
+          'ws-1': {
+            ...emptyWorkspaceState,
+            root: { type: 'panel', panelId: 'panel-1' },
+            focusedPanelId: 'panel-1',
+            panels: { 'panel-1': { id: 'panel-1', tabs: [], activeTabId: null } },
+          },
+        },
+      };
+      const channel = stdChannel();
+      const dispatch = vi.fn((action) => {
+        if (action.type === openWorkspaceDiff.type) {
+          channel.put(action);
+        } else {
+          panelLayout = reducePanelAction(panelLayout, action);
+        }
+      });
+      const task = runSaga(
+        {
+          channel,
+          dispatch,
+          getState: () => baseState({ panelLayout }),
+        },
+        workspaceNavigationTabSaga,
+      );
+      try {
+        // First click: clean working tree, committed on branch → opens branch-base diff tab.
+        mocks.gitStatus.mockResolvedValueOnce({ files: [] });
+        mocks.backendRequest.mockResolvedValueOnce([
+          { filePath: 'src/app.ts', additions: 5, deletions: 1 },
+        ]);
+        channel.put(openWorkspaceFile('ws-1', 'src/app.ts', { preferDiffIfChanged: true }));
+        await flush();
+
+        // Second click: file now has an unstaged working-tree edit → reuses diff tab, clearing stale branch-base keys.
+        mocks.gitStatus.mockResolvedValueOnce({
+          files: [{ path: 'src/app.ts', status: GitFileStatus.Modified, staged: false }],
+        });
+        channel.put(openWorkspaceFile('ws-1', 'src/app.ts', { preferDiffIfChanged: true }));
+        await flush();
+
+        const diffTabs = panelLayout.byWorkspaceId['ws-1']!.panels['panel-1']!.tabs.filter(
+          (tab) => tab.type === 'diff',
+        );
+        expect(diffTabs).toHaveLength(1);
+        expect(diffTabs[0]?.data?.change).toMatchObject({ stage: ChangeStage.Unstaged });
+        expect(diffTabs[0]?.data?.branchBaseRef).toBeUndefined();
+        expect(diffTabs[0]?.data?.branchBaseCommitSha).toBeUndefined();
       } finally {
         task.cancel();
         await task.toPromise();

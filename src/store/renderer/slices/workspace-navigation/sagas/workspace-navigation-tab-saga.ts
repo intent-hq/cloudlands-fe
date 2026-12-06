@@ -2,6 +2,7 @@ import { call, put, select, takeEvery, type SagaGenerator } from 'typed-redux-sa
 import { isDockRenderer, openDockMessageTarget } from '$features/hud/dock-navigation';
 
 import { ChangeStage, type TrackedChange } from '$features/file-tracking/types';
+import { listGitRoots, type GitRootRow } from '$features/git-roots/git-roots-service';
 import { gitClient } from '$features/git/git.client';
 import { appClient } from '$lib/client';
 import { backendRequest } from '$lib/client/live/backend-transport';
@@ -14,7 +15,7 @@ import { createLogger } from '$lib/utils/client-logger';
 import { isPlainFolderWorkspace } from '$lib/utils/plain-folder-workspace';
 import { isBinaryExtension } from '$shared/binary-file-extensions';
 import { m } from '$shared/paraglide/messages.js';
-import type { GitStatus, Workspace, WorkspaceId } from '$shared/types';
+import type { CommitInfo, GitStatus, Workspace, WorkspaceId } from '$shared/types';
 import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 import { parseFilePathLineSuffix } from '$shared/utils/link-helpers';
 import type { WorkspaceWindowTarget } from '$shared/workspace-window-target';
@@ -147,7 +148,16 @@ function* resolveChangedFileDiff(
 
   const workspaceRoot =
     workspace?.worktreePath || workspace?.repositoryPath || workspace?.path || null;
-  const gitRoots = state?.gitRoots ? yield* selectGitRoots.effect(workspaceId) : [];
+  let gitRoots: GitRootRow[] = [];
+  if (state?.gitRoots?.byWorkspaceId?.[workspaceId]) {
+    gitRoots = yield* selectGitRoots.effect(workspaceId);
+  } else {
+    try {
+      gitRoots = yield* call(listGitRoots, workspaceId);
+    } catch (error) {
+      logger.debug('Git roots lookup failed for file link', { workspaceId, error });
+    }
+  }
   const secondaryMatch = matchSecondaryGitRoot(rawPath, workspaceRoot, gitRoots);
   if (secondaryMatch) {
     try {
@@ -173,20 +183,56 @@ function* resolveChangedFileDiff(
       });
     }
 
+    const boundary = secondaryMatch.root.registeredCommitSha;
+    if (!boundary) return null;
+
     const secondaryRoots = state?.git
       ? yield* selectSecondaryRootGitRoots.effect(workspaceId)
       : undefined;
     const secondaryGit = secondaryRoots?.[secondaryMatch.root.id];
-    if (secondaryGit) {
-      const boundary = secondaryMatch.root.registeredCommitSha;
-      const boundaryIndex = boundary
-        ? secondaryGit.commits.findIndex((commit) => commit.hash === boundary)
-        : -1;
-      const scopedCommits =
-        boundaryIndex >= 0 ? secondaryGit.commits.slice(0, boundaryIndex) : secondaryGit.commits;
-      for (const commit of scopedCommits) {
-        const files = secondaryGit.commitFiles[commit.hash];
-        const matched = files?.find(
+
+    const commits: CommitInfo[] = [];
+    let historyLoaded = false;
+    try {
+      const pageSize = 100;
+      const maxPages = 5;
+      let nextToken: string | undefined;
+      for (let pageIndex = 0; pageIndex < maxPages; pageIndex++) {
+        const page = yield* call(
+          [gitClient, gitClient.getHistory],
+          workspaceId as WorkspaceId,
+          pageSize,
+          { gitRootId: secondaryMatch.root.id, ...(nextToken ? { nextToken } : {}) },
+        );
+        if (!page?.ok) break;
+        historyLoaded = true;
+        const seen = new Set(commits.map((commit) => commit.hash));
+        for (const commit of page.data.items) {
+          if (!seen.has(commit.hash)) {
+            seen.add(commit.hash);
+            commits.push(commit);
+          }
+        }
+        if (commits.some((commit) => commit.hash === boundary) || !page.data.nextToken) break;
+        nextToken = page.data.nextToken;
+      }
+    } catch (error) {
+      logger.debug('Secondary root history lookup failed for file link', {
+        workspaceId,
+        gitRootId: secondaryMatch.root.id,
+        error,
+      });
+    }
+
+    const candidateCommits = historyLoaded ? commits : (secondaryGit?.commits ?? []);
+    const boundaryIndex = candidateCommits.findIndex((commit) => commit.hash === boundary);
+    if (boundaryIndex <= 0) return null;
+
+    const scopedCommits = candidateCommits.slice(0, boundaryIndex);
+    for (const commit of scopedCommits) {
+      const cachedFiles = secondaryGit?.commitFiles?.[commit.hash];
+      if (cachedFiles) {
+        const matched = cachedFiles.find(
           (entry) => normalizeWorkspaceFilePath(entry.path) === secondaryMatch.relativePath,
         );
         if (matched) {
@@ -206,6 +252,52 @@ function* resolveChangedFileDiff(
             },
           };
         }
+        continue;
+      }
+
+      try {
+        const detail = yield* call(
+          [appClient.git, appClient.git.commitDetails],
+          workspaceId,
+          commit.hash,
+          { gitRootId: secondaryMatch.root.id },
+        );
+        if (!detail) continue;
+        const matchedDetail = detail.fileDetails.find(
+          (entry) => normalizeWorkspaceFilePath(entry.path) === secondaryMatch.relativePath,
+        );
+        const matchedPath =
+          matchedDetail !== undefined ||
+          detail.files.some(
+            (entry) => normalizeWorkspaceFilePath(entry) === secondaryMatch.relativePath,
+          );
+        if (matchedPath) {
+          return {
+            filePath: secondaryMatch.absolutePath,
+            gitRootId: secondaryMatch.root.id,
+            gitRootPath: secondaryMatch.root.path,
+            change: {
+              id: `commit-${commit.hash}-${secondaryMatch.relativePath}`,
+              file: secondaryMatch.absolutePath,
+              relativePath: secondaryMatch.relativePath,
+              status: 'modified',
+              stage: ChangeStage.Committed,
+              commitHash: commit.hash,
+              stats: {
+                additions: matchedDetail?.additions ?? 0,
+                deletions: matchedDetail?.deletions ?? 0,
+              },
+              attribution: { timestamp: Date.parse(commit.date) || Date.now() },
+            },
+          };
+        }
+      } catch (error) {
+        logger.debug('Secondary root commit details lookup failed for file link', {
+          workspaceId,
+          gitRootId: secondaryMatch.root.id,
+          commitHash: commit.hash,
+          error,
+        });
       }
     }
     return null;
@@ -277,7 +369,12 @@ function* openFile(action: ReturnType<typeof openWorkspaceFile>): SagaGenerator<
     : parseFilePathLineSuffix(filePath);
   const line = options?.line !== undefined ? options.line : parsed.line;
 
-  if (options?.preferDiffIfChanged && !options.gitRootId && !isDockRenderer()) {
+  if (
+    options?.preferDiffIfChanged &&
+    !options.gitRootId &&
+    line === undefined &&
+    !isDockRenderer()
+  ) {
     const resolvedDiff = yield* call(resolveChangedFileDiff, workspaceId, parsed.path);
     if (resolvedDiff) {
       yield* put(showSidebarTabRequested(workspaceId, 'changes'));

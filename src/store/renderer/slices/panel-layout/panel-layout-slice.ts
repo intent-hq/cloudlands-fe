@@ -976,7 +976,8 @@ function updateEquivalentTabData(
   requested: Omit<PanelTab, 'id'>,
 ): PanelTab[] {
   if (!requested.data) return panel.tabs;
-  const updatedData = { ...match.tab.data, ...requested.data };
+  const updatedData =
+    requested.type === 'diff' ? { ...requested.data } : { ...match.tab.data, ...requested.data };
   return panel.tabs.map((tab) => (tab.id === match.tab.id ? { ...tab, data: updatedData } : tab));
 }
 
