@@ -188,7 +188,6 @@ test('shows LinkActionMenu for OAuth, localhost, and daemon.localhost links and 
 
   // Right-click on PR link opens LinkActionMenu without opening anything.
   const prPt = await hoverTerminalLink(page, 0, 12);
-  // eslint-disable-next-line intent/no-unarmed-outside-click-in-ct -- no menu is open; this right-click opens LinkActionMenu
   await page.mouse.click(prPt.x, prPt.y, { button: 'right' });
   await expect(page.getByRole('menuitem', { name: /PR #5328/i })).toBeVisible();
   expect((await snapshot(page)).external).toHaveLength(0);
@@ -318,14 +317,12 @@ test('terminal link default action runs on plain click; right-click and Cmd/Ctrl
 
   // Plain click opens the PR in the system browser with no menu.
   let pt = await hoverTerminalLink(page, 0, 12);
-  // eslint-disable-next-line intent/no-unarmed-outside-click-in-ct -- no menu is open; asserting plain click skips the menu
   await page.mouse.click(pt.x, pt.y);
   await expect.poll(async () => (await snapshot(page)).external).toContainEqual({ url: PR_URL });
   await expect(page.getByRole('menu')).toHaveCount(0);
 
   // daemon.localhost resolves only in the app, so "Open in browser" opens it in the browser panel.
   pt = await hoverTerminalLink(page, 1, 12);
-  // eslint-disable-next-line intent/no-unarmed-outside-click-in-ct -- no menu is open; asserting plain click skips the menu
   await page.mouse.click(pt.x, pt.y);
   await expect
     .poll(async () => {

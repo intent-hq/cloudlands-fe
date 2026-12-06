@@ -237,7 +237,7 @@ export const selectGithubLinkDefaultAction = store.createSelector((state) => {
 });
 
 export const selectTerminalLinkDefaultAction = store.createSelector((state) => {
-  return state.userPreferences?.terminalLinkDefaultAction ?? 'show-choices';
+  return state.userPreferences?.terminalLinkDefaultAction ?? 'open-in-browser';
 });
 
 export const selectShortcutOverrides = store.createSelector((state) => {

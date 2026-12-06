@@ -849,7 +849,7 @@ const APP_SETTING_DEFINITIONS: readonly AppSettingDefinition[] = [
     },
     source: 'local-storage',
     storageKey: 'terminal-links:defaultAction',
-    defaultValue: 'show-choices',
+    defaultValue: 'open-in-browser',
     apply: { kind: 'redux-action', action: 'userPreferences/setTerminalLinkDefaultAction' },
   },
   {

@@ -199,7 +199,7 @@ export const initialState: UserPreferencesStoreState = {
   activityLogPresets: [],
   languagePreference: SYSTEM_LANGUAGE_PREFERENCE,
   githubLinkDefaultAction: 'show-choices',
-  terminalLinkDefaultAction: 'show-choices',
+  terminalLinkDefaultAction: 'open-in-browser',
   shortcutOverrides: {},
 };
 
