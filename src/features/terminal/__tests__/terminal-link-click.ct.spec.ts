@@ -7,9 +7,15 @@ import TerminalLinkClickHarness from './TerminalLinkClickHarness.svelte';
 
 const PR_URL = 'https://github.com/intent-hq/cloudlands-fe/pull/5328';
 const DAEMON_URL = 'http://daemon.localhost:5988/';
+const LOCALHOST_URL = 'http://localhost:5173/';
 const EXAMPLE_URL = 'https://example.com/docs';
 
-const TERMINAL_BUFFER = [`PR: ${PR_URL}`, `App: ${DAEMON_URL}`, `Web: ${EXAMPLE_URL}`].join('\r\n');
+const TERMINAL_BUFFER = [
+  `PR: ${PR_URL}`,
+  `App: ${DAEMON_URL}`,
+  `Web: ${EXAMPLE_URL}`,
+  `Local: ${LOCALHOST_URL}`,
+].join('\r\n');
 
 const artifactDir = resolve(process.cwd(), '.demo-artifacts/terminal-link-click');
 
@@ -199,6 +205,23 @@ test('handles daemon.localhost, plain web links, Cmd/Ctrl+Click, and ignores rig
             tab.type === 'browser' &&
             tab.browserUrl === 'http://127.0.0.1:5988/' &&
             tab.browserRequestedUrl === DAEMON_URL,
+        ),
+      );
+    })
+    .toBe(true);
+
+  // Plain click on bare localhost opens resolved/tunneled URL in workspace browser panel.
+  const localPt = await hoverTerminalLink(page, 3, 12);
+  await page.mouse.click(localPt.x, localPt.y);
+  await expect
+    .poll(async () => {
+      const snap = await snapshot(page);
+      return Object.values(snap.layout.panels).some((panel) =>
+        panel.tabs.some(
+          (tab) =>
+            tab.type === 'browser' &&
+            tab.browserUrl === 'http://127.0.0.1:45173/' &&
+            tab.browserRequestedUrl === LOCALHOST_URL,
         ),
       );
     })

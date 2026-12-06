@@ -26,6 +26,7 @@ import {
   type GitHubIssueOrPrRef,
   type LinkHandlerOptions,
   isAuthUrl,
+  isBareLoopbackUrl,
   isCmdClickModifier,
   isExplicitLoopbackAliasUrl,
   parseFilePathLineSuffix,
@@ -158,6 +159,12 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
       // Explicit forceExternal → external browser
       if (options.forceExternal) {
         return await openInExternalBrowser(url);
+      }
+
+      // Terminal / script-output bare loopback dev servers (localhost, 127.0.0.1, [::1])
+      // resolve through browser:resolve-url so remote-daemon servers auto-tunnel.
+      if (options.workspaceId && options.openLoopbackInApp && isBareLoopbackUrl(url)) {
+        return await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId });
       }
 
       // Home defaults must not override the configured GitHub action.

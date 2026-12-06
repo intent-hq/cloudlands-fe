@@ -30,6 +30,7 @@ describe('handleTerminalLinkClick', () => {
       workspaceId: WorkspaceId('ws-1'),
       sourcePanelId: undefined,
       event,
+      openLoopbackInApp: true,
       returnFocusElement: textarea,
     });
   });
@@ -51,6 +52,7 @@ describe('handleTerminalLinkClick', () => {
       workspaceId: WorkspaceId('ws-1'),
       sourcePanelId: 'panel-terminal',
       event,
+      openLoopbackInApp: true,
       returnFocusElement: undefined,
     });
   });
@@ -67,6 +69,7 @@ describe('handleTerminalLinkClick', () => {
         workspaceId: undefined,
         sourcePanelId: undefined,
         event,
+        openLoopbackInApp: true,
         returnFocusElement: undefined,
       });
     },
@@ -117,6 +120,7 @@ describe('handleTerminalLinkClick', () => {
       workspaceId: WorkspaceId('ws-1'),
       sourcePanelId: undefined,
       event,
+      openLoopbackInApp: true,
       returnFocusElement: undefined,
     });
   });

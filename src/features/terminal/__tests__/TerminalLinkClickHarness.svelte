@@ -97,6 +97,9 @@
       if (url.includes('daemon.localhost')) {
         return { url: 'http://127.0.0.1:5988/', rewritten: true, requestedUrl: url };
       }
+      if (url.includes('localhost:5173')) {
+        return { url: 'http://127.0.0.1:45173/', rewritten: true, requestedUrl: url };
+      }
       return { url, rewritten: false };
     });
 
@@ -178,8 +181,12 @@
     });
 
     await adapter.initialize(false);
-    // Let xterm finish rendering the initial buffer rows.
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    // Flush xterm's async write queue, then wait one paint before marking ready.
+    const xtermInstance = (
+      adapter as unknown as { xterm: { write(data: string, cb?: () => void): void } }
+    ).xterm;
+    await new Promise<void>((resolve) => xtermInstance.write('', resolve));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
     (window as unknown as Record<string, unknown>).__terminalLinkClickTest = {
       cellPoint(row: number, col: number) {
