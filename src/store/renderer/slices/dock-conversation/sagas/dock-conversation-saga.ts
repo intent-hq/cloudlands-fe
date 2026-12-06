@@ -78,6 +78,8 @@ import {
   releaseChatInterestLease,
 } from '$features/agent/utils/chat-interest-leases';
 import { admitChatMessage } from '$features/agent/chat-submission';
+import { resumePromptForSend } from '$features/resume-cost/resume-cost-gate';
+import { dockResumePromptOpened } from '$features/resume-cost/resume-cost-slice';
 import { requestChatMessageRetry } from '$features/agent/chat-submission-retry';
 import { hydrateAgentQueue } from '$features/agent/agent-queue-read-service';
 import { getPrincipalActionContext } from '../../principal/principal-context';
@@ -603,6 +605,27 @@ function* sendReply(
     // The click owns this immutable snapshot. Edits made during validation are
     // a different draft revision and must neither be sent nor cleared here.
     if (!clickedDraft) return;
+    // Resume cost: before a user send re-sends a large, cache-expired context,
+    // hold it for the resume prompt. The draft stays; an answer resends it.
+    if (!prompt?.resumeChoice) {
+      const resume = resumePromptForSend(appStore.state, agentId, { session: target });
+      if (resume) {
+        yield* put(
+          dockResumePromptOpened(
+            {
+              workspaceId,
+              agentId,
+              text: clickedDraft.text,
+              contextItems: structuredClone(promptItems),
+              ...(prompt?.forceSubmit ? { forceSubmit: true } : {}),
+              ...(prompt?.submissionId ? { submissionId: prompt.submissionId } : {}),
+            },
+            resume,
+          ),
+        );
+        return;
+      }
+    }
     timing?.stage('preparation');
     const payload = yield* call(prepareEvidenceMessage, {
       timing,
@@ -658,6 +681,7 @@ function* sendReply(
         ...payload,
         userAppMessageId: appMessageId,
         submission: { scope: admitted.scope, id: admitted.submission.id },
+        ...(prompt?.resumeChoice === 'compact' ? { compactFirst: true } : {}),
       }),
     );
     yield* reconcileDeliveries();

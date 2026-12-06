@@ -26,6 +26,10 @@ import {
   setupScriptBannerStateCleared,
 } from '../../setup-scripts/setup-scripts-slice';
 import { SETUP_SCRIPT_BANNER_SETTINGS_PATH } from '$features/setup-scripts/banner-state';
+import {
+  resumePromptEnabledHydrated,
+  resumePromptThresholdHydrated,
+} from '$features/resume-cost/resume-cost-slice';
 
 import {
   fastModeHydrationStarted,
@@ -188,6 +192,8 @@ export function* settingsHydrationSaga() {
       // owner's) value while the new snapshot is read.
       yield* put(autoArchiveIdleAfterDaysCleared());
       yield* put(setupScriptBannerStateCleared());
+      yield* put(resumePromptEnabledHydrated(null));
+      yield* put(resumePromptThresholdHydrated(null));
       if (!context) return;
       yield* all([
         call(settingsMigrationsSaga),

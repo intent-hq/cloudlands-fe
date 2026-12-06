@@ -42,6 +42,11 @@ export interface DockConversationPrompt {
   forceSubmit?: boolean;
   /** Local editor correlation only; canonical delivery generates its own identity. */
   submissionId?: string;
+  /**
+   * The user's answer to the resume prompt (resume cost): `send` skips it,
+   * `compact` compacts the agent first. Absent asks when the rule applies.
+   */
+  resumeChoice?: 'send' | 'compact';
 }
 
 export interface DockConversationAgent {

@@ -4,6 +4,7 @@ import { homeWorkspacesReducer } from '$features/home/home-workspaces-slice';
 import { homeIntegrationsReducer } from '$features/home/home-integrations-slice';
 import { workspaceHomeReducer } from '$features/workspace-home/workspace-home-slice';
 import { remoteMachinesReducer } from '$features/remote-machines/remote-machines-slice';
+import { resumeCostReducer } from '$features/resume-cost/resume-cost-slice';
 import { nodesReducer } from '$features/nodes/nodes-slice';
 import { cloudMachinesReducer } from '$features/cloud-machines/cloud-machines-slice';
 import { machineSetupReducer } from '$features/machine-setup/machine-setup-slice';
@@ -294,4 +295,5 @@ export const reducers = {
   nodes: nodesReducer,
   cloudMachines: cloudMachinesReducer,
   machineSetup: machineSetupReducer,
+  resumeCost: resumeCostReducer,
 } as const;

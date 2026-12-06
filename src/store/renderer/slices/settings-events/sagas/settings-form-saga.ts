@@ -41,6 +41,11 @@ const paths = {
     'prMonitor.debounceSeconds',
     'agents.maxTopLevelAgents',
     'agents.permissionPolicy',
+    // Resume cost (`agentCompact: 1`); older daemons list none of these.
+    'agents.resumePromptEnabled',
+    'agents.resumePromptThresholdTokens',
+    'agents.autoCompactEnabled',
+    'agents.autoCompactThresholdTokens',
   ],
   'workspace-api': [
     'workspaceApi.maxOutputChars',
