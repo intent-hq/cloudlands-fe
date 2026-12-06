@@ -2338,15 +2338,68 @@ describe('panelLayoutSaga', () => {
         await cancelSaga(run.task);
       });
 
-      it.each(['', '  \n'])('opens only the agent when the spec is empty (%j)', async (content) => {
-        const run = startRestoreSaga(undefined, [child, first, coordinator]);
+      it.each(['', '  \n'])(
+        'opens an empty spec (%j) beside the agent only once it is written',
+        async (content) => {
+          const run = startRestoreSaga(undefined, [child, first, coordinator]);
+          await settle();
+          loadSpec(run, content);
+          expect(tabs(run)).toEqual([
+            expect.objectContaining({ type: 'agent', agentId: 'coordinator' }),
+          ]);
+          run.dispatch(applyNoteUpdated(WS_1, 'spec', { ...specNote('# Plan'), rev: 1 }));
+          expectPair(run, 'coordinator');
+          await cancelSaga(run.task);
+        },
+      );
+
+      it('keeps a deferred empty spec across a relaunch', async () => {
+        const run = startRestoreSaga(undefined, [coordinator]);
         await settle();
-        loadSpec(run, content);
-        expect(tabs(run)).toEqual([
-          expect.objectContaining({ type: 'agent', agentId: 'coordinator' }),
-        ]);
+        loadSpec(run, '');
+        const saved = run.getState().panelLayout.byWorkspaceId[WS_1];
+        expect(saved.newWorkspaceLifecycle).toMatchObject({
+          revealSpecOnFirstWrite: true,
+          initialAgentId: 'coordinator',
+          spec: { state: 'deferred' },
+        });
+        const persisted = mocks.setJSON.mock.calls.at(-1)?.[1] as WorkspacePanelLayout | undefined;
+        expect(persisted?.newWorkspaceLifecycle).toMatchObject({
+          revealSpecOnFirstWrite: true,
+          spec: { state: 'deferred' },
+        });
         await cancelSaga(run.task);
+
+        const relaunched = startRestoreSaga(persisted, [coordinator]);
+        await settle();
+        loadSpec(relaunched, '# Written while closed');
+        expectPair(relaunched, 'coordinator');
+        await cancelSaga(relaunched.task);
       });
+
+      it.each(['close all', 'resize', 'open and close the spec'])(
+        'drops the deferred spec after a user %s',
+        async (edit) => {
+          const run = startRestoreSaga(undefined, [coordinator]);
+          await settle();
+          loadSpec(run, '');
+          const panelId = run.getState().panelLayout.byWorkspaceId[WS_1].focusedPanelId;
+          if (edit === 'close all') run.dispatch(closeAllTabs(WS_1, panelId ?? undefined));
+          if (edit === 'resize') run.dispatch(resizePanelLayoutRightEdge(WS_1, 720, 1200, 1200));
+          if (edit === 'open and close the spec') {
+            run.dispatch(
+              openTab(WS_1, { type: 'note', noteId: 'spec', title: 'Spec', closable: true }),
+            );
+            const spec = tabs(run).find((tab: any) => tab.type === 'note');
+            run.dispatch(closeTab(WS_1, spec.id));
+          }
+          const edited = run.getState().panelLayout.byWorkspaceId[WS_1];
+          expect(edited.newWorkspaceLifecycle).toBeNull();
+          run.dispatch(applyNoteUpdated(WS_1, 'spec', { ...specNote('# Plan'), rev: 1 }));
+          expect(run.getState().panelLayout.byWorkspaceId[WS_1]).toBe(edited);
+          await cancelSaga(run.task);
+        },
+      );
 
       it('waits for the notes load before judging a Spec pushed early as empty', async () => {
         const run = startRestoreSaga(undefined, [coordinator]);
@@ -2440,7 +2493,7 @@ describe('panelLayoutSaga', () => {
         },
       );
 
-      it('opens only the agent when no spec exists, ignoring context links and later note creation', async () => {
+      it('opens only the agent when no spec exists, then the spec once one is written', async () => {
         const run = startRestoreSaga(undefined, [coordinator], emptyWorkspaceState, [
           {
             kind: 'issue',
@@ -2452,11 +2505,12 @@ describe('panelLayoutSaga', () => {
         ]);
         await settle();
         run.dispatch(loadWorkspaceNotesSucceeded([WS_1], { [WS_1]: [] }));
-        loadSpec(run);
         expect(tabs(run)).toEqual([
           expect.objectContaining({ type: 'agent', agentId: 'coordinator' }),
         ]);
         expect(mocks.getWorkspace).not.toHaveBeenCalled();
+        loadSpec(run);
+        expectPair(run, 'coordinator');
         await cancelSaga(run.task);
       });
 
