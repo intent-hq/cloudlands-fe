@@ -1,0 +1,249 @@
+import { mkdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import type { Page } from '@playwright/test';
+import { expect, test } from '../../../test/ct-test';
+import { ROOT_WORKSPACE_ID } from '$shared/types/branded-ids';
+import TerminalLinkClickHarness from './TerminalLinkClickHarness.svelte';
+
+const PR_URL = 'https://github.com/intent-hq/cloudlands-fe/pull/5328';
+const DAEMON_URL = 'http://daemon.localhost:5988/';
+const EXAMPLE_URL = 'https://example.com/docs';
+
+const TERMINAL_BUFFER = [`PR: ${PR_URL}`, `App: ${DAEMON_URL}`, `Web: ${EXAMPLE_URL}`].join('\r\n');
+
+const artifactDir = resolve(process.cwd(), '.demo-artifacts/terminal-link-click');
+
+interface HarnessSnapshot {
+  external: Array<{ url: string }>;
+  resolvedUrls: Array<{ url: string }>;
+  layout: {
+    focusedPanelId: string | null;
+    panels: Record<
+      string,
+      {
+        activeTabId: string | null;
+        tabs: Array<{
+          id: string;
+          type: string;
+          browserUrl?: string;
+          browserRequestedUrl?: string;
+        }>;
+      }
+    >;
+  };
+  pendingGitHubPrefill: {
+    owner: string;
+    repo: string;
+    number: number;
+    kind: 'issue' | 'pr';
+    url: string;
+  } | null;
+  showCreateModal: boolean;
+  pathname: string;
+  openWorkspaceTabs: Record<string, boolean>;
+  isTextareaFocused: boolean;
+}
+
+async function cellPoint(page: Page, row: number, col: number): Promise<{ x: number; y: number }> {
+  return page.evaluate(
+    ([r, c]) =>
+      (
+        window as unknown as {
+          __terminalLinkClickTest: {
+            cellPoint(row: number, col: number): { x: number; y: number };
+          };
+        }
+      ).__terminalLinkClickTest.cellPoint(r, c),
+    [row, col] as const,
+  );
+}
+
+async function snapshot(page: Page): Promise<HarnessSnapshot> {
+  return page.evaluate(() =>
+    (
+      window as unknown as {
+        __terminalLinkClickTest: { snapshot(): HarnessSnapshot };
+      }
+    ).__terminalLinkClickTest.snapshot(),
+  );
+}
+
+async function hoverTerminalLink(
+  page: Page,
+  row: number,
+  col: number,
+): Promise<{ x: number; y: number }> {
+  const pt = await cellPoint(page, row, col);
+  // Move in 2 steps so xterm's _lastBufferCell cache refreshes when returning from a portalled menu.
+  await page.mouse.move(pt.x, pt.y, { steps: 2 });
+  await expect(page.locator('.xterm-screen')).toHaveClass(/xterm-cursor-pointer/);
+  return pt;
+}
+
+test('clicking a GitHub PR link in a workspace terminal opens LinkActionMenu with all actions and restores focus on Escape', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(TerminalLinkClickHarness, {
+    props: { workspaceId: 'ws-terminal', panelId: 'panel-terminal', buffer: TERMINAL_BUFFER },
+  });
+  await expect(component).toHaveAttribute('data-ready', 'true');
+
+  const pt = await hoverTerminalLink(page, 0, 12);
+  await page.mouse.click(pt.x, pt.y);
+
+  const menu = page.getByRole('menu');
+  await expect(menu).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /PR #5328/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /open in browser/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /open in app/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /copy link/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /open in original workspace/i })).toBeVisible();
+
+  await mkdir(artifactDir, { recursive: true });
+  await page.screenshot({ path: resolve(artifactDir, 'github-pr-menu.png') });
+
+  // Escape dismisses the menu and restores focus to the terminal textarea.
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect.poll(async () => (await snapshot(page)).isTextareaFocused).toBe(true);
+});
+
+test('Open in app, Open in browser, Start new workspace, and Open in original workspace work from terminal LinkActionMenu', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(TerminalLinkClickHarness, {
+    props: { workspaceId: 'ws-terminal', panelId: 'panel-terminal', buffer: TERMINAL_BUFFER },
+  });
+  await expect(component).toHaveAttribute('data-ready', 'true');
+
+  // 1. Open in app
+  let pt = await hoverTerminalLink(page, 0, 12);
+  await page.mouse.click(pt.x, pt.y);
+  await page.getByRole('menuitem', { name: /open in app/i }).click();
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect
+    .poll(async () => {
+      const snap = await snapshot(page);
+      return Object.values(snap.layout.panels).some((panel) =>
+        panel.tabs.some((tab) => tab.type === 'browser' && tab.browserUrl === PR_URL),
+      );
+    })
+    .toBe(true);
+
+  // 2. Open in browser
+  pt = await hoverTerminalLink(page, 0, 14);
+  await page.mouse.click(pt.x, pt.y);
+  await page.getByRole('menuitem', { name: /open in browser/i }).click();
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect.poll(async () => (await snapshot(page)).external).toContainEqual({ url: PR_URL });
+
+  // 3. Start new workspace
+  pt = await hoverTerminalLink(page, 0, 16);
+  await page.mouse.click(pt.x, pt.y);
+  await page.getByRole('menuitem', { name: /PR #5328/i }).click();
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect
+    .poll(async () => {
+      const snap = await snapshot(page);
+      return { show: snap.showCreateModal, prefill: snap.pendingGitHubPrefill };
+    })
+    .toEqual({
+      show: true,
+      prefill: {
+        owner: 'intent-hq',
+        repo: 'cloudlands-fe',
+        number: 5328,
+        kind: 'pr',
+        url: PR_URL,
+      },
+    });
+
+  // 4. Open in original workspace
+  pt = await hoverTerminalLink(page, 0, 18);
+  await page.mouse.click(pt.x, pt.y);
+  await page.getByRole('menuitem', { name: /open in original workspace/i }).click();
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect.poll(async () => (await snapshot(page)).pathname).toBe('/workspace/ws-origin');
+});
+
+test('handles daemon.localhost, plain web links, Cmd/Ctrl+Click, and ignores right-clicks in terminal', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(TerminalLinkClickHarness, {
+    props: { workspaceId: 'ws-terminal', panelId: 'panel-terminal', buffer: TERMINAL_BUFFER },
+  });
+  await expect(component).toHaveAttribute('data-ready', 'true');
+
+  // Right-click on PR link does not open LinkActionMenu or external browser.
+  const prPt = await hoverTerminalLink(page, 0, 12);
+  // eslint-disable-next-line intent/no-unarmed-outside-click-in-ct -- no menu is open; asserting right-click does not open one
+  await page.mouse.click(prPt.x, prPt.y, { button: 'right' });
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  expect((await snapshot(page)).external).toHaveLength(0);
+
+  // Plain click on daemon.localhost opens resolved URL in workspace browser panel.
+  const daemonPt = await hoverTerminalLink(page, 1, 12);
+  await page.mouse.click(daemonPt.x, daemonPt.y);
+  await expect
+    .poll(async () => {
+      const snap = await snapshot(page);
+      return Object.values(snap.layout.panels).some((panel) =>
+        panel.tabs.some(
+          (tab) =>
+            tab.type === 'browser' &&
+            tab.browserUrl === 'http://127.0.0.1:5988/' &&
+            tab.browserRequestedUrl === DAEMON_URL,
+        ),
+      );
+    })
+    .toBe(true);
+
+  // Plain click on a regular https URL opens external browser.
+  const webPt = await hoverTerminalLink(page, 2, 12);
+  await page.mouse.click(webPt.x, webPt.y);
+  await expect
+    .poll(async () => (await snapshot(page)).external)
+    .toContainEqual({ url: EXAMPLE_URL });
+
+  // Ctrl+Click (Linux/Win) or Meta+Click (Mac) opens regular https URL in embedded browser panel.
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+  await page.keyboard.down(modifier);
+  await page.mouse.click(webPt.x, webPt.y);
+  await page.keyboard.up(modifier);
+  await expect
+    .poll(async () => {
+      const snap = await snapshot(page);
+      return Object.values(snap.layout.panels).some((panel) =>
+        panel.tabs.some((tab) => tab.type === 'browser' && tab.browserUrl === EXAMPLE_URL),
+      );
+    })
+    .toBe(true);
+});
+
+test('root terminal shows LinkActionMenu for GitHub PR links without Open in app', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(TerminalLinkClickHarness, {
+    props: { workspaceId: ROOT_WORKSPACE_ID, panelId: '', buffer: TERMINAL_BUFFER },
+  });
+  await expect(component).toHaveAttribute('data-ready', 'true');
+
+  const pt = await hoverTerminalLink(page, 0, 12);
+  // eslint-disable-next-line intent/no-unarmed-outside-click-in-ct -- no menu is open; this click opens LinkActionMenu
+  await page.mouse.click(pt.x, pt.y);
+
+  await expect(page.getByRole('menu')).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /PR #5328/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /open in browser/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /copy link/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /open in original workspace/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /open in app/i })).toHaveCount(0);
+});

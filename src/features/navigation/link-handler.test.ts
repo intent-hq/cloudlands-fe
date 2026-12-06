@@ -1261,6 +1261,25 @@ describe('handleLink – flipped http(s) routing and link action menu', () => {
     container.remove();
   });
 
+  it('uses returnFocusElement as the menu anchorElement while keeping click coordinates', async () => {
+    const url = 'https://github.com/acme/widgets/pull/7';
+    const canvas = document.createElement('canvas');
+    const textarea = document.createElement('textarea');
+    const event = new MouseEvent('mouseup', { clientX: 120, clientY: 210 });
+    Object.defineProperty(event, 'target', { value: canvas });
+
+    const result = await handleLink(url, {
+      workspaceId: TEST_WORKSPACE_ID,
+      event,
+      returnFocusElement: textarea,
+    });
+
+    expect(result).toBe(true);
+    expect(showLinkActionMenuMock).toHaveBeenCalledWith(
+      expect.objectContaining({ x: 120, y: 210, anchorElement: textarea }),
+    );
+  });
+
   it('plain click on a GitHub PR link shows the menu with kind pr', async () => {
     const url = 'https://github.com/acme/widgets/pull/7';
     const event = new MouseEvent('click', { clientX: 10, clientY: 20 });

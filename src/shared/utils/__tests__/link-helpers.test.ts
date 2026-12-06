@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   isAuthUrl,
   isCmdClickModifier,
-  isGitHubUrl,
   parseFilePathLineSuffix,
   parseGitHubIssueOrPrUrl,
 } from '../link-helpers';
@@ -13,12 +12,6 @@ describe('link-helpers', () => {
     expect(isAuthUrl('https://example.com/oauth/authorize')).toBe(true);
     expect(isAuthUrl('https://example.com/login/oauth/callback')).toBe(true);
     expect(isAuthUrl('https://example.com/docs/authentication')).toBe(false);
-  });
-
-  it('detects github hosts and subdomains', () => {
-    expect(isGitHubUrl('https://github.com/example-org/example-repo')).toBe(true);
-    expect(isGitHubUrl('https://api.github.com/repos/example-org/example-repo')).toBe(true);
-    expect(isGitHubUrl('https://gitlab.com/example-org/example-repo')).toBe(false);
   });
 
   it('uses metaKey on mac platforms', () => {

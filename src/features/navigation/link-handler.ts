@@ -504,16 +504,16 @@ async function openLinkActionMenu(
   url: string,
   gitHubRef: GitHubIssueOrPrRef,
   event: MouseEvent | KeyboardEvent,
-  { workspaceId, openInWorkspace, sourcePanelId }: LinkHandlerOptions,
+  { workspaceId, openInWorkspace, sourcePanelId, returnFocusElement }: LinkHandlerOptions,
   assistantLayoutId?: string,
 ): Promise<boolean> {
   try {
     const { showLinkActionMenu } = await import('./link-action-menu-state.svelte');
-    const anchorElement = event.target instanceof HTMLElement ? event.target : null;
+    const targetElement = event.target instanceof HTMLElement ? event.target : null;
     let x = event instanceof MouseEvent ? event.clientX : 0;
     let y = event instanceof MouseEvent ? event.clientY : 0;
-    if (x === 0 && y === 0 && anchorElement) {
-      const rect = anchorElement.getBoundingClientRect();
+    if (x === 0 && y === 0 && targetElement) {
+      const rect = targetElement.getBoundingClientRect();
       x = rect.left;
       y = rect.bottom;
     }
@@ -523,7 +523,7 @@ async function openLinkActionMenu(
       x,
       y,
       workspaceId,
-      anchorElement,
+      anchorElement: returnFocusElement ?? targetElement,
       openInWorkspace: openInWorkspace ?? false,
       sourcePanelId,
       assistantLayoutId,

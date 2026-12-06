@@ -44,6 +44,8 @@ export interface LinkHandlerOptions {
   openInWorkspace?: boolean;
   /** Override the persisted plain-click action for GitHub issue and PR links. */
   githubLinkDefaultAction?: GithubLinkDefaultAction;
+  /** Element to restore focus to when a link action menu closes (overrides `event.target`). */
+  returnFocusElement?: HTMLElement | null;
   /** Custom handler for specific link types */
   customHandler?: (url: string) => Promise<boolean> | boolean;
 }
@@ -114,16 +116,6 @@ export function isExplicitLoopbackAliasUrl(url: string): boolean {
   try {
     const host = new URL(url).hostname.toLowerCase();
     return host === 'daemon.localhost' || host === 'client.localhost';
-  } catch {
-    return false;
-  }
-}
-
-/** Detect whether a URL points to GitHub. */
-export function isGitHubUrl(url: string): boolean {
-  try {
-    const { hostname } = new URL(url);
-    return hostname === 'github.com' || hostname.endsWith('.github.com');
   } catch {
     return false;
   }
