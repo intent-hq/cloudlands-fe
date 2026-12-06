@@ -21,6 +21,7 @@
   import OpenInAppsSettings from '$lib/components/settings/OpenInAppsSettings.svelte';
   import LanguageSettings from '$lib/components/settings/LanguageSettings.svelte';
   import GitHubLinkSettings from '$lib/components/settings/GitHubLinkSettings.svelte';
+  import TerminalLinkSettings from '$lib/components/settings/TerminalLinkSettings.svelte';
   import KeyboardShortcutsSettings from '$lib/components/settings/KeyboardShortcutsSettings.svelte';
   import ForceSendSteersSettings from '$lib/components/settings/ForceSendSteersSettings.svelte';
   import NotificationSettings from '$lib/components/settings/NotificationSettings.svelte';
@@ -507,7 +508,6 @@
 {/snippet}
 
 {#snippet openInBody()}<OpenInAppsSettings />{/snippet}
-{#snippet githubLinksBody()}<GitHubLinkSettings />{/snippet}
 {#snippet languageBody()}<LanguageSettings />{/snippet}
 {#snippet sidebarIconsBody()}<SidebarIconsSettings />{/snippet}
 {#snippet agentBackendBody()}<AgentBackendSettings />{/snippet}
@@ -561,11 +561,17 @@
   {:else if id === 'open-in'}
     {@render titledCard('open-in', m.settings_section_openIn(), openInBody)}
   {:else if id === 'github-link-action'}
-    {@render titledCard(
-      'github-link-action',
-      m.settings_githubLinks_section_title(),
-      githubLinksBody,
-    )}
+    <div id="github-link-action" data-highlight-id="github-link-action" use:highlightTarget>
+      <h2 class="type-title mb-3 text-foreground">{m.settings_links_section_title()}</h2>
+      <div class="flex flex-col bg-card rounded-xl divide-y divide-border">
+        <section data-slot="settings-section-body" class="px-6 py-4">
+          <TerminalLinkSettings />
+        </section>
+        <section data-slot="settings-section-body" class="px-6 py-4">
+          <GitHubLinkSettings />
+        </section>
+      </div>
+    </div>
   {:else if id === 'notifications'}
     <NotificationSettings />
   {:else if id === 'licenses'}

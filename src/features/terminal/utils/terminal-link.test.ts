@@ -75,8 +75,8 @@ describe('handleTerminalLinkClick', () => {
     },
   );
 
-  it.each([1, 2])('ignores non-primary mouse button %d clicks', (button) => {
-    const event = new MouseEvent('mouseup', { button, clientX: 10, clientY: 20 });
+  it('ignores middle clicks', () => {
+    const event = new MouseEvent('mouseup', { button: 1, clientX: 10, clientY: 20 });
 
     const result = handleTerminalLinkClick(
       event,
@@ -87,6 +87,34 @@ describe('handleTerminalLinkClick', () => {
     expect(result).toBeUndefined();
     expect(handleLinkMock).not.toHaveBeenCalled();
   });
+
+  it('asks for link choices on a right-click on a web link, even with a selection', async () => {
+    const event = new MouseEvent('mouseup', { button: 2, clientX: 10, clientY: 20 });
+    const uri = 'https://github.com/intent-hq/cloudlands-fe/pull/5328';
+
+    await handleTerminalLinkClick(event, uri, { workspaceId: 'ws-1', hasSelection: () => true });
+
+    expect(handleLinkMock).toHaveBeenCalledExactlyOnceWith(uri, {
+      workspaceId: WorkspaceId('ws-1'),
+      sourcePanelId: undefined,
+      event,
+      showActionMenuForWebLinks: true,
+      showLinkChoices: true,
+      returnFocusElement: undefined,
+    });
+  });
+
+  it.each(['file:///repo/src/main.rs', 'src/main.rs', 'intent://local/note/spec'])(
+    'ignores right-clicks on non-web link %s',
+    (uri) => {
+      const event = new MouseEvent('mouseup', { button: 2, clientX: 10, clientY: 20 });
+
+      const result = handleTerminalLinkClick(event, uri, { workspaceId: 'ws-1' });
+
+      expect(result).toBeUndefined();
+      expect(handleLinkMock).not.toHaveBeenCalled();
+    },
+  );
 
   it('ignores clicks when the terminal has an active selection', () => {
     const event = new MouseEvent('mouseup', { button: 0, clientX: 10, clientY: 20 });

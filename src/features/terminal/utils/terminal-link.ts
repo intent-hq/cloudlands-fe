@@ -19,8 +19,13 @@ export function handleTerminalLinkClick(
   options: TerminalLinkClickOptions,
 ): Promise<boolean> | void {
   // Xterm fires link activation on any mouseup over a link, including right-clicks
-  // (rightClickSelectsWord) and selection drags across a URL.
-  if (event.button !== 0 || options.hasSelection?.()) {
+  // and selection drags across a URL. A right-click (or Ctrl+Click on macOS) on a web
+  // link shows every link action; its word selection (rightClickSelectsWord) is expected.
+  // Other links (OSC 8 file, path, intent://) have no menu, so secondary clicks skip them.
+  const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
+  const isSecondary = event.button === 2 || (isMac && event.button === 0 && event.ctrlKey);
+  const showLinkChoices = isSecondary && /^https?:\/\//i.test(uri);
+  if (isSecondary ? !showLinkChoices : event.button !== 0 || options.hasSelection?.()) {
     return;
   }
 
@@ -38,6 +43,7 @@ export function handleTerminalLinkClick(
     sourcePanelId,
     event,
     showActionMenuForWebLinks: true,
+    ...(showLinkChoices && { showLinkChoices }),
     returnFocusElement: options.returnFocusElement ?? undefined,
   });
 }
