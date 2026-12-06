@@ -241,6 +241,7 @@
         line: detail.line,
         openInAdjacentPanel: detail.openInAdjacentPanel ?? false,
         sourcePanelId: detail.sourcePanelId,
+        preferDiffIfChanged: true,
       }),
     );
   }

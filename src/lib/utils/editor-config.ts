@@ -1134,6 +1134,7 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
                   line: chip.line,
                   openInAdjacentPanel,
                   sourcePanelId,
+                  preferDiffIfChanged: true,
                 }),
               );
             }
@@ -1180,7 +1181,12 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
           event.preventDefault();
           const openInAdjacentPanel = isCmdClickModifier({ event });
           logger.debug('[EditorConfig] File path clicked', { filePath, openInAdjacentPanel });
-          appStore.dispatch(openWorkspaceFile(workspace.id, filePath, { openInAdjacentPanel }));
+          appStore.dispatch(
+            openWorkspaceFile(workspace.id, filePath, {
+              openInAdjacentPanel,
+              preferDiffIfChanged: true,
+            }),
+          );
           return true;
         }
 

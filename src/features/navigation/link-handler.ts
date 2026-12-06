@@ -483,6 +483,7 @@ async function openFilePathLink(
         filePathIsLiteral: true,
         line,
         openInAdjacentPanel,
+        preferDiffIfChanged: true,
         ...(options.sourcePanelId ? { sourcePanelId: options.sourcePanelId } : {}),
       }),
     );

@@ -111,6 +111,7 @@ async function expectFile(path: string, line?: number, adjacent = false) {
           filePathIsLiteral: true,
           line,
           openInAdjacentPanel: adjacent,
+          preferDiffIfChanged: true,
           sourcePanelId: 'panel-chat',
         },
       ],

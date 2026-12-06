@@ -184,7 +184,12 @@
     if (readOnly || !canOpenAgentPath(appStore.state, agentId)) return;
     const workspaceId = getOwningWorkspaceId();
     if (!workspaceId) return;
-    appStore.dispatch(openWorkspaceFile(workspaceId, path, getPanelOptions(event, line)));
+    appStore.dispatch(
+      openWorkspaceFile(workspaceId, path, {
+        ...getPanelOptions(event, line),
+        preferDiffIfChanged: true,
+      }),
+    );
   }
 
   function revealChatFolder(path: string) {

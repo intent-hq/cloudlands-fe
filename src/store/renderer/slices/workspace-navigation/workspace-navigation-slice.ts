@@ -354,6 +354,8 @@ export const openWorkspaceFile = createAction<
       filePathIsLiteral?: boolean;
       openInAdjacentPanel?: boolean;
       sourcePanelId?: string;
+      /** For chat/note file links: open the diff tab and show Changes if the file is changed in this workspace. */
+      preferDiffIfChanged?: boolean;
     },
   ]
 >('workspaceNavigation/openWorkspaceFile');

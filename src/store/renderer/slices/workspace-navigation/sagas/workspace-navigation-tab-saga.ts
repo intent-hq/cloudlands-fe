@@ -1,17 +1,27 @@
-import { call, put, takeEvery, type SagaGenerator } from 'typed-redux-saga';
+import { call, put, select, takeEvery, type SagaGenerator } from 'typed-redux-saga';
 import { isDockRenderer, openDockMessageTarget } from '$features/hud/dock-navigation';
 
-import type { TrackedChange } from '$features/file-tracking/types';
+import { ChangeStage, type TrackedChange } from '$features/file-tracking/types';
+import { gitClient } from '$features/git/git.client';
+import { appClient } from '$lib/client';
+import { backendRequest } from '$lib/client/live/backend-transport';
 import {
   downloadAttachment,
   getAttachmentInfo,
   type AttachmentInfo,
 } from '$lib/components/chat/input/context-api';
 import { createLogger } from '$lib/utils/client-logger';
+import { isPlainFolderWorkspace } from '$lib/utils/plain-folder-workspace';
 import { isBinaryExtension } from '$shared/binary-file-extensions';
 import { m } from '$shared/paraglide/messages.js';
+import type { GitStatus, Workspace, WorkspaceId } from '$shared/types';
+import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 import { parseFilePathLineSuffix } from '$shared/utils/link-helpers';
 import type { WorkspaceWindowTarget } from '$shared/workspace-window-target';
+import { getItem } from '@themislib/themis/utils/collections/collection-utils';
+import type { StoreState } from '../../../types';
+import { selectSecondaryRootGitRoots } from '../../git/git-selectors';
+import { selectGitRoots } from '../../git-roots/git-roots-selectors';
 import {
   openTab,
   openTabInAdjacentOrSplit,
@@ -19,8 +29,18 @@ import {
 } from '../../panel-layout/panel-layout-slice';
 import { selectFocusedPanelId } from '../../panel-layout/panel-layout-selectors';
 import type { PanelTab } from '../../panel-layout/panel-layout-types';
+import { showSidebarTabRequested } from '../../sidebar-nav/sidebar-nav-slice';
 import { selectIsWorkspaceCollaborator } from '../../workspace/workspace-selectors';
 import { selectNoteById } from '../../workspace-notes/workspace-notes-selectors';
+import {
+  buildBranchDiffTarget,
+  findSecondaryRootWorkingChange,
+  findWorkingTreeChange,
+  matchSecondaryGitRoot,
+  normalizeWorkspaceFilePath,
+  type BranchNumstatEntry,
+  type ResolvedDiffTarget,
+} from '../utils/resolve-changed-file';
 import {
   chatChangesDedupId,
   openWorkspaceActivityChanges,
@@ -111,6 +131,144 @@ function* openCommit(action: ReturnType<typeof openWorkspaceCommitChangeset>): S
   );
 }
 
+function* resolveChangedFileDiff(
+  workspaceId: string,
+  rawPath: string,
+): SagaGenerator<ResolvedDiffTarget | null> {
+  if (workspaceId === CHIEF_WORKSPACE_ID || isBinaryExtension(rawPath)) return null;
+
+  const state = (yield* select()) as Partial<StoreState> | undefined;
+  const workspaces = state?.workspace?.workspaces;
+  const workspace: Workspace | undefined = workspaces
+    ? getItem(workspaces, workspaceId as Workspace['id'])
+    : undefined;
+  const wsChanges = state?.changes?.byWorkspaceId?.[workspaceId];
+  if ((!workspace && !wsChanges) || isPlainFolderWorkspace(workspace)) return null;
+
+  const workspaceRoot =
+    workspace?.worktreePath || workspace?.repositoryPath || workspace?.path || null;
+  const gitRoots = state?.gitRoots ? yield* selectGitRoots.effect(workspaceId) : [];
+  const secondaryMatch = matchSecondaryGitRoot(rawPath, workspaceRoot, gitRoots);
+  if (secondaryMatch) {
+    try {
+      const statusResult = yield* call(
+        [gitClient, gitClient.getStatus],
+        workspaceId as WorkspaceId,
+        { gitRootId: secondaryMatch.root.id },
+      );
+      if (statusResult?.ok) {
+        const working = findSecondaryRootWorkingChange(
+          secondaryMatch.root,
+          secondaryMatch.relativePath,
+          secondaryMatch.absolutePath,
+          statusResult.data.files,
+        );
+        if (working) return working;
+      }
+    } catch (error) {
+      logger.debug('Secondary root status lookup failed for file link', {
+        workspaceId,
+        gitRootId: secondaryMatch.root.id,
+        error,
+      });
+    }
+
+    const secondaryRoots = state?.git
+      ? yield* selectSecondaryRootGitRoots.effect(workspaceId)
+      : undefined;
+    const secondaryGit = secondaryRoots?.[secondaryMatch.root.id];
+    if (secondaryGit) {
+      const boundary = secondaryMatch.root.registeredCommitSha;
+      const boundaryIndex = boundary
+        ? secondaryGit.commits.findIndex((commit) => commit.hash === boundary)
+        : -1;
+      const scopedCommits =
+        boundaryIndex >= 0 ? secondaryGit.commits.slice(0, boundaryIndex) : secondaryGit.commits;
+      for (const commit of scopedCommits) {
+        const files = secondaryGit.commitFiles[commit.hash];
+        const matched = files?.find(
+          (entry) => normalizeWorkspaceFilePath(entry.path) === secondaryMatch.relativePath,
+        );
+        if (matched) {
+          return {
+            filePath: secondaryMatch.absolutePath,
+            gitRootId: secondaryMatch.root.id,
+            gitRootPath: secondaryMatch.root.path,
+            change: {
+              id: `commit-${commit.hash}-${secondaryMatch.relativePath}`,
+              file: secondaryMatch.absolutePath,
+              relativePath: secondaryMatch.relativePath,
+              status: 'modified',
+              stage: ChangeStage.Committed,
+              commitHash: commit.hash,
+              stats: { additions: matched.additions ?? 0, deletions: matched.deletions ?? 0 },
+              attribution: { timestamp: Date.parse(commit.date) || Date.now() },
+            },
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  const relativePath = normalizeWorkspaceFilePath(rawPath, workspaceRoot);
+  if (!relativePath) return null;
+
+  const trackedChanges = wsChanges?.changes ?? [];
+
+  let liveStatus: GitStatus | null = null;
+  try {
+    liveStatus = yield* call([appClient.git, appClient.git.status], workspaceId);
+  } catch (error) {
+    logger.debug('Working-tree git status lookup failed for file link', { workspaceId, error });
+  }
+
+  const workingChange = findWorkingTreeChange(
+    relativePath,
+    liveStatus ? liveStatus.files : null,
+    trackedChanges,
+  );
+  if (workingChange) {
+    return {
+      change: workingChange,
+      filePath: relativePath,
+    };
+  }
+
+  const baseRef = workspace?.baseRef || undefined;
+  let baseCommitSha = workspace?.baseCommitSha || wsChanges?.boundarySha || undefined;
+  if (!baseRef && !baseCommitSha) {
+    try {
+      const envelope = yield* call([appClient.git, appClient.git.commitsWithBoundary], workspaceId);
+      baseCommitSha = envelope?.boundarySha || undefined;
+    } catch (error) {
+      logger.debug('Boundary lookup failed for file link', { workspaceId, error });
+    }
+  }
+
+  if (baseRef || baseCommitSha) {
+    try {
+      const numstat = yield* call(backendRequest<BranchNumstatEntry[]>, 'git.numstat', {
+        workspaceId,
+        ...(baseRef ? { baseRef } : {}),
+        ...(baseCommitSha ? { baseCommitSha } : {}),
+        targetRef: 'HEAD',
+        paths: [relativePath],
+      });
+      const branchTarget = buildBranchDiffTarget(
+        relativePath,
+        Array.isArray(numstat) ? numstat : [],
+        { baseRef, baseCommitSha },
+      );
+      if (branchTarget) return branchTarget;
+    } catch (error) {
+      logger.debug('Branch numstat lookup failed for file link', { workspaceId, error });
+    }
+  }
+
+  return null;
+}
+
 function* openFile(action: ReturnType<typeof openWorkspaceFile>): SagaGenerator<void> {
   const [workspaceId, filePath, options] = action.payload;
   if (!workspaceId || !filePath) return;
@@ -118,6 +276,30 @@ function* openFile(action: ReturnType<typeof openWorkspaceFile>): SagaGenerator<
     ? { path: filePath, line: undefined }
     : parseFilePathLineSuffix(filePath);
   const line = options?.line !== undefined ? options.line : parsed.line;
+
+  if (options?.preferDiffIfChanged && !options.gitRootId && !isDockRenderer()) {
+    const resolvedDiff = yield* call(resolveChangedFileDiff, workspaceId, parsed.path);
+    if (resolvedDiff) {
+      yield* put(showSidebarTabRequested(workspaceId, 'changes'));
+      yield* put(
+        openWorkspaceDiff(workspaceId, resolvedDiff.change, {
+          changeId: resolvedDiff.change.id,
+          filePath: resolvedDiff.filePath,
+          forceUpdate: true,
+          openInAdjacentPanel: options.openInAdjacentPanel ?? false,
+          sourcePanelId: options.sourcePanelId,
+          ...(resolvedDiff.branchBaseRef ? { branchBaseRef: resolvedDiff.branchBaseRef } : {}),
+          ...(resolvedDiff.branchBaseCommitSha
+            ? { branchBaseCommitSha: resolvedDiff.branchBaseCommitSha }
+            : {}),
+          ...(resolvedDiff.gitRootId ? { gitRootId: resolvedDiff.gitRootId } : {}),
+          ...(resolvedDiff.gitRootPath ? { gitRootPath: resolvedDiff.gitRootPath } : {}),
+        }),
+      );
+      return;
+    }
+  }
+
   yield* openWorkspaceTab(
     workspaceId,
     {

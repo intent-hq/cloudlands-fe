@@ -182,7 +182,7 @@ export function registerAllTabTypes(): void {
     get categoryLabel() {
       return m.layout_tabTypes_changes_category();
     },
-    sidebarTabId: 'files',
+    sidebarTabId: 'changes',
     renameable: false,
   });
 
