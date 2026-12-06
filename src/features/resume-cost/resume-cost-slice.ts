@@ -4,7 +4,7 @@ import type { DockConversationPrompt } from '$store/renderer/slices/dock-convers
 import type { ResumeChoice, ResumeCostState, ResumePromptInfo } from './resume-cost-types';
 import type { HandOffOutcome, HandOffRequest } from './utils/hand-off';
 
-export const initialState: ResumeCostState = {
+const initialState: ResumeCostState = {
   promptEnabled: null,
   promptThresholdTokens: null,
   dockPrompt: null,

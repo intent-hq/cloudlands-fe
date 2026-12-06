@@ -11,7 +11,7 @@ import type { AgentContextUsage } from '$shared/types/agent-session';
 import { classifyAgentScope, type AgentScopeInputs } from '$shared/utils/agent-scope';
 import type { ResumePromptInfo } from '../resume-cost-types';
 
-export interface ResumePromptSession extends AgentScopeInputs {
+interface ResumePromptSession extends AgentScopeInputs {
   id: string;
   contextUsage?: AgentContextUsage | null;
   compactable?: boolean | null;
@@ -34,7 +34,10 @@ export interface ResumePromptInputs {
   now: number;
 }
 
-/** The cache of this usage report has expired at `now`; false when the daemon gave no expiry. */
+/**
+ * The cache of this usage report has expired at `now`; false when the daemon gave no expiry.
+ * @internal
+ */
 export function isCacheExpired(usage: AgentContextUsage | null | undefined, now: number): boolean {
   if (!usage?.cacheExpiresAt) return false;
   const expiresAt = Date.parse(usage.cacheExpiresAt);

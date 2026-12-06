@@ -10,7 +10,7 @@ import { m } from '$shared/paraglide/messages.js';
  */
 
 /** Where the successor starts; absent lets the daemon reuse the source's placement. */
-export type HandOffPlacement = { target: 'remote'; nodeId: string };
+type HandOffPlacement = { target: 'remote'; nodeId: string };
 
 export interface HandOffRequest {
   workspaceId: string;
