@@ -4,6 +4,21 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.432.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.431.4...v2.432.0) (2026-12-06)
+
+
+### 🚀 Features
+
+* **providers:** add Gemini API key profiles and Set API key for Antigravity ([#5439](https://github.com/intent-hq/cloudlands-fe/issues/5439)) ([d33b363](https://github.com/intent-hq/cloudlands-fe/commit/d33b363015d6cb5028e50378fa764fc1e50fc82e))
+* **providers:** add guided Claude Code sign-in flow UI ([#5441](https://github.com/intent-hq/cloudlands-fe/issues/5441)) ([1da16b9](https://github.com/intent-hq/cloudlands-fe/commit/1da16b99dc75de97a6e2318c0d28d79627b9b184))
+* **remote-machines:** rename disconnected runner and host state to standby ([#5446](https://github.com/intent-hq/cloudlands-fe/issues/5446)) ([7b31b52](https://github.com/intent-hq/cloudlands-fe/commit/7b31b52f520676e714d8c5a959036d0a2050a3d3))
+* **terminal:** add a default action for terminal link clicks ([#5452](https://github.com/intent-hq/cloudlands-fe/issues/5452)) ([9baf7e9](https://github.com/intent-hq/cloudlands-fe/commit/9baf7e9dd231b1cf5e67af1cabcea85a22c595c6))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.364 ([#5456](https://github.com/intent-hq/cloudlands-fe/issues/5456)) ([782c677](https://github.com/intent-hq/cloudlands-fe/commit/782c6770fd2ae6b8db7c8e683a3a01d9f0f6c6d5))
+
 ## [2.431.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.431.3...v2.431.4) (2026-12-06)
 
 
