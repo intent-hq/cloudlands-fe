@@ -43,6 +43,19 @@ describe('buildHandOffKickoff', () => {
     expect(text).toContain('…');
   });
 
+  it('does not call the earliest message read the original request when older ones were not read', () => {
+    const text = buildHandOffKickoff({
+      agentId: 'a',
+      agentName: 'A',
+      userMessages: ['Investigate the cache', 'Now fix it'],
+      historyComplete: false,
+      laterTotal: 4_000,
+    });
+    expect(text).not.toContain('Original request');
+    expect(text).toContain('> Investigate the cache');
+    expect(text).toContain('(latest 1 of 4000)');
+  });
+
   it('omits empty sections', () => {
     const text = buildHandOffKickoff({ agentId: 'a', agentName: 'A', userMessages: [] });
     expect(text).not.toContain('Original request');

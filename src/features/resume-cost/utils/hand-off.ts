@@ -44,8 +44,18 @@ export type HandOffOutcome = { ok: true; result: HandOffResult } | { ok: false; 
 export interface HandOffKickoffInput {
   agentId: string;
   agentName: string;
-  /** User-authored messages, oldest first (from `agent.listUserMessages`). */
+  /**
+   * User-authored messages, oldest first (from `agent.listUserMessages`): the
+   * earliest one read, then the latest later ones.
+   */
   userMessages: string[];
+  /**
+   * The read reached the start of the history, so the first message is the
+   * original request. Defaults to true.
+   */
+  historyComplete?: boolean;
+  /** Later messages in the whole history, when more exist than were read. */
+  laterTotal?: number;
   lastResponse?: string | null;
   taskNoteId?: string | null;
   prMonitors?: Array<{ repo: string; prNumber: number; title?: string }>;
@@ -83,13 +93,16 @@ export function buildHandOffKickoff(input: HandOffKickoffInput): string {
     `Its full conversation stays readable: call \`ws.agent.readConversation(${JSON.stringify(agentId)})\` (and \`ws.agent.getMessageBlock\` for long blocks) whenever you need detail. Read only what you need.`,
   ];
   const [first, ...later] = input.userMessages.map((text) => text.trim()).filter(Boolean);
-  if (first) sections.push(`Original request:\n${quote(trim(first, FIRST_MESSAGE_LIMIT))}`);
+  if (first)
+    sections.push(
+      `${input.historyComplete === false ? 'Earliest message read (older ones were not read)' : 'Original request'}:\n${quote(trim(first, FIRST_MESSAGE_LIMIT))}`,
+    );
   const recent = later.slice(-LATER_MESSAGE_COUNT);
   if (recent.length > 0) {
-    const omitted = later.length - recent.length;
+    const total = Math.max(later.length, input.laterTotal ?? 0);
     sections.push(
       [
-        `Later messages from the user${omitted > 0 ? ` (latest ${recent.length} of ${later.length})` : ''}, oldest first:`,
+        `Later messages from the user${total > recent.length ? ` (latest ${recent.length} of ${total})` : ''}, oldest first:`,
         ...recent.map((text) => `- ${trim(text, LATER_MESSAGE_LIMIT).replace(/\n+/g, ' ')}`),
       ].join('\n'),
     );
