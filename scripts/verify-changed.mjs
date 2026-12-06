@@ -490,11 +490,12 @@ function importTargets(source, file, root) {
   return targets;
 }
 
-// Above this many selected specs the full suite runs instead; specs are never
-// dropped to fit. Of 455 specs, a leaf component reaches 0-30, a shared chat
-// component 66-170 (ScrollToBottomButton.svelte: 109), and a hub store nearly
-// all, where the full suite costs little more.
-export const CT_RELATED_CAP = 200;
+// Above this many selected specs the full suite runs instead, which
+// --skip-ct-full defers; specs are never dropped to fit. Of 465 specs, most
+// components reach 0-40 (about 10 minutes locally) and the rest jump past 100:
+// McpIcon.svelte reached 162 through AgentPreviewToolLabel.svelte, 42 minutes
+// that the old 200-spec cap could not defer (cloudlands-fe#5414).
+export const CT_RELATED_CAP = 40;
 
 function isSourceFile(file, root) {
   try {
@@ -551,10 +552,7 @@ export function findRelatedCtTests(files, options = {}) {
     (file) => CODE_EXTENSIONS.has(extname(file)) && !UNIT_TEST_RE.test(file),
   );
   if (!queue.length) return [...selected].sort();
-  const ctTests = options.ctTests ?? listCtTests(root);
-  const readText = options.readText ?? defaultReadText(root);
-  const specs = new Set(ctTests);
-  const importers = importGraph(ctTests, root, readText, CT_HARNESS_WIDE_FILES);
+  const { specs, importers } = ctImportGraph(root, options);
   const seen = new Set();
   while (queue.length) {
     const file = queue.pop();
@@ -566,6 +564,65 @@ export function findRelatedCtTests(files, options = {}) {
     }
   }
   return [...selected].sort();
+}
+
+function ctImportGraph(root, options) {
+  const ctTests = options.ctTests ?? listCtTests(root);
+  const readText = options.readText ?? defaultReadText(root);
+  return {
+    specs: new Set(ctTests),
+    importers: importGraph(ctTests, root, readText, CT_HARNESS_WIDE_FILES),
+  };
+}
+
+// Breadth-first through importers: every spec `start` reaches, and the
+// shortest import chain from `start` to the nearest one.
+function reachSpecs(start, specs, importers) {
+  const parent = new Map([[start, null]]);
+  const queue = [start];
+  const reached = new Set();
+  let nearest = null;
+  for (let index = 0; index < queue.length; index++) {
+    const file = queue[index];
+    if (specs.has(file)) {
+      reached.add(file);
+      nearest ??= file;
+    }
+    for (const importer of importers.get(file) ?? []) {
+      if (parent.has(importer)) continue;
+      parent.set(importer, file);
+      queue.push(importer);
+    }
+  }
+  const path = [];
+  for (let file = nearest; file !== null; file = parent.get(file)) path.unshift(file);
+  return { reached, path };
+}
+
+// Which changed files select the related specs, widest first. Each names the
+// direct importer that reaches the most specs and the shortest chain through
+// it, so a wide fan-out points at the shared module that causes it.
+export function ctFanOut(files, options = {}) {
+  const { specs, importers } = ctImportGraph(options.root ?? REPO_ROOT, options);
+  const entries = [];
+  for (const file of new Set(files)) {
+    if (specs.has(file)) continue;
+    const { reached } = reachSpecs(file, specs, importers);
+    if (!reached.size) continue;
+    let widest = null;
+    for (const importer of [...(importers.get(file) ?? [])].sort()) {
+      const reach = reachSpecs(importer, specs, importers);
+      if (reach.reached.size > (widest?.reached.size ?? 0)) widest = { importer, ...reach };
+    }
+    entries.push({
+      file,
+      specs: reached.size,
+      via: widest?.importer ?? null,
+      viaSpecs: widest?.reached.size ?? 0,
+      path: widest ? [file, ...widest.path] : [file],
+    });
+  }
+  return entries.sort((a, b) => b.specs - a.specs || a.file.localeCompare(b.file));
 }
 
 function isExisting(file, root) {
@@ -1219,20 +1276,19 @@ export function createVerificationPlan(files, options = {}) {
   }
   // A skipped full suite still runs the specs that import a changed file, except
   // through the harness every spec imports, which would select them all again.
-  // Past CT_RELATED_CAP the related specs are the full suite in all but name,
-  // so a skipped full suite runs none of them.
+  // Past CT_RELATED_CAP the related specs become a full-suite sweep, so a
+  // skipped full suite runs only the changed specs.
+  const ctInputs = [...files.filter((file) => !CT_HARNESS_WIDE_FILES.has(file)), ...directCt];
+  const ctOptions = { root, ctTests: options.ctTests, readText: options.readText };
   let relatedCt =
-    fullCtReasons.length > 0 && !options.skipCtFull
-      ? []
-      : findRelatedCtTests(
-          [...files.filter((file) => !CT_HARNESS_WIDE_FILES.has(file)), ...directCt],
-          { root, ctTests: options.ctTests, readText: options.readText },
-        );
+    fullCtReasons.length > 0 && !options.skipCtFull ? [] : findRelatedCtTests(ctInputs, ctOptions);
+  let ctFanOutEntries = [];
   if (relatedCt.length > CT_RELATED_CAP) {
     fullCtReasons.push(
       `${relatedCt.length} related component test specs (over the ${CT_RELATED_CAP}-spec cap)`,
     );
-    relatedCt = [];
+    ctFanOutEntries = ctFanOut(ctInputs, ctOptions);
+    relatedCt = directCt;
   }
   const fullCt = fullCtReasons.length > 0 && !options.skipCtFull;
   if (fullCt)
@@ -1248,7 +1304,9 @@ export function createVerificationPlan(files, options = {}) {
     checks.push(
       playwrightCommand(
         'ct-related',
-        'Playwright component tests (import graph)',
+        ctFanOutEntries.length
+          ? 'Playwright component tests (changed specs)'
+          : 'Playwright component tests (import graph)',
         ['run', 'test:ct', '--', PLAYWRIGHT_RETRIES_ARG, ...relatedCt],
         'ct',
       ),
@@ -1311,6 +1369,7 @@ export function createVerificationPlan(files, options = {}) {
     prerequisites,
     checks,
     fullCtReasons,
+    ctFanOut: ctFanOutEntries,
     skipped:
       fullCtReasons.length && options.skipCtFull
         ? [
@@ -1366,6 +1425,7 @@ export function printPlan(plan, dryRun, log = console.log) {
       `verify:changed: --skip-ct-full: skipping the full component suite selected by ${skipped.reasons.join(', ')}; run it separately with: ${skipped.command}`,
     );
   }
+  printCtFanOut(plan.ctFanOut ?? [], log);
   const blocking = new Set((plan.blockingTriggerViolations ?? []).map((entry) => entry.path));
   const outside = (plan.triggerViolations ?? []).filter((file) => !blocking.has(file));
   if (outside.length) {
@@ -1392,6 +1452,20 @@ export function printPlan(plan, dryRun, log = console.log) {
     );
   }
   if (dryRun) log('verify:changed: dry-run; no commands were run');
+}
+
+const CT_FAN_OUT_SHOWN = 5;
+
+function printCtFanOut(entries, log) {
+  if (!entries.length) return;
+  log('verify:changed: component test fan-out by changed file:');
+  for (const entry of entries.slice(0, CT_FAN_OUT_SHOWN)) {
+    const via = entry.via ? `, ${entry.viaSpecs} via ${entry.via}` : '';
+    log(`  - ${entry.file}: ${entry.specs} spec(s)${via}`);
+    if (entry.path.length > 1) log(`      ${entry.path.join(' -> ')}`);
+  }
+  const more = entries.length - CT_FAN_OUT_SHOWN;
+  if (more > 0) log(`  ... and ${more} more file(s)`);
 }
 
 const activeChildren = new Set();
@@ -2049,7 +2123,7 @@ export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, opt
       '  --keep-going: after a failed check, still run (and record) every remaining check, then fail listing all failed checks; prerequisites still stop the run.',
     );
     log(
-      `  --skip-ct-full: leave out the full Playwright component suite (${CT_FULL_EXPECTED_DURATION}) that CT-contract paths such as src/app.css select; changed specs still run. coverage.json records the skip. Run the suite separately with ${CT_FULL_SEPARATE_COMMAND}, the sharded full run, which like CI leaves out @quarantine tests and fails on flaky ones.`,
+      `  --skip-ct-full: leave out the full Playwright component suite (${CT_FULL_EXPECTED_DURATION}) that CT-contract paths such as src/app.css, or changes reaching more than ${CT_RELATED_CAP} component specs, select; changed specs still run. coverage.json records the skip. Run the suite separately with ${CT_FULL_SEPARATE_COMMAND}, the sharded full run, which like CI leaves out @quarantine tests and fails on flaky ones.`,
     );
     log(
       "  Each check's output is saved to <record>/logs/<check id>.log; a failure prints its log path and last lines.",
