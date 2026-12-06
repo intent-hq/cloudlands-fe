@@ -99,6 +99,7 @@ describe('HandOffAgentModal', () => {
         provider: 'codex',
         model: 'gpt-5.5',
         reasoningEffort: 'high',
+        idempotencyKey: expect.any(String),
       },
       { sourcePanelId: 'panel-1' },
     ]);
@@ -115,6 +116,28 @@ describe('HandOffAgentModal', () => {
     expect(await screen.findByText('No capacity')).toBeTruthy();
     expect(onDone).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('retries with the same idempotency key so the daemon never starts a second successor', async () => {
+    let calls = 0;
+    const dispatch = stubDispatch(() =>
+      Promise.resolve(++calls === 1 ? { ok: false, error: 'Connection lost' } : outcome),
+    );
+    const onDone = vi.fn();
+    await renderModal({ kickoff: 'Kickoff', onDone });
+
+    await fireEvent.click(sendButton());
+    await screen.findByText('Connection lost');
+    await fireEvent.click(sendButton());
+
+    await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+    const keys = dispatch.mock.calls
+      .map(([action]) => action as unknown as Dispatched)
+      .filter((action) => action.type === agentHandOffRequested.type)
+      .map((action) => (action.payload?.[0] as { idempotencyKey?: string }).idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
   });
 
   it('disables Send for a blank message', async () => {

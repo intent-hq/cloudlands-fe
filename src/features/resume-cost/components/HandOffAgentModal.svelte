@@ -86,6 +86,9 @@
   let text = $state(kickoffProp !== undefined ? composeHandOffMessage(kickoffProp, draft) : '');
   // svelte-ignore state_referenced_locally -- intentional snapshot of the props at mount
   let loading = $state(kickoffProp === undefined);
+  // One key per dialog: a retry after a lost response replays the first
+  // call's result instead of creating a second successor.
+  const idempotencyKey = crypto.randomUUID();
   let sending = $state(false);
   let error = $state<string | null>(null);
 
@@ -136,6 +139,7 @@
             ...(modelId ? { model: modelId } : {}),
             ...(reasoningEffort ? { reasoningEffort } : {}),
             ...(placement ? { placement } : {}),
+            idempotencyKey,
           },
           sourcePanelId ? { sourcePanelId } : undefined,
         ),
