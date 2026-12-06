@@ -1,4 +1,5 @@
 import { isSteerUnsupportedError } from '$features/agent-steer/steer-unsupported';
+import { isAgentBusyError } from '$features/resume-cost/utils/agent-busy';
 import { loadChatTranscript } from './chat-read-service';
 import {
   selectSubmissionIsCurrent,
@@ -451,35 +452,50 @@ export async function sendMessage(
                       ...(options.messageMetadata
                         ? { messageMetadata: options.messageMetadata }
                         : {}),
+                      ...(options.noteIds?.length ? { noteIds: options.noteIds } : {}),
+                      ...(options.contextReferences?.length
+                        ? { contextReferences: options.contextReferences }
+                        : {}),
                     },
                   });
+                const sendOrdinary = (priority: typeof options.priority) =>
+                  backendRequest<Record<string, unknown>>('agent.sendMessage', {
+                    agentId,
+                    ...(supported && submission ? { messageId: submission.id } : {}),
+                    workspaceId: workspace.id,
+                    content,
+                    model: wireModel,
+                    contextReferences: options.contextReferences,
+                    imageBlocks: options.imageBlocks,
+                    fileBlocks: options.fileBlocks,
+                    noteIds: options.noteIds,
+                    stdinContext: options.stdinContext,
+                    // Pre-assigned assistant message ID so backend uses the same ID as the renderer
+                    assistantMessageId,
+                    userAppMessageId,
+                    assistantAppMessageId,
+                    // Message priority for force-send interrupt or steer (PROTOCOL.md §5.5)
+                    priority,
+                    // Opaque per-message tag persisted on the user row
+                    // (PROTOCOL.md §5.5) — omitted entirely when absent so
+                    // ordinary sends keep their exact request shape.
+                    ...(options.messageMetadata
+                      ? { messageMetadata: options.messageMetadata }
+                      : {}),
+                  });
+                // A turn started between the prompt and the click (a hook or
+                // monitor wake, a queue drain): the daemon queued nothing, so
+                // send the draft ordinarily, as the contract asks.
                 const sendWithPriority = (priority: typeof options.priority) =>
                   options.compactFirst
-                    ? compactThenSend()
-                    : backendRequest<Record<string, unknown>>('agent.sendMessage', {
-                        agentId,
-                        ...(supported && submission ? { messageId: submission.id } : {}),
-                        workspaceId: workspace.id,
-                        content,
-                        model: wireModel,
-                        contextReferences: options.contextReferences,
-                        imageBlocks: options.imageBlocks,
-                        fileBlocks: options.fileBlocks,
-                        noteIds: options.noteIds,
-                        stdinContext: options.stdinContext,
-                        // Pre-assigned assistant message ID so backend uses the same ID as the renderer
-                        assistantMessageId,
-                        userAppMessageId,
-                        assistantAppMessageId,
-                        // Message priority for force-send interrupt or steer (PROTOCOL.md §5.5)
-                        priority,
-                        // Opaque per-message tag persisted on the user row
-                        // (PROTOCOL.md §5.5) — omitted entirely when absent so
-                        // ordinary sends keep their exact request shape.
-                        ...(options.messageMetadata
-                          ? { messageMetadata: options.messageMetadata }
-                          : {}),
-                      });
+                    ? compactThenSend().catch((error: unknown) => {
+                        if (!isCurrent() || !isAgentBusyError(error)) throw error;
+                        logger.info('Compact refused (agent_busy); sending ordinarily', {
+                          agentId,
+                        });
+                        return sendOrdinary(priority);
+                      })
+                    : sendOrdinary(priority);
                 const response = await sendWithPriority(options.priority)
                   .catch((error: unknown) => {
                     // The agent lost steer support after the keypress: the
