@@ -78,7 +78,7 @@ import {
   providerSwitchRunFinished,
   providerSwitchRunStarted,
 } from '../../provider-switch-dialog/provider-switch-dialog-slice';
-import { selectCanAdministerHost } from '../../principal/principal-selectors';
+import { selectHostAdministrationContext } from '../../principal/principal-selectors';
 import { selectProviderSwitchDialog } from '../../provider-switch-dialog/provider-switch-dialog-selectors';
 import type {
   ProviderSwitchDialogAgent,
@@ -406,9 +406,12 @@ function* rememberChoices(rows: ProviderSwitchDialogRow[]): SagaGenerator<void> 
       ? [{ providerRef: row.providerRef, model: row.model, target: row.selection }]
       : [],
   );
-  if (entries.length === 0 || !(yield* selectCanAdministerHost.effect())) return;
+  if (entries.length === 0) return;
+  const hostContext = yield* selectHostAdministrationContext.effect();
+  if (!hostContext) return;
   const bag = yield* call(readProviderSwitchBag);
   if (bag === null) return;
+  if ((yield* selectHostAdministrationContext.effect()) !== hostContext) return;
   try {
     yield* call(
       [appClient.settings, appClient.settings.update],
