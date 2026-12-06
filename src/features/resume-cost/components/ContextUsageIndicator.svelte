@@ -12,6 +12,7 @@
   import { cn } from '$lib/utils';
   import { m } from '$shared/paraglide/messages.js';
   import type { AgentContextUsage } from '$shared/types/agent-session';
+  import { isExpiredAboveThreshold } from '../utils/resume-prompt';
 
   interface Props {
     usage: AgentContextUsage | null | undefined;
@@ -40,7 +41,7 @@
   });
 
   const expired = $derived(
-    !!usage && Number.isFinite(expiresAt) && clock >= expiresAt && usage.used >= thresholdTokens,
+    cacheStateSupported && isExpiredAboveThreshold(usage, thresholdTokens, clock),
   );
   const sizeLabel = $derived(
     usage

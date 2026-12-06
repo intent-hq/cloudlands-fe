@@ -289,8 +289,9 @@
         contextLeftBehind: held.prompt.contextItems.length > 0,
       };
   }
-  // The successor got the draft (the saga opens it in the dock): clear the old
-  // agent's draft unless the user typed since.
+  // The successor got the draft (the saga opens it as an agent tab; the dock
+  // stays on the retired agent): clear the old agent's draft unless the user
+  // typed since.
   function handOffDone(): void {
     const held = handOff;
     handOff = null;

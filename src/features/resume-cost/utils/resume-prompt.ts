@@ -44,13 +44,25 @@ export function isCacheExpired(usage: AgentContextUsage | null | undefined, now:
   return Number.isFinite(expiresAt) && now >= expiresAt;
 }
 
+/**
+ * The context is at or above the threshold and its cache has expired: the
+ * next message re-sends it in full. The header chip and the prompt share it.
+ */
+export function isExpiredAboveThreshold(
+  usage: AgentContextUsage | null | undefined,
+  thresholdTokens: number,
+  now: number,
+): boolean {
+  return !!usage && usage.used >= thresholdTokens && isCacheExpired(usage, now);
+}
+
 /** What to show before this send, or `null` to send without asking. */
 export function resumePromptFor(inputs: ResumePromptInputs): ResumePromptInfo | null {
   const { session, now } = inputs;
   if (!inputs.compactSupported || !inputs.enabled || !session) return null;
   if (session.retiredAt || inputs.responding || session.turnInFlight === true) return null;
   const usage = session.contextUsage;
-  if (!usage || usage.used < inputs.thresholdTokens || !isCacheExpired(usage, now)) return null;
+  if (!usage || !isExpiredAboveThreshold(usage, inputs.thresholdTokens, now)) return null;
   const updatedAt = Date.parse(usage.updatedAt);
   return {
     agentId: session.id,
