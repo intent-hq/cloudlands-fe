@@ -67,8 +67,8 @@ function usableCloudEntry(
   );
 }
 
-/** Disconnected machines connect on demand; the other states can't start an agent. */
-const USABLE_STATES = new Set<RemoteMachineState>(['connected', 'disconnected']);
+/** Standby machines connect on demand; the other states can't start an agent. */
+const USABLE_STATES = new Set<RemoteMachineState>(['connected', 'standby']);
 
 function unusableReason(state: RemoteMachineState): string | undefined {
   switch (state) {
