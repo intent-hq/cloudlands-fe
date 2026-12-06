@@ -21,6 +21,12 @@ export interface HandOffRequest {
   model?: string;
   reasoningEffort?: string;
   placement?: HandOffPlacement;
+  /**
+   * Replay key: the daemon records the result under (caller, `fromAgentId`,
+   * key), so a retry after a lost response returns the same successor
+   * instead of starting a second one. One per dialog submit, reused on retry.
+   */
+  idempotencyKey?: string;
 }
 
 /** `agent.handOff` result (wire shape). */
@@ -28,9 +34,9 @@ export interface HandOffResult {
   agentId: string;
   agentName: string;
   retired: boolean;
-  retireSkippedReason?: 'active_children' | 'failed';
+  retireSkippedReason?: 'active_children' | 'transfer_failed';
   transferred: { prMonitors: number; watches: number; taskNoteId?: string };
-  failedStep?: 'transfer_pr_monitors' | 'transfer_watches' | 'transfer_task' | 'retire' | string;
+  failedStep?: 'transfer_pr_monitors' | 'transfer_watches' | 'transfer_task' | 'retire';
 }
 
 export type HandOffOutcome = { ok: true; result: HandOffResult } | { ok: false; error: string };
@@ -141,10 +147,12 @@ export function handOffNotice(result: HandOffResult): string | null {
       return m.resumeCost_handOff_partialWatches_warning();
     case 'transfer_task':
       return m.resumeCost_handOff_partialTask_warning();
+    case 'retire':
     case undefined:
       break;
     default:
-      if (result.failedStep !== 'retire') return m.resumeCost_handOff_partial_warning();
+      // A step a newer daemon added: say only that the hand-off did not finish.
+      return m.resumeCost_handOff_partial_warning();
   }
   if (result.retired) return null;
   return result.retireSkippedReason === 'active_children'

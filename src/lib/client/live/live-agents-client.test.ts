@@ -3875,6 +3875,7 @@ describe('resume cost (PROTOCOL methods/agents.md "Resume cost")', () => {
       message: 'Kickoff',
       model: 'gpt-5.5',
       placement: { target: 'remote', nodeId: 'node-1' },
+      idempotencyKey: 'handoff-key-1',
     });
     expect(backend.requests[0]).toEqual({
       method: 'agent.handOff',
@@ -3884,6 +3885,7 @@ describe('resume cost (PROTOCOL methods/agents.md "Resume cost")', () => {
         message: 'Kickoff',
         model: 'gpt-5.5',
         placement: { target: 'remote', nodeId: 'node-1' },
+        idempotencyKey: 'handoff-key-1',
       },
     });
     expect(outcome).toEqual({ ok: true, result });

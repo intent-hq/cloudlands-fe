@@ -85,17 +85,24 @@ describe('handOffNotice', () => {
     expect(handOffNotice({ ...ok, retired: false, failedStep: 'transfer_task' })).toBe(
       m.resumeCost_handOff_partialTask_warning(),
     );
-    expect(handOffNotice({ ...ok, retired: false, failedStep: 'future_step' })).toBe(
-      m.resumeCost_handOff_partial_warning(),
-    );
+    expect(
+      handOffNotice({
+        ...ok,
+        retired: false,
+        failedStep: 'future_step' as HandOffResult['failedStep'],
+      }),
+    ).toBe(m.resumeCost_handOff_partial_warning());
   });
 
   it('explains a skipped or failed retire', () => {
     expect(handOffNotice({ ...ok, retired: false, retireSkippedReason: 'active_children' })).toBe(
       m.resumeCost_handOff_retireSkippedChildren_warning(),
     );
-    expect(
-      handOffNotice({ ...ok, retired: false, retireSkippedReason: 'failed', failedStep: 'retire' }),
-    ).toBe(m.resumeCost_handOff_retireFailed_warning());
+    expect(handOffNotice({ ...ok, retired: false, failedStep: 'retire' })).toBe(
+      m.resumeCost_handOff_retireFailed_warning(),
+    );
+    expect(handOffNotice({ ...ok, retired: false, retireSkippedReason: 'transfer_failed' })).toBe(
+      m.resumeCost_handOff_retireFailed_warning(),
+    );
   });
 });
