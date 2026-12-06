@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.431.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.430.0...v2.431.0) (2026-12-06)
+
+
+### 🚀 Features
+
+* **eslint:** enforce host-scoped settings writes and fix bulk provider-switch saga ([#5436](https://github.com/intent-hq/cloudlands-fe/issues/5436)) ([a2b04d3](https://github.com/intent-hq/cloudlands-fe/commit/a2b04d3b354d81e47a43df36077c1ceedf4d990b))
+
+
+### 🐛 Bug Fixes
+
+* **remote-machines:** show Starting &lt;provider&gt; label after setup finishes ([#5434](https://github.com/intent-hq/cloudlands-fe/issues/5434)) ([448c62c](https://github.com/intent-hq/cloudlands-fe/commit/448c62ce2dbb7645f604629177bd272284f2050f))
+
 ## [2.430.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.429.0...v2.430.0) (2026-12-06)
 
 
