@@ -78,6 +78,8 @@ export type ProviderProfilesState = {
 type ProviderProfileSetupPhase =
   | 'saving'
   | 'openingTerminal'
+  /** Handed off to the guided Claude auth dialog (`providers.authFlow.*`). */
+  | 'guidedSignIn'
   | 'waiting'
   | 'stillWaiting'
   | 'signedIn'
