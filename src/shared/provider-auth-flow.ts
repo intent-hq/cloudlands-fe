@@ -80,6 +80,7 @@ export interface CancelProviderAuthFlowResponse {
 
 export interface ProviderAuthCallbackRelayResult {
   ok: boolean;
+  listening?: boolean;
   query?: string;
   unsupported?: boolean;
   reason?: 'stopped' | 'port-in-use' | 'timeout' | 'invalid-port' | 'error';

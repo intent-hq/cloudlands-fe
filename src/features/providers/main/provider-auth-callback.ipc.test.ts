@@ -3,7 +3,12 @@ import http from 'node:http';
 import net from 'node:net';
 import type { WebContents } from 'electron';
 import { afterEach, describe, expect, it } from 'vitest';
-import { startCallbackRelay, stopCallbackRelay } from './provider-auth-callback.ipc';
+import {
+  bindCallbackRelay,
+  startCallbackRelay,
+  stopCallbackRelay,
+  waitCallbackRelay,
+} from './provider-auth-callback.ipc';
 
 function getFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -85,5 +90,21 @@ describe('provider-auth-callback.ipc', () => {
 
     (fakeSender as unknown as EventEmitter).emit('did-navigate');
     await expect(relayPromise).resolves.toEqual({ ok: false, reason: 'stopped' });
+  });
+
+  it('acknowledges listening readiness on bind before awaiting the callback', async () => {
+    const port = await getFreePort();
+    await expect(bindCallbackRelay(port, undefined, 5000)).resolves.toEqual({
+      ok: true,
+      listening: true,
+    });
+
+    const waitPromise = waitCallbackRelay(port);
+    const res = await httpGet(port, '/callback?code=early1&state=st1');
+    expect(res.status).toBe(200);
+    await expect(waitPromise).resolves.toEqual({
+      ok: true,
+      query: 'code=early1&state=st1',
+    });
   });
 });

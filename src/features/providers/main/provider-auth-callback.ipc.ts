@@ -29,8 +29,10 @@ const SUCCESS_HTML = `<!doctype html>
 </html>`;
 
 interface ActiveRelay {
+  port: number;
   server: http.Server;
   finish: (result: ProviderAuthCallbackRelayResult) => void;
+  resultPromise: Promise<ProviderAuthCallbackRelayResult>;
 }
 
 let activeRelay: ActiveRelay | null = null;
@@ -61,7 +63,7 @@ function parseCallbackQuery(urlStr: string | undefined): string | null {
 }
 
 /** @internal */
-export function startCallbackRelay(
+export function bindCallbackRelay(
   port: number,
   sender?: WebContents,
   timeoutMs: number = RELAY_TIMEOUT_MS,
@@ -72,10 +74,22 @@ export function startCallbackRelay(
 
   stopActiveRelay('stopped');
 
-  return new Promise<ProviderAuthCallbackRelayResult>((resolve) => {
+  let resolveResult!: (result: ProviderAuthCallbackRelayResult) => void;
+  const resultPromise = new Promise<ProviderAuthCallbackRelayResult>((resolve) => {
+    resolveResult = resolve;
+  });
+
+  return new Promise<ProviderAuthCallbackRelayResult>((resolveBind) => {
     let settled = false;
+    let bindSettled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let detachSender: (() => void) | null = null;
+
+    const finishBind = (result: ProviderAuthCallbackRelayResult) => {
+      if (bindSettled) return;
+      bindSettled = true;
+      resolveBind(result);
+    };
 
     const server = http.createServer((req, res) => {
       if (req.method !== 'GET') {
@@ -123,10 +137,11 @@ export function startCallbackRelay(
       } catch {
         // Ignore close errors during teardown.
       }
-      resolve(result);
+      finishBind(result);
+      resolveResult(result);
     };
 
-    activeRelay = { server, finish };
+    activeRelay = { port, server, finish, resultPromise };
 
     if (sender) {
       const onGone = () => finish({ ok: false, reason: 'stopped' });
@@ -143,6 +158,10 @@ export function startCallbackRelay(
     timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), timeoutMs);
     timer.unref?.();
 
+    server.once('listening', () => {
+      finishBind({ ok: true, listening: true });
+    });
+
     server.once('error', (err: NodeJS.ErrnoException) => {
       finish({
         ok: false,
@@ -152,6 +171,25 @@ export function startCallbackRelay(
 
     server.listen(port, '127.0.0.1');
   });
+}
+
+/** @internal */
+export function waitCallbackRelay(port: number): Promise<ProviderAuthCallbackRelayResult> {
+  if (!activeRelay || activeRelay.port !== port) {
+    return Promise.resolve({ ok: false, reason: 'stopped' });
+  }
+  return activeRelay.resultPromise;
+}
+
+/** @internal */
+export async function startCallbackRelay(
+  port: number,
+  sender?: WebContents,
+  timeoutMs: number = RELAY_TIMEOUT_MS,
+): Promise<ProviderAuthCallbackRelayResult> {
+  const bound = await bindCallbackRelay(port, sender, timeoutMs);
+  if (!bound.ok) return bound;
+  return waitCallbackRelay(port);
 }
 
 /** @internal */
@@ -167,10 +205,15 @@ export function registerProviderAuthCallbackHandlers(): void {
   ipcMain.handle(
     IPC_CHANNELS.PROVIDER_AUTH_FLOW.START_CALLBACK_RELAY,
     async (event, params?: unknown): Promise<ProviderAuthCallbackRelayResult> => {
-      const port =
-        params && typeof params === 'object' && 'port' in params
-          ? Number((params as { port?: unknown }).port)
-          : NaN;
+      const obj = params && typeof params === 'object' ? (params as Record<string, unknown>) : null;
+      const port = obj && 'port' in obj ? Number(obj.port) : NaN;
+      const mode = obj?.mode;
+      if (mode === 'bind') {
+        return bindCallbackRelay(port, event.sender);
+      }
+      if (mode === 'wait') {
+        return waitCallbackRelay(port);
+      }
       return startCallbackRelay(port, event.sender);
     },
   );

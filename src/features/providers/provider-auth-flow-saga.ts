@@ -77,7 +77,8 @@ export interface ProviderAuthFlowSagaDeps {
   cancelFlow: typeof cancelProviderAuthFlow;
   openExternalUrl(url: string): Promise<void> | void;
   canRelayCallback(): boolean;
-  startCallbackRelay(port: number): Promise<ProviderAuthCallbackRelayResult>;
+  bindCallbackRelay(port: number): Promise<ProviderAuthCallbackRelayResult>;
+  waitCallbackRelay(port: number): Promise<ProviderAuthCallbackRelayResult>;
   stopCallbackRelay(): Promise<unknown>;
   invalidateAuthStatus(providerId?: string): void;
   notifySuccess(title: string): void;
@@ -91,9 +92,15 @@ const defaultDeps: ProviderAuthFlowSagaDeps = {
   cancelFlow: cancelProviderAuthFlow,
   openExternalUrl: (url) => shell.open(url),
   canRelayCallback: isElectron,
-  startCallbackRelay: (port) =>
+  bindCallbackRelay: (port) =>
     invoke<ProviderAuthCallbackRelayResult>(IPC_CHANNELS.PROVIDER_AUTH_FLOW.START_CALLBACK_RELAY, {
       port,
+      mode: 'bind',
+    }),
+  waitCallbackRelay: (port) =>
+    invoke<ProviderAuthCallbackRelayResult>(IPC_CHANNELS.PROVIDER_AUTH_FLOW.START_CALLBACK_RELAY, {
+      port,
+      mode: 'wait',
     }),
   stopCallbackRelay: () => invoke(IPC_CHANNELS.PROVIDER_AUTH_FLOW.STOP_CALLBACK_RELAY),
   invalidateAuthStatus: invalidateProviderAuthStatus,
@@ -111,7 +118,7 @@ function* runCallbackRelayWorker(deps: ProviderAuthFlowSagaDeps, flowId: string,
   yield* put(claudeAuthFlowRelayChanged(true));
   let relayFailed = false;
   try {
-    const result = yield* call(deps.startCallbackRelay, port);
+    const result = yield* call(deps.waitCallbackRelay, port);
     if (result.ok && result.query) {
       const current = yield* selectProviderAuthFlow.effect();
       if (current.flow?.flowId === flowId && !isProviderAuthFlowTerminal(current.flow.phase)) {
@@ -209,14 +216,24 @@ function resolveRelayPort(
   return snapshot.callbackPort;
 }
 
-function* syncAwaitingBrowser(
+interface AwaitingBrowserPlan {
+  relayPort: number | null;
+  targetUrl: string | null;
+  shouldAutoOpen: boolean;
+  isLocalDaemon: boolean;
+  canRelay: boolean;
+}
+
+function* planAwaitingBrowser(
   deps: ProviderAuthFlowSagaDeps,
   snapshot: ProviderAuthFlowSnapshot,
   relayAlreadyStarted: boolean,
 ) {
-  if (snapshot.phase !== 'awaiting_browser') return { relayPort: null };
+  if (snapshot.phase !== 'awaiting_browser') {
+    return null;
+  }
   const state = yield* selectProviderAuthFlow.effect();
-  if (!state.open) return { relayPort: null };
+  if (!state.open) return null;
 
   const isLocalDaemon = yield* selectIsDaemonLocal.effect();
   const canRelay = deps.canRelayCallback();
@@ -230,23 +247,61 @@ function* syncAwaitingBrowser(
     ? null
     : resolveRelayPort(snapshot, isLocalDaemon, canRelay, relayUnavailable);
 
-  if (state.browserOpenedFlowId === snapshot.flowId) {
-    return { relayPort };
+  const shouldAutoOpen = state.browserOpenedFlowId !== snapshot.flowId;
+  const targetUrl = shouldAutoOpen
+    ? pickPrimaryAuthUrl(snapshot, isLocalDaemon, canRelay, relayUnavailable)
+    : null;
+
+  return {
+    relayPort,
+    targetUrl,
+    shouldAutoOpen,
+    isLocalDaemon,
+    canRelay,
+  } satisfies AwaitingBrowserPlan;
+}
+
+function* openBrowserForFlow(
+  deps: ProviderAuthFlowSagaDeps,
+  flowId: string,
+  targetUrl: string,
+  markOpened: boolean,
+) {
+  const current = yield* selectProviderAuthFlow.effect();
+  if (!current.open) return;
+  if (markOpened) {
+    if (current.browserOpenedFlowId === flowId) return;
+    yield* put(claudeAuthFlowBrowserOpened(flowId));
   }
-
-  const targetUrl = pickPrimaryAuthUrl(snapshot, isLocalDaemon, canRelay, relayUnavailable);
-  if (!targetUrl) return { relayPort };
-
-  yield* put(claudeAuthFlowBrowserOpened(snapshot.flowId));
   try {
     yield* call(deps.openExternalUrl, targetUrl);
   } catch (error) {
     logger.warn('Failed to open Claude auth URL in OS browser', {
-      flowId: snapshot.flowId,
+      flowId,
       error,
     });
   }
-  return { relayPort };
+}
+
+function* bindRelayBeforeOpen(deps: ProviderAuthFlowSagaDeps, port: number) {
+  try {
+    const { result, closed, connectionChanged } = yield* race({
+      result: call(deps.bindCallbackRelay, port),
+      closed: take(claudeAuthFlowClosed),
+      connectionChanged: take(hostExecutionConnectionChanged),
+    });
+    if (connectionChanged) return 'connectionChanged' as const;
+    if (closed) return 'closed' as const;
+    if (result?.ok) return 'bound' as const;
+    if (result?.reason !== 'stopped') {
+      yield* put(claudeAuthFlowRelayUnavailable());
+    }
+    return 'unavailable' as const;
+  } catch (error) {
+    logger.warn('Failed to bind local OAuth callback relay', { port, error });
+    yield* put(claudeAuthFlowRelayUnavailable());
+    return 'unavailable' as const;
+  }
 }
 
 function* runFlowWorker(
@@ -310,9 +365,45 @@ function* runFlowWorker(
     const effective =
       postStartState.flow?.flowId === started.flowId ? postStartState.flow : started;
 
-    const openResult = yield* call(syncAwaitingBrowser, deps, effective, false);
-    if (openResult.relayPort !== null && !relayTask) {
-      relayTask = yield* fork(runCallbackRelayWorker, deps, effective.flowId, openResult.relayPort);
+    const applyAwaitingBrowser = function* (snapshot: ProviderAuthFlowSnapshot) {
+      const plan = yield* planAwaitingBrowser(
+        deps,
+        snapshot,
+        relayTask !== null && relayTask.isRunning(),
+      );
+      if (!plan) return 'continue' as const;
+
+      let targetUrl = plan.targetUrl;
+      if (plan.relayPort !== null && (!relayTask || !relayTask.isRunning())) {
+        const outcome = yield* bindRelayBeforeOpen(deps, plan.relayPort);
+        if (outcome === 'connectionChanged') return 'connectionChanged' as const;
+        if (outcome === 'closed') return 'closed' as const;
+        if (outcome === 'bound') {
+          relayTask = yield* fork(runCallbackRelayWorker, deps, snapshot.flowId, plan.relayPort);
+        } else if (plan.shouldAutoOpen) {
+          targetUrl = pickPrimaryAuthUrl(snapshot, plan.isLocalDaemon, plan.canRelay, true);
+        }
+      }
+
+      if (plan.shouldAutoOpen && targetUrl) {
+        yield* openBrowserForFlow(deps, snapshot.flowId, targetUrl, true);
+      }
+      return 'continue' as const;
+    };
+
+    const initialOutcome = yield* applyAwaitingBrowser(effective);
+    if (initialOutcome === 'connectionChanged') {
+      settledTerminal = true;
+      return;
+    }
+    if (initialOutcome === 'closed') {
+      try {
+        yield* call(deps.cancelFlow, started.flowId);
+      } catch (error) {
+        logger.warn('Failed to cancel auth flow on close', { flowId: started.flowId, error });
+      }
+      settledTerminal = true;
+      return;
     }
 
     let handledSuccessFor: string | null = null;
@@ -357,7 +448,7 @@ function* runFlowWorker(
         if (!flow || flow.flowId !== started.flowId) continue;
         const isLocalDaemon = yield* selectIsDaemonLocal.effect();
         const canRelay = deps.canRelayCallback();
-        const targetUrl =
+        let targetUrl =
           target === 'manual'
             ? (flow.manualAuthUrl ?? flow.browserAuthUrl ?? null)
             : pickPrimaryAuthUrl(flow, isLocalDaemon, canRelay, current.relayUnavailable);
@@ -370,13 +461,32 @@ function* runFlowWorker(
         ) {
           const port = resolveRelayPort(flow, isLocalDaemon, canRelay, current.relayUnavailable);
           if (port !== null) {
-            relayTask = yield* fork(runCallbackRelayWorker, deps, flow.flowId, port);
+            const outcome = yield* bindRelayBeforeOpen(deps, port);
+            if (outcome === 'connectionChanged') {
+              settledTerminal = true;
+              return;
+            }
+            if (outcome === 'closed') {
+              try {
+                yield* call(deps.cancelFlow, started.flowId);
+              } catch (error) {
+                logger.warn('Failed to cancel auth flow on close', {
+                  flowId: started.flowId,
+                  error,
+                });
+              }
+              settledTerminal = true;
+              return;
+            }
+            if (outcome === 'bound') {
+              relayTask = yield* fork(runCallbackRelayWorker, deps, flow.flowId, port);
+            } else if (target !== 'manual') {
+              targetUrl = pickPrimaryAuthUrl(flow, isLocalDaemon, canRelay, true);
+            }
           }
         }
-        try {
-          yield* call(deps.openExternalUrl, targetUrl);
-        } catch (error) {
-          logger.warn('Failed to reopen Claude auth URL in browser', { error });
+        if (targetUrl) {
+          yield* openBrowserForFlow(deps, flow.flowId, targetUrl, false);
         }
         continue;
       }
@@ -386,19 +496,19 @@ function* runFlowWorker(
       if (snapshot.flowId !== started.flowId) continue;
 
       if (snapshot.phase === 'awaiting_browser') {
-        const nextOpen = yield* call(
-          syncAwaitingBrowser,
-          deps,
-          snapshot,
-          relayTask !== null && relayTask.isRunning(),
-        );
-        if (nextOpen.relayPort !== null && (!relayTask || !relayTask.isRunning())) {
-          relayTask = yield* fork(
-            runCallbackRelayWorker,
-            deps,
-            snapshot.flowId,
-            nextOpen.relayPort,
-          );
+        const outcome = yield* applyAwaitingBrowser(snapshot);
+        if (outcome === 'connectionChanged') {
+          settledTerminal = true;
+          return;
+        }
+        if (outcome === 'closed') {
+          try {
+            yield* call(deps.cancelFlow, started.flowId);
+          } catch (error) {
+            logger.warn('Failed to cancel auth flow on close', { flowId: started.flowId, error });
+          }
+          settledTerminal = true;
+          return;
         }
       } else if (snapshot.phase === 'succeeded') {
         if (handledSuccessFor !== snapshot.flowId) {
@@ -484,14 +594,8 @@ function* useTerminalWorker() {
 
 export function* providerAuthFlowSaga(deps: ProviderAuthFlowSagaDeps = defaultDeps) {
   yield* all([
-    fork(refreshCapabilityWorker, deps),
     takeLatest(
-      [
-        providerSettingsSessionOpened,
-        providerAvailabilityPanelOpened,
-        ensureProvidersChecked,
-        hostExecutionConnectionChanged,
-      ],
+      [providerSettingsSessionOpened, providerAvailabilityPanelOpened, ensureProvidersChecked],
       refreshCapabilityWorker,
       deps,
     ),

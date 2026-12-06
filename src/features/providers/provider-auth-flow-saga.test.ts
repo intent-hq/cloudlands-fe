@@ -6,6 +6,7 @@ import {
 } from '$shared/provider-auth-flow';
 import {
   checkSingleProviderRequested,
+  ensureProvidersChecked,
   providerLoginTerminalFallbackRequested,
 } from '$store/renderer/slices/agent-availability/agent-availability-slice';
 import {
@@ -58,7 +59,8 @@ function createHarness(
     cancelFlow: vi.fn().mockResolvedValue({ ok: true, cancelled: true }),
     openExternalUrl: vi.fn().mockResolvedValue(undefined),
     canRelayCallback: vi.fn().mockReturnValue(true),
-    startCallbackRelay: vi.fn().mockResolvedValue({ ok: false, reason: 'stopped' }),
+    bindCallbackRelay: vi.fn().mockResolvedValue({ ok: true, listening: true }),
+    waitCallbackRelay: vi.fn().mockResolvedValue({ ok: false, reason: 'stopped' }),
     stopCallbackRelay: vi.fn().mockResolvedValue({ ok: true }),
     invalidateAuthStatus: vi.fn(),
     notifySuccess: vi.fn(),
@@ -126,7 +128,7 @@ describe('providerAuthFlowSaga', () => {
       // Local daemon: browser opened directly, no Electron loopback relay needed.
       expect(h.deps.openExternalUrl).toHaveBeenCalledTimes(1);
       expect(h.deps.openExternalUrl).toHaveBeenCalledWith(waiting.browserAuthUrl);
-      expect(h.deps.startCallbackRelay).not.toHaveBeenCalled();
+      expect(h.deps.bindCallbackRelay).not.toHaveBeenCalled();
 
       // Duplicate awaiting_browser update does not re-open the browser.
       h.dispatch(claudeAuthFlowEventReceived(waiting));
@@ -157,13 +159,24 @@ describe('providerAuthFlowSaga', () => {
     }
   });
 
-  it('starts Electron loopback relay on a remote daemon and forwards the callback query', async () => {
+  it('binds Electron loopback relay BEFORE opening browser on a remote daemon and forwards callback', async () => {
+    const order: string[] = [];
     const h = createHarness({
       isLocal: false,
       deps: {
-        startCallbackRelay: vi.fn().mockResolvedValue({
-          ok: true,
-          query: 'code=remoteCode&state=remoteState',
+        bindCallbackRelay: vi.fn().mockImplementation(async () => {
+          order.push('bind');
+          return { ok: true, listening: true };
+        }),
+        waitCallbackRelay: vi.fn().mockImplementation(async () => {
+          order.push('wait');
+          return {
+            ok: true,
+            query: 'code=remoteCode&state=remoteState',
+          };
+        }),
+        openExternalUrl: vi.fn().mockImplementation(async () => {
+          order.push('open');
         }),
       },
     });
@@ -188,11 +201,53 @@ describe('providerAuthFlowSaga', () => {
       );
       await flush();
 
-      expect(h.deps.startCallbackRelay).toHaveBeenCalledWith(45123);
+      expect(h.deps.bindCallbackRelay).toHaveBeenCalledWith(45123);
+      expect(h.deps.waitCallbackRelay).toHaveBeenCalledWith(45123);
+      expect(order.indexOf('bind')).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf('bind')).toBeLessThan(order.indexOf('open'));
       expect(h.deps.deliverCallback).toHaveBeenCalledWith(
         'auth-flow-1',
         'code=remoteCode&state=remoteState',
       );
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('falls back to manualAuthUrl without opening localhost callback when remote relay bind fails', async () => {
+    const h = createHarness({
+      isLocal: false,
+      deps: {
+        bindCallbackRelay: vi.fn().mockResolvedValue({ ok: false, reason: 'port-in-use' }),
+      },
+    });
+    try {
+      h.dispatch(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'authLogin' },
+          { kind: 'defaultLogin', providerId: 'claude-code' },
+        ),
+      );
+      await flush();
+
+      h.dispatch(
+        claudeAuthFlowEventReceived(
+          makeSnapshot({
+            phase: 'awaiting_browser',
+            browserAuthUrl: 'https://claude.com/cai/oauth/authorize?code=true',
+            manualAuthUrl: 'https://claude.ai/oauth/authorize?z-manual',
+            callbackPort: 45123,
+            acceptsCode: true,
+          }),
+        ),
+      );
+      await flush();
+
+      expect(h.getSlice().relayUnavailable).toBe(true);
+      expect(h.deps.openExternalUrl).toHaveBeenCalledWith(
+        'https://claude.ai/oauth/authorize?z-manual',
+      );
+      expect(h.deps.waitCallbackRelay).not.toHaveBeenCalled();
     } finally {
       await h.close();
     }
@@ -339,7 +394,7 @@ describe('providerAuthFlowSaga', () => {
       isLocal: false,
       deps: {
         // Relay stays pending until stopped or timed out.
-        startCallbackRelay: vi.fn(() => new Promise(() => {})),
+        waitCallbackRelay: vi.fn(() => new Promise(() => {})),
       },
     });
     try {
@@ -363,7 +418,8 @@ describe('providerAuthFlowSaga', () => {
       );
       await flush();
 
-      expect(h.deps.startCallbackRelay).toHaveBeenCalledWith(45123);
+      expect(h.deps.bindCallbackRelay).toHaveBeenCalledWith(45123);
+      expect(h.deps.waitCallbackRelay).toHaveBeenCalledWith(45123);
 
       // Closing the dialog while the relay is still pending must still cancel the flow and stop the relay.
       h.dispatch(claudeAuthFlowClosed());
@@ -467,7 +523,7 @@ describe('providerAuthFlowSaga', () => {
       );
       await flush();
 
-      expect(h.deps.startCallbackRelay).not.toHaveBeenCalled();
+      expect(h.deps.bindCallbackRelay).not.toHaveBeenCalled();
       expect(h.deps.openExternalUrl).toHaveBeenCalledWith(
         'https://claude.ai/oauth/authorize?z-manual',
       );
@@ -481,7 +537,7 @@ describe('providerAuthFlowSaga', () => {
     const h = createHarness({
       isLocal: false,
       deps: {
-        startCallbackRelay: vi.fn().mockResolvedValue({
+        waitCallbackRelay: vi.fn().mockResolvedValue({
           ok: true,
           query: 'code=lateCode&state=lateState',
         }),
@@ -507,7 +563,7 @@ describe('providerAuthFlowSaga', () => {
         ),
       );
       await flush();
-      expect(h.deps.startCallbackRelay).not.toHaveBeenCalled();
+      expect(h.deps.bindCallbackRelay).not.toHaveBeenCalled();
 
       // Second event arrives 50ms later with browserAuthUrl + callbackPort from $BROWSER shim.
       h.dispatch(
@@ -523,7 +579,8 @@ describe('providerAuthFlowSaga', () => {
       );
       await flush();
 
-      expect(h.deps.startCallbackRelay).toHaveBeenCalledWith(45123);
+      expect(h.deps.bindCallbackRelay).toHaveBeenCalledWith(45123);
+      expect(h.deps.waitCallbackRelay).toHaveBeenCalledWith(45123);
       expect(h.deps.deliverCallback).toHaveBeenCalledWith(
         'auth-flow-1',
         'code=lateCode&state=lateState',
@@ -585,16 +642,17 @@ describe('providerAuthFlowSaga', () => {
     }
   });
 
-  it('resets state, stops relay, and re-checks capability on hostExecutionConnectionChanged', async () => {
+  it('resets state and capabilityKnown, and stops relay on hostExecutionConnectionChanged', async () => {
     const isSupported = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     const h = createHarness({
       isLocal: false,
       deps: {
         isSupported,
-        startCallbackRelay: vi.fn(() => new Promise(() => {})),
+        waitCallbackRelay: vi.fn(() => new Promise(() => {})),
       },
     });
     try {
+      h.dispatch(ensureProvidersChecked());
       await flush();
       expect(h.getSlice().supported).toBe(true);
       expect(h.getSlice().capabilityKnown).toBe(true);
@@ -612,9 +670,15 @@ describe('providerAuthFlowSaga', () => {
 
       expect(h.getSlice().open).toBe(false);
       expect(h.getSlice().supported).toBe(false);
-      expect(h.getSlice().capabilityKnown).toBe(true);
+      expect(h.getSlice().capabilityKnown).toBe(false);
       expect(h.deps.stopCallbackRelay).toHaveBeenCalled();
       expect(h.deps.cancelFlow).not.toHaveBeenCalled();
+
+      // Next capability check queries the new daemon cleanly.
+      h.dispatch(ensureProvidersChecked());
+      await flush();
+      expect(h.getSlice().supported).toBe(false);
+      expect(h.getSlice().capabilityKnown).toBe(true);
     } finally {
       await h.close();
     }
