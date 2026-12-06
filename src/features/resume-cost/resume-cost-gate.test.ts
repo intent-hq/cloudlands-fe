@@ -36,9 +36,9 @@ function admit(
   admitLegacyPrincipal(role, capabilities);
   store.dispatch(
     setWorkspaceEntity({
-      id: 'ws-1',
+      id: 'ws-1' as Workspace['id'],
       title: 'Workspace',
-      status: 'active',
+      status: 'active' as Workspace['status'],
       myRole: role === 'owner' ? 'owner' : 'collaborator',
       canManage: role === 'owner',
     } as Workspace),
