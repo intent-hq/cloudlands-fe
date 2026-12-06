@@ -27,6 +27,7 @@ import { clearPanelLayoutAdapter } from '$features/layout/panel-layout-adapter';
 import { isTabWindowRenderer } from '$lib/tab-window/tab-window-renderer';
 import { isTabWindowLayoutId } from '$shared/types/tab-window';
 import { specDisplayTitle } from '$lib/notes/spec-title';
+import { isNoteContentStale } from '$shared/utils/note-content';
 import type { AgentSession } from '$shared/types';
 import {
   loadPanelLayoutHistory,
@@ -644,11 +645,13 @@ function* reconcileExistingWorkspaceDefaults(
   }
   const notes = yield* selectWorkspaceNotesState.effect(wsId);
   const spec = yield* selectSpec.effect(wsId);
-  if (!spec && !notes.initialized) return;
+  // A Spec seen before the load (a metadata push) has no body yet: wait.
+  if (!notes.initialized) return;
   // Mark complete before dispatching: persistence and load notifications may
   // re-enter reconciliation, and later note creation is not a first open.
   pendingExistingWorkspaceDefaults.set(wsId, null);
-  if (spec) {
+  // The daemon seeds an empty spec in every workspace; only a written one opens.
+  if (spec && (spec.content.trim().length > 0 || isNoteContentStale(spec))) {
     yield* put(
       openTabInAdjacentOrSplit(
         wsId,
