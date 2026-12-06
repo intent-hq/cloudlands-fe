@@ -210,6 +210,11 @@ export function remoteAgentLaunching(agent: AgentSession): boolean {
   return isAgentRunningState(toAgentRuntimeStateInput(agent));
 }
 
+/** True once the remote checkout's setup phase has finished (`completed`, `skipped`, or `failed`). */
+export function isRemoteSetupEnded(setup: AgentSession['setup'] | undefined): boolean {
+  return setup?.state === 'completed' || setup?.state === 'skipped' || setup?.state === 'failed';
+}
+
 /**
  * The conversation notice for a remote agent: it could not start, its machine
  * revoked access or can't be reached, it is still starting, or its setup
@@ -271,6 +276,7 @@ function splitErrorData(text: string): { message: string; data: Record<string, u
 export function placementFailure(
   error: { code?: string; detail?: string },
   machine: string,
+  providerName?: string | null,
 ): PlacementFailure {
   const detail = error.detail ?? '';
   const split = splitErrorData(detail);
@@ -282,7 +288,26 @@ export function placementFailure(
   const cloud = typed ?? (error.code ? parseCloudMachineError({ code: error.code }) : null);
   if (cloud)
     return { updateRequired, message: split?.message || detail, cloud, cloudDetailKnown: !!typed };
-  return { updateRequired, message: split?.message || detail };
+  const message = split?.message || detail;
+  if (error.code === 'node-agent-start-failed') {
+    const trimmed = message.trim();
+    const provider = providerName?.trim();
+    const alreadyNamesStart =
+      /^the provider did not start\b/i.test(trimmed) ||
+      (!!provider && trimmed.toLowerCase().startsWith(`${provider.toLowerCase()} did not start`));
+    if (alreadyNamesStart) return { updateRequired, message: trimmed };
+    return {
+      updateRequired,
+      message: provider
+        ? trimmed
+          ? m.remoteAgent_notice_providerStartFailed({ provider, detail: trimmed })
+          : m.remoteAgent_notice_providerStartFailedNoDetail({ provider })
+        : trimmed
+          ? m.remoteAgent_notice_providerStartFailedGeneric({ detail: trimmed })
+          : m.remoteAgent_notice_providerStartFailedGenericNoDetail(),
+    };
+  }
+  return { updateRequired, message };
 }
 
 /**

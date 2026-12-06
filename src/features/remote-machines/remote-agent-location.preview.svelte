@@ -8,12 +8,14 @@
     | 'remote-starting'
     | 'remote-preparing-checkout'
     | 'remote-running-setup'
+    | 'remote-starting-provider'
     | 'remote-setup-failed'
     | 'remote-setup-retry'
     | 'remote-setup-retrying'
     | 'remote-setup-retry-refused'
     | 'remote-update-required'
     | 'remote-failed'
+    | 'remote-start-timeout'
     | 'machine-unreachable'
     | 'machine-revoked'
     | 'picker'
@@ -61,6 +63,7 @@
       'remote-starting': sceneState('remote-starting'),
       'remote-preparing-checkout': sceneState('remote-preparing-checkout'),
       'remote-running-setup': sceneState('remote-running-setup'),
+      'remote-starting-provider': sceneState('remote-starting-provider'),
       'remote-setup-failed': sceneState('remote-setup-failed'),
       // Retry setup (`remoteSetupRetry: 1`): idle, the retried run, and a refused retry.
       'remote-setup-retry': sceneState('remote-setup-retry'),
@@ -68,6 +71,7 @@
       'remote-setup-retry-refused': sceneState('remote-setup-retry-refused'),
       'remote-update-required': sceneState('remote-update-required'),
       'remote-failed': sceneState('remote-failed'),
+      'remote-start-timeout': sceneState('remote-start-timeout'),
       'machine-unreachable': sceneState('machine-unreachable'),
       'machine-revoked': sceneState('machine-revoked'),
       picker: sceneState('picker'),
@@ -295,6 +299,7 @@
     'remote-starting',
     'remote-preparing-checkout',
     'remote-running-setup',
+    'remote-starting-provider',
   ];
   const SETUP_OUTPUT = [
     'Fetching the workspace from the backend…',
@@ -326,6 +331,13 @@
       state: 'running',
       startedAt: '2026-11-02T08:24:10.000Z',
       output: SETUP_OUTPUT,
+    },
+    'remote-starting-provider': {
+      state: 'completed',
+      exitCode: 0,
+      startedAt: '2026-11-02T08:24:10.000Z',
+      finishedAt: '2026-11-02T08:24:11.000Z',
+      output: `${SETUP_OUTPUT}Setup script completed in 1s (exit code 0)\n`,
     },
     'remote-setup-failed': FAILED_SETUP,
     'remote-setup-retry': FAILED_SETUP,
@@ -508,6 +520,7 @@
         'aarch64',
       ),
       effectiveIsolation: STARTING_SCENES.includes(s) ? 'pending' : 'isolated',
+      ...(s === 'remote-starting-provider' ? { status: AgentStatus.Active } : {}),
       ...(SETUP[s] ? { setup: SETUP[s] } : {}),
       ...(s === 'remote-update-required'
         ? {
@@ -524,6 +537,15 @@
             placementError: {
               code: 'remote-launch-failed',
               detail: "node-provider-unavailable: Claude Code isn't signed in on Mac mini.",
+            },
+          }
+        : {}),
+      ...(s === 'remote-start-timeout'
+        ? {
+            status: AgentStatus.Error,
+            placementError: {
+              code: 'node-agent-start-failed',
+              detail: 'request `initialize` timed out',
             },
           }
         : {}),
@@ -675,6 +697,8 @@
             0,
           ),
         );
+    } else {
+      store.dispatch(providerCatalogLoaded(MOCK_PROVIDER_CATALOG));
     }
     const mac = machine(
       MAC,
