@@ -4,6 +4,22 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.430.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.429.0...v2.430.0) (2026-12-06)
+
+
+### 🚀 Features
+
+* **navigation:** open diff for changed file links ([#5430](https://github.com/intent-hq/cloudlands-fe/issues/5430)) ([d86d1a7](https://github.com/intent-hq/cloudlands-fe/commit/d86d1a74b8c6b5ced07d9cd83542269282375c38))
+* **panel-layout:** open an unwritten Spec on first write in existing workspaces ([#5432](https://github.com/intent-hq/cloudlands-fe/issues/5432)) ([8cff668](https://github.com/intent-hq/cloudlands-fe/commit/8cff66856301a9d20d1bc84db344b21730b98687))
+* **terminal:** show link action menu for all web links in terminals ([#5435](https://github.com/intent-hq/cloudlands-fe/issues/5435)) ([43f3822](https://github.com/intent-hq/cloudlands-fe/commit/43f3822773a33b0bb37d2bfedbeebad822ddf347))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.360 ([#5438](https://github.com/intent-hq/cloudlands-fe/issues/5438)) ([7606608](https://github.com/intent-hq/cloudlands-fe/commit/76066083fd64dcb6bb91e38552f4e814f2221907))
+* **chat:** land a retained return on fresh rows without a bottom snap ([#5429](https://github.com/intent-hq/cloudlands-fe/issues/5429)) ([f465c66](https://github.com/intent-hq/cloudlands-fe/commit/f465c6688ac865317ecf525087b468474ceb4365))
+* **terminal:** align setup script banner and persist per-repo dismissal ([#5425](https://github.com/intent-hq/cloudlands-fe/issues/5425)) ([deb4b67](https://github.com/intent-hq/cloudlands-fe/commit/deb4b67e0c65ae5177bccac786f9ad7c4898b528))
+
 ## [2.429.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.428.1...v2.429.0) (2026-12-06)
 
 
