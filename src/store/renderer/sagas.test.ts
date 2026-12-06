@@ -50,6 +50,7 @@ describe('renderer app saga registry', () => {
       'backgroundExecutorSaga',
       'agentMutationSaga',
       'conversationGoalSaga',
+      'resumeCostSaga',
       'agentModelSaga',
       'editRegenerateSaga',
       'regenerateFromMessageSaga',

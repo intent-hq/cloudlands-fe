@@ -278,6 +278,38 @@ describe('agent-send wire contract (pending agent, first message)', () => {
     });
   }, 30000);
 
+  it('Compact first sends the message as thenMessage of agent.compact, never agent.sendMessage', async () => {
+    backendRequestMock.mockImplementation(async (method: string) => {
+      if (method === 'agent.get') return { agent: daemonPendingAgent };
+      if (method === 'agent.compact') return { success: true, compactionId: 'c-1' };
+      return {};
+    });
+    const fileBlocks = [
+      {
+        type: 'file' as const,
+        attachmentId: 'att-uuid-1',
+        fileName: 'dump.har',
+        mimeType: 'application/json',
+        size: 42,
+      },
+    ];
+
+    await sendMessage(AGENT, 'continue after compacting', workspace(), {
+      compactFirst: true,
+      fileBlocks,
+    });
+
+    const calls = backendRequestMock.mock.calls.map((c) => c[0]);
+    expect(calls).not.toContain('agent.sendMessage');
+    const compact = backendRequestMock.mock.calls.filter((c) => c[0] === 'agent.compact');
+    expect(compact).toHaveLength(1);
+    expect(compact[0][1]).toMatchObject({
+      agentId: AGENT,
+      workspaceId: WS,
+      thenMessage: { content: 'continue after compacting', fileBlocks },
+    });
+  }, 30000);
+
   it('sends browser element context and its image reference on the protocol wire shape', async () => {
     const capture: BrowserElementCapture & { viewport: { width: number; height: number } } = {
       id: 'capture-1',
