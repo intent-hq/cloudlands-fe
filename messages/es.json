@@ -9783,7 +9783,7 @@
   "settings_storage_list_description": "Ordenados desde archivos temporales seguros hasta espacios archivados limpios.",
   "settings_storage_filter_all": "Todos",
   "settings_storage_filter_category": "{label} ({size})",
-  "settings_storage_search_placeholder": "Filtrar rutas o espacios",
+  "settings_storage_search_placeholder": "Filtrar espacios, repos o rutas",
   "settings_storage_scanning_label": "Analizando directorios de Intent...",
   "settings_storage_list_empty": "No se encontraron directorios liberables.",
   "settings_storage_tier_badge": "Nivel {tier}",

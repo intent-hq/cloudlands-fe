@@ -9783,7 +9783,7 @@
   "settings_storage_list_description": "從最安全的暫存檔到乾淨的已封存工作區依序排列。",
   "settings_storage_filter_all": "全部",
   "settings_storage_filter_category": "{label}（{size}）",
-  "settings_storage_search_placeholder": "篩選路徑或工作區",
+  "settings_storage_search_placeholder": "篩選工作區、儲存庫或路徑",
   "settings_storage_scanning_label": "正在掃描 Intent 目錄...",
   "settings_storage_list_empty": "找不到可釋放的目錄。",
   "settings_storage_tier_badge": "優先級 {tier}",

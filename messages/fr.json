@@ -9783,7 +9783,7 @@
   "settings_storage_list_description": "Classés des fichiers temporaires les plus sûrs aux espaces archivés propres.",
   "settings_storage_filter_all": "Tous",
   "settings_storage_filter_category": "{label} ({size})",
-  "settings_storage_search_placeholder": "Filtrer chemins ou espaces",
+  "settings_storage_search_placeholder": "Filtrer espaces, dépôts ou chemins",
   "settings_storage_scanning_label": "Analyse des répertoires Intent...",
   "settings_storage_list_empty": "Aucun répertoire récupérable trouvé.",
   "settings_storage_tier_badge": "Niveau {tier}",
