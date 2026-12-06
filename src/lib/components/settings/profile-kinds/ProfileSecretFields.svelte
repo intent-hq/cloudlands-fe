@@ -45,6 +45,8 @@
     pasteStep?: boolean;
     /** Offer Claude's Custom endpoint (off in onboarding). */
     customEndpoint?: boolean;
+    /** Guided browser flow to generate and save a Claude subscription token. */
+    onGuidedTokenSignIn?: () => void;
   }
 
   let {
@@ -64,6 +66,7 @@
     keyCheck = true,
     pasteStep = true,
     customEndpoint = true,
+    onGuidedTokenSignIn,
   }: Props = $props();
 
   const BASE_URL_PLACEHOLDER = 'https://'; // i18n-ignore (URL prefix)
@@ -88,6 +91,27 @@
   {/if}
 
   {#if mode === 'add' || replacing}
+    {#if provider === 'claude' && kind === 'token' && onGuidedTokenSignIn}
+      <div
+        class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card px-3 py-2.5"
+        data-testid="provider-profile-guided-token"
+      >
+        <p class="min-w-0 flex-1 type-caption text-muted-foreground">
+          {m.settings_providerProfileKinds_signInToGenerateToken_description()}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          {disabled}
+          onclick={onGuidedTokenSignIn}
+          data-testid="provider-profile-guided-token-button"
+        >
+          {m.settings_providerProfileKinds_signInToGenerateToken_label()}
+        </Button>
+      </div>
+    {/if}
+
     <section class="space-y-2" data-testid="provider-profile-secret-steps">
       <h3 class="type-body font-medium! text-foreground">
         {kind === 'apiKey'

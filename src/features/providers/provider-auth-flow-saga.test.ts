@@ -1,0 +1,336 @@
+import { runSaga, stdChannel } from 'redux-saga';
+import { describe, expect, it, vi } from 'vitest';
+import type { ProviderAuthFlowSnapshot } from '$shared/provider-auth-flow';
+import {
+  checkSingleProviderRequested,
+  providerLoginTerminalFallbackRequested,
+} from '$store/renderer/slices/agent-availability/agent-availability-slice';
+import {
+  providerProfileCheckRequested,
+  providerProfileSavedFolderSignInRequested,
+  providerProfilesRequested,
+} from '$store/renderer/slices/provider-settings/provider-settings-slice';
+import { stashAuthFlowCode } from './auth-flow-code-stash';
+import {
+  claudeAuthFlowClosed,
+  claudeAuthFlowEventReceived,
+  claudeAuthFlowRequested,
+  claudeAuthFlowSubmitCodeRequested,
+  claudeAuthFlowUseTerminalRequested,
+  initialProviderAuthFlowState,
+  providerAuthFlowReducer,
+  type ProviderAuthFlowState,
+} from './provider-auth-flow-slice';
+import { providerAuthFlowSaga, type ProviderAuthFlowSagaDeps } from './provider-auth-flow-saga';
+
+function makeSnapshot(patch: Partial<ProviderAuthFlowSnapshot> = {}): ProviderAuthFlowSnapshot {
+  return {
+    flowId: 'auth-flow-1',
+    providerId: 'claude-code',
+    mode: 'authLogin',
+    phase: 'preparing',
+    startedAt: '2026-12-06T06:00:00Z',
+    expiresAt: '2026-12-06T06:10:00Z',
+    acceptsCode: false,
+    ...patch,
+  };
+}
+
+function createHarness(
+  options: {
+    isLocal?: boolean;
+    deps?: Partial<ProviderAuthFlowSagaDeps>;
+  } = {},
+) {
+  let sliceState: ProviderAuthFlowState = initialProviderAuthFlowState;
+  const dispatched: Array<{ type: string; payload?: unknown }> = [];
+  const channel = stdChannel();
+  const isLocal = options.isLocal ?? true;
+
+  const deps: ProviderAuthFlowSagaDeps = {
+    isSupported: vi.fn().mockResolvedValue(true),
+    startFlow: vi.fn().mockResolvedValue(makeSnapshot()),
+    submitCode: vi.fn().mockResolvedValue({ ok: true, accepted: true }),
+    deliverCallback: vi.fn().mockResolvedValue({ ok: true, delivered: true }),
+    cancelFlow: vi.fn().mockResolvedValue({ ok: true, cancelled: true }),
+    openExternalUrl: vi.fn().mockResolvedValue(undefined),
+    startCallbackRelay: vi.fn().mockResolvedValue({ ok: false, reason: 'stopped' }),
+    stopCallbackRelay: vi.fn().mockResolvedValue({ ok: true }),
+    invalidateAuthStatus: vi.fn(),
+    notifySuccess: vi.fn(),
+    ...options.deps,
+  };
+
+  const getState = () => ({
+    providerAuthFlow: sliceState,
+    daemonHealth: {
+      hostLocality: isLocal ? 'local' : 'remote',
+      transport: isLocal ? { mode: 'sidecar-uds' } : { mode: 'external-ws' },
+    },
+  });
+
+  const dispatch = (action: { type: string; payload?: unknown }) => {
+    dispatched.push(action);
+    sliceState = providerAuthFlowReducer(sliceState, action as never);
+    channel.put(action);
+    return action;
+  };
+
+  const task = runSaga({ channel, dispatch, getState }, providerAuthFlowSaga, deps);
+
+  return {
+    deps,
+    dispatched,
+    dispatch,
+    getSlice: () => sliceState,
+    async close() {
+      task.cancel();
+      await task.toPromise();
+    },
+  };
+}
+
+const flush = () => new Promise((r) => setTimeout(r, 15));
+
+describe('providerAuthFlowSaga', () => {
+  it('opens browser once on local daemon and refreshes provider availability on success', async () => {
+    const h = createHarness({ isLocal: true });
+    try {
+      h.dispatch(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'authLogin' },
+          { kind: 'defaultLogin', providerId: 'claude-code' },
+        ),
+      );
+      await flush();
+
+      expect(h.deps.startFlow).toHaveBeenCalledWith({
+        providerId: 'claude-code',
+        mode: 'authLogin',
+      });
+
+      const waiting = makeSnapshot({
+        phase: 'awaiting_browser',
+        browserAuthUrl: 'https://claude.com/cai/oauth/authorize?code=true',
+        manualAuthUrl: 'https://claude.ai/oauth/authorize?z-abc',
+        callbackPort: 43905,
+        acceptsCode: true,
+      });
+      h.dispatch(claudeAuthFlowEventReceived(waiting));
+      await flush();
+
+      // Local daemon: browser opened directly, no Electron loopback relay needed.
+      expect(h.deps.openExternalUrl).toHaveBeenCalledTimes(1);
+      expect(h.deps.openExternalUrl).toHaveBeenCalledWith(waiting.browserAuthUrl);
+      expect(h.deps.startCallbackRelay).not.toHaveBeenCalled();
+
+      // Duplicate awaiting_browser update does not re-open the browser.
+      h.dispatch(claudeAuthFlowEventReceived(waiting));
+      await flush();
+      expect(h.deps.openExternalUrl).toHaveBeenCalledTimes(1);
+
+      h.dispatch(
+        claudeAuthFlowEventReceived(
+          makeSnapshot({
+            phase: 'succeeded',
+            providerRef: 'claude-code',
+            identity: { email: 'alex@example.com' },
+          }),
+        ),
+      );
+      await flush();
+
+      expect(h.deps.invalidateAuthStatus).toHaveBeenCalledWith('claude-code');
+      expect(h.dispatched).toContainEqual(
+        expect.objectContaining({
+          type: checkSingleProviderRequested.type,
+          payload: ['claude-code'],
+        }),
+      );
+      expect(h.deps.notifySuccess).toHaveBeenCalledTimes(1);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('starts Electron loopback relay on a remote daemon and forwards the callback query', async () => {
+    const h = createHarness({
+      isLocal: false,
+      deps: {
+        startCallbackRelay: vi.fn().mockResolvedValue({
+          ok: true,
+          query: 'code=remoteCode&state=remoteState',
+        }),
+      },
+    });
+    try {
+      h.dispatch(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'authLogin' },
+          { kind: 'defaultLogin', providerId: 'claude-code' },
+        ),
+      );
+      await flush();
+
+      h.dispatch(
+        claudeAuthFlowEventReceived(
+          makeSnapshot({
+            phase: 'awaiting_browser',
+            browserAuthUrl: 'https://claude.com/cai/oauth/authorize?code=true',
+            callbackPort: 45123,
+            acceptsCode: true,
+          }),
+        ),
+      );
+      await flush();
+
+      expect(h.deps.startCallbackRelay).toHaveBeenCalledWith(45123);
+      expect(h.deps.deliverCallback).toHaveBeenCalledWith(
+        'auth-flow-1',
+        'code=remoteCode&state=remoteState',
+      );
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('submits stashed code without storing it in Redux state and refreshes setupToken profiles', async () => {
+    const h = createHarness({
+      deps: {
+        startFlow: vi.fn().mockResolvedValue(
+          makeSnapshot({
+            mode: 'setupToken',
+            phase: 'awaiting_browser',
+            browserAuthUrl: 'https://claude.com/cai/oauth/authorize?scope=user%3Ainference',
+            acceptsCode: true,
+          }),
+        ),
+      },
+    });
+    try {
+      h.dispatch(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'setupToken', profileName: 'Claude Max' },
+          { kind: 'setupToken', providerId: 'claude-code', profileName: 'Claude Max' },
+        ),
+      );
+      await flush();
+
+      stashAuthFlowCode('secret-code#secret-state');
+      h.dispatch(claudeAuthFlowSubmitCodeRequested());
+      await flush();
+
+      expect(h.deps.submitCode).toHaveBeenCalledWith('auth-flow-1', 'secret-code#secret-state');
+      // Code must never appear anywhere in Redux state or dispatched action payloads.
+      expect(JSON.stringify(h.getSlice())).not.toContain('secret-code');
+      expect(JSON.stringify(h.dispatched)).not.toContain('secret-code');
+
+      h.dispatch(
+        claudeAuthFlowEventReceived(
+          makeSnapshot({
+            mode: 'setupToken',
+            phase: 'succeeded',
+            profileId: 'prof-123',
+            providerRef: 'claude-code@prof-123',
+          }),
+        ),
+      );
+      await flush();
+
+      expect(h.dispatched).toContainEqual(
+        expect.objectContaining({ type: providerProfilesRequested.type }),
+      );
+      expect(h.dispatched).toContainEqual(
+        expect.objectContaining({
+          type: providerProfileCheckRequested.type,
+          payload: ['prof-123'],
+        }),
+      );
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('cancels the active flow and falls back to terminal on Use terminal instead', async () => {
+    const h = createHarness();
+    try {
+      h.dispatch(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'authLogin', profileId: 'p-work' },
+          {
+            kind: 'profileFolderLogin',
+            providerId: 'claude-code',
+            profileId: 'p-work',
+            profileName: 'Work',
+          },
+        ),
+      );
+      await flush();
+
+      h.dispatch(claudeAuthFlowUseTerminalRequested());
+      await flush();
+
+      expect(h.deps.cancelFlow).toHaveBeenCalledWith('auth-flow-1');
+      expect(h.getSlice().open).toBe(false);
+      expect(h.dispatched).toContainEqual(
+        expect.objectContaining({
+          type: providerProfileSavedFolderSignInRequested.type,
+          payload: [
+            expect.objectContaining({
+              profileId: 'p-work',
+              useTerminal: true,
+            }),
+          ],
+        }),
+      );
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('falls back to default terminal login when requested from defaultLogin origin', async () => {
+    const h = createHarness();
+    try {
+      h.dispatch(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'authLogin' },
+          { kind: 'defaultLogin', providerId: 'claude-code' },
+        ),
+      );
+      await flush();
+
+      h.dispatch(claudeAuthFlowUseTerminalRequested());
+      await flush();
+
+      expect(h.dispatched).toContainEqual(
+        expect.objectContaining({
+          type: providerLoginTerminalFallbackRequested.type,
+          payload: ['claude-code'],
+        }),
+      );
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('cancels the daemon flow when the dialog is closed mid-flow', async () => {
+    const h = createHarness();
+    try {
+      h.dispatch(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'authLogin' },
+          { kind: 'defaultLogin', providerId: 'claude-code' },
+        ),
+      );
+      await flush();
+
+      h.dispatch(claudeAuthFlowClosed());
+      await flush();
+
+      expect(h.deps.cancelFlow).toHaveBeenCalledWith('auth-flow-1');
+      expect(h.deps.stopCallbackRelay).toHaveBeenCalled();
+    } finally {
+      await h.close();
+    }
+  });
+});

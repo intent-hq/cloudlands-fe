@@ -15,6 +15,7 @@ import { setupRetrySaga } from '$features/remote-machines/setup-retry-saga';
 import { nodesSaga } from '$features/nodes/nodes-saga';
 import { cloudMachinesSaga } from '$features/cloud-machines/cloud-machines-saga';
 import { machineSetupSaga } from '$features/machine-setup/machine-setup-saga';
+import { providerAuthFlowSaga } from '$features/providers/provider-auth-flow-saga';
 import { storageSaga } from './slices/storage/sagas/storage-saga';
 import { hostMembershipSaga } from './slices/host-membership/sagas/host-membership-saga';
 import { repositoryContextSaga } from './slices/repository-context/sagas/repository-context-saga';
@@ -309,6 +310,7 @@ export const sagas = [
   nodesSaga,
   cloudMachinesSaga,
   machineSetupSaga,
+  providerAuthFlowSaga,
   storageSaga,
   fileContentPruneSaga,
   terminalCreationSaga,

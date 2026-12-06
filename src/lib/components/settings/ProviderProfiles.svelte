@@ -214,6 +214,10 @@
   $effect(() => {
     for (const { setup, profileId } of rowSetups) {
       const profile = $profiles$.find((item) => item.id === profileId);
+      if (setup.phase === 'guidedSignIn') {
+        stopTracking(setup.id);
+        continue;
+      }
       if (setup.phase === 'waiting') {
         if (waitToasted.has(setup.id)) continue;
         waitToasted.add(setup.id);
