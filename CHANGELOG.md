@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.429.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.428.1...v2.429.0) (2026-12-06)
+
+
+### 🚀 Features
+
+* **terminal:** route terminal link clicks through unified link handler ([#5421](https://github.com/intent-hq/cloudlands-fe/issues/5421)) ([a1e3e85](https://github.com/intent-hq/cloudlands-fe/commit/a1e3e853ef8ddabddb7de7ca1dbb124f8ceb93ff))
+
+
+### 🐛 Bug Fixes
+
+* **chat:** keep a retained transcript painted on switch-back ([#5427](https://github.com/intent-hq/cloudlands-fe/issues/5427)) ([8feafaa](https://github.com/intent-hq/cloudlands-fe/commit/8feafaaf66f3e6bda39f76611691bd1eab677766))
+* **panel-layout:** stop opening an empty Spec in new workspaces ([#5426](https://github.com/intent-hq/cloudlands-fe/issues/5426)) ([7cfef37](https://github.com/intent-hq/cloudlands-fe/commit/7cfef37201ddb5f5a24f42dafaa1e96ebf5a6e95))
+
 ## [2.428.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.428.0...v2.428.1) (2026-12-06)
 
 
