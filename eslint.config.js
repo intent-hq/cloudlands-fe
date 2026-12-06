@@ -61,6 +61,7 @@ import noDirectReducedMotionQueryRule, {
   SOURCE_OF_TRUTH_FILES as reducedMotionSourceOfTruthFiles,
   TEST_FILE_GLOBS as reducedMotionTestFileGlobs,
 } from './eslint-rules/no-direct-reduced-motion-query.js';
+import requireHostScopedSettingsWriteRule from './eslint-rules/require-host-scoped-settings-write.js';
 
 const sourceLiteralAssertionsBaseline =
   baselineCounts(lintBaseline['no-source-literal-assertions-in-tests']) ?? {};
@@ -80,6 +81,18 @@ const handRolledSelectorsMockBaseline =
   baselineCounts(lintBaseline['no-hand-rolled-selectors-mock']) ?? {};
 const handRolledStoreMockBaseline = baselineCounts(lintBaseline['no-hand-rolled-store-mock']) ?? {};
 const handRolledSliceMockBaseline = baselineCounts(lintBaseline['no-hand-rolled-slice-mock']) ?? {};
+const hostScopedSettingsWriteBaseline =
+  baselineCounts(lintBaseline['require-host-scoped-settings-write']) ?? {};
+// Saga files mounted exclusively inside a host-admin-scoped parent
+// (`settingsHydrationSaga` or `hostOwnerServicesSaga`). Verified by
+// eslint-rules/require-host-scoped-settings-write.test.js.
+const hostScopedSettingsSagaFiles = [
+  'src/store/renderer/slices/push-settings/sagas/push-settings-saga.ts',
+  'src/store/renderer/slices/rtk-settings/sagas/rtk-settings-saga.ts',
+  'src/store/renderer/slices/settings-events/sagas/settings-form-saga.ts',
+  'src/store/renderer/slices/user-preferences/sagas/notification-settings-saga.ts',
+  'src/store/renderer/slices/websocket-api/sagas/websocket-api-saga.ts',
+];
 // The component-test rules whose sanctioned escape hatch is a reasoned single-line disable.
 const componentTestReasonedDisableRules = [
   'intent/no-one-shot-animation-count',
@@ -125,6 +138,7 @@ const intentPlugin = {
     'no-hand-rolled-store-mock': noHandRolledStoreMockRule,
     'no-hand-rolled-slice-mock': noHandRolledSliceMockRule,
     'no-dead-vi-mock-path': noDeadViMockPathRule,
+    'require-host-scoped-settings-write': requireHostScopedSettingsWriteRule,
   },
 };
 
@@ -1234,6 +1248,25 @@ export default [
       'intent/no-module-level-svelte-store': [
         'error',
         { baseline: moduleLevelSvelteStoreBaseline },
+      ],
+    },
+  },
+  // Background workers writing daemon settings without scoping their lifetime or writes
+  // to selectHostAdministrationContext can leak settings across machines when the user
+  // switches hosts mid-flight (cloudlands-fe#5425). Legacy unscoped callers live in the
+  // shrink-only baseline; parent-scoped sagas are verified against settingsHydrationSaga,
+  // hostOwnerServicesSaga and sagas.ts by require-host-scoped-settings-write.test.js.
+  {
+    files: ['src/store/renderer/slices/**/*.{js,mjs,ts}', 'src/features/**/*saga*.{js,mjs,ts}'],
+    ignores: ['src/**/main/**', '**/mocks/**', ...productionModuleIgnores],
+    plugins: { intent: intentPlugin },
+    rules: {
+      'intent/require-host-scoped-settings-write': [
+        'error',
+        {
+          baseline: hostScopedSettingsWriteBaseline,
+          parentScopedFiles: hostScopedSettingsSagaFiles,
+        },
       ],
     },
   },

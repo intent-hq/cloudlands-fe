@@ -10,6 +10,7 @@ import noHoverThenClickInCt from './no-hover-then-click-in-ct.js';
 import noSourceLiteralAssertionsInTests from './no-source-literal-assertions-in-tests.js';
 import noWaitForTimeoutInCt from './no-wait-for-timeout-in-ct.js';
 import noWallClockAssertionsInTests from './no-wall-clock-assertions-in-tests.js';
+import requireHostScopedSettingsWrite from './require-host-scoped-settings-write.js';
 
 const cases = [
   {
@@ -54,6 +55,13 @@ const cases = [
     filename: 'src/features/example/__tests__/example.test.ts',
     prelude: '',
     offending: "readFileSync('../Foo.svelte', 'utf8');",
+  },
+  {
+    name: 'require-host-scoped-settings-write',
+    rule: requireHostScopedSettingsWrite,
+    filename: 'src/store/renderer/slices/example/sagas/example-saga.ts',
+    prelude: '',
+    offending: "await appClient.settings.update([{ path: 'x', value: 1 }]);",
   },
 ];
 
