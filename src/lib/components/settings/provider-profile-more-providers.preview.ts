@@ -20,6 +20,11 @@ const PROVIDERS = {
     secret: 'key_fakefakefakefakefakefakefakefake',
   },
   dsh: { providerName: 'DeepSeek Harness', kind: 'apiKey', secret: 'sk-fakefakefakefakefakefake' },
+  antigravity: {
+    providerName: 'Google Antigravity',
+    kind: 'apiKey',
+    secret: 'AIzaSyFakeFakeFakeFakeFakeFakeFakeFake',
+  },
 } as const;
 
 const states: Record<string, { props: Props }> = {};

@@ -60,15 +60,19 @@ async function buildState(extra?: { entry: object; status: object; id: string })
     await import('../../../test/fixtures/provider-catalog.fixture');
   const { initialState: daemonHealthInitialState } =
     await import('$store/renderer/slices/daemon-health/daemon-health-slice');
+  const baseProviders = MOCK_PROVIDER_CATALOG.providers.map((provider) =>
+    extra && provider.id === extra.id ? { ...provider, ...extra.entry } : provider,
+  );
+  const extraInCatalog = extra && baseProviders.some((provider) => provider.id === extra.id);
   return {
     daemonHealth: { ...daemonHealthInitialState },
     providerCatalog: providerCatalogReducer(
       providerCatalogInitialState,
       providerCatalogLoaded({
         providers: [
-          ...MOCK_PROVIDER_CATALOG.providers,
+          ...baseProviders,
           { ...MOCK_DSH_PROVIDER, supportsProfiles: true },
-          ...(extra ? [{ ...MOCK_CURSOR_PROVIDER, ...extra.entry }] : []),
+          ...(extra && !extraInCatalog ? [{ ...MOCK_CURSOR_PROVIDER, ...extra.entry }] : []),
         ],
       }),
     ),
@@ -144,6 +148,28 @@ describe('ProviderSelector DeepSeek Harness row', () => {
     const result = render(ProviderSelector);
     const trigger = await waitFor(() =>
       result.getByRole('button', { name: 'Provider actions for Cursor' }),
+    );
+    await fireEvent.click(trigger);
+    const menu = await waitFor(() => result.getByRole('menu'));
+    for (const label of [
+      m.settings_providers_setApiKey_label(),
+      m.settings_providerProfiles_add_label(),
+      m.settings_providers_logIn(),
+    ]) {
+      expect(within(menu).getByRole('menuitem', { name: label })).toBeTruthy();
+    }
+  });
+
+  it('offers Set API key next to Log in for a signed-out Antigravity', async () => {
+    mocks.state.current = await buildState({
+      id: 'antigravity',
+      entry: { supportsProfiles: true },
+      status: { available: true, authenticated: false },
+    });
+    const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
+    const result = render(ProviderSelector);
+    const trigger = await waitFor(() =>
+      result.getByRole('button', { name: 'Provider actions for Google Antigravity' }),
     );
     await fireEvent.click(trigger);
     const menu = await waitFor(() => result.getByRole('menu'));

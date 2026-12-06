@@ -11,8 +11,10 @@
   import { m } from '$shared/paraglide/messages.js';
   import { FormField } from '$lib/components/patterns/form';
   import { Button, CopyButton, Input } from '$lib/components/patterns/settings/custom-controls';
+  import { baseUrlVariableFor } from '$lib/provider-profile-kinds';
   import type { BaseUrlAction, ProfileKindProvider } from './profile-kind-mock';
   import {
+    customEndpointDescription,
     pasteStepLabel as pasteStepText,
     secretGuide,
     secretKindLabel,
@@ -71,7 +73,9 @@
 
   const BASE_URL_PLACEHOLDER = 'https://'; // i18n-ignore (URL prefix)
 
-  const claudeApiKey = $derived(provider === 'claude' && kind === 'apiKey');
+  const supportsCustomEndpoint = $derived(
+    kind === 'apiKey' && baseUrlVariableFor(provider) !== undefined,
+  );
   const guide = $derived(secretGuide(provider, kind));
   const pasteStepLabel = $derived(pasteStepText(kind, keyCheck));
   const showSecretField = $derived(mode === 'add' || !secretSaved || replacing);
@@ -195,7 +199,7 @@
     </div>
   {/if}
 
-  {#if claudeApiKey && customEndpoint}
+  {#if supportsCustomEndpoint && customEndpoint}
     <details
       class="group rounded-md border border-border"
       bind:open={customEndpointOpen}
@@ -209,7 +213,7 @@
       </summary>
       <div class="space-y-2 border-t border-border px-3 py-3">
         <p class="type-caption text-muted-foreground">
-          {m.settings_providerProfileKinds_customEndpoint_description()}
+          {customEndpointDescription(provider)}
         </p>
         {#if mode === 'edit' && baseUrlSaved && baseUrlAction !== 'replace'}
           <div
