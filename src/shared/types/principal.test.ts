@@ -98,6 +98,21 @@ describe('principal discovery wire contract', () => {
     expect(snapshot?.capabilities.agentSteer === 1).toBe(supported);
     expect(snapshot && 'agentSteer' in snapshot.capabilities).toBe(supported);
   });
+  it.each([
+    ['agentCompact', 1, true],
+    ['agentCompact', true, false],
+    ['agentCompact', 2, false],
+    ['agentHandOff', 1, true],
+    ['agentHandOff', '1', false],
+    ['agentHandOff', undefined, false],
+  ] as const)('reads %s %j as supported=%j (exact integer 1 only)', (key, flag, supported) => {
+    const snapshot = parsePrincipalSnapshot(
+      { server: { capabilities: flag === undefined ? {} : { [key]: flag } } },
+      principal,
+    );
+    expect(snapshot?.capabilities[key] === 1).toBe(supported);
+    expect(snapshot && key in snapshot.capabilities).toBe(supported);
+  });
   it('preserves simultaneous submission and invitation capabilities', () => {
     const snapshot = parsePrincipalSnapshot(
       { server: { capabilities: { submissionCorrelation: 1, invitationAccountSearch: 1 } } },
