@@ -42,8 +42,6 @@ export interface ProviderAuthFlowSnapshot {
   providerId: string;
   mode: ProviderAuthFlowMode;
   phase: ProviderAuthFlowPhase;
-  startedAt: string;
-  expiresAt: string;
   browserAuthUrl?: string;
   manualAuthUrl?: string;
   callbackPort?: number;
@@ -146,9 +144,7 @@ export function parseProviderAuthFlowSnapshot(raw: unknown): ProviderAuthFlowSna
     typeof obj.phase === 'string' && VALID_PHASES.has(obj.phase)
       ? (obj.phase as ProviderAuthFlowPhase)
       : null;
-  const startedAt = optionalString(obj.startedAt);
-  const expiresAt = optionalString(obj.expiresAt);
-  if (!flowId || !providerId || !mode || !phase || !startedAt || !expiresAt) return null;
+  if (!flowId || !providerId || !mode || !phase) return null;
 
   const callbackPort =
     typeof obj.callbackPort === 'number' &&
@@ -163,8 +159,6 @@ export function parseProviderAuthFlowSnapshot(raw: unknown): ProviderAuthFlowSna
     providerId,
     mode,
     phase,
-    startedAt,
-    expiresAt,
     acceptsCode: obj.acceptsCode === true,
   };
   const browserAuthUrl = optionalString(obj.browserAuthUrl);

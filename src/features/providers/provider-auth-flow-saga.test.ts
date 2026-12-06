@@ -1,6 +1,9 @@
 import { runSaga, stdChannel } from 'redux-saga';
 import { describe, expect, it, vi } from 'vitest';
-import type { ProviderAuthFlowSnapshot } from '$shared/provider-auth-flow';
+import {
+  parseProviderAuthFlowSnapshot,
+  type ProviderAuthFlowSnapshot,
+} from '$shared/provider-auth-flow';
 import {
   checkSingleProviderRequested,
   providerLoginTerminalFallbackRequested,
@@ -29,8 +32,6 @@ function makeSnapshot(patch: Partial<ProviderAuthFlowSnapshot> = {}): ProviderAu
     providerId: 'claude-code',
     mode: 'authLogin',
     phase: 'preparing',
-    startedAt: '2026-12-06T06:00:00Z',
-    expiresAt: '2026-12-06T06:10:00Z',
     acceptsCode: false,
     ...patch,
   };
@@ -311,6 +312,23 @@ describe('providerAuthFlowSaga', () => {
     } finally {
       await h.close();
     }
+  });
+
+  it('parses the minimal §5.62 ProviderAuthFlowSnapshot without extra timestamp fields', () => {
+    const parsed = parseProviderAuthFlowSnapshot({
+      flowId: 'auth-flow-1',
+      providerId: 'claude-code',
+      mode: 'authLogin',
+      phase: 'preparing',
+      acceptsCode: false,
+    });
+    expect(parsed).toEqual({
+      flowId: 'auth-flow-1',
+      providerId: 'claude-code',
+      mode: 'authLogin',
+      phase: 'preparing',
+      acceptsCode: false,
+    });
   });
 
   it('cancels the daemon flow when the dialog is closed mid-flow', async () => {

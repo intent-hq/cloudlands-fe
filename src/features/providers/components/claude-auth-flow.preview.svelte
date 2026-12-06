@@ -15,8 +15,6 @@
     providerId: 'claude-code',
     mode: 'authLogin',
     phase: 'preparing',
-    startedAt: '2026-12-06T06:00:00Z',
-    expiresAt: '2026-12-06T06:10:00Z',
     acceptsCode: false,
   };
 

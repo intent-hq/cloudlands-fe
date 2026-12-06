@@ -18,7 +18,7 @@ export async function isProviderAuthFlowSupported(): Promise<boolean> {
       server?: { capabilities?: { providerAuthFlow?: unknown } };
     }>();
     const version = hello?.server?.capabilities?.providerAuthFlow;
-    return typeof version === 'number' && version >= 1;
+    return version === 1;
   } catch {
     return false;
   }
