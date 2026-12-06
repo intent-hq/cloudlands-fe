@@ -158,6 +158,11 @@ export async function sendMessage(
      * answer message `{ type: "question_answers", answeredQuestionsMessageId }`.
      */
     messageMetadata?: Record<string, unknown>;
+    /**
+     * Resume cost: compact the idle agent first and deliver this message after
+     * the compaction (`agent.compact { thenMessage }`, `agentCompact: 1`).
+     */
+    compactFirst?: boolean;
   } = {},
 ): Promise<void> {
   const admission = selectWorkspaceParticipationContext.select(appStore.state, workspace.id);
@@ -431,31 +436,50 @@ export async function sendMessage(
                 // persistence); legacy-only fields (messages, resetHistory,
                 // behaviorPrompt, specialist, personality) are no longer sent —
                 // edit/regenerate flows go through `agent.editAndRegenerate`.
-                const sendWithPriority = (priority: typeof options.priority) =>
-                  backendRequest<Record<string, unknown>>('agent.sendMessage', {
+                // Resume cost: Compact first sends the message as `thenMessage`
+                // of `agent.compact`; the daemon delivers it exactly once after
+                // the compaction ends, also when the compaction fails.
+                const compactThenSend = () =>
+                  backendRequest<Record<string, unknown>>('agent.compact', {
                     agentId,
-                    ...(supported && submission ? { messageId: submission.id } : {}),
                     workspaceId: workspace.id,
-                    content,
-                    model: wireModel,
-                    contextReferences: options.contextReferences,
-                    imageBlocks: options.imageBlocks,
-                    fileBlocks: options.fileBlocks,
-                    noteIds: options.noteIds,
-                    stdinContext: options.stdinContext,
-                    // Pre-assigned assistant message ID so backend uses the same ID as the renderer
-                    assistantMessageId,
-                    userAppMessageId,
-                    assistantAppMessageId,
-                    // Message priority for force-send interrupt or steer (PROTOCOL.md §5.5)
-                    priority,
-                    // Opaque per-message tag persisted on the user row
-                    // (PROTOCOL.md §5.5) — omitted entirely when absent so
-                    // ordinary sends keep their exact request shape.
-                    ...(options.messageMetadata
-                      ? { messageMetadata: options.messageMetadata }
-                      : {}),
+                    thenMessage: {
+                      content,
+                      ...(supported && submission ? { messageId: submission.id } : {}),
+                      ...(options.imageBlocks?.length ? { imageBlocks: options.imageBlocks } : {}),
+                      ...(options.fileBlocks?.length ? { fileBlocks: options.fileBlocks } : {}),
+                      ...(options.messageMetadata
+                        ? { messageMetadata: options.messageMetadata }
+                        : {}),
+                    },
                   });
+                const sendWithPriority = (priority: typeof options.priority) =>
+                  options.compactFirst
+                    ? compactThenSend()
+                    : backendRequest<Record<string, unknown>>('agent.sendMessage', {
+                        agentId,
+                        ...(supported && submission ? { messageId: submission.id } : {}),
+                        workspaceId: workspace.id,
+                        content,
+                        model: wireModel,
+                        contextReferences: options.contextReferences,
+                        imageBlocks: options.imageBlocks,
+                        fileBlocks: options.fileBlocks,
+                        noteIds: options.noteIds,
+                        stdinContext: options.stdinContext,
+                        // Pre-assigned assistant message ID so backend uses the same ID as the renderer
+                        assistantMessageId,
+                        userAppMessageId,
+                        assistantAppMessageId,
+                        // Message priority for force-send interrupt or steer (PROTOCOL.md §5.5)
+                        priority,
+                        // Opaque per-message tag persisted on the user row
+                        // (PROTOCOL.md §5.5) — omitted entirely when absent so
+                        // ordinary sends keep their exact request shape.
+                        ...(options.messageMetadata
+                          ? { messageMetadata: options.messageMetadata }
+                          : {}),
+                      });
                 const response = await sendWithPriority(options.priority)
                   .catch((error: unknown) => {
                     // The agent lost steer support after the keypress: the
@@ -649,7 +673,8 @@ export async function sendMessage(
               },
               'send message',
               {
-                retries: supported ? 0 : 2,
+                // `agent.compact` is not idempotent: a retry would compact twice.
+                retries: supported || options.compactFirst ? 0 : 2,
                 notify: false,
                 context: { agentId, workspace: workspace.id },
               },

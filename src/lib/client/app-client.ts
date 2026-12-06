@@ -1,4 +1,5 @@
 import type { WorkspaceId } from '$shared/types/branded-ids';
+import type { HandOffOutcome, HandOffRequest } from '$features/resume-cost/utils/hand-off';
 import type {
   GoalCommandOutcome,
   SetGoalOutcome,
@@ -1220,6 +1221,13 @@ export interface AgentsClient {
   retire(agentId: string, workspaceId?: string): Promise<AgentRetireResult>;
   /** Explicit hello capability; independent of model peer-agent features. */
   supportsRetirement(connectionGeneration?: number): Promise<boolean>;
+  /**
+   * Hand off to a fresh top-level agent (`agent.handOff`, resume cost;
+   * `agentHandOff: 1`): creates the successor with `message` as its first
+   * turn, moves PR monitors, watches and the task, and retires the source
+   * with no model turn. A refusal or transport failure resolves `ok: false`.
+   */
+  handOff(request: HandOffRequest): Promise<HandOffOutcome>;
   /**
    * Retry a failed agent spawn (`agent.retry`). Only valid when the agent
    * status is `error` (after spawn exhaustion); returns `{ ok: false, error }`
