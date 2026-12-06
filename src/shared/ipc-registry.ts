@@ -12,6 +12,7 @@
  * answers `browserFallback(payload)` where no desktop bridge exists (browser build,
  * tests). Write a custom seeder only when the browser build needs more than that.
  */
+import type { ProviderAuthCallbackRelayResult } from './provider-auth-flow';
 import type { SshSetupDefaults, SshSetupStartResult } from './types/machine-setup';
 import type { MachineRailState } from './types/machine-rail';
 import type { PairLinkCommitResult } from './types/pair-link';
@@ -300,6 +301,15 @@ export const IPC_CHANNELS = {
     PREPARE_ADAPTERS: 'providers:prepare-adapters',
     GET_PATHS: 'providers:get-paths',
     CHECK_SINGLE: 'providers:check-single',
+  },
+  PROVIDER_AUTH_FLOW: {
+    /** Renderer → main: bind local loopback OAuth callback relay for a remote daemon. */
+    START_CALLBACK_RELAY: forwarded(
+      'provider-auth-flow:start-callback-relay',
+      () => ({ ok: false, unsupported: true }) satisfies ProviderAuthCallbackRelayResult,
+    ),
+    /** Renderer → main: close any active loopback OAuth callback relay. */
+    STOP_CALLBACK_RELAY: forwarded('provider-auth-flow:stop-callback-relay', ok),
   },
 
   // File Management

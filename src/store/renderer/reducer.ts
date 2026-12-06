@@ -7,6 +7,7 @@ import { remoteMachinesReducer } from '$features/remote-machines/remote-machines
 import { nodesReducer } from '$features/nodes/nodes-slice';
 import { cloudMachinesReducer } from '$features/cloud-machines/cloud-machines-slice';
 import { machineSetupReducer } from '$features/machine-setup/machine-setup-slice';
+import { providerAuthFlowReducer } from '$features/providers/provider-auth-flow-slice';
 import { pendingSubmissionsReducer } from './slices/pending-submissions/pending-submissions-slice';
 import { repositoryContextReducer } from './slices/repository-context/repository-context-slice';
 import { repositoryCheckoutReducer } from './slices/repository-checkout/repository-checkout-slice';
@@ -294,4 +295,5 @@ export const reducers = {
   nodes: nodesReducer,
   cloudMachines: cloudMachinesReducer,
   machineSetup: machineSetupReducer,
+  providerAuthFlow: providerAuthFlowReducer,
 } as const;

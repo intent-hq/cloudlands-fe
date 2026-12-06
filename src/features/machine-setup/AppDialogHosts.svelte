@@ -6,9 +6,11 @@
 <script lang="ts">
   import { ConfirmHost } from '$lib/components/patterns/confirm';
   import InAppFileDialogHost from '$features/file-dialogs/InAppFileDialogHost.svelte';
+  import ClaudeAuthFlowDialog from '$features/providers/components/ClaudeAuthFlowDialog.svelte';
   import MachineSetupWizard from './MachineSetupWizard.svelte';
 </script>
 
 <MachineSetupWizard />
+<ClaudeAuthFlowDialog />
 <ConfirmHost />
 <InAppFileDialogHost />

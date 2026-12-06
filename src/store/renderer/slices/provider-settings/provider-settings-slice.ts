@@ -556,7 +556,7 @@ export const providerProfileSecretEditRequested = createAction(
  * screen, row ⋯ → Log In): create the folder, open the terminal sign-in, wait.
  */
 export const providerProfileSavedFolderSignInRequested = createAction<
-  [payload: { setupId: string; profileId: string }]
+  [payload: { setupId: string; profileId: string; useTerminal?: boolean }]
 >('providerProfiles/savedFolderSignInRequested');
 
 /** After "Key was rejected": save the pasted replacement and check again. */
