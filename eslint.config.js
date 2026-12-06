@@ -37,6 +37,7 @@ import noWallClockInCatalogPreviewsRule, {
 import noClassNameAssertionsInTestsRule from './eslint-rules/no-class-name-assertions-in-tests.js';
 import noFlushSyncInTeardownRule from './eslint-rules/no-flushsync-in-teardown.js';
 import noRawWorkspaceNavigationRule from './eslint-rules/no-raw-workspace-navigation.js';
+import noDirectWorkspaceCreateRule from './eslint-rules/no-direct-workspace-create.js';
 import noOneShotAnimationCountRule from './eslint-rules/no-one-shot-animation-count.js';
 import noUnarmedOutsideClickInCtRule from './eslint-rules/no-unarmed-outside-click-in-ct.js';
 import noRawMouseWheelInCtRule from './eslint-rules/no-raw-mouse-wheel-in-ct.js';
@@ -113,6 +114,7 @@ const intentPlugin = {
     'no-hand-typed-shortcut-in-ct': noHandTypedShortcutInCtRule,
     'no-direct-reduced-motion-query': noDirectReducedMotionQueryRule,
     'no-raw-workspace-navigation': noRawWorkspaceNavigationRule,
+    'no-direct-workspace-create': noDirectWorkspaceCreateRule,
     'no-hand-written-typing-check': noHandWrittenTypingCheckRule,
     'no-scroll-into-view-prototype-stub': noScrollIntoViewPrototypeStubRule,
     'no-fixed-wait-timeout-in-tests': noFixedWaitTimeoutInTestsRule,
@@ -1343,6 +1345,20 @@ export default [
     ignores: [...productionModuleIgnores, 'src/lib/utils/show-workspace.ts'],
     plugins: { intent: intentPlugin },
     rules: { 'intent/no-raw-workspace-navigation': 'error' },
+  },
+  // Creating a workspace directly through `workspaceClient.create` or
+  // `appClient.workspaces.create` skips `bootstrapNewWorkspaceLayout`, so its Spec
+  // opens empty instead of deferring until first write (cloudlands-fe#5180, #5426).
+  // `createWorkspaceWithLayout` in `create-workspace-saga.ts` is the only allowed path.
+  {
+    files: ['src/**/*.{js,mjs,ts,tsx,svelte}'],
+    ignores: [
+      ...productionModuleIgnores,
+      'src/store/renderer/slices/workspace/sagas/create-workspace-saga.ts',
+      'src/store/renderer/slices/workspace/utils/workspace.client.ts',
+    ],
+    plugins: { intent: intentPlugin },
+    rules: { 'intent/no-direct-workspace-create': 'error' },
   },
   // A keyboard handler that decides "is the user typing?" from tag names, contenteditable
   // or an input/textarea selector misses Monaco, which types through an EditContext

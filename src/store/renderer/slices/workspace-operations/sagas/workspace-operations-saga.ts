@@ -33,7 +33,7 @@ import { createLogger } from '$lib/utils/client-logger';
 import type { WorkspaceProposalApplyPayload } from '$shared/app-workspace-operations';
 import { WORKSPACE_CHANNELS } from '$shared/ipc/channels';
 import { m } from '$shared/paraglide/messages.js';
-import { WorkspaceStatusEnum, type ContextLink, type Workspace } from '$shared/types';
+import { WorkspaceStatusEnum, type Workspace } from '$shared/types';
 import type { WorkspaceId } from '$shared/types/branded-ids';
 import { isBulkOperationProposal, isWorkspaceCreateProposal } from '$shared/types/proposal';
 import { navigateAwayIfViewing } from '$features/workspace/navigate-away-if-viewing';
@@ -45,7 +45,7 @@ import {
   removeRepo,
 } from '../../known-repos/known-repos-slice';
 import { restoreWorkspaceTab } from '../../tab-state/tab-state-slice';
-import { bootstrapNewWorkspaceLayout } from '../../panel-layout/panel-layout-slice';
+import { createWorkspaceWithLayout } from '../../workspace/sagas/create-workspace-saga';
 import {
   proposalApplyStarted,
   proposalApplySucceeded,
@@ -1026,22 +1026,10 @@ function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGener
         m.workspace_fileChanges_agent_label(),
       origin,
     });
-    const result = yield* call([workspaceClient, workspaceClient.create], request);
-    // Seed the same layout as a workspace created from the initializer, so
-    // its Spec opens on first write instead of as an empty pane.
-    const bootstrapLayout = (workspaceId: string, agentId: string | null, links?: ContextLink[]) =>
-      bootstrapNewWorkspaceLayout(
-        workspaceId,
-        agentId,
-        request.initialAgent?.name ?? m.workspace_fileChanges_agent_label(),
-        undefined,
-        links ?? request.contextLinks ?? [],
-      );
+    const result = yield* call(createWorkspaceWithLayout, request);
     if (!result.ok && result.errorCode === 'launch-failed') {
       // The workspace committed and the daemon resolved the card applied; only
       // its first agent failed to start (PROTOCOL nodes.md "Placement subset").
-      const keptId = result.launchFailure?.workspaceId;
-      if (keptId) yield* put(bootstrapLayout(keptId, null));
       yield* applyLaunchFailedProposal(proposalId, result.launchFailure, result.error);
       return;
     }
@@ -1054,13 +1042,6 @@ function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGener
       rememberWorkspaceInitializerRecentSpecialist(request.initialAgent?.specialist ?? null),
     );
     yield* put(setWorkspaceEntity(result.data.workspace));
-    yield* put(
-      bootstrapLayout(
-        result.data.workspace.id,
-        result.data.initialAgent?.id ?? null,
-        result.data.workspace.contextLinks,
-      ),
-    );
     // Show the new workspace in the tab strip without focusing it: the user
     // stays in the conversation that proposed it.
     yield* put(restoreWorkspaceTab(result.data.workspace.id));
