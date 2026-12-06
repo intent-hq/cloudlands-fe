@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   models: vi.fn(),
   settingsGet: vi.fn(),
   settingsUpdate: vi.fn(),
+  hostContext: 'host-a:owner' as string | null,
 }));
 vi.mock('$lib/utils/machine-toast-forward', () => ({ forwardToastWhenHidden: vi.fn() }));
 vi.mock('$lib/client', () => ({
@@ -23,11 +24,11 @@ vi.mock('$lib/client', () => ({
   },
 }));
 vi.mock('../../principal/principal-selectors', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  selectCanAdministerHost: {
-    select: () => true,
+  ...(await importOriginal<typeof import('../../principal/principal-selectors')>()),
+  selectHostAdministrationContext: {
+    select: () => mocks.hostContext,
     *effect() {
-      return true;
+      return mocks.hostContext;
     },
   },
 }));
@@ -208,6 +209,7 @@ function start(overrides: Record<string, unknown> = {}) {
 describe('agent failure group toasts', () => {
   beforeEach(() => {
     clearAgentFailureRegistry();
+    mocks.hostContext = 'host-a:owner';
     mocks.settingsGet.mockResolvedValue({ path: 'providerSwitch.state', value: {} });
     mocks.settingsUpdate.mockResolvedValue([]);
     mocks.retry.mockResolvedValue({ ok: true, redriven: true });
@@ -608,6 +610,64 @@ describe('agent failure group toasts', () => {
       providerId: 'gemini',
       modelId: 'sol',
     });
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('does not write remembered choices when the host administration context changes during settings.get', async () => {
+    const { task, dispatch } = start();
+    quota('agent-1', 'ws-1', 1);
+    quota('agent-2', 'ws-2', 2);
+    await settle();
+    lastGroupToast().onSwitchAll();
+    await settle();
+
+    const opened = dialog();
+    dispatch(
+      providerSwitchTargetChosen(opened.rows[0].key, { providerId: 'codex', modelId: 'luna' }),
+    );
+    await settle();
+
+    let resolveGet!: (value: unknown) => void;
+    const pendingGet = new Promise<unknown>((resolve) => {
+      resolveGet = resolve;
+    });
+    mocks.settingsGet.mockClear();
+    mocks.settingsGet.mockImplementationOnce(() => pendingGet);
+
+    dispatch(providerSwitchConfirmRequested());
+    await settle();
+    expect(mocks.settingsGet).toHaveBeenCalledTimes(1);
+
+    // User switches to another owned host before the read from host A resolves.
+    mocks.hostContext = 'host-b:owner';
+    resolveGet({
+      path: 'providerSwitch.state',
+      value: { choices: { 'claude-code|sonnet': { providerId: 'codex', modelId: 'sol', at: 1 } } },
+    });
+    await settle();
+
+    expect(mocks.settingsUpdate).not.toHaveBeenCalled();
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('skips remembering choices when no host administration context is active', async () => {
+    const { task, dispatch } = start();
+    quota('agent-1', 'ws-1', 1);
+    quota('agent-2', 'ws-2', 2);
+    await settle();
+    lastGroupToast().onSwitchAll();
+    await settle();
+
+    mocks.hostContext = null;
+    mocks.settingsGet.mockClear();
+    dispatch(providerSwitchConfirmRequested());
+    await settle();
+
+    expect(mocks.settingsGet).not.toHaveBeenCalled();
+    expect(mocks.settingsUpdate).not.toHaveBeenCalled();
+    expect(mocks.retry).toHaveBeenCalledTimes(2);
     task.cancel();
     await task.toPromise();
   });

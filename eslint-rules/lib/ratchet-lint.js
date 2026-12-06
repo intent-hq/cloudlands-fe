@@ -28,6 +28,7 @@ export const ratchetedRuleIds = [
   'no-source-literal-assertions-in-tests',
   'no-wait-for-timeout-in-ct',
   'no-wall-clock-assertions-in-tests',
+  'require-host-scoped-settings-write',
   ...Object.keys(designSystemRules).sort(),
 ].map((rule) => `intent/${rule}`);
 
