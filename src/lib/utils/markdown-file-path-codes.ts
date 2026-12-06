@@ -23,6 +23,9 @@ export function decorateFilePathCodesInHtml(html: string, enabled: boolean): str
     const text = code.textContent?.trim() ?? '';
     const parsed = parseDetectedFilePath(text);
     if (!parsed) continue;
+    // Require a path separator or explicit line suffix in chat inline code so bare
+    // expressions like `console.log`, `process.env`, or `example.org` stay plain code.
+    if (!parsed.path.includes('/') && parsed.line === undefined) continue;
 
     code.classList.add('is-file-path');
     code.setAttribute('data-file-path', parsed.raw);

@@ -24,6 +24,22 @@ describe('decorateFilePathCodesInHtml', () => {
     expect(codes[1]?.getAttribute('tabindex')).toBe('0');
   });
 
+  it('decorates bare filenames only when they include a line reference, ignoring bare code expressions', () => {
+    const withLine = '<p>See <code>AGENTS.md:10</code> and <code>app.ts#L42</code>.</p>';
+    const decorated = decorateFilePathCodesInHtml(withLine, true);
+    const template = document.createElement('template');
+    template.innerHTML = decorated;
+    const buttons = Array.from(template.content.querySelectorAll('code[role="button"]'));
+    expect(buttons.map((el) => el.getAttribute('data-file-path'))).toEqual([
+      'AGENTS.md:10',
+      'app.ts#L42',
+    ]);
+
+    const bareCodeExpressions =
+      '<p><code>console.log</code> <code>process.env</code> <code>import.meta.env</code> <code>git.diff</code> <code>example.org</code></p>';
+    expect(decorateFilePathCodesInHtml(bareCodeExpressions, true)).toBe(bareCodeExpressions);
+  });
+
   it('skips code blocks, links, mentions, primitives, and non-file inline code', () => {
     const input = [
       '<pre class="code-block"><code>src/in-pre.ts:10</code></pre>',

@@ -453,6 +453,43 @@ describe('rendered navigation controls', () => {
     expect(screen.queryByRole('button', { name: 'src/changed.ts:42' })).toBeNull();
   });
 
+  it('re-evaluates inline-code clickability when a stable canOpenFile callback flips alongside allowFileMedia', async () => {
+    const MarkdownViewer = (await import('../MarkdownViewer.svelte')).default;
+    let allowed = false;
+    const canOpenFile = () => allowed;
+    const view = render(MarkdownViewer, {
+      props: {
+        content: 'Inspect `src/hydrated.ts:15`.',
+        workspaceId: 'owning-workspace',
+        allowFileMedia: false,
+        canOpenFile,
+      },
+    });
+
+    await waitFor(() => expect(view.container.querySelector('code')).not.toBeNull());
+    expect(screen.queryByRole('button', { name: 'src/hydrated.ts:15' })).toBeNull();
+
+    // Agent hydrates to local placement: allowFileMedia flips while canOpenFile keeps the same reference.
+    allowed = true;
+    await view.rerender({
+      content: 'Inspect `src/hydrated.ts:15`.',
+      workspaceId: 'owning-workspace',
+      allowFileMedia: true,
+      canOpenFile,
+    });
+    expect(await screen.findByRole('button', { name: 'src/hydrated.ts:15' })).toBeTruthy();
+
+    // Authority revoked again: decoration must clear even with the same callback reference.
+    allowed = false;
+    await view.rerender({
+      content: 'Inspect `src/hydrated.ts:15`.',
+      workspaceId: 'owning-workspace',
+      allowFileMedia: false,
+      canOpenFile,
+    });
+    expect(screen.queryByRole('button', { name: 'src/hydrated.ts:15' })).toBeNull();
+  });
+
   it('registers the clicked link so an inline loading spinner shows while resolving and clears on finish', async () => {
     const { startFileLinkLoading } = await import('$features/navigation/pending-file-link');
     const { link } = await renderLink('intent://local/file/src/slow.ts');

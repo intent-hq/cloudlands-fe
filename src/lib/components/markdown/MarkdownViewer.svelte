@@ -120,12 +120,15 @@
   const labeledContent = $derived(
     relabelNoteChipsInHtml(renderedContent, workspaceId, storeNoteTitleLookup),
   );
-  const canOpenInlineFilePaths = $derived(
-    Boolean(workspaceId && workspaceId !== CHIEF_WORKSPACE_ID && canOpenFile?.() !== false),
-  );
-  const interactiveContent = $derived(
-    decorateFilePathCodesInHtml(labeledContent, canOpenInlineFilePaths),
-  );
+  const interactiveContent = $derived.by(() => {
+    // Re-evaluate alongside reactive file-media authority transitions (agent hydration / placement)
+    // without requiring allowFileMedia to be true for surfaces that only restrict media.
+    void allowFileMedia;
+    const enabled = Boolean(
+      workspaceId && workspaceId !== CHIEF_WORKSPACE_ID && canOpenFile?.() !== false,
+    );
+    return decorateFilePathCodesInHtml(labeledContent, enabled);
+  });
   // Keep a stable root while media fallbacks replace child nodes.
   const contentHtml = $derived(`<div class="markdown-content">${interactiveContent}</div>`);
   // Ignore obsolete worker results, including after streaming ends or unmount.
