@@ -1,5 +1,6 @@
 import { buffers } from 'redux-saga';
 import { actionChannel, call, put, take } from 'typed-redux-saga';
+import { takeLatestFromSelector, type SelectorChannelPayload } from '@themislib/themis/saga';
 
 import { appClient } from '$lib/client';
 import { createLogger } from '$lib/utils/client-logger';
@@ -9,7 +10,7 @@ import {
   withDismissedSetupScriptBannerRepoPath,
   type SetupScriptBannerBag,
 } from '$features/setup-scripts/banner-state';
-import { selectCanAdministerHost } from '../../principal/principal-selectors';
+import { selectHostAdministrationContext } from '../../principal/principal-selectors';
 import {
   dismissSetupScriptBannerForRepo,
   setupScriptBannerDismissPersisted,
@@ -33,15 +34,17 @@ async function readBannerStateBag(): Promise<SetupScriptBannerBag | null> {
 
 function* persistDismissSetupScriptBannerWorker(
   action: ReturnType<typeof dismissSetupScriptBannerForRepo>,
+  hostContext: string,
 ) {
   const rawPath = action.payload[0]?.trim();
   if (!rawPath) return;
   const repoPath = normalizePath(rawPath);
   if (!repoPath) return;
-  if (!(yield* selectCanAdministerHost.effect())) return;
+  if ((yield* selectHostAdministrationContext.effect()) !== hostContext) return;
 
   const bag = yield* call(readBannerStateBag);
   if (bag === null) return;
+  if ((yield* selectHostAdministrationContext.effect()) !== hostContext) return;
 
   const updated = withDismissedSetupScriptBannerRepoPath(bag, repoPath);
   try {
@@ -49,20 +52,28 @@ function* persistDismissSetupScriptBannerWorker(
       [appClient.settings, appClient.settings.update],
       [{ path: SETUP_SCRIPT_BANNER_SETTINGS_PATH, value: updated }],
     );
+    if ((yield* selectHostAdministrationContext.effect()) !== hostContext) return;
     yield* put(setupScriptBannerDismissPersisted(repoPath));
   } catch (error) {
     logger.warn('Failed to persist setup script banner dismissal', { repoPath, error });
   }
 }
 
-export function* setupScriptsSaga() {
+function* runSetupScriptsPersistenceForHost({
+  payload: hostContext,
+}: SelectorChannelPayload<string | null>) {
+  if (!hostContext) return;
   const channel = yield* actionChannel(dismissSetupScriptBannerForRepo, buffers.expanding());
   try {
     while (true) {
       const action = yield* take(channel);
-      yield* call(persistDismissSetupScriptBannerWorker, action);
+      yield* call(persistDismissSetupScriptBannerWorker, action, hostContext);
     }
   } finally {
     channel.close();
   }
+}
+
+export function* setupScriptsSaga() {
+  yield* takeLatestFromSelector(selectHostAdministrationContext, runSetupScriptsPersistenceForHost);
 }
