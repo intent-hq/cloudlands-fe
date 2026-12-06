@@ -37,7 +37,7 @@ export function handleTerminalLinkClick(
     workspaceId,
     sourcePanelId,
     event,
-    openLoopbackInApp: true,
+    showActionMenuForWebLinks: true,
     returnFocusElement: options.returnFocusElement ?? undefined,
   });
 }

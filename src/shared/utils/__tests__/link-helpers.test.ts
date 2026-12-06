@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   isAuthUrl,
-  isBareLoopbackUrl,
   isCmdClickModifier,
   parseFilePathLineSuffix,
   parseGitHubIssueOrPrUrl,
@@ -13,15 +12,6 @@ describe('link-helpers', () => {
     expect(isAuthUrl('https://example.com/oauth/authorize')).toBe(true);
     expect(isAuthUrl('https://example.com/login/oauth/callback')).toBe(true);
     expect(isAuthUrl('https://example.com/docs/authentication')).toBe(false);
-  });
-
-  it('detects bare loopback hosts without matching aliases or look-alikes', () => {
-    expect(isBareLoopbackUrl('http://localhost:5173/')).toBe(true);
-    expect(isBareLoopbackUrl('http://127.0.0.1:8080/app')).toBe(true);
-    expect(isBareLoopbackUrl('http://[::1]:3000/')).toBe(true);
-    expect(isBareLoopbackUrl('http://daemon.localhost:5988/')).toBe(false);
-    expect(isBareLoopbackUrl('http://localhost.example.com/')).toBe(false);
-    expect(isBareLoopbackUrl('https://example.com/localhost')).toBe(false);
   });
 
   it('uses metaKey on mac platforms', () => {

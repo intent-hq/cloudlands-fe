@@ -23,10 +23,10 @@ import { CHIEF_WORKSPACE_ID, WorkspaceId } from '$shared/types/branded-ids';
 import { writeTextToClipboard } from '$lib/utils/clipboard';
 import { notify } from '$lib/components/patterns/notify';
 import {
+  type GithubLinkDefaultAction,
   type GitHubIssueOrPrRef,
   type LinkHandlerOptions,
   isAuthUrl,
-  isBareLoopbackUrl,
   isCmdClickModifier,
   isExplicitLoopbackAliasUrl,
   parseFilePathLineSuffix,
@@ -145,8 +145,36 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
 
     // Handle HTTP/HTTPS links
     if (url.startsWith('http://') || url.startsWith('https://')) {
+      // Explicit forceExternal → external browser
+      if (options.forceExternal) {
+        return await openInExternalBrowser(url);
+      }
+
+      // Terminals and script output show the action menu for all web links on plain click
+      // (still honoring a saved GitHub preference) and open directly in app on Cmd/Ctrl+Click.
+      if (options.showActionMenuForWebLinks && event) {
+        if (isCmdClickModifier(options)) {
+          if (options.workspaceId) {
+            return await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId });
+          }
+          logger.debug('No workspaceId available, opening in external browser', { url });
+          return await openInExternalBrowser(url);
+        }
+        if (gitHubRef && githubAction) {
+          return await runGithubDefaultAction(
+            url,
+            gitHubRef,
+            githubAction,
+            event,
+            options,
+            assistantLayoutId,
+          );
+        }
+        return await openLinkActionMenu(url, gitHubRef, event, options, assistantLayoutId);
+      }
+
       // Only the app resolves Intent's loopback aliases (daemon.localhost → daemon host)
-      if (options.workspaceId && !options.forceExternal && isExplicitLoopbackAliasUrl(url)) {
+      if (options.workspaceId && isExplicitLoopbackAliasUrl(url)) {
         return await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId });
       }
 
@@ -154,17 +182,6 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
       if (isAuthUrl(url)) {
         logger.debug('Auth URL detected, opening in external browser', { url });
         return await openInExternalBrowser(url);
-      }
-
-      // Explicit forceExternal → external browser
-      if (options.forceExternal) {
-        return await openInExternalBrowser(url);
-      }
-
-      // Terminal / script-output bare loopback dev servers (localhost, 127.0.0.1, [::1])
-      // resolve through browser:resolve-url so remote-daemon servers auto-tunnel.
-      if (options.workspaceId && options.openLoopbackInApp && isBareLoopbackUrl(url)) {
-        return await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId });
       }
 
       // Home defaults must not override the configured GitHub action.
@@ -178,29 +195,14 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
 
       // GitHub issue/PR links (plain click) → configured default action
       if (gitHubRef && event && githubAction) {
-        switch (githubAction) {
-          case 'open-in-browser':
-            return await openInExternalBrowser(url);
-          case 'open-in-app':
-            return options.workspaceId
-              ? await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId })
-              : await openInExternalBrowser(url);
-          case 'copy-link':
-            await writeTextToClipboard(url);
-            return true;
-          case 'start-workspace': {
-            appStore.dispatch(
-              setWorkspaceInitializerPendingGitHubPrefill({
-                ...gitHubRef,
-                url,
-              }),
-            );
-            appStore.dispatch(setShowCreateModal(true));
-            return true;
-          }
-          case 'show-choices':
-            return await openLinkActionMenu(url, gitHubRef, event, options, assistantLayoutId);
-        }
+        return await runGithubDefaultAction(
+          url,
+          gitHubRef,
+          githubAction,
+          event,
+          options,
+          assistantLayoutId,
+        );
       }
 
       // Default: external default browser
@@ -501,15 +503,48 @@ async function openFilePathLink(
   }
 }
 
+async function runGithubDefaultAction(
+  url: string,
+  gitHubRef: GitHubIssueOrPrRef,
+  action: GithubLinkDefaultAction,
+  event: MouseEvent | KeyboardEvent,
+  options: LinkHandlerOptions,
+  assistantLayoutId?: string,
+): Promise<boolean> {
+  switch (action) {
+    case 'open-in-browser':
+      return await openInExternalBrowser(url);
+    case 'open-in-app':
+      return options.workspaceId
+        ? await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId })
+        : await openInExternalBrowser(url);
+    case 'copy-link':
+      await writeTextToClipboard(url);
+      return true;
+    case 'start-workspace': {
+      appStore.dispatch(
+        setWorkspaceInitializerPendingGitHubPrefill({
+          ...gitHubRef,
+          url,
+        }),
+      );
+      appStore.dispatch(setShowCreateModal(true));
+      return true;
+    }
+    case 'show-choices':
+      return await openLinkActionMenu(url, gitHubRef, event, options, assistantLayoutId);
+  }
+}
+
 /**
- * Show the anchored link action menu for a GitHub issue/PR link at the click
- * position. Keyboard activation (Enter on a focused link) fires a click with
- * zero coordinates — anchor to the link element's bounding rect instead.
- * Falls back to the external browser if the menu cannot be shown.
+ * Show the anchored link action menu at the click position. Keyboard
+ * activation (Enter on a focused link) fires a click with zero coordinates —
+ * anchor to the link element's bounding rect instead. Falls back to the
+ * external browser if the menu cannot be shown.
  */
 async function openLinkActionMenu(
   url: string,
-  gitHubRef: GitHubIssueOrPrRef,
+  gitHubRef: GitHubIssueOrPrRef | null,
   event: MouseEvent | KeyboardEvent,
   { workspaceId, openInWorkspace, sourcePanelId, returnFocusElement }: LinkHandlerOptions,
   assistantLayoutId?: string,
@@ -535,7 +570,7 @@ async function openLinkActionMenu(
       sourcePanelId,
       assistantLayoutId,
     });
-    if (gitHubRef.kind === 'pr') loadLinkedWorkspaces(openingId, url);
+    if (gitHubRef?.kind === 'pr') loadLinkedWorkspaces(openingId, url);
     logger.debug('Opened link action menu', { url, workspaceId });
     return true;
   } catch (error) {

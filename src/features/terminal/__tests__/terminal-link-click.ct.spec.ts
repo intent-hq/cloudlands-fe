@@ -8,12 +8,12 @@ import TerminalLinkClickHarness from './TerminalLinkClickHarness.svelte';
 const PR_URL = 'https://github.com/intent-hq/cloudlands-fe/pull/5328';
 const DAEMON_URL = 'http://daemon.localhost:5988/';
 const LOCALHOST_URL = 'http://localhost:5173/';
-const EXAMPLE_URL = 'https://example.com/docs';
+const OAUTH_URL = 'https://claude.ai/oauth/authorize?code=test-token';
 
 const TERMINAL_BUFFER = [
   `PR: ${PR_URL}`,
   `App: ${DAEMON_URL}`,
-  `Web: ${EXAMPLE_URL}`,
+  `Auth: ${OAUTH_URL}`,
   `Local: ${LOCALHOST_URL}`,
 ].join('\r\n');
 
@@ -176,7 +176,7 @@ test('Open in app, Open in browser, Start new workspace, and Open in original wo
   await expect.poll(async () => (await snapshot(page)).pathname).toBe('/workspace/ws-origin');
 });
 
-test('handles daemon.localhost, plain web links, Cmd/Ctrl+Click, and ignores right-clicks in terminal', async ({
+test('shows LinkActionMenu for OAuth, localhost, and daemon.localhost links, opens in app on Cmd/Ctrl+Click, and ignores right-clicks', async ({
   mount,
   page,
 }) => {
@@ -193,9 +193,28 @@ test('handles daemon.localhost, plain web links, Cmd/Ctrl+Click, and ignores rig
   await expect(page.getByRole('menu')).toHaveCount(0);
   expect((await snapshot(page)).external).toHaveLength(0);
 
-  // Plain click on daemon.localhost opens resolved URL in workspace browser panel.
+  // Plain click on an OAuth link opens LinkActionMenu with Open in browser, Open in app, Copy link.
+  const authPt = await hoverTerminalLink(page, 2, 12);
+  await page.mouse.click(authPt.x, authPt.y);
+  await expect(page.getByRole('menu')).toBeVisible();
+  await expect(page.getByRole('menuitem')).toHaveCount(3);
+  await expect(page.getByRole('menuitem', { name: /open in browser/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /open in app/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /copy link/i })).toBeVisible();
+
+  await mkdir(artifactDir, { recursive: true });
+  await page.screenshot({ path: resolve(artifactDir, 'oauth-web-link-menu.png') });
+
+  // Choosing Open in browser sends the OAuth URL to shell:openExternal.
+  await page.getByRole('menuitem', { name: /open in browser/i }).click();
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect.poll(async () => (await snapshot(page)).external).toContainEqual({ url: OAUTH_URL });
+
+  // Plain click on daemon.localhost opens LinkActionMenu; Open in app resolves into browser panel.
   const daemonPt = await hoverTerminalLink(page, 1, 12);
   await page.mouse.click(daemonPt.x, daemonPt.y);
+  await page.getByRole('menuitem', { name: /open in app/i }).click();
+  await expect(page.getByRole('menu')).toBeHidden();
   await expect
     .poll(async () => {
       const snap = await snapshot(page);
@@ -210,9 +229,12 @@ test('handles daemon.localhost, plain web links, Cmd/Ctrl+Click, and ignores rig
     })
     .toBe(true);
 
-  // Plain click on bare localhost opens resolved/tunneled URL in workspace browser panel.
+  // Cmd/Ctrl+Click on bare localhost opens resolved/tunneled URL directly in workspace browser panel.
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
   const localPt = await hoverTerminalLink(page, 3, 12);
+  await page.keyboard.down(modifier);
   await page.mouse.click(localPt.x, localPt.y);
+  await page.keyboard.up(modifier);
   await expect
     .poll(async () => {
       const snap = await snapshot(page);
@@ -227,29 +249,22 @@ test('handles daemon.localhost, plain web links, Cmd/Ctrl+Click, and ignores rig
     })
     .toBe(true);
 
-  // Plain click on a regular https URL opens external browser.
-  const webPt = await hoverTerminalLink(page, 2, 12);
-  await page.mouse.click(webPt.x, webPt.y);
-  await expect
-    .poll(async () => (await snapshot(page)).external)
-    .toContainEqual({ url: EXAMPLE_URL });
-
-  // Ctrl+Click (Linux/Win) or Meta+Click (Mac) opens regular https URL in embedded browser panel.
-  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+  // Cmd/Ctrl+Click on an OAuth URL opens it directly in the workspace browser panel.
+  const authPt2 = await hoverTerminalLink(page, 2, 16);
   await page.keyboard.down(modifier);
-  await page.mouse.click(webPt.x, webPt.y);
+  await page.mouse.click(authPt2.x, authPt2.y);
   await page.keyboard.up(modifier);
   await expect
     .poll(async () => {
       const snap = await snapshot(page);
       return Object.values(snap.layout.panels).some((panel) =>
-        panel.tabs.some((tab) => tab.type === 'browser' && tab.browserUrl === EXAMPLE_URL),
+        panel.tabs.some((tab) => tab.type === 'browser' && tab.browserUrl === OAUTH_URL),
       );
     })
     .toBe(true);
 });
 
-test('root terminal shows LinkActionMenu for GitHub PR links without Open in app', async ({
+test('root terminal shows LinkActionMenu without Open in app for both GitHub and non-GitHub web links', async ({
   mount,
   page,
 }) => {
@@ -268,5 +283,18 @@ test('root terminal shows LinkActionMenu for GitHub PR links without Open in app
   await expect(page.getByRole('menuitem', { name: /open in browser/i })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /copy link/i })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /open in original workspace/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /open in app/i })).toHaveCount(0);
+
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
+
+  const authPt = await hoverTerminalLink(page, 2, 12);
+  // eslint-disable-next-line intent/no-unarmed-outside-click-in-ct -- previous menu is hidden; this click opens LinkActionMenu
+  await page.mouse.click(authPt.x, authPt.y);
+
+  await expect(page.getByRole('menu')).toBeVisible();
+  await expect(page.getByRole('menuitem')).toHaveCount(2);
+  await expect(page.getByRole('menuitem', { name: /open in browser/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /copy link/i })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /open in app/i })).toHaveCount(0);
 });

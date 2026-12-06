@@ -120,6 +120,45 @@ describe('LinkActionMenu', () => {
     expect(screen.getAllByRole('menuitem')).toHaveLength(3);
   });
 
+  it('renders Open in browser, Open in app, and Copy link for non-GitHub web links', async () => {
+    render(LinkActionMenu);
+    showLinkActionMenu({
+      url: 'https://claude.ai/oauth/authorize?code=1',
+      gitHubRef: null,
+      x: 50,
+      y: 60,
+      workspaceId: TEST_WORKSPACE_ID,
+    });
+
+    await waitFor(() => expect(screen.getByRole('menu')).toBeTruthy());
+    expect(screen.getAllByRole('menuitem')).toHaveLength(3);
+    expect(
+      screen.getByRole('menuitem', { name: m.navigation_linkActionMenu_openInBrowser_label() }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('menuitem', { name: m.navigation_linkActionMenu_openInApp_label() }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('menuitem', { name: m.navigation_linkActionMenu_copyLink_label() }),
+    ).toBeTruthy();
+
+    hideLinkActionMenu();
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    showLinkActionMenu({
+      url: 'https://claude.ai/oauth/authorize?code=1',
+      gitHubRef: null,
+      x: 50,
+      y: 60,
+      workspaceId: undefined,
+    });
+    await waitFor(() => expect(screen.getByRole('menu')).toBeTruthy());
+    expect(screen.getAllByRole('menuitem')).toHaveLength(2);
+    expect(
+      screen.queryByRole('menuitem', { name: m.navigation_linkActionMenu_openInApp_label() }),
+    ).toBeNull();
+  });
+
   it('start new workspace dispatches the prefill action and opens the create modal', async () => {
     render(LinkActionMenu);
     showIssueMenu(TEST_WORKSPACE_ID);
