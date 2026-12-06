@@ -1499,47 +1499,122 @@ describe('handleLink – loopback alias links open in the app', () => {
     expect(openBrowserPanelMock).not.toHaveBeenCalled();
   });
 
-  it.each(['http://localhost:5173/', 'http://127.0.0.1:8080/app', 'http://[::1]:3000/'])(
-    'resolves bare loopback %s into the browser panel when openLoopbackInApp is set',
+  it.each([
+    'https://claude.ai/oauth/authorize?code=1',
+    'https://example.com/docs',
+    'http://localhost:5173/',
+    'http://daemon.localhost:8312/',
+  ])(
+    'plain click opens LinkActionMenu with gitHubRef=null for %s when showActionMenuForWebLinks is set',
+    async (url) => {
+      const event = new MouseEvent('mouseup', { clientX: 64, clientY: 96 });
+
+      expect(
+        await handleLink(url, {
+          workspaceId: TEST_WORKSPACE_ID,
+          event,
+          showActionMenuForWebLinks: true,
+        }),
+      ).toBe(true);
+
+      expect(showLinkActionMenuMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url,
+          gitHubRef: null,
+          x: 64,
+          y: 96,
+          workspaceId: TEST_WORKSPACE_ID,
+        }),
+      );
+      expect(loadLinkedWorkspacesMock).not.toHaveBeenCalled();
+      expect(invokeIpcMock).not.toHaveBeenCalled();
+      expect(openBrowserPanelMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('honors saved githubLinkDefaultAction for GitHub issue/PR links when showActionMenuForWebLinks is set', async () => {
+    const url = 'https://github.com/acme/widgets/pull/7';
+
+    expect(
+      await handleLink(url, {
+        workspaceId: TEST_WORKSPACE_ID,
+        event: new MouseEvent('mouseup', { clientX: 10, clientY: 20 }),
+        showActionMenuForWebLinks: true,
+        githubLinkDefaultAction: 'copy-link',
+      }),
+    ).toBe(true);
+
+    expect(writeTextToClipboardMock).toHaveBeenCalledWith(url);
+    expect(showLinkActionMenuMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://claude.ai/oauth/authorize?code=1',
+    'http://localhost:5173/',
+    'http://daemon.localhost:8312/',
+    'https://example.com/docs',
+  ])(
+    'Cmd/Ctrl+Click opens %s directly in the workspace browser panel when showActionMenuForWebLinks is set',
     async (url) => {
       resolveBrowserLinkForOpenMock.mockResolvedValueOnce({ url: tunneledUrl, requestedUrl: url });
 
       expect(
         await handleLink(url, {
           workspaceId: TEST_WORKSPACE_ID,
-          event: new MouseEvent('mouseup'),
-          openLoopbackInApp: true,
+          event: new MouseEvent('mouseup', { metaKey: true, ctrlKey: true }),
+          showActionMenuForWebLinks: true,
         }),
       ).toBe(true);
 
       expect(resolveBrowserLinkForOpenMock).toHaveBeenCalledWith(url);
       expect(openBrowserPanelMock).toHaveBeenCalledWith(tunneledUrl, undefined, undefined, url);
+      expect(showLinkActionMenuMock).not.toHaveBeenCalled();
       expect(invokeIpcMock).not.toHaveBeenCalled();
     },
   );
 
-  it('keeps localhost auth URLs, forceExternal, and workspace-less opens external even with openLoopbackInApp', async () => {
-    const authUrl = 'http://localhost:1455/oauth/callback';
+  it('Cmd/Ctrl+Click falls back to external browser without a workspaceId, and forceExternal always opens externally', async () => {
+    const url = 'https://claude.ai/oauth/authorize?code=1';
+
     expect(
-      await handleLink(authUrl, {
-        workspaceId: TEST_WORKSPACE_ID,
-        openLoopbackInApp: true,
+      await handleLink(url, {
+        event: new MouseEvent('mouseup', { metaKey: true, ctrlKey: true }),
+        showActionMenuForWebLinks: true,
       }),
     ).toBe(true);
-    expect(invokeIpcMock).toHaveBeenLastCalledWith('shell:openExternal', { url: authUrl });
+    expect(invokeIpcMock).toHaveBeenLastCalledWith('shell:openExternal', { url });
 
-    const devUrl = 'http://localhost:5173/';
     expect(
-      await handleLink(devUrl, {
+      await handleLink(url, {
         workspaceId: TEST_WORKSPACE_ID,
+        event: new MouseEvent('mouseup'),
         forceExternal: true,
-        openLoopbackInApp: true,
+        showActionMenuForWebLinks: true,
       }),
     ).toBe(true);
-    expect(invokeIpcMock).toHaveBeenLastCalledWith('shell:openExternal', { url: devUrl });
+    expect(invokeIpcMock).toHaveBeenLastCalledWith('shell:openExternal', { url });
+    expect(showLinkActionMenuMock).not.toHaveBeenCalled();
+    expect(openBrowserPanelMock).not.toHaveBeenCalled();
+  });
 
-    expect(await handleLink(devUrl, { openLoopbackInApp: true })).toBe(true);
-    expect(invokeIpcMock).toHaveBeenLastCalledWith('shell:openExternal', { url: devUrl });
+  it('falls back to the external browser in a popped-out tab window where LinkActionMenu is not mounted', async () => {
+    const previousPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const url = 'https://claude.ai/oauth/authorize?code=tab-window';
+    window.history.pushState({}, '', '/tab-window/tw-1');
+    try {
+      expect(
+        await handleLink(url, {
+          workspaceId: TEST_WORKSPACE_ID,
+          event: new MouseEvent('mouseup', { clientX: 80, clientY: 60 }),
+          showActionMenuForWebLinks: true,
+        }),
+      ).toBe(true);
+    } finally {
+      window.history.pushState({}, '', previousPath || '/');
+    }
+
+    expect(invokeIpcMock).toHaveBeenCalledExactlyOnceWith('shell:openExternal', { url });
+    expect(showLinkActionMenuMock).not.toHaveBeenCalled();
     expect(openBrowserPanelMock).not.toHaveBeenCalled();
   });
 });
