@@ -13,10 +13,12 @@ import {
   providerProfileSavedFolderSignInRequested,
   providerProfilesRequested,
 } from '$store/renderer/slices/provider-settings/provider-settings-slice';
+import { hostExecutionConnectionChanged } from '$store/renderer/slices/host-execution/host-execution-slice';
 import { stashAuthFlowCode } from './auth-flow-code-stash';
 import {
   claudeAuthFlowClosed,
   claudeAuthFlowEventReceived,
+  claudeAuthFlowOpenBrowserRequested,
   claudeAuthFlowRequested,
   claudeAuthFlowSubmitCodeRequested,
   claudeAuthFlowUseTerminalRequested,
@@ -55,6 +57,7 @@ function createHarness(
     deliverCallback: vi.fn().mockResolvedValue({ ok: true, delivered: true }),
     cancelFlow: vi.fn().mockResolvedValue({ ok: true, cancelled: true }),
     openExternalUrl: vi.fn().mockResolvedValue(undefined),
+    canRelayCallback: vi.fn().mockReturnValue(true),
     startCallbackRelay: vi.fn().mockResolvedValue({ ok: false, reason: 'stopped' }),
     stopCallbackRelay: vi.fn().mockResolvedValue({ ok: true }),
     invalidateAuthStatus: vi.fn(),
@@ -331,6 +334,89 @@ describe('providerAuthFlowSaga', () => {
     });
   });
 
+  it('keeps observing close and success events while a remote relay is still pending', async () => {
+    const h = createHarness({
+      isLocal: false,
+      deps: {
+        // Relay stays pending until stopped or timed out.
+        startCallbackRelay: vi.fn(() => new Promise(() => {})),
+      },
+    });
+    try {
+      h.dispatch(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'authLogin' },
+          { kind: 'defaultLogin', providerId: 'claude-code' },
+        ),
+      );
+      await flush();
+
+      h.dispatch(
+        claudeAuthFlowEventReceived(
+          makeSnapshot({
+            phase: 'awaiting_browser',
+            browserAuthUrl: 'https://claude.com/cai/oauth/authorize?code=true',
+            callbackPort: 45123,
+            acceptsCode: true,
+          }),
+        ),
+      );
+      await flush();
+
+      expect(h.deps.startCallbackRelay).toHaveBeenCalledWith(45123);
+
+      // Closing the dialog while the relay is still pending must still cancel the flow and stop the relay.
+      h.dispatch(claudeAuthFlowClosed());
+      await flush();
+
+      expect(h.deps.cancelFlow).toHaveBeenCalledWith('auth-flow-1');
+      expect(h.deps.stopCallbackRelay).toHaveBeenCalled();
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('cancels the daemon flow and never opens browser if closed while startFlow is pending', async () => {
+    let resolveStart!: (snap: ProviderAuthFlowSnapshot) => void;
+    const h = createHarness({
+      deps: {
+        startFlow: vi.fn(
+          () =>
+            new Promise<ProviderAuthFlowSnapshot>((resolve) => {
+              resolveStart = resolve;
+            }),
+        ),
+      },
+    });
+    try {
+      h.dispatch(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'authLogin' },
+          { kind: 'defaultLogin', providerId: 'claude-code' },
+        ),
+      );
+      await flush();
+
+      h.dispatch(claudeAuthFlowClosed());
+      await flush();
+
+      resolveStart(
+        makeSnapshot({
+          flowId: 'auth-flow-late',
+          phase: 'awaiting_browser',
+          browserAuthUrl: 'https://claude.com/cai/oauth/authorize?code=true',
+          acceptsCode: true,
+        }),
+      );
+      await flush();
+
+      expect(h.deps.openExternalUrl).not.toHaveBeenCalled();
+      expect(h.deps.cancelFlow).toHaveBeenCalledWith('auth-flow-late');
+    } finally {
+      await h.close();
+    }
+  });
+
   it('cancels the daemon flow when the dialog is closed mid-flow', async () => {
     const h = createHarness();
     try {
@@ -347,6 +433,188 @@ describe('providerAuthFlowSaga', () => {
 
       expect(h.deps.cancelFlow).toHaveBeenCalledWith('auth-flow-1');
       expect(h.deps.stopCallbackRelay).toHaveBeenCalled();
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('prefers manualAuthUrl and marks relayUnavailable on a remote browser client without relay', async () => {
+    const h = createHarness({
+      isLocal: false,
+      deps: {
+        canRelayCallback: vi.fn().mockReturnValue(false),
+      },
+    });
+    try {
+      h.dispatch(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'authLogin' },
+          { kind: 'defaultLogin', providerId: 'claude-code' },
+        ),
+      );
+      await flush();
+
+      h.dispatch(
+        claudeAuthFlowEventReceived(
+          makeSnapshot({
+            phase: 'awaiting_browser',
+            browserAuthUrl: 'https://claude.com/cai/oauth/authorize?code=true',
+            manualAuthUrl: 'https://claude.ai/oauth/authorize?z-manual',
+            callbackPort: 45123,
+            acceptsCode: true,
+          }),
+        ),
+      );
+      await flush();
+
+      expect(h.deps.startCallbackRelay).not.toHaveBeenCalled();
+      expect(h.deps.openExternalUrl).toHaveBeenCalledWith(
+        'https://claude.ai/oauth/authorize?z-manual',
+      );
+      expect(h.getSlice().relayUnavailable).toBe(true);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('starts the remote callback relay when browserAuthUrl arrives after manualAuthUrl', async () => {
+    const h = createHarness({
+      isLocal: false,
+      deps: {
+        startCallbackRelay: vi.fn().mockResolvedValue({
+          ok: true,
+          query: 'code=lateCode&state=lateState',
+        }),
+      },
+    });
+    try {
+      h.dispatch(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'authLogin' },
+          { kind: 'defaultLogin', providerId: 'claude-code' },
+        ),
+      );
+      await flush();
+
+      // First stdout event only carries manualAuthUrl (no callbackPort yet).
+      h.dispatch(
+        claudeAuthFlowEventReceived(
+          makeSnapshot({
+            phase: 'awaiting_browser',
+            manualAuthUrl: 'https://claude.ai/oauth/authorize?z-manual',
+            acceptsCode: true,
+          }),
+        ),
+      );
+      await flush();
+      expect(h.deps.startCallbackRelay).not.toHaveBeenCalled();
+
+      // Second event arrives 50ms later with browserAuthUrl + callbackPort from $BROWSER shim.
+      h.dispatch(
+        claudeAuthFlowEventReceived(
+          makeSnapshot({
+            phase: 'awaiting_browser',
+            browserAuthUrl: 'https://claude.com/cai/oauth/authorize?code=true',
+            manualAuthUrl: 'https://claude.ai/oauth/authorize?z-manual',
+            callbackPort: 45123,
+            acceptsCode: true,
+          }),
+        ),
+      );
+      await flush();
+
+      expect(h.deps.startCallbackRelay).toHaveBeenCalledWith(45123);
+      expect(h.deps.deliverCallback).toHaveBeenCalledWith(
+        'auth-flow-1',
+        'code=lateCode&state=lateState',
+      );
+
+      // Reopening primary link also re-ensures relay when previous relay finished.
+      h.dispatch(claudeAuthFlowOpenBrowserRequested('primary'));
+      await flush();
+      expect(h.deps.openExternalUrl).toHaveBeenCalledWith(
+        'https://claude.com/cai/oauth/authorize?code=true',
+      );
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('acts on an early awaiting_browser event that arrived before startFlow resolved', async () => {
+    let resolveStart!: (snap: ProviderAuthFlowSnapshot) => void;
+    const h = createHarness({
+      isLocal: true,
+      deps: {
+        startFlow: vi.fn(
+          () =>
+            new Promise<ProviderAuthFlowSnapshot>((resolve) => {
+              resolveStart = resolve;
+            }),
+        ),
+      },
+    });
+    try {
+      h.dispatch(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'authLogin' },
+          { kind: 'defaultLogin', providerId: 'claude-code' },
+        ),
+      );
+      await flush();
+
+      // Early event arrives while startFlow RPC is still in flight.
+      h.dispatch(
+        claudeAuthFlowEventReceived(
+          makeSnapshot({
+            flowId: 'auth-flow-early',
+            phase: 'awaiting_browser',
+            browserAuthUrl: 'https://claude.com/cai/oauth/authorize?early=1',
+            acceptsCode: true,
+          }),
+        ),
+      );
+
+      resolveStart(makeSnapshot({ flowId: 'auth-flow-early', phase: 'preparing' }));
+      await flush();
+
+      expect(h.deps.openExternalUrl).toHaveBeenCalledWith(
+        'https://claude.com/cai/oauth/authorize?early=1',
+      );
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('resets state, stops relay, and re-checks capability on hostExecutionConnectionChanged', async () => {
+    const isSupported = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const h = createHarness({
+      isLocal: false,
+      deps: {
+        isSupported,
+        startCallbackRelay: vi.fn(() => new Promise(() => {})),
+      },
+    });
+    try {
+      await flush();
+      expect(h.getSlice().supported).toBe(true);
+      expect(h.getSlice().capabilityKnown).toBe(true);
+
+      h.dispatch(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'authLogin' },
+          { kind: 'defaultLogin', providerId: 'claude-code' },
+        ),
+      );
+      await flush();
+
+      h.dispatch(hostExecutionConnectionChanged('other-daemon'));
+      await flush();
+
+      expect(h.getSlice().open).toBe(false);
+      expect(h.getSlice().supported).toBe(false);
+      expect(h.getSlice().capabilityKnown).toBe(true);
+      expect(h.deps.stopCallbackRelay).toHaveBeenCalled();
+      expect(h.deps.cancelFlow).not.toHaveBeenCalled();
     } finally {
       await h.close();
     }

@@ -79,19 +79,26 @@ export function startCallbackRelay(
 
     const server = http.createServer((req, res) => {
       if (req.method !== 'GET') {
-        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.writeHead(405, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          Connection: 'close',
+        });
         res.end('Method not allowed'); // i18n-ignore (HTTP status response)
         return;
       }
       const query = parseCallbackQuery(req.url);
       if (!query) {
-        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.writeHead(400, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          Connection: 'close',
+        });
         res.end('Invalid callback'); // i18n-ignore (HTTP status response)
         return;
       }
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
+        Connection: 'close',
       });
       res.end(SUCCESS_HTML);
       finish({ ok: true, query });
@@ -125,13 +132,16 @@ export function startCallbackRelay(
       const onGone = () => finish({ ok: false, reason: 'stopped' });
       sender.once('destroyed', onGone);
       sender.once('render-process-gone', onGone);
+      sender.once('did-navigate', onGone);
       detachSender = () => {
         sender.removeListener('destroyed', onGone);
         sender.removeListener('render-process-gone', onGone);
+        sender.removeListener('did-navigate', onGone);
       };
     }
 
     timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), timeoutMs);
+    timer.unref?.();
 
     server.once('error', (err: NodeJS.ErrnoException) => {
       finish({

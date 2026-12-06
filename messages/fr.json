@@ -9828,6 +9828,7 @@
   "providers_authFlow_tokenSaved_label": "Jeton d’abonnement Claude enregistré",
   "providers_authFlow_failed_label": "La connexion n’a pas abouti",
   "providers_authFlow_timedOut_label": "Délai de connexion expiré",
+  "providers_authFlow_cancelled_label": "La connexion a été annulée",
   "providers_authFlow_cliUnavailable_error": "La CLI Claude Code est introuvable sur cette machine. Installez-la d’abord ou utilisez un terminal.",
   "providers_authFlow_subscriptionRequired_error": "Ce compte Claude ne dispose pas d’un abonnement Claude Pro ou Max actif.",
   "providers_authFlow_startFailed_error": "Impossible de démarrer la connexion à Claude.",

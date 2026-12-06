@@ -9828,6 +9828,7 @@
   "providers_authFlow_tokenSaved_label": "Claude 訂閱權杖已儲存",
   "providers_authFlow_failed_label": "登入未完成",
   "providers_authFlow_timedOut_label": "登入已逾時",
+  "providers_authFlow_cancelled_label": "登入已取消",
   "providers_authFlow_cliUnavailable_error": "此裝置上找不到 Claude Code CLI。請先安裝，或改用終端機登入。",
   "providers_authFlow_subscriptionRequired_error": "此 Claude 帳號沒有有效的 Claude Pro 或 Max 訂閱。",
   "providers_authFlow_startFailed_error": "無法啟動 Claude 登入。",

@@ -22,6 +22,7 @@
     Input,
     IntentMarkLoader,
   } from '$lib/components/patterns/settings/custom-controls';
+  import { selectIsDaemonLocal } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
   import { store as appStore } from '$store/renderer/store';
   import { stashAuthFlowCode } from '../auth-flow-code-stash';
   import { selectProviderAuthFlow } from '../provider-auth-flow-selectors';
@@ -43,10 +44,15 @@
   let { static: staticPosition = false, fallbackOpen = false }: Props = $props();
 
   const authFlow$ = selectProviderAuthFlow();
+  const isDaemonLocal$ = selectIsDaemonLocal();
   const flowState = $derived($authFlow$);
+  const isDaemonLocal = $derived($isDaemonLocal$);
   const flow = $derived(flowState.flow);
   const phase = $derived(flow?.phase ?? (flowState.startError ? 'failed' : 'preparing'));
   const isSetupToken = $derived((flow?.mode ?? flowState.lastStartParams?.mode) === 'setupToken');
+  const preferManual = $derived(
+    !isDaemonLocal && (flowState.relayUnavailable || !flow?.callbackPort),
+  );
 
   let codeInput = $state('');
   let manualOpen = $state(untrack(() => fallbackOpen));
@@ -65,14 +71,23 @@
     });
   });
 
-  // Auto-open the manual code section if the daemon only captured a manual URL.
+  // Auto-open the manual code section if the daemon only captured a manual URL
+  // or when connected to a remote daemon without local loopback callback forwarding.
   $effect(() => {
-    if (flow?.phase === 'awaiting_browser' && !flow.browserAuthUrl && flow.manualAuthUrl) {
+    if (
+      flow?.phase === 'awaiting_browser' &&
+      ((!flow.browserAuthUrl && Boolean(flow.manualAuthUrl)) ||
+        (preferManual && Boolean(flow.manualAuthUrl || flow.acceptsCode)))
+    ) {
       manualOpen = true;
     }
   });
 
-  const primaryAuthUrl = $derived(flow?.browserAuthUrl ?? flow?.manualAuthUrl ?? null);
+  const primaryAuthUrl = $derived(
+    preferManual
+      ? (flow?.manualAuthUrl ?? flow?.browserAuthUrl ?? null)
+      : (flow?.browserAuthUrl ?? flow?.manualAuthUrl ?? null),
+  );
   const distinctManualUrl = $derived(
     flow?.manualAuthUrl && flow.manualAuthUrl !== primaryAuthUrl ? flow.manualAuthUrl : null,
   );
@@ -82,7 +97,8 @@
       (phase === 'preparing' ||
         phase === 'awaiting_browser' ||
         phase === 'failed' ||
-        phase === 'timed_out'),
+        phase === 'timed_out' ||
+        phase === 'cancelled'),
   );
 
   const title = $derived.by(() => {
@@ -95,6 +111,7 @@
 
   const errorMessage = $derived.by(() => {
     if (flowState.startError) return flowState.startError;
+    if (phase === 'cancelled') return m.providers_authFlow_cancelled_label();
     const err = flow?.error;
     if (!err) {
       return phase === 'timed_out'
@@ -152,7 +169,7 @@
       handleSubmitCode();
     } else if (phase === 'succeeded') {
       closeDialog();
-    } else if (phase === 'failed' || phase === 'timed_out') {
+    } else if (phase === 'failed' || phase === 'timed_out' || phase === 'cancelled') {
       handleRetry();
     }
   }
@@ -304,7 +321,7 @@
             {/if}
           </div>
         </div>
-      {:else if phase === 'failed' || phase === 'timed_out'}
+      {:else if phase === 'failed' || phase === 'timed_out' || phase === 'cancelled'}
         <div class="space-y-3" role="alert">
           <div class="flex items-start gap-2.5">
             <Fa icon={faTriangleExclamation} class="mt-0.5 size-4 shrink-0 text-danger" />
@@ -358,7 +375,7 @@
             <Button type="button" variant="primary" onclick={closeDialog}>
               {m.settings_providerProfileKinds_done_label()}
             </Button>
-          {:else if phase === 'failed' || phase === 'timed_out'}
+          {:else if phase === 'failed' || phase === 'timed_out' || phase === 'cancelled'}
             <Button
               type="button"
               variant="primary"

@@ -117,4 +117,23 @@ describe('ClaudeAuthFlowDialog', () => {
       expect.objectContaining({ type: claudeAuthFlowUseTerminalRequested.type }),
     );
   });
+
+  it('renders cancelled phase with a cancelled message and retry button', () => {
+    store.dispatch(
+      claudeAuthFlowRequested(
+        { providerId: 'claude-code', mode: 'authLogin' },
+        { kind: 'defaultLogin', providerId: 'claude-code' },
+      ),
+    );
+    store.dispatch(
+      claudeAuthFlowEventReceived({
+        ...BASE,
+        phase: 'cancelled',
+      }),
+    );
+
+    render(ClaudeAuthFlowDialog, { props: { static: true } });
+    expect(screen.getByRole('alert').textContent).toContain('cancelled');
+    expect(screen.getByTestId('claude-auth-flow-retry')).toBeTruthy();
+  });
 });

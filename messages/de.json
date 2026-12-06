@@ -9828,6 +9828,7 @@
   "providers_authFlow_tokenSaved_label": "Claude-Abo-Token gespeichert",
   "providers_authFlow_failed_label": "Anmeldung nicht abgeschlossen",
   "providers_authFlow_timedOut_label": "Zeitüberschreitung bei der Anmeldung",
+  "providers_authFlow_cancelled_label": "Anmeldung wurde abgebrochen",
   "providers_authFlow_cliUnavailable_error": "Die Claude Code CLI wurde auf diesem Rechner nicht gefunden. Installieren Sie sie zuerst oder nutzen Sie ein Terminal.",
   "providers_authFlow_subscriptionRequired_error": "Dieses Claude-Konto hat kein aktives Claude Pro- oder Max-Abonnement.",
   "providers_authFlow_startFailed_error": "Claude-Anmeldung konnte nicht gestartet werden.",

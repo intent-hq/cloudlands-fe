@@ -9828,6 +9828,7 @@
   "providers_authFlow_tokenSaved_label": "Claude サブスクリプショントークンを保存しました",
   "providers_authFlow_failed_label": "サインインを完了できませんでした",
   "providers_authFlow_timedOut_label": "サインインがタイムアウトしました",
+  "providers_authFlow_cancelled_label": "サインインがキャンセルされました",
   "providers_authFlow_cliUnavailable_error": "このマシンに Claude Code CLI が見つかりません。先にインストールするかターミナルを使用してください。",
   "providers_authFlow_subscriptionRequired_error": "この Claude アカウントには有効な Claude Pro または Max サブスクリプションがありません。",
   "providers_authFlow_startFailed_error": "Claude へのサインインを開始できませんでした。",

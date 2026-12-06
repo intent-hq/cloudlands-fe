@@ -1,5 +1,7 @@
+import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import net from 'node:net';
+import type { WebContents } from 'electron';
 import { afterEach, describe, expect, it } from 'vitest';
 import { startCallbackRelay, stopCallbackRelay } from './provider-auth-callback.ipc';
 
@@ -73,5 +75,15 @@ describe('provider-auth-callback.ipc', () => {
   it('rejects out-of-range ports without binding', async () => {
     await expect(startCallbackRelay(0)).resolves.toEqual({ ok: false, reason: 'invalid-port' });
     await expect(startCallbackRelay(70000)).resolves.toEqual({ ok: false, reason: 'invalid-port' });
+  });
+
+  it('closes the relay listener when the renderer reloads (did-navigate)', async () => {
+    const port = await getFreePort();
+    const fakeSender = new EventEmitter() as unknown as WebContents;
+    const relayPromise = startCallbackRelay(port, fakeSender, 5000);
+    await new Promise((r) => setTimeout(r, 40));
+
+    (fakeSender as unknown as EventEmitter).emit('did-navigate');
+    await expect(relayPromise).resolves.toEqual({ ok: false, reason: 'stopped' });
   });
 });

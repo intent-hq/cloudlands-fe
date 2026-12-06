@@ -9828,6 +9828,7 @@
   "providers_authFlow_tokenSaved_label": "Claude 구독 토큰이 저장되었습니다",
   "providers_authFlow_failed_label": "로그인을 완료하지 못했습니다",
   "providers_authFlow_timedOut_label": "로그인 시간이 초과되었습니다",
+  "providers_authFlow_cancelled_label": "로그인이 취소되었습니다",
   "providers_authFlow_cliUnavailable_error": "이 기기에서 Claude Code CLI를 찾을 수 없습니다. 먼저 설치하거나 터미널을 사용하세요.",
   "providers_authFlow_subscriptionRequired_error": "이 Claude 계정에 활성 Claude Pro 또는 Max 구독이 없습니다.",
   "providers_authFlow_startFailed_error": "Claude 로그인을 시작할 수 없습니다.",

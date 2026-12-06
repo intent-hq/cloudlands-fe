@@ -63,7 +63,12 @@ import {
   providerAvailabilityStopped,
 } from '../agent-availability-slice';
 import type { ProviderStatus } from '../agent-availability-types';
-import { claudeAuthFlowRequested } from '$features/providers/provider-auth-flow-slice';
+import { isProviderAuthFlowSupported } from '$features/providers/provider-auth-flow.client';
+import { selectProviderAuthFlowOptional } from '$features/providers/provider-auth-flow-selectors';
+import {
+  claudeAuthFlowRequested,
+  providerAuthFlowCapabilityChanged,
+} from '$features/providers/provider-auth-flow-slice';
 import { hostExecutionConnectionChanged } from '../../host-execution/host-execution-slice';
 import { reloadModelsForProvider } from '../../model/model-slice';
 import { providerInstallCommand } from '$features/providers/utils/provider-install-commands';
@@ -310,10 +315,12 @@ export function* openProviderLoginWorker(action: LoginAction) {
   const [providerId] = action.payload;
   const forceTerminal = action.type === providerLoginTerminalFallbackRequested.type;
   if (providerId === 'claude-code' && !forceTerminal) {
-    const supported = yield* select(
-      (state: { providerAuthFlow?: { supported?: boolean } }) =>
-        state.providerAuthFlow?.supported === true,
-    );
+    const authFlowState = yield* selectProviderAuthFlowOptional.effect();
+    let supported = authFlowState?.supported === true;
+    if (authFlowState && !authFlowState.capabilityKnown) {
+      supported = yield* call(isProviderAuthFlowSupported);
+      yield* put(providerAuthFlowCapabilityChanged(supported));
+    }
     if (supported) {
       yield* put(
         claudeAuthFlowRequested(

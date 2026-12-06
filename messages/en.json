@@ -9828,6 +9828,7 @@
   "providers_authFlow_tokenSaved_label": "Claude subscription token saved",
   "providers_authFlow_failed_label": "Sign-in did not complete",
   "providers_authFlow_timedOut_label": "Sign-in timed out",
+  "providers_authFlow_cancelled_label": "Sign-in was cancelled",
   "providers_authFlow_cliUnavailable_error": "Claude Code CLI was not found on this machine. Install it first or use a terminal.",
   "providers_authFlow_subscriptionRequired_error": "This Claude account does not have an active Claude Pro or Max subscription.",
   "providers_authFlow_startFailed_error": "Could not start Claude sign-in.",

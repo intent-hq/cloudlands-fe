@@ -13,6 +13,7 @@ import {
   type ProviderAuthFlowSnapshot,
   type StartProviderAuthFlowParams,
 } from '$shared/provider-auth-flow';
+import { hostExecutionConnectionChanged } from '$store/renderer/slices/host-execution/host-execution-slice';
 
 export type ProviderAuthFlowOrigin =
   | {
@@ -35,8 +36,10 @@ export type ProviderAuthFlowOrigin =
     };
 
 export interface ProviderAuthFlowState {
-  /** Whether the connected daemon advertises `server.capabilities.providerAuthFlow >= 1`. */
+  /** Whether the connected daemon advertises `server.capabilities.providerAuthFlow === 1`. */
   supported: boolean;
+  /** True once `supported` has been queried for the current daemon connection. */
+  capabilityKnown: boolean;
   /** Whether the guided sign-in dialog is visible. */
   open: boolean;
   /** Latest daemon snapshot for the current flow. */
@@ -55,11 +58,14 @@ export interface ProviderAuthFlowState {
   browserOpenedFlowId: string | null;
   /** True while the local Electron loopback callback relay is listening (remote daemon). */
   relayActive: boolean;
+  /** True when on a remote daemon and local loopback callback forwarding is unavailable or failed. */
+  relayUnavailable: boolean;
 }
 
 /** @internal */
 export const initialProviderAuthFlowState: ProviderAuthFlowState = {
   supported: false,
+  capabilityKnown: false,
   open: false,
   flow: null,
   origin: null,
@@ -69,6 +75,7 @@ export const initialProviderAuthFlowState: ProviderAuthFlowState = {
   codeError: null,
   browserOpenedFlowId: null,
   relayActive: false,
+  relayUnavailable: false,
 };
 
 export const providerAuthFlowCapabilityChanged = createAction<[supported: boolean]>(
@@ -98,6 +105,8 @@ export const claudeAuthFlowBrowserOpened = createAction<[flowId: string]>(
 export const claudeAuthFlowRelayChanged = createAction<[active: boolean]>(
   'providerAuthFlow/relayChanged',
 );
+
+export const claudeAuthFlowRelayUnavailable = createAction('providerAuthFlow/relayUnavailable');
 
 export const claudeAuthFlowOpenBrowserRequested = createAction<[target?: 'primary' | 'manual']>(
   'providerAuthFlow/openBrowserRequested',
@@ -129,8 +138,11 @@ providerAuthFlowReducer.with(
   (state, { payload: [supported] }) => ({
     ...state,
     supported,
+    capabilityKnown: true,
   }),
 );
+
+providerAuthFlowReducer.with(hostExecutionConnectionChanged, () => initialProviderAuthFlowState);
 
 providerAuthFlowReducer.with(claudeAuthFlowRequested, (state, { payload: [params, origin] }) => ({
   ...state,
@@ -143,6 +155,7 @@ providerAuthFlowReducer.with(claudeAuthFlowRequested, (state, { payload: [params
   codeError: null,
   browserOpenedFlowId: null,
   relayActive: false,
+  relayUnavailable: false,
 }));
 
 providerAuthFlowReducer.with(claudeAuthFlowStarted, (state, { payload: [snapshot] }) => {
@@ -196,6 +209,12 @@ providerAuthFlowReducer.with(claudeAuthFlowRelayChanged, (state, { payload: [act
   relayActive: active,
 }));
 
+providerAuthFlowReducer.with(claudeAuthFlowRelayUnavailable, (state) => ({
+  ...state,
+  relayActive: false,
+  relayUnavailable: true,
+}));
+
 providerAuthFlowReducer.with(claudeAuthFlowSubmitCodeRequested, (state) => ({
   ...state,
   submittingCode: true,
@@ -219,4 +238,5 @@ providerAuthFlowReducer.with(claudeAuthFlowClosed, (state) => ({
   codeError: null,
   browserOpenedFlowId: null,
   relayActive: false,
+  relayUnavailable: false,
 }));

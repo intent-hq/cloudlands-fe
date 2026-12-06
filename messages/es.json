@@ -9828,6 +9828,7 @@
   "providers_authFlow_tokenSaved_label": "Token de suscripción de Claude guardado",
   "providers_authFlow_failed_label": "No se completó el inicio de sesión",
   "providers_authFlow_timedOut_label": "Se agotó el tiempo de inicio de sesión",
+  "providers_authFlow_cancelled_label": "Se canceló el inicio de sesión",
   "providers_authFlow_cliUnavailable_error": "No se encontró la CLI de Claude Code en este equipo. Instálala primero o usa una terminal.",
   "providers_authFlow_subscriptionRequired_error": "Esta cuenta de Claude no tiene una suscripción activa de Claude Pro o Max.",
   "providers_authFlow_startFailed_error": "No se pudo iniciar el acceso a Claude.",
