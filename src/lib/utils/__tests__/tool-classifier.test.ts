@@ -1287,6 +1287,24 @@ describe('tool-classifier', () => {
       expect(result.mcpSource).toBe('github');
       expect(result.verb.toLowerCase()).not.toContain('mcp_');
     });
+
+    it('never leaks raw Antigravity _acpTitle through terminalDisplay fallback', () => {
+      for (const name of ['shell_exec', 'Run mcp_shell_exec']) {
+        const result = classifyTool(name, { _acpTitle: 'Run mcp_shell_exec' });
+
+        expect(result.hidden).toBeFalsy();
+        expect(result.verb.toLowerCase()).not.toContain('mcp_');
+        expect((result.subject ?? '').toLowerCase()).not.toContain('mcp_');
+      }
+    });
+
+    it('does not hide a prose title that begins with an mcp_ token', () => {
+      const title = 'mcp_github_list_issues: List open issues';
+      expect(isRawMcpName(title)).toBe(false);
+
+      const result = classifyTool(title, {});
+      expect(result.hidden).toBeFalsy();
+    });
   });
 
   describe('cleanToolName', () => {

@@ -140,7 +140,7 @@ function unwrapRunMcpTitle(name: string): string {
 export function isRawMcpName(name: string | undefined | null): boolean {
   if (!name) return false;
   const unwrapped = unwrapRunMcpTitle(name);
-  return /^(?:mcp__|mcp\.|mcp_(?!_)[^_\s]+_\S+)/i.test(unwrapped);
+  return /^(?:mcp__|mcp\.|mcp_(?!_)[^_\s]+_\S+$)/i.test(unwrapped);
 }
 
 // A deferred-tool-loading selector, possibly embedded in an ACP title
@@ -1453,7 +1453,7 @@ function terminalDisplay(name: string, input: Record<string, any>): ToolDisplay 
     // its own verb (Claude-style), so drop the duplicative "Run".
     verb = '';
     subject = truncate(input.description, 50);
-  } else if (typeof input._acpTitle === 'string') {
+  } else if (typeof input._acpTitle === 'string' && !isRawMcpName(input._acpTitle)) {
     // Fallback: extract info from the ACP human-readable title
     // e.g., "Run `cd experimental/amelia/workspaces && npx vitest run ...`"
     // Also handles: "Read terminal 123", "List processes", "Kill terminal 5"
