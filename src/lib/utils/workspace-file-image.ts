@@ -129,6 +129,16 @@ export function workspaceAssetImageSource(
   return assetId && IMAGE_EXTENSION_RE.test(assetId) ? value : null;
 }
 
+/** Validate any same-workspace `workspace-asset://` link (including PDFs, reports, and binaries). */
+export function parseWorkspaceAssetLink(
+  value: string,
+  currentWorkspaceId?: string,
+): { workspaceId: string; assetId: string; url: string } | null {
+  const assetId = parseWorkspaceAssetId(value, currentWorkspaceId);
+  if (!assetId || !currentWorkspaceId) return null;
+  return { workspaceId: currentWorkspaceId, assetId, url: value };
+}
+
 /**
  * Convert an `intent://{org}/file/{path}` or `intent://{org}/{workspaceId}/file/{path}`
  * URL into a `workspace-file://{workspaceId}/{percent-encoded-path}` URL.

@@ -506,6 +506,37 @@ describe('file:download-attachment IPC handler', () => {
     expect(mocks.withTransferConnection).not.toHaveBeenCalled();
   });
 
+  it('streams a workspace asset download via note.readAssetChunk', async () => {
+    mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/report.pdf', canceled: false });
+    const bytes = Buffer.from('%PDF-1.7 remote report');
+    mocks.backendRequest.mockResolvedValue({
+      assetId: 'm1-abcd1234.pdf',
+      mimeType: 'application/pdf',
+      content: bytes.toString('base64'),
+      bytesRead: bytes.length,
+      size: bytes.length,
+    });
+    const write = vi.fn().mockResolvedValue({ bytesWritten: bytes.length });
+    const close = vi.fn().mockResolvedValue(undefined);
+    mocks.open.mockResolvedValue({ write, close });
+
+    const result = await getDownloadAttachmentHandler()(
+      {},
+      { workspaceId: 'ws-1', assetId: 'm1-abcd1234.pdf', fileName: 'report.pdf' },
+    );
+
+    expect(result).toEqual({ success: true, data: { filePath: '/dest/report.pdf' } });
+    expect(mocks.backendRequest).toHaveBeenCalledWith('note.readAssetChunk', {
+      workspaceId: 'ws-1',
+      asset: 'm1-abcd1234.pdf',
+      offset: 0,
+      length: 16 * 1024 * 1024,
+    });
+    expect(write).toHaveBeenCalledWith(bytes, 0);
+    expect(close).toHaveBeenCalled();
+    expect(mocks.copyFile).not.toHaveBeenCalled();
+  });
+
   it('returns a DOWNLOAD_FAILED error naming the attachment when the fetch fails', async () => {
     mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/photo.png', canceled: false });
     mocks.backendRequest.mockRejectedValue(new Error('daemon unreachable'));

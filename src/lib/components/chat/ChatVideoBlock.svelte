@@ -48,7 +48,9 @@
     if (/^data:image\/(?:gif|jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(poster)) return poster;
     try {
       const url = new URL(poster);
-      return (url.protocol === 'https:' || url.protocol === 'workspace-file:') &&
+      return (url.protocol === 'https:' ||
+        url.protocol === 'workspace-file:' ||
+        url.protocol === 'workspace-asset:') &&
         !url.username &&
         !url.password
         ? poster

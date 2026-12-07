@@ -410,11 +410,20 @@ export const FileDownloadSchema = z.object({
 // Attachment-chip download (monorepo#2458): save a workspace-relative
 // attachment to a user-chosen location. `path` is daemon-side
 // workspace-relative (`.intent/attachments/…`), never a host path.
-export const FileDownloadAttachmentSchema = z.object({
-  workspaceId: z.string().min(1, 'Workspace ID is required'),
-  path: z.string().min(1, 'Path is required'),
-  fileName: z.string().min(1, 'File name is required'),
-});
+export const FileDownloadAttachmentSchema = z
+  .object({
+    workspaceId: z.string().min(1, 'Workspace ID is required'),
+    path: z.string().min(1, 'Path is required').optional(),
+    assetId: z
+      .string()
+      .min(1, 'Asset ID is required')
+      .regex(/^[A-Za-z0-9._-]+$/, 'Invalid asset ID')
+      .optional(),
+    fileName: z.string().min(1, 'File name is required'),
+  })
+  .refine((data) => Boolean(data.path || data.assetId), {
+    message: 'Path or assetId is required',
+  });
 
 export const FileReadDirWithStatsSchema = z.object({
   path: z.string().min(1, 'Path is required'),

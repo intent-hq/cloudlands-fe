@@ -350,6 +350,10 @@ export const openWorkspaceFile = createAction<
       line?: number;
       gitRootId?: string;
       gitRootPath?: string;
+      /** Saved workspace asset ID (`workspace-asset://{ws}/{assetId}`) opened read-only. */
+      assetId?: string;
+      /** Human-readable display/download name for an asset tab. */
+      assetName?: string;
       /** Preserve a parsed path verbatim; omitted/false retains legacy line-suffix parsing. */
       filePathIsLiteral?: boolean;
       openInAdjacentPanel?: boolean;

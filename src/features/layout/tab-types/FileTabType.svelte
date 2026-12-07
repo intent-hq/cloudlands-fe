@@ -36,7 +36,10 @@
   import { selectFileTrackingChanges } from '$store/renderer/slices/changes/changes-selectors';
   import type { TrackedChange } from '$features/file-tracking/types';
   import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
-  import { downloadWorkspaceFile } from '$features/file/services/download-workspace-file';
+  import {
+    downloadWorkspaceAsset,
+    downloadWorkspaceFile,
+  } from '$features/file/services/download-workspace-file';
   import { fileContentKey } from '$features/file/utils/file-content-key';
   import { requestHtmlFilePreview } from '$features/file/utils/html-file-preview';
   import { workspaceRelativeFilePath } from '$features/file/utils/workspace-file-path';
@@ -91,7 +94,7 @@
 
   $effect(() => {
     const wsId = workspaceId;
-    if (!isActive || !wsId || gitRootId) return;
+    if (!isActive || !wsId || gitRootId || assetId) return;
     appStore.dispatch(changesConsumerMounted(wsId, 'files'));
     return () => appStore.dispatch(changesConsumerUnmounted(wsId, 'files'));
   });
@@ -102,7 +105,11 @@
   const gitRootPath = $derived(
     typeof tab.data?.gitRootPath === 'string' ? tab.data.gitRootPath : undefined,
   );
-  const isReadOnly = $derived(!!gitRootId);
+  const assetId = $derived(typeof tab.data?.assetId === 'string' ? tab.data.assetId : undefined);
+  const tabAssetName = $derived(
+    typeof tab.data?.assetName === 'string' ? tab.data.assetName : undefined,
+  );
+  const isReadOnly = $derived(!!gitRootId || !!assetId);
   const contentKey = $derived(
     tab.filePath ? fileContentKey(tab.filePath, gitRootId) : tab.filePath,
   );
@@ -149,21 +156,45 @@
     $workspace?.worktreePath || $workspace?.repositoryPath || $workspace?.path || null,
   );
 
-  const fileContent = $derived($fileContentStore);
+  const MAX_ASSET_TEXT_PREVIEW_BYTES = 5 * 1024 * 1024;
+  const ASSET_CHUNK_BYTES = 1024 * 1024;
+  let assetLoading = $state(false);
+  let assetError = $state<string | null>(null);
+  let assetTextContent = $state<string | null>(null);
+  let assetIsBinary = $state(false);
+  let assetOriginalName = $state<string | null>(null);
+  const assetDisplayName = $derived(
+    assetOriginalName || tabAssetName || assetId || tab.filePath || '',
+  );
+
+  function isTextPreviewableMime(mime?: string): boolean {
+    if (!mime) return true;
+    const normalized = mime.toLowerCase();
+    return (
+      normalized.startsWith('text/') ||
+      normalized === 'application/json' ||
+      normalized === 'application/xml' ||
+      normalized === 'image/svg+xml'
+    );
+  }
+
+  const fileContent = $derived(assetId ? assetTextContent : $fileContentStore);
   // Workspace homes: once the file loaded, the home gate never remounts this
   // editor to retry, so its undo history and selection survive a disconnect.
   const homePanel = getHomePanelContext();
   $effect(() => {
     if (fileContent !== null && fileContent !== undefined) homePanel?.markContentLoaded();
   });
-  const fileLoading = $derived($fileLoadingStore);
+  const fileLoading = $derived(assetId ? assetLoading : $fileLoadingStore);
   const fileSaving = $derived($fileSavingStore);
-  const fileError = $derived($fileErrorStore);
+  const fileError = $derived(assetId ? assetError : $fileErrorStore);
   const fileErrorKind = $derived(fileError ? classifyFileReadError(fileError) : 'generic');
   // A read that failed because the home is away shows that reason. While the
   // home is attached, such a read runs again once per attached period: it may
   // have failed before a reattach, or arrived late from a dropped link.
-  const fileHomeError = $derived(fileError ? homeUnavailableError($fileErrorInfoStore) : null);
+  const fileHomeError = $derived(
+    !assetId && fileError ? homeUnavailableError($fileErrorInfoStore) : null,
+  );
   let homeReadRetry = $state(0);
   let retriedWhileAttached = false;
   $effect(() => {
@@ -183,7 +214,7 @@
   const fileNotFoundCandidates = $derived(
     ($fileNotFoundCandidatesStore ?? []).slice(0, MAX_NOT_FOUND_CANDIDATES),
   );
-  const isFileBinary = $derived($isFileBinaryStore);
+  const isFileBinary = $derived(assetId ? assetIsBinary : $isFileBinaryStore);
   const isFileDirty = $derived($isFileDirtyStore);
   const fileLastUpdated = $derived($fileLastUpdatedStore);
   const saveStatusLabel = $derived(
@@ -233,13 +264,15 @@
     gitRootId ? workspaceRelativeFilePath(tab.filePath, gitRootPath) : null,
   );
   const isOutsideWorkspace = $derived(
-    gitRootId
-      ? !rootRelativePath
-      : !!(
-          tab.filePath &&
-          (isTildePath(tab.filePath) ||
-            (repoPath && isAbsolutePathOutsideRoot(tab.filePath, repoPath)))
-        ),
+    assetId
+      ? false
+      : gitRootId
+        ? !rootRelativePath
+        : !!(
+            tab.filePath &&
+            (isTildePath(tab.filePath) ||
+              (repoPath && isAbsolutePathOutsideRoot(tab.filePath, repoPath)))
+          ),
   );
   const fileAbsolutePath = $derived(
     tab.filePath && repoPath
@@ -300,13 +333,19 @@
       !fileLoading &&
       (!isAllowlistedMediaPath || resolvedWorkspaceMediaPath === workspaceFilePath),
   );
-  const workspaceMediaUrl = $derived(
-    resolvedWorkspaceMediaPath && workspaceId
-      ? `workspace-file://${workspaceId}/${resolvedWorkspaceMediaPath
-          .split('/')
-          .map(encodeURIComponent)
-          .join('/')}`
+  const workspaceAssetMediaUrl = $derived(
+    assetId && workspaceId && isAllowlistedMediaPath
+      ? `workspace-asset://${workspaceId}/${encodeURIComponent(assetId)}`
       : null,
+  );
+  const workspaceMediaUrl = $derived(
+    workspaceAssetMediaUrl ??
+      (resolvedWorkspaceMediaPath && workspaceId
+        ? `workspace-file://${workspaceId}/${resolvedWorkspaceMediaPath
+            .split('/')
+            .map(encodeURIComponent)
+            .join('/')}`
+        : null),
   );
   const fileLanguage = $derived(tab.filePath ? getLanguageFromPath(tab.filePath) : 'plaintext');
   const isMarkdownFile = $derived(fileLanguage === 'markdown');
@@ -349,7 +388,7 @@
   // rendering until this completes so an incorrect workspace-file URL is not
   // committed before a unique candidate can retarget the owning tab.
   $effect(() => {
-    if (!isActive || isPdfPath || gitRootId) return;
+    if (!isActive || isPdfPath || gitRootId || assetId) return;
     const requestedPath = workspaceMediaPath;
     const sourceFilePath = tab.filePath;
     const wsId = workspaceId;
@@ -440,6 +479,83 @@
     };
   });
 
+  // Load non-PDF, non-media saved workspace assets via note.readAssetChunk.
+  $effect(() => {
+    const id = assetId;
+    const wsId = workspaceId;
+    assetTextContent = null;
+    assetIsBinary = false;
+    assetError = null;
+    assetOriginalName = null;
+    assetLoading = false;
+    if (!id || !wsId || !isActive || isPdfPath || isAllowlistedMediaPath) return;
+
+    let cancelled = false;
+    assetLoading = true;
+    void (async () => {
+      try {
+        let offset = 0;
+        let total = 0;
+        let bytes: Uint8Array | undefined;
+        do {
+          const chunk = await backendRequest<{
+            content: string;
+            bytesRead: number;
+            size: number;
+            mimeType?: string;
+            originalName?: string;
+          }>('note.readAssetChunk', {
+            workspaceId: wsId,
+            asset: id,
+            offset,
+            length: ASSET_CHUNK_BYTES,
+          });
+          if (cancelled) return;
+          if (offset === 0) {
+            if (typeof chunk.originalName === 'string' && chunk.originalName.trim()) {
+              assetOriginalName = chunk.originalName.trim();
+            }
+            total = chunk.size;
+            if (total > MAX_ASSET_TEXT_PREVIEW_BYTES || !isTextPreviewableMime(chunk.mimeType)) {
+              assetIsBinary = true;
+              return;
+            }
+            bytes = new Uint8Array(total);
+          }
+          const decoded = atob(chunk.content);
+          for (let i = 0; i < decoded.length; i++) {
+            const code = decoded.charCodeAt(i);
+            if (code === 0) {
+              assetIsBinary = true;
+              return;
+            }
+            bytes![offset + i] = code;
+          }
+          offset += chunk.bytesRead;
+          if (chunk.bytesRead === 0) break;
+        } while (offset < total);
+        if (cancelled) return;
+        try {
+          assetTextContent = new TextDecoder('utf-8', { fatal: true }).decode(
+            bytes ?? new Uint8Array(0),
+          );
+        } catch {
+          assetIsBinary = true;
+        }
+      } catch (err) {
+        if (!cancelled) {
+          assetError = err instanceof Error ? err.message : String(err);
+        }
+      } finally {
+        if (!cancelled) assetLoading = false;
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  });
+
   // Load file when path changes (never for out-of-workspace paths — the
   // daemon rejects them, so no file.read is dispatched for that state)
   $effect(() => {
@@ -447,7 +563,7 @@
     const absolutePath = fileAbsolutePath;
     const wsId = workspaceId;
     void homeReadRetry;
-    if (!isActive) return;
+    if (!isActive || assetId) return;
 
     // `file.read` is scoped by workspaceId and accepts a repository-relative
     // path. Do not block the read while the workspace entity/root hydrates —
@@ -606,6 +722,21 @@
   }
 
   async function handleDownloadFile() {
+    if (assetId) {
+      if (!workspaceId || downloading) return;
+      downloading = true;
+      try {
+        const result = await downloadWorkspaceAsset(workspaceId, assetId, assetDisplayName);
+        if (!result?.success && !result?.canceled) {
+          notify.error(result?.error?.message || m.layout_fileTab_downloadFailed_error());
+        }
+      } catch {
+        notify.error(m.layout_fileTab_downloadFailed_error());
+      } finally {
+        downloading = false;
+      }
+      return;
+    }
     const path = workspaceFilePath;
     if (isReadOnly || !path || !workspaceId || !downloadReady || downloading) return;
     downloading = true;
@@ -702,7 +833,14 @@
 {/snippet}
 
 {#snippet fileActions()}
-  {#if tab.filePath && !isOutsideWorkspace && !isReadOnly}
+  {#if assetId}
+    <Menu.CommandItem
+      icon={faDownload}
+      label={m.layout_fileTab_downloadFile_label()}
+      onclick={handleDownloadFile}
+      disabled={downloading}
+    />
+  {:else if tab.filePath && !isOutsideWorkspace && !isReadOnly}
     {#if fileHasChanges}
       <Menu.CommandItem
         icon={faPencil}
@@ -734,6 +872,8 @@
         <p>{m.layout_fileTab_outsideWorkspace_label()}</p>
         <p class="text-xs">{tab.filePath}</p>
       </div>
+    {:else if assetId && isPdfPath}
+      {#if isActive}<PdfViewer {workspaceId} filePath={assetId} {assetId} />{/if}
     {:else if gitRootId && isPdfPath && rootRelativePath}
       {#if isActive}<PdfViewer {workspaceId} filePath={rootRelativePath} {gitRootId} />{/if}
     {:else if gitRootId && isAllowlistedMediaPath}
@@ -762,10 +902,10 @@
       </div>
     {:else if workspaceMediaUrl}
       <FileViewer
-        filePath={resolvedWorkspaceMediaPath ?? tab.filePath}
+        filePath={assetId ? assetDisplayName : (resolvedWorkspaceMediaPath ?? tab.filePath)}
         sourceUrl={workspaceMediaUrl}
         onDownload={handleDownloadFile}
-        allowDownload={!isReadOnly && downloadReady}
+        allowDownload={assetId ? !downloading : !isReadOnly && downloadReady}
         {downloading}
       />
     {:else if isAllowlistedMediaPath}
@@ -813,13 +953,13 @@
     {:else if isFileBinary}
       <div class="flex flex-col items-center justify-center h-full text-subtle gap-3 p-4">
         <p>{m.editor_fileViewer_binary_label()}</p>
-        <p class="text-xs break-all">{tab.filePath}</p>
-        {#if !isReadOnly && workspaceFilePath}
+        <p class="text-xs break-all">{assetId ? assetDisplayName : tab.filePath}</p>
+        {#if assetId || (!isReadOnly && workspaceFilePath)}
           <Button
             variant="secondary"
             size="sm"
             onclick={handleDownloadFile}
-            disabled={!downloadReady || downloading}
+            disabled={assetId ? downloading : !downloadReady || downloading}
           >
             {m.layout_fileTab_downloadFile_label()}
           </Button>
@@ -829,12 +969,12 @@
       {@const isSvgFile = tab.filePath?.toLowerCase().endsWith('.svg')}
       {#if isSvgFile}
         <FileViewer
-          filePath={tab.filePath || ''}
+          filePath={assetId ? assetDisplayName : tab.filePath || ''}
           {fileContent}
           language={fileLanguage}
           isBinary={isFileBinary}
           onDownload={handleDownloadFile}
-          allowDownload={!isReadOnly && downloadReady}
+          allowDownload={assetId ? !downloading : !isReadOnly && downloadReady}
           {downloading}
         />
       {:else if isMarkdownFile && isPreviewing}

@@ -25,7 +25,7 @@ export const pdfPreviewRequested =
       requestId: string,
       workspaceId: string,
       path: string,
-      options?: { gitRootId?: string; mimeType?: string },
+      options?: { gitRootId?: string; assetId?: string; mimeType?: string },
     ]
   >('pdfPreview/requested');
 export const pdfPreviewReleased =

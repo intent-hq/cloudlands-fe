@@ -268,13 +268,16 @@ describe('video media provenance', () => {
     await rerender({ allowFileMedia: false });
     expect(container.querySelector('video')?.getAttribute('poster')).toBeNull();
   });
-  it('preserves note-asset playback for node agents', () => {
+  it('preserves note-asset playback and poster for node agents', () => {
     const url = 'workspace-asset://ws/demo.mp4';
+    const poster = 'workspace-asset://ws/poster.png';
     const { container } = render(ChatVideoBlock, {
       source: { kind: 'workspace', url, mimeType: 'video/mp4' },
+      poster,
       allowFileMedia: false,
     });
     expect(container.querySelector('video')?.getAttribute('src')).toBe(url);
+    expect(container.querySelector('video')?.getAttribute('poster')).toBe(poster);
   });
   it('unmounts an open file-backed lightbox when placement changes', async () => {
     const { rerender } = render(ChatVideoBlock, {

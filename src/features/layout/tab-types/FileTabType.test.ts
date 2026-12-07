@@ -395,7 +395,7 @@ vi.mock('$features/external-editors/components/OpenComboButton.svelte', async ()
 }));
 
 vi.mock('$lib/components/ui/skeleton', () => ({
-  Skeleton: 'div',
+  Skeleton: () => {},
 }));
 
 vi.mock('svelte-fa', async () => {
@@ -2229,5 +2229,74 @@ describe('FileTabType Redux integration', () => {
     expect(dispatchMock).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: 'files/saveFileContentRequested' }),
     );
+  });
+
+  it('renders a binary workspace asset tab with originalName and downloads via assetId', async () => {
+    const zipBytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01]);
+    vi.mocked(backendRequest).mockImplementation(async (method) => {
+      if (method === 'note.readAssetChunk') {
+        return {
+          assetId: 'm1-12345678.zip',
+          mimeType: 'application/zip',
+          originalName: 'bundle.zip',
+          content: zipBytes.toString('base64'),
+          bytesRead: zipBytes.length,
+          size: zipBytes.length,
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+    vi.mocked(invoke).mockResolvedValue({ success: true });
+
+    renderFileTab({
+      ...fileTab,
+      id: 'tab-asset-zip',
+      title: 'bundle.zip',
+      filePath: 'm1-12345678.zip',
+      data: { assetId: 'm1-12345678.zip', assetName: 'bundle.zip' },
+    });
+
+    await screen.findByText(m.editor_fileViewer_binary_label());
+    expect(screen.getByText('bundle.zip')).toBeTruthy();
+    expect(actionMocks.loadFileContentRequested).not.toHaveBeenCalled();
+
+    await fireEvent.click(
+      screen.getByRole('button', { name: m.layout_fileTab_downloadFile_label() }),
+    );
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('file:download-attachment', {
+      workspaceId: 'ws-1',
+      assetId: 'm1-12345678.zip',
+      fileName: 'bundle.zip',
+    });
+  });
+
+  it('renders a text workspace asset read-only from note.readAssetChunk', async () => {
+    const text = 'col1,col2\n1,2\n';
+    vi.mocked(backendRequest).mockImplementation(async (method) => {
+      if (method === 'note.readAssetChunk') {
+        return {
+          assetId: 'm1-csv12345.csv',
+          mimeType: 'text/csv',
+          originalName: 'metrics.csv',
+          content: Buffer.from(text).toString('base64'),
+          bytesRead: text.length,
+          size: text.length,
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+
+    renderFileTab({
+      ...fileTab,
+      id: 'tab-asset-csv',
+      title: 'metrics.csv',
+      filePath: 'm1-csv12345.csv',
+      data: { assetId: 'm1-csv12345.csv', assetName: 'metrics.csv' },
+    });
+
+    const editor = await screen.findByTestId<HTMLTextAreaElement>('code-editor');
+    await waitFor(() => expect(editor.value).toBe(text));
+    expect(editor.readOnly).toBe(true);
+    expect(actionMocks.loadFileContentRequested).not.toHaveBeenCalled();
   });
 });
