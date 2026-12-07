@@ -29,7 +29,7 @@
     type Workspace,
   } from '$shared/types';
   import { QUESTION_RESOURCE_MIME_TYPE } from '$shared/types/question-resource';
-  import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
+  import { CHIEF_WORKSPACE_ID, WorkspaceId } from '$shared/types/branded-ids';
   import AgentTabType from '$features/layout/tab-types/AgentTabType.svelte';
   import HomeWorkspaceDetail from '$features/home/HomeWorkspaceDetail.svelte';
   import { tabTypeRegistry } from '$features/layout/tab-types/registry';
@@ -184,7 +184,9 @@
     contextUsage,
   }));
   let appliedStreaming = fixture.streaming;
-  const workspaceId = fixture.chief ? CHIEF_WORKSPACE_ID : 'chat-panel-composer-geometry';
+  const workspaceId = fixture.chief
+    ? CHIEF_WORKSPACE_ID
+    : WorkspaceId('chat-panel-composer-geometry');
   const agentId = fixture.chief ? 'chief-composer-agent' : 'regular-composer-agent';
   const timestamp = '2026-08-23T12:00:00.000Z';
   let draftRequests = $state<DraftFixtureRequest[]>([]);
