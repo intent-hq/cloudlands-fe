@@ -1,4 +1,4 @@
-.markdown-viewer
+.markdown-viewer:not([data-can-open-files='false'])
   .markdown-content
   :is(
     a.is-file-path[data-file-link='true'],
@@ -23,13 +23,13 @@
     text-decoration-color var(--spring-fast);
 }
 
-.markdown-viewer
+.markdown-viewer:not([data-can-open-files='false'])
   .markdown-content
   :is(
     a.is-file-path[data-file-link='true'],
     code.is-file-path[data-file-path]:not(.code-block code)
   ):hover,
-.markdown-viewer
+.markdown-viewer:not([data-can-open-files='false'])
   .markdown-content
   :is(
     a.is-file-path[data-file-link='true'],
@@ -42,7 +42,7 @@
   opacity: 1;
 }
 
-.markdown-viewer
+.markdown-viewer:not([data-can-open-files='false'])
   .markdown-content
   :is(
     a.is-file-path[data-file-link='true'],
@@ -52,7 +52,7 @@
   outline-offset: 1px;
 }
 
-.markdown-viewer
+.markdown-viewer:not([data-can-open-files='false'])
   .markdown-content
   a.is-file-path[data-file-link='true']
   code:not(.code-block code) {
@@ -65,7 +65,7 @@
 }
 
 .dark
-  .markdown-viewer
+  .markdown-viewer:not([data-can-open-files='false'])
   .markdown-content
   :is(
     a.is-file-path[data-file-link='true'],
@@ -75,14 +75,14 @@
 }
 
 .dark
-  .markdown-viewer
+  .markdown-viewer:not([data-can-open-files='false'])
   .markdown-content
   :is(
     a.is-file-path[data-file-link='true'],
     code.is-file-path[data-file-path]:not(.code-block code)
   ):hover,
 .dark
-  .markdown-viewer
+  .markdown-viewer:not([data-can-open-files='false'])
   .markdown-content
   :is(
     a.is-file-path[data-file-link='true'],
@@ -92,7 +92,7 @@
 }
 
 .agent-font-monospace
-  .markdown-viewer
+  .markdown-viewer:not([data-can-open-files='false'])
   .markdown-content
   :is(
     a.is-file-path[data-file-link='true'],

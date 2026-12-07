@@ -528,6 +528,7 @@ describe('rendered navigation controls', () => {
     expect(fileLink.getAttribute('data-file-link')).toBe('true');
     expect(noteLink.hasAttribute('data-file-link')).toBe(false);
     expect(webLink.hasAttribute('data-file-link')).toBe(false);
+    expect(view.container.querySelector('[data-can-open-files="true"]')).not.toBeNull();
 
     await view.rerender({
       content:
@@ -535,8 +536,8 @@ describe('rendered navigation controls', () => {
       workspaceId: 'owning-workspace',
       canOpenFile: () => false,
     });
-    expect(
-      (await screen.findByRole('link', { name: 'AGENTS.md' })).hasAttribute('data-file-link'),
-    ).toBe(false);
+    expect(view.container.querySelector('[data-can-open-files="false"]')).not.toBeNull();
+    // Anchor DOM identity stays intact across authority toggles (no {@html} teardown).
+    expect(fileLink.isConnected).toBe(true);
   });
 });

@@ -19,62 +19,79 @@ function isWorkspaceFileHref(rawHref: string): boolean {
   return WINDOWS_ABSOLUTE_PATH_PATTERN.test(basePath) || !SCHEME_PATTERN.test(basePath);
 }
 
+export interface DecorateFileLinksOptions {
+  decorateInlineCodes: boolean;
+  decorateFileAnchors: boolean;
+}
+
 /**
  * Mark standalone inline `<code>` file paths (with optional line suffix like `:100`
  * or `#L100`) as clickable buttons, and tag workspace file `<a>` links so all file
  * links share consistent pill shading and monospace styling. Returns the input
  * string unchanged when nothing matches so Svelte `{@html}` does not re-render.
  */
-export function decorateFilePathCodesInHtml(html: string, enabled: boolean): string {
-  if (
-    !enabled ||
-    typeof document === 'undefined' ||
-    (!html.includes('<code') && !html.includes('<a'))
-  ) {
+export function decorateFilePathCodesInHtml(
+  html: string,
+  enabledOrOptions: boolean | DecorateFileLinksOptions,
+): string {
+  const { decorateInlineCodes, decorateFileAnchors } =
+    typeof enabledOrOptions === 'boolean'
+      ? { decorateInlineCodes: enabledOrOptions, decorateFileAnchors: enabledOrOptions }
+      : enabledOrOptions;
+
+  if (typeof document === 'undefined' || (!decorateInlineCodes && !decorateFileAnchors)) {
     return html;
   }
+
+  const scanCodes = decorateInlineCodes && html.includes('<code');
+  const scanAnchors = decorateFileAnchors && html.includes('<a');
+  if (!scanCodes && !scanAnchors) return html;
 
   const template = document.createElement('template');
   template.innerHTML = html;
   let changed = false;
 
-  for (const code of template.content.querySelectorAll<HTMLElement>('code')) {
-    if (
-      code.childElementCount > 0 ||
-      code.closest('pre, a, [data-mention], [data-primitive-type], .code-block')
-    ) {
-      continue;
+  if (scanCodes) {
+    for (const code of template.content.querySelectorAll<HTMLElement>('code')) {
+      if (
+        code.childElementCount > 0 ||
+        code.closest('pre, a, [data-mention], [data-primitive-type], .code-block')
+      ) {
+        continue;
+      }
+
+      const text = code.textContent?.trim() ?? '';
+      const parsed = parseDetectedFilePath(text);
+      if (!parsed) continue;
+      // Require a path separator or explicit line suffix in chat inline code so bare
+      // expressions like `console.log`, `process.env`, or `example.org` stay plain code.
+      if (!parsed.path.includes('/') && parsed.line === undefined) continue;
+
+      code.classList.add('is-file-path');
+      code.setAttribute('data-file-path', parsed.raw);
+      code.setAttribute('role', 'button');
+      code.setAttribute('tabindex', '0');
+      changed = true;
     }
-
-    const text = code.textContent?.trim() ?? '';
-    const parsed = parseDetectedFilePath(text);
-    if (!parsed) continue;
-    // Require a path separator or explicit line suffix in chat inline code so bare
-    // expressions like `console.log`, `process.env`, or `example.org` stay plain code.
-    if (!parsed.path.includes('/') && parsed.line === undefined) continue;
-
-    code.classList.add('is-file-path');
-    code.setAttribute('data-file-path', parsed.raw);
-    code.setAttribute('role', 'button');
-    code.setAttribute('tabindex', '0');
-    changed = true;
   }
 
-  for (const anchor of template.content.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-    if (
-      anchor.closest('[data-mention], [data-primitive-type]') ||
-      anchor.querySelector('img, video, svg') ||
-      !anchor.textContent?.trim()
-    ) {
-      continue;
+  if (scanAnchors) {
+    for (const anchor of template.content.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      if (
+        anchor.closest('[data-mention], [data-primitive-type]') ||
+        anchor.querySelector('img, video, svg') ||
+        !anchor.textContent?.trim()
+      ) {
+        continue;
+      }
+
+      const rawHref = anchor.getAttribute('href') ?? '';
+      if (!isWorkspaceFileHref(rawHref)) continue;
+
+      anchor.classList.add('is-file-path');
+      anchor.setAttribute('data-file-link', 'true');
+      changed = true;
     }
-
-    const rawHref = anchor.getAttribute('href') ?? '';
-    if (!isWorkspaceFileHref(rawHref)) continue;
-
-    anchor.classList.add('is-file-path');
-    anchor.setAttribute('data-file-link', 'true');
-    changed = true;
   }
 
   return changed ? template.innerHTML : html;
