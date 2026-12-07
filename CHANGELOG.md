@@ -4,6 +4,20 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.439.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.438.0...v2.439.0) (2026-12-07)
+
+
+### 🚀 Features
+
+* choose where agent context usage appears ([#5497](https://github.com/intent-hq/cloudlands-fe/issues/5497)) ([2c0af21](https://github.com/intent-hq/cloudlands-fe/commit/2c0af211dbb8c793815c35a0b8f60d77610f0a7a))
+
+
+### 🐛 Bug Fixes
+
+* **ipc:** guard forwarded channel seeder on Electron platform ([#5500](https://github.com/intent-hq/cloudlands-fe/issues/5500)) ([547068c](https://github.com/intent-hq/cloudlands-fe/commit/547068c3e74282a20a8c2e1ea7b0c8d8a7347ca3))
+* **model-picker:** stop the unavailable-model fallback loop and duplicate toasts ([#5502](https://github.com/intent-hq/cloudlands-fe/issues/5502)) ([cf6d075](https://github.com/intent-hq/cloudlands-fe/commit/cf6d07511e73b3181f28658dd4c77fba0b460ce0))
+* show Home title tooltips only when clipped ([#5499](https://github.com/intent-hq/cloudlands-fe/issues/5499)) ([eff8797](https://github.com/intent-hq/cloudlands-fe/commit/eff879793556e129fb9a0999635ad8630309e05b))
+
 ## [2.438.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.437.0...v2.438.0) (2026-12-07)
 
 
