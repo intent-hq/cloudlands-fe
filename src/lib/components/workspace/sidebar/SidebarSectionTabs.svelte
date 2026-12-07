@@ -240,7 +240,7 @@
                 selectedIds.includes(tab.id) ? 'text-foreground' : 'text-muted-foreground',
               )
             : cn(
-                'size-9 rounded-(--radius-medium) border-0',
+                'size-8 rounded-(--radius-medium) border-0',
                 selectedIds.includes(tab.id) && 'bg-selected dark:bg-surface-4',
               ),
         )}
@@ -326,7 +326,7 @@
       <Tabs.List
         aria-label={m.workspace_layout_ariaLabel()}
         aria-multiselectable={selectedIds.length > 1 || undefined}
-        class="flex! w-full flex-col gap-1 bg-transparent p-0"
+        class="flex! w-full flex-col gap-2 bg-transparent p-0"
       >
         {#each tabs as tab (tab.id)}
           <Tooltip
@@ -334,7 +334,7 @@
             side="right"
             disabled={!!flyout}
             delayDuration={400}
-            class="flex size-9"
+            class="flex size-8"
           >
             {@render trigger(tab)}
           </Tooltip>

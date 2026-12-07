@@ -78,6 +78,7 @@
   } from '$store/renderer/slices/machine-rail/machine-rail-slice';
   import { store as appStore } from '$store/renderer/store';
   import { moveItem, railDropIndex, railShift } from './rail-reorder';
+  import { RAIL_SEPARATOR_CLASS } from '$lib/components/layout/rail-grid';
 
   const railShown$ = selectMachineRailShown();
   const items$ = selectMachineRailItems();
@@ -579,7 +580,7 @@
 
 {#if $railShown$}
   <nav
-    class="mr-2 flex w-10 shrink-0 flex-col items-center gap-1.5 pt-2.5"
+    class="mr-2 flex w-10 shrink-0 flex-col items-center gap-2 pt-3.25"
     aria-label={m.machineRail_nav_ariaLabel()}
     data-testid="machine-rail"
     bind:this={railNav}
@@ -587,7 +588,7 @@
   >
     <div
       bind:this={railList}
-      class="flex min-h-0 flex-col items-center gap-1.5 overflow-y-auto"
+      class="flex min-h-0 flex-col items-center gap-2 overflow-y-auto"
       data-rail-list
     >
       {#each ownItems as item, index (item.id)}
@@ -597,7 +598,7 @@
       {/each}
       {#if ownItems.length > 0 && guestItems.length > 0}
         <div
-          class="my-0.5 h-px w-5 shrink-0 bg-border"
+          class={RAIL_SEPARATOR_CLASS}
           role="separator"
           data-testid="machine-rail-guest-separator"
         ></div>
