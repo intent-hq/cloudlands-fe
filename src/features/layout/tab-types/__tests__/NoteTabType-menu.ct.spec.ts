@@ -1,3 +1,4 @@
+import { promises as fs } from 'node:fs';
 import { expect, test } from '../../../../test/ct-test';
 import Harness from './mocks/NotePanelMenuHarness.svelte';
 
@@ -124,4 +125,19 @@ test('production note actions preserve selection and keyboard state across both 
   await expect
     .poll(() => page.evaluate(() => (window as typeof window & { copiedNote?: string }).copiedNote))
     .toBe('# Menu acceptance\n\nCopy the complete note.');
+
+  await trigger.click();
+  await expect(root).toBeVisible();
+  const downloadItem = root.getByRole('menuitem', { name: 'Download as Markdown', exact: true });
+  await expect(downloadItem).toBeVisible();
+  const [download] = await Promise.all([page.waitForEvent('download'), downloadItem.click()]);
+  expect(download.suggestedFilename()).toBe('Menu acceptance note.md');
+  const downloadedPath = await download.path();
+  expect(downloadedPath).not.toBeNull();
+  const downloadedMarkdown = await fs.readFile(downloadedPath!, 'utf-8');
+  expect(downloadedMarkdown).toBe('# Menu acceptance\n\nCopy the complete note.');
+  await testInfo.attach('note-download.md', {
+    body: downloadedMarkdown,
+    contentType: 'text/markdown',
+  });
 });

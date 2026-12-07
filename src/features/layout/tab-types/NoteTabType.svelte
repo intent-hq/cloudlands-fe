@@ -31,6 +31,7 @@
   import {
     createNotePersistRequested,
     deleteNotePersistRequested,
+    downloadNoteMarkdownRequested,
     noteContentViewReleased,
     noteContentViewRequested,
     notePresenceViewReleased,
@@ -60,7 +61,13 @@
   import { saveScrollPosition } from '$store/renderer/slices/tab-state/tab-state-slice';
 
   import Fa from 'svelte-fa';
-  import { faCheck, faCopy, faNoteSticky, faTrash } from '@fortawesome/free-solid-svg-icons';
+  import {
+    faCheck,
+    faCopy,
+    faDownload,
+    faNoteSticky,
+    faTrash,
+  } from '@fortawesome/free-solid-svg-icons';
   import { m } from '$shared/paraglide/messages.js';
   import { store as appStore } from '$store/renderer/store';
   import NoteContentSurface, { type NoteContentState } from './NoteContentSurface.svelte';
@@ -268,6 +275,11 @@
     }
   }
 
+  function handleDownloadNote() {
+    if (!workspaceId || !tab.noteId) return;
+    appStore.dispatch(downloadNoteMarkdownRequested(workspaceId, tab.noteId));
+  }
+
   async function handleDeleteNote() {
     if (!tab.noteId || isNoteDeleting) return;
     if (isSpecNote(tab.noteId)) {
@@ -352,7 +364,11 @@
   // Register header actions
   $effect(() => {
     if (!headerContext || !isActive) return;
-    if (noteTruncated) return headerContext.registerActions({});
+    if (noteTruncated) {
+      return headerContext.registerActions({
+        actions: tab.noteId ? truncatedNoteActions : undefined,
+      });
+    }
     return headerContext.registerActions({
       display: noteDisplayActions,
       actions: noteActions,
@@ -372,6 +388,14 @@
   {/if}
 {/snippet}
 
+{#snippet truncatedNoteActions()}
+  <Menu.CommandItem
+    icon={faDownload}
+    label={m.workspace_notes_downloadMarkdown_label()}
+    onclick={handleDownloadNote}
+  />
+{/snippet}
+
 {#snippet noteActions()}
   {#if showPresenceStack && tab.noteId}
     <NotePresenceAvatarStack viewers={$notePresenceView?.viewers ?? []} embedded />
@@ -381,6 +405,13 @@
     label={noteCopyFeedback || m.layout_noteTab_copyFullNote_tooltip()}
     onclick={handleCopyNote}
   />
+  {#if tab.noteId}
+    <Menu.CommandItem
+      icon={faDownload}
+      label={m.workspace_notes_downloadMarkdown_label()}
+      onclick={handleDownloadNote}
+    />
+  {/if}
   {#if noteFilePath}
     <OpenComboButton filePath={noteFilePath} {workspaceId} isDirectory={false} embedded />
   {/if}

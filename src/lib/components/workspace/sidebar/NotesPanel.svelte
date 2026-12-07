@@ -20,6 +20,7 @@
   import {
     faPlus,
     faArrowUpRightFromSquare,
+    faDownload,
     faPencil,
     faTrash,
   } from '@fortawesome/free-solid-svg-icons';
@@ -61,6 +62,7 @@
   import {
     createNotePersistRequested,
     deleteNotePersistRequested,
+    downloadNoteMarkdownRequested,
     updateNoteTitlePersistRequested,
   } from '$store/renderer/slices/workspace-notes/workspace-notes-slice';
   import { notify } from '$lib/components/patterns/notify';
@@ -209,6 +211,16 @@
       icon: faPencil,
       onClick: () => {
         startEditing(note.id, getNoteTitle(note));
+        closeContextMenu();
+      },
+    });
+
+    items.push({
+      id: 'download-markdown',
+      label: m.workspace_notes_downloadMarkdown_label(),
+      icon: faDownload,
+      onClick: () => {
+        appStore.dispatch(downloadNoteMarkdownRequested(workspaceId, note.id));
         closeContextMenu();
       },
     });
