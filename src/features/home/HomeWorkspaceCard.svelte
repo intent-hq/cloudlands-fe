@@ -80,7 +80,7 @@
       workspaceHomeView(workspace)?.marker != null,
   );
   const compactBadgeClass =
-    'min-w-0 max-w-full shrink-[2] [&>span:not([data-slot])]:min-w-0 [&>span:not([data-slot])]:truncate';
+    'min-w-0 max-w-full shrink-[2] [&>span:not([data-slot])]:min-w-0 [&>span:not([data-slot])]:truncate [&>span:not([data-slot])]:[text-box:normal]';
 </script>
 
 <Button
