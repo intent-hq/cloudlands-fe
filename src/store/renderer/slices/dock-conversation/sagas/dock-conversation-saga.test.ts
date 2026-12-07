@@ -128,6 +128,9 @@ import { replaceAgentQueue } from '../../agent-queue/agent-queue-slice';
 import { selectAgentMessages } from '../../agent-session/agent-session-selectors';
 import { selectComposerContextItems } from '../../transient-ui/transient-ui-selectors';
 import { selectPendingSubmissionEntry } from '../../pending-submissions/pending-submissions-selectors';
+import { selectDockResumePrompt } from '$features/resume-cost/resume-cost-selectors';
+import { dockResumePromptClosed } from '$features/resume-cost/resume-cost-slice';
+import { dockEvidenceFingerprint } from '$shared/dock-evidence';
 import type { ContextItem } from '$lib/components/chat/input/context-api';
 import { goalErrorMessage } from '$features/conversation-goal/utils/goal-error-message';
 import { m } from '$shared/paraglide/messages.js';
@@ -202,6 +205,8 @@ beforeEach(() => {
   if (!initial.principal.snapshot) throw new Error('Principal fixture must be admitted');
   initial.principal.snapshot.capabilities.submissionCorrelation = 1;
   initial.principal.snapshot.capabilities.conversationGoal = 1;
+  initial.principal.snapshot.capabilities.agentCompact = 1;
+  initial.principal.snapshot.capabilities.agentHandOff = 1;
   cleanups = [appStore.init(initial)];
   backend.onRequest('workspace.get', (params) => ({
     workspace: {
@@ -1874,6 +1879,67 @@ describe('dock screen evidence through the canonical send', () => {
     expect(view().draft).toBe('newer follow-up');
     expect(evidenceView().tiles).toHaveLength(2);
     expect(backend.requests.some((row) => row.method === 'drafts.clear')).toBe(false);
+  });
+
+  it('freezes the click snapshot on dockResumePromptOpened and fails closed if draft or evidence drifts before hand-off', async () => {
+    const native = scriptedNative();
+    configureDockEvidenceNative(native.service);
+    await captureAndMark(native);
+    const frozenEvidenceFp = dockEvidenceFingerprint(evidenceOf(workspaceA, mainA));
+    appStore.dispatch(dockConversationDraftChanged(workspaceA, mainA, 'review this screenshot'));
+
+    // Make the agent look large and cache-expired so sendReply holds a dock resume prompt.
+    const expiredSession: AgentSession = {
+      ...sessionFor(mainA),
+      contextUsage: {
+        used: 350_000,
+        size: 1_000_000,
+        updatedAt: '2026-12-06T00:00:00Z',
+        cacheExpiresAt: '2026-12-06T01:00:00Z',
+      },
+    };
+    backend.onRequest('agent.get', () => ({ agent: expiredSession }));
+
+    appStore.dispatch(sendDockConversationRequested());
+    await vi.waitFor(() => expect(selectDockResumePrompt.select(appStore.state)).not.toBeNull());
+    const held = selectDockResumePrompt.select(appStore.state)!;
+    expect(held.prompt.draftRevision).toBeTypeOf('number');
+    expect(held.prompt.contextFingerprint).toBeTypeOf('string');
+    expect(held.prompt.evidenceFingerprint).toBe(frozenEvidenceFp);
+    appStore.dispatch(dockResumePromptClosed());
+
+    // Case 1: Removing a screenshot after the prompt opened must fail closed (not silently drop it).
+    const firstImageId = evidenceView().tiles[0].image.id;
+    appStore.dispatch(dockEvidenceImageRemoveRequested(workspaceA, mainA, firstImageId));
+    await vi.waitFor(() => expect(evidenceView().tiles).toHaveLength(1));
+
+    const driftedEvidence = await appStore.dispatch(prepareDockHandOffCarryRequested(held.prompt));
+    expect(driftedEvidence).toEqual({ ok: false, error: m.dock_conversation_sendFailed_error() });
+    expect(backend.requests.filter((row) => row.method === 'file.placeAttachment')).toHaveLength(0);
+
+    // Case 2: Editing the draft text after holding a prompt must also fail closed.
+    const currentFp = dockEvidenceFingerprint(evidenceOf(workspaceA, mainA));
+    const currentItemsFp = JSON.stringify(
+      selectComposerContextItems.select(appStore.state, workspaceA, mainA),
+    );
+    const currentRev = getItem(
+      appStore.state.dockConversation.drafts,
+      JSON.stringify([workspaceA, mainA]),
+    )!.revision;
+    appStore.dispatch(dockConversationDraftChanged(workspaceA, mainA, 'edited while modal open'));
+
+    const driftedDraft = await appStore.dispatch(
+      prepareDockHandOffCarryRequested({
+        workspaceId: workspaceA,
+        agentId: mainA,
+        text: 'review this screenshot',
+        contextItems: [],
+        draftRevision: currentRev,
+        contextFingerprint: currentItemsFp,
+        evidenceFingerprint: currentFp,
+      }),
+    );
+    expect(driftedDraft).toEqual({ ok: false, error: m.dock_conversation_sendFailed_error() });
   });
 });
 

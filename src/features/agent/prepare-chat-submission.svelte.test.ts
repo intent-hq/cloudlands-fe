@@ -9,6 +9,7 @@
  * - hands off through `HandOffAgentModal` + `resumeCostSaga` and clears the composer
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/client/live/backend-transport', async () => {
@@ -38,13 +39,22 @@ import { createAgentId, createWorkspaceId } from '$shared/types/branded-ids';
 import { WorkspaceStatus, type AgentSession, type Workspace } from '$shared/types';
 import type { ContextItem } from '$lib/components/chat/input/context-api';
 import { serializeDraftAttachments } from '$lib/components/chat/chat-draft-attachments';
+import {
+  clearDraftCacheForTests,
+  getCachedDraft,
+  setCachedDraft,
+} from '$lib/components/chat/chat-draft-cache';
+import { createChatDraftManager } from '$lib/components/chat/chat-panel-draft.svelte';
+import type { ChatRecordingWarmOwner } from '$lib/components/chat/chat-recording-warm.svelte';
 import { __resetDockRetentionProbesForTests } from '$features/hud/composer/dock-evidence-placement';
 import { resumeCostSaga } from '$features/resume-cost/resume-cost-saga';
 import { store as appStore } from '$store/renderer/store';
 import { getPrincipalActionContext } from '$store/renderer/slices/principal/principal-context';
 import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
+import { selectPendingSubmissionsState } from '$store/renderer/slices/pending-submissions/pending-submissions-selectors';
 import {
   prepareChatHandOffCarry,
+  submitPreparedChatMessage,
   type PreparedChatDraftCapture,
   type PreparedChatDraftPort,
 } from './prepare-chat-submission';
@@ -184,6 +194,7 @@ describe('prepareChatHandOffCarry', () => {
   afterEach(() => {
     cleanup();
     cleanups.reverse().forEach((dispose) => dispose());
+    clearDraftCacheForTests();
     resetMockBackend();
     vi.restoreAllMocks();
   });
@@ -313,5 +324,122 @@ describe('prepareChatHandOffCarry', () => {
       signal: new AbortController().signal,
     });
     expect(stale).toEqual({ ok: false, error: m.dock_conversation_sendFailed_error() });
+  });
+
+  it('does not admit or return carry when aborted or invalidated while native disposal is pending', async () => {
+    const { items, screens } = makeEvidenceFixture();
+    const capture = makeCapture('Look at [[mark:1]]', items, screens);
+
+    // Case 1: AbortSignal fires while native.dispose() is awaiting IPC close on ordinary send.
+    let resolveDispose!: () => void;
+    let disposeStarted!: () => void;
+    const disposePending = new Promise<void>((res) => {
+      disposeStarted = res;
+    });
+    const warm: ChatRecordingWarmOwner = {
+      take: () => ({
+        service: {
+          exportMedia: vi.fn(),
+          transcribeMedia: vi.fn(),
+          releaseMediaJob: vi.fn(),
+          adoptMediaJob: vi.fn(),
+        },
+        dispose: () => {
+          disposeStarted();
+          return new Promise<void>((res) => {
+            resolveDispose = res;
+          });
+        },
+      }),
+      cancel: async () => {},
+      beforeEditorOpen: async () => {},
+      editorState: () => {},
+    };
+    const abortController = new AbortController();
+    const sendPromise = submitPreparedChatMessage({
+      capture,
+      drafts: {
+        isCurrentDraft: () => true,
+        flushDraft: async () => true,
+      },
+      items,
+      payload: { wsId: workspaceId, text: 'Look at [[mark:1]]' },
+      signal: abortController.signal,
+      warm,
+    });
+    await disposePending;
+    abortController.abort();
+    resolveDispose();
+    expect(await sendPromise).toBe(false);
+    expect(selectPendingSubmissionsState.select(appStore.state).byAgentId[agentId]).toBeUndefined();
+
+    // Case 2: Draft changes while native.dispose() is pending during hand-off preparation.
+    let draftCurrent = true;
+    const disposePending2 = new Promise<void>((res) => {
+      disposeStarted = res;
+    });
+    const handOffPromise = prepareChatHandOffCarry({
+      capture,
+      drafts: {
+        isCurrentDraft: () => draftCurrent,
+        flushDraft: async () => true,
+      },
+      items,
+      text: 'Look at [[mark:1]]',
+      signal: new AbortController().signal,
+      warm,
+    });
+    await disposePending2;
+    draftCurrent = false;
+    resolveDispose();
+    expect(await handOffPromise).toEqual({
+      ok: false,
+      error: m.dock_conversation_sendFailed_error(),
+    });
+  });
+
+  it('matches an unchanged captured draft and clears cache/screens even after the panel becomes inactive', () => {
+    const { items, screens } = makeEvidenceFixture();
+    let active = true;
+    let text = 'Look at [[mark:1]]';
+    let contextItems = items;
+    const attachments = serializeDraftAttachments(items, screens);
+    setCachedDraft(workspaceId, agentId, { text, attachments });
+
+    let manager!: ReturnType<typeof createChatDraftManager>;
+    const stopRoot = $effect.root(() => {
+      manager = createChatDraftManager({
+        workspaceId: () => workspaceId,
+        agentId: () => agentId,
+        active: () => active,
+        inputValue: () => text,
+        setInputValue: (next) => {
+          text = next;
+        },
+        contextItems: () => contextItems,
+        setContextItems: (next) => {
+          contextItems = next;
+        },
+        applyEditorContent: () => {},
+      });
+    });
+    cleanups.push(stopRoot);
+    flushSync();
+
+    const capture = manager.captureDraft();
+    expect(capture).not.toBeNull();
+    expect(capture!.attachments.some((item) => item.screen !== undefined)).toBe(true);
+
+    // Simulates openAgentTabRequested activating the successor tab in the same panel before onDone.
+    active = false;
+    flushSync();
+
+    expect(manager.isCurrentDraft(capture!)).toBe(false);
+    expect(manager.isCurrentDraft(capture!, { allowInactive: true })).toBe(true);
+
+    // Cleanup while inactive must still clear the switch-back cache so reopening never resurrects it.
+    manager.invalidatePendingRestore();
+    expect(getCachedDraft(workspaceId, agentId)).toEqual({ text: '', attachments: [] });
+    expect(manager.isCurrentDraft(capture!, { allowInactive: true })).toBe(false);
   });
 });

@@ -6712,8 +6712,10 @@
     const held = handOffDraft;
     handOffDraft = null;
     if (held?.source !== 'composer') return;
+    // The successor tab may already have taken focus in this panel before
+    // `onDone` runs, so compare the captured draft without gating on `isActive`.
     const unchanged = held.capture
-      ? draftManager.isCurrentDraft(held.capture)
+      ? draftManager.isCurrentDraft(held.capture, { allowInactive: true })
       : inputValue.trim() === held.text.trim();
     if (unchanged) void performLocalSendCleanup(held.cleanup);
   }

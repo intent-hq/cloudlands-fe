@@ -83,6 +83,8 @@ async function prepareChatEvidencePayload(input: {
     if (!current()) abort.abort();
   });
   let native: ReturnType<typeof createChatMediaNative> | ChatRecordingWarmLease | null = null;
+  let prepared: (SendMessagePayload & { wsId: string }) | null = null;
+  let failure: { error: string; notifyCurrent: boolean } | null = null;
   try {
     if (!current() || hasBlockingAttachments(clickedItems))
       return { ok: false, error: m.dock_conversation_sendFailed_error(), notifyCurrent: false };
@@ -155,19 +157,25 @@ async function prepareChatEvidencePayload(input: {
     });
     if (!payload || !current())
       return { ok: false, error: m.dock_conversation_sendFailed_error(), notifyCurrent: false };
-    return { ok: true, payload };
+    prepared = payload;
   } catch (error) {
     const message =
       error instanceof DockSendError && error.code === 'image-budget-exceeded'
         ? m.dock_conversation_imageBudget_error()
         : m.dock_conversation_sendFailed_error();
-    return { ok: false, error: message, notifyCurrent: current() };
+    failure = { error: message, notifyCurrent: current() };
   } finally {
     unsubscribe();
     signal.removeEventListener('abort', cancelled);
     await native?.dispose();
     active.delete(key);
   }
+  if (failure) return { ok: false, ...failure };
+  // Re-check ownership synchronously after native disposal so an abort or draft
+  // change during `native.dispose()` never admits or returns an obsolete payload.
+  if (!prepared || !current())
+    return { ok: false, error: m.dock_conversation_sendFailed_error(), notifyCurrent: false };
+  return { ok: true, payload: prepared };
 }
 
 /** Does not clean the editor. The owner conditionally clears only this exact capture after true. */

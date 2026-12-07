@@ -308,21 +308,23 @@
       workspaceId,
       agentId,
     ).evidence;
-    const hasEvidence = hasDockEvidence(pairEvidence ?? undefined);
-    const draftRevision = selectDockConversationDraftRevision.select(
-      appStore.state,
-      workspaceId,
-      agentId,
-    );
+    const hasEvidence =
+      held.prompt.evidenceFingerprint !== undefined || hasDockEvidence(pairEvidence ?? undefined);
+    const liveView = selectDockConversationView.select(appStore.state);
+    const fallbackRevision =
+      liveView.agentId === agentId && liveView.draft === held.prompt.text
+        ? selectDockConversationDraftRevision.select(appStore.state, workspaceId, agentId)
+        : null;
+    const clearRevision = held.prompt.draftRevision ?? fallbackRevision;
     const pairItems = selectComposerContextItems.select(appStore.state, workspaceId, agentId);
     const clearRef: { snapshot: DockHandOffClearSnapshot | null } = {
       snapshot:
-        !hasEvidence && draftRevision !== null
+        !hasEvidence && clearRevision !== null
           ? {
               workspaceId,
               agentId,
-              revision: draftRevision,
-              contextFingerprint: JSON.stringify(pairItems),
+              revision: clearRevision,
+              contextFingerprint: held.prompt.contextFingerprint ?? JSON.stringify(pairItems),
               composerSubmissionId: held.prompt.submissionId ?? null,
             }
           : null,

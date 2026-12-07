@@ -620,6 +620,9 @@ function* sendReply(
               agentId,
               text: clickedDraft.text,
               contextItems: structuredClone(promptItems),
+              draftRevision: clickedDraft.revision,
+              contextFingerprint,
+              ...(evidenceFingerprint ? { evidenceFingerprint } : {}),
               ...(prompt?.forceSubmit ? { forceSubmit: true } : {}),
               ...(prompt?.submissionId ? { submissionId: prompt.submissionId } : {}),
             },
@@ -832,6 +835,25 @@ function* prepareHandOffCarry(
   );
   const pairItems = selectComposerContextItems.select(appStore.state, workspaceId, agentId);
   const liveEvidence = evidenceOf(workspaceId, agentId);
+  const contextFingerprint = JSON.stringify(pairItems);
+  const evidence: DockComposerEvidence | null =
+    liveEvidence && hasDockEvidence(liveEvidence) ? structuredClone(liveEvidence) : null;
+  const evidenceFingerprint = evidence ? dockEvidenceFingerprint(evidence) : undefined;
+  // Fail closed if the draft, context items or screen evidence changed after the
+  // resume prompt froze this send (e.g. via shared draft sync or the annotation bar).
+  if (
+    !draft ||
+    (prompt.draftRevision !== undefined && draft.revision !== prompt.draftRevision) ||
+    (prompt.contextFingerprint !== undefined && contextFingerprint !== prompt.contextFingerprint) ||
+    (prompt.evidenceFingerprint !== undefined &&
+      evidenceFingerprint !== prompt.evidenceFingerprint) ||
+    (prompt.evidenceFingerprint === undefined &&
+      prompt.draftRevision !== undefined &&
+      evidenceFingerprint !== undefined)
+  ) {
+    yield* put(action.success({ ok: false, error: m.dock_conversation_sendFailed_error() }));
+    return;
+  }
   const evidenceOwned = new Set([
     ...dockEvidenceImageItemIds(liveEvidence),
     ...dockClipItemIds(liveEvidence),
@@ -843,12 +865,9 @@ function* prepareHandOffCarry(
       (row) => evidenceOwned.has(row.id) && !promptItems.some((item) => item.id === row.id),
     ),
   ]);
-  const evidence: DockComposerEvidence | null =
-    liveEvidence && hasDockEvidence(liveEvidence) ? structuredClone(liveEvidence) : null;
   const sendItems = evidenceMessageItems(clickedItems, evidence);
   const blocks = extractAttachmentBlocks(sendItems);
   if (
-    !draft ||
     hasBlockingAttachments(clickedItems) ||
     !!liveEvidence?.capture.pending ||
     !!liveEvidence?.images.some((image) => image.mediaError) ||
@@ -876,8 +895,6 @@ function* prepareHandOffCarry(
     );
     return;
   }
-  const contextFingerprint = JSON.stringify(pairItems);
-  const evidenceFingerprint = evidence ? dockEvidenceFingerprint(evidence) : undefined;
   const binding = captureDockPlacementBinding();
   let preparationActive = true;
   try {
@@ -963,11 +980,12 @@ function* clearHandOffDraft(
     JSON.stringify(selectComposerContextItems.select(appStore.state, workspaceId, agentId))
   )
     return;
-  if (
-    snapshot.evidenceFingerprint !== undefined &&
-    snapshot.evidenceFingerprint !== dockEvidenceFingerprint(evidenceOf(workspaceId, agentId))
-  )
-    return;
+  const liveEvidence = evidenceOf(workspaceId, agentId);
+  const liveEvidenceFingerprint =
+    liveEvidence && hasDockEvidence(liveEvidence)
+      ? dockEvidenceFingerprint(liveEvidence)
+      : undefined;
+  if (snapshot.evidenceFingerprint !== liveEvidenceFingerprint) return;
   yield* put(
     dockConversationHandOffAdmitted(
       workspaceId,
