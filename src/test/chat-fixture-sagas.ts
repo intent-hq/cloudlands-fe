@@ -4,9 +4,14 @@ import type { store } from '$store/renderer/store';
 import { cancelled, fork, join } from 'typed-redux-saga';
 import { chatDraftsSaga } from '$store/renderer/slices/chat-drafts/sagas/chat-drafts-saga';
 import { questionUiPersistenceSaga } from '$store/renderer/slices/question-ui/sagas/question-ui-persistence-saga';
+import { userPreferencesPersistenceSaga } from '$store/renderer/slices/user-preferences/sagas/user-preferences-persistence-saga';
 import { createDraftsFixture } from './fixtures/chat-drafts';
 
 type FixtureStore = Pick<typeof store, 'runSaga'>;
+
+export function startChatAppearanceFixtureSaga(appStore: FixtureStore): () => void {
+  return appStore.runSaga(userPreferencesPersistenceSaga);
+}
 type FixtureDraftsTransport = Pick<DraftsClient, 'get' | 'set' | 'clear'> & {
   sync?: DraftSyncConnection;
 };

@@ -1436,6 +1436,7 @@
             <Menu.Label alignIconColumn={false}>
               {m.dock_conversation_transcript_label()}
             </Menu.Label>
+            {@render contentActions.conversationStatus?.()}
             {@render renameAction()}
             {@render contentActions.conversation(panelActionsMenuOpen[location])}
           </Menu.Group>
@@ -2011,7 +2012,6 @@
     <!-- Panel Actions (on tab bar) -->
     <div class="shrink-0 h-full flex items-center">
       <div class="panel-actions flex items-center gap-0.5 px-1 z-20" data-panel-header-actions>
-        {@render contentActions?.status?.()}
         {@render panelActionsDropdown('tabBar')}
         {@render panelCloseButton(activeTab)}
       </div>
@@ -2073,7 +2073,6 @@
 
       <!-- Right: all actions at the far edge in stable order. -->
       <div class="flex shrink-0 items-center gap-0.5" data-panel-header-actions>
-        {@render contentActions?.status?.()}
         {@render panelActionsDropdown('compact')}
         {@render panelCloseButton(activeTab)}
       </div>

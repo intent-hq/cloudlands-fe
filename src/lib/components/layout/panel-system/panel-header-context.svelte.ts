@@ -29,14 +29,14 @@ export interface PanelHeaderState {
 }
 
 export interface PanelHeaderActions {
+  /** Context summary above Rename in the Conversation section. */
+  conversationStatus?: Snippet;
   /** Conversation navigation, following the panel-owned inline Rename command. */
   conversation?: Snippet<[menuOpen: boolean]>;
   /** Agent lifecycle commands, separate from conversation and settings. */
   lifecycle?: Snippet;
   /** Metadata shown after all content and panel commands. */
   footer?: Snippet;
-  /** Compact status shown in the header beside the actions menu (e.g. an agent's context size). */
-  status?: Snippet;
   /** Legacy content menu items, rendered in the Actions section. Prefer actions. */
   primary?: Snippet;
   /** Presentation and view controls shown in the Display section. */

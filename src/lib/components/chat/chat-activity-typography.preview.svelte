@@ -7,6 +7,8 @@
     conversationWidth?: number;
     chiefWorkspace?: boolean;
     composerExtras?: boolean;
+    contextUsageTheme?: 'light' | 'dark';
+    contextUsageSurface?: 'tab' | 'home' | 'assistant';
   }
 
   export const preview = definePreview<Props>({
@@ -24,16 +26,28 @@
       'conversation-wide': { props: { conversationWidth: 720 } },
       'conversation-chief': { props: { conversationWidth: 560, chiefWorkspace: true } },
       'conversation-extras': { props: { conversationWidth: 420, composerExtras: true } },
+      'context-usage': { props: { contextUsageTheme: 'dark' } },
+      'context-usage-light': { props: { contextUsageTheme: 'light' } },
+      'context-usage-home': { props: { contextUsageTheme: 'dark', contextUsageSurface: 'home' } },
+      'context-usage-assistant': {
+        props: { contextUsageTheme: 'light', contextUsageSurface: 'assistant' },
+      },
     },
   });
 </script>
 
 <script lang="ts">
+  import { onMount } from 'svelte';
   import type { AgentMessage } from '$shared/types';
   import ChatMessage from './ChatMessage.svelte';
   import EventWakeupBanner from './EventWakeupBanner.svelte';
   import ChatPanelOperationalGeometryHost from './__tests__/ChatPanelOperationalGeometryHost.svelte';
   import ChatPanelComposerGeometryHost from './__tests__/ChatPanelComposerGeometryHost.svelte';
+  import ChatAppearanceSettings from '$lib/components/settings/ChatAppearanceSettings.svelte';
+  import { catalogNow } from '$lib/component-catalog/catalog-clock';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
+  import { store } from '$store/renderer/store';
+  import { startChatAppearanceFixtureSaga } from '../../../test/chat-fixture-sagas';
 
   let {
     monospace = false,
@@ -41,8 +55,18 @@
     conversationWidth,
     chiefWorkspace = false,
     composerExtras = false,
+    contextUsageTheme,
+    contextUsageSurface = 'tab',
   }: Props = $props();
   const timestamp = '2026-09-16T12:00:00.000Z';
+  const fixtureTime = catalogNow();
+  onMount(() => {
+    if (contextUsageTheme) {
+      return startPreviewStore(store, (previewStore) => [
+        startChatAppearanceFixtureSaga(previewStore),
+      ]);
+    }
+  });
   const message: AgentMessage = $derived({
     id: 'activity-typography-message',
     role: 'user',
@@ -123,7 +147,25 @@
   ];
 </script>
 
-{#if composerExtras}
+{#if contextUsageTheme}
+  <ChatPanelComposerGeometryHost
+    theme={contextUsageTheme}
+    width={640}
+    height={440}
+    surface={contextUsageSurface}
+    chief={contextUsageSurface === 'assistant'}
+    draft="Review the changes and share the next steps."
+    contextUsage={{
+      used: 352_000,
+      size: 1_000_000,
+      updatedAt: new Date(fixtureTime - 600_000).toISOString(),
+      cacheExpiresAt: new Date(fixtureTime - 60_000).toISOString(),
+    }}
+  />
+  <div class="w-full max-w-160 divide-y divide-border rounded-xl bg-card text-card-foreground">
+    <ChatAppearanceSettings />
+  </div>
+{:else if composerExtras}
   <ChatPanelComposerGeometryHost
     width={conversationWidth}
     height={800}

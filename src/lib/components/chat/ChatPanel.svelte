@@ -75,7 +75,7 @@
 
   import { selectComposerContextItems } from '$store/renderer/slices/transient-ui/transient-ui-selectors';
   import { setComposerContextItems } from '$store/renderer/slices/transient-ui/transient-ui-slice';
-  import { onMount, onDestroy, untrack, tick } from 'svelte';
+  import { onMount, onDestroy, untrack, tick, type Snippet } from 'svelte';
   import { deepEqual } from 'fast-equals';
   import { writable } from 'svelte/store';
   import { WorkspaceRebindTracker } from './workspace-rebind-tracker';
@@ -457,6 +457,7 @@
     selectCollapseToolRuns,
     selectCollapseIntermediateOutput,
     selectIsAgentMonospace,
+    selectShowContextUsageInPromptBox,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
     markAgentAsViewed,
@@ -561,6 +562,7 @@
   const chatAuroraEnabled$ = selectChatAuroraEnabled();
   const collapseToolRuns$ = selectCollapseToolRuns();
   const collapseIntermediateOutput$ = selectCollapseIntermediateOutput();
+  const showContextUsageInPromptBox$ = selectShowContextUsageInPromptBox();
   const isAgentMonospace = selectIsAgentMonospace();
 
   // Constants
@@ -599,6 +601,7 @@
     isFallbackPromptTarget?: boolean;
     onNavigationStateChange?: (state: ChatNavigationState) => void;
     onTaskProgressChange?: (tasks: TaskProgressItem[]) => void;
+    onContextUsageMenuChange?: (content: Snippet | undefined) => void;
   }
 
   let {
@@ -623,6 +626,7 @@
     isFallbackPromptTarget = false,
     onNavigationStateChange,
     onTaskProgressChange,
+    onContextUsageMenuChange,
   }: Props = $props();
 
   // True when this panel is rendering the Chief workspace, which opens directly
@@ -6705,6 +6709,14 @@
       isResponding: $agentIsResponding$,
     }),
   );
+  const hasContextUsage = $derived(!!$agentSession$?.contextUsage);
+
+  $effect(() => {
+    const update = onContextUsageMenuChange;
+    if (!update || !hasContextUsage || $showContextUsageInPromptBox$ || isRetiredSession) return;
+    update(contextUsageMenu);
+    return () => update(undefined);
+  });
 
   // The successor got the draft and its context: clear them as an ordinary
   // send does, unless the user edited the composer since.
@@ -7364,6 +7376,24 @@
   {#if agentId}
     <AgentPlacementNotice {agentId} phaseLine />
   {/if}
+{/snippet}
+
+{#snippet contextUsage(placement: 'composer' | 'menu')}
+  <ContextUsageIndicator
+    {placement}
+    usage={$agentSession$?.contextUsage}
+    thresholdTokens={$resumeThreshold$}
+    cacheStateSupported={$compactSupported$}
+    canCompact={contextActions.canCompact}
+    compactDisabled={contextActions.compactDisabled}
+    canHandOff={contextActions.canHandOff}
+    onCompact={handleContextCompact}
+    onHandOff={handleContextHandOff}
+  />
+{/snippet}
+
+{#snippet contextUsageMenu()}
+  {@render contextUsage('menu')}
 {/snippet}
 
 <svelte:window
@@ -9002,17 +9032,8 @@
                     providerId={inputProviderId}
                   >
                     {#snippet beforeSendAction()}
-                      {#if !isRetiredSession}
-                        <ContextUsageIndicator
-                          usage={$agentSession$?.contextUsage}
-                          thresholdTokens={$resumeThreshold$}
-                          cacheStateSupported={$compactSupported$}
-                          canCompact={contextActions.canCompact}
-                          compactDisabled={contextActions.compactDisabled}
-                          canHandOff={contextActions.canHandOff}
-                          onCompact={handleContextCompact}
-                          onHandOff={handleContextHandOff}
-                        />
+                      {#if $showContextUsageInPromptBox$ && !isRetiredSession}
+                        {@render contextUsage('composer')}
                       {/if}
                     {/snippet}
                     {#snippet renderCustomAttachments()}

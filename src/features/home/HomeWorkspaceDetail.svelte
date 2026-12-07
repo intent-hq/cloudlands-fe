@@ -1,7 +1,8 @@
 <script lang="ts">
   import * as Tooltip from '$lib/components/ui/tooltip';
-  import { onMount, untrack } from 'svelte';
+  import { onMount, untrack, type Snippet } from 'svelte';
   import HomeWorkspaceChat from './HomeWorkspaceChat.svelte';
+  import ContextUsageMenuButton from '$features/resume-cost/components/ContextUsageMenuButton.svelte';
   import GitHubAvatar from '$lib/components/ui/GitHubAvatar.svelte';
   import AgentAvatar from '$features/agent/components/agent-avatar/AgentAvatar.svelte';
   import { selectWorkspaceDetailHydrated } from '$store/renderer/slices/workspace/workspace-selectors';
@@ -60,6 +61,7 @@
   const resolveDefaultAgent = createHomePreviewDefault();
   const defaultAgent = $derived(resolveDefaultAgent(agents, $readRevision$ > openedAtRevision));
   const activeAgent = $derived(resolveHomePreviewAgent(agents, $pickedId$, defaultAgent));
+  let contextUsageMenu = $state<Snippet>();
   function pickAgent(agentId: string) {
     store.dispatch(setHomePreviewAgent(workspaceId, agentId));
     store.dispatch(setActiveAgentId(workspaceId, agentId));
@@ -168,7 +170,10 @@
     {/if}
   </header>
   {#if agents.length}
-    <div class="shrink-0 min-w-0 px-1 py-2" data-home-agent-switcher>
+    <div
+      class="flex min-w-0 shrink-0 items-center justify-between gap-2 px-1 py-2"
+      data-home-agent-switcher
+    >
       <Select.Root
         value={activeAgent?.id ?? ''}
         onchange={(value) => {
@@ -178,7 +183,7 @@
       >
         <Select.Trigger
           variant="ghost"
-          class="h-8 w-fit max-w-full justify-start"
+          class="h-8 w-fit min-w-0 max-w-full shrink justify-start"
           aria-label={m.home_agents()}
         >
           {#if activeAgent}
@@ -206,6 +211,9 @@
           {/each}
         </Select.Content>
       </Select.Root>
+      {#if contextUsageMenu}
+        <ContextUsageMenuButton content={contextUsageMenu} />
+      {/if}
     </div>
   {/if}
   {#if detailFailed}
@@ -215,6 +223,13 @@
     </div>
   {/if}
   <div class="min-h-0 min-w-0 flex-1">
-    {#key workspace.id}<HomeWorkspaceChat {workspace} {preview} agent={activeAgent} />{/key}
+    {#key workspace.id}
+      <HomeWorkspaceChat
+        {workspace}
+        {preview}
+        agent={activeAgent}
+        onContextUsageMenuChange={(menu) => (contextUsageMenu = menu)}
+      />
+    {/key}
   </div>
 </section>
