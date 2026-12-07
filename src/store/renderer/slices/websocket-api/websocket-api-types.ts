@@ -27,6 +27,7 @@ export type WebSocketApiIntent =
   | { kind: 'relay'; url: string; connectionId: string; context?: string }
   | { kind: 'rotate'; connectionId: string }
   | { kind: 'publish'; connectionId: string }
+  | { kind: 'unpublish'; connectionId: string }
   | {
       kind: 'copy';
       target: 'token' | 'fingerprint' | 'tc' | 'share';

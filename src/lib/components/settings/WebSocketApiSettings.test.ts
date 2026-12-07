@@ -1007,6 +1007,190 @@ describe('WebSocketApiSettings', () => {
     });
   });
 
+  describe('explicit remove from iCloud Keychain under Advanced', () => {
+    const PAIRING = {
+      token: 'tok-1234567890',
+      port: 5181,
+      certFingerprint: 'AA:BB',
+      localIps: ['192.168.1.2'],
+      hostname: 'my-mac',
+    };
+
+    async function renderPublished() {
+      ipcMocks.selfState = { published: true, suppressed: false, selfConnectionId: 'self-1' };
+      mocks.mockSettingsList.mockResolvedValue([
+        { path: 'server.wsApi.enabled', value: true },
+        { path: 'server.wsApi.port', value: 5181 },
+      ]);
+      mocks.mockPairingInfo.mockResolvedValue(PAIRING);
+      await renderExpandedSettings();
+      await waitFor(() => {
+        expect(ipcMocks.invoke).toHaveBeenCalledWith('connections:self-published-state');
+      });
+    }
+
+    it('removes this machine with suppression, switches to Re-publish, and prevents auto-republish on toggle', async () => {
+      await renderPublished();
+
+      const removeButton = await screen.findByRole('button', {
+        name: m.settings_wsApi_unpublishSelf_button_label(),
+      });
+      await fireEvent.click(removeButton);
+
+      await waitFor(() => {
+        expect(ipcMocks.invoke).toHaveBeenCalledWith('connections:unpublish-self', {
+          suppress: true,
+        });
+        expect(mockToast.success).toHaveBeenCalledWith(m.settings_wsApi_unpublishSelf_success());
+      });
+
+      // Row transitions in place to Re-publish (suppression latched).
+      expect(
+        await screen.findByRole('button', {
+          name: m.settings_wsApi_publishSelf_republish_label(),
+        }),
+      ).toBeTruthy();
+      expect(
+        screen.queryByRole('button', { name: m.settings_wsApi_unpublishSelf_button_label() }),
+      ).toBeNull();
+
+      // Main now reports unpublished + suppressed.
+      ipcMocks.selfState = { published: false, suppressed: true, selfConnectionId: null };
+      ipcMocks.invoke.mockClear();
+
+      // Toggling Remote Access off and back on must honor the latched suppression.
+      mocks.mockSettingsUpdate.mockResolvedValueOnce([
+        { path: 'server.wsApi.enabled', value: false },
+      ]);
+      await fireEvent.click(screen.getByRole('switch'));
+      await waitFor(() => {
+        expect((screen.getByRole('switch') as HTMLElement).getAttribute('aria-checked')).toBe(
+          'false',
+        );
+      });
+
+      mocks.mockSettingsUpdate.mockResolvedValueOnce([
+        { path: 'server.wsApi.enabled', value: true },
+      ]);
+      await fireEvent.click(screen.getByRole('switch'));
+      await waitFor(() => {
+        expect(ipcMocks.invoke).toHaveBeenCalledWith('connections:self-published-state');
+      });
+      expect(ipcMocks.invoke).not.toHaveBeenCalledWith('connections:publish-self');
+    });
+
+    it('shows an error toast and keeps the remove button when unpublish fails', async () => {
+      ipcMocks.invoke.mockImplementation(async (channel: string) => {
+        if (channel === 'connections:list')
+          return { connections: [], activeId: 'local', windowBackendId: 'local' };
+        if (channel === 'connections:sync-get-state') return connectionState.syncState;
+        if (channel === 'connections:self-published-state') return { ...ipcMocks.selfState };
+        if (channel === 'connections:unpublish-self') throw new Error('keychain delete failed');
+        return { refreshed: true };
+      });
+      await renderPublished();
+
+      const removeButton = await screen.findByRole('button', {
+        name: m.settings_wsApi_unpublishSelf_button_label(),
+      });
+      await fireEvent.click(removeButton);
+
+      await waitFor(() => {
+        expect(mockToast.error).toHaveBeenCalledWith(
+          expect.stringContaining('keychain delete failed'),
+        );
+      });
+      expect(
+        screen.getByRole('button', { name: m.settings_wsApi_unpublishSelf_button_label() }),
+      ).toBeTruthy();
+    });
+
+    it('refreshes suppression state without a success toast when main reports removed: false', async () => {
+      let unpublished = false;
+      ipcMocks.invoke.mockImplementation(async (channel: string) => {
+        if (channel === 'connections:list')
+          return { connections: [], activeId: 'local', windowBackendId: 'local' };
+        if (channel === 'connections:sync-get-state') return connectionState.syncState;
+        if (channel === 'connections:self-published-state') {
+          return unpublished
+            ? { published: false, suppressed: true, selfConnectionId: null }
+            : { ...ipcMocks.selfState };
+        }
+        if (channel === 'connections:unpublish-self') {
+          unpublished = true;
+          return { removed: false };
+        }
+        return { refreshed: true };
+      });
+      await renderPublished();
+
+      const removeButton = await screen.findByRole('button', {
+        name: m.settings_wsApi_unpublishSelf_button_label(),
+      });
+      await fireEvent.click(removeButton);
+
+      await waitFor(() => {
+        expect(ipcMocks.invoke).toHaveBeenCalledWith('connections:unpublish-self', {
+          suppress: true,
+        });
+      });
+      expect(mockToast.success).not.toHaveBeenCalled();
+      expect(mockToast.error).not.toHaveBeenCalled();
+      expect(
+        await screen.findByRole('button', {
+          name: m.settings_wsApi_publishSelf_republish_label(),
+        }),
+      ).toBeTruthy();
+    });
+
+    it('disables the remove button while another save request is in flight', async () => {
+      await renderPublished();
+      const removeButton = (await screen.findByRole('button', {
+        name: m.settings_wsApi_unpublishSelf_button_label(),
+      })) as HTMLButtonElement;
+      expect(removeButton.disabled).toBe(false);
+
+      let releaseUpdate!: (value: { path: string; value: boolean }[]) => void;
+      mocks.mockSettingsUpdate.mockReturnValueOnce(
+        new Promise((resolve) => {
+          releaseUpdate = resolve;
+        }),
+      );
+      await fireEvent.click(screen.getByRole('switch'));
+
+      await waitFor(() => {
+        expect(removeButton.disabled).toBe(true);
+      });
+      // Clicking while disabled must not dispatch an overlapping unpublish request.
+      await fireEvent.click(removeButton);
+      expect(ipcMocks.invoke).not.toHaveBeenCalledWith('connections:unpublish-self', {
+        suppress: true,
+      });
+
+      releaseUpdate([{ path: 'server.wsApi.enabled', value: false }]);
+      await waitFor(() => {
+        expect((screen.getByRole('switch') as HTMLElement).getAttribute('aria-checked')).toBe(
+          'false',
+        );
+      });
+    });
+
+    it('hides the remove button when iCloud Keychain sync is unsupported or disabled', async () => {
+      connectionState.syncState = { supported: false, enabled: false, status: null };
+      await renderPublished();
+      expect(
+        screen.queryByRole('button', { name: m.settings_wsApi_unpublishSelf_button_label() }),
+      ).toBeNull();
+
+      cleanup();
+      connectionState.syncState = { supported: true, enabled: false, status: null };
+      await renderPublished();
+      expect(
+        screen.queryByRole('button', { name: m.settings_wsApi_unpublishSelf_button_label() }),
+      ).toBeNull();
+    });
+  });
+
   describe('listen targets + tunnel (PR #2030 review)', () => {
     const PAIRING = {
       token: 'tok-1234567890',
