@@ -496,6 +496,11 @@
   import ChatContentLane from './ChatContentLane.svelte';
   import ChatTurnNotice from './ChatTurnNotice.svelte';
   import GoalStrip from '$features/conversation-goal/components/GoalStrip.svelte';
+  import ResumeCostPrompt from '$features/resume-cost/components/ResumeCostPrompt.svelte';
+  import HandOffAgentModal from '$features/resume-cost/components/HandOffAgentModal.svelte';
+  import type { HandOffCarry } from '$features/resume-cost/utils/hand-off';
+  import { resumePromptForSend } from '$features/resume-cost/resume-cost-gate';
+  import type { ResumeChoice, ResumePromptInfo } from '$features/resume-cost/resume-cost-types';
   import { goalCommandSendRequested } from '$features/conversation-goal/conversation-goal-actions';
   import { isGoalCommandText } from '$features/conversation-goal/utils/goal-command';
   import { goalErrorMessage } from '$features/conversation-goal/utils/goal-error-message';
@@ -6583,8 +6588,93 @@
     return true;
   }
 
+  // Resume cost (PROTOCOL `methods/agents.md` "Resume cost"): before a user
+  // send re-sends a large, cache-expired context, ask first. The draft stays
+  // in the composer until a choice sends it; Cancel keeps it.
+  let resumePrompt = $state.raw<{
+    agentId: string;
+    text: string;
+    source: ChatSendSource;
+    info: ResumePromptInfo;
+  } | null>(null);
+  let handOffDraft = $state.raw<{
+    agentId: string;
+    text: string;
+    source: ChatSendSource;
+    carry: HandOffCarry;
+    cleanup: Parameters<typeof performLocalSendCleanup>[0];
+    contextLeftBehind: boolean;
+  } | null>(null);
+
+  // The composer as an ordinary send reads it: attachments and checked notes
+  // ride on the successor's first message, and the context an ordinary send
+  // passes as stdinContext is appended to its text.
+  function readComposerForSend() {
+    return {
+      contextItems: [
+        ...getContextItems(),
+        ...(inputComponent?.getInlineImageContextItems?.() ?? []),
+        ...(inputComponent?.getMentionContextItems?.() ?? []),
+      ],
+      checkedPanels: selectCheckedPanels.select(appStore.state),
+      checkedSelections: selectCheckedSelections.select(appStore.state),
+      noteIds: selectCheckedNoteIds.select(appStore.state),
+      pickedMentions: inputComponent?.getPickedMentionsMetadata?.(),
+    };
+  }
+
+  function handleResumeChoice(choice: ResumeChoice) {
+    const held = resumePrompt;
+    resumePrompt = null;
+    if (!held || held.agentId !== agentId || choice === 'cancel') return;
+    if (choice === 'handOff') {
+      const plan = planChatSend(held.source, held.text, readComposerForSend);
+      const fields = plan.fields as {
+        imageBlocks?: HandOffCarry['imageBlocks'];
+        fileBlocks?: HandOffCarry['fileBlocks'];
+        noteIds?: string[];
+        workspaceContextStr?: string;
+      };
+      // Screen evidence goes through the prepared-send path, which a
+      // hand-off cannot use: that draft stays whole in the composer.
+      const evidence =
+        held.source === 'composer' &&
+        !!draftManager.captureDraft()?.attachments.some((item) => item.screen !== undefined);
+      handOffDraft = {
+        agentId: held.agentId,
+        text: held.text,
+        source: held.source,
+        carry: evidence
+          ? {}
+          : {
+              ...(fields.imageBlocks?.length ? { imageBlocks: fields.imageBlocks } : {}),
+              ...(fields.fileBlocks?.length ? { fileBlocks: fields.fileBlocks } : {}),
+              ...(fields.noteIds?.length ? { noteIds: fields.noteIds } : {}),
+              ...(fields.workspaceContextStr ? { contextText: fields.workspaceContextStr } : {}),
+            },
+        cleanup: plan.cleanup,
+        contextLeftBehind: evidence,
+      };
+      return;
+    }
+    handleSend(held.text, held.source, choice);
+  }
+
+  // The successor got the draft and its context: clear them as an ordinary
+  // send does, unless the user typed since or part of it stayed behind.
+  function handleHandOffDone() {
+    const held = handOffDraft;
+    handOffDraft = null;
+    if (
+      held?.source === 'composer' &&
+      !held.contextLeftBehind &&
+      inputValue.trim() === held.text.trim()
+    )
+      void performLocalSendCleanup(held.cleanup);
+  }
+
   // Handle sending messages
-  function handleSend(text: string, source: ChatSendSource) {
+  function handleSend(text: string, source: ChatSendSource, resumeChoice?: 'send' | 'compact') {
     // Gather DOM state only. Validation, queue decisions, serialization,
     // shared/domain cleanup, and send side effects live in sagas.
     if (!workspace || !isActive) {
@@ -6597,20 +6687,18 @@
     }
     flushPendingDraftWrite();
     if (source === 'composer' && sendGoalCommand(text)) return;
+    if (!resumeChoice) {
+      const resume = resumePromptForSend(appStore.state, agentId);
+      if (resume) {
+        resumePrompt = { agentId, text, source, info: resume };
+        return;
+      }
+    }
+    const compactFirst = resumeChoice === 'compact' ? { compactFirst: true } : {};
 
     // A suggested prompt sends bare and leaves the composer intact; only a
     // composer submit reads (and afterwards clears) the composer's context.
-    const plan = planChatSend(source, text, () => ({
-      contextItems: [
-        ...getContextItems(),
-        ...(inputComponent?.getInlineImageContextItems?.() ?? []),
-        ...(inputComponent?.getMentionContextItems?.() ?? []),
-      ],
-      checkedPanels: selectCheckedPanels.select(appStore.state),
-      checkedSelections: selectCheckedSelections.select(appStore.state),
-      noteIds: selectCheckedNoteIds.select(appStore.state),
-      pickedMentions: inputComponent?.getPickedMentionsMetadata?.(),
-    }));
+    const plan = planChatSend(source, text, readComposerForSend);
     const userAppMessageId = createAppMessageId();
     const animateSend = !$agentIsResponding$ && !plan.hasAttachments;
 
@@ -6633,6 +6721,7 @@
           agentName,
           agentModel,
           isInitialWorkspaceAgent,
+          ...compactFirst,
         },
         signal: pending.controller.signal,
         warm: recordingWarm,
@@ -6663,6 +6752,7 @@
         agentName,
         agentModel,
         isInitialWorkspaceAgent,
+        ...compactFirst,
       })
     )
       return;
@@ -7347,6 +7437,27 @@
       onPrevious={navigateToPreviousSearchMatch}
       onNext={navigateToNextSearchMatch}
       onClose={closeSearch}
+    />
+  {/if}
+
+  {#if resumePrompt && resumePrompt.agentId === agentId}
+    <ResumeCostPrompt
+      open
+      agentName={$agentSession$?.name || agentName}
+      info={resumePrompt.info}
+      onChoice={handleResumeChoice}
+    />
+  {/if}
+  {#if handOffDraft && handOffDraft.agentId === agentId && workspace && $agentSession$}
+    <HandOffAgentModal
+      open
+      workspaceId={workspace.id}
+      agent={$agentSession$}
+      draft={handOffDraft.text}
+      carry={handOffDraft.carry}
+      contextLeftBehind={handOffDraft.contextLeftBehind}
+      onDone={handleHandOffDone}
+      onCancel={() => (handOffDraft = null)}
     />
   {/if}
 
