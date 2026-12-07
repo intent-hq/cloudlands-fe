@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.434.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.434.0...v2.434.1) (2026-12-07)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.368 ([#5468](https://github.com/intent-hq/cloudlands-fe/issues/5468)) ([9471e5b](https://github.com/intent-hq/cloudlands-fe/commit/9471e5b0295844d00951c6478c257eb86236c80d))
+* **verify-changed:** cap related component tests at 40 specs and report fan-out ([#5431](https://github.com/intent-hq/cloudlands-fe/issues/5431)) ([ed4933e](https://github.com/intent-hq/cloudlands-fe/commit/ed4933ec10bb93e9e9168fa6e586fb68a63af0d6))
+
 ## [2.434.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.433.2...v2.434.0) (2026-12-07)
 
 
