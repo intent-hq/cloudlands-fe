@@ -162,7 +162,7 @@
       cacheExpiresAt: new Date(fixtureTime - 60_000).toISOString(),
     }}
   />
-  <div class="w-full max-w-[640px] divide-y divide-border rounded-xl bg-card text-card-foreground">
+  <div class="w-full max-w-160 divide-y divide-border rounded-xl bg-card text-card-foreground">
     <ChatAppearanceSettings />
   </div>
 {:else if composerExtras}
