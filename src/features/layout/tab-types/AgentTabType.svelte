@@ -57,9 +57,6 @@
   import HarnessFeaturesModal from '$lib/components/chat/HarnessFeaturesModal.svelte';
   import RetireAgentModal from '$lib/components/modals/RetireAgentModal.svelte';
   import ReplaceAgentModal from '$lib/components/modals/ReplaceAgentModal.svelte';
-  import ContextUsageIndicator from '$features/resume-cost/components/ContextUsageIndicator.svelte';
-  import { selectResumePromptThresholdTokens } from '$features/resume-cost/resume-cost-selectors';
-  import { selectAgentCompactSupported } from '$store/renderer/slices/principal/principal-selectors';
   import { formatAgentMessagesForClipboard } from '$lib/utils/clipboard-formatters';
   import { agentDelegationParentOf } from '$shared/utils/agent-scope';
   import { isReplaceAgentEligible } from '$shared/utils/replace-agent-eligibility';
@@ -141,11 +138,6 @@
   // converged through agent:updated). Drives the header indicator and the
   // actions-menu toggle label.
   const isNotificationsMuted = $derived($agent$?.notificationsMuted === true);
-
-  // Context size chip (resume cost): from `contextUsage`, hidden until reported.
-  const compactSupported$ = selectAgentCompactSupported();
-  const resumeThreshold$ = selectResumePromptThresholdTokens();
-  const hasContextUsage = $derived(!!$agent$?.contextUsage);
 
   // Subscribe to agent session updates
   let agentSession = $state<AgentSession | undefined>(undefined);
@@ -319,10 +311,8 @@
       ($retirementSupported$ && $agent$ && !$agent$.retiredAt) ||
       !$hidesAgentLifecycleActions$;
     const hasMetadata = !!(agentSpecialistName || harnessVersion);
-    const showStatus = hasContextUsage;
     untrack(() => {
       headerContext.registerActions({
-        status: showStatus ? agentStatus : undefined,
         display: agentDisplayActions,
         conversation: agentConversationActions,
         lifecycle: hasLifecycleActions ? agentLifecycleActions : undefined,
@@ -332,14 +322,6 @@
     });
   });
 </script>
-
-{#snippet agentStatus()}
-  <ContextUsageIndicator
-    usage={$agent$?.contextUsage}
-    thresholdTokens={$resumeThreshold$}
-    cacheStateSupported={$compactSupported$}
-  />
-{/snippet}
 
 {#snippet agentDisplayActions()}
   <AgentViewSettingsDropdown embedded {workspaceId} agentId={tab.agentId} />

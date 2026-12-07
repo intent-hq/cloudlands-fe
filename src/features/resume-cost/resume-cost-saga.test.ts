@@ -36,7 +36,11 @@ vi.mock('$lib/client/live/backend-transport', async () =>
 
 import { store as appStore } from '$store/renderer/store';
 import { resumeCostSaga } from './resume-cost-saga';
-import { agentHandOffRequested, handOffKickoffRequested } from './resume-cost-slice';
+import {
+  agentCompactRequested,
+  agentHandOffRequested,
+  handOffKickoffRequested,
+} from './resume-cost-slice';
 
 const WS = 'ws-resume-cost';
 const AGENT = 'agent-old';
@@ -180,5 +184,33 @@ describe('hand-off request', () => {
 
     expect(outcome).toEqual({ ok: false, error: 'Image too large' });
     expect(mocks.request.mock.calls.some(([method]) => method === 'agent.handOff')).toBe(false);
+  });
+});
+
+describe('standalone agent.compact saga', () => {
+  it('calls agent.compact and returns compactionId on success', async () => {
+    mocks.request.mockImplementation(async (method: string) => {
+      if (method === 'agent.compact') return { success: true, compactionId: 'cmp-42' };
+      return {};
+    });
+
+    const outcome = await appStore.dispatch(agentCompactRequested(WS, AGENT));
+
+    expect(outcome).toEqual({ ok: true, compactionId: 'cmp-42' });
+    expect(mocks.request).toHaveBeenCalledWith('agent.compact', {
+      agentId: AGENT,
+      workspaceId: WS,
+    });
+  });
+
+  it('warns and returns ok:false when agent.compact fails', async () => {
+    const { notify } = await import('$lib/components/patterns/notify');
+    vi.mocked(notify.warning).mockClear();
+    mocks.request.mockRejectedValueOnce(new Error('cannot compact'));
+
+    const outcome = await appStore.dispatch(agentCompactRequested(WS, AGENT));
+
+    expect(outcome.ok).toBe(false);
+    expect(notify.warning).toHaveBeenCalledOnce();
   });
 });

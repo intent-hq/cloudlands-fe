@@ -3935,4 +3935,28 @@ describe('resume cost (PROTOCOL methods/agents.md "Resume cost")', () => {
       }),
     ).toEqual({ ok: false, error: 'agent is retired' });
   });
+
+  it('sends standalone agent.compact without thenMessage', async () => {
+    backend.onRequest('agent.compact', () => ({ success: true, compactionId: 'cmp-1' }));
+    const outcome = await new LiveAgentsClient().compact('agent-1', 'ws-1');
+    expect(outcome).toEqual({ ok: true, compactionId: 'cmp-1' });
+    expect(backend.requests[0]).toEqual({
+      method: 'agent.compact',
+      params: { agentId: 'agent-1', workspaceId: 'ws-1' },
+    });
+  });
+
+  it('flags agent_busy errors as busy failures on compact', async () => {
+    backend.onRequest('agent.compact', () => {
+      throw new BackendError(
+        buildErrorPayload('REJECTED', 'agent is busy', {
+          rpcCode: -32602,
+          data: { code: 'agent_busy' },
+        }),
+      );
+    });
+    const outcome = await new LiveAgentsClient().compact('agent-1', 'ws-1');
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.busy).toBe(true);
+  });
 });

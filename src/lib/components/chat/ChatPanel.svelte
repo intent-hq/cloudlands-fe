@@ -498,9 +498,18 @@
   import GoalStrip from '$features/conversation-goal/components/GoalStrip.svelte';
   import ResumeCostPrompt from '$features/resume-cost/components/ResumeCostPrompt.svelte';
   import HandOffAgentModal from '$features/resume-cost/components/HandOffAgentModal.svelte';
+  import ContextUsageIndicator from '$features/resume-cost/components/ContextUsageIndicator.svelte';
   import type { HandOffCarry } from '$features/resume-cost/utils/hand-off';
+  import { contextActionAvailability } from '$features/resume-cost/utils/context-usage-metrics';
   import { resumePromptForSend } from '$features/resume-cost/resume-cost-gate';
+  import { selectResumePromptThresholdTokens } from '$features/resume-cost/resume-cost-selectors';
+  import { agentCompactRequested } from '$features/resume-cost/resume-cost-slice';
   import type { ResumeChoice, ResumePromptInfo } from '$features/resume-cost/resume-cost-types';
+  import {
+    selectAgentCompactSupported,
+    selectAgentHandOffSupported,
+  } from '$store/renderer/slices/principal/principal-selectors';
+  import { selectHidesAgentCreationActions } from '$store/renderer/slices/workspace/workspace-selectors';
   import { goalCommandSendRequested } from '$features/conversation-goal/conversation-goal-actions';
   import { isGoalCommandText } from '$features/conversation-goal/utils/goal-command';
   import { goalErrorMessage } from '$features/conversation-goal/utils/goal-error-message';
@@ -644,6 +653,10 @@
   // search, prompt chips and operational spacing follow the same rule.
   const reasoningAsText = $derived(rendersReasoningAsText($agentSession$));
   const agentSessionIsStreaming$ = selectAgentSessionIsStreaming(agentIdStore);
+  const compactSupported$ = selectAgentCompactSupported();
+  const handOffSupported$ = selectAgentHandOffSupported();
+  const resumeThreshold$ = selectResumePromptThresholdTokens();
+  const hidesAgentCreation$ = selectHidesAgentCreationActions(workspaceIdStore);
   const agentMessages$ = selectAgentMessages(agentIdStore);
   const autocompleteActive$ = selectAutocompleteActive();
   const submissionDisplay$ = selectAgentSubmissionDisplay(agentIdStore, workspaceIdStore);
@@ -6623,42 +6636,67 @@
     };
   }
 
+  function openHandOffFromDraft(text: string, source: ChatSendSource) {
+    const plan = planChatSend(source, text, readComposerForSend);
+    const fields = plan.fields as {
+      imageBlocks?: HandOffCarry['imageBlocks'];
+      fileBlocks?: HandOffCarry['fileBlocks'];
+      noteIds?: string[];
+      workspaceContextStr?: string;
+    };
+    // Screen evidence goes through the prepared-send path, which a
+    // hand-off cannot use: that draft stays whole in the composer.
+    const evidence =
+      source === 'composer' &&
+      !!draftManager.captureDraft()?.attachments.some((item) => item.screen !== undefined);
+    handOffDraft = {
+      agentId,
+      text,
+      source,
+      carry: evidence
+        ? {}
+        : {
+            ...(fields.imageBlocks?.length ? { imageBlocks: fields.imageBlocks } : {}),
+            ...(fields.fileBlocks?.length ? { fileBlocks: fields.fileBlocks } : {}),
+            ...(fields.noteIds?.length ? { noteIds: fields.noteIds } : {}),
+            ...(fields.workspaceContextStr ? { contextText: fields.workspaceContextStr } : {}),
+          },
+      cleanup: plan.cleanup,
+      contextLeftBehind: evidence,
+    };
+  }
+
   function handleResumeChoice(choice: ResumeChoice) {
     const held = resumePrompt;
     resumePrompt = null;
     if (!held || held.agentId !== agentId || choice === 'cancel') return;
     if (choice === 'handOff') {
-      const plan = planChatSend(held.source, held.text, readComposerForSend);
-      const fields = plan.fields as {
-        imageBlocks?: HandOffCarry['imageBlocks'];
-        fileBlocks?: HandOffCarry['fileBlocks'];
-        noteIds?: string[];
-        workspaceContextStr?: string;
-      };
-      // Screen evidence goes through the prepared-send path, which a
-      // hand-off cannot use: that draft stays whole in the composer.
-      const evidence =
-        held.source === 'composer' &&
-        !!draftManager.captureDraft()?.attachments.some((item) => item.screen !== undefined);
-      handOffDraft = {
-        agentId: held.agentId,
-        text: held.text,
-        source: held.source,
-        carry: evidence
-          ? {}
-          : {
-              ...(fields.imageBlocks?.length ? { imageBlocks: fields.imageBlocks } : {}),
-              ...(fields.fileBlocks?.length ? { fileBlocks: fields.fileBlocks } : {}),
-              ...(fields.noteIds?.length ? { noteIds: fields.noteIds } : {}),
-              ...(fields.workspaceContextStr ? { contextText: fields.workspaceContextStr } : {}),
-            },
-        cleanup: plan.cleanup,
-        contextLeftBehind: evidence,
-      };
+      openHandOffFromDraft(held.text, held.source);
       return;
     }
     handleSend(held.text, held.source, choice);
   }
+
+  function handleContextCompact() {
+    if (!workspace || !agentId) return;
+    return appStore.dispatch(agentCompactRequested(workspace.id, agentId));
+  }
+
+  function handleContextHandOff() {
+    if (!workspace || !agentId) return;
+    flushPendingDraftWrite();
+    openHandOffFromDraft(inputValue, 'composer');
+  }
+
+  const contextActions = $derived(
+    contextActionAvailability({
+      session: $agentSession$,
+      compactSupported: $compactSupported$,
+      handOffSupported: $handOffSupported$,
+      hidesAgentCreation: $hidesAgentCreation$,
+      isResponding: $agentIsResponding$,
+    }),
+  );
 
   // The successor got the draft and its context: clear them as an ordinary
   // send does, unless the user typed since or part of it stayed behind.
@@ -8949,6 +8987,20 @@
                     requiresModelSwitchConfirmation={!canChangeProvider}
                     providerId={inputProviderId}
                   >
+                    {#snippet beforeSendAction()}
+                      {#if !isRetiredSession}
+                        <ContextUsageIndicator
+                          usage={$agentSession$?.contextUsage}
+                          thresholdTokens={$resumeThreshold$}
+                          cacheStateSupported={$compactSupported$}
+                          canCompact={contextActions.canCompact}
+                          compactDisabled={contextActions.compactDisabled}
+                          canHandOff={contextActions.canHandOff}
+                          onCompact={handleContextCompact}
+                          onHandOff={handleContextHandOff}
+                        />
+                      {/if}
+                    {/snippet}
                     {#snippet renderCustomAttachments()}
                       <ChatRecordingAttachments
                         capture={recordingDraft}

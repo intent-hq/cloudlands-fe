@@ -28,7 +28,7 @@
 
   interface Props {
     static?: boolean;
-    view?: 'prompt' | 'hand-off' | 'header';
+    view?: 'prompt' | 'hand-off' | 'composer' | 'composer-popover';
     canCompact?: boolean;
     canHandOff?: boolean;
   }
@@ -46,7 +46,8 @@
         props: { static: true, view: 'hand-off' },
         setup: handOffSetup(true),
       },
-      header: { props: { view: 'header' } },
+      composer: { props: { view: 'composer' } },
+      'composer-popover': { props: { static: true, view: 'composer-popover' } },
     },
   });
 </script>
@@ -121,24 +122,62 @@
     {kickoff}
     draft="Pick up where you left off and finish the PR."
   />
-{:else}
-  <div class="flex w-full flex-col items-start gap-3 bg-background p-4 text-foreground">
+{:else if view === 'composer-popover'}
+  <div class="flex w-full flex-col items-end gap-4 bg-background p-6 text-foreground">
     <ContextUsageIndicator
-      usage={usage(10, -50, 352_000)}
+      usage={usage(180, 120, 352_000)}
       thresholdTokens={200_000}
       cacheStateSupported
+      canCompact
+      canHandOff
+      onCompact={() => {}}
+      onHandOff={() => {}}
+      open
+      {staticPosition}
+      portal={false}
+      now={() => NOW}
+    />
+  </div>
+{:else}
+  <div class="flex w-full items-center gap-4 bg-background p-4 text-foreground">
+    <ContextUsageIndicator
+      usage={usage(10, -50, 318_000)}
+      thresholdTokens={200_000}
+      cacheStateSupported
+      canCompact
+      canHandOff
+      onCompact={() => {}}
+      onHandOff={() => {}}
       now={() => NOW}
     />
     <ContextUsageIndicator
       usage={usage(180, 120, 352_000)}
       thresholdTokens={200_000}
       cacheStateSupported
+      canCompact
+      canHandOff
+      onCompact={() => {}}
+      onHandOff={() => {}}
       now={() => NOW}
     />
     <ContextUsageIndicator
-      usage={usage(180, 120, 48_000)}
+      usage={usage(10, -50, 780_000)}
       thresholdTokens={200_000}
       cacheStateSupported
+      canCompact
+      canHandOff
+      onCompact={() => {}}
+      onHandOff={() => {}}
+      now={() => NOW}
+    />
+    <ContextUsageIndicator
+      usage={usage(10, -50, 940_000)}
+      thresholdTokens={200_000}
+      cacheStateSupported
+      canCompact
+      canHandOff
+      onCompact={() => {}}
+      onHandOff={() => {}}
       now={() => NOW}
     />
   </div>

@@ -10,6 +10,10 @@ export const RESUME_COST_THRESHOLD_MAX_TOKENS = 10_000_000;
 /** The user's choice in the resume prompt. `cancel` keeps the draft. */
 export type ResumeChoice = 'handOff' | 'compact' | 'send' | 'cancel';
 
+/** Outcome of a standalone `agent.compact` call from the context popover. */
+export type AgentCompactOutcome =
+  { ok: true; compactionId?: string } | { ok: false; busy?: boolean; error: string };
+
 /** What the resume prompt shows and offers for one send. */
 export interface ResumePromptInfo {
   agentId: string;
