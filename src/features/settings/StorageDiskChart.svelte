@@ -170,7 +170,7 @@
           x2={model.plotRight}
           y1={tick.pos}
           y2={tick.pos}
-          stroke="var(--border)"
+          stroke="hsl(var(--border))"
           stroke-width="1"
           stroke-opacity="0.6"
         />
@@ -179,7 +179,7 @@
           y={tick.pos}
           text-anchor="end"
           dominant-baseline="middle"
-          fill="var(--muted-foreground)"
+          fill="hsl(var(--muted-foreground))"
           font-size="11"
         >
           {formatBytesBinary(Math.max(0, tick.value))}
@@ -193,7 +193,7 @@
           y={tick.pos}
           text-anchor="start"
           dominant-baseline="middle"
-          fill="var(--muted-foreground)"
+          fill="hsl(var(--muted-foreground))"
           font-size="11"
         >
           {formatRatePerHour(tick.value)}
@@ -206,7 +206,7 @@
           x={tick.pos}
           y={model.plotBottom + 16}
           text-anchor="middle"
-          fill="var(--muted-foreground)"
+          fill="hsl(var(--muted-foreground))"
           font-size="11"
         >
           {formatXTick(tick.value)}
@@ -220,7 +220,7 @@
           x2={model.plotRight}
           y1={model.zeroRateY}
           y2={model.zeroRateY}
-          stroke="var(--muted-foreground)"
+          stroke="hsl(var(--muted-foreground))"
           stroke-width="1"
           stroke-dasharray="2 3"
           stroke-opacity="0.4"
@@ -234,12 +234,17 @@
           x2={model.plotRight}
           y1={model.thresholdY}
           y2={model.thresholdY}
-          stroke="var(--danger)"
+          stroke="hsl(var(--danger))"
           stroke-width="1.25"
           stroke-dasharray="4 4"
           stroke-opacity="0.8"
         />
-        <text x={model.plotLeft + 6} y={model.thresholdY - 5} fill="var(--danger)" font-size="10">
+        <text
+          x={model.plotLeft + 6}
+          y={model.thresholdY - 5}
+          fill="hsl(var(--danger))"
+          font-size="10"
+        >
           {m.settings_storage_chart_threshold_label({
             size: formatBytesBinary(lowSpaceThresholdBytes),
           })}
@@ -248,13 +253,13 @@
 
       <!-- Available disk space area + line (Left axis) -->
       {#if model.spaceAreaPath}
-        <path d={model.spaceAreaPath} fill="var(--primary)" fill-opacity="0.1" />
+        <path d={model.spaceAreaPath} fill="hsl(var(--primary))" fill-opacity="0.1" />
       {/if}
       {#if model.spaceLinePath}
         <path
           d={model.spaceLinePath}
           fill="none"
-          stroke="var(--primary)"
+          stroke="hsl(var(--primary))"
           stroke-width="2"
           stroke-linecap="round"
           stroke-linejoin="round"
@@ -266,7 +271,7 @@
         <path
           d={model.rateLinePath}
           fill="none"
-          stroke="var(--warning)"
+          stroke="hsl(var(--warning))"
           stroke-width="1.75"
           stroke-dasharray="5 3"
           stroke-linecap="round"
@@ -276,7 +281,12 @@
 
       <!-- Single point fallback marker -->
       {#if model.points.length === 1}
-        <circle cx={model.points[0].x} cy={model.points[0].spaceY} r="4" fill="var(--primary)" />
+        <circle
+          cx={model.points[0].x}
+          cy={model.points[0].spaceY}
+          r="4"
+          fill="hsl(var(--primary))"
+        />
       {/if}
 
       <!-- Hover crosshair & markers -->
@@ -286,7 +296,7 @@
           x2={activePoint.x}
           y1={model.plotTop}
           y2={model.plotBottom}
-          stroke="var(--foreground)"
+          stroke="hsl(var(--foreground))"
           stroke-width="1"
           stroke-opacity="0.3"
         />
@@ -294,8 +304,8 @@
           cx={activePoint.x}
           cy={activePoint.spaceY}
           r="4"
-          fill="var(--primary)"
-          stroke="var(--card)"
+          fill="hsl(var(--primary))"
+          stroke="hsl(var(--card))"
           stroke-width="1.5"
         />
         {#if activePoint.rateY !== null}
@@ -303,8 +313,8 @@
             cx={activePoint.x}
             cy={activePoint.rateY}
             r="3.5"
-            fill="var(--warning)"
-            stroke="var(--card)"
+            fill="hsl(var(--warning))"
+            stroke="hsl(var(--card))"
             stroke-width="1.5"
           />
         {/if}
