@@ -22,6 +22,9 @@
     /** The open conversation's workspace (the Assistant's is the chief workspace). */
     workspaceId?: string | null;
     ownPrincipalId?: string | null;
+    /** The admitted principal that authorizes queue edits; never presence. */
+    queuePrincipalId?: string | null;
+    isHostOwner?: boolean;
     pendingMessages?: DockConversationMessage[];
     queuedMessages?: QueuedMessage[];
     queueRows?: PendingQueueDisplayRow[];
@@ -116,6 +119,8 @@
     workspace = null,
     workspaceId = null,
     ownPrincipalId = null,
+    queuePrincipalId = null,
+    isHostOwner = false,
     pendingMessages = [],
     queuedMessages = [],
     queueRows,
@@ -545,11 +550,6 @@
             />
           {/if}
         {/each}
-        {#if running}
-          <div class="pt-1 mb-2">
-            <StreamingStatus {...streamingStatus} isProcessing={running} />
-          </div>
-        {/if}
         {#each pendingMessages as message (message.id)}
           <div class="canonical-message">
             <ChatMessage
@@ -561,6 +561,11 @@
             />
           </div>
         {/each}
+        {#if running}
+          <div class="pt-1 mb-2">
+            <StreamingStatus {...streamingStatus} isProcessing={running} />
+          </div>
+        {/if}
         {#if queuedMessages.length || queueRows?.length}
           <div class="conversation-queue">
             <QueuedMessageList
@@ -569,8 +574,10 @@
               agentId={agentId ?? undefined}
               workspaceId={workspace?.id}
               ownerPrincipalId={workspace?.ownerPrincipalId}
+              ownPrincipalId={queuePrincipalId}
               presentationPrincipalId={ownPrincipalId}
-              disabled
+              {isHostOwner}
+              disabled={blocked}
             />
           </div>
         {/if}
