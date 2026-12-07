@@ -181,6 +181,7 @@ function clampTimeout(value: unknown, fallback: number, min: number, max: number
   return Math.min(Math.max(ms, min), max);
 }
 
+const WORKSPACES_LIST_KEYS = ['includeArchived', 'includeRetired', 'cursor', 'limit'] as const;
 const NETWORK_FETCH_KEYS = [
   'url',
   'method',
@@ -366,6 +367,15 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
       ...(result?.tools !== undefined ? { tools: result.tools } : {}),
       ...(result?.toolUses !== undefined ? { toolUses: result.toolUses } : {}),
     };
+  },
+
+  'workspaces.list': async (ctx, [opts]) =>
+    ctx.request('app.workspaces.list', pick(opts, WORKSPACES_LIST_KEYS)),
+  'workspaces.get': async (ctx, [workspaceId]) => {
+    const result = (await ctx.request('app.workspaces.get', { workspaceId })) as {
+      workspace?: unknown;
+    };
+    return result?.workspace;
   },
 
   'window.setAlwaysOnTop': async (ctx, [on]) => {

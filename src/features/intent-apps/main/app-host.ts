@@ -173,6 +173,8 @@ export interface AppHostAdmin {
 interface AppChrome {
   contents: WebContents;
   view: WebContentsView;
+  /** Whether the Revoke & Close confirmation sheet is open. */
+  revokeConfirm: boolean;
   /** Open exec prompts of the session, oldest first. */
   prompts: IntentAppPermissionRequest[];
   /** Pending secret requests, oldest first. */
@@ -257,6 +259,8 @@ function chromeLabels(): AppChromeState['labels'] {
     pillLabel: m.intentApps_chrome_pill_ariaLabel(),
     revokeAndClose: m.intentApps_chrome_revokeAndClose_label(),
     revoking: m.intentApps_chrome_revoking_label(),
+    revokeConfirmHeading: m.intentApps_chrome_revokeConfirm_heading(),
+    revokeConfirmDetail: m.intentApps_chrome_revokeConfirm_detail(),
     promptHeading: m.intentApps_chrome_prompt_heading(),
     secretHeading: m.intentApps_chrome_secret_heading(),
     secretReason: m.intentApps_chrome_secret_reason_label(),
@@ -430,6 +434,7 @@ export class IntentAppHost {
       appName: entry.name,
       classes: permissionClasses(entry.session),
       labels: chromeLabels(),
+      revokeConfirm: chrome.revokeConfirm,
       confirm: chrome.confirms[0]
         ? {
             requestId: chrome.confirms[0].requestId,
@@ -470,7 +475,10 @@ export class IntentAppHost {
       height: Math.max(0, height - APP_CHROME_STRIP_HEIGHT),
     });
     const sheet =
-      chrome.confirms.length > 0 || chrome.prompts.length > 0 || chrome.secrets.length > 0;
+      chrome.revokeConfirm ||
+      chrome.confirms.length > 0 ||
+      chrome.prompts.length > 0 ||
+      chrome.secrets.length > 0;
     chrome.view.setVisible(!sheet);
   }
 
@@ -482,6 +490,16 @@ export class IntentAppHost {
     const { action, payload } = (message ?? {}) as { action?: unknown; payload?: unknown };
     const body = (payload ?? {}) as Record<string, unknown>;
     try {
+      if (action === 'request-revoke-and-close') {
+        chrome.revokeConfirm = true;
+        this.updateChrome(entry);
+        return { ok: true };
+      }
+      if (action === 'cancel-revoke-and-close') {
+        chrome.revokeConfirm = false;
+        this.updateChrome(entry);
+        return { ok: true };
+      }
       if (action === 'revoke-and-close') {
         await this.revokeAndClose(entry, chrome);
         return { ok: true };
@@ -884,6 +902,7 @@ export class IntentAppHost {
       chrome = {
         contents: window.webContents,
         view,
+        revokeConfirm: false,
         prompts: [],
         secrets: [],
         confirms: [],

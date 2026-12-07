@@ -5,6 +5,7 @@ import {
   approveParams,
   canApprove,
   cwdModeChoices,
+  featureTier,
   initialSelection,
   MAX_USER_PICKS,
   removePick,
@@ -193,6 +194,36 @@ describe('approval model', () => {
       bundleHash: level2.bundleHash,
       level: 2,
       features: ['models', 'notifications'],
+    });
+  });
+
+  it('treats workspaceRead as a level 2 standard feature with no scope or risk flags', () => {
+    const level2 = app({
+      permissions: { level: 2, features: ['workspaceRead', 'models'], scopes: {} },
+      risk: { tier: 'standard', flags: [] },
+    });
+    expect(featureTier('workspaceRead')).toBe('standard');
+    const selection = initialSelection(level2, env);
+    expect(selection.features).toEqual({ workspaceRead: true, models: true });
+    expect(selectionFlags(level2, selection, env)).toEqual([]);
+    expect(approveParams(level2, selection, env, true)).toEqual({
+      appId: level2.id,
+      bundleHash: level2.bundleHash,
+      level: 2,
+      features: ['workspaceRead', 'models'],
+    });
+    expect(
+      approveParams(
+        level2,
+        { ...selection, features: { workspaceRead: false, models: true } },
+        env,
+        true,
+      ),
+    ).toEqual({
+      appId: level2.id,
+      bundleHash: level2.bundleHash,
+      level: 2,
+      features: ['models'],
     });
   });
 

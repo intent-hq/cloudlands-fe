@@ -67,6 +67,32 @@ test.describe('install approval dialog', () => {
     });
   });
 
+  test('workspaceRead appears as a standard-tier toggle with no risk friction', async ({
+    mount,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 800 });
+    await mount(Harness, { props: { scene: 'workspaceRead' } });
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('[data-intent-app-tier="standard"]')).toBeVisible();
+    await expect(dialog.locator('[data-intent-app-tier="scoped"]')).toHaveCount(0);
+    await expect(dialog.locator('[data-intent-app-tier="critical"]')).toHaveCount(0);
+    await expect(dialog.locator('[data-intent-app-risk-ack]')).toHaveCount(0);
+    await expect(
+      dialog.getByRole('checkbox', { name: 'Read your workspaces list and metadata' }),
+    ).toBeChecked();
+
+    await dialog.getByRole('checkbox', { name: 'Show notifications' }).click();
+    await dialog.getByRole('button', { name: 'Approve' }).click();
+    const request = await approveRequest(page);
+    expect(request).toEqual({
+      appId: 'workspace-glance',
+      bundleHash: 'sha256:9d8e',
+      level: 2,
+      features: ['workspaceRead'],
+    });
+  });
+
   test('critical access needs the risk acknowledgement before Approve', async ({ mount, page }) => {
     await page.setViewportSize({ width: 900, height: 1200 });
     await mount(Harness, { props: { scene: 'critical' } });
@@ -189,6 +215,9 @@ const labels: AppChromeState['labels'] = {
   pillLabel: 'Granted access',
   revokeAndClose: 'Revoke & Close',
   revoking: 'Revoking…',
+  revokeConfirmHeading: 'Revoke permissions and close?',
+  revokeConfirmDetail:
+    'This revokes the app’s approval, clears its saved secrets, and closes the window. You will need to approve the app again to reopen it.',
   promptHeading: 'This app asks to run a command',
   secretHeading: 'This app asks for a secret',
   secretReason: 'Reason:',
@@ -205,6 +234,7 @@ function chromeState(overrides: Partial<AppChromeState> = {}): AppChromeState {
     appName: 'Repo Tools',
     classes: ['NET', 'CLI', 'FS'],
     labels,
+    revokeConfirm: false,
     confirm: null,
     prompt: null,
     secret: null,
@@ -225,8 +255,8 @@ const actions = (page: Page) =>
   page.evaluate(() => (window as unknown as { __chromeActions: unknown[] }).__chromeActions);
 
 test.describe('level 3 window chrome (host-owned)', () => {
-  test('shows the permission pill and revokes and closes in one click', async ({ page }) => {
-    await page.setViewportSize({ width: 720, height: 120 });
+  test('shows the permission pill and confirms before revoking and closing', async ({ page }) => {
+    await page.setViewportSize({ width: 720, height: 360 });
     await page.setContent(chromePageWithStub());
     await pushState(page, chromeState());
     await expect(page.locator('[data-intent-app-permission-pill] .class')).toHaveText([
@@ -235,8 +265,23 @@ test.describe('level 3 window chrome (host-owned)', () => {
       'FS',
     ]);
     await capture(page, 'chrome-pill');
-    await page.getByRole('button', { name: 'Revoke & Close' }).click();
-    expect(await actions(page)).toEqual([{ action: 'revoke-and-close' }]);
+    await page.locator('[data-intent-app-revoke-close]').click();
+    expect(await actions(page)).toEqual([{ action: 'request-revoke-and-close' }]);
+
+    await pushState(page, chromeState({ revokeConfirm: true }));
+    await expect(page.locator('[data-revoke-confirm-detail]')).toBeVisible();
+    await page.locator('[data-revoke-cancel]').click();
+    expect(await actions(page)).toEqual([
+      { action: 'request-revoke-and-close' },
+      { action: 'cancel-revoke-and-close' },
+    ]);
+
+    await page.locator('[data-revoke-confirm]').click();
+    expect(await actions(page)).toEqual([
+      { action: 'request-revoke-and-close' },
+      { action: 'cancel-revoke-and-close' },
+      { action: 'revoke-and-close' },
+    ]);
   });
 
   test('answers an exec prompt and provides a secret from host-owned UI', async ({ page }) => {

@@ -17,6 +17,7 @@ export function isIntentAppId(value: unknown): value is string {
 export type IntentAppFeature =
   | 'notifications'
   | 'models'
+  | 'workspaceRead'
   | 'globalShortcuts'
   | 'alwaysOnTop'
   // M3 (`intentAppsPrivileged: 1`), level 2:
@@ -35,6 +36,7 @@ export type IntentAppFeature =
 export const INTENT_APP_FEATURE_LEVEL: Readonly<Record<IntentAppFeature, 2 | 3>> = {
   notifications: 2,
   models: 2,
+  workspaceRead: 2,
   globalShortcuts: 2,
   alwaysOnTop: 2,
   clipboardWrite: 2,

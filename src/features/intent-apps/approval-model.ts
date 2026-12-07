@@ -36,8 +36,14 @@ export const MAX_USER_PICKS = 8;
 const CWD_ORDER: readonly IntentAppCwdMode[] = ['temp', 'approved-dirs', 'any'];
 const DEFAULT_METHODS = ['GET', 'HEAD'];
 const DEFAULT_SCHEMES = ['https'];
-/** The features a daemon without `intentAppsPrivileged` knows. */
-const M1_FEATURES = new Set(['notifications', 'models', 'globalShortcuts', 'alwaysOnTop']);
+/** The level 2 features that need no `intentAppsPrivileged` scope handling. */
+const M1_FEATURES = new Set([
+  'notifications',
+  'models',
+  'workspaceRead',
+  'globalShortcuts',
+  'alwaysOnTop',
+]);
 
 /** Sensitive paths, relative to the home directory ("Blocked paths"). */
 const SENSITIVE_HOME_PATHS = [
