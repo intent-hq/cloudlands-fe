@@ -5081,7 +5081,7 @@
   "settings_appearance_chatContentWidth_label": "Pleine largeur",
   "settings_appearance_collapseIntermediateOutput_description": "Regroupe le travail d’un tour terminé sur une ligne au-dessus de la réponse finale de l’agent.",
   "settings_appearance_collapseIntermediateOutput_label": "Réduire les sorties intermédiaires",
-  "settings_appearance_contextUsage_description": "L’anneau apparaît à côté d’Envoyer si l’option est activée et dans le menu ⋯ du chat si elle est désactivée.",
+  "settings_appearance_contextUsage_description": "Déplacez l’anneau d’utilisation du contexte du menu ⋯ du chat à côté du bouton Envoyer.",
   "settings_appearance_contextUsage_label": "Utilisation du contexte",
   "settings_appearance_collapseToolRuns_description": "Regroupe les appels d’outils et étapes de réflexion consécutifs du chat en une seule ligne dépliable.",
   "settings_appearance_collapseToolRuns_label": "Réduire l’activité des outils",

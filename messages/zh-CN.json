@@ -5081,7 +5081,7 @@
   "settings_appearance_chatContentWidth_label": "全宽",
   "settings_appearance_collapseIntermediateOutput_description": "将已完成轮次的工作折叠为智能体最终回复上方的一行。",
   "settings_appearance_collapseIntermediateOutput_label": "折叠中间输出",
-  "settings_appearance_contextUsage_description": "开启时圆环显示在发送按钮旁，关闭时显示在聊天的 ⋯ 菜单中。",
+  "settings_appearance_contextUsage_description": "将上下文用量圆环从聊天的 ⋯ 菜单移到发送按钮旁。",
   "settings_appearance_contextUsage_label": "上下文用量",
   "settings_appearance_collapseToolRuns_description": "将聊天中连续的工具调用和思考步骤合并为一行，可展开查看。",
   "settings_appearance_collapseToolRuns_label": "折叠工具活动",
