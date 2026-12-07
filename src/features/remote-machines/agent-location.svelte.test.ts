@@ -1,8 +1,8 @@
 /**
  * @vitest-environment jsdom
  *
- * Where a remote agent runs: the agent-row machine badge and the conversation
- * notices.
+ * Where a remote agent runs: the agent-row machine badge, the status bar at the
+ * top of its chat (starting, setup) and the conversation notices (errors).
  * Badges describe existing work, so they show without the machine list; the
  * list (`remoteMachines: 1`) adds "access revoked" and the "Check again" action.
  */
@@ -18,6 +18,7 @@ import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/w
 import { MOCK_PROVIDER_CATALOG } from '../../test/fixtures/provider-catalog.fixture';
 import AgentLocationBadge from './AgentLocationBadge.svelte';
 import AgentPlacementNotice from './AgentPlacementNotice.svelte';
+import AgentStatusBar from './AgentStatusBar.svelte';
 import { remoteMachinesLoaded } from './remote-machines-slice';
 
 const navigation = vi.hoisted(() => ({ navigateToSettings: vi.fn(async () => {}) }));
@@ -108,7 +109,7 @@ describe('agent row machine badge', () => {
   });
 });
 
-describe('agent placement notice', () => {
+describe('agent placement notice and status bar', () => {
   it('shows nothing for a recorded agent that has not launched (transferred, idle)', () => {
     seed(session({ effectiveIsolation: 'pending', status: AgentStatus.Completed }));
     const { container } = render(AgentPlacementNotice, { agentId: AGENT });
@@ -121,16 +122,48 @@ describe('agent placement notice', () => {
     expect(notice(container)).toBeNull();
   });
 
-  it('says the agent is starting on its machine', () => {
+  it('leaves starting and setup to the status bar, out of the conversation', async () => {
     seed(session({ effectiveIsolation: 'pending', status: AgentStatus.Active }));
     const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    expect(notice(container)).toBeNull();
+    seed(session({ setup: { state: 'running', startedAt: '2026-11-02T08:00:05Z' } }));
+    await waitFor(() => expect(container.textContent).not.toContain('Running setup'));
+    expect(notice(container)).toBeNull();
+    seed(session({ setup: { state: 'failed', exitCode: 1 } }));
+    await waitFor(() => expect(container.textContent).not.toContain('Setup script failed'));
+    expect(notice(container)).toBeNull();
+  });
+
+  it('shows nothing in the status bar for errors the conversation shows', () => {
+    seed(session(), { machine: machine('unreachable') });
+    const { container } = render(AgentStatusBar, { agentId: AGENT });
+    expect(notice(container)).toBeNull();
+  });
+
+  it('hides a failed setup once dismissed, and shows a later failure again', async () => {
+    const failed = (finishedAt: string) =>
+      session({ setup: { state: 'failed', exitCode: 1, startedAt: finishedAt, finishedAt } });
+    seed(failed('2026-11-02T08:00:09Z'));
+    const { container, getByRole } = render(AgentStatusBar, { agentId: AGENT });
+    expect(notice(container)?.dataset.agentPlacementNotice).toBe('setup-failed');
+    await fireEvent.click(getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(notice(container)).toBeNull());
+    seed(failed('2026-11-02T09:00:00Z'));
+    await waitFor(() =>
+      expect(notice(container)?.dataset.agentPlacementNotice).toBe('setup-failed'),
+    );
+  });
+
+  it('says the agent is starting on its machine', () => {
+    seed(session({ effectiveIsolation: 'pending', status: AgentStatus.Active }));
+    const { container } = render(AgentStatusBar, { agentId: AGENT });
     expect(notice(container)?.dataset.agentPlacementNotice).toBe('starting');
     expect(notice(container)?.textContent).toContain('Starting on Mac mini…');
   });
 
   it('leaves the start to the home banner while the home opens on the same machine', () => {
     seed(session({ effectiveIsolation: 'pending', status: AgentStatus.Active }));
-    const { container } = render(AgentPlacementNotice, {
+    const { container } = render(AgentStatusBar, {
       agentId: AGENT,
       homeOpeningNodeId: 'node-mac',
     });
@@ -139,7 +172,7 @@ describe('agent placement notice', () => {
 
   it('still says the agent is starting while the home opens on another machine', () => {
     seed(session({ effectiveIsolation: 'pending', status: AgentStatus.Active }));
-    const { container } = render(AgentPlacementNotice, {
+    const { container } = render(AgentStatusBar, {
       agentId: AGENT,
       homeOpeningNodeId: 'node-other',
     });
@@ -148,7 +181,7 @@ describe('agent placement notice', () => {
 
   it('says it is preparing the checkout, then running setup, with the output on request', async () => {
     seed(session({ effectiveIsolation: 'pending', setup: { state: 'pending' } }));
-    const { container, getByRole, queryByRole } = render(AgentPlacementNotice, {
+    const { container, getByRole, queryByRole } = render(AgentStatusBar, {
       agentId: AGENT,
     });
     expect(notice(container)?.textContent).toContain('Starting on Mac mini…');
@@ -194,7 +227,7 @@ describe('agent placement notice', () => {
         },
       }),
     );
-    const { container, getByRole } = render(AgentPlacementNotice, { agentId: AGENT });
+    const { container, getByRole } = render(AgentStatusBar, { agentId: AGENT });
     const text = notice(container)?.textContent ?? '';
     expect(notice(container)?.dataset.agentPlacementNotice).toBe('starting');
     expect(text).toContain('Starting on Mac mini…');
@@ -271,7 +304,7 @@ describe('agent placement notice', () => {
         setup: { state: 'completed', exitCode: 0 },
       }),
     );
-    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    const { container } = render(AgentStatusBar, { agentId: AGENT });
     const text = notice(container)?.textContent ?? '';
     expect(text).toContain('Starting provider');
     expect(text).toContain('Waiting for the provider to start there.');
@@ -308,17 +341,17 @@ describe('agent placement notice', () => {
         },
       });
     seed(running());
-    const { container, getByRole } = render(AgentPlacementNotice, { agentId: AGENT });
+    const { getByRole } = render(AgentStatusBar, { agentId: AGENT });
     await fireEvent.click(getByRole('button', { name: 'Show output' }));
     const log = getByRole('log', { name: 'Setup output on Mac mini' });
     expect(log.textContent).toContain('No output yet.');
     // A detail read after `agent:updated` brings the output.
     seed(running('pnpm install --frozen-lockfile\n'));
     await waitFor(() => expect(log.textContent).toContain('pnpm install --frozen-lockfile'));
-    const live = container.querySelector('[role="status"]');
-    expect(live?.textContent).toContain('Running setup');
-    expect(live?.contains(log)).toBe(false);
-    expect(live?.querySelector('button')).toBeNull();
+    const live = getByRole('status');
+    expect(live.textContent).toContain('Running setup');
+    expect(live.contains(log)).toBe(false);
+    expect(live.querySelector('button')).toBeNull();
   });
 
   it('shows a failed setup after the agent started, with its exit code and output', async () => {
@@ -333,7 +366,7 @@ describe('agent placement notice', () => {
         },
       }),
     );
-    const { container, getByRole } = render(AgentPlacementNotice, { agentId: AGENT });
+    const { container, getByRole } = render(AgentStatusBar, { agentId: AGENT });
     expect(notice(container)?.dataset.agentPlacementNotice).toBe('setup-failed');
     const text = notice(container)?.textContent ?? '';
     expect(text).toContain('Setup script failed on Mac mini');
@@ -344,7 +377,7 @@ describe('agent placement notice', () => {
 
   it('names a setup timeout', () => {
     seed(session({ setup: { state: 'failed', error: 'node-setup-timeout: 1800 s' } }));
-    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    const { container } = render(AgentStatusBar, { agentId: AGENT });
     expect(notice(container)?.textContent).toContain(
       'The setup script timed out. The agent started anyway.',
     );

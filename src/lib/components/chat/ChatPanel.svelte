@@ -384,14 +384,13 @@
   import { Skeleton } from '$lib/components/ui/skeleton';
   import AttentionRequestBanner from './AttentionRequestBanner.svelte';
   import AgentPlacementNotice from '$features/remote-machines/AgentPlacementNotice.svelte';
+  import AgentStatusBar from '$features/remote-machines/AgentStatusBar.svelte';
   import { selectHomeOpeningNodeId } from '$features/workspace-home/workspace-home-selectors';
   import {
     agentCloudStartFailure,
-    agentCloudStarting,
     agentCloudWaking,
   } from '$features/remote-machines/agent-location';
   import { selectRemoteMachine } from '$features/remote-machines/remote-machines-selectors';
-  import { StartLineHosts } from '$features/remote-machines/start-line-hosts.svelte';
   import {
     getMessageNavigationStartScrollTop,
     getUserMessageNavigationItems,
@@ -812,17 +811,14 @@
   // notice) in place of the generic one; the error still blocks the queue.
   const cloudStartFailed = $derived(!$chatError$ && !!agentCloudStartFailure($agentSession$));
   const turnFailureError = $derived(cloudStartFailed ? null : effectiveError);
-  // While the agent's cloud machine starts or wakes, the working row shows its
-  // line in place of the phase line; the notice below leaves the start out then.
+  // While the agent's paused cloud machine wakes, the working row shows its line
+  // in place of the phase line. Its start shows in the status bar on top.
   const agentMachineIdStore = writable<string | undefined>(undefined);
   $effect(() => {
     agentMachineIdStore.set($agentSession$?.nodeId);
   });
   const agentMachine$ = selectRemoteMachine(agentMachineIdStore);
-  const cloudPhaseLine = $derived(
-    agentCloudStarting($agentSession$) || agentCloudWaking($agentSession$, $agentMachine$),
-  );
-  const startLineHosts = new StartLineHosts();
+  const cloudWaking = $derived(agentCloudWaking($agentSession$, $agentMachine$));
 
   const latestAssistantForTelemetry = $derived.by(() => {
     for (let index = $agentMessages$.length - 1; index >= 0; index -= 1) {
@@ -7313,9 +7309,9 @@
   });
 </script>
 
-{#snippet cloudStartLine()}
+{#snippet cloudWakeLine()}
   {#if agentId}
-    <AgentPlacementNotice {agentId} phaseLine onPhaseLine={startLineHosts.register} />
+    <AgentPlacementNotice {agentId} phaseLine />
   {/if}
 {/snippet}
 
@@ -7459,6 +7455,11 @@
       onDone={handleHandOffDone}
       onCancel={() => (handOffDraft = null)}
     />
+  {/if}
+
+  <!-- The agent's machine start and setup (hidden for a local agent or once it runs) -->
+  {#if workspace?.id && agentId}
+    <AgentStatusBar {agentId} homeOpeningNodeId={$homeOpeningNodeId$} />
   {/if}
 
   <!-- Pinned conversation goal (hidden when unset or unsupported) -->
@@ -7755,7 +7756,7 @@
                           {quotaExceeded}
                           {quotaRetryProviders}
                           {hasPendingPermission}
-                          startLine={cloudPhaseLine ? cloudStartLine : null}
+                          startLine={cloudWaking ? cloudWakeLine : null}
                           onRetry={gatedRetry}
                           onRetryWithModel={gatedRetryWithModel}
                           onRetryWithProvider={gatedRetryWithProvider}
@@ -7788,7 +7789,7 @@
                         {quotaExceeded}
                         {quotaRetryProviders}
                         {hasPendingPermission}
-                        startLine={cloudPhaseLine ? cloudStartLine : null}
+                        startLine={cloudWaking ? cloudWakeLine : null}
                         onRetry={gatedRetry}
                         onRetryWithModel={gatedRetryWithModel}
                         onRetryWithProvider={gatedRetryWithProvider}
@@ -7883,7 +7884,7 @@
                           {quotaExceeded}
                           {quotaRetryProviders}
                           {hasPendingPermission}
-                          startLine={cloudPhaseLine ? cloudStartLine : null}
+                          startLine={cloudWaking ? cloudWakeLine : null}
                           onRetry={gatedRetry}
                           onRetryWithModel={gatedRetryWithModel}
                           onRetryWithProvider={gatedRetryWithProvider}
@@ -7916,7 +7917,7 @@
                         {quotaExceeded}
                         {quotaRetryProviders}
                         {hasPendingPermission}
-                        startLine={cloudPhaseLine ? cloudStartLine : null}
+                        startLine={cloudWaking ? cloudWakeLine : null}
                         onRetry={gatedRetry}
                         onRetryWithModel={gatedRetryWithModel}
                         onRetryWithProvider={gatedRetryWithProvider}
@@ -7954,7 +7955,7 @@
                   {quotaExceeded}
                   {quotaRetryProviders}
                   {hasPendingPermission}
-                  startLine={cloudPhaseLine ? cloudStartLine : null}
+                  startLine={cloudWaking ? cloudWakeLine : null}
                   onRetry={gatedRetry}
                   onRetryWithModel={gatedRetryWithModel}
                   onRetryWithProvider={gatedRetryWithProvider}
@@ -8300,7 +8301,7 @@
                           {quotaExceeded}
                           {quotaRetryProviders}
                           {hasPendingPermission}
-                          startLine={cloudPhaseLine ? cloudStartLine : null}
+                          startLine={cloudWaking ? cloudWakeLine : null}
                           onRetry={gatedRetry}
                           onRetryWithModel={gatedRetryWithModel}
                           onRetryWithProvider={gatedRetryWithProvider}
@@ -8409,7 +8410,7 @@
                                   {quotaExceeded}
                                   {quotaRetryProviders}
                                   {hasPendingPermission}
-                                  startLine={cloudPhaseLine ? cloudStartLine : null}
+                                  startLine={cloudWaking ? cloudWakeLine : null}
                                   onRetry={gatedRetry}
                                   onRetryWithModel={gatedRetryWithModel}
                                   onRetryWithProvider={gatedRetryWithProvider}
@@ -8534,7 +8535,7 @@
                     {quotaExceeded}
                     {quotaRetryProviders}
                     {hasPendingPermission}
-                    startLine={cloudPhaseLine ? cloudStartLine : null}
+                    startLine={cloudWaking ? cloudWakeLine : null}
                     onRetry={gatedRetry}
                     onRetryWithModel={gatedRetryWithModel}
                     onRetryWithProvider={gatedRetryWithProvider}
@@ -8578,8 +8579,6 @@
         {#if workspace?.id && agentId}
           <AgentPlacementNotice
             {agentId}
-            phaseLineShown={startLineHosts.shown}
-            homeOpeningNodeId={$homeOpeningNodeId$}
             failedAt={effectiveFailedAt}
             queued={visibleQueuedMessages.length > 0}
             onRetry={failureTranscript.current.state === 'attempting' ? undefined : gatedRetry}
@@ -8694,7 +8693,7 @@
                       {quotaExceeded}
                       {quotaRetryProviders}
                       {hasPendingPermission}
-                      startLine={cloudPhaseLine ? cloudStartLine : null}
+                      startLine={cloudWaking ? cloudWakeLine : null}
                       onRetry={gatedRetry}
                       onRetryWithModel={gatedRetryWithModel}
                       onRetryWithProvider={gatedRetryWithProvider}

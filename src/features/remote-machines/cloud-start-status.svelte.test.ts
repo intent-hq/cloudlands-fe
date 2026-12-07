@@ -1,10 +1,11 @@
 /**
  * @vitest-environment jsdom
  *
- * While an agent's cloud machine starts, the chat's working row shows the
- * start line in place of the turn's phase line ("Sent prompt…"). When the
- * machine is up, the phase line returns. A failed start shows only the failure
- * card. Agents on other machines keep the phase line and the notice below it.
+ * While an agent's machine starts (cloud or not), the status bar at the top of
+ * its chat says so and the working row keeps the turn's phase line ("Sent
+ * prompt…"). A failed start shows only the failure card in the conversation.
+ * A paused cloud machine that wakes for a turn shows its wake line in the
+ * working row instead.
  */
 import { cleanup, render, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,8 +16,7 @@ import { bulkUpsertSessions } from '$store/renderer/slices/agent-session/agent-s
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 import { cloudMachineChanged } from '$features/cloud-machines/cloud-machines-slice';
 import type { RemoteMachine } from '$shared/types/remote-machines';
-import CloudStartPhaseLineHost from './__tests__/CloudStartPhaseLineHost.svelte';
-import { StartLineHosts } from './start-line-hosts.svelte';
+import ChatStatusHost from './__tests__/ChatStatusHost.svelte';
 
 const navigation = vi.hoisted(() => ({ navigateToSettings: vi.fn(async () => {}) }));
 vi.mock('$lib/utils/workspace-navigation', () => navigation);
@@ -49,14 +49,15 @@ const seed = (agent: AgentSession) =>
 
 function mount(agent: AgentSession, isProcessing = true) {
   seed(agent);
-  const view = render(CloudStartPhaseLineHost, {
+  const view = render(ChatStatusHost, {
     agentId: AGENT,
     isProcessing,
     statusEvents: SENT_PROMPT,
   });
+  const bar = view.getByTestId('status-bar');
   const row = view.getByTestId('working-row');
   const notice = view.getByTestId('conversation-notice');
-  return { ...view, row, notice };
+  return { ...view, bar, row, notice };
 }
 
 const phaseLine = (root: HTMLElement) =>
@@ -71,81 +72,49 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-describe('cloud machine start line in the working row', () => {
-  it('shows only the start line while the cloud machine starts', async () => {
-    const { container, row, notice } = mount(
+describe('machine start in the chat status bar', () => {
+  it('shows the cloud start in the status bar and keeps the phase line', async () => {
+    const { container, bar, row } = mount(
       base({ effectiveIsolation: 'pending', cloudStart: { step: 'creating-sandbox' } }),
     );
-    await waitFor(() => expect(startLines(notice)).toHaveLength(0));
+    await waitFor(() => expect(startLines(bar)).toHaveLength(1));
     expect(startLines(container)).toHaveLength(1);
-    const line = startLines(row)[0] as HTMLElement;
-    expect(line.dataset.placementPhaseLine).toBeDefined();
-    expect(line.textContent).toContain('Starting cloud machine…');
-    expect(line.textContent).toContain('Creating E2B sandbox');
-    expect(container.textContent).not.toContain('Sent prompt…');
+    expect(bar.textContent).toContain('Creating E2B sandbox');
+    expect(phaseLine(row)).toBe('Sent prompt…');
   });
 
-  it('shows the start line while setup runs, with its output on request', async () => {
-    const { row, notice } = mount(
+  it('shows setup running in the status bar, with its output on request', async () => {
+    const { bar } = mount(
       base({
         effectiveIsolation: 'pending',
         setup: { state: 'running', startedAt: '2026-11-08T02:20:05Z', output: 'pnpm install\n' },
       }),
     );
-    await waitFor(() => expect(startLines(notice)).toHaveLength(0));
-    const line = startLines(row)[0] as HTMLElement;
-    expect(line.textContent).toContain('Running setup');
-    within(line).getByRole('button', { name: 'Show output' }).click();
-    await waitFor(() =>
-      expect(within(line).getByRole('log').textContent).toContain('pnpm install'),
-    );
+    await waitFor(() => expect(startLines(bar)).toHaveLength(1));
+    within(bar).getByRole('button', { name: 'Show output' }).click();
+    await waitFor(() => expect(within(bar).getByRole('log').textContent).toContain('pnpm install'));
   });
 
-  it('brings back the phase line once the machine has started', async () => {
-    const { container, row } = mount(
+  it('clears the status bar once the machine has started', async () => {
+    const { container, bar } = mount(
       base({ effectiveIsolation: 'pending', cloudStart: { step: 'connecting' } }),
     );
-    await waitFor(() => expect(startLines(row)).toHaveLength(1));
+    await waitFor(() => expect(startLines(bar)).toHaveLength(1));
     seed(base({ effectiveIsolation: 'isolated', cloudStart: undefined }));
-    await waitFor(() => expect(phaseLine(row)).toBe('Sent prompt…'));
-    expect(startLines(container)).toHaveLength(0);
+    await waitFor(() => expect(startLines(container)).toHaveLength(0));
   });
 
-  it('shows only the failure card when the start fails', async () => {
-    const { container } = mount(
-      base({
-        status: AgentStatus.Error,
-        stopReason: 'the sandbox did not start',
-        effectiveIsolation: 'pending',
-        placementError: {
-          code: 'remote-launch-failed',
-          detail: `the sandbox did not start ${JSON.stringify({
-            code: 'cloud-machine-unavailable',
-            reason: 'bootstrap-failed',
-            retryable: true,
-          })}`,
-        },
-      }),
-      false,
-    );
-    expect(container.querySelector('[data-cloud-start-failure]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="failure-recovery-card"]')).toBeNull();
-    expect(startLines(container)).toHaveLength(0);
-    expect(container.textContent).not.toContain('Sent prompt…');
-  });
-
-  it('keeps the start notice in the transcript when no turn is working', async () => {
-    const { row, notice } = mount(
+  it('keeps the status bar while no turn is working', () => {
+    const { bar, row } = mount(
       base({ effectiveIsolation: 'pending', cloudStart: { step: 'starting-daemon' } }),
       false,
     );
+    expect(startLines(bar)).toHaveLength(1);
     expect(startLines(row)).toHaveLength(0);
-    expect(startLines(notice)).toHaveLength(1);
-    expect(notice.textContent).toContain('Starting cloud machine…');
   });
 
-  it('leaves an agent on another machine unchanged', async () => {
-    const { row, notice } = mount(
+  it('shows an agent starting on another machine the same way', () => {
+    const { bar, row, notice } = mount(
       base({
         nodeId: 'node-mac',
         nodeName: 'Mac Studio',
@@ -153,28 +122,17 @@ describe('cloud machine start line in the working row', () => {
         effectiveIsolation: 'pending',
       }),
     );
+    expect(startLines(bar)).toHaveLength(1);
+    expect(bar.textContent).toContain('Mac Studio');
+    expect(startLines(notice)).toHaveLength(0);
     expect(phaseLine(row)).toBe('Sent prompt…');
-    expect(startLines(row)).toHaveLength(0);
-    expect(startLines(notice)).toHaveLength(1);
-    expect(notice.textContent).toContain('Starting on Mac Studio…');
-  });
-});
-
-describe('cloud machine start line as the turn changes', () => {
-  const starting = () =>
-    base({ effectiveIsolation: 'pending', cloudStart: { step: 'creating-sandbox' } });
-
-  it('moves the start line back to the conversation when the turn stops mid-start', async () => {
-    const { row, notice, rerender } = mount(starting());
-    await waitFor(() => expect(startLines(notice)).toHaveLength(0));
-    await rerender({ isProcessing: false });
-    await waitFor(() => expect(startLines(notice)).toHaveLength(1));
-    expect(startLines(row)).toHaveLength(0);
   });
 
-  it('swaps the start line for the failure card when the start fails during the turn', async () => {
-    const { container, row, rerender } = mount(starting());
-    await waitFor(() => expect(startLines(row)).toHaveLength(1));
+  it('swaps the status bar for the failure card when the start fails', async () => {
+    const { container, notice, rerender } = mount(
+      base({ effectiveIsolation: 'pending', cloudStart: { step: 'creating-sandbox' } }),
+    );
+    await waitFor(() => expect(startLines(container)).toHaveLength(1));
     seed(
       base({
         status: AgentStatus.Error,
@@ -192,33 +150,9 @@ describe('cloud machine start line as the turn changes', () => {
       }),
     );
     await rerender({ isProcessing: false });
-    await waitFor(() =>
-      expect(container.querySelector('[data-cloud-start-failure]')).not.toBeNull(),
-    );
+    await waitFor(() => expect(notice.querySelector('[data-cloud-start-failure]')).not.toBeNull());
     expect(startLines(container)).toHaveLength(0);
     expect(container.querySelector('[data-testid="failure-recovery-card"]')).toBeNull();
-    expect(container.textContent).not.toContain('Sent prompt…');
-  });
-
-  it('still offers Stop when the start stalls', async () => {
-    seed(starting());
-    const view = render(CloudStartPhaseLineHost, {
-      agentId: AGENT,
-      onStop: vi.fn(),
-      statusEvents: [
-        ...SENT_PROMPT,
-        {
-          phase: 'stalled',
-          message: 'No model activity',
-          level: 'warn' as const,
-          timestamp: Date.now() + 1,
-        },
-      ],
-    });
-    const row = view.getByTestId('working-row');
-    await waitFor(() => expect(startLines(row)).toHaveLength(1));
-    expect(row.querySelector('[data-stream-stalled]')).not.toBeNull();
-    expect(within(row).getByTestId('stalled-cancel')).toBeTruthy();
   });
 });
 
@@ -264,10 +198,10 @@ describe('cloud machine wake line in the working row', () => {
     expect(container.textContent).not.toContain('Sent prompt…');
   });
 
-  it('shows the start line, not the wake line, while the machine still starts', async () => {
+  it('shows the start in the status bar, not the wake line, while the machine still starts', async () => {
     setSandbox('resuming');
-    const { container, row } = mount(placed({ cloudStart: { step: 'connecting' } }));
-    await waitFor(() => expect(startLines(row)).toHaveLength(1));
+    const { container, bar } = mount(placed({ cloudStart: { step: 'connecting' } }));
+    await waitFor(() => expect(startLines(bar)).toHaveLength(1));
     expect(wakeLines(container)).toHaveLength(0);
   });
 
@@ -330,18 +264,5 @@ describe('cloud machine wake line in the working row', () => {
     );
     expect(wakeLines(container)).toHaveLength(0);
     expect(container.querySelector('[data-testid="failure-recovery-card"]')).toBeNull();
-  });
-});
-
-describe('start line hosts', () => {
-  it('counts each shown start line once, however often it is released', () => {
-    const hosts = new StartLineHosts();
-    const first = hosts.register();
-    const second = hosts.register();
-    first();
-    first();
-    expect(hosts.shown).toBe(true);
-    second();
-    expect(hosts.shown).toBe(false);
   });
 });
