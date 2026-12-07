@@ -49,6 +49,17 @@ test('auto-fallback does not retry in a loop or announce a switch when setModel 
   await expect(page.getByTestId('set-model-calls')).toHaveText(singleAttempt);
   await expect(page.getByTestId('selected-models')).toHaveText(JSON.stringify(['gpt-6.1-sol']));
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+
+  // A background reload passes through loading, which hides unavailability; the
+  // same catalog returning without the model must not start a second attempt.
+  await page.getByTestId('start-catalog-request').click();
+  await expect(page.getByTestId('catalog-request')).toHaveText('loading');
+  await page.getByTestId('finish-catalog-request').click();
+  await expect(page.getByTestId('catalog-request')).toHaveText('settled');
+  await expect(page.getByTestId('pending-mutations')).toHaveText('0');
+  await expect(page.getByTestId('set-model-calls')).toHaveText(singleAttempt);
+  await expect(page.getByTestId('selected-models')).toHaveText(JSON.stringify(['gpt-6.1-sol']));
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
 });
 
 test('multiple mounted pickers deduplicate identical fallback switch toasts into one alert', async ({

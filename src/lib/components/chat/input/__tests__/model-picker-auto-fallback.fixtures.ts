@@ -8,7 +8,12 @@ import {
   setWorkspaceHasLoaded,
 } from '$store/renderer/slices/workspace/workspace-slice';
 import { workspaceCatalogReceived } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
-import { providerModelsLoaded } from '$store/renderer/slices/provider-models/provider-models-slice';
+import {
+  providerModelsLoaded,
+  providerModelsRequestSettled,
+  providerModelsRequestStarted,
+} from '$store/renderer/slices/provider-models/provider-models-slice';
+import type { ProviderModelsRequest } from '$store/renderer/slices/provider-models/provider-models-types';
 import { bulkUpsertSessions } from '$store/renderer/slices/agent-session/agent-session-slice';
 import { agentModelSaga } from '$store/renderer/slices/agent-model/sagas/agent-model-saga';
 import { MOCK_PROVIDER_CATALOG } from '../../../../../test/fixtures/provider-catalog.fixture';
@@ -50,8 +55,20 @@ export const selectPendingAutoFallbackMutations = store.createSelector(
 
 export function setupAutoFallbackStore(agentIds: string[]): {
   revalidateCatalog: () => void;
+  startCatalogRequest: () => void;
+  finishCatalogRequest: () => void;
   dispose: () => void;
 } {
+  let catalogRequest: ProviderModelsRequest | null = null;
+  const loadCodexCatalog = () =>
+    store.dispatch(
+      providerModelsLoaded(
+        'codex',
+        { models: [...codexModels] },
+        store.state.providerModels.clearEpoch,
+        AUTO_FALLBACK_WORKSPACE_ID,
+      ),
+    );
   const disposeStore = startRootStoreLifecycle(store, {
     startSagas: () => [store.runSaga(agentModelSaga)],
   });
@@ -139,15 +156,23 @@ export function setupAutoFallbackStore(agentIds: string[]): {
   );
 
   return {
-    revalidateCatalog() {
-      store.dispatch(
-        providerModelsLoaded(
-          'codex',
-          { models: [...codexModels] },
-          store.state.providerModels.clearEpoch,
-          AUTO_FALLBACK_WORKSPACE_ID,
-        ),
-      );
+    revalidateCatalog: loadCodexCatalog,
+    startCatalogRequest() {
+      catalogRequest = {
+        providerId: 'codex',
+        workspaceId: AUTO_FALLBACK_WORKSPACE_ID,
+        requestId: crypto.randomUUID(),
+        epoch: store.state.providerModels.clearEpoch,
+        mode: 'background',
+        status: 'loading',
+      };
+      store.dispatch(providerModelsRequestStarted(catalogRequest));
+    },
+    finishCatalogRequest() {
+      if (!catalogRequest) return;
+      loadCodexCatalog();
+      store.dispatch(providerModelsRequestSettled({ ...catalogRequest, status: 'success' }));
+      catalogRequest = null;
     },
     dispose: disposeStore,
   };

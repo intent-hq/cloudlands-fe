@@ -74,6 +74,8 @@
     fixture.revalidateCatalog();
   }
 
+  let catalogRequestStatus = $state('idle');
+
   onDestroy(() => {
     notify.dismiss();
     unregisterMockIpcHandler(AGENT_CHANNELS.SET_MODEL);
@@ -104,10 +106,31 @@
     <button type="button" data-testid="revalidate-catalog" onclick={revalidateCatalog}>
       Revalidate catalog
     </button>
+    <button
+      type="button"
+      data-testid="start-catalog-request"
+      onclick={() => {
+        fixture.startCatalogRequest();
+        catalogRequestStatus = 'loading';
+      }}
+    >
+      Start catalog request
+    </button>
+    <button
+      type="button"
+      data-testid="finish-catalog-request"
+      onclick={() => {
+        fixture.finishCatalogRequest();
+        catalogRequestStatus = 'settled';
+      }}
+    >
+      Finish catalog request
+    </button>
   </div>
   <output class="sr-only" data-testid="set-model-calls">{JSON.stringify(setModelCalls)}</output>
   <output class="sr-only" data-testid="selected-models">{JSON.stringify(selectedModels)}</output>
   <output class="sr-only" data-testid="pending-mutations">{$pendingMutations$}</output>
   <output class="sr-only" data-testid="catalog-version">{catalogVersion}</output>
+  <output class="sr-only" data-testid="catalog-request">{catalogRequestStatus}</output>
 </main>
 <Toast />

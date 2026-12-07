@@ -2455,6 +2455,8 @@
   }
 
   // Per-episode guard: never re-attempt auto-fallback in a loop if setModel fails or is cancelled.
+  // Only a selection found in the catalog ends the episode; loading or stale
+  // catalogs also clear `isSelectedModelUnavailable` and must not reset it.
   let attemptedAutoFallbackKey: string | null = null;
 
   $effect(() => {
@@ -2463,7 +2465,7 @@
       return;
     }
     if (
-      !isSelectedModelUnavailable &&
+      !isSelectedModelMissingFromCatalog &&
       !isApplyingModelUpdate &&
       !pendingModelUpdate &&
       !submittedModelChange
