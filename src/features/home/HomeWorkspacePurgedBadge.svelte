@@ -3,8 +3,12 @@
   import { Badge } from '$lib/components/ui/badge';
   import { WorkspaceStatusEnum, type Workspace } from '$shared/types';
   import { m } from '$shared/paraglide/messages.js';
+  import { cn } from '$lib/utils.js';
 
-  let { workspace }: { workspace: Pick<Workspace, 'status'> } = $props();
+  let {
+    workspace,
+    class: className = '',
+  }: { workspace: Pick<Workspace, 'status'>; class?: string } = $props();
 </script>
 
 <!-- A Retired workspace (PROTOCOL §5.1) is archived with its folder purged. -->
@@ -15,7 +19,7 @@
         >{#snippet child({ props: homeTooltipProps })}<Badge
             {...homeTooltipProps}
             size="compact"
-            class="text-muted-foreground"
+            class={cn('text-muted-foreground', className)}
             data-home-workspace-purged>{m.workspace_purged_badge_label()}</Badge
           >{/snippet}</Tooltip.Trigger
       ><Tooltip.Content>{m.workspace_purged_badge_tooltip()}</Tooltip.Content></Tooltip.Root
