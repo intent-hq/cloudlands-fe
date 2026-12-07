@@ -36,6 +36,8 @@ import {
 } from '../chat-state/chat-state-selectors';
 import { selectAgentSubmissionDisplay } from '../pending-submissions/pending-submissions-selectors';
 import { selectPendingCount } from '../permission/permission-selectors';
+import { selectCanAdministerHost, selectPrincipalSnapshot } from '../principal/principal-selectors';
+import { getQueuedMessageId } from '$lib/utils/queue-info';
 import { m } from '$shared/paraglide/messages.js';
 import type { DockConversationMessage, DockNativeSpeechState } from './dock-conversation-types';
 import type { DockSpeechCapability } from '$shared/dock-speech';
@@ -143,17 +145,22 @@ export const selectDockConversationView = store.createSelector((state) => {
     // Both canonical segments are already ordered. Tail owns any repeated row's
     // current content; retain the original objects and their structured metadata.
     const confirmed = [...new Map(rows.map((row) => [row.id, row])).values()];
+    // A drained queue row is confirmed under a new id; its queue id and
+    // submission ids survive in metadata.
+    const delivered = new Set<string>();
+    for (const message of confirmed) {
+      delivered.add(message.id);
+      if (message.appMessageId) delivered.add(message.appMessageId);
+      const queuedId = getQueuedMessageId(message.metadata);
+      if (queuedId) delivered.add(queuedId);
+      for (const id of message.metadata?.submissionIds ?? []) delivered.add(id);
+    }
     pendingMessages = [
       ...(pending?.conversation ?? []).map(pendingSubmissionMessage),
       ...(pending?.processing ?? []).map(processingSubmissionMessage),
     ]
       .filter(
-        (row) =>
-          !confirmed.some(
-            (message) =>
-              message.id === row.id ||
-              (row.appMessageId && message.appMessageId === row.appMessageId),
-          ),
+        (row) => !delivered.has(row.id) && !(row.appMessageId && delivered.has(row.appMessageId)),
       )
       .slice(-60);
     messages = confirmed.slice(Math.max(0, confirmed.length - (60 - pendingMessages.length)));
@@ -206,6 +213,10 @@ export const selectDockConversationView = store.createSelector((state) => {
     queuedMessages,
     queueRows,
     ownPrincipalId: contextCurrent ? selectPresenceOwnPrincipalId.select(state) : null,
+    queuePrincipalId: contextCurrent
+      ? (selectPrincipalSnapshot.select(state)?.principal.id ?? null)
+      : null,
+    isHostOwner: contextCurrent && selectCanAdministerHost.select(state),
     workspace: contextCurrent && workspaceId ? dockConversationWorkspace(state, workspaceId) : null,
     loading,
     streamingStatus:
