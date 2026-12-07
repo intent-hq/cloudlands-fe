@@ -84,7 +84,8 @@ vi.mock('$app/navigation', async (importOriginal) => {
 // Workspace entity lookup used to relativize absolute paths
 const workspaceRoots = vi.hoisted(() => ({
   worktreePath: '/repo/root' as string | undefined,
-  path: '/repo/clone',
+  repositoryPath: undefined as string | undefined,
+  path: '/repo/clone' as string | undefined,
 }));
 vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
   ...(await importOriginal<
@@ -813,6 +814,33 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         preferDiffIfChanged: true,
       }),
     );
+  });
+
+  it('relativizes an absolute raw href under repositoryPath for plain-folder workspaces', async () => {
+    const prev = { ...workspaceRoots };
+    workspaceRoots.worktreePath = '';
+    workspaceRoots.repositoryPath = '/Users/clement/Documents/grandma-memorial';
+    workspaceRoots.path = undefined;
+    try {
+      const rawHref = '/Users/clement/Documents/grandma-memorial/hymn.mp3';
+      const result = await handleLink(resolvedUrl(rawHref), {
+        workspaceId: TEST_WORKSPACE_ID,
+        rawHref,
+      });
+
+      expect(result).toBe(true);
+      expect(reduxDispatchMock).toHaveBeenCalledWith(
+        openWorkspaceFile(TEST_WORKSPACE_ID, 'hymn.mp3', {
+          filePathIsLiteral: true,
+          line: undefined,
+          openInAdjacentPanel: false,
+          preferDiffIfChanged: true,
+        }),
+      );
+      expect(invokeIpcMock).not.toHaveBeenCalled();
+    } finally {
+      Object.assign(workspaceRoots, prev);
+    }
   });
 
   it('keeps exact relative and absolute ignored artifact paths in the owning workspace', async () => {

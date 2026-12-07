@@ -230,6 +230,46 @@ describe('file:download-attachment IPC handler', () => {
     );
   });
 
+  it('local backend: resolves plain-folder workspaces via repositoryPath when worktreePath and path are absent or empty', async () => {
+    mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/hymn.mp3', canceled: false });
+    mocks.backendRequest.mockResolvedValue({
+      workspace: {
+        worktreePath: '',
+        repositoryPath: '/Users/clement/Documents/grandma-memorial',
+        path: '',
+      },
+    });
+
+    const result = await getDownloadAttachmentHandler()(
+      {},
+      { workspaceId: 'small-mouse', path: 'hymn.mp3', fileName: 'hymn.mp3' },
+    );
+
+    expect(mocks.copyFile).toHaveBeenCalledWith(
+      '/Users/clement/Documents/grandma-memorial/hymn.mp3',
+      expect.stringMatching(/^\/dest\/hymn\.mp3\.\d+-[a-z0-9]+\.tmp$/),
+    );
+    expect(result).toEqual({ success: true, data: { filePath: '/dest/hymn.mp3' } });
+  });
+
+  it('local backend: prefers repositoryPath over path and handles a trailing slash on the root', async () => {
+    mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/photo.png', canceled: false });
+    mocks.backendRequest.mockResolvedValue({
+      workspace: {
+        repositoryPath: '/home/u/plain-folder/',
+        path: '/home/u/legacy-path',
+      },
+    });
+
+    const result = await getDownloadAttachmentHandler()({}, request);
+
+    expect(mocks.copyFile).toHaveBeenCalledWith(
+      '/home/u/plain-folder/.intent/attachments/photo.png',
+      expect.stringMatching(TEMP_PATH_RE),
+    );
+    expect(result).toEqual({ success: true, data: { filePath: '/dest/photo.png' } });
+  });
+
   it('remote window: ignores a same-ID local workspace and owns the transfer on the sender backend', async () => {
     const event = { sender: { id: 42 } };
     const remoteConfig = { transport: 'wss', url: 'wss://remote.example' };

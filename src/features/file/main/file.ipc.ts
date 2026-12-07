@@ -39,6 +39,7 @@ import {
 } from '../../../main/ipc-schemas';
 import { execAsync } from '../../../shared/git/git-env';
 import { renameWithRetry } from '../../../shared/main/file-sync-utils';
+import { getWorkspaceRootPath } from '../../../shared/workspace-root-path';
 import { createZipFromPaths } from '../../debug-export/main/zip-utils';
 import {
   shouldUseTransferConnection,
@@ -910,19 +911,21 @@ export function setupFileIPC() {
                 backendId,
               );
             } else {
-              // Same root resolution the daemon's file ops use: the worktree
-              // when one exists, else the workspace path.
+              // Same root resolution the daemon's file ops use: worktree,
+              // then repositoryPath (plain-folder / direct-checkout), else path.
               const response = await client.request<{
-                workspace?: { path?: string; worktreePath?: string };
+                workspace?: { path?: string; worktreePath?: string; repositoryPath?: string };
               }>('workspace.get', { workspaceId });
-              const workspacePath = response?.workspace?.worktreePath ?? response?.workspace?.path;
+              const workspacePath = getWorkspaceRootPath(response?.workspace);
               if (!workspacePath) {
                 throw new Error(`workspace ${workspaceId} has no path`);
               }
               // Mirror the daemon-side workspace containment the remote arm
               // gets from file.readChunk: reject paths escaping the root.
-              const resolved = path.resolve(workspacePath, sourcePath);
-              if (resolved !== workspacePath && !resolved.startsWith(workspacePath + path.sep)) {
+              const root = path.resolve(workspacePath);
+              const rootPrefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+              const resolved = path.resolve(root, sourcePath);
+              if (resolved !== root && !resolved.startsWith(rootPrefix)) {
                 throw new Error(`attachment path escapes workspace root: ${sourcePath}`);
               }
               await fs.copyFile(resolved, tempPath);

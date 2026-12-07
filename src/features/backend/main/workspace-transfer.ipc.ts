@@ -207,7 +207,7 @@ export function registerWorkspaceTransferHandlers(): void {
         if (
           !workspace ||
           workspace.id !== params.workspaceId ||
-          (workspace.worktreePath ?? workspace.repositoryPath) !== params.sourceWorkspacePath ||
+          (workspace.worktreePath || workspace.repositoryPath) !== params.sourceWorkspacePath ||
           workspace.pendingDeleteAt ||
           workspace.status === 'Deleted'
         ) {

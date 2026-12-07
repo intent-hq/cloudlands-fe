@@ -624,7 +624,7 @@ export function createWorkspaceTransferRelay(deps: TransferRelayDeps): Workspace
       }>('workspace.get', { workspaceId: current.workspaceId });
       if (
         workspace?.id !== current.workspaceId ||
-        (workspace.worktreePath ?? workspace.repositoryPath) !== current.sourceWorkspacePath ||
+        (workspace.worktreePath || workspace.repositoryPath) !== current.sourceWorkspacePath ||
         workspace.status !== 'Archived' ||
         workspace.pendingDeleteAt
       ) {
