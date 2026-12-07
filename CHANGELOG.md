@@ -4,6 +4,24 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.436.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.435.1...v2.436.0) (2026-12-07)
+
+
+### 🚀 Features
+
+* allow downloading specs and notes as Markdown files ([#5480](https://github.com/intent-hq/cloudlands-fe/issues/5480)) ([f230075](https://github.com/intent-hq/cloudlands-fe/commit/f2300758550a4f3184217803e01eb95356adcad7))
+* **composer:** move context usage to ring beside Send with actions popover ([#5481](https://github.com/intent-hq/cloudlands-fe/issues/5481)) ([64e21ac](https://github.com/intent-hq/cloudlands-fe/commit/64e21ac545ba8568ec8350c6eaa11cc38f61a136))
+* **remote-machines:** show agent start and setup status in a bar at the top of the chat ([#5477](https://github.com/intent-hq/cloudlands-fe/issues/5477)) ([f08ed5b](https://github.com/intent-hq/cloudlands-fe/commit/f08ed5b43d7ec119760ba75c38b30f32a326ce7a))
+* **resume-cost:** carry screen evidence during agent hand-off ([#5482](https://github.com/intent-hq/cloudlands-fe/issues/5482)) ([2d8e376](https://github.com/intent-hq/cloudlands-fe/commit/2d8e376dccb0686621b04ea98fe82d43cef50fc9))
+* **status:** show host load averages in Daemon Status ([#5476](https://github.com/intent-hq/cloudlands-fe/issues/5476)) ([cf8398c](https://github.com/intent-hq/cloudlands-fe/commit/cf8398c52e90daf7abec0c8083018721004f1bbf))
+* **storage:** show workspace name and git repository on cleanup items ([#5467](https://github.com/intent-hq/cloudlands-fe/issues/5467)) ([8b15439](https://github.com/intent-hq/cloudlands-fe/commit/8b1543983421b28b4e72c90b280e94ff65a83dba))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.369 ([#5487](https://github.com/intent-hq/cloudlands-fe/issues/5487)) ([64b0748](https://github.com/intent-hq/cloudlands-fe/commit/64b0748a9cdd64a09607bf8e2efe77c0954def01))
+* **home:** keep workspace card footer on one line ([#5478](https://github.com/intent-hq/cloudlands-fe/issues/5478)) ([505e8cb](https://github.com/intent-hq/cloudlands-fe/commit/505e8cba4cf5fb60b370b90efba3a77fdf7f7e2e))
+
 ## [2.435.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.435.0...v2.435.1) (2026-12-07)
 
 
