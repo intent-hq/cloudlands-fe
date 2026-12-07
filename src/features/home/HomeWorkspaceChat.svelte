@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, untrack, type Snippet } from 'svelte';
   import HomeLoading from './HomeLoading.svelte';
   import ChatPanel from '$lib/components/chat/ChatPanel.svelte';
   import { EmptyState, ErrorState } from '$lib/components/patterns/screen';
@@ -25,11 +25,13 @@
     workspace,
     preview = false,
     agent,
+    onContextUsageMenuChange,
   }: {
     workspace: Workspace;
     preview?: boolean;
     /** The agent the preview shows; the parent decides which one. */
     agent: AgentSession | null;
+    onContextUsageMenuChange?: (content: Snippet | undefined) => void;
   } = $props();
   // The parent keys this component by workspace ID, keeping subscriptions and drafts scoped.
   const workspaceId = untrack(() => workspace.id);
@@ -106,6 +108,7 @@
         isFallbackPromptTarget
         attentionFocusRequest={attentionFocus?.agentId === agent.id ? attentionFocus : undefined}
         isInitialWorkspaceAgent={false}
+        {onContextUsageMenuChange}
       />
     {/key}
   {:else if !$loaded$ && !timedOut}

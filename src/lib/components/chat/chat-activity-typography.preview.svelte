@@ -8,6 +8,7 @@
     chiefWorkspace?: boolean;
     composerExtras?: boolean;
     contextUsageTheme?: 'light' | 'dark';
+    contextUsageSurface?: 'tab' | 'home' | 'assistant';
   }
 
   export const preview = definePreview<Props>({
@@ -27,6 +28,10 @@
       'conversation-extras': { props: { conversationWidth: 420, composerExtras: true } },
       'context-usage': { props: { contextUsageTheme: 'dark' } },
       'context-usage-light': { props: { contextUsageTheme: 'light' } },
+      'context-usage-home': { props: { contextUsageTheme: 'dark', contextUsageSurface: 'home' } },
+      'context-usage-assistant': {
+        props: { contextUsageTheme: 'light', contextUsageSurface: 'assistant' },
+      },
     },
   });
 </script>
@@ -51,6 +56,7 @@
     chiefWorkspace = false,
     composerExtras = false,
     contextUsageTheme,
+    contextUsageSurface = 'tab',
   }: Props = $props();
   const timestamp = '2026-09-16T12:00:00.000Z';
   const fixtureTime = catalogNow();
@@ -146,6 +152,8 @@
     theme={contextUsageTheme}
     width={640}
     height={440}
+    surface={contextUsageSurface}
+    chief={contextUsageSurface === 'assistant'}
     draft="Review the changes and share the next steps."
     contextUsage={{
       used: 352_000,

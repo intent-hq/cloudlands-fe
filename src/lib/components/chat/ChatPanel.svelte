@@ -6709,10 +6709,11 @@
       isResponding: $agentIsResponding$,
     }),
   );
+  const hasContextUsage = $derived(!!$agentSession$?.contextUsage);
 
   $effect(() => {
     const update = onContextUsageMenuChange;
-    if (!update || $showContextUsageInPromptBox$ || isRetiredSession) return;
+    if (!update || !hasContextUsage || $showContextUsageInPromptBox$ || isRetiredSession) return;
     update(contextUsageMenu);
     return () => update(undefined);
   });

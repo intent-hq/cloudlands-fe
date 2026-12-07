@@ -21,12 +21,20 @@
     type ComposerDraftRequest,
   } from './mocks/composer-draft-transport';
   import { faComment } from '@fortawesome/free-solid-svg-icons';
-  import { AgentStatus, type AgentMessage, type AgentSession } from '$shared/types';
+  import {
+    AgentStatus,
+    WorkspaceStatus,
+    type AgentMessage,
+    type AgentSession,
+    type Workspace,
+  } from '$shared/types';
   import { QUESTION_RESOURCE_MIME_TYPE } from '$shared/types/question-resource';
   import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
   import AgentTabType from '$features/layout/tab-types/AgentTabType.svelte';
+  import HomeWorkspaceDetail from '$features/home/HomeWorkspaceDetail.svelte';
   import { tabTypeRegistry } from '$features/layout/tab-types/registry';
   import PanelLayout from '$lib/components/layout/panel-system/PanelLayout.svelte';
+  import ChiefCard from '$lib/components/layout/sidebar-nav/cards/ChiefCard.svelte';
   import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import { startChatFixtureSagas } from '../../../../test/chat-fixture-sagas';
   import { store } from '$store/renderer/store';
@@ -108,6 +116,7 @@
     ownerPrincipalId,
     desktopNotice,
     contextUsage,
+    surface = 'tab',
   }: {
     theme?: 'light' | 'dark';
     zoom?: number;
@@ -145,6 +154,7 @@
     /** `guidance`: macOS setup notice left after a request expired; `request`: consent card. */
     desktopNotice?: 'guidance' | 'request';
     contextUsage?: AgentSession['contextUsage'];
+    surface?: 'tab' | 'home' | 'assistant';
   } = $props();
 
   $effect(() => {
@@ -395,19 +405,22 @@
     sidebarTabId: 'agents',
     renameable: true,
   });
-  store.dispatch(
-    setWorkspaceEntity({
-      ownerPrincipalId: fixture.ownerPrincipalId,
-      id: workspaceId,
-      title: fixture.chief ? 'Chief' : 'Composer geometry',
-      myRole: 'owner',
-      branch: 'test',
-      status: 'active',
-      path: '/tmp/chat-panel-composer-geometry',
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    } as never),
-  );
+  const workspace: Workspace = {
+    ownerPrincipalId: fixture.ownerPrincipalId,
+    id: workspaceId,
+    title: fixture.chief ? 'Chief' : 'Composer geometry',
+    myRole: 'owner',
+    branch: 'test',
+    status: WorkspaceStatus.Active,
+    path: '/tmp/chat-panel-composer-geometry',
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    lastActivity: timestamp,
+    changesets: [],
+    timeline: [],
+    conversationInfo: [],
+  };
+  store.dispatch(setWorkspaceEntity(workspace, { detailRead: surface === 'home' }));
   store.dispatch(bulkUpsertSessions([session], { preserveExplicitRuntimeFlags: false }));
   store.dispatch(setAgents(workspaceId, [session]));
   $effect(() => {
@@ -820,7 +833,13 @@
   <output hidden data-testid="composer-draft-requests">{JSON.stringify(draftRequests)}</output>
   <div class="relative" style:width="{width}px" style:height="{height}px">
     <div class="absolute inset-0 h-full w-full">
-      <PanelLayout {workspaceId} layoutId={workspaceId} />
+      {#if surface === 'home'}
+        <HomeWorkspaceDetail {workspace} onclose={() => {}} showBackToList={false} />
+      {:else if surface === 'assistant'}
+        <ChiefCard threadPicker={false} />
+      {:else}
+        <PanelLayout {workspaceId} layoutId={workspaceId} />
+      {/if}
     </div>
   </div>
 </section>
