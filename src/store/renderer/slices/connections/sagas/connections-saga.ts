@@ -95,6 +95,7 @@ import type {
   UpdateBackendResult,
   PublishSelfResult,
   SelfPublishedStateResult,
+  UnpublishSelfParams,
   UnpublishSelfResult,
 } from '$shared/types/connections';
 import { nodeConnectionOpened } from '$features/nodes/nodes-slice';
@@ -1106,7 +1107,9 @@ function* publication(action: ReturnType<typeof selfPublicationRequested>): Saga
           self &&
           !self.published &&
           !self.suppressed);
-      const unpublish = operation === 'autoUnpublish' && sync?.supported && self?.published;
+      const unpublish =
+        operation === 'unpublish' ||
+        (operation === 'autoUnpublish' && sync?.supported && self?.published);
       if (publish || unpublish) {
         const [{ notify }, { m }] = yield* call(() =>
           Promise.all([
@@ -1128,14 +1131,17 @@ function* publication(action: ReturnType<typeof selfPublicationRequested>): Saga
           );
           yield* call(notify.success, m.settings_wsApi_publishSelf_success());
         } else {
-          const result = (yield* call(
-            [api, api.invoke],
-            CONNECTIONS.UNPUBLISH_SELF,
-          )) as UnpublishSelfResult;
+          const suppress = operation === 'unpublish';
+          const unpublishParams: UnpublishSelfParams = { suppress: true };
+          const result = (
+            suppress
+              ? yield* call([api, api.invoke], CONNECTIONS.UNPUBLISH_SELF, unpublishParams)
+              : yield* call([api, api.invoke], CONNECTIONS.UNPUBLISH_SELF)
+          ) as UnpublishSelfResult;
           yield* put(
             selfPublicationReceived({
               published: false,
-              suppressed: self?.suppressed ?? false,
+              suppressed: result.removed && suppress ? true : (self?.suppressed ?? false),
               selfConnectionId: null,
             }),
           );
@@ -1157,7 +1163,7 @@ function* publication(action: ReturnType<typeof selfPublicationRequested>): Saga
       const params = { error: toError(error).message };
       yield* call(
         notify.error,
-        operation === 'autoUnpublish'
+        operation === 'autoUnpublish' || operation === 'unpublish'
           ? m.settings_wsApi_unpublishSelf_error(params)
           : m.settings_wsApi_publishSelf_error(params),
       );

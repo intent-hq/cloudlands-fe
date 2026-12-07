@@ -1290,7 +1290,14 @@ export const ConnectionsSelfPublishedStateSchema = EmptySchema;
 
 export const ConnectionsRefreshSelfSchema = EmptySchema;
 
-export const ConnectionsUnpublishSelfSchema = EmptySchema;
+export const ConnectionsUnpublishSelfSchema = z
+  .object({
+    suppress: z.boolean().optional(),
+  })
+  .strict()
+  .or(z.undefined())
+  .or(z.null())
+  .or(z.void());
 
 // ============================================================================
 // Quit Confirmation Schemas
