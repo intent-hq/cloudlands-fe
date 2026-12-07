@@ -84,7 +84,9 @@ function parseWorkspaceAssetId(value: string, currentWorkspaceId?: string): stri
   if (!match || !currentWorkspaceId || !isValidWorkspaceId(currentWorkspaceId)) return null;
   if (match[1] !== currentWorkspaceId) return null;
   const assetId = decodeSegment(match[2]);
-  if (!assetId || !/^[A-Za-z0-9._-]+$/.test(assetId)) return null;
+  if (!assetId || assetId === '.' || assetId === '..' || !/^[A-Za-z0-9._-]+$/.test(assetId)) {
+    return null;
+  }
 
   // Preserve accepted routing/cache hints verbatim; reject all other query shapes.
   const search = match[3];

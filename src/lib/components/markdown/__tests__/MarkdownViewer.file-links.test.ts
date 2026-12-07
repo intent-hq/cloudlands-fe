@@ -278,6 +278,9 @@ describe('saved-video links', () => {
     'workspace-asset://another-workspace/demo.mp4',
     'workspace-asset://owning-workspace/demo.mp4?backend=remote-1&backend=remote-2',
     'workspace-asset://owning-workspace/%2e%2e/demo.mp4',
+    'workspace-asset://owning-workspace/.',
+    'workspace-asset://owning-workspace/..',
+    'workspace-asset://owning-workspace/%2e%2e',
     'workspace-asset://owning-workspace/demo.pdf#fragment',
   ])('rejects %s without external navigation or media loading', async (url) => {
     const { link, container } = await renderLink(url);

@@ -537,6 +537,20 @@ describe('file:download-attachment IPC handler', () => {
     expect(mocks.copyFile).not.toHaveBeenCalled();
   });
 
+  it.each(['.', '..'])(
+    'rejects dot-segment assetId %s in download schema validation',
+    async (badId) => {
+      const { FileDownloadAttachmentSchema } = await import('../../../../main/ipc-schemas');
+      expect(
+        FileDownloadAttachmentSchema.safeParse({
+          workspaceId: 'ws-1',
+          assetId: badId,
+          fileName: 'report.pdf',
+        }).success,
+      ).toBe(false);
+    },
+  );
+
   it('returns a DOWNLOAD_FAILED error naming the attachment when the fetch fails', async () => {
     mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/photo.png', canceled: false });
     mocks.backendRequest.mockRejectedValue(new Error('daemon unreachable'));

@@ -74,6 +74,8 @@ function* openWorkspaceTab(
       ...(typeof data?.line === 'number' ? { line: data.line } : {}),
       ...(typeof data?.gitRootId === 'string' ? { gitRootId: data.gitRootId } : {}),
       ...(typeof data?.gitRootPath === 'string' ? { gitRootPath: data.gitRootPath } : {}),
+      ...(typeof data?.assetId === 'string' ? { assetId: data.assetId } : {}),
+      ...(typeof data?.assetName === 'string' ? { assetName: data.assetName } : {}),
     };
     yield* call(openDockMessageTarget, workspaceId, undefined, target);
     return;

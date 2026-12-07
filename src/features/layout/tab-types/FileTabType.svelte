@@ -163,8 +163,29 @@
   let assetTextContent = $state<string | null>(null);
   let assetIsBinary = $state(false);
   let assetOriginalName = $state<string | null>(null);
+  function sanitizeDownloadName(raw: string, fallbackId?: string): string {
+    const cleaned = raw
+      .replace(/[/\\]+/g, '-')
+      .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+      .trim();
+    if (!cleaned || cleaned === '.' || cleaned === '..') {
+      return fallbackId || 'artifact';
+    }
+    const hasExtension = /\.[A-Za-z0-9]{1,12}$/.test(cleaned);
+    if (!hasExtension && fallbackId) {
+      const extMatch = /\.([A-Za-z0-9]{1,12})$/.exec(fallbackId);
+      if (extMatch) return `${cleaned}.${extMatch[1]}`;
+    }
+    return cleaned;
+  }
+
   const assetDisplayName = $derived(
     assetOriginalName || tabAssetName || assetId || tab.filePath || '',
+  );
+  const assetDownloadName = $derived(
+    assetOriginalName
+      ? sanitizeDownloadName(assetOriginalName, assetId)
+      : sanitizeDownloadName(tabAssetName || assetId || tab.filePath || 'artifact', assetId),
   );
 
   function isTextPreviewableMime(mime?: string): boolean {
@@ -479,7 +500,8 @@
     };
   });
 
-  // Load non-PDF, non-media saved workspace assets via note.readAssetChunk.
+  // Load saved workspace asset metadata (all asset types) and text/binary
+  // content (non-PDF, non-media assets) via note.readAssetChunk.
   $effect(() => {
     const id = assetId;
     const wsId = workspaceId;
@@ -488,9 +510,30 @@
     assetError = null;
     assetOriginalName = null;
     assetLoading = false;
-    if (!id || !wsId || !isActive || isPdfPath || isAllowlistedMediaPath) return;
+    if (!id || !wsId || !isActive) return;
 
     let cancelled = false;
+    if (isPdfPath || isAllowlistedMediaPath) {
+      void (async () => {
+        try {
+          const head = await backendRequest<{ originalName?: string }>('note.readAssetChunk', {
+            workspaceId: wsId,
+            asset: id,
+            offset: 0,
+            length: 1,
+          });
+          if (!cancelled && typeof head?.originalName === 'string' && head.originalName.trim()) {
+            assetOriginalName = head.originalName.trim();
+          }
+        } catch {
+          // Metadata lookup is best-effort for PDF/media download naming.
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+
     assetLoading = true;
     void (async () => {
       try {
@@ -511,6 +554,15 @@
             length: ASSET_CHUNK_BYTES,
           });
           if (cancelled) return;
+          if (
+            !Number.isInteger(chunk?.size) ||
+            chunk.size < 0 ||
+            !Number.isInteger(chunk?.bytesRead) ||
+            chunk.bytesRead < 0 ||
+            typeof chunk?.content !== 'string'
+          ) {
+            throw new Error('Invalid asset chunk response');
+          }
           if (offset === 0) {
             if (typeof chunk.originalName === 'string' && chunk.originalName.trim()) {
               assetOriginalName = chunk.originalName.trim();
@@ -521,8 +573,13 @@
               return;
             }
             bytes = new Uint8Array(total);
+          } else if (chunk.size !== total) {
+            throw new Error('Asset size changed while reading');
           }
           const decoded = atob(chunk.content);
+          if (decoded.length !== chunk.bytesRead || offset + decoded.length > total) {
+            throw new Error('Asset chunk length mismatch');
+          }
           for (let i = 0; i < decoded.length; i++) {
             const code = decoded.charCodeAt(i);
             if (code === 0) {
@@ -532,7 +589,9 @@
             bytes![offset + i] = code;
           }
           offset += chunk.bytesRead;
-          if (chunk.bytesRead === 0) break;
+          if (chunk.bytesRead === 0 && offset < total) {
+            throw new Error('Unexpected end of asset stream');
+          }
         } while (offset < total);
         if (cancelled) return;
         try {
@@ -726,7 +785,7 @@
       if (!workspaceId || downloading) return;
       downloading = true;
       try {
-        const result = await downloadWorkspaceAsset(workspaceId, assetId, assetDisplayName);
+        const result = await downloadWorkspaceAsset(workspaceId, assetId, assetDownloadName);
         if (!result?.success && !result?.canceled) {
           notify.error(result?.error?.message || m.layout_fileTab_downloadFailed_error());
         }
@@ -902,7 +961,7 @@
       </div>
     {:else if workspaceMediaUrl}
       <FileViewer
-        filePath={assetId ? assetDisplayName : (resolvedWorkspaceMediaPath ?? tab.filePath)}
+        filePath={assetId ? tab.filePath : (resolvedWorkspaceMediaPath ?? tab.filePath)}
         sourceUrl={workspaceMediaUrl}
         onDownload={handleDownloadFile}
         allowDownload={assetId ? !downloading : !isReadOnly && downloadReady}
@@ -969,7 +1028,7 @@
       {@const isSvgFile = tab.filePath?.toLowerCase().endsWith('.svg')}
       {#if isSvgFile}
         <FileViewer
-          filePath={assetId ? assetDisplayName : tab.filePath || ''}
+          filePath={tab.filePath || ''}
           {fileContent}
           language={fileLanguage}
           isBinary={isFileBinary}

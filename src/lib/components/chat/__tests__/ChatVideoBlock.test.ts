@@ -268,16 +268,31 @@ describe('video media provenance', () => {
     await rerender({ allowFileMedia: false });
     expect(container.querySelector('video')?.getAttribute('poster')).toBeNull();
   });
-  it('preserves note-asset playback and poster for node agents', () => {
+  it('preserves same-workspace note-asset playback and poster for node agents', () => {
     const url = 'workspace-asset://ws/demo.mp4';
     const poster = 'workspace-asset://ws/poster.png';
     const { container } = render(ChatVideoBlock, {
       source: { kind: 'workspace', url, mimeType: 'video/mp4' },
+      workspaceId: 'ws',
       poster,
       allowFileMedia: false,
     });
     expect(container.querySelector('video')?.getAttribute('src')).toBe(url);
     expect(container.querySelector('video')?.getAttribute('poster')).toBe(poster);
+  });
+  it.each([
+    ['cross-workspace asset', 'ws', 'workspace-asset://other-ws/poster.png'],
+    ['missing workspaceId', undefined, 'workspace-asset://ws/poster.png'],
+    ['non-image asset', 'ws', 'workspace-asset://ws/report.pdf'],
+    ['cross-workspace file', 'ws', 'workspace-file://other-ws/poster.png'],
+  ])('drops unsafe %s video posters', (_label, workspaceId, poster) => {
+    const { container } = render(ChatVideoBlock, {
+      source: { kind: 'workspace', url: 'workspace-asset://ws/demo.mp4', mimeType: 'video/mp4' },
+      workspaceId,
+      poster,
+      allowFileMedia: true,
+    });
+    expect(container.querySelector('video')?.getAttribute('poster')).toBeNull();
   });
   it('unmounts an open file-backed lightbox when placement changes', async () => {
     const { rerender } = render(ChatVideoBlock, {

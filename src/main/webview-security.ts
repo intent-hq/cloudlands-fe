@@ -765,7 +765,7 @@ function isAllowedMicrophoneRequest(
 
 /**
  * True when a URL belongs to the app's own renderer: the internal app
- * protocols (app://, workspace-asset://) or the dev server in development.
+ * protocol (app://) or the dev server in development.
  */
 function isAppShellUrl(url: string): boolean {
   try {

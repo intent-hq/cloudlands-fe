@@ -6,5 +6,7 @@ export type WorkspaceWindowTarget =
       line?: number;
       gitRootId?: string;
       gitRootPath?: string;
+      assetId?: string;
+      assetName?: string;
     }
   | { type: 'note'; noteId: string };
