@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   showSaveDialog: vi.fn(),
   stat: vi.fn(),
   copyFile: vi.fn(),
+  writeFile: vi.fn(),
   open: vi.fn(),
   unlink: vi.fn(),
   renameWithRetry: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock('fs', () => ({
     promises: {
       stat: mocks.stat,
       copyFile: mocks.copyFile,
+      writeFile: mocks.writeFile,
       open: mocks.open,
       unlink: mocks.unlink,
     },
@@ -39,6 +41,7 @@ vi.mock('fs', () => ({
   promises: {
     stat: mocks.stat,
     copyFile: mocks.copyFile,
+    writeFile: mocks.writeFile,
     open: mocks.open,
     unlink: mocks.unlink,
   },
@@ -520,5 +523,80 @@ describe('file:download-attachment IPC handler', () => {
       },
     });
     expect(result.error.message).not.toContain('daemon unreachable');
+  });
+});
+
+function getSaveMarkdownHandler(): Function {
+  setupFileIPC();
+  const handler = mocks.handlers.get(IPC_CHANNELS.FILE.SAVE_MARKDOWN);
+  expect(handler).toBeDefined();
+  return handler as Function;
+}
+
+describe('file:save-markdown IPC handler', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.handlers.clear();
+    mocks.writeFile.mockResolvedValue(undefined);
+    mocks.unlink.mockResolvedValue(undefined);
+    mocks.renameWithRetry.mockResolvedValue(undefined);
+  });
+
+  it('prompts with a .md filter and writes UTF-8 atomically', async () => {
+    mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/Spec.md', canceled: false });
+
+    const result = await getSaveMarkdownHandler()(
+      {},
+      { content: '# Spec\n\nDetails', fileName: 'Spec.md' },
+    );
+
+    expect(mocks.showSaveDialog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        defaultPath: 'Spec.md',
+        filters: [{ name: expect.any(String), extensions: ['md'] }],
+      }),
+    );
+    const stagedPath = mocks.writeFile.mock.calls[0]?.[0];
+    expect(stagedPath).toMatch(/^\/dest\/Spec\.md\.\d+-[a-z0-9]+\.tmp$/);
+    expect(mocks.writeFile).toHaveBeenCalledWith(stagedPath, '# Spec\n\nDetails', 'utf-8');
+    expect(mocks.renameWithRetry).toHaveBeenCalledWith(stagedPath, '/dest/Spec.md');
+    expect(result).toEqual({ success: true, data: { filePath: '/dest/Spec.md' } });
+  });
+
+  it('sanitizes traversal segments and appends .md when missing', async () => {
+    mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/plan.md', canceled: false });
+
+    await getSaveMarkdownHandler()({}, { content: 'body', fileName: '../nested/plan' });
+
+    expect(mocks.showSaveDialog).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultPath: '..-nested-plan.md' }),
+    );
+  });
+
+  it('returns canceled without writing when the save dialog is dismissed', async () => {
+    mocks.showSaveDialog.mockResolvedValue({ filePath: undefined, canceled: true });
+
+    const result = await getSaveMarkdownHandler()({}, { content: 'body', fileName: 'Spec.md' });
+
+    expect(result).toEqual({ success: false, canceled: true });
+    expect(mocks.writeFile).not.toHaveBeenCalled();
+    expect(mocks.renameWithRetry).not.toHaveBeenCalled();
+  });
+
+  it('cleans up the temp file and returns SAVE_MARKDOWN_FAILED when rename fails', async () => {
+    mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/Spec.md', canceled: false });
+    mocks.renameWithRetry.mockRejectedValue(new Error('disk full'));
+
+    const result = await getSaveMarkdownHandler()({}, { content: 'body', fileName: 'Spec.md' });
+
+    const stagedPath = mocks.writeFile.mock.calls[0]?.[0];
+    expect(mocks.unlink).toHaveBeenCalledWith(stagedPath);
+    expect(result).toEqual({
+      success: false,
+      error: {
+        code: 'SAVE_MARKDOWN_FAILED',
+        message: expect.stringContaining('Spec.md'),
+      },
+    });
   });
 });

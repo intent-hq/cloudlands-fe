@@ -416,6 +416,11 @@ export const FileDownloadAttachmentSchema = z.object({
   fileName: z.string().min(1, 'File name is required'),
 });
 
+export const FileSaveMarkdownSchema = z.object({
+  content: z.string(),
+  fileName: z.string().min(1, 'File name is required').max(255, 'File name too long'),
+});
+
 export const FileReadDirWithStatsSchema = z.object({
   path: z.string().min(1, 'Path is required'),
 });
