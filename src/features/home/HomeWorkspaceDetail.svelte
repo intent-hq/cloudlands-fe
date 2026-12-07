@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { observeOverflow } from '$lib/actions/observe-overflow';
   import * as Tooltip from '$lib/components/ui/tooltip';
   import { onMount, untrack } from 'svelte';
   import HomeWorkspaceChat from './HomeWorkspaceChat.svelte';
@@ -46,6 +47,12 @@
   const displayTitle = $derived(
     workspace.title.trim() ? workspace.title : m.workspace_links_untitled_label(),
   );
+  let titleOverflow = $state(false);
+  let titleTooltipOpen = $state(false);
+  function updateTitleOverflow(value: boolean) {
+    titleOverflow = value;
+    if (!value) titleTooltipOpen = false;
+  }
   // Home keys this panel by workspace ID, matching the chat's subscription lifetime.
   const workspaceId = untrack(() => workspace.id);
   const agents$ = selectAllWorkspaceAgents(workspaceId);
@@ -95,7 +102,12 @@
     <div class="flex min-w-0 items-center gap-3">
       <h2 class="-ml-2 min-w-0 flex-1">
         <Tooltip.Provider>
-          <Tooltip.Root>
+          <Tooltip.Root
+            disabled={!titleOverflow}
+            bind:open={
+              () => titleTooltipOpen, (value) => (titleTooltipOpen = value && titleOverflow)
+            }
+          >
             <Tooltip.Trigger>
               {#snippet child({ props: titleTooltipProps })}
                 <Button
@@ -106,7 +118,10 @@
                   aria-label={m.home_open_workspace()}
                   onclick={openWorkspace}
                 >
-                  <span class="min-w-0 line-clamp-2 [overflow-wrap:anywhere]">{displayTitle}</span>
+                  <span
+                    class="min-w-0 line-clamp-2 [overflow-wrap:anywhere]"
+                    use:observeOverflow={updateTitleOverflow}>{displayTitle}</span
+                  >
                   <Fa icon={faArrowRight} class="shrink-0 text-muted-foreground" size="sm" />
                 </Button>
               {/snippet}

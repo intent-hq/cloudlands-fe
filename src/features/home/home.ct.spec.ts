@@ -1,6 +1,52 @@
-import { expect, test } from '../../test/ct-test';
+import { expect, installPausedClock, test } from '../../test/ct-test';
 import Preview from './home.preview.svelte';
 import IntegrationPreview from './home-integrations.preview.svelte';
+
+for (const scenario of ['populated', 'board'] as const) {
+  test(`Home ${scenario === 'board' ? 'board' : 'list'} reveals only clipped workspace titles`, async ({
+    mount,
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 1140, height: 860 });
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+    await page.evaluate(() => {
+      document.documentElement.classList.remove('light');
+      document.documentElement.classList.add('dark');
+    });
+    const component = await mount(Preview, { props: { scenario, height: 860 } });
+    const workspace = component.locator('[data-home-workspace="home-review"]');
+    const shortTitle = 'Onboarding';
+    const longTitle =
+      'Review the new onboarding flow and document every accessibility improvement for the next release';
+    const rename = (value: string) =>
+      page.evaluate(
+        (title) => window.__homeWorkspacePreview!.setTitle('home-review', title),
+        value,
+      );
+
+    await rename(longTitle);
+    await workspace.getByText(longTitle, { exact: true }).hover();
+    await expect(page.getByRole('tooltip').filter({ hasText: longTitle }).first()).toBeVisible();
+    await testInfo.attach('clipped-title', {
+      body: await page.screenshot(),
+      contentType: 'image/png',
+    });
+
+    await rename(shortTitle);
+    const shortLabel = workspace.getByText(shortTitle, { exact: true });
+    await expect(shortLabel).toBeVisible();
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await page.mouse.move(0, 0);
+    await installPausedClock(page);
+    await shortLabel.hover({ force: true });
+    await page.clock.runFor(800);
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await testInfo.attach('fitting-title', {
+      body: await page.screenshot(),
+      contentType: 'image/png',
+    });
+  });
+}
 
 for (const theme of ['light', 'dark'] as const) {
   test(`Home destination labels remain readable after keyboard selection in ${theme} mode`, async ({

@@ -10,6 +10,7 @@
   import Fa from '$lib/components/shared/icons/FaWrapper.svelte';
   import { faThumbtack } from '$lib/icons/phosphor-icons';
   import HomeWorkspaceStatus from './HomeWorkspaceStatus.svelte';
+  import HomeWorkspaceTitle from './HomeWorkspaceTitle.svelte';
   import HomeWorkspacePullBadge from './HomeWorkspacePullBadge.svelte';
   import HomeWorkspacePurgedBadge from './HomeWorkspacePurgedBadge.svelte';
   import WorkspaceHomeMarker from '$features/workspace-home/components/WorkspaceHomeMarker.svelte';
@@ -105,18 +106,10 @@
 >
   <span class="flex items-start justify-between gap-3">
     <WorkspaceMicroKeySlot workspaceId={workspace.id} />
-    <Tooltip.Provider
-      ><Tooltip.Root
-        ><Tooltip.Trigger
-          >{#snippet child({ props: homeTooltipProps })}<span
-              {...homeTooltipProps}
-              class="min-w-0 flex-1 line-clamp-2 [overflow-wrap:anywhere] font-medium"
-            >
-              {displayTitle}
-            </span>{/snippet}</Tooltip.Trigger
-        ><Tooltip.Content>{displayTitle}</Tooltip.Content></Tooltip.Root
-      ></Tooltip.Provider
-    >
+    <HomeWorkspaceTitle
+      title={displayTitle}
+      class="min-w-0 flex-1 line-clamp-2 [overflow-wrap:anywhere] font-medium"
+    />
     <span class="mt-0.5 flex shrink-0 items-center gap-2">
       {#if pinned}
         <span

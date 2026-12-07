@@ -21,6 +21,7 @@
   import { tick, untrack } from 'svelte';
   import HomeActivityTime from './HomeActivityTime.svelte';
   import HomeWorkspaceStatus from './HomeWorkspaceStatus.svelte';
+  import HomeWorkspaceTitle from './HomeWorkspaceTitle.svelte';
   import HomeWorkspacePullBadge from './HomeWorkspacePullBadge.svelte';
   import HomeWorkspacePurgedBadge from './HomeWorkspacePurgedBadge.svelte';
   import WorkspaceHomeMarker from '$features/workspace-home/components/WorkspaceHomeMarker.svelte';
@@ -189,16 +190,7 @@
     {/snippet}
     {#snippet title()}
       <span class="home-row-line">
-        <Tooltip.Provider
-          ><Tooltip.Root
-            ><Tooltip.Trigger
-              >{#snippet child({ props: homeTooltipProps })}<span
-                  {...homeTooltipProps}
-                  class="home-row-title truncate font-medium">{displayTitle}</span
-                >{/snippet}</Tooltip.Trigger
-            ><Tooltip.Content>{displayTitle}</Tooltip.Content></Tooltip.Root
-          ></Tooltip.Provider
-        >
+        <HomeWorkspaceTitle title={displayTitle} class="home-row-title truncate font-medium" />
         <span class="home-row-description flex min-w-0 items-center gap-2">
           <HomeWorkspacePullBadge workspace={item} />
           {#if pullRequestCount > 1}
