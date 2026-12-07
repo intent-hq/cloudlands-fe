@@ -194,4 +194,38 @@ describe('channels marked forwarded in the IPC registry', () => {
       expect((second as { machineIds: string[] }).machineIds).not.toContain('mutated');
     });
   });
+
+  describe('with the browser-mock bridge (0.0.0-browser)', () => {
+    let saved: unknown;
+
+    beforeEach(() => {
+      saved = (window as unknown as BridgeWindow).electronAPI;
+    });
+
+    afterEach(() => {
+      (window as unknown as BridgeWindow).electronAPI = saved;
+    });
+
+    it('returns every forwarded channel browser fallback without recursing', async () => {
+      let depth = 0;
+      const invokeSpy = vi.fn((channel: string, payload?: unknown) => {
+        if (++depth > 2) {
+          throw new Error(`Recursive mock bridge invoke on '${channel}'`);
+        }
+        return mockInvoke(channel, payload).finally(() => {
+          depth -= 1;
+        });
+      });
+      (window as unknown as BridgeWindow).electronAPI = {
+        versions: { electron: '0.0.0-browser' },
+        invoke: invokeSpy,
+      };
+
+      const arg = { id: 'm1' };
+      for (const [channel, browserFallback] of FORWARDED_IPC_CHANNELS.entries()) {
+        await expect(mockInvoke(channel, arg)).resolves.toEqual(browserFallback(arg));
+      }
+      expect(invokeSpy).not.toHaveBeenCalled();
+    });
+  });
 });

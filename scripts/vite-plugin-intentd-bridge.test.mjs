@@ -272,7 +272,8 @@ describe('intentd Vite bridge', () => {
 
     vi.stubEnv('INTENT_BUILD_TARGET', '');
     const electron = configure({ command: 'serve', mode: 'development', isPreview: false });
-    expect(electron.server.warmup).toBeUndefined();
+    // Electron warms the app entries but not the sandbox route.
+    expect(electron.server.warmup.clientFiles).toHaveLength(2);
   });
 
   it('resolves trimmed socket overrides before platform defaults', () => {

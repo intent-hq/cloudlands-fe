@@ -5103,6 +5103,8 @@
   "settings_appearance_chatContentWidth_label": "Pleine largeur",
   "settings_appearance_collapseIntermediateOutput_description": "Regroupe le travail d’un tour terminé sur une ligne au-dessus de la réponse finale de l’agent.",
   "settings_appearance_collapseIntermediateOutput_label": "Réduire les sorties intermédiaires",
+  "settings_appearance_contextUsage_description": "Affichez l’utilisation du contexte dans la zone de saisie.",
+  "settings_appearance_contextUsage_label": "Utilisation du contexte",
   "settings_appearance_collapseToolRuns_description": "Regroupe les appels d’outils et étapes de réflexion consécutifs du chat en une seule ligne dépliable.",
   "settings_appearance_collapseToolRuns_label": "Réduire l’activité des outils",
   "settings_appearance_menuBarAutoHide_description": "Masque les menus Fichier, Édition et Affichage jusqu’à ce que vous appuyiez sur Alt.",

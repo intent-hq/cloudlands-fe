@@ -333,6 +333,7 @@ const SEEDER_FORWARD =
  * are audited instead.
  */
 const DYNAMIC_INVOKE_WRAPPERS: ReadonlyMap<string, string> = new Map<string, string>([
+  ['store/renderer/seeders/forwarded-channels-seeder.ts :: <anonymous>(channel)', SEEDER_FORWARD],
   [
     'store/renderer/seeders/remote-machines-bridge-seeder.ts :: <anonymous>(channel)',
     SEEDER_FORWARD,

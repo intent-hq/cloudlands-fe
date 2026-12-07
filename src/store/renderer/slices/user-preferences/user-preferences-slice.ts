@@ -74,6 +74,7 @@ export type UserPreferencesState = {
   collapseToolRuns: boolean;
   /** Whether a finished turn's work folds behind one "Worked for" row above its final reply. */
   collapseIntermediateOutput: boolean;
+  showContextUsageInPromptBox: boolean;
   /** ⌘Enter (`chat.force-send`) steers a busy steerable agent instead of interrupting it. */
   forceSendSteers: boolean;
   shellTransparencyEnabled: boolean;
@@ -177,6 +178,7 @@ export const initialState: UserPreferencesStoreState = {
   chatContentWidth: 'full',
   collapseToolRuns: true,
   collapseIntermediateOutput: false,
+  showContextUsageInPromptBox: false,
   forceSendSteers: false,
   shellTransparencyEnabled: true,
   // Unsaved, on for Intent OS (main mirrors the same default).
@@ -412,6 +414,10 @@ export const toggleChatAurora = chatAuroraPreference.toggleAction;
 
 export const setChatContentWidth = createAction<[width: ChatContentWidth]>(
   'userPreferences/setChatContentWidth',
+);
+
+export const setShowContextUsageInPromptBox = createAction<[enabled: boolean]>(
+  'userPreferences/setShowContextUsageInPromptBox',
 );
 
 const collapseToolRunsPreference = createBooleanPreference<UserPreferencesStoreState>({
@@ -696,6 +702,11 @@ userPreferencesReducer.with(setChatContentWidth, (state, { payload: [width] }) =
 );
 collapseToolRunsPreference.register(userPreferencesReducer);
 collapseIntermediateOutputPreference.register(userPreferencesReducer);
+userPreferencesReducer.with(setShowContextUsageInPromptBox, (state, { payload: [enabled] }) =>
+  state.showContextUsageInPromptBox === enabled
+    ? state
+    : { ...state, showContextUsageInPromptBox: enabled },
+);
 forceSendSteersPreference.register(userPreferencesReducer);
 shellTransparencyPreference.register(userPreferencesReducer);
 menuBarAutoHidePreference.register(userPreferencesReducer);

@@ -4,6 +4,40 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.439.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.438.0...v2.439.0) (2026-12-07)
+
+
+### 🚀 Features
+
+* choose where agent context usage appears ([#5497](https://github.com/intent-hq/cloudlands-fe/issues/5497)) ([2c0af21](https://github.com/intent-hq/cloudlands-fe/commit/2c0af211dbb8c793815c35a0b8f60d77610f0a7a))
+
+
+### 🐛 Bug Fixes
+
+* **ipc:** guard forwarded channel seeder on Electron platform ([#5500](https://github.com/intent-hq/cloudlands-fe/issues/5500)) ([547068c](https://github.com/intent-hq/cloudlands-fe/commit/547068c3e74282a20a8c2e1ea7b0c8d8a7347ca3))
+* **model-picker:** stop the unavailable-model fallback loop and duplicate toasts ([#5502](https://github.com/intent-hq/cloudlands-fe/issues/5502)) ([cf6d075](https://github.com/intent-hq/cloudlands-fe/commit/cf6d07511e73b3181f28658dd4c77fba0b460ce0))
+* show Home title tooltips only when clipped ([#5499](https://github.com/intent-hq/cloudlands-fe/issues/5499)) ([eff8797](https://github.com/intent-hq/cloudlands-fe/commit/eff879793556e129fb9a0999635ad8630309e05b))
+
+## [2.438.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.437.0...v2.438.0) (2026-12-07)
+
+
+### 🚀 Features
+
+* **files:** open, preview, and download general workspace-asset files ([#5486](https://github.com/intent-hq/cloudlands-fe/issues/5486)) ([36546eb](https://github.com/intent-hq/cloudlands-fe/commit/36546eb1d0dd3a2927e33de7b32889ced07eed74))
+* **home:** model archived and purged states as a tucked card footer ([#5490](https://github.com/intent-hq/cloudlands-fe/issues/5490)) ([f740baa](https://github.com/intent-hq/cloudlands-fe/commit/f740baafef9d4852c1a86a41cfdc292e625a0409))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.371 ([#5501](https://github.com/intent-hq/cloudlands-fe/issues/5501)) ([4cda9c2](https://github.com/intent-hq/cloudlands-fe/commit/4cda9c2d19bb43186e380e13c73775c982a7f24b))
+* **composer:** keep expired context ring icon-only without Expired label ([#5491](https://github.com/intent-hq/cloudlands-fe/issues/5491)) ([316e916](https://github.com/intent-hq/cloudlands-fe/commit/316e91625acb5afce0ee4bab721d7aed333ec968))
+* **composer:** tint only the expired context ring ([#5495](https://github.com/intent-hq/cloudlands-fe/issues/5495)) ([a9aa0f2](https://github.com/intent-hq/cloudlands-fe/commit/a9aa0f21867aaca9ef7025628d62612565460229))
+
+
+### ⚡ Performance
+
+* **dev:** open the app from pnpm run dev in ~20 s instead of ~3 min ([#5474](https://github.com/intent-hq/cloudlands-fe/issues/5474)) ([37817d0](https://github.com/intent-hq/cloudlands-fe/commit/37817d02a2794e27367482d8ae6d58bbd56e0099))
+
 ## [2.437.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.436.0...v2.437.0) (2026-12-07)
 
 

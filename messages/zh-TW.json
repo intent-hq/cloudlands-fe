@@ -5103,6 +5103,8 @@
   "settings_appearance_chatContentWidth_label": "全寬",
   "settings_appearance_collapseIntermediateOutput_description": "將已完成回合的工作摺疊為代理最終回覆上方的一列。",
   "settings_appearance_collapseIntermediateOutput_label": "摺疊中間輸出",
+  "settings_appearance_contextUsage_description": "在輸入框中顯示上下文用量。",
+  "settings_appearance_contextUsage_label": "上下文用量",
   "settings_appearance_collapseToolRuns_description": "將聊天中連續的工具呼叫和思考步驟合併為一列，可展開查看。",
   "settings_appearance_collapseToolRuns_label": "摺疊工具活動",
   "settings_appearance_menuBarAutoHide_description": "在按下 Alt 鍵之前隱藏「檔案」、「編輯」和「檢視」選單。",

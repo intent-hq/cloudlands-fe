@@ -5103,6 +5103,8 @@
   "settings_appearance_chatContentWidth_label": "全幅",
   "settings_appearance_collapseIntermediateOutput_description": "完了したターンの作業を、エージェントの最終回答の上の 1 行にまとめます。",
   "settings_appearance_collapseIntermediateOutput_label": "途中の出力を折りたたむ",
+  "settings_appearance_contextUsage_description": "入力欄にコンテキスト使用量を表示します。",
+  "settings_appearance_contextUsage_label": "コンテキスト使用量",
   "settings_appearance_collapseToolRuns_description": "チャット内で連続するツール呼び出しと思考ステップを、展開できる 1 行にまとめます。",
   "settings_appearance_collapseToolRuns_label": "ツールの動作を折りたたむ",
   "settings_appearance_menuBarAutoHide_description": "Alt キーを押すまで、ファイル、編集、表示メニューを隠します。",

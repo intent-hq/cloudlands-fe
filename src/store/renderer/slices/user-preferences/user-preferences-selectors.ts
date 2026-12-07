@@ -91,6 +91,10 @@ export const selectCondensedConversation = store.createSelector((state) => {
   );
 });
 
+export const selectShowContextUsageInPromptBox = store.createSelector(
+  (state) => state.userPreferences?.showContextUsageInPromptBox ?? false,
+);
+
 export const selectForceSendSteers = store.createSelector((state) => {
   return state.userPreferences?.forceSendSteers ?? false;
 });

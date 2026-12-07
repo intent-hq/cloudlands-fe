@@ -357,6 +357,8 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
     m.settings_appearance_collapseToolRuns_label(),
     m.settings_appearance_collapseIntermediateOutput_description(),
     m.settings_appearance_collapseIntermediateOutput_label(),
+    m.settings_appearance_contextUsage_label(),
+    m.settings_appearance_contextUsage_description(),
   ],
   'menu-bar-auto-hide': () => [
     m.settings_appearance_menuBarAutoHide_description(),
