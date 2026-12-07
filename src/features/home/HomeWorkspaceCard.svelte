@@ -1,7 +1,8 @@
 <!--
   A Home workspace card (Board and Lineage views): title, status, summary, repository, pull
   request and time. Click selects (Cmd/Ctrl toggles, Shift extends), a double click or
-  Cmd/Ctrl+Enter opens, and the context menu opens the workspace menu.
+  Cmd/Ctrl+Enter opens, a middle click or Cmd/Ctrl-click on the title opens a background
+  tab, and the context menu opens the workspace menu.
 -->
 <script lang="ts">
   import WorkspaceMicroKeySlot from '$features/hardware-console/components/WorkspaceMicroKeySlot.svelte';
@@ -17,7 +18,13 @@
   import GitHubAvatar from '$lib/components/ui/GitHubAvatar.svelte';
   import type { Workspace } from '$shared/types';
   import { m } from '$shared/paraglide/messages.js';
-  import { openHomeWorkspaceFromEvent, type HomeDoubleClickOpener } from './home-workspace-opening';
+  import {
+    openHomeWorkspaceFromEvent,
+    openHomeWorkspaceInBackgroundFromEvent,
+    type HomeDoubleClickOpener,
+  } from './home-workspace-opening';
+  import { store } from '$store/renderer/store';
+  import { restoreWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
   import { isHomeRangeClick, isHomeSelectionToggle } from './home-multi-select';
 
   let {
@@ -58,6 +65,7 @@
     class?: string;
   } = $props();
 
+  const openInBackground = (id: string) => store.dispatch(restoreWorkspaceTab(id));
   const displayTitle = $derived(
     workspace.title.trim() ? workspace.title : m.workspace_links_untitled_label(),
   );
@@ -82,13 +90,16 @@
     if (suppressClick) suppressClick.active = false;
   }}
   onmousedown={(event) => {
-    if (isHomeRangeClick(event)) event.preventDefault();
+    if (isHomeRangeClick(event) || event.button === 1) event.preventDefault();
   }}
+  onauxclick={(event) =>
+    openHomeWorkspaceInBackgroundFromEvent(event, workspace.id, openInBackground)}
   onclick={(event) => {
     if (suppressClick?.active) {
       event.preventDefault();
       return;
     }
+    if (openHomeWorkspaceInBackgroundFromEvent(event, workspace.id, openInBackground)) return;
     doubleClick.arm(event, workspace.id);
     if (isHomeSelectionToggle(event)) ontoggleselect(workspace.id);
     else if (isHomeRangeClick(event)) onrangeselect(workspace.id);
@@ -112,7 +123,7 @@
               {...homeTooltipProps}
               class="min-w-0 flex-1 line-clamp-2 [overflow-wrap:anywhere] font-medium"
             >
-              {displayTitle}
+              <span data-home-workspace-title>{displayTitle}</span>
             </span>{/snippet}</Tooltip.Trigger
         ><Tooltip.Content>{displayTitle}</Tooltip.Content></Tooltip.Root
       ></Tooltip.Provider
