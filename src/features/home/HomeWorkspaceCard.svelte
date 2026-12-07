@@ -82,7 +82,7 @@
   active={selected}
   aria-pressed={selected}
   wrapContent={false}
-  class="h-auto min-w-0 w-full shrink-0 flex-col items-stretch whitespace-normal rounded-xl gap-0 p-3 text-left shadow-xs {className}"
+  class="h-auto min-w-0 w-full shrink-0 flex-col items-stretch justify-start whitespace-normal rounded-xl gap-0 p-3 text-left shadow-xs {className}"
   {draggable}
   {ondragstart}
   {ondragend}
@@ -114,7 +114,7 @@
   aria-label={displayTitle}
   aria-describedby={pinned ? `home-board-pinned-${workspace.id}` : undefined}
 >
-  <span class="flex items-start justify-between gap-3">
+  <span class="flex shrink-0 items-start justify-between gap-3">
     <WorkspaceMicroKeySlot workspaceId={workspace.id} />
     <Tooltip.Provider
       ><Tooltip.Root
@@ -146,13 +146,14 @@
   </span>
   {#if workspace.statusMessage}
     <span
-      class="home-workspace-summary mt-2 line-clamp-2 [overflow-wrap:anywhere] type-caption text-muted-foreground"
+      class="home-workspace-summary mt-2 shrink-0 line-clamp-2 [overflow-wrap:anywhere] type-caption text-muted-foreground"
     >
       {workspace.statusMessage}
     </span>
   {/if}
   <span
-    class="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 type-caption text-muted-foreground"
+    class="mt-3 flex min-w-0 shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap type-caption text-muted-foreground"
+    data-home-card-footer
   >
     {#if showRepository && repositoryLabel}
       <Tooltip.Provider
@@ -160,7 +161,10 @@
           ><Tooltip.Trigger
             >{#snippet child({ props: homeTooltipProps })}<span
                 {...homeTooltipProps}
-                class="flex min-w-0 max-w-[min(70%,16rem)] items-center gap-1.5"
+                class="flex flex-1 max-w-max items-center gap-1.5 overflow-hidden {workspace.repositoryOwner
+                  ? 'min-w-4'
+                  : 'min-w-0'}"
+                data-home-card-repo
               >
                 {#if workspace.repositoryOwner}
                   <GitHubAvatar identity={workspace.repositoryOwner} class="shrink-0 rounded-sm" />
@@ -172,7 +176,10 @@
       >
     {/if}
     {#if workspace.pullRequests?.length || workspace.activePullRequest}
-      <HomeWorkspacePullBadge {workspace} />
+      <HomeWorkspacePullBadge
+        {workspace}
+        class={showRepository && repositoryLabel ? 'shrink max-w-[52%]' : 'shrink'}
+      />
     {/if}
     <span class="ml-auto flex shrink-0 items-center gap-2">
       <HomeWorkspacePurgedBadge {workspace} />

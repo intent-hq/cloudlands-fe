@@ -6,8 +6,9 @@
   import { PullRequestStatus, type Workspace } from '$shared/types';
   import { getPrStatusAppearance } from '$lib/utils/pr-status-appearance';
   import { isPlainFolderWorkspace } from '$lib/utils/plain-folder-workspace';
+  import { cn } from '$lib/utils.js';
 
-  let { workspace }: { workspace: Workspace } = $props();
+  let { workspace, class: className = '' }: { workspace: Workspace; class?: string } = $props();
   // Plain folders have no PRs, so the row shows no PR badge.
   const plainFolder = $derived(isPlainFolderWorkspace(workspace));
   const candidates = $derived(
@@ -64,7 +65,12 @@
       ><Tooltip.Trigger
         >{#snippet child({ props: homeTooltipProps })}<span
             {...homeTooltipProps}
-            class="inline-flex min-w-0 max-w-full shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs {appearance.backgroundClass} {appearance.foregroundClass}"
+            class={cn(
+              'inline-flex min-w-0 max-w-full shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs',
+              appearance.backgroundClass,
+              appearance.foregroundClass,
+              className,
+            )}
             data-home-workspace-pr-badge
             data-pr-status={appearance.kind}
           >

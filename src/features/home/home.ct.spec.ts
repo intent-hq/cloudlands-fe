@@ -386,6 +386,12 @@ for (const { width, scenario, reason } of [
       expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
         true,
       );
+      expect(
+        await card.evaluate(
+          (element) =>
+            element.querySelector('[data-home-card-footer]')?.getBoundingClientRect().height ?? 0,
+        ),
+      ).toBeLessThanOrEqual(28);
       await card.focus();
       await page.keyboard.press('Shift+F10');
       await expect(
@@ -801,4 +807,101 @@ test('Home sidebar removes a deleted local folder that still has workspaces', as
   await expect(local).toHaveCount(0);
   await expect(sidebar.getByRole('button', { name: /^Hidden/ })).toHaveCount(0);
   await expect(component.getByRole('option', { name: /local-tools/ }).first()).toBeVisible();
+});
+
+test('Home lineage cards keep repo, PR pill and activity on one line without truncating content', async ({
+  mount,
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const component = await mount(Preview, { props: { scenario: 'lineage' } });
+  const lineage = component.locator('[data-home-lineage]');
+  const cards = lineage.locator('[data-home-lineage-card] [data-home-workspace]');
+  await expect(cards).toHaveCount(6);
+
+  for (const card of await cards.all()) {
+    const metrics = await card.evaluate((element) => {
+      const cardRect = element.getBoundingClientRect();
+      const summary = element.querySelector<HTMLElement>('.home-workspace-summary');
+      const footer = element.querySelector<HTMLElement>('[data-home-card-footer]');
+      const repo = element.querySelector<HTMLElement>('[data-home-card-repo]');
+      const pill = element.querySelector<HTMLElement>('[data-home-workspace-pr-badge]');
+      const time = element.querySelector<HTMLElement>('[data-home-card-time]');
+
+      const summaryLineHeight = summary ? parseFloat(getComputedStyle(summary).lineHeight) : 0;
+      const summaryRect = summary?.getBoundingClientRect() ?? null;
+      const footerRect = footer?.getBoundingClientRect() ?? null;
+      const repoRect = repo?.getBoundingClientRect() ?? null;
+      const pillRect = pill?.getBoundingClientRect() ?? null;
+      const timeRect = time?.getBoundingClientRect() ?? null;
+
+      return {
+        id: element.getAttribute('data-home-workspace'),
+        horizontalOverflow: element.scrollWidth - element.clientWidth,
+        verticalOverflow: element.scrollHeight - element.clientHeight,
+        cardRight: cardRect.right,
+        cardBottom: cardRect.bottom,
+        summaryTwoLines: summary ? summary.scrollHeight > summaryLineHeight * 1.5 : false,
+        summaryHeight: summaryRect?.height ?? 0,
+        summaryMinTwoLineHeight: Math.floor(summaryLineHeight * 2) - 1,
+        footerHeight: footerRect?.height ?? 0,
+        footerBottom: footerRect?.bottom ?? 0,
+        hasRepo: repo !== null,
+        repoWidth: repoRect?.width ?? 0,
+        hasPill: pill !== null,
+        pillWidth: pillRect?.width ?? 0,
+        items: [repoRect, pillRect, timeRect]
+          .filter((rect): rect is DOMRect => rect !== null)
+          .map((rect) => ({
+            left: rect.left,
+            right: rect.right,
+            centerY: (rect.top + rect.bottom) / 2,
+          })),
+        timeRect: timeRect
+          ? { left: timeRect.left, right: timeRect.right, width: timeRect.width }
+          : null,
+      };
+    });
+
+    expect(metrics.horizontalOverflow, `${metrics.id} horizontal overflow`).toBeLessThanOrEqual(0);
+    expect(metrics.verticalOverflow, `${metrics.id} vertical overflow`).toBeLessThanOrEqual(0);
+    expect(metrics.footerBottom, `${metrics.id} footer inside card`).toBeLessThanOrEqual(
+      metrics.cardBottom + 0.5,
+    );
+    expect(metrics.footerHeight, `${metrics.id} single-line footer height`).toBeLessThanOrEqual(28);
+    if (metrics.hasRepo) {
+      expect(metrics.repoWidth, `${metrics.id} repository remains visible`).toBeGreaterThanOrEqual(
+        16,
+      );
+    }
+    if (metrics.hasPill) {
+      expect(metrics.pillWidth, `${metrics.id} PR pill remains visible`).toBeGreaterThan(0);
+    }
+    expect(metrics.timeRect?.width ?? 0, `${metrics.id} activity time visible`).toBeGreaterThan(0);
+    expect(
+      metrics.timeRect?.right ?? 0,
+      `${metrics.id} activity time inside card`,
+    ).toBeLessThanOrEqual(metrics.cardRight + 0.5);
+    if (metrics.summaryTwoLines) {
+      expect(
+        metrics.summaryHeight,
+        `${metrics.id} 2-line summary not clipped`,
+      ).toBeGreaterThanOrEqual(metrics.summaryMinTwoLineHeight);
+    }
+    for (let i = 1; i < metrics.items.length; i += 1) {
+      expect(
+        Math.abs(metrics.items[i].centerY - metrics.items[0].centerY),
+        `${metrics.id} footer items share one line`,
+      ).toBeLessThanOrEqual(4);
+      expect(
+        metrics.items[i - 1].right,
+        `${metrics.id} footer items do not overlap`,
+      ).toBeLessThanOrEqual(metrics.items[i].left + 0.5);
+    }
+  }
+
+  await testInfo.attach('home-lineage-cards', {
+    body: await page.screenshot({ path: testInfo.outputPath('home-lineage-cards.png') }),
+    contentType: 'image/png',
+  });
 });
