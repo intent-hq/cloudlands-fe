@@ -3368,6 +3368,7 @@
   "layout_daemonStatus_healthy_label": "intentd：健康",
   "layout_daemonStatus_host_label": "主機",
   "layout_daemonStatus_lastSuccessfulCheck_description": "上次成功檢查：{time}。以下詳細資料來自該次檢查。",
+  "layout_daemonStatus_loadAverage_label": "平均負載",
   "layout_daemonStatus_localConnection_label": "這台電腦",
   "layout_daemonStatus_manageDevices_action": "管理主機",
   "layout_daemonStatus_manageGuestSessions_action": "管理訪客工作階段",

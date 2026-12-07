@@ -3368,6 +3368,7 @@
   "layout_daemonStatus_healthy_label": "intentd : opérationnel",
   "layout_daemonStatus_host_label": "Hôte",
   "layout_daemonStatus_lastSuccessfulCheck_description": "Dernière vérification réussie : {time}. Les détails ci-dessous proviennent de cette vérification.",
+  "layout_daemonStatus_loadAverage_label": "Charge moyenne",
   "layout_daemonStatus_localConnection_label": "Cet ordinateur",
   "layout_daemonStatus_manageDevices_action": "Gérer les hôtes",
   "layout_daemonStatus_manageGuestSessions_action": "Gérer les sessions invité",

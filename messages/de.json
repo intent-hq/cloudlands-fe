@@ -3368,6 +3368,7 @@
   "layout_daemonStatus_healthy_label": "intentd: funktionsfähig",
   "layout_daemonStatus_host_label": "Host",
   "layout_daemonStatus_lastSuccessfulCheck_description": "Letzte erfolgreiche Prüfung: {time}. Die Angaben unten stammen aus dieser Prüfung.",
+  "layout_daemonStatus_loadAverage_label": "Systemlast",
   "layout_daemonStatus_localConnection_label": "Dieser Computer",
   "layout_daemonStatus_manageDevices_action": "Hosts verwalten",
   "layout_daemonStatus_manageGuestSessions_action": "Gastsitzungen verwalten",

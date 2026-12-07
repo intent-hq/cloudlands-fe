@@ -34,6 +34,13 @@ export interface DaemonStatusCheckFailure {
   consecutiveFailures: number;
 }
 
+/** Host 1-, 5-, and 15-minute load averages (`system.status.loadAverage`). */
+export interface DaemonLoadAverage {
+  one: number;
+  five: number;
+  fifteen: number;
+}
+
 /**
  * system.status wire payload shape (intentd control.rs §5.7, §12.3).
  * New fields (maxAgents, version, uptimeSeconds) are optional for graceful
@@ -70,6 +77,8 @@ export interface SystemStatusWirePayload {
   uptimeSeconds?: number;
   /** Daemon process CPU usage in percent (sysinfo convention, may exceed 100%). May be missing on older daemons. */
   cpuPercent?: number;
+  /** Host 1-, 5-, and 15-minute load averages; omitted on Windows, older daemons, and collaborator projections. */
+  loadAverage?: DaemonLoadAverage;
   /** Daemon process resident memory (RSS) in bytes. May be missing on older daemons. */
   memoryBytes?: number;
   /** Available bytes on the volume holding the workspaces root. May be missing on older daemons. */
@@ -293,6 +302,8 @@ export interface DaemonHealthStats {
   uptimeSeconds?: number;
   /** Daemon process CPU usage in percent (sysinfo convention, may exceed 100%). Optional for older daemons. */
   cpuPercent?: number;
+  /** Host 1-, 5-, and 15-minute load averages; omitted on Windows, older daemons, and collaborator projections. */
+  loadAverage?: DaemonLoadAverage;
   /** Daemon process resident memory (RSS) in bytes. Optional for older daemons. */
   memoryBytes?: number;
   /** Available bytes on the volume holding the workspaces root. Optional for older daemons. */

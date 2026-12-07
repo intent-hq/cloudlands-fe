@@ -2,7 +2,25 @@
  * Formatting helpers for the Daemon Status popover.
  */
 
+import { formatNumber } from '$lib/i18n/format';
 import { m } from '$shared/paraglide/messages.js';
+
+/**
+ * Format host 1-, 5-, and 15-minute load averages with two decimals.
+ * Uses `, ` in dot-decimal locales (`1.42, 1.18, 0.95`) and ` · ` when the
+ * active locale uses a comma decimal separator (`1,42 · 1,18 · 0,95`).
+ */
+export function formatLoadAverage(load: { one: number; five: number; fifteen: number }): string {
+  const parts = [load.one, load.five, load.fifteen].map((value) =>
+    formatNumber(value, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+      useGrouping: false,
+    }),
+  );
+  const separator = parts[0].includes(',') ? ' · ' : ', ';
+  return parts.join(separator);
+}
 
 /**
  * Display label for the FE connection mode row, as a single string so the

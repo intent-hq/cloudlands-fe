@@ -3368,6 +3368,7 @@
   "layout_daemonStatus_healthy_label": "intentd: en buen estado",
   "layout_daemonStatus_host_label": "Host",
   "layout_daemonStatus_lastSuccessfulCheck_description": "Última comprobación correcta: {time}. Los detalles de abajo provienen de esa comprobación.",
+  "layout_daemonStatus_loadAverage_label": "Carga media",
   "layout_daemonStatus_localConnection_label": "Este ordenador",
   "layout_daemonStatus_manageDevices_action": "Gestionar hosts",
   "layout_daemonStatus_manageGuestSessions_action": "Gestionar sesiones de invitado",

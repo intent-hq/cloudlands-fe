@@ -3368,6 +3368,7 @@
   "layout_daemonStatus_healthy_label": "intentd：健康",
   "layout_daemonStatus_host_label": "主机",
   "layout_daemonStatus_lastSuccessfulCheck_description": "上次成功检查：{time}。以下详情来自该次检查。",
+  "layout_daemonStatus_loadAverage_label": "平均负载",
   "layout_daemonStatus_localConnection_label": "这台电脑",
   "layout_daemonStatus_manageDevices_action": "管理主机",
   "layout_daemonStatus_manageGuestSessions_action": "管理访客会话",
