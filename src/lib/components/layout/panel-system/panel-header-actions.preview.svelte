@@ -5,6 +5,7 @@
     kind?: 'agent' | 'note' | 'browser' | 'terminal' | 'file' | 'diff' | 'changes' | 'empty';
     stacked?: boolean;
     atLimit?: boolean;
+    contextUsage?: 'reported' | 'expired';
   }
 
   export const preview = definePreview<Props>({
@@ -13,6 +14,8 @@
     defaultState: 'agent',
     states: {
       agent: { props: { stacked: true } },
+      'agent-context': { props: { stacked: true, contextUsage: 'reported' } },
+      'agent-context-expired': { props: { contextUsage: 'expired' } },
       note: { props: { kind: 'note', stacked: true } },
       browser: { props: { kind: 'browser' } },
       terminal: { props: { kind: 'terminal' } },
@@ -54,11 +57,21 @@
   import BrowserTabsMenu from '$lib/components/chat/BrowserTabsMenu.svelte';
   import ChatMessageNavigator from '$lib/components/chat/ChatMessageNavigator.svelte';
   import AgentViewSettingsDropdown from '$features/layout/tab-types/AgentViewSettingsDropdown.svelte';
+  import ContextUsageIndicator from '$features/resume-cost/components/ContextUsageIndicator.svelte';
   import NoteViewSettingsDropdown from '$features/layout/tab-types/NoteViewSettingsDropdown.svelte';
   import ViewSettingsDropdown from '$features/layout/components/ViewSettingsDropdown.svelte';
   import PanelTabBar from './PanelTabBar.svelte';
 
-  let { kind = 'agent', stacked = false, atLimit = false }: Props = $props();
+  let { kind = 'agent', stacked = false, atLimit = false, contextUsage }: Props = $props();
+  const previewTime = Date.parse('2026-12-06T12:00:00Z');
+  const usage = $derived(
+    contextUsage && {
+      used: contextUsage === 'expired' ? 352_000 : 48_300,
+      size: 475_000,
+      updatedAt: '2026-12-06T09:00:00Z',
+      cacheExpiresAt: contextUsage === 'expired' ? '2026-12-06T10:00:00Z' : '2026-12-06T13:00:00Z',
+    },
+  );
   const workspaceId = PREVIEW_FIXTURE_IDS.workspace;
   const agentId = 'panel-header-general-ui';
   const agents = [
@@ -273,6 +286,15 @@
   {/if}
 {/snippet}
 
+{#snippet conversationStatus()}
+  <ContextUsageIndicator
+    {usage}
+    thresholdTokens={200_000}
+    cacheStateSupported
+    now={() => previewTime}
+  />
+{/snippet}
+
 {#snippet conversationActions()}
   <Menu.CommandItem icon={faCopy} label="Copy conversation" onclick={() => (lastAction = 'copy')} />
   {@render primaryActions()}
@@ -342,6 +364,7 @@
         kind === 'changes'
           ? displayActions
           : undefined,
+      conversationStatus: kind === 'agent' ? conversationStatus : undefined,
       conversation: kind === 'agent' ? conversationActions : undefined,
       lifecycle: kind === 'agent' ? lifecycleActions : undefined,
       footer: kind === 'agent' ? metadata : undefined,

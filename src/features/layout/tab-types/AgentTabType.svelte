@@ -142,10 +142,8 @@
   // actions-menu toggle label.
   const isNotificationsMuted = $derived($agent$?.notificationsMuted === true);
 
-  // Context size chip (resume cost): from `contextUsage`, hidden until reported.
   const compactSupported$ = selectAgentCompactSupported();
   const resumeThreshold$ = selectResumePromptThresholdTokens();
-  const hasContextUsage = $derived(!!$agent$?.contextUsage);
 
   // Subscribe to agent session updates
   let agentSession = $state<AgentSession | undefined>(undefined);
@@ -319,11 +317,10 @@
       ($retirementSupported$ && $agent$ && !$agent$.retiredAt) ||
       !$hidesAgentLifecycleActions$;
     const hasMetadata = !!(agentSpecialistName || harnessVersion);
-    const showStatus = hasContextUsage;
     untrack(() => {
       headerContext.registerActions({
-        status: showStatus ? agentStatus : undefined,
         display: agentDisplayActions,
+        conversationStatus: agentConversationStatus,
         conversation: agentConversationActions,
         lifecycle: hasLifecycleActions ? agentLifecycleActions : undefined,
         footer: hasMetadata ? agentMetadata : undefined,
@@ -332,14 +329,6 @@
     });
   });
 </script>
-
-{#snippet agentStatus()}
-  <ContextUsageIndicator
-    usage={$agent$?.contextUsage}
-    thresholdTokens={$resumeThreshold$}
-    cacheStateSupported={$compactSupported$}
-  />
-{/snippet}
 
 {#snippet agentDisplayActions()}
   <AgentViewSettingsDropdown embedded {workspaceId} agentId={tab.agentId} />
@@ -353,6 +342,14 @@
       {m.settings_section_notifications()}
     </Menu.CheckboxItem>
   {/if}
+{/snippet}
+
+{#snippet agentConversationStatus()}
+  <ContextUsageIndicator
+    usage={$agent$?.contextUsage}
+    thresholdTokens={$resumeThreshold$}
+    cacheStateSupported={$compactSupported$}
+  />
 {/snippet}
 
 {#snippet agentConversationActions(menuOpen: boolean)}
