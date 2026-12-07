@@ -9787,7 +9787,7 @@
   "settings_storage_list_description": "Ordered from safest temporary files to clean archived workspaces.",
   "settings_storage_filter_all": "All",
   "settings_storage_filter_category": "{label} ({size})",
-  "settings_storage_search_placeholder": "Filter paths or workspaces",
+  "settings_storage_search_placeholder": "Filter workspaces, repos, or paths",
   "settings_storage_scanning_label": "Scanning Intent directories...",
   "settings_storage_list_empty": "No reclaimable directories found.",
   "settings_storage_tier_badge": "Tier {tier}",

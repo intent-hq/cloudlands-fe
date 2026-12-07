@@ -9787,7 +9787,7 @@
   "settings_storage_list_description": "가장 안전한 임시 파일부터 깨끗한 보관 워크스페이스 순으로 정렬됩니다.",
   "settings_storage_filter_all": "전체",
   "settings_storage_filter_category": "{label} ({size})",
-  "settings_storage_search_placeholder": "경로 또는 워크스페이스 필터",
+  "settings_storage_search_placeholder": "워크스페이스, 저장소 또는 경로 필터",
   "settings_storage_scanning_label": "Intent 디렉터리 스캔 중...",
   "settings_storage_list_empty": "정리 가능한 디렉터리가 없습니다.",
   "settings_storage_tier_badge": "단계 {tier}",

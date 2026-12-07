@@ -9787,7 +9787,7 @@
   "settings_storage_list_description": "Sortiert von sichersten temporären Dateien bis zu sauberen archivierten Workspaces.",
   "settings_storage_filter_all": "Alle",
   "settings_storage_filter_category": "{label} ({size})",
-  "settings_storage_search_placeholder": "Pfade oder Workspaces filtern",
+  "settings_storage_search_placeholder": "Workspaces, Repos oder Pfade filtern",
   "settings_storage_scanning_label": "Intent-Verzeichnisse werden gescannt...",
   "settings_storage_list_empty": "Keine freigebbaren Verzeichnisse gefunden.",
   "settings_storage_tier_badge": "Stufe {tier}",

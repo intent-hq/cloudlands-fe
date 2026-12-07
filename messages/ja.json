@@ -9787,7 +9787,7 @@
   "settings_storage_list_description": "最も安全な一時ファイルからクリーンなアーカイブ済みワークスペースの順に並んでいます。",
   "settings_storage_filter_all": "すべて",
   "settings_storage_filter_category": "{label} ({size})",
-  "settings_storage_search_placeholder": "パスやワークスペースで絞り込み",
+  "settings_storage_search_placeholder": "ワークスペース、リポジトリ、パスで絞り込み",
   "settings_storage_scanning_label": "Intentディレクトリをスキャン中...",
   "settings_storage_list_empty": "解放可能なディレクトリは見つかりませんでした。",
   "settings_storage_tier_badge": "優先度 {tier}",

@@ -2600,6 +2600,7 @@ export interface StorageReclaimableItem {
   idleDays: number;
   workspaceId: string | null;
   workspaceTitle: string | null;
+  repository?: string | null;
   artifactType: string | null;
   autoEligible: boolean;
   reason: string;
