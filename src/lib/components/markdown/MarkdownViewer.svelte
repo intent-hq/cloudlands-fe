@@ -120,15 +120,24 @@
   const labeledContent = $derived(
     relabelNoteChipsInHtml(renderedContent, workspaceId, storeNoteTitleLookup),
   );
-  const interactiveContent = $derived.by(() => {
+  const hasWorkspaceFileContext = $derived(
+    Boolean(workspaceId && workspaceId !== CHIEF_WORKSPACE_ID),
+  );
+  const canOpenFileLinks = $derived.by(() => {
     // Re-evaluate alongside reactive file-media authority transitions (agent hydration / placement)
     // without requiring allowFileMedia to be true for surfaces that only restrict media.
     void allowFileMedia;
-    const enabled = Boolean(
-      workspaceId && workspaceId !== CHIEF_WORKSPACE_ID && canOpenFile?.() !== false,
-    );
-    return decorateFilePathCodesInHtml(labeledContent, enabled);
+    return hasWorkspaceFileContext && canOpenFile?.() !== false;
   });
+  // Keep file-anchor decoration stable across authority transitions so `{@html}` does not
+  // tear down existing `<a>` DOM nodes when an agent hydrates or changes placement; CSS
+  // gates the active pill appearance via `data-can-open-files` on the wrapper.
+  const interactiveContent = $derived(
+    decorateFilePathCodesInHtml(labeledContent, {
+      decorateInlineCodes: canOpenFileLinks,
+      decorateFileAnchors: hasWorkspaceFileContext,
+    }),
+  );
   // Keep a stable root while media fallbacks replace child nodes.
   const contentHtml = $derived(`<div class="markdown-content">${interactiveContent}</div>`);
   // Ignore obsolete worker results, including after streaming ends or unmount.
@@ -532,6 +541,7 @@
     role="group"
     class="markdown-viewer streaming-content {className}"
     class:chat-image-thumbnails={chatImageThumbnails}
+    data-can-open-files={canOpenFileLinks ? 'true' : 'false'}
     use:mediaFallbacks
     use:markdownDiagrams={{ enabled: renderDiagrams, workspaceId, context: diagramContext }}
     onclick={handleLinkClick}
@@ -555,6 +565,7 @@
     role="group"
     class="markdown-viewer static-content {className}"
     class:chat-image-thumbnails={chatImageThumbnails}
+    data-can-open-files={canOpenFileLinks ? 'true' : 'false'}
     bind:this={staticContentElement}
     use:mediaFallbacks
     use:markdownDiagrams={{ enabled: renderDiagrams, workspaceId, context: diagramContext }}
