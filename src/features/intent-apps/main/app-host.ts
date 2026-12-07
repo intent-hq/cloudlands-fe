@@ -447,7 +447,10 @@ export class IntentAppHost {
           }
         : null,
       prompt: chrome.prompts[0] ?? null,
-      secret: chrome.prompts.length === 0 ? (chrome.secrets[0] ?? null) : null,
+      secret:
+        !chrome.revokeConfirm && chrome.confirms.length === 0 && chrome.prompts.length === 0
+          ? (chrome.secrets[0] ?? null)
+          : null,
       busy: chrome.busy,
       error: chrome.error,
       notice: chrome.notice,
@@ -503,7 +506,7 @@ export class IntentAppHost {
         return { ok: true };
       }
       if (action === 'revoke-and-close') {
-        if (chrome.busy) return { ok: false };
+        if (chrome.busy || !chrome.revokeConfirm) return { ok: false };
         await this.revokeAndClose(entry, chrome);
         return { ok: true };
       }

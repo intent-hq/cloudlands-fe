@@ -38,15 +38,22 @@ describe('IntentAppHost revoke confirmation', () => {
 
     const host = new IntentAppHost(admin, vi.fn(), '/tmp/preload.js');
     const visibility: boolean[] = [];
-    const sentStates: { revokeConfirm: boolean; busy: boolean }[] = [];
+    const sentStates: { revokeConfirm: boolean; busy: boolean; secret: unknown }[] = [];
     const destroyWindow = vi.fn();
 
     const chrome = {
       contents: {
         id: 42,
         isDestroyed: () => false,
-        send: (_channel: string, state: { revokeConfirm: boolean; busy: boolean }) => {
-          sentStates.push({ revokeConfirm: state.revokeConfirm, busy: state.busy });
+        send: (
+          _channel: string,
+          state: { revokeConfirm: boolean; busy: boolean; secret: unknown },
+        ) => {
+          sentStates.push({
+            revokeConfirm: state.revokeConfirm,
+            busy: state.busy,
+            secret: state.secret,
+          });
         },
         focus: vi.fn(),
       },
@@ -59,7 +66,7 @@ describe('IntentAppHost revoke confirmation', () => {
       revokeConfirm: false,
       confirms: [],
       prompts: [],
-      secrets: [],
+      secrets: [{ requestId: 'sec_1', name: 'API_KEY', reason: null }],
       busy: false,
       error: null,
       notice: null,
@@ -107,9 +114,14 @@ describe('IntentAppHost revoke confirmation', () => {
     (host as unknown as { open: Map<string, unknown> }).open.set('repo-tools', entry);
     const event = { sender: { id: 42 } } as unknown as IpcMainInvokeEvent;
 
+    const prematureConfirm = await host.handleChromeInvoke(event, { action: 'revoke-and-close' });
+    expect(prematureConfirm).toEqual({ ok: false });
+    expect(revokeCalls).toHaveLength(0);
+
     const req = await host.handleChromeInvoke(event, { action: 'request-revoke-and-close' });
     expect(req).toEqual({ ok: true });
     expect(chrome.revokeConfirm).toBe(true);
+    expect(sentStates.at(-1)?.secret).toBeNull();
     expect(visibility.at(-1)).toBe(false);
 
     const confirmPromise = host.handleChromeInvoke(event, { action: 'revoke-and-close' });
@@ -130,6 +142,6 @@ describe('IntentAppHost revoke confirmation', () => {
     resolveRevoke();
     expect(await confirmPromise).toEqual({ ok: true });
     expect(entry.ending).toBe(true);
-    expect(sentStates.at(-1)).toEqual({ revokeConfirm: true, busy: true });
+    expect(sentStates.at(-1)).toEqual({ revokeConfirm: true, busy: true, secret: null });
   });
 });

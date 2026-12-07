@@ -283,9 +283,17 @@ test.describe('level 3 window chrome (host-owned)', () => {
       { action: 'revoke-and-close' },
     ]);
 
-    await pushState(page, chromeState({ revokeConfirm: true, busy: true }));
+    await pushState(
+      page,
+      chromeState({
+        revokeConfirm: true,
+        busy: true,
+        secret: { requestId: 'sec_1', name: 'API_KEY', reason: null },
+      }),
+    );
     await expect(page.locator('[data-revoke-cancel]')).toBeDisabled();
     await expect(page.locator('[data-revoke-confirm]')).toBeDisabled();
+    await expect(page.locator('[data-revoke-confirm]')).toHaveText('Revoking…');
     await page.keyboard.press('Escape');
     expect(await actions(page)).toEqual([
       { action: 'request-revoke-and-close' },

@@ -186,7 +186,7 @@ const PAGE_SCRIPT = `
     renderStrip();
     // Keep a typed secret when only the busy flag or the error changes.
     const key = next.revokeConfirm ? 'r' : next.confirm ? 'c:' + next.confirm.requestId : next.prompt ? 'p:' + next.prompt.requestId : next.secret ? 's:' + next.secret.requestId : '';
-    if (key !== shownSheet || !next.secret || next.error) {
+    if (key !== shownSheet || !key.startsWith('s:') || next.error) {
       shownSheet = key;
       renderSheet();
     }
