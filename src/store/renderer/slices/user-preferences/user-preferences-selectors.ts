@@ -75,6 +75,22 @@ export const selectCollapseIntermediateOutput = store.createSelector((state) => 
   return state.userPreferences?.collapseIntermediateOutput ?? false;
 });
 
+/** Labs: the condensed conversation flag on its own. */
+export const selectLabsCondensedConversationEnabled = store.createSelector((state) => {
+  return state.userPreferences?.labsCondensedConversationEnabled === true;
+});
+
+/**
+ * The condensed conversation view: the Labs flag and Collapse intermediate output.
+ * Every condensed-only layout check reads this; Collapse intermediate output alone keeps main's fold.
+ */
+export const selectCondensedConversation = store.createSelector((state) => {
+  return (
+    state.userPreferences?.labsCondensedConversationEnabled === true &&
+    state.userPreferences?.collapseIntermediateOutput === true
+  );
+});
+
 export const selectShowContextUsageInPromptBox = store.createSelector(
   (state) => state.userPreferences?.showContextUsageInPromptBox ?? false,
 );

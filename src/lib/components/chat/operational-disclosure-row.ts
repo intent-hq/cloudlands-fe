@@ -118,3 +118,7 @@ export function getOperationalClusterSpacingClass<T extends OperationalClusterBl
 
 export const COMPACT_TOOL_TRAILING_CLASS =
   'shrink-0 whitespace-nowrap text-ui text-subtle focus-visible:outline-none focus-visible:text-foreground';
+
+/** Operational icons share the request prose edge, matching update rows. */
+export const REQUEST_OPERATIONAL_GUTTER_CLASS =
+  '[--chat-operational-row-inline-padding:0.75rem] [--chat-operational-leading-gap:0.5rem]';

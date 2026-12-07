@@ -2078,6 +2078,60 @@ ${source}`;
     height: auto;
   }
 
+  /* Condensed chat: the diagram spans the message column, shrinks to fit down to a
+     readable floor, then scrolls sideways with fades that show the hidden side. */
+  :global([data-condensed-transcript]) .mermaid-svg-container {
+    padding-inline: 0;
+  }
+
+  :global([data-condensed-transcript]) .mermaid-svg :global(svg) {
+    min-width: min(
+      var(--mermaid-readable-width, 0px),
+      max(100%, calc(var(--mermaid-readable-width, 0px) * 0.8))
+    );
+  }
+
+  :global([data-condensed-transcript]) .mermaid-svg-viewport {
+    scrollbar-width: thin;
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      black var(--mermaid-fade-start),
+      black calc(100% - var(--mermaid-fade-end)),
+      transparent
+    );
+    animation: mermaid-scroll-fade linear both;
+    animation-timeline: scroll(self inline);
+  }
+
+  @property --mermaid-fade-start {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  @property --mermaid-fade-end {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  @keyframes mermaid-scroll-fade {
+    0% {
+      --mermaid-fade-start: 0px;
+      --mermaid-fade-end: var(--space-7);
+    }
+    8%,
+    92% {
+      --mermaid-fade-start: var(--space-7);
+      --mermaid-fade-end: var(--space-7);
+    }
+    100% {
+      --mermaid-fade-start: var(--space-7);
+      --mermaid-fade-end: 0px;
+    }
+  }
+
   .mermaid-actions {
     grid-column: 1;
     grid-row: 1;

@@ -1,7 +1,12 @@
 <script lang="ts">
+  import { responseWorkMark } from './response-work-mark';
   import OperationalWindow from './OperationalWindow.svelte';
   import { useOperationalPanel } from './operational-panel.svelte';
-  import { createWindowItemProjector, type WindowItem } from './operational-window-items';
+  import {
+    createWindowItemProjector,
+    projectGroupHeaders,
+    type WindowItem,
+  } from './operational-window-items';
   import type { ReasoningHistoryItem } from './reasoning-heading';
   import type { ContentBlock, ToolUseBlock, MessageRole, MessageMetadata } from '$shared/types';
   import type { TextBlockMedia } from '$shared/types/content-block';
@@ -18,6 +23,7 @@
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import {
     selectCollapseIntermediateOutput,
+    selectCondensedConversation,
     selectCollapseToolRuns,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { groupMessageBlocks } from './operational-run-collapse';
@@ -28,11 +34,16 @@
     renderedBlockText,
     rendersReasoningAsText,
   } from './prepare-message-blocks';
+  import { getResponseActivityContext } from './response-activity-context';
+  import { MESSAGE_PROSE_INSET_CLASS, type AssistantProseInset } from './user-message-surface';
+  import { getResponseVisibleLeaves, isVisibleResponseBlock } from './response-activity';
   import { getProposalFromBlock } from '$shared/types/proposal-resource';
   import { getContentBlockText } from '$shared/utils/content-block-helpers';
   import type { DiagramPrimitive } from '$shared/types/notes-primitives';
   import ToolCall from './ToolCall.svelte';
   import MarkdownViewer from '$lib/components/markdown/MarkdownViewer.svelte';
+  import ProviderErrorReply from './ProviderErrorReply.svelte';
+  import { parseProviderErrorText } from './failure-text';
   import CodeBlock from '$lib/components/editor/CodeBlock.svelte';
   import InlineHtmlBlock from '$features/inline-html/InlineHtmlBlock.svelte';
   import AugmentCodeSnippet from '$lib/components/editor/AugmentCodeSnippet.svelte';
@@ -73,6 +84,7 @@
     isOperationalClusterBlock,
     NESTED_REASONING_SECTION_SEAM_CLASS,
     OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS,
+    REQUEST_OPERATIONAL_GUTTER_CLASS,
     OPERATIONAL_GROUP_CHILD_CONTENT_CLASS,
     OPERATIONAL_GROUP_CHILD_ROW_CLASS,
   } from './operational-disclosure-row';
@@ -83,11 +95,19 @@
     isNestedReasoningSectionStart,
   } from './response-group-blocks';
   import { chatSearchBlockPath } from './chat-search';
+  import {
+    collectBulkProposalWorkspaceIds,
+    getBlockKey,
+    isNavLinkBlock,
+  } from './message-block-keys';
   import { AuggieTextParser } from '$lib/utils/auggie-text-parser';
   import { createLogger } from '$lib/utils/client-logger';
   import { m } from '$shared/paraglide/messages.js';
   import { onDestroy } from 'svelte';
-  import { createToolEntranceReservations } from './operational-tool-entrance.svelte';
+  import {
+    createContentEntranceAction,
+    createToolEntranceReservations,
+  } from './operational-tool-entrance.svelte';
   import { areAnimationsEnabled } from '$lib/utils/animations';
   import { prefersReducedMotion } from '$lib/utils/reduced-motion';
   import flatstr from 'flatstr';
@@ -106,6 +126,7 @@
   interface Props {
     content: ContentBlock[];
     isStreaming?: boolean;
+    proseInset?: AssistantProseInset;
     hideToolCalls?: boolean;
     hideSetupScripts?: boolean;
     workspaceId?: string;
@@ -118,6 +139,8 @@
     isLastConversationMessage?: boolean;
     /** Row metadata: the turn window and stop state drive the "Worked for" fold. */
     metadata?: MessageMetadata;
+    /** False in the condensed transcript, whose Worked row already summarizes the work. */
+    foldTurn?: boolean;
     onSetupScriptGenerated?: (script: {
       name: string;
       description: string;
@@ -128,6 +151,7 @@
   let {
     content,
     isStreaming = false,
+    proseInset = true,
     hideToolCalls = false,
     hideSetupScripts = false,
     workspaceId,
@@ -136,8 +160,17 @@
     messageId,
     isLastConversationMessage = false,
     metadata,
+    foldTurn = true,
     onSetupScriptGenerated,
   }: Props = $props();
+  const responseActivity = getResponseActivityContext();
+  const proseInsetClass = $derived(
+    responseActivity?.flushProse
+      ? 'min-w-0 max-w-full'
+      : proseInset === 'message'
+        ? MESSAGE_PROSE_INSET_CLASS
+        : OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS,
+  );
   const mediaAgent$ = $derived(selectAgentSession(agentId ?? ''));
   const allowFileMedia = $derived(
     !agentId || (!!$mediaAgent$ && !hasNodeOwnedAgentPath($mediaAgent$)),
@@ -173,15 +206,6 @@
     return blockId ? isHydrationPending($hydratedBlocks$, messageId, [blockId]) : false;
   }
 
-  // OPTIMIZATION: Use $derived instead of $effect to avoid triggering re-renders
-  let cleanupFunctions: Array<() => void> = [];
-
-  // Cleanup on component destroy
-  onDestroy(() => {
-    cleanupFunctions.forEach((cleanup) => cleanup());
-    cleanupFunctions = [];
-  });
-
   // Stable keys prevent entrance motion replay during reactive updates.
   const animatedKeys = new Set<string>();
 
@@ -197,56 +221,72 @@
     return safeDisclosureTransition(node, { tier: 'moderate', y: 0 }, { direction: 'in' });
   }
 
-  // Apply the entrance class once per persistent key and remove it on completion.
-  function animateIn(node: HTMLElement, params: { animate: boolean; key: string }) {
-    if (!params.animate || animatedKeys.has(params.key)) return {};
+  const animateIn = createContentEntranceAction(animatedKeys);
 
-    animatedKeys.add(params.key);
-
-    node.classList.add('content-block--animate-in');
-
-    function onEnd() {
-      node.classList.remove('content-block--animate-in');
-      node.removeEventListener('animationend', onEnd);
-    }
-
-    node.addEventListener('animationend', onEnd);
-
-    return {
-      destroy() {
-        node.removeEventListener('animationend', onEnd);
-      },
-    };
-  }
+  const reasoningAsText = $derived(
+    responseActivity?.enabled
+      ? (responseActivity.reasoningAsText ?? false)
+      : rendersReasoningAsText($mediaAgent$),
+  );
 
   // One shared preparation step (also used by chat search) so search block
   // paths always address the rendered rows.
-  let blocks = $derived.by(() => {
-    const prepared = prepareMessageBlocks(hydratedContent, {
+  let blocks = $derived(
+    prepareMessageBlocks(hydratedContent, {
       role,
       workspaceId,
       isStreaming,
       hideToolCalls,
-      reasoningAsText: rendersReasoningAsText($mediaAgent$),
-    });
-    if (isStreaming && prepared.some((b) => b.type === 'tool_use')) {
-      logger.debug('[StreamingMessageContent] blocks derived - has tool_use', {
-        blockCount: prepared.length,
-        blockTypes: prepared.map((b) => b.type),
-        hideToolCalls,
-      });
-    }
-    return prepared;
-  });
+      reasoningAsText,
+    }),
+  );
 
   // Group content blocks by <group:Name> tags at the ContentBlock level.
   const collapseToolRuns$ = selectCollapseToolRuns();
-  let groupedBlocks = $derived(groupMessageBlocks(blocks, isStreaming, $collapseToolRuns$));
-
   const collapseIntermediateOutput$ = selectCollapseIntermediateOutput();
+  const condensed$ = selectCondensedConversation();
+  const sharedResponse = $derived(role === 'assistant' && responseActivity?.enabled);
+  let groupedBlocks = $derived(
+    groupMessageBlocks(
+      blocks,
+      isStreaming,
+      (role === 'assistant' || !$condensed$) && $collapseToolRuns$ && !sharedResponse,
+    ),
+  );
+  const answerLeaves = $derived(
+    sharedResponse
+      ? getResponseVisibleLeaves(
+          groupedBlocks,
+          messageId === responseActivity?.answerMessageId,
+          false,
+        )
+      : undefined,
+  );
+  const workMark = (block: RenderContentBlock, textOnly = false) =>
+    responseWorkMark(block, sharedResponse, answerLeaves, textOnly);
+  const responseLeaves = $derived(
+    sharedResponse && !responseActivity?.expanded
+      ? getResponseVisibleLeaves(
+          groupedBlocks,
+          messageId === responseActivity?.answerMessageId,
+          messageId === responseActivity?.latestToolMessageId,
+        )
+      : undefined,
+  );
+
+  const isVisibleInResponse = (block: RenderContentBlock) =>
+    isVisibleResponseBlock(block, responseLeaves);
+  const providerErrorIn = (text: string) =>
+    $condensed$ && role === 'assistant' && !isStreaming ? parseProviderErrorText(text) : null;
+
   const turnFold = $derived(
     deriveTurnFold(groupedBlocks, {
-      enabled: $collapseIntermediateOutput$ && role === 'assistant',
+      // A condensed response already summarizes its work, so it never folds a message again.
+      enabled:
+        $collapseIntermediateOutput$ &&
+        foldTurn &&
+        role === 'assistant' &&
+        !responseActivity?.enabled,
       isStreaming,
       metadata,
     }),
@@ -314,47 +354,6 @@
         openWorkspaceNote(workspaceId, binding.target, { openInAdjacentPanel, sourcePanelId }),
       );
     }
-  }
-
-  type NavLinkBlock = ContentBlock & {
-    kind?: 'nav-link';
-    target: string;
-    label?: string;
-  };
-
-  function isNavLinkBlock(block: ContentBlock): block is NavLinkBlock {
-    const candidate = block as NavLinkBlock;
-    return (
-      (candidate.kind === 'nav-link' || candidate.type === 'nav-link') &&
-      typeof candidate.target === 'string'
-    );
-  }
-
-  function addBulkProposalWorkspaceIds(block: ContentBlock, ids: Set<string>) {
-    const proposal = getProposalFromBlock(block);
-    if (proposal?.kind !== 'bulk-op') return;
-    if (
-      proposal.payload.operation !== 'workspace.bulkArchive' &&
-      proposal.payload.operation !== 'workspace.bulkDelete'
-    ) {
-      return;
-    }
-
-    proposal.payload.ids.forEach((id: string) => ids.add(id));
-  }
-
-  function collectBulkProposalWorkspaceIds(blocks: RenderContentBlock[]): Set<string> {
-    const ids = new Set<string>();
-    blocks.forEach((block) => {
-      if (block.type === 'content_group') {
-        (block as ContentBlockGroup).children.forEach((child) =>
-          addBulkProposalWorkspaceIds(child, ids),
-        );
-      } else {
-        addBulkProposalWorkspaceIds(block as ContentBlock, ids);
-      }
-    });
-    return ids;
   }
 
   // Collect from the source content so a bulk-op proposal's covered workspace
@@ -453,53 +452,13 @@
     animatedKeys.clear();
   });
 
-  /**
-   * Generate a stable unique key for a render content block.
-   * Handles both regular ContentBlocks and ContentBlockGroups.
-   */
-  function getBlockKey(block: RenderContentBlock, index: number): string {
-    // ContentBlockGroup: use group name + index
-    if (block.type === 'content_group') {
-      const group = block as ContentBlockGroup;
-      return `group-${index}-${group.sourceName ?? group.name}`;
-    }
-
-    const contentBlock = block as ContentBlock;
-
-    if (isNavLinkBlock(contentBlock)) {
-      return `nav-link-${index}-${contentBlock.target}`;
-    }
-
-    // If block has an explicit ID, use it (tool_use blocks typically have IDs)
-    if (contentBlock.id) {
-      return contentBlock.id;
-    }
-
-    // For text blocks, use stable index-based key
-    if (contentBlock.type === 'text') {
-      return `text-${index}`;
-    }
-
-    // For thinking blocks
-    if (contentBlock.type === 'thinking') {
-      return `thinking-${index}`;
-    }
-
-    // For tool_result blocks, use the tool_use_id if available
-    if (contentBlock.type === 'tool_result' && contentBlock.tool_use_id) {
-      return `result-${contentBlock.tool_use_id}`;
-    }
-
-    // Fallback: type + index (should rarely be reached)
-    return `${contentBlock.type}-${index}`;
-  }
-
   // Pre-compute block keys for stable iteration, ensuring uniqueness
   let blockKeys = $derived(
     dedupeKeys(groupedBlocks.map((block, index) => getBlockKey(block, index))),
   );
 
   function isVisibleTopLevelBlock(block: RenderContentBlock): boolean {
+    if (!isVisibleInResponse(block)) return false;
     if (block.type === 'content_group') return true;
     const contentBlock = block as ContentBlock;
     if (isNavLinkBlock(contentBlock)) return true;
@@ -523,7 +482,10 @@
   }
 
   function isVisibleGroupChild(block: ContentBlock): boolean {
-    return block.type !== 'tool_result' || isStandaloneToolResult(toolResultClassification, block);
+    return (
+      isVisibleInResponse(block) &&
+      (block.type !== 'tool_result' || isStandaloneToolResult(toolResultClassification, block))
+    );
   }
 
   const streamingCursor = $derived(isStreaming && groupedBlocks.length === 0);
@@ -556,7 +518,10 @@
   const reserveToolEntrance = createToolEntranceReservations(operationalPanel, enteredToolKeys);
   function projectWindowItems(...args: Parameters<ReturnType<typeof createWindowItemProjector>>) {
     const animate = isStreaming && areAnimationsEnabled() && !prefersReducedMotion();
-    return projectCanonicalItems(...args).map((item) => reserveToolEntrance(item, animate));
+    return projectGroupHeaders(
+      projectCanonicalItems(...args),
+      !sharedResponse || !!responseActivity?.expanded,
+    ).map((item) => reserveToolEntrance(item, animate));
   }
   const windowItems = $derived(
     projectWindowItems(groupedBlocks, rowScope, (block, grouped) =>
@@ -588,8 +553,8 @@
   media: TextBlockMedia | undefined = undefined,
   contentBlockKey = '',
 )}
-  {#if insetProse}
-    <div class={OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS}>
+  {#if insetProse && proseInset}
+    <div class={proseInsetClass}>
       {@render renderParsedContentBlockBody(
         parsedBlock,
         isLastBlock,
@@ -773,50 +738,59 @@
       blocks: [],
       setupScript: null,
     }}
-    <div class="w-full">
-      <!-- Show setup script card if present (unless hidden) -->
-      {#if parsedResult.setupScript && !hideSetupScripts}
-        <SetupScriptCard
-          name={parsedResult.setupScript.name}
-          description={parsedResult.setupScript.description}
-          content={parsedResult.setupScript.content}
-          onUseScript={onSetupScriptGenerated}
-        />
-      {/if}
-      {#if parsedResult.blocks.length > 0}
-        {#each parsedResult.blocks as renderBlock, parsedBlockIndex (`${parsedKey}-parsed-${parsedBlockIndex}`)}
-          {@render renderParsedContentBlock(
-            renderBlock as ParsedContent,
-            isLastBlock && parsedBlockIndex === parsedResult.blocks.length - 1,
-            !nested,
-            block.media,
-            block.id ?? parsedKey,
-          )}
-        {/each}
-      {:else}
-        <!-- Only render fallback if text has content after stripping suggested prompts -->
-        <!-- (suggested prompts are rendered separately; empty blocks should be hidden) -->
-        {@const cleanedText = parseSuggestedPrompts(textContent).cleanedContent}
-        {#if cleanedText.trim()}
-          <div
-            class={nested ? undefined : OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS}
-            data-assistant-prose={nested ? undefined : 'streaming-plain'}
-          >
-            <MarkdownViewer
-              {allowFileMedia}
-              canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
-              content={cleanedText}
-              isStreaming={isStreaming && isLastBlock}
-              {workspaceId}
-              taskBlockRenderMode="content"
-              chatImageThumbnails
-              media={block.media}
-              onFileClick={(path, options) => handleOpenFile({ path, ...options })}
-            />
-          </div>
+    {@const providerError = providerErrorIn(textContent)}
+    {#if providerError}
+      <ProviderErrorReply
+        error={providerError}
+        {workspaceId}
+        class={nested || !proseInset ? '' : proseInsetClass}
+      />
+    {:else}
+      <div class="w-full">
+        <!-- Show setup script card if present (unless hidden) -->
+        {#if parsedResult.setupScript && !hideSetupScripts}
+          <SetupScriptCard
+            name={parsedResult.setupScript.name}
+            description={parsedResult.setupScript.description}
+            content={parsedResult.setupScript.content}
+            onUseScript={onSetupScriptGenerated}
+          />
         {/if}
-      {/if}
-    </div>
+        {#if parsedResult.blocks.length > 0}
+          {#each parsedResult.blocks as renderBlock, parsedBlockIndex (`${parsedKey}-parsed-${parsedBlockIndex}`)}
+            {@render renderParsedContentBlock(
+              renderBlock as ParsedContent,
+              isLastBlock && parsedBlockIndex === parsedResult.blocks.length - 1,
+              !nested,
+              block.media,
+              block.id ?? parsedKey,
+            )}
+          {/each}
+        {:else}
+          <!-- Only render fallback if text has content after stripping suggested prompts -->
+          <!-- (suggested prompts are rendered separately; empty blocks should be hidden) -->
+          {@const cleanedText = parseSuggestedPrompts(textContent).cleanedContent}
+          {#if cleanedText.trim()}
+            <div
+              class={nested || !proseInset ? undefined : proseInsetClass}
+              data-assistant-prose={nested ? undefined : 'streaming-plain'}
+            >
+              <MarkdownViewer
+                {allowFileMedia}
+                canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
+                content={cleanedText}
+                isStreaming={isStreaming && isLastBlock}
+                {workspaceId}
+                taskBlockRenderMode="content"
+                chatImageThumbnails
+                media={block.media}
+                onFileClick={(path, options) => handleOpenFile({ path, ...options })}
+              />
+            </div>
+          {/if}
+        {/if}
+      </div>
+    {/if}
   {:else if block.type === 'tool_use'}
     {@const toolBlock = block as ToolUseBlock}
     {@const toolResultBlock = findToolResult(toolResultsMap, toolBlock)}
@@ -937,6 +911,7 @@
       />
     {:else}
       <ThinkingBlock
+        forceExpanded={($condensed$ && !$collapseToolRuns$) || !!sharedResponse}
         {searchPath}
         saved={operationalPanel.state(rowKey, () => ({}))}
         {allowFileMedia}
@@ -1013,6 +988,8 @@
     data-chat-search-block-path={childBlock.type === 'tool_result'
       ? undefined
       : chatSearchBlockPath(groupIndex, childIndex)}
+    data-response-work={workMark(childBlock, true)}
+    data-response-work-row={workMark(childBlock)}
     data-response-group-child
     data-reasoning-section-start={reasoningSectionStart || undefined}
     data-reasoning-section-boundary={reasoningSectionBoundary || undefined}
@@ -1037,7 +1014,21 @@
 {#snippet renderWindowItem(item: WindowItem, admitted: boolean)}
   {@const block = item.block}
   {@const blockIndex = item.blockIndex}
-  {#if block.type === 'content_group'}
+  {#if block.type === 'content_group' && sharedResponse && !responseActivity?.expanded}
+    <OperationalWindow
+      scope={`${rowScope}:group:${item.key}`}
+      items={projectWindowItems(
+        block.children,
+        rowScope,
+        (child) =>
+          child.type === 'content_group' ? isVisibleInResponse(child) : isVisibleGroupChild(child),
+        block,
+        blockIndex,
+        false,
+      )}
+      row={renderWindowItem}
+    />
+  {:else if block.type === 'content_group'}
     {@const group = block}
     <div
       class="content-block content-block--group {getOperationalClusterSpacingClass(
@@ -1060,6 +1051,7 @@
         searchPath={chatSearchBlockPath(blockIndex)}
         reasoningPhase={group.isReasoningPhase}
         collapsedRun={group.collapsedRun}
+        forceExpanded={($condensed$ && !$collapseToolRuns$) || !!sharedResponse}
         adjacentOperationalRow={isAdjacentOperationalClusterRow(
           groupedBlocks,
           blockIndex,
@@ -1098,6 +1090,8 @@
         ? ''
         : getOperationalClusterSpacingClass(groupedBlocks, blockIndex, isVisibleTopLevelBlock)}"
       data-operational-cluster-row={isOperationalClusterBlock(block) ? block.type : undefined}
+      data-response-work={workMark(block, true)}
+      data-response-work-row={workMark(block)}
       data-message-content-block={block.type}
       data-chat-search-block-path={block.type === 'text' || block.type === 'thinking'
         ? chatSearchBlockPath(blockIndex)
@@ -1124,7 +1118,9 @@
 {/snippet}
 
 <div
-  class="relative flex flex-col gap-0"
+  class="relative flex flex-col gap-0 {sharedResponse && proseInset === 'message'
+    ? REQUEST_OPERATIONAL_GUTTER_CLASS
+    : ''}"
   class:streaming={isStreaming}
   style="contain: layout style paint;"
   data-tool-executing={[...toolStates.values()].some((s) => s === 'running')}
@@ -1152,10 +1148,7 @@
 
   <!-- Show streaming cursor if streaming but no content yet -->
   {#if streamingCursor}
-    <div
-      class="w-full {OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS}"
-      data-assistant-prose="streaming-empty"
-    >
+    <div class="w-full {proseInset ? proseInsetClass : ''}" data-assistant-prose="streaming-empty">
       <MarkdownViewer
         {allowFileMedia}
         canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
@@ -1169,6 +1162,11 @@
 </div>
 
 <style>
+  [data-response-work] :global(.markdown-viewer),
+  [data-response-work] :global(.markdown-content) {
+    color: hsl(var(--muted-foreground));
+  }
+
   /* PERF: Content blocks use containment for rendering isolation */
   .content-block {
     contain: layout style;

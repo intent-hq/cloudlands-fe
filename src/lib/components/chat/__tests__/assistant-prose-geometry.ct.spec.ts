@@ -1,4 +1,4 @@
-import { expect, test } from '../../../../test/ct-test';
+import { expect, expectAnimationsToSettle, test } from '../../../../test/ct-test';
 import AssistantProseGeometryHost from './AssistantProseGeometryHost.svelte';
 
 function contrastRatio(foreground: string, background: string): number {
@@ -27,7 +27,6 @@ for (const theme of ['light', 'dark'] as const) {
         continue;
       test(`keeps operational disclosures accessible in ${theme} at ${width}px and ${zoom * 100}%`, async ({
         mount,
-        page,
       }) => {
         const component = await mount(AssistantProseGeometryHost, {
           props: { theme, width, zoom },
@@ -117,7 +116,9 @@ for (const theme of ['light', 'dark'] as const) {
         );
         await expect(groupDetails).toBeVisible();
         await expect(groupDetails.locator('[data-assistant-prose]')).toHaveCount(0);
-        await page.waitForTimeout(250);
+        await expectAnimationsToSettle(component.getByTestId('streaming-operational-cluster'), {
+          includeFinished: true,
+        });
         await expect(
           component.locator(
             '[data-testid="streaming-operational-cluster"] .content-block--animate-in',

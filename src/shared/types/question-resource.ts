@@ -5,10 +5,10 @@
  * questionId — pending vs. answered is derived purely from whether a later
  * user message exists after the question-bearing assistant message.
  *
- * Questions are WIZARD-ONLY on the FE: they never render in the conversation
- * transcript (pending or resolved) — the composer-slot QuestionWizard is the
- * sole rendering surface (see `derivePendingQuestions`). Transcript renderers
- * use `isQuestionResourceBlock` to strip them.
+ * Questions render only through QuestionWizard: the condensed request layout
+ * places the pending wizard at its original source message, while full transcript
+ * and unloaded-source recovery use the composer slot. Content-block renderers
+ * use `isQuestionResourceBlock` to strip raw question resources.
  */
 export const QUESTION_RESOURCE_MIME_TYPE = 'application/vnd.intent.question+json';
 

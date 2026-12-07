@@ -477,3 +477,5 @@ export function isSessionTooLarge(sizeInBytes: number): boolean {
 
 /** Transcript request budget; independent of resident-history retention caps. */
 export const CHAT_PAGE_SIZE = 5;
+/** Hidden activity needs fewer round trips without requesting unbounded turns. */
+export const CONDENSED_CHAT_HISTORY_PAGE_SIZE = 50;

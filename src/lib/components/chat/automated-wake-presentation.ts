@@ -1,6 +1,7 @@
 import {
   getScriptMonitorWakeAttribution,
   type ScriptMonitorWakeAttribution,
+  type ScriptMonitorWakeResult,
 } from '$lib/utils/script-monitor-wake-attribution';
 import type { AgentMessage } from '$shared/types';
 import { extractAllContent } from '$shared/types';
@@ -39,6 +40,40 @@ export type AutomatedWakePresentation =
       queueInfo: QueueInfo | null;
       state: 'delivered';
     };
+
+export interface ScriptMonitorWakeSummary {
+  scriptName: string;
+  /** The caller localizes this status independently from the preserved raw body. */
+  status: ScriptMonitorWakeAttribution['reason'] | ScriptMonitorWakeResult['outcome'];
+}
+
+/** Compact fallback for attributed script wakes, never for authored reply text. */
+export function getScriptMonitorWakeSummary(
+  message: AgentMessage | null | undefined,
+): ScriptMonitorWakeSummary | null {
+  const presentation = getAutomatedWakePresentation(message);
+  if (presentation?.kind !== 'script') return null;
+  const { scriptName, result, reason } = presentation.attribution;
+  return { scriptName, status: result?.outcome ?? reason };
+}
+
+/** Keep localized outcome text separate without searching or rewriting source names. */
+export function formatScriptMonitorWakeSummary(
+  summary: ScriptMonitorWakeSummary,
+  statusLabel: string,
+  format: (input: { name: string; status: string }) => string,
+) {
+  let marker = '\uFFFC';
+  while (summary.scriptName.includes(marker)) marker += '\uFFFC';
+  const formatted = (status: string) =>
+    summary.scriptName.trim() ? format({ name: summary.scriptName, status }) : status;
+  return {
+    text: formatted(statusLabel),
+    parts: formatted(marker).split(marker),
+    label: statusLabel,
+    status: summary.status,
+  };
+}
 
 function metadataCandidates(message: AgentMessage): unknown[] {
   const candidates: unknown[] = [message.metadata];

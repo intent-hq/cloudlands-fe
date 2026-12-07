@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, render } from '@testing-library/svelte';
+import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,6 +15,8 @@ import {
 import { indexConversationTurns } from '../conversation-turns';
 import type { AgentMessage } from '$shared/types';
 import { resetScaffold, scaffold } from './mocks/chat-panel-render-scaffold';
+
+const layout = vi.hoisted(() => ({ condensed: false }));
 
 vi.mock('$store/renderer/store', async () =>
   (await import('./mocks/chat-panel-render-scaffold')).chatPanelAppStoreModule(),
@@ -116,10 +118,19 @@ vi.mock('$store/renderer/slices/permission/permission-selectors', async (importO
 );
 vi.mock(
   '$store/renderer/slices/user-preferences/user-preferences-selectors',
-  async (importOriginal) =>
-    (await import('./mocks/chat-panel-render-scaffold')).withReal(importOriginal, {
-      selectChatAuroraEnabled: false,
-    }),
+  async (importOriginal) => {
+    const { readable } = await import('svelte/store');
+    const { withRealSelectors, stub } = await import('./mocks/chat-panel-render-scaffold');
+    return withRealSelectors(importOriginal, {
+      ...stub({ selectChatAuroraEnabled: false }),
+      selectCollapseIntermediateOutput: Object.assign(() => readable(layout.condensed), {
+        select: () => layout.condensed,
+      }),
+      selectCondensedConversation: Object.assign(() => readable(layout.condensed), {
+        select: () => layout.condensed,
+      }),
+    });
+  },
 );
 vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) =>
   (await import('./mocks/chat-panel-render-scaffold')).withReal(importOriginal, {
@@ -419,6 +430,7 @@ describe('turn-boundary divider placement (rendered ChatPanel)', () => {
   }
 
   beforeEach(() => {
+    layout.condensed = false;
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -441,6 +453,76 @@ describe('turn-boundary divider placement (rendered ChatPanel)', () => {
     cleanup();
     vi.unstubAllGlobals();
   });
+
+  it('keeps the unread boundary after its source within a live reply', async () => {
+    layout.condensed = true;
+    const { container, dividers } = await renderTranscript(
+      [
+        message('user-1', 'user'),
+        message('assistant-1', 'assistant'),
+        message('assistant-2', 'assistant'),
+      ],
+      'assistant-1',
+    );
+
+    expect(dividers).toHaveLength(1);
+    const anchor = container.querySelector('[data-message-id="assistant-1"]')!;
+    const next = container.querySelector('[data-message-id="assistant-2"]')!;
+    expect(anchor.nextElementSibling).toBe(dividers[0]);
+    expect(
+      dividers[0].compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it.each(['wake-1', 'update-1'])(
+    'keeps one unread boundary after %s in an opened background rail',
+    async (anchorId) => {
+      layout.condensed = true;
+      const { container } = await renderTranscript(
+        [
+          message('user-1', 'user'),
+          message('assistant-1', 'assistant'),
+          eventWake('wake-1'),
+          message('update-1', 'assistant'),
+          eventWake('wake-2'),
+          message('update-2', 'assistant'),
+        ],
+        anchorId,
+      );
+      // Two updates fold into a stack led by the newest; open it to reach the older one.
+      expect(
+        container.querySelector('[data-request-background-update="update-wake-1"]'),
+      ).toBeNull();
+      await fireEvent.click(
+        container.querySelector('[data-testid="request-background-more-toggle"]')!,
+      );
+      await tick();
+      const row = container.querySelector('[data-request-background-update="update-wake-1"]')!;
+      expect(row).not.toBeNull();
+      await fireEvent.click(row.querySelector('[data-testid="request-background-toggle"]')!);
+      await tick();
+      // Opening the update reveals its original event and unread marker
+      // together, without a second disclosure.
+      expect(row.querySelector('[data-testid="request-background-trigger-toggle"]')).toBeNull();
+      const originalTrigger = row.querySelector('[data-testid="request-background-trigger"]');
+      expect(originalTrigger).not.toBeNull();
+      expect(originalTrigger?.closest('[hidden]')).toBeNull();
+
+      const dividers = container.querySelectorAll('[data-new-messages-divider]');
+      expect(dividers).toHaveLength(1);
+      expect(row.contains(dividers[0])).toBe(true);
+      const anchorSelector = `[data-message-id="${anchorId}"]`;
+      expect(row.matches(anchorSelector) || row.querySelector(anchorSelector) !== null).toBe(true);
+      expect(row.querySelector('[data-request-reply]')).not.toBeNull();
+      const other = container.querySelector('[data-request-background-update="update-wake-2"]')!;
+      expect(
+        other
+          .querySelector('[data-testid="request-background-toggle"]')
+          ?.getAttribute('aria-expanded'),
+      ).toBe('false');
+      expect(other.querySelector('[data-new-messages-divider]')).toBeNull();
+    },
+  );
 
   it('derives isLastTurnInConversation from rendered turns, not raw date groups', async () => {
     // The trailing day holds only rows the turn grouper skips, so it renders no

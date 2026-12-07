@@ -1,3 +1,5 @@
+/// <reference types="vite/client" />
+
 import { BrowserMonitorAttachment } from './browser-monitor-attachment';
 import { supportsReviewMonitoring, type PrMonitorSession } from '$shared/types/pr-monitor';
 import { recordDaemonRequest } from './daemon-request-counter';
@@ -58,7 +60,7 @@ export function resolveBrowserWsUrl(
       }
     ).__INTENT_RUNTIME_CONFIG__;
     if (runtimeConfig?.intentdWsUrl !== undefined) return runtimeConfig.intentdWsUrl;
-    return typeof process === 'undefined' ? undefined : process.env.VITE_INTENTD_WS_URL;
+    return import.meta.env.VITE_INTENTD_WS_URL;
   })(),
 ): string | undefined {
   if (typeof raw !== 'string') return undefined;

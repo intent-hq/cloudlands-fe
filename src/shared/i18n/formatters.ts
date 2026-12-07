@@ -314,13 +314,29 @@ export function createFormatters(getLocale: () => string) {
    * Compact duration using only the largest salient unit. Sub-minute values
    * round to the nearest second; larger values truncate to whole minutes,
    * hours, or days so countdowns never overstate the remaining time.
+   * Elapsed-time labels can opt into nearest-unit rounding, carrying into
+   * the next unit when needed ("59m 40s" → "1h").
    */
-  function formatSalientDuration(durationMs: number): string {
+  function formatSalientDuration(
+    durationMs: number,
+    options?: { rounding?: 'truncate' | 'nearest' },
+  ): string {
     if (!Number.isFinite(durationMs)) return '';
     const locale = getLocale();
     const unitOf = (unit: string, value: number) =>
       numberFormat(locale, { style: 'unit', unit, unitDisplay: 'narrow' }).format(value);
-    const clampedMs = Math.max(0, durationMs);
+    let clampedMs = Math.max(0, durationMs);
+    if (options?.rounding === 'nearest') {
+      const unitMs =
+        clampedMs >= 86_400_000
+          ? 86_400_000
+          : clampedMs >= 3_600_000
+            ? 3_600_000
+            : clampedMs >= 60_000
+              ? 60_000
+              : 1000;
+      clampedMs = Math.round(clampedMs / unitMs) * unitMs;
+    }
     if (clampedMs < 60_000) return unitOf('second', Math.round(clampedMs / 1000));
     if (clampedMs < 3_600_000) return unitOf('minute', Math.floor(clampedMs / 60_000));
     if (clampedMs < 86_400_000) return unitOf('hour', Math.floor(clampedMs / 3_600_000));

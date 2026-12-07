@@ -25,6 +25,7 @@ import {
 } from '$features/events/daemon-events-bridge.client';
 import {
   resetAgentSubscriptionsViewStateForTests,
+  setEventSubscriptionsExpanded,
   setWaitingAgentsExpanded,
 } from '../agent-subscriptions-view-state';
 import AgentSubscriptions from '../AgentSubscriptions.svelte';
@@ -244,6 +245,7 @@ describe('displayed chat task consumers through the real store and mock wire', (
   });
 
   it('passes owning chat visibility through the real event card to delegated summaries', async () => {
+    setEventSubscriptionsExpanded(WS, AGENT, true);
     setWaitingAgentsExpanded(WS, AGENT, true);
     // A live hook beside the watched worker makes this a mixed card with its own
     // outer disclosure (a still-loading hook list no longer shows the footer).
@@ -262,7 +264,7 @@ describe('displayed chat task consumers through the real store and mock wire', (
         },
       ]),
     );
-    const props = { workspaceId: WS, agentId: AGENT, isActive: false };
+    const props = { workspaceId: WS, agentId: AGENT, isActive: false, condensed: true };
     const view = render(EventSubscriptionsCard, props);
     await settle();
     expect(demand()).toEqual([]);
@@ -274,8 +276,11 @@ describe('displayed chat task consumers through the real store and mock wire', (
     await view.rerender({ ...props, isActive: true });
     await settle();
     expect(demand()).toHaveLength(1);
-    await fireEvent.click(screen.getByTestId('event-subscriptions-summary'));
+    const disclosure = screen.getByTestId('event-subscriptions-summary');
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+    await fireEvent.click(disclosure);
     await settle();
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
     expect(demand()).toEqual([]);
     event();
     await vi.advanceTimersByTimeAsync(1100);

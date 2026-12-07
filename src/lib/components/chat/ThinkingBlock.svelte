@@ -14,6 +14,7 @@
     OPERATIONAL_EXPANDED_CONTENT_CLASS,
   } from './operational-disclosure-row';
   import ChatOperationalRow from './ChatOperationalRow.svelte';
+  import { getResponseActivityContext } from './response-activity-context';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import ShimmerOverlay from '$lib/components/ui/ShimmerOverlay.svelte';
 
@@ -29,6 +30,7 @@
     allowFileMedia?: boolean;
     class?: string;
     adjacentOperationalRow?: boolean;
+    forceExpanded?: boolean;
   }
 
   let {
@@ -42,11 +44,18 @@
     allowFileMedia = true,
     class: className = '',
     adjacentOperationalRow = false,
+    forceExpanded = false,
   }: Props = $props();
+  // Condensed responses read reasoning at body size; elsewhere it keeps captions, as on main.
+  // The shared response context marks condensed replies without reaching for the store.
+  const responseActivity = getResponseActivityContext();
+  const condensed = $derived(!!responseActivity?.enabled);
 
   // Auto-expand while streaming, collapse when done
   // svelte-ignore state_referenced_locally -- retained state seeds this disposable row.
-  let isExpanded = $state(saved?.expanded ?? false);
+  let isExpanded = $state(
+    saved?.userToggled ? (saved.expanded ?? false) : forceExpanded || (saved?.expanded ?? false),
+  );
 
   // Track if user has manually toggled
   // svelte-ignore state_referenced_locally -- retained state seeds this disposable row.
@@ -55,7 +64,25 @@
   // svelte-ignore state_referenced_locally -- retained search ownership survives row eviction.
   let searchOwnsExpansion = $state(saved?.searchOwnsExpansion ?? false);
 
+  // svelte-ignore state_referenced_locally -- mounting under a policy is not a mode change.
+  let previousForceExpanded = forceExpanded;
+
   $effect(() => {
+    const requestedExpansion = forceExpanded && !previousForceExpanded;
+    previousForceExpanded = forceExpanded;
+    if (requestedExpansion) {
+      userToggled = false;
+      searchOwnsExpansion = false;
+      if (saved) {
+        saved.userToggled = false;
+        saved.searchOwnsExpansion = false;
+        saved.expanded = true;
+      }
+    }
+    if (forceExpanded && !userToggled && !searchOwnsExpansion) {
+      isExpanded = true;
+      return;
+    }
     if (!userToggled && !searchOwnsExpansion) {
       isExpanded = autoExpandWhileStreaming && isStreaming;
     }
@@ -179,7 +206,9 @@
     summaryTitle={toggleLabel}
     onclick={toggle}
     onkeydown={handleDisclosureKeydown}
-    detailsClass="{OPERATIONAL_EXPANDED_CONTENT_CLASS} pb-2 type-caption text-muted-foreground [&_.markdown-content]:text-sm [&_.markdown-content]:leading-relaxed [&_.markdown-content]:text-muted-foreground"
+    detailsClass="{OPERATIONAL_EXPANDED_CONTENT_CLASS} pb-2 {condensed
+      ? 'type-body [&_.markdown-content]:[font-size:inherit]'
+      : 'type-caption [&_.markdown-content]:text-sm'} text-muted-foreground [&_.markdown-content]:leading-relaxed [&_.markdown-content]:text-muted-foreground"
     {adjacentOperationalRow}
     streaming={isStreaming}
     testId="reasoning-tool-call"

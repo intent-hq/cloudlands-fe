@@ -46,6 +46,7 @@ import {
   selectLabsTabGroupsEnabled,
   selectLabsRelatedWorkspacesEnabled,
   selectLabsSshMachineSetupEnabled,
+  selectLabsCondensedConversationEnabled,
   selectLanguagePreference,
   selectNoteFontStyle,
   selectMenuBarAutoHide,
@@ -85,6 +86,7 @@ import {
   setLabsTabGroupsEnabled,
   setLabsRelatedWorkspacesEnabled,
   setLabsSshMachineSetupEnabled,
+  setLabsCondensedConversationEnabled,
   setLanguagePreference,
   setNoteFontStyle,
   setMenuBarAutoHide,
@@ -108,6 +110,7 @@ import {
   toggleLabsTabGroups,
   toggleLabsRelatedWorkspaces,
   toggleLabsSshMachineSetup,
+  toggleLabsCondensedConversation,
   togglePauseAnimationsWhenUnfocused,
   toggleReduceMotionOnBattery,
   toggleShowArchived,
@@ -140,6 +143,7 @@ const LABS_PLAIN_FOLDER_WORKSPACES_STORAGE_KEY = 'labs:plainFolderWorkspacesEnab
 const LABS_TAB_GROUPS_STORAGE_KEY = 'labs:tabGroupsEnabled';
 const LABS_RELATED_WORKSPACES_STORAGE_KEY = 'labs:relatedWorkspacesEnabled';
 const LABS_SSH_MACHINE_SETUP_STORAGE_KEY = 'labs:sshMachineSetupEnabled';
+const LABS_CONDENSED_CONVERSATION_STORAGE_KEY = 'labs:condensedConversationEnabled';
 const AGENT_STORAGE_KEY = 'agent-font-settings';
 const NOTE_STORAGE_KEY = 'note-font-settings';
 const CODE_STORAGE_KEY = 'code-font-settings';
@@ -392,6 +396,12 @@ const PREFERENCES: readonly PersistedPreference[] = [
     setLabsSshMachineSetupEnabled,
     [setLabsSshMachineSetupEnabled, toggleLabsSshMachineSetup],
     selectLabsSshMachineSetupEnabled.effect,
+  ),
+  booleanPreference(
+    LABS_CONDENSED_CONVERSATION_STORAGE_KEY,
+    setLabsCondensedConversationEnabled,
+    [setLabsCondensedConversationEnabled, toggleLabsCondensedConversation],
+    selectLabsCondensedConversationEnabled.effect,
   ),
   persisted<{ fontStyle: FontStyle }>({
     key: AGENT_STORAGE_KEY,

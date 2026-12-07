@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Tooltip as TooltipPrimitive } from 'bits-ui';
-  import { provideStaticOverlay } from '../static-overlay-context.svelte';
+  import { provideStaticOverlay } from '$lib/contexts/static-overlay-context.svelte';
 
   let {
     open = $bindable(false),

@@ -225,6 +225,11 @@
     padding-top: 0;
   }
 
+  /* Condensed chat: the diagram starts at the prose edge and uses the full column. */
+  :global([data-condensed-transcript]) .diagram-presentation-content {
+    padding-inline: 0;
+  }
+
   .diagram-presentation[data-diagram-kind='custom']:has(:global(.stateful-diagram)) {
     width: 100%;
   }

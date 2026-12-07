@@ -1,3 +1,8 @@
+export interface ScriptMonitorWakeResult {
+  outcome: 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
+  exitCode?: number;
+}
+
 /** Structured daemon attribution only: script output never supplies an attribution prefix. */
 export interface ScriptMonitorWakeAttribution {
   scriptName: string;
@@ -7,6 +12,34 @@ export interface ScriptMonitorWakeAttribution {
   workspaceId: string;
   reason: 'finished' | 'ttl-expired' | 'output-match' | 'line-count';
   matchedLine?: string;
+  /** Only an attributable, well-formed terminal result; never inferred from output. */
+  result?: ScriptMonitorWakeResult;
+}
+
+function terminalResult(value: unknown, runId: string): ScriptMonitorWakeResult | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const result = value as Record<string, unknown>;
+  const { outcome, exitCode, stoppedAt } = result;
+  if (
+    outcome !== 'succeeded' &&
+    outcome !== 'failed' &&
+    outcome !== 'cancelled' &&
+    outcome !== 'interrupted'
+  )
+    return undefined;
+  // complete_monitor checks the durable run identity before removing the
+  // nested runId from canonical wake results. An explicit id must still match.
+  if (result.runId !== undefined && result.runId !== runId) return undefined;
+  if (typeof stoppedAt !== 'string' || !Number.isFinite(Date.parse(stoppedAt))) return undefined;
+  if (exitCode !== undefined && (typeof exitCode !== 'number' || !Number.isSafeInteger(exitCode)))
+    return undefined;
+  if (result.error !== undefined && typeof result.error !== 'string') return undefined;
+  if (
+    result.startedAt !== undefined &&
+    (typeof result.startedAt !== 'string' || !Number.isFinite(Date.parse(result.startedAt)))
+  )
+    return undefined;
+  return { outcome, ...(typeof exitCode === 'number' ? { exitCode } : {}) };
 }
 export function getScriptMonitorWakeAttribution(
   metadata: unknown,
@@ -35,6 +68,7 @@ export function getScriptMonitorWakeAttribution(
   )
     return null;
   const trigger = value.trigger as { matchedLine?: unknown } | undefined;
+  const result = reason === 'finished' ? terminalResult(value.result, runId) : undefined;
   return {
     scriptName,
     scriptId,
@@ -42,6 +76,7 @@ export function getScriptMonitorWakeAttribution(
     monitorId,
     workspaceId,
     reason,
+    ...(result ? { result } : {}),
     ...(reason === 'output-match' && typeof trigger?.matchedLine === 'string'
       ? { matchedLine: trigger.matchedLine }
       : {}),

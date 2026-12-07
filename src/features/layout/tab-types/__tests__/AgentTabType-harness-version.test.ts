@@ -166,6 +166,9 @@ vi.mock(
     selectCollapseIntermediateOutput: () => ({
       subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
     }),
+    selectCondensedConversation: () => ({
+      subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
+    }),
     selectAgentFontStyleLabel: () => ({
       subscribe: (run: (value: string) => void) => (run('Default'), () => {}),
     }),

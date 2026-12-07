@@ -55,6 +55,9 @@ vi.mock(
     selectCollapseIntermediateOutput: () => ({
       subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
     }),
+    selectCondensedConversation: () => ({
+      subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
+    }),
   }),
 );
 vi.mock(

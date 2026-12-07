@@ -14,6 +14,7 @@
   import ZoomPanViewport from '$lib/components/ui/ZoomPanViewport.svelte';
   import { m } from '$shared/paraglide/messages.js';
   import { supportsImageActions } from '$lib/utils/image-actions';
+  import type { Action } from 'svelte/action';
   import { adjacentLightboxOpener } from './lightbox-gallery';
 
   interface Props {
@@ -25,6 +26,8 @@
     openerElement?: HTMLElement | null;
     /** Show the image actions (download / copy / info) ellipsis menu. */
     showActionsMenu?: boolean;
+    imageLoader?: Action<HTMLImageElement, string>;
+    readImage?: (source: string, signal?: AbortSignal) => Promise<Blob>;
   }
 
   let {
@@ -34,6 +37,8 @@
     onClose,
     openerElement = null,
     showActionsMenu = false,
+    imageLoader,
+    readImage,
   }: Props = $props();
 
   let mediaLightbox: MediaLightbox | undefined = $state();
@@ -72,6 +77,10 @@
     event.stopPropagation();
     imageActionsOpen = true;
   }
+
+  function attachImage(node: HTMLImageElement, source: string) {
+    return imageLoader?.(node, source);
+  }
 </script>
 
 {#snippet actions()}
@@ -80,6 +89,7 @@
       bind:this={imageActionsMenu}
       {imageUrl}
       {imageName}
+      {readImage}
       bind:open={imageActionsOpen}
       triggerClass="h-9 w-9 bg-white/0 hover:bg-white/20"
       contentClass="z-[1003]"
@@ -102,6 +112,7 @@
     <ZoomPanViewport bind:this={zoomPanViewport} bind:pannable>
       <img
         src={imageUrl}
+        use:attachImage={imageUrl}
         alt={imageName}
         class="max-h-[90vh] max-w-[90vw] rounded-lg object-contain {pannable
           ? ''

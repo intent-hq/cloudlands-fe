@@ -17,6 +17,7 @@
   import CodeBlock from '$lib/components/editor/CodeBlock.svelte';
   import { formatNumber } from '$lib/i18n/format';
   import * as m from '$shared/paraglide/messages.js';
+  import { selectLabsCondensedConversationEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
     emptyInlineVisualRecord,
     INLINE_VISUAL_MAX_SCENARIOS,
@@ -76,6 +77,10 @@
   let documentHtml = $state('');
   let channel = $state('');
   let ready = $state(false);
+  // Labs: the frame stays behind the skeleton until it reports its height.
+  const waitForSize$ = selectLabsCondensedConversationEnabled();
+  let sized = $state(false);
+  const revealed = $derived(ready && (sized || !$waitForSize$));
   let runtimeError = $state('');
   let contentHeight = $state(INLINE_HTML_MIN_HEIGHT);
   let sourceHeightLimit = $state(SOURCE_MAX_HEIGHT);
@@ -111,14 +116,14 @@
           ? 'empty'
           : runtimeError
             ? 'error'
-            : ready
+            : revealed
               ? 'ready'
               : 'loading',
   );
   const loading = $derived(
     isStreaming ||
       storageStatus === 'loading' ||
-      (runnable && !editingSource && !ready && !runtimeError),
+      (runnable && !editingSource && !revealed && !runtimeError),
   );
   const actions = $derived(
     defineActions([
@@ -256,6 +261,7 @@
         previousSource = currentSource;
       }
       ready = false;
+      sized = false;
       runtimeError = '';
       layoutWarning = '';
       contentHeight = INLINE_HTML_MIN_HEIGHT;
@@ -298,6 +304,7 @@
         data.height >= 0
       ) {
         contentHeight = Math.min(INLINE_HTML_MAX_HEIGHT, Math.ceil(data.height));
+        sized = true;
       } else if (data.type === 'ready') {
         ready = true;
         sendTheme();
@@ -396,8 +403,8 @@
           referrerpolicy="no-referrer"
           src={`/inline-html-sandbox.html#${channel}`}
           class="block w-full border-0"
-          class:preview-hidden={showSource || !ready}
-          aria-hidden={showSource || !ready}
+          class:preview-hidden={showSource || !revealed}
+          aria-hidden={showSource || !revealed}
           style:height={`${height}px`}
         ></iframe>
       {/key}

@@ -28,6 +28,15 @@ export interface WindowItem {
   historyItem?: { title: string | null; body: string };
 }
 
+/** Headerless response wrappers carry content, not an admitted operational row. */
+export function projectGroupHeaders(items: WindowItem[], renderHeaders: boolean): WindowItem[] {
+  return renderHeaders
+    ? items
+    : items.map((item) =>
+        item.block.type === 'content_group' ? { ...item, kind: 'content' } : item,
+      );
+}
+
 type GroupIdentity = {
   key: string;
   block: ContentBlockGroup;

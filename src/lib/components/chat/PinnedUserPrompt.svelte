@@ -7,17 +7,33 @@
   import { Button } from '$lib/components/ui/button';
   import Fa from 'svelte-fa';
   import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
+  import {
+    browserReadsWorkspaceImage,
+    browserWorkspaceImage,
+  } from '$lib/actions/browser-workspace-image';
 
   interface Props {
     text: string;
     surface?: 'user' | 'subscription';
     icon?: IconDefinition;
     workspace?: Workspace | null;
+    /** Thumbnails shown in place of the text, for an image-only request. */
+    images?: readonly string[];
     onActivate: () => void;
   }
 
-  let { text, icon, surface = 'user', workspace: _workspace = null, onActivate }: Props = $props();
+  let {
+    text,
+    icon,
+    surface = 'user',
+    workspace: _workspace = null,
+    images = [],
+    onActivate,
+  }: Props = $props();
   const descriptionId = $props.id();
+  let failedImages = $state<Record<number, true>>({});
+  const visibleImages = $derived(images.filter((_, index) => !failedImages[index]));
+  const imageFailed = (index: number) => (failedImages = { ...failedImages, [index]: true });
 </script>
 
 <Button
@@ -45,13 +61,29 @@
         <Fa {icon} size={16} />
       </span>
     {/if}
-    <span
-      use:truncatedTitle={text}
-      data-testid="pinned-user-prompt-text"
-      class="block min-w-0 truncate whitespace-nowrap {USER_MESSAGE_TEXT_CLASS}"
-    >
-      {text}
-    </span>
+    {#if visibleImages.length}
+      <span class="flex min-w-0 items-center gap-1.5" data-testid="pinned-user-prompt-images">
+        {#each images as source, index (index)}
+          {#if !failedImages[index]}
+            <img
+              src={source}
+              alt=""
+              class="size-5 shrink-0 rounded-sm border border-border object-cover"
+              use:browserWorkspaceImage={{ source, onError: () => imageFailed(index) }}
+              onerror={() => !browserReadsWorkspaceImage(source) && imageFailed(index)}
+            />
+          {/if}
+        {/each}
+      </span>
+    {:else}
+      <span
+        use:truncatedTitle={text}
+        data-testid="pinned-user-prompt-text"
+        class="block min-w-0 truncate whitespace-nowrap {USER_MESSAGE_TEXT_CLASS}"
+      >
+        {text}
+      </span>
+    {/if}
   </span>
   <span id={descriptionId} class="sr-only">{text}</span>
 </Button>

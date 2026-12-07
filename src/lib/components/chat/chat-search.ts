@@ -3,6 +3,8 @@ import { extractAllContent } from '$shared/types';
 import { getContentBlockText } from '$shared/utils/content-block-helpers';
 import { parseSuggestedPrompts } from '$lib/utils/messageParser';
 import { getUserMessagePreviewText } from '$lib/utils/user-message-presentation';
+import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution';
+import { getAutomatedWakePresentation } from './automated-wake-presentation';
 interface ChatSearchBlock {
   messageId: string;
   turnKey: string;
@@ -61,7 +63,10 @@ function buildMessageSearchBlocks(
         messageId: message.id,
         turnKey,
         blockPath: '',
-        disclosurePath: [],
+        disclosurePath:
+          getAgentMessageAttribution(message.metadata) || getAutomatedWakePresentation(message)
+            ? ['automatic']
+            : [],
         text: parseSuggestedPrompts(getUserMessagePreviewText(message, ownerPrincipalId))
           .cleanedContent,
       },

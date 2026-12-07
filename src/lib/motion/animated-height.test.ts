@@ -396,4 +396,61 @@ describe('animatedHeight', () => {
     expect(wrapper.style.height).toBe('26.5px');
     action?.destroy?.();
   });
+
+  it('measures an explicit content owner instead of a nested disclosure target', () => {
+    reducedMotion = true;
+    const wrapper = document.createElement('div');
+    const content = document.createElement('div');
+    const nested = document.createElement('div');
+    nested.dataset.animatedHeightTarget = '';
+    vi.spyOn(content, 'offsetHeight', 'get').mockReturnValue(240);
+    vi.spyOn(nested, 'offsetHeight', 'get').mockReturnValue(40);
+    content.append(nested);
+    wrapper.append(content);
+    const action = animatedHeight(wrapper, { content });
+    flushSync();
+    runFrame();
+    expect(wrapper.style.height).toBe('240px');
+    expect(resizeObservers[0].observe).toHaveBeenCalledWith(content);
+    action?.destroy?.();
+  });
+
+  it('preserves a supplied starting height and releases ownership only after settling', async () => {
+    const wrapper = document.createElement('div');
+    vi.spyOn(wrapper, 'scrollHeight', 'get').mockReturnValue(120);
+    const settled = vi.fn();
+    const action = animatedHeight(wrapper, {
+      initialHeight: 40,
+      tier: 'moderate',
+      onSettled: settled,
+    });
+    flushSync();
+    expect(wrapper.style.height).toBe('40px');
+    expect(settled).not.toHaveBeenCalled();
+    for (let frame = 0; frame < 30; frame += 1) {
+      runFrame();
+      await Promise.resolve();
+    }
+    expect(wrapper.style.height).toBe('120px');
+    expect(settled).toHaveBeenCalledOnce();
+    action?.destroy?.();
+    expect(wrapper.style.height).toBe('');
+  });
+
+  it('does not release cancelled height ownership through a stale completion', async () => {
+    reducedMotion = true;
+    const wrapper = document.createElement('div');
+    vi.spyOn(wrapper, 'scrollHeight', 'get').mockReturnValue(120);
+    const settled = vi.fn();
+    const action = animatedHeight(wrapper, { initialHeight: 40, onSettled: settled });
+    flushSync();
+    runFrame();
+    action?.destroy?.();
+    for (let frame = 0; frame < 3; frame += 1) {
+      await Promise.resolve();
+      runFrame();
+    }
+    expect(settled).not.toHaveBeenCalled();
+    expect(wrapper.style.height).toBe('');
+  });
 });

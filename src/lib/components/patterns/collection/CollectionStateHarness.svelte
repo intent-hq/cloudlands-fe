@@ -7,28 +7,41 @@
     count = 0,
     status = 'ready',
     selectable = false,
+    passive = false,
+    prepend = false,
   }: {
     count?: number;
     status?: 'ready' | 'loading' | 'error';
     selectable?: false | 'single' | 'multi';
+    passive?: boolean;
+    prepend?: boolean;
   } = $props();
   let selectedKeys = $state<ListKey[]>([]);
-  const items = $derived(
-    Array.from({ length: count }, (_, index) => ({ id: index, label: `Row ${index}` })),
-  );
+  const items = $derived([
+    ...(prepend ? [{ id: -1, label: 'Prepended row' }] : []),
+    ...Array.from({ length: count }, (_, index) => ({ id: index, label: `Row ${index}` })),
+  ]);
 </script>
 
-<ListView
-  {items}
-  getKey={(item) => item.id}
-  getText={(item) => item.label}
-  {status}
-  {selectable}
-  {selectedKeys}
-  onSelectedKeysChange={(keys) => (selectedKeys = keys)}
-  class="h-48"
->
-  {#snippet row({ item })}
-    <ListRow>{#snippet title()}{item.label}{/snippet}</ListRow>
-  {/snippet}
-</ListView>
+{#if passive}
+  <ListView interaction="passive" {items} getKey={(item) => item.id} ariaLabel="Passive collection">
+    {#snippet row({ item })}
+      <input aria-label={`Edit ${item.label}`} value={item.label} />
+    {/snippet}
+  </ListView>
+{:else}
+  <ListView
+    {items}
+    getKey={(item) => item.id}
+    getText={(item) => item.label}
+    {status}
+    {selectable}
+    {selectedKeys}
+    onSelectedKeysChange={(keys) => (selectedKeys = keys)}
+    class="h-48"
+  >
+    {#snippet row({ item })}
+      <ListRow>{#snippet title()}{item.label}{/snippet}</ListRow>
+    {/snippet}
+  </ListView>
+{/if}

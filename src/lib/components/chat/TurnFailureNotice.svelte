@@ -3,8 +3,9 @@
   import { faCircleExclamation } from '@fortawesome/free-solid-svg-icons';
   import type { FailureRecord } from '$features/agent/utils/failure-summary';
   import CopyButton from '$lib/components/ui/CopyButton.svelte';
-  import { formatDateTime, formatTime } from '$lib/i18n/format';
+  import { formatDateTime, formatInteger, formatTime } from '$lib/i18n/format';
   import { m } from '$shared/paraglide/messages.js';
+  import { plainFailureLine } from './failure-text';
   import ChatOperationalRow from './ChatOperationalRow.svelte';
   import {
     CHAT_OPERATIONAL_ICON_CLASS,
@@ -13,12 +14,28 @@
   let {
     reason = '',
     records,
+    condensed = false,
     class: className = '',
-  }: { reason?: string; records?: readonly FailureRecord[]; class?: string } = $props();
+  }: {
+    reason?: string;
+    records?: readonly FailureRecord[];
+    /** The condensed view leads with what went wrong and folds repeats into a count. */
+    condensed?: boolean;
+    class?: string;
+  } = $props();
   let expanded = $state(false);
   const id = $props.id();
   const entries = $derived(records ?? [{ messageId: '', reason, timestamp: '' }]);
   const label = m.chat_streamingStatus_responseFailed_label();
+  const plainLine = $derived(
+    condensed ? plainFailureLine(entries.at(-1)?.reason ?? '') || label : label,
+  );
+  const repeatCount = $derived(condensed && entries.length > 1 ? entries.length : 0);
+  const accessibleLabel = $derived(
+    repeatCount
+      ? `${plainLine} ${m.chat_turnFailure_countAccessible_label({ count: formatInteger(repeatCount) })}`
+      : plainLine,
+  );
   const details = $derived(
     entries
       .map((record) =>
@@ -34,9 +51,23 @@
   <Fa icon={faCircleExclamation} class="{CHAT_OPERATIONAL_ICON_CLASS} text-subtle opacity-50" />
 {/snippet}
 {#snippet summary()}
-  <span class="text-subtle">{label}</span>
+  {#if condensed}
+    <span class="type-body font-normal text-muted-foreground" data-turn-failure-line
+      >{plainLine}</span
+    >
+  {:else}
+    <span class="text-subtle">{label}</span>
+  {/if}
 {/snippet}
 {#snippet trailing()}
+  {#if repeatCount}
+    <span
+      class="type-body tabular-nums text-muted-foreground"
+      aria-hidden="true"
+      data-testid="turn-failure-count"
+      >{m.chat_turnFailure_count_label({ count: formatInteger(repeatCount) })}</span
+    >
+  {/if}
   {#if expanded}
     <CopyButton text={details} size="xs" label={m.chat_failureRecovery_copyDetails_label()} />
   {/if}
@@ -77,7 +108,8 @@
   {expanded}
   controls={id}
   detailsId={id}
-  ariaLabel={label}
+  ariaLabel={accessibleLabel}
+  multiline={condensed}
   onclick={() => (expanded = !expanded)}
   detailsClass="{OPERATIONAL_EXPANDED_CONTENT_CLASS} pb-2 type-caption text-muted-foreground"
   testId="turn-failure-notice"

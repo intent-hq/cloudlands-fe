@@ -6,6 +6,7 @@
   import type { VideoSource } from '$shared/types';
   import { m } from '$shared/paraglide/messages.js';
   import * as Menu from '$lib/components/ui/menu';
+  import { Button } from '$lib/components/ui/button';
   import { formatBytesBinary, formatCompactDuration, formatInteger } from '$lib/i18n/format';
   import { cn } from '$lib/utils.js';
   import { writeTextToClipboard } from '$lib/utils/clipboard';
@@ -24,6 +25,8 @@
     open?: boolean;
     triggerClass?: string;
     contentClass?: string;
+    /** A ghost icon trigger for inline rows, instead of the overlay chip on a frame. */
+    inlineTrigger?: boolean;
   }
 
   let {
@@ -34,6 +37,7 @@
     open = $bindable(false),
     triggerClass,
     contentClass,
+    inlineTrigger = false,
   }: Props = $props();
 
   const dataUrl = $derived(parseBase64DataUrl(videoUrl));
@@ -130,13 +134,29 @@
   });
 </script>
 
+<!-- i18n-ignore (snippet parameter type annotation, not UI text) -->
+{#snippet inlineTriggerButton({ props }: { props: Record<string, unknown> })}
+  <Button
+    {...props}
+    variant="ghost"
+    size="icon-compact"
+    active={open}
+    aria-label={m.ui_videoActionsMenu_trigger_ariaLabel()}
+  >
+    <KebabIcon class="size-3.5" />
+  </Button>
+{/snippet}
+
 <Menu.Root bind:open>
   <Menu.Trigger
-    class={cn(
-      'flex h-7 w-7 items-center justify-center rounded-md bg-black/60 text-white',
-      'hover:bg-black/75',
-      triggerClass,
-    )}
+    child={inlineTrigger ? inlineTriggerButton : undefined}
+    class={inlineTrigger
+      ? triggerClass
+      : cn(
+          'flex h-7 w-7 items-center justify-center rounded-md bg-black/60 text-white',
+          'hover:bg-black/75',
+          triggerClass,
+        )}
     aria-label={m.ui_videoActionsMenu_trigger_ariaLabel()}
     onclick={(event: MouseEvent) => event.stopPropagation()}
   >

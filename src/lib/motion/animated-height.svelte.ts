@@ -13,22 +13,28 @@ interface AnimatedHeightOptions {
   tier?: SpringTierName;
   /** Fires once a collapse settles at zero, so callers can unmount retained content. */
   onClosed?: () => void;
+  /** Explicit owner when the content contains independently animated disclosures. */
+  content?: HTMLElement;
+  /** Preserve the current layout when motion is acquired for a user interaction. */
+  initialHeight?: number;
+  /** Called after the latest target has settled and its final height is written. */
+  onSettled?: () => void;
 }
 
 type AnimatedHeightParameter = boolean | AnimatedHeightOptions | undefined;
 
 function resolveOptions(
   parameter: AnimatedHeightParameter,
-): Required<Omit<AnimatedHeightOptions, 'onClosed'>> & Pick<AnimatedHeightOptions, 'onClosed'> {
+): AnimatedHeightOptions & { open: boolean; tier: SpringTierName } {
   return typeof parameter === 'object'
-    ? { open: parameter.open ?? true, tier: parameter.tier ?? 'slow', onClosed: parameter.onClosed }
-    : { open: parameter ?? true, tier: 'slow', onClosed: undefined };
+    ? { ...parameter, open: parameter.open ?? true, tier: parameter.tier ?? 'slow' }
+    : { open: parameter ?? true, tier: 'slow' };
 }
 
-function measuredHeight(node: HTMLElement): number {
+function measuredHeight(node: HTMLElement, owner?: HTMLElement): number {
   const targets = node.querySelectorAll<HTMLElement>('[data-animated-height-target]');
   const content =
-    targets.item(targets.length - 1) || (node.firstElementChild as HTMLElement | null);
+    owner ?? (targets.item(targets.length - 1) || (node.firstElementChild as HTMLElement | null));
   if (!content) return node.scrollHeight;
   // CSS height needs layout pixels, not the zoomed/transformed visual rectangle.
   const style = getComputedStyle(content);
@@ -50,17 +56,23 @@ export const animatedHeight: Action<HTMLElement, AnimatedHeightParameter> = (
   node,
   parameter = true,
 ) => {
-  let { open, onClosed } = resolveOptions(parameter);
-  const { tier } = resolveOptions(parameter);
+  const options = resolveOptions(parameter);
+  let { open, onClosed, content: owner, onSettled } = options;
+  const initialHeight =
+    typeof options.initialHeight === 'number' && Number.isFinite(options.initialHeight)
+      ? Math.max(0, options.initialHeight)
+      : undefined;
   // Initially open content retains its natural layout until the first read phase.
   // Historical mounts snap to that measurement rather than animating from zero.
-  const height = new Spring(0, tier);
-  let initialized = !open;
+  const height = new Spring(initialHeight ?? 0, options.tier);
+  let initialized = !open || initialHeight !== undefined;
   let writtenHeight: number | undefined;
   let destroyed = false;
   let cancelRead: CancelLayoutTask | undefined;
   let cancelTarget: CancelLayoutTask | undefined;
   let cancelStyle: CancelLayoutTask | undefined;
+  let cancelSettled: CancelLayoutTask | undefined;
+  let targetRevision = 0;
   const previousOverflow = node.style.overflow;
   const previousHeight = node.style.height;
 
@@ -69,6 +81,9 @@ export const animatedHeight: Action<HTMLElement, AnimatedHeightParameter> = (
     writtenHeight = height.current;
     node.style.height = `${writtenHeight}px`;
   };
+  // Explicit acquisition happens before the caller changes its content. Pin
+  // that already-visible height now so the first expanded frame cannot jump.
+  if (initialHeight !== undefined) writeHeight();
   const disposeEffect = $effect.root(() => {
     $effect(() => {
       // Subscribe here; the write consumes the latest value after all reads.
@@ -84,8 +99,10 @@ export const animatedHeight: Action<HTMLElement, AnimatedHeightParameter> = (
 
   const retarget = () => {
     if (destroyed) return;
+    const revision = ++targetRevision;
     cancelRead?.();
     cancelTarget?.();
+    cancelSettled?.();
     const setTarget = (target: number) => {
       cancelTarget = scheduleLayoutWrite(() => {
         cancelTarget = undefined;
@@ -94,18 +111,30 @@ export const animatedHeight: Action<HTMLElement, AnimatedHeightParameter> = (
         initialized = true;
         if (!open) {
           void settled.then(() => {
-            if (!destroyed && !open && height.current === 0) onClosed?.();
+            if (!destroyed && revision === targetRevision && !open && height.current === 0)
+              onClosed?.();
           });
         }
         cancelStyle?.();
         cancelStyle = undefined;
         writeHeight();
+        if (onSettled) {
+          void settled.then(() => {
+            if (destroyed || revision !== targetRevision) return;
+            cancelSettled = scheduleLayoutWrite(() => {
+              cancelSettled = undefined;
+              if (destroyed || revision !== targetRevision) return;
+              writeHeight();
+              onSettled?.();
+            });
+          });
+        }
       });
     };
     if (open) {
       cancelRead = scheduleLayoutRead(() => {
         cancelRead = undefined;
-        setTarget(measuredHeight(node));
+        setTarget(measuredHeight(node, owner));
       });
     } else {
       setTarget(0);
@@ -123,7 +152,7 @@ export const animatedHeight: Action<HTMLElement, AnimatedHeightParameter> = (
   let observedContent: Element | null = null;
   const observeContent = () => {
     const targets = node.querySelectorAll<HTMLElement>('[data-animated-height-target]');
-    const content = targets.item(targets.length - 1) || node.firstElementChild || node;
+    const content = owner ?? (targets.item(targets.length - 1) || node.firstElementChild || node);
     if (content === observedContent) return;
     if (observedContent) observer?.unobserve(observedContent);
     observedContent = content;
@@ -144,7 +173,8 @@ export const animatedHeight: Action<HTMLElement, AnimatedHeightParameter> = (
 
   return {
     update(nextParameter = true) {
-      ({ open, onClosed } = resolveOptions(nextParameter));
+      ({ open, onClosed, content: owner, onSettled } = resolveOptions(nextParameter));
+      observeContent();
       retarget();
     },
     destroy() {
@@ -152,6 +182,7 @@ export const animatedHeight: Action<HTMLElement, AnimatedHeightParameter> = (
       cancelRead?.();
       cancelTarget?.();
       cancelStyle?.();
+      cancelSettled?.();
       void height.set(height.current, { instant: true });
       observer?.disconnect();
       mutationObserver?.disconnect();

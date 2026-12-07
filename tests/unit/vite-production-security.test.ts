@@ -233,14 +233,14 @@ describe('production web Vite configuration', () => {
       'wss://user:password@daemon.example/rpc?token=build-secret#fragment',
     );
 
-    expect(JSON.parse(define)['process.env.VITE_INTENTD_WS_URL']).toBe('""');
+    expect(JSON.parse(define)['import.meta.env.VITE_INTENTD_WS_URL']).toBe('""');
     expect(define).not.toContain('build-secret');
   });
 
   it('keeps the Vite URL fallback for local web development', () => {
     const define = JSON.parse(readWsUrlDefine('development', 'ws://127.0.0.1:5181/rpc'));
 
-    expect(define['process.env.VITE_INTENTD_WS_URL']).toBe('"ws://127.0.0.1:5181/rpc"');
+    expect(define['import.meta.env.VITE_INTENTD_WS_URL']).toBe('"ws://127.0.0.1:5181/rpc"');
   });
 
   it.each([

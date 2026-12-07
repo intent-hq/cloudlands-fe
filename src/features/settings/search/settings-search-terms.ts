@@ -534,6 +534,8 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
     m.settings_labs_disclaimer_description(),
     m.settings_labs_sshMachineSetup_label(),
     m.settings_labs_sshMachineSetup_description(),
+    m.settings_labs_condensedConversation_label(),
+    m.settings_labs_condensedConversation_description(),
     m.settings_labs_plainFolders_label(),
     m.settings_labs_plainFolders_description(),
     m.settings_labs_tabGroups_label(),

@@ -1033,7 +1033,7 @@ export interface ScrollAnchor {
   offsetFromViewport: number;
   /** Original scroll position (fallback) */
   scrollTop: number;
-  /** Whether the capture was within the bottom proximity threshold. */
+  /** Whether bottom following owns scroll (defaults to geometric proximity). */
   isNearBottom: boolean;
   /**
    * First visible message row, the fallback when `element` is replaced
@@ -1050,14 +1050,18 @@ export interface ScrollAnchor {
 export function captureScrollAnchor(
   container: HTMLElement,
   selector = '[data-message-id], [data-lazy-turn-key]',
+  options: { isFollowingBottom?: boolean } = {},
 ): ScrollAnchor {
   const scrollTop = container.scrollTop;
   const containerRect = container.getBoundingClientRect();
-  const isNearBottom = isScrollNearBottom(container, 100);
+  const isNearBottom =
+    options.isFollowingBottom ??
+    (isScrollNearBottom(container, 100) && bottomFollowers.get(container)?.isFollowing() !== false);
 
-  // Proximity only delegates to auto-scroll while follow is still enabled.
-  // An upward wheel releases follow immediately, even inside this threshold.
-  if (isNearBottom && bottomFollowers.get(container)?.isFollowing() !== false) {
+  // An explicit reader/follower decision takes precedence over proximity in
+  // short conversations, where scrolling up can still leave the bottom close.
+  // Without an explicit decision, upward input still releases automatic follow.
+  if (isNearBottom) {
     return { element: null, offsetFromViewport: 0, scrollTop, isNearBottom };
   }
 
@@ -1070,6 +1074,9 @@ export function captureScrollAnchor(
 
   for (const el of elements) {
     const rect = el.getBoundingClientRect();
+    // Folded event sources remain mounted for navigation, but cannot anchor
+    // the reader's position when older history arrives.
+    if (rect.height <= 0) continue;
     // Rows are in document order: nothing past the viewport bottom can anchor.
     if (rect.top >= containerRect.bottom) break;
     // Element is at least partially visible in the container
@@ -1123,6 +1130,11 @@ export function canRestoreScrollAnchor(container: HTMLElement, anchor: ScrollAnc
 }
 
 export function restoreScrollAnchor(container: HTMLElement, anchor: ScrollAnchor): void {
+  // Skip when bottom following owned scroll at capture time.
+  if (anchor.isNearBottom) {
+    return;
+  }
+
   // Restore relative to the recorded message row when it is rendered (it
   // survives turn regrouping and index-keyed wrapper reuse), otherwise to the
   // anchor element (e.g. the row is now a LazyTurn placeholder).

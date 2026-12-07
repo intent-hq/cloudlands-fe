@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { openAssistantAgentFromEvent } from '$lib/utils/assistant-agent-link';
   /**
    * AgentMessageAttributionHeader
    *
@@ -29,18 +28,18 @@
     selectAgentProvider,
     selectAgentSession,
   } from '$store/renderer/slices/agent-session/agent-session-selectors';
-  import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
   import { selectPendingCount } from '$store/renderer/slices/permission/permission-selectors';
-  import { store as appStore } from '$store/renderer/store';
   import { m } from '$shared/paraglide/messages.js';
   import { getWorkspaceRouteContext } from '$lib/utils/workspace-route-context';
   import { handleLink } from '$features/navigation/link-handler';
+  import { openMessageSender } from './open-message-sender';
   import {
     SUBSCRIPTION_CHEVRON_CLASS,
     SUBSCRIPTION_CHEVRON_SIZE_CLASS,
     SUBSCRIPTION_DISCLOSURE_ROW_CLASS,
     SUBSCRIPTION_LEADING_COLUMN_CLASS,
     SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS,
+    WAKE_INLINE_DISCLOSURE_ROW_CLASS,
   } from './subscription-disclosure';
 
   interface Props {
@@ -48,8 +47,11 @@
     expanded: boolean;
     controlsId: string;
     ontoggle: () => void;
+    subtle?: boolean;
     /** Pinned controls return to the source instead of navigating or expanding. */
     onPinnedActivate?: () => void;
+    /** While pinned, the sender still opens its agent; the rest returns to the source. */
+    senderNavigates?: boolean;
     /** Explicit identity fallback for isolated surfaces before the sender session is available. */
     specialist?: string | null;
     /** Read-only transcripts show the sender without navigation. */
@@ -65,7 +67,9 @@
     expanded,
     controlsId,
     ontoggle,
+    subtle = false,
     onPinnedActivate,
+    senderNavigates = false,
     specialist = null,
     readOnly = false,
     conversationWorkspaceId = null,
@@ -132,29 +136,13 @@
   );
 
   function handleClick(e: MouseEvent) {
-    e.preventDefault();
-    e.stopPropagation();
-
-    if (onPinnedActivate) {
+    if (onPinnedActivate && !senderNavigates) {
+      e.preventDefault();
+      e.stopPropagation();
       onPinnedActivate();
       return;
     }
-
-    // Get source panel ID for same-panel navigation
-    const panelElement = (e.currentTarget as HTMLElement | null)?.closest('[data-panel-id]');
-    const sourcePanelId = panelElement?.getAttribute('data-panel-id') ?? undefined;
-    const openInAdjacentPanel = e.metaKey || e.ctrlKey;
-
-    if (workspaceId) {
-      if (openAssistantAgentFromEvent(e, workspaceId, shown.fromAgentId)) return;
-      appStore.dispatch(
-        openAgentTabRequested(workspaceId, {
-          agentId: shown.fromAgentId,
-          sourcePanelId,
-          openInAdjacentPanel,
-        }),
-      );
-    }
+    void openMessageSender(e, shown, workspaceId);
   }
 
   function handleToggle(event: MouseEvent) {
@@ -166,7 +154,7 @@
   async function handleLineageLink(event: MouseEvent, url: string | undefined) {
     event.preventDefault();
     event.stopPropagation();
-    if (onPinnedActivate) {
+    if (onPinnedActivate && !senderNavigates) {
       onPinnedActivate();
       return;
     }
@@ -175,10 +163,7 @@
   }
 
   async function handleSourceClick(event: MouseEvent) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (shown.kind !== 'chief' || !shown.sourceUrl) return;
-    await handleLink(shown.sourceUrl, { workspaceId, event });
+    await openMessageSender(event, shown, workspaceId);
   }
 </script>
 
@@ -219,8 +204,8 @@
 <!-- svelte-ignore a11y_no_static_element_interactions (only enlarges the pinned buttons' hit area) -->
 <div
   class={cn(
-    SUBSCRIPTION_DISCLOSURE_ROW_CLASS,
-    'h-auto! py-1.5! [&_[data-slot=button]]:h-auto!',
+    subtle ? WAKE_INLINE_DISCLOSURE_ROW_CLASS : SUBSCRIPTION_DISCLOSURE_ROW_CLASS,
+    subtle ? '[&_[data-slot=button]]:h-auto!' : 'h-auto! py-1.5! [&_[data-slot=button]]:h-auto!',
     className,
   )}
   data-testid="agent-message-disclosure-header"
@@ -239,7 +224,7 @@
           truncateLabel={false}
           onclick={(event: MouseEvent) => handleLineageLink(event, lineageLinks?.agentUrl)}
           ondblclick={(event: MouseEvent) => event.stopPropagation()}
-          title={onPinnedActivate
+          title={onPinnedActivate && !senderNavigates
             ? m.chat_stickyMessageHeader_scrollToPrevious_title()
             : m.chat_msgAttribution_openWorkspaceAgent_title({
                 name: shown.displayName,
@@ -256,7 +241,7 @@
           class="h-auto! min-h-6 max-w-full min-w-0 shrink gap-1.5 rounded px-2 py-0.5 type-caption text-muted-foreground!"
           onclick={(event: MouseEvent) => handleLineageLink(event, lineageLinks?.workspaceUrl)}
           ondblclick={(event: MouseEvent) => event.stopPropagation()}
-          title={onPinnedActivate
+          title={onPinnedActivate && !senderNavigates
             ? m.chat_stickyMessageHeader_scrollToPrevious_title()
             : m.chat_msgAttribution_openWorkspace_title({ workspace: lineageWorkspaceTitle })}
           data-testid="agent-message-workspace"
@@ -280,7 +265,7 @@
         </span>
       {/if}
     </span>
-  {:else if shown.kind === 'chief' && shown.sourceUrl && !onPinnedActivate}
+  {:else if shown.kind === 'chief' && shown.sourceUrl && (!onPinnedActivate || senderNavigates)}
     <a
       class="flex min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded text-left font-[inherit] text-muted-foreground no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       style="max-width: calc(100% - 2.5rem);"
@@ -304,7 +289,11 @@
           variant="standard"
         />
       </span>
-      <span class="min-w-0 font-normal wrap-anywhere whitespace-normal text-muted-foreground">
+      <span
+        class="{subtle
+          ? 'truncate font-medium'
+          : 'font-normal wrap-anywhere whitespace-normal'} min-w-0 text-muted-foreground"
+      >
         {displayName}
       </span>
     </a>
@@ -328,7 +317,11 @@
           variant="standard"
         />
       </span>
-      <span class="min-w-0 font-normal wrap-anywhere whitespace-normal text-muted-foreground">
+      <span
+        class="{subtle
+          ? 'truncate font-medium'
+          : 'font-normal wrap-anywhere whitespace-normal'} min-w-0 text-muted-foreground"
+      >
         {displayName}
       </span>
     </span>
@@ -336,12 +329,14 @@
     <Button
       type="button"
       variant="plain"
-      class="{SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded border-none bg-transparent p-0 text-left font-[inherit] whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      class="{subtle
+        ? 'type-caption'
+        : SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded border-none bg-transparent p-0 text-left font-[inherit] whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       truncateLabel={false}
       style="max-width: calc(100% - 2.5rem);"
       onclick={handleClick}
       ondblclick={(event) => event.stopPropagation()}
-      title={onPinnedActivate
+      title={onPinnedActivate && !senderNavigates
         ? m.chat_stickyMessageHeader_scrollToPrevious_title()
         : m.chat_msgAttribution_openAgent_title({ name: displayName })}
       data-testid="agent-message-attribution"
@@ -361,7 +356,9 @@
         />
       </span>
       <span
-        class="min-w-0 font-normal wrap-anywhere whitespace-normal text-muted-foreground"
+        class="{subtle
+          ? 'truncate font-medium'
+          : 'font-normal wrap-anywhere whitespace-normal'} min-w-0 text-muted-foreground"
         data-testid="agent-message-actor-name"
       >
         {displayName}
@@ -371,7 +368,9 @@
   <Button
     type="button"
     variant="plain"
-    class="{SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden rounded border-none bg-transparent p-0 text-left font-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    class="{subtle
+      ? 'type-caption'
+      : SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden rounded border-none bg-transparent p-0 text-left font-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     onclick={handleToggle}
     ondblclick={(event) => event.stopPropagation()}
     aria-expanded={onPinnedActivate ? undefined : expanded}
@@ -386,17 +385,17 @@
         {m.chat_msgAttribution_sentMessage_after()}
       </span>
     </span>
-    <span
-      class="inline-flex h-6 w-6 shrink-0 items-center justify-center"
-      data-testid="agent-message-chevron-column"
-    >
-      <Fa
-        icon={faChevronDown}
-        size={16}
-        class="{SUBSCRIPTION_CHEVRON_SIZE_CLASS} {SUBSCRIPTION_CHEVRON_CLASS} {expanded
-          ? ''
-          : 'rotate-90'}"
-      />
-    </span>
+    {#if !subtle}<span
+        class="inline-flex h-6 w-6 shrink-0 items-center justify-center"
+        data-testid="agent-message-chevron-column"
+      >
+        <Fa
+          icon={faChevronDown}
+          size={16}
+          class="{SUBSCRIPTION_CHEVRON_SIZE_CLASS} {SUBSCRIPTION_CHEVRON_CLASS} {expanded
+            ? ''
+            : 'rotate-90'}"
+        />
+      </span>{/if}
   </Button>
 </div>

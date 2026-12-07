@@ -6,9 +6,39 @@ const assistant = (
   id: string,
   contentBlocks: AgentMessage['contentBlocks'],
   isStreaming = false,
-): AgentMessage => ({ id, role: 'assistant', contentBlocks, isStreaming }) as AgentMessage;
+): AgentMessage => ({
+  id,
+  role: 'assistant',
+  timestamp: '2026-01-01T00:00:00.000Z',
+  contentBlocks,
+  isStreaming,
+});
 
 describe('chat search utilities', () => {
+  it.each([
+    { type: 'hook_wake', hookId: 'build', hookName: 'Build' },
+    { type: 'pr_monitor_wake', repo: 'intent-hq/intent', prNumber: 42 },
+    { type: 'agent_message', fromAgentId: 'reviewer', fromAgentName: 'Reviewer' },
+  ])('addresses collapsed automatic message details ($type)', (metadata) => {
+    const message: AgentMessage = {
+      id: 'automatic',
+      role: 'user',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      metadata,
+      contentBlocks: [{ type: 'text', text: 'Searchable wake detail.' }],
+    };
+    expect(findChatSearchMatches([message], 'wake detail', new Map())).toEqual([
+      {
+        messageId: 'automatic',
+        matchIndexInMessage: 0,
+        occurrenceInBlock: 0,
+        turnKey: 'automatic',
+        blockPath: '',
+        disclosurePath: ['automatic'],
+      },
+    ]);
+  });
+
   it('indexes completed response group text with the disclosure path needed to reveal it', () => {
     const message = assistant('assistant-1', [
       { type: 'text', text: '<group:Completed>visible summary' },
@@ -209,12 +239,13 @@ describe('chat search utilities', () => {
   it('does not index exact delivery notes on user messages', () => {
     const note =
       '[SYSTEM NOTE] This message was queued at 2026-01-01T00:00:00Z and waited 8s before delivery.';
-    const message = {
+    const message: AgentMessage = {
       id: 'user-queued',
       role: 'user',
+      timestamp: '2026-01-01T00:00:00.000Z',
       contentBlocks: [{ type: 'text', text: `Visible prompt\n\n${note}` }],
       metadata: { queueInfo: { queuedAt: '2026-01-01T00:00:00Z', waitedMs: 8_000 } },
-    } as AgentMessage;
+    };
 
     expect(findChatSearchMatches([message], 'Visible', new Map())).toHaveLength(1);
     expect(findChatSearchMatches([message], 'queued at', new Map())).toEqual([]);
@@ -227,17 +258,19 @@ describe('chat search utilities', () => {
         text: 'Searchable prose.\n\n<!-- suggested-prompts\nHidden suggested action\n-->',
       },
     ]);
-    const event = {
+    const event: AgentMessage = {
       id: 'user-event',
       role: 'user',
+      timestamp: '2026-01-01T00:00:00.000Z',
       contentBlocks: [{ type: 'text', text: 'Hidden event payload' }],
       metadata: { type: 'event_notification' },
-    } as AgentMessage;
-    const workspaceEvents = {
+    };
+    const workspaceEvents: AgentMessage = {
       id: 'user-workspace-events',
       role: 'user',
+      timestamp: '2026-01-01T00:00:00.000Z',
       contentBlocks: [{ type: 'text', text: '[WORKSPACE EVENTS] Hidden workspace payload' }],
-    } as AgentMessage;
+    };
 
     expect(findChatSearchMatches([ordinary], 'Searchable prose', new Map())).toHaveLength(1);
     expect(findChatSearchMatches([ordinary], 'Hidden suggested action', new Map())).toEqual([]);

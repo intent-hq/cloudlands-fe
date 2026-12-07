@@ -729,9 +729,7 @@
     ],
     "src/lib/client/live/bounded-object-read.ts": [
       "OBJECT_CHUNK_BYTES",
-      "OBJECT_READ_MAX_BYTES",
-      "OBJECT_WHOLE_MAX_BYTES",
-      "readAllChunks"
+      "OBJECT_READ_MAX_BYTES"
     ],
     "src/lib/client/live/delta-subscription.ts": [
       "DeltaReconciler",
@@ -936,10 +934,6 @@
     ],
     "src/lib/components/chat/tool-display-model.ts": [
       "isOkOnlyResult"
-    ],
-    "src/lib/components/chat/tool-result-pairing.ts": [
-      "buildToolResultsMap",
-      "getToolResultText"
     ],
     "src/lib/components/chat/unified-diff-merger.ts": [
       "buildSyntheticChunks"
@@ -1759,7 +1753,6 @@
     ],
     "src/store/renderer/slices/agent-session/agent-session-slice.ts": [
       "FE_OWNED_FIELD_POLICY",
-      "HISTORY_SEGMENT_MAX",
       "computeMessageContentHash",
       "hasCanonicalId",
       "initialState",
