@@ -11,12 +11,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // FAKE transport only: the backend bridge is mocked so no request ever
 // reaches the user's real daemon.
-vi.mock('./backend-transport', () => ({
-  backendRequest: vi.fn(),
-  backendSubscribe: vi.fn(() => Promise.resolve({ subscriptionId: 'sub-1' })),
-  backendUnsubscribe: vi.fn(() => Promise.resolve()),
-  onBackendNotification: vi.fn(() => () => {}),
-}));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    backendSubscribe: vi.fn(() => Promise.resolve({ subscriptionId: 'sub-1' })),
+    backendUnsubscribe: vi.fn(() => Promise.resolve()),
+    onBackendNotification: vi.fn(() => () => {}),
+  }),
+);
 
 import { backendRequest } from './backend-transport';
 import { LiveDraftsClient } from './live-drafts-client';

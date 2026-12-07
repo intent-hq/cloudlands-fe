@@ -172,17 +172,19 @@ vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOri
     },
   }),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: backendRequestMock,
-  backendSubscribe: vi.fn(),
-  backendUnsubscribe: vi.fn(),
-  isBackendAvailable: vi.fn(() => false),
-  detectLiveStateCapability: vi.fn(async () => false),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-  BackendError: class BackendError extends Error {},
-  electronAPI: {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: backendRequestMock,
+    backendSubscribe: vi.fn(),
+    backendUnsubscribe: vi.fn(),
+    isBackendAvailable: vi.fn(() => false),
+    detectLiveStateCapability: vi.fn(async () => false),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+    BackendError: class BackendError extends Error {},
+    electronAPI: {},
+  }),
+);
 vi.mock('$store/renderer/slices/browser/browser-selectors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$store/renderer/slices/browser/browser-selectors')>()),
   selectBrowserRecentUrls: Object.assign(

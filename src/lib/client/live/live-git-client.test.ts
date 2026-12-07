@@ -9,15 +9,17 @@ afterAll(() => store.dispose());
 // FAKE transport only: the backend bridge is mocked so no request ever reaches
 // the user's real daemon. Each test asserts the JSON-RPC method + params the
 // client emits and how it maps the daemon result.
-vi.mock('./backend-transport', () => ({
-  backendRequest: vi.fn(),
-  backendSubscribe: vi.fn(() => Promise.resolve({ subscriptionId: 'sub-1' })),
-  backendUnsubscribe: vi.fn(() => Promise.resolve()),
-  onBackendNotification: vi.fn(() => () => {}),
-  // RESUB-1: subscribe() installs a reconnect listener; these tests do not
-  // exercise reconnect so the mock is a no-op disposer.
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    backendSubscribe: vi.fn(() => Promise.resolve({ subscriptionId: 'sub-1' })),
+    backendUnsubscribe: vi.fn(() => Promise.resolve()),
+    onBackendNotification: vi.fn(() => () => {}),
+    // RESUB-1: subscribe() installs a reconnect listener; these tests do not
+    // exercise reconnect so the mock is a no-op disposer.
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 
 import { backendRequest } from './backend-transport';
 import { LiveGitClient } from './live-git-client';

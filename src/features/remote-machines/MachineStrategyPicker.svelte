@@ -6,7 +6,7 @@
 -->
 <script lang="ts">
   import { SettingsFieldRow } from '$lib/components/patterns/settings';
-  import { Select } from '$lib/components/patterns/settings/custom-controls';
+  import { Switch } from '$lib/components/ui/switch';
   import { m } from '$shared/paraglide/messages.js';
   import type { MachineStrategy } from '$shared/types/remote-machines';
   import { store as appStore } from '$store/renderer/store';
@@ -24,21 +24,9 @@
     saving?: boolean;
   } = $props();
 
-  const options: { value: MachineStrategy; label: () => string }[] = [
-    { value: 'order', label: () => m.remoteMachines_strategy_order_label() },
-    { value: 'leastBusy', label: () => m.remoteMachines_strategy_leastBusy_label() },
-  ];
-
-  const label = $derived(options.find((option) => option.value === strategy)?.label() ?? '');
-  const description = $derived(
-    strategy === 'leastBusy'
-      ? m.remoteMachines_strategy_leastBusy_description()
-      : m.remoteMachines_strategy_order_description(),
-  );
-
-  function handleChange(value: string) {
-    if (value === strategy) return;
-    if (value === 'order' || value === 'leastBusy')
+  function handleChange(checked: boolean) {
+    const value = checked ? 'order' : 'leastBusy';
+    if (owner && !saving && value !== strategy)
       appStore.dispatch(machineStrategySetRequested(value));
   }
 </script>
@@ -47,28 +35,15 @@
   <SettingsFieldRow
     id="machine-strategy-field"
     label={m.remoteMachines_strategy_label()}
-    {description}
+    description={m.remoteMachines_strategy_description()}
     busy={saving}
   >
-    {#if owner}
-      <div class="w-56 max-w-full shrink-0">
-        <Select.Root value={strategy} disabled={saving} onchange={handleChange}>
-          <Select.Trigger
-            class="w-full"
-            aria-labelledby="machine-strategy-field-label"
-            data-machine-strategy-trigger
-          >
-            <span class="truncate">{label}</span>
-          </Select.Trigger>
-          <Select.Content portal>
-            {#each options as option (option.value)}
-              <Select.Item value={option.value}>{option.label()}</Select.Item>
-            {/each}
-          </Select.Content>
-        </Select.Root>
-      </div>
-    {:else}
-      <span class="type-body text-foreground" data-machine-strategy-value>{label}</span>
-    {/if}
+    <Switch
+      id="machine-strategy-field"
+      bind:checked={() => strategy === 'order', handleChange}
+      disabled={!owner || saving}
+      ariaLabelledby="machine-strategy-field-label"
+      ariaDescribedby="machine-strategy-field-description"
+    />
   </SettingsFieldRow>
 </div>

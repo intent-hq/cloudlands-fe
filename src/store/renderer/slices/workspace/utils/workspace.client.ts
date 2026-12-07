@@ -529,11 +529,15 @@ export class WorkspaceClient {
    * Retire a workspace (`workspace.retire`, PROTOCOL §5.1 Retired workspaces):
    * the daemon deletes the folder and keeps every row. On success `data` is
    * the refreshed retired row when the daemon returned one; on failure
-   * `errorCode` carries the daemon discriminator (e.g. `retire-unsupported`).
+   * `errorCode` carries the daemon discriminator (e.g. `retire-unsupported`)
+   * and `errorData` the whole `error.data` (`retire-refused` fields).
    */
   async retire(
     id: WorkspaceId,
-  ): Promise<{ ok: true; data?: Workspace } | { ok: false; error: string; errorCode?: string }> {
+  ): Promise<
+    | { ok: true; data?: Workspace }
+    | { ok: false; error: string; errorCode?: string; errorData?: Record<string, unknown> }
+  > {
     const isCurrent = captureMutation(id);
     if (!isCurrent()) return authorityFailure();
     const result = await appClient.workspaces.retire(id);
@@ -547,6 +551,7 @@ export class WorkspaceClient {
       ok: false,
       error: result.error || m.workspace_ops_purgeFailed_error(),
       ...(result.errorCode ? { errorCode: result.errorCode } : {}),
+      ...(result.errorData ? { errorData: result.errorData } : {}),
     };
   }
 

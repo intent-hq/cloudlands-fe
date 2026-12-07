@@ -21,9 +21,11 @@
 </script>
 
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import TerminalSidebar from '$lib/components/terminal/TerminalSidebar.svelte';
   import QuakeTerminalOverlay from '$lib/components/terminal/QuakeTerminalOverlay.svelte';
   import { store } from '$store/renderer/store';
+  import { installMockElectronBridge } from '../../test/ct-mock-electron-bridge';
   import { AgentStatus, WorkspaceStatus, type AgentSession } from '$shared/types';
   import { AgentId, WorkspaceId } from '$shared/types/branded-ids';
   import { parsePrincipalSnapshot } from '$shared/types/principal';
@@ -45,6 +47,11 @@
   const workspaceId = 'preview-remote-scripts';
   const createdAt = '2026-11-03T08:00:00Z';
   const scriptId = 'preview-remote-script';
+  // The open overlay starts a terminal session; the catalog has no daemon to run it.
+  const restoreBridge = installMockElectronBridge({
+    'terminal.create': () => ({ terminalId: 'preview-terminal' }),
+  });
+  onDestroy(restoreBridge);
 
   store.dispatch(
     setWorkspaceEntity({

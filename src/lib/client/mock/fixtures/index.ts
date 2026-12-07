@@ -252,9 +252,9 @@ export const mockUserPreferences: UserPreferencesState = {
   reduceMotionOnBattery: false,
   pauseAnimationsWhenUnfocused: false,
   labsMultiplayerEnabled: true,
-  labsRemoteAgentsEnabled: false,
   labsPlainFolderWorkspacesEnabled: false,
   labsTabGroupsEnabled: false,
+  labsRelatedWorkspacesEnabled: false,
   labsSshMachineSetupEnabled: false,
   nativeReviewEnabled: false,
   preferencesHydrated: true,
@@ -275,6 +275,7 @@ export const mockUserPreferences: UserPreferencesState = {
   activityLogPresets: [],
   languagePreference: 'system',
   githubLinkDefaultAction: 'show-choices',
+  terminalLinkDefaultAction: 'open-in-browser',
   shortcutOverrides: {},
 };
 

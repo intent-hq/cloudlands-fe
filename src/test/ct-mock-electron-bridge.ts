@@ -103,6 +103,12 @@ export function createMockBridgeListeners() {
   };
 }
 
+// Installed bridges, oldest first, each with the bridge it replaced. A catalog
+// page showing every state destroys its previews in mount order, so a bridge
+// can be restored while a newer one is still active: it then passes what it
+// replaced to the bridge above it instead of reinstating it.
+const installedBridges: Array<{ api: unknown; previous: Window['electronAPI'] }> = [];
+
 export function installMockElectronBridge(
   methods: Record<string, MockBackendMethodHandler> | MockBackendRequestHandler,
 ): () => void {
@@ -144,8 +150,17 @@ export function installMockElectronBridge(
     devPort: null,
   };
   window.electronAPI = api as unknown as Window['electronAPI'];
+  const entry = { api, previous };
+  installedBridges.push(entry);
+  let restored = false;
   return () => {
+    if (restored) return;
+    restored = true;
     detachAll();
-    window.electronAPI = previous;
+    const index = installedBridges.indexOf(entry);
+    installedBridges.splice(index, 1);
+    const newer = installedBridges[index];
+    if (newer) newer.previous = entry.previous;
+    else if (window.electronAPI === (api as unknown)) window.electronAPI = entry.previous;
   };
 }

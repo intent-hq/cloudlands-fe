@@ -1,12 +1,25 @@
 import { render, waitFor } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { flushSync } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  immediateMountStageScheduler,
+  setMountStageScheduler,
+} from '$lib/utils/staged-mount.svelte';
 import RetentionHarness from './RetainedWorkspaceSurfaces.test.svelte';
+import StagedSurfaceHarness from './__tests__/mocks/StagedSurfaceHarness.svelte';
 import {
   createWorkspaceSurfaceRetentionState,
   reconcileWorkspaceSurfaces,
 } from './workspace-surface-retention';
 
 const workspaceIds = ['workspace-a', 'workspace-b', 'workspace-c', 'workspace-d', 'workspace-e'];
+
+let restoreScheduler: () => void = () => {};
+beforeEach(() => {
+  // Evicted surfaces leave at once unless a case opts into a manual scheduler.
+  restoreScheduler = setMountStageScheduler(immediateMountStageScheduler);
+});
+afterEach(() => restoreScheduler());
 
 describe('workspace surface retention', () => {
   it('retains A through A → B → A without mounting unvisited workspaces', () => {
@@ -255,3 +268,98 @@ function generation(
   if (!surface) throw new Error(`Missing retained surface for ${workspaceId}`);
   return surface.generation;
 }
+
+describe('deferred eviction of retained workspace surfaces', () => {
+  function manualScheduler() {
+    const queued: Array<() => void> = [];
+    restoreScheduler();
+    restoreScheduler = setMountStageScheduler({
+      afterNextFrame: (fn) => queued.push(fn),
+      nextTask: (fn) => queued.push(fn),
+    });
+    return {
+      drain() {
+        while (queued.length > 0) flushSync(queued.shift()!);
+      },
+    };
+  }
+
+  it('tears an evicted surface down in a queued task, hidden and inert until then', async () => {
+    const stages = manualScheduler();
+    const view = render(RetentionHarness, { props: input('workspace-a') });
+    await view.rerender(input('workspace-b'));
+    const contentA = view.container.querySelector('[data-workspace-content="workspace-a"]');
+
+    await view.rerender(input('workspace-c'));
+    const evicting = view.container.querySelector<HTMLElement>(
+      '[data-retained-workspace-surface="workspace-a"]',
+    );
+    expect(contentA?.isConnected).toBe(true);
+    expect(evicting?.dataset.retainedWorkspaceEvicting).toBe('true');
+    expect(evicting?.inert).toBe(true);
+    expect(evicting?.getAttribute('aria-hidden')).toBe('true');
+    expect(view.getAllByRole('button')).toHaveLength(1);
+
+    stages.drain();
+    expect(contentA?.isConnected).toBe(false);
+    expect(view.container.querySelectorAll('[data-retained-workspace-surface]')).toHaveLength(2);
+  });
+
+  it('remounts an evicting workspace at once when it becomes active again', async () => {
+    const stages = manualScheduler();
+    const view = render(RetentionHarness, { props: input('workspace-a') });
+    await view.rerender(input('workspace-b'));
+    await view.rerender(input('workspace-c'));
+    await view.rerender(input('workspace-a'));
+
+    const surfacesA = view.container.querySelectorAll<HTMLElement>(
+      '[data-retained-workspace-surface="workspace-a"]',
+    );
+    expect(surfacesA).toHaveLength(1);
+    expect(surfacesA[0].dataset.retainedWorkspaceActive).toBe('true');
+    expect(view.getByRole('button', { name: 'workspace-a' })).toBeTruthy();
+    stages.drain();
+    expect(view.container.querySelectorAll('[data-retained-workspace-surface]')).toHaveLength(2);
+  });
+
+  it('releases a closed workspace at once instead of deferring it', async () => {
+    manualScheduler();
+    const view = render(RetentionHarness, { props: input('workspace-a') });
+    await view.rerender(input('workspace-b'));
+    const contentA = view.container.querySelector('[data-workspace-content="workspace-a"]');
+    await view.rerender({ ...input('workspace-b'), openWorkspaceIds: ['workspace-b'] });
+    expect(contentA?.isConnected).toBe(false);
+  });
+
+  it('releases an evicting surface at once when its tab closes before the teardown task', async () => {
+    manualScheduler();
+    const view = render(RetentionHarness, { props: input('workspace-a') });
+    await view.rerender(input('workspace-b'));
+    const contentA = view.container.querySelector('[data-workspace-content="workspace-a"]');
+    await view.rerender(input('workspace-c'));
+    expect(contentA?.isConnected).toBe(true);
+
+    await view.rerender({
+      ...input('workspace-c'),
+      openWorkspaceIds: workspaceIds.filter((id) => id !== 'workspace-a'),
+    });
+    expect(contentA?.isConnected).toBe(false);
+  });
+
+  it('never mounts the staged sections of a surface evicted mid-staging, and stages the visible one first', async () => {
+    const stages = manualScheduler();
+    const mounted: string[] = [];
+    const props = (activeWorkspaceId: string) => ({ ...input(activeWorkspaceId), mounted });
+    const view = render(StagedSurfaceHarness, { props: props('workspace-a') });
+    // Three cold switches before any stage runs: A is evicted by the cap.
+    await view.rerender(props('workspace-b'));
+    await view.rerender(props('workspace-c'));
+
+    stages.drain();
+    expect(mounted.slice(0, 2)).toEqual(['workspace-c:0', 'workspace-c:1']);
+    expect(mounted.filter((entry) => entry.startsWith('workspace-a'))).toEqual([]);
+    expect(view.container.querySelector('[data-staged-probe="workspace-a"]')).toBeNull();
+    // The retained background surface still finishes once the visible one is done.
+    expect(mounted).toContain('workspace-b:1');
+  });
+});

@@ -6,6 +6,7 @@ import DeviceMobileIcon from 'phosphor-svelte/lib/DeviceMobileIcon';
 import GaugeIcon from 'phosphor-svelte/lib/GaugeIcon';
 import GearSixIcon from 'phosphor-svelte/lib/GearSixIcon';
 import GitBranchIcon from 'phosphor-svelte/lib/GitBranchIcon';
+import HardDrivesIcon from 'phosphor-svelte/lib/HardDrivesIcon';
 import KeyboardIcon from 'phosphor-svelte/lib/KeyboardIcon';
 import KeyIcon from 'phosphor-svelte/lib/KeyIcon';
 import PaintBrushIcon from 'phosphor-svelte/lib/PaintBrushIcon';
@@ -118,6 +119,13 @@ const primaryItems: readonly SettingsNavItem[] = [
     icon: GitBranchIcon,
     get label() {
       return m.settings_sidebar_setup_label();
+    },
+  },
+  {
+    id: 'storage',
+    icon: HardDrivesIcon,
+    get label() {
+      return m.settings_sidebar_storage_label();
     },
   },
   {

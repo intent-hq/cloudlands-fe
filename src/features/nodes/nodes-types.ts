@@ -20,7 +20,7 @@ type NodeInviteAddErrorCode =
 
 /** Why adding from a link failed. Never carries the link, its token or invite secret. */
 export interface NodeAddError {
-  code: PairLinkErrorCode | NodeInviteAddErrorCode | 'expired' | 'backend-unsupported' | 'labs-off';
+  code: PairLinkErrorCode | NodeInviteAddErrorCode | 'expired' | 'backend-unsupported';
   /** Routes tried, for `unreachable` and `machine-unreachable`. */
   routes?: string[];
   /** Localized detail for `incompatible`. */

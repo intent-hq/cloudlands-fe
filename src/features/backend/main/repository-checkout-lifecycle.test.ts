@@ -18,7 +18,6 @@ vi.mock('$store/renderer/store', async () =>
   (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
     state: {
       daemonHealth: { connectionGeneration: 0 },
-      userPreferences: { labsRemoteAgentsEnabled: false },
     },
   }),
 );

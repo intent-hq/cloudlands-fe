@@ -665,6 +665,7 @@ async function startPersistenceOwner(options: { versions?: boolean } = {}) {
 describe('NoteWithComments task conversion regression', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    versionHistory.props = null;
     mockUpdateNoteContent.mockReset();
     mockHasPendingNoteContent.mockReset().mockReturnValue(false);
     mockFlushNoteContent.mockReset().mockResolvedValue(undefined);
@@ -703,7 +704,11 @@ describe('NoteWithComments task conversion regression', () => {
     document.body.innerHTML = '';
   });
 
-  async function renderInitializedNote(noteId = 'baseline', content = 'Baseline content') {
+  async function renderInitializedNote(
+    noteId = 'baseline',
+    content = 'Baseline content',
+    { showVersionHistory = false } = {},
+  ) {
     const view = render(NoteWithComments, {
       props: {
         workspace: {
@@ -717,6 +722,7 @@ describe('NoteWithComments task conversion regression', () => {
         editable: true,
         showSuggestions: false,
         showComments: true,
+        showVersionHistory,
       },
     });
 
@@ -1240,13 +1246,22 @@ describe('NoteWithComments task conversion regression', () => {
     }
   });
 
+  it('does not mount version history while it is closed', async () => {
+    replaceNotes([createNote('spec', 'A', 'note A', { rev: 4 })]);
+    const view = await renderInitializedNote('spec', 'note A');
+    const editor = (view.container.querySelector('.ProseMirror') as any).editor;
+    await waitFor(() => expect(editor.getText()).toBe('note A'));
+    expect(versionHistory.props).toBeNull();
+    expect(view.container.querySelector('#version-history-content')).toBeNull();
+  });
+
   // Regression (PR #2404 review): a save the user's typing produced was still
   // pending when they clicked restore. Sent after the restore RPC, the daemon
   // merged that pre-restore draft onto the restored text, and the merged
   // echo — not the restored version — is what the editor then showed.
   it('saves pending typing before dispatching a version restore', async () => {
     replaceNotes([createNote('spec', 'A', 'note A', { rev: 4 })]);
-    const view = await renderInitializedNote('spec', 'note A');
+    const view = await renderInitializedNote('spec', 'note A', { showVersionHistory: true });
     const editor = (view.container.querySelector('.ProseMirror') as any).editor;
     await waitFor(() => expect(editor.getText()).toBe('note A'));
     expect(versionHistory.props?.onRestore).toBeTypeOf('function');
@@ -1317,7 +1332,7 @@ describe('NoteWithComments task conversion regression', () => {
     );
     replaceNotes([createNote('spec', 'A', 'note A', { rev: 4 })]);
     const owner = await startPersistenceOwner();
-    const view = await renderInitializedNote('spec', 'note A');
+    const view = await renderInitializedNote('spec', 'note A', { showVersionHistory: true });
     const editor = (view.container.querySelector('.ProseMirror') as any).editor;
     await waitFor(() => expect(editor.getText()).toBe('note A'));
     vi.useFakeTimers();
@@ -1400,7 +1415,7 @@ describe('NoteWithComments task conversion regression', () => {
       const listVersions = vi.spyOn(appClient.notes, 'listVersions').mockResolvedValue([]);
       replaceNotes([createNote('spec', 'A', 'note A', { rev: 4 })]);
       const owner = await startPersistenceOwner({ versions: true });
-      const view = await renderInitializedNote('spec', 'note A');
+      const view = await renderInitializedNote('spec', 'note A', { showVersionHistory: true });
       const editor = (view.container.querySelector('.ProseMirror') as any).editor;
       await waitFor(() => expect(editor.getText()).toBe('note A'));
       vi.useFakeTimers();

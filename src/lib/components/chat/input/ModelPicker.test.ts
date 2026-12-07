@@ -52,6 +52,8 @@ const mockCatalogProfiles = vi.hoisted(() => ({
     remoteIncompatibility?: { reason: string; keys: string[] };
   }[],
 }));
+// Catalog `defaultNames`: a renamed original configuration by base provider id.
+const mockCatalogDefaultNames = vi.hoisted(() => ({ current: {} as Record<string, string> }));
 const mockDaemonAppOwned = vi.hoisted(() => ({ current: true }));
 // providerSettings slice state (profile sign-in statuses, §5.54).
 const mockProviderSettingsState = vi.hoisted(() => ({ current: undefined as unknown }));
@@ -139,6 +141,7 @@ vi.mock('$store/renderer/store', async () => {
       providerCatalog: {
         ...providerCatalog,
         profiles: createCollection('id', mockCatalogProfiles.current),
+        defaultNames: mockCatalogDefaultNames.current,
         byWorkspaceId: Object.fromEntries(
           ['ws-1', 'A', 'B']
             .filter((workspaceId) => !mockPendingWorkspaceCatalogs.current.includes(workspaceId))
@@ -186,6 +189,7 @@ vi.mock('$store/renderer/store', async () => {
         executorBackends: null,
         pending: {},
         failures: {},
+        dismissedSetupFailures: {},
       },
       ...mockRoleState.current,
     }),
@@ -537,6 +541,7 @@ afterEach(() => {
   providerEntriesOverride$.set(null);
   listedProviderIdsOverride$.set(null);
   mockCatalogProfiles.current = [];
+  mockCatalogDefaultNames.current = {};
   mockDaemonAppOwned.current = true;
   mockProviderSettingsState.current = undefined;
 });
@@ -888,17 +893,17 @@ describe('ModelPicker guest / collaborator lock', () => {
     });
     const withMachine = (
       machine: Record<string, unknown> | null = machineRow(),
-      { labs = true }: { labs?: boolean } = {},
+      { supported = true }: { supported?: boolean } = {},
     ) => {
       Object.assign(mockRoleState.current, {
-        userPreferences: { labsRemoteAgentsEnabled: labs },
         remoteMachines: {
-          supported: true,
+          supported,
           machines: machine ? { 'node-mac': machine } : {},
           localFingerprint: null,
           executorBackends: null,
           pending: {},
           failures: {},
+          dismissedSetupFailures: {},
         },
       });
     };
@@ -1393,8 +1398,8 @@ describe('ModelPicker guest / collaborator lock', () => {
       expect(screen.getByRole('button').getAttribute('aria-disabled')).toBeNull();
     });
 
-    it('stays locked with the Labs flag off (no machine report to list)', async () => {
-      withMachine(machineRow(), { labs: false });
+    it('stays locked without remote machines (no machine report to list)', async () => {
+      withMachine(machineRow(), { supported: false });
       renderAgentPicker('gpt-5');
       expect(screen.getByRole('button').getAttribute('aria-disabled')).toBe('true');
     });
@@ -6844,11 +6849,22 @@ describe('ModelPicker named provider profiles (§5.54)', () => {
     expect(screen.queryByTestId('model-picker-profile-loading')).toBeNull();
   });
 
-  it('labels the original configuration Default once its provider has profiles', async () => {
+  it('leaves the original configuration unlabeled once its provider has profiles', async () => {
     mockCatalogProfiles.current = [WORK];
     render(ModelPicker, { props: { selectedModel: 'gpt-5', providerId: 'codex', portal: false } });
+    await waitFor(() => expect(screen.getByRole('button').textContent).toMatch(/GPT-5/));
+    expect(screen.queryByTestId('model-picker-profile')).toBeNull();
+    const accessible =
+      screen.getByRole('button').querySelector('[aria-label]')?.getAttribute('aria-label') ?? '';
+    expect(accessible).not.toMatch(/Default|Codex/);
+  });
+
+  it('shows a renamed original configuration by its name', async () => {
+    mockCatalogProfiles.current = [WORK];
+    mockCatalogDefaultNames.current = { codex: 'Main' };
+    render(ModelPicker, { props: { selectedModel: 'gpt-5', providerId: 'codex', portal: false } });
     await waitFor(() =>
-      expect(screen.getByTestId('model-picker-profile').textContent).toBe('Default'),
+      expect(screen.getByTestId('model-picker-profile').textContent).toBe('Main'),
     );
   });
 

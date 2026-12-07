@@ -173,6 +173,9 @@ export function setupWorkspaceFormPreview(
 ) {
   const restores: Array<() => void> = [];
   const opening = scenario.startsWith('opening-');
+  // Binding the host connection resets the workspace initializer, so it must run before
+  // the form is hydrated or seeded below.
+  restores.push(setupPreviewProviders());
   restores.push(
     overrideMockIpcHandler('shell:openExternal', (params) => {
       if (
@@ -371,7 +374,6 @@ export function setupWorkspaceFormPreview(
       releaseBranches();
     });
   }
-  restores.push(setupPreviewProviders());
   const unavailable = { available: false };
   restores.push(
     setupProviderSelectorPreviewHandlers({

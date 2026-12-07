@@ -8,7 +8,8 @@
     | 'parent-only'
     | 'archived-purged'
     | 'long-titles'
-    | 'search-no-match';
+    | 'search-no-match'
+    | 'opened-from-related';
 
   interface Props {
     scenario?: Scenario;
@@ -28,6 +29,8 @@
       'long-titles': { props: { scenario: 'long-titles' } },
       'long-titles-narrow': { props: { scenario: 'long-titles', width: 248 } },
       'search-no-match': { props: { scenario: 'search-no-match' } },
+      // Reached through a Related row: Related joins the workspace's saved Context pane.
+      'opened-from-related': { props: { scenario: 'opened-from-related' } },
     },
     captureReadiness: { selector: '[data-related-preview-ready="true"]' },
   });
@@ -38,6 +41,7 @@
   import MultiSelectTabbedSidebar from '$lib/components/workspace/MultiSelectTabbedSidebar.svelte';
   import { WorkspaceStatus, type Workspace } from '$shared/types';
   import { store } from '$store/renderer/store';
+  import { setLabsRelatedWorkspacesEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import {
     removeWorkspaceEntity,
     setWorkspaceEntity,
@@ -133,15 +137,16 @@
       parentWorkspaceId: currentId,
       status: WorkspaceStatus.Deleted,
     });
-    // Siblings: the parent's other children, after the current workspace's children.
+    // Siblings: the parent's other children, oldest first with the current workspace, so it
+    // sits between an older and a newer sibling, its own children under it.
     const siblings: Workspace[] =
       kind === 'siblings'
         ? [
-            row('related-preview-s1', 'Daemon: lineage capability', 2, {
+            row('related-preview-s1', 'Daemon: lineage capability', 1, {
               parentWorkspaceId: parentId,
               displayStatus: 'complete',
             } as Partial<Workspace>),
-            row('related-preview-s2', 'Lineage design exploration', 3, {
+            row('related-preview-s2', 'Lineage design exploration', 5, {
               parentWorkspaceId: parentId,
               status: WorkspaceStatus.Archived,
               archived: true,
@@ -159,8 +164,12 @@
   const rows = untrack(() => fixture(scenario));
   untrack(() => {
     admitLegacyPrincipal('owner', { workspaceLineage: 1 });
+    store.dispatch(setLabsRelatedWorkspacesEnabled(true));
     for (const workspace of rows) store.dispatch(setWorkspaceEntity(workspace));
-    store.dispatch(hydrateWorkspaceSidebarUi(currentId, { selectedTabIds: ['related'] }));
+    // Previews run no sagas: show the result of revealSidebarTabRequested on a saved Context pane.
+    const selectedTabIds =
+      scenario === 'opened-from-related' ? ['context', 'related'] : ['related'];
+    store.dispatch(hydrateWorkspaceSidebarUi(currentId, { selectedTabIds }));
   });
 
   /** Resolve the first match of `selector` once the sidebar section has rendered it. */

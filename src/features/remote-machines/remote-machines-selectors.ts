@@ -8,7 +8,6 @@ import type {
 } from '$shared/types/remote-machines';
 import { formatConnectionLabel } from '$lib/utils/connection-label';
 import { store } from '$store/renderer/store';
-import { selectLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
 import {
   selectProviderCatalogDefaultRemoteIncompatibility,
@@ -33,23 +32,9 @@ import {
   type StartOnOption,
 } from './start-on';
 
-/**
- * Remote machines are switched on: the Labs "Remote agents" flag, or an
- * orchestrator backend, which runs agents only on its machines (PROTOCOL
- * `methods/nodes.md` → "Orchestrator mode") and so needs no switch.
- */
-export const selectRemoteMachinesOn = store.createSelector(
-  (state) =>
-    selectLabsRemoteAgentsEnabled.select(state) || selectIsOrchestratorBackend.select(state),
-);
-
-/**
- * Every remote-machine surface shows only while remote machines are on (see
- * `selectRemoteMachinesOn`) AND the current backend advertises
- * `remoteMachines: 1`. Turning the flag off hides them; it revokes nothing.
- */
+/** Every remote-machine surface shows while the backend advertises `remoteMachines: 1`. */
 export const selectRemoteMachinesVisible = store.createSelector(
-  (state) => selectRemoteMachinesOn.select(state) && state.remoteMachines?.supported === true,
+  (state) => state.remoteMachines?.supported === true,
 );
 
 /**
@@ -121,6 +106,11 @@ export const selectRemoteMachineOperations = store.createSelector(
   (state) => state.remoteMachines.pending,
 );
 
+/** Agent setup failures dismissed this session, by `agentSetupFailureKey`. */
+export const selectDismissedSetupFailures = store.createSelector(
+  (state) => state.remoteMachines.dismissedSetupFailures,
+);
+
 export const selectRemoteMachineFailures = store.createSelector(
   (state) => state.remoteMachines.failures,
 );
@@ -145,8 +135,8 @@ export const selectCurrentBackendLabel = store.createSelector((state) =>
 /**
  * The current backend's `remoteMachines.list` row for `machineId` (or its
  * `cloudMachines.list` sandbox row), or null.
- * Not gated on the Labs flag: rows are only loaded while it is on, and agent
- * location badges fall back to the agent's own fields without one.
+ * Not gated on visibility: agent location badges fall back to the agent's own
+ * fields without a row.
  */
 export const selectRemoteMachine = store.createSelector(
   (state, machineId?: string): RemoteMachine | null =>

@@ -1,7 +1,7 @@
 import { THEME_PRESET_IDS, THEME_PRESET_MANIFEST } from './theme-presets-manifest';
 import { locales } from './paraglide/runtime.js';
 import { SYSTEM_LANGUAGE_PREFERENCE } from './i18n/locale-matcher';
-import { GITHUB_LINK_DEFAULT_ACTIONS } from './utils/link-helpers';
+import { GITHUB_LINK_DEFAULT_ACTIONS, TERMINAL_LINK_DEFAULT_ACTIONS } from './utils/link-helpers';
 import { UPDATE_CHANNELS } from '../features/auto-update/types';
 
 type AppSettingValueType =
@@ -232,18 +232,6 @@ const APP_SETTING_DEFINITIONS: readonly AppSettingDefinition[] = [
     apply: { kind: 'redux-action', action: 'userPreferences/setPauseAnimationsWhenUnfocused' },
   },
   {
-    path: 'labs.remoteAgents',
-    label: 'Remote agents (Labs)',
-    description:
-      'Offer experimental remote agent setup and placement, including letting a backend run agents on your machines. Existing remote sessions remain available when disabled.',
-    category: 'labs',
-    type: 'boolean',
-    source: 'local-storage',
-    storageKey: 'labs:remoteAgentsEnabled',
-    defaultValue: false,
-    apply: { kind: 'redux-action', action: 'userPreferences/setLabsRemoteAgentsEnabled' },
-  },
-  {
     path: 'labs.plainFolderWorkspaces',
     label: 'Plain-folder workspaces (Labs)',
     description:
@@ -269,6 +257,18 @@ const APP_SETTING_DEFINITIONS: readonly AppSettingDefinition[] = [
     storageKey: 'labs:tabGroupsEnabled',
     defaultValue: false,
     apply: { kind: 'redux-action', action: 'userPreferences/setLabsTabGroupsEnabled' },
+  },
+  {
+    path: 'labs.relatedWorkspaces',
+    label: 'Related workspaces (Labs)',
+    description:
+      'Show a Related section in the workspace sidebar for workspaces with a parent or children, the Lineage view on Home, and New workspace from this. Parent links are kept while disabled.',
+    category: 'labs',
+    type: 'boolean',
+    source: 'local-storage',
+    storageKey: 'labs:relatedWorkspacesEnabled',
+    defaultValue: false,
+    apply: { kind: 'redux-action', action: 'userPreferences/setLabsRelatedWorkspacesEnabled' },
   },
   {
     path: 'labs.sshMachineSetup',
@@ -832,6 +832,25 @@ const APP_SETTING_DEFINITIONS: readonly AppSettingDefinition[] = [
     storageKey: 'github-links:defaultAction',
     defaultValue: 'show-choices',
     apply: { kind: 'redux-action', action: 'userPreferences/setGithubLinkDefaultAction' },
+  },
+  {
+    path: 'terminalLinks.defaultAction',
+    label: 'Terminal link default action',
+    description:
+      'Default action for plain clicks on web links in terminals. Right-click always shows choices.',
+    category: 'per-feature',
+    type: 'enum',
+    enumValues: TERMINAL_LINK_DEFAULT_ACTIONS,
+    enumLabels: {
+      'show-choices': 'Show choices',
+      'open-in-browser': 'Open in browser',
+      'open-in-app': 'Open in app',
+      'copy-link': 'Copy link',
+    },
+    source: 'local-storage',
+    storageKey: 'terminal-links:defaultAction',
+    defaultValue: 'open-in-browser',
+    apply: { kind: 'redux-action', action: 'userPreferences/setTerminalLinkDefaultAction' },
   },
   {
     path: 'openIn.hiddenEditors',

@@ -221,6 +221,8 @@
     composerActions?: Snippet;
     /** Quiet status beside the model picker, such as who else is typing. */
     footerStatus?: Snippet;
+    /** Optional trailing control rendered immediately before the Send/Stop button. */
+    beforeSendAction?: Snippet;
     /** Hosts may render the existing attachment collection as a single compact row. */
     renderAttachments?: Snippet<[ContextItem[]]>;
     /** A host can replace selected attachment tiles without hiding ordinary context items. */
@@ -328,6 +330,7 @@
     tooltipPortalTarget,
     composerActions,
     footerStatus,
+    beforeSendAction,
     renderAttachments,
     renderCustomAttachments,
     customContextAttachmentIds = [],
@@ -411,6 +414,12 @@
   const skills$ = selectSkills(workspaceIdStore);
   const skillsLoading$ = selectSkillsLoading(workspaceIdStore);
   const skillsError$ = selectSkillsError(workspaceIdStore);
+  // Workspace hydration loads skills only for workspaces with a folder; the
+  // Assistant has none, so its composer loads the user's global skills itself.
+  const assistantComposer = $derived(workspace?.id === CHIEF_WORKSPACE_ID);
+  $effect(() => {
+    if (assistantComposer) appStore.dispatch(loadSkillsRequested(CHIEF_WORKSPACE_ID));
+  });
 
   // A remote agent's `/` menu lists its machine's skills (PROTOCOL §5.34).
   const skillsAgentIdStore = writable(agentId ?? '');
@@ -2355,6 +2364,9 @@
             </Button>
           </TooltipShortcut>
         </div>
+      {/if}
+      {#if beforeSendAction && !editMode}
+        {@render beforeSendAction()}
       {/if}
       <TooltipShortcut
         label={buttonTooltipLabel}

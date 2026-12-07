@@ -29,7 +29,6 @@ import {
   scriptWorkflowFinished,
   scriptsReducer,
   setScriptsData,
-  setScriptsInitialized,
   startScriptRequested,
   stopScriptRequested,
   updateScriptDefinitionRequested,
@@ -52,7 +51,6 @@ import {
   selectWorkspaceScriptRuntime,
   selectScriptWorkflowOutcome,
   selectWorkspaceScriptsInitialized,
-  selectWorkspaceScriptsConfirmedEmpty,
 } from './scripts-selectors';
 
 const WS = 'ws-1';
@@ -424,27 +422,6 @@ describe('scripts selectors', () => {
     expect(selectScriptsInitialized.select(noWsState, WS)).toBe(false);
     expect(selectWorkspaceScriptsInitialized.select(noWsState, WS)).toBe(false);
   });
-});
-
-// The Shells tab hides only after a successful empty read, like the Shells list (intent-hq/intent#7206).
-it('confirms an empty script list only after a successful empty read', () => {
-  const confirmed = (scripts: ReturnType<typeof scriptsReducer>) =>
-    selectWorkspaceScriptsConfirmedEmpty.select({ scripts } as never, WS);
-  let state = scriptsReducer(undefined, { type: '@@INIT' });
-  expect(confirmed(state)).toBe(false);
-
-  state = scriptsReducer(state, setScriptListState(WS, true));
-  expect(confirmed(state)).toBe(false);
-  state = scriptsReducer(state, setScriptListState(WS, false, 'offline'));
-  expect(confirmed(state)).toBe(false);
-
-  state = scriptsReducer(state, setScriptsInitialized(WS, true));
-  expect(confirmed(state)).toBe(false);
-  state = scriptsReducer(state, setScriptListState(WS, false));
-  expect(confirmed(state)).toBe(true);
-
-  state = scriptsReducer(state, setScriptsData(WS, [makeScriptEntry({ id: 'build' })]));
-  expect(confirmed(state)).toBe(false);
 });
 
 describe('archive lifecycle reconciliation', () => {

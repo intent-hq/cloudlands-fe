@@ -11,12 +11,14 @@ const mocks = vi.hoisted(() => ({
   closeTab: vi.fn(),
   toastError: vi.fn(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  onBackendReconnected: (fn: () => void) => {
-    mocks.reconnect = fn;
-    return () => {};
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    onBackendReconnected: (fn: () => void) => {
+      mocks.reconnect = fn;
+      return () => {};
+    },
+  }),
+);
 vi.mock('$lib/client', () => ({
   appClient: {
     clients: { list: mocks.list, ownClientId: mocks.ownClientId },

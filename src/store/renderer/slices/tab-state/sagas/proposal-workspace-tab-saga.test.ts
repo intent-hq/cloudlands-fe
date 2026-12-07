@@ -3,7 +3,11 @@ import { runSaga, stdChannel } from 'redux-saga';
 
 import type { Workspace, WorkspaceId } from '$shared/types';
 import { WorkspaceStatusEnum } from '$shared/types';
-import { setWorkspaceEntity, workspaceReducer } from '../../workspace/workspace-slice';
+import {
+  setWorkspaceEntities,
+  setWorkspaceEntity,
+  workspaceReducer,
+} from '../../workspace/workspace-slice';
 import { openWorkspaceTab, proposalWorkspaceCreated, tabStateReducer } from '../tab-state-slice';
 import {
   PROPOSAL_WORKSPACE_TAB_WAIT_MS,
@@ -68,6 +72,17 @@ describe('proposalWorkspaceTabSaga', () => {
     await settle();
     expect(harness.tabOrder()).toEqual(['ws-source', 'ws-new']);
     expect(harness.currentTabId()).toBe('ws-source');
+    harness.task.cancel();
+  });
+
+  it('adds the tab once its row loads in a bulk upsert', async () => {
+    const harness = createHarness();
+    harness.dispatch(openWorkspaceTab('ws-source'));
+    harness.dispatch(proposalWorkspaceCreated('ws-new', 'ws-source'));
+    await settle();
+    harness.dispatch(setWorkspaceEntities([makeWorkspace('ws-other'), makeWorkspace('ws-new')]));
+    await settle();
+    expect(harness.tabOrder()).toEqual(['ws-source', 'ws-new']);
     harness.task.cancel();
   });
 

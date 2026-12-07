@@ -19,6 +19,7 @@ export type MachineOrderPreviewState =
   | 'orchestrator'
   // `machineStrategy: 1` saved as `leastBusy`: the owner's picker, a member's read-only value.
   | 'least-busy'
+  | 'runner-order'
   | 'least-busy-member';
 
 const STUDIO: RemoteMachine = {
@@ -62,7 +63,7 @@ const GARAGE: RemoteMachine = {
 /** Idle between launches (connected on demand), with its last report kept. */
 const GARAGE_IDLE: RemoteMachine = {
   ...GARAGE,
-  state: 'disconnected',
+  state: 'standby',
   capabilities: {
     intentdVersion: '0.11.197',
     providers: [
@@ -81,7 +82,7 @@ const CACHE_IDLE: RemoteMachine = {
   name: 'Cache box',
   hosts: ['192.0.2.30'],
   fingerprint: '33:44',
-  state: 'disconnected',
+  state: 'standby',
   capabilities: {
     intentdVersion: '0.11.197',
     providers: [
@@ -96,7 +97,7 @@ const CACHE_IDLE: RemoteMachine = {
  * not even with Node.js. */
 const STUDIO_IDLE: RemoteMachine = {
   ...STUDIO,
-  state: 'disconnected',
+  state: 'standby',
   runningAgents: 0,
   capabilities: {
     intentdVersion: CACHE_IDLE.capabilities?.intentdVersion,
@@ -133,8 +134,8 @@ export function setupMachineOrderFixture(state: MachineOrderPreviewState) {
         : disconnected
           ? [...order, { kind: 'machine', nodeId: CACHE_IDLE.id, name: CACHE_IDLE.name }]
           : order,
-      machineStrategy: leastBusy,
-      strategy: leastBusy ? 'leastBusy' : null,
+      machineStrategy: leastBusy || state === 'runner-order',
+      strategy: leastBusy ? 'leastBusy' : state === 'runner-order' ? 'order' : null,
       machines: exceptions
         ? [
             { ...STUDIO, state: 'update-required' },

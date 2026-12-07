@@ -161,9 +161,11 @@ vi.mock('$lib/electron-bridge', () => ({
 }));
 
 const mockShowFile = vi.hoisted(() => vi.fn());
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mockShowFile,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mockShowFile,
+  }),
+);
 
 // PROTOCOL §5.6 — lazy per-commit file fetch for the metadata-only list payload.
 const mockCommitDetails = vi.hoisted(() => vi.fn());

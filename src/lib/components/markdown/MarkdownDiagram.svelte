@@ -34,7 +34,9 @@
         undefined,
     };
     if (binding.type === 'file')
-      store.dispatch(openWorkspaceFile(workspaceId, binding.target, options));
+      store.dispatch(
+        openWorkspaceFile(workspaceId, binding.target, { ...options, preferDiffIfChanged: true }),
+      );
     else if (binding.type === 'note')
       void handleLink(noteUrl(binding.target, workspaceId), {
         ...options,

@@ -54,6 +54,7 @@ describe('voiceSettingsService (mocked settings seam)', () => {
   it('loads provider + redacted key presence + vocabulary + model + language from the daemon settings paths', async () => {
     settings.get.mockImplementation((path: string) => {
       if (path === VOICE_PROVIDER_SETTING_PATH) return Promise.resolve(entry(path, 'openai'));
+      if (path === VOICE_API_KEY_SETTING_PATHS.fal) return Promise.resolve(null);
       if (path === VOICE_API_KEY_SETTING_PATHS.elevenlabs)
         return Promise.resolve(entry(path, REDACTED));
       if (path === VOICE_VOCABULARY_SETTING_PATH)
@@ -83,6 +84,21 @@ describe('voiceSettingsService (mocked settings seam)', () => {
       openaiModel: 'whisper-1',
       language: 'de',
       workspaceVocabularyMaxTerms: 25,
+    });
+  });
+
+  it('loads fal.ai with a redacted key and defaults to Scribe v2', async () => {
+    settings.get.mockImplementation((path: string) => {
+      if (path === VOICE_PROVIDER_SETTING_PATH) return Promise.resolve(entry(path, 'fal'));
+      if (path === VOICE_API_KEY_SETTING_PATHS.fal) return Promise.resolve(entry(path, REDACTED));
+      if (path === 'voice.fal.model') return Promise.resolve(entry(path, null));
+      return Promise.resolve(null);
+    });
+
+    expect(await loadVoiceSettings()).toMatchObject({
+      provider: 'fal',
+      keyConfigured: { fal: true },
+      falModel: 'fal-ai/elevenlabs/speech-to-text/scribe-v2',
     });
   });
 

@@ -42,7 +42,6 @@ import {
 } from '$store/renderer/slices/agent-session/agent-session-slice';
 import { normalizeAgent } from '$lib/client/live/live-agents-client';
 import { providerProfileSummaryStatusChanged } from '$store/renderer/slices/provider-settings/provider-settings-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
 import type { RemoteMachine } from '$shared/types/remote-machines';
 import ModelPickerPreview from './ModelPickerPreview.svelte';
@@ -264,7 +263,6 @@ function setupRemoteMachine(report: 'listed' | 'pending' | 'empty') {
   return () => {
     const cleanupModels = setupModels(false)();
     const previousCatalog = selectProviderCatalogEntries.select(appStore.state);
-    const previousLabs = appStore.state.userPreferences?.labsRemoteAgentsEnabled === true;
     const previousMachines = appStore.state.remoteMachines;
     appStore.dispatch(
       providerCatalogLoaded({
@@ -272,7 +270,6 @@ function setupRemoteMachine(report: 'listed' | 'pending' | 'empty') {
         defaultRemoteLaunch: { codex: 'send', 'claude-code': 'send' },
       }),
     );
-    appStore.dispatch(setLabsRemoteAgentsEnabled(true));
     const providers: NonNullable<RemoteMachine['capabilities']>['providers'] = {
       listed: [
         {
@@ -322,7 +319,6 @@ function setupRemoteMachine(report: 'listed' | 'pending' | 'empty') {
           executorBackends: previousMachines?.executorBackends ?? null,
         }),
       );
-      appStore.dispatch(setLabsRemoteAgentsEnabled(previousLabs));
       appStore.dispatch(providerCatalogLoaded({ providers: previousCatalog }));
       cleanupModels();
     };

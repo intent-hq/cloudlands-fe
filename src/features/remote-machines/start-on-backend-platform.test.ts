@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { store } from '$store/renderer/store';
 import { connectionsListReceived } from '$store/renderer/slices/connections/connections-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import type { ConnectionRecord } from '$shared/types/connections';
 import { remoteMachinesLoaded } from './remote-machines-slice';
 import { selectStartOnOptions } from './remote-machines-selectors';
@@ -25,7 +24,6 @@ function seed(connection: ConnectionRecord) {
       windowBackendId: connection.id,
     }),
   );
-  store.dispatch(setLabsRemoteAgentsEnabled(true));
   store.dispatch(
     remoteMachinesLoaded({
       supported: true,

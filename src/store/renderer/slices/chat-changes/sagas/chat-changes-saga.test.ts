@@ -20,7 +20,11 @@ import { AgentStatus, type AgentSession } from '$shared/types';
 import type { ChatChangesInput } from '../chat-changes-types';
 import type { LocalFileChange } from '$lib/components/chat/types';
 
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: vi.fn() }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 vi.mock('$lib/electron-bridge', async (original) => ({
   ...(await original<typeof import('$lib/electron-bridge')>()),
   invoke: vi.fn(),

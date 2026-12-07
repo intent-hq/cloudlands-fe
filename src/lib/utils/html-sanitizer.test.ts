@@ -5,6 +5,11 @@ import { describe, expect, it } from 'vitest';
 import { sanitizeMarkdownHTML } from './html-sanitizer';
 
 describe('html-sanitizer', () => {
+  it('keeps an ordered list start number so a split list does not restart at 1', () => {
+    const html = sanitizeMarkdownHTML('<ol start="2"><li><p>Then rerun the scan.</p></li></ol>');
+    expect(html).toContain('<ol start="2">');
+  });
+
   it.each(['readme.md:17', 'readme.md:17:4', 'report%20final.md:23'])(
     'makes a bare filename location an explicit relative link: %s',
     (href) => {

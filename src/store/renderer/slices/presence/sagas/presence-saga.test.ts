@@ -26,12 +26,14 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   capabilities: vi.fn(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.request,
-  observeBackendNodeCapabilities: mocks.capabilities,
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+    observeBackendNodeCapabilities: mocks.capabilities,
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/electron-bridge', () => ({ invoke: mocks.invoke }));
 
 import type { Workspace } from '$shared/types';

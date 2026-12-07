@@ -95,6 +95,7 @@ import type {
   UpdateBackendResult,
   PublishSelfResult,
   SelfPublishedStateResult,
+  UnpublishSelfParams,
   UnpublishSelfResult,
 } from '$shared/types/connections';
 import { nodeConnectionOpened } from '$features/nodes/nodes-slice';
@@ -166,11 +167,11 @@ function workflowErrorMessage(
 ): string {
   const message = toError(error).message;
   if (intent.kind !== 'connect' || !message.includes(NODE_REFUSED_MARKER)) return message;
-  const refusal: NodeRefusal | 'unknown' = message.includes(`${NODE_REFUSED_MARKER}:labs-off`)
-    ? 'labs-off'
-    : message.includes(`${NODE_REFUSED_MARKER}:backend-unsupported`)
-      ? 'backend-unsupported'
-      : 'unknown';
+  const refusal: NodeRefusal | 'unknown' = message.includes(
+    `${NODE_REFUSED_MARKER}:backend-unsupported`,
+  )
+    ? 'backend-unsupported'
+    : 'unknown';
   return nodeRefusalMessage(refusal, intent.params.label, backend);
 }
 
@@ -1106,7 +1107,9 @@ function* publication(action: ReturnType<typeof selfPublicationRequested>): Saga
           self &&
           !self.published &&
           !self.suppressed);
-      const unpublish = operation === 'autoUnpublish' && sync?.supported && self?.published;
+      const unpublish =
+        operation === 'unpublish' ||
+        (operation === 'autoUnpublish' && sync?.supported && self?.published);
       if (publish || unpublish) {
         const [{ notify }, { m }] = yield* call(() =>
           Promise.all([
@@ -1128,18 +1131,41 @@ function* publication(action: ReturnType<typeof selfPublicationRequested>): Saga
           );
           yield* call(notify.success, m.settings_wsApi_publishSelf_success());
         } else {
-          const result = (yield* call(
-            [api, api.invoke],
-            CONNECTIONS.UNPUBLISH_SELF,
-          )) as UnpublishSelfResult;
-          yield* put(
-            selfPublicationReceived({
-              published: false,
-              suppressed: self?.suppressed ?? false,
-              selfConnectionId: null,
-            }),
-          );
-          if (result.removed) yield* call(notify.success, m.settings_wsApi_unpublishSelf_success());
+          const suppress = operation === 'unpublish';
+          const unpublishParams: UnpublishSelfParams = { suppress: true };
+          const result = (
+            suppress
+              ? yield* call([api, api.invoke], CONNECTIONS.UNPUBLISH_SELF, unpublishParams)
+              : yield* call([api, api.invoke], CONNECTIONS.UNPUBLISH_SELF)
+          ) as UnpublishSelfResult;
+          if (result.removed) {
+            yield* put(
+              selfPublicationReceived({
+                published: false,
+                suppressed: suppress ? true : (self?.suppressed ?? false),
+                selfConnectionId: null,
+              }),
+            );
+            yield* call(notify.success, m.settings_wsApi_unpublishSelf_success());
+          } else {
+            let suppressed = self?.suppressed ?? false;
+            try {
+              const refreshed = (yield* call(
+                [api, api.invoke],
+                CONNECTIONS.SELF_PUBLISHED_STATE,
+              )) as SelfPublishedStateResult;
+              suppressed = refreshed.suppressed;
+            } catch {
+              // Fail-soft: keep last known suppression state if the refresh fails.
+            }
+            yield* put(
+              selfPublicationReceived({
+                published: false,
+                suppressed,
+                selfConnectionId: null,
+              }),
+            );
+          }
         }
       }
     }
@@ -1157,7 +1183,7 @@ function* publication(action: ReturnType<typeof selfPublicationRequested>): Saga
       const params = { error: toError(error).message };
       yield* call(
         notify.error,
-        operation === 'autoUnpublish'
+        operation === 'autoUnpublish' || operation === 'unpublish'
           ? m.settings_wsApi_unpublishSelf_error(params)
           : m.settings_wsApi_publishSelf_error(params),
       );

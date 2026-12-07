@@ -28,6 +28,8 @@
 
 <script lang="ts">
   import ChatPanelComposerGeometryHost from './__tests__/ChatPanelComposerGeometryHost.svelte';
+  import { onDestroy } from 'svelte';
+  import { installMockElectronBridge } from '../../../test/ct-mock-electron-bridge';
 
   let {
     theme = 'light',
@@ -37,6 +39,10 @@
     chief = false,
     streaming = false,
   }: Props = $props();
+
+  // The chat panel reads the agent's queue from the daemon on mount; the catalog has none.
+  const restoreBridge = installMockElectronBridge({ 'agent.getQueue': () => ({ queue: [] }) });
+  onDestroy(restoreBridge);
 </script>
 
 <ChatPanelComposerGeometryHost

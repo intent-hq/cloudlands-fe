@@ -37,6 +37,7 @@
  *    on linear history.
  */
 import { registerMockIpcHandler } from '$shared/ipc-mock-router';
+import { getWorkspaceRootPath } from '$shared/workspace-root-path';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { backendRequest } from '$lib/client/live/backend-transport';
 
@@ -63,7 +64,7 @@ type GitNumstatResult = { filePath: string; additions: number; deletions: number
 
 /** Daemon `workspace.get` result subset consumed here (§5.1). */
 interface WorkspaceGetResult {
-  workspace?: { worktreePath?: string; baseRef?: string };
+  workspace?: { worktreePath?: string; repositoryPath?: string; path?: string; baseRef?: string };
 }
 
 /** Daemon `git.branchStatus` result subset consumed here (§5.6). */
@@ -158,7 +159,7 @@ registerMockIpcHandler(IPC_CHANNELS.WORKSPACE.GET_GIT_SUMMARY, async (arg) => {
     const { workspace } = await backendRequest<WorkspaceGetResult>('workspace.get', {
       workspaceId,
     });
-    const worktreePath = workspace?.worktreePath;
+    const worktreePath = getWorkspaceRootPath(workspace);
     if (!worktreePath) {
       // Legacy parity: no worktree → no summary.
       return { success: true, data: null };

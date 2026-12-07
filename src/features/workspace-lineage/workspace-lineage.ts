@@ -64,8 +64,25 @@ export interface LineageRow {
   depth: number;
 }
 
-function byCreatedAt(a: Workspace, b: Workspace): number {
-  return a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+/** `createdAt` as epoch ms; a missing or unparseable time sorts last. */
+function createdAtTime(createdAt: string | undefined): number {
+  const time = Date.parse(createdAt ?? '');
+  return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time;
+}
+
+/**
+ * Lineage order, oldest first: compares `createdAt` as a time (so precision and offsets do
+ * not matter), puts a missing or invalid time last, and breaks ties by id. Shared by Related
+ * and Home's Lineage view so both list a family the same way.
+ */
+export function compareByCreatedAt(
+  a: Pick<Workspace, 'id' | 'createdAt'>,
+  b: Pick<Workspace, 'id' | 'createdAt'>,
+): number {
+  const left = createdAtTime(a.createdAt);
+  const right = createdAtTime(b.createdAt);
+  if (left !== right) return left < right ? -1 : 1;
+  return a.id.localeCompare(b.id);
 }
 
 /** Visible workspaces other than `selfId` that name `parentId` as parent, oldest first. */
@@ -82,13 +99,14 @@ function visibleChildrenOf(
         workspace.id !== parentId &&
         isLineageVisible(workspace),
     )
-    .sort(byCreatedAt);
+    .sort(compareByCreatedAt);
 }
 
 /**
- * The Related tree for `currentId`: the parent, then the current workspace indented, then
- * its children indented again, then its siblings (the parent's other children) at the
- * current workspace's level. Siblings never list children of their own. Without a visible
+ * The Related tree for `currentId`: the parent, then all of its children (the current
+ * workspace and its siblings) indented, oldest first by `createdAt` (ties by id), so the
+ * order matches other views. The current workspace's own children follow it, indented
+ * again, wherever it falls; siblings never list children of their own. Without a visible
  * parent the current workspace is the root and no siblings show.
  * Deleted relatives are left out (an id naming no visible workspace is no parent); archived
  * and retired ones stay. Empty when the workspace has no relatives, so the section hides.
@@ -103,15 +121,19 @@ export function buildLineageRows(
   const parent = parentId ? workspaces.find((workspace) => workspace.id === parentId) : undefined;
   const children = visibleChildrenOf(currentId, currentId, workspaces);
   if (parentId && isLineageVisible(parent)) {
+    const generation = [current, ...visibleChildrenOf(parentId, currentId, workspaces)].sort(
+      compareByCreatedAt,
+    );
     return [
       { workspace: parent, role: 'parent', depth: 0 },
-      { workspace: current, role: 'current', depth: 1 },
-      ...children.map((workspace) => ({ workspace, role: 'child' as const, depth: 2 })),
-      ...visibleChildrenOf(parentId, currentId, workspaces).map((workspace) => ({
-        workspace,
-        role: 'sibling' as const,
-        depth: 1,
-      })),
+      ...generation.flatMap((workspace): LineageRow[] =>
+        workspace === current
+          ? [
+              { workspace: current, role: 'current', depth: 1 },
+              ...children.map((child) => ({ workspace: child, role: 'child' as const, depth: 2 })),
+            ]
+          : [{ workspace, role: 'sibling', depth: 1 }],
+      ),
     ];
   }
   if (!children.length) return [];

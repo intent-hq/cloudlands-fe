@@ -19,7 +19,6 @@ export const spinnerMetadata = parseUiComponentMetadata({
   owner: '007-B1',
   callers: [
     'src/features/collaboration-auth/renderer/CollaborationSignInModal.svelte',
-    'src/features/daemon-status/DaemonUpdatingOverlay.svelte',
     'src/features/discussions/components/DiscussionComposerImages.svelte',
     'src/features/discussions/components/DiscussionMicrophone.svelte',
     'src/features/file-tracking/components/diff/PatchBlockContent.svelte',
@@ -34,7 +33,9 @@ export const spinnerMetadata = parseUiComponentMetadata({
     'src/features/onboarding/steps/OnboardingRequirementsStep.svelte',
     'src/features/passkeys/PasskeyDialog.svelte',
     'src/features/remote-machines/AgentPlacementNotice.svelte',
+    'src/features/remote-machines/AgentStatusBar.svelte',
     'src/features/scripts/components/ScriptDetectionControls.svelte',
+    'src/features/settings/StorageSettings.svelte',
     'src/features/workspace-home/components/WorkspaceHomeBanner.svelte',
     'src/features/workspace-home/components/WorkspaceHomeLine.svelte',
     'src/features/workspace-home/components/WorkspaceHomePanelNotice.svelte',

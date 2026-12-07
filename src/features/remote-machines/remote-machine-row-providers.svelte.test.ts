@@ -63,9 +63,9 @@ describe('runner status and platforms in the ordered list', () => {
   const dot = (element: HTMLElement) =>
     element.querySelector('[data-remote-machine-dot]') as HTMLElement;
 
-  it('omits the disconnected status for an idle runner', () => {
+  it('omits the standby status text on the row itself for a standby runner', () => {
     const garage = row(renderState('disconnected'), 'Garage node');
-    expect(within(garage).queryByText(m.settings_devices_statusDisconnected_label())).toBeNull();
+    expect(within(garage).queryByText(m.settings_devices_statusStandby_label())).toBeNull();
   });
 
   it('shows the failure status when a runner is unreachable', () => {
@@ -101,7 +101,7 @@ describe('machineRowNeedsNode', () => {
   it('names the visible providers that only lack Node.js', () => {
     expect(
       machineRowNeedsNode(
-        machine('disconnected', [
+        machine('standby', [
           { id: 'pi', status: 'prerequisite-missing' },
           { id: 'codex', status: 'prerequisite-missing', visible: false },
           { id: 'grok', status: 'cli-missing' },
@@ -113,7 +113,7 @@ describe('machineRowNeedsNode', () => {
   });
 
   it('is empty for an orchestrator, whose provider report is empty by design', () => {
-    const report = machine('disconnected', [{ id: 'pi', status: 'prerequisite-missing' }]);
+    const report = machine('standby', [{ id: 'pi', status: 'prerequisite-missing' }]);
     expect(machineRowNeedsNode(report, name, 'orchestrator')).toEqual([]);
     expect(machineRowNeedsNode(report, name, 'regular')).toEqual(['Pi']);
   });

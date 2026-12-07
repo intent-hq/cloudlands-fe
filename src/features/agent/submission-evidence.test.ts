@@ -19,11 +19,13 @@ import { beginSubmissionRead } from './submission-evidence';
 import { chatReadSaga } from '$store/renderer/slices/chat-state/sagas/chat-read-saga';
 
 const wire = vi.hoisted(() => ({ request: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: wire.request,
-  onBackendReconnected: () => () => {},
-  onBackendNotification: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: wire.request,
+    onBackendReconnected: () => () => {},
+    onBackendNotification: () => () => {},
+  }),
+);
 vi.mock('svelte', async (importOriginal) => ({
   ...(await importOriginal<typeof import('svelte')>()),
   getContext: () => undefined,

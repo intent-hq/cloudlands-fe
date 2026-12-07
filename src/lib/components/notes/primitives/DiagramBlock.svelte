@@ -70,7 +70,13 @@
     if (!wsId) return;
     const { type, target } = binding;
     if (type === 'file' && target) {
-      appStore.dispatch(openWorkspaceFile(wsId, target, { openInAdjacentPanel, sourcePanelId }));
+      appStore.dispatch(
+        openWorkspaceFile(wsId, target, {
+          openInAdjacentPanel,
+          sourcePanelId,
+          preferDiffIfChanged: true,
+        }),
+      );
     } else if (type === 'note' && target) {
       appStore.dispatch(openWorkspaceNote(wsId, target, { openInAdjacentPanel, sourcePanelId }));
     }

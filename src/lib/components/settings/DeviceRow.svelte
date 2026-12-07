@@ -604,7 +604,7 @@
     return {
       connecting: m.settings_devices_statusConnecting_label(),
       connected: m.settings_devices_statusConnected_label(),
-      disconnected: m.settings_devices_statusDisconnected_label(),
+      disconnected: m.settings_devices_statusStandby_label(),
       'not-open': m.settings_devices_statusNotOpen_label(),
     }[status];
   }

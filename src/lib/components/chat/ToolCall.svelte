@@ -270,6 +270,7 @@
         line: toolDisplay.fileLine ?? undefined,
         openInAdjacentPanel: event.metaKey || event.ctrlKey,
         sourcePanelId: getPanelIdFromEvent(event),
+        preferDiffIfChanged: true,
       }),
     );
   }

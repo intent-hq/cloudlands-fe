@@ -37,6 +37,7 @@ import noWallClockInCatalogPreviewsRule, {
 import noClassNameAssertionsInTestsRule from './eslint-rules/no-class-name-assertions-in-tests.js';
 import noFlushSyncInTeardownRule from './eslint-rules/no-flushsync-in-teardown.js';
 import noRawWorkspaceNavigationRule from './eslint-rules/no-raw-workspace-navigation.js';
+import noDirectWorkspaceCreateRule from './eslint-rules/no-direct-workspace-create.js';
 import noOneShotAnimationCountRule from './eslint-rules/no-one-shot-animation-count.js';
 import noUnarmedOutsideClickInCtRule from './eslint-rules/no-unarmed-outside-click-in-ct.js';
 import noRawMouseWheelInCtRule from './eslint-rules/no-raw-mouse-wheel-in-ct.js';
@@ -56,10 +57,12 @@ import noHandRolledNavigationMockRule from './eslint-rules/no-hand-rolled-naviga
 import noHandRolledSelectorsMockRule from './eslint-rules/no-hand-rolled-selectors-mock.js';
 import noHandRolledStoreMockRule from './eslint-rules/no-hand-rolled-store-mock.js';
 import noHandRolledSliceMockRule from './eslint-rules/no-hand-rolled-slice-mock.js';
+import noDeadViMockPathRule from './eslint-rules/no-dead-vi-mock-path.js';
 import noDirectReducedMotionQueryRule, {
   SOURCE_OF_TRUTH_FILES as reducedMotionSourceOfTruthFiles,
   TEST_FILE_GLOBS as reducedMotionTestFileGlobs,
 } from './eslint-rules/no-direct-reduced-motion-query.js';
+import requireHostScopedSettingsWriteRule from './eslint-rules/require-host-scoped-settings-write.js';
 
 const sourceLiteralAssertionsBaseline =
   baselineCounts(lintBaseline['no-source-literal-assertions-in-tests']) ?? {};
@@ -79,6 +82,18 @@ const handRolledSelectorsMockBaseline =
   baselineCounts(lintBaseline['no-hand-rolled-selectors-mock']) ?? {};
 const handRolledStoreMockBaseline = baselineCounts(lintBaseline['no-hand-rolled-store-mock']) ?? {};
 const handRolledSliceMockBaseline = baselineCounts(lintBaseline['no-hand-rolled-slice-mock']) ?? {};
+const hostScopedSettingsWriteBaseline =
+  baselineCounts(lintBaseline['require-host-scoped-settings-write']) ?? {};
+// Saga files mounted exclusively inside a host-admin-scoped parent
+// (`settingsHydrationSaga` or `hostOwnerServicesSaga`). Verified by
+// eslint-rules/require-host-scoped-settings-write.test.js.
+const hostScopedSettingsSagaFiles = [
+  'src/store/renderer/slices/push-settings/sagas/push-settings-saga.ts',
+  'src/store/renderer/slices/rtk-settings/sagas/rtk-settings-saga.ts',
+  'src/store/renderer/slices/settings-events/sagas/settings-form-saga.ts',
+  'src/store/renderer/slices/user-preferences/sagas/notification-settings-saga.ts',
+  'src/store/renderer/slices/websocket-api/sagas/websocket-api-saga.ts',
+];
 // The component-test rules whose sanctioned escape hatch is a reasoned single-line disable.
 const componentTestReasonedDisableRules = [
   'intent/no-one-shot-animation-count',
@@ -112,6 +127,7 @@ const intentPlugin = {
     'no-hand-typed-shortcut-in-ct': noHandTypedShortcutInCtRule,
     'no-direct-reduced-motion-query': noDirectReducedMotionQueryRule,
     'no-raw-workspace-navigation': noRawWorkspaceNavigationRule,
+    'no-direct-workspace-create': noDirectWorkspaceCreateRule,
     'no-hand-written-typing-check': noHandWrittenTypingCheckRule,
     'no-scroll-into-view-prototype-stub': noScrollIntoViewPrototypeStubRule,
     'no-fixed-wait-timeout-in-tests': noFixedWaitTimeoutInTestsRule,
@@ -123,6 +139,8 @@ const intentPlugin = {
     'no-hand-rolled-selectors-mock': noHandRolledSelectorsMockRule,
     'no-hand-rolled-store-mock': noHandRolledStoreMockRule,
     'no-hand-rolled-slice-mock': noHandRolledSliceMockRule,
+    'no-dead-vi-mock-path': noDeadViMockPathRule,
+    'require-host-scoped-settings-write': requireHostScopedSettingsWriteRule,
   },
 };
 
@@ -873,8 +891,9 @@ export default [
   },
   // A hand-written backend-transport vi.mock factory lists only the exports its test
   // needed; adding readBackendHello broke 19 of them (cloudlands-fe#5090). Tests build
-  // the module with createBackendTransportFake (src/test/mocks/backend-transport-fake.ts).
-  // The baseline maps today's files to their factory counts and may only shrink.
+  // the module with createBackendTransportFake (src/test/mocks/backend-transport-fake.ts;
+  // `eslint --fix` wraps the factory's object in it). No file is baselined; the ratchet
+  // keeps it that way.
   {
     files: [
       'src/**/*.{test,spec}.{js,ts}',
@@ -950,6 +969,23 @@ export default [
     rules: {
       'intent/no-hand-rolled-store-mock': ['error', { baseline: handRolledStoreMockBaseline }],
       'intent/no-hand-rolled-slice-mock': ['error', { baseline: handRolledSliceMockBaseline }],
+    },
+  },
+  // Vitest never resolves a vi.mock path nothing imports, so a mock of a renamed or
+  // deleted module fakes nothing while its test keeps passing (cloudlands-fe#5298 mocked
+  // three removed store modules). Delete the mock or repoint it. No baseline.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-dead-vi-mock-path': 'error',
     },
   },
   // jsdom has no Element.prototype.scrollIntoView; src/test-setup.ts installs the shared
@@ -1217,6 +1253,25 @@ export default [
       ],
     },
   },
+  // Background workers writing daemon settings without scoping their lifetime or writes
+  // to selectHostAdministrationContext can leak settings across machines when the user
+  // switches hosts mid-flight (cloudlands-fe#5425). Legacy unscoped callers live in the
+  // shrink-only baseline; parent-scoped sagas are verified against settingsHydrationSaga,
+  // hostOwnerServicesSaga and sagas.ts by require-host-scoped-settings-write.test.js.
+  {
+    files: ['src/store/renderer/slices/**/*.{js,mjs,ts}', 'src/features/**/*saga*.{js,mjs,ts}'],
+    ignores: ['src/**/main/**', '**/mocks/**', ...productionModuleIgnores],
+    plugins: { intent: intentPlugin },
+    rules: {
+      'intent/require-host-scoped-settings-write': [
+        'error',
+        {
+          baseline: hostScopedSettingsWriteBaseline,
+          parentScopedFiles: hostScopedSettingsSagaFiles,
+        },
+      ],
+    },
+  },
   // Baselined pre-existing violators get the same rule at `warn` severity so
   // new browser-unsafe imports remain visible (instead of zero enforcement by
   // omission) while each file is migrated off the baseline list.
@@ -1323,6 +1378,20 @@ export default [
     ignores: [...productionModuleIgnores, 'src/lib/utils/show-workspace.ts'],
     plugins: { intent: intentPlugin },
     rules: { 'intent/no-raw-workspace-navigation': 'error' },
+  },
+  // Creating a workspace directly through `workspaceClient.create` or
+  // `appClient.workspaces.create` skips `bootstrapNewWorkspaceLayout`, so its Spec
+  // opens empty instead of deferring until first write (cloudlands-fe#5180, #5426).
+  // `createWorkspaceWithLayout` in `create-workspace-saga.ts` is the only allowed path.
+  {
+    files: ['src/**/*.{js,mjs,ts,tsx,svelte}'],
+    ignores: [
+      ...productionModuleIgnores,
+      'src/store/renderer/slices/workspace/sagas/create-workspace-saga.ts',
+      'src/store/renderer/slices/workspace/utils/workspace.client.ts',
+    ],
+    plugins: { intent: intentPlugin },
+    rules: { 'intent/no-direct-workspace-create': 'error' },
   },
   // A keyboard handler that decides "is the user typing?" from tag names, contenteditable
   // or an input/textarea selector misses Monaco, which types through an EditContext

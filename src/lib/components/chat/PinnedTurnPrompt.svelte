@@ -131,6 +131,7 @@
           {attribution}
           expanded={false}
           controlsId=""
+          conversationWorkspaceId={workspace?.id ? String(workspace.id) : null}
           ontoggle={onActivate}
           onPinnedActivate={onActivate}
           {senderNavigates}

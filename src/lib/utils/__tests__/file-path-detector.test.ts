@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isFilePath, extractFilePath } from '../file-path-detector';
+import { isFilePath, extractFilePath, parseDetectedFilePath } from '../file-path-detector';
 
 describe('file-path-detector', () => {
   describe('isFilePath', () => {
@@ -69,6 +69,50 @@ describe('file-path-detector', () => {
       expect(extractFilePath('typescript/apps/app/app/lib/agents/prompts/query.ts')).toBe(
         'typescript/apps/app/app/lib/agents/prompts/query.ts',
       );
+    });
+
+    it('detects file paths with trailing line and column suffixes', () => {
+      const target =
+        'packages/cloudlands-fe/src/store/renderer/slices/workspace-navigation/sagas/workspace-navigation-tab-saga.ts:100';
+      expect(isFilePath(target)).toBe(true);
+      expect(extractFilePath(target)).toBe(target);
+      expect(parseDetectedFilePath(target)).toEqual({
+        raw: target,
+        path: 'packages/cloudlands-fe/src/store/renderer/slices/workspace-navigation/sagas/workspace-navigation-tab-saga.ts',
+        line: 100,
+      });
+
+      expect(parseDetectedFilePath('src/app.ts:10:5')).toEqual({
+        raw: 'src/app.ts:10:5',
+        path: 'src/app.ts',
+        line: 10,
+        column: 5,
+      });
+      expect(parseDetectedFilePath('src/app.ts#L42')).toEqual({
+        raw: 'src/app.ts#L42',
+        path: 'src/app.ts',
+        line: 42,
+      });
+      expect(parseDetectedFilePath('src/app.ts#L42-L50')).toEqual({
+        raw: 'src/app.ts#L42-L50',
+        path: 'src/app.ts',
+        line: 42,
+      });
+      expect(parseDetectedFilePath('File: src/app.ts:100')).toEqual({
+        raw: 'src/app.ts:100',
+        path: 'src/app.ts',
+        line: 100,
+      });
+    });
+
+    it('rejects non-file strings with colons or numeric suffixes', () => {
+      expect(isFilePath('http://localhost:3000/src/app.ts:10')).toBe(false);
+      expect(isFilePath('File: https://example.com/app.ts:10')).toBe(false);
+      expect(isFilePath('localhost:3000')).toBe(false);
+      expect(isFilePath('12:34')).toBe(false);
+      expect(isFilePath('v2.430.0')).toBe(false);
+      expect(isFilePath('src/file.xyz:100')).toBe(false);
+      expect(parseDetectedFilePath('localhost:3000')).toBeNull();
     });
   });
 });

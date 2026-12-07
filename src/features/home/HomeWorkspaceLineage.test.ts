@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { store } from '$store/renderer/store';
-import type { Workspace } from '$shared/types';
+import { WorkspaceStatusEnum, type Workspace } from '$shared/types';
 import { WorkspaceId } from '$shared/types/branded-ids';
 import { createMockWorkspace } from '../../test/factories/workspace.factory';
 import HomeWorkspaceLineage from './HomeWorkspaceLineage.svelte';
@@ -98,5 +98,73 @@ describe('HomeWorkspaceLineage', () => {
     const { view } = setup([workspaces[3]]);
     expect(view.container.querySelector('[data-home-lineage]')).toBeNull();
     expect(view.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('renders tucked lifecycle footers for archived and purged lineage cards', async () => {
+    const mixed = [
+      ws('root'),
+      createMockWorkspace({
+        id: WorkspaceId('archived-child'),
+        title: 'Archived child',
+        parentWorkspaceId: 'root',
+        status: WorkspaceStatusEnum.Archived,
+        archived: true,
+        createdAt: '2026-11-02T00:00:00Z',
+      }),
+      createMockWorkspace({
+        id: WorkspaceId('purged-leaf'),
+        title: 'Purged leaf',
+        parentWorkspaceId: 'archived-child',
+        status: WorkspaceStatusEnum.Retired,
+        archived: true,
+        retiredAt: '2026-11-04T00:00:00Z',
+        createdAt: '2026-11-03T00:00:00Z',
+      }),
+    ];
+    const onselect = vi.fn();
+    const view = render(HomeWorkspaceLineage, {
+      workspaces: mixed,
+      matches: mixed,
+      pinnedIds: ['purged-leaf'],
+      selectedIds: [],
+      doubleClick: { arm: vi.fn() } as unknown as HomeDoubleClickOpener,
+      onselect,
+      ontoggleselect: vi.fn(),
+      onrangeselect: vi.fn(),
+      onopen: vi.fn(),
+      oncontextmenu: vi.fn(),
+    });
+
+    const activeCard = view.container.querySelector('[data-home-workspace="root"]')!;
+    const archivedCard = view.container.querySelector('[data-home-workspace="archived-child"]')!;
+    const purgedCard = view.container.querySelector('[data-home-workspace="purged-leaf"]')!;
+
+    expect(activeCard.querySelector('[data-home-card-lifecycle-footer]')).toBeNull();
+    expect(activeCard.getAttribute('aria-describedby')).toBeNull();
+
+    const archivedFooter = archivedCard.querySelector(
+      '[data-home-card-lifecycle-footer="archived"]',
+    );
+    expect(archivedFooter?.textContent).toBe('Archived');
+    expect(archivedCard.querySelector('[data-home-workspace-purged]')).toBeNull();
+    expect(archivedCard.getAttribute('aria-describedby')).toBe(
+      'home-card-lifecycle-archived-child',
+    );
+    expect(archivedCard.querySelector('#home-card-lifecycle-archived-child')?.textContent).toBe(
+      'Archived',
+    );
+
+    const purgedFooter = purgedCard.querySelector('[data-home-card-lifecycle-footer="purged"]');
+    expect(purgedFooter?.textContent).toBe('Archived · Purged');
+    expect(purgedCard.querySelector('[data-home-workspace-purged]')).toBe(purgedFooter);
+    expect(purgedCard.getAttribute('aria-describedby')).toBe(
+      'home-board-pinned-purged-leaf home-card-lifecycle-purged-leaf',
+    );
+    expect(purgedCard.querySelector('#home-card-lifecycle-purged-leaf')?.textContent).toBe(
+      'Archived · Purged',
+    );
+
+    await fireEvent.click(purgedFooter!);
+    expect(onselect).toHaveBeenCalledWith('purged-leaf');
   });
 });

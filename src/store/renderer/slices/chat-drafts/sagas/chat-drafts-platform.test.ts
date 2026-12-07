@@ -21,10 +21,12 @@ vi.mock('$lib/client', async () => {
   const { LiveDraftsClient } = await import('$lib/client/live/live-drafts-client');
   return { appClient: { drafts: new LiveDraftsClient() } };
 });
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-  onBackendNotification: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    onBackendNotification: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$store/renderer/store', async () =>
   (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule(),
 );

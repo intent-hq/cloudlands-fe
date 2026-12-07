@@ -12,13 +12,15 @@ import { principalContextChanged } from '$store/renderer/slices/principal/princi
 import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
 import Harness from './OneRowTaskSurfaceHarness.svelte';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(() => {
-    throw new Error('Task display fixture must not request a backend');
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(() => {
+      throw new Error('Task display fixture must not request a backend');
+    }),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
   }),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+);
 
 const workspaceId = WorkspaceId('workspace-one-row-task');
 let disposeBootstrap: () => void;

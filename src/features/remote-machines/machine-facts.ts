@@ -33,7 +33,7 @@ export function machineRowPlatform(
   return machinePlatform(device.hostOs ?? machine?.platform?.os);
 }
 
-const REPORT_STATES = new Set<RemoteMachine['state']>(['connected', 'disconnected']);
+const REPORT_STATES = new Set<RemoteMachine['state']>(['connected', 'standby']);
 
 /**
  * The machine-wide load from its report while it is connected: every agent on
@@ -55,7 +55,7 @@ export function machineRowResources(machine: RemoteMachine | null): RemoteMachin
   return machine?.state === 'connected' ? (machine.capabilities?.resources ?? null) : null;
 }
 
-/** The machine's last report, while it is connected or idle (disconnected). */
+/** The machine's last report, while it is connected or on standby. */
 export function machineRowReport(machine: RemoteMachine | null) {
   return machine && REPORT_STATES.has(machine.state) ? machine.capabilities : undefined;
 }

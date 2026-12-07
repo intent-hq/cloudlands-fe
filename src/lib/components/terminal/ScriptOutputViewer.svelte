@@ -24,8 +24,7 @@
     retainedOutputTerminalText,
     snapshotRemainderAfterLive,
   } from './retained-output-text';
-  import { resolveBrowserLinkForOpen } from '$lib/utils/browser-link-open';
-  import { isExplicitLoopbackAliasUrl } from '$shared/utils/link-helpers';
+  import { handleTerminalLinkClick } from '$features/terminal/utils/terminal-link';
   import {
     bufferedPrefix,
     joinLiveChunk,
@@ -185,10 +184,19 @@
     themeManager = new TerminalThemeManager(xtermContainer);
     const theme = themeManager.getCurrentTheme();
 
+    function openLink(event: MouseEvent, uri: string) {
+      void handleTerminalLinkClick(event, uri, {
+        workspaceId,
+        container: xtermContainer,
+        returnFocusElement: xterm?.textarea,
+        hasSelection: () => xterm?.hasSelection?.() ?? false,
+      });
+    }
+
     xterm = new Terminal({
       allowProposedApi: true,
       // OSC 8 hyperlinks: xterm's default opens a blank window and then loads the link in it.
-      linkHandler: { activate: (_event, uri) => openLink(uri) },
+      linkHandler: { activate: (event, uri) => openLink(event, uri) },
       fontFamily: $codeFontFamilyCSS,
       fontSize: 13,
       lineHeight: 1.2,
@@ -216,39 +224,7 @@
     fitAddon = new FitAddon();
     xterm.loadAddon(fitAddon);
 
-    // Open localhost and daemon.localhost URLs in browser panel (resolved through browser:resolve-url
-    // first, so remote-mode loads land on the daemon host or a tunnel port), others externally.
-    function openLink(uri: string) {
-      try {
-        const url = new URL(uri);
-        if (
-          url.hostname === 'localhost' ||
-          url.hostname === '127.0.0.1' ||
-          isExplicitLoopbackAliasUrl(uri)
-        ) {
-          void resolveBrowserLinkForOpen(uri).then((resolved) => {
-            import('$features/layout/panel-layout-adapter')
-              .then(({ getPanelLayoutManager }) => {
-                const layoutManager = getPanelLayoutManager(workspaceId);
-                layoutManager.openBrowserPanel(
-                  resolved.url,
-                  undefined,
-                  undefined,
-                  resolved.requestedUrl,
-                );
-              })
-              .catch(() => {
-                window.open(resolved.url, '_blank');
-              });
-          });
-        } else {
-          window.open(uri, '_blank');
-        }
-      } catch {
-        window.open(uri, '_blank');
-      }
-    }
-    const webLinksAddon = new WebLinksAddon((_event, uri) => openLink(uri));
+    const webLinksAddon = new WebLinksAddon((event, uri) => openLink(event, uri));
     xterm.loadAddon(webLinksAddon);
 
     xterm.open(xtermContainer);

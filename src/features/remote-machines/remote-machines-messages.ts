@@ -121,7 +121,7 @@ export function runnerConnectionStatus(
     label:
       machine.state === 'connected'
         ? m.settings_devices_statusConnected_label()
-        : m.remoteMachines_state_idle_label(),
+        : m.remoteMachines_state_standby_label(),
   };
 }
 

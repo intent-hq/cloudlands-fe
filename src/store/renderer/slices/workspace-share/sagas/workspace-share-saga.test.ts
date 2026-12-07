@@ -29,14 +29,16 @@ import { runSaga, stdChannel } from 'redux-saga';
 vi.unmock('$lib/electron-bridge');
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), reconnected: new Set<() => void>() }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.request,
-  onBackendReconnected: (handler: () => void) => {
-    mocks.reconnected.add(handler);
-    return () => mocks.reconnected.delete(handler);
-  },
-  onBackendNotification: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+    onBackendReconnected: (handler: () => void) => {
+      mocks.reconnected.add(handler);
+      return () => mocks.reconnected.delete(handler);
+    },
+    onBackendNotification: () => () => {},
+  }),
+);
 
 import { createCollection, getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { clearInviteLinks, readInviteLink } from '$features/workspace-sharing/invite-link-vault';

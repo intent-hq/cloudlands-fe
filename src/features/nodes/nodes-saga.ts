@@ -132,22 +132,17 @@ function commitReply(reply: unknown): PairLinkCommitResult {
   return { ok: false, code: value.code === 'expired' ? 'expired' : 'failed' };
 }
 
-/**
- * The refusal message: Labs off points to Settings → Labs; an unsupported
- * backend is named; an unknown mode asks to try again.
- */
+/** The refusal message: an unsupported backend is named; an unknown mode asks to try again. */
 export function nodeRefusalMessage(
   refusal: NodeRefusal | 'unknown',
   node: string,
   backend: string,
 ): string {
   if (refusal === 'unknown') return m.nodes_error_failed();
-  return refusal === 'labs-off'
-    ? m.nodes_error_labsOff({ node })
-    : m.nodes_error_backendUnsupported({ node, backend });
+  return m.nodes_error_backendUnsupported({ node, backend });
 }
 
-/** Labs Remote agents is on and the current backend advertises `remoteMachines: 1`. */
+/** The current backend advertises `remoteMachines: 1`. */
 function* nodeSupport(): SagaGenerator<'ok' | NodeRefusal> {
   return (yield* call(nodeRefusal)) ?? 'ok';
 }
@@ -289,12 +284,12 @@ function claimError(reply: unknown, node: string): NodeAddError | null {
 }
 
 /**
- * Labs Remote agents is on and the backend can claim node links. A snapshot
+ * The backend can claim node links. A snapshot
  * that does not show it yet is read again before refusing.
  */
 function* inviteSupport(): SagaGenerator<'ok' | NodeRefusal | 'invites-unsupported'> {
   const refusal = yield* selectNodeInviteRefusal.effect();
-  if (refusal === null || refusal === 'labs-off') return refusal ?? 'ok';
+  if (refusal === null) return 'ok';
   yield* put(remoteMachinesRefreshRequested());
   yield* race({ loaded: take(remoteMachinesLoaded), timeout: delay(SNAPSHOT_WAIT_MS) });
   return (yield* selectNodeInviteRefusal.effect()) ?? 'ok';

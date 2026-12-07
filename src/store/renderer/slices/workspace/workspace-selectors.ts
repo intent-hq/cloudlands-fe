@@ -314,6 +314,9 @@ export const selectIsCollaboratorOnlyClient = store.createSelector(
   (state) => !selectCanAdministerHost.select(state),
 );
 
+/** The raw workspace slice, for sagas that apply reducer-side checks. */
+export const selectWorkspaceSliceState = store.createSelector((state) => state.workspace);
+
 export const selectWorkspaceItems = store.createSelector<[], Workspace[]>((state) => {
   return getItems(state.workspace.workspaces).filter(
     (workspace) => workspace.id !== CHIEF_WORKSPACE_ID,

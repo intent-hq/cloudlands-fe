@@ -1171,7 +1171,9 @@ type SessionComparisonSnapshot = Pick<
   | 'effectivePermissionPolicy'
   | 'goal'
   | 'steerable'
+  | 'compactable'
 > & {
+  contextUsageKey: string | undefined;
   messageCount: number;
   wireMessageCount: number | undefined;
   goalSetByPrincipalId: string | undefined;
@@ -1244,6 +1246,9 @@ function toSessionComparisonSnapshot(session: StoredAgentSession): SessionCompar
     goal: session.goal,
     // A handshake flips `steerable` without advancing `updatedAt`.
     steerable: session.steerable,
+    // Context usage and the compact command change without advancing `updatedAt`.
+    compactable: session.compactable,
+    contextUsageKey: session.contextUsage ? JSON.stringify(session.contextUsage) : undefined,
     goalSetByPrincipalId: session.goalSetBy?.principalId,
     goalSetByDisplayName: session.goalSetBy?.displayName,
     goalSetByLogin: session.goalSetBy?.login,
@@ -1439,8 +1444,16 @@ function applySessionUpsert(
 
   // Placement survives wakes. A legacy-shaped or in-flight pre-placement
   // snapshot must not erase known path provenance and re-enable head actions.
+  // When a snapshot carries placed-agent fields, however, an omitted
+  // `placementError` is authoritative (cleared on the daemon).
   if (existing) {
     const previousNodeFields = agentNodeUpdates(existing);
+    const carriesPlacementProjection =
+      session.placement !== undefined ||
+      session.effectiveIsolation !== undefined ||
+      session.nodeId !== undefined ||
+      session.nodeName !== undefined ||
+      session.cloudStart !== undefined;
     for (const key of [
       'nodeId',
       'leaseId',
@@ -1452,6 +1465,7 @@ function applySessionUpsert(
       'placementError',
       'setup',
     ] as const) {
+      if (key === 'placementError' && carriesPlacementProjection) continue;
       if (
         !Object.prototype.hasOwnProperty.call(session, key) &&
         previousNodeFields[key] !== undefined
@@ -1973,6 +1987,13 @@ agentSessionReducer.with(eventReceived, (state, { payload: [, event] }) => {
     const existing = typeof agentId === 'string' ? getSession(state, agentId) : undefined;
     if (existing && existing.workspaceId === event.workspaceId) {
       const fields = agentNodeUpdates(event.data, existing);
+      if (
+        existing.placementError &&
+        !fields.placementError &&
+        (fields.effectiveIsolation === 'isolated' || fields.cloudStart !== undefined)
+      ) {
+        fields.placementError = undefined;
+      }
       if (Object.keys(fields).length) state = updateSessionFields(state, agentId, fields);
     }
   }

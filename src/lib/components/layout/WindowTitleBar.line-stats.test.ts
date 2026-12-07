@@ -32,9 +32,11 @@ vi.mock(
 vi.mock('$app/state', () => ({
   page: { params: { id: 'ws-1' }, url: { pathname: '/workspace/ws-1' } },
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.backendRequest,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+  }),
+);
 vi.mock('$lib/electron-bridge', () => ({ invoke: mocks.invoke }));
 vi.mock('$lib/components/ui/tooltip', () => ({ Tooltip: () => null }));
 vi.mock('$lib/components/ui/button', () => ({ Button: () => null }));

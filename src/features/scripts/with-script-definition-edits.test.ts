@@ -24,7 +24,7 @@ const removeRequest = vi.hoisted(() => vi.fn());
 
 vi.mock('$lib/client/live/backend-transport', async () => {
   const { appClient } = await import('$lib/client');
-  return {
+  return (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
     backendRequest: vi.fn(
       async (method: string, params: { workspaceId: string; scriptId?: string }) => {
         if (method === 'script.remove') {
@@ -47,7 +47,7 @@ vi.mock('$lib/client/live/backend-transport', async () => {
         );
       },
     ),
-  };
+  });
 });
 
 vi.mock('$lib/client', () => ({

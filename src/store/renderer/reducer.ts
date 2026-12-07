@@ -4,9 +4,11 @@ import { homeWorkspacesReducer } from '$features/home/home-workspaces-slice';
 import { homeIntegrationsReducer } from '$features/home/home-integrations-slice';
 import { workspaceHomeReducer } from '$features/workspace-home/workspace-home-slice';
 import { remoteMachinesReducer } from '$features/remote-machines/remote-machines-slice';
+import { resumeCostReducer } from '$features/resume-cost/resume-cost-slice';
 import { nodesReducer } from '$features/nodes/nodes-slice';
 import { cloudMachinesReducer } from '$features/cloud-machines/cloud-machines-slice';
 import { machineSetupReducer } from '$features/machine-setup/machine-setup-slice';
+import { providerAuthFlowReducer } from '$features/providers/provider-auth-flow-slice';
 import { pendingSubmissionsReducer } from './slices/pending-submissions/pending-submissions-slice';
 import { repositoryContextReducer } from './slices/repository-context/repository-context-slice';
 import { repositoryCheckoutReducer } from './slices/repository-checkout/repository-checkout-slice';
@@ -88,6 +90,7 @@ import { autoUpdateReducer } from './slices/auto-update/auto-update-slice';
 import { sidebarNavReducer } from './slices/sidebar-nav/sidebar-nav-slice';
 import { scriptsReducer } from './slices/scripts/scripts-slice';
 import { statsReducer } from './slices/stats/stats-slice';
+import { storageReducer } from './slices/storage/storage-slice';
 import { backgroundHooksReducer } from './slices/background-hooks/background-hooks-slice';
 import { scriptMonitorReducer } from './slices/script-monitor/script-monitor-slice';
 import { agentWorkersReducer } from './slices/agent-workers/agent-workers-slice';
@@ -228,6 +231,7 @@ export const reducers = {
   sidebarNav: sidebarNavReducer,
   scripts: scriptsReducer,
   stats: statsReducer,
+  storage: storageReducer,
   backgroundHooks: backgroundHooksReducer,
   prMonitor: prMonitorReducer,
   scriptMonitor: scriptMonitorReducer,
@@ -292,4 +296,6 @@ export const reducers = {
   nodes: nodesReducer,
   cloudMachines: cloudMachinesReducer,
   machineSetup: machineSetupReducer,
+  providerAuthFlow: providerAuthFlowReducer,
+  resumeCost: resumeCostReducer,
 } as const;

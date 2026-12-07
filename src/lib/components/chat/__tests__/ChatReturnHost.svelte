@@ -199,7 +199,7 @@
     }
   }
 
-  /** Return: reveal the panel; the panel's activation arms the switch-back skeleton. */
+  /** Return: reveal the panel; the panel's activation arms the switch-back gate. */
   function reactivate() {
     if (leftPath === 'workspace-dropped') {
       // A dropped surface re-hydrates the newest window only.

@@ -27,7 +27,7 @@
   import AgentTabType from '$features/layout/tab-types/AgentTabType.svelte';
   import { tabTypeRegistry } from '$features/layout/tab-types/registry';
   import PanelLayout from '$lib/components/layout/panel-system/PanelLayout.svelte';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import { startChatFixtureSagas } from '../../../../test/chat-fixture-sagas';
   import { store } from '$store/renderer/store';
   import { clearDraftCacheForTests } from '../chat-draft-cache';
@@ -214,9 +214,7 @@
   const startFixtureSagas = (appStore: Parameters<typeof startChatFixtureSagas>[0]) =>
     startChatFixtureSagas(appStore, draftTransport);
   const previousPrincipal = store.state.principal;
-  const disposeStore = ownsStore
-    ? startRootStoreLifecycle(store, { startSagas: startFixtureSagas })
-    : () => {};
+  const disposeStore = ownsStore ? startPreviewStore(store, startFixtureSagas) : () => {};
   const stopChatSagas = ownsStore ? [] : startFixtureSagas(store);
   $effect(() => {
     if (!holdDraftRestore) drafts.releaseRestore();

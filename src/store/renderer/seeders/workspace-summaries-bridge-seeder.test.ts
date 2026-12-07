@@ -12,9 +12,11 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 // FAKE transport only: the daemon bridge is mocked so no IPC ever fires.
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 
 import { backendRequest } from '$lib/client/live/backend-transport';
 import { mockInvoke } from '$shared/ipc-mock-router';
@@ -241,6 +243,43 @@ describe('workspace-summaries-bridge-seeder', () => {
         await mockInvoke(IPC_CHANNELS.WORKSPACE.GET_GIT_SUMMARY, { workspaceId: 'ws-1' }),
       ).toEqual({ success: true, data: null });
       expect(mockedRequest).toHaveBeenCalledTimes(1);
+    });
+
+    it('falls back to repositoryPath for direct-checkout workspaces without worktreePath', async () => {
+      routeRequests({
+        'workspace.get': {
+          workspace: {
+            id: 'ws-1',
+            worktreePath: '',
+            repositoryPath: '/repo/direct',
+            baseRef: 'main',
+          },
+        },
+        'git.branchStatus': { ahead: 1, behind: 0 },
+        'git.status': { ahead: 1, files: [] },
+        'git.commits': {
+          items: [{ hash: 'a'.repeat(40), sha: 'abc1234', message: 'fix: direct' }],
+        },
+      });
+
+      const result = await mockInvoke(IPC_CHANNELS.WORKSPACE.GET_GIT_SUMMARY, {
+        workspaceId: 'ws-1',
+      });
+
+      expect(mockedRequest).toHaveBeenCalledWith('git.branchStatus', {
+        workspaceId: 'ws-1',
+        repoPath: '/repo/direct',
+        branchName: 'main',
+      });
+      expect(result).toEqual({
+        success: true,
+        data: {
+          ahead: 1,
+          behind: 0,
+          hasUnpushed: true,
+          commits: [{ sha: 'abc1234', title: 'fix: direct' }],
+        },
+      });
     });
 
     it('folds a git.branchStatus failure to 0/0 → data:null (legacy `|| echo 0` parity)', async () => {

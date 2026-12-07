@@ -12,7 +12,8 @@
   import type { McpServerConfig, McpServerWithStatus, McpServerFormState } from './mcp/types';
   import { getMcpServerKey, serverToFormState } from './mcp/types';
   import {
-    mcpOptions,
+    primaryMcpOptions,
+    moreMcpOptions,
     isServerInstalled,
     normalizeServerName,
     type McpInstallOption,
@@ -21,6 +22,7 @@
   import McpServerForm from './mcp/McpServerForm.svelte';
   import McpJsonImport from './mcp/McpJsonImport.svelte';
   import McpIcon from './mcp/McpIcon.svelte';
+  import DisclosureIcon from '$lib/components/icons/DisclosureIcon.svelte';
   import { ListView } from '$lib/components/patterns/collection';
   import {
     SettingsForm,
@@ -83,6 +85,7 @@
   let activeConfig = $state<McpInstallOption | null>(null);
   let userInputValues = $state<Record<string, string>>({});
   let installError = $state('');
+  let showMorePresets = $state(false);
 
   // Advanced editor state (content is seeded from the daemon-backed slice, not a raw file)
   let userMcpSettingsContent = $state('');
@@ -343,6 +346,17 @@
     installError = '';
   }
 
+  function handleToggleMorePresets() {
+    showMorePresets = !showMorePresets;
+    if (
+      !showMorePresets &&
+      activeConfig &&
+      moreMcpOptions.some((option) => option.label === activeConfig?.label)
+    ) {
+      cancelInputs();
+    }
+  }
+
   async function handleImportJson(json: string) {
     appStore.dispatch(importFromJson(json));
     if (rejectedSynchronously('import')) return;
@@ -440,6 +454,117 @@
       {m.settings_mcpServers_addNew()}
     </Button>
   {/if}
+{/snippet}
+
+{#snippet presetOption(option: McpInstallOption)}
+  {@const installed = isInstalled(option)}
+  {@const installing = installingServer === option.label}
+  {@const configuring = activeConfig?.label === option.label}
+  {@const installedServer = getInstalledServer(option)}
+  {@const needsAuth = installedServer?.status === 'auth_required'}
+
+  <div class="relative">
+    {#if configuring}
+      <!-- Configuration form for preset -->
+      <div class="py-3 px-1">
+        <div class="flex items-center gap-2 mb-3">
+          <McpIcon iconName={option.iconName} label={option.label} size={20} />
+          <span class="font-medium type-body">{option.label}</span>
+        </div>
+
+        {#each option.userInput || [] as input}
+          {@const inputKey = input.envVarName || input.correspondingArg || input.label}
+          <div class="mb-2">
+            <span class="block type-caption text-subtle mb-1">
+              {input.label}
+            </span>
+            <Input
+              bind:value={userInputValues[inputKey]}
+              placeholder={input.placeholder}
+              class="h-8 type-body"
+            />
+            {#if input.description}
+              <p class="type-body text-subtle mt-0.5">{input.description}</p>
+            {/if}
+          </div>
+        {/each}
+
+        {#if installError}
+          <p class="type-body text-danger mb-2">{installError}</p>
+        {/if}
+
+        <div class="flex gap-2 mt-3">
+          <Button size="sm" variant="ghost" onclick={cancelInputs}>
+            {m.settings_mcpServers_cancel()}
+          </Button>
+          <Button size="sm" onclick={handleSubmitInputs} disabled={installing}>
+            {installing ? m.settings_mcpServers_installing() : m.settings_mcpServers_install()}
+          </Button>
+        </div>
+      </div>
+    {:else}
+      <!-- Preset option button -->
+      <div class="w-full flex items-center gap-2 py-2 rounded-md transition-colors">
+        <Button
+          variant="ghost"
+          type="button"
+          class="flex-1 flex items-center gap-3 min-w-0 px-0 hover:bg-transparent cursor-pointer"
+          onclick={() => startInstall(option)}
+          disabled={(installed && !needsAuth) || installing}
+        >
+          <McpIcon iconName={option.iconName} label={option.label} size={20} />
+
+          <div class="flex-1 min-w-0 text-left">
+            <div class="flex items-center gap-2">
+              <span class="type-body font-medium truncate">{option.label}</span>
+              {#if needsAuth}
+                <span class="type-caption text-warning-ink font-medium">
+                  {m.settings_mcp_status_needsAuth()}
+                </span>
+              {:else if installed}
+                <span class="type-caption text-green-600 font-medium">
+                  {m.settings_mcpServers_installed()}
+                </span>
+              {/if}
+            </div>
+            <p class="type-body text-subtle truncate">{option.description}</p>
+          </div>
+        </Button>
+
+        <div class="shrink-0 flex items-center gap-2">
+          {#if installing}
+            <IntentMarkLoader size={16} class="text-muted-foreground" />
+          {:else if needsAuth}
+            <Button
+              variant="ghost"
+              type="button"
+              class="px-3 py-1 type-body font-medium rounded-md border border-warning/30 text-warning-ink hover:bg-warning/10 transition-colors cursor-pointer"
+              onclick={() =>
+                installedServer && handleReauthenticate(getMcpServerKey(installedServer))}
+            >
+              {m.settings_mcp_authenticateButton()}
+            </Button>
+          {:else if installed}
+            <Fa icon={faCheck} size="sm" class="text-green-500" />
+          {:else}
+            <Button
+              variant="ghost"
+              size="icon-compact"
+              iconOnly
+              type="button"
+              class="hover:bg-muted transition-colors cursor-pointer"
+              onclick={() => startInstall(option)}
+              aria-label={m.settings_mcpServers_install_ariaLabel({
+                name: option.label,
+              })}
+            >
+              <Fa icon={faPlus} size="sm" class="text-subtle" />
+            </Button>
+          {/if}
+        </div>
+      </div>
+    {/if}
+  </div>
 {/snippet}
 
 <section class="bg-card rounded-xl divide-y divide-border overflow-hidden">
@@ -586,7 +711,7 @@
                 <Skeleton class="h-3 w-16" />
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1">
-                {#each [1, 2, 3, 4, 5, 6] as { }}
+                {#each [1, 2, 3, 4, 5, 6, 7, 8] as { }}
                   <div class="flex items-center gap-3 py-2.5 px-1">
                     <Skeleton class="w-7 h-7 rounded-md" />
                     <div class="flex-1 min-w-0">
@@ -678,124 +803,45 @@
                 >{m.settings_mcpServers_quickInstall()}</span
               >
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6">
-              {#each mcpOptions as option (option.label)}
-                {@const installed = isInstalled(option)}
-                {@const installing = installingServer === option.label}
-                {@const configuring = activeConfig?.label === option.label}
-                {@const installedServer = getInstalledServer(option)}
-                {@const needsAuth = installedServer?.status === 'auth_required'}
-
-                <div class="relative">
-                  {#if configuring}
-                    <!-- Configuration form for preset -->
-                    <div class="py-3 px-1">
-                      <div class="flex items-center gap-2 mb-3">
-                        <McpIcon iconName={option.iconName} label={option.label} size={20} />
-                        <span class="font-medium type-body">{option.label}</span>
-                      </div>
-
-                      {#each option.userInput || [] as input}
-                        {@const inputKey =
-                          input.envVarName || input.correspondingArg || input.label}
-                        <div class="mb-2">
-                          <span class="block type-caption text-subtle mb-1">
-                            {input.label}
-                          </span>
-                          <Input
-                            bind:value={userInputValues[inputKey]}
-                            placeholder={input.placeholder}
-                            class="h-8 type-body"
-                          />
-                          {#if input.description}
-                            <p class="type-body text-subtle mt-0.5">{input.description}</p>
-                          {/if}
-                        </div>
-                      {/each}
-
-                      {#if installError}
-                        <p class="type-body text-danger mb-2">{installError}</p>
-                      {/if}
-
-                      <div class="flex gap-2 mt-3">
-                        <Button size="sm" variant="ghost" onclick={cancelInputs}>
-                          {m.settings_mcpServers_cancel()}
-                        </Button>
-                        <Button size="sm" onclick={handleSubmitInputs} disabled={installing}>
-                          {installing
-                            ? m.settings_mcpServers_installing()
-                            : m.settings_mcpServers_install()}
-                        </Button>
-                      </div>
-                    </div>
-                  {:else}
-                    <!-- Preset option button -->
-                    <div
-                      class="w-full flex items-center gap-3 py-2.5 px-1 rounded-md transition-colors"
-                    >
-                      <Button
-                        variant="ghost"
-                        type="button"
-                        class="flex-1 flex items-center gap-3 min-w-0 cursor-pointer"
-                        onclick={() => startInstall(option)}
-                        disabled={(installed && !needsAuth) || installing}
-                      >
-                        <McpIcon iconName={option.iconName} label={option.label} size={20} />
-
-                        <div class="flex-1 min-w-0 text-left">
-                          <div class="flex items-center gap-2">
-                            <span class="type-body font-medium truncate">{option.label}</span>
-                            {#if needsAuth}
-                              <span class="type-caption text-warning-ink font-medium">
-                                {m.settings_mcp_status_needsAuth()}
-                              </span>
-                            {:else if installed}
-                              <span class="type-caption text-green-600 font-medium">
-                                {m.settings_mcpServers_installed()}
-                              </span>
-                            {/if}
-                          </div>
-                          <p class="type-body text-subtle truncate">{option.description}</p>
-                        </div>
-                      </Button>
-
-                      <div class="shrink-0 flex items-center gap-2">
-                        {#if installing}
-                          <IntentMarkLoader size={16} class="text-muted-foreground" />
-                        {:else if needsAuth}
-                          <Button
-                            variant="ghost"
-                            type="button"
-                            class="px-3 py-1 type-body font-medium rounded-md border border-warning/30 text-warning-ink hover:bg-warning/10 transition-colors cursor-pointer"
-                            onclick={() =>
-                              installedServer &&
-                              handleReauthenticate(getMcpServerKey(installedServer))}
-                          >
-                            {m.settings_mcp_authenticateButton()}
-                          </Button>
-                        {:else if installed}
-                          <Fa icon={faCheck} size="sm" class="text-green-500" />
-                        {:else}
-                          <Button
-                            variant="ghost"
-                            size="icon-compact"
-                            iconOnly
-                            type="button"
-                            class="hover:bg-muted transition-colors cursor-pointer"
-                            onclick={() => startInstall(option)}
-                            aria-label={m.settings_mcpServers_install_ariaLabel({
-                              name: option.label,
-                            })}
-                          >
-                            <Fa icon={faPlus} size="sm" class="text-subtle" />
-                          </Button>
-                        {/if}
-                      </div>
-                    </div>
-                  {/if}
-                </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6" data-testid="mcp-primary-presets">
+              {#each primaryMcpOptions as option (option.label)}
+                {@render presetOption(option)}
               {/each}
             </div>
+
+            {#if moreMcpOptions.length > 0}
+              {#if showMorePresets}
+                <div
+                  in:springIn={{ tier: 'moderate', y: -4 }}
+                  out:crispOut={{ tier: 'moderate' }}
+                  class="grid grid-cols-1 sm:grid-cols-2 gap-x-6"
+                  data-testid="mcp-more-presets"
+                >
+                  {#each moreMcpOptions as option (option.label)}
+                    {@render presetOption(option)}
+                  {/each}
+                </div>
+              {/if}
+
+              <div class="mt-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  class="-ml-1.5 px-1.5 text-subtle hover:text-foreground"
+                  aria-expanded={showMorePresets}
+                  onclick={handleToggleMorePresets}
+                  data-testid="mcp-more-presets-toggle"
+                >
+                  <DisclosureIcon expanded={showMorePresets} />
+                  <span>
+                    {showMorePresets
+                      ? m.settings_mcpServers_lessPresets()
+                      : m.settings_mcpServers_morePresets()}
+                  </span>
+                </Button>
+              </div>
+            {/if}
           </div>
         </div>
       </section>

@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({
   state: {
     daemonHealth: { connectionGeneration: 0 },
-    userPreferences: { labsRemoteAgentsEnabled: false as unknown },
   },
   choose: vi.fn(),
   request: vi.fn(),
@@ -26,7 +25,6 @@ import { backendRequest } from './backend-transport';
 import { BackendError } from './backend-transport-types';
 
 beforeEach(() => {
-  fixture.state.userPreferences.labsRemoteAgentsEnabled = false;
   fixture.state.daemonHealth.connectionGeneration = 0;
   fixture.request.mockReset();
   fixture.choose.mockReset().mockRejectedValue(new Error('cancelled'));
@@ -125,20 +123,7 @@ describe('renderer final wire boundary', () => {
         );
     },
   );
-  it.each([undefined, null, false, 0, 1, 'true', {}])(
-    'rejects non-boolean remote opt-in: %s',
-    async (value) => {
-      fixture.state.userPreferences.labsRemoteAgentsEnabled = value;
-      await expect(
-        backendRequest('agent.create', {
-          placement: { target: 'remote', checkout: 'isolated' },
-        }),
-      ).rejects.toThrow();
-      expect(fixture.request.mock.calls.some(([method]) => method === 'agent.create')).toBe(false);
-    },
-  );
-  it('allows a remote launch only with the current true preference', async () => {
-    fixture.state.userPreferences.labsRemoteAgentsEnabled = true;
+  it('sends a remote launch with no Labs opt-in', async () => {
     const input = { placement: { target: 'remote', checkout: 'isolated' } };
     await backendRequest('agent.create', input);
     expect(fixture.request).toHaveBeenLastCalledWith('agent.create', input, undefined);
@@ -153,32 +138,6 @@ describe('renderer final wire boundary', () => {
       ['client.hello', {}],
       ['workspace.create', params, undefined],
     ]);
-  });
-  it('blocks remote command or deep-link payloads with Labs off', async () => {
-    await expect(
-      backendRequest('agent.create', {
-        workspaceId: 'ws',
-        placement: { target: 'remote', checkout: 'isolated' },
-      }),
-    ).rejects.toThrow();
-    expect(fixture.request.mock.calls.some(([method]) => method === 'agent.create')).toBe(false);
-  });
-  it('checks fresh Labs state after deferred capability discovery', async () => {
-    fixture.state.userPreferences.labsRemoteAgentsEnabled = true;
-    let resolve: (value: unknown) => void = () => {};
-    const pending = new Promise((done) => {
-      resolve = done;
-    });
-    fixture.request.mockImplementation(() => pending);
-    const creation = backendRequest('agent.create', {
-      workspaceId: 'ws',
-      placement: { target: 'remote', checkout: 'isolated' },
-    });
-    await vi.waitFor(() => expect(fixture.request).toHaveBeenCalledWith('client.hello', {}));
-    fixture.state.userPreferences.labsRemoteAgentsEnabled = false;
-    resolve({ server: { capabilities: { agentNodes: 1 } } });
-    await expect(creation).rejects.toThrow();
-    expect(fixture.request).toHaveBeenCalledTimes(1);
   });
   it.each([
     ['en', 'Backend changed'],
@@ -208,7 +167,7 @@ describe('renderer final wire boundary', () => {
       expect(fixture.request).toHaveBeenLastCalledWith(method, input, undefined);
     },
   );
-  it('preserves management of existing remote agents with Labs off', async () => {
+  it('preserves management of existing remote agents', async () => {
     await backendRequest('agent.stop', { agentId: 'remote' });
     await backendRequest('hub.discard', {
       workspaceId: 'ws',
@@ -329,15 +288,6 @@ describe('platform-default wire compatibility', () => {
       return placement;
     });
     await expect(backendRequest('agent.create', { workspaceId: 'ws' })).rejects.toThrow(/changed/i);
-    expect(fixture.request.mock.calls.some(([method]) => method === 'agent.create')).toBe(false);
-  });
-  it('keeps known exclusive remote intent gated after Labs changes during an await', async () => {
-    fixture.state.userPreferences.labsRemoteAgentsEnabled = true;
-    useDefault(() => {
-      fixture.state.userPreferences.labsRemoteAgentsEnabled = false;
-      return { exclusive: true };
-    });
-    await expect(backendRequest('agent.create', { workspaceId: 'ws' })).rejects.toThrow(/Labs/);
     expect(fixture.request.mock.calls.some(([method]) => method === 'agent.create')).toBe(false);
   });
   it('does not downgrade local isolation when the local capability is absent', async () => {

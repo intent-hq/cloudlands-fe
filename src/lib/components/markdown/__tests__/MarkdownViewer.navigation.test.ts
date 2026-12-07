@@ -49,7 +49,11 @@ describe('MarkdownViewer panel navigation', () => {
     expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'workspaceNavigation/openWorkspaceFile',
-        payload: ['ws-1', 'docs/chl-spec.md', expect.objectContaining({ line: 2471 })],
+        payload: [
+          'ws-1',
+          'docs/chl-spec.md',
+          expect.objectContaining({ line: 2471, preferDiffIfChanged: true }),
+        ],
       }),
     );
   });

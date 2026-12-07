@@ -44,28 +44,30 @@ const {
   // restart by invoking each captured handler.
   capturedReconnectHandlers: [] as Array<() => void>,
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  onBackendNotification: (handler: (n: { method: string; params?: unknown }) => void) => {
-    onBackendNotificationSpy(handler);
-    capturedHandlers.push(handler);
-    return () => {
-      const idx = capturedHandlers.indexOf(handler);
-      if (idx >= 0) capturedHandlers.splice(idx, 1);
-    };
-  },
-  onBackendReconnected: (handler: () => void) => {
-    capturedReconnectHandlers.push(handler);
-    return () => {
-      const idx = capturedReconnectHandlers.indexOf(handler);
-      if (idx >= 0) capturedReconnectHandlers.splice(idx, 1);
-    };
-  },
-  backendRequest: (method: string, params?: unknown) => {
-    const result = backendRequestSpy(method, params);
-    // Use the spy's return value if configured, otherwise default
-    return result || Promise.resolve({ subscriptionId: 'sub-1' });
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    onBackendNotification: (handler: (n: { method: string; params?: unknown }) => void) => {
+      onBackendNotificationSpy(handler);
+      capturedHandlers.push(handler);
+      return () => {
+        const idx = capturedHandlers.indexOf(handler);
+        if (idx >= 0) capturedHandlers.splice(idx, 1);
+      };
+    },
+    onBackendReconnected: (handler: () => void) => {
+      capturedReconnectHandlers.push(handler);
+      return () => {
+        const idx = capturedReconnectHandlers.indexOf(handler);
+        if (idx >= 0) capturedReconnectHandlers.splice(idx, 1);
+      };
+    },
+    backendRequest: (method: string, params?: unknown) => {
+      const result = backendRequestSpy(method, params);
+      // Use the spy's return value if configured, otherwise default
+      return result || Promise.resolve({ subscriptionId: 'sub-1' });
+    },
+  }),
+);
 vi.mock('$store/renderer/slices/workspace/utils/workspace.client', () => ({
   workspaceClient: { list: workspaceServiceListSpy },
 }));

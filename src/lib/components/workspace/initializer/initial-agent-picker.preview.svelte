@@ -44,7 +44,7 @@
         [
           startOnPreviewMachine('d-studio', 'Mac Studio', 'unreachable'),
           startOnPreviewMachine('d-mac', 'Mac mini', 'connected'),
-          startOnPreviewMachine('d-lab', 'Lab PC', 'disconnected'),
+          startOnPreviewMachine('d-lab', 'Lab PC', 'standby'),
         ],
         {
           orchestrator: true,
@@ -60,7 +60,7 @@
       return setupStartOnPreview(
         [
           startOnPreviewMachine('d-mac', 'Mac mini', 'connected'),
-          startOnPreviewMachine('d-lab', 'Lab PC', 'disconnected'),
+          startOnPreviewMachine('d-lab', 'Lab PC', 'standby'),
         ],
         {
           strategy: 'leastBusy',

@@ -17,6 +17,8 @@
   } from '$store/renderer/slices/browser-clients/browser-clients-slice';
   import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
   import { admitLegacyPrincipal } from '../../../test/fixtures/principal-state';
+  import { WORKSPACE_CHANNELS } from '$shared/ipc/channels';
+  import { overrideMockIpcHandler } from '$shared/ipc-mock-router';
 
   /** Live sidebar card over a seeded client registry, with its menu open or closed. */
   export interface PrimaryClientMenuPreviewProps {
@@ -84,6 +86,12 @@
       store.dispatch(ownClientIdReceived(PREVIEW_OWN_CLIENT_ID));
       store.dispatch(liveClientsReceived(clients, PREVIEW_WORKSPACE_ID));
       store.dispatch(workspaceBrowserClientReceived(PREVIEW_WORKSPACE_ID, browserClient));
+      // The actions menu resolves the workspace paths with a one-off read; the
+      // app answers it through a seeder the catalog does not install.
+      return overrideMockIpcHandler(WORKSPACE_CHANNELS.GET, () => ({
+        success: true,
+        data: workspace,
+      }));
     };
   }
 

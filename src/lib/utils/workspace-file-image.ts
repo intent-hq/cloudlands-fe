@@ -84,7 +84,9 @@ function parseWorkspaceAssetId(value: string, currentWorkspaceId?: string): stri
   if (!match || !currentWorkspaceId || !isValidWorkspaceId(currentWorkspaceId)) return null;
   if (match[1] !== currentWorkspaceId) return null;
   const assetId = decodeSegment(match[2]);
-  if (!assetId || !/^[A-Za-z0-9._-]+$/.test(assetId)) return null;
+  if (!assetId || assetId === '.' || assetId === '..' || !/^[A-Za-z0-9._-]+$/.test(assetId)) {
+    return null;
+  }
 
   // Preserve accepted routing/cache hints verbatim; reject all other query shapes.
   const search = match[3];
@@ -127,6 +129,16 @@ export function workspaceAssetImageSource(
 ): string | null {
   const assetId = parseWorkspaceAssetId(value, currentWorkspaceId);
   return assetId && IMAGE_EXTENSION_RE.test(assetId) ? value : null;
+}
+
+/** Validate any same-workspace `workspace-asset://` link (including PDFs, reports, and binaries). */
+export function parseWorkspaceAssetLink(
+  value: string,
+  currentWorkspaceId?: string,
+): { workspaceId: string; assetId: string; url: string } | null {
+  const assetId = parseWorkspaceAssetId(value, currentWorkspaceId);
+  if (!assetId || !currentWorkspaceId) return null;
+  return { workspaceId: currentWorkspaceId, assetId, url: value };
 }
 
 /**

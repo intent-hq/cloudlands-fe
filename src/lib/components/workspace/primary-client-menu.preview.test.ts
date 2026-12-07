@@ -10,8 +10,12 @@ import {
 
 /** Run a state's store seed and read the clients the seeded menu would show. */
 function seededClients(stateName: keyof typeof preview.states) {
-  preview.states[stateName].setup?.();
-  return selectWorkspaceDrivingClient.select(store.state, PREVIEW_WORKSPACE_ID);
+  const cleanup = preview.states[stateName].setup?.();
+  try {
+    return selectWorkspaceDrivingClient.select(store.state, PREVIEW_WORKSPACE_ID);
+  } finally {
+    cleanup?.();
+  }
 }
 
 describe('primary client menu preview', () => {

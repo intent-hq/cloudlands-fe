@@ -32,9 +32,6 @@ vi.mock('../../../protocol/main/protocol-adapter', () => ({
   },
 }));
 
-vi.mock('../../../../store/main/slices/agent-events/agent-events-slice', () => ({
-  agentSessionUpdated: vi.fn((payload) => ({ type: 'agent/sessionUpdated', payload })),
-}));
 vi.mock('../../../terminal/main/terminal.ipc', () => ({ cleanupWorkspaceTerminals: vi.fn() }));
 vi.mock('../../../../shared/git/git-env', () => ({ execAsync: vi.fn() }));
 vi.mock('../../../notifications/main/notification.service', () => ({

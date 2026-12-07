@@ -106,7 +106,7 @@ export interface ConnectionWorkflow {
 }
 
 export type SelfPublicationOperation =
-  'load' | 'publish' | 'autoPublish' | 'autoUnpublish' | 'refresh';
+  'load' | 'publish' | 'unpublish' | 'autoPublish' | 'autoUnpublish' | 'refresh';
 
 /**
  * What a Browser access host (the page server) offers this tab, from its

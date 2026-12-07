@@ -1,5 +1,6 @@
 # One suite definition for selective queue checks and complete nightly/manual runs.
-# No caller can start a browser lane for a pull_request, including forks.
+# Only the root suite runs on a pull_request, and only for same-repo PRs (the
+# caller runs it on dependency updates); no fork PR can start a browser lane.
 name: Browser Tests
 
 on:
@@ -335,7 +336,7 @@ jobs:
   # Four hosted shards retain one worker each and the existing 45-minute budget.
   test-playwright:
     name: Playwright (root ${{ matrix.shard }}/4)
-    if: ${{ !cancelled() && inputs.suite == 'root' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group') }}
+    if: ${{ !cancelled() && inputs.suite == 'root' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
     # Never a self-hosted slot: relies on the GitHub image's Chromium libraries.
     # One worker per shard peaks near 2 CPUs and 8 GB, so the free standard
     # runner (4 CPUs / 16 GB) fits without a paid 8-core runner.

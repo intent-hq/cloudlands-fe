@@ -4,7 +4,11 @@ import type { RepositoryContextUpdate } from '../app-client';
 import type { BoundRepositoryRoute } from './backend-transport-types';
 import { createRepositoryContextTransport } from './repository-context-transport';
 
-vi.mock('./backend-transport', () => ({ captureBackendRepositoryRoute: vi.fn() }));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    captureBackendRepositoryRoute: vi.fn(),
+  }),
+);
 const request = { requestId: 'read-1', binding: 'original', workspaceId: 'workspace-1' };
 function harness() {
   let retire: () => void = () => {};

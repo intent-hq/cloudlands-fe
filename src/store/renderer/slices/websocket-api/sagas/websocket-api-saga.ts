@@ -416,6 +416,7 @@ function* runRequest(action: RequestAction): SagaGenerator<void> {
         yield* call(notify.success, m.settings_wsApi_tokenRegenerated());
       }
     } else if (intent.kind === 'publish') yield* publication('publish');
+    else if (intent.kind === 'unpublish') yield* publication('unpublish');
     else if (intent.kind === 'copy') {
       if (intent.target === 'share' && !snapshot.port && !context)
         throw new Error(m.settings_wsApi_serverNotRunning());

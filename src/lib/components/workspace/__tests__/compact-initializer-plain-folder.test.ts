@@ -669,10 +669,6 @@ describe('New Workspace — plain-folder git choice (Labs)', () => {
     // Remote machines are on and the remembered Start On machine is usable.
     admittedFixture.state = {
       ...admittedFixture.state,
-      userPreferences: {
-        ...(admittedFixture.state.userPreferences as object),
-        labsRemoteAgentsEnabled: true,
-      },
       remoteMachines: {
         supported: true,
         initialAgentPlacement: true,
@@ -692,6 +688,7 @@ describe('New Workspace — plain-folder git choice (Labs)', () => {
         executorBackends: null,
         pending: {},
         failures: {},
+        dismissedSetupFailures: {},
       },
     };
     mocks.lastSubmittedAgent$.set({

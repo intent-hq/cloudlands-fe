@@ -1,4 +1,5 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
+import { flushSync } from 'svelte';
 import { readable } from 'svelte/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { withLegacyPrincipal } from '../../../../test/fixtures/principal-state';
@@ -221,6 +222,10 @@ vi.mock('$lib/components/layout/panel-system', async () => {
 });
 
 import WorkspaceSurface from './WorkspaceSurface.svelte';
+import {
+  immediateMountStageScheduler,
+  setMountStageScheduler,
+} from '$lib/utils/staged-mount.svelte';
 import { workspaceLoadRequested } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 
 function renderHost(workspaceId = 'workspace-1') {
@@ -233,8 +238,15 @@ function renderHost(workspaceId = 'workspace-1') {
   return { ...result, host };
 }
 
-afterEach(cleanup);
+let restoreMountStageScheduler: () => void = () => {};
+afterEach(() => {
+  cleanup();
+  restoreMountStageScheduler();
+});
 beforeEach(() => {
+  // Most cases assert the fully mounted surface; the staged-mount describe
+  // below swaps in a manual scheduler.
+  restoreMountStageScheduler = setMountStageScheduler(immediateMountStageScheduler);
   mocks.state = withLegacyPrincipal({});
   mocks.loadState = { status: 'idle', error: null };
   mocks.workspace = null;
@@ -545,5 +557,70 @@ describe('WorkspaceSurface session lifecycle', () => {
     expect(container.querySelector('[data-workspace-surface-part="quake-terminal"]')).toBeNull();
     expect(container.querySelector('[data-workspace-surface-part="modals"]')).toBeNull();
     expect(mocks.dispatch).not.toHaveBeenCalledWith(workspaceLoadRequested('inactive-workspace'));
+  });
+});
+
+describe('WorkspaceSurface staged first mount', () => {
+  function manualScheduler() {
+    const queued: Array<() => void> = [];
+    const restore = setMountStageScheduler({
+      afterNextFrame: (fn) => queued.push(fn),
+      nextTask: (fn) => queued.push(fn),
+    });
+    restoreMountStageScheduler = restore;
+    return {
+      get pending() {
+        return queued.length;
+      },
+      step() {
+        const next = queued.shift();
+        if (!next) throw new Error('no queued mount stage');
+        flushSync(next);
+      },
+    };
+  }
+
+  function part(container: HTMLElement, marker: string) {
+    return container.querySelectorAll(`[data-workspace-surface-part="${marker}"]`).length;
+  }
+
+  it('commits the skeleton shell first, then mounts the panels and the sidebar in later tasks', () => {
+    const stages = manualScheduler();
+    mocks.loadState = { status: 'ready', error: null };
+    mocks.workspace = { id: 'workspace-valid', title: 'Valid workspace' };
+    const { container } = renderHost();
+
+    expect(container.querySelectorAll('[data-workspace-layout]')).toHaveLength(1);
+    expect(part(container, 'content-skeleton')).toBe(1);
+    expect(part(container, 'sidebar-skeleton')).toBe(1);
+    expect(part(container, 'valid-panel-layout')).toBe(0);
+    expect(part(container, 'valid-sidebar')).toBe(0);
+
+    stages.step();
+    expect(part(container, 'valid-panel-layout')).toBe(1);
+    expect(part(container, 'content-skeleton')).toBe(0);
+    expect(part(container, 'valid-sidebar')).toBe(0);
+
+    stages.step();
+    expect(part(container, 'valid-sidebar')).toBe(1);
+    expect(part(container, 'sidebar-skeleton')).toBe(0);
+  });
+
+  it('mounts the creation surface synchronously', () => {
+    const stages = manualScheduler();
+    const { container } = renderHost('new');
+    expect(container.querySelector('[data-workspace-surface-part="onboarding"]')).toBeTruthy();
+    expect(stages.pending).toBe(0);
+  });
+
+  it('drops queued stages when the surface unmounts before they run', () => {
+    const stages = manualScheduler();
+    mocks.loadState = { status: 'ready', error: null };
+    mocks.workspace = { id: 'workspace-valid', title: 'Valid workspace' };
+    const { unmount } = renderHost();
+    unmount();
+    expect(() => {
+      while (stages.pending > 0) stages.step();
+    }).not.toThrow();
   });
 });

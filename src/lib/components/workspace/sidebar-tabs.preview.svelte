@@ -31,7 +31,7 @@
     navigationEnabled?: boolean;
     /** Plain-folder workspace: no git, so Changes, branch and PRs hide. */
     plainFolder?: boolean;
-    /** Seeds a browser tab; without one (and without shells) Browsers hides. */
+    /** Seeds a browser tab, which marks Browsers in use. */
     browserTab?: boolean;
   }
 
@@ -66,7 +66,7 @@
       'long-files': { props: { collapsed: true, extraFiles: 200 } },
       'short-collapsed': { props: { collapsed: true, height: 360, items: 200 } },
       'empty-collapsed': { props: { collapsed: true, items: 0 } },
-      'no-browsers-or-shells': {
+      'no-browser-tabs-or-shells': {
         props: { browserTab: false, scriptsState: 'empty', initialSections: ['shell', 'files'] },
       },
       'shell-empty': { props: { initialSection: 'shell', scriptsState: 'empty', terminals: 1 } },
@@ -97,7 +97,7 @@
   import WorkspaceLayout from './WorkspaceLayout.svelte';
   import MultiSelectTabbedSidebar from './MultiSelectTabbedSidebar.svelte';
   import { store } from '$store/renderer/store';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import {
     setWorkspaceEntity,
     removeWorkspaceEntity,
@@ -176,14 +176,12 @@
   let activationCount = $state(0);
   let fileRevealCount = $state(0);
   const activeTab$ = selectActiveTab(workspaceId);
-  const dispose = startRootStoreLifecycle(store, {
-    startSagas: () => [
-      ...(navigationEnabled ? startSidebarNavigationPreview(() => (activationCount += 1)) : []),
-      ...(revealDelay === undefined
-        ? []
-        : [startFileRevealPreview(root, revealDelay, () => (fileRevealCount += 1))]),
-    ],
-  });
+  const dispose = startPreviewStore(store, () => [
+    ...(navigationEnabled ? startSidebarNavigationPreview(() => (activationCount += 1)) : []),
+    ...(revealDelay === undefined
+      ? []
+      : [startFileRevealPreview(root, revealDelay, () => (fileRevealCount += 1))]),
+  ]);
   const initialCollapsed = store.state.uiLayout.sidebarCollapsed;
   const restoreMocks = untrack(() => installChangesSummaryMocks(workspaceId, 'feat/sidebar-tabs'));
   let treeTimer: ReturnType<typeof setTimeout> | undefined;

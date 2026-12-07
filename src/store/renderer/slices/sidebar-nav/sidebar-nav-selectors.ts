@@ -2,6 +2,7 @@
  * Sidebar Nav Selectors
  */
 
+import { DEFAULT_SELECTED_TAB_IDS } from '$lib/components/workspace/multi-select-sidebar-tabs';
 import { store } from '../../store';
 import type { StoreState } from '../../types';
 import type { AgentSession } from '$shared/types';
@@ -214,8 +215,9 @@ export const selectPinnedWorkspaceIds = store.createSelector((state): string[] =
 
 export const selectMultiSelectSidebarSelectedTabIds = store.createSelector(
   (state, workspaceId: string): string[] =>
-    // Without a saved choice, People opens above Agents; it drops out when there are no people.
-    state.sidebarNav.multiSelectSelectedTabIdsByWorkspaceId[workspaceId] ?? ['people', 'agents'],
+    state.sidebarNav.multiSelectSelectedTabIdsByWorkspaceId[workspaceId] ?? [
+      ...DEFAULT_SELECTED_TAB_IDS,
+    ],
 );
 
 export const selectHiddenSidebarTabIds = store.createSelector(

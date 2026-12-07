@@ -4,6 +4,7 @@ import { selectWorkspaceById } from '../../workspace/workspace-selectors';
 import {
   bulkUpdateWorkspaceEntities,
   replaceWorkspaceList,
+  setWorkspaceEntities,
   setWorkspaceEntity,
 } from '../../workspace/workspace-slice';
 import { selectIsWorkspaceTabOpen } from '../tab-state-selectors';
@@ -18,6 +19,7 @@ import { proposalWorkspaceCreated, restoreWorkspaceTab } from '../tab-state-slic
 export const PROPOSAL_WORKSPACE_TAB_WAIT_MS = 30_000;
 
 const WORKSPACE_ENTITY_ACTIONS = [
+  setWorkspaceEntities,
   setWorkspaceEntity,
   replaceWorkspaceList,
   bulkUpdateWorkspaceEntities,

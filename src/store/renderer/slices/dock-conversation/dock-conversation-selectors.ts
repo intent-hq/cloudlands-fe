@@ -526,3 +526,9 @@ export const selectDockDraftSynchronization = store.createSelector(
     };
   },
 );
+
+/** Current draft revision for one dock pair, or `null` when no draft row exists. */
+export const selectDockConversationDraftRevision = store.createSelector(
+  (state, workspaceId: string, agentId: string) =>
+    getItem(state.dockConversation.drafts, dockEvidenceId(workspaceId, agentId))?.revision ?? null,
+);

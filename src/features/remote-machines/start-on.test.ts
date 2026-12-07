@@ -30,7 +30,7 @@ describe('startOnOptions', () => {
       backendLabel: 'intent1',
       machines: [
         machine('mac', { name: 'Mac mini', platform: { os: 'macos', arch: 'aarch64' } }),
-        machine('idle', { name: 'Idle box', state: 'disconnected' }),
+        machine('idle', { name: 'Idle box', state: 'standby' }),
         machine('gone', { name: 'Gone', state: 'unreachable' }),
         machine('rev', { name: 'Revoked', state: 'revoked' }),
         machine('old', { name: 'Old', state: 'update-required' }),
@@ -77,7 +77,7 @@ describe('startOnVisible', () => {
       true,
     );
   });
-  it('hides with the Labs flag off or an older backend', () => {
+  it('hides without remote machines or on an older backend', () => {
     expect(
       startOnVisible({ remoteMachinesVisible: false, supported: true, machines: usable }),
     ).toBe(false);

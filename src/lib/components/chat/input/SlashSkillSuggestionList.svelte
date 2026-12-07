@@ -1,6 +1,6 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { Button } from '$lib/components/ui/button';
-  import { Tooltip } from '$lib/components/ui/tooltip';
   import type { SkillInfo } from '$store/renderer/slices/skills/skills-types';
   import { m } from '$shared/paraglide/messages.js';
   import { cn } from '$lib/utils';
@@ -76,7 +76,8 @@
     onActiveOptionChange?.(selectedOptionId);
   });
 
-  function scrollToSelected() {
+  async function scrollToSelected() {
+    await tick();
     listElement
       ?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
       ?.scrollIntoView?.({ block: 'nearest' });
@@ -85,7 +86,7 @@
   function moveSelection(delta: number) {
     if (entries.length === 0) return;
     selectedIndex = (selectedIndex + delta + entries.length) % entries.length;
-    scrollToSelected();
+    void scrollToSelected();
   }
 
   function selectItem(index: number) {
@@ -134,7 +135,7 @@
 </script>
 
 <div
-  class="slash-skill-suggestion-list w-full max-w-72 overflow-hidden rounded-(--radius-medium) border border-border bg-popover text-popover-foreground shadow-(--elevation-overlay)"
+  class="slash-skill-suggestion-list w-full overflow-hidden rounded-(--radius-medium) border border-border bg-popover text-popover-foreground shadow-(--elevation-overlay)"
 >
   {#if entries.length > 0}
     <div
@@ -149,36 +150,30 @@
     >
       {#each entries as entry, index (entryOptionId(entry))}
         {@const name = entry.kind === 'command' ? entry.command.name : entry.skill.name}
-        <Tooltip
-          content={entry.kind === 'command' ? entry.command.description : entry.skill.description}
-          side="right"
-          align="start"
-          size="sm"
-          class="w-full"
+        {@const description =
+          entry.kind === 'command' ? entry.command.description : entry.skill.description}
+        <Button
+          type="button"
+          id={entryOptionId(entry)}
+          variant="plain"
+          wrapContent={false}
+          class={cn(menuItem(), 'slash-skill-option', selectedIndex === index && 'selected')}
+          role="option"
+          tabindex={-1}
+          aria-label={name}
+          aria-selected={selectedIndex === index}
+          data-slash-command={entry.kind === 'command' ? name : undefined}
+          onpointerenter={() => (selectedIndex = index)}
+          onpointerdown={(event) => event.preventDefault()}
+          onclick={() => selectItem(index)}
         >
-          <Button
-            type="button"
-            id={entryOptionId(entry)}
-            variant="ghost"
-            size="sm"
-            labelClass="type-body"
-            class={cn(
-              menuItem(),
-              'slash-skill-option h-auto rounded-none border-0 bg-transparent py-1.5 text-inherit shadow-none hover:border-0 hover:text-inherit focus-visible:border-0 active:border-0',
-              selectedIndex === index && 'active',
-            )}
-            role="option"
-            tabindex={-1}
-            aria-label={name}
-            aria-selected={selectedIndex === index}
-            data-slash-command={entry.kind === 'command' ? name : undefined}
-            onpointerenter={() => (selectedIndex = index)}
-            onpointerdown={(event) => event.preventDefault()}
-            onclick={() => selectItem(index)}
-          >
-            <span class="type-body">{name}</span>
-          </Button>
-        </Tooltip>
+          <span class="slash-skill-content">
+            <span class="slash-skill-name">{name}</span>
+            {#if description}
+              <span class="slash-skill-description">{description}</span>
+            {/if}
+          </span>
+        </Button>
       {/each}
     </div>
   {/if}
@@ -210,30 +205,81 @@
 <style>
   .slash-skill-options {
     max-height: 300px;
+    overflow-x: hidden;
     overflow-y: auto;
-    padding: 4px;
+    overscroll-behavior: contain;
+    padding: var(--space-1);
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--muted)) transparent;
   }
 
-  :global(.slash-skill-option:hover),
-  :global(.slash-skill-option.active) {
-    background: hsl(var(--primary) / 0.12);
+  .slash-skill-options :global(.slash-skill-option) {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: var(--control-height-medium);
+    padding: 6px var(--space-2);
+    border: none;
+    border-radius: var(--radius-small);
+    background: transparent;
+    color: hsl(var(--foreground));
+    text-align: left;
+    cursor: pointer;
+    transition: none;
   }
 
-  :global(.slash-skill-option:focus-visible) {
+  .slash-skill-options :global(.slash-skill-option:hover) {
+    background: hsl(var(--hover));
+  }
+
+  .slash-skill-options :global(.slash-skill-option.selected),
+  .slash-skill-options :global(.slash-skill-option.selected:hover) {
+    background: hsl(var(--selected));
+  }
+
+  .slash-skill-options :global(.slash-skill-option:focus-visible) {
     outline: 1px solid hsl(var(--primary-ink));
-    outline-offset: -2px;
+    outline-offset: -1px;
+  }
+
+  .slash-skill-content {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .slash-skill-name,
+  .slash-skill-description {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .slash-skill-name {
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .slash-skill-description {
+    font-size: 11px;
+    color: hsl(var(--muted-foreground));
   }
 
   .slash-skill-notice {
-    padding: 6px 12px 8px;
+    padding: 6px var(--space-3) var(--space-2);
     color: hsl(var(--muted-foreground));
     font-size: 12px;
   }
 
   .slash-skill-state {
-    padding: 12px;
+    padding: var(--space-3);
     color: hsl(var(--muted-foreground));
     font-size: 12px;
-    text-align: center;
   }
 </style>

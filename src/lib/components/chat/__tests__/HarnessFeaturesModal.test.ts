@@ -14,9 +14,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { tick } from 'svelte';
 
 const backendRequest = vi.fn();
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: (...args: unknown[]) => backendRequest(...args),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: (...args: unknown[]) => backendRequest(...args),
+  }),
+);
 
 import HarnessFeaturesModal from '../HarnessFeaturesModal.svelte';
 import {

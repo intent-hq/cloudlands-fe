@@ -9,7 +9,11 @@ import {
   setPendingRequests,
 } from '../permission-slice';
 const request = vi.hoisted(() => vi.fn());
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: request,
+  }),
+);
 import { selectPrincipalActionContext } from '../../principal/principal-selectors';
 import { permissionRecoverySaga } from './permission-recovery-saga';
 const prompt = {

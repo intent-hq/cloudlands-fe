@@ -37,6 +37,12 @@ describe('editScreenFacts', () => {
         { key: 'CODEX_ACCESS_TOKEN', kind: 'set', value: '********' },
       ]).secretSaved,
     ).toBe(true);
+    expect(
+      editScreenFacts('antigravity', 'apiKey', [
+        { key: 'GEMINI_API_KEY', kind: 'set', value: '********' },
+        { key: 'GOOGLE_GEMINI_BASE_URL', kind: 'set', value: '********' },
+      ]),
+    ).toEqual({ secretSaved: true, baseUrlSaved: true, folder: '' });
   });
 });
 
@@ -87,6 +93,29 @@ describe('advancedRowsFromEdit', () => {
       newId,
     );
     expect(removed.map((row) => row.key)).not.toContain('ANTHROPIC_BASE_URL');
+
+    const agyEnv: EnvEntryRead[] = [
+      { key: 'GEMINI_API_KEY', kind: 'set', value: '********' },
+      { key: 'GOOGLE_GEMINI_BASE_URL', kind: 'set', value: '********' },
+    ];
+    const agyUpdated = advancedRowsFromEdit(
+      'antigravity',
+      'apiKey',
+      agyEnv,
+      { ...noEdits, baseUrl: 'https://gemini.gw.example', baseUrlAction: 'replace' },
+      newId,
+    );
+    expect(agyUpdated.find((row) => row.key === 'GOOGLE_GEMINI_BASE_URL')?.value).toBe(
+      'https://gemini.gw.example',
+    );
+    const agyRemoved = advancedRowsFromEdit(
+      'antigravity',
+      'apiKey',
+      agyEnv,
+      { ...noEdits, baseUrlAction: 'remove' },
+      newId,
+    );
+    expect(agyRemoved.map((row) => row.key)).not.toContain('GOOGLE_GEMINI_BASE_URL');
   });
 
   it('ignores a typed token when Replace was cancelled', () => {

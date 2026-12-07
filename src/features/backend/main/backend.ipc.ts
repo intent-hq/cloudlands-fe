@@ -4762,7 +4762,7 @@ export async function openLocalAndSpawn(): Promise<{
  */
 function forgetConnectionLocked(
   id: string,
-  latchSuppression: boolean,
+  latchSuppression: boolean | 'force',
   parent?: PoolOwner,
 ): Promise<void> {
   return poolWork('forgetConnectionLocked', parent, (owner) =>
@@ -4771,7 +4771,7 @@ function forgetConnectionLocked(
 }
 async function forgetConnectionLockedOriginal(
   id: string,
-  latchSuppression: boolean,
+  latchSuppression: boolean | 'force',
   owner?: PoolOwner,
 ): Promise<void> {
   const wasActive = (await connectionsStore.getActiveId()) === id;
@@ -4779,8 +4779,11 @@ async function forgetConnectionLockedOriginal(
   // readable), but the marker is set only AFTER the forget succeeds —
   // latching it first would leave a published entry with refresh-self
   // permanently disabled if the forget throws. Fail-soft on any lookup error.
-  let forgetsSelf = false;
-  if (latchSuppression) {
+  // `'force'` is used by explicit `connections:unpublish-self` after
+  // `findSelfRecord` already proved `id` is this machine's self entry, so
+  // suppression latches right after `forget` and before teardown/broadcast.
+  let forgetsSelf = latchSuppression === 'force';
+  if (latchSuppression === true) {
     try {
       const [records, selfFingerprint] = await Promise.all([
         connectionsStore.list(),
@@ -5870,14 +5873,14 @@ function registerConnectionsHandlers(): void {
 
   // Unpublish THIS machine's published self entry: remove the stored record
   // through the standard forget/teardown path (tombstone included, so
-  // keychain sync propagates the deletion) WITHOUT setting the "do not
-  // auto-publish" marker — unlike forgetting the self entry via
-  // `connections:forget`, auto-publish offers stay allowed afterwards.
+  // keychain sync propagates the deletion). Explicit removal passes
+  // `{ suppress: true }` to latch the "do not auto-publish" marker; implicit
+  // toggle-off omits it so re-enabling remote access still auto-publishes.
   ipcMain.handle(
     CONNECTIONS.UNPUBLISH_SELF,
     createValidatedHandler(
       ConnectionsUnpublishSelfSchema,
-      async () => unpublishSelfBackend(),
+      async (_event, params) => unpublishSelfBackend(params?.suppress === true),
       CONNECTIONS.UNPUBLISH_SELF,
     ),
   );
@@ -6101,18 +6104,19 @@ async function findSelfRecordOriginal(
  * `connections:unpublish-self`: remove this machine's published self entry —
  * resolved via {@link findSelfRecord}, the same lookup (persisted OR live
  * fingerprint) that decides `published` in `connections:self-published-state`
- * — through the standard forget/teardown path, WITHOUT latching the "do not
- * auto-publish" marker. No-op (`removed: false`) when no self entry exists.
+ * — through the standard forget/teardown path. Latches the "do not
+ * auto-publish" marker only when `suppress` is true (explicit removal) and the
+ * forget succeeds. No-op (`removed: false`) when no self entry exists.
  * The lookup + removal run as ONE enqueued critical section so a concurrent
  * forget cannot interleave (monorepo#2228).
  */
-async function unpublishSelfBackend(): Promise<UnpublishSelfResult> {
+async function unpublishSelfBackend(suppress = false): Promise<UnpublishSelfResult> {
   return enqueueConnectionOperation(async (owner) => {
     const selfRecord = await findSelfRecord(await connectionsStore.list(), owner);
     if (!selfRecord) {
       return { removed: false } satisfies UnpublishSelfResult;
     }
-    await forgetConnectionLocked(selfRecord.id, false, owner);
+    await forgetConnectionLocked(selfRecord.id, suppress ? 'force' : false, owner);
     return { removed: true } satisfies UnpublishSelfResult;
   });
 }

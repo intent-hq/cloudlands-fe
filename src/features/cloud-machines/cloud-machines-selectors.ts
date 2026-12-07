@@ -10,7 +10,6 @@ import {
 import type { RemoteMachine } from '$shared/types/remote-machines';
 import { isProviderProfileRef, providerRefBaseId } from '$shared/provider-profiles';
 import { store } from '$store/renderer/store';
-import { selectLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
 import type { StartOnCloud } from '$features/remote-machines/start-on';
 import { cloudProviderCopy } from './cloud-machines-format';
@@ -25,15 +24,11 @@ import {
 type State = typeof store.state;
 
 /**
- * Cloud setup, the sandbox list and the Start On row show while the Labs
- * "Remote agents" flag is on and the backend advertises `cloudMachines: 1`.
- * Agents already on a cloud machine render without it.
+ * Cloud setup, the sandbox list and the Start On row show while the backend
+ * advertises `cloudMachines: 1`. Agents already on a cloud machine render without it.
  */
 export const selectCloudMachinesVisible = store.createSelector(
-  (state) =>
-    selectLabsRemoteAgentsEnabled.select(state) &&
-    state.remoteMachines?.supported === true &&
-    state.cloudMachines?.supported === true,
+  (state) => state.remoteMachines?.supported === true && state.cloudMachines?.supported === true,
 );
 
 /** The providers a new entry can use; all but E2B need named entries. */

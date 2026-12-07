@@ -42,7 +42,11 @@ vi.mock('$store/renderer/store', async () => {
   mocks.emit = mod.store.emitState;
   return mod;
 });
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+  }),
+);
 vi.mock('$lib/components/patterns/notify', () => ({ notify: { success: vi.fn() } }));
 vi.mock('svelte-fa', async () => ({
   default: (await import('$lib/components/ui/__tests__/mocks/Fa.svelte')).default,

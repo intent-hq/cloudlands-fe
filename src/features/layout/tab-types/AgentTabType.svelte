@@ -447,6 +447,8 @@
     bind:open={replaceAgentModalOpen}
     agentName={agentSession?.name || tab.title || ''}
     specialist={agentSpecialistId}
+    {workspaceId}
+    agent={$agent$}
     onSend={handleReplaceAgentSend}
   />
 {/if}

@@ -140,7 +140,6 @@
   import { safeLocalStorage } from '$lib/utils/safe-storage';
   import { INITIALIZE_GIT_CHOICE_STORAGE_KEY } from '$lib/components/workspace/initializer/plain-folder-create';
   import { goToStep } from '$store/renderer/slices/onboarding/onboarding-slice';
-  import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
   import { loadEnabledProvidersFromStorage } from '$store/renderer/slices/provider-settings/provider-settings-slice';
   import { hydrateDefaultProvider } from '$store/renderer/slices/model/model-slice';
@@ -365,17 +364,14 @@
     appStore.dispatch(setLabsPlainFolderWorkspacesEnabled(true));
   }
   const seededOrchestrator = untrack(() => orchestrator);
-  const previousRemoteAgentsLabs = appStore.state.userPreferences.labsRemoteAgentsEnabled;
   const previousRemoteMachines = appStore.state.remoteMachines;
   const previousHostRequirements = appStore.state.hostRequirements;
   const previousEnabledProviders = appStore.state.providerSettings.enabledProviders;
   const previousDefaultProvider = appStore.state.model.defaultProviderId;
   if (seededOrchestrator) {
-    // An orchestrator runs no agents: its ordered machine list (Labs "Remote
-    // agents" on) is where they run. Git is found; Node.js is not, and an
-    // orchestrator never needs it.
+    // An orchestrator runs no agents: its ordered machine list is where they
+    // run. Git is found; Node.js is not, and an orchestrator never needs it.
     admitLegacyPrincipal('owner', {}, 'orchestrator');
-    appStore.dispatch(setLabsRemoteAgentsEnabled(true));
     const studio = startOnPreviewMachine('studio', 'Studio', 'connected');
     appStore.dispatch(
       remoteMachinesLoaded({
@@ -463,7 +459,6 @@
       else safeLocalStorage.setItem(INITIALIZE_GIT_CHOICE_STORAGE_KEY, previousInitializeGit);
     }
     if (seededOrchestrator) {
-      appStore.dispatch(setLabsRemoteAgentsEnabled(previousRemoteAgentsLabs));
       appStore.dispatch(
         remoteMachinesLoaded({
           supported: previousRemoteMachines.supported,

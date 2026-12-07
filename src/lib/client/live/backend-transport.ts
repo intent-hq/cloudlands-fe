@@ -12,11 +12,7 @@ import { BackendError } from './backend-transport-types';
  * `backend-transport-types.ts` for the transport interface.
  */
 import { m } from '$shared/paraglide/messages.js';
-import {
-  assertRemoteRequestEnabled,
-  needsPlacementPolicy,
-  prepareNodeRequest,
-} from './node-placement-policy';
+import { needsPlacementPolicy, prepareNodeRequest } from './node-placement-policy';
 import { resolveBackendTransport } from './backend-transport-factory';
 import type { BackendNotification, BackendRequestOptions } from './backend-transport-types';
 import type { RepositoryRootIdentity } from '$shared/types/repository-context';
@@ -81,9 +77,6 @@ export async function backendRequest<T = unknown>(
     const transport = resolveBackendTransport();
     if (needsPlacementPolicy(method, params)) {
       const { store } = await import('$store/renderer/store');
-      // Read the strict boolean afresh without importing renderer selector declarations
-      // into the main-process compilation graph shared by this client boundary.
-      const remoteEnabled = () => store.state.userPreferences?.labsRemoteAgentsEnabled === true;
       const generation = store.state.daemonHealth?.connectionGeneration;
       const checkConnection = () => {
         if (
@@ -105,15 +98,8 @@ export async function backendRequest<T = unknown>(
         checkConnection();
         return result;
       };
-      params = await prepareNodeRequest(
-        method,
-        params,
-        request,
-        remoteEnabled,
-        observeCapabilities,
-      );
+      params = await prepareNodeRequest(method, params, request, observeCapabilities);
       checkConnection();
-      assertRemoteRequestEnabled(method, params, remoteEnabled());
     }
     return await transport.request<T>(method, params, options);
   } catch (error) {

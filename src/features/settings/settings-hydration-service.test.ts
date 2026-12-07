@@ -6,24 +6,26 @@ const { updateSpy, catalogSpy, listSpy, commitSpy } = vi.hoisted(() => ({
   listSpy: vi.fn(),
   commitSpy: vi.fn(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: (method: string, params?: unknown) => {
-    if (method === 'settings.list') return listSpy();
-    if (method === 'settings.update')
-      return updateSpy(params).then(
-        (response: { applied: AppliedSettingChange[]; revision?: number }) => {
-          commitSpy(params, response);
-          return response;
-        },
-      );
-    if (method === 'providers.catalog') return catalogSpy(params);
-    return Promise.resolve(undefined);
-  },
-  backendSubscribe: () => Promise.resolve({ subscriptionId: 'sub-set-1' }),
-  backendUnsubscribe: () => Promise.resolve(),
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: (method: string, params?: unknown) => {
+      if (method === 'settings.list') return listSpy();
+      if (method === 'settings.update')
+        return updateSpy(params).then(
+          (response: { applied: AppliedSettingChange[]; revision?: number }) => {
+            commitSpy(params, response);
+            return response;
+          },
+        );
+      if (method === 'providers.catalog') return catalogSpy(params);
+      return Promise.resolve(undefined);
+    },
+    backendSubscribe: () => Promise.resolve({ subscriptionId: 'sub-set-1' }),
+    backendUnsubscribe: () => Promise.resolve(),
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+  }),
+);
 
 import { store as appStore } from '$store/renderer/store';
 import type { AppliedSettingChange } from '$lib/client/app-client';
@@ -309,6 +311,39 @@ describe('settings-hydration-service (boot read + applySettingsChanges)', () => 
     applySettingsChanges([{ path: 'workspace.autoArchiveIdleAfterDays', value: 3 }]);
     applySettingsChanges([{ path: 'workspace.autoArchiveIdleAfterDays', value: null }]);
     expect(days()).toBe(0);
+  });
+
+  it('hydrates setupScriptBanner.state into the setup-scripts slice with normalized repo paths', () => {
+    const setupScripts = () =>
+      (
+        appStore.state as {
+          setupScripts: {
+            bannerStateHydrated: boolean;
+            bannerDismissedByRepoPath: Record<string, true>;
+          };
+        }
+      ).setupScripts;
+
+    applySettingsChanges([
+      {
+        path: 'setupScriptBanner.state',
+        value: {
+          dismissedByRepoPath: {
+            '/Users/alice/repo-a/': true,
+            '/Users/alice/ignored': false,
+          },
+        },
+      },
+    ]);
+
+    expect(setupScripts().bannerStateHydrated).toBe(true);
+    expect(setupScripts().bannerDismissedByRepoPath).toEqual({
+      '/Users/alice/repo-a': true,
+    });
+
+    // Empty object (e.g. after settings.reset) clears stored dismissals.
+    applySettingsChanges([{ path: 'setupScriptBanner.state', value: {} }]);
+    expect(setupScripts().bannerDismissedByRepoPath).toEqual({});
   });
 
   it('ignores non-string model.defaultReasoningEffort values', () => {

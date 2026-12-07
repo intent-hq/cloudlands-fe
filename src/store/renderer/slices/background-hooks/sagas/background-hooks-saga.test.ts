@@ -9,21 +9,23 @@ const mocks = vi.hoisted(() => ({
   reconnectHandlers: new Set<() => void>(),
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.request,
-  backendSubscribe: mocks.subscribe,
-  backendUnsubscribe: mocks.unsubscribe,
-  onBackendNotification: (
-    handler: (notification: { method: string; params?: unknown }) => void,
-  ) => {
-    mocks.notificationHandlers.add(handler);
-    return () => mocks.notificationHandlers.delete(handler);
-  },
-  onBackendReconnected: (handler: () => void) => {
-    mocks.reconnectHandlers.add(handler);
-    return () => mocks.reconnectHandlers.delete(handler);
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+    backendSubscribe: mocks.subscribe,
+    backendUnsubscribe: mocks.unsubscribe,
+    onBackendNotification: (
+      handler: (notification: { method: string; params?: unknown }) => void,
+    ) => {
+      mocks.notificationHandlers.add(handler);
+      return () => mocks.notificationHandlers.delete(handler);
+    },
+    onBackendReconnected: (handler: () => void) => {
+      mocks.reconnectHandlers.add(handler);
+      return () => mocks.reconnectHandlers.delete(handler);
+    },
+  }),
+);
 
 import type { BackgroundHook } from '$features/hooks/background-hooks-service';
 import {

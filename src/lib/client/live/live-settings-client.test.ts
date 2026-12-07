@@ -9,19 +9,21 @@ const settingsLifecycle = vi.hoisted(() => ({
 // FAKE transport only: no settings RPC ever reaches the real daemon. The
 // `runMutation` helper stays real so each domain mutator asserts the JSON-RPC
 // method + params it forwards to the mocked transport.
-vi.mock('./backend-transport', () => ({
-  backendRequest: vi.fn(),
-  backendSubscribe: vi.fn(() => Promise.resolve({ subscriptionId: 'sub-set-1' })),
-  backendUnsubscribe: vi.fn(() => Promise.resolve()),
-  onBackendNotification: vi.fn((handler) => {
-    settingsLifecycle.notification = handler;
-    return () => {};
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    backendSubscribe: vi.fn(() => Promise.resolve({ subscriptionId: 'sub-set-1' })),
+    backendUnsubscribe: vi.fn(() => Promise.resolve()),
+    onBackendNotification: vi.fn((handler) => {
+      settingsLifecycle.notification = handler;
+      return () => {};
+    }),
+    onBackendReconnected: vi.fn((handler) => {
+      settingsLifecycle.reconnected = handler;
+      return () => {};
+    }),
   }),
-  onBackendReconnected: vi.fn((handler) => {
-    settingsLifecycle.reconnected = handler;
-    return () => {};
-  }),
-}));
+);
 
 import { backendRequest } from './backend-transport';
 import {

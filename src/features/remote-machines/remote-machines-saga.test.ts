@@ -18,7 +18,6 @@ import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { store } from '$store/renderer/store';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 import { connectionStatusChanged } from '$store/renderer/slices/daemon-health/daemon-health-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { remoteMachinesSaga } from './remote-machines-saga';
 import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
 import {
@@ -67,7 +66,6 @@ async function settle() {
 beforeEach(() => {
   store.init();
   store.dispatch(backendReconnected());
-  store.dispatch(setLabsRemoteAgentsEnabled(true));
   invoke.mockReset();
   (window as unknown as { electronAPI: unknown }).electronAPI = { invoke };
   ui.confirm.mockResolvedValue(true);
@@ -391,42 +389,9 @@ describe('remote machines saga — refresh one machine', () => {
   });
 });
 
-describe('remote machines saga — Labs flag off', () => {
-  beforeEach(() => {
-    store.dispatch(setLabsRemoteAgentsEnabled(false));
-  });
-
-  it('reads nothing from the daemon and ignores owner actions', async () => {
-    const mock = backend();
-    start();
-    dispatch(remoteMachinesRefreshRequested());
-    dispatch(remoteMachineExposeRequested('mac'));
-    dispatch(remoteMachineUnexposeRequested('d-mac', 'mac', true));
-    dispatch(executorRevokeRequested('cred-9'));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(mock.requests.map((r) => r.method)).toEqual([]);
-    expect(invoke).not.toHaveBeenCalled();
-    expect(ui.confirm).not.toHaveBeenCalled();
-    expect(store.state.remoteMachines.executorBackends).toBeNull();
-  });
-
-  it('loads as soon as the flag is turned on', async () => {
-    backend();
-    invoke.mockResolvedValue(null);
-    start();
-    dispatch(setLabsRemoteAgentsEnabled(true));
-    await vi.waitFor(() => expect(store.state.remoteMachines.supported).toBe(true));
-    expect(Object.keys(store.state.remoteMachines.machines)).toEqual(['d-mac']);
-  });
-});
-
-// An orchestrator runs agents only on its machines, so their list is read
-// whatever the Labs switch says (PROTOCOL methods/nodes.md → "Orchestrator mode").
-describe('remote machines saga — orchestrator with the Labs flag off', () => {
-  beforeEach(() => {
-    store.dispatch(setLabsRemoteAgentsEnabled(false));
-  });
-
+// An orchestrator runs agents only on its machines (PROTOCOL methods/nodes.md →
+// "Orchestrator mode"): its list is read as soon as the hello says so.
+describe('remote machines saga — orchestrator', () => {
   it('loads the machines once the backend reports it is an orchestrator', async () => {
     const mock = backend({ remoteMachines: 1, machineOrder: 1 });
     mock.onRequest('remoteMachines.order', () => ({ order: [] }));
@@ -437,6 +402,50 @@ describe('remote machines saga — orchestrator with the Labs flag off', () => {
     channel.put({ type: 'principal/received' });
     await vi.waitFor(() => expect(store.state.remoteMachines.supported).toBe(true));
     expect(store.state.remoteMachines.order).toEqual([]);
+  });
+});
+
+// The first connect moves the generation without `backendReconnected`, so the
+// principal read is the only signal that a backend is up (New Workspace's Runner
+// row stayed hidden after startup once the Labs flag stopped triggering a read).
+describe('remote machines saga — first connect', () => {
+  it('loads the machines of a regular backend once its principal is read', async () => {
+    const mock = backend({ remoteMachines: 1, remoteInitialAgent: 1 });
+    invoke.mockResolvedValue(null);
+    start();
+    admitLegacyPrincipal('owner');
+    channel.put({ type: 'principal/received' });
+    await vi.waitFor(() => expect(store.state.remoteMachines.supported).toBe(true));
+    expect(store.state.remoteMachines.initialAgentPlacement).toBe(true);
+    expect(Object.keys(store.state.remoteMachines.machines)).toEqual(['d-mac']);
+    const lists = mock.requests.filter((r) => r.method === 'remoteMachines.list').length;
+    channel.put({ type: 'principal/received' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mock.requests.filter((r) => r.method === 'remoteMachines.list')).toHaveLength(lists);
+  });
+
+  it('does not read again while the reconnect read is still running', async () => {
+    const mock = backend({ remoteMachines: 1 });
+    invoke.mockResolvedValue(null);
+    start();
+    admitLegacyPrincipal('owner');
+    dispatch(backendReconnected());
+    channel.put({ type: 'principal/received' });
+    await vi.waitFor(() => expect(store.state.remoteMachines.supported).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mock.requests.filter((r) => r.method === 'remoteMachines.list')).toHaveLength(1);
+  });
+
+  it('reads once per connection on a backend without remote machines', async () => {
+    const mock = backend({});
+    invoke.mockResolvedValue(null);
+    start();
+    admitLegacyPrincipal('owner');
+    channel.put({ type: 'principal/received' });
+    await vi.waitFor(() => expect(mock.requests.map((r) => r.method)).toContain('executor.list'));
+    channel.put({ type: 'principal/received' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mock.requests.filter((r) => r.method === 'executor.list')).toHaveLength(1);
   });
 });
 

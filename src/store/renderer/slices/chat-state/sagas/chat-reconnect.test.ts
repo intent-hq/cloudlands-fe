@@ -9,17 +9,19 @@ const wire = vi.hoisted(() => ({
   notifications: new Set<(notification: BackendNotification) => void>(),
   reconnects: new Set<() => void>(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: wire.request,
-  onBackendNotification: (handler: (notification: BackendNotification) => void) => {
-    wire.notifications.add(handler);
-    return () => wire.notifications.delete(handler);
-  },
-  onBackendReconnected: (handler: () => void) => {
-    wire.reconnects.add(handler);
-    return () => wire.reconnects.delete(handler);
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: wire.request,
+    onBackendNotification: (handler: (notification: BackendNotification) => void) => {
+      wire.notifications.add(handler);
+      return () => wire.notifications.delete(handler);
+    },
+    onBackendReconnected: (handler: () => void) => {
+      wire.reconnects.add(handler);
+      return () => wire.reconnects.delete(handler);
+    },
+  }),
+);
 vi.mock('$lib/client', async () => {
   const { LiveChatClient } = await import('$lib/client/live/live-chat-client');
   return {

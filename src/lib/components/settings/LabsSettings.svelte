@@ -5,25 +5,25 @@
   import { store as appStore } from '$store/renderer/store';
   import {
     setLabsPlainFolderWorkspacesEnabled,
-    setLabsRemoteAgentsEnabled,
     setLabsSshMachineSetupEnabled,
     setLabsTabGroupsEnabled,
+    setLabsRelatedWorkspacesEnabled,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import {
     selectLabsPlainFolderWorkspacesEnabled,
-    selectLabsRemoteAgentsEnabled,
     selectLabsSshMachineSetupEnabled,
     selectLabsTabGroupsEnabled,
+    selectLabsRelatedWorkspacesEnabled,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { browserViewsLab } from '$lib/components/browser/main-owned-browser-page';
   import { setBrowserViewsLabRequested } from '$store/renderer/slices/browser-views-lab/browser-views-lab-slice';
   import { selectIntentAppsLabEnabled } from '$store/renderer/slices/intent-apps/intent-apps-selectors';
   import { intentAppsLabRequested } from '$store/renderer/slices/intent-apps/intent-apps-slice';
 
-  const remoteAgents$ = selectLabsRemoteAgentsEnabled();
   const sshMachineSetup$ = selectLabsSshMachineSetupEnabled();
   const plainFolders$ = selectLabsPlainFolderWorkspacesEnabled();
   const tabGroups$ = selectLabsTabGroupsEnabled();
+  const relatedWorkspaces$ = selectLabsRelatedWorkspacesEnabled();
   const desktop = isElectronPlatform();
   const browserPagesLab$ = browserViewsLab;
   const intentAppsLab$ = selectIntentAppsLabEnabled();
@@ -36,17 +36,6 @@
           title: m.settings_labs_title_label(),
           description: m.settings_labs_disclaimer_description(),
           entries: [
-            {
-              kind: 'switch',
-              id: 'labs-remote-agents',
-              size: 'sm',
-              label: m.settings_labs_remoteAgents_label(),
-              description: m.settings_labs_remoteAgents_description(),
-              get: () => $remoteAgents$,
-              set: (enabled) => {
-                appStore.dispatch(setLabsRemoteAgentsEnabled(enabled));
-              },
-            },
             {
               kind: 'switch',
               id: 'labs-ssh-machine-setup',
@@ -79,6 +68,17 @@
               get: () => $tabGroups$,
               set: (enabled) => {
                 appStore.dispatch(setLabsTabGroupsEnabled(enabled));
+              },
+            },
+            {
+              kind: 'switch',
+              id: 'labs-related-workspaces',
+              size: 'sm',
+              label: m.settings_labs_relatedWorkspaces_label(),
+              description: m.settings_labs_relatedWorkspaces_description(),
+              get: () => $relatedWorkspaces$,
+              set: (enabled) => {
+                appStore.dispatch(setLabsRelatedWorkspacesEnabled(enabled));
               },
             },
             {

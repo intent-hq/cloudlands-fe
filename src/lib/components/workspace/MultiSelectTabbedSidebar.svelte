@@ -10,8 +10,8 @@
   } from '$features/workspace-lineage/workspace-lineage-selectors';
   import { shouldLoadRetiredRelatives } from '$features/workspace-lineage/workspace-lineage';
   import { openNewWorkspaceFrom } from '$features/workspace-lineage/open-new-workspace-from';
+  import { openRelatedWorkspace } from '$features/workspace-lineage/open-related-workspace';
   import { retiredWorkspacesOptIn } from '$lib/utils/retired-workspaces-opt-in.svelte';
-  import { openAndShowWorkspace } from '$lib/utils/show-workspace';
   import {
     selectStagedWorkingChanges,
     selectUnstagedWorkingChanges,
@@ -21,15 +21,9 @@
     selectActiveTab,
     selectAllTabs,
     selectFocusedPanelId,
-    selectWorkspaceHasBrowserTabs,
   } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
-  import { selectTerminalsForWorkspace } from '$store/renderer/slices/terminals/terminals-selectors';
-  import {
-    selectWorkspaceScriptEntries,
-    selectWorkspaceScriptsConfirmedEmpty,
-  } from '$store/renderer/slices/scripts/scripts-selectors';
-  import { getRunningScriptBrowserTarget } from '$features/scripts/utils/running-script-browser-target';
   import OpenComboButton from '$features/external-editors/components/OpenComboButton.svelte';
+  import NotesTidyUpModal from '$features/notes/components/NotesTidyUpModal.svelte';
   import {
     markNoteRead,
     refreshUnreadNotes,
@@ -40,7 +34,6 @@
     fetchOrphanedDelegatedAgentsRequested,
     fetchRetiredAgentsRequested,
     restoreRetiredAgentRequested,
-    tidyUpNotesRequested,
   } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
   import {
     selectAllWorkspaceAgents,
@@ -335,23 +328,17 @@
   const selectedTabIds = selectMultiSelectSidebarSelectedTabIds(workspaceIdStore);
   const panelLayoutIdStore = writable(panelLayoutId);
   $effect(() => panelLayoutIdStore.set(panelLayoutId));
-  // Browsers and Shells, like Related, show only while they have something to list.
-  const hasBrowserTabs$ = selectWorkspaceHasBrowserTabs(panelLayoutIdStore);
-  const terminals$ = selectTerminalsForWorkspace(workspaceIdStore);
-  const scripts$ = selectWorkspaceScriptEntries(workspaceIdStore);
-  const scriptsConfirmedEmpty$ = selectWorkspaceScriptsConfirmedEmpty(workspaceIdStore);
   const tabAvailability = $derived({
     collaborator: isCollaborator,
     canOperateScripts: !!$scriptContext$,
     plainFolder,
     people: showPeople,
     related: showRelated,
-    browsers: $hasBrowserTabs$ || !!getRunningScriptBrowserTarget($scripts$),
-    shells: (!isCollaborator && $terminals$.length > 0) || !$scriptsConfirmedEmpty$,
   });
   const selectedTabs = $derived(normalizeSelectedTabs($selectedTabIds, tabAvailability));
   let agentSearchQuery = $state('');
   let contextSearchQuery = $state('');
+  let tidyUpModalOpen = $state(false);
   const activeTabId = $derived(
     panelOnly && flyout?.open && flyout.tabId
       ? [...normalizeSelectedTabs([flyout.tabId], tabAvailability)][0]
@@ -899,7 +886,7 @@
                         icon="broom"
                         label={m.workspace_notesTidyUp_tooltip()}
                         data-testid="context-tidy-up-notes"
-                        onclick={() => appStore.dispatch(tidyUpNotesRequested(workspaceId))}
+                        onclick={() => (tidyUpModalOpen = true)}
                       />
                     {/if}
                     <SidebarExpandableSearch
@@ -1114,7 +1101,7 @@
                 <WorkspaceRelatedList
                   rows={$lineageRows$}
                   searchQuery={relatedSearchQuery}
-                  onOpen={(id) => void openAndShowWorkspace(id)}
+                  onOpen={(id) => void openRelatedWorkspace(id)}
                 />
               {/if}
             </div>
@@ -1123,6 +1110,9 @@
       </section>
     {/each}
   </div>
+  {#if tidyUpModalOpen && workspaceId}
+    <NotesTidyUpModal bind:open={tidyUpModalOpen} {workspaceId} />
+  {/if}
   {#if !panelOnly}
     <div class="-mt-2 flex shrink-0 px-2 pb-2 empty:hidden" data-sidebar-footer>
       <IntentAppLauncherButton />

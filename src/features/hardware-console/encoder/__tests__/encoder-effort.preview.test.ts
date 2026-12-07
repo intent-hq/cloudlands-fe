@@ -19,13 +19,15 @@ import { selectEncoderEffortFeedback } from '$store/renderer/slices/hardware-con
 import { setupEncoderEffortPreview } from '../encoder-effort.preview-fixture';
 import Preview from '../encoder-effort.preview.svelte';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(() => {
-    throw new Error('Display fixture must not request a backend');
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(() => {
+      throw new Error('Display fixture must not request a backend');
+    }),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
   }),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+);
 
 const workspaceId = WorkspaceId('encoder-preview-workspace');
 const previousWorkspace = {

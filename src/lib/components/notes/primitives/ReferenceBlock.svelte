@@ -194,7 +194,12 @@
 
     if (workspaceId) {
       appStore.dispatch(
-        openWorkspaceFile(workspaceId, filePath, { line, openInAdjacentPanel, sourcePanelId }),
+        openWorkspaceFile(workspaceId, filePath, {
+          line,
+          openInAdjacentPanel,
+          sourcePanelId,
+          preferDiffIfChanged: true,
+        }),
       );
     }
   }

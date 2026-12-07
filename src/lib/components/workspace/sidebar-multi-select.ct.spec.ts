@@ -268,7 +268,7 @@ test('Reveal in Sidebar adds its pane without closing the other panes', async ({
   });
 });
 
-test('Browsers and Shells leave the tabs and the pane stack while they have nothing to list', async ({
+test('Browsers and Shells stay in the tabs and the pane stack with nothing to list', async ({
   mount,
   page,
 }, testInfo) => {
@@ -280,19 +280,19 @@ test('Browsers and Shells leave the tabs and the pane stack while they have noth
     },
   });
   const tabs = component.locator('[data-sidebar-section-tabs="horizontal"]');
-  await expect(tabs.getByRole('tab', { name: 'Files', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  await expect(tabs.getByRole('tab', { name: inUseTab('Browsers') })).toHaveCount(0);
-  await expect(tabs.getByRole('tab', { name: inUseTab('Shells') })).toHaveCount(0);
+  for (const name of ['Files', 'Browsers', 'Shells']) {
+    await expect(tabs.getByRole('tab', { name, exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  }
   const visiblePanes = component.locator('[data-sidebar-section]:not([inert])');
   expect(
     await visiblePanes.evaluateAll((nodes) =>
       nodes.map((node) => node.getAttribute('data-sidebar-section')),
     ),
-  ).toEqual(['files']);
-  await testInfo.attach('no-browsers-or-shells', {
+  ).toEqual(['files', 'browser', 'shell']);
+  await testInfo.attach('no-browser-tabs-or-shells', {
     body: await page.screenshot(),
     contentType: 'image/png',
   });

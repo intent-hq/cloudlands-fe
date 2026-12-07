@@ -98,6 +98,21 @@ describe('principal discovery wire contract', () => {
     expect(snapshot?.capabilities.agentSteer === 1).toBe(supported);
     expect(snapshot && 'agentSteer' in snapshot.capabilities).toBe(supported);
   });
+  it.each([
+    ['agentCompact', 1, true],
+    ['agentCompact', true, false],
+    ['agentCompact', 2, false],
+    ['agentHandOff', 1, true],
+    ['agentHandOff', '1', false],
+    ['agentHandOff', undefined, false],
+  ] as const)('reads %s %j as supported=%j (exact integer 1 only)', (key, flag, supported) => {
+    const snapshot = parsePrincipalSnapshot(
+      { server: { capabilities: flag === undefined ? {} : { [key]: flag } } },
+      principal,
+    );
+    expect(snapshot?.capabilities[key] === 1).toBe(supported);
+    expect(snapshot && key in snapshot.capabilities).toBe(supported);
+  });
   it('preserves simultaneous submission and invitation capabilities', () => {
     const snapshot = parsePrincipalSnapshot(
       { server: { capabilities: { submissionCorrelation: 1, invitationAccountSearch: 1 } } },
@@ -156,6 +171,26 @@ describe('principal discovery wire contract', () => {
         principal,
       );
       expect(snapshot?.capabilities.workspaceLineage).toBe(flag === 1 ? 1 : undefined);
+    },
+  );
+  it.each([1, 0, 2, true, '1', undefined])(
+    'reads the verified lineage sender capability only as exact integer 1 (%j)',
+    (flag) => {
+      const snapshot = parsePrincipalSnapshot(
+        { server: { capabilities: { lineageSenderVerified: flag } } },
+        principal,
+      );
+      expect(snapshot?.capabilities.lineageSenderVerified).toBe(flag === 1 ? 1 : undefined);
+    },
+  );
+  it.each([undefined, false, true, 0, 2, '1', null, {}, 1])(
+    'reads the local Whisper server capability only as exact integer 1 (%j)',
+    (flag) => {
+      const snapshot = parsePrincipalSnapshot(
+        { server: { capabilities: { localWhisper: flag } } },
+        principal,
+      );
+      expect(snapshot?.capabilities.localWhisper).toBe(flag === 1 ? 1 : undefined);
     },
   );
   it.each([undefined, 'owner', -1, 0.5, Number.MAX_SAFE_INTEGER + 1])(

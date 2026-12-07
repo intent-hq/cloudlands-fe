@@ -13,7 +13,14 @@ const item = (page: Page, id: string) => page.locator(`[data-home-workspace="${i
 const option = (page: Page, id: string) => page.getByRole('option').filter({ has: item(page, id) });
 const bar = (page: Page) => page.getByRole('toolbar', { name: 'Selected workspaces' });
 const snapshot = (page: Page) => page.evaluate(() => window.__homeMultiSelect!.snapshot());
-const toggle = (page: Page, id: string) => item(page, id).click({ modifiers: ['ControlOrMeta'] });
+// Off the title: Cmd/Ctrl-click on a title opens a background tab instead.
+const toggle = async (page: Page, id: string) => {
+  const box = await item(page, id).boundingBox();
+  await item(page, id).click({
+    modifiers: ['ControlOrMeta'],
+    position: { x: 4, y: box!.height / 2 },
+  });
+};
 const errors = new WeakMap<Page, string[]>();
 
 test.beforeEach(async ({ page }) => {
@@ -163,6 +170,36 @@ test('Board cards multi-select; plain click, Escape and right-click elsewhere re
   await expect(bar(page)).toHaveCount(0);
   expect((await snapshot(page)).calls).toEqual([]);
 });
+
+const title = (page: Page, id: string) => item(page, id).locator('[data-home-workspace-title]');
+
+for (const view of ['list', 'board'] as const) {
+  test(`${view}: middle click or Cmd/Ctrl-click on a title opens a background tab`, async ({
+    mount,
+    page,
+  }) => {
+    await mount(Harness, { props: { view, height: 800 } });
+    await item(page, 'multi-a').click();
+    await expect.poll(async () => (await snapshot(page)).selectedId).toBe('multi-a');
+    const before = await snapshot(page);
+
+    await title(page, 'multi-b').click({ modifiers: ['ControlOrMeta'] });
+    await item(page, 'multi-c').click({ button: 'middle' });
+    await expect
+      .poll(async () => (await snapshot(page)).openTabs)
+      .toEqual(expect.arrayContaining(['multi-b', 'multi-c']));
+    const after = await snapshot(page);
+    expect(after.currentTabId).toBe(before.currentTabId);
+    expect(after.selectedId).toBe('multi-a');
+    await expect(bar(page)).toHaveCount(0);
+
+    // Cmd/Ctrl-click away from the title still multi-selects and opens nothing.
+    await toggle(page, 'multi-d');
+    await expect(bar(page)).toContainText('2 selected');
+    expect((await snapshot(page)).openTabs).not.toContain('multi-d');
+    expect((await snapshot(page)).calls).toEqual([]);
+  });
+}
 
 const rangeTo = (page: Page, id: string) => item(page, id).click({ modifiers: ['Shift'] });
 const selectedText = (page: Page) => page.evaluate(() => window.getSelection()?.toString() ?? '');

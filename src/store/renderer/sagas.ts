@@ -15,6 +15,8 @@ import { setupRetrySaga } from '$features/remote-machines/setup-retry-saga';
 import { nodesSaga } from '$features/nodes/nodes-saga';
 import { cloudMachinesSaga } from '$features/cloud-machines/cloud-machines-saga';
 import { machineSetupSaga } from '$features/machine-setup/machine-setup-saga';
+import { providerAuthFlowSaga } from '$features/providers/provider-auth-flow-saga';
+import { storageSaga } from './slices/storage/sagas/storage-saga';
 import { hostMembershipSaga } from './slices/host-membership/sagas/host-membership-saga';
 import { repositoryContextSaga } from './slices/repository-context/sagas/repository-context-saga';
 import { repositoryCheckoutSaga } from './slices/repository-checkout/sagas/repository-checkout-saga';
@@ -36,6 +38,7 @@ import { agentEventsIpcSaga } from './slices/agent-events/sagas/agent-events-ipc
 import { agentFailureToastSaga } from './slices/agent-session/sagas/agent-failure-toast-saga';
 import { agentMutationSaga } from './slices/agent-session/sagas/agent-mutation-saga';
 import { conversationGoalSaga } from '$features/conversation-goal/conversation-goal-saga';
+import { resumeCostSaga } from '$features/resume-cost/resume-cost-saga';
 import { agentModelSaga } from './slices/agent-model/sagas/agent-model-saga';
 import { agentStreamSaga } from './slices/agent-session/sagas/agent-stream-saga';
 import { editRegenerateSaga } from './slices/agent-session/sagas/edit-regenerate-saga';
@@ -153,6 +156,7 @@ import { agentCreationSaga } from './slices/workspace-agents/sagas/agent-creatio
 import { agentReadSaga } from './slices/workspace-agents/sagas/agent-read-saga';
 import { daemonEventsSaga } from './slices/workspace-events/sagas/daemon-events-saga';
 import { workspaceInitializerSaga } from './slices/workspace-initializer/sagas/workspace-initializer-saga';
+import { setupScriptsSaga } from './slices/setup-scripts/sagas/setup-scripts-saga';
 import { lifecycleIpcReadSaga } from './slices/workspace-lifecycle/sagas/lifecycle-ipc-read-saga';
 import { lifecycleReadSaga } from './slices/workspace-lifecycle/sagas/lifecycle-read-saga';
 import { workspaceNavigationLayoutSaga } from './slices/workspace-navigation/sagas/workspace-navigation-layout-saga';
@@ -206,6 +210,7 @@ export const sagas = [
   backgroundExecutorSaga,
   agentMutationSaga,
   conversationGoalSaga,
+  resumeCostSaga,
   agentModelSaga,
   editRegenerateSaga,
   regenerateFromMessageSaga,
@@ -250,6 +255,7 @@ export const sagas = [
   providerAvailabilitySaga,
   providerAdapterPreparationSaga,
   setupPromptSaga,
+  setupScriptsSaga,
   backgroundHooksSaga,
   hostOwnerServicesSaga,
   dockConversationSaga,
@@ -306,6 +312,8 @@ export const sagas = [
   nodesSaga,
   cloudMachinesSaga,
   machineSetupSaga,
+  providerAuthFlowSaga,
+  storageSaga,
   fileContentPruneSaga,
   terminalCreationSaga,
   terminalPersistenceSaga,

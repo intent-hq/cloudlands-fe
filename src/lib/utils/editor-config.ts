@@ -36,6 +36,7 @@ import {
 } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
 import { dispatchWindowEvent } from './window-events';
 import { MermaidBlock } from '$lib/components/tiptap/MermaidBlock';
+import { InlineHtmlNoteBlock } from '$lib/components/tiptap/InlineHtmlNoteBlock';
 import { DiffBlock } from '$lib/components/tiptap/DiffBlock';
 import { safeLowlight } from './safe-lowlight';
 import {
@@ -67,6 +68,7 @@ import { logger } from './client-logger';
 import SmoothScroll from './smoothScroll';
 import { detectFilePathFromClick } from './file-path-detector';
 import { handleLink } from '$features/navigation/link-handler';
+import { registerClickedFileLink } from '$features/navigation/pending-file-link';
 import { isCmdClickModifier } from '$shared/utils/link-helpers';
 import { FilePathDecorations } from '$lib/components/tiptap/FilePathDecorations';
 import { CodeBlockCopyButton } from '$lib/components/tiptap/CodeBlockCopyButton';
@@ -383,6 +385,7 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
         // Mermaid diagram block extension - must be BEFORE CodeBlockLowlight
         // so it can intercept mermaid code blocks during parsing
         MermaidBlock,
+        ...(enableNotePrimitives ? [InlineHtmlNoteBlock] : []),
         // Diff block extension - must be BEFORE CodeBlockLowlight
         // so it can intercept diff code blocks during parsing
         DiffBlock,
@@ -1127,11 +1130,13 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
           if (chip.filePath !== undefined) {
             // Open file in main content area
             if (workspace?.id) {
+              registerClickedFileLink(mentionEl, workspace.id, chip.filePath);
               appStore.dispatch(
                 openWorkspaceFile(workspace.id, chip.filePath, {
                   line: chip.line,
                   openInAdjacentPanel,
                   sourcePanelId,
+                  preferDiffIfChanged: true,
                 }),
               );
             }
@@ -1178,7 +1183,13 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
           event.preventDefault();
           const openInAdjacentPanel = isCmdClickModifier({ event });
           logger.debug('[EditorConfig] File path clicked', { filePath, openInAdjacentPanel });
-          appStore.dispatch(openWorkspaceFile(workspace.id, filePath, { openInAdjacentPanel }));
+          registerClickedFileLink(target.closest('code'), workspace.id, filePath);
+          appStore.dispatch(
+            openWorkspaceFile(workspace.id, filePath, {
+              openInAdjacentPanel,
+              preferDiffIfChanged: true,
+            }),
+          );
           return true;
         }
 

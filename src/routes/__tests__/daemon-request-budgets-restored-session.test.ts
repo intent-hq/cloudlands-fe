@@ -108,11 +108,18 @@ const STARTUP_BUDGETS: DaemonRequestBudgets = {
   'prMonitor.list': 4,
   'providers.catalog': 3,
   'scriptMonitor.list': 2,
-  'settings.get': 17,
+  'settings.get': 19, // Includes the fal.ai model and redacted key presence.
   'settings.list': 4,
   'settings.update': 1,
   'specialist.list': 3,
   'system.capabilities': 2,
+  // Runners and cloud entries: one snapshot per connection (New Workspace's Runner row).
+  'remoteMachines.list': 1,
+  'remoteMachines.order': 1,
+  'executor.list': 1,
+  'cloudMachines.list': 1,
+  // One local Whisper model read once the daemon advertises localWhisper.
+  'voice.whisperModels.list': 1,
 };
 
 const SETTLED_LAYOUT = new Set(['restored', 'empty', 'invalid']);

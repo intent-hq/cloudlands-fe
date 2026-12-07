@@ -2104,22 +2104,19 @@ describe('connections:* IPC handlers', () => {
       importedPrincipal.modeReported = false;
     });
 
-    it.each(['labs-off', 'backend-unsupported'] as const)(
-      'refuses a node before saving anything when the backend cannot use it (%s)',
-      async (refuseNode) => {
-        importedPrincipal.daemonMode = 'node';
-        installWindow();
-        const { mod } = await loadModule();
-        mod.registerBackendHandlers();
-        const handler = findHandler('connections:add');
+    it('refuses a node before saving anything when the backend cannot use it', async () => {
+      importedPrincipal.daemonMode = 'node';
+      installWindow();
+      const { mod } = await loadModule();
+      mod.registerBackendHandlers();
+      const handler = findHandler('connections:add');
 
-        await expect(handler!({}, { ...params, refuseNode })).rejects.toThrow(
-          `${NODE_REFUSED_MARKER}:${refuseNode}`,
-        );
-        // Neither a new record nor the credential of an already saved node changes.
-        expect(store.add).not.toHaveBeenCalled();
-      },
-    );
+      await expect(handler!({}, { ...params, refuseNode: 'backend-unsupported' })).rejects.toThrow(
+        `${NODE_REFUSED_MARKER}:backend-unsupported`,
+      );
+      // Neither a new record nor the credential of an already saved node changes.
+      expect(store.add).not.toHaveBeenCalled();
+    });
 
     it('saves nothing when the mode stays unknown while nodes are refused', async () => {
       importedPrincipal.daemonMode = null;
@@ -2128,7 +2125,7 @@ describe('connections:* IPC handlers', () => {
       mod.registerBackendHandlers();
       const handler = findHandler('connections:add');
 
-      await expect(handler!({}, { ...params, refuseNode: 'labs-off' })).rejects.toThrow(
+      await expect(handler!({}, { ...params, refuseNode: 'backend-unsupported' })).rejects.toThrow(
         `${NODE_REFUSED_MARKER}:unknown`,
       );
       expect(store.add).not.toHaveBeenCalled();
@@ -2155,7 +2152,7 @@ describe('connections:* IPC handlers', () => {
       mod.registerBackendHandlers();
       const handler = findHandler('connections:add');
 
-      await handler!({}, { ...params, refuseNode: 'labs-off' });
+      await handler!({}, { ...params, refuseNode: 'backend-unsupported' });
       expect(store.add).toHaveBeenCalledWith({ ...params, daemonMode: 'orchestrator' });
     });
 
@@ -2168,7 +2165,7 @@ describe('connections:* IPC handlers', () => {
       mod.registerBackendHandlers();
       const handler = findHandler('connections:add');
 
-      await handler!({}, { ...params, refuseNode: 'labs-off' });
+      await handler!({}, { ...params, refuseNode: 'backend-unsupported' });
       expect(store.add).toHaveBeenCalledWith(params);
     });
 
@@ -2180,7 +2177,7 @@ describe('connections:* IPC handlers', () => {
       mod.registerBackendHandlers();
       const handler = findHandler('connections:add');
 
-      await handler!({}, { ...params, refuseNode: 'labs-off' });
+      await handler!({}, { ...params, refuseNode: 'backend-unsupported' });
       expect(store.add).toHaveBeenCalledWith({ ...params, daemonMode: 'regular' });
     });
   });
@@ -4294,6 +4291,66 @@ describe('self-publish IPC', () => {
     });
     expect(store.forget).toHaveBeenCalledWith('remote-1');
     expect(localPrefs.values.has('selfPublishSuppressed')).toBe(false);
+  });
+
+  it('connections:unpublish-self with { suppress: true } removes the self entry AND latches suppression before broadcast', async () => {
+    installPairingInfo();
+    store.forget.mockResolvedValue(undefined);
+    // Matched via the live fingerprint alone (no persisted selfBackendFingerprint).
+    store.list.mockResolvedValue([LOCAL, { ...REMOTE, fingerprint: '11:22:33:44' }]);
+    const send = installWindow();
+    let suppressedAtBroadcast: unknown;
+    send.mockImplementation((channel: string) => {
+      if (channel === 'connections:changed') {
+        suppressedAtBroadcast = localPrefs.values.get('selfPublishSuppressed');
+      }
+    });
+    const { mod } = await loadModule();
+    mod.registerBackendHandlers();
+
+    await expect(
+      findHandler('connections:unpublish-self')!({}, { suppress: true }),
+    ).resolves.toEqual({ removed: true });
+    expect(store.forget).toHaveBeenCalledWith('remote-1');
+    expect(localPrefs.values.get('selfPublishSuppressed')).toBe(true);
+    expect(suppressedAtBroadcast).toBe(true);
+  });
+
+  it('connections:unpublish-self with { suppress: true } is a no-op while unpublished and latches nothing', async () => {
+    installWindow();
+    const { mod } = await loadModule();
+    mod.registerBackendHandlers();
+
+    await expect(
+      findHandler('connections:unpublish-self')!({}, { suppress: true }),
+    ).resolves.toEqual({ removed: false });
+    expect(store.forget).not.toHaveBeenCalled();
+    expect(localPrefs.values.has('selfPublishSuppressed')).toBe(false);
+  });
+
+  it('a FAILED unpublish-self with { suppress: true } propagates and latches nothing', async () => {
+    store.forget.mockRejectedValue(new Error('store write failure'));
+    localPrefs.values.set('selfBackendFingerprint', '11:22:33:44');
+    store.list.mockResolvedValue([LOCAL, { ...REMOTE, fingerprint: '11:22:33:44' }]);
+    installWindow();
+    const { mod } = await loadModule();
+    mod.registerBackendHandlers();
+
+    await expect(
+      findHandler('connections:unpublish-self')!({}, { suppress: true }),
+    ).rejects.toThrow(/store write failure/);
+    expect(localPrefs.values.has('selfPublishSuppressed')).toBe(false);
+  });
+
+  it('connections:unpublish-self rejects invalid params via the Zod schema', async () => {
+    installWindow();
+    const { mod } = await loadModule();
+    mod.registerBackendHandlers();
+
+    await expect(
+      findHandler('connections:unpublish-self')!({}, { suppress: 'yes' }),
+    ).rejects.toThrow();
+    expect(store.forget).not.toHaveBeenCalled();
   });
 
   it('connections:publish-self is serialized behind a queued unpublish (rapid off→on)', async () => {

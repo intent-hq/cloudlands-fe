@@ -62,6 +62,8 @@
   import { advancedCreateRemoteChoice } from '$lib/provider-remote-ready';
   import ProviderProfileKindDialog from './profile-kinds/ProviderProfileKindDialog.svelte';
   import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
+  import { selectProviderAuthFlowSupported } from '$features/providers/provider-auth-flow-selectors';
+  import { claudeAuthFlowRequested } from '$features/providers/provider-auth-flow-slice';
   import type {
     ProfileKindStep,
     ProfileSetupError,
@@ -93,6 +95,7 @@
   // An orchestrator has nowhere to use a login folder: no Different login.
   const orchestrator$ = selectIsOrchestratorBackend();
   const remoteChoiceSupported$ = selectRemoteReadyProfilesSupported();
+  const authFlowSupported$ = selectProviderAuthFlowSupported();
   // svelte-ignore state_referenced_locally
   const profiles$ = selectProviderProfilesForBase(providerId);
   const newId = () => crypto.randomUUID();
@@ -179,6 +182,12 @@
         errors = failureErrors(current.failure.failure);
         dismissSetup();
         setupId = null;
+        return;
+      }
+      if (current.phase === 'guidedSignIn') {
+        dismissSetup();
+        setupId = null;
+        open = false;
         return;
       }
       if (current.phase === 'waiting' && current.profileId) {
@@ -321,6 +330,31 @@
   const remoteChoice = (value: boolean | undefined) =>
     value === undefined ? {} : { remoteCompatible: value };
 
+  function guidedTokenSignIn() {
+    const trimmed = name.trim();
+    dismissSetup();
+    setupId = null;
+    open = false;
+    appStore.dispatch(
+      claudeAuthFlowRequested(
+        {
+          providerId: 'claude-code',
+          mode: 'setupToken',
+          ...(trimmed ? { profileName: trimmed } : {}),
+          backup,
+          ...($remoteChoiceSupported$ ? { remoteCompatible: true } : {}),
+        },
+        {
+          kind: 'setupToken',
+          providerId: 'claude-code',
+          ...(trimmed ? { profileName: trimmed } : {}),
+          backup,
+          remoteCompatible: true,
+        },
+      ),
+    );
+  }
+
   function retry() {
     if (!setup) return;
     if ((kind === 'apiKey' || kind === 'token') && setup.phase === 'keyRejected') {
@@ -369,4 +403,7 @@
   onCreateAndSignIn={createAndSignIn}
   onCreate={create}
   onRetry={retry}
+  onGuidedTokenSignIn={provider === 'claude' && $authFlowSupported$ && !$orchestrator$
+    ? guidedTokenSignIn
+    : undefined}
 />

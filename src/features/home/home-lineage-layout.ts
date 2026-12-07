@@ -4,6 +4,7 @@
  * the next column and later siblings stack below. Positions are grid cells, so connectors and
  * cards share one grid.
  */
+import { compareByCreatedAt } from '$features/workspace-lineage/workspace-lineage';
 import { WorkspaceStatusEnum, type Workspace } from '$shared/types';
 
 /** Rows between two trees, as a fraction of a row. */
@@ -33,10 +34,6 @@ function visible(workspace: Workspace): boolean {
   return workspace.status !== WorkspaceStatusEnum.Deleted && !workspace.pendingDeleteAt;
 }
 
-function byCreatedAt(a: Workspace, b: Workspace): number {
-  return a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
-}
-
 /** Children by parent id among `workspaces`; a parent id naming no row has no children here. */
 function childrenIndex(workspaces: readonly Workspace[]): Map<string, Workspace[]> {
   const ids = new Set<string>(workspaces.map((workspace) => workspace.id));
@@ -46,7 +43,7 @@ function childrenIndex(workspaces: readonly Workspace[]): Map<string, Workspace[
     if (!parentId || parentId === workspace.id || !ids.has(parentId)) continue;
     index.set(parentId, [...(index.get(parentId) ?? []), workspace]);
   }
-  for (const children of index.values()) children.sort(byCreatedAt);
+  for (const children of index.values()) children.sort(compareByCreatedAt);
   return index;
 }
 

@@ -26,10 +26,12 @@ vi.mock('$features/agent/services/agent-factory', async (importOriginal) => {
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { error: mocks.toastError, success: mocks.toastSuccess },
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.backendRequest,
-  observeBackendNodeCapabilities: vi.fn(async () => ({ server: { capabilities: null } })),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+    observeBackendNodeCapabilities: vi.fn(async () => ({ server: { capabilities: null } })),
+  }),
+);
 
 import { createCollection } from '@themislib/themis/utils/collections/collection-utils';
 import { appClient } from '$lib/client';
@@ -1290,6 +1292,29 @@ describe('agentCreationSaga', () => {
       expect(config.initialMessage).toContain('ws.app.question.ask');
       expect(config.initialMessage).toContain('ws.agent.retire(');
       expect(dispatched).toContainEqual(openAgentTabRequested(WS, { agentId: AGENT }));
+      task.cancel();
+      await task.toPromise();
+    });
+
+    it('uses the name, prompt and model the user reviewed in the modal', async () => {
+      mocks.createAgent.mockResolvedValue({ success: true, agent: session(), agentId: AGENT });
+      const { channel, task } = start(specState({ contentLength: 150 * 1024 }));
+      channel.put(
+        tidyUpNotesRequested(WS, {
+          agentName: 'Notes tidy-up 2026-12-02 08:00',
+          prompt: 'Edited tidy-up prompt',
+          model: { providerId: 'codex', modelId: 'gpt-5.5' },
+        }),
+      );
+      await settle();
+
+      expect(mocks.createAgent.mock.calls[0][1]).toMatchObject({
+        name: 'Notes tidy-up 2026-12-02 08:00',
+        nameExplicitlySet: true,
+        provider: 'codex',
+        model: 'gpt-5.5',
+        initialMessage: 'Edited tidy-up prompt',
+      });
       task.cancel();
       await task.toPromise();
     });

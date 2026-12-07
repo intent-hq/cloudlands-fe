@@ -20,6 +20,8 @@ import {
   MULTISELECT_SIDEBAR_SELECTED_TABS_PREFIX,
   MULTISELECT_SIDEBAR_TAB_ORDER_KEY,
   PINNED_WORKSPACES_KEY,
+  revealSidebarTabRequested,
+  showSidebarTabRequested,
   setChiefActiveAgentId,
   togglePinWorkspace,
   setMultiSelectSidebarSelectedTabs,
@@ -316,6 +318,194 @@ describe('sidebarNavSaga', () => {
       ]);
       task.cancel();
       await task.toPromise();
+    });
+  });
+
+  describe('revealSidebarTabRequested', () => {
+    const TARGET_TABS_KEY = `${MULTISELECT_SIDEBAR_SELECTED_TABS_PREFIX}ws-2`;
+
+    async function reveal(
+      stored: unknown,
+      inState?: string[],
+      getState: () => typeof current = () => current,
+    ) {
+      storage.getJSON.mockImplementation((key: string) =>
+        key === TARGET_TABS_KEY ? stored : undefined,
+      );
+      const base = getState();
+      const state = inState
+        ? {
+            ...base,
+            sidebarNav: {
+              ...base.sidebarNav,
+              multiSelectSelectedTabIdsByWorkspaceId: { 'ws-2': inState },
+            },
+          }
+        : base;
+      const channel = stdChannel();
+      const dispatch = vi.fn();
+      const task = runSaga({ channel, dispatch, getState: () => state }, sidebarNavSaga);
+      await settle();
+      dispatch.mockClear();
+      channel.put(revealSidebarTabRequested('ws-2', 'related'));
+      await settle();
+      task.cancel();
+      await task.toPromise();
+      return dispatch.mock.calls.map(([action]) => action);
+    }
+
+    it("adds the tab to the target's saved tabs, keeping the others", async () => {
+      expect(await reveal(['context', 3, 'files'])).toEqual([
+        setMultiSelectSidebarSelectedTabs('ws-2', ['context', 'files', 'related']),
+      ]);
+    });
+
+    it('prefers the saved choice over a stale in-memory one', async () => {
+      expect(await reveal(['files'], ['agents'])).toEqual([
+        setMultiSelectSidebarSelectedTabs('ws-2', ['files', 'related']),
+      ]);
+    });
+
+    it('falls back to the in-memory choice, then the default group', async () => {
+      expect(await reveal(undefined, ['agents'])).toEqual([
+        setMultiSelectSidebarSelectedTabs('ws-2', ['agents', 'related']),
+      ]);
+      expect(await reveal(undefined)).toEqual([
+        setMultiSelectSidebarSelectedTabs('ws-2', ['people', 'agents', 'related']),
+      ]);
+    });
+
+    it('keeps the default group when the saved list is empty or invalid', async () => {
+      for (const saved of [[], ['bogus']]) {
+        expect(await reveal(saved)).toEqual([
+          setMultiSelectSidebarSelectedTabs('ws-2', ['people', 'agents', 'related']),
+        ]);
+      }
+    });
+
+    it('changes nothing when the tab is already selected', async () => {
+      expect(await reveal(['related', 'agents'])).toEqual([]);
+    });
+
+    it("reads and writes the remote backend's namespaced key", async () => {
+      storage.getJSON.mockClear();
+      storage.setJSON.mockClear();
+      const remoteState = () => ({
+        ...remoteCurrent,
+        sidebarNav: {
+          ...remoteCurrent.sidebarNav,
+          multiSelectSelectedTabIdsByWorkspaceId: { 'ws-2': ['files', 'related'] },
+        },
+      });
+      const channel = stdChannel();
+      const dispatch = vi.fn((action) => channel.put(action));
+      storage.getJSON.mockImplementation((key: string) =>
+        key === `backend:${REMOTE_ID}:${TARGET_TABS_KEY}` ? ['files'] : undefined,
+      );
+      const task = runSaga({ channel, dispatch, getState: remoteState }, sidebarNavSaga);
+      await settle();
+      channel.put(revealSidebarTabRequested('ws-2', 'related'));
+      await settle();
+      task.cancel();
+      await task.toPromise();
+      expect(dispatch).toHaveBeenCalledWith(
+        setMultiSelectSidebarSelectedTabs('ws-2', ['files', 'related']),
+      );
+      expect(storage.setJSON.mock.calls).toEqual([
+        [`backend:${REMOTE_ID}:${TARGET_TABS_KEY}`, ['files', 'related']],
+      ]);
+    });
+  });
+
+  describe('showSidebarTabRequested', () => {
+    const TARGET_TABS_KEY = `${MULTISELECT_SIDEBAR_SELECTED_TABS_PREFIX}ws-2`;
+
+    async function showTab(
+      stored: unknown,
+      inState?: string[],
+      getState: () => typeof current = () => current,
+    ) {
+      storage.getJSON.mockImplementation((key: string) =>
+        key === TARGET_TABS_KEY ? stored : undefined,
+      );
+      const base = getState();
+      const state = inState
+        ? {
+            ...base,
+            sidebarNav: {
+              ...base.sidebarNav,
+              multiSelectSelectedTabIdsByWorkspaceId: { 'ws-2': inState },
+            },
+          }
+        : base;
+      const channel = stdChannel();
+      const dispatch = vi.fn();
+      const task = runSaga({ channel, dispatch, getState: () => state }, sidebarNavSaga);
+      await settle();
+      dispatch.mockClear();
+      channel.put(showSidebarTabRequested('ws-2', 'changes'));
+      await settle();
+      task.cancel();
+      await task.toPromise();
+      return dispatch.mock.calls.map(([action]) => action);
+    }
+
+    it('switches to the requested tab when it is not currently selected', async () => {
+      expect(await showTab(['agents'])).toEqual([
+        setMultiSelectSidebarSelectedTabs('ws-2', ['changes']),
+      ]);
+      expect(await showTab(['context', 'files'])).toEqual([
+        setMultiSelectSidebarSelectedTabs('ws-2', ['changes']),
+      ]);
+    });
+
+    it('keeps an existing selection unchanged when the requested tab is already shown', async () => {
+      expect(await showTab(['changes'])).toEqual([]);
+      expect(await showTab(['agents', 'changes'])).toEqual([]);
+    });
+
+    it('prefers saved storage over stale in-memory tabs', async () => {
+      expect(await showTab(['agents', 'changes'], ['agents'])).toEqual([]);
+      expect(await showTab(['context'], ['changes'])).toEqual([
+        setMultiSelectSidebarSelectedTabs('ws-2', ['changes']),
+      ]);
+    });
+
+    it('falls back to in-memory selection when storage has no entry', async () => {
+      expect(await showTab(undefined, ['agents', 'changes'])).toEqual([]);
+      expect(await showTab(undefined, ['agents'])).toEqual([
+        setMultiSelectSidebarSelectedTabs('ws-2', ['changes']),
+      ]);
+      expect(await showTab(undefined)).toEqual([
+        setMultiSelectSidebarSelectedTabs('ws-2', ['changes']),
+      ]);
+    });
+
+    it("reads and writes the remote backend's namespaced key", async () => {
+      storage.getJSON.mockClear();
+      storage.setJSON.mockClear();
+      const remoteState = () => ({
+        ...remoteCurrent,
+        sidebarNav: {
+          ...remoteCurrent.sidebarNav,
+          multiSelectSelectedTabIdsByWorkspaceId: { 'ws-2': ['changes'] },
+        },
+      });
+      const channel = stdChannel();
+      const dispatch = vi.fn((action) => channel.put(action));
+      storage.getJSON.mockImplementation((key: string) =>
+        key === `backend:${REMOTE_ID}:${TARGET_TABS_KEY}` ? ['agents'] : undefined,
+      );
+      const task = runSaga({ channel, dispatch, getState: remoteState }, sidebarNavSaga);
+      await settle();
+      channel.put(showSidebarTabRequested('ws-2', 'changes'));
+      await settle();
+      task.cancel();
+      await task.toPromise();
+      expect(dispatch).toHaveBeenCalledWith(setMultiSelectSidebarSelectedTabs('ws-2', ['changes']));
+      expect(storage.setJSON.mock.calls).toEqual([
+        [`backend:${REMOTE_ID}:${TARGET_TABS_KEY}`, ['changes']],
+      ]);
     });
   });
 });

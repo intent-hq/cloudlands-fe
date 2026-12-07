@@ -10,7 +10,9 @@ import { applyLanguagePreference } from '$lib/i18n/locale';
 import { SYSTEM_CHANNELS } from '$shared/ipc/channels';
 import {
   isGithubLinkDefaultAction,
+  isTerminalLinkDefaultAction,
   type GithubLinkDefaultAction,
+  type TerminalLinkDefaultAction,
 } from '$shared/utils/link-helpers';
 import { isChatContentWidth, type ChatContentWidth } from '$shared/chat-content-width';
 import {
@@ -37,11 +39,12 @@ import {
   selectCodeFontFamily,
   selectGroupByRepo,
   selectGithubLinkDefaultAction,
+  selectTerminalLinkDefaultAction,
   selectHasCompletedProviderSetup,
   selectLabsSettingsVisible,
-  selectLabsRemoteAgentsEnabled,
   selectLabsPlainFolderWorkspacesEnabled,
   selectLabsTabGroupsEnabled,
+  selectLabsRelatedWorkspacesEnabled,
   selectLabsSshMachineSetupEnabled,
   selectLanguagePreference,
   selectNoteFontStyle,
@@ -73,12 +76,13 @@ import {
   setCodeFontFamily,
   setGroupByRepo,
   setGithubLinkDefaultAction,
+  setTerminalLinkDefaultAction,
   setHasCompletedProviderSetup,
   providerSetupHydrated,
   setLabsSettingsVisible,
-  setLabsRemoteAgentsEnabled,
   setLabsPlainFolderWorkspacesEnabled,
   setLabsTabGroupsEnabled,
+  setLabsRelatedWorkspacesEnabled,
   setLabsSshMachineSetupEnabled,
   setLanguagePreference,
   setNoteFontStyle,
@@ -98,9 +102,9 @@ import {
   toggleCollapseIntermediateOutput,
   toggleForceSendSteers,
   toggleLabsSettingsVisibility,
-  toggleLabsRemoteAgents,
   toggleLabsPlainFolderWorkspaces,
   toggleLabsTabGroups,
+  toggleLabsRelatedWorkspaces,
   toggleLabsSshMachineSetup,
   togglePauseAnimationsWhenUnfocused,
   toggleReduceMotionOnBattery,
@@ -129,9 +133,9 @@ const MENU_BAR_AUTO_HIDE_STORAGE_KEY = 'appearance:menuBarAutoHide';
 const REDUCE_MOTION_ON_BATTERY_STORAGE_KEY = 'appearance:reduceMotionOnBattery';
 const PAUSE_ANIMATIONS_WHEN_UNFOCUSED_STORAGE_KEY = 'appearance:pauseAnimationsWhenUnfocused';
 const LABS_SETTINGS_VISIBLE_STORAGE_KEY = 'labs:settingsVisible';
-const LABS_REMOTE_AGENTS_STORAGE_KEY = 'labs:remoteAgentsEnabled';
 const LABS_PLAIN_FOLDER_WORKSPACES_STORAGE_KEY = 'labs:plainFolderWorkspacesEnabled';
 const LABS_TAB_GROUPS_STORAGE_KEY = 'labs:tabGroupsEnabled';
+const LABS_RELATED_WORKSPACES_STORAGE_KEY = 'labs:relatedWorkspacesEnabled';
 const LABS_SSH_MACHINE_SETUP_STORAGE_KEY = 'labs:sshMachineSetupEnabled';
 const AGENT_STORAGE_KEY = 'agent-font-settings';
 const NOTE_STORAGE_KEY = 'note-font-settings';
@@ -139,6 +143,7 @@ const CODE_STORAGE_KEY = 'code-font-settings';
 const ACTIVITY_LOG_PRESETS_STORAGE_KEY = 'activityLogPresets';
 const LANGUAGE_PREFERENCE_STORAGE_KEY = 'language-preference';
 const GITHUB_LINK_DEFAULT_ACTION_STORAGE_KEY = 'github-links:defaultAction';
+const TERMINAL_LINK_DEFAULT_ACTION_STORAGE_KEY = 'terminal-links:defaultAction';
 const SHORTCUT_OVERRIDES_STORAGE_KEY = 'keyboard-shortcut-overrides';
 
 type ListSystemFontsResponse = {
@@ -356,12 +361,6 @@ const PREFERENCES: readonly PersistedPreference[] = [
     selectLabsSettingsVisible.effect,
   ),
   booleanPreference(
-    LABS_REMOTE_AGENTS_STORAGE_KEY,
-    setLabsRemoteAgentsEnabled,
-    [setLabsRemoteAgentsEnabled, toggleLabsRemoteAgents],
-    selectLabsRemoteAgentsEnabled.effect,
-  ),
-  booleanPreference(
     LABS_PLAIN_FOLDER_WORKSPACES_STORAGE_KEY,
     setLabsPlainFolderWorkspacesEnabled,
     [setLabsPlainFolderWorkspacesEnabled, toggleLabsPlainFolderWorkspaces],
@@ -372,6 +371,12 @@ const PREFERENCES: readonly PersistedPreference[] = [
     setLabsTabGroupsEnabled,
     [setLabsTabGroupsEnabled, toggleLabsTabGroups],
     selectLabsTabGroupsEnabled.effect,
+  ),
+  booleanPreference(
+    LABS_RELATED_WORKSPACES_STORAGE_KEY,
+    setLabsRelatedWorkspacesEnabled,
+    [setLabsRelatedWorkspacesEnabled, toggleLabsRelatedWorkspaces],
+    selectLabsRelatedWorkspacesEnabled.effect,
   ),
   booleanPreference(
     LABS_SSH_MACHINE_SETUP_STORAGE_KEY,
@@ -438,6 +443,14 @@ const PREFERENCES: readonly PersistedPreference[] = [
     hydrate: (action) => (action === undefined ? null : setGithubLinkDefaultAction(action)),
     persistOn: setGithubLinkDefaultAction,
     select: selectGithubLinkDefaultAction.effect,
+  }),
+  persisted<TerminalLinkDefaultAction>({
+    key: TERMINAL_LINK_DEFAULT_ACTION_STORAGE_KEY,
+    scope: 'app',
+    parse: (stored) => (isTerminalLinkDefaultAction(stored) ? stored : undefined),
+    hydrate: (action) => (action === undefined ? null : setTerminalLinkDefaultAction(action)),
+    persistOn: setTerminalLinkDefaultAction,
+    select: selectTerminalLinkDefaultAction.effect,
   }),
   persisted<unknown>({
     key: SHORTCUT_OVERRIDES_STORAGE_KEY,

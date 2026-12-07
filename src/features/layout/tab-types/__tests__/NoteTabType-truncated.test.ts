@@ -159,7 +159,10 @@ vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', async (imp
   selectNoteViewMode: () => mockState.noteViewMode,
 }));
 import NoteTabTypeHeaderHarness from './mocks/NoteTabTypeHeaderHarness.svelte';
-import { notePresenceViewRequested } from '$store/renderer/slices/workspace-notes/workspace-notes-slice';
+import {
+  downloadNoteMarkdownRequested,
+  notePresenceViewRequested,
+} from '$store/renderer/slices/workspace-notes/workspace-notes-slice';
 import { formatTruncatedNoteSize } from '../TruncatedNoteView.svelte';
 
 const tab = { id: 'tab-1', type: 'note', title: 'Note', noteId: 'note-1' };
@@ -219,11 +222,17 @@ describe('NoteTabType truncated note view', () => {
     expect(types).not.toContain(notePresenceViewRequested.type);
     expect(types.filter((type) => /comment/i.test(type))).toEqual([]);
 
-    // Header menu: no view settings, copy, open-in-editor or delete actions.
+    // Header menu: no view settings, copy, open-in-editor or delete actions,
+    // while Download as Markdown remains available to save the full note.
     await fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }));
     expect(screen.queryByRole('menuitem', { name: /copy/i })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: /delete/i })).toBeNull();
     expect(screen.queryByTestId('mock-component')).toBeNull();
+    const download = await screen.findByRole('menuitem', { name: /download as markdown/i });
+    await fireEvent.click(download);
+    expect(mockState.dispatch).toHaveBeenCalledWith(
+      downloadNoteMarkdownRequested('ws-1', 'note-1'),
+    );
   });
 
   it('switches back to the normal view when the note shrinks under the limit', async () => {

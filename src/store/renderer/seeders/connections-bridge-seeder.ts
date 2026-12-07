@@ -34,6 +34,7 @@ import type {
   PublishSelfResult,
   RefreshSelfResult,
   SelfPublishedStateResult,
+  UnpublishSelfParams,
   UnpublishSelfResult,
 } from '$shared/types/connections';
 
@@ -133,13 +134,14 @@ registerMockIpcHandler(
 // mock environment has no local daemon / keychain, so the state reads as
 // never-published and publish round-trips a synthetic self record in memory.
 let selfPublished = false;
+let selfSuppressed = false;
 
 registerMockIpcHandler(
   CONNECTION_CHANNELS.SELF_PUBLISHED_STATE,
   async (): Promise<SelfPublishedStateResult> => {
     return {
       published: selfPublished,
-      suppressed: false,
+      suppressed: selfSuppressed,
       selfConnectionId: selfPublished ? 'mock-self' : null,
     };
   },
@@ -147,6 +149,7 @@ registerMockIpcHandler(
 
 registerMockIpcHandler(CONNECTION_CHANNELS.PUBLISH_SELF, async (): Promise<PublishSelfResult> => {
   selfPublished = true;
+  selfSuppressed = false;
   const connection: ConnectionRecord = {
     id: 'mock-self',
     label: 'This machine',
@@ -164,9 +167,12 @@ registerMockIpcHandler(CONNECTION_CHANNELS.REFRESH_SELF, async (): Promise<Refre
 
 registerMockIpcHandler(
   CONNECTION_CHANNELS.UNPUBLISH_SELF,
-  async (): Promise<UnpublishSelfResult> => {
+  async (arg): Promise<UnpublishSelfResult> => {
     const removed = selfPublished;
     selfPublished = false;
+    if (removed && (arg as UnpublishSelfParams | undefined)?.suppress === true) {
+      selfSuppressed = true;
+    }
     connections = connections.filter((c) => c.id !== 'mock-self');
     return { removed };
   },

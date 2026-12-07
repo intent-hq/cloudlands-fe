@@ -464,16 +464,34 @@ export function setupWorkspaceAssetProtocolHandler() {
           maxBytes: ASSET_READ_MAX_BYTES,
         })) as typeof result;
       }
+      // Only safe raster images and browser-safe video formats may be served
+      // over `workspace-asset://`; PDFs, HTML, SVG, text, and binary downloads
+      // are read through `note.readAssetChunk` RPC so active documents never
+      // execute on a privileged protocol.
+      const normalizedMime =
+        typeof result.mimeType === 'string' ? result.mimeType.trim().toLowerCase() : '';
+      if (!ALLOWED_WORKSPACE_ASSET_MIME_TYPES.has(normalizedMime)) {
+        // i18n-ignore (internal protocol response body)
+        return new Response('Unsupported media type', {
+          status: 415,
+          headers: {
+            ...corsHeaders,
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
       // An asset over the bounded reply cap arrives without its bytes; read
       // it whole in chunks over a transfer connection (PROTOCOL §5.9).
       const bytes =
         result.truncated === true
           ? await readAssetChunks(client, workspaceId, assetId, backendId ?? LOCAL_CONNECTION_ID)
           : new Uint8Array(Buffer.from(result.data, 'base64'));
-      const isVideo = result.mimeType === 'video/mp4' || result.mimeType === 'video/webm';
+      const isVideo = normalizedMime === 'video/mp4' || normalizedMime === 'video/webm';
       const headers = {
         ...corsHeaders,
-        'Content-Type': result.mimeType,
+        'Content-Type': normalizedMime,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
         'Cache-Control': 'max-age=31536000', // Immutable saved asset bytes.
         ...(isVideo ? { 'Accept-Ranges': 'bytes', 'Content-Length': String(bytes.length) } : {}),
       };
@@ -530,6 +548,20 @@ export const WORKSPACE_FILE_CHUNK_BYTES = 16 * 1024 * 1024;
 
 /** `maxBytes` for `note.readAsset`: the daemon's bounded object reply cap. */
 const ASSET_READ_MAX_BYTES = 480_000;
+
+/**
+ * MIME allowlist for `workspace-asset://` protocol responses. Matches
+ * `workspace-file://` so active formats (`text/html`, `image/svg+xml`,
+ * `application/xhtml+xml`) are never served directly on the scheme.
+ */
+const ALLOWED_WORKSPACE_ASSET_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'video/mp4',
+  'video/webm',
+]);
 
 type ReadAssetResult = {
   assetId: string;

@@ -10,6 +10,7 @@ export const switchMetadata = {
   category: 'primitive',
   owner: '007-B2',
   callers: [
+    'src/features/remote-machines/MachineStrategyPicker.svelte',
     'src/features/settings/sections/AnimationsSettingsSection.svelte',
     'src/features/settings/sections/UpdatesSettingsSection.svelte',
     'src/lib/component-catalog/ChatPolishGeometryControls.svelte',

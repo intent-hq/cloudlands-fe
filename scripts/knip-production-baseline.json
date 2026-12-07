@@ -262,8 +262,7 @@
       "summarizeDefaultFileTrackingExcludes"
     ],
     "src/features/git-roots/git-roots-service.ts": [
-      "foldGitRootEvent",
-      "listGitRoots"
+      "foldGitRootEvent"
     ],
     "src/features/git-tracking/types.ts": [
       "GitCommitSchema",
@@ -395,7 +394,6 @@
     ],
     "src/features/home/home-model.ts": [
       "hasRetiredWorkspaces",
-      "isArchivedOrPurged",
       "shouldReloadRetiredWorkspaces"
     ],
     "src/features/home/home-workspaces-persistence.ts": [
@@ -1966,9 +1964,6 @@
     ],
     "src/store/renderer/slices/global-modals/global-modals-slice.ts": [
       "initialState"
-    ],
-    "src/store/renderer/slices/guest-sessions/guest-sessions-selectors.ts": [
-      "selectIsGuestWindow"
     ],
     "src/store/renderer/slices/guest-sessions/guest-sessions-slice.ts": [
       "initialState"

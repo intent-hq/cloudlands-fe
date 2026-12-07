@@ -11,8 +11,10 @@
   import { m } from '$shared/paraglide/messages.js';
   import { FormField } from '$lib/components/patterns/form';
   import { Button, CopyButton, Input } from '$lib/components/patterns/settings/custom-controls';
+  import { baseUrlVariableFor } from '$lib/provider-profile-kinds';
   import type { BaseUrlAction, ProfileKindProvider } from './profile-kind-mock';
   import {
+    customEndpointDescription,
     pasteStepLabel as pasteStepText,
     secretGuide,
     secretKindLabel,
@@ -45,6 +47,8 @@
     pasteStep?: boolean;
     /** Offer Claude's Custom endpoint (off in onboarding). */
     customEndpoint?: boolean;
+    /** Guided browser flow to generate and save a Claude subscription token. */
+    onGuidedTokenSignIn?: () => void;
   }
 
   let {
@@ -64,11 +68,14 @@
     keyCheck = true,
     pasteStep = true,
     customEndpoint = true,
+    onGuidedTokenSignIn,
   }: Props = $props();
 
   const BASE_URL_PLACEHOLDER = 'https://'; // i18n-ignore (URL prefix)
 
-  const claudeApiKey = $derived(provider === 'claude' && kind === 'apiKey');
+  const supportsCustomEndpoint = $derived(
+    kind === 'apiKey' && baseUrlVariableFor(provider) !== undefined,
+  );
   const guide = $derived(secretGuide(provider, kind));
   const pasteStepLabel = $derived(pasteStepText(kind, keyCheck));
   const showSecretField = $derived(mode === 'add' || !secretSaved || replacing);
@@ -88,6 +95,27 @@
   {/if}
 
   {#if mode === 'add' || replacing}
+    {#if provider === 'claude' && kind === 'token' && onGuidedTokenSignIn}
+      <div
+        class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card px-3 py-2.5"
+        data-testid="provider-profile-guided-token"
+      >
+        <p class="min-w-0 flex-1 type-caption text-muted-foreground">
+          {m.settings_providerProfileKinds_signInToGenerateToken_description()}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          {disabled}
+          onclick={onGuidedTokenSignIn}
+          data-testid="provider-profile-guided-token-button"
+        >
+          {m.settings_providerProfileKinds_signInToGenerateToken_label()}
+        </Button>
+      </div>
+    {/if}
+
     <section class="space-y-2" data-testid="provider-profile-secret-steps">
       <h3 class="type-body font-medium! text-foreground">
         {kind === 'apiKey'
@@ -171,7 +199,7 @@
     </div>
   {/if}
 
-  {#if claudeApiKey && customEndpoint}
+  {#if supportsCustomEndpoint && customEndpoint}
     <details
       class="group rounded-md border border-border"
       bind:open={customEndpointOpen}
@@ -185,7 +213,7 @@
       </summary>
       <div class="space-y-2 border-t border-border px-3 py-3">
         <p class="type-caption text-muted-foreground">
-          {m.settings_providerProfileKinds_customEndpoint_description()}
+          {customEndpointDescription(provider)}
         </p>
         {#if mode === 'edit' && baseUrlSaved && baseUrlAction !== 'replace'}
           <div

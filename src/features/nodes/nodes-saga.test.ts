@@ -18,7 +18,6 @@ vi.mock('$lib/utils/workspace-navigation', () => ({ navigateToSettings: ui.navig
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { store } from '$store/renderer/store';
 import { connectionsListReceived } from '$store/renderer/slices/connections/connections-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import {
   remoteMachineExposeRequested,
   remoteMachinesLoaded,
@@ -85,10 +84,22 @@ function submit(text: string) {
 const calls = (name: string) => invoke.mock.calls.filter(([channelName]) => channelName === name);
 const types = () => seen.map((action) => action.type);
 
-function setSupport({ labs, supported }: { labs: boolean; supported: boolean }) {
-  store.dispatch(setLabsRemoteAgentsEnabled(labs));
+function setSupport({ supported }: { supported: boolean }) {
   store.dispatch(
     remoteMachinesLoaded({ supported, machines: [], localFingerprint: null, executorBackends: [] }),
+  );
+}
+
+/** The refusal check reads support again; answer that the backend still lacks it. */
+async function stillUnsupported() {
+  await vi.waitFor(() => expect(types()).toContain(remoteMachinesRefreshRequested.toString()));
+  dispatch(
+    remoteMachinesLoaded({
+      supported: false,
+      machines: [],
+      localFingerprint: null,
+      executorBackends: [],
+    }),
   );
 }
 
@@ -118,7 +129,7 @@ beforeEach(() => {
       windowBackendId: 'build-box',
     }),
   );
-  setSupport({ labs: true, supported: true });
+  setSupport({ supported: true });
   inspectReply = nodeInspected();
   invoke = vi.fn(async (name: string) => {
     if (name === CHANNELS.PAIR_LINK_INSPECT) return inspectReply;
@@ -204,28 +215,18 @@ describe('paste an intent:// link', () => {
     expect(ui.confirm).not.toHaveBeenCalled();
   });
 
-  it('refuses a node while Labs Remote agents is off: nothing saved', async () => {
-    setSupport({ labs: false, supported: false });
-    submit(LINK);
-    await vi.waitFor(() => expect(store.state.nodes.paste.error?.code).toBe('labs-off'));
-    expect(calls(CHANNELS.PAIR_LINK_DISCARD)).toEqual([
-      [CHANNELS.PAIR_LINK_DISCARD, { pendingId: 'p1' }],
-    ]);
-    expect(calls(CHANNELS.PAIR_LINK_COMMIT)).toHaveLength(0);
-    expect(store.state.nodes.paste.error?.node).toBe('GPU rig');
-  });
-
   it('a refused link to an already saved node changes nothing (no credential update)', async () => {
-    setSupport({ labs: false, supported: false });
+    setSupport({ supported: false });
     inspectReply = { ...nodeInspected(), existingId: 'gpu-rig' } as PairLinkInspectResult;
     submit(LINK);
-    await vi.waitFor(() => expect(store.state.nodes.paste.error?.code).toBe('labs-off'));
+    await stillUnsupported();
+    await vi.waitFor(() => expect(store.state.nodes.paste.error?.code).toBe('backend-unsupported'));
     expect(calls(CHANNELS.PAIR_LINK_DISCARD)).toHaveLength(1);
     expect(calls(CHANNELS.PAIR_LINK_COMMIT)).toHaveLength(0);
   });
 
   it('refuses a node when the backend cannot run agents elsewhere: nothing saved', async () => {
-    setSupport({ labs: true, supported: false });
+    setSupport({ supported: false });
     submit(LINK);
     await vi.waitFor(() => expect(types()).toContain(remoteMachinesRefreshRequested.toString()));
     dispatch(
@@ -281,7 +282,7 @@ describe('paste an intent:// link', () => {
   });
 
   it('Cancel while the backend is checked drops the tested credential: nothing saved', async () => {
-    setSupport({ labs: true, supported: false });
+    setSupport({ supported: false });
     submit(LINK);
     await vi.waitFor(() => expect(types()).toContain(remoteMachinesRefreshRequested.toString()));
     dispatch(pasteClosed());
@@ -348,8 +349,9 @@ describe('a node link opened from outside the app', () => {
   });
 
   it('is refused with an error when the backend cannot use nodes', async () => {
-    setSupport({ labs: false, supported: false });
+    setSupport({ supported: false });
     dispatch(nodeLinkReceived({ pendingId: 'p9', label: 'GPU rig', existingId: null }));
+    await stillUnsupported();
     await vi.waitFor(() => expect(ui.error).toHaveBeenCalled());
     expect(calls(CHANNELS.PAIR_LINK_DISCARD)).toHaveLength(1);
     expect(calls(CHANNELS.PAIR_LINK_COMMIT)).toHaveLength(0);
@@ -368,7 +370,7 @@ describe('a node link opened from outside the app', () => {
 
 describe('the refusal check shared by every route', () => {
   it('reads support again before refusing when the snapshot does not show it yet', async () => {
-    setSupport({ labs: true, supported: false });
+    setSupport({ supported: false });
     const result = runSaga(
       {
         channel,
@@ -388,20 +390,11 @@ describe('the refusal check shared by every route', () => {
     );
     await expect(result).resolves.toBeNull();
   });
-
-  it('refuses at once while Labs Remote agents is off', async () => {
-    setSupport({ labs: false, supported: false });
-    const result = runSaga(
-      { channel, getState: () => store.state, dispatch: () => {} },
-      nodeRefusal,
-    );
-    await expect(result.toPromise()).resolves.toBe('labs-off');
-  });
 });
 
 describe('the Add machine dialog reached a node', () => {
   it('removes a just-added node the backend cannot use', async () => {
-    setSupport({ labs: false, supported: false });
+    setSupport({ supported: false });
     store.dispatch(
       connectionsListReceived({
         connections: [NODE],
@@ -410,6 +403,7 @@ describe('the Add machine dialog reached a node', () => {
       }),
     );
     dispatch(nodeConnectionOpened('gpu-rig', true));
+    await stillUnsupported();
     await vi.waitFor(() => expect(ui.error).toHaveBeenCalled());
     expect(types()).toContain('connections/forgetRequested');
   });

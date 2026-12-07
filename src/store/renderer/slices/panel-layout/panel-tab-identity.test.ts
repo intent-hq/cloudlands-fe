@@ -105,6 +105,34 @@ describe('panel tab canonical identity', () => {
     ).toBe(true);
   });
 
+  it('separates published asset tabs from checkout files and other asset IDs', () => {
+    const asset = tab('asset-tab', {
+      filePath: 'm1-report.pdf',
+      data: { assetId: 'm1-report.pdf', assetName: 'report.pdf' },
+    });
+    expect(panelTabsAreEquivalent(asset, tab('checkout', { filePath: 'm1-report.pdf' }))).toBe(
+      false,
+    );
+    expect(
+      panelTabsAreEquivalent(
+        asset,
+        tab('other-asset', {
+          filePath: 'm1-report.pdf',
+          data: { assetId: 'm2-report.pdf' },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      panelTabsAreEquivalent(
+        asset,
+        tab('same-asset', {
+          filePath: 'm1-report.pdf',
+          data: { assetId: 'm1-report.pdf', assetName: 'Renamed' },
+        }),
+      ),
+    ).toBe(true);
+  });
+
   it('uses workspace and hook identity for hook script panels', () => {
     const existing = tab('hook', {
       type: 'hook-script',

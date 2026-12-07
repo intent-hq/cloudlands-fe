@@ -12,11 +12,13 @@ const { backendRequestSpy, navigateToRouteSpy, sessionState } = vi.hoisted(() =>
     historyById: new Map<string, Record<string, unknown>[]>(),
   },
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: (method: string, params?: unknown) => backendRequestSpy(method, params),
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: (method: string, params?: unknown) => backendRequestSpy(method, params),
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+  }),
+);
 
 const makeReadable = <T>(value: T) => ({
   subscribe: (run: (value: T) => void) => {

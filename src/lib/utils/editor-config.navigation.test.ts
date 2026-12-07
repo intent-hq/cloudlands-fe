@@ -106,6 +106,40 @@ describe('note editor navigation', () => {
     );
   });
 
+  it('requests diff-when-changed routing when clicking a file mention chip in a note', async () => {
+    dispatchMock.mockClear();
+    const element = document.createElement('div');
+    element.dataset.panelId = 'panel-note';
+    element.innerHTML = await processMarkdownToHTML('See @src/app.ts:12 now');
+    const chip = element.querySelector('[data-mention][data-type="file"]') as HTMLElement;
+    const config = createEditorConfig({
+      element,
+      content: '',
+      editable: true,
+      onUpdate: () => {},
+      workspace: { id: 'workspace-1' },
+    });
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'target', { value: chip });
+
+    expect(config.editorProps?.handleClick?.({} as never, 0, event)).toBe(true);
+
+    expect(dispatchMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'workspaceNavigation/openWorkspaceFile',
+        payload: [
+          'workspace-1',
+          'src/app.ts',
+          expect.objectContaining({
+            line: 12,
+            sourcePanelId: 'panel-note',
+            preferDiffIfChanged: true,
+          }),
+        ],
+      }),
+    );
+  });
+
   it('opens a restored sibling-workspace note chip in its own workspace', async () => {
     const element = document.createElement('div');
     element.dataset.panelId = 'panel-note';

@@ -25,13 +25,11 @@ import type { ConnectionRecord } from '$shared/types/connections';
 import type { SshLoginPrefill, SshSetupEvent } from '$shared/types/machine-setup';
 import { store } from '$store/renderer/store';
 import { connectionsListReceived } from '$store/renderer/slices/connections/connections-slice';
-import {
-  setLabsRemoteAgentsEnabled,
-  setLabsSshMachineSetupEnabled,
-} from '$store/renderer/slices/user-preferences/user-preferences-slice';
+import { setLabsSshMachineSetupEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import {
   remoteMachineExposeRequested,
   remoteMachinesLoaded,
+  remoteMachinesRefreshRequested,
 } from '$features/remote-machines/remote-machines-slice';
 import { nodesSaga } from '$features/nodes/nodes-saga';
 import { pasteLinkSubmitted } from '$features/nodes/nodes-slice';
@@ -148,7 +146,6 @@ beforeEach(() => {
       windowBackendId: null,
     }),
   );
-  store.dispatch(setLabsRemoteAgentsEnabled(true));
   store.dispatch(
     remoteMachinesLoaded({
       supported: true,
@@ -439,8 +436,15 @@ describe('SSH setup run', () => {
     ]);
   });
 
-  it('still refuses a node when Remote agents is off, with no prompt', async () => {
-    store.dispatch(setLabsRemoteAgentsEnabled(false));
+  it('still refuses a node the backend cannot use, with no prompt', async () => {
+    store.dispatch(
+      remoteMachinesLoaded({
+        supported: false,
+        machines: [],
+        localFingerprint: null,
+        executorBackends: [],
+      }),
+    );
     await startRun();
     emit(
       doneEvent({
@@ -453,8 +457,19 @@ describe('SSH setup run', () => {
         },
       }),
     );
+    await vi.waitFor(() =>
+      expect(seen.map((x) => x.type)).toContain(remoteMachinesRefreshRequested.toString()),
+    );
+    dispatch(
+      remoteMachinesLoaded({
+        supported: false,
+        machines: [],
+        localFingerprint: null,
+        executorBackends: [],
+      }),
+    );
     await vi.waitFor(() => expect(setup().ssh?.phase).toBe('failed'));
-    expect(setup().ssh?.failure?.addError?.code).toBe('labs-off');
+    expect(setup().ssh?.failure?.addError?.code).toBe('backend-unsupported');
     expect(calls(CONNECTIONS.PAIR_LINK_COMMIT)).toHaveLength(0);
     expect(ui.confirm).not.toHaveBeenCalled();
   });

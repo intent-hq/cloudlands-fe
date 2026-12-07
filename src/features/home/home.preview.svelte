@@ -3,6 +3,7 @@
   import { definePreview } from '$lib/component-catalog/preview-definition';
   import {
     AgentStatus,
+    PullRequestStatus,
     WorkspaceStatus,
     WORKSPACE_DISPLAY_STATUS_VALUES,
     type WorkspaceDisplayStatus,
@@ -206,14 +207,68 @@
         id: WorkspaceId(item.id),
       }) as Workspace,
   );
-  /** Lineage scenarios: parent and creation time per workspace (two trees). */
-  const lineageFixtures: Record<string, { parentWorkspaceId?: string; createdAt: string }> = {
-    'home-review': { createdAt: '2026-09-20T09:00:00Z' },
-    'home-running': { parentWorkspaceId: 'home-review', createdAt: '2026-09-21T09:00:00Z' },
-    'home-unread': { parentWorkspaceId: 'home-review', createdAt: '2026-09-22T09:00:00Z' },
-    'home-ready': { parentWorkspaceId: 'home-running', createdAt: '2026-09-23T09:00:00Z' },
+  function lineagePull(
+    number: number,
+    status: PullRequestStatus,
+    title: string,
+    extra: Partial<PullRequestInfo> = {},
+  ): PullRequestInfo {
+    return {
+      id: `pr-${number}`,
+      number,
+      url: `https://github.com/acme/studio/pull/${number}`,
+      title,
+      status,
+      createdAt: '2026-09-20T09:00:00Z',
+      updatedAt: '2026-09-29T00:00:00Z',
+      ...extra,
+    };
+  }
+  /** Lineage scenarios: parent, creation time and PR/content density per workspace (two trees). */
+  const lineageFixtures: Record<string, Partial<Workspace>> = {
+    'home-review': {
+      createdAt: '2026-09-20T09:00:00Z',
+      pullRequests: [lineagePull(12, PullRequestStatus.Merged, 'Ship the onboarding flow')],
+    },
+    'home-running': {
+      parentWorkspaceId: 'home-review',
+      createdAt: '2026-09-21T09:00:00Z',
+      repositoryName: 'studio-workspace-platform',
+      pullRequests: [
+        lineagePull(1234, PullRequestStatus.Open, 'Improve ranked search filters', {
+          reviewDecision: 'CHANGES_REQUESTED',
+        }),
+      ],
+    },
+    'home-unread': {
+      parentWorkspaceId: 'home-review',
+      createdAt: '2026-09-22T09:00:00Z',
+      repositoryOwner: undefined,
+      repositoryName: 'local-tools',
+      repositoryPath: '/repos/local-tools',
+      pullRequests: [lineagePull(7, PullRequestStatus.Open, 'Draft the release checklist')],
+    },
+    'home-ready': {
+      parentWorkspaceId: 'home-running',
+      createdAt: '2026-09-23T09:00:00Z',
+      statusMessage:
+        'Pull request is ready for review after checking narrow cards, long titles and long repository names.',
+      pullRequests: [lineagePull(48, PullRequestStatus.Open, 'Keep selected workspace visible')],
+    },
     'home-waiting': { createdAt: '2026-09-24T09:00:00Z' },
-    'home-complete': { parentWorkspaceId: 'home-waiting', createdAt: '2026-09-25T09:00:00Z' },
+    'home-complete': {
+      parentWorkspaceId: 'home-waiting',
+      createdAt: '2026-09-25T09:00:00Z',
+      pullRequests: [lineagePull(99, PullRequestStatus.Merged, 'Polish settings accessibility')],
+      home: {
+        homeId: 'home-lineage-detached',
+        nodeId: 'node-studio',
+        name: 'Studio Mac',
+        state: 'detached',
+        since: '2026-09-25T00:00:00Z',
+        lastBackupAt: '2026-09-24T23:00:00Z',
+      },
+    },
     'home-archived': { parentWorkspaceId: 'home-waiting', createdAt: '2026-09-26T09:00:00Z' },
   };
   const lineageLinked = (scenario: string) =>
@@ -431,6 +486,7 @@
   import HomeNewLabelHost from './HomeNewLabelHost.svelte';
   import { homeIntegrationsFixtures } from './home-integrations-fixtures';
   import { store } from '$store/renderer/store';
+  import { setLabsRelatedWorkspacesEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { startHomePreviewFixtures } from './home-preview-lifecycle';
   import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
   import {
@@ -611,6 +667,9 @@
             : {},
     );
     store.dispatch(
+      setLabsRelatedWorkspacesEnabled(scenario.startsWith('lineage') || scenario === 'row-menu'),
+    );
+    store.dispatch(
       scenario === 'auto-archive'
         ? autoArchiveIdleAfterDaysHydrated(7)
         : autoArchiveIdleAfterDaysCleared(),
@@ -693,6 +752,32 @@
                     title: `${workspace.title} ${'workspace'.repeat(12)}`,
                     statusMessage: 'InvestigatingAnUnbrokenStatusMessage'.repeat(4),
                     repositoryName: 'repository'.repeat(10),
+                    ...(workspace.id === 'home-ready'
+                      ? {
+                          pullRequests: [
+                            lineagePull(
+                              1234,
+                              PullRequestStatus.Open,
+                              'Keep selected workspace visible',
+                              { reviewDecision: 'CHANGES_REQUESTED' },
+                            ),
+                          ],
+                        }
+                      : workspace.id === 'home-waiting'
+                        ? {
+                            pullRequests: [
+                              lineagePull(5678, PullRequestStatus.Open, 'Ship sidebar updates'),
+                            ],
+                            home: {
+                              homeId: 'home-board-detached',
+                              nodeId: 'node-studio',
+                              name: 'Studio Mac',
+                              state: 'detached',
+                              since: '2026-09-28T00:00:00Z',
+                              lastBackupAt: '2026-09-27T23:00:00Z',
+                            },
+                          }
+                        : {}),
                   }
                 : scenario === 'board-repositories'
                   ? {

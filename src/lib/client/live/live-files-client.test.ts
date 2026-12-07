@@ -4,9 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // reaches the user's real daemon/disk. `runMutation` / `newIdempotencyKey` stay
 // real so the asserted method + params and the success/error folding are the
 // genuine code paths.
-vi.mock('./backend-transport', () => ({
-  backendRequest: vi.fn(),
-}));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 
 import { backendRequest } from './backend-transport';
 import { LiveFilesClient } from './live-files-client';

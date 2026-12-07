@@ -89,7 +89,7 @@
     busy={loading || saving}
     {error}
     status={!connected
-      ? m.settings_devices_statusDisconnected_label()
+      ? m.settings_devices_statusStandby_label()
       : loading
         ? m.ui_spinner_loading_ariaLabel()
         : saving

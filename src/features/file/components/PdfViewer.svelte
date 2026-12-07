@@ -20,7 +20,8 @@
     workspaceId,
     filePath,
     gitRootId,
-  }: { workspaceId: string; filePath: string; gitRootId?: string } = $props();
+    assetId,
+  }: { workspaceId: string; filePath: string; gitRootId?: string; assetId?: string } = $props();
   const viewId = crypto.randomUUID();
   const preview = selectPdfPreview(viewId);
   const pageUsers = new WeakMap<PDFPageProxy, number>();
@@ -50,8 +51,21 @@
     const path = filePath;
     void retry;
     const requestId = crypto.randomUUID();
+    const previewOptions =
+      gitRootId || assetId
+        ? {
+            ...(gitRootId ? { gitRootId } : {}),
+            ...(assetId ? { assetId } : {}),
+          }
+        : undefined;
     appStore.dispatch(
-      pdfPreviewRequested(viewId, requestId, wsId, path, ...(gitRootId ? [{ gitRootId }] : [])),
+      pdfPreviewRequested(
+        viewId,
+        requestId,
+        wsId,
+        path,
+        ...(previewOptions ? [previewOptions] : []),
+      ),
     );
     return () => {
       appStore.dispatch(pdfPreviewReleased(viewId, requestId));

@@ -719,6 +719,59 @@ not valid json
     expect(result[0].metadata?.agentActionData?.agentId).toBe('agent-789');
   });
 
+  describe('Intent block fences indented under a list item', () => {
+    it('renders an indented ws-block:cli as a CLI block, not raw JSON', () => {
+      const input = [
+        '1. You replace the local install:',
+        '',
+        '   ```ws-block:cli',
+        '   {"command": "brew uninstall --cask periphery && brew install periphery"}',
+        '   ```',
+        '2. Then rerun the scan.',
+      ].join('\n');
+      const result = parseAgentMessage(input);
+      expect(result.map((block) => block.type)).toEqual(['text', 'cli', 'text']);
+      expect(result[1].metadata?.cliData).toEqual({
+        command: 'brew uninstall --cask periphery && brew install periphery',
+        description: '',
+        cwd: undefined,
+      });
+      expect(result[2].content).toBe('2. Then rerun the scan.');
+    });
+
+    it('renders an indented tilde nav-link and keeps its label', () => {
+      const input = '- Open:\n\n  ~~~nav-link\n  /settings#theme | Theme settings\n  ~~~\n';
+      const result = parseAgentMessage(input);
+      expect(result.map((block) => block.type)).toEqual(['text', 'nav_link']);
+      expect(result[1].metadata?.navLinkData).toEqual({
+        target: '/settings#theme',
+        label: 'Theme settings',
+      });
+    });
+
+    it('strips only the list indentation from an indented patch body', () => {
+      const input = [
+        '1. Apply:',
+        '',
+        '   ```ws-block:patch',
+        '   {"filePath": "x.ts", "diff": "@@ -1 +1 @@',
+        '   -a',
+        '   +  b"}',
+        '   ```',
+      ].join('\n');
+      const result = parseAgentMessage(input);
+      expect(result.map((block) => block.type)).toEqual(['text', 'patch']);
+      expect(result[1].content).toBe('@@ -1 +1 @@\n-a\n+  b');
+    });
+
+    it('leaves an indented ws-block:cli example inside an ordinary code fence alone', () => {
+      const input =
+        '````markdown\n1. Run:\n\n   ```ws-block:cli\n   {"command": "ls"}\n   ```\n````\n';
+      const result = parseAgentMessage(input);
+      expect(result.some((block) => block.type === 'cli')).toBe(false);
+    });
+  });
+
   describe('nav-link blocks', () => {
     it('parses a JSON nav-link fence with target and label', () => {
       const input = '```nav-link\n{"target":"/settings#mcp-servers","label":"MCP Servers"}\n```';

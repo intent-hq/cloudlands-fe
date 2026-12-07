@@ -85,8 +85,12 @@ export default defineConfig(async () => {
       pool: 'forks',
       execArgv: [...FORK_EXEC_ARGV],
       // Redirects every worker's os.tmpdir() into a private root and fails the
-      // run if a test leaves a temp entry behind (see src/test-global-setup.ts).
-      globalSetup: ['./src/test-global-setup.ts'],
+      // run if a test leaves a temp entry behind (see src/test-global-setup.ts). The
+      // ratchet-lint setup runs first, so its shared-lint directory sits outside that root.
+      globalSetup: [
+        './eslint-rules/lib/ratchet-lint-global-setup.js',
+        './src/test-global-setup.ts',
+      ],
       // Cap workers at 50% of logical cores. Vitest defaults to one worker per
       // core; ~20 jsdom workers oversubscribe the CPU and, when the machine is
       // under external load (builds, other agents), heavy component suites blow

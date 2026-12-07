@@ -28,19 +28,21 @@ const stageFiles = (workspaceId: string, paths: string[]) =>
 
 // Mock only I/O. Production Store, complete startup registry, reducers,
 // compatibility facades and every participating saga execute unchanged.
-vi.mock('$lib/client/live/backend-transport', () => ({
-  electronAPI: () => window.electronAPI,
-  observeBackendNodeCapabilities: vi.fn(async () => ({ server: { capabilities: null } })),
-  readBackendPrincipal: vi.fn(async () => ({
-    hello: { server: { capabilities: {} } },
-    principal: await backendRequest('principal.me', {}),
-  })),
-  backendRequest: vi.fn(),
-  backendSubscribe: vi.fn(async () => ({ subscriptionId: 'composition-events' })),
-  backendUnsubscribe: vi.fn(async () => {}),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    electronAPI: () => window.electronAPI,
+    observeBackendNodeCapabilities: vi.fn(async () => ({ server: { capabilities: null } })),
+    readBackendPrincipal: vi.fn(async () => ({
+      hello: { server: { capabilities: {} } },
+      principal: await backendRequest('principal.me', {}),
+    })),
+    backendRequest: vi.fn(),
+    backendSubscribe: vi.fn(async () => ({ subscriptionId: 'composition-events' })),
+    backendUnsubscribe: vi.fn(async () => {}),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/electron-bridge', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/electron-bridge')>()),
   invoke: vi.fn(() => new Promise(() => {})),

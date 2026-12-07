@@ -56,6 +56,15 @@ export const selectWorkspaceLineageSupported = store.createSelector(
   (state) => selectPrincipalSnapshot.select(state)?.capabilities.workspaceLineage === 1,
 );
 
+/**
+ * Only the connected daemon can stamp `lineage_message` sender metadata
+ * (`server.capabilities.lineageSenderVerified === 1`). Without it the chat shows such rows
+ * as plain agent messages, with no sender workspace or cross-workspace link.
+ */
+export const selectLineageSenderVerified = store.createSelector(
+  (state) => selectPrincipalSnapshot.select(state)?.capabilities.lineageSenderVerified === 1,
+);
+
 /** True when the connected daemon manages app-wide Agent Plugins (PROTOCOL §5.57). */
 export const selectAgentPluginsSupported = store.createSelector(
   (state) => selectPrincipalSnapshot.select(state)?.capabilities.agentPlugins === 1,
@@ -162,6 +171,35 @@ export const selectConversationGoalSupported = store.createSelector(
  */
 export const selectAgentSteerSupported = store.createSelector(
   (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.agentSteer === 1,
+);
+
+/**
+ * The connected daemon serves the resume-cost compaction contract
+ * (`client.hello` `server.capabilities.agentCompact: 1`): persisted
+ * `contextUsage.cacheExpiresAt`, `compactable` and `agent.compact`. Without it
+ * no resume prompt and no Compact first are shown.
+ */
+export const selectAgentCompactSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.agentCompact === 1,
+);
+
+/**
+ * The connected daemon serves `agent.handOff`
+ * (`client.hello` `server.capabilities.agentHandOff: 1`). Without it the
+ * resume prompt offers no Hand off.
+ */
+export const selectAgentHandOffSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.agentHandOff === 1,
+);
+
+/**
+ * The connected daemon runs local Whisper transcription
+ * (`server.capabilities.localWhisper === 1`): the `whisper` voice provider
+ * and `voice.whisperModels.*`. False while the principal snapshot is not
+ * ready and on older daemons, which hide the option entirely.
+ */
+export const selectLocalWhisperSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.localWhisper === 1,
 );
 
 /**

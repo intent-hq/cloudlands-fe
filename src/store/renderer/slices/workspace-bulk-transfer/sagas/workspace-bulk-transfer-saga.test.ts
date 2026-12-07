@@ -7,7 +7,11 @@ const mocks = vi.hoisted(() => ({
   toastWarning: vi.fn(),
   listeners: new Map<string, (data: unknown) => void>(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+  }),
+);
 vi.mock('$lib/components/patterns/notify', () => ({ notify: { warning: mocks.toastWarning } }));
 
 import { createCollection, getItems } from '@themislib/themis/utils/collections/collection-utils';

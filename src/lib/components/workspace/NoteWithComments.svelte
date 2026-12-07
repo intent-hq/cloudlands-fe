@@ -106,6 +106,10 @@
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 
   import { selectWorkspaceNavigationHistory } from '$store/renderer/slices/workspace-navigation/workspace-navigation-selectors';
+  import {
+    findClickableFileLinkElement,
+    registerClickedFileLink,
+  } from '$features/navigation/pending-file-link';
   import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { selectIsRawNoteViewEnabled } from '$store/renderer/slices/transient-ui/transient-ui-selectors';
   import { createTiptapTaskListMarked } from '$lib/utils/tiptap-task-list-extension';
@@ -722,6 +726,7 @@
     if (!element) return;
 
     const markdownPasteHandler = (event: ClipboardEvent) => {
+      if (event.target instanceof HTMLTextAreaElement) return;
       const clipboardData = event.clipboardData;
       if (!clipboardData) return;
 
@@ -1313,8 +1318,16 @@
         const sourcePanelId = panelElement?.getAttribute('data-panel-id') ?? undefined;
         const wsId = workspace?.id;
         if (wsId) {
+          const clickedEl =
+            (event.target instanceof Element ? event.target.closest<HTMLElement>('code') : null) ??
+            findClickableFileLinkElement(event.target);
+          registerClickedFileLink(clickedEl, wsId, filePath);
           appStore.dispatch(
-            openWorkspaceFile(wsId, filePath, { openInAdjacentPanel, sourcePanelId }),
+            openWorkspaceFile(wsId, filePath, {
+              openInAdjacentPanel,
+              sourcePanelId,
+              preferDiffIfChanged: true,
+            }),
           );
         }
       },
@@ -2210,20 +2223,19 @@
 
   <!-- Editor Container -->
   <div class="editor-container flex flex-col min-h-0 relative flex-1 overflow-hidden">
-    <!-- Version History View -->
-    <section
-      class="note-content-container flex-1 pt-6 overflow-y-auto"
-      id="version-history-content"
-      class:hidden={!showVersionHistory}
-    >
-      <NoteVersionHistory
-        {workspace}
-        {noteId}
-        currentContent={currentNoteContent}
-        visible={showVersionHistory}
-        onRestore={handleRestoreVersion}
-      />
-    </section>
+    {#if showVersionHistory}
+      <section
+        class="note-content-container flex-1 pt-6 overflow-y-auto"
+        id="version-history-content"
+      >
+        <NoteVersionHistory
+          {workspace}
+          {noteId}
+          currentContent={currentNoteContent}
+          onRestore={handleRestoreVersion}
+        />
+      </section>
+    {/if}
 
     <!-- Editor Content with relative positioning for comments -->
     <section

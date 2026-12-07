@@ -36,6 +36,7 @@ import { LiveSetupScriptsClient } from './live-setup-scripts-client';
 import { LiveSkillsClient } from './live-skills-client';
 import { LiveSpecialistsClient } from './live-specialists-client';
 import { LiveStatsClient } from './live-stats-client';
+import { LiveStorageClient } from './live-storage-client';
 import { LiveVoiceClient } from './live-voice-client';
 import { LiveSystemClient } from './live-system-client';
 import { LiveServerClient } from './live-server-client';
@@ -63,6 +64,7 @@ export class LiveAppClient implements AppClient {
   readonly models = new LiveModelsClient();
   readonly providers = new LiveProvidersClient();
   readonly stats = new LiveStatsClient();
+  readonly storage = new LiveStorageClient();
   readonly voice = new LiveVoiceClient();
 
   readonly chat = new LiveChatClient();

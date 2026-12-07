@@ -14,6 +14,7 @@
   } from '$store/renderer/slices/inline-visuals/inline-visuals-slice';
   import { submitChatMessage } from '$features/agent/chat-submission';
   import {
+    prepareChatHandOffCarry,
     submitPreparedChatMessage,
     type PreparedChatDraftCapture,
   } from '$features/agent/prepare-chat-submission';
@@ -127,6 +128,7 @@
     releaseChatInterestLease,
   } from '$features/agent/utils/chat-interest-leases';
   import { selectNoteById } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
+  import { specDisplayTitle } from '$lib/notes/spec-title';
   import {
     selectWorkspaceTasks,
     selectWorkspaceTasksInitialized,
@@ -389,14 +391,13 @@
   import { Skeleton } from '$lib/components/ui/skeleton';
   import AttentionRequestBanner from './AttentionRequestBanner.svelte';
   import AgentPlacementNotice from '$features/remote-machines/AgentPlacementNotice.svelte';
+  import AgentStatusBar from '$features/remote-machines/AgentStatusBar.svelte';
   import { selectHomeOpeningNodeId } from '$features/workspace-home/workspace-home-selectors';
   import {
     agentCloudStartFailure,
-    agentCloudStarting,
     agentCloudWaking,
   } from '$features/remote-machines/agent-location';
   import { selectRemoteMachine } from '$features/remote-machines/remote-machines-selectors';
-  import { StartLineHosts } from '$features/remote-machines/start-line-hosts.svelte';
   import {
     getMessageNavigationStartScrollTop,
     getUserMessageNavigationItems,
@@ -509,6 +510,20 @@
   import ChatContentLane from './ChatContentLane.svelte';
   import ChatTurnNotice from './ChatTurnNotice.svelte';
   import GoalStrip from '$features/conversation-goal/components/GoalStrip.svelte';
+  import ResumeCostPrompt from '$features/resume-cost/components/ResumeCostPrompt.svelte';
+  import HandOffAgentModal from '$features/resume-cost/components/HandOffAgentModal.svelte';
+  import ContextUsageIndicator from '$features/resume-cost/components/ContextUsageIndicator.svelte';
+  import type { HandOffCarry, HandOffPrepareOutcome } from '$features/resume-cost/utils/hand-off';
+  import { contextActionAvailability } from '$features/resume-cost/utils/context-usage-metrics';
+  import { resumePromptForSend } from '$features/resume-cost/resume-cost-gate';
+  import { selectResumePromptThresholdTokens } from '$features/resume-cost/resume-cost-selectors';
+  import { agentCompactRequested } from '$features/resume-cost/resume-cost-slice';
+  import type { ResumeChoice, ResumePromptInfo } from '$features/resume-cost/resume-cost-types';
+  import {
+    selectAgentCompactSupported,
+    selectAgentHandOffSupported,
+  } from '$store/renderer/slices/principal/principal-selectors';
+  import { selectHidesAgentCreationActions } from '$store/renderer/slices/workspace/workspace-selectors';
   import { goalCommandSendRequested } from '$features/conversation-goal/conversation-goal-actions';
   import { isGoalCommandText } from '$features/conversation-goal/utils/goal-command';
   import { goalErrorMessage } from '$features/conversation-goal/utils/goal-error-message';
@@ -653,6 +668,10 @@
   // search, prompt chips and operational spacing follow the same rule.
   const reasoningAsText = $derived(rendersReasoningAsText($agentSession$));
   const agentSessionIsStreaming$ = selectAgentSessionIsStreaming(agentIdStore);
+  const compactSupported$ = selectAgentCompactSupported();
+  const handOffSupported$ = selectAgentHandOffSupported();
+  const resumeThreshold$ = selectResumePromptThresholdTokens();
+  const hidesAgentCreation$ = selectHidesAgentCreationActions(workspaceIdStore);
   const agentMessages$ = selectAgentMessages(agentIdStore);
   const autocompleteActive$ = selectAutocompleteActive();
   const submissionDisplay$ = selectAgentSubmissionDisplay(agentIdStore, workspaceIdStore);
@@ -822,17 +841,14 @@
   // notice) in place of the generic one; the error still blocks the queue.
   const cloudStartFailed = $derived(!$chatError$ && !!agentCloudStartFailure($agentSession$));
   const turnFailureError = $derived(cloudStartFailed ? null : effectiveError);
-  // While the agent's cloud machine starts or wakes, the working row shows its
-  // line in place of the phase line; the notice below leaves the start out then.
+  // While the agent's paused cloud machine wakes, the working row shows its line
+  // in place of the phase line. Its start shows in the status bar on top.
   const agentMachineIdStore = writable<string | undefined>(undefined);
   $effect(() => {
     agentMachineIdStore.set($agentSession$?.nodeId);
   });
   const agentMachine$ = selectRemoteMachine(agentMachineIdStore);
-  const cloudPhaseLine = $derived(
-    agentCloudStarting($agentSession$) || agentCloudWaking($agentSession$, $agentMachine$),
-  );
-  const startLineHosts = new StartLineHosts();
+  const cloudWaking = $derived(agentCloudWaking($agentSession$, $agentMachine$));
 
   const latestAssistantForTelemetry = $derived.by(() => {
     for (let index = $agentMessages$.length - 1; index >= 0; index -= 1) {
@@ -2657,7 +2673,7 @@
       return {
         type: isSpec ? 'spec' : 'note',
         noteId,
-        title: note?.title || (isSpec ? m.chat_shared_spec_label() : undefined),
+        title: isSpec ? specDisplayTitle(note?.title) : note?.title || undefined,
         kind: isSpec ? 'spec' : 'note',
       };
     }
@@ -2733,8 +2749,12 @@
             panelId,
             tabId: tab.id,
             type: isSpec ? 'spec' : 'note',
-            label:
-              tab.title || (isSpec ? m.chat_shared_spec_label() : m.chat_shared_note_fallback()),
+            label: isSpec
+              ? specDisplayTitle(
+                  selectNoteById.select(appStore.state, tab.workspaceId ?? workspace.id, tab.noteId)
+                    ?.title ?? tab.title,
+                )
+              : tab.title || m.chat_shared_note_fallback(),
             noteId: tab.noteId,
             checked: false,
             isActive: isActiveTab,
@@ -2932,12 +2952,19 @@
   // Transcript reveal deferral: keep the indeterminate skeleton up until the
   // resubscribe snapshot applies (or the saga-owned bounded recovery clears
   // the gate). Utility-footer reads populate independently after reveal.
-  const deferTranscriptReveal = $derived(
+  const switchBackRevealPending = $derived(
     shouldDeferTranscriptReveal({
       awaitingSwitchBackSnapshot: $awaitingSwitchBackSnapshot$,
       transcriptHydratedOnce: $transcriptHydratedOnce$,
       hasPendingInitialPrompt: Boolean(pendingInitialPrompt),
     }),
+  );
+  // The agent whose transcript this instance showed when it was hidden. A
+  // same-instance return keeps that painted transcript instead of swapping in
+  // the skeleton (text → blank → text); the snapshot then updates it in place.
+  let retainedTranscriptAgentId = $state<string | null>(null);
+  const deferTranscriptReveal = $derived(
+    switchBackRevealPending && retainedTranscriptAgentId !== agentId,
   );
 
   // Share the focused chat's suggestions with the hardware joystick ring, which
@@ -4685,6 +4712,11 @@
     path: 'same-instance' | 'remount';
     restoreTop: number | null;
     awayMs: number | null;
+    /**
+     * A retained transcript stays painted while its closed subscription
+     * reopens: hold the viewport and land only on the fresh snapshot.
+     */
+    retained?: { gateSeen: boolean };
   };
   let pendingReturnLanding: ReturnLanding | null = null;
   let returnLandingRevealed = false;
@@ -4736,6 +4768,8 @@
       if (active === wasActiveForReturn) return;
       wasActiveForReturn = active;
       if (!active) {
+        retainedTranscriptAgentId =
+          !deferTranscriptReveal && $agentMessages$.length > 0 ? agentId || null : null;
         deactivatedAt = performance.now();
         // Kept current by handleBottomStateChange while the user scrolled;
         // the hidden container itself no longer reports its position.
@@ -4754,13 +4788,24 @@
         hasCachedScroll: deactivatedScroll !== undefined,
       });
       let restoreTop: number | null = null;
+      // The switch-back gate arms only after this effect (and sometimes a
+      // frame later), so detect the reopening subscription the way the
+      // gate does: hydrated before, no current snapshot.
+      const retained =
+        retainedTranscriptAgentId === agentId &&
+        $transcriptHydratedOnce$ &&
+        $transcriptSnapshotMeta$ === undefined
+          ? { gateSeen: false }
+          : undefined;
       if (kind === 'workspace') {
         // Landing rule on every workspace return, divider included: re-arm
         // the entry latch and the one-shot divider entry scroll.
         latchedDividerSessionAgentId = null;
         hasAppliedNewMessagesEntryScroll = false;
         dividerRelatchEpoch += 1;
-        shouldFollowBottom = true;
+        // Follow starts at the landing; following the stale tail now would
+        // snap to rows the divider landing then scrolls away from.
+        shouldFollowBottom = !retained;
       } else if (deactivatedScroll) {
         // Also restores follow when a navigation that dropped it bailed out
         // because the panel went inactive.
@@ -4772,27 +4817,53 @@
         path: 'same-instance',
         restoreTop,
         awayMs: deactivatedAt === null ? null : Math.round(performance.now() - deactivatedAt),
+        retained,
       });
     });
   });
 
-  // Reveal: the transcript (not the skeleton) is rendered again.
+  // Reveal: the switch-back snapshot has landed (a retained transcript stays
+  // painted meanwhile, so land on fresh rows, not on its stale tail).
   $effect(() => {
     void returnLandingEpoch;
     const container = scrollContainer;
-    if (
-      !isActive ||
-      deferTranscriptReveal ||
-      !container ||
-      $agentMessages$.length === 0 ||
-      returnLandingRevealed
-    )
+    const snapshotPresent = $transcriptSnapshotMeta$ !== undefined;
+    const historyPending = $initialHistoryPending$;
+    if (switchBackRevealPending) {
+      const retained = untrack(() => pendingReturnLanding?.retained);
+      if (retained) retained.gateSeen = true;
       return;
+    }
+    if (!isActive || !container || $agentMessages$.length === 0 || returnLandingRevealed) return;
     untrack(() => {
       const landing = pendingReturnLanding;
       if (!landing) return;
+      // Until the gate has armed and cleared (snapshot or bounded timeout).
+      if (landing.retained && !landing.retained.gateSeen && !snapshotPresent) return;
+      // Progressive history latches the unread divider only at completion.
+      if (landing.retained && snapshotPresent && historyPending) return;
       returnLandingRevealed = true;
-      void tick().then(() => applyReturnLanding(landing, 0));
+      void tick().then(() => {
+        if (
+          landing.retained &&
+          landing.kind === 'workspace' &&
+          pendingReturnLanding === landing &&
+          !returnLandingUserInput
+        ) {
+          // After the tick the unread divider has latched. Land on it
+          // directly and without animation: enabling follow first would snap
+          // to the bottom, and a running animation would override the
+          // safety net.
+          const anchor = newMessagesDividerAnchorId;
+          if (anchor && !hasAppliedNewMessagesEntryScroll && !showSearch) {
+            hasAppliedNewMessagesEntryScroll = true;
+            void scrollToNewMessagesDivider(anchor, { instant: true });
+            return;
+          }
+          shouldFollowBottom = true;
+        }
+        applyReturnLanding(landing, 0);
+      });
       scheduleReturnSafetyNet({
         now: () => performance.now(),
         schedule: (fn, ms) => {
@@ -4879,7 +4950,7 @@
       seek: $fetchingHistorySeek$ || seekLandingPending,
     };
     const busy =
-      deferTranscriptReveal ||
+      switchBackRevealPending ||
       fetching.older ||
       fetching.gap ||
       fetching.seek ||
@@ -6215,7 +6286,7 @@
   // (forceRenderAndFindMessage drops it) so streaming growth doesn't yank the
   // viewport down. Falls back to today's scroll-to-bottom if the anchor never
   // renders.
-  async function scrollToNewMessagesDivider(anchorMessageId: string) {
+  async function scrollToNewMessagesDivider(anchorMessageId: string, { instant = false } = {}) {
     const getContainer = beginScrollNavigation();
     const anchorElement = await forceRenderAndFindMessage(anchorMessageId, getContainer);
     if (!getContainer() || !scrollContainer) return;
@@ -6252,7 +6323,7 @@
       scrollContainer.clientHeight,
       scrollContainer.scrollHeight,
     );
-    if (prefersReducedMotion()) {
+    if (instant || prefersReducedMotion()) {
       scrollContainer.scrollTop = entryScrollTop;
     } else {
       smoothScrollToPosition(entryScrollTop, undefined, getContainer);
@@ -7118,8 +7189,130 @@
     return true;
   }
 
+  // Resume cost (PROTOCOL `methods/agents.md` "Resume cost"): before a user
+  // send re-sends a large, cache-expired context, ask first. The draft stays
+  // in the composer until a choice sends it; Cancel keeps it.
+  let resumePrompt = $state.raw<{
+    agentId: string;
+    text: string;
+    source: ChatSendSource;
+    info: ResumePromptInfo;
+  } | null>(null);
+  let handOffDraft = $state.raw<{
+    agentId: string;
+    text: string;
+    source: ChatSendSource;
+    carry: HandOffCarry;
+    cleanup: Parameters<typeof performLocalSendCleanup>[0];
+    capture?: PreparedChatDraftCapture;
+    prepareCarry?: (signal: AbortSignal) => Promise<HandOffPrepareOutcome>;
+  } | null>(null);
+
+  // The composer as an ordinary send reads it: attachments and checked notes
+  // ride on the successor's first message, and the context an ordinary send
+  // passes as stdinContext is appended to its text.
+  function readComposerForSend() {
+    return {
+      contextItems: [
+        ...getContextItems(),
+        ...(inputComponent?.getInlineImageContextItems?.() ?? []),
+        ...(inputComponent?.getMentionContextItems?.() ?? []),
+      ],
+      checkedPanels: selectCheckedPanels.select(appStore.state),
+      checkedSelections: selectCheckedSelections.select(appStore.state),
+      noteIds: selectCheckedNoteIds.select(appStore.state),
+      pickedMentions: inputComponent?.getPickedMentionsMetadata?.(),
+    };
+  }
+
+  function openHandOffFromDraft(text: string, source: ChatSendSource) {
+    const plan = planChatSend(source, text, readComposerForSend);
+    const fields = plan.fields as {
+      contextItems?: ContextItem[];
+      imageBlocks?: HandOffCarry['imageBlocks'];
+      fileBlocks?: HandOffCarry['fileBlocks'];
+      noteIds?: string[];
+      workspaceContextStr?: string;
+    };
+    const capture = source === 'composer' ? draftManager.captureDraft() : null;
+    const hasEvidence = !!capture?.attachments.some((item) => item.screen !== undefined);
+    handOffDraft = {
+      agentId,
+      text,
+      source,
+      carry: {
+        ...(!hasEvidence && fields.imageBlocks?.length ? { imageBlocks: fields.imageBlocks } : {}),
+        ...(!hasEvidence && fields.fileBlocks?.length ? { fileBlocks: fields.fileBlocks } : {}),
+        ...(fields.noteIds?.length ? { noteIds: fields.noteIds } : {}),
+        ...(fields.workspaceContextStr ? { contextText: fields.workspaceContextStr } : {}),
+      },
+      cleanup: plan.cleanup,
+      ...(hasEvidence && capture
+        ? {
+            capture,
+            prepareCarry: (signal: AbortSignal) =>
+              prepareChatHandOffCarry({
+                capture,
+                drafts: draftManager,
+                items: fields.contextItems ?? [],
+                text,
+                noteIds: fields.noteIds,
+                signal,
+                warm: recordingWarm,
+              }),
+          }
+        : {}),
+    };
+  }
+
+  function handleResumeChoice(choice: ResumeChoice) {
+    const held = resumePrompt;
+    resumePrompt = null;
+    if (!held || held.agentId !== agentId || choice === 'cancel') return;
+    if (choice === 'handOff') {
+      openHandOffFromDraft(held.text, held.source);
+      return;
+    }
+    handleSend(held.text, held.source, choice);
+  }
+
+  function handleContextCompact() {
+    if (!workspace || !agentId) return;
+    return appStore.dispatch(agentCompactRequested(workspace.id, agentId));
+  }
+
+  function handleContextHandOff() {
+    if (!workspace || !agentId) return;
+    flushPendingDraftWrite();
+    openHandOffFromDraft(inputValue, 'composer');
+  }
+
+  const contextActions = $derived(
+    contextActionAvailability({
+      session: $agentSession$,
+      compactSupported: $compactSupported$,
+      handOffSupported: $handOffSupported$,
+      hidesAgentCreation: $hidesAgentCreation$,
+      isResponding: $agentIsResponding$,
+    }),
+  );
+
+  // The successor got the draft and its context: clear them as an ordinary
+  // send does, unless the user edited the composer since.
+  function handleHandOffDone() {
+    const held = handOffDraft;
+    handOffDraft = null;
+    if (held?.source !== 'composer') return;
+    // The successor tab may already have taken focus in this panel before
+    // `onDone` runs, so compare the captured draft without gating on `isActive`.
+    const unchanged = held.capture
+      ? draftManager.isCurrentDraft(held.capture, { allowInactive: true })
+      : inputValue.trim() === held.text.trim();
+    if (unchanged) void performLocalSendCleanup(held.cleanup);
+  }
+
   // Handle sending messages
-  function handleSend(text: string, source: ChatSendSource) {
+  function handleSend(text: string, source: ChatSendSource, resumeChoice?: 'send' | 'compact') {
     // Gather DOM state only. Validation, queue decisions, serialization,
     // shared/domain cleanup, and send side effects live in sagas.
     if (!workspace || !isActive) {
@@ -7132,20 +7325,18 @@
     }
     flushPendingDraftWrite();
     if (source === 'composer' && sendGoalCommand(text)) return;
+    if (!resumeChoice) {
+      const resume = resumePromptForSend(appStore.state, agentId);
+      if (resume) {
+        resumePrompt = { agentId, text, source, info: resume };
+        return;
+      }
+    }
+    const compactFirst = resumeChoice === 'compact' ? { compactFirst: true } : {};
 
     // A suggested prompt sends bare and leaves the composer intact; only a
     // composer submit reads (and afterwards clears) the composer's context.
-    const plan = planChatSend(source, text, () => ({
-      contextItems: [
-        ...getContextItems(),
-        ...(inputComponent?.getInlineImageContextItems?.() ?? []),
-        ...(inputComponent?.getMentionContextItems?.() ?? []),
-      ],
-      checkedPanels: selectCheckedPanels.select(appStore.state),
-      checkedSelections: selectCheckedSelections.select(appStore.state),
-      noteIds: selectCheckedNoteIds.select(appStore.state),
-      pickedMentions: inputComponent?.getPickedMentionsMetadata?.(),
-    }));
+    const plan = planChatSend(source, text, readComposerForSend);
     const userAppMessageId = createAppMessageId();
     const animateSend = !$agentIsResponding$ && !plan.hasAttachments;
 
@@ -7168,6 +7359,7 @@
           agentName,
           agentModel,
           isInitialWorkspaceAgent,
+          ...compactFirst,
         },
         signal: pending.controller.signal,
         warm: recordingWarm,
@@ -7198,6 +7390,7 @@
         agentName,
         agentModel,
         isInitialWorkspaceAgent,
+        ...compactFirst,
       })
     )
       return;
@@ -7782,9 +7975,9 @@
   </div>
 {/snippet}
 
-{#snippet cloudStartLine()}
+{#snippet cloudWakeLine()}
   {#if agentId}
-    <AgentPlacementNotice {agentId} phaseLine onPhaseLine={startLineHosts.register} />
+    <AgentPlacementNotice {agentId} phaseLine />
   {/if}
 {/snippet}
 
@@ -7928,6 +8121,34 @@
       {/key}
     {/if}
   {/snippet}
+
+  {#if resumePrompt && resumePrompt.agentId === agentId}
+    <ResumeCostPrompt
+      open
+      agentName={$agentSession$?.name || agentName}
+      info={resumePrompt.info}
+      onChoice={handleResumeChoice}
+    />
+  {/if}
+  {#if handOffDraft && handOffDraft.agentId === agentId && workspace && $agentSession$}
+    <HandOffAgentModal
+      open
+      workspaceId={workspace.id}
+      agent={$agentSession$}
+      draft={handOffDraft.text}
+      carry={handOffDraft.carry}
+      prepareCarry={handOffDraft.prepareCarry}
+      onDone={handleHandOffDone}
+      onCancel={() => (handOffDraft = null)}
+    />
+  {/if}
+
+  <!-- The agent's machine start and setup (hidden for a local agent or once it runs) -->
+  {#if workspace?.id && agentId}
+    {#key agentId}
+      <AgentStatusBar {agentId} homeOpeningNodeId={$homeOpeningNodeId$} />
+    {/key}
+  {/if}
   <!-- Pinned conversation goal (hidden when unset or unsupported) -->
   <GoalStrip
     workspaceId={workspace?.id}
@@ -8232,7 +8453,7 @@
                           {quotaExceeded}
                           {quotaRetryProviders}
                           {hasPendingPermission}
-                          startLine={cloudPhaseLine ? cloudStartLine : null}
+                          startLine={cloudWaking ? cloudWakeLine : null}
                           onRetry={gatedRetry}
                           onRetryWithModel={gatedRetryWithModel}
                           onRetryWithProvider={gatedRetryWithProvider}
@@ -8265,7 +8486,7 @@
                         {quotaExceeded}
                         {quotaRetryProviders}
                         {hasPendingPermission}
-                        startLine={cloudPhaseLine ? cloudStartLine : null}
+                        startLine={cloudWaking ? cloudWakeLine : null}
                         onRetry={gatedRetry}
                         onRetryWithModel={gatedRetryWithModel}
                         onRetryWithProvider={gatedRetryWithProvider}
@@ -8360,7 +8581,7 @@
                           {quotaExceeded}
                           {quotaRetryProviders}
                           {hasPendingPermission}
-                          startLine={cloudPhaseLine ? cloudStartLine : null}
+                          startLine={cloudWaking ? cloudWakeLine : null}
                           onRetry={gatedRetry}
                           onRetryWithModel={gatedRetryWithModel}
                           onRetryWithProvider={gatedRetryWithProvider}
@@ -8393,7 +8614,7 @@
                         {quotaExceeded}
                         {quotaRetryProviders}
                         {hasPendingPermission}
-                        startLine={cloudPhaseLine ? cloudStartLine : null}
+                        startLine={cloudWaking ? cloudWakeLine : null}
                         onRetry={gatedRetry}
                         onRetryWithModel={gatedRetryWithModel}
                         onRetryWithProvider={gatedRetryWithProvider}
@@ -8431,7 +8652,7 @@
                   {quotaExceeded}
                   {quotaRetryProviders}
                   {hasPendingPermission}
-                  startLine={cloudPhaseLine ? cloudStartLine : null}
+                  startLine={cloudWaking ? cloudWakeLine : null}
                   onRetry={gatedRetry}
                   onRetryWithModel={gatedRetryWithModel}
                   onRetryWithProvider={gatedRetryWithProvider}
@@ -8915,7 +9136,7 @@
                           {quotaExceeded}
                           {quotaRetryProviders}
                           {hasPendingPermission}
-                          startLine={cloudPhaseLine ? cloudStartLine : null}
+                          startLine={cloudWaking ? cloudWakeLine : null}
                           onRetry={gatedRetry}
                           onRetryWithModel={gatedRetryWithModel}
                           onRetryWithProvider={gatedRetryWithProvider}
@@ -9028,7 +9249,7 @@
                                   {quotaExceeded}
                                   {quotaRetryProviders}
                                   {hasPendingPermission}
-                                  startLine={cloudPhaseLine ? cloudStartLine : null}
+                                  startLine={cloudWaking ? cloudWakeLine : null}
                                   onRetry={gatedRetry}
                                   onRetryWithModel={gatedRetryWithModel}
                                   onRetryWithProvider={gatedRetryWithProvider}
@@ -9166,7 +9387,7 @@
                     {quotaExceeded}
                     {quotaRetryProviders}
                     {hasPendingPermission}
-                    startLine={cloudPhaseLine ? cloudStartLine : null}
+                    startLine={cloudWaking ? cloudWakeLine : null}
                     onRetry={gatedRetry}
                     onRetryWithModel={gatedRetryWithModel}
                     onRetryWithProvider={gatedRetryWithProvider}
@@ -9210,8 +9431,6 @@
         {#if workspace?.id && agentId}
           <AgentPlacementNotice
             {agentId}
-            phaseLineShown={startLineHosts.shown}
-            homeOpeningNodeId={$homeOpeningNodeId$}
             failedAt={effectiveFailedAt}
             queued={visibleQueuedMessages.length > 0}
             onRetry={failureTranscript.current.state === 'attempting' ? undefined : gatedRetry}
@@ -9328,7 +9547,7 @@
                       {quotaExceeded}
                       {quotaRetryProviders}
                       {hasPendingPermission}
-                      startLine={cloudPhaseLine ? cloudStartLine : null}
+                      startLine={cloudWaking ? cloudWakeLine : null}
                       onRetry={gatedRetry}
                       onRetryWithModel={gatedRetryWithModel}
                       onRetryWithProvider={gatedRetryWithProvider}
@@ -9611,6 +9830,20 @@
                           workspaceId={workspace.id}
                           {agentId}
                           class="pointer-events-none min-w-0 px-1"
+                        />
+                      {/if}
+                    {/snippet}
+                    {#snippet beforeSendAction()}
+                      {#if !isRetiredSession}
+                        <ContextUsageIndicator
+                          usage={$agentSession$?.contextUsage}
+                          thresholdTokens={$resumeThreshold$}
+                          cacheStateSupported={$compactSupported$}
+                          canCompact={contextActions.canCompact}
+                          compactDisabled={contextActions.compactDisabled}
+                          canHandOff={contextActions.canHandOff}
+                          onCompact={handleContextCompact}
+                          onHandOff={handleContextHandOff}
                         />
                       {/if}
                     {/snippet}

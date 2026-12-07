@@ -1,6 +1,10 @@
 import { expect, it, vi } from 'vitest';
 const request = vi.hoisted(() => vi.fn());
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: request,
+  }),
+);
 import { searchInvitationAccounts } from './invitation-account-search.client';
 it.each(['github', 'gitlab'] as const)(
   'sends the exact %s selected-host account search wire request',

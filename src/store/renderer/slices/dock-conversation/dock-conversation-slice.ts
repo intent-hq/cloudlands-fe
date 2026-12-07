@@ -2,7 +2,7 @@ import type { DockShortcutSelection, DockShortcutState } from '$shared/dock-shor
 import type { DockMediaSaveRequest, DockSavedMedia } from '$shared/dock-media-edit';
 import type { DockCaptureEditorSaveResult } from '$shared/dock-capture-editor';
 import type { DockMediaClipboardContent, DockPasteOrigin } from '$shared/dock-media-clipboard';
-import { createAction } from '@themislib/themis/utils/store/create-action';
+import { createAction, createAsyncAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
 import {
   createCollection,
@@ -51,11 +51,13 @@ import {
 import type { DockSpeechCapability } from '$shared/dock-speech';
 import type { DockEvidencePrivacyPane } from '$shared/dock-evidence-ipc';
 import type { DockAnnotationIssue, DockAnnotationMediaState } from '$shared/dock-annotation';
+import type { HandOffCarry } from '$features/resume-cost/utils/hand-off';
 import type {
   DockConversationAgent,
   DockConversationDraft,
   DockConversationState,
   DockConversationPrompt,
+  DockHandOffClearSnapshot,
   DockNativeSpeechState,
 } from './dock-conversation-types';
 
@@ -171,6 +173,22 @@ export const dockConversationDraftAdmitted = createAction<
 export const dockConversationCommandAdmitted = createAction<
   [workspaceId: string, agentId: string, revision: number, composerSubmissionId: string | null]
 >('dockConversation/commandAdmitted');
+/**
+ * A hand-off carried the dock draft (including attachments and screen evidence):
+ * clear this exact draft revision and drive the composer's explicit TipTap clear.
+ */
+export const dockConversationHandOffAdmitted = createAction<
+  [workspaceId: string, agentId: string, revision: number, composerSubmissionId: string | null]
+>('dockConversation/handOffAdmitted');
+/** Prepare the open dock pair's draft (including screen evidence) for `agent.handOff`. */
+export const prepareDockHandOffCarryRequested = createAsyncAction<
+  [prompt: DockConversationPrompt],
+  { ok: true; carry: HandOffCarry; clear: DockHandOffClearSnapshot } | { ok: false; error: string }
+>('dockConversation/prepareHandOffCarry', 'dockConversation/prepareHandOffCarryRequested');
+/** Clear the dock draft, context items and screen evidence after a successful hand-off. */
+export const clearDockHandOffDraftRequested = createAction<[snapshot: DockHandOffClearSnapshot]>(
+  'dockConversation/clearHandOffDraftRequested',
+);
 export const dockConversationDraftRecovered = createAction<
   [workspaceId: string, agentId: string, revision: number, contextFingerprint: string]
 >('dockConversation/draftRecovered');
@@ -672,6 +690,25 @@ dockConversationReducer.with(
         text: '',
         revision: revision + 1,
         // Context chips stay (a command never sends them).
+        clearRevision: revision + 1,
+        clearSubmissionId: composerSubmissionId ?? undefined,
+        retryRevision: undefined,
+      }),
+    };
+  },
+);
+dockConversationReducer.with(
+  dockConversationHandOffAdmitted,
+  (state, { payload: [ws, agent, revision, composerSubmissionId] }) => {
+    const draft = draftFor(state, ws, agent);
+    if (draft.revision !== revision) return state;
+    return {
+      ...state,
+      drafts: upsertItem(state.drafts, {
+        ...draft,
+        text: '',
+        revision: revision + 1,
+        hasAttachments: false,
         clearRevision: revision + 1,
         clearSubmissionId: composerSubmissionId ?? undefined,
         retryRevision: undefined,

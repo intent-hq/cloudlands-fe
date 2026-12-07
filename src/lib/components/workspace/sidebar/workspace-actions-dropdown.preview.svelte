@@ -28,6 +28,7 @@
   import { PREVIEW_FIXTURE_TIMESTAMPS } from '$lib/component-catalog/preview-fixtures';
   import { WorkspaceStatus, type Workspace } from '$shared/types';
   import { store } from '$store/renderer/store';
+  import { setLabsRelatedWorkspacesEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import {
     removeWorkspaceEntity,
     setWorkspaceEntity,
@@ -42,6 +43,7 @@
 
   untrack(() => {
     admitLegacyPrincipal('owner', scenario === 'lineage' ? { workspaceLineage: 1 } : {});
+    store.dispatch(setLabsRelatedWorkspacesEnabled(scenario === 'lineage'));
     store.dispatch(
       setWorkspaceEntity({
         id: workspaceId,

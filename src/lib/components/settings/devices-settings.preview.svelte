@@ -20,10 +20,7 @@
     principalReceived,
   } from '$store/renderer/slices/principal/principal-slice';
 
-  import {
-    setLabsMultiplayerEnabled,
-    setLabsRemoteAgentsEnabled,
-  } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import { setLabsMultiplayerEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
 
   function setup(remote = false, multiplayer = false, tunnelEnabled = false) {
@@ -195,8 +192,6 @@
    */
   function setupPlatforms(disabled: Record<string, string[]> = {}, localAvailable = false) {
     const stop = setup();
-    const previousLabs = appStore.state.userPreferences.labsRemoteAgentsEnabled === true;
-    appStore.dispatch(setLabsRemoteAgentsEnabled(true));
     const enabledOnly = (connection: ConnectionRecord): ConnectionRecord =>
       connection.providers && disabled[connection.id]
         ? {
@@ -285,7 +280,7 @@
                   hosts: ['local.invalid'],
                   port: 5181,
                   fingerprint: 'FP:local',
-                  state: 'disconnected' as const,
+                  state: 'standby' as const,
                   runningAgents: 0,
                   addedAt: '2026-11-01T00:00:00Z',
                 },
@@ -323,7 +318,6 @@
           machines: [],
         }),
       );
-      appStore.dispatch(setLabsRemoteAgentsEnabled(previousLabs));
       stop();
     };
   }

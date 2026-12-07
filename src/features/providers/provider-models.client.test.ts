@@ -17,7 +17,11 @@ vi.mock('electron', () => ({ ipcMain: { handle: mocks.handle } }));
 vi.mock('$features/backend/main/backend.ipc', () => ({
   getBackendClientForIpcEvent: mocks.getBackend,
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+  }),
+);
 vi.mock('$store/renderer/store', async () => ({
   store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
     state: {},

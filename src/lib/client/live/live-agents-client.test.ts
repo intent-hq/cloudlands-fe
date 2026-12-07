@@ -3827,3 +3827,136 @@ describe('node agent wire compatibility', () => {
     },
   );
 });
+
+describe('resume cost (PROTOCOL methods/agents.md "Resume cost")', () => {
+  let backend: MockBackendHandle;
+  beforeEach(() => {
+    backend = installMockBackend();
+  });
+  afterEach(() => {
+    resetMockBackend();
+  });
+
+  it('reads contextUsage and compactable from an agent row', () => {
+    const usage = {
+      used: 250_000,
+      size: 1_000_000,
+      updatedAt: '2026-12-06T10:00:00Z',
+      cacheExpiresAt: '2026-12-06T11:00:00Z',
+      cacheLifetimeMs: 3_600_000,
+    };
+    const session = normalizeAgent({
+      id: 'agent-1',
+      workspaceId: 'ws-1',
+      contextUsage: usage,
+      compactable: true,
+    });
+    expect(session.contextUsage).toEqual(usage);
+    expect(session.compactable).toBe(true);
+  });
+
+  it('leaves both fields absent on an older row', () => {
+    const session = normalizeAgent({ id: 'agent-1', workspaceId: 'ws-1', compactable: false });
+    expect(session.contextUsage).toBeUndefined();
+    expect(session.compactable).toBeUndefined();
+  });
+
+  it('sends agent.handOff with only the fields it has', async () => {
+    const result = {
+      agentId: 'agent-new',
+      agentName: 'Backend Dev 2',
+      retired: true,
+      transferred: { prMonitors: 1, watches: 0, taskNoteId: 'task-1' },
+    };
+    backend.onRequest('agent.handOff', () => result);
+    const outcome = await new LiveAgentsClient().handOff({
+      workspaceId: 'ws-1',
+      fromAgentId: 'agent-old',
+      message: 'Kickoff',
+      model: 'gpt-5.5',
+      placement: { target: 'remote', nodeId: 'node-1' },
+      idempotencyKey: 'handoff-key-1',
+    });
+    expect(backend.requests[0]).toEqual({
+      method: 'agent.handOff',
+      params: {
+        fromAgentId: 'agent-old',
+        workspaceId: 'ws-1',
+        message: 'Kickoff',
+        model: 'gpt-5.5',
+        placement: { target: 'remote', nodeId: 'node-1' },
+        idempotencyKey: 'handoff-key-1',
+      },
+    });
+    expect(outcome).toEqual({ ok: true, result });
+  });
+
+  it("carries the draft's attachments and notes on the successor's first message", async () => {
+    backend.onRequest('agent.handOff', () => ({
+      agentId: 'agent-new',
+      agentName: 'New',
+      retired: true,
+      transferred: { prMonitors: 0, watches: 0 },
+    }));
+    const imageBlocks = [{ type: 'image' as const, attachmentId: 'img-1', mimeType: 'image/png' }];
+    const fileBlocks = [{ type: 'file' as const, attachmentId: 'file-1', fileName: 'log.txt' }];
+    await new LiveAgentsClient().handOff({
+      workspaceId: 'ws-1',
+      fromAgentId: 'agent-old',
+      message: 'Kickoff',
+      imageBlocks,
+      fileBlocks,
+      noteIds: ['note-1'],
+    });
+    expect(backend.requests[0]).toEqual({
+      method: 'agent.handOff',
+      params: {
+        fromAgentId: 'agent-old',
+        workspaceId: 'ws-1',
+        message: 'Kickoff',
+        imageBlocks,
+        fileBlocks,
+        noteIds: ['note-1'],
+      },
+    });
+  });
+
+  it('folds a daemon error into a failed outcome', async () => {
+    backend.onRequest('agent.handOff', () => {
+      throw new BackendError(
+        buildErrorPayload('REJECTED', 'agent is retired', { rpcCode: -32602 }),
+      );
+    });
+    expect(
+      await new LiveAgentsClient().handOff({
+        workspaceId: 'ws-1',
+        fromAgentId: 'agent-old',
+        message: 'Kickoff',
+      }),
+    ).toEqual({ ok: false, error: 'agent is retired' });
+  });
+
+  it('sends standalone agent.compact without thenMessage', async () => {
+    backend.onRequest('agent.compact', () => ({ success: true, compactionId: 'cmp-1' }));
+    const outcome = await new LiveAgentsClient().compact('agent-1', 'ws-1');
+    expect(outcome).toEqual({ ok: true, compactionId: 'cmp-1' });
+    expect(backend.requests[0]).toEqual({
+      method: 'agent.compact',
+      params: { agentId: 'agent-1', workspaceId: 'ws-1' },
+    });
+  });
+
+  it('flags agent_busy errors as busy failures on compact', async () => {
+    backend.onRequest('agent.compact', () => {
+      throw new BackendError(
+        buildErrorPayload('REJECTED', 'agent is busy', {
+          rpcCode: -32602,
+          data: { code: 'agent_busy' },
+        }),
+      );
+    });
+    const outcome = await new LiveAgentsClient().compact('agent-1', 'ws-1');
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.busy).toBe(true);
+  });
+});

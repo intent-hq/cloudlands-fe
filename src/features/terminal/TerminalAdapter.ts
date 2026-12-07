@@ -12,7 +12,6 @@ import * as AddOnSearch from '@xterm/addon-search';
 const SearchAddon = AddOnSearch.SearchAddon;
 import '@xterm/xterm/css/xterm.css';
 import { Logger } from '../../shared/logger';
-import { invoke as invokeIpc } from '../../shared/generated/ipc-client';
 import { appClient as defaultAppClient } from '$lib/client';
 import type { AppClient, TerminalsClient } from '$lib/client';
 import { TerminalStateMachine, TerminalState } from './terminal-state-machine';
@@ -20,12 +19,11 @@ import { TerminalBufferManager } from './terminal-buffer-manager';
 import { TerminalThemeManager } from './terminal-theme-manager';
 import { terminalHistoryTracker } from './terminal-history-tracker';
 import { disposeXtermAfterViewportSync } from './utils/xterm-lifecycle';
-import { isGitHubUrl } from '$shared/utils/link-helpers';
+import { handleTerminalLinkClick } from './utils/terminal-link';
 import { m } from '$shared/paraglide/messages.js';
 import { sanitizeCommandForDisplay } from '$shared/utils/sanitize-credentials';
 import { dispatchWindowEvent } from '$lib/utils/window-events';
 import { store as appStore } from '$store/renderer/store';
-import { ROOT_WORKSPACE_ID } from '$shared/types/branded-ids';
 import { isTerminalPassthroughChord } from './terminal-app-chords';
 import {
   closeActiveTerminalRequested,
@@ -183,7 +181,7 @@ export class TerminalAdapter {
     this.xterm = new Terminal({
       allowProposedApi: true,
       // OSC 8 hyperlinks: xterm's default opens a blank window and then loads the link in it.
-      linkHandler: { activate: (_event, uri) => this.handleLinkClick(uri) },
+      linkHandler: { activate: (event, uri) => this.handleLinkClick(event, uri) },
       fontFamily: initialFontFamily,
       fontSize: 13,
       lineHeight: 1.2,
@@ -206,9 +204,9 @@ export class TerminalAdapter {
     this.fitAddon = new FitAddon();
     this.xterm.loadAddon(this.fitAddon);
 
-    // Custom link handler to open URLs in browser panel instead of popup
-    this.webLinksAddon = new WebLinksAddon((_event, uri) => {
-      this.handleLinkClick(uri);
+    // Route plain URLs through the unified link handler (same as chat and notes)
+    this.webLinksAddon = new WebLinksAddon((event, uri) => {
+      this.handleLinkClick(event, uri);
     });
     this.xterm.loadAddon(this.webLinksAddon);
 
@@ -1862,58 +1860,16 @@ export class TerminalAdapter {
   }
 
   /**
-   * Handle link clicks - open URLs in browser panel instead of popup.
-   * GitHub URLs and root-terminal links open in the external browser. Loopback URLs are
-   * resolved through browser:resolve-url (rewrite → probe → tunnel) BEFORE
-   * the browser panel opens, so remote-mode links land on the daemon host or
-   * a tunnel port (the embedded browser never resolves).
+   * Route link clicks (plain URLs and OSC 8 hyperlinks) through the unified
+   * link handler so terminal links match chat and notes.
    */
-  private handleLinkClick(uri: string): void {
-    try {
-      // GitHub URLs, and links in root terminals (no workspace browser panel), open externally
-      if (isGitHubUrl(uri) || this.workspaceId === ROOT_WORKSPACE_ID) {
-        logger.debug('Opening terminal link in external browser', {
-          uri,
-          workspaceId: this.workspaceId,
-        });
-        void invokeIpc('shell:openExternal', { url: uri });
-        return;
-      }
-
-      // Resolve loopback URLs, then open the browser panel on the result.
-      void import('$lib/utils/browser-link-open')
-        .then(({ resolveBrowserLinkForOpen }) => resolveBrowserLinkForOpen(uri))
-        .catch((): { url: string; requestedUrl?: string } => ({ url: uri }))
-        .then((resolved) => {
-          import('$features/layout/panel-layout-adapter')
-            .then(({ getPanelLayoutManager }) => {
-              const layoutManager = getPanelLayoutManager(this.workspaceId);
-              layoutManager.openBrowserPanel(
-                resolved.url,
-                undefined,
-                undefined,
-                resolved.requestedUrl,
-              );
-              logger.debug('Opened URL in browser panel', {
-                uri,
-                resolvedUrl: resolved.url,
-                workspaceId: this.workspaceId,
-              });
-            })
-            .catch((err) => {
-              logger.warn('Failed to open URL in browser panel, falling back to external browser', {
-                uri,
-                error: err,
-              });
-              // Fallback to external browser
-              void invokeIpc('shell:openExternal', { url: resolved.url });
-            });
-        });
-    } catch (err) {
-      logger.warn('Failed to handle link click', { uri, error: err });
-      // Fallback to external browser
-      void invokeIpc('shell:openExternal', { url: uri });
-    }
+  private handleLinkClick(event: MouseEvent, uri: string): void {
+    void handleTerminalLinkClick(event, uri, {
+      workspaceId: this.workspaceId,
+      container: this.container,
+      returnFocusElement: this.xterm.textarea,
+      hasSelection: () => this.xterm.hasSelection?.() ?? false,
+    });
   }
 
   /**

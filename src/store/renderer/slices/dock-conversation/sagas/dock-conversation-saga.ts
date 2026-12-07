@@ -78,6 +78,9 @@ import {
   releaseChatInterestLease,
 } from '$features/agent/utils/chat-interest-leases';
 import { admitChatMessage } from '$features/agent/chat-submission';
+import { resumePromptForSend } from '$features/resume-cost/resume-cost-gate';
+import { dockResumePromptOpened } from '$features/resume-cost/resume-cost-slice';
+import { handOffCarryFromPrepared } from '$features/resume-cost/utils/hand-off-carry';
 import { requestChatMessageRetry } from '$features/agent/chat-submission-retry';
 import { hydrateAgentQueue } from '$features/agent/agent-queue-read-service';
 import { getPrincipalActionContext } from '../../principal/principal-context';
@@ -118,7 +121,10 @@ import {
   dockConversationDraftRestored,
   dockConversationDraftShared,
   dockConversationDraftAdmitted,
+  dockConversationHandOffAdmitted,
   dockConversationDraftRecovered,
+  prepareDockHandOffCarryRequested,
+  clearDockHandOffDraftRequested,
   dockConversationDeliveryTracked,
   dockConversationDeliverySettled,
   dockConversationRetryArmed,
@@ -499,9 +505,8 @@ function* sendReply(
   const clickedDraft = draft
     ? { text: prompt?.text ?? draft.text, revision: draft.revision }
     : null;
-  const evidence: DockComposerEvidence | null = hasDockEvidence(liveEvidence)
-    ? structuredClone(liveEvidence!)
-    : null;
+  const evidence: DockComposerEvidence | null =
+    liveEvidence && hasDockEvidence(liveEvidence) ? structuredClone(liveEvidence) : null;
   const sendItems = evidenceMessageItems(clickedItems, evidence);
   const blocks = extractAttachmentBlocks(sendItems);
   if (
@@ -603,6 +608,30 @@ function* sendReply(
     // The click owns this immutable snapshot. Edits made during validation are
     // a different draft revision and must neither be sent nor cleared here.
     if (!clickedDraft) return;
+    // Resume cost: before a user send re-sends a large, cache-expired context,
+    // hold it for the resume prompt. The draft stays; an answer resends it.
+    if (!prompt?.resumeChoice) {
+      const resume = resumePromptForSend(appStore.state, agentId, { session: target });
+      if (resume) {
+        yield* put(
+          dockResumePromptOpened(
+            {
+              workspaceId,
+              agentId,
+              text: clickedDraft.text,
+              contextItems: structuredClone(promptItems),
+              draftRevision: clickedDraft.revision,
+              contextFingerprint,
+              ...(evidenceFingerprint ? { evidenceFingerprint } : {}),
+              ...(prompt?.forceSubmit ? { forceSubmit: true } : {}),
+              ...(prompt?.submissionId ? { submissionId: prompt.submissionId } : {}),
+            },
+            resume,
+          ),
+        );
+        return;
+      }
+    }
     timing?.stage('preparation');
     const payload = yield* call(prepareEvidenceMessage, {
       timing,
@@ -658,6 +687,7 @@ function* sendReply(
         ...payload,
         userAppMessageId: appMessageId,
         submission: { scope: admitted.scope, id: admitted.submission.id },
+        ...(prompt?.resumeChoice === 'compact' ? { compactFirst: true } : {}),
       }),
     );
     yield* reconcileDeliveries();
@@ -782,6 +812,196 @@ function* reconcileDeliveries(): SagaGenerator<void> {
     }
   }
 }
+function* prepareHandOffCarry(
+  action: ReturnType<typeof prepareDockHandOffCarryRequested>,
+): SagaGenerator<void> {
+  const [prompt] = action.payload;
+  const { workspaceId, agentId, generation, authority } = appStore.state.dockConversation;
+  if (
+    !workspaceId ||
+    !agentId ||
+    !authority ||
+    prompt.workspaceId !== workspaceId ||
+    prompt.agentId !== agentId ||
+    !current(generation, authority) ||
+    !selectWorkspaceParticipationContext.select(appStore.state, workspaceId)
+  ) {
+    yield* put(action.success({ ok: false, error: m.dock_conversation_sendFailed_error() }));
+    return;
+  }
+  const draft = getItem(
+    appStore.state.dockConversation.drafts,
+    JSON.stringify([workspaceId, agentId]),
+  );
+  const pairItems = selectComposerContextItems.select(appStore.state, workspaceId, agentId);
+  const liveEvidence = evidenceOf(workspaceId, agentId);
+  const contextFingerprint = JSON.stringify(pairItems);
+  const evidence: DockComposerEvidence | null =
+    liveEvidence && hasDockEvidence(liveEvidence) ? structuredClone(liveEvidence) : null;
+  const evidenceFingerprint = evidence ? dockEvidenceFingerprint(evidence) : undefined;
+  // Fail closed if the draft, context items or screen evidence changed after the
+  // resume prompt froze this send (e.g. via shared draft sync or the annotation bar).
+  if (
+    !draft ||
+    (prompt.draftRevision !== undefined && draft.revision !== prompt.draftRevision) ||
+    (prompt.contextFingerprint !== undefined && contextFingerprint !== prompt.contextFingerprint) ||
+    (prompt.evidenceFingerprint !== undefined &&
+      evidenceFingerprint !== prompt.evidenceFingerprint) ||
+    (prompt.evidenceFingerprint === undefined &&
+      prompt.draftRevision !== undefined &&
+      evidenceFingerprint !== undefined)
+  ) {
+    yield* put(action.success({ ok: false, error: m.dock_conversation_sendFailed_error() }));
+    return;
+  }
+  const evidenceOwned = new Set([
+    ...dockEvidenceImageItemIds(liveEvidence),
+    ...dockClipItemIds(liveEvidence),
+  ]);
+  const promptItems = prompt.contextItems;
+  const clickedItems = structuredClone([
+    ...promptItems,
+    ...pairItems.filter(
+      (row) => evidenceOwned.has(row.id) && !promptItems.some((item) => item.id === row.id),
+    ),
+  ]);
+  const sendItems = evidenceMessageItems(clickedItems, evidence);
+  const blocks = extractAttachmentBlocks(sendItems);
+  if (
+    hasBlockingAttachments(clickedItems) ||
+    !!liveEvidence?.capture.pending ||
+    !!liveEvidence?.images.some((image) => image.mediaError) ||
+    !!liveEvidence?.clips.some((clip) => clip.mediaError) ||
+    (liveEvidence?.insertions.length ?? 0) > 0 ||
+    liveEvidence?.dictation?.status === 'transcribing' ||
+    liveEvidence?.clips.some((clip) => clip.status === 'recording' || clip.status === 'placing') ||
+    !validDockWireTokens(prompt.text, evidence ?? undefined)
+  ) {
+    yield* put(action.success({ ok: false, error: m.dock_conversation_sendFailed_error() }));
+    return;
+  }
+  const ordinaryFiles = clickedItems.filter(
+    (item) =>
+      item.type === 'file' && !item.imageData && !item.imageMimeType && !evidenceOwned.has(item.id),
+  ).length;
+  if (ordinaryFiles > DOCK_EVIDENCE_LIMITS.files) {
+    yield* put(
+      action.success({
+        ok: false,
+        error: m.dock_composer_fileLimit_error({
+          limit: formatInteger(DOCK_EVIDENCE_LIMITS.files),
+        }),
+      }),
+    );
+    return;
+  }
+  const binding = captureDockPlacementBinding();
+  let preparationActive = true;
+  try {
+    const target = yield* call([appClient.agents, appClient.agents.get], agentId, workspaceId);
+    if (!current(generation, authority)) {
+      yield* put(action.success({ ok: false, error: m.dock_conversation_sendFailed_error() }));
+      return;
+    }
+    if (
+      !target ||
+      target.workspaceId !== workspaceId ||
+      target.retiredAt ||
+      target.pendingDeleteAt ||
+      target.status === 'deleted'
+    )
+      throw new Error('unavailable');
+    const payload = yield* call(prepareEvidenceMessage, {
+      workspaceId,
+      agentId,
+      evidence,
+      clickedItems,
+      sendItems,
+      clickedPayload: {
+        wsId: workspaceId,
+        text: prompt.text,
+        contextItems: sendItems,
+        // Checked panels and selections are already in the modal's editable message;
+        // leave empty so `prepareEvidenceMessage` returns only screen-evidence context.
+        workspaceContextStr: '',
+        ...(blocks.imageBlocks.length ? { imageBlocks: blocks.imageBlocks } : {}),
+        ...(blocks.fileBlocks.length ? { fileBlocks: blocks.fileBlocks } : {}),
+      },
+      binding,
+      service: dockMediaNativeService(),
+      current: () => preparationActive && current(generation, authority),
+      onRecord: (record: DockImagePlacementRecord) =>
+        appStore.dispatch(dockEvidencePlacementRecorded(workspaceId, agentId, record)),
+    });
+    if (!current(generation, authority) || !payload) {
+      yield* put(action.success({ ok: false, error: m.dock_conversation_sendFailed_error() }));
+      return;
+    }
+    yield* put(
+      action.success({
+        ok: true,
+        carry: handOffCarryFromPrepared(payload),
+        clear: {
+          workspaceId,
+          agentId,
+          revision: draft.revision,
+          contextFingerprint,
+          ...(evidenceFingerprint ? { evidenceFingerprint } : {}),
+          composerSubmissionId: prompt.submissionId ?? null,
+        },
+      }),
+    );
+  } catch (error) {
+    sendLogger.warn('Dock hand-off preparation failed', dockSendFailure(error, 'admission'));
+    yield* put(
+      action.success({
+        ok: false,
+        error:
+          error instanceof DockSendError && error.code === 'image-budget-exceeded'
+            ? m.dock_conversation_imageBudget_error()
+            : m.dock_conversation_sendFailed_error(),
+      }),
+    );
+  } finally {
+    preparationActive = false;
+  }
+}
+function* clearHandOffDraft(
+  action: ReturnType<typeof clearDockHandOffDraftRequested>,
+): SagaGenerator<void> {
+  const [snapshot] = action.payload;
+  const { workspaceId, agentId } = snapshot;
+  const dock = appStore.state.dockConversation;
+  if (!dock.authority || dock.authority !== getPrincipalActionContext(appStore.state)) return;
+  const draft = getItem(dock.drafts, JSON.stringify([workspaceId, agentId]));
+  if (!draft || draft.revision !== snapshot.revision) return;
+  if (
+    snapshot.contextFingerprint !==
+    JSON.stringify(selectComposerContextItems.select(appStore.state, workspaceId, agentId))
+  )
+    return;
+  const liveEvidence = evidenceOf(workspaceId, agentId);
+  const liveEvidenceFingerprint =
+    liveEvidence && hasDockEvidence(liveEvidence)
+      ? dockEvidenceFingerprint(liveEvidence)
+      : undefined;
+  if (snapshot.evidenceFingerprint !== liveEvidenceFingerprint) return;
+  yield* put(
+    dockConversationHandOffAdmitted(
+      workspaceId,
+      agentId,
+      snapshot.revision,
+      snapshot.composerSubmissionId ?? null,
+    ),
+  );
+  if (snapshot.evidenceFingerprint !== undefined) {
+    yield* put(dockEvidenceCleared(workspaceId, agentId, snapshot.evidenceFingerprint));
+    if (evidenceOf(workspaceId, agentId)?.annotation)
+      yield* put(dockEvidenceAnnotationEndRequested(workspaceId, agentId));
+  }
+  yield* put(setComposerContextItems(workspaceId, agentId, []));
+  yield* put(chatDraftClearRequested(workspaceId, agentId));
+}
 export function* dockConversationSaga(): SagaGenerator<void> {
   yield* fork(dockContextLinksSaga);
   yield* fork(dockShortcutSaga);
@@ -829,6 +1049,8 @@ export function* dockConversationSaga(): SagaGenerator<void> {
   // Each generation owns its synchronous sending guard; an older target
   // awaiting validation must not suppress a newly selected target's send.
   yield* takeEvery([sendDockConversationRequested, retryDockConversationSendRequested], sendReply);
+  yield* takeEvery(prepareDockHandOffCarryRequested, prepareHandOffCarry);
+  yield* takeEvery(clearDockHandOffDraftRequested, clearHandOffDraft);
   // Canonical chat-read owns submission action watchers. The companion observes
   // their resulting state solely to reconcile its own draft revision.
   yield* takeEveryFromSelector(selectPendingSubmissionsState, function* () {

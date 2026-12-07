@@ -33,15 +33,17 @@ const mocks = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   BrowserWindow: { fromWebContents: (sender: object) => mocks.windows.get(sender) ?? null },
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  capturePrMonitorSession: (...args: unknown[]) => mocks.capture(...args),
-  onMonitorReconnected: (handler: () => void) => {
-    mocks.reconnect = handler;
-    return () => {
-      mocks.reconnect = undefined;
-    };
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    capturePrMonitorSession: (...args: unknown[]) => mocks.capture(...args),
+    onMonitorReconnected: (handler: () => void) => {
+      mocks.reconnect = handler;
+      return () => {
+        mocks.reconnect = undefined;
+      };
+    },
+  }),
+);
 const channels = IPC_CHANNELS.BACKEND.PR_MONITOR;
 const disposers: Array<() => void> = [];
 afterEach(() => {

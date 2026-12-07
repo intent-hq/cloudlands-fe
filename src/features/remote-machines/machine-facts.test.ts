@@ -118,9 +118,9 @@ describe('machineRowProviders', () => {
     ]);
   });
 
-  it('uses the last report of a disconnected machine (its idle state)', () => {
+  it('uses the last report of a standby machine', () => {
     expect(
-      machineRowProviders(device, machine({ state: 'disconnected' }), noNames).map(
+      machineRowProviders(device, machine({ state: 'standby' }), noNames).map(
         (provider) => provider.id,
       ),
     ).toEqual(['claude-code', 'codex', 'unsloth']);
@@ -163,7 +163,7 @@ describe('machineRowLoad', () => {
   });
 
   it('is null while the machine is not connected: the last count says nothing about now', () => {
-    for (const state of ['disconnected', 'unreachable', 'revoked', 'update-required'] as const)
+    for (const state of ['standby', 'unreachable', 'revoked', 'update-required'] as const)
       expect(machineRowLoad(withCapacity(state))).toBeNull();
   });
 
@@ -189,7 +189,7 @@ describe('machineRowResources', () => {
   it('is null while not connected, and for an older runner that sends none', () => {
     expect(
       machineRowResources(
-        machine({ state: 'disconnected', capabilities: { providers: [], resources } }),
+        machine({ state: 'standby', capabilities: { providers: [], resources } }),
       ),
     ).toBeNull();
     expect(machineRowResources(machine())).toBeNull();

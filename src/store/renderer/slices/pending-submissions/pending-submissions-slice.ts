@@ -15,6 +15,7 @@ import {
 import {
   removeWorkspaceEntity,
   resetWorkspaceState,
+  setWorkspaceEntities,
   setWorkspaceEntity,
   replaceWorkspaceList,
   bulkUpdateWorkspaceEntities,
@@ -440,10 +441,23 @@ pendingSubmissionsReducer.with(bulkUpdateWorkspaceEntities, (state, { payload: [
     state,
   ),
 );
-pendingSubmissionsReducer.with(setWorkspaceEntity, (state, { payload: [workspace, options] }) =>
-  workspace.pendingDeleteAt
+function applyWorkspaceEntityRights(
+  state: PendingSubmissionsState,
+  workspace: Workspace,
+  detailRead = false,
+): PendingSubmissionsState {
+  return workspace.pendingDeleteAt
     ? forgetWorkspace(state, workspace.id)
-    : applyParticipationRights(state, workspace.id, workspace, options?.detailRead === true),
+    : applyParticipationRights(state, workspace.id, workspace, detailRead);
+}
+pendingSubmissionsReducer.with(setWorkspaceEntity, (state, { payload: [workspace, options] }) =>
+  applyWorkspaceEntityRights(state, workspace, options?.detailRead === true),
+);
+pendingSubmissionsReducer.with(setWorkspaceEntities, (state, { payload: [workspaces] }) =>
+  workspaces.reduce<PendingSubmissionsState>(
+    (next, workspace) => applyWorkspaceEntityRights(next, workspace),
+    state,
+  ),
 );
 pendingSubmissionsReducer.with(
   replaceWorkspaceList,

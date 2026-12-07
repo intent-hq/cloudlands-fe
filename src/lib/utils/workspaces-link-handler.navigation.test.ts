@@ -35,7 +35,11 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   >()),
   selectCurrentWorkspace: { select: () => ({ id: 'globally-active-workspace' }) },
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.backendRequest }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+  }),
+);
 vi.mock('./navigation.client', () => ({ navigateToRoute: mocks.navigateToRoute }));
 vi.mock('./show-workspace', () => ({ openAndShowWorkspace: mocks.show }));
 vi.mock('./open-message', () => ({ openMessage: mocks.openMessage }));
@@ -105,6 +109,7 @@ describe('handleIntentLink panel navigation', () => {
         filePathIsLiteral: true,
         openInAdjacentPanel: false,
         sourcePanelId: 'panel-chat',
+        preferDiffIfChanged: true,
       }),
     );
     expect(mocks.backendRequest).not.toHaveBeenCalled();
@@ -122,6 +127,7 @@ describe('handleIntentLink panel navigation', () => {
         line: 10,
         openInAdjacentPanel: false,
         sourcePanelId: 'panel-chat',
+        preferDiffIfChanged: true,
       }),
     );
     expect(mocks.backendRequest).not.toHaveBeenCalled();
@@ -141,6 +147,7 @@ describe('handleIntentLink panel navigation', () => {
         filePathIsLiteral: true,
         openInAdjacentPanel: false,
         sourcePanelId: 'panel-chat',
+        preferDiffIfChanged: true,
       }),
     );
     expect(mocks.show).not.toHaveBeenCalled();
@@ -159,6 +166,7 @@ describe('handleIntentLink panel navigation', () => {
         line: 10,
         openInAdjacentPanel: true,
         sourcePanelId: 'panel-chat',
+        preferDiffIfChanged: true,
       }),
     );
     expect(mocks.navigateToRoute).not.toHaveBeenCalled();
@@ -177,6 +185,7 @@ describe('handleIntentLink panel navigation', () => {
         filePathIsLiteral: true,
         openInAdjacentPanel: false,
         sourcePanelId: undefined,
+        preferDiffIfChanged: true,
       }),
     );
   });

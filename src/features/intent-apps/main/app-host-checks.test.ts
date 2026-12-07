@@ -105,10 +105,16 @@ describe('app window chrome page', () => {
     expect(html).toContain('data-intent-app-revoke-close');
   });
 
-  it('shows a sheet for a prompt or a secret request', () => {
-    expect(chromeShowsSheet({ confirm: null, prompt: null, secret: null })).toBe(false);
+  it('shows a sheet for revoke confirmation, a prompt or a secret request', () => {
+    expect(
+      chromeShowsSheet({ revokeConfirm: false, confirm: null, prompt: null, secret: null }),
+    ).toBe(false);
+    expect(
+      chromeShowsSheet({ revokeConfirm: true, confirm: null, prompt: null, secret: null }),
+    ).toBe(true);
     expect(
       chromeShowsSheet({
+        revokeConfirm: false,
         confirm: { requestId: 'grant-1', path: '/x', detail: 'd', flags: [] },
         prompt: null,
         secret: null,
@@ -116,6 +122,7 @@ describe('app window chrome page', () => {
     ).toBe(true);
     expect(
       chromeShowsSheet({
+        revokeConfirm: false,
         confirm: null,
         prompt: null,
         secret: { requestId: 'r', name: 'A', reason: null },

@@ -3,7 +3,6 @@ import { connectionsListReceived } from '$store/renderer/slices/connections/conn
 import { selectConnections } from '$store/renderer/slices/connections/connections-selectors';
 import { connectionStatusChanged } from '$store/renderer/slices/daemon-health/daemon-health-slice';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import {
   remoteMachineOperationStarted,
   remoteMachinesLoaded,
@@ -33,7 +32,6 @@ export type NodesPreviewState =
   | 'unreachable'
   | 'wrong-token'
   | 'backend-unsupported'
-  | 'labs-off'
   | 'orchestrator-host'
   | InvitePreviewState;
 
@@ -52,7 +50,6 @@ type InvitePreviewState =
   | 'invite-update-required'
   | 'invite-not-owner'
   | 'invites-unsupported'
-  | 'invite-labs-off'
   | 'link-version';
 
 export const NODE_INVITE_SECRET = 'invite-secret-value';
@@ -164,7 +161,6 @@ function exposed(connection: ConnectionRecord, runningAgents = 0): RemoteMachine
 export function setupNodesFixture(state: NodesPreviewState) {
   const before = store.state;
   const previousConnections = selectConnections.select(before);
-  const previousLabs = before.userPreferences?.labsRemoteAgentsEnabled === true;
   const nodes: ConnectionRecord[] =
     state === 'no-nodes' ||
     state === 'added-machine' ||
@@ -176,7 +172,6 @@ export function setupNodesFixture(state: NodesPreviewState) {
       'unreachable',
       'wrong-token',
       'backend-unsupported',
-      'labs-off',
       'orchestrator-host',
     ].includes(state)
       ? []
@@ -210,7 +205,6 @@ export function setupNodesFixture(state: NodesPreviewState) {
   );
   store.dispatch(connectionStatusChanged('connected'));
   store.dispatch(backendReconnected());
-  store.dispatch(setLabsRemoteAgentsEnabled(state !== 'labs-off' && state !== 'invite-labs-off'));
   const exposedRows =
     state === 'machines-and-nodes'
       ? [exposed(GPU_RIG, 2), exposed(MACHINES[2])]
@@ -244,7 +238,6 @@ export function setupNodesFixture(state: NodesPreviewState) {
     unreachable: { code: 'unreachable', routes: ['192.0.2.20:7443', 'tc-gpu-rig'] },
     'wrong-token': { code: 'rejected' },
     'backend-unsupported': { code: 'backend-unsupported', node: 'GPU rig' },
-    'labs-off': { code: 'labs-off', node: 'GPU rig' },
     'invite-used': { code: 'node-invite-used', node: 'Lab node' },
     'invite-expired': { code: 'node-invite-expired', node: 'Lab node' },
     'invite-revoked': { code: 'node-invite-revoked', node: 'Lab node' },
@@ -265,7 +258,6 @@ export function setupNodesFixture(state: NodesPreviewState) {
     'invite-update-required': { code: 'machine-update-required', node: 'Lab node' },
     'invite-not-owner': { code: 'invite-not-owner', node: 'Lab node' },
     'invites-unsupported': { code: 'invites-unsupported', node: 'Lab node' },
-    'invite-labs-off': { code: 'labs-off', node: 'Lab node' },
     'link-version': { code: 'link-version' },
   };
   const failure = failures[state];
@@ -280,7 +272,6 @@ export function setupNodesFixture(state: NodesPreviewState) {
   return () => {
     store.dispatch(pasteClosed());
     store.dispatch(rowHighlighted(null));
-    store.dispatch(setLabsRemoteAgentsEnabled(previousLabs));
     store.dispatch(backendReconnected());
     store.dispatch(
       connectionsListReceived({

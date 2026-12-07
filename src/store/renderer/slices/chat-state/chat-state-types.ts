@@ -440,6 +440,12 @@ export interface SendMessagePayload {
   queuedMessageId?: string;
   /** Whether saga-owned stop orchestration should run before sending. */
   forceSubmit?: boolean;
+  /**
+   * Resume cost (PROTOCOL `methods/agents.md`): the user chose Compact first,
+   * so the send compacts the idle agent's context and delivers this message
+   * after it (`agent.compact { thenMessage }`) instead of `agent.sendMessage`.
+   */
+  compactFirst?: boolean;
   /** Agent name used for reinitializing chat on workspace change */
   agentName?: string;
   /** Agent model used for reinitializing chat on workspace change */

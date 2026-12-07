@@ -12,10 +12,11 @@ import { describe, expect, it } from 'vitest';
 import {
   baselineCounts,
   findBaselineGrowth,
-  lintRuleFromRepoConfig,
   loadBaseline,
   readComparisonBaseline,
+  updateBaselineCommand,
 } from './lib/baseline-ratchet.js';
+import { RATCHET_LINT_TIMEOUT, ratchetLintCounts } from './lib/ratchet-lint.js';
 import rule from './no-module-level-svelte-store.js';
 
 const root = process.cwd();
@@ -24,6 +25,7 @@ const ruleName = 'no-module-level-svelte-store';
 // `{ "count": N }`; lower it as stores move to Redux and delete the file at zero.
 const baselineTree = loadBaseline({ cwd: root, rules: [ruleName] });
 const baseline = baselineCounts(baselineTree[ruleName]) ?? {};
+const updateCommand = updateBaselineCommand(ruleName);
 const ruleId = `intent/${ruleName}`;
 
 const sourceRelative = 'src/features/example/example-state.ts';
@@ -164,25 +166,32 @@ describe('no-module-level-svelte-store baseline ratchet', () => {
 
   // Lints every file the real `eslint.config.js` lints (same rule entry, same global
   // ignores), so this ratchet and `pnpm lint` cannot disagree on scope.
-  it('matches today’s stores exactly: no stale count, no new store', async () => {
-    const { [ruleId]: current } = await lintRuleFromRepoConfig({ cwd: root, ruleIds: ruleId });
+  it(
+    'matches today’s stores exactly: no stale count, no new store',
+    async () => {
+      const { [ruleId]: current } = await ratchetLintCounts(ruleId);
 
-    const stale = Object.fromEntries(
-      Object.entries(baseline)
-        .filter(([file, count]) => (current[file] ?? 0) < count)
-        .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
-    );
-    expect(stale, 'lower or remove these baseline counts; the stores were removed').toEqual({});
-    const grown = Object.fromEntries(
-      Object.entries(current)
-        .filter(([file, count]) => count > (baseline[file] ?? 0))
-        .map(([file, count]) => [file, { baseline: baseline[file] ?? 0, current: count }]),
-    );
-    expect(
-      grown,
-      'new module-level Svelte stores; put shared state in a Redux slice instead of raising the baseline',
-    ).toEqual({});
-  }, 240_000);
+      const stale = Object.fromEntries(
+        Object.entries(baseline)
+          .filter(([file, count]) => (current[file] ?? 0) < count)
+          .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
+      );
+      expect(
+        stale,
+        `lower or remove these baseline counts; the stores were removed (run ${updateCommand})`,
+      ).toEqual({});
+      const grown = Object.fromEntries(
+        Object.entries(current)
+          .filter(([file, count]) => count > (baseline[file] ?? 0))
+          .map(([file, count]) => [file, { baseline: baseline[file] ?? 0, current: count }]),
+      );
+      expect(
+        grown,
+        `new module-level Svelte stores; put shared state in a Redux slice instead of raising the baseline; a rule new in this change records them with ${updateCommand}`,
+      ).toEqual({});
+    },
+    RATCHET_LINT_TIMEOUT,
+  );
 });
 
 tester.run('no-module-level-svelte-store', rule, {

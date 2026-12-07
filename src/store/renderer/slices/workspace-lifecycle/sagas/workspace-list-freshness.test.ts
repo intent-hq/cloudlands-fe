@@ -7,6 +7,7 @@ import { selectPrincipalActionContext } from '../../principal/principal-selector
 import {
   ensureWorkspacesLoaded,
   loadWorkspacesRequested,
+  setWorkspaceEntities,
   setWorkspaceEntity,
   setWorkspaceHasLoaded,
 } from '../../workspace/workspace-slice';
@@ -117,5 +118,22 @@ describe('workspace list freshness', () => {
     dispatch(backendReconnected());
     await settle();
     expect(mock.list).not.toHaveBeenCalled();
+  });
+
+  // The plain list never carries retired rows: a bulk retired load that lands
+  // while the read is in flight must survive the list replacement it journals.
+  it('keeps rows a bulk upsert stored while the list read was in flight', async () => {
+    const resolve = deferredList();
+    dispatch(loadWorkspacesRequested());
+    await settle();
+    const retired = [
+      { id: 'ws-r1', title: 'r1', status: 'Retired' },
+      { id: 'ws-r2', title: 'r2', status: 'Retired' },
+    ] as Workspace[];
+    dispatch(setWorkspaceEntities(retired));
+    resolve();
+    await settle();
+    const ids = store.state.workspace.workspaces.ids;
+    expect(ids).toEqual(expect.arrayContaining(['ws-1', 'ws-r1', 'ws-r2']));
   });
 });

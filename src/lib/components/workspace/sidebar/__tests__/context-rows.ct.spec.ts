@@ -1,3 +1,4 @@
+import { promises as fs } from 'node:fs';
 import { expect, test } from '../../../../../test/ct-test';
 import ContextRowsPreview from '../context-rows.preview.svelte';
 
@@ -113,4 +114,45 @@ test('Spec and notes start collapsed and disclosure preserves note opening and w
     body: await component.screenshot(),
     contentType: 'image/png',
   });
+});
+
+test('Context sidebar downloads Spec and Note as .md files from the context menu', async ({
+  mount,
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(ContextRowsPreview, { props: { hierarchy: true } });
+
+  const specRow = component.locator('[data-note-id="spec"] [data-slot="list-item"]');
+  await specRow.focus();
+  await specRow.press('Shift+F10');
+  const specMenu = page.getByRole('menu');
+  await expect(specMenu).toBeVisible();
+  await testInfo.attach('context-spec-download-menu', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  });
+  const [specDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('menuitem', { name: 'Download as Markdown', exact: true }).click(),
+  ]);
+  expect(specDownload.suggestedFilename()).toBe('Spec.md');
+  const specPath = await specDownload.path();
+  expect(specPath).not.toBeNull();
+  const specBody = await fs.readFile(specPath!, 'utf-8');
+  expect(specBody).toContain('Implementation task 1');
+
+  const planRow = component.locator('[data-note-id="context-plan"] [data-slot="list-item"]');
+  await planRow.focus();
+  await planRow.press('Shift+F10');
+  const [planDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('menuitem', { name: 'Download as Markdown', exact: true }).click(),
+  ]);
+  expect(planDownload.suggestedFilename()).toBe('Implementation plan.md');
+  const planPath = await planDownload.path();
+  expect(planPath).not.toBeNull();
+  const planBody = await fs.readFile(planPath!, 'utf-8');
+  expect(planBody).toContain('Verify keyboard navigation');
 });

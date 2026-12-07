@@ -12,9 +12,11 @@ import { JsonRpcError } from '$features/backend/main/json-rpc-errors';
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 vi.mock(
   '$lib/electron-bridge',
   async () => await import('$store/renderer/utils/test-helpers/electron-bridge-mock'),

@@ -271,6 +271,7 @@ for (const withDiagram of [false, true]) {
     } else {
       await expect(page.getByText('A new plain note.', { exact: true })).toBeVisible();
     }
+    await expect(page.locator('#version-history-content')).toHaveCount(0);
   });
 }
 

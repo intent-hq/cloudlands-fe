@@ -60,7 +60,7 @@ describe('agentMachineLocation', () => {
     ).toBe(null);
   });
 
-  it('names the machine and platform from the agent alone (Labs flag off)', () => {
+  it('names the machine and platform from the agent alone', () => {
     expect(agentMachineLocation(remoteAgent())).toEqual({
       nodeId: 'node-mac',
       name: 'Mac mini',
@@ -239,6 +239,49 @@ describe('placementFailure', () => {
         'Mac mini',
       ),
     ).toEqual({ updateRequired: false, message: "Model gpt-6 isn't available on Mac mini." });
+  });
+
+  it('names the provider start for node-agent-start-failed errors', () => {
+    expect(
+      placementFailure(
+        { code: 'node-agent-start-failed', detail: 'request `initialize` timed out' },
+        'Mac mini',
+        'Claude Code',
+      ),
+    ).toEqual({
+      updateRequired: false,
+      message: 'Claude Code did not start (request `initialize` timed out)',
+    });
+    expect(
+      placementFailure(
+        { code: 'node-agent-start-failed', detail: 'request `initialize` timed out' },
+        'Mac mini',
+      ),
+    ).toEqual({
+      updateRequired: false,
+      message: 'The provider did not start (request `initialize` timed out)',
+    });
+    expect(
+      placementFailure({ code: 'node-agent-start-failed', detail: '' }, 'Mac mini', 'Claude Code'),
+    ).toEqual({
+      updateRequired: false,
+      message: 'Claude Code did not start.',
+    });
+    expect(
+      placementFailure(
+        {
+          code: 'node-agent-start-failed',
+          detail:
+            'the provider did not start (node-agent-start-failed: request `initialize` timed out)',
+        },
+        'Mac mini',
+        'Claude Code',
+      ),
+    ).toEqual({
+      updateRequired: false,
+      message:
+        'the provider did not start (node-agent-start-failed: request `initialize` timed out)',
+    });
   });
 });
 

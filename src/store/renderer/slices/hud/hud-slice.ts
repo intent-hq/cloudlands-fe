@@ -23,7 +23,11 @@ import type {
   DockPlacementSnapshot,
 } from '$shared/dock-placement';
 import type { Workspace, WorkspaceDisplayStatus } from '$shared/types';
-import { replaceWorkspaceList, setWorkspaceEntity } from '../workspace/workspace-slice';
+import {
+  replaceWorkspaceList,
+  setWorkspaceEntities,
+  setWorkspaceEntity,
+} from '../workspace/workspace-slice';
 import {
   EMPTY_HUD_GRID_FILTER,
   isHudTrackedAttentionValue,
@@ -471,6 +475,9 @@ hudReducer.with(hudDisplayStatusChanged, (state, { payload: [workspaceId, displa
 });
 hudReducer.with(setWorkspaceEntity, (state, { payload: [workspace] }) =>
   reconcileDisplayStatusOverride(state, [workspace]),
+);
+hudReducer.with(setWorkspaceEntities, (state, { payload: [workspaces] }) =>
+  reconcileDisplayStatusOverride(state, workspaces),
 );
 hudReducer.with(replaceWorkspaceList, (state, { payload: [workspaces] }) =>
   reconcileDisplayStatusOverride(state, workspaces),

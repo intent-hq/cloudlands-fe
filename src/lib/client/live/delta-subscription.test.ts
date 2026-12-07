@@ -28,59 +28,61 @@ const pendingListPages = new Map<string, () => void>();
 // Reject the next N `ws.list` reads of a token before serving its reply.
 const failListPages = new Map<string, number>();
 
-vi.mock('./backend-transport', () => ({
-  backendRequest: vi.fn((method: string, params?: unknown) => {
-    requestCalls.push({ method, params });
-    if (method.endsWith('.subscribe')) {
-      if (failNextSubscribes > 0) {
-        failNextSubscribes -= 1;
-        return Promise.reject(new Error('registration failed'));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn((method: string, params?: unknown) => {
+      requestCalls.push({ method, params });
+      if (method.endsWith('.subscribe')) {
+        if (failNextSubscribes > 0) {
+          failNextSubscribes -= 1;
+          return Promise.reject(new Error('registration failed'));
+        }
+        if (emptyNextSubscribes > 0) {
+          emptyNextSubscribes -= 1;
+          return Promise.resolve({});
+        }
+        channelIdSeq += 1;
+        const subscriptionId = `chan-${channelIdSeq}`;
+        if (deferChannelSubscribe) {
+          return new Promise((resolve) => {
+            channelSubscribeResolvers.push(() => resolve({ subscriptionId }));
+          });
+        }
+        return Promise.resolve({ subscriptionId });
       }
-      if (emptyNextSubscribes > 0) {
-        emptyNextSubscribes -= 1;
-        return Promise.resolve({});
+      if (method === 'ws.list') {
+        const token = String((params as { nextToken?: unknown } | undefined)?.nextToken ?? '');
+        const failures = failListPages.get(token) ?? 0;
+        if (failures > 0) {
+          failListPages.set(token, failures - 1);
+          return Promise.reject(new Error('page read failed'));
+        }
+        const reply = listPages.get(token);
+        if (reply === 'pending') {
+          return new Promise((resolve) => {
+            pendingListPages.set(token, () => resolve(listPages.get(`${token}:reply`)));
+          });
+        }
+        return reply === undefined ? Promise.reject(new Error('no page')) : Promise.resolve(reply);
       }
-      channelIdSeq += 1;
-      const subscriptionId = `chan-${channelIdSeq}`;
-      if (deferChannelSubscribe) {
-        return new Promise((resolve) => {
-          channelSubscribeResolvers.push(() => resolve({ subscriptionId }));
-        });
-      }
-      return Promise.resolve({ subscriptionId });
-    }
-    if (method === 'ws.list') {
-      const token = String((params as { nextToken?: unknown } | undefined)?.nextToken ?? '');
-      const failures = failListPages.get(token) ?? 0;
-      if (failures > 0) {
-        failListPages.set(token, failures - 1);
-        return Promise.reject(new Error('page read failed'));
-      }
-      const reply = listPages.get(token);
-      if (reply === 'pending') {
-        return new Promise((resolve) => {
-          pendingListPages.set(token, () => resolve(listPages.get(`${token}:reply`)));
-        });
-      }
-      return reply === undefined ? Promise.reject(new Error('no page')) : Promise.resolve(reply);
-    }
-    return Promise.resolve({ success: true });
+      return Promise.resolve({ success: true });
+    }),
+    onBackendNotification: vi.fn((handler: (n: { method: string; params?: unknown }) => void) => {
+      notifyHandler = handler;
+      return () => {
+        notifyHandler = null;
+      };
+    }),
+    // RESUB-1: capture the reconnect listener so tests can simulate a daemon
+    // restart deterministically.
+    onBackendReconnected: vi.fn((handler: () => void) => {
+      reconnectHandler = handler;
+      return () => {
+        reconnectHandler = null;
+      };
+    }),
   }),
-  onBackendNotification: vi.fn((handler: (n: { method: string; params?: unknown }) => void) => {
-    notifyHandler = handler;
-    return () => {
-      notifyHandler = null;
-    };
-  }),
-  // RESUB-1: capture the reconnect listener so tests can simulate a daemon
-  // restart deterministically.
-  onBackendReconnected: vi.fn((handler: () => void) => {
-    reconnectHandler = handler;
-    return () => {
-      reconnectHandler = null;
-    };
-  }),
-}));
+);
 
 import {
   createDeltaSubscription,

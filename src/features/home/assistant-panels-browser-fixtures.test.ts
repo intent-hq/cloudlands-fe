@@ -7,8 +7,13 @@ import { selectNoteById } from '$store/renderer/slices/workspace-notes/workspace
 import { readNoteRequested } from '$store/renderer/slices/workspace-notes/workspace-notes-slice';
 import { setupAssistantPanelsFixture } from './assistant-panels-browser-fixtures';
 import { startHomePreview } from './home-preview-lifecycle';
+import { startChatFixtureSagas } from '../../test/chat-fixture-sagas';
 
 vi.mock('$features/layout/tab-types/register-all', () => ({ registerAllTabTypes: vi.fn() }));
+vi.mock('../../test/chat-fixture-sagas', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../test/chat-fixture-sagas')>();
+  return { ...actual, startChatFixtureSagas: vi.fn(actual.startChatFixtureSagas) };
+});
 
 const stops: Array<() => void> = [];
 
@@ -110,3 +115,15 @@ it('preserves a replacement bridge when its preview stops', () => {
     window.electronAPI = previousBridge;
   }
 });
+
+it.each([false, true])(
+  'starts chat fixture sagas only when the preview owns the store (existing root: %s)',
+  (existingRoot) => {
+    vi.mocked(startChatFixtureSagas).mockClear();
+    if (existingRoot) stops.push(startRootStoreLifecycle(store, { startSagas: () => [] }));
+
+    stops.push(startHomePreview(() => []));
+
+    expect(startChatFixtureSagas).toHaveBeenCalledTimes(existingRoot ? 0 : 1);
+  },
+);

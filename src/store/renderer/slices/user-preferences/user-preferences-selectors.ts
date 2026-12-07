@@ -113,16 +113,6 @@ export const selectNativeReviewEnabled = store.createSelector((state) => {
 });
 
 /**
- * Entry-point policy for NEW remote setup and placement, not runtime capability.
- * Subscribe for visibility; re-read `.select(appStore.state)` at submission (and
- * after awaits) so disabling Labs also rejects stale controls/persisted choices.
- * Never use this to gate existing-session management, local execution or path/media safety.
- */
-export const selectLabsRemoteAgentsEnabled = store.createSelector((state) => {
-  return state.userPreferences?.labsRemoteAgentsEnabled === true;
-});
-
-/**
  * Entry-point policy for creating NEW plain-folder workspaces only. Never use this to
  * gate behavior of existing plain-folder workspaces (read `Workspace.plainFolder`).
  */
@@ -132,6 +122,10 @@ export const selectLabsPlainFolderWorkspacesEnabled = store.createSelector((stat
 
 export const selectLabsTabGroupsEnabled = store.createSelector((state) => {
   return state.userPreferences?.labsTabGroupsEnabled === true;
+});
+
+export const selectLabsRelatedWorkspacesEnabled = store.createSelector((state) => {
+  return state.userPreferences?.labsRelatedWorkspacesEnabled === true;
 });
 
 /** Labs: Set up a new machine over SSH. Off hides only the SSH install method. */
@@ -240,6 +234,10 @@ export const selectLanguagePreference = store.createSelector((state) => {
 
 export const selectGithubLinkDefaultAction = store.createSelector((state) => {
   return state.userPreferences?.githubLinkDefaultAction ?? 'show-choices';
+});
+
+export const selectTerminalLinkDefaultAction = store.createSelector((state) => {
+  return state.userPreferences?.terminalLinkDefaultAction ?? 'open-in-browser';
 });
 
 export const selectShortcutOverrides = store.createSelector((state) => {

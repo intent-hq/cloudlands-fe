@@ -41,6 +41,11 @@ const paths = {
     'prMonitor.debounceSeconds',
     'agents.maxTopLevelAgents',
     'agents.permissionPolicy',
+    // Resume cost (`agentCompact: 1`); older daemons list none of these.
+    'agents.resumePromptEnabled',
+    'agents.resumePromptThresholdTokens',
+    'agents.autoCompactEnabled',
+    'agents.autoCompactThresholdTokens',
   ],
   'workspace-api': [
     'workspaceApi.maxOutputChars',
@@ -57,6 +62,14 @@ const paths = {
     'sourceControl.github.exposeGitCredentialToChildren',
     'workspace.autoArchiveIdleAfterDays',
     'workspace.purgeArchivedAfterDays',
+  ],
+  storage: [
+    'storage.autoCleanupEnabled',
+    'storage.lowSpaceThresholdGb',
+    'storage.targetFreeSpaceGb',
+    'storage.predictHorizonHours',
+    'storage.idleArtifactAgeHours',
+    'storage.autoCleanupIncludeArchivedWorkspaces',
   ],
 } satisfies Partial<Record<SettingsFormKind, string[]>>;
 

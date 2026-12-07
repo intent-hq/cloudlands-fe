@@ -40,9 +40,13 @@ export function admitLegacyPrincipal(
     conversationGoal?: 1;
     agentSteer?: 1;
     remoteSetupRetry?: 1;
+    agentCompact?: 1;
+    agentHandOff?: 1;
     repoCreate?: 1;
     remoteScripts?: 1;
     workspaceLineage?: 1;
+    lineageSenderVerified?: 1;
+    localWhisper?: 1;
   } = {},
   daemonMode?: DaemonMode,
 ): void {

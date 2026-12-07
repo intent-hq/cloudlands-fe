@@ -206,6 +206,8 @@
         return m.onboarding_connect_cursorApiKeyProfile_name();
       case 'dsh':
         return m.onboarding_connect_dshApiKeyProfile_name();
+      case 'antigravity':
+        return m.onboarding_connect_antigravityApiKeyProfile_name();
       case 'auggie':
         return m.onboarding_connect_auggieTokenProfile_name();
     }
