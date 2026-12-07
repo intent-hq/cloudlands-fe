@@ -240,7 +240,14 @@
         }),
       ],
     },
-    'home-unread': { parentWorkspaceId: 'home-review', createdAt: '2026-09-22T09:00:00Z' },
+    'home-unread': {
+      parentWorkspaceId: 'home-review',
+      createdAt: '2026-09-22T09:00:00Z',
+      repositoryOwner: undefined,
+      repositoryName: 'local-tools',
+      repositoryPath: '/repos/local-tools',
+      pullRequests: [lineagePull(7, PullRequestStatus.Open, 'Draft the release checklist')],
+    },
     'home-ready': {
       parentWorkspaceId: 'home-running',
       createdAt: '2026-09-23T09:00:00Z',
@@ -253,6 +260,14 @@
       parentWorkspaceId: 'home-waiting',
       createdAt: '2026-09-25T09:00:00Z',
       pullRequests: [lineagePull(99, PullRequestStatus.Merged, 'Polish settings accessibility')],
+      home: {
+        homeId: 'home-lineage-detached',
+        nodeId: 'node-studio',
+        name: 'Studio Mac',
+        state: 'detached',
+        since: '2026-09-25T00:00:00Z',
+        lastBackupAt: '2026-09-24T23:00:00Z',
+      },
     },
     'home-archived': { parentWorkspaceId: 'home-waiting', createdAt: '2026-09-26T09:00:00Z' },
   };
@@ -748,7 +763,21 @@
                             ),
                           ],
                         }
-                      : {}),
+                      : workspace.id === 'home-waiting'
+                        ? {
+                            pullRequests: [
+                              lineagePull(5678, PullRequestStatus.Open, 'Ship sidebar updates'),
+                            ],
+                            home: {
+                              homeId: 'home-board-detached',
+                              nodeId: 'node-studio',
+                              name: 'Studio Mac',
+                              state: 'detached',
+                              since: '2026-09-28T00:00:00Z',
+                              lastBackupAt: '2026-09-27T23:00:00Z',
+                            },
+                          }
+                        : {}),
                   }
                 : scenario === 'board-repositories'
                   ? {

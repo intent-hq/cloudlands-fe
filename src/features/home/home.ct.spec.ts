@@ -367,6 +367,7 @@ test('Home board collaborator cards hide owner actions', async ({ mount, page },
 for (const { width, scenario, reason } of [
   { width: 900, scenario: 'board-long-content', reason: 'long names in a narrow desktop' },
   { width: 420, scenario: 'board-long-content', reason: 'stacked columns in a small window' },
+  { width: 394, scenario: 'board-long-content', reason: 'minimum 10rem columns' },
   { width: 900, scenario: 'board-repositories', reason: 'many repository columns' },
 ] as const) {
   test(`Home board keeps ${reason} reachable without horizontal scrolling`, async ({
@@ -386,12 +387,26 @@ for (const { width, scenario, reason } of [
       expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
         true,
       );
-      expect(
-        await card.evaluate(
-          (element) =>
-            element.querySelector('[data-home-card-footer]')?.getBoundingClientRect().height ?? 0,
-        ),
-      ).toBeLessThanOrEqual(28);
+      const footerChecks = await card.evaluate((element) => {
+        const cardRect = element.getBoundingClientRect();
+        const footer = element.querySelector<HTMLElement>('[data-home-card-footer]');
+        const pill = element.querySelector<HTMLElement>('[data-home-workspace-pr-badge]');
+        const time = element.querySelector<HTMLElement>('[data-home-card-time]');
+        const hasStateBadge = Boolean(
+          element.querySelector('[data-workspace-home-marker], [data-home-workspace-purged]'),
+        );
+        return {
+          hasStateBadge,
+          footerHeight: footer?.getBoundingClientRect().height ?? 0,
+          pillOverflow: pill ? pill.scrollWidth - pill.clientWidth : 0,
+          timeRightOverflow: time ? time.getBoundingClientRect().right - cardRect.right : 0,
+        };
+      });
+      if (!footerChecks.hasStateBadge) {
+        expect(footerChecks.footerHeight).toBeLessThanOrEqual(28);
+      }
+      expect(footerChecks.pillOverflow).toBeLessThanOrEqual(0);
+      expect(footerChecks.timeRightOverflow).toBeLessThanOrEqual(0.5);
       await card.focus();
       await page.keyboard.press('Shift+F10');
       await expect(
@@ -826,6 +841,7 @@ test('Home lineage cards keep repo, PR pill and activity on one line without tru
       const footer = element.querySelector<HTMLElement>('[data-home-card-footer]');
       const repo = element.querySelector<HTMLElement>('[data-home-card-repo]');
       const pill = element.querySelector<HTMLElement>('[data-home-workspace-pr-badge]');
+      const marker = element.querySelector<HTMLElement>('[data-workspace-home-marker]');
       const time = element.querySelector<HTMLElement>('[data-home-card-time]');
 
       const summaryLineHeight = summary ? parseFloat(getComputedStyle(summary).lineHeight) : 0;
@@ -833,6 +849,7 @@ test('Home lineage cards keep repo, PR pill and activity on one line without tru
       const footerRect = footer?.getBoundingClientRect() ?? null;
       const repoRect = repo?.getBoundingClientRect() ?? null;
       const pillRect = pill?.getBoundingClientRect() ?? null;
+      const markerRect = marker?.getBoundingClientRect() ?? null;
       const timeRect = time?.getBoundingClientRect() ?? null;
 
       return {
@@ -850,7 +867,9 @@ test('Home lineage cards keep repo, PR pill and activity on one line without tru
         repoWidth: repoRect?.width ?? 0,
         hasPill: pill !== null,
         pillWidth: pillRect?.width ?? 0,
-        items: [repoRect, pillRect, timeRect]
+        pillOverflow: pill ? pill.scrollWidth - pill.clientWidth : 0,
+        markerOverflow: marker ? marker.scrollWidth - marker.clientWidth : 0,
+        items: [repoRect, pillRect, markerRect, timeRect]
           .filter((rect): rect is DOMRect => rect !== null)
           .map((rect) => ({
             left: rect.left,
@@ -876,7 +895,11 @@ test('Home lineage cards keep repo, PR pill and activity on one line without tru
     }
     if (metrics.hasPill) {
       expect(metrics.pillWidth, `${metrics.id} PR pill remains visible`).toBeGreaterThan(0);
+      expect(metrics.pillOverflow, `${metrics.id} PR pill does not clip`).toBeLessThanOrEqual(0);
     }
+    expect(metrics.markerOverflow, `${metrics.id} home marker does not clip`).toBeLessThanOrEqual(
+      0,
+    );
     expect(metrics.timeRect?.width ?? 0, `${metrics.id} activity time visible`).toBeGreaterThan(0);
     expect(
       metrics.timeRect?.right ?? 0,
