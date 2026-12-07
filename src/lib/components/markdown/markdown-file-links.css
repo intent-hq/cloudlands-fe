@@ -1,6 +1,9 @@
 .markdown-viewer
   .markdown-content
-  :is(a[data-file-link='true'], code[data-file-path]:not(.code-block code)) {
+  :is(
+    a.is-file-path[data-file-link='true'],
+    code.is-file-path[data-file-path]:not(.code-block code)
+  ) {
   display: inline;
   cursor: pointer;
   font-family: var(--font-code);
@@ -22,10 +25,16 @@
 
 .markdown-viewer
   .markdown-content
-  :is(a[data-file-link='true'], code[data-file-path]:not(.code-block code)):hover,
+  :is(
+    a.is-file-path[data-file-link='true'],
+    code.is-file-path[data-file-path]:not(.code-block code)
+  ):hover,
 .markdown-viewer
   .markdown-content
-  :is(a[data-file-link='true'], code[data-file-path]:not(.code-block code)):focus-visible {
+  :is(
+    a.is-file-path[data-file-link='true'],
+    code.is-file-path[data-file-path]:not(.code-block code)
+  ):focus-visible {
   background: hsl(var(--muted) / 0.8);
   color: hsl(var(--foreground));
   text-decoration-color: currentColor;
@@ -35,41 +44,60 @@
 
 .markdown-viewer
   .markdown-content
-  :is(a[data-file-link='true'], code[data-file-path]:not(.code-block code)):focus-visible {
+  :is(
+    a.is-file-path[data-file-link='true'],
+    code.is-file-path[data-file-path]:not(.code-block code)
+  ):focus-visible {
   outline: 1px solid hsl(var(--ring));
   outline-offset: 1px;
 }
 
-.markdown-viewer .markdown-content a[data-file-link='true'] code {
+.markdown-viewer
+  .markdown-content
+  a.is-file-path[data-file-link='true']
+  code:not(.code-block code) {
   background: transparent;
   color: inherit;
   padding: 0;
   border-radius: 0;
   font-size: inherit;
+  font-family: inherit;
 }
 
 .dark
   .markdown-viewer
   .markdown-content
-  :is(a[data-file-link='true'], code[data-file-path]:not(.code-block code)) {
+  :is(
+    a.is-file-path[data-file-link='true'],
+    code.is-file-path[data-file-path]:not(.code-block code)
+  ) {
   background: hsl(var(--muted) / 0.45);
 }
 
 .dark
   .markdown-viewer
   .markdown-content
-  :is(a[data-file-link='true'], code[data-file-path]:not(.code-block code)):hover,
+  :is(
+    a.is-file-path[data-file-link='true'],
+    code.is-file-path[data-file-path]:not(.code-block code)
+  ):hover,
 .dark
   .markdown-viewer
   .markdown-content
-  :is(a[data-file-link='true'], code[data-file-path]:not(.code-block code)):focus-visible {
+  :is(
+    a.is-file-path[data-file-link='true'],
+    code.is-file-path[data-file-path]:not(.code-block code)
+  ):focus-visible {
   background: hsl(var(--muted) / 0.85);
 }
 
 .agent-font-monospace
   .markdown-viewer
   .markdown-content
-  :is(a[data-file-link='true'], code[data-file-path]:not(.code-block code)) {
+  :is(
+    a.is-file-path[data-file-link='true'],
+    code.is-file-path[data-file-path]:not(.code-block code)
+  ) {
   font-size: 0.92rem;
   font-family: inherit;
 }
