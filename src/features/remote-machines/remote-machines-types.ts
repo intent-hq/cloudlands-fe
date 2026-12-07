@@ -54,4 +54,9 @@ export interface RemoteMachinesState {
   pending: Record<string, RemoteMachineOperation>;
   /** Last failure per key (connection id for expose, machine id for remove, credential id for revoke). */
   failures: Record<string, RemoteMachineFailure>;
+  /**
+   * Failed setups of remote agents dismissed this session, by
+   * `agentSetupFailureKey`, so a later failure of the same agent shows.
+   */
+  dismissedSetupFailures: Record<string, true>;
 }

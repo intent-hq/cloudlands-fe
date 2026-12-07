@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import ArrowClockwiseIcon from 'phosphor-svelte/lib/ArrowClockwiseIcon';
   import BroomIcon from 'phosphor-svelte/lib/BroomIcon';
+  import FoldersIcon from 'phosphor-svelte/lib/FoldersIcon';
+  import GitBranchIcon from 'phosphor-svelte/lib/GitBranchIcon';
   import TrashIcon from 'phosphor-svelte/lib/TrashIcon';
   import { Badge, type BadgeColor } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
@@ -35,6 +37,7 @@
     selectSettingsFormEntries,
     selectSettingsFormError,
   } from '$store/renderer/slices/settings-events/settings-events-selectors';
+  import type { StorageStatusResponse } from '$lib/client/app-client';
   import type { SettingsFormValue } from '$store/renderer/slices/settings-events/settings-events-types';
   import {
     storageDeleteRequested,
@@ -55,6 +58,13 @@
     selectStorageStatus,
   } from '$store/renderer/slices/storage/storage-selectors';
   import StorageDiskChart from './StorageDiskChart.svelte';
+  import {
+    describeStorageItem,
+    formatStorageItemConfirmTarget,
+    matchesStorageSearch,
+  } from './storage-item-display';
+
+  let { previewStatus }: { previewStatus?: StorageStatusResponse } = $props();
 
   const GIB = 1024 * 1024 * 1024;
 
@@ -77,6 +87,7 @@
   let historyOpen = $state(false);
 
   onMount(() => {
+    if (previewStatus) return;
     appStore.dispatch(settingsFormOpened(identity, 'storage'));
     appStore.dispatch(
       settingsFormLoadRequested({ ...identity, requestId: crypto.randomUUID(), resource: 'load' }),
@@ -220,10 +231,11 @@
     }),
   );
 
-  const volume = $derived($status$?.volume ?? null);
-  const rate = $derived($status$?.rate ?? null);
-  const inventory = $derived($status$?.inventory ?? null);
-  const recentCleanups = $derived($status$?.recentCleanups ?? []);
+  const activeStatus = $derived(previewStatus ?? $status$);
+  const volume = $derived(activeStatus?.volume ?? null);
+  const rate = $derived(activeStatus?.rate ?? null);
+  const inventory = $derived(activeStatus?.inventory ?? null);
+  const recentCleanups = $derived(activeStatus?.recentCleanups ?? []);
   const deletingSet = $derived(new Set($deletingIds$));
 
   const usedPercent = $derived.by(() => {
@@ -233,15 +245,9 @@
 
   const filteredItems = $derived.by(() => {
     const items = inventory?.items ?? [];
-    const q = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
       if (selectedCategory !== 'all' && item.category !== selectedCategory) return false;
-      if (!q) return true;
-      return (
-        item.label.toLowerCase().includes(q) ||
-        item.path.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q)
-      );
+      return matchesStorageSearch(item, searchQuery, categoryLabel(item.category));
     });
   });
 
@@ -491,7 +497,7 @@
 
   <!-- Dual-axis disk space & rate chart -->
   <StorageDiskChart
-    history={$status$?.history ?? []}
+    history={activeStatus?.history ?? []}
     rangeHours={$rangeHours$}
     lowSpaceThresholdBytes={lowSpaceThresholdGb * GIB}
     onRangeChange={handleRangeChange}
@@ -547,7 +553,7 @@
         {/each}
       </div>
 
-      <div class="w-full sm:w-56">
+      <div class="w-full sm:w-64">
         <Input
           bind:value={searchQuery}
           placeholder={m.settings_storage_search_placeholder()}
@@ -572,27 +578,72 @@
       <div class="flex flex-col divide-y divide-border rounded-lg border border-border">
         {#each filteredItems as item (item.id)}
           {@const isDeleting = deletingSet.has(item.id)}
-          <div class="flex items-center gap-3 px-3.5 py-2.5">
+          {@const display = describeStorageItem(item)}
+          {@const confirmTarget = formatStorageItemConfirmTarget(item)}
+          <div class="flex items-start gap-3 px-3.5 py-2.5 sm:items-center">
             <Checkbox
+              class="mt-0.5 sm:mt-0"
               checked={selectedIds.has(item.id)}
               disabled={isDeleting}
-              aria-label={m.settings_storage_selectItem_ariaLabel({ label: item.label })}
+              aria-label={m.settings_storage_selectItem_ariaLabel({ label: confirmTarget })}
               onCheckedChange={() => toggleSelected(item.id)}
             />
 
-            <Badge variant="solid" color={tierBadgeColor(item.tier)} size="compact">
+            <Badge
+              variant="solid"
+              color={tierBadgeColor(item.tier)}
+              size="compact"
+              class="shrink-0"
+            >
               {m.settings_storage_tier_badge({ tier: formatInteger(item.tier) })}
             </Badge>
 
             <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="truncate type-caption font-medium! text-foreground">
-                  {item.label}
+              <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span
+                  class="inline-flex min-w-0 max-w-full items-center gap-1.5 type-caption font-medium! text-foreground"
+                >
+                  {#if display.primaryIsRepository}
+                    <GitBranchIcon
+                      class="size-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                  {/if}
+                  <span class="truncate" title={display.primaryTitle}>{display.primaryTitle}</span>
                 </span>
+                {#if display.artifactName}
+                  <Badge variant="solid" color="gray" size="compact" class="font-mono">
+                    {display.artifactName}
+                  </Badge>
+                {/if}
                 <Badge variant="dot" color="gray" size="compact">
                   {categoryLabel(item.category)}
                 </Badge>
               </div>
+              {#if display.secondaryWorkspace || display.secondaryRepository}
+                <div
+                  class="flex flex-wrap items-center gap-x-3 gap-y-0.5 type-caption text-muted-foreground"
+                >
+                  {#if display.secondaryWorkspace}
+                    <span
+                      class="inline-flex min-w-0 max-w-full items-center gap-1"
+                      title={display.secondaryWorkspace}
+                    >
+                      <FoldersIcon class="size-3 shrink-0" aria-hidden="true" />
+                      <span class="truncate">{display.secondaryWorkspace}</span>
+                    </span>
+                  {/if}
+                  {#if display.secondaryRepository}
+                    <span
+                      class="inline-flex min-w-0 max-w-full items-center gap-1"
+                      title={display.secondaryRepository}
+                    >
+                      <GitBranchIcon class="size-3 shrink-0" aria-hidden="true" />
+                      <span class="truncate">{display.secondaryRepository}</span>
+                    </span>
+                  {/if}
+                </div>
+              {/if}
               <span class="truncate type-code text-muted-foreground" title={item.path}>
                 {item.path}
               </span>
@@ -611,8 +662,8 @@
               variant="ghost"
               size="compact"
               disabled={isDeleting}
-              aria-label={m.settings_storage_deleteItem_ariaLabel({ label: item.label })}
-              onclick={() => handleDeleteOne(item.id, item.label, item.bytes)}
+              aria-label={m.settings_storage_deleteItem_ariaLabel({ label: confirmTarget })}
+              onclick={() => handleDeleteOne(item.id, confirmTarget, item.bytes)}
             >
               {#if isDeleting}
                 <IntentMarkLoader class="size-3.5" />

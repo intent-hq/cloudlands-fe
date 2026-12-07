@@ -10,6 +10,7 @@
   import ProviderIcon from '$features/context/components/ContextProviderIcon.svelte';
   import Fa from 'svelte-fa';
   import {
+    faDownload,
     faExternalLink,
     faTrash,
     faArrowUpRightFromSquare,
@@ -32,6 +33,7 @@
     isActive?: boolean;
     onClick?: (item: ContextItem) => void;
     onExternalOpen?: (item: ContextItem) => void;
+    onDownloadNote?: (noteId: string) => void;
     onDelete?: (item: ContextItem) => void;
   }
 
@@ -42,6 +44,7 @@
     isActive = false,
     onClick,
     onExternalOpen,
+    onDownloadNote,
     onDelete,
   }: Props = $props();
 
@@ -116,6 +119,19 @@
         },
       },
     ];
+
+    // Add download option for note items
+    if (item.type === 'note' && 'noteId' in item && onDownloadNote) {
+      items.push({
+        id: 'download-markdown',
+        label: m.workspace_notes_downloadMarkdown_label(),
+        icon: faDownload,
+        onClick: () => {
+          onDownloadNote(item.noteId);
+          closeContextMenu();
+        },
+      });
+    }
 
     // Add external link option if available
     if (hasExternalLink) {

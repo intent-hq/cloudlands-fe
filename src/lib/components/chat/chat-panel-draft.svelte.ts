@@ -127,7 +127,7 @@ export interface ChatDraftManager {
     screen: unknown,
   ): ChatDraftCapture | null;
   flushDraft(capture: ChatDraftCapture): Promise<boolean>;
-  isCurrentDraft(capture: ChatDraftCapture): boolean;
+  isCurrentDraft(capture: ChatDraftCapture, options?: { allowInactive?: boolean }): boolean;
   /** True while the initial draft restore gates the composer. */
   readonly gateActive: boolean;
   /** Includes a restore still pending after the typing gate times out. */
@@ -205,10 +205,10 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
   let captureFingerprint = '';
   let attachmentEpoch = 0;
   let attachmentFingerprint = '';
-  const captureDraft = (): ChatDraftCapture | null => {
+  const snapshotDraft = (allowInactive = false): ChatDraftCapture | null => {
     const workspaceId = options.workspaceId();
     const agentId = options.agentId();
-    if (!workspaceId || !agentId || !(options.active?.() ?? true)) return null;
+    if (!workspaceId || !agentId || (!allowInactive && !(options.active?.() ?? true))) return null;
     const authority = port.authority?.();
     if (!authority || destroyed) return null;
     const text = options.inputValue();
@@ -251,6 +251,7 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
       attachmentEpoch,
     };
   };
+  const captureDraft = (): ChatDraftCapture | null => snapshotDraft(false);
   let sharedBaseline: { text: string; attachmentsJson: string } | null = null;
   const serializeCurrentAttachments = () =>
     serializeDraftAttachments(
@@ -617,8 +618,11 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
     };
   });
 
-  const isCurrentDraft = (capture: ChatDraftCapture) => {
-    const current = captureDraft();
+  const isCurrentDraft = (
+    capture: ChatDraftCapture,
+    checkOptions?: { allowInactive?: boolean },
+  ) => {
+    const current = snapshotDraft(checkOptions?.allowInactive ?? false);
     return (
       current !== null &&
       current.authority === capture.authority &&
@@ -682,13 +686,15 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
       // cache and dirty-tracking, so an unmount/rebind before the reactive
       // empty save cannot cache-hydrate the just-sent prompt on reopen.
       cancelPendingSave();
-      if (restoreKey !== null) {
-        const [workspaceId, agentId] = restoreKey.split('\u0000');
-        setCachedDraft(workspaceId, agentId, { text: '', attachments: [] });
-        sharedBaseline = null;
-        retainedAttachments = [];
-        lastPersisted = { text: '', attachmentsJson: '[]' };
+      const targetWorkspaceId =
+        restoreKey !== null ? restoreKey.split('\u0000')[0] : options.workspaceId();
+      const targetAgentId = restoreKey !== null ? restoreKey.split('\u0000')[1] : options.agentId();
+      if (targetWorkspaceId && targetAgentId) {
+        setCachedDraft(targetWorkspaceId, targetAgentId, { text: '', attachments: [] });
       }
+      sharedBaseline = null;
+      retainedAttachments = [];
+      lastPersisted = { text: '', attachmentsJson: '[]' };
     },
   };
 }

@@ -14,9 +14,10 @@
   import HomeWorkspacePullBadge from './HomeWorkspacePullBadge.svelte';
   import HomeWorkspacePurgedBadge from './HomeWorkspacePurgedBadge.svelte';
   import WorkspaceHomeMarker from '$features/workspace-home/components/WorkspaceHomeMarker.svelte';
+  import { workspaceHomeView } from '$features/workspace-home/workspace-home';
   import HomeActivityTime from './HomeActivityTime.svelte';
   import GitHubAvatar from '$lib/components/ui/GitHubAvatar.svelte';
-  import type { Workspace } from '$shared/types';
+  import { WorkspaceStatusEnum, type Workspace } from '$shared/types';
   import { m } from '$shared/paraglide/messages.js';
   import {
     openHomeWorkspaceFromEvent,
@@ -74,6 +75,12 @@
       .filter(Boolean)
       .join('/') || workspace.repositoryPath,
   );
+  const hasStateBadge = $derived(
+    workspace.status === WorkspaceStatusEnum.Retired ||
+      workspaceHomeView(workspace)?.marker != null,
+  );
+  const compactBadgeClass =
+    'min-w-0 max-w-full shrink-[2] [&>span:not([data-slot])]:min-w-0 [&>span:not([data-slot])]:truncate [&>span:not([data-slot])]:[text-box:normal]';
 </script>
 
 <Button
@@ -82,7 +89,7 @@
   active={selected}
   aria-pressed={selected}
   wrapContent={false}
-  class="h-auto min-w-0 w-full shrink-0 flex-col items-stretch whitespace-normal rounded-xl gap-0 p-3 text-left shadow-xs {className}"
+  class="@container h-auto min-w-0 w-full shrink-0 flex-col items-stretch justify-start whitespace-normal rounded-xl gap-0 p-3 text-left shadow-xs {className}"
   {draggable}
   {ondragstart}
   {ondragend}
@@ -114,7 +121,7 @@
   aria-label={displayTitle}
   aria-describedby={pinned ? `home-board-pinned-${workspace.id}` : undefined}
 >
-  <span class="flex items-start justify-between gap-3">
+  <span class="flex shrink-0 items-start justify-between gap-3">
     <WorkspaceMicroKeySlot workspaceId={workspace.id} />
     <Tooltip.Provider
       ><Tooltip.Root
@@ -146,13 +153,16 @@
   </span>
   {#if workspace.statusMessage}
     <span
-      class="home-workspace-summary mt-2 line-clamp-2 [overflow-wrap:anywhere] type-caption text-muted-foreground"
+      class="home-workspace-summary mt-2 shrink-0 line-clamp-2 [overflow-wrap:anywhere] type-caption text-muted-foreground"
     >
       {workspace.statusMessage}
     </span>
   {/if}
   <span
-    class="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 type-caption text-muted-foreground"
+    class="mt-3 flex min-w-0 shrink-0 flex-nowrap items-center gap-2 @max-[12rem]:gap-1.5 whitespace-nowrap type-caption text-muted-foreground {hasStateBadge
+      ? '@max-[15rem]:flex-wrap @max-[15rem]:gap-y-1.5'
+      : ''}"
+    data-home-card-footer
   >
     {#if showRepository && repositoryLabel}
       <Tooltip.Provider
@@ -160,7 +170,8 @@
           ><Tooltip.Trigger
             >{#snippet child({ props: homeTooltipProps })}<span
                 {...homeTooltipProps}
-                class="flex min-w-0 max-w-[min(70%,16rem)] items-center gap-1.5"
+                class="flex min-w-4 flex-1 max-w-max items-center gap-1.5 overflow-hidden"
+                data-home-card-repo
               >
                 {#if workspace.repositoryOwner}
                   <GitHubAvatar identity={workspace.repositoryOwner} class="shrink-0 rounded-sm" />
@@ -172,11 +183,14 @@
       >
     {/if}
     {#if workspace.pullRequests?.length || workspace.activePullRequest}
-      <HomeWorkspacePullBadge {workspace} />
+      <HomeWorkspacePullBadge
+        {workspace}
+        class={showRepository && repositoryLabel ? 'shrink max-w-[max(52%,4.5rem)]' : 'shrink'}
+      />
     {/if}
-    <span class="ml-auto flex shrink-0 items-center gap-2">
-      <HomeWorkspacePurgedBadge {workspace} />
-      <WorkspaceHomeMarker {workspace} />
+    <span class="ml-auto flex min-w-0 shrink items-center gap-2">
+      <HomeWorkspacePurgedBadge {workspace} class={compactBadgeClass} />
+      <WorkspaceHomeMarker {workspace} class={compactBadgeClass} />
       <span class="shrink-0" data-home-card-time>
         <HomeActivityTime {workspace} />
       </span>

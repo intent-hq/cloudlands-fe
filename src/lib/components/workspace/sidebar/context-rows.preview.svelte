@@ -36,6 +36,10 @@
     markNoteRead,
   } from '$store/renderer/slices/note-read-tracking/note-read-tracking-slice';
   import { setSkills } from '$store/renderer/slices/skills/skills-slice';
+  import {
+    clearWorkspaceNotesForWorkspaces,
+    loadWorkspaceNotesSucceeded,
+  } from '$store/renderer/slices/workspace-notes/workspace-notes-slice';
   import { ContentType, NoteVisibility, type Note } from '$shared/types';
   import NotesPanel from './NotesPanel.svelte';
   import SkillsSection from './SkillsSection.svelte';
@@ -109,6 +113,7 @@
   }
   onMount(() => {
     const dispose = setupContextRowsPreview(workspaceId);
+    appStore.dispatch(loadWorkspaceNotesSucceeded([workspaceId], { [workspaceId]: notes }));
     appStore.dispatch(computeUnreadNotesSuccess(unread ? notes.map((note) => note.id) : []));
     appStore.dispatch(
       workspaceCatalogReceived(
@@ -168,6 +173,7 @@
       ),
     );
     return () => {
+      appStore.dispatch(clearWorkspaceNotesForWorkspaces([workspaceId]));
       dispose();
       appStore.dispatch(computeUnreadNotesSuccess([]));
       appStore.dispatch(setSkills(workspaceId, []));

@@ -173,6 +173,19 @@ describe('git-roots selectors', () => {
     expect(primary.path).toBe('/plain/checkout');
   });
 
+  it('selectWorkspaceGitRootEntries falls back to repositoryPath when worktreePath is absent or empty', () => {
+    const plain = makeWorkspace({
+      worktreePath: '',
+      repositoryPath: '/plain/folder',
+      path: undefined,
+    });
+    const [primary] = selectWorkspaceGitRootEntries.select(
+      stateWith([], plain) as Parameters<typeof selectWorkspaceGitRootEntries.select>[0],
+      'ws-1',
+    );
+    expect(primary.path).toBe('/plain/folder');
+  });
+
   it('selectWorkspaceGitRootEntries yields only the primary when no roots are registered', () => {
     const entries = selectWorkspaceGitRootEntries.select(stateWith([], makeWorkspace()), 'ws-1');
     expect(entries).toHaveLength(1);

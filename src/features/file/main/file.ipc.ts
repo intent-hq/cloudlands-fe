@@ -35,9 +35,11 @@ import {
   FileGetTreeWithSizesSchema,
   FileDownloadSchema,
   FileDownloadAttachmentSchema,
+  FileSaveMarkdownSchema,
 } from '../../../main/ipc-schemas';
 import { execAsync } from '../../../shared/git/git-env';
 import { renameWithRetry } from '../../../shared/main/file-sync-utils';
+import { getWorkspaceRootPath } from '../../../shared/workspace-root-path';
 import { createZipFromPaths } from '../../debug-export/main/zip-utils';
 import {
   shouldUseTransferConnection,
@@ -951,19 +953,21 @@ export function setupFileIPC() {
                 backendId,
               );
             } else if (sourcePath) {
-              // Same root resolution the daemon's file ops use: the worktree
-              // when one exists, else the workspace path.
+              // Same root resolution the daemon's file ops use: worktree,
+              // then repositoryPath (plain-folder / direct-checkout), else path.
               const response = await client.request<{
-                workspace?: { path?: string; worktreePath?: string };
+                workspace?: { path?: string; worktreePath?: string; repositoryPath?: string };
               }>('workspace.get', { workspaceId });
-              const workspacePath = response?.workspace?.worktreePath ?? response?.workspace?.path;
+              const workspacePath = getWorkspaceRootPath(response?.workspace);
               if (!workspacePath) {
                 throw new Error(`workspace ${workspaceId} has no path`);
               }
               // Mirror the daemon-side workspace containment the remote arm
               // gets from file.readChunk: reject paths escaping the root.
-              const resolved = path.resolve(workspacePath, sourcePath);
-              if (resolved !== workspacePath && !resolved.startsWith(workspacePath + path.sep)) {
+              const root = path.resolve(workspacePath);
+              const rootPrefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+              const resolved = path.resolve(root, sourcePath);
+              if (resolved !== root && !resolved.startsWith(rootPrefix)) {
                 throw new Error(`attachment path escapes workspace root: ${sourcePath}`);
               }
               await fs.copyFile(resolved, tempPath);
@@ -1003,6 +1007,65 @@ export function setupFileIPC() {
         }
       },
       FILE_CHANNELS.DOWNLOAD_ATTACHMENT,
+    ),
+  );
+
+  ipcMain.handle(
+    FILE_CHANNELS.SAVE_MARKDOWN,
+    createValidatedHandler(
+      FileSaveMarkdownSchema,
+      async (
+        _,
+        validated,
+      ): Promise<IpcResponse<FileIpc.SaveMarkdownResponse> & { canceled?: boolean }> => {
+        const cleanedName = path
+          .basename(validated.fileName.replace(/[\\/]+/g, '-'))
+          .replace(/[\x00-\x1f\x7f]/g, '')
+          .trim();
+        const baseName =
+          cleanedName && cleanedName !== '.' && cleanedName !== '..' ? cleanedName : 'note.md';
+        const defaultPath = /\.md$/i.test(baseName) ? baseName : `${baseName}.md`;
+
+        try {
+          const { filePath, canceled } = await showSaveDialog(undefined, {
+            defaultPath,
+            filters: [{ name: m.dialog_markdown_files_filter(), extensions: ['md'] }],
+          });
+          if (canceled || !filePath) {
+            return { success: false, canceled: true };
+          }
+
+          const randomSuffix = Math.random().toString(36).substring(2, 8);
+          const tempPath = `${filePath}.${Date.now()}-${randomSuffix}.tmp`;
+          try {
+            await fs.writeFile(tempPath, validated.content, 'utf-8');
+            await renameWithRetry(tempPath, filePath);
+          } catch (error) {
+            try {
+              await fs.unlink(tempPath);
+            } catch {
+              // Ignore cleanup errors
+            }
+            throw error;
+          }
+
+          logger.info('Markdown file saved', { filePath });
+          return { success: true, data: { filePath } };
+        } catch (error) {
+          logger.error('Failed to save Markdown file', error as Error, {
+            fileName: defaultPath,
+            errorMsg: error instanceof Error ? error.message : String(error),
+          });
+          return {
+            success: false,
+            error: {
+              code: 'SAVE_MARKDOWN_FAILED',
+              message: m.file_ipc_downloadFailed_error({ path: defaultPath }),
+            },
+          };
+        }
+      },
+      FILE_CHANNELS.SAVE_MARKDOWN,
     ),
   );
 }

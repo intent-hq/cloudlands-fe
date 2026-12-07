@@ -27,6 +27,7 @@ export const initialState: RemoteMachinesState = {
   executorBackends: null,
   pending: {},
   failures: {},
+  dismissedSetupFailures: {},
 };
 
 export const remoteMachinesRefreshRequested = createAction('remoteMachines/refreshRequested');
@@ -134,6 +135,15 @@ export const executorBackendRevoked = createAction<[credentialId: string]>(
 export const remoteMachineFailureDismissed = createAction<[key: string]>(
   'remoteMachines/failureDismissed',
 );
+/** One failed setup of an agent: the agent and when that run ended (or started; both are optional). */
+export const agentSetupFailureKey = (
+  agentId: string,
+  setup: { finishedAt?: string; startedAt?: string } | undefined,
+) => `${agentId}|${setup?.finishedAt ?? setup?.startedAt ?? ''}`;
+/** Hide an agent's failed setup in its chat status bar (`agentSetupFailureKey`). */
+export const agentSetupFailureDismissed = createAction<[key: string]>(
+  'remoteMachines/setupFailureDismissed',
+);
 
 function omit<T>(map: Record<string, T>, key: string): Record<string, T> {
   if (!(key in map)) return map;
@@ -143,7 +153,11 @@ function omit<T>(map: Record<string, T>, key: string): Record<string, T> {
 }
 
 export const remoteMachinesReducer = createReducer<RemoteMachinesState>(initialState);
-remoteMachinesReducer.with(backendReconnected, () => initialState);
+// Dismissals are the user's for this session, not backend state.
+remoteMachinesReducer.with(backendReconnected, (state) => ({
+  ...initialState,
+  dismissedSetupFailures: state.dismissedSetupFailures,
+}));
 remoteMachinesReducer.with(remoteMachinesLoaded, (state, { payload: [snapshot] }) => {
   const machineOrder = snapshot.supported && snapshot.machineOrder === true;
   const machineStrategy = machineOrder && snapshot.machineStrategy === true;
@@ -222,3 +236,8 @@ remoteMachinesReducer.with(remoteMachineFailureDismissed, (state, { payload: [ke
   ...state,
   failures: omit(state.failures, key),
 }));
+remoteMachinesReducer.with(agentSetupFailureDismissed, (state, { payload: [key] }) =>
+  state.dismissedSetupFailures[key]
+    ? state
+    : { ...state, dismissedSetupFailures: { ...state.dismissedSetupFailures, [key]: true } },
+);

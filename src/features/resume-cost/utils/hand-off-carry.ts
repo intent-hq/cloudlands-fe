@@ -15,6 +15,7 @@ import type {
   PanelContextItem,
   SelectionContextItem,
 } from '$store/renderer/slices/multi-panel-context/multi-panel-context-slice';
+import type { SendMessagePayload } from '$store/renderer/slices/chat-state/chat-state-types';
 import type { HandOffCarry } from './hand-off';
 
 export function handOffCarryFrom(
@@ -28,5 +29,21 @@ export function handOffCarryFrom(
     ...(imageBlocks.length ? { imageBlocks } : {}),
     ...(fileBlocks.length ? { fileBlocks } : {}),
     ...(contextText.trim() ? { contextText } : {}),
+  };
+}
+
+/** Project a prepared evidence send payload into the carry fields `agent.handOff` accepts. */
+export function handOffCarryFromPrepared(
+  payload: Pick<
+    SendMessagePayload,
+    'imageBlocks' | 'fileBlocks' | 'noteIds' | 'workspaceContextStr'
+  >,
+): HandOffCarry {
+  const contextText = payload.workspaceContextStr?.trim();
+  return {
+    ...(payload.imageBlocks?.length ? { imageBlocks: payload.imageBlocks } : {}),
+    ...(payload.fileBlocks?.length ? { fileBlocks: payload.fileBlocks } : {}),
+    ...(payload.noteIds?.length ? { noteIds: payload.noteIds } : {}),
+    ...(contextText ? { contextText } : {}),
   };
 }

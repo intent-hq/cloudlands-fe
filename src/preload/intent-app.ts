@@ -161,6 +161,11 @@ export function installIntentBridge(bridge: RawIntentBridge): void {
     }),
     notifications: Object.freeze({ show: call('notifications.show') }),
     models: Object.freeze({ list: call('models.list'), complete: call('models.complete') }),
+    // M2 (intentAppsWorkspaceRead: 1)
+    workspaces: Object.freeze({
+      list: call('workspaces.list'),
+      get: call('workspaces.get'),
+    }),
     window: Object.freeze({
       setAlwaysOnTop: call('window.setAlwaysOnTop'),
       close: call('window.close'),

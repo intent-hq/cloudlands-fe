@@ -180,6 +180,9 @@ export const readNoteRequested = createAsyncAction<
   [workspaceId: string, noteId: string, eventType?: NoteEventType],
   Note | null
 >('workspaceNotes/readNoteRequested', 'workspaceNotes/readNoteSettled');
+export const downloadNoteMarkdownRequested = createAction<[workspaceId: string, noteId: string]>(
+  'workspaceNotes/downloadNoteMarkdownRequested',
+);
 export const listSlimNotesRequested = createAsyncAction<[workspaceId: string], Note[]>(
   'workspaceNotes/listSlimNotesRequested',
   'workspaceNotes/listSlimNotesSettled',

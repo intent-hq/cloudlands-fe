@@ -219,6 +219,8 @@
     tooltipPortalTarget?: Element | string;
     /** Host tools replace the default attach/enhance/mic group; Send stays canonical. */
     composerActions?: Snippet;
+    /** Optional trailing control rendered immediately before the Send/Stop button. */
+    beforeSendAction?: Snippet;
     /** Hosts may render the existing attachment collection as a single compact row. */
     renderAttachments?: Snippet<[ContextItem[]]>;
     /** A host can replace selected attachment tiles without hiding ordinary context items. */
@@ -325,6 +327,7 @@
     actionBarEndClassName = 'pr-1.5!',
     tooltipPortalTarget,
     composerActions,
+    beforeSendAction,
     renderAttachments,
     renderCustomAttachments,
     customContextAttachmentIds = [],
@@ -2357,6 +2360,9 @@
             </Button>
           </TooltipShortcut>
         </div>
+      {/if}
+      {#if beforeSendAction && !editMode}
+        {@render beforeSendAction()}
       {/if}
       <TooltipShortcut
         label={buttonTooltipLabel}

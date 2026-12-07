@@ -329,6 +329,9 @@ describe('app bridge — names and errors', () => {
         'storage.set',
         'window.close',
         'window.setAlwaysOnTop',
+        // M2
+        'workspaces.get',
+        'workspaces.list',
         // M3
         'clipboard.readText',
         'clipboard.writeText',
@@ -779,5 +782,65 @@ describe('app bridge — M3 host-local calls', () => {
     });
     const plain = new Error('boom');
     expect(toAppRpcError(plain)).toBe(plain);
+  });
+
+  it('forwards workspaces.list and unwraps workspaces.get', async () => {
+    const sample = {
+      id: 'ws-1',
+      title: 'Hunk Diff',
+      hasTitle: true,
+      status: 'Active',
+      archived: false,
+      statusMessage: null,
+      branch: 'feat/hunk-diff',
+      repositoryName: 'intent',
+      worktreePath: '/Users/me/intent/workspaces/ws-1/intent',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T01:00:00.000Z',
+      lastActivity: '2026-12-01T01:00:00.000Z',
+      tags: [],
+    };
+    const request = vi.fn(async (method: string) => {
+      if (method === 'app.workspaces.list') {
+        return { workspaces: [sample], nextCursor: 'cur-1' };
+      }
+      if (method === 'app.workspaces.get') {
+        return { workspace: sample };
+      }
+      return {};
+    });
+    const ctx = context({ features: ['workspaceRead'] }, request);
+
+    expect(
+      await handleBridgeCall(ctx, 'workspaces.list', [
+        { includeArchived: true, includeRetired: false, cursor: 'c0', limit: 25, extra: 'ignored' },
+      ]),
+    ).toEqual({
+      ok: true,
+      result: { workspaces: [sample], nextCursor: 'cur-1' },
+    });
+    expect(request).toHaveBeenCalledWith('app.workspaces.list', {
+      includeArchived: true,
+      includeRetired: false,
+      cursor: 'c0',
+      limit: 25,
+    });
+
+    expect(await handleBridgeCall(ctx, 'workspaces.get', ['ws-1'])).toEqual({
+      ok: true,
+      result: sample,
+    });
+    expect(request).toHaveBeenCalledWith('app.workspaces.get', { workspaceId: 'ws-1' });
+
+    const notFound = context(
+      { features: ['workspaceRead'] },
+      vi.fn(async () => {
+        throw new AppRpcError(-32602, 'workspace not found', { code: 'not-found' });
+      }),
+    );
+    expect(await handleBridgeCall(notFound, 'workspaces.get', ['missing'])).toEqual({
+      ok: false,
+      error: { code: 'not-found', message: 'workspace not found' },
+    });
   });
 });

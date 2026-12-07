@@ -86,6 +86,7 @@
   const featureLabels: Record<string, () => string> = {
     notifications: () => m.settings_intentApps_feature_notifications(),
     models: () => m.settings_intentApps_feature_models(),
+    workspaceRead: () => m.settings_intentApps_feature_workspaceRead(),
     globalShortcuts: () => m.settings_intentApps_feature_globalShortcuts(),
     alwaysOnTop: () => m.settings_intentApps_feature_alwaysOnTop(),
     clipboardWrite: () => m.settings_intentApps_feature_clipboardWrite(),

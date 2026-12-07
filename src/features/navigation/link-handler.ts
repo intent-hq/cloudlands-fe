@@ -20,6 +20,7 @@
  */
 
 import { Logger } from '$shared/logger';
+import { getWorkspaceRootPath } from '$shared/workspace-root-path';
 import { CHIEF_WORKSPACE_ID, WorkspaceId } from '$shared/types/branded-ids';
 import { writeTextToClipboard } from '$lib/utils/clipboard';
 import { notify } from '$lib/components/patterns/notify';
@@ -497,7 +498,7 @@ async function openFilePathLink(
       const { selectWorkspaceById } =
         await import('$store/renderer/slices/workspace/workspace-selectors');
       const workspace = selectWorkspaceById.select(appStore.state, workspaceId);
-      const root = workspace?.worktreePath ?? workspace?.path;
+      const root = getWorkspaceRootPath(workspace);
       const slashRoot = root ? normalizeSlashes(root) : undefined;
       const normalizedRoot = slashRoot?.endsWith('/') ? slashRoot.slice(0, -1) : slashRoot;
       if (normalizedRoot && path.startsWith(`${normalizedRoot}/`)) {

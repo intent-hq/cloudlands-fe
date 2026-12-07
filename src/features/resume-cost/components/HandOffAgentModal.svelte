@@ -7,6 +7,7 @@
    * creates the successor with that one first message, moves monitors,
    * watches and the task, and retires the old agent without messaging it.
    */
+  import { onDestroy } from 'svelte';
   import { agentMachineLocation } from '$features/remote-machines/agent-location';
   import {
     selectRemoteMachinesVisible,
@@ -24,7 +25,13 @@
   import { selectDelegatedCounts } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
   import { store as appStore } from '$store/renderer/store';
   import { agentHandOffRequested, handOffKickoffRequested } from '../resume-cost-slice';
-  import { composeHandOffMessage, type HandOffCarry, type HandOffResult } from '../utils/hand-off';
+  import {
+    appendHandOffContext,
+    composeHandOffMessage,
+    type HandOffCarry,
+    type HandOffPrepareOutcome,
+    type HandOffResult,
+  } from '../utils/hand-off';
 
   interface Props {
     open?: boolean;
@@ -42,11 +49,10 @@
      */
     carry?: HandOffCarry;
     /**
-     * The draft had something this hand-off cannot carry (screen evidence
-     * being prepared): the whole draft stays in the composer, and the modal
-     * says so.
+     * Prepares async carry (screen evidence: burned composites, exported clips,
+     * evidence context) when the user submits. Runs on Send only, never on Cancel.
      */
-    contextLeftBehind?: boolean;
+    prepareCarry?: (signal: AbortSignal) => Promise<HandOffPrepareOutcome>;
     /** Prebuilt kickoff (previews and tests); otherwise built from stored data. */
     kickoff?: string;
     onDone?: (result: HandOffResult) => void;
@@ -61,7 +67,7 @@
     draft,
     sourcePanelId,
     carry,
-    contextLeftBehind = false,
+    prepareCarry,
     kickoff: kickoffProp,
     onDone,
     onCancel,
@@ -104,8 +110,15 @@
   // One key per dialog: a retry after a lost response replays the first
   // call's result instead of creating a second successor.
   const idempotencyKey = crypto.randomUUID();
+  let preparedCarry: HandOffCarry | null = null;
+  let prepareController: AbortController | null = null;
   let sending = $state(false);
   let error = $state<string | null>(null);
+
+  onDestroy(() => {
+    prepareController?.abort();
+    prepareController = null;
+  });
 
   $effect(() => {
     if (!loading) return;
@@ -144,20 +157,46 @@
     sending = true;
     error = null;
     try {
+      let effectiveCarry = carry;
+      if (prepareCarry) {
+        if (!preparedCarry) {
+          const controller = new AbortController();
+          prepareController = controller;
+          try {
+            const prepared = await prepareCarry(controller.signal);
+            if (controller.signal.aborted) return;
+            if (!prepared.ok) {
+              error = prepared.error || m.resumeCost_handOff_failed_error();
+              return;
+            }
+            preparedCarry = prepared.carry;
+          } finally {
+            if (prepareController === controller) prepareController = null;
+          }
+        }
+        effectiveCarry = preparedCarry;
+      }
+      const imageBlocks = effectiveCarry?.imageBlocks;
+      const fileBlocks = effectiveCarry?.fileBlocks;
+      const noteIds = effectiveCarry?.noteIds ?? carry?.noteIds;
+      const message =
+        prepareCarry && effectiveCarry?.contextText
+          ? appendHandOffContext(text, effectiveCarry.contextText)
+          : text;
       const outcome = await appStore.dispatch(
         agentHandOffRequested(
           {
             workspaceId,
             fromAgentId: source.id,
-            message: text,
+            message,
             ...(providerId ? { provider: providerId } : {}),
             ...(modelId ? { model: modelId } : {}),
             ...(reasoningEffort ? { reasoningEffort } : {}),
             ...(placement ? { placement } : {}),
             idempotencyKey,
-            ...(carry?.imageBlocks?.length ? { imageBlocks: carry.imageBlocks } : {}),
-            ...(carry?.fileBlocks?.length ? { fileBlocks: carry.fileBlocks } : {}),
-            ...(carry?.noteIds?.length ? { noteIds: carry.noteIds } : {}),
+            ...(imageBlocks?.length ? { imageBlocks } : {}),
+            ...(fileBlocks?.length ? { fileBlocks } : {}),
+            ...(noteIds?.length ? { noteIds } : {}),
           },
           sourcePanelId ? { sourcePanelId } : undefined,
         ),
@@ -223,9 +262,6 @@
       class="max-h-72 min-h-48 w-full type-body"
     />
     <p class="type-caption text-muted-foreground">{m.resumeCost_handOff_editHint_description()}</p>
-    {#if contextLeftBehind}
-      <InputMessage>{m.resumeCost_handOff_contextLeftBehind_description()}</InputMessage>
-    {/if}
     {#if error}
       <InputMessage tone="error">{error}</InputMessage>
     {/if}

@@ -36,7 +36,11 @@ vi.mock('$lib/client/live/backend-transport', async () =>
 
 import { store as appStore } from '$store/renderer/store';
 import { resumeCostSaga } from './resume-cost-saga';
-import { agentHandOffRequested, handOffKickoffRequested } from './resume-cost-slice';
+import {
+  agentCompactRequested,
+  agentHandOffRequested,
+  handOffKickoffRequested,
+} from './resume-cost-slice';
 
 const WS = 'ws-resume-cost';
 const AGENT = 'agent-old';
@@ -166,6 +170,62 @@ describe('hand-off request', () => {
     expect(JSON.stringify(handOff[0][1])).not.toContain('aGVsbG8=');
   });
 
+  it('passes already-placed screen evidence composites and clips straight to agent.handOff', async () => {
+    mocks.toImageReferenceBlocks.mockClear();
+    mocks.request.mockImplementation(async (method: string) => {
+      if (method === 'agent.handOff')
+        return {
+          agentId: 'agent-new',
+          agentName: 'New',
+          retired: true,
+          transferred: { prMonitors: 0, watches: 0 },
+        };
+      return {};
+    });
+
+    const outcome = await appStore.dispatch(
+      agentHandOffRequested({
+        workspaceId: WS,
+        fromAgentId: AGENT,
+        message: 'Kickoff\n\n[Screen evidence]',
+        imageBlocks: [
+          { type: 'image', attachmentId: 'evidence-comp-1', mimeType: 'image/png' },
+          { type: 'image', attachmentId: 'clip-frame-1', mimeType: 'image/jpeg' },
+        ],
+        fileBlocks: [
+          {
+            type: 'file',
+            attachmentId: 'clip-mp4-1',
+            fileName: 'recording.mp4',
+            mimeType: 'video/mp4',
+          },
+        ],
+        noteIds: ['note-1'],
+      }),
+    );
+
+    expect(outcome.ok).toBe(true);
+    expect(mocks.toImageReferenceBlocks).not.toHaveBeenCalled();
+    const handOff = mocks.request.mock.calls.filter(([method]) => method === 'agent.handOff');
+    expect(handOff).toHaveLength(1);
+    expect(handOff[0][1]).toMatchObject({
+      message: 'Kickoff\n\n[Screen evidence]',
+      imageBlocks: [
+        { type: 'image', attachmentId: 'evidence-comp-1', mimeType: 'image/png' },
+        { type: 'image', attachmentId: 'clip-frame-1', mimeType: 'image/jpeg' },
+      ],
+      fileBlocks: [
+        {
+          type: 'file',
+          attachmentId: 'clip-mp4-1',
+          fileName: 'recording.mp4',
+          mimeType: 'video/mp4',
+        },
+      ],
+      noteIds: ['note-1'],
+    });
+  });
+
   it('does not hand off when an image cannot be placed', async () => {
     mocks.toImageReferenceBlocks.mockRejectedValueOnce(new Error('Image too large'));
 
@@ -180,5 +240,33 @@ describe('hand-off request', () => {
 
     expect(outcome).toEqual({ ok: false, error: 'Image too large' });
     expect(mocks.request.mock.calls.some(([method]) => method === 'agent.handOff')).toBe(false);
+  });
+});
+
+describe('standalone agent.compact saga', () => {
+  it('calls agent.compact and returns compactionId on success', async () => {
+    mocks.request.mockImplementation(async (method: string) => {
+      if (method === 'agent.compact') return { success: true, compactionId: 'cmp-42' };
+      return {};
+    });
+
+    const outcome = await appStore.dispatch(agentCompactRequested(WS, AGENT));
+
+    expect(outcome).toEqual({ ok: true, compactionId: 'cmp-42' });
+    expect(mocks.request).toHaveBeenCalledWith('agent.compact', {
+      agentId: AGENT,
+      workspaceId: WS,
+    });
+  });
+
+  it('warns and returns ok:false when agent.compact fails', async () => {
+    const { notify } = await import('$lib/components/patterns/notify');
+    vi.mocked(notify.warning).mockClear();
+    mocks.request.mockRejectedValueOnce(new Error('cannot compact'));
+
+    const outcome = await appStore.dispatch(agentCompactRequested(WS, AGENT));
+
+    expect(outcome.ok).toBe(false);
+    expect(notify.warning).toHaveBeenCalledOnce();
   });
 });

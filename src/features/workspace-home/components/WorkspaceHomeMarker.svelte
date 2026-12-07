@@ -10,7 +10,8 @@
   import { workspaceHomeView } from '../workspace-home';
   import { homeMarkerLabel, homeUnavailableText } from '../workspace-home-copy';
 
-  let { workspace }: { workspace: Pick<Workspace, 'home'> } = $props();
+  let { workspace, class: className = '' }: { workspace: Pick<Workspace, 'home'>; class?: string } =
+    $props();
 
   const view = $derived(workspaceHomeView(workspace));
   const marker = $derived(view?.marker ?? null);
@@ -25,6 +26,7 @@
             variant="dot"
             color={marker === 'detached' ? 'amber' : 'blue'}
             size="compact"
+            class={className}
             data-workspace-home-marker={marker}
             >{homeMarkerLabel(marker)}<span class="sr-only">{homeUnavailableText(view)}</span
             ></Badge
