@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.437.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.436.0...v2.437.0) (2026-12-07)
+
+
+### 🚀 Features
+
+* **intent-apps:** wire M2 workspaceRead bridge/approval UI and confirm Revoke & Close ([#5484](https://github.com/intent-hq/cloudlands-fe/issues/5484)) ([39c4962](https://github.com/intent-hq/cloudlands-fe/commit/39c496259081ba8f21bed20b66204808a682780d))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.370 ([#5492](https://github.com/intent-hq/cloudlands-fe/issues/5492)) ([ba892d4](https://github.com/intent-hq/cloudlands-fe/commit/ba892d4111ff7469d95951696ddbdb8c19da649f))
+* **files:** resolve repositoryPath fallback for plain-folder workspaces ([#5488](https://github.com/intent-hq/cloudlands-fe/issues/5488)) ([d6b906d](https://github.com/intent-hq/cloudlands-fe/commit/d6b906d5ab56f10f5eb113f8fbb277bcaeac505d))
+
 ## [2.436.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.435.1...v2.436.0) (2026-12-07)
 
 
