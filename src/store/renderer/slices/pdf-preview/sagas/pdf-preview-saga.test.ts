@@ -117,3 +117,18 @@ it('uses the selected root and media MIME while preserving Blob lease cleanup', 
   channel.put(release('view', 'request'));
   expect(revokeUrl).toHaveBeenCalledWith('blob:pdf');
 });
+
+it('forwards assetId when loading a saved PDF asset', async () => {
+  read.mockResolvedValue(new Uint8Array([37, 80, 68, 70]));
+  channel.put(request('view', 'req-asset', 'ws', 'm1-abcd.pdf', { assetId: 'm1-abcd.pdf' }));
+  await settle();
+  expect(read).toHaveBeenCalledWith(
+    'ws',
+    'm1-abcd.pdf',
+    expect.any(AbortSignal),
+    undefined,
+    'm1-abcd.pdf',
+  );
+  channel.put(release('view', 'req-asset'));
+  expect(revokeUrl).toHaveBeenCalledWith('blob:pdf');
+});

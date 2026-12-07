@@ -74,6 +74,8 @@ function* openWorkspaceTab(
       ...(typeof data?.line === 'number' ? { line: data.line } : {}),
       ...(typeof data?.gitRootId === 'string' ? { gitRootId: data.gitRootId } : {}),
       ...(typeof data?.gitRootPath === 'string' ? { gitRootPath: data.gitRootPath } : {}),
+      ...(typeof data?.assetId === 'string' ? { assetId: data.assetId } : {}),
+      ...(typeof data?.assetName === 'string' ? { assetName: data.assetName } : {}),
     };
     yield* call(openDockMessageTarget, workspaceId, undefined, target);
     return;
@@ -373,6 +375,7 @@ function* openFile(action: ReturnType<typeof openWorkspaceFile>): SagaGenerator<
   if (
     options?.preferDiffIfChanged &&
     !options.gitRootId &&
+    !options.assetId &&
     line === undefined &&
     !isDockRenderer()
   ) {
@@ -409,16 +412,22 @@ function* openFile(action: ReturnType<typeof openWorkspaceFile>): SagaGenerator<
     workspaceId,
     {
       type: 'file',
-      title: parsed.path.split('/').pop() || m.layout_tabTypes_file_title(),
+      title: options?.assetName || parsed.path.split('/').pop() || m.layout_tabTypes_file_title(),
       filePath: parsed.path,
       workspaceId,
       closable: true,
-      ...(line !== undefined || options?.gitRootId
+      ...(line !== undefined || options?.gitRootId || options?.assetId
         ? {
             data: {
               ...(line !== undefined ? { line, jumpTimestamp: Date.now() } : {}),
               ...(options?.gitRootId
                 ? { gitRootId: options.gitRootId, gitRootPath: options.gitRootPath }
+                : {}),
+              ...(options?.assetId
+                ? {
+                    assetId: options.assetId,
+                    ...(options.assetName ? { assetName: options.assetName } : {}),
+                  }
                 : {}),
             },
           }

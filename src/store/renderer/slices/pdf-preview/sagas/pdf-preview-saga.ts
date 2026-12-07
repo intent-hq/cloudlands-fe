@@ -25,7 +25,9 @@ function* readPreview(action: ReturnType<typeof pdfPreviewRequested>) {
       next.payload[0] === workspaceId);
   try {
     const result = yield* race({
-      bytes: call(readPdf, workspaceId, path, abort.signal, options?.gitRootId),
+      bytes: options?.assetId
+        ? call(readPdf, workspaceId, path, abort.signal, options.gitRootId, options.assetId)
+        : call(readPdf, workspaceId, path, abort.signal, options?.gitRootId),
       released: take(isReleased),
     });
     if (!result.bytes) return;

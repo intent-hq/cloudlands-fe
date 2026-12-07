@@ -276,9 +276,12 @@ describe('saved-video links', () => {
 
   it.each([
     'workspace-asset://another-workspace/demo.mp4',
-    'workspace-asset://owning-workspace/demo.txt',
     'workspace-asset://owning-workspace/demo.mp4?backend=remote-1&backend=remote-2',
     'workspace-asset://owning-workspace/%2e%2e/demo.mp4',
+    'workspace-asset://owning-workspace/.',
+    'workspace-asset://owning-workspace/..',
+    'workspace-asset://owning-workspace/%2e%2e',
+    'workspace-asset://owning-workspace/demo.pdf#fragment',
   ])('rejects %s without external navigation or media loading', async (url) => {
     const { link, container } = await renderLink(url);
     await fireEvent.click(link);
@@ -286,6 +289,30 @@ describe('saved-video links', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(container.querySelector('video')).toBeNull();
     expect(mocks.dispatch).not.toHaveBeenCalled();
+    expectNoBrowserOrEditor();
+  });
+
+  it('opens valid non-media workspace assets in a read-only file tab even when workspace-file access is disabled', async () => {
+    const view = await renderLink('workspace-asset://owning-workspace/report-1234.pdf');
+    await view.rerender({ allowFileMedia: false, canOpenFile: () => false });
+    await fireEvent.click(view.link);
+    await waitFor(() =>
+      expect(mocks.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'workspaceNavigation/openWorkspaceFile',
+          payload: [
+            'owning-workspace',
+            'report-1234.pdf',
+            expect.objectContaining({
+              assetId: 'report-1234.pdf',
+              assetName: 'Open target',
+              filePathIsLiteral: true,
+            }),
+          ],
+        }),
+      ),
+    );
+    expect(mocks.notifyError).not.toHaveBeenCalled();
     expectNoBrowserOrEditor();
   });
 

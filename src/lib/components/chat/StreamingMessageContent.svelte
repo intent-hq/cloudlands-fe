@@ -577,6 +577,8 @@
     const first = groupedBlocks.find(isVisibleTopLevelBlock);
     return first && !isOperationalClusterBlock(first) ? 'pt-4' : '';
   });
+  const videoPoster = (block: { metadata?: { poster?: unknown } }) =>
+    typeof block.metadata?.poster === 'string' ? block.metadata.poster : undefined;
 </script>
 
 {#snippet renderParsedContentBlock(
@@ -678,6 +680,7 @@
   {:else if parsedBlock.type === 'video' && parsedBlock.metadata?.videoData}
     {@const video = parsedBlock.metadata.videoData}
     <ChatVideoBlock
+      {workspaceId}
       {allowFileMedia}
       canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
       source={video.source}
@@ -840,13 +843,12 @@
             />
           {:else if nestedBlock?.type === 'video' && nestedBlock.source}
             <ChatVideoBlock
+              {workspaceId}
               {allowFileMedia}
               canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
               source={nestedBlock.source}
               name={nestedBlock.fileName}
-              poster={typeof nestedBlock.metadata?.poster === 'string'
-                ? nestedBlock.metadata.poster
-                : undefined}
+              poster={videoPoster(nestedBlock)}
             />
           {/if}
         {/each}
@@ -892,13 +894,12 @@
                 />
               {:else if nestedBlock.type === 'video' && nestedBlock.source}
                 <ChatVideoBlock
+                  {workspaceId}
                   {allowFileMedia}
                   canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
                   source={nestedBlock.source}
                   name={nestedBlock.fileName}
-                  poster={typeof nestedBlock.metadata?.poster === 'string'
-                    ? nestedBlock.metadata.poster
-                    : undefined}
+                  poster={videoPoster(nestedBlock)}
                 />
               {:else if nestedBlock.type === 'tool_use'}
                 {@const nestedToolBlock = nestedBlock as ToolUseBlock}
@@ -959,11 +960,12 @@
     />
   {:else if block.type === 'video' && block.source}
     <ChatVideoBlock
+      {workspaceId}
       {allowFileMedia}
       canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
       source={block.source}
       name={block.fileName}
-      poster={typeof block.metadata?.poster === 'string' ? block.metadata.poster : undefined}
+      poster={videoPoster(block)}
     />
   {/if}
 {/snippet}

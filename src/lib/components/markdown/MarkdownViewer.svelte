@@ -507,6 +507,7 @@
     {#each mediaSegments as segment}
       {#if segment.type === 'video'}
         <ChatVideoBlock
+          {workspaceId}
           {allowFileMedia}
           {canOpenFile}
           source={segment.source}

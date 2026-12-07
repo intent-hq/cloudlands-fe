@@ -4,6 +4,7 @@ import { parseWorkspaceFileImageUrl } from './image-actions';
 import {
   intentFileImageUrlToWorkspaceFileUrl,
   isWorkspaceAssetVideoCandidate,
+  workspaceAssetImageSource,
   workspaceAssetVideoSource,
   workspaceFileMediaUrlToIntentFileUrl,
 } from './workspace-file-image';
@@ -43,6 +44,28 @@ function resolvesWorkspaceImage(path: string, workspaceId?: string): boolean {
   }
   // Both callers render chat/viewer markdown read-only (intent-hq/intent#7185).
   return !!intentFileImageUrlToWorkspaceFileUrl(path, workspaceId, { readOnly: true });
+}
+
+function resolveVideoPoster(poster: unknown, workspaceId?: string): string | undefined {
+  if (typeof poster !== 'string' || !poster || poster !== poster.trim()) return undefined;
+  if (/^data:image\/(?:gif|jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(poster)) return poster;
+  if (poster.startsWith('workspace-asset://')) {
+    return workspaceAssetImageSource(poster, workspaceId) ?? undefined;
+  }
+  if (poster.startsWith('workspace-file://')) {
+    return resolvesWorkspaceImage(poster, workspaceId) ? poster : undefined;
+  }
+  if (poster.startsWith('intent://')) {
+    return (
+      intentFileImageUrlToWorkspaceFileUrl(poster, workspaceId, { readOnly: true }) ?? undefined
+    );
+  }
+  try {
+    const url = new URL(poster);
+    return url.protocol === 'https:' && !url.username && !url.password ? poster : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function isParagraphBoundary(lines: string[], index: number): boolean {
@@ -95,7 +118,7 @@ export function splitWorkspaceVideoMarkdown(
                 type: 'video',
                 source,
                 name: typeof payload.path === 'string' ? payload.path : undefined,
-                poster: typeof payload.poster === 'string' ? payload.poster : undefined,
+                poster: resolveVideoPoster(payload.poster, workspaceId),
               });
               index = closeIndex;
               continue;

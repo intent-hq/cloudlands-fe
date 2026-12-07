@@ -355,7 +355,7 @@ export const BROWSER_PROTOCOLS = {
   /**
    * Internal app protocols (not user-facing).
    */
-  INTERNAL: ['app:', 'workspace-asset:'] as readonly string[],
+  INTERNAL: ['app:'] as readonly string[],
 } as const;
 
 /**

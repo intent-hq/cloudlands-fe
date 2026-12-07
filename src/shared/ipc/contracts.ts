@@ -235,7 +235,10 @@ export namespace FileIpc {
    */
   export interface DownloadAttachmentRequest {
     workspaceId: WorkspaceId;
-    path: string;
+    /** Workspace-relative file path (required when `assetId` is absent). */
+    path?: string;
+    /** Saved workspace asset ID (`workspace-asset://{ws}/{assetId}`) to download via `note.readAssetChunk`. */
+    assetId?: string;
     /** Original attachment file name — the save dialog's default name. */
     fileName: string;
   }
