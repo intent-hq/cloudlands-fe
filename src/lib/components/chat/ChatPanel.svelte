@@ -14,6 +14,7 @@
   } from '$store/renderer/slices/inline-visuals/inline-visuals-slice';
   import { submitChatMessage } from '$features/agent/chat-submission';
   import {
+    prepareChatHandOffCarry,
     submitPreparedChatMessage,
     type PreparedChatDraftCapture,
   } from '$features/agent/prepare-chat-submission';
@@ -498,7 +499,7 @@
   import ResumeCostPrompt from '$features/resume-cost/components/ResumeCostPrompt.svelte';
   import HandOffAgentModal from '$features/resume-cost/components/HandOffAgentModal.svelte';
   import ContextUsageIndicator from '$features/resume-cost/components/ContextUsageIndicator.svelte';
-  import type { HandOffCarry } from '$features/resume-cost/utils/hand-off';
+  import type { HandOffCarry, HandOffPrepareOutcome } from '$features/resume-cost/utils/hand-off';
   import { contextActionAvailability } from '$features/resume-cost/utils/context-usage-metrics';
   import { resumePromptForSend } from '$features/resume-cost/resume-cost-gate';
   import { selectResumePromptThresholdTokens } from '$features/resume-cost/resume-cost-selectors';
@@ -6612,7 +6613,8 @@
     source: ChatSendSource;
     carry: HandOffCarry;
     cleanup: Parameters<typeof performLocalSendCleanup>[0];
-    contextLeftBehind: boolean;
+    capture?: PreparedChatDraftCapture;
+    prepareCarry?: (signal: AbortSignal) => Promise<HandOffPrepareOutcome>;
   } | null>(null);
 
   // The composer as an ordinary send reads it: attachments and checked notes
@@ -6635,30 +6637,40 @@
   function openHandOffFromDraft(text: string, source: ChatSendSource) {
     const plan = planChatSend(source, text, readComposerForSend);
     const fields = plan.fields as {
+      contextItems?: ContextItem[];
       imageBlocks?: HandOffCarry['imageBlocks'];
       fileBlocks?: HandOffCarry['fileBlocks'];
       noteIds?: string[];
       workspaceContextStr?: string;
     };
-    // Screen evidence goes through the prepared-send path, which a
-    // hand-off cannot use: that draft stays whole in the composer.
-    const evidence =
-      source === 'composer' &&
-      !!draftManager.captureDraft()?.attachments.some((item) => item.screen !== undefined);
+    const capture = source === 'composer' ? draftManager.captureDraft() : null;
+    const hasEvidence = !!capture?.attachments.some((item) => item.screen !== undefined);
     handOffDraft = {
       agentId,
       text,
       source,
-      carry: evidence
-        ? {}
-        : {
-            ...(fields.imageBlocks?.length ? { imageBlocks: fields.imageBlocks } : {}),
-            ...(fields.fileBlocks?.length ? { fileBlocks: fields.fileBlocks } : {}),
-            ...(fields.noteIds?.length ? { noteIds: fields.noteIds } : {}),
-            ...(fields.workspaceContextStr ? { contextText: fields.workspaceContextStr } : {}),
-          },
+      carry: {
+        ...(!hasEvidence && fields.imageBlocks?.length ? { imageBlocks: fields.imageBlocks } : {}),
+        ...(!hasEvidence && fields.fileBlocks?.length ? { fileBlocks: fields.fileBlocks } : {}),
+        ...(fields.noteIds?.length ? { noteIds: fields.noteIds } : {}),
+        ...(fields.workspaceContextStr ? { contextText: fields.workspaceContextStr } : {}),
+      },
       cleanup: plan.cleanup,
-      contextLeftBehind: evidence,
+      ...(hasEvidence && capture
+        ? {
+            capture,
+            prepareCarry: (signal: AbortSignal) =>
+              prepareChatHandOffCarry({
+                capture,
+                drafts: draftManager,
+                items: fields.contextItems ?? [],
+                text,
+                noteIds: fields.noteIds,
+                signal,
+                warm: recordingWarm,
+              }),
+          }
+        : {}),
     };
   }
 
@@ -6695,16 +6707,17 @@
   );
 
   // The successor got the draft and its context: clear them as an ordinary
-  // send does, unless the user typed since or part of it stayed behind.
+  // send does, unless the user edited the composer since.
   function handleHandOffDone() {
     const held = handOffDraft;
     handOffDraft = null;
-    if (
-      held?.source === 'composer' &&
-      !held.contextLeftBehind &&
-      inputValue.trim() === held.text.trim()
-    )
-      void performLocalSendCleanup(held.cleanup);
+    if (held?.source !== 'composer') return;
+    // The successor tab may already have taken focus in this panel before
+    // `onDone` runs, so compare the captured draft without gating on `isActive`.
+    const unchanged = held.capture
+      ? draftManager.isCurrentDraft(held.capture, { allowInactive: true })
+      : inputValue.trim() === held.text.trim();
+    if (unchanged) void performLocalSendCleanup(held.cleanup);
   }
 
   // Handle sending messages
@@ -7489,7 +7502,7 @@
       agent={$agentSession$}
       draft={handOffDraft.text}
       carry={handOffDraft.carry}
-      contextLeftBehind={handOffDraft.contextLeftBehind}
+      prepareCarry={handOffDraft.prepareCarry}
       onDone={handleHandOffDone}
       onCancel={() => (handOffDraft = null)}
     />

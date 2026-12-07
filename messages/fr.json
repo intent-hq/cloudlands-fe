@@ -9896,7 +9896,6 @@
   "resumeCost_handOff_description": "Un nouvel agent prend le relais de {name} avec ce message. Ses moniteurs de PR, surveillances et tâche passent au nouvel agent, et {name} est retiré sans autre tour.",
   "resumeCost_handOff_model_label": "Modèle",
   "resumeCost_handOff_message_ariaLabel": "Premier message pour le nouvel agent",
-  "resumeCost_handOff_contextLeftBehind_description": "Votre brouillon reste dans la zone de saisie avec ses pièces jointes et son contexte. Le nouvel agent ne reçoit que ce message.",
   "resumeCost_handOff_editHint_description": "Modifiez le message si besoin. Le nouvel agent le reçoit comme premier message.",
   "resumeCost_handOff_loading_placeholder": "Préparation du message de relais…",
   "resumeCost_handOff_childrenRunning_description": "Cet agent a encore des agents enfants en cours. Le nouvel agent est quand même créé, mais cet agent reste actif pour continuer à les surveiller.",
