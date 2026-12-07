@@ -324,7 +324,7 @@
     });
   });
   $effect(() => {
-    if (composerCapturablePage() && isFocused && tabId) untrack(() => browserPageFocused(tabId));
+    if (composerCapturablePage() && isFocused && tabId) browserPageFocused(tabId);
   });
 
   // Track the previous URL prop value to detect when it changes externally.

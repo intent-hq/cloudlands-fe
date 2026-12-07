@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import type { ChatScreenshotPixels } from '$shared/dock-evidence';
 
@@ -18,19 +19,28 @@ const pages = new SvelteMap<string, BrowserPageCapture>();
 const focusedAt = new SvelteMap<string, number>();
 let focusClock = 0;
 
+/**
+ * Callers register from inside effects, so the registry's own reads stay untracked:
+ * a tracked read followed by a write reruns the caller's effect without end.
+ */
 export function registerBrowserPageCapture(page: BrowserPageCapture): () => void {
-  pages.set(page.tabId, page);
-  if (!focusedAt.has(page.tabId)) focusedAt.set(page.tabId, 0);
-  return () => {
-    if (pages.get(page.tabId) !== page) return;
-    pages.delete(page.tabId);
-    focusedAt.delete(page.tabId);
-  };
+  untrack(() => {
+    pages.set(page.tabId, page);
+    if (!focusedAt.has(page.tabId)) focusedAt.set(page.tabId, 0);
+  });
+  return () =>
+    untrack(() => {
+      if (pages.get(page.tabId) !== page) return;
+      pages.delete(page.tabId);
+      focusedAt.delete(page.tabId);
+    });
 }
 
 /** The tab was focused: it becomes the workspace's preferred capture target. */
 export function browserPageFocused(tabId: string): void {
-  if (pages.has(tabId)) focusedAt.set(tabId, ++focusClock);
+  untrack(() => {
+    if (pages.has(tabId)) focusedAt.set(tabId, ++focusClock);
+  });
 }
 
 /**
