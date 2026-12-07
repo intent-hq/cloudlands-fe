@@ -10,7 +10,7 @@ import { store } from '../../store';
 import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 import type { GitRootRow } from '$features/git-roots/git-roots-service';
 import type { PullRequestInfo, PullRequestStatus, Workspace } from '$shared/types';
-import { resolveWorkspaceRootPath } from '$shared/workspace-root-path';
+import { getWorkspaceRootPath } from '$shared/workspace-root-path';
 import { selectWorkspaceById } from '../workspace/workspace-selectors';
 
 /** Uniform entry for the roots list: the synthesized primary workspace root
@@ -44,7 +44,7 @@ function primaryEntry(workspace: Workspace): WorkspaceGitRootEntry {
   return {
     key: 'primary',
     isPrimary: true,
-    path: resolveWorkspaceRootPath(workspace),
+    path: getWorkspaceRootPath(workspace),
     branch: workspace.branch,
     repoOwner: workspace.repositoryOwner,
     repoName: workspace.repositoryName,

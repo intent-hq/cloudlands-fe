@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { resolveWorkspaceRootPath } from './workspace-root-path';
+import { getWorkspaceRootPath } from './workspace-root-path';
 
-describe('resolveWorkspaceRootPath', () => {
+describe('getWorkspaceRootPath', () => {
   it('prefers worktreePath over repositoryPath and path', () => {
     expect(
-      resolveWorkspaceRootPath({
+      getWorkspaceRootPath({
         worktreePath: '/wt/ws-1',
         repositoryPath: '/repo/ws-1',
         path: '/legacy/ws-1',
@@ -13,16 +13,16 @@ describe('resolveWorkspaceRootPath', () => {
   });
 
   it('falls back to repositoryPath when worktreePath is absent or empty', () => {
-    expect(resolveWorkspaceRootPath({ repositoryPath: '/plain/folder' })).toBe('/plain/folder');
+    expect(getWorkspaceRootPath({ repositoryPath: '/plain/folder' })).toBe('/plain/folder');
     expect(
-      resolveWorkspaceRootPath({
+      getWorkspaceRootPath({
         worktreePath: '',
         repositoryPath: '/plain/folder',
         path: '/legacy/path',
       }),
     ).toBe('/plain/folder');
     expect(
-      resolveWorkspaceRootPath({
+      getWorkspaceRootPath({
         worktreePath: '   ',
         repositoryPath: '/plain/folder',
       }),
@@ -31,7 +31,7 @@ describe('resolveWorkspaceRootPath', () => {
 
   it('falls back to path when both worktreePath and repositoryPath are absent or empty', () => {
     expect(
-      resolveWorkspaceRootPath({
+      getWorkspaceRootPath({
         worktreePath: '',
         repositoryPath: '  ',
         path: '/legacy/path',
@@ -40,10 +40,10 @@ describe('resolveWorkspaceRootPath', () => {
   });
 
   it('returns undefined when no non-empty string path is present', () => {
-    expect(resolveWorkspaceRootPath(null)).toBeUndefined();
-    expect(resolveWorkspaceRootPath(undefined)).toBeUndefined();
-    expect(resolveWorkspaceRootPath({})).toBeUndefined();
-    expect(resolveWorkspaceRootPath({ worktreePath: '', repositoryPath: '  ', path: 42 })).toBe(
+    expect(getWorkspaceRootPath(null)).toBeUndefined();
+    expect(getWorkspaceRootPath(undefined)).toBeUndefined();
+    expect(getWorkspaceRootPath({})).toBeUndefined();
+    expect(getWorkspaceRootPath({ worktreePath: '', repositoryPath: '  ', path: 42 })).toBe(
       undefined,
     );
   });

@@ -27,7 +27,7 @@
  */
 
 import { Logger } from '../../../shared/logger';
-import { resolveWorkspaceRootPath } from '../../../shared/workspace-root-path';
+import { getWorkspaceRootPath } from '../../../shared/workspace-root-path';
 import { CHIEF_WORKSPACE_ID } from '../../../shared/types/branded-ids';
 import {
   getBackendClientForConnection,
@@ -207,7 +207,7 @@ async function fetchWorkspacePathInfo(
     if (ws.isRemote === true || ws.environmentConfig?.type === 'remote') return null;
     // Same precedence the FE already applies to daemon rows (terminal cwd,
     // workspace file search): worktree first, then repository, then `path`.
-    const path = resolveWorkspaceRootPath(ws);
+    const path = getWorkspaceRootPath(ws);
     if (!path) return null;
     const info: WorkspacePathInfo = {
       path,

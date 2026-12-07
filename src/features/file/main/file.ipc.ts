@@ -38,7 +38,7 @@ import {
 } from '../../../main/ipc-schemas';
 import { execAsync } from '../../../shared/git/git-env';
 import { renameWithRetry } from '../../../shared/main/file-sync-utils';
-import { resolveWorkspaceRootPath } from '../../../shared/workspace-root-path';
+import { getWorkspaceRootPath } from '../../../shared/workspace-root-path';
 import { createZipFromPaths } from '../../debug-export/main/zip-utils';
 import {
   shouldUseTransferConnection,
@@ -915,7 +915,7 @@ export function setupFileIPC() {
               const response = await client.request<{
                 workspace?: { path?: string; worktreePath?: string; repositoryPath?: string };
               }>('workspace.get', { workspaceId });
-              const workspacePath = resolveWorkspaceRootPath(response?.workspace);
+              const workspacePath = getWorkspaceRootPath(response?.workspace);
               if (!workspacePath) {
                 throw new Error(`workspace ${workspaceId} has no path`);
               }

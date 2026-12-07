@@ -8,7 +8,7 @@ export interface WorkspaceRootPathFields {
  * Resolve a workspace's checkout root directory in canonical precedence
  * (`worktreePath` > `repositoryPath` > `path`), skipping empty or whitespace strings.
  */
-export function resolveWorkspaceRootPath(
+export function getWorkspaceRootPath(
   workspace: WorkspaceRootPathFields | null | undefined,
 ): string | undefined {
   if (!workspace) return undefined;

@@ -37,7 +37,7 @@
  *    on linear history.
  */
 import { registerMockIpcHandler } from '$shared/ipc-mock-router';
-import { resolveWorkspaceRootPath } from '$shared/workspace-root-path';
+import { getWorkspaceRootPath } from '$shared/workspace-root-path';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { backendRequest } from '$lib/client/live/backend-transport';
 
@@ -159,7 +159,7 @@ registerMockIpcHandler(IPC_CHANNELS.WORKSPACE.GET_GIT_SUMMARY, async (arg) => {
     const { workspace } = await backendRequest<WorkspaceGetResult>('workspace.get', {
       workspaceId,
     });
-    const worktreePath = resolveWorkspaceRootPath(workspace);
+    const worktreePath = getWorkspaceRootPath(workspace);
     if (!worktreePath) {
       // Legacy parity: no worktree → no summary.
       return { success: true, data: null };

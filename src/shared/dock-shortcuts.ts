@@ -1,4 +1,4 @@
-import { resolveWorkspaceRootPath } from './workspace-root-path';
+import { getWorkspaceRootPath } from './workspace-root-path';
 
 /** `focus` is the global shortcut; the others are Window-menu commands only. */
 export type DockShortcutAction = 'focus' | 'capture' | 'record' | 'dictate';
@@ -155,7 +155,7 @@ export function dockCandidateScore(
       if (parts[0] !== workspace.repositoryOwner || parts[1] !== workspace.repositoryName) return 0;
       return parts[2] === 'tree' && parts.slice(3).join('/') === workspace.branch ? 3 : 1;
     }
-    const workspaceRoot = resolveWorkspaceRootPath(workspace);
+    const workspaceRoot = getWorkspaceRootPath(workspace);
     if (url.protocol === 'file:' && context.backendId === 'local' && workspaceRoot) {
       const root = workspaceRoot.replace(/\/$/, '');
       const path = decodeURIComponent(url.pathname);
