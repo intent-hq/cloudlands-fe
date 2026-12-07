@@ -11,6 +11,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scriptArgs } from '../script-args.mjs';
+import { launchSandboxBrowser } from './runner.mjs';
 
 const DEFAULTS = {
   latencyMs: 200,
@@ -75,8 +76,7 @@ export function loadVerdict(result, { latencyMs, mbps, budgetSeconds }) {
 }
 
 async function measureColdLoad({ url, latencyMs, mbps, budgetSeconds }) {
-  const { chromium } = await import('playwright');
-  const browser = await chromium.launch({ headless: true, channel: 'chromium' });
+  const browser = await launchSandboxBrowser();
   try {
     const page = await browser.newPage();
     const cdp = await page.context().newCDPSession(page);
