@@ -216,10 +216,10 @@ export function isRemoteSetupEnded(setup: AgentSession['setup'] | undefined): bo
 }
 
 /**
- * The conversation notice for a remote agent: it could not start, its machine
- * revoked access or can't be reached, it is still starting, or its setup
- * failed or runs again after it started. Null when it
- * runs normally (and for local agents).
+ * What a remote agent's chat says about its machine: it could not start, its
+ * machine revoked access or can't be reached (the conversation notice), it is
+ * still starting, or its setup failed or runs again after it started (the
+ * status bar). Null when it runs normally (and for local agents).
  */
 export function agentPlacementNoticeKind(
   agent: AgentSession | null | undefined,
@@ -369,17 +369,6 @@ export function remoteAttachmentFailure(text: string): string | null {
   if (at >= 0 && /attachment/i.test(message.slice(at)))
     return m.remoteAgent_attachmentsUnsupported_error();
   return null;
-}
-
-/**
- * The agent's cloud machine (E2B) is still starting. The chat then shows the
- * start line in the working row, in place of the turn's phase line.
- */
-export function agentCloudStarting(agent: AgentSession | null | undefined): boolean {
-  return (
-    isCloudTarget(agent?.placement?.target) &&
-    agentPlacementNoticeKind(agent, agentMachineLocation(agent)) === 'starting'
-  );
 }
 
 /**

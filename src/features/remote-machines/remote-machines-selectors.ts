@@ -106,6 +106,11 @@ export const selectRemoteMachineOperations = store.createSelector(
   (state) => state.remoteMachines.pending,
 );
 
+/** Agent setup failures dismissed this session, by `agentSetupFailureKey`. */
+export const selectDismissedSetupFailures = store.createSelector(
+  (state) => state.remoteMachines.dismissedSetupFailures,
+);
+
 export const selectRemoteMachineFailures = store.createSelector(
   (state) => state.remoteMachines.failures,
 );
