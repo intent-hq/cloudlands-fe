@@ -5,7 +5,12 @@ import {
   closeDockConversationRequested,
   selectDockConversationAgentRequested,
 } from '$store/renderer/slices/dock-conversation/dock-conversation-slice';
-import type { ResumeChoice, ResumeCostState, ResumePromptInfo } from './resume-cost-types';
+import type {
+  AgentCompactOutcome,
+  ResumeChoice,
+  ResumeCostState,
+  ResumePromptInfo,
+} from './resume-cost-types';
 import type { HandOffOutcome, HandOffRequest } from './utils/hand-off';
 
 const initialState: ResumeCostState = {
@@ -42,6 +47,15 @@ export const agentHandOffRequested = createAsyncAction<
   [request: HandOffRequest, open?: { sourcePanelId?: string }],
   HandOffOutcome
 >('resumeCost/handOff', 'resumeCost/handOffRequested');
+
+/**
+ * Compact an idle agent's context (`agent.compact`, PROTOCOL `methods/agents.md`)
+ * directly from the composer context usage popover.
+ */
+export const agentCompactRequested = createAsyncAction<
+  [workspaceId: string, agentId: string],
+  AgentCompactOutcome
+>('resumeCost/compact', 'resumeCost/compactRequested');
 
 /**
  * Build the default hand-off kickoff for one agent from stored data

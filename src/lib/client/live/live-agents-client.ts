@@ -5,6 +5,8 @@ import type {
   HandOffRequest,
   HandOffResult,
 } from '$features/resume-cost/utils/hand-off';
+import type { AgentCompactOutcome } from '$features/resume-cost/resume-cost-types';
+import { isAgentBusyError } from '$features/resume-cost/utils/agent-busy';
 import { CHAT_PAGE_SIZE } from '$shared/constants';
 import { m } from '$shared/paraglide/messages.js';
 /**
@@ -1273,6 +1275,26 @@ export class LiveAgentsClient implements AgentsClient {
         return { ok: false, error: m.resumeCost_handOff_failed_error() };
       return { ok: true, result };
     } catch (error) {
+      return { ok: false, error: mutationErrorMessage(error) };
+    }
+  }
+  async compact(agentId: string, workspaceId: string): Promise<AgentCompactOutcome> {
+    try {
+      const result = await backendRequest<{ success?: unknown; compactionId?: unknown }>(
+        'agent.compact',
+        { agentId, workspaceId },
+      );
+      if (result?.success !== true) {
+        return { ok: false, error: m.resumeCost_compact_failed_error() };
+      }
+      return {
+        ok: true,
+        ...(typeof result.compactionId === 'string' ? { compactionId: result.compactionId } : {}),
+      };
+    } catch (error) {
+      if (isAgentBusyError(error)) {
+        return { ok: false, busy: true, error: m.resumeCost_compact_busy_warning() };
+      }
       return { ok: false, error: mutationErrorMessage(error) };
     }
   }
