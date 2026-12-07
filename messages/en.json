@@ -3366,6 +3366,7 @@
   "layout_daemonStatus_healthy_label": "intentd: healthy",
   "layout_daemonStatus_host_label": "Host",
   "layout_daemonStatus_lastSuccessfulCheck_description": "Last successful check: {time}. Details below are from that check.",
+  "layout_daemonStatus_loadAverage_label": "Load average",
   "layout_daemonStatus_localConnection_label": "This computer",
   "layout_daemonStatus_manageDevices_action": "Manage hosts",
   "layout_daemonStatus_manageGuestSessions_action": "Manage guest sessions",

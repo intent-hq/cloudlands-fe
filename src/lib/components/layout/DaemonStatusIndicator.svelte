@@ -91,7 +91,11 @@
 
   import { m } from '$shared/paraglide/messages.js';
   import { cn } from '$lib/utils';
-  import { formatTransportLabel, formatUptime } from '$lib/utils/daemon-status-format';
+  import {
+    formatLoadAverage,
+    formatTransportLabel,
+    formatUptime,
+  } from '$lib/utils/daemon-status-format';
   import Fa from 'svelte-fa';
   import {
     faPlus,
@@ -772,6 +776,16 @@
                       <span class="text-subtle">{m.layout_daemonStatus_cpu_label()}</span>
                       <span class="tabular-nums text-xs" aria-live="off"
                         >{formatCpu($stats$.cpuPercent)}</span
+                      >
+                    </div>
+                  {/if}
+
+                  <!-- Host load averages (1m / 5m / 15m; omitted on Windows and older daemons) -->
+                  {#if $stats$.loadAverage !== undefined}
+                    <div class="flex justify-between gap-2 text-xs whitespace-nowrap">
+                      <span class="text-subtle">{m.layout_daemonStatus_loadAverage_label()}</span>
+                      <span class="tabular-nums text-xs" aria-live="off"
+                        >{formatLoadAverage($stats$.loadAverage)}</span
                       >
                     </div>
                   {/if}

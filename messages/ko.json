@@ -3368,6 +3368,7 @@
   "layout_daemonStatus_healthy_label": "intentd: 정상",
   "layout_daemonStatus_host_label": "호스트",
   "layout_daemonStatus_lastSuccessfulCheck_description": "마지막 성공한 확인: {time}. 아래 세부 정보는 해당 확인 시점의 값입니다.",
+  "layout_daemonStatus_loadAverage_label": "평균 부하",
   "layout_daemonStatus_localConnection_label": "이 컴퓨터",
   "layout_daemonStatus_manageDevices_action": "호스트 관리",
   "layout_daemonStatus_manageGuestSessions_action": "게스트 세션 관리",

@@ -3368,6 +3368,7 @@
   "layout_daemonStatus_healthy_label": "intentd: 正常",
   "layout_daemonStatus_host_label": "ホスト",
   "layout_daemonStatus_lastSuccessfulCheck_description": "最後に成功したチェック: {time}。以下の詳細はそのチェック時点のものです。",
+  "layout_daemonStatus_loadAverage_label": "ロードアベレージ",
   "layout_daemonStatus_localConnection_label": "このコンピューター",
   "layout_daemonStatus_manageDevices_action": "ホストを管理",
   "layout_daemonStatus_manageGuestSessions_action": "ゲストセッションを管理",
