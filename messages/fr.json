@@ -9872,7 +9872,6 @@
   "resumeCost_context_cache_label": "Cache de prompts",
   "resumeCost_context_cacheWarm_label": "Actif · {duration} restantes",
   "resumeCost_context_cacheExpired_label": "Expiré",
-  "resumeCost_context_expiredPill_label": "Expiré",
   "resumeCost_context_expiredNotice_description": "Cache expiré. Votre prochain message renvoie {used} tokens.",
   "resumeCost_context_highNotice_description": "Le contexte se remplit. Envisagez de compacter ou de passer le relais.",
   "resumeCost_context_criticalNotice_description": "Proche de la limite de contexte. Compactez ou passez le relais pour continuer proprement.",

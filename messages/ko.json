@@ -9872,7 +9872,6 @@
   "resumeCost_context_cache_label": "프롬프트 캐시",
   "resumeCost_context_cacheWarm_label": "활성 · {duration} 남음",
   "resumeCost_context_cacheExpired_label": "만료됨",
-  "resumeCost_context_expiredPill_label": "만료됨",
   "resumeCost_context_expiredNotice_description": "캐시가 만료되었습니다. 다음 메시지에서 {used} 토큰을 다시 보냅니다.",
   "resumeCost_context_highNotice_description": "컨텍스트가 거의 가득 찼습니다. 압축하거나 넘기기를 고려하세요.",
   "resumeCost_context_criticalNotice_description": "컨텍스트 한도에 가까워졌습니다. 깔끔하게 이어가려면 압축하거나 넘기세요.",

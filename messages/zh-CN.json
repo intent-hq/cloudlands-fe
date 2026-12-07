@@ -9872,7 +9872,6 @@
   "resumeCost_context_cache_label": "提示缓存",
   "resumeCost_context_cacheWarm_label": "有效 · 剩余 {duration}",
   "resumeCost_context_cacheExpired_label": "已过期",
-  "resumeCost_context_expiredPill_label": "已过期",
   "resumeCost_context_expiredNotice_description": "缓存已过期。你的下一条消息会重新发送 {used} 个 token。",
   "resumeCost_context_highNotice_description": "上下文接近满载，建议压缩或交接给新智能体。",
   "resumeCost_context_criticalNotice_description": "接近上下文上限。请先压缩或交接，以保持流畅继续。",

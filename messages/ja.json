@@ -9872,7 +9872,6 @@
   "resumeCost_context_cache_label": "プロンプトキャッシュ",
   "resumeCost_context_cacheWarm_label": "有効 · 残り {duration}",
   "resumeCost_context_cacheExpired_label": "期限切れ",
-  "resumeCost_context_expiredPill_label": "期限切れ",
   "resumeCost_context_expiredNotice_description": "キャッシュが期限切れです。次のメッセージで {used} トークンが再送信されます。",
   "resumeCost_context_highNotice_description": "コンテキストの空きが少なくなっています。圧縮または引き継ぎを検討してください。",
   "resumeCost_context_criticalNotice_description": "コンテキスト上限に近づいています。続けて作業するには圧縮または引き継ぎを行ってください。",
