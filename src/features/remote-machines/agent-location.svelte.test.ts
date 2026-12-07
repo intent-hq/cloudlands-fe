@@ -124,14 +124,14 @@ describe('agent placement notice and status bar', () => {
 
   it('leaves starting and setup to the status bar, out of the conversation', async () => {
     seed(session({ effectiveIsolation: 'pending', status: AgentStatus.Active }));
-    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
-    expect(notice(container)).toBeNull();
+    const inline = render(AgentPlacementNotice, { agentId: AGENT }).container;
+    const bar = render(AgentStatusBar, { agentId: AGENT }).container;
+    const states = () => [bar, inline].map((c) => notice(c)?.dataset.agentPlacementNotice ?? null);
+    expect(states()).toEqual(['starting', null]);
     seed(session({ setup: { state: 'running', startedAt: '2026-11-02T08:00:05Z' } }));
-    await waitFor(() => expect(container.textContent).not.toContain('Running setup'));
-    expect(notice(container)).toBeNull();
+    await waitFor(() => expect(states()).toEqual(['setup-running', null]));
     seed(session({ setup: { state: 'failed', exitCode: 1 } }));
-    await waitFor(() => expect(container.textContent).not.toContain('Setup script failed'));
-    expect(notice(container)).toBeNull();
+    await waitFor(() => expect(states()).toEqual(['setup-failed', null]));
   });
 
   it('shows nothing in the status bar for errors the conversation shows', () => {
@@ -146,6 +146,19 @@ describe('agent placement notice and status bar', () => {
     seed(failed('2026-11-02T08:00:09Z'));
     const { container, getByRole } = render(AgentStatusBar, { agentId: AGENT });
     expect(notice(container)?.dataset.agentPlacementNotice).toBe('setup-failed');
+    await fireEvent.click(getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(notice(container)).toBeNull());
+    seed(failed('2026-11-02T09:00:00Z'));
+    await waitFor(() =>
+      expect(notice(container)?.dataset.agentPlacementNotice).toBe('setup-failed'),
+    );
+  });
+
+  it('shows a later failure after dismissing one that has no end time', async () => {
+    const failed = (startedAt: string) =>
+      session({ setup: { state: 'failed', exitCode: 1, startedAt } });
+    seed(failed('2026-11-02T08:00:05Z'));
+    const { container, getByRole } = render(AgentStatusBar, { agentId: AGENT });
     await fireEvent.click(getByRole('button', { name: 'Dismiss' }));
     await waitFor(() => expect(notice(container)).toBeNull());
     seed(failed('2026-11-02T09:00:00Z'));

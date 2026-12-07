@@ -135,9 +135,11 @@ export const executorBackendRevoked = createAction<[credentialId: string]>(
 export const remoteMachineFailureDismissed = createAction<[key: string]>(
   'remoteMachines/failureDismissed',
 );
-/** One failed setup of an agent: the agent and when that run ended. */
-export const agentSetupFailureKey = (agentId: string, finishedAt: string | undefined) =>
-  `${agentId}|${finishedAt ?? ''}`;
+/** One failed setup of an agent: the agent and when that run ended (or started; both are optional). */
+export const agentSetupFailureKey = (
+  agentId: string,
+  setup: { finishedAt?: string; startedAt?: string } | undefined,
+) => `${agentId}|${setup?.finishedAt ?? setup?.startedAt ?? ''}`;
 /** Hide an agent's failed setup in its chat status bar (`agentSetupFailureKey`). */
 export const agentSetupFailureDismissed = createAction<[key: string]>(
   'remoteMachines/setupFailureDismissed',

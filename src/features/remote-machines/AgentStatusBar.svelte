@@ -72,7 +72,7 @@
   const location = $derived(agentMachineLocation($agent$, $machine$));
   const noticeKind = $derived(agentPlacementNoticeKind($agent$, location));
   const setup = $derived($agent$?.setup);
-  const failureKey = $derived(agentSetupFailureKey(agentId, setup?.finishedAt));
+  const failureKey = $derived(agentSetupFailureKey(agentId, setup));
   // The home banner already says the agent's machine is being set up.
   const homeBannerCoversStart = $derived(
     !!location?.nodeId && location.nodeId === homeOpeningNodeId,

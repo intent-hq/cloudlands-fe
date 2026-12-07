@@ -7459,7 +7459,9 @@
 
   <!-- The agent's machine start and setup (hidden for a local agent or once it runs) -->
   {#if workspace?.id && agentId}
-    <AgentStatusBar {agentId} homeOpeningNodeId={$homeOpeningNodeId$} />
+    {#key agentId}
+      <AgentStatusBar {agentId} homeOpeningNodeId={$homeOpeningNodeId$} />
+    {/key}
   {/if}
 
   <!-- Pinned conversation goal (hidden when unset or unsupported) -->
