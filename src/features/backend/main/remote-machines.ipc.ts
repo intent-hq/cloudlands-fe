@@ -13,6 +13,7 @@ import { Logger } from '$shared/logger';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
 import type {
+  MachineTransferRequest,
   RemoteMachineExposeParams,
   RemoteMachineUnexposeParams,
 } from '$shared/types/remote-machines';
@@ -24,6 +25,11 @@ import {
   getLocalBackendClient,
   resolveBackendRecord,
 } from './backend.ipc';
+import {
+  createMachineTransferRelay,
+  type MachineTransferEndpoint,
+  type MachineTransferRelay,
+} from './machine-transfer-relay';
 import { createNodeInvites, type NodeInvites } from './node-invites';
 import {
   createRemoteMachineRelay,
@@ -36,6 +42,7 @@ const CHANNELS = IPC_CHANNELS.REMOTE_MACHINES;
 
 let handlersRegistered = false;
 let relay: RemoteMachineRelay | null = null;
+let transferRelay: MachineTransferRelay | null = null;
 let nodeInvites: NodeInvites | null = null;
 
 /** Held `intent://node` links, shared by the paste row and the OS link handler. */
@@ -66,6 +73,68 @@ function currentBackend(event: Electron.IpcMainInvokeEvent): RemoteMachineBacken
     client,
     supportsRemoteMachines: client.getNodeCapabilities()?.remoteMachines === 1,
   };
+}
+
+function currentTransferEndpoint(event: Electron.IpcMainInvokeEvent): MachineTransferEndpoint {
+  const { backendId, client } = getBackendClientForIpcEvent(event);
+  const caps = client.getNodeCapabilities();
+  return {
+    connectionId: backendId,
+    client,
+    supportsRemoteMachines: caps?.remoteMachines === 1,
+    supportsMachineTransfer: caps?.machineTransfer === 1,
+  };
+}
+
+function getTransferRelay(): MachineTransferRelay {
+  transferRelay ??= createMachineTransferRelay({
+    localConnectionId: LOCAL_CONNECTION_ID,
+    listConnections: () => connectionsStore.list(),
+    getDecryptedToken: (id) => connectionsStore.getDecryptedToken(id),
+    isOwnerConnection: async (id) =>
+      id === LOCAL_CONNECTION_ID || (await resolveBackendRecord(id))?.kind === 'owner',
+    ensureTargetEndpoint: async (connectionId) => {
+      let client =
+        connectionId === LOCAL_CONNECTION_ID
+          ? getLocalBackendClient()
+          : getBackendClientForConnection(connectionId);
+      if (!client || client.getStatus() !== 'connected') {
+        try {
+          if (connectionId !== LOCAL_CONNECTION_ID) await connectBackendClient(connectionId);
+          client =
+            connectionId === LOCAL_CONNECTION_ID
+              ? getLocalBackendClient()
+              : getBackendClientForConnection(connectionId);
+        } catch {
+          return null;
+        }
+      }
+      if (!client || client.getStatus() !== 'connected') return null;
+      const caps = client.getNodeCapabilities();
+      return {
+        connectionId,
+        client,
+        supportsRemoteMachines: caps?.remoteMachines === 1,
+        supportsMachineTransfer: caps?.machineTransfer === 1,
+      };
+    },
+    ensureOwnerMachineConnected: async (connectionId) => {
+      if (connectionId === LOCAL_CONNECTION_ID) return true;
+      if (getBackendClientForConnection(connectionId)?.getStatus() === 'connected') return true;
+      try {
+        await connectBackendClient(connectionId);
+        return getBackendClientForConnection(connectionId)?.getStatus() === 'connected';
+      } catch {
+        return false;
+      }
+    },
+    getRemoteMachineRelay: () => getRelay(),
+    logger: {
+      info: (msg, meta) => logger.info(msg, meta),
+      warn: (msg, meta) => logger.warn(msg, meta),
+    },
+  });
+  return transferRelay;
 }
 
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
@@ -153,4 +222,36 @@ export function registerRemoteMachinesHandlers(): void {
   ipcMain.handle(CHANNELS.MACHINE_FINGERPRINT, async (_event, connectionId: unknown) =>
     text(connectionId) ? getRelay().machineFingerprint(connectionId) : null,
   );
+
+  ipcMain.handle(CHANNELS.TRANSFER_PREVIEW, async (event, params: MachineTransferRequest) => {
+    if (!params || !text(params.targetConnectionId)) {
+      return { success: false, code: 'failed', message: 'targetConnectionId is required' }; // i18n-ignore (IPC contract)
+    }
+    return getTransferRelay().preview(
+      {
+        targetConnectionId: params.targetConnectionId,
+        ...(typeof params.includeRunners === 'boolean'
+          ? { includeRunners: params.includeRunners }
+          : {}),
+        ...(typeof params.includeHosts === 'boolean' ? { includeHosts: params.includeHosts } : {}),
+      },
+      currentTransferEndpoint(event),
+    );
+  });
+
+  ipcMain.handle(CHANNELS.TRANSFER_RUN, async (event, params: MachineTransferRequest) => {
+    if (!params || !text(params.targetConnectionId)) {
+      return { success: false, code: 'failed', message: 'targetConnectionId is required' }; // i18n-ignore (IPC contract)
+    }
+    return getTransferRelay().run(
+      {
+        targetConnectionId: params.targetConnectionId,
+        ...(typeof params.includeRunners === 'boolean'
+          ? { includeRunners: params.includeRunners }
+          : {}),
+        ...(typeof params.includeHosts === 'boolean' ? { includeHosts: params.includeHosts } : {}),
+      },
+      currentTransferEndpoint(event),
+    );
+  });
 }

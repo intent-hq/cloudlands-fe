@@ -5,12 +5,26 @@ import type {
   MachineOrderKey,
   MachineOrderRow,
   MachineStrategy,
+  MachineTransferPreviewResult,
+  MachineTransferRequest,
+  MachineTransferRunResult,
   RemoteMachine,
   RemoteMachineFailure,
   RemoteMachineListener,
 } from '$shared/types/remote-machines';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
-import type { RemoteMachineOperation, RemoteMachinesState } from './remote-machines-types';
+import type {
+  MachineTransferSliceState,
+  RemoteMachineOperation,
+  RemoteMachinesState,
+} from './remote-machines-types';
+
+const initialTransferState: MachineTransferSliceState = {
+  previewLoading: false,
+  preview: null,
+  running: false,
+  result: null,
+};
 
 export const initialState: RemoteMachinesState = {
   supported: false,
@@ -20,6 +34,7 @@ export const initialState: RemoteMachinesState = {
   order: null,
   orderSaving: null,
   machineStrategy: false,
+  machineTransfer: false,
   strategy: null,
   strategySaving: null,
   machines: {},
@@ -28,6 +43,7 @@ export const initialState: RemoteMachinesState = {
   pending: {},
   failures: {},
   dismissedSetupFailures: {},
+  transfer: initialTransferState,
 };
 
 export const remoteMachinesRefreshRequested = createAction('remoteMachines/refreshRequested');
@@ -57,6 +73,8 @@ export const remoteMachinesLoaded = createAction<
       order?: MachineOrderRow[] | null;
       /** `machineStrategy: 1`; absent counts as unsupported. */
       machineStrategy?: boolean;
+      /** `machineTransfer: 1`; absent counts as unsupported. */
+      machineTransfer?: boolean;
       /** The `strategy` of `remoteMachines.order`; null when unread or unsupported. */
       strategy?: MachineStrategy | null;
       machines: RemoteMachine[];
@@ -144,6 +162,19 @@ export const agentSetupFailureKey = (
 export const agentSetupFailureDismissed = createAction<[key: string]>(
   'remoteMachines/setupFailureDismissed',
 );
+export const machineTransferPreviewRequested = createAction<[request: MachineTransferRequest]>(
+  'remoteMachines/transferPreviewRequested',
+);
+export const machineTransferPreviewSettled = createAction<[preview: MachineTransferPreviewResult]>(
+  'remoteMachines/transferPreviewSettled',
+);
+export const machineTransferRunRequested = createAction<[request: MachineTransferRequest]>(
+  'remoteMachines/transferRunRequested',
+);
+export const machineTransferRunSettled = createAction<[result: MachineTransferRunResult]>(
+  'remoteMachines/transferRunSettled',
+);
+export const machineTransferReset = createAction('remoteMachines/transferReset');
 
 function omit<T>(map: Record<string, T>, key: string): Record<string, T> {
   if (!(key in map)) return map;
@@ -172,6 +203,7 @@ remoteMachinesReducer.with(remoteMachinesLoaded, (state, { payload: [snapshot] }
     localFingerprint: snapshot.localFingerprint,
     executorBackends: snapshot.executorBackends,
     machineStrategy,
+    machineTransfer: snapshot.supported && snapshot.machineTransfer === true,
     strategy: machineStrategy ? (snapshot.strategy ?? null) : null,
   };
 });
@@ -241,3 +273,23 @@ remoteMachinesReducer.with(agentSetupFailureDismissed, (state, { payload: [key] 
     ? state
     : { ...state, dismissedSetupFailures: { ...state.dismissedSetupFailures, [key]: true } },
 );
+remoteMachinesReducer.with(machineTransferPreviewRequested, (state) => ({
+  ...state,
+  transfer: { ...state.transfer, previewLoading: true },
+}));
+remoteMachinesReducer.with(machineTransferPreviewSettled, (state, { payload: [preview] }) => ({
+  ...state,
+  transfer: { ...state.transfer, previewLoading: false, preview },
+}));
+remoteMachinesReducer.with(machineTransferRunRequested, (state) => ({
+  ...state,
+  transfer: { ...state.transfer, running: true, result: null },
+}));
+remoteMachinesReducer.with(machineTransferRunSettled, (state, { payload: [result] }) => ({
+  ...state,
+  transfer: { ...state.transfer, running: false, result },
+}));
+remoteMachinesReducer.with(machineTransferReset, (state) => ({
+  ...state,
+  transfer: initialTransferState,
+}));

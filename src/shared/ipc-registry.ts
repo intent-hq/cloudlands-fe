@@ -1492,6 +1492,10 @@ export const IPC_CHANNELS = {
     /** Claim a held node invite on the window's backend. */
     INVITE_CLAIM: 'remote-machines:invite-claim',
     INVITE_DISCARD: 'remote-machines:invite-discard',
+    /** Preview copy-only transfer of runners, cloud entries, order, and saved hosts to a target host. */
+    TRANSFER_PREVIEW: 'remote-machines:transfer-preview',
+    /** Execute copy-only transfer of runners, cloud entries, order, and saved hosts to a target host. */
+    TRANSFER_RUN: 'remote-machines:transfer-run',
   },
 
   // Set up a new machine over SSH (Labs). The start payload carries the SSH

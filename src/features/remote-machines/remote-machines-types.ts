@@ -2,9 +2,18 @@ import type {
   ExecutorBackend,
   MachineOrderRow,
   MachineStrategy,
+  MachineTransferPreviewResult,
+  MachineTransferRunResult,
   RemoteMachine,
   RemoteMachineFailure,
 } from '$shared/types/remote-machines';
+
+export interface MachineTransferSliceState {
+  previewLoading: boolean;
+  preview: MachineTransferPreviewResult | null;
+  running: boolean;
+  result: MachineTransferRunResult | null;
+}
 
 /**
  * One pending operation per key: a saved connection id (expose), machine id
@@ -37,6 +46,8 @@ export interface RemoteMachinesState {
   orderSaving: string | null;
   /** `client.hello` also advertises `machineStrategy: 1` (only with `machineOrder: 1`). */
   machineStrategy: boolean;
+  /** `client.hello` also advertises `machineTransfer: 1`. */
+  machineTransfer: boolean;
   /**
    * The saved strategy from `remoteMachines.order` or the `{ order }` event;
    * null until read, without `machineStrategy: 1`, or for a value this client
@@ -59,4 +70,6 @@ export interface RemoteMachinesState {
    * `agentSetupFailureKey`, so a later failure of the same agent shows.
    */
   dismissedSetupFailures: Record<string, true>;
+  /** Copy-only machine transfer modal state. */
+  transfer: MachineTransferSliceState;
 }

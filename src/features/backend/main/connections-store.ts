@@ -189,9 +189,13 @@ export interface NewConnection {
   detectedDeviceKind?: DetectedDeviceKind | null;
   deviceIcon?: DeviceIconChoice;
   host: string;
+  /** Optional saved alternate addresses persisted atomically with the record (independent of detectHosts). */
+  hosts?: string[];
   port: number;
   fingerprint: string;
   token: string;
+  /** Optional saved remote machine hostname persisted atomically with the record. */
+  hostname?: string;
   /** tc address from the pairing URI's `tc=` (PROTOCOL §12.3); absent = none advertised. */
   tcAddress?: string;
   /** "Detect all backend IPs" option (#1746); absent = enabled. */
@@ -641,6 +645,10 @@ export function createConnectionsStore(options: {
       throw new Error('Invalid detected device kind');
     }
     const encToken = encryptToken(conn.token);
+    const initialExtras = conn.hosts
+      ? dedupeHosts([conn.host, ...conn.hosts]).filter((h) => h !== conn.host.trim())
+      : undefined;
+    const initialHostname = conn.hostname?.trim() || undefined;
     const stored = await mutate(async (state) => {
       // Identity matching: fingerprint first (canonical machine identity, so a
       // re-pair after an IP/port change upserts instead of duplicating), then
@@ -680,8 +688,11 @@ export function createConnectionsStore(options: {
         survivor.host = conn.host;
         survivor.port = conn.port;
         // Extras keyed to the old primary may be stale after a host change;
-        // keep them minus the new primary — detectHosts refreshes them later.
-        survivor.hosts = (survivor.hosts ?? []).filter((h) => h.trim() !== conn.host.trim());
+        // keep them minus the new primary unless explicit hosts were supplied.
+        survivor.hosts =
+          initialExtras !== undefined
+            ? initialExtras
+            : (survivor.hosts ?? []).filter((h) => h.trim() !== conn.host.trim());
         survivor.fingerprint = conn.fingerprint;
         survivor.encToken = encToken;
         // Re-pair carries fresh pairing-URI facts: a tc= param overwrites, but
@@ -691,7 +702,11 @@ export function createConnectionsStore(options: {
         else if (fingerprintChanged) delete survivor.daemonMode;
         survivor.detectHosts = conn.detectHosts ?? true;
         survivor.syncExcluded = conn.syncExcluded ?? survivor.syncExcluded ?? false;
-        survivor.hostname ??= duplicates.find((c) => c.hostname != null)?.hostname ?? null;
+        survivor.hostname =
+          initialHostname ??
+          survivor.hostname ??
+          duplicates.find((c) => c.hostname != null)?.hostname ??
+          null;
         survivor.updatedAt = stamp;
         carryPendingCloudDelete(survivor.syncExcluded === true);
         state.connections = state.connections.filter(
@@ -707,8 +722,10 @@ export function createConnectionsStore(options: {
         detectedDeviceKind: conn.detectedDeviceKind ?? null,
         deviceIcon: conn.deviceIcon ?? 'auto',
         host: conn.host,
+        ...(initialExtras && initialExtras.length > 0 ? { hosts: initialExtras } : {}),
         port: conn.port,
         fingerprint: conn.fingerprint,
+        ...(initialHostname ? { hostname: initialHostname } : {}),
         tcAddress: conn.tcAddress,
         detectHosts: conn.detectHosts ?? true,
         syncExcluded: conn.syncExcluded ?? false,
