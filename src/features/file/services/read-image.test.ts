@@ -8,6 +8,12 @@ vi.mock('$lib/client/live/backend-transport-factory', () => ({
   resolveBackendTransport: vi.fn(),
 }));
 vi.mock('$lib/utils/platform-capabilities', () => ({ isElectronPlatform: vi.fn() }));
+// Labs: Condensed conversation is on, so web renderers read over the daemon.
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => ({ userPreferences: { labsCondensedConversationEnabled: true } }),
+  }),
+);
 
 const windowBytes = 1024 * 1024;
 const source = 'workspace-file://workspace-a/screens/preview.png';

@@ -247,6 +247,9 @@ vi.mock(
       selectCollapseIntermediateOutput: Object.assign(() => mocks.collapseIntermediateOutput, {
         select: () => mocks.collapseIntermediateOutput.get(),
       }),
+      selectCondensedConversation: Object.assign(() => mocks.collapseIntermediateOutput, {
+        select: () => mocks.collapseIntermediateOutput.get(),
+      }),
     }),
 );
 vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', async (importOriginal) => ({

@@ -7,6 +7,7 @@
     selectChatContentWidth,
     selectCollapseToolRuns,
     selectCollapseIntermediateOutput,
+    selectCondensedConversation,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
     setChatContentWidth,
@@ -18,6 +19,7 @@
   const chatContentWidth = selectChatContentWidth();
   const collapseToolRuns = selectCollapseToolRuns();
   const collapseIntermediateOutput = selectCollapseIntermediateOutput();
+  const condensedConversation = selectCondensedConversation();
 </script>
 
 <section
@@ -60,7 +62,7 @@
       size="sm"
       class="mb-auto"
       checked={$collapseToolRuns}
-      disabled={$collapseIntermediateOutput}
+      disabled={$condensedConversation}
       onCheckedChange={(enabled) => appStore.dispatch(setCollapseToolRuns(enabled))}
       ariaLabel={m.settings_appearance_collapseToolRuns_label()}
     />

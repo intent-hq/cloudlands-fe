@@ -8678,6 +8678,8 @@
   "settings_labs_disclaimer_description": "实验室是仍在测试中的实验性功能。它们可能随时更改、出现故障或被移除。",
   "settings_labs_sshMachineSetup_label": "SSH 机器设置",
   "settings_labs_sshMachineSetup_description": "设置新机器时，提供通过 SSH 在其上安装 Intent 的选项。关闭后，你需要自己运行安装命令。",
+  "settings_labs_condensedConversation_label": "精简对话",
+  "settings_labs_condensedConversation_description": "开启“折叠中间输出”时，将每个请求显示为提示、工作时长行和回答，更新归组在下方。",
   "settings_labs_plainFolders_label": "普通文件夹工作区",
   "settings_labs_plainFolders_description": "将新工作区创建为不使用 Git 的普通文件夹。关闭后，现有的普通文件夹工作区仍可正常使用。",
   "settings_labs_tabGroups_label": "标签页分组",

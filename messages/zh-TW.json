@@ -8678,6 +8678,8 @@
   "settings_labs_disclaimer_description": "實驗室是仍在測試中的實驗性功能。它們可能隨時變更、發生故障或被移除。",
   "settings_labs_sshMachineSetup_label": "SSH 機器設定",
   "settings_labs_sshMachineSetup_description": "設定新機器時，提供透過 SSH 在其上安裝 Intent 的選項。關閉後，你需要自行執行安裝指令。",
+  "settings_labs_condensedConversation_label": "精簡對話",
+  "settings_labs_condensedConversation_description": "開啟「摺疊中間輸出」時，將每個請求顯示為提示、工作時長列和回答，更新歸組在下方。",
   "settings_labs_plainFolders_label": "一般資料夾工作區",
   "settings_labs_plainFolders_description": "將新工作區建立為不使用 Git 的一般資料夾。關閉後，現有的一般資料夾工作區仍可正常運作。",
   "settings_labs_tabGroups_label": "分頁群組",

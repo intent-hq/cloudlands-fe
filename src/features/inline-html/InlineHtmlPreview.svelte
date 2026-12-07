@@ -17,6 +17,7 @@
   import CodeBlock from '$lib/components/editor/CodeBlock.svelte';
   import { formatNumber } from '$lib/i18n/format';
   import * as m from '$shared/paraglide/messages.js';
+  import { selectLabsCondensedConversationEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
     emptyInlineVisualRecord,
     INLINE_VISUAL_MAX_SCENARIOS,
@@ -76,8 +77,10 @@
   let documentHtml = $state('');
   let channel = $state('');
   let ready = $state(false);
-  // The frame stays behind the skeleton until it reports its height.
+  // Labs: the frame stays behind the skeleton until it reports its height.
+  const waitForSize$ = selectLabsCondensedConversationEnabled();
   let sized = $state(false);
+  const revealed = $derived(ready && (sized || !$waitForSize$));
   let runtimeError = $state('');
   let contentHeight = $state(INLINE_HTML_MIN_HEIGHT);
   let sourceHeightLimit = $state(SOURCE_MAX_HEIGHT);
@@ -113,14 +116,14 @@
           ? 'empty'
           : runtimeError
             ? 'error'
-            : ready && sized
+            : revealed
               ? 'ready'
               : 'loading',
   );
   const loading = $derived(
     isStreaming ||
       storageStatus === 'loading' ||
-      (runnable && !editingSource && !(ready && sized) && !runtimeError),
+      (runnable && !editingSource && !revealed && !runtimeError),
   );
   const actions = $derived(
     defineActions([
@@ -400,8 +403,8 @@
           referrerpolicy="no-referrer"
           src={`/inline-html-sandbox.html#${channel}`}
           class="block w-full border-0"
-          class:preview-hidden={showSource || !ready || !sized}
-          aria-hidden={showSource || !ready || !sized}
+          class:preview-hidden={showSource || !revealed}
+          aria-hidden={showSource || !revealed}
           style:height={`${height}px`}
         ></iframe>
       {/key}

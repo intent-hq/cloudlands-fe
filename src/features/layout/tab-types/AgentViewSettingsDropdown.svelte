@@ -18,6 +18,7 @@
     selectChatAuroraEnabled,
     selectCollapseToolRuns,
     selectCollapseIntermediateOutput,
+    selectCondensedConversation,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
     setAgentFontStyle,
@@ -42,6 +43,7 @@
   const chatAuroraEnabled = selectChatAuroraEnabled();
   const collapseToolRuns = selectCollapseToolRuns();
   const collapseIntermediateOutput = selectCollapseIntermediateOutput();
+  const condensedConversation = selectCondensedConversation();
   const agentSession = selectAgentSession(toStore(() => agentId));
   // Hidden on daemons without the per-chat override (`permissionPolicy`
   // absent) and for remote agents (`effectivePermissionPolicy` omitted).
@@ -96,7 +98,7 @@
     indicator="switch"
     icon={faArrowsInLineVertical}
     checked={$collapseToolRuns}
-    disabled={$collapseIntermediateOutput}
+    disabled={$condensedConversation}
     closeOnSelect={false}
     onCheckedChange={(enabled) => appStore.dispatch(setCollapseToolRuns(enabled))}
   >

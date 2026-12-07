@@ -8678,6 +8678,8 @@
   "settings_labs_disclaimer_description": "Labs features are experimental and may change, break or be removed.",
   "settings_labs_sshMachineSetup_label": "SSH machine setup",
   "settings_labs_sshMachineSetup_description": "Offer to install Intent over SSH when you set up a new machine, instead of running the install command yourself.",
+  "settings_labs_condensedConversation_label": "Condensed conversation",
+  "settings_labs_condensedConversation_description": "With Collapse intermediate output on, show each request as a prompt, a Worked for row and its answer, with updates grouped below.",
   "settings_labs_plainFolders_label": "Plain-folder workspaces",
   "settings_labs_plainFolders_description": "Create new workspaces as plain folders without Git, with existing ones still working when this is off.",
   "settings_labs_tabGroups_label": "Tab groups",

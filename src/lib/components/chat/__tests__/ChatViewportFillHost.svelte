@@ -52,7 +52,10 @@
   import { emitMockIpcEvent } from '$shared/ipc-mock-router';
   import { IPC_CHANNELS } from '$shared/ipc-registry';
   import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
-  import { setCollapseIntermediateOutput } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import {
+    setCollapseIntermediateOutput,
+    setLabsCondensedConversationEnabled,
+  } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 
   let {
     progressive,
@@ -348,6 +351,7 @@
     ],
   });
   admitLegacyPrincipal();
+  store.dispatch(setLabsCondensedConversationEnabled(true));
   store.dispatch(setCollapseIntermediateOutput(untrack(() => condensed)));
   $effect(() => {
     const next = condensed;

@@ -9,7 +9,7 @@
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { classifyTool, isContextEngineTool } from '$lib/utils/tool-classifier';
-  import { selectCollapseIntermediateOutput } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+  import { selectCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import ContextEngineToolCall from './ContextEngineToolCall.svelte';
   import { noteUrl } from '$shared/constants/intent-links';
   import { handleIntentLink } from '$lib/utils/workspaces-link-handler';
@@ -142,7 +142,7 @@
   // PERF: Classify tool - memoized with $derived
   // Pass result to extract metadata (e.g., note title) for better display
   // The condensed view summarizes wrapped shell commands and marks every terminal row.
-  const condensed$ = selectCollapseIntermediateOutput();
+  const condensed$ = selectCondensedConversation();
   const baseToolDisplay = $derived(
     classifyTool(toolUse.name, toolUse.input || {}, result, { peelShell: $condensed$ }),
   );

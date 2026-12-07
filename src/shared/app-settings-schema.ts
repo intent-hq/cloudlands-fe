@@ -283,6 +283,18 @@ const APP_SETTING_DEFINITIONS: readonly AppSettingDefinition[] = [
     apply: { kind: 'redux-action', action: 'userPreferences/setLabsSshMachineSetupEnabled' },
   },
   {
+    path: 'labs.condensedConversation',
+    label: 'Condensed conversation (Labs)',
+    description:
+      'While Collapse intermediate output is on, show each request as a prompt, a Worked for row and its answer, with agent and watch updates grouped under it and watches in a tray above the message box. Off: Collapse intermediate output only folds the work between answers.',
+    category: 'labs',
+    type: 'boolean',
+    source: 'local-storage',
+    storageKey: 'labs:condensedConversationEnabled',
+    defaultValue: false,
+    apply: { kind: 'redux-action', action: 'userPreferences/setLabsCondensedConversationEnabled' },
+  },
+  {
     path: 'theme.activePresetId',
     label: 'Theme preset',
     description: `Active built-in color theme preset ID. Available presets: ${THEME_PRESET_OPTIONS_DESCRIPTION}.`,

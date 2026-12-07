@@ -8678,6 +8678,8 @@
   "settings_labs_disclaimer_description": "Labs son funciones experimentales que aún se están probando. Pueden cambiar, fallar o eliminarse en cualquier momento.",
   "settings_labs_sshMachineSetup_label": "Configuración de máquinas por SSH",
   "settings_labs_sshMachineSetup_description": "Al configurar una máquina nueva, ofrece instalar Intent en ella por SSH. Cuando esto está desactivado, ejecutas tú el comando de instalación.",
+  "settings_labs_condensedConversation_label": "Conversación condensada",
+  "settings_labs_condensedConversation_description": "Con Contraer resultados intermedios activado, muestra cada solicitud como un prompt, una fila de trabajo y su respuesta, con las actualizaciones agrupadas debajo.",
   "settings_labs_plainFolders_label": "Espacios de trabajo en carpetas simples",
   "settings_labs_plainFolders_description": "Crea nuevos espacios de trabajo como carpetas simples sin Git. Los existentes siguen funcionando cuando esto está desactivado.",
   "settings_labs_tabGroups_label": "Grupos de pestañas",

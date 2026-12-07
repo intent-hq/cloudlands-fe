@@ -1,5 +1,8 @@
-import { browserWorkspaceImageSource, readImageBlob } from '$features/file/services/read-image';
-import { isElectronPlatform } from '$lib/utils/platform-capabilities';
+import {
+  browserWorkspaceImageReadsEnabled,
+  browserWorkspaceImageSource,
+  readImageBlob,
+} from '$features/file/services/read-image';
 
 interface Options {
   source: string;
@@ -9,7 +12,7 @@ interface Options {
 
 /** Whether a web renderer reads this source over the daemon (its native load fails). */
 export function browserReadsWorkspaceImage(source: string): boolean {
-  return !isElectronPlatform() && browserWorkspaceImageSource(source) !== null;
+  return browserWorkspaceImageReadsEnabled() && browserWorkspaceImageSource(source) !== null;
 }
 
 /** Keep src canonical; a disposable srcset supplies decoded bytes in web renderers. */
@@ -33,7 +36,7 @@ export function browserWorkspaceImage(image: HTMLImageElement, input: string | O
     destroy();
     const options: Options = typeof value === 'string' ? { source: value } : value;
     if (
-      isElectronPlatform() ||
+      !browserWorkspaceImageReadsEnabled() ||
       !browserWorkspaceImageSource(options.source) ||
       options.canLoad?.() === false
     )

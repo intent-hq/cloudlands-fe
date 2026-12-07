@@ -97,6 +97,8 @@ export type UserPreferencesState = {
   labsRelatedWorkspacesEnabled: boolean;
   /** Labs: Set up a new machine over SSH (desktop app only). */
   labsSshMachineSetupEnabled: boolean;
+  /** Labs: the condensed conversation view, shown while Collapse intermediate output is on. */
+  labsCondensedConversationEnabled: boolean;
   /**
    * Internal gate for the native review pull-request flow. Off for everyone, so PR creation
    * keeps the classic flow; not persisted and has no UI. Tests and previews turn it on.
@@ -187,6 +189,7 @@ export const initialState: UserPreferencesStoreState = {
   labsTabGroupsEnabled: false,
   labsRelatedWorkspacesEnabled: false,
   labsSshMachineSetupEnabled: false,
+  labsCondensedConversationEnabled: false,
   nativeReviewEnabled: false,
   preferencesHydrated: false,
   ...fontSettingsInitialState,
@@ -555,6 +558,17 @@ export const setLabsSshMachineSetupEnabled = labsSshMachineSetupPreference.setAc
 
 export const toggleLabsSshMachineSetup = labsSshMachineSetupPreference.toggleAction;
 
+const labsCondensedConversationPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'labsCondensedConversationEnabled',
+  setActionName: 'setLabsCondensedConversationEnabled',
+  toggleActionName: 'toggleLabsCondensedConversation',
+});
+
+export const setLabsCondensedConversationEnabled = labsCondensedConversationPreference.setAction;
+
+export const toggleLabsCondensedConversation = labsCondensedConversationPreference.toggleAction;
+
 const nativeReviewPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
   field: 'nativeReviewEnabled',
@@ -693,6 +707,7 @@ labsPlainFolderWorkspacesPreference.register(userPreferencesReducer);
 labsTabGroupsPreference.register(userPreferencesReducer);
 labsRelatedWorkspacesPreference.register(userPreferencesReducer);
 labsSshMachineSetupPreference.register(userPreferencesReducer);
+labsCondensedConversationPreference.register(userPreferencesReducer);
 nativeReviewPreference.register(userPreferencesReducer);
 userPreferencesReducer.with(setUpdateChannel, (state, { payload: [channel] }) => ({
   ...state,

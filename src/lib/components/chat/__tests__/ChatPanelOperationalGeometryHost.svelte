@@ -46,6 +46,7 @@
   import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
   import {
     setCollapseIntermediateOutput,
+    setLabsCondensedConversationEnabled,
     setCollapseToolRuns,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { setAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
@@ -88,6 +89,7 @@
     emptySubscriptions = false,
     collapseToolRuns = false,
     collapseIntermediateOutput = false,
+    labsCondensedConversation = true,
     parentAgentId,
   }: {
     theme?: 'light' | 'dark';
@@ -123,6 +125,8 @@
     parentAgentId?: string;
     /** Forces condensed mode regardless of `fullTranscript`. */
     collapseIntermediateOutput?: boolean;
+    /** The Labs flag; off keeps main's view even with Collapse intermediate output on. */
+    labsCondensedConversation?: boolean;
     failureRecovery?: {
       state: 'failed' | 'queued' | 'attempting' | 'recovered' | 'retired';
       error: string;
@@ -163,6 +167,7 @@
   const applyTranscriptMode = (condensed: boolean, groupToolRuns: boolean) => {
     // Like main, only opt in: the full transcript keeps the app's default tool-run grouping.
     if (groupToolRuns || condensed) store.dispatch(setCollapseToolRuns(true));
+    store.dispatch(setLabsCondensedConversationEnabled(untrack(() => labsCondensedConversation)));
     store.dispatch(setCollapseIntermediateOutput(condensed));
   };
   untrack(() =>

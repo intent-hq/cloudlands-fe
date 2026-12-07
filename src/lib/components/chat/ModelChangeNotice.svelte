@@ -28,7 +28,7 @@
   import Fa from 'svelte-fa';
   import ChatOperationalRow from './ChatOperationalRow.svelte';
   import { CHAT_OPERATIONAL_ICON_CLASS } from './operational-disclosure-row';
-  import { selectCollapseIntermediateOutput } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+  import { selectCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 
   interface Props {
     workspaceId?: string;
@@ -76,7 +76,7 @@
     toStore(() => workspaceId),
   );
   // The condensed view reads the switch as a quiet row, like its other notices.
-  const condensed$ = selectCollapseIntermediateOutput();
+  const condensed$ = selectCondensedConversation();
   const label = $derived.by(() => {
     // Keep mounted transcript rows current when discovery or hydration supplies names.
     void $fromName$;

@@ -126,6 +126,9 @@ vi.mock(
       selectCollapseIntermediateOutput: Object.assign(() => readable(layout.condensed), {
         select: () => layout.condensed,
       }),
+      selectCondensedConversation: Object.assign(() => readable(layout.condensed), {
+        select: () => layout.condensed,
+      }),
     });
   },
 );

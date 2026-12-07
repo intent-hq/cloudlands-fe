@@ -8678,6 +8678,8 @@
   "settings_labs_disclaimer_description": "Labs sind experimentelle Funktionen, die noch getestet werden. Sie können sich jederzeit ändern, fehlschlagen oder entfernt werden.",
   "settings_labs_sshMachineSetup_label": "SSH-Einrichtung von Rechnern",
   "settings_labs_sshMachineSetup_description": "Beim Einrichten eines neuen Rechners anbieten, Intent per SSH darauf zu installieren. Wenn dies ausgeschaltet ist, führst du den Installationsbefehl selbst aus.",
+  "settings_labs_condensedConversation_label": "Kompakte Unterhaltung",
+  "settings_labs_condensedConversation_description": "Wenn „Zwischenausgaben einklappen“ aktiv ist, erscheint jede Anfrage als Prompt mit einer Zeile „Gearbeitet“ und ihrer Antwort; Updates werden darunter gruppiert.",
   "settings_labs_plainFolders_label": "Arbeitsbereiche in einfachen Ordnern",
   "settings_labs_plainFolders_description": "Neue Arbeitsbereiche als einfache Ordner ohne Git erstellen. Bestehende Arbeitsbereiche in einfachen Ordnern funktionieren weiter, wenn dies ausgeschaltet ist.",
   "settings_labs_tabGroups_label": "Tab-Gruppen",

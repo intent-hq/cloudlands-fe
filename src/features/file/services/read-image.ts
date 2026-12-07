@@ -2,6 +2,13 @@ import { resolveBackendTransport } from '$lib/client/live/backend-transport-fact
 import { OBJECT_WHOLE_MAX_BYTES, readAllChunks } from '$lib/client/live/bounded-object-read';
 import { isElectronPlatform } from '$lib/utils/platform-capabilities';
 import { workspaceFileImageUrlToIntentFileUrl } from '$lib/utils/workspace-file-image';
+import { store as appStore } from '$store/renderer/store';
+import { selectLabsCondensedConversationEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+
+/** Web renderers read workspace images over the daemon only under the Labs condensed conversation. */
+export function browserWorkspaceImageReadsEnabled(): boolean {
+  return !isElectronPlatform() && selectLabsCondensedConversationEnabled.select(appStore.state);
+}
 
 const IMAGE_CHUNK_BYTES = 1024 * 1024;
 const MIME_TYPES: Record<string, string> = {
@@ -57,7 +64,7 @@ export function browserWorkspaceImageSource(source: string): ImageSource | null 
 /** Read image bytes without changing the portable source used by file actions. */
 export async function readImageBlob(source: string, signal?: AbortSignal): Promise<Blob> {
   signal?.throwIfAborted();
-  if (isElectronPlatform() || !/^workspace-(?:file|asset):/i.test(source)) {
+  if (!browserWorkspaceImageReadsEnabled() || !/^workspace-(?:file|asset):/i.test(source)) {
     const response = await (signal ? fetch(source, { signal }) : fetch(source));
     if (!response.ok) throw new Error(`Image fetch failed: ${response.status}`);
     return response.blob();

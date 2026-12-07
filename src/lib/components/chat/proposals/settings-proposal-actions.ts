@@ -47,6 +47,7 @@ import {
   selectLabsTabGroupsEnabled,
   selectLabsRelatedWorkspacesEnabled,
   selectLabsSshMachineSetupEnabled,
+  selectLabsCondensedConversationEnabled,
   selectLanguagePreference,
   selectNotificationEnabled,
   selectNotificationVolume,
@@ -107,6 +108,7 @@ import {
   setLabsTabGroupsEnabled,
   setLabsRelatedWorkspacesEnabled,
   setLabsSshMachineSetupEnabled,
+  setLabsCondensedConversationEnabled,
   setLanguagePreference,
   setNotificationEnabled,
   setNoteFontStyle,
@@ -335,6 +337,8 @@ async function readCurrentSettingValue(
       return selectLabsRelatedWorkspacesEnabled.select(state);
     case 'labs.sshMachineSetup':
       return selectLabsSshMachineSetupEnabled.select(state);
+    case 'labs.condensedConversation':
+      return selectLabsCondensedConversationEnabled.select(state);
     case 'workspaceList.showArchived':
       return selectShowArchived.select(state);
     case 'workspaceList.groupByRepo':
@@ -465,6 +469,10 @@ function dispatchReduxAction(path: string, value: unknown): boolean {
     case 'labs.sshMachineSetup':
       if (typeof value !== 'boolean') return false;
       appStore.dispatch(setLabsSshMachineSetupEnabled(value));
+      return true;
+    case 'labs.condensedConversation':
+      if (typeof value !== 'boolean') return false;
+      appStore.dispatch(setLabsCondensedConversationEnabled(value));
       return true;
     case 'workspaceList.showArchived':
       appStore.dispatch(setShowArchived(Boolean(value)));

@@ -8678,6 +8678,8 @@
   "settings_labs_disclaimer_description": "랩은 아직 테스트 중인 실험적 기능입니다. 언제든지 변경, 중단 또는 제거될 수 있습니다.",
   "settings_labs_sshMachineSetup_label": "SSH 머신 설정",
   "settings_labs_sshMachineSetup_description": "새 머신을 설정할 때 SSH로 Intent 설치를 제안합니다. 끄면 설치 명령을 직접 실행합니다.",
+  "settings_labs_condensedConversation_label": "간결한 대화",
+  "settings_labs_condensedConversation_description": "중간 출력 접기가 켜져 있으면 각 요청을 프롬프트, 작업 시간 행, 답변으로 표시하고 업데이트는 아래에 묶어 표시합니다.",
   "settings_labs_plainFolders_label": "일반 폴더 작업 공간",
   "settings_labs_plainFolders_description": "새 작업 공간을 Git 없는 일반 폴더로 만듭니다. 꺼도 기존 일반 폴더 작업 공간은 계속 작동합니다.",
   "settings_labs_tabGroups_label": "탭 그룹",

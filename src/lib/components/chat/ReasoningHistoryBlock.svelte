@@ -3,7 +3,7 @@
   import { faBrain } from '@fortawesome/free-solid-svg-icons';
   import MarkdownViewer from '$lib/components/markdown/MarkdownViewer.svelte';
   import ChatOperationalRow from './ChatOperationalRow.svelte';
-  import { selectCollapseIntermediateOutput } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+  import { selectCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { extractReasoningHistory, type ReasoningHistoryItem } from './reasoning-heading';
   import {
     CHAT_OPERATIONAL_ICON_CLASS,
@@ -31,7 +31,7 @@
     adjacentOperationalRow = false,
   }: Props = $props();
   // The condensed view reads reasoning at body size; the full transcript keeps captions.
-  const condensed$ = selectCollapseIntermediateOutput();
+  const condensed$ = selectCondensedConversation();
 
   const history = $derived(item ? [item] : extractReasoningHistory(content));
   const instanceId = $props.id();

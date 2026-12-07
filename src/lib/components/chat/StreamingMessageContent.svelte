@@ -23,6 +23,7 @@
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import {
     selectCollapseIntermediateOutput,
+    selectCondensedConversation,
     selectCollapseToolRuns,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { groupMessageBlocks } from './operational-run-collapse';
@@ -35,7 +36,7 @@
   } from './prepare-message-blocks';
   import { getResponseActivityContext } from './response-activity-context';
   import { MESSAGE_PROSE_INSET_CLASS, type AssistantProseInset } from './user-message-surface';
-  import { getResponseVisibleLeaves } from './response-activity';
+  import { getResponseVisibleLeaves, isVisibleResponseBlock } from './response-activity';
   import { getProposalFromBlock } from '$shared/types/proposal-resource';
   import { getContentBlockText } from '$shared/utils/content-block-helpers';
   import type { DiagramPrimitive } from '$shared/types/notes-primitives';
@@ -243,14 +244,13 @@
   // Group content blocks by <group:Name> tags at the ContentBlock level.
   const collapseToolRuns$ = selectCollapseToolRuns();
   const collapseIntermediateOutput$ = selectCollapseIntermediateOutput();
+  const condensed$ = selectCondensedConversation();
   const sharedResponse = $derived(role === 'assistant' && responseActivity?.enabled);
   let groupedBlocks = $derived(
     groupMessageBlocks(
       blocks,
       isStreaming,
-      (role === 'assistant' || !$collapseIntermediateOutput$) &&
-        $collapseToolRuns$ &&
-        !sharedResponse,
+      (role === 'assistant' || !$condensed$) && $collapseToolRuns$ && !sharedResponse,
     ),
   );
   const answerLeaves = $derived(
@@ -274,12 +274,10 @@
       : undefined,
   );
 
-  function isVisibleInResponse(block: RenderContentBlock): boolean {
-    if (!responseLeaves) return true;
-    return block.type === 'content_group'
-      ? block.children.some(isVisibleInResponse)
-      : responseLeaves.has(block);
-  }
+  const isVisibleInResponse = (block: RenderContentBlock) =>
+    isVisibleResponseBlock(block, responseLeaves);
+  const providerErrorIn = (text: string) =>
+    $condensed$ && role === 'assistant' && !isStreaming ? parseProviderErrorText(text) : null;
 
   const turnFold = $derived(
     deriveTurnFold(groupedBlocks, {
@@ -740,8 +738,7 @@
       blocks: [],
       setupScript: null,
     }}
-    {@const providerError =
-      role === 'assistant' && !isStreaming ? parseProviderErrorText(textContent) : null}
+    {@const providerError = providerErrorIn(textContent)}
     {#if providerError}
       <ProviderErrorReply
         error={providerError}
@@ -914,7 +911,7 @@
       />
     {:else}
       <ThinkingBlock
-        forceExpanded={($collapseIntermediateOutput$ && !$collapseToolRuns$) || !!sharedResponse}
+        forceExpanded={($condensed$ && !$collapseToolRuns$) || !!sharedResponse}
         {searchPath}
         saved={operationalPanel.state(rowKey, () => ({}))}
         {allowFileMedia}
@@ -1054,7 +1051,7 @@
         searchPath={chatSearchBlockPath(blockIndex)}
         reasoningPhase={group.isReasoningPhase}
         collapsedRun={group.collapsedRun}
-        forceExpanded={($collapseIntermediateOutput$ && !$collapseToolRuns$) || !!sharedResponse}
+        forceExpanded={($condensed$ && !$collapseToolRuns$) || !!sharedResponse}
         adjacentOperationalRow={isAdjacentOperationalClusterRow(
           groupedBlocks,
           blockIndex,

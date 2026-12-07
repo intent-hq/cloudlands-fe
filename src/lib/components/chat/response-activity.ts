@@ -57,6 +57,17 @@ function persistentOutput(blocks: readonly RenderContentBlock[]): Set<ContentBlo
  * Select leaves by identity against the raw normalized renderer blocks. Callers
  * retain every original message and block path; only leaf visibility changes.
  */
+/** Whether a block, or any child of a group, is among a collapsed response's visible leaves. */
+export function isVisibleResponseBlock(
+  block: RenderContentBlock,
+  visible: ReadonlySet<ContentBlock> | undefined,
+): boolean {
+  if (!visible) return true;
+  return block.type === 'content_group'
+    ? block.children.some((child) => isVisibleResponseBlock(child, visible))
+    : visible.has(block);
+}
+
 export function getResponseVisibleLeaves(
   blocks: readonly RenderContentBlock[],
   isAnswerMessage: boolean,

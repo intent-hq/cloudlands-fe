@@ -74,7 +74,7 @@ import {
 } from '$lib/components/chat/proposals/pending-proposals';
 import type { Proposal } from '$shared/types/proposal';
 import { isAgentDeletionPending } from '$features/agent/utils/pending-agent-deletions';
-import { selectCollapseIntermediateOutput } from '../../user-preferences/user-preferences-selectors';
+import { selectCondensedConversation } from '../../user-preferences/user-preferences-selectors';
 import {
   HISTORY_SEGMENT_MAX,
   appendHistoryMessages,
@@ -252,9 +252,7 @@ function* fetchPage(
 ): SagaGenerator<ConversationPage> {
   const pageLimit =
     limit ??
-    ((yield* selectCollapseIntermediateOutput.effect())
-      ? CONDENSED_CHAT_HISTORY_PAGE_SIZE
-      : PAGE_LIMIT);
+    ((yield* selectCondensedConversation.effect()) ? CONDENSED_CHAT_HISTORY_PAGE_SIZE : PAGE_LIMIT);
   if (token) {
     return yield* call(
       [appClient.agents, appClient.agents.getConversation],
@@ -294,7 +292,7 @@ function* fetchOlderPageWorker(
   // Passive fill must not prune the opposite edge and then refill it forever.
   // User edge paging can continue beyond this resident-window boundary.
   const limit =
-    purpose === 'viewport' && (yield* selectCollapseIntermediateOutput.effect())
+    purpose === 'viewport' && (yield* selectCondensedConversation.effect())
       ? Math.min(CONDENSED_CHAT_HISTORY_PAGE_SIZE, HISTORY_SEGMENT_MAX - history.length)
       : undefined;
   if (limit !== undefined && limit <= 0) return;

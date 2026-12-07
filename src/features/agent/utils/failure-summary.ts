@@ -49,6 +49,8 @@ export interface FailureSummaryInput {
   /** Caller must select transient errors and confirmed queue from the same agent/workspace. */
   transientError?: string | null;
   queue: readonly QueuedMessage[];
+  /** Condensed view: a provider reply that only repeats the next failure folds into it. */
+  foldEchoes?: boolean;
 }
 
 function textOnly(message: AgentMessage): string | null {
@@ -105,7 +107,7 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
       run = undefined;
     }
     const notice = getAttentionNotice(message);
-    if (isFailureEcho(message, input.messages[index + 1])) {
+    if (input.foldEchoes && isFailureEcho(message, input.messages[index + 1])) {
       // The reply only repeats the next notice's failure: it belongs to that notice.
       if (!isContiguous(previous, message)) run = undefined;
       echo = message;

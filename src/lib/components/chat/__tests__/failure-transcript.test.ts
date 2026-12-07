@@ -12,7 +12,11 @@ const notice = (id: string, seq: number, appMessageId?: string): AgentMessage =>
   contentBlocks: [{ type: 'text', text: `raw ${id}`, meta: { kind: 'turn-failure' } }],
 });
 const project = (history: AgentMessage[], tail: AgentMessage[], gap = false) =>
-  projectFailureTranscript(composeTranscript(history, tail, gap), { agentId: 'agent', queue: [] });
+  projectFailureTranscript(composeTranscript(history, tail, gap), {
+    agentId: 'agent',
+    queue: [],
+    foldEchoes: true,
+  });
 
 describe('failure transcript projection', () => {
   it('counts overlapping paginated rows once using canonical app identity', () => {

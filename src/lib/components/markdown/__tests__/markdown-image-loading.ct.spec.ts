@@ -49,7 +49,7 @@ for (const isStreaming of [false, true]) {
       });
     });
     const component = await mount(MarkdownViewer, {
-      hooksConfig: { mockBackend: { 'file.readChunk': chunk } },
+      hooksConfig: { labsCondensedConversation: true, mockBackend: { 'file.readChunk': chunk } },
       props: {
         content: '![workspace chart](intent://local/file/artifacts/plot.png)',
         workspaceId: 'ws-inline-image',
@@ -151,7 +151,10 @@ test('replaces decoded workspace images when their workspace or message changes'
   mount,
 }, testInfo) => {
   const component = await mount(MarkdownViewer, {
-    hooksConfig: { mockBackend: { 'file.readChunk': await workspaceImageChunk() } },
+    hooksConfig: {
+      labsCondensedConversation: true,
+      mockBackend: { 'file.readChunk': await workspaceImageChunk() },
+    },
     props: {
       content: '![workspace chart](intent://local/file/artifacts/plot.png)',
       workspaceId: 'ws-image-before',

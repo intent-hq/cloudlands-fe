@@ -256,6 +256,7 @@ export const mockUserPreferences: UserPreferencesState = {
   labsTabGroupsEnabled: false,
   labsRelatedWorkspacesEnabled: false,
   labsSshMachineSetupEnabled: false,
+  labsCondensedConversationEnabled: false,
   nativeReviewEnabled: false,
   preferencesHydrated: true,
   labsSettingsVisible: false,

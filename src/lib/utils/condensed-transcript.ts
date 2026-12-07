@@ -1,4 +1,4 @@
-/** Present on the chat transcript while Collapse intermediate output is on. */
+/** Present on the chat transcript while the Labs condensed conversation is on. */
 const CONDENSED_TRANSCRIPT_ATTRIBUTE = 'data-condensed-transcript';
 
 /** Whether a node renders inside the condensed conversation. */
