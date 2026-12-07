@@ -7,17 +7,20 @@
     selectChatContentWidth,
     selectCollapseToolRuns,
     selectCollapseIntermediateOutput,
+    selectShowContextUsageInPromptBox,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
     setChatContentWidth,
     setCollapseToolRuns,
     setCollapseIntermediateOutput,
+    setShowContextUsageInPromptBox,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { store as appStore } from '$store/renderer/store';
 
   const chatContentWidth = selectChatContentWidth();
   const collapseToolRuns = selectCollapseToolRuns();
   const collapseIntermediateOutput = selectCollapseIntermediateOutput();
+  const showContextUsageInPromptBox = selectShowContextUsageInPromptBox();
 </script>
 
 <section
@@ -40,6 +43,20 @@
       onCheckedChange={(enabled) =>
         appStore.dispatch(setChatContentWidth(enabled ? 'full' : '800'))}
       ariaLabel={m.settings_appearance_chatContentWidth_label()}
+    />
+  </SettingsFieldRow>
+</section>
+<section data-slot="settings-section-body" class="px-6 py-4">
+  <SettingsFieldRow
+    id="settings-appearance-context-usage-in-prompt-box"
+    label={m.settings_appearance_showContextUsageInPromptBox_label()}
+  >
+    <Switch
+      id="context-usage-in-prompt-box-switch"
+      size="sm"
+      checked={$showContextUsageInPromptBox}
+      onCheckedChange={(enabled) => appStore.dispatch(setShowContextUsageInPromptBox(enabled))}
+      ariaLabel={m.settings_appearance_showContextUsageInPromptBox_label()}
     />
   </SettingsFieldRow>
 </section>

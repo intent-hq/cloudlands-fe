@@ -107,6 +107,7 @@
     messages,
     ownerPrincipalId,
     desktopNotice,
+    contextUsage,
   }: {
     theme?: 'light' | 'dark';
     zoom?: number;
@@ -143,6 +144,7 @@
     ownerPrincipalId?: string;
     /** `guidance`: macOS setup notice left after a request expired; `request`: consent card. */
     desktopNotice?: 'guidance' | 'request';
+    contextUsage?: AgentSession['contextUsage'];
   } = $props();
 
   $effect(() => {
@@ -169,6 +171,7 @@
     historyNotice,
     messages,
     ownerPrincipalId,
+    contextUsage,
   }));
   let appliedStreaming = fixture.streaming;
   const workspaceId = fixture.chief ? CHIEF_WORKSPACE_ID : 'chat-panel-composer-geometry';
@@ -209,7 +212,7 @@
     if (!holdDraftRestore) drafts.releaseRestore();
   });
   if (ownsStore) admitLegacyPrincipal();
-  if (submissionSupport) {
+  if (submissionSupport || fixture.contextUsage) {
     const current = store.state.principal;
     store.dispatch(
       principalReceived(
@@ -220,7 +223,11 @@
         },
         {
           ...current.snapshot!,
-          capabilities: { ...current.snapshot!.capabilities, submissionCorrelation: 1 },
+          capabilities: {
+            ...current.snapshot!.capabilities,
+            ...(submissionSupport ? { submissionCorrelation: 1 } : {}),
+            ...(fixture.contextUsage ? { agentCompact: 1, agentHandOff: 1 } : {}),
+          },
         },
       ),
     );
@@ -230,6 +237,8 @@
     workspaceId,
     name: fixture.chief ? 'Chief' : 'Composer geometry agent',
     status: fixture.streaming ? AgentStatus.Active : AgentStatus.RuntimeIdle,
+    contextUsage: fixture.contextUsage,
+    compactable: !!fixture.contextUsage,
     isActive: true,
     isStreaming: fixture.streaming,
     isProcessing: fixture.streaming,
@@ -689,7 +698,13 @@
       ),
     );
   });
-  if (queueLifecycle) {
+  if (fixture.contextUsage) {
+    const original = appClient.agents.getQueue;
+    appClient.agents.getQueue = async () => [];
+    onDestroy(() => {
+      appClient.agents.getQueue = original;
+    });
+  } else if (queueLifecycle) {
     const original = appClient.agents.getQueue;
     let response: QueuedMessage[] = [
       {

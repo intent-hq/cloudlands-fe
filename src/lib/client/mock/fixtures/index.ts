@@ -246,6 +246,7 @@ export const mockUserPreferences: UserPreferencesState = {
   chatContentWidth: 'full',
   collapseToolRuns: true,
   collapseIntermediateOutput: false,
+  showContextUsageInPromptBox: false,
   forceSendSteers: false,
   shellTransparencyEnabled: true,
   menuBarAutoHide: false,

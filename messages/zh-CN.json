@@ -5081,6 +5081,7 @@
   "settings_appearance_chatContentWidth_label": "全宽",
   "settings_appearance_collapseIntermediateOutput_description": "将已完成轮次的工作折叠为智能体最终回复上方的一行。",
   "settings_appearance_collapseIntermediateOutput_label": "折叠中间输出",
+  "settings_appearance_showContextUsageInPromptBox_label": "在输入框中显示上下文用量",
   "settings_appearance_collapseToolRuns_description": "将聊天中连续的工具调用和思考步骤合并为一行，可展开查看。",
   "settings_appearance_collapseToolRuns_label": "折叠工具活动",
   "settings_appearance_menuBarAutoHide_description": "在按下 Alt 键之前隐藏“文件”“编辑”和“视图”菜单。",

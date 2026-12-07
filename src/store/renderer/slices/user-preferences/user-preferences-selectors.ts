@@ -75,6 +75,10 @@ export const selectCollapseIntermediateOutput = store.createSelector((state) => 
   return state.userPreferences?.collapseIntermediateOutput ?? false;
 });
 
+export const selectShowContextUsageInPromptBox = store.createSelector(
+  (state) => state.userPreferences?.showContextUsageInPromptBox ?? false,
+);
+
 export const selectForceSendSteers = store.createSelector((state) => {
   return state.userPreferences?.forceSendSteers ?? false;
 });
