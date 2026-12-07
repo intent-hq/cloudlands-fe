@@ -268,6 +268,22 @@ describe('inline transfer source validation', () => {
     expect(client.request).toHaveBeenCalledWith('workspace.get', { workspaceId: 'ws-1' });
     expect(start).toHaveBeenCalledWith(params, routedSource(), 7);
   });
+  it('accepts a repositoryPath source when worktreePath is empty', async () => {
+    const handler = await getHandler(TRANSFER.START);
+    const client = {
+      request: vi.fn().mockResolvedValue({
+        workspace: {
+          id: 'ws-1',
+          worktreePath: '',
+          repositoryPath: '/repo/worktree',
+          status: 'Active',
+        },
+      }),
+    };
+    getBackendClientForIpcEvent.mockReturnValue({ client, backendId: 'source' });
+    await handler(event(7), params);
+    expect(start).toHaveBeenCalledWith(params, routedSource(), 7);
+  });
   it.each([
     { id: 'ws-1', worktreePath: '/other' },
     { id: 'other', worktreePath: '/repo/worktree' },
