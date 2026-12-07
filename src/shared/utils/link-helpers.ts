@@ -77,7 +77,7 @@ export interface ParsedFilePathLineSuffix {
 
 /** Strip a supported trailing line reference from a file path. */
 export function parseFilePathLineSuffix(path: string): ParsedFilePathLineSuffix {
-  const hashMatch = path.match(/^(.+?)#L(\d+)(?:-\d+|C(\d+))?$/);
+  const hashMatch = path.match(/^(.+?)#L(\d+)(?:-L?\d+|C(\d+))?$/);
   if (hashMatch) {
     return {
       path: hashMatch[1],

@@ -4,6 +4,41 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.434.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.433.2...v2.434.0) (2026-12-07)
+
+
+### 🚀 Features
+
+* warn before resuming a large idle agent, with hand-off and compact ([#5451](https://github.com/intent-hq/cloudlands-fe/issues/5451)) ([8d23af8](https://github.com/intent-hq/cloudlands-fe/commit/8d23af891b10aa2b0d6984fa47b5784dd2f40e12))
+
+## [2.433.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.433.1...v2.433.2) (2026-12-07)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.367 ([#5462](https://github.com/intent-hq/cloudlands-fe/issues/5462)) ([cadb8da](https://github.com/intent-hq/cloudlands-fe/commit/cadb8dadfcecc26c7756d127bc2297940ed9281e))
+
+## [2.433.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.433.0...v2.433.1) (2026-12-07)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.366 ([#5460](https://github.com/intent-hq/cloudlands-fe/issues/5460)) ([96a2ad5](https://github.com/intent-hq/cloudlands-fe/commit/96a2ad5a30a63824410b52951027b63df3d2fe81))
+
+## [2.433.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.432.1...v2.433.0) (2026-12-06)
+
+
+### 🚀 Features
+
+* **navigation:** add inline file-link spinner and clickable inline-code file paths ([#5447](https://github.com/intent-hq/cloudlands-fe/issues/5447)) ([70a1a30](https://github.com/intent-hq/cloudlands-fe/commit/70a1a309b712ee76337bb3dda23354acb7486401))
+
+## [2.432.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.432.0...v2.432.1) (2026-12-06)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.365 ([#5457](https://github.com/intent-hq/cloudlands-fe/issues/5457)) ([b853d33](https://github.com/intent-hq/cloudlands-fe/commit/b853d33a60a7b350a86dbf8e74b2999374b4e94f))
+
 ## [2.432.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.431.4...v2.432.0) (2026-12-06)
 
 

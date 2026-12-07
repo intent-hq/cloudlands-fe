@@ -30,6 +30,7 @@
   import WorkspaceApiSettings from '$lib/components/settings/WorkspaceApiSettings.svelte';
   import AgentBackendSettings from '$lib/components/settings/AgentBackendSettings.svelte';
   import AgentFeaturesSettings from '$lib/components/settings/AgentFeaturesSettings.svelte';
+  import ResumeCostSettings from '$lib/components/settings/ResumeCostSettings.svelte';
   import Button from '$lib/components/ui/button/button.svelte';
   import CopyButton from '$lib/components/ui/CopyButton.svelte';
   import { highlightTarget } from '$lib/components/ui/highlight/highlight-target';
@@ -614,6 +615,7 @@
     </div>
   {:else if id === 'agent-features'}
     <AgentFeaturesSettings />
+    <ResumeCostSettings />
   {:else if id === 'sidebar-icons'}
     {@render titledCard('sidebar-icons', m.settings_sidebarIcons_label(), sidebarIconsBody)}
   {:else if id === 'dock-lab'}

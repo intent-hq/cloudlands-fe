@@ -22,6 +22,10 @@ import { noteUrl } from '$shared/constants/intent-links';
 import { parseIntentLink, type WorkspacesLinkInfo } from '$shared/utils/intent-link-parser';
 import { store as appStore } from '$store/renderer/store';
 import { m } from '$shared/paraglide/messages.js';
+import {
+  registerClickedFileLink,
+  type FileLinkLoadingTarget,
+} from '$features/navigation/pending-file-link';
 import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
 import {
   openPanel,
@@ -54,6 +58,7 @@ export interface IntentLinkNavigationOptions {
   sourcePanelId?: string;
   openInAdjacentPanel?: boolean;
   openInNewAdjacentPanel?: boolean;
+  sourceElement?: FileLinkLoadingTarget;
 }
 
 export async function handleIntentLink(
@@ -322,6 +327,7 @@ async function navigateToFile(
       if (!(await openAndShowWorkspace(info.workspaceId))) return;
     }
 
+    registerClickedFileLink(options.sourceElement, info.workspaceId, info.resourceId);
     appStore.dispatch(
       openWorkspaceFile(info.workspaceId, info.resourceId, {
         filePathIsLiteral: true,
@@ -338,6 +344,7 @@ async function navigateToFile(
     throw new NotFoundError(m.ui_linkHandler_noSpaceOpen_error());
   }
 
+  registerClickedFileLink(options.sourceElement, sourceWorkspaceId, info.resourceId);
   appStore.dispatch(
     openWorkspaceFile(sourceWorkspaceId, info.resourceId, {
       filePathIsLiteral: true,

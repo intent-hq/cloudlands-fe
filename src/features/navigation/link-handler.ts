@@ -51,6 +51,7 @@ import { m } from '$shared/paraglide/messages.js';
 import { store as appStore } from '$store/renderer/store';
 import { invoke as invokeIpc } from '../../shared/generated/ipc-client';
 import { isTabWindowRenderer } from '$lib/tab-window/tab-window-renderer';
+import { findClickableFileLinkElement, registerClickedFileLink } from './pending-file-link';
 import { readLinkSource } from './link-source';
 
 const logger = new Logger('LinkHandler');
@@ -257,11 +258,13 @@ async function handleIntentLink(url: string, options: LinkHandlerOptions): Promi
     if (info.valid && info.type !== 'workspace' && targetWorkspaceId !== CHIEF_WORKSPACE_ID)
       await activateLinkWorkspace(targetWorkspaceId, options);
     focusSourcePanel(options);
+    const sourceElement = findClickableFileLinkElement(options.event?.target);
     return await handleIntent(url, {
       workspaceId: options.openInWorkspace ? targetWorkspaceId : options.workspaceId,
       sourcePanelId: options.sourcePanelId,
       openInAdjacentPanel: options.openInAdjacentPanel ?? isCmdClickModifier(options),
       openInNewAdjacentPanel: options.openInNewAdjacentPanel ?? false,
+      ...(sourceElement ? { sourceElement } : {}),
     });
   } catch (error) {
     logger.error('Failed to handle intent link', { url, error });
@@ -503,6 +506,7 @@ async function openFilePathLink(
     const openInAdjacentPanel = isCmdClickModifier(options);
     await activateLinkWorkspace(workspaceId, options);
     focusSourcePanel(options);
+    registerClickedFileLink(findClickableFileLinkElement(options.event?.target), workspaceId, path);
     appStore.dispatch(
       openWorkspaceFile(workspaceId, path, {
         filePathIsLiteral: true,

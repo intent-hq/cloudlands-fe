@@ -1,4 +1,5 @@
 import { isSteerUnsupportedError } from '$features/agent-steer/steer-unsupported';
+import { isAgentBusyError } from '$features/resume-cost/utils/agent-busy';
 import { loadChatTranscript } from './chat-read-service';
 import {
   selectSubmissionIsCurrent,
@@ -158,6 +159,11 @@ export async function sendMessage(
      * answer message `{ type: "question_answers", answeredQuestionsMessageId }`.
      */
     messageMetadata?: Record<string, unknown>;
+    /**
+     * Resume cost: compact the idle agent first and deliver this message after
+     * the compaction (`agent.compact { thenMessage }`, `agentCompact: 1`).
+     */
+    compactFirst?: boolean;
   } = {},
 ): Promise<void> {
   const admission = selectWorkspaceParticipationContext.select(appStore.state, workspace.id);
@@ -431,7 +437,28 @@ export async function sendMessage(
                 // persistence); legacy-only fields (messages, resetHistory,
                 // behaviorPrompt, specialist, personality) are no longer sent —
                 // edit/regenerate flows go through `agent.editAndRegenerate`.
-                const sendWithPriority = (priority: typeof options.priority) =>
+                // Resume cost: Compact first sends the message as `thenMessage`
+                // of `agent.compact`; the daemon delivers it exactly once after
+                // the compaction ends, also when the compaction fails.
+                const compactThenSend = () =>
+                  backendRequest<Record<string, unknown>>('agent.compact', {
+                    agentId,
+                    workspaceId: workspace.id,
+                    thenMessage: {
+                      content,
+                      ...(supported && submission ? { messageId: submission.id } : {}),
+                      ...(options.imageBlocks?.length ? { imageBlocks: options.imageBlocks } : {}),
+                      ...(options.fileBlocks?.length ? { fileBlocks: options.fileBlocks } : {}),
+                      ...(options.messageMetadata
+                        ? { messageMetadata: options.messageMetadata }
+                        : {}),
+                      ...(options.noteIds?.length ? { noteIds: options.noteIds } : {}),
+                      ...(options.contextReferences?.length
+                        ? { contextReferences: options.contextReferences }
+                        : {}),
+                    },
+                  });
+                const sendOrdinary = (priority: typeof options.priority) =>
                   backendRequest<Record<string, unknown>>('agent.sendMessage', {
                     agentId,
                     ...(supported && submission ? { messageId: submission.id } : {}),
@@ -456,6 +483,19 @@ export async function sendMessage(
                       ? { messageMetadata: options.messageMetadata }
                       : {}),
                   });
+                // A turn started between the prompt and the click (a hook or
+                // monitor wake, a queue drain): the daemon queued nothing, so
+                // send the draft ordinarily, as the contract asks.
+                const sendWithPriority = (priority: typeof options.priority) =>
+                  options.compactFirst
+                    ? compactThenSend().catch((error: unknown) => {
+                        if (!isCurrent() || !isAgentBusyError(error)) throw error;
+                        logger.info('Compact refused (agent_busy); sending ordinarily', {
+                          agentId,
+                        });
+                        return sendOrdinary(priority);
+                      })
+                    : sendOrdinary(priority);
                 const response = await sendWithPriority(options.priority)
                   .catch((error: unknown) => {
                     // The agent lost steer support after the keypress: the
@@ -649,7 +689,8 @@ export async function sendMessage(
               },
               'send message',
               {
-                retries: supported ? 0 : 2,
+                // `agent.compact` is not idempotent: a retry would compact twice.
+                retries: supported || options.compactFirst ? 0 : 2,
                 notify: false,
                 context: { agentId, workspace: workspace.id },
               },

@@ -162,6 +162,8 @@ type LifecycleSendOptions = {
   userAppMessageId?: string;
   model?: string;
   priority?: 'interrupt' | 'steer';
+  /** Resume cost: compact the agent's context first (`agent.compact { thenMessage }`). */
+  compactFirst?: boolean;
 };
 
 function hasSendableMessageContent(
@@ -771,6 +773,7 @@ function* handleSend(action: SendAction): SagaGenerator<void> {
       messageMetadata: payload.messageMetadata,
       userAppMessageId: payload.userAppMessageId,
       priority: steer ? 'steer' : forceSubmit ? 'interrupt' : undefined,
+      ...(payload.compactFirst ? { compactFirst: true } : {}),
     },
     forceSubmit,
   );
