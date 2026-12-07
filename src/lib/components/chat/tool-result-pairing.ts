@@ -187,7 +187,8 @@ export function getStandaloneToolResultPresentation(
 /**
  * String form of the result payload for error-text sniffing. Returns `''`
  * when no text can be extracted from the payload.
+ * @internal Read by tests/integration/tool-calls-display.test.ts.
  */
-function getToolResultText(result: ContentBlock | null | undefined): string {
+export function getToolResultText(result: ContentBlock | null | undefined): string {
   return extractPayloadText(getToolResultPayload(result)) ?? '';
 }
