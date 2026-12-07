@@ -7372,6 +7372,12 @@
   });
 </script>
 
+{#snippet cloudWakeLine()}
+  {#if agentId}
+    <AgentPlacementNotice {agentId} phaseLine />
+  {/if}
+{/snippet}
+
 {#snippet contextUsage(placement: 'composer' | 'menu')}
   <ContextUsageIndicator
     {placement}
@@ -7388,12 +7394,6 @@
 
 {#snippet contextUsageMenu()}
   {@render contextUsage('menu')}
-{/snippet}
-
-{#snippet cloudWakeLine()}
-  {#if agentId}
-    <AgentPlacementNotice {agentId} phaseLine />
-  {/if}
 {/snippet}
 
 <svelte:window
