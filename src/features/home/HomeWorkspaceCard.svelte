@@ -12,7 +12,6 @@
   import { faThumbtack } from '$lib/icons/phosphor-icons';
   import HomeWorkspaceStatus from './HomeWorkspaceStatus.svelte';
   import HomeWorkspacePullBadge from './HomeWorkspacePullBadge.svelte';
-  import HomeWorkspacePurgedBadge from './HomeWorkspacePurgedBadge.svelte';
   import WorkspaceHomeMarker from '$features/workspace-home/components/WorkspaceHomeMarker.svelte';
   import { workspaceHomeView } from '$features/workspace-home/workspace-home';
   import HomeActivityTime from './HomeActivityTime.svelte';
@@ -75,52 +74,29 @@
       .filter(Boolean)
       .join('/') || workspace.repositoryPath,
   );
-  const hasStateBadge = $derived(
-    workspace.status === WorkspaceStatusEnum.Retired ||
-      workspaceHomeView(workspace)?.marker != null,
+  const lifecycleFooter = $derived<'purged' | 'archived' | null>(
+    workspace.status === WorkspaceStatusEnum.Retired
+      ? 'purged'
+      : workspace.status === WorkspaceStatusEnum.Archived
+        ? 'archived'
+        : null,
+  );
+  const hasStateBadge = $derived(workspaceHomeView(workspace)?.marker != null);
+  // eslint-disable-next-line intent/no-uppercase -- tucked archived/purged card footer uses small uppercase lettering
+  const lifecycleFooterClass = 'home-card-lifecycle-footer uppercase';
+  const ariaDescribedBy = $derived(
+    [
+      pinned ? `home-board-pinned-${workspace.id}` : null,
+      lifecycleFooter ? `home-card-lifecycle-${workspace.id}` : null,
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined,
   );
   const compactBadgeClass =
     'min-w-0 max-w-full shrink-[2] [&>span:not([data-slot])]:min-w-0 [&>span:not([data-slot])]:truncate [&>span:not([data-slot])]:[text-box:normal]';
 </script>
 
-<Button
-  data-home-workspace={workspace.id}
-  variant="solid"
-  active={selected}
-  aria-pressed={selected}
-  wrapContent={false}
-  class="@container h-auto min-w-0 w-full shrink-0 flex-col items-stretch justify-start whitespace-normal rounded-xl gap-0 p-3 text-left shadow-xs {className}"
-  {draggable}
-  {ondragstart}
-  {ondragend}
-  onpointerdown={() => {
-    if (suppressClick) suppressClick.active = false;
-  }}
-  onmousedown={(event) => {
-    if (isHomeRangeClick(event) || event.button === 1) event.preventDefault();
-  }}
-  onauxclick={(event) =>
-    openHomeWorkspaceInBackgroundFromEvent(event, workspace.id, openInBackground)}
-  onclick={(event) => {
-    if (suppressClick?.active) {
-      event.preventDefault();
-      return;
-    }
-    if (openHomeWorkspaceInBackgroundFromEvent(event, workspace.id, openInBackground)) return;
-    doubleClick.arm(event, workspace.id);
-    if (isHomeSelectionToggle(event)) ontoggleselect(workspace.id);
-    else if (isHomeRangeClick(event)) onrangeselect(workspace.id);
-    else onselect(workspace.id);
-  }}
-  oncontextmenu={(event) => oncontextmenu?.(event, workspace)}
-  onkeydown={(event) => {
-    if (suppressClick && (event.key === 'Enter' || event.key === ' ')) suppressClick.active = false;
-    oncontextmenu?.(event, workspace);
-    if (!event.defaultPrevented) openHomeWorkspaceFromEvent(event, workspace.id, onopen);
-  }}
-  aria-label={displayTitle}
-  aria-describedby={pinned ? `home-board-pinned-${workspace.id}` : undefined}
->
+{#snippet cardBody()}
   <span class="flex shrink-0 items-start justify-between gap-3">
     <WorkspaceMicroKeySlot workspaceId={workspace.id} />
     <Tooltip.Provider
@@ -189,11 +165,81 @@
       />
     {/if}
     <span class="ml-auto flex min-w-0 shrink items-center gap-2">
-      <HomeWorkspacePurgedBadge {workspace} class={compactBadgeClass} />
       <WorkspaceHomeMarker {workspace} class={compactBadgeClass} />
       <span class="shrink-0" data-home-card-time>
         <HomeActivityTime {workspace} />
       </span>
     </span>
   </span>
+{/snippet}
+
+<Button
+  data-home-workspace={workspace.id}
+  variant="solid"
+  active={selected}
+  aria-pressed={selected}
+  wrapContent={false}
+  class="h-auto min-w-0 w-full shrink-0 flex-col items-stretch justify-start whitespace-normal rounded-xl gap-0 text-left shadow-xs {lifecycleFooter
+    ? 'home-card-with-footer overflow-hidden p-0'
+    : '@container p-3'} {className}"
+  {draggable}
+  {ondragstart}
+  {ondragend}
+  onpointerdown={() => {
+    if (suppressClick) suppressClick.active = false;
+  }}
+  onmousedown={(event) => {
+    if (isHomeRangeClick(event) || event.button === 1) event.preventDefault();
+  }}
+  onauxclick={(event) =>
+    openHomeWorkspaceInBackgroundFromEvent(event, workspace.id, openInBackground)}
+  onclick={(event) => {
+    if (suppressClick?.active) {
+      event.preventDefault();
+      return;
+    }
+    if (openHomeWorkspaceInBackgroundFromEvent(event, workspace.id, openInBackground)) return;
+    doubleClick.arm(event, workspace.id);
+    if (isHomeSelectionToggle(event)) ontoggleselect(workspace.id);
+    else if (isHomeRangeClick(event)) onrangeselect(workspace.id);
+    else onselect(workspace.id);
+  }}
+  oncontextmenu={(event) => oncontextmenu?.(event, workspace)}
+  onkeydown={(event) => {
+    if (suppressClick && (event.key === 'Enter' || event.key === ' ')) suppressClick.active = false;
+    oncontextmenu?.(event, workspace);
+    if (!event.defaultPrevented) openHomeWorkspaceFromEvent(event, workspace.id, onopen);
+  }}
+  aria-label={displayTitle}
+  aria-describedby={ariaDescribedBy}
+>
+  {#if lifecycleFooter}
+    <span class="home-card-face @container flex min-w-0 w-full flex-col p-3" data-home-card-face>
+      {@render cardBody()}
+    </span>
+    <Tooltip.Provider
+      ><Tooltip.Root
+        ><Tooltip.Trigger
+          >{#snippet child({ props: homeTooltipProps })}<span
+              {...homeTooltipProps}
+              class={lifecycleFooterClass}
+              data-home-card-lifecycle-footer={lifecycleFooter}
+              data-home-workspace-purged={lifecycleFooter === 'purged' ? '' : undefined}
+              data-home-workspace-archived={lifecycleFooter === 'archived' ? '' : undefined}
+              ><span id="home-card-lifecycle-{workspace.id}"
+                >{lifecycleFooter === 'purged'
+                  ? m.home_card_archivedPurged_label()
+                  : m.home_card_archived_label()}</span
+              ></span
+            >{/snippet}</Tooltip.Trigger
+        ><Tooltip.Content
+          >{lifecycleFooter === 'purged'
+            ? m.workspace_purged_badge_tooltip()
+            : m.workspace_archivedBanner_description()}</Tooltip.Content
+        ></Tooltip.Root
+      ></Tooltip.Provider
+    >
+  {:else}
+    {@render cardBody()}
+  {/if}
 </Button>

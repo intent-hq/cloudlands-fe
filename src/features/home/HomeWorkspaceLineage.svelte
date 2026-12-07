@@ -46,7 +46,7 @@
 
   /** Grid in px: card width and height, column gap, row pitch, connector height on a card. */
   const CARD_WIDTH = 280;
-  const CARD_HEIGHT = 144;
+  const CARD_HEIGHT = 168;
   const COLUMN_GAP = 56;
   const ROW_PITCH = CARD_HEIGHT + 16;
   const ANCHOR = 22;
