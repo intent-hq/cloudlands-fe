@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.435.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.434.1...v2.435.0) (2026-12-07)
+
+
+### 🚀 Features
+
+* **home:** open workspaces in a background tab from Home ([#5400](https://github.com/intent-hq/cloudlands-fe/issues/5400)) ([0d581f7](https://github.com/intent-hq/cloudlands-fe/commit/0d581f7090969c8a36c54ff9596b5aa65b730227))
+* **settings:** add Remove from iCloud Keychain button for this Mac ([#5471](https://github.com/intent-hq/cloudlands-fe/issues/5471)) ([8250213](https://github.com/intent-hq/cloudlands-fe/commit/8250213d53f3174ad509565941c432d418c19745))
+
+
+### 🐛 Bug Fixes
+
+* **markdown:** match pill shading and monospace font across all workspace file links ([#5465](https://github.com/intent-hq/cloudlands-fe/issues/5465)) ([2232ae7](https://github.com/intent-hq/cloudlands-fe/commit/2232ae788dfa56cc5014900960adcd0d1eb38a7c))
+
 ## [2.434.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.434.0...v2.434.1) (2026-12-07)
 
 
