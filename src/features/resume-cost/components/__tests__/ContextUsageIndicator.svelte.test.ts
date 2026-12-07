@@ -72,7 +72,7 @@ describe('ContextUsageIndicator', () => {
     expect(trigger.textContent?.trim()).toBe('');
   });
 
-  it('shows the amber expired pill when cache expires above threshold', async () => {
+  it('styles the expired ring with warning state without adding Expired label text', async () => {
     await renderIndicator({
       usage: usage({
         used: 352_000,
@@ -82,7 +82,24 @@ describe('ContextUsageIndicator', () => {
     const trigger = screen.getByTestId('context-usage-indicator');
     expect(trigger.getAttribute('data-tone')).toBe('warning');
     expect(trigger.getAttribute('data-cache-expired')).toBe('true');
-    expect(trigger.textContent).toContain(m.resumeCost_context_expiredPill_label());
+    expect(trigger.textContent?.trim()).toBe('');
+  });
+
+  it('omits prompt cache status, time left, and expired state when cacheExpiresAt is absent', async () => {
+    await renderIndicator({
+      usage: usage({
+        used: 383_200,
+        cacheExpiresAt: undefined,
+      }),
+      open: true,
+    });
+    const trigger = screen.getByTestId('context-usage-indicator');
+    expect(trigger.getAttribute('data-tone')).toBe('neutral');
+    expect(trigger.hasAttribute('data-cache-expired')).toBe(false);
+    const popover = await screen.findByTestId('context-usage-popover');
+    expect(popover.textContent).not.toContain(m.resumeCost_context_cache_label());
+    expect(popover.textContent).not.toContain(m.resumeCost_context_cacheExpired_label());
+    expect(screen.queryByTestId('context-usage-notice')).toBeNull();
   });
 
   it('opens the popover with breakdown, cache status, and triggers Compact / Hand off', async () => {

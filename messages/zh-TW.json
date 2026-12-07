@@ -9872,7 +9872,6 @@
   "resumeCost_context_cache_label": "提示快取",
   "resumeCost_context_cacheWarm_label": "有效 · 剩餘 {duration}",
   "resumeCost_context_cacheExpired_label": "已過期",
-  "resumeCost_context_expiredPill_label": "已過期",
   "resumeCost_context_expiredNotice_description": "快取已過期。你的下一則訊息會重新傳送 {used} 個 token。",
   "resumeCost_context_highNotice_description": "上下文接近滿載，建議壓縮或交接給新智慧體。",
   "resumeCost_context_criticalNotice_description": "接近上下文上限。請先壓縮或交接，以保持流暢繼續。",

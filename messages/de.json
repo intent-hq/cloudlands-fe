@@ -9872,7 +9872,6 @@
   "resumeCost_context_cache_label": "Prompt-Cache",
   "resumeCost_context_cacheWarm_label": "Aktiv · noch {duration}",
   "resumeCost_context_cacheExpired_label": "Abgelaufen",
-  "resumeCost_context_expiredPill_label": "Abgelaufen",
   "resumeCost_context_expiredNotice_description": "Cache abgelaufen. Deine nächste Nachricht sendet {used} Tokens erneut.",
   "resumeCost_context_highNotice_description": "Der Kontext füllt sich. Erwäge zu komprimieren oder zu übergeben.",
   "resumeCost_context_criticalNotice_description": "Nahe am Kontextlimit. Komprimiere oder übergib, um sauber weiterzuarbeiten.",

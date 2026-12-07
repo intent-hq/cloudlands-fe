@@ -9872,7 +9872,6 @@
   "resumeCost_context_cache_label": "Caché de prompts",
   "resumeCost_context_cacheWarm_label": "Activa · quedan {duration}",
   "resumeCost_context_cacheExpired_label": "Caducada",
-  "resumeCost_context_expiredPill_label": "Caducada",
   "resumeCost_context_expiredNotice_description": "La caché ha caducado. Tu próximo mensaje reenvía {used} tokens.",
   "resumeCost_context_highNotice_description": "El contexto se está llenando. Considera compactar o pasar a un agente nuevo.",
   "resumeCost_context_criticalNotice_description": "Cerca del límite de contexto. Compacta o pasa a un agente nuevo para seguir con limpieza.",

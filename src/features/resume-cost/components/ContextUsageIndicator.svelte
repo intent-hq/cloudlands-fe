@@ -2,10 +2,11 @@
   /**
    * Composer context usage ring + actions popover (resume cost): shows the
    * agent's context fullness right beside the Send button. Hidden until the
-   * provider reports `contextUsage`. Quiet 18px ring at rest; expands to an
-   * amber "Expired" pill when the prompt cache expires at or above the resume
-   * prompt threshold. Clicking opens a breakdown popover with cache status and
-   * direct Compact / Hand off actions.
+   * provider reports `contextUsage`. Quiet 18px ring at rest; gets an amber
+   * border and tint when a known prompt cache expires at or above the resume
+   * prompt threshold. Clicking opens a breakdown popover with cache status
+   * (when the provider's cache TTL is known) and direct Compact / Hand off
+   * actions.
    */
   import { untrack } from 'svelte';
   import { Button } from '$lib/components/ui/button';
@@ -199,12 +200,12 @@
           <Button
             {...props}
             variant="ghost"
-            size={metrics.expiredAboveThreshold ? 'sm' : 'icon-sm'}
+            size="icon-sm"
             active={open}
             class={cn(
               'shrink-0 tabular-nums',
               metrics.expiredAboveThreshold
-                ? 'h-(--control-height-small) gap-1.5 border border-warning/35 bg-warning/10 px-2 text-warning-ink hover:bg-warning/15'
+                ? 'border border-warning/35 bg-warning/10 text-warning-ink hover:bg-warning/15'
                 : toneRingClass(metrics.tone),
             )}
             aria-label={triggerAriaLabel}
@@ -236,11 +237,6 @@
                 class="transition-[stroke-dashoffset] duration-(--motion-fast) ease-(--ease-standard) motion-reduce:transition-none"
               />
             </svg>
-            {#if metrics.expiredAboveThreshold}
-              <span class="type-caption font-medium!"
-                >{m.resumeCost_context_expiredPill_label()}</span
-              >
-            {/if}
           </Button>
         {/snippet}
       </Popover.Trigger>

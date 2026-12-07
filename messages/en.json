@@ -9872,7 +9872,6 @@
   "resumeCost_context_cache_label": "Prompt cache",
   "resumeCost_context_cacheWarm_label": "Warm · {duration} left",
   "resumeCost_context_cacheExpired_label": "Expired",
-  "resumeCost_context_expiredPill_label": "Expired",
   "resumeCost_context_expiredNotice_description": "Cache expired. Your next message re-sends {used} tokens.",
   "resumeCost_context_highNotice_description": "Context is getting full. Consider compacting or handing off.",
   "resumeCost_context_criticalNotice_description": "Near the context limit. Compact or hand off to keep going cleanly.",
