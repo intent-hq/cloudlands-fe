@@ -23,8 +23,8 @@ import { remoteMachinesLoaded } from './remote-machines-slice';
 const navigation = vi.hoisted(() => ({ navigateToSettings: vi.fn(async () => {}) }));
 vi.mock('$lib/utils/workspace-navigation', () => navigation);
 
-// A fresh id per test: node fields (placementError included) deliberately
-// survive upserts of the same agent that omit them.
+// A fresh id per test: node provenance fields deliberately survive
+// placement-stripped upserts of the same agent.
 let AGENT = 'agent-remote-0';
 let agentSeq = 0;
 const session = (extra: Partial<AgentSession> = {}): AgentSession =>
@@ -295,6 +295,32 @@ describe('agent placement notice', () => {
     expect(text).toContain("Couldn't start on Mac mini");
     expect(text).toContain('Claude Code did not start (request `initialize` timed out)');
     expect(text).not.toContain('Preparing an isolated copy');
+  });
+
+  it('clears the start-failure notice when a later placed snapshot omits placementError', async () => {
+    store.dispatch(providerCatalogLoaded(MOCK_PROVIDER_CATALOG));
+    seed(
+      session({
+        status: AgentStatus.Error,
+        effectiveIsolation: 'pending',
+        provider: 'claude-code',
+        placementError: {
+          code: 'node-agent-start-failed',
+          detail: 'request `initialize` timed out',
+        },
+      }),
+    );
+    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    expect(notice(container)?.dataset.agentPlacementNotice).toBe('failed');
+
+    seed(
+      session({
+        status: AgentStatus.Idle,
+        effectiveIsolation: 'isolated',
+        provider: 'claude-code',
+      }),
+    );
+    await waitFor(() => expect(notice(container)).toBeNull());
   });
 
   it('shows output that arrives while the log is open, outside the live region', async () => {
