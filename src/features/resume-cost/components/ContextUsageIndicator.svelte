@@ -2,8 +2,8 @@
   /**
    * Composer context usage ring + actions popover (resume cost): shows the
    * agent's context fullness right beside the Send button. Hidden until the
-   * provider reports `contextUsage`. Quiet 18px ring at rest; gets an amber
-   * border and tint when a known prompt cache expires at or above the resume
+   * provider reports `contextUsage`. The ring takes on the warning color
+   * when a known prompt cache expires at or above the resume
    * prompt threshold. Clicking opens a breakdown popover with cache status
    * (when the provider's cache TTL is known) and direct Compact / Hand off
    * actions.
@@ -202,19 +202,21 @@
             variant="ghost"
             size="icon-sm"
             active={open}
-            class={cn(
-              'shrink-0 tabular-nums',
-              metrics.expiredAboveThreshold
-                ? 'border border-warning/35 bg-warning/10 text-warning-ink hover:bg-warning/15'
-                : toneRingClass(metrics.tone),
-            )}
+            class="shrink-0"
             aria-label={triggerAriaLabel}
             aria-expanded={open}
             data-testid="context-usage-indicator"
             data-cache-expired={metrics.expiredAboveThreshold || undefined}
             data-tone={metrics.tone}
           >
-            <svg class="size-[18px] shrink-0 -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
+            <svg
+              class={cn(
+                'size-[18px] shrink-0 -rotate-90',
+                metrics.expiredAboveThreshold ? 'text-warning-ink' : toneRingClass(metrics.tone),
+              )}
+              viewBox="0 0 20 20"
+              aria-hidden="true"
+            >
               <circle
                 cx="10"
                 cy="10"
