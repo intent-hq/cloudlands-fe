@@ -9891,7 +9891,6 @@
   "resumeCost_handOff_description": "A new agent takes over from {name} with this message. Its PR monitors, watches and task move to the new agent, and {name} is retired without another turn.",
   "resumeCost_handOff_model_label": "Model",
   "resumeCost_handOff_message_ariaLabel": "First message for the new agent",
-  "resumeCost_handOff_contextLeftBehind_description": "Your draft stays in the composer with its attachments and context. The new agent gets only this message.",
   "resumeCost_handOff_editHint_description": "Edit the message as needed. The new agent receives it as its first message.",
   "resumeCost_handOff_loading_placeholder": "Preparing the hand-off message…",
   "resumeCost_handOff_childrenRunning_description": "This agent has child agents still running. The new agent is still created, but this agent stays active to finish monitoring them.",

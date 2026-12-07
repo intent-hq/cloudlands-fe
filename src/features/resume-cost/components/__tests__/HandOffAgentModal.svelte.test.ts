@@ -177,16 +177,112 @@ describe('HandOffAgentModal', () => {
     });
   });
 
-  it('says when composer attachments and context stay behind', async () => {
-    stubDispatch(() => Promise.resolve(outcome));
-    await renderModal({ kickoff: 'Kickoff', contextLeftBehind: true });
-    expect(screen.getByText(m.resumeCost_handOff_contextLeftBehind_description())).toBeTruthy();
+  it('prepares screen evidence on Send, appends its context and carries its attachments', async () => {
+    const dispatch = stubDispatch(() => Promise.resolve(outcome));
+    const onDone = vi.fn();
+    const prepareCarry = vi.fn(async () => ({
+      ok: true as const,
+      carry: {
+        imageBlocks: [
+          { type: 'image' as const, attachmentId: 'evidence-1', mimeType: 'image/png' },
+        ],
+        fileBlocks: [{ type: 'file' as const, attachmentId: 'clip-1', fileName: 'clip.mp4' }],
+        contextText: '[Screen evidence]\n{"type":"dock_screen_evidence"}',
+      },
+    }));
+
+    await renderModal({
+      kickoff: 'Kickoff',
+      draft: 'Check [[mark:1]]',
+      carry: { noteIds: ['note-1'], contextText: '[Currently viewing file: src/a.ts]' },
+      prepareCarry,
+      onDone,
+    });
+
+    // Screen evidence preparation never runs before the user submits.
+    expect(prepareCarry).not.toHaveBeenCalled();
+    expect(textarea().value).toContain('[Currently viewing file: src/a.ts]');
+
+    await fireEvent.click(sendButton());
+
+    await waitFor(() => expect(onDone).toHaveBeenCalledExactlyOnceWith(outcome.result));
+    expect(prepareCarry).toHaveBeenCalledOnce();
+    const sent = dispatch.mock.calls
+      .map(([action]) => action as unknown as Dispatched)
+      .find((action) => action.type === agentHandOffRequested.type)!;
+    expect(sent.payload?.[0]).toMatchObject({
+      message: expect.stringContaining('[Currently viewing file: src/a.ts]'),
+      imageBlocks: [{ type: 'image', attachmentId: 'evidence-1', mimeType: 'image/png' }],
+      fileBlocks: [{ type: 'file', attachmentId: 'clip-1', fileName: 'clip.mp4' }],
+      noteIds: ['note-1'],
+    });
+    expect((sent.payload?.[0] as { message: string }).message).toContain(
+      '[Screen evidence]\n{"type":"dock_screen_evidence"}',
+    );
   });
 
-  it('says nothing about context when the draft had none', async () => {
-    stubDispatch(() => Promise.resolve(outcome));
-    await renderModal({ kickoff: 'Kickoff' });
-    expect(screen.queryByText(m.resumeCost_handOff_contextLeftBehind_description())).toBeNull();
+  it('keeps the modal open and skips hand-off when screen evidence preparation fails', async () => {
+    const handOff = vi.fn(() => Promise.resolve(outcome));
+    stubDispatch(handOff);
+    const onDone = vi.fn();
+    const prepareCarry = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false as const, error: 'Image budget exceeded' })
+      .mockResolvedValueOnce({
+        ok: true as const,
+        carry: {
+          imageBlocks: [
+            { type: 'image' as const, attachmentId: 'evidence-1', mimeType: 'image/png' },
+          ],
+        },
+      });
+
+    await renderModal({ kickoff: 'Kickoff', prepareCarry, onDone });
+
+    await fireEvent.click(sendButton());
+    expect(await screen.findByText('Image budget exceeded')).toBeTruthy();
+    expect(handOff).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    // Retrying re-runs preparation and completes the hand-off.
+    await fireEvent.click(sendButton());
+    await waitFor(() => expect(onDone).toHaveBeenCalledExactlyOnceWith(outcome.result));
+    expect(prepareCarry).toHaveBeenCalledTimes(2);
+  });
+
+  it('reuses prepared screen evidence across hand-off retries without preparing twice', async () => {
+    let calls = 0;
+    const dispatch = stubDispatch(() =>
+      Promise.resolve(++calls === 1 ? { ok: false, error: 'Connection lost' } : outcome),
+    );
+    const onDone = vi.fn();
+    const prepareCarry = vi.fn(async () => ({
+      ok: true as const,
+      carry: {
+        imageBlocks: [
+          { type: 'image' as const, attachmentId: 'evidence-1', mimeType: 'image/png' },
+        ],
+        contextText: '[Screen evidence]',
+      },
+    }));
+
+    await renderModal({ kickoff: 'Kickoff', prepareCarry, onDone });
+
+    await fireEvent.click(sendButton());
+    await screen.findByText('Connection lost');
+    await fireEvent.click(sendButton());
+
+    await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+    expect(prepareCarry).toHaveBeenCalledOnce();
+    const sent = dispatch.mock.calls
+      .map(([action]) => action as unknown as Dispatched)
+      .filter((action) => action.type === agentHandOffRequested.type);
+    expect(sent).toHaveLength(2);
+    expect(sent[0].payload?.[0]).toMatchObject({
+      imageBlocks: [{ type: 'image', attachmentId: 'evidence-1', mimeType: 'image/png' }],
+    });
+    expect(sent[1].payload?.[0]).toEqual(sent[0].payload?.[0]);
   });
 
   it('disables Send for a blank message', async () => {

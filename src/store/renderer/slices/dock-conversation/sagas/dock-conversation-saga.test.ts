@@ -78,6 +78,8 @@ import {
   sendDockConversationRequested,
   retryDockConversationSendRequested,
   dockEvidenceMediaPasted,
+  prepareDockHandOffCarryRequested,
+  clearDockHandOffDraftRequested,
 } from '../dock-conversation-slice';
 import {
   selectDockConversationView,
@@ -1786,6 +1788,92 @@ describe('dock screen evidence through the canonical send', () => {
     expect(latestSend().payload.payload.imageBlocks).toEqual([
       { type: 'image', attachmentId: 'placed-1', mimeType: 'image/jpeg' },
     ]);
+  });
+
+  it('prepares screen evidence for hand-off and clears the draft, context items, evidence and annotation once done', async () => {
+    const native = scriptedNative();
+    configureDockEvidenceNative(native.service);
+    await captureAndMark(native);
+    const fileItem: ContextItem = {
+      id: 'ordinary-file',
+      type: 'file',
+      label: 'notes.txt',
+      attachmentId: 'file-attach-1',
+      attachmentMimeType: 'text/plain',
+      attachmentSize: 42,
+    };
+    appStore.dispatch(dockConversationContextItemsChanged(workspaceA, mainA, [fileItem]));
+    appStore.dispatch(
+      dockConversationDraftChanged(workspaceA, mainA, 'check [[mark:1]] on this screen'),
+    );
+
+    const prepared = await appStore.dispatch(
+      prepareDockHandOffCarryRequested({
+        workspaceId: workspaceA,
+        agentId: mainA,
+        text: 'check [[mark:1]] on this screen',
+        contextItems: [fileItem],
+        submissionId: 'hand-off-sub-1',
+      }),
+    );
+
+    expect(prepared.ok).toBe(true);
+    if (!prepared.ok) throw new Error('expected prepared dock hand-off carry');
+    expect(prepared.carry.imageBlocks).toEqual([
+      { type: 'image', attachmentId: 'placed-1', mimeType: 'image/jpeg' },
+      { type: 'image', attachmentId: 'placed-2', mimeType: 'image/jpeg' },
+    ]);
+    expect(prepared.carry.fileBlocks).toEqual([
+      {
+        type: 'file',
+        attachmentId: 'file-attach-1',
+        fileName: 'notes.txt',
+        mimeType: 'text/plain',
+        size: 42,
+      },
+    ]);
+    expect(prepared.carry.contextText?.startsWith(DOCK_EVIDENCE_CONTEXT_HEADER)).toBe(true);
+    expect(prepared.carry.contextText).toContain('"attachment_id":"placed-2"');
+    expect(sent).toHaveLength(0);
+
+    // Completing the hand-off clears the draft, all items (including evidence), evidence and annotation.
+    appStore.dispatch(clearDockHandOffDraftRequested(prepared.clear));
+    await vi.waitFor(() =>
+      expect(backend.requests.some((row) => row.method === 'drafts.clear')).toBe(true),
+    );
+    expect(view().draft).toBe('');
+    expect(selectComposerContextItems.select(appStore.state, workspaceA, mainA)).toEqual([]);
+    expect(evidenceView().tiles).toEqual([]);
+    await vi.waitFor(() => expect(evidenceView().annotating).toBe(false));
+    expect(selectDockConversationComposer.select(appStore.state).clearSubmissionId).toBe(
+      'hand-off-sub-1',
+    );
+  });
+
+  it('keeps newer dock edits and evidence when the draft changed before hand-off finishes', async () => {
+    const native = scriptedNative();
+    configureDockEvidenceNative(native.service);
+    await captureAndMark(native);
+    appStore.dispatch(dockConversationDraftChanged(workspaceA, mainA, 'check [[mark:1]]'));
+
+    const prepared = await appStore.dispatch(
+      prepareDockHandOffCarryRequested({
+        workspaceId: workspaceA,
+        agentId: mainA,
+        text: 'check [[mark:1]]',
+        contextItems: [],
+        submissionId: 'hand-off-sub-2',
+      }),
+    );
+    expect(prepared.ok).toBe(true);
+    if (!prepared.ok) throw new Error('expected prepared dock hand-off carry');
+
+    // The user edits the draft before the hand-off finishes; cleanup must not erase it.
+    appStore.dispatch(dockConversationDraftChanged(workspaceA, mainA, 'newer follow-up'));
+    appStore.dispatch(clearDockHandOffDraftRequested(prepared.clear));
+    expect(view().draft).toBe('newer follow-up');
+    expect(evidenceView().tiles).toHaveLength(2);
+    expect(backend.requests.some((row) => row.method === 'drafts.clear')).toBe(false);
   });
 });
 

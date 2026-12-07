@@ -49,6 +49,16 @@ export interface DockConversationPrompt {
   resumeChoice?: 'send' | 'compact';
 }
 
+/** Snapshot gating post-hand-off cleanup so newer edits or captures are never cleared. */
+export interface DockHandOffClearSnapshot {
+  workspaceId: string;
+  agentId: string;
+  revision: number;
+  contextFingerprint: string;
+  evidenceFingerprint?: string;
+  composerSubmissionId?: string | null;
+}
+
 export interface DockConversationAgent {
   id: string;
   name: string;

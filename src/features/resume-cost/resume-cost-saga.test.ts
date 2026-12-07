@@ -170,6 +170,62 @@ describe('hand-off request', () => {
     expect(JSON.stringify(handOff[0][1])).not.toContain('aGVsbG8=');
   });
 
+  it('passes already-placed screen evidence composites and clips straight to agent.handOff', async () => {
+    mocks.toImageReferenceBlocks.mockClear();
+    mocks.request.mockImplementation(async (method: string) => {
+      if (method === 'agent.handOff')
+        return {
+          agentId: 'agent-new',
+          agentName: 'New',
+          retired: true,
+          transferred: { prMonitors: 0, watches: 0 },
+        };
+      return {};
+    });
+
+    const outcome = await appStore.dispatch(
+      agentHandOffRequested({
+        workspaceId: WS,
+        fromAgentId: AGENT,
+        message: 'Kickoff\n\n[Screen evidence]',
+        imageBlocks: [
+          { type: 'image', attachmentId: 'evidence-comp-1', mimeType: 'image/png' },
+          { type: 'image', attachmentId: 'clip-frame-1', mimeType: 'image/jpeg' },
+        ],
+        fileBlocks: [
+          {
+            type: 'file',
+            attachmentId: 'clip-mp4-1',
+            fileName: 'recording.mp4',
+            mimeType: 'video/mp4',
+          },
+        ],
+        noteIds: ['note-1'],
+      }),
+    );
+
+    expect(outcome.ok).toBe(true);
+    expect(mocks.toImageReferenceBlocks).not.toHaveBeenCalled();
+    const handOff = mocks.request.mock.calls.filter(([method]) => method === 'agent.handOff');
+    expect(handOff).toHaveLength(1);
+    expect(handOff[0][1]).toMatchObject({
+      message: 'Kickoff\n\n[Screen evidence]',
+      imageBlocks: [
+        { type: 'image', attachmentId: 'evidence-comp-1', mimeType: 'image/png' },
+        { type: 'image', attachmentId: 'clip-frame-1', mimeType: 'image/jpeg' },
+      ],
+      fileBlocks: [
+        {
+          type: 'file',
+          attachmentId: 'clip-mp4-1',
+          fileName: 'recording.mp4',
+          mimeType: 'video/mp4',
+        },
+      ],
+      noteIds: ['note-1'],
+    });
+  });
+
   it('does not hand off when an image cannot be placed', async () => {
     mocks.toImageReferenceBlocks.mockRejectedValueOnce(new Error('Image too large'));
 

@@ -9891,7 +9891,6 @@
   "resumeCost_handOff_description": "このメッセージで新しいエージェントが {name} から引き継ぎます。PR モニター、監視、タスクは新しいエージェントに移り、{name} は追加のターンなしで退役します。",
   "resumeCost_handOff_model_label": "モデル",
   "resumeCost_handOff_message_ariaLabel": "新しいエージェントへの最初のメッセージ",
-  "resumeCost_handOff_contextLeftBehind_description": "下書きは添付ファイルやコンテキストと一緒に入力欄に残ります。新しいエージェントが受け取るのはこのメッセージだけです。",
   "resumeCost_handOff_editHint_description": "必要に応じてメッセージを編集してください。新しいエージェントはこれを最初のメッセージとして受け取ります。",
   "resumeCost_handOff_loading_placeholder": "引き継ぎメッセージを準備しています…",
   "resumeCost_handOff_childrenRunning_description": "このエージェントには実行中の子エージェントがあります。新しいエージェントは作成されますが、このエージェントは子の監視を終えるまでアクティブのままです。",

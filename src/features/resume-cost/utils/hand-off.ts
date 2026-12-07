@@ -64,6 +64,10 @@ export interface HandOffCarry {
   contextText?: string;
 }
 
+/** Result of preparing async draft carry (screen evidence) before `agent.handOff`. */
+export type HandOffPrepareOutcome =
+  { ok: true; carry: HandOffCarry } | { ok: false; error: string };
+
 /** `agent.handOff` result (wire shape). */
 export interface HandOffResult {
   agentId: string;
@@ -186,6 +190,14 @@ export function composeHandOffMessage(kickoff: string, draft: string, contextTex
     ...(message ? [`The user's new message:\n\n${message}`] : []),
     ...(context ? [`Context attached to the user's message:\n\n${context}`] : []),
   ].join('\n\n');
+}
+
+/** Append extra agent-directed context (such as prepared screen evidence) to a hand-off message. */
+export function appendHandOffContext(message: string, contextText = ''): string {
+  const extra = contextText.trim();
+  if (!extra) return message;
+  const base = message.trimEnd();
+  return base ? `${base}\n\n${extra}` : extra;
 }
 
 /**

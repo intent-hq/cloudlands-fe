@@ -16,8 +16,11 @@
     selectDockConversationView,
     selectDockConversationComposer,
     selectDockConversationScope,
+    selectDockConversationDraftRevision,
+    selectDockComposerEvidence,
     selectCurrentDockComposerEvidence,
   } from '$store/renderer/slices/dock-conversation/dock-conversation-selectors';
+  import { hasDockEvidence } from '$shared/dock-evidence';
   import { selectComposerContextItems } from '$store/renderer/slices/transient-ui/transient-ui-selectors';
   import {
     createDockComposerController,
@@ -38,7 +41,7 @@
   import ResumeCostPrompt from '$features/resume-cost/components/ResumeCostPrompt.svelte';
   import HandOffAgentModal from '$features/resume-cost/components/HandOffAgentModal.svelte';
   import { selectDockResumePrompt } from '$features/resume-cost/resume-cost-selectors';
-  import type { HandOffCarry } from '$features/resume-cost/utils/hand-off';
+  import type { HandOffCarry, HandOffPrepareOutcome } from '$features/resume-cost/utils/hand-off';
   import { handOffCarryFrom } from '$features/resume-cost/utils/hand-off-carry';
   import {
     selectCheckedPanels,
@@ -51,6 +54,7 @@
   import type { ResumeChoice } from '$features/resume-cost/resume-cost-types';
   import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import type { AgentSession } from '$shared/types';
+  import type { DockHandOffClearSnapshot } from '$store/renderer/slices/dock-conversation/dock-conversation-types';
   import {
     closeDockConversationRequested,
     selectDockConversationAgentRequested,
@@ -60,6 +64,8 @@
     retryDockConversationSendRequested,
     reloadDockConversationRequested,
     dockEvidenceBarMediaChanged,
+    prepareDockHandOffCarryRequested,
+    clearDockHandOffDraftRequested,
   } from '$store/renderer/slices/dock-conversation/dock-conversation-slice';
 
   let {
@@ -277,6 +283,8 @@
     agent: AgentSession;
     text: string;
     carry: HandOffCarry;
+    clearRef: { snapshot: DockHandOffClearSnapshot | null };
+    prepareCarry?: () => Promise<HandOffPrepareOutcome>;
   } | null>(null);
   function answerResumePrompt(choice: ResumeChoice): void {
     const held = selectDockResumePrompt.select(appStore.state);
@@ -287,27 +295,71 @@
     appStore.dispatch(dockResumePromptClosed());
     const agent = held && selectAgentSession.select(appStore.state, held.prompt.agentId);
     if (!held || !agent) return;
+    const { workspaceId, agentId } = held.prompt;
     // The held chips and this workspace's checked panels ride along, as on
-    // an ordinary dock send.
-    const scoped = appStore.state.multiPanelContext.workspaceId === held.prompt.workspaceId;
+    // an ordinary dock send. Screen evidence is prepared on Send via the dock saga.
+    const scoped = appStore.state.multiPanelContext.workspaceId === workspaceId;
+    const checkedPanels = scoped ? selectCheckedPanels.select(appStore.state) : [];
+    const checkedSelections = scoped ? selectCheckedSelections.select(appStore.state) : [];
+    const promptItems = held.prompt.contextItems as ContextItem[];
+    const initialCarry = handOffCarryFrom(promptItems, checkedPanels, checkedSelections);
+    const pairEvidence = selectDockComposerEvidence.select(
+      appStore.state,
+      workspaceId,
+      agentId,
+    ).evidence;
+    const hasEvidence = hasDockEvidence(pairEvidence ?? undefined);
+    const draftRevision = selectDockConversationDraftRevision.select(
+      appStore.state,
+      workspaceId,
+      agentId,
+    );
+    const pairItems = selectComposerContextItems.select(appStore.state, workspaceId, agentId);
+    const clearRef: { snapshot: DockHandOffClearSnapshot | null } = {
+      snapshot:
+        !hasEvidence && draftRevision !== null
+          ? {
+              workspaceId,
+              agentId,
+              revision: draftRevision,
+              contextFingerprint: JSON.stringify(pairItems),
+              composerSubmissionId: held.prompt.submissionId ?? null,
+            }
+          : null,
+    };
     handOff = {
-      workspaceId: held.prompt.workspaceId,
+      workspaceId,
       agent,
       text: held.prompt.text,
-      carry: handOffCarryFrom(
-        held.prompt.contextItems as ContextItem[],
-        scoped ? selectCheckedPanels.select(appStore.state) : [],
-        scoped ? selectCheckedSelections.select(appStore.state) : [],
-      ),
+      carry: hasEvidence
+        ? initialCarry.contextText
+          ? { contextText: initialCarry.contextText }
+          : {}
+        : initialCarry,
+      clearRef,
+      ...(hasEvidence
+        ? {
+            prepareCarry: async () => {
+              const result = await appStore.dispatch(prepareDockHandOffCarryRequested(held.prompt));
+              if (!result.ok) return result;
+              clearRef.snapshot = result.clear;
+              return { ok: true, carry: result.carry };
+            },
+          }
+        : {}),
     };
   }
-  // The successor got the draft and its chips (the saga opens it as an agent
-  // tab; the dock stays on the retired agent): clear them from the old
-  // agent's composer unless the user typed since.
+  // The successor got the draft, chips and screen evidence (the saga opens it as
+  // an agent tab; the dock stays on the retired agent): clear them from the old
+  // agent's composer unless the user edited the draft or evidence since.
   function handOffDone(): void {
     const held = handOff;
     handOff = null;
     if (!held) return;
+    if (held.clearRef.snapshot) {
+      appStore.dispatch(clearDockHandOffDraftRequested(held.clearRef.snapshot));
+      return;
+    }
     const draft = selectDockConversationView.select(appStore.state);
     if (draft.agentId !== held.agent.id || draft.draft.trim() !== held.text.trim()) return;
     appStore.dispatch(dockConversationDraftChanged(held.workspaceId, held.agent.id, ''));
@@ -401,6 +453,7 @@
     agent={handOff.agent}
     draft={handOff.text}
     carry={handOff.carry}
+    prepareCarry={handOff.prepareCarry}
     onDone={handOffDone}
     onCancel={() => (handOff = null)}
   />
