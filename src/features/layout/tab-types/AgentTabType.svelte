@@ -320,6 +320,7 @@
     untrack(() => {
       headerContext.registerActions({
         display: agentDisplayActions,
+        conversationStatus: agentConversationStatus,
         conversation: agentConversationActions,
         lifecycle: hasLifecycleActions ? agentLifecycleActions : undefined,
         footer: hasMetadata ? agentMetadata : undefined,
@@ -343,12 +344,15 @@
   {/if}
 {/snippet}
 
-{#snippet agentConversationActions(menuOpen: boolean)}
+{#snippet agentConversationStatus()}
   <ContextUsageIndicator
     usage={$agent$?.contextUsage}
     thresholdTokens={$resumeThreshold$}
     cacheStateSupported={$compactSupported$}
   />
+{/snippet}
+
+{#snippet agentConversationActions(menuOpen: boolean)}
   <Menu.CommandItem
     icon={agentCopyFeedback ? faCheck : faCopy}
     iconWeight="regular"

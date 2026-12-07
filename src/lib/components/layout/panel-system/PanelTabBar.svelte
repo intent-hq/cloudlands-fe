@@ -1436,6 +1436,7 @@
             <Menu.Label alignIconColumn={false}>
               {m.dock_conversation_transcript_label()}
             </Menu.Label>
+            {@render contentActions.conversationStatus?.()}
             {@render renameAction()}
             {@render contentActions.conversation(panelActionsMenuOpen[location])}
           </Menu.Group>

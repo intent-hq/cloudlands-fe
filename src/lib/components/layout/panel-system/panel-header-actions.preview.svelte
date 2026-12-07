@@ -286,13 +286,16 @@
   {/if}
 {/snippet}
 
-{#snippet conversationActions()}
+{#snippet conversationStatus()}
   <ContextUsageIndicator
     {usage}
     thresholdTokens={200_000}
     cacheStateSupported
     now={() => previewTime}
   />
+{/snippet}
+
+{#snippet conversationActions()}
   <Menu.CommandItem icon={faCopy} label="Copy conversation" onclick={() => (lastAction = 'copy')} />
   {@render primaryActions()}
 {/snippet}
@@ -361,6 +364,7 @@
         kind === 'changes'
           ? displayActions
           : undefined,
+      conversationStatus: kind === 'agent' ? conversationStatus : undefined,
       conversation: kind === 'agent' ? conversationActions : undefined,
       lifecycle: kind === 'agent' ? lifecycleActions : undefined,
       footer: kind === 'agent' ? metadata : undefined,
