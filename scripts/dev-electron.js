@@ -69,7 +69,10 @@ const waitOnTargets = buildWaitOnTargets(devPort, [
 console.log(`Waiting for (timeout ${waitOnTimeoutMs}ms):\n  ${waitOnTargets.join('\n  ')}`);
 
 const isWindows = process.platform === 'win32';
-const waitOn = spawn('npx', ['wait-on', '--timeout', String(waitOnTimeoutMs), ...waitOnTargets], {
+// The sentinels are written once, after each build, so they need no file
+// stability window (wait-on's default 750 ms delayed every launch).
+const waitOnArgs = ['--timeout', String(waitOnTimeoutMs), '--interval', '100', '--window', '100'];
+const waitOn = spawn('npx', ['wait-on', ...waitOnArgs, ...waitOnTargets], {
   cwd: rootDir,
   // NO_PROXY augmentation: keep the loopback http-get probe off any
   // configured HTTP proxy (see buildWaitOnEnv).
