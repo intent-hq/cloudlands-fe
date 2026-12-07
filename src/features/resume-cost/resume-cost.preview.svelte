@@ -28,7 +28,7 @@
 
   interface Props {
     static?: boolean;
-    view?: 'prompt' | 'hand-off' | 'header';
+    view?: 'prompt' | 'hand-off';
     canCompact?: boolean;
     canHandOff?: boolean;
   }
@@ -46,14 +46,12 @@
         props: { static: true, view: 'hand-off' },
         setup: handOffSetup(true),
       },
-      header: { props: { view: 'header' } },
     },
   });
 </script>
 
 <script lang="ts">
   import type { AgentSession } from '$shared/types/agent-session';
-  import ContextUsageIndicator from './components/ContextUsageIndicator.svelte';
   import HandOffAgentModal from './components/HandOffAgentModal.svelte';
   import ResumeCostPrompt from './components/ResumeCostPrompt.svelte';
   import { buildHandOffKickoff } from './utils/hand-off';
@@ -65,7 +63,6 @@
     canHandOff = true,
   }: Props = $props();
 
-  const NOW = Date.parse('2026-12-06T12:00:00Z');
   const agent = {
     id: agentId,
     name: 'Backend Dev',
@@ -88,13 +85,6 @@
     prMonitors: [{ repo: 'acme/app', prNumber: 412, title: 'Fix flaky login test' }],
     hooks: [{ name: 'Wait for CI', nextRunAt: '2026-12-06T12:10:00Z' }],
   });
-
-  const usage = (minutesAgo: number, expiredMinutesAgo: number, used: number) => ({
-    used,
-    size: 1_000_000,
-    updatedAt: new Date(NOW - minutesAgo * 60_000).toISOString(),
-    cacheExpiresAt: new Date(NOW - expiredMinutesAgo * 60_000).toISOString(),
-  });
 </script>
 
 {#if view === 'prompt'}
@@ -112,7 +102,7 @@
     }}
     onChoice={() => {}}
   />
-{:else if view === 'hand-off'}
+{:else}
   <HandOffAgentModal
     open
     static={staticPosition}
@@ -121,25 +111,4 @@
     {kickoff}
     draft="Pick up where you left off and finish the PR."
   />
-{:else}
-  <div class="flex w-full flex-col items-start gap-3 bg-background p-4 text-foreground">
-    <ContextUsageIndicator
-      usage={usage(10, -50, 352_000)}
-      thresholdTokens={200_000}
-      cacheStateSupported
-      now={() => NOW}
-    />
-    <ContextUsageIndicator
-      usage={usage(180, 120, 352_000)}
-      thresholdTokens={200_000}
-      cacheStateSupported
-      now={() => NOW}
-    />
-    <ContextUsageIndicator
-      usage={usage(180, 120, 48_000)}
-      thresholdTokens={200_000}
-      cacheStateSupported
-      now={() => NOW}
-    />
-  </div>
 {/if}

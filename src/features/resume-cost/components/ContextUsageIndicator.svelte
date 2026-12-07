@@ -1,15 +1,8 @@
 <script lang="ts">
-  /**
-   * Agent header chip (resume cost): the agent's context size, e.g. "352K /
-   * 1M", from `contextUsage`. Hidden until the provider reports one. When the
-   * daemon gives a cache expiry (`agentCompact: 1`), the cache has expired and
-   * the context is at or above the prompt threshold, the chip adds "cache
-   * expired": the next message re-sends the whole context.
-   */
   import { untrack } from 'svelte';
   import { Tooltip } from '$lib/components/ui/tooltip';
+  import { menuItem } from '$lib/components/ui/menu';
   import { formatCompactNumber } from '$lib/i18n/format';
-  import { cn } from '$lib/utils';
   import { m } from '$shared/paraglide/messages.js';
   import type { AgentContextUsage } from '$shared/types/agent-session';
   import { isExpiredAboveThreshold } from '../utils/resume-prompt';
@@ -51,19 +44,20 @@
         })
       : '',
   );
+  const usedPercent = $derived(
+    usage && usage.size > 0 ? Math.min(100, Math.max(0, (usage.used / usage.size) * 100)) : 0,
+  );
 </script>
 
 {#if usage}
   <Tooltip
+    class="w-full"
     side="bottom"
     delayDuration={300}
     content={expired ? m.resumeCost_header_expired_tooltip() : m.resumeCost_header_size_tooltip()}
   >
     <span
-      class={cn(
-        'type-caption inline-flex shrink-0 items-center gap-1 whitespace-nowrap px-1.5 tabular-nums',
-        expired ? 'text-warning-ink' : 'text-subtle',
-      )}
+      class={menuItem({ class: 'py-1' })}
       role="status"
       aria-label={expired
         ? m.resumeCost_header_expired_ariaLabel({ size: sizeLabel })
@@ -71,11 +65,35 @@
       data-testid="context-usage-indicator"
       data-cache-expired={expired || undefined}
     >
-      {sizeLabel}
-      {#if expired}
-        <span aria-hidden="true">·</span>
-        {m.resumeCost_header_expired_label()}
-      {/if}
+      <span
+        class="first-line-icon w-(--menu-icon-size)"
+        class:text-warning-ink={expired}
+        aria-hidden="true"
+      >
+        <svg viewBox="0 0 16 16" class="size-4 -rotate-90" fill="none" stroke="currentColor">
+          <circle cx="8" cy="8" r="6" stroke-width="1.5" class="opacity-30" />
+          {#if usedPercent > 0}
+            <circle
+              cx="8"
+              cy="8"
+              r="6"
+              pathLength="100"
+              stroke-width="1.5"
+              stroke-dasharray="{usedPercent} 100"
+              stroke-linecap="round"
+            />
+          {/if}
+        </svg>
+      </span>
+      <span class="min-w-0 tabular-nums">
+        {m.resumeCost_header_size_ariaLabel({ size: sizeLabel })}
+        {#if expired}
+          <span class="whitespace-nowrap text-warning-ink">
+            <span aria-hidden="true">·</span>
+            {m.resumeCost_header_expired_label()}
+          </span>
+        {/if}
+      </span>
     </span>
   </Tooltip>
 {/if}

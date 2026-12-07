@@ -142,7 +142,6 @@
   // actions-menu toggle label.
   const isNotificationsMuted = $derived($agent$?.notificationsMuted === true);
 
-  // Context size chip (resume cost): from `contextUsage`, hidden until reported.
   const compactSupported$ = selectAgentCompactSupported();
   const resumeThreshold$ = selectResumePromptThresholdTokens();
   const hasContextUsage = $derived(!!$agent$?.contextUsage);
@@ -318,11 +317,9 @@
       canReplaceAgent ||
       ($retirementSupported$ && $agent$ && !$agent$.retiredAt) ||
       !$hidesAgentLifecycleActions$;
-    const hasMetadata = !!(agentSpecialistName || harnessVersion);
-    const showStatus = hasContextUsage;
+    const hasMetadata = hasContextUsage || !!(agentSpecialistName || harnessVersion);
     untrack(() => {
       headerContext.registerActions({
-        status: showStatus ? agentStatus : undefined,
         display: agentDisplayActions,
         conversation: agentConversationActions,
         lifecycle: hasLifecycleActions ? agentLifecycleActions : undefined,
@@ -332,14 +329,6 @@
     });
   });
 </script>
-
-{#snippet agentStatus()}
-  <ContextUsageIndicator
-    usage={$agent$?.contextUsage}
-    thresholdTokens={$resumeThreshold$}
-    cacheStateSupported={$compactSupported$}
-  />
-{/snippet}
 
 {#snippet agentDisplayActions()}
   <AgentViewSettingsDropdown embedded {workspaceId} agentId={tab.agentId} />
@@ -425,7 +414,12 @@
 {/snippet}
 
 {#snippet agentMetadata()}
-  <Menu.Footer>
+  <Menu.Footer class="px-1.5 py-1">
+    <ContextUsageIndicator
+      usage={$agent$?.contextUsage}
+      thresholdTokens={$resumeThreshold$}
+      cacheStateSupported={$compactSupported$}
+    />
     {#if harnessVersion}
       <Menu.CommandItem
         label={[
@@ -437,7 +431,7 @@
         onclick={() => (harnessModalOpen = true)}
       />
     {:else if agentSpecialistName}
-      <span class="block min-w-0 truncate">{agentSpecialistName}</span>
+      <span class="block min-w-0 truncate px-2 py-0.5">{agentSpecialistName}</span>
     {/if}
   </Menu.Footer>
 {/snippet}

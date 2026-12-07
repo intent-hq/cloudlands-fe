@@ -35,8 +35,6 @@ export interface PanelHeaderActions {
   lifecycle?: Snippet;
   /** Metadata shown after all content and panel commands. */
   footer?: Snippet;
-  /** Compact status shown in the header beside the actions menu (e.g. an agent's context size). */
-  status?: Snippet;
   /** Legacy content menu items, rendered in the Actions section. Prefer actions. */
   primary?: Snippet;
   /** Presentation and view controls shown in the Display section. */
