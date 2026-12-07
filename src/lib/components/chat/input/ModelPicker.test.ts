@@ -189,6 +189,7 @@ vi.mock('$store/renderer/store', async () => {
         executorBackends: null,
         pending: {},
         failures: {},
+        dismissedSetupFailures: {},
       },
       ...mockRoleState.current,
     }),
@@ -902,6 +903,7 @@ describe('ModelPicker guest / collaborator lock', () => {
           executorBackends: null,
           pending: {},
           failures: {},
+          dismissedSetupFailures: {},
         },
       });
     };

@@ -13,6 +13,7 @@
     addContextItem,
     removeContextItem,
   } from '$store/renderer/slices/context/context-slice';
+  import { downloadNoteMarkdownRequested } from '$store/renderer/slices/workspace-notes/workspace-notes-slice';
   import { selectTopLevelContextItems } from '$store/renderer/slices/context/context-selectors';
   import { selectWorkspaceContextAttachments } from '$store/renderer/slices/context/context-selectors';
   import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
@@ -352,6 +353,8 @@
           isActive={panelState.isActive || isItemActive(item)}
           onClick={handleContextItemClick}
           onExternalOpen={handleExternalOpen}
+          onDownloadNote={(noteId) =>
+            appStore.dispatch(downloadNoteMarkdownRequested(workspaceId, noteId))}
           onDelete={(item) => appStore.dispatch(removeContextItem(workspaceId, item.id))}
         />
       {/each}

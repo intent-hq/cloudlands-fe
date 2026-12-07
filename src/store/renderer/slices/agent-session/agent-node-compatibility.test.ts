@@ -155,8 +155,7 @@ describe('node agent compatibility', () => {
     expect(row(state)).toMatchObject(remote);
   });
   it('keeps the machine name and placement error when an agent.list row omits them', () => {
-    // agent.list rows and agent-channel deltas strip the placed-agent fields;
-    // only detail reads carry them.
+    // Legacy pre-#2956 rows stripped all placed-agent fields; only detail reads carried them.
     const detail = {
       ...remote,
       nodeName: 'Build box',
@@ -169,6 +168,104 @@ describe('node agent compatibility', () => {
       nodeName: 'Build box',
       placementError: detail.placementError,
     });
+  });
+  it('clears placementError when a placed-agent snapshot omits it', () => {
+    const failed = {
+      ...remote,
+      nodeName: 'Build box',
+      effectiveIsolation: 'pending',
+      status: AgentStatus.Error,
+      placementError: {
+        code: 'node-agent-start-failed',
+        detail: 'request `initialize` timed out',
+      },
+    };
+    let state = agentSessionReducer(initialState, upsertSession(session(failed)));
+    expect(row(state)?.placementError).toEqual(failed.placementError);
+
+    // Retry starts: placed snapshot still pending, but placementError is cleared on the wire.
+    state = agentSessionReducer(
+      state,
+      bulkUpsertSessions(
+        [
+          session({
+            ...remote,
+            nodeName: 'Build box',
+            effectiveIsolation: 'pending',
+            status: AgentStatus.Active,
+          }),
+        ],
+        { listProjection: true },
+      ),
+    );
+    expect(row(state)?.placementError).toBeUndefined();
+
+    // Agent fails again, then succeeds and replies (effectiveIsolation: 'isolated', no placementError).
+    state = agentSessionReducer(state, upsertSession(session(failed)));
+    expect(row(state)?.placementError).toEqual(failed.placementError);
+    state = agentSessionReducer(
+      state,
+      bulkUpsertSessions([
+        session({
+          ...remote,
+          nodeName: 'Build box',
+          effectiveIsolation: 'isolated',
+          status: AgentStatus.Idle,
+        }),
+      ]),
+    );
+    expect(row(state)?.placementError).toBeUndefined();
+    expect(row(state)?.effectiveIsolation).toBe('isolated');
+
+    // Cloud agent retries after a start failure: cloudStart returns and placementError is omitted.
+    const cloudFailed = session({
+      placement: { target: 'e2b', checkout: 'isolated' },
+      nodeName: 'E2B',
+      effectiveIsolation: 'pending',
+      status: AgentStatus.Error,
+      placementError: { code: 'cloud-machine-unavailable', detail: 'sandbox failed' },
+    });
+    state = agentSessionReducer(initialState, upsertSession(cloudFailed));
+    expect(row(state)?.placementError).toEqual(cloudFailed.placementError);
+    state = agentSessionReducer(
+      state,
+      bulkUpsertSessions(
+        [
+          session({
+            placement: { target: 'e2b', checkout: 'isolated' },
+            nodeName: 'E2B',
+            effectiveIsolation: 'pending',
+            status: AgentStatus.Active,
+            cloudStart: { step: 'creating-sandbox' },
+          }),
+        ],
+        { listProjection: true },
+      ),
+    );
+    expect(row(state)?.placementError).toBeUndefined();
+    expect(row(state)?.cloudStart).toEqual({ step: 'creating-sandbox' });
+  });
+  it('clears placementError when an agent:updated event reports isolated or cloudStart', () => {
+    const failed = {
+      ...remote,
+      effectiveIsolation: 'pending',
+      placementError: {
+        code: 'node-agent-start-failed',
+        detail: 'request `initialize` timed out',
+      },
+    };
+    let state = agentSessionReducer(initialState, upsertSession(session(failed)));
+    state = agentSessionReducer(state, event('agent:updated', { effectiveIsolation: 'isolated' }));
+    expect(row(state)?.effectiveIsolation).toBe('isolated');
+    expect(row(state)?.placementError).toBeUndefined();
+
+    state = agentSessionReducer(initialState, upsertSession(session(failed)));
+    state = agentSessionReducer(
+      state,
+      event('agent:updated', { cloudStart: { step: 'creating-sandbox' } }),
+    );
+    expect(row(state)?.cloudStart).toEqual({ step: 'creating-sandbox' });
+    expect(row(state)?.placementError).toBeUndefined();
   });
   it('keeps setup output from a detail read until the setup starts over', () => {
     // Rows and channel deltas omit setup output; only detail reads carry it.

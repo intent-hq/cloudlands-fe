@@ -20,6 +20,7 @@
  */
 
 import { Logger } from '$shared/logger';
+import { getWorkspaceRootPath } from '$shared/workspace-root-path';
 import { CHIEF_WORKSPACE_ID, WorkspaceId } from '$shared/types/branded-ids';
 import { writeTextToClipboard } from '$lib/utils/clipboard';
 import { notify } from '$lib/components/patterns/notify';
@@ -53,6 +54,7 @@ import { invoke as invokeIpc } from '../../shared/generated/ipc-client';
 import { isTabWindowRenderer } from '$lib/tab-window/tab-window-renderer';
 import { findClickableFileLinkElement, registerClickedFileLink } from './pending-file-link';
 import { readLinkSource } from './link-source';
+import { parseWorkspaceAssetLink } from '$lib/utils/workspace-file-image';
 
 const logger = new Logger('LinkHandler');
 
@@ -108,9 +110,25 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
     }
 
     // Media-capable views consume valid saved-media links before reaching here.
-    // Reject unhandled assets before Home routing or external fallback: neither
-    // a browser nor an editor can resolve these internal media URLs safely.
-    if (/^workspace-asset:/i.test(url.trim())) {
+    // Valid non-media workspace assets (PDFs, documents, reports, binaries) open
+    // in a read-only workspace file tab; invalid or cross-workspace asset URLs
+    // fail closed before Home routing or external fallback.
+    if (/^workspace-asset:/i.test((options.rawHref ?? url).trim())) {
+      const asset = parseWorkspaceAssetLink(options.rawHref ?? url, options.workspaceId);
+      if (asset) {
+        const anchor = sourceTarget instanceof Element ? sourceTarget.closest('a') : null;
+        const label = anchor?.textContent?.trim() || undefined;
+        appStore.dispatch(
+          openWorkspaceFile(asset.workspaceId, asset.assetId, {
+            assetId: asset.assetId,
+            assetName: label,
+            filePathIsLiteral: true,
+            openInAdjacentPanel: openInWorkspace ? false : isCmdClickModifier(options),
+            sourcePanelId,
+          }),
+        );
+        return true;
+      }
       notify.error(m.ui_linkHandler_assetUnavailable_error());
       return false;
     }
@@ -480,7 +498,7 @@ async function openFilePathLink(
       const { selectWorkspaceById } =
         await import('$store/renderer/slices/workspace/workspace-selectors');
       const workspace = selectWorkspaceById.select(appStore.state, workspaceId);
-      const root = workspace?.worktreePath ?? workspace?.path;
+      const root = getWorkspaceRootPath(workspace);
       const slashRoot = root ? normalizeSlashes(root) : undefined;
       const normalizedRoot = slashRoot?.endsWith('/') ? slashRoot.slice(0, -1) : slashRoot;
       if (normalizedRoot && path.startsWith(`${normalizedRoot}/`)) {

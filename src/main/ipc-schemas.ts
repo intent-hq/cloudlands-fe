@@ -407,13 +407,30 @@ export const FileDownloadSchema = z.object({
   path: z.string().min(1, 'Path is required'),
 });
 
+const WorkspaceAssetIdSchema = z
+  .string()
+  .min(1, 'Asset ID is required')
+  .max(256, 'Asset ID is too long')
+  .regex(/^[A-Za-z0-9._-]+$/, 'Invalid asset ID')
+  .refine((id) => id !== '.' && id !== '..', 'Invalid asset ID');
+
 // Attachment-chip download (monorepo#2458): save a workspace-relative
 // attachment to a user-chosen location. `path` is daemon-side
 // workspace-relative (`.intent/attachments/…`), never a host path.
-export const FileDownloadAttachmentSchema = z.object({
-  workspaceId: z.string().min(1, 'Workspace ID is required'),
-  path: z.string().min(1, 'Path is required'),
-  fileName: z.string().min(1, 'File name is required'),
+export const FileDownloadAttachmentSchema = z
+  .object({
+    workspaceId: z.string().min(1, 'Workspace ID is required'),
+    path: z.string().min(1, 'Path is required').optional(),
+    assetId: WorkspaceAssetIdSchema.optional(),
+    fileName: z.string().min(1, 'File name is required'),
+  })
+  .refine((data) => Boolean(data.path || data.assetId), {
+    message: 'Path or assetId is required',
+  });
+
+export const FileSaveMarkdownSchema = z.object({
+  content: z.string(),
+  fileName: z.string().min(1, 'File name is required').max(255, 'File name too long'),
 });
 
 export const FileReadDirWithStatsSchema = z.object({
@@ -624,6 +641,8 @@ export const WindowOpenNewSchema = z.object({
           line: z.number().int().min(0).optional(),
           gitRootId: z.string().min(1).max(256).optional(),
           gitRootPath: z.string().min(1).max(16384).optional(),
+          assetId: WorkspaceAssetIdSchema.optional(),
+          assetName: z.string().min(1).max(1024).optional(),
         })
         .strict(),
       z.object({ type: z.literal('note'), noteId: z.string().min(1).max(256) }).strict(),
@@ -1290,7 +1309,14 @@ export const ConnectionsSelfPublishedStateSchema = EmptySchema;
 
 export const ConnectionsRefreshSelfSchema = EmptySchema;
 
-export const ConnectionsUnpublishSelfSchema = EmptySchema;
+export const ConnectionsUnpublishSelfSchema = z
+  .object({
+    suppress: z.boolean().optional(),
+  })
+  .strict()
+  .or(z.undefined())
+  .or(z.null())
+  .or(z.void());
 
 // ============================================================================
 // Quit Confirmation Schemas

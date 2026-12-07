@@ -40,10 +40,10 @@ describe('decorateFilePathCodesInHtml', () => {
     expect(decorateFilePathCodesInHtml(bareCodeExpressions, true)).toBe(bareCodeExpressions);
   });
 
-  it('skips code blocks, links, mentions, primitives, and non-file inline code', () => {
+  it('skips code blocks, non-file links, mentions, primitives, and non-file inline code', () => {
     const input = [
       '<pre class="code-block"><code>src/in-pre.ts:10</code></pre>',
-      '<p><a href="src/in-link.ts"><code>src/in-link.ts:20</code></a></p>',
+      '<p><a href="https://example.com/in-link"><code>src/in-link.ts:20</code></a></p>',
       '<p><span data-mention="true"><code>src/in-mention.ts</code></span></p>',
       '<div data-primitive-type="reference"><code>src/in-primitive.ts</code></div>',
       '<p><code>npm test</code> <code>localhost:3000</code> <code>v2.430.0</code></p>',
@@ -58,5 +58,38 @@ describe('decorateFilePathCodesInHtml', () => {
 
     const withoutCode = '<p>Plain text src/app.ts:12</p>';
     expect(decorateFilePathCodesInHtml(withoutCode, true)).toBe(withoutCode);
+  });
+
+  it('marks workspace file anchor links for unified file-link styling while ignoring non-file links', () => {
+    const input = [
+      '<p>',
+      '<a href="intent://local/file/packages/cloudlands-fe/src/features/navigation/pending-file-link.ts">pending-file-link.ts</a> ',
+      '<a href="intent://local/file/AGENTS.md">AGENTS.md</a> ',
+      '<a href="docs/design.md#L10"><code>design.md</code></a> ',
+      '<a href="intent://local/note/spec">Spec</a> ',
+      '<a href="https://github.com/intent-hq/cloudlands-fe/pull/5447">#5447</a> ',
+      '<a href="#summary">Summary</a> ',
+      '<a href="mailto:test@example.com">Email</a> ',
+      '<a href="workspace-asset://img-1">Asset</a> ',
+      '<a href="intent://local/file/diagram.png"><img src="diagram.png" alt="diagram" /></a>',
+      '</p>',
+    ].join('');
+
+    const output = decorateFilePathCodesInHtml(input, true);
+    const template = document.createElement('template');
+    template.innerHTML = output;
+    const fileLinks = Array.from(template.content.querySelectorAll('a[data-file-link="true"]'));
+
+    expect(fileLinks.map((el) => el.textContent)).toEqual([
+      'pending-file-link.ts',
+      'AGENTS.md',
+      'design.md',
+    ]);
+    for (const el of fileLinks) {
+      expect(el.hasAttribute('role')).toBe(false);
+    }
+    expect(template.content.querySelector('a code[role="button"]')).toBeNull();
+
+    expect(decorateFilePathCodesInHtml(input, false)).toBe(input);
   });
 });

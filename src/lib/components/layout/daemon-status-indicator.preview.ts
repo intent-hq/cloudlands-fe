@@ -16,6 +16,7 @@ import { selectDaemonConnectionGeneration } from '$store/renderer/slices/daemon-
 import type {
   AgentMemoryUsageWirePayload,
   BackendTransportInfo,
+  DaemonLoadAverage,
   DaemonStatusCheckFailureKind,
   SystemStatusWirePayload,
   UnslothStatusWirePayload,
@@ -254,6 +255,8 @@ interface Scenario {
   remoteAgents?: boolean | 'labeled';
   /** `system.status.remoteLinks`; omitted models an older daemon. */
   remoteLinks?: { backends: number; machines: number };
+  /** `system.status.loadAverage`; omitted models Windows or an older daemon. */
+  loadAverage?: DaemonLoadAverage;
   /** Seed saved machines so the menu shows its Machines list. */
   machines?: boolean;
   /** Paused E2B sandboxes seeded into the cloud-machine rows. */
@@ -318,6 +321,7 @@ function setup({
   agentMemory = false,
   remoteAgents = false,
   remoteLinks,
+  loadAverage,
   failures,
   machines = false,
   pausedSandboxes = 0,
@@ -349,6 +353,7 @@ function setup({
           {
             ...(agentMemory ? agentMemoryStatusPayload : statusPayload),
             ...(remoteLinks ? { remoteLinks } : {}),
+            ...(loadAverage ? { loadAverage } : {}),
           },
           lastSuccessAt(),
           generation(),
@@ -444,7 +449,17 @@ export const preview = definePreview<Record<string, never>>({
   title: 'Daemon status indicator',
   defaultState: 'degraded-timeout',
   states: {
-    healthy: { props: {}, setup: setup({}) },
+    healthy: {
+      props: {},
+      setup: setup({ loadAverage: { one: 1.42, five: 1.18, fifteen: 0.95 } }),
+    },
+    'high-load-average': {
+      props: {},
+      setup: setup({
+        agentMemory: true,
+        loadAverage: { one: 14.85, five: 12.4, fifteen: 10.05 },
+      }),
+    },
     'saved-machines': { props: {}, setup: setup({ machines: true }) },
     'remote-route': {
       props: {},

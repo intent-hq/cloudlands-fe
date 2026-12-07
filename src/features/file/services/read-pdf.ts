@@ -16,6 +16,7 @@ export async function readPdf(
   path: string,
   signal: AbortSignal,
   gitRootId?: string,
+  assetId?: string,
 ): Promise<Uint8Array<ArrayBuffer>> {
   signal.throwIfAborted();
   let data: Uint8Array<ArrayBuffer> | undefined;
@@ -24,13 +25,20 @@ export async function readPdf(
     signal.throwIfAborted();
     let chunk: { content: string; bytesRead: number; size: number };
     try {
-      chunk = await backendRequest('file.readChunk', {
-        workspaceId,
-        path,
-        offset,
-        length: CHUNK_BYTES,
-        ...(gitRootId ? { gitRootId } : {}),
-      });
+      chunk = assetId
+        ? await backendRequest('note.readAssetChunk', {
+            workspaceId,
+            asset: assetId,
+            offset,
+            length: CHUNK_BYTES,
+          })
+        : await backendRequest('file.readChunk', {
+            workspaceId,
+            path,
+            offset,
+            length: CHUNK_BYTES,
+            ...(gitRootId ? { gitRootId } : {}),
+          });
     } catch (error) {
       // file.readChunk uses the daemon's generic internal-error code for I/O.
       // Only an OS missing-file error is absence; permission/transport errors are not.

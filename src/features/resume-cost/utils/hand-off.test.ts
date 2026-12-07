@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { m } from '$shared/paraglide/messages.js';
 import {
+  appendHandOffContext,
   buildHandOffKickoff,
   composeHandOffMessage,
   handOffNotice,
@@ -79,6 +80,18 @@ describe('composeHandOffMessage', () => {
 
   it('sends the kickoff alone without a draft', () => {
     expect(composeHandOffMessage('Kickoff', '  ')).toBe('Kickoff');
+  });
+});
+
+describe('appendHandOffContext', () => {
+  it('appends prepared screen-evidence context after the message', () => {
+    expect(appendHandOffContext('Kickoff\n', '[Screen evidence]')).toBe(
+      'Kickoff\n\n[Screen evidence]',
+    );
+  });
+
+  it('leaves the message untouched when extra context is blank', () => {
+    expect(appendHandOffContext('Kickoff', '   ')).toBe('Kickoff');
   });
 });
 

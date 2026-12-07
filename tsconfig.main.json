@@ -16,8 +16,8 @@
     // A fresh cache repairs output overwritten by the former shared preload outDir.
     "tsBuildInfoFile": "./dist/tsconfig.main-esm.tsbuildinfo",
     "sourceMap": true,
-    "declaration": true,
-    "declarationMap": true,
+    // No .d.ts output: nothing reads it, and declaring the generated Paraglide
+    // JS (allowJs) took ~100 s of every cold build.
     "typeRoots": ["./node_modules/@types"],
     "types": ["node"],
     "paths": {

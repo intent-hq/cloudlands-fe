@@ -101,6 +101,11 @@ const userActivityUnavailable = () => ({
   success: false,
   error: 'User-activity read tracking is not available in this build',
 });
+// Browser builds fall back to a Blob download when there is no native save dialog.
+const saveMarkdownUnavailable = () => ({
+  success: false,
+  unsupported: true,
+});
 
 export const IPC_CHANNELS = {
   DEV_CONSOLE: {
@@ -333,6 +338,7 @@ export const IPC_CHANNELS = {
     GET_DIRECTORY_STATUS: 'file:getDirectoryStatus',
     DOWNLOAD: 'file:download',
     DOWNLOAD_ATTACHMENT: 'file:download-attachment',
+    SAVE_MARKDOWN: forwarded('file:save-markdown', saveMarkdownUnavailable),
   },
 
   // Notes Primitives (ws-block rendering)

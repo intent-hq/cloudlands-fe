@@ -123,6 +123,7 @@ vi.mock('$store/renderer/store', async () => {
         executorBackends: null,
         pending: {},
         failures: {},
+        dismissedSetupFailures: {},
       },
       model: { defaultProviderId: 'auggie' },
       // The auggie catalog KNOWS opus4.6 — the restored override is valid.

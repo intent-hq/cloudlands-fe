@@ -8,11 +8,13 @@
   import MediaUnavailable from '$lib/components/ui/MediaUnavailable.svelte';
   import { Button } from '$lib/components/ui/button';
   import { parseWorkspaceFileImageUrl } from '$lib/utils/image-actions';
+  import { workspaceAssetImageSource } from '$lib/utils/workspace-file-image';
 
   interface Props {
     source: VideoSource;
     name?: string;
     poster?: string;
+    workspaceId?: string;
     allowFileMedia?: boolean;
     canOpenFile?: () => boolean;
     fluid?: boolean;
@@ -24,6 +26,7 @@
     source,
     name = m.chat_videoBlock_fromAgent_label(),
     poster,
+    workspaceId,
     allowFileMedia = true,
     canOpenFile,
     fluid = false,
@@ -46,13 +49,18 @@
   const safePoster = $derived.by(() => {
     if (!poster || !canUseMedia(poster)) return undefined;
     if (/^data:image\/(?:gif|jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(poster)) return poster;
+    if (poster.startsWith('workspace-asset://')) {
+      return workspaceAssetImageSource(poster, workspaceId) ?? undefined;
+    }
+    if (poster.startsWith('workspace-file://')) {
+      const target = parseWorkspaceFileImageUrl(poster);
+      if (!target) return undefined;
+      if (workspaceId && target.workspaceId !== workspaceId) return undefined;
+      return poster;
+    }
     try {
       const url = new URL(poster);
-      return (url.protocol === 'https:' || url.protocol === 'workspace-file:') &&
-        !url.username &&
-        !url.password
-        ? poster
-        : undefined;
+      return url.protocol === 'https:' && !url.username && !url.password ? poster : undefined;
     } catch {
       return undefined;
     }

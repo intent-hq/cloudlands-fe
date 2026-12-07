@@ -417,6 +417,7 @@
   {:else if parsedBlock.type === 'video' && parsedBlock.metadata?.videoData}
     {@const video = parsedBlock.metadata.videoData}
     <ChatVideoBlock
+      {workspaceId}
       {allowFileMedia}
       canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
       source={video.source}
@@ -552,6 +553,7 @@
     </div>
   {:else if block.type === 'video' && block.source}
     <ChatVideoBlock
+      {workspaceId}
       {allowFileMedia}
       canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
       source={block.source}
@@ -620,6 +622,7 @@
                 />
               {:else if nestedBlock.type === 'video' && nestedBlock.source}
                 <ChatVideoBlock
+                  {workspaceId}
                   {allowFileMedia}
                   canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
                   source={nestedBlock.source}

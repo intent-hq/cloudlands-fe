@@ -2,7 +2,7 @@
   import { observeOverflow } from '$lib/actions/observe-overflow';
   import * as Tooltip from '$lib/components/ui/tooltip';
 
-  let { title, class: className }: { title: string; class: string } = $props();
+  let { title, card = false }: { title: string; card?: boolean } = $props();
   let overflowing = $state(false);
   let open = $state(false);
 
@@ -19,7 +19,15 @@
   >
     <Tooltip.Trigger>
       {#snippet child({ props })}
-        <span {...props} class={className} use:observeOverflow={updateOverflow}>{title}</span>
+        <span
+          {...props}
+          data-home-workspace-title={card ? undefined : ''}
+          class={card
+            ? 'min-w-0 flex-1 line-clamp-2 [overflow-wrap:anywhere] font-medium'
+            : 'home-row-title truncate font-medium'}
+          use:observeOverflow={updateOverflow}
+          >{#if card}<span data-home-workspace-title>{title}</span>{:else}{title}{/if}</span
+        >
       {/snippet}
     </Tooltip.Trigger>
     <Tooltip.Content>{title}</Tooltip.Content>

@@ -235,12 +235,24 @@ export namespace FileIpc {
    */
   export interface DownloadAttachmentRequest {
     workspaceId: WorkspaceId;
-    path: string;
+    /** Workspace-relative file path (required when `assetId` is absent). */
+    path?: string;
+    /** Saved workspace asset ID (`workspace-asset://{ws}/{assetId}`) to download via `note.readAssetChunk`. */
+    assetId?: string;
     /** Original attachment file name — the save dialog's default name. */
     fileName: string;
   }
 
   export interface DownloadAttachmentResponse {
+    filePath: string;
+  }
+
+  export interface SaveMarkdownRequest {
+    content: string;
+    fileName: string;
+  }
+
+  export interface SaveMarkdownResponse {
     filePath: string;
   }
 }
@@ -289,6 +301,7 @@ export interface IpcContractMap {
     FileIpc.DownloadAttachmentRequest,
     FileIpc.DownloadAttachmentResponse,
   ];
+  'file:save-markdown': [FileIpc.SaveMarkdownRequest, FileIpc.SaveMarkdownResponse];
   'file:hash': [FileIpc.HashRequest, FileIpc.HashResponse];
   'file:write': [FileIpc.WriteRequest, FileIpc.WriteResponse];
   'terminal:create': [TerminalIpc.CreateRequest, TerminalIpc.CreateResponse];

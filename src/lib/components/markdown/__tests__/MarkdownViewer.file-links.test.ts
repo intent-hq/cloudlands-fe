@@ -276,9 +276,12 @@ describe('saved-video links', () => {
 
   it.each([
     'workspace-asset://another-workspace/demo.mp4',
-    'workspace-asset://owning-workspace/demo.txt',
     'workspace-asset://owning-workspace/demo.mp4?backend=remote-1&backend=remote-2',
     'workspace-asset://owning-workspace/%2e%2e/demo.mp4',
+    'workspace-asset://owning-workspace/.',
+    'workspace-asset://owning-workspace/..',
+    'workspace-asset://owning-workspace/%2e%2e',
+    'workspace-asset://owning-workspace/demo.pdf#fragment',
   ])('rejects %s without external navigation or media loading', async (url) => {
     const { link, container } = await renderLink(url);
     await fireEvent.click(link);
@@ -286,6 +289,30 @@ describe('saved-video links', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(container.querySelector('video')).toBeNull();
     expect(mocks.dispatch).not.toHaveBeenCalled();
+    expectNoBrowserOrEditor();
+  });
+
+  it('opens valid non-media workspace assets in a read-only file tab even when workspace-file access is disabled', async () => {
+    const view = await renderLink('workspace-asset://owning-workspace/report-1234.pdf');
+    await view.rerender({ allowFileMedia: false, canOpenFile: () => false });
+    await fireEvent.click(view.link);
+    await waitFor(() =>
+      expect(mocks.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'workspaceNavigation/openWorkspaceFile',
+          payload: [
+            'owning-workspace',
+            'report-1234.pdf',
+            expect.objectContaining({
+              assetId: 'report-1234.pdf',
+              assetName: 'Open target',
+              filePathIsLiteral: true,
+            }),
+          ],
+        }),
+      ),
+    );
+    expect(mocks.notifyError).not.toHaveBeenCalled();
     expectNoBrowserOrEditor();
   });
 
@@ -509,5 +536,35 @@ describe('rendered navigation controls', () => {
     stop();
     expect(link.hasAttribute('data-file-link-loading')).toBe(false);
     expect(link.hasAttribute('aria-busy')).toBe(false);
+  });
+
+  it('marks workspace file markdown links with data-file-link while leaving web and note links untouched', async () => {
+    const MarkdownViewer = (await import('../MarkdownViewer.svelte')).default;
+    const view = render(MarkdownViewer, {
+      props: {
+        content:
+          '[AGENTS.md](intent://local/file/AGENTS.md) [Spec](intent://local/note/spec) [Web](https://example.com)',
+        workspaceId: 'owning-workspace',
+      },
+    });
+
+    const fileLink = await screen.findByRole('link', { name: 'AGENTS.md' });
+    const noteLink = await screen.findByRole('link', { name: 'Spec' });
+    const webLink = await screen.findByRole('link', { name: 'Web' });
+
+    expect(fileLink.getAttribute('data-file-link')).toBe('true');
+    expect(noteLink.hasAttribute('data-file-link')).toBe(false);
+    expect(webLink.hasAttribute('data-file-link')).toBe(false);
+    expect(view.container.querySelector('[data-can-open-files="true"]')).not.toBeNull();
+
+    await view.rerender({
+      content:
+        '[AGENTS.md](intent://local/file/AGENTS.md) [Spec](intent://local/note/spec) [Web](https://example.com)',
+      workspaceId: 'owning-workspace',
+      canOpenFile: () => false,
+    });
+    expect(view.container.querySelector('[data-can-open-files="false"]')).not.toBeNull();
+    // Anchor DOM identity stays intact across authority toggles (no {@html} teardown).
+    expect(fileLink.isConnected).toBe(true);
   });
 });

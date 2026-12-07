@@ -688,6 +688,7 @@ describe('New Workspace — plain-folder git choice (Labs)', () => {
         executorBackends: null,
         pending: {},
         failures: {},
+        dismissedSetupFailures: {},
       },
     };
     mocks.lastSubmittedAgent$.set({

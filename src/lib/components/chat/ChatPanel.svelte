@@ -14,6 +14,7 @@
   } from '$store/renderer/slices/inline-visuals/inline-visuals-slice';
   import { submitChatMessage } from '$features/agent/chat-submission';
   import {
+    prepareChatHandOffCarry,
     submitPreparedChatMessage,
     type PreparedChatDraftCapture,
   } from '$features/agent/prepare-chat-submission';
@@ -384,14 +385,13 @@
   import { Skeleton } from '$lib/components/ui/skeleton';
   import AttentionRequestBanner from './AttentionRequestBanner.svelte';
   import AgentPlacementNotice from '$features/remote-machines/AgentPlacementNotice.svelte';
+  import AgentStatusBar from '$features/remote-machines/AgentStatusBar.svelte';
   import { selectHomeOpeningNodeId } from '$features/workspace-home/workspace-home-selectors';
   import {
     agentCloudStartFailure,
-    agentCloudStarting,
     agentCloudWaking,
   } from '$features/remote-machines/agent-location';
   import { selectRemoteMachine } from '$features/remote-machines/remote-machines-selectors';
-  import { StartLineHosts } from '$features/remote-machines/start-line-hosts.svelte';
   import {
     getMessageNavigationStartScrollTop,
     getUserMessageNavigationItems,
@@ -498,9 +498,18 @@
   import GoalStrip from '$features/conversation-goal/components/GoalStrip.svelte';
   import ResumeCostPrompt from '$features/resume-cost/components/ResumeCostPrompt.svelte';
   import HandOffAgentModal from '$features/resume-cost/components/HandOffAgentModal.svelte';
-  import type { HandOffCarry } from '$features/resume-cost/utils/hand-off';
+  import ContextUsageIndicator from '$features/resume-cost/components/ContextUsageIndicator.svelte';
+  import type { HandOffCarry, HandOffPrepareOutcome } from '$features/resume-cost/utils/hand-off';
+  import { contextActionAvailability } from '$features/resume-cost/utils/context-usage-metrics';
   import { resumePromptForSend } from '$features/resume-cost/resume-cost-gate';
+  import { selectResumePromptThresholdTokens } from '$features/resume-cost/resume-cost-selectors';
+  import { agentCompactRequested } from '$features/resume-cost/resume-cost-slice';
   import type { ResumeChoice, ResumePromptInfo } from '$features/resume-cost/resume-cost-types';
+  import {
+    selectAgentCompactSupported,
+    selectAgentHandOffSupported,
+  } from '$store/renderer/slices/principal/principal-selectors';
+  import { selectHidesAgentCreationActions } from '$store/renderer/slices/workspace/workspace-selectors';
   import { goalCommandSendRequested } from '$features/conversation-goal/conversation-goal-actions';
   import { isGoalCommandText } from '$features/conversation-goal/utils/goal-command';
   import { goalErrorMessage } from '$features/conversation-goal/utils/goal-error-message';
@@ -644,6 +653,10 @@
   // search, prompt chips and operational spacing follow the same rule.
   const reasoningAsText = $derived(rendersReasoningAsText($agentSession$));
   const agentSessionIsStreaming$ = selectAgentSessionIsStreaming(agentIdStore);
+  const compactSupported$ = selectAgentCompactSupported();
+  const handOffSupported$ = selectAgentHandOffSupported();
+  const resumeThreshold$ = selectResumePromptThresholdTokens();
+  const hidesAgentCreation$ = selectHidesAgentCreationActions(workspaceIdStore);
   const agentMessages$ = selectAgentMessages(agentIdStore);
   const autocompleteActive$ = selectAutocompleteActive();
   const submissionDisplay$ = selectAgentSubmissionDisplay(agentIdStore, workspaceIdStore);
@@ -812,17 +825,14 @@
   // notice) in place of the generic one; the error still blocks the queue.
   const cloudStartFailed = $derived(!$chatError$ && !!agentCloudStartFailure($agentSession$));
   const turnFailureError = $derived(cloudStartFailed ? null : effectiveError);
-  // While the agent's cloud machine starts or wakes, the working row shows its
-  // line in place of the phase line; the notice below leaves the start out then.
+  // While the agent's paused cloud machine wakes, the working row shows its line
+  // in place of the phase line. Its start shows in the status bar on top.
   const agentMachineIdStore = writable<string | undefined>(undefined);
   $effect(() => {
     agentMachineIdStore.set($agentSession$?.nodeId);
   });
   const agentMachine$ = selectRemoteMachine(agentMachineIdStore);
-  const cloudPhaseLine = $derived(
-    agentCloudStarting($agentSession$) || agentCloudWaking($agentSession$, $agentMachine$),
-  );
-  const startLineHosts = new StartLineHosts();
+  const cloudWaking = $derived(agentCloudWaking($agentSession$, $agentMachine$));
 
   const latestAssistantForTelemetry = $derived.by(() => {
     for (let index = $agentMessages$.length - 1; index >= 0; index -= 1) {
@@ -6603,7 +6613,8 @@
     source: ChatSendSource;
     carry: HandOffCarry;
     cleanup: Parameters<typeof performLocalSendCleanup>[0];
-    contextLeftBehind: boolean;
+    capture?: PreparedChatDraftCapture;
+    prepareCarry?: (signal: AbortSignal) => Promise<HandOffPrepareOutcome>;
   } | null>(null);
 
   // The composer as an ordinary send reads it: attachments and checked notes
@@ -6623,54 +6634,90 @@
     };
   }
 
+  function openHandOffFromDraft(text: string, source: ChatSendSource) {
+    const plan = planChatSend(source, text, readComposerForSend);
+    const fields = plan.fields as {
+      contextItems?: ContextItem[];
+      imageBlocks?: HandOffCarry['imageBlocks'];
+      fileBlocks?: HandOffCarry['fileBlocks'];
+      noteIds?: string[];
+      workspaceContextStr?: string;
+    };
+    const capture = source === 'composer' ? draftManager.captureDraft() : null;
+    const hasEvidence = !!capture?.attachments.some((item) => item.screen !== undefined);
+    handOffDraft = {
+      agentId,
+      text,
+      source,
+      carry: {
+        ...(!hasEvidence && fields.imageBlocks?.length ? { imageBlocks: fields.imageBlocks } : {}),
+        ...(!hasEvidence && fields.fileBlocks?.length ? { fileBlocks: fields.fileBlocks } : {}),
+        ...(fields.noteIds?.length ? { noteIds: fields.noteIds } : {}),
+        ...(fields.workspaceContextStr ? { contextText: fields.workspaceContextStr } : {}),
+      },
+      cleanup: plan.cleanup,
+      ...(hasEvidence && capture
+        ? {
+            capture,
+            prepareCarry: (signal: AbortSignal) =>
+              prepareChatHandOffCarry({
+                capture,
+                drafts: draftManager,
+                items: fields.contextItems ?? [],
+                text,
+                noteIds: fields.noteIds,
+                signal,
+                warm: recordingWarm,
+              }),
+          }
+        : {}),
+    };
+  }
+
   function handleResumeChoice(choice: ResumeChoice) {
     const held = resumePrompt;
     resumePrompt = null;
     if (!held || held.agentId !== agentId || choice === 'cancel') return;
     if (choice === 'handOff') {
-      const plan = planChatSend(held.source, held.text, readComposerForSend);
-      const fields = plan.fields as {
-        imageBlocks?: HandOffCarry['imageBlocks'];
-        fileBlocks?: HandOffCarry['fileBlocks'];
-        noteIds?: string[];
-        workspaceContextStr?: string;
-      };
-      // Screen evidence goes through the prepared-send path, which a
-      // hand-off cannot use: that draft stays whole in the composer.
-      const evidence =
-        held.source === 'composer' &&
-        !!draftManager.captureDraft()?.attachments.some((item) => item.screen !== undefined);
-      handOffDraft = {
-        agentId: held.agentId,
-        text: held.text,
-        source: held.source,
-        carry: evidence
-          ? {}
-          : {
-              ...(fields.imageBlocks?.length ? { imageBlocks: fields.imageBlocks } : {}),
-              ...(fields.fileBlocks?.length ? { fileBlocks: fields.fileBlocks } : {}),
-              ...(fields.noteIds?.length ? { noteIds: fields.noteIds } : {}),
-              ...(fields.workspaceContextStr ? { contextText: fields.workspaceContextStr } : {}),
-            },
-        cleanup: plan.cleanup,
-        contextLeftBehind: evidence,
-      };
+      openHandOffFromDraft(held.text, held.source);
       return;
     }
     handleSend(held.text, held.source, choice);
   }
 
+  function handleContextCompact() {
+    if (!workspace || !agentId) return;
+    return appStore.dispatch(agentCompactRequested(workspace.id, agentId));
+  }
+
+  function handleContextHandOff() {
+    if (!workspace || !agentId) return;
+    flushPendingDraftWrite();
+    openHandOffFromDraft(inputValue, 'composer');
+  }
+
+  const contextActions = $derived(
+    contextActionAvailability({
+      session: $agentSession$,
+      compactSupported: $compactSupported$,
+      handOffSupported: $handOffSupported$,
+      hidesAgentCreation: $hidesAgentCreation$,
+      isResponding: $agentIsResponding$,
+    }),
+  );
+
   // The successor got the draft and its context: clear them as an ordinary
-  // send does, unless the user typed since or part of it stayed behind.
+  // send does, unless the user edited the composer since.
   function handleHandOffDone() {
     const held = handOffDraft;
     handOffDraft = null;
-    if (
-      held?.source === 'composer' &&
-      !held.contextLeftBehind &&
-      inputValue.trim() === held.text.trim()
-    )
-      void performLocalSendCleanup(held.cleanup);
+    if (held?.source !== 'composer') return;
+    // The successor tab may already have taken focus in this panel before
+    // `onDone` runs, so compare the captured draft without gating on `isActive`.
+    const unchanged = held.capture
+      ? draftManager.isCurrentDraft(held.capture, { allowInactive: true })
+      : inputValue.trim() === held.text.trim();
+    if (unchanged) void performLocalSendCleanup(held.cleanup);
   }
 
   // Handle sending messages
@@ -7313,9 +7360,9 @@
   });
 </script>
 
-{#snippet cloudStartLine()}
+{#snippet cloudWakeLine()}
   {#if agentId}
-    <AgentPlacementNotice {agentId} phaseLine onPhaseLine={startLineHosts.register} />
+    <AgentPlacementNotice {agentId} phaseLine />
   {/if}
 {/snippet}
 
@@ -7455,10 +7502,17 @@
       agent={$agentSession$}
       draft={handOffDraft.text}
       carry={handOffDraft.carry}
-      contextLeftBehind={handOffDraft.contextLeftBehind}
+      prepareCarry={handOffDraft.prepareCarry}
       onDone={handleHandOffDone}
       onCancel={() => (handOffDraft = null)}
     />
+  {/if}
+
+  <!-- The agent's machine start and setup (hidden for a local agent or once it runs) -->
+  {#if workspace?.id && agentId}
+    {#key agentId}
+      <AgentStatusBar {agentId} homeOpeningNodeId={$homeOpeningNodeId$} />
+    {/key}
   {/if}
 
   <!-- Pinned conversation goal (hidden when unset or unsupported) -->
@@ -7755,7 +7809,7 @@
                           {quotaExceeded}
                           {quotaRetryProviders}
                           {hasPendingPermission}
-                          startLine={cloudPhaseLine ? cloudStartLine : null}
+                          startLine={cloudWaking ? cloudWakeLine : null}
                           onRetry={gatedRetry}
                           onRetryWithModel={gatedRetryWithModel}
                           onRetryWithProvider={gatedRetryWithProvider}
@@ -7788,7 +7842,7 @@
                         {quotaExceeded}
                         {quotaRetryProviders}
                         {hasPendingPermission}
-                        startLine={cloudPhaseLine ? cloudStartLine : null}
+                        startLine={cloudWaking ? cloudWakeLine : null}
                         onRetry={gatedRetry}
                         onRetryWithModel={gatedRetryWithModel}
                         onRetryWithProvider={gatedRetryWithProvider}
@@ -7883,7 +7937,7 @@
                           {quotaExceeded}
                           {quotaRetryProviders}
                           {hasPendingPermission}
-                          startLine={cloudPhaseLine ? cloudStartLine : null}
+                          startLine={cloudWaking ? cloudWakeLine : null}
                           onRetry={gatedRetry}
                           onRetryWithModel={gatedRetryWithModel}
                           onRetryWithProvider={gatedRetryWithProvider}
@@ -7916,7 +7970,7 @@
                         {quotaExceeded}
                         {quotaRetryProviders}
                         {hasPendingPermission}
-                        startLine={cloudPhaseLine ? cloudStartLine : null}
+                        startLine={cloudWaking ? cloudWakeLine : null}
                         onRetry={gatedRetry}
                         onRetryWithModel={gatedRetryWithModel}
                         onRetryWithProvider={gatedRetryWithProvider}
@@ -7954,7 +8008,7 @@
                   {quotaExceeded}
                   {quotaRetryProviders}
                   {hasPendingPermission}
-                  startLine={cloudPhaseLine ? cloudStartLine : null}
+                  startLine={cloudWaking ? cloudWakeLine : null}
                   onRetry={gatedRetry}
                   onRetryWithModel={gatedRetryWithModel}
                   onRetryWithProvider={gatedRetryWithProvider}
@@ -8300,7 +8354,7 @@
                           {quotaExceeded}
                           {quotaRetryProviders}
                           {hasPendingPermission}
-                          startLine={cloudPhaseLine ? cloudStartLine : null}
+                          startLine={cloudWaking ? cloudWakeLine : null}
                           onRetry={gatedRetry}
                           onRetryWithModel={gatedRetryWithModel}
                           onRetryWithProvider={gatedRetryWithProvider}
@@ -8409,7 +8463,7 @@
                                   {quotaExceeded}
                                   {quotaRetryProviders}
                                   {hasPendingPermission}
-                                  startLine={cloudPhaseLine ? cloudStartLine : null}
+                                  startLine={cloudWaking ? cloudWakeLine : null}
                                   onRetry={gatedRetry}
                                   onRetryWithModel={gatedRetryWithModel}
                                   onRetryWithProvider={gatedRetryWithProvider}
@@ -8534,7 +8588,7 @@
                     {quotaExceeded}
                     {quotaRetryProviders}
                     {hasPendingPermission}
-                    startLine={cloudPhaseLine ? cloudStartLine : null}
+                    startLine={cloudWaking ? cloudWakeLine : null}
                     onRetry={gatedRetry}
                     onRetryWithModel={gatedRetryWithModel}
                     onRetryWithProvider={gatedRetryWithProvider}
@@ -8578,8 +8632,6 @@
         {#if workspace?.id && agentId}
           <AgentPlacementNotice
             {agentId}
-            phaseLineShown={startLineHosts.shown}
-            homeOpeningNodeId={$homeOpeningNodeId$}
             failedAt={effectiveFailedAt}
             queued={visibleQueuedMessages.length > 0}
             onRetry={failureTranscript.current.state === 'attempting' ? undefined : gatedRetry}
@@ -8694,7 +8746,7 @@
                       {quotaExceeded}
                       {quotaRetryProviders}
                       {hasPendingPermission}
-                      startLine={cloudPhaseLine ? cloudStartLine : null}
+                      startLine={cloudWaking ? cloudWakeLine : null}
                       onRetry={gatedRetry}
                       onRetryWithModel={gatedRetryWithModel}
                       onRetryWithProvider={gatedRetryWithProvider}
@@ -8949,6 +9001,20 @@
                     requiresModelSwitchConfirmation={!canChangeProvider}
                     providerId={inputProviderId}
                   >
+                    {#snippet beforeSendAction()}
+                      {#if !isRetiredSession}
+                        <ContextUsageIndicator
+                          usage={$agentSession$?.contextUsage}
+                          thresholdTokens={$resumeThreshold$}
+                          cacheStateSupported={$compactSupported$}
+                          canCompact={contextActions.canCompact}
+                          compactDisabled={contextActions.compactDisabled}
+                          canHandOff={contextActions.canHandOff}
+                          onCompact={handleContextCompact}
+                          onHandOff={handleContextHandOff}
+                        />
+                      {/if}
+                    {/snippet}
                     {#snippet renderCustomAttachments()}
                       <ChatRecordingAttachments
                         capture={recordingDraft}

@@ -137,6 +137,42 @@ describe('workspaceNavigationTabSaga', () => {
       window.history.replaceState({}, '', '/');
     }
   });
+  it('preserves assetId and assetName when opening a workspace asset link from the dock', async () => {
+    window.history.replaceState({}, '', '/dock');
+    mocks.invoke.mockResolvedValue({ success: true });
+    const channel = stdChannel();
+    const dispatch = vi.fn();
+    const task = runSaga(
+      { channel, dispatch, getState: () => noFocusedPanelState },
+      workspaceNavigationTabSaga,
+    );
+    try {
+      channel.put(
+        openWorkspaceFile('ws-one', 'm1-report.pdf', {
+          assetId: 'm1-report.pdf',
+          assetName: 'Quarterly report.pdf',
+          filePathIsLiteral: true,
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(mocks.invoke).toHaveBeenCalledWith('window:open-new', {
+          route: '/workspace/ws-one',
+          reuseExistingWorkspace: true,
+          workspaceTarget: {
+            type: 'file',
+            filePath: 'm1-report.pdf',
+            assetId: 'm1-report.pdf',
+            assetName: 'Quarterly report.pdf',
+          },
+        }),
+      );
+      expect(dispatch).not.toHaveBeenCalled();
+    } finally {
+      task.cancel();
+      await task.toPromise();
+      window.history.replaceState({}, '', '/');
+    }
+  });
   it('opens the sidebar all-changes request as a local-changes panel tab', async () => {
     const channel = stdChannel();
     const dispatch = vi.fn();

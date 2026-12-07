@@ -143,8 +143,8 @@
   import SimpleRichInput from '$lib/components/chat/input/SimpleRichInput.svelte';
   import AgentPlacementNotice from './AgentPlacementNotice.svelte';
   import StreamingStatus from '$lib/components/chat/StreamingStatus.svelte';
-  import { agentCloudStarting, agentCloudWaking } from './agent-location';
-  import { StartLineHosts } from './start-line-hosts.svelte';
+  import AgentStatusBar from './AgentStatusBar.svelte';
+  import { agentCloudWaking } from './agent-location';
   import QueuedMessageList from '$lib/components/chat/QueuedMessageList.svelte';
   import { remoteMachinesLoaded } from './remote-machines-slice';
   import { cloudMachinesLoaded } from '$features/cloud-machines/cloud-machines-slice';
@@ -292,7 +292,6 @@
   const SENT_PROMPT = [
     { phase: 'prompt', message: 'Sent prompt…', level: 'info' as const, timestamp: Date.parse(T) },
   ];
-  const startLineHosts = new StartLineHosts();
 
   const STARTING_SCENES: Scene[] = [
     'remote-starting-turn',
@@ -581,10 +580,8 @@
   const agents = $derived(agentsFor(scene));
   const e2bQueued = $derived(!!E2B_ERRORS[scene] && scene !== 'e2b-bootstrap-not-queued');
   const selected = $derived(agents.find((a) => a.id === selectedAgentId) ?? agents[0]!);
-  const turnStartLine = $derived(
-    isTurnScene(scene) &&
-      (agentCloudStarting(selected) ||
-        (scene === 'e2b-waking-turn' && agentCloudWaking(selected, e2bSandbox(scene)))),
+  const turnWakeLine = $derived(
+    scene === 'e2b-waking-turn' && agentCloudWaking(selected, e2bSandbox(scene)),
   );
   const tab = $derived<PanelTab>({
     id: 'ral-tab',
@@ -742,8 +739,8 @@
   });
 </script>
 
-{#snippet cloudStartLine()}
-  <AgentPlacementNotice agentId={selectedAgentId} phaseLine onPhaseLine={startLineHosts.register} />
+{#snippet cloudWakeLine()}
+  <AgentPlacementNotice agentId={selectedAgentId} phaseLine />
 {/snippet}
 
 <div
@@ -775,6 +772,9 @@
           isFocused
         />
       </div>
+      {#key selectedAgentId}
+        <AgentStatusBar agentId={selectedAgentId} />
+      {/key}
     {/if}
     <div class="flex min-h-0 flex-1 flex-col items-center">
       <div class="flex w-full max-w-[760px] flex-1 flex-col justify-end px-6 pb-4">
@@ -785,14 +785,13 @@
           <StreamingStatus
             isProcessing
             statusEvents={SENT_PROMPT}
-            startLine={turnStartLine ? cloudStartLine : null}
+            startLine={turnWakeLine ? cloudWakeLine : null}
           />
         {/if}
         {#if ready}
           {#key selectedAgentId}
             <AgentPlacementNotice
               agentId={selectedAgentId}
-              phaseLineShown={startLineHosts.shown}
               failedAt={E2B_ERRORS[scene] ? E2B_FAILED_AT : null}
               queued={e2bQueued}
               onRetry={() => {}}

@@ -1,5 +1,6 @@
 import type { WorkspaceId } from '$shared/types/branded-ids';
 import type { HandOffOutcome, HandOffRequest } from '$features/resume-cost/utils/hand-off';
+import type { AgentCompactOutcome } from '$features/resume-cost/resume-cost-types';
 import type {
   GoalCommandOutcome,
   SetGoalOutcome,
@@ -1228,6 +1229,11 @@ export interface AgentsClient {
    * with no model turn. A refusal or transport failure resolves `ok: false`.
    */
   handOff(request: HandOffRequest): Promise<HandOffOutcome>;
+  /**
+   * Compact an idle agent's context (`agent.compact`, resume cost;
+   * `agentCompact: 1`) without queueing a follow-up message.
+   */
+  compact(agentId: string, workspaceId: string): Promise<AgentCompactOutcome>;
   /**
    * Retry a failed agent spawn (`agent.retry`). Only valid when the agent
    * status is `error` (after spawn exhaustion); returns `{ ok: false, error }`
@@ -2594,6 +2600,7 @@ export interface StorageReclaimableItem {
   idleDays: number;
   workspaceId: string | null;
   workspaceTitle: string | null;
+  repository?: string | null;
   artifactType: string | null;
   autoEligible: boolean;
   reason: string;

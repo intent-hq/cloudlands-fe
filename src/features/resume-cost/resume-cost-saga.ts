@@ -16,6 +16,7 @@ import { m } from '$shared/paraglide/messages.js';
 import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
 import { sendDockConversationRequested } from '$store/renderer/slices/dock-conversation/dock-conversation-slice';
 import {
+  agentCompactRequested,
   agentHandOffRequested,
   dockResumePromptClosed,
   dockResumePromptResolved,
@@ -235,14 +236,28 @@ function* handOff(action: ReturnType<typeof agentHandOffRequested>): SagaGenerat
     );
     // Both agents stay usable after a partial hand-off; say which step did not happen.
     const notice = handOffNotice(outcome.result);
-    if (notice) yield* call(showHandOffNotice, notice);
+    if (notice) yield* call(showResumeCostWarning, notice);
   }
   yield* put(action.success(outcome));
 }
 
-async function showHandOffNotice(message: string): Promise<void> {
+async function showResumeCostWarning(message: string): Promise<void> {
   const { notify } = await import('$lib/components/patterns/notify');
   notify.warning(message);
+}
+
+function* compactAgent(action: ReturnType<typeof agentCompactRequested>): SagaGenerator<void> {
+  const [workspaceId, agentId] = action.payload;
+  let outcome: Awaited<ReturnType<typeof appClient.agents.compact>>;
+  try {
+    outcome = yield* call([appClient.agents, appClient.agents.compact], agentId, workspaceId);
+  } catch {
+    outcome = { ok: false, error: m.resumeCost_compact_failed_error() };
+  }
+  if (!outcome.ok) {
+    yield* call(showResumeCostWarning, outcome.error || m.resumeCost_compact_failed_error());
+  }
+  yield* put(action.success(outcome));
 }
 
 /** Resend the held dock prompt with the user's choice; Cancel keeps the draft untouched. */
@@ -259,5 +274,6 @@ function* resolveDockPrompt(
 export function* resumeCostSaga(): SagaGenerator<void> {
   yield* takeLatest(handOffKickoffRequested, buildKickoff);
   yield* takeEvery(agentHandOffRequested, handOff);
+  yield* takeEvery(agentCompactRequested, compactAgent);
   yield* takeEvery(dockResumePromptResolved, resolveDockPrompt);
 }

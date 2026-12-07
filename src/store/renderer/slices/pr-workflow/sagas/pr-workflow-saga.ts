@@ -17,6 +17,7 @@ import { invoke } from '$shared/generated/ipc-client';
 import { notify } from '$lib/components/patterns/notify';
 import { m } from '$shared/paraglide/messages.js';
 import { WorkspaceId } from '$shared/types/branded-ids';
+import { getWorkspaceRootPath } from '$shared/workspace-root-path';
 import { store } from '../../../store';
 import { reserveGitMutation, type GitMutationLease } from '../../../utils/worktree-mutation-queue';
 import {
@@ -198,7 +199,7 @@ function* perform(
     }
     case 'pull': {
       const workspace = yield* selectWorkspaceById.effect(workspaceId);
-      const path = workspace?.worktreePath || workspace?.path;
+      const path = getWorkspaceRootPath(workspace);
       const branch = workspace?.branch;
       if (!path || !branch)
         return { success: false, error: m.workspace_prSection_pullUnavailable_error() };
@@ -255,7 +256,7 @@ function* perform(
       return { success: true };
     case 'rebase-terminal': {
       const workspace = yield* selectWorkspaceById.effect(workspaceId);
-      const cwd = workspace?.worktreePath || workspace?.repositoryPath;
+      const cwd = getWorkspaceRootPath(workspace);
       if (!cwd) return { success: false, error: m.workspace_commitsTimeline_noSpacePath_error() };
       const branch = command.targetBranch;
       const title = m.workspace_prSection_rebaseOnto_label({ branch });

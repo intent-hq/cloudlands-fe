@@ -532,19 +532,16 @@ export default defineConfig(({ command, mode, isPreview }, testOverrides = {}) =
 
       cors: true,
 
-      // Pre-transform the primary SvelteKit entry paths before announcing sandbox readiness.
-      // This avoids sending the first tunneled browser through a cold transform waterfall.
-      ...(isWebBuild
-        ? {
-            warmup: {
-              clientFiles: [
-                'src/routes/+layout.svelte',
-                'src/routes/[(]app[)]/+page.svelte',
-                'src/routes/sandbox/[[]slug]/+page.svelte',
-              ],
-            },
-          }
-        : {}),
+      // Pre-transform the primary SvelteKit entry paths at startup. Web: before announcing
+      // sandbox readiness, so the first tunneled browser skips a cold transform waterfall.
+      // Electron: while build:main compiles, so the first window load finds them cached.
+      warmup: {
+        clientFiles: [
+          'src/routes/+layout.svelte',
+          'src/routes/[(]app[)]/+page.svelte',
+          ...(isWebBuild ? ['src/routes/sandbox/[[]slug]/+page.svelte'] : []),
+        ],
+      },
 
       // Electron connects directly to this host. Web clients derive HMR host
       // and port from the page URL so a daemon-side tunnel also carries HMR.
@@ -694,9 +691,8 @@ export default defineConfig(({ command, mode, isPreview }, testOverrides = {}) =
         'tippy.js',
         'isomorphic-dompurify',
         'jsdom',
-        // Large editor packages (handled separately). The web dev server
-        // pre-bundles monaco-editor instead (see `include`).
-        ...(isWebBuild ? [] : ['monaco-editor']),
+        // Monaco workers load as separate entries; monaco-editor itself is
+        // pre-bundled (see `include`).
         'monaco-editor/editor/editor.worker',
         'monaco-editor/language/json/json.worker',
         'monaco-editor/language/css/css.worker',
@@ -733,9 +729,9 @@ export default defineConfig(({ command, mode, isPreview }, testOverrides = {}) =
         // TipTap extensions (not core, but specific extensions used lazily)
         '@tiptap/extension-code',
         'svelte-tiptap',
-        // Web dev servers are opened through the client tunnel, where each of
-        // Monaco's ~1,150 ESM files costs a round trip before the app mounts.
-        ...(isWebBuild ? ['monaco-editor'] : []),
+        // The first window load imports Monaco; unbundled it is ~1,150 ESM
+        // requests (a round trip each through the web client tunnel).
+        'monaco-editor',
       ],
     },
   };

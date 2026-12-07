@@ -3,11 +3,11 @@
   import { ContentType, NoteVisibility, WorkspaceStatus, type Note } from '$shared/types';
   import { NoteId, WorkspaceId } from '$shared/types/branded-ids';
   import { store } from '$store/renderer/store';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import {
     clearWorkspaceNotesForWorkspaces,
     loadWorkspaceNotesSucceeded,
   } from '$store/renderer/slices/workspace-notes/workspace-notes-slice';
+  import { startNotePanelMenuLifecycle } from './note-panel-menu-harness';
   import type { PanelTab } from '$store/renderer/slices/panel-layout/panel-layout-types';
   import { createPanelHeaderContext } from '$lib/components/layout/panel-system/panel-header-context.svelte';
   import PanelTabBar from '$lib/components/layout/panel-system/PanelTabBar.svelte';
@@ -18,7 +18,7 @@
   } from '$store/renderer/slices/workspace/workspace-slice';
   import { installMockElectronBridge } from '../../../../../test/ct-mock-electron-bridge';
 
-  const dispose = startRootStoreLifecycle(store, { startSagas: () => [] });
+  const dispose = startNotePanelMenuLifecycle();
   const workspaceId = 'note-panel-menu-ct';
   const note: Note = {
     id: NoteId('menu-note'),

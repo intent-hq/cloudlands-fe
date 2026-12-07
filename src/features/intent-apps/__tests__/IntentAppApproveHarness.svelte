@@ -8,7 +8,7 @@
   import { onDestroy } from 'svelte';
   import { store as appStore } from '$store/renderer/store';
   import { intentAppsStateReceived } from '$store/renderer/slices/intent-apps/intent-apps-slice';
-  import type { IntentAppRiskFlag } from '$shared/intent-apps/intent-apps-types';
+  import type { IntentApp, IntentAppRiskFlag } from '$shared/intent-apps/intent-apps-types';
   import IntentAppApproveDialog from '../IntentAppApproveDialog.svelte';
   import {
     intentAppsFixtureSaga,
@@ -21,12 +21,37 @@
     pickedFolder = '/Users/me/Articles',
     daemonFlags = [],
   }: {
-    scene: 'critical' | 'scoped' | 'remote';
+    scene: 'critical' | 'scoped' | 'remote' | 'workspaceRead';
     pickedFolder?: string;
     daemonFlags?: IntentAppRiskFlag[];
   } = $props();
 
-  const app = scene === 'scoped' ? scopedAppFixture() : privilegedAppFixture();
+  function workspaceReadAppFixture(): IntentApp {
+    const base = privilegedAppFixture();
+    return {
+      ...base,
+      id: 'workspace-glance',
+      name: 'Workspace Glance',
+      version: '1.0.0',
+      description: 'Lists your active and archived workspaces.',
+      bundleHash: 'sha256:9d8e',
+      permissions: {
+        level: 2,
+        features: ['workspaceRead', 'notifications'],
+        scopes: {},
+      },
+      risk: { tier: 'standard', flags: [] },
+      source: { workspaceId: 'ws-1', path: 'apps/workspace-glance' },
+      publisher: null,
+    };
+  }
+
+  const app =
+    scene === 'scoped'
+      ? scopedAppFixture()
+      : scene === 'workspaceRead'
+        ? workspaceReadAppFixture()
+        : privilegedAppFixture();
   const recorded: Array<{ type: string; payload: unknown }> = [];
   (window as unknown as { __intentAppsDispatched: typeof recorded }).__intentAppsDispatched =
     recorded;
