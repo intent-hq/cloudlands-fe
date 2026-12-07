@@ -32,8 +32,6 @@ interface SavedHostsSyncStore {
     fingerprint: string | null;
   }): Promise<ConnectionRecord | null>;
   add(conn: NewConnection): Promise<ConnectionRecord>;
-  setHosts(id: string, hosts: string[]): Promise<unknown>;
-  setHostname(id: string, hostname: string): Promise<unknown>;
 }
 
 export interface SavedHostsSyncDeps {
@@ -91,7 +89,6 @@ export function createSavedHostsSync(deps: SavedHostsSyncDeps): SavedHostsSyncCo
   let mirrorTimer: ReturnType<typeof setTimeout> | null = null;
   let importingFromDaemon = false;
   let hasCompletedImport = false;
-  const incompleteImportIds = new Set<string>();
   let inFlight: Promise<void> = Promise.resolve();
 
   function enqueue(work: () => Promise<void>): Promise<void> {
@@ -181,44 +178,30 @@ export function createSavedHostsSync(deps: SavedHostsSyncDeps): SavedHostsSyncCo
                   (c) => c.id !== LOCAL_CONNECTION_ID && c.tcAddress === tcAddress,
                 ) ?? null)
               : null);
-          let targetId: string;
-          if (existing) {
-            if (!incompleteImportIds.has(existing.id)) continue;
-            targetId = existing.id;
-          } else {
-            const added = await deps.store.add({
-              label,
-              host: effectiveHost,
-              port,
-              fingerprint,
-              token,
-              ...(tcAddress ? { tcAddress } : {}),
-              ...(typeof entry.detectHosts === 'boolean' ? { detectHosts: entry.detectHosts } : {}),
-              ...(isConnectionAccent(entry.accent) ? { accent: entry.accent } : {}),
-              ...(isDeviceIconChoice(entry.deviceIcon) ? { deviceIcon: entry.deviceIcon } : {}),
-              ...(isDetectedDeviceKind(entry.detectedDeviceKind)
-                ? { detectedDeviceKind: entry.detectedDeviceKind }
-                : {}),
-              ...(isDaemonMode(entry.daemonMode) ? { daemonMode: entry.daemonMode } : {}),
-            });
-            targetId = added.id;
-            incompleteImportIds.add(targetId);
-            changed = true;
-          }
-          if (Array.isArray(entry.hosts)) {
-            const validHosts = entry.hosts.filter(
-              (h): h is string => typeof h === 'string' && h.trim().length > 0,
-            );
-            if (validHosts.length > 0) {
-              await deps.store.setHosts(targetId, validHosts);
-              changed = true;
-            }
-          }
-          if (typeof entry.hostname === 'string' && entry.hostname.trim().length > 0) {
-            await deps.store.setHostname(targetId, entry.hostname.trim());
-            changed = true;
-          }
-          incompleteImportIds.delete(targetId);
+          if (existing) continue;
+
+          const hostname =
+            typeof entry.hostname === 'string' && entry.hostname.trim().length > 0
+              ? entry.hostname.trim()
+              : undefined;
+          await deps.store.add({
+            label,
+            host: effectiveHost,
+            ...(candidateHosts.length > 0 ? { hosts: candidateHosts } : {}),
+            port,
+            fingerprint,
+            token,
+            ...(hostname ? { hostname } : {}),
+            ...(tcAddress ? { tcAddress } : {}),
+            ...(typeof entry.detectHosts === 'boolean' ? { detectHosts: entry.detectHosts } : {}),
+            ...(isConnectionAccent(entry.accent) ? { accent: entry.accent } : {}),
+            ...(isDeviceIconChoice(entry.deviceIcon) ? { deviceIcon: entry.deviceIcon } : {}),
+            ...(isDetectedDeviceKind(entry.detectedDeviceKind)
+              ? { detectedDeviceKind: entry.detectedDeviceKind }
+              : {}),
+            ...(isDaemonMode(entry.daemonMode) ? { daemonMode: entry.daemonMode } : {}),
+          });
+          changed = true;
           importedCount += 1;
         }
       } finally {
