@@ -1327,12 +1327,11 @@ jobs:
     # Deliberately UNGUARDED (the one exception to the fork-PR hardening
     # note): a job skipped by its own `if:` reports a skipped conclusion,
     # which SATISFIES a required status check — a skipped gate would leave a
-    # fork PR mergeable, resting the hardening entirely on close-fork-prs.yml.
-    # Instead the gate always runs (it has permissions:{}, no checkout, and
-    # executes no fork code, so this is safe): on fork PRs the needed jobs
-    # are skipped by their guards, so the required "CI Gate" context fails
-    # naturally — a red fail-safe backstop even if the close workflow is
-    # disabled, delayed, or fails.
+    # fork PR mergeable. Instead the gate always runs (it has permissions:{},
+    # no checkout, and executes no fork code, so this is safe): on fork PRs
+    # the needed jobs are skipped by their guards, so the required "CI Gate"
+    # context fails naturally. Repository settings limit PR creation to
+    # collaborators; this red gate is the fail-safe if a fork PR is opened.
     if: always()
     needs:
       [
