@@ -13,8 +13,10 @@ import {
   classifyServerLog,
   createReadinessWatch,
   describeReadinessFailure,
+  launchSandboxBrowser,
   parseSandboxArgs,
   runSandbox,
+  sandboxBrowserLaunchOptions,
   sandboxProcessEnvironment,
   startSandboxServer,
 } from './runner.mjs';
@@ -511,6 +513,32 @@ describe('runSandbox scene and page errors', () => {
   });
 });
 
+describe('sandbox browser launch options', () => {
+  it('uses default headless Chromium without channel: chromium', () => {
+    const options = sandboxBrowserLaunchOptions();
+    expect(options).toEqual({ headless: true });
+    expect('channel' in options).toBe(false);
+  });
+
+  it('forwards non-empty browser args without mutating caller input', () => {
+    const args = ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'];
+    const options = sandboxBrowserLaunchOptions({ args });
+    expect(options).toEqual({ headless: true, args });
+    expect(options.args).not.toBe(args);
+    expect('channel' in options).toBe(false);
+    expect(sandboxBrowserLaunchOptions({ args: [] })).toEqual({ headless: true });
+  });
+
+  it('launches Playwright Chromium with the shared options', async () => {
+    const browser = { close: vi.fn() };
+    playwright.launch.mockResolvedValue(browser);
+    const args = ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'];
+
+    await expect(launchSandboxBrowser({ args })).resolves.toBe(browser);
+    expect(playwright.launch).toHaveBeenCalledWith({ headless: true, args });
+  });
+});
+
 describe('runSandbox viewport', () => {
   it('keeps a 420px request below the responsive 640px breakpoint', async () => {
     let viewport = { width: 0, height: 0 };
@@ -547,6 +575,7 @@ describe('runSandbox viewport', () => {
     );
 
     expect(isNarrow).toBe(true);
+    expect(playwright.launch).toHaveBeenCalledWith({ headless: true });
     expect(browser.newContext).toHaveBeenCalledWith({
       viewport: { width: 420, height: 900 },
       deviceScaleFactor: 1,

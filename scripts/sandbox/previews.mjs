@@ -19,6 +19,7 @@ import { scriptArgs } from '../script-args.mjs';
 import {
   buildSandboxUrl,
   createPageWatch,
+  launchSandboxBrowser,
   normalizeBaseUrl,
   startSandboxServer,
   waitForSandboxPage,
@@ -388,10 +389,7 @@ export async function runPreviewCheck(options, baseline = {}) {
           },
         });
     const baseUrl = options.baseUrl ?? server.baseUrl;
-    const { chromium } = await import('playwright');
-    browser = await chromium.launch({
-      headless: true,
-      channel: 'chromium',
+    browser = await launchSandboxBrowser({
       args: [`--host-resolver-rules=${externalHostRules(baseUrl)}`],
     });
     const newContext = () =>
