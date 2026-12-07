@@ -144,7 +144,6 @@
 
   const compactSupported$ = selectAgentCompactSupported();
   const resumeThreshold$ = selectResumePromptThresholdTokens();
-  const hasContextUsage = $derived(!!$agent$?.contextUsage);
 
   // Subscribe to agent session updates
   let agentSession = $state<AgentSession | undefined>(undefined);
@@ -317,7 +316,7 @@
       canReplaceAgent ||
       ($retirementSupported$ && $agent$ && !$agent$.retiredAt) ||
       !$hidesAgentLifecycleActions$;
-    const hasMetadata = hasContextUsage || !!(agentSpecialistName || harnessVersion);
+    const hasMetadata = !!(agentSpecialistName || harnessVersion);
     untrack(() => {
       headerContext.registerActions({
         display: agentDisplayActions,
@@ -345,6 +344,11 @@
 {/snippet}
 
 {#snippet agentConversationActions(menuOpen: boolean)}
+  <ContextUsageIndicator
+    usage={$agent$?.contextUsage}
+    thresholdTokens={$resumeThreshold$}
+    cacheStateSupported={$compactSupported$}
+  />
   <Menu.CommandItem
     icon={agentCopyFeedback ? faCheck : faCopy}
     iconWeight="regular"
@@ -414,12 +418,7 @@
 {/snippet}
 
 {#snippet agentMetadata()}
-  <Menu.Footer class="px-1.5 py-1">
-    <ContextUsageIndicator
-      usage={$agent$?.contextUsage}
-      thresholdTokens={$resumeThreshold$}
-      cacheStateSupported={$compactSupported$}
-    />
+  <Menu.Footer>
     {#if harnessVersion}
       <Menu.CommandItem
         label={[
@@ -431,7 +430,7 @@
         onclick={() => (harnessModalOpen = true)}
       />
     {:else if agentSpecialistName}
-      <span class="block min-w-0 truncate px-2 py-0.5">{agentSpecialistName}</span>
+      <span class="block min-w-0 truncate">{agentSpecialistName}</span>
     {/if}
   </Menu.Footer>
 {/snippet}

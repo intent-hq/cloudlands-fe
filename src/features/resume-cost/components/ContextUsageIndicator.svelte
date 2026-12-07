@@ -86,7 +86,7 @@
         </svg>
       </span>
       <span class="min-w-0 tabular-nums">
-        {m.resumeCost_header_size_ariaLabel({ size: sizeLabel })}
+        {sizeLabel}
         {#if expired}
           <span class="whitespace-nowrap text-warning-ink">
             <span aria-hidden="true">·</span>

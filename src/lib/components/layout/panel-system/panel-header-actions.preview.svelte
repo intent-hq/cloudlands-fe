@@ -287,6 +287,12 @@
 {/snippet}
 
 {#snippet conversationActions()}
+  <ContextUsageIndicator
+    {usage}
+    thresholdTokens={200_000}
+    cacheStateSupported
+    now={() => previewTime}
+  />
   <Menu.CommandItem icon={faCopy} label="Copy conversation" onclick={() => (lastAction = 'copy')} />
   {@render primaryActions()}
 {/snippet}
@@ -312,12 +318,6 @@
 
 {#snippet metadata()}
   <Menu.Footer>
-    <ContextUsageIndicator
-      {usage}
-      thresholdTokens={200_000}
-      cacheStateSupported
-      now={() => previewTime}
-    />
     <Menu.CommandItem
       label={`Lead specialist · Harness v${harnessVersion}`}
       onclick={() => (lastAction = 'harness')}
