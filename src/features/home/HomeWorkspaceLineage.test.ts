@@ -125,6 +125,7 @@ describe('HomeWorkspaceLineage', () => {
     const view = render(HomeWorkspaceLineage, {
       workspaces: mixed,
       matches: mixed,
+      pinnedIds: ['purged-leaf'],
       selectedIds: [],
       doubleClick: { arm: vi.fn() } as unknown as HomeDoubleClickOpener,
       onselect,
@@ -139,16 +140,29 @@ describe('HomeWorkspaceLineage', () => {
     const purgedCard = view.container.querySelector('[data-home-workspace="purged-leaf"]')!;
 
     expect(activeCard.querySelector('[data-home-card-lifecycle-footer]')).toBeNull();
+    expect(activeCard.getAttribute('aria-describedby')).toBeNull();
 
     const archivedFooter = archivedCard.querySelector(
       '[data-home-card-lifecycle-footer="archived"]',
     );
     expect(archivedFooter?.textContent).toBe('Archived');
     expect(archivedCard.querySelector('[data-home-workspace-purged]')).toBeNull();
+    expect(archivedCard.getAttribute('aria-describedby')).toBe(
+      'home-card-lifecycle-archived-child',
+    );
+    expect(archivedCard.querySelector('#home-card-lifecycle-archived-child')?.textContent).toBe(
+      'Archived',
+    );
 
     const purgedFooter = purgedCard.querySelector('[data-home-card-lifecycle-footer="purged"]');
     expect(purgedFooter?.textContent).toBe('Archived · Purged');
     expect(purgedCard.querySelector('[data-home-workspace-purged]')).toBe(purgedFooter);
+    expect(purgedCard.getAttribute('aria-describedby')).toBe(
+      'home-board-pinned-purged-leaf home-card-lifecycle-purged-leaf',
+    );
+    expect(purgedCard.querySelector('#home-card-lifecycle-purged-leaf')?.textContent).toBe(
+      'Archived · Purged',
+    );
 
     await fireEvent.click(purgedFooter!);
     expect(onselect).toHaveBeenCalledWith('purged-leaf');

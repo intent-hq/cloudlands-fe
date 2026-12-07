@@ -84,6 +84,14 @@
   const hasStateBadge = $derived(workspaceHomeView(workspace)?.marker != null);
   // eslint-disable-next-line intent/no-uppercase -- tucked archived/purged card footer uses small uppercase lettering
   const lifecycleFooterClass = 'home-card-lifecycle-footer uppercase';
+  const ariaDescribedBy = $derived(
+    [
+      pinned ? `home-board-pinned-${workspace.id}` : null,
+      lifecycleFooter ? `home-card-lifecycle-${workspace.id}` : null,
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined,
+  );
   const compactBadgeClass =
     'min-w-0 max-w-full shrink-[2] [&>span:not([data-slot])]:min-w-0 [&>span:not([data-slot])]:truncate [&>span:not([data-slot])]:[text-box:normal]';
 </script>
@@ -171,9 +179,9 @@
   active={selected}
   aria-pressed={selected}
   wrapContent={false}
-  class="@container h-auto min-w-0 w-full shrink-0 flex-col items-stretch justify-start whitespace-normal rounded-xl gap-0 text-left shadow-xs {lifecycleFooter
+  class="h-auto min-w-0 w-full shrink-0 flex-col items-stretch justify-start whitespace-normal rounded-xl gap-0 text-left shadow-xs {lifecycleFooter
     ? 'home-card-with-footer overflow-hidden p-0'
-    : 'p-3'} {className}"
+    : '@container p-3'} {className}"
   {draggable}
   {ondragstart}
   {ondragend}
@@ -203,10 +211,10 @@
     if (!event.defaultPrevented) openHomeWorkspaceFromEvent(event, workspace.id, onopen);
   }}
   aria-label={displayTitle}
-  aria-describedby={pinned ? `home-board-pinned-${workspace.id}` : undefined}
+  aria-describedby={ariaDescribedBy}
 >
   {#if lifecycleFooter}
-    <span class="home-card-face flex min-w-0 w-full flex-col p-3" data-home-card-face>
+    <span class="home-card-face @container flex min-w-0 w-full flex-col p-3" data-home-card-face>
       {@render cardBody()}
     </span>
     <Tooltip.Provider
@@ -218,9 +226,11 @@
               data-home-card-lifecycle-footer={lifecycleFooter}
               data-home-workspace-purged={lifecycleFooter === 'purged' ? '' : undefined}
               data-home-workspace-archived={lifecycleFooter === 'archived' ? '' : undefined}
-              >{lifecycleFooter === 'purged'
-                ? m.home_card_archivedPurged_label()
-                : m.home_card_archived_label()}</span
+              ><span id="home-card-lifecycle-{workspace.id}"
+                >{lifecycleFooter === 'purged'
+                  ? m.home_card_archivedPurged_label()
+                  : m.home_card_archived_label()}</span
+              ></span
             >{/snippet}</Tooltip.Trigger
         ><Tooltip.Content
           >{lifecycleFooter === 'purged'

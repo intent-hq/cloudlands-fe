@@ -408,7 +408,7 @@
 .dark .home-card-with-footer:active,
 .dark .home-card-with-footer[data-state='active'],
 .dark [data-home-board] .home-card-with-footer[data-state='active'] {
-  background-color: color-mix(in srgb, hsl(var(--muted)) 90%, hsl(var(--foreground)) 10%);
+  background-color: color-mix(in srgb, hsl(var(--muted)) 85%, hsl(var(--border)) 15%);
 }
 
 .home-card-with-footer > .home-card-face {
@@ -447,8 +447,12 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   line-height: 1.2;
-  color: hsl(var(--muted-foreground) / 0.72);
+  color: hsl(var(--muted-foreground) / 0.88);
   user-select: none;
+}
+
+.dark .home-card-lifecycle-footer {
+  color: hsl(var(--muted-foreground) / 0.78);
 }
 
 @container style(--motion-reduced: 1) {
