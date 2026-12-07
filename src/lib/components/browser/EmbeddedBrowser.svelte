@@ -71,6 +71,7 @@
   import BrowserOverflowMenu from './BrowserOverflowMenu.svelte';
   import { isIntentOsRenderer } from '$lib/utils/intent-os-renderer';
   import { registerPageFullScreen } from './page-full-screen';
+  import { browserPageFocused, registerBrowserPageCapture } from './browser-page-capture';
   import BrowserViewportMenu from './BrowserViewportMenu.svelte';
   import BrowserDeviceFrame from './BrowserDeviceFrame.svelte';
   import BrowserViewSlot from './BrowserViewSlot.svelte';
@@ -302,6 +303,28 @@
     } catch {
       // WebView may have been detached between the reactive update and call.
     }
+  });
+
+  // Offer the shown page to the chat composer's screenshot menu. Only a page
+  // on screen paints, so hidden tabs and error states are not offered.
+  function composerCapturablePage(): EmbeddedBrowserWebview | null {
+    const page = webviewRef;
+    return tabId && page?.capturePage && webviewReady && isActive && !errorMessage ? page : null;
+  }
+  $effect(() => {
+    const page = composerCapturablePage();
+    if (!page || !tabId) return;
+    return registerBrowserPageCapture({
+      tabId,
+      workspaceId: _workspaceId,
+      capture: async () => {
+        if (!page.capturePage) throw new Error('The page cannot be captured');
+        return (await page.capturePage()).toDataURL();
+      },
+    });
+  });
+  $effect(() => {
+    if (composerCapturablePage() && isFocused && tabId) untrack(() => browserPageFocused(tabId));
   });
 
   // Track the previous URL prop value to detect when it changes externally.

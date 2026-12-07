@@ -23,6 +23,10 @@
   import { IPC_CHANNELS } from '$shared/ipc-registry';
   import DockComposerCapturePicker from '$features/hud/components/DockComposerCapturePicker.svelte';
   import ChatScreenshotEditor from './ChatScreenshotEditor.svelte';
+  import {
+    browserPageCaptureFor,
+    captureBrowserPage,
+  } from '$lib/components/browser/browser-page-capture';
   import type { Workspace } from '$shared/types';
   import type {
     EditorScreenReference,
@@ -470,6 +474,10 @@
   );
   const imageMaxBytes = $derived(
     workspace?.id === CHIEF_WORKSPACE_ID ? INLINE_IMAGE_MAX_BYTES : REFERENCE_IMAGE_MAX_BYTES,
+  );
+  // A browser page on screen in this workspace adds Browser to the screenshot menu.
+  const browserCapturePage = $derived(
+    screenshotAvailable ? browserPageCaptureFor(workspace?.id) : undefined,
   );
   let screenshotMode = $state<DockCaptureMode>('fullscreen');
   let screenshotRevision = $state(0);
@@ -1169,25 +1177,49 @@
     return true;
   }
 
-  async function takeScreenshot(mode: DockCaptureMode): Promise<void> {
-    if (screenshotRequest || !screenshotAvailable || disabled || inputLocked || disposed) return;
-    const request = { workspaceId: workspace?.id, agentId, aborter: new AbortController() };
-    const requestId = crypto.randomUUID();
+  type ScreenshotCapture = (
+    requestId: string,
+    signal: AbortSignal,
+  ) => Promise<DockNativeResult<ChatScreenshotPixels>>;
+
+  function canStartScreenshot(): boolean {
+    return !screenshotRequest && screenshotAvailable && !disabled && !inputLocked && !disposed;
+  }
+
+  function takeScreenshot(mode: DockCaptureMode): Promise<void> | undefined {
+    if (!canStartScreenshot()) return;
     const channel = IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL;
     const api = electronAPI();
-    const name = 'screenshot.png';
-    const cancelNative = () =>
-      void api.invoke(channel, { action: 'cancel', requestId }).catch(() => {});
-    const { signal } = request.aborter;
     screenshotMode = mode;
+    return runScreenshot(async (requestId, signal) => {
+      const cancelNative = () =>
+        void api.invoke(channel, { action: 'cancel', requestId }).catch(() => {});
+      signal.addEventListener('abort', cancelNative, { once: true });
+      try {
+        return await api.invoke(channel, { action: 'capture', requestId, mode });
+      } finally {
+        signal.removeEventListener('abort', cancelNative);
+      }
+    });
+  }
+
+  /** Capture the shown browser page and open it in the screenshot editor. */
+  function takeBrowserScreenshot(): Promise<void> | undefined {
+    const page = browserCapturePage;
+    if (!page || !canStartScreenshot()) return;
+    return runScreenshot(async (_requestId, signal) => ({
+      ok: true,
+      value: await captureBrowserPage(page, signal),
+    }));
+  }
+
+  async function runScreenshot(capture: ScreenshotCapture): Promise<void> {
+    const request = { workspaceId: workspace?.id, agentId, aborter: new AbortController() };
+    const requestId = crypto.randomUUID();
+    const name = 'screenshot.png';
     screenshotRequest = request;
-    signal.addEventListener('abort', cancelNative, { once: true });
     try {
-      const result: DockNativeResult<ChatScreenshotPixels> = await api.invoke(channel, {
-        action: 'capture',
-        requestId,
-        mode,
-      });
+      const result = await capture(requestId, request.aborter.signal);
       if (!isCurrentScreenshot(request)) return;
       if (!result.ok) {
         if (result.detail === 'cancelled') return;
@@ -1216,7 +1248,6 @@
       logger.warn('Could not attach screenshot', { error });
       notify.error(m.browser_embedded_screenshotFailed_error());
     } finally {
-      signal.removeEventListener('abort', cancelNative);
       if (screenshotRequest === request && !screenshotReview) {
         screenshotRequest = null;
         void restoreComposerFocus();
@@ -2285,6 +2316,8 @@
             disabled={disabled || inputLocked || !!screenshotReview}
             onCapture={() => void takeScreenshot(screenshotMode)}
             onSelect={(mode) => void takeScreenshot(mode)}
+            browserLabel={browserCapturePage ? m.dock_composer_captureBrowser_label() : undefined}
+            onBrowser={() => void takeBrowserScreenshot()}
           />
         {/if}
         {#if micTranscribing}
