@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.435.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.435.0...v2.435.1) (2026-12-07)
+
+
+### 🐛 Bug Fixes
+
+* **remote-machines:** clear placementError when placed snapshots or events clear it ([#5475](https://github.com/intent-hq/cloudlands-fe/issues/5475)) ([37cf344](https://github.com/intent-hq/cloudlands-fe/commit/37cf344a8e894d518780373f038a22ae9a08db93))
+
 ## [2.435.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.434.1...v2.435.0) (2026-12-07)
 
 
