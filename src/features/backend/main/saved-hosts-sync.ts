@@ -90,7 +90,7 @@ export interface SavedHostsSyncController {
 export function createSavedHostsSync(deps: SavedHostsSyncDeps): SavedHostsSyncController {
   let mirrorTimer: ReturnType<typeof setTimeout> | null = null;
   let importingFromDaemon = false;
-  let lastImportFailed = false;
+  let hasCompletedImport = false;
   let inFlight: Promise<void> = Promise.resolve();
 
   function enqueue(work: () => Promise<void>): Promise<void> {
@@ -121,7 +121,8 @@ export function createSavedHostsSync(deps: SavedHostsSyncDeps): SavedHostsSyncCo
   async function importFromLocalDaemon(
     client: JsonRpcClient,
   ): Promise<{ ok: true; imported: number } | { ok: false }> {
-    let rawHosts: DaemonSavedHostWithToken[];
+    let importedCount = 0;
+    let changed = false;
     try {
       const result = (await client.request(
         'savedHosts.exportSecrets',
@@ -131,98 +132,109 @@ export function createSavedHostsSync(deps: SavedHostsSyncDeps): SavedHostsSyncCo
         hosts?: unknown;
       } | null;
       if (!Array.isArray(result?.hosts)) {
-        lastImportFailed = true;
+        hasCompletedImport = false;
         return { ok: false };
       }
-      rawHosts = result.hosts as DaemonSavedHostWithToken[];
+      const rawHosts = result.hosts as DaemonSavedHostWithToken[];
+      if (rawHosts.length === 0) {
+        hasCompletedImport = true;
+        return { ok: true, imported: 0 };
+      }
+
+      const ownFp = await readLocalOwnFingerprint(client);
+      const currentList = await deps.store.list();
+      importingFromDaemon = true;
+      try {
+        for (const entry of rawHosts) {
+          const label = typeof entry.label === 'string' ? entry.label.trim() : '';
+          const host = typeof entry.host === 'string' ? entry.host.trim() : '';
+          const tcAddress =
+            typeof entry.tcAddress === 'string' && entry.tcAddress.trim().length > 0
+              ? entry.tcAddress.trim()
+              : undefined;
+          const port =
+            typeof entry.port === 'number' && Number.isInteger(entry.port) && entry.port > 0
+              ? entry.port
+              : 0;
+          const fingerprint = typeof entry.fingerprint === 'string' ? entry.fingerprint.trim() : '';
+          const token = typeof entry.token === 'string' ? entry.token : '';
+          if (!label || !port || (!host && !tcAddress) || !token) continue;
+
+          const entryFp = normalizedFp(fingerprint);
+          if (ownFp && entryFp && ownFp === entryFp) continue;
+
+          const effectiveHost = host || tcAddress || '';
+          const candidateHosts = Array.isArray(entry.hosts)
+            ? entry.hosts.filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+            : [];
+          const matchHosts =
+            candidateHosts.length > 0 ? candidateHosts : effectiveHost ? [effectiveHost] : [];
+          const existing =
+            (await deps.store.findMatching({
+              hosts: matchHosts,
+              port,
+              fingerprint: fingerprint || null,
+            })) ??
+            (tcAddress
+              ? (currentList.find(
+                  (c) => c.id !== LOCAL_CONNECTION_ID && c.tcAddress === tcAddress,
+                ) ?? null)
+              : null);
+          if (existing) continue;
+
+          const added = await deps.store.add({
+            label,
+            host: effectiveHost,
+            port,
+            fingerprint,
+            token,
+            ...(tcAddress ? { tcAddress } : {}),
+            ...(typeof entry.detectHosts === 'boolean' ? { detectHosts: entry.detectHosts } : {}),
+            ...(isConnectionAccent(entry.accent) ? { accent: entry.accent } : {}),
+            ...(isDeviceIconChoice(entry.deviceIcon) ? { deviceIcon: entry.deviceIcon } : {}),
+            ...(isDetectedDeviceKind(entry.detectedDeviceKind)
+              ? { detectedDeviceKind: entry.detectedDeviceKind }
+              : {}),
+            ...(isDaemonMode(entry.daemonMode) ? { daemonMode: entry.daemonMode } : {}),
+          });
+          changed = true;
+          if (Array.isArray(entry.hosts)) {
+            const validHosts = entry.hosts.filter(
+              (h): h is string => typeof h === 'string' && h.trim().length > 0,
+            );
+            if (validHosts.length > 0) await deps.store.setHosts(added.id, validHosts);
+          }
+          if (typeof entry.hostname === 'string' && entry.hostname.trim().length > 0) {
+            await deps.store.setHostname(added.id, entry.hostname.trim());
+          }
+          importedCount += 1;
+        }
+      } finally {
+        importingFromDaemon = false;
+      }
+
+      if (importedCount > 0) {
+        deps.logger.info('Imported transferred saved hosts from local intentd', {
+          count: importedCount,
+        });
+        await deps.broadcastConnectionsChanged();
+      }
+      hasCompletedImport = true;
+      return { ok: true, imported: importedCount };
     } catch (error) {
-      lastImportFailed = true;
-      deps.logger.debug('savedHosts.exportSecrets unavailable', {
+      hasCompletedImport = false;
+      if (changed) {
+        try {
+          await deps.broadcastConnectionsChanged();
+        } catch {
+          // Best-effort UI sync after partial local import.
+        }
+      }
+      deps.logger.debug('savedHosts import from local intentd failed', {
         error: error instanceof Error ? error.message : String(error),
       });
       return { ok: false };
     }
-    lastImportFailed = false;
-    if (rawHosts.length === 0) return { ok: true, imported: 0 };
-
-    const ownFp = await readLocalOwnFingerprint(client);
-    const currentList = await deps.store.list();
-    let importedCount = 0;
-    importingFromDaemon = true;
-    try {
-      for (const entry of rawHosts) {
-        const label = typeof entry.label === 'string' ? entry.label.trim() : '';
-        const host = typeof entry.host === 'string' ? entry.host.trim() : '';
-        const tcAddress =
-          typeof entry.tcAddress === 'string' && entry.tcAddress.trim().length > 0
-            ? entry.tcAddress.trim()
-            : undefined;
-        const port =
-          typeof entry.port === 'number' && Number.isInteger(entry.port) && entry.port > 0
-            ? entry.port
-            : 0;
-        const fingerprint = typeof entry.fingerprint === 'string' ? entry.fingerprint.trim() : '';
-        const token = typeof entry.token === 'string' ? entry.token : '';
-        if (!label || !port || (!host && !tcAddress) || !token) continue;
-
-        const entryFp = normalizedFp(fingerprint);
-        if (ownFp && entryFp && ownFp === entryFp) continue;
-
-        const effectiveHost = host || tcAddress || '';
-        const candidateHosts = Array.isArray(entry.hosts)
-          ? entry.hosts.filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
-          : [];
-        const matchHosts =
-          candidateHosts.length > 0 ? candidateHosts : effectiveHost ? [effectiveHost] : [];
-        const existing =
-          (await deps.store.findMatching({
-            hosts: matchHosts,
-            port,
-            fingerprint: fingerprint || null,
-          })) ??
-          (tcAddress
-            ? (currentList.find((c) => c.id !== LOCAL_CONNECTION_ID && c.tcAddress === tcAddress) ??
-              null)
-            : null);
-        if (existing) continue;
-
-        const added = await deps.store.add({
-          label,
-          host: effectiveHost,
-          port,
-          fingerprint,
-          token,
-          ...(tcAddress ? { tcAddress } : {}),
-          ...(typeof entry.detectHosts === 'boolean' ? { detectHosts: entry.detectHosts } : {}),
-          ...(isConnectionAccent(entry.accent) ? { accent: entry.accent } : {}),
-          ...(isDeviceIconChoice(entry.deviceIcon) ? { deviceIcon: entry.deviceIcon } : {}),
-          ...(isDetectedDeviceKind(entry.detectedDeviceKind)
-            ? { detectedDeviceKind: entry.detectedDeviceKind }
-            : {}),
-          ...(isDaemonMode(entry.daemonMode) ? { daemonMode: entry.daemonMode } : {}),
-        });
-        if (Array.isArray(entry.hosts)) {
-          const validHosts = entry.hosts.filter(
-            (h): h is string => typeof h === 'string' && h.trim().length > 0,
-          );
-          if (validHosts.length > 0) await deps.store.setHosts(added.id, validHosts);
-        }
-        if (typeof entry.hostname === 'string' && entry.hostname.trim().length > 0) {
-          await deps.store.setHostname(added.id, entry.hostname.trim());
-        }
-        importedCount += 1;
-      }
-    } finally {
-      importingFromDaemon = false;
-    }
-
-    if (importedCount > 0) {
-      deps.logger.info('Imported transferred saved hosts from local intentd', {
-        count: importedCount,
-      });
-      await deps.broadcastConnectionsChanged();
-    }
-    return { ok: true, imported: importedCount };
   }
 
   async function mirrorToLocalDaemon(client: JsonRpcClient): Promise<void> {
@@ -286,7 +298,7 @@ export function createSavedHostsSync(deps: SavedHostsSyncDeps): SavedHostsSyncCo
         void enqueue(async () => {
           const client = deps.getLocalClient();
           if (!localSupportsTransfer(client)) return;
-          if (lastImportFailed) {
+          if (!hasCompletedImport) {
             const imported = await importFromLocalDaemon(client);
             if (!imported.ok) return;
           }
