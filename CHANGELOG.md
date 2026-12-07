@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.439.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.439.0...v2.439.1) (2026-12-07)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.372 ([#5507](https://github.com/intent-hq/cloudlands-fe/issues/5507)) ([f6ab5d5](https://github.com/intent-hq/cloudlands-fe/commit/f6ab5d59a2f4b648473bb299f958c464488fb41f))
+* **dock:** edit queued messages and drop delivered rows in the notch ([#5505](https://github.com/intent-hq/cloudlands-fe/issues/5505)) ([5f5c38f](https://github.com/intent-hq/cloudlands-fe/commit/5f5c38f5fc732df2ec289264a5a4e14445a14640))
+
 ## [2.439.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.438.0...v2.439.0) (2026-12-07)
 
 
